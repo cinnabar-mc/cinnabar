@@ -70,8 +70,8 @@ pub(crate) struct ResidentFaces {
     pub(crate) epoch: u64,
     /// Expansion input generation used to bake atlas coordinates and material attributes.
     pub(crate) generation: u64,
-    /// Unique to this placement: a draw list built from it stays valid while the section
-    /// keeps this stamp.
+    /// Unique to this placement within its residency: a draw list built from it stays valid
+    /// while the section keeps this stamp.
     pub(crate) stamp: u64,
     /// The section's entry in the per-draw origin table, which its draws select as their
     /// first instance.

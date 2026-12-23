@@ -1,12 +1,14 @@
 //! Per-view draw lists over resident expanded sections, retained while what they were built
 //! from holds, and recording them into a pass.
 
+use std::borrow::Cow;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Range;
 
-use crate::chunk::transparent::face_metric::TransparentFaceMetric;
+use crate::chunk::transparent::face_metric::{FaceOrderClass, TransparentFaceMetric};
 use crate::chunk::transparent::mixed::plan::{MixedFace, MixedStream, sort_faces};
-use bevy::math::DVec3;
+use bevy::math::{DVec3, Vec3};
+use bevy::platform::collections::HashMap;
 use bevy::platform::hash::FixedHasher;
 use bevy::render::render_phase::TrackedRenderPass;
 use bevy::render::render_resource::{Buffer, BufferDescriptor, BufferUsages, IndexFormat};
@@ -40,13 +42,26 @@ pub(crate) struct ViewDraws {
     /// multi-draw-indirect; kept across rebuilds and grown when they outgrow it.
     indirect: Option<Buffer>,
     translucent_indices: Vec<u32>,
+    /// Starts with `translucent_indices` after every [`Self::replace`].
     translucent_buffer: Option<Buffer>,
+    /// The listed sections' orders within `translucent_indices`, by placement stamp.
+    orders: HashMap<u64, SectionOrder>,
     /// Fingerprint of the inputs the lists were built from.
     key: Option<u64>,
     /// Fingerprint of what the inputs were last gathered from (residency revision, camera
     /// cell, visible set or shadow frustum): while it holds, gathering them again would give
     /// the same `key`, so the per-section walk is skipped.
     source: Option<u64>,
+}
+
+/// One listed translucent section's sorted faces.
+#[derive(Clone)]
+struct SectionOrder {
+    class: FaceOrderClass,
+    /// Camera it was sorted from. Near classes round it, so they are reused only at this one.
+    camera: Vec3,
+    /// Its part of [`ViewDraws::translucent_indices`].
+    indices: Range<usize>,
 }
 
 /// The facing groups of the section at block `origin` whose faces `eye` may see from the
@@ -86,9 +101,10 @@ pub(crate) fn eye_cells(eye: DVec3) -> [(i64, i64); 3] {
 }
 
 /// The sections one view's lists are built from and the camera they are seen from, reduced
-/// to what the lists depend on: [`Self::key`] changes exactly when [`ViewDraws::build`]
-/// would list something else, so a moving camera rebuilds only when the sections it lists,
-/// its native transparent-face ordering class or the facing groups it sees change.
+/// to what the lists depend on: [`Self::key`] changes whenever [`ViewDraws::build`] would
+/// list something else, so a moving camera rebuilds only when the sections it lists, their
+/// native transparent-face ordering class (for a near one, the exact camera) or the facing
+/// groups it sees change.
 pub(crate) struct DrawInputs<'a> {
     /// Current-epoch sections, in the order given.
     sections: Vec<&'a ResidentFaces>,
@@ -131,9 +147,13 @@ impl<'a> DrawInputs<'a> {
             if !section.translucent.is_empty()
                 && let Some(eye) = self.face_eye
             {
-                TransparentFaceMetric::new(eye.as_vec3())
-                    .class(section_key(section))
-                    .hash(&mut hasher);
+                let camera = eye.as_vec3();
+                let class = TransparentFaceMetric::new(camera).class(section_key(section));
+                class.hash(&mut hasher);
+                // A near class rounds the camera its faces are sorted from.
+                if matches!(class, FaceOrderClass::Near(_)) {
+                    camera.to_array().map(f32::to_bits).hash(&mut hasher);
+                }
             }
         }
         self.eye
@@ -152,26 +172,22 @@ fn section_key(section: &ResidentFaces) -> SubChunkKey {
     SubChunkKey::new(0, x, y, z)
 }
 
-/// Each translucent section's faces in far-to-near order from `eye`, one list per section of
-/// `sections` in the same order. Sections sort independently, so they sort in parallel.
-fn sort_translucent_sections(sections: &[&ResidentFaces], eye: DVec3) -> Vec<Vec<MixedFace>> {
-    let camera = eye.as_vec3();
-    sections
-        .par_iter()
-        .map(|section| {
-            let mut faces = section.translucent.clone();
-            if faces.is_empty() {
-                let translucent = &section.categories[GeometryCategory::Translucent.index()];
-                faces.extend(translucent.clone().map(|index| MixedFace {
-                    index,
-                    stream: MixedStream::Model,
-                    stable: [index, 0],
-                    centroid: bevy::math::Vec3::from_array(section.origin.map(|axis| axis as f32)),
-                }));
-            }
-            sort_faces(section_key(section), camera, &mut faces);
-            faces
-        })
+/// Page-relative triangle indices of `section`'s translucent faces, far to near from `camera`.
+fn sorted_indices(section: &ResidentFaces, camera: Vec3) -> Vec<u32> {
+    let mut faces = section.translucent.clone();
+    if faces.is_empty() {
+        let translucent = &section.categories[GeometryCategory::Translucent.index()];
+        faces.extend(translucent.clone().map(|index| MixedFace {
+            index,
+            stream: MixedStream::Model,
+            stable: [index, 0],
+            centroid: Vec3::from_array(section.origin.map(|axis| axis as f32)),
+        }));
+    }
+    sort_faces(section_key(section), camera, &mut faces);
+    faces
+        .iter()
+        .flat_map(|face| FACE_INDICES.map(|index| face.index * 4 + index))
         .collect()
 }
 
@@ -181,6 +197,14 @@ impl ViewDraws {
     /// testing skips the pack's fragment shading of hidden faces; translucent far to near.
     /// Each command's first instance is its section's draw-origin slot.
     pub(crate) fn build(inputs: &DrawInputs<'_>) -> Self {
+        Self::default().rebuild(inputs)
+    }
+
+    /// The lists [`Self::build`] makes, copying from these the face order of every section
+    /// whose placement and order class (for a near one, the exact camera) still hold. Both
+    /// must list one residency's sections, as stamps name placements only within it. Only
+    /// listed sections' orders are kept.
+    pub(crate) fn rebuild(&self, inputs: &DrawInputs<'_>) -> Self {
         let mut by_page = inputs.sections.clone();
         by_page.sort_unstable_by_key(|section| (section.page, section.faces.start));
         let mut opaque = by_page.clone();
@@ -220,8 +244,8 @@ impl ViewDraws {
                 .sections
                 .iter()
                 .any(|section| !section.translucent.is_empty());
-        let mut sorted_faces = match (sorted_translucent, inputs.face_eye, &translucent) {
-            (true, Some(eye), Some(ordered)) => sort_translucent_sections(ordered, eye).into_iter(),
+        let mut orders = match (sorted_translucent, inputs.face_eye, &translucent) {
+            (true, Some(eye), Some(ordered)) => self.section_orders(ordered, eye).into_iter(),
             _ => Vec::new().into_iter(),
         };
         for category in GeometryCategory::ALL {
@@ -238,18 +262,22 @@ impl ViewDraws {
                     && sorted_translucent
                     && inputs.face_eye.is_some()
                 {
-                    let faces = sorted_faces
-                        .next()
-                        .expect("one sorted face list per translucent section");
-                    let first = draws.translucent_indices.len() as u32;
-                    for face in &faces {
-                        draws
-                            .translucent_indices
-                            .extend(FACE_INDICES.map(|index| face.index * 4 + index));
-                    }
+                    let (class, indices) =
+                        orders.next().expect("one order per translucent section");
+                    let first = draws.translucent_indices.len();
+                    draws.translucent_indices.extend_from_slice(&indices);
+                    draws.orders.insert(
+                        section.stamp,
+                        SectionOrder {
+                            class,
+                            camera: inputs.face_eye.unwrap_or_default().as_vec3(),
+                            indices: first..draws.translucent_indices.len(),
+                        },
+                    );
                     let command = draws.commands.len();
-                    draws.push(category, section, 0..faces.len() as u32);
-                    draws.commands[command].first_index = first;
+                    let faces = (indices.len() / FACE_INDICES.len()) as u32;
+                    draws.push(category, section, 0..faces);
+                    draws.commands[command].first_index = first as u32;
                     continue;
                 }
                 let groups = &section.facing[category.index()];
@@ -281,6 +309,42 @@ impl ViewDraws {
             }
         }
         draws
+    }
+
+    /// Each section's order class from `eye` and its sorted indices, in the order given:
+    /// borrowed where these lists hold them, otherwise sorted, in parallel.
+    fn section_orders(
+        &self,
+        sections: &[&ResidentFaces],
+        eye: DVec3,
+    ) -> Vec<(FaceOrderClass, Cow<'_, [u32]>)> {
+        let camera = eye.as_vec3();
+        let metric = TransparentFaceMetric::new(camera);
+        let mut orders: Vec<_> = sections
+            .iter()
+            .map(|section| {
+                let class = metric.class(section_key(section));
+                let held = self
+                    .orders
+                    .get(&section.stamp)
+                    .filter(|order| {
+                        order.class == class
+                            && (matches!(class, FaceOrderClass::Far(_)) || order.camera == camera)
+                    })
+                    .map(|order| &self.translucent_indices[order.indices.clone()]);
+                (class, Cow::Borrowed(held.unwrap_or_default()))
+            })
+            .collect();
+        // Gathered first so the few sections to sort spread over the threads.
+        let unsorted: Vec<_> = sections
+            .iter()
+            .zip(&mut orders)
+            .filter(|(_, order)| order.1.is_empty())
+            .collect();
+        unsorted.into_par_iter().for_each(|(section, order)| {
+            order.1 = Cow::Owned(sorted_indices(section, camera));
+        });
+        orders
     }
 
     fn push(&mut self, category: GeometryCategory, section: &ResidentFaces, faces: Range<u32>) {
@@ -323,6 +387,7 @@ impl ViewDraws {
 
     /// Takes `built`'s lists as the ones for inputs `key`, writing them into the retained
     /// indirect buffer (grown to fit) when the device draws through multi-draw-indirect.
+    /// Returns the range of translucent indices written.
     pub(crate) fn replace(
         &mut self,
         built: ViewDraws,
@@ -330,37 +395,18 @@ impl ViewDraws {
         device: &RenderDevice,
         queue: &RenderQueue,
         multi_draw: bool,
-    ) {
+    ) -> Range<usize> {
         self.commands = built.commands;
         self.runs = built.runs;
-        self.translucent_indices = built.translucent_indices;
+        self.orders = built.orders;
         self.key = Some(key);
-        if !self.translucent_indices.is_empty() {
-            let contents = bytemuck::cast_slice(&self.translucent_indices);
-            if self
-                .translucent_buffer
-                .as_ref()
-                .is_none_or(|buffer| buffer.size() < contents.len() as u64)
-            {
-                self.translucent_buffer = Some(device.create_buffer(&BufferDescriptor {
-                    label: Some("shader-pack sorted translucent indices"),
-                    size: contents.len() as u64,
-                    usage: BufferUsages::INDEX | BufferUsages::STORAGE | BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }));
-            }
-            queue.write_buffer(
-                self.translucent_buffer.as_ref().expect("created above"),
-                0,
-                contents,
-            );
-        }
+        let written = self.upload_translucent(built.translucent_indices, device, queue);
         if !multi_draw {
             self.indirect = None;
-            return;
+            return written;
         }
         if self.commands.is_empty() {
-            return;
+            return written;
         }
         let bytes: Vec<u8> = self
             .commands
@@ -384,6 +430,49 @@ impl ViewDraws {
         if let Some(buffer) = &self.indirect {
             queue.write_buffer(buffer, 0, &bytes);
         }
+        written
+    }
+
+    /// Retains `indices`, writing them from the first that differs from what the buffer holds.
+    /// Returns the range written, empty when the buffer already starts with `indices`.
+    fn upload_translucent(
+        &mut self,
+        indices: Vec<u32>,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) -> Range<usize> {
+        let size = std::mem::size_of_val(indices.as_slice()) as u64;
+        let mut start = self
+            .translucent_indices
+            .iter()
+            .zip(&indices)
+            .take_while(|(held, next)| held == next)
+            .count();
+        let capacity = self
+            .translucent_buffer
+            .as_ref()
+            .map_or(0, |buffer| buffer.size());
+        if capacity < size {
+            self.translucent_buffer = Some(device.create_buffer(&BufferDescriptor {
+                label: Some("shader-pack sorted translucent indices"),
+                size,
+                usage: BufferUsages::INDEX | BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            start = 0;
+        }
+        let written = start..indices.len();
+        if !written.is_empty()
+            && let Some(buffer) = &self.translucent_buffer
+        {
+            queue.write_buffer(
+                buffer,
+                (start * std::mem::size_of::<u32>()) as u64,
+                bytemuck::cast_slice(&indices[written.clone()]),
+            );
+        }
+        self.translucent_indices = indices;
+        written
     }
 
     /// Visits the original indexed commands without changing their page or origin selection.
@@ -500,6 +589,10 @@ pub(crate) fn face_indices(faces: u32) -> Vec<u32> {
         .flat_map(|face| FACE_INDICES.map(|index| face * 4 + index))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "draw_order_tests.rs"]
+mod order_tests;
 
 #[cfg(test)]
 mod tests {

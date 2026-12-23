@@ -81,7 +81,7 @@ pub(super) fn build_draws(
         if draws.is_current(key) {
             continue;
         }
-        let built = ViewDraws::build(&inputs);
+        let built = draws.rebuild(&inputs);
         max_faces = max_faces.max(built.max_faces());
         draws.replace(built, key, device, queue, geometry.multi_draw);
     }
