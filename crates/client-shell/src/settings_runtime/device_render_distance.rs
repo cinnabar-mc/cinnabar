@@ -58,12 +58,13 @@ fn hardware_tier(
     })
 }
 
-/// Classifies the selected adapter. Metal has no virtual device type, so only the name tells a
-/// virtual machine's GPU apart.
+/// Classifies the selected adapter. Metal has no virtual device type and Mesa's Venus driver passes
+/// the host's type and vendor through, so only the name tells their virtual GPUs apart.
 fn gpu_kind(info: &wgpu::AdapterInfo) -> GpuKind {
     match info.device_type {
         wgpu::DeviceType::Cpu | wgpu::DeviceType::VirtualGpu => GpuKind::Virtual,
         _ if info.name.starts_with("Apple Paravirtual") => GpuKind::Virtual,
+        _ if info.name.starts_with("Virtio-GPU Venus") => GpuKind::Virtual,
         _ if apple_gpu_identity(info.vendor, &info.driver, &info.name) => GpuKind::Apple,
         wgpu::DeviceType::DiscreteGpu => GpuKind::Discrete,
         wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::Other => GpuKind::Shared,
@@ -172,7 +173,8 @@ mod tier_tests {
     use super::*;
     use DevicePlatform::{Android, Computer, Ios};
     use HardwareTier::{High, Low, Mid};
-    use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, VirtualGpu};
+    use bevy::{ecs::system::RunSystemOnce, prelude::World};
+    use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu};
 
     /// Real devices land in the tier their hardware earns while the recommended render distance
     /// stays what the memory formula gives. Memory is in GiB.
@@ -294,10 +296,29 @@ mod tier_tests {
                 Low,
                 10,
             ),
-            ("Virtio-GPU Venus", VirtualGpu, Computer, 32, 0, Low, 10),
+            (
+                "Virtio-GPU Venus (NVIDIA GeForce RTX 4070)",
+                DiscreteGpu,
+                Computer,
+                32,
+                12,
+                Low,
+                50,
+            ),
+            (
+                "Virtio-GPU Venus (Apple M3 Max)",
+                IntegratedGpu,
+                Computer,
+                32,
+                0,
+                Low,
+                10,
+            ),
         ] {
             let info = wgpu::AdapterInfo {
                 name: name.into(),
+                // Venus reports the host's vendor; the other Apple rows are recognized by name.
+                vendor: if name.contains("(Apple") { 0x106B } else { 0 },
                 ..wgpu::AdapterInfo::new(kind, wgpu::Backend::Vulkan)
             };
             let memory = ui::RenderDistanceDevice {
@@ -316,6 +337,18 @@ mod tier_tests {
                 assert_eq!(memory.defaults().recommended, recommended, "{device}");
             }
         }
+    }
+
+    /// Startup publishes a tier even when the renderer found no adapter.
+    #[test]
+    fn a_missing_adapter_publishes_the_low_tier() {
+        let mut world = World::new();
+        world.insert_resource(crate::menu::MenuRuntime::new(true, 2, "Player".into()));
+        world.run_system_once(initialize_render_distance).unwrap();
+        assert_eq!(
+            world.get_resource::<render_scene::device_memory::DeviceTier>(),
+            Some(&render_scene::device_memory::DeviceTier(Low))
+        );
     }
 }
 

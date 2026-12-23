@@ -63,9 +63,10 @@ impl HardwareTier {
         }
         match facts.gpu {
             GpuKind::Virtual | GpuKind::Shared => Self::Low,
+            // Splits 18 GiB from 24 GiB models; Linux reports less RAM than is installed.
             GpuKind::Apple
                 if matches!(facts.platform, DevicePlatform::Computer)
-                    && facts.physical_memory_bytes >= 24 * GIB =>
+                    && facts.physical_memory_bytes >= 20 * GIB =>
             {
                 Self::High
             }
@@ -155,8 +156,17 @@ mod tests {
     #[test]
     fn unified_memory_counts_only_for_apple_computers() {
         let apple = |platform, ram| tier(GpuKind::Apple, platform, ram, 0);
-        assert_eq!(apple(Computer, 24 * GIB - 1), HardwareTier::Mid);
-        assert_eq!(apple(Computer, 24 * GIB), HardwareTier::High);
+        for (ram, expected) in [
+            (18 * GIB, HardwareTier::Mid),
+            (20 * GIB - 1, HardwareTier::Mid),
+            (20 * GIB, HardwareTier::High),
+            // About what Linux reports on a 24 GiB Mac.
+            (23 * GIB, HardwareTier::High),
+            (23 * GIB + GIB / 2, HardwareTier::High),
+            (24 * GIB, HardwareTier::High),
+        ] {
+            assert_eq!(apple(Computer, ram), expected, "{ram} bytes");
+        }
         assert_eq!(apple(Ios, 24 * GIB), HardwareTier::Mid);
         for gpu in [GpuKind::Virtual, GpuKind::Shared] {
             assert_eq!(tier(gpu, Computer, 128 * GIB, 0), HardwareTier::Low);
