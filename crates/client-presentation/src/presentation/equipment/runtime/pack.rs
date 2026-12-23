@@ -3,11 +3,36 @@
 use super::*;
 
 /// The selected model and the owner-admitted startup definition for missing artwork.
+#[derive(Clone)]
 pub(super) struct BindingSource {
     pub catalog: Arc<RuntimeEquipmentCatalog>,
     pub from_pack: bool,
     pub index: usize,
     pub startup: Option<usize>,
+}
+
+/// How players select one item's definition.
+#[derive(Clone)]
+enum PlayerSelection {
+    /// Every player selects this, whatever its state.
+    Shared(Option<BindingSource>),
+    /// An owner condition reads the player's own state.
+    PerOwner,
+}
+
+/// Definitions players selected from the installed catalogs, by item, held then worn.
+#[derive(Default)]
+pub(super) struct PlayerSelections {
+    items: bevy::platform::collections::HashMap<Arc<str>, [Option<PlayerSelection>; 2]>,
+    #[cfg(test)]
+    searches: usize,
+}
+
+impl PlayerSelections {
+    /// Forgets every selection, as the catalogs it was made from are replaced.
+    fn clear(&mut self) {
+        self.items.clear();
+    }
 }
 
 /// A placed raster and its index in the catalog that owns its pixels.
@@ -138,11 +163,104 @@ impl EquipmentRuntime {
     }
 
     /// Admits one drawable definition using the caller's complete inputs and a shared budget.
+    /// Players whose definitions do not depend on their own state share one search.
     pub(super) fn selected_binding_source(
         &mut self,
         item: &WornItem,
         animation: EquipmentAnimation<'_>,
         input: actor_animation::AttachableAnimationInput<'_>,
+    ) -> Option<BindingSource> {
+        let mut operations_left = actor_animation::MAX_MOLANG_OPS_PER_ACTOR_TICK;
+        if !matches!(animation.owner.kind, protocol::ActorKind::Player { .. }) {
+            return self.search_binding_source(item, animation, input, &mut operations_left);
+        }
+        let slot = usize::from(input.worn);
+        let known = self
+            .rigs
+            .selections
+            .items
+            .get(&item.identifier)
+            .and_then(|known| known[slot].clone());
+        if let Some(PlayerSelection::Shared(source)) = known {
+            #[cfg(any(test, debug_assertions))]
+            {
+                let fresh =
+                    self.search_binding_source(item, animation, input, &mut operations_left);
+                let key = |source: &BindingSource| (source.from_pack, source.index, source.startup);
+                assert_eq!(
+                    source.as_ref().map(key),
+                    fresh.as_ref().map(key),
+                    "a shared selection must match the player's own"
+                );
+            }
+            return source;
+        }
+        #[cfg(test)]
+        {
+            self.rigs.selections.searches += 1;
+        }
+        let source = self.search_binding_source(item, animation, input, &mut operations_left);
+        if known.is_none() {
+            // An exhausted search may have rejected a definition a later one can afford.
+            let shared =
+                operations_left > 0 && self.players_select_alike(&item.identifier, input.worn);
+            let selection = if shared {
+                PlayerSelection::Shared(source.clone())
+            } else {
+                PlayerSelection::PerOwner
+            };
+            self.rigs
+                .selections
+                .items
+                .entry(Arc::clone(&item.identifier))
+                .or_default()[slot] = Some(selection);
+        }
+        source
+    }
+
+    /// Whether no definition a search for `identifier` may test depends on the player's state.
+    fn players_select_alike(&self, identifier: &str, worn: bool) -> bool {
+        let alike = |attachables: &actor_animation::AttachablesRuntime,
+                     bindings: &[assets::EquipmentBinding]| {
+            bindings
+                .iter()
+                .all(|binding| attachables.players_answer_alike(binding.attachable_identifier()))
+        };
+        let startup = |identifier: &str| {
+            self.catalog
+                .as_ref()
+                .is_none_or(|catalog| alike(&self.attachables, catalog.bindings_for(identifier)))
+        };
+        startup(identifier)
+            && self.pack.as_ref().is_none_or(|pack| {
+                pack.catalog.as_ref().is_none_or(|catalog| {
+                    let bindings = catalog.bindings_for(identifier);
+                    // Worn external models also search the startup items of their family.
+                    alike(&pack.attachables, bindings)
+                        && (!worn
+                            || bindings
+                                .iter()
+                                .flat_map(|binding| {
+                                    self.worn.external_armor.items(&binding.geometry.identifier)
+                                })
+                                .all(|item| startup(item)))
+                })
+            })
+    }
+
+    /// Player selections searched rather than shared since the runtime was built.
+    #[cfg(test)]
+    pub(super) fn player_selection_searches(&self) -> usize {
+        self.rigs.selections.searches
+    }
+
+    /// Tests an item's definitions against one owner, pack first.
+    fn search_binding_source(
+        &mut self,
+        item: &WornItem,
+        animation: EquipmentAnimation<'_>,
+        input: actor_animation::AttachableAnimationInput<'_>,
+        operations_left: &mut usize,
     ) -> Option<BindingSource> {
         let enchanted = (
             assets::entity::EngineVariable::IsEnchanted.name(),
@@ -159,7 +277,6 @@ impl EquipmentRuntime {
             owner_variables: &variables,
             ..input
         };
-        let mut operations_left = actor_animation::MAX_MOLANG_OPS_PER_ACTOR_TICK;
         let families: std::collections::BTreeSet<Box<str>> = self
             .pack
             .as_ref()
@@ -179,7 +296,7 @@ impl EquipmentRuntime {
         let external: std::collections::BTreeSet<_> = families
             .into_iter()
             .filter(|family| {
-                self.external_armor_binding(family, animation, input, &mut operations_left)
+                self.external_armor_binding(family, animation, input, operations_left)
                     .is_some()
             })
             .collect();
@@ -191,7 +308,7 @@ impl EquipmentRuntime {
                 animation.owner,
                 animation.rig,
                 input,
-                &mut operations_left,
+                operations_left,
                 |binding| {
                     let canonical =
                         canonical_armor_geometry_identifier(&binding.geometry.identifier);
@@ -219,7 +336,7 @@ impl EquipmentRuntime {
                 animation.owner,
                 animation.rig,
                 input,
-                &mut operations_left,
+                operations_left,
                 |binding| {
                     !self
                         .assets
@@ -319,6 +436,7 @@ impl EquipmentRuntime {
     pub fn set_pack_layer(&mut self, layer: Option<PackEquipmentLayer>) {
         self.clear_shield_patterns();
         self.trims.clear();
+        self.rigs.selections.clear();
         self.worn.reaches.clear();
         self.worn.frame_reaches.clear();
         // Startup texture meshes also depend on the replaced artwork layer.

@@ -27,6 +27,7 @@ fn placed_on_a_moving_owner(
                     assets: &runtime.assets,
                     bones: &bones,
                     owner_names: &bones.names,
+                    owner_revision: Default::default(),
                     owner_layers: &[],
                     geometry: (0, 0),
                     local: &[STILL],

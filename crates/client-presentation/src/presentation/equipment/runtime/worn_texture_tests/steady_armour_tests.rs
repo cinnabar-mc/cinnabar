@@ -84,3 +84,56 @@ fn stock_shaped_armour_on_a_moving_player_allocates_nothing_between_changes() {
     });
     assert_eq!(allocations, 0);
 }
+
+/// Draws `input` on `count` players and returns each one's rig and artwork.
+fn dress_crowd(
+    runtime: &mut EquipmentRuntime,
+    input: &ActorEquipmentInput,
+    count: u64,
+) -> Vec<(
+    render_model::EntityRigId,
+    render_model::ActorArtworkLocation,
+)> {
+    let body = player_body(runtime);
+    (0..count)
+        .map(|index| {
+            let mut owner = owner();
+            owner.runtime_id += index;
+            let drawn = layers(runtime, &body, &owner, input, 1);
+            assert_eq!(drawn.len(), 1, "player {index}");
+            (drawn[0].submission.input.rig, drawn[0].location)
+        })
+        .collect()
+}
+
+/// Stock armour asks only for a player, so a crowd searches the catalogs once per item, and a
+/// replaced pack is searched again.
+#[test]
+fn a_crowd_shares_one_search_for_each_stock_item() {
+    let (mut runtime, base_pages) = startup_runtime(stock_shaped_pack());
+    let startup = dress_crowd(&mut runtime, &helmet(), 40);
+    assert_eq!(runtime.player_selection_searches(), 1);
+    assert!(startup.iter().all(|drawn| *drawn == startup[0]));
+
+    let (entities, catalog) = pack_catalog(stock_shaped_pack());
+    let (_, locations) =
+        base_pages.with_equipment_rasters(&EquipmentRuntime::pack_rasters(&catalog));
+    runtime.set_pack_layer(Some((entities, Some(catalog), locations)));
+    let packed = dress_crowd(&mut runtime, &helmet(), 40);
+    assert_eq!(runtime.player_selection_searches(), 2);
+    assert_ne!(packed[0], startup[0], "the pack's definition draws instead");
+    assert!(packed.iter().all(|drawn| *drawn == packed[0]));
+}
+
+/// A condition that reads the slot or the player's own state is answered for every player.
+#[test]
+fn owner_specific_definitions_are_never_shared() {
+    let item = "minecraft:iron_chestplate";
+    let (mut runtime, base_pages) = startup_runtime(owner_armour_pack(item, false));
+    let (entities, catalog) = pack_catalog(owner_armour_pack(item, true));
+    let (_, locations) =
+        base_pages.with_equipment_rasters(&EquipmentRuntime::pack_rasters(&catalog));
+    runtime.set_pack_layer(Some((entities, Some(catalog), locations)));
+    dress_crowd(&mut runtime, &worn_armour(item, 1), 5);
+    assert_eq!(runtime.player_selection_searches(), 5);
+}

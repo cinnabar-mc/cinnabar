@@ -158,6 +158,9 @@ pub(crate) fn advance_actor_frame(
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorPublication));
+    let inputs = profiler
+        .as_deref()
+        .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorInputs));
     let stream = world.stream();
     let local_equipment = stream.map_or_else(Default::default, |stream| {
         client_presentation::presentation::equipment::local_input_cached(
@@ -256,6 +259,7 @@ pub(crate) fn advance_actor_frame(
                 .map(|movement| movement.interaction_authority_identity()),
         );
     }
+    drop(inputs);
     let mut no_artwork = None;
     client_presentation::actor_publication::advance_actor_frame(
         actor_world(&mut world, collisions.as_deref(), &mut no_artwork),

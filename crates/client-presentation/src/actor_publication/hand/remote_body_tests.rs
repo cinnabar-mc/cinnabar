@@ -192,6 +192,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                         equipment: Some(&mut equipment),
                         cape_reach: 0.0,
                         scratch: &mut super::super::bodies::BodyScratch::default(),
+                        profiler: None,
                     },
                     |_, _, _, _| false,
                     &mut geometries,
@@ -234,6 +235,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                         cape_state: &mut cape,
                         skin_layers: &mut skin_layers,
                         skin_rigs: &mut skin_rigs,
+                        profiler: None,
                     },
                     &artwork,
                     Some(&entities),
@@ -524,6 +526,47 @@ fn shared_emotes_override_only_the_matching_remote_lifetime_and_restore_native_o
     assert_eq!(stream.authority().actor_rig(2).unwrap().current, native);
 }
 
+/// A pose the sampler hands back unchanged keeps its converted allocation, which equipment
+/// placement and bone matrices are keyed by, and a changed one draws what a fresh build draws.
+#[test]
+fn unchanged_remote_samples_keep_their_converted_bones_between_frames() {
+    use crate::presentation::actors::{PoseConversions, actor_rig_presentation_cached};
+    let ((mut stream, _, _, _), _) = super::native_tests::fixture_with_rotation(false);
+    spawn_remotes(&mut stream);
+    let draw = |alpha: f32, poses: &mut PoseConversions| {
+        poses.begin_frame();
+        let mut frame = stream.authority().actor_render_frame(alpha);
+        [2u64, 3].map(|id| {
+            let rig = stream.authority().actor_rig(id).unwrap();
+            let actor = stream.authority().actor(id).unwrap();
+            let profile = stream.authority().actor_player_profile(id);
+            let mut body =
+                actor_rig_presentation_cached(&rig, actor, profile, alpha, poses).unwrap();
+            let tick = Arc::clone(&body.submission.input.current_bones);
+            NativePoseCache::apply_frame_body(&mut frame, &mut body, poses);
+            let bones = body.submission.input;
+            assert!(
+                !Arc::ptr_eq(&tick, &bones.current_bones),
+                "the frame samples this body"
+            );
+            [bones.previous_bones, bones.current_bones]
+        })
+    };
+    let mut poses = PoseConversions::default();
+    let first = draw(0.25, &mut poses);
+    let repeated = draw(0.25, &mut poses);
+    for (first, repeated) in first.iter().flatten().zip(repeated.iter().flatten()) {
+        assert!(Arc::ptr_eq(first, repeated));
+    }
+    for alpha in [0.75, 0.05, 0.25] {
+        assert_eq!(
+            draw(alpha, &mut poses),
+            draw(alpha, &mut PoseConversions::default()),
+            "alpha={alpha}"
+        );
+    }
+}
+
 /// Runs the production body sampler with an explicit leased remote playback set.
 fn sample_shared_bodies<'a>(
     stream: &'a WorldStream,
@@ -572,6 +615,7 @@ fn sample_shared_bodies<'a>(
             equipment: None,
             cape_reach: 0.0,
             scratch: &mut Default::default(),
+            profiler: None,
         },
         |_, _, _, _| false,
         &mut Vec::new(),

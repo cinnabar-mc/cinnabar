@@ -355,9 +355,11 @@ impl AttachablesRuntime {
         entry.last_used = self.evaluations;
         let static_input = static_draw::Inputs::new(owner, owner_rig, input);
         if !self.previewing
-            && entry.static_draw.as_ref().is_some_and(|cached| {
+            && entry.static_draw.as_mut().is_some_and(|cached| {
                 cached.input == static_input
-                    && cached.owner_names == owner_rig.bone_names
+                    && cached
+                        .owner_names
+                        .matches(owner_rig.bone_names, owner_rig.presentation_revision)
                     && cached
                         .owner_layers
                         .iter()
@@ -466,9 +468,11 @@ impl AttachablesRuntime {
                 return None;
             }
             if retain_static {
+                let mut owner_names = OwnerBoneNames::default();
+                owner_names.retain(owner_rig.bone_names, owner_rig.presentation_revision);
                 entry.static_draw = Some(static_draw::StaticDraw {
                     input: static_input,
-                    owner_names: owner_rig.bone_names.to_vec(),
+                    owner_names,
                     owner_layers: static_draw::owner_layer_models(owner_rig).collect(),
                 });
             }

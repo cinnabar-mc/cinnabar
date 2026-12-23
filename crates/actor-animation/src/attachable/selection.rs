@@ -86,6 +86,14 @@ impl AttachablesRuntime {
             .is_some_and(|binding| self.assets.rig_bindings()[binding].item_condition.is_some())
     }
 
+    /// Whether every player answers `identifier`'s owner condition alike, whatever its state.
+    pub fn players_answer_alike(&self, identifier: &str) -> bool {
+        self.assets
+            .attachable_rig_binding(identifier)
+            .and_then(|binding| self.assets.rig_bindings()[binding].item_condition)
+            .is_none_or(|condition| reads_only_owner_type(&self.assets, condition))
+    }
+
     /// Tests an owner condition within the caller's shared operation budget; absent rigs stay unresolved.
     pub fn matches_owner(
         &mut self,

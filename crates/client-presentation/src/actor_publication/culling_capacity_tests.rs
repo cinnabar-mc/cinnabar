@@ -380,6 +380,7 @@ impl Caches {
                 equipment: self.equipment.as_mut(),
                 cape_reach: self.cape_reach,
                 scratch: &mut self.scratch,
+                profiler: None,
             },
             |_, view, low, high| {
                 self.occluded
@@ -799,7 +800,7 @@ fn remote_body_batches_keep_serial_order_layers_and_budget() {
                 &mut conversions,
             )
             .unwrap();
-            hand::NativePoseCache::apply_frame_body(&mut frame, &mut body);
+            hand::NativePoseCache::apply_frame_body(&mut frame, &mut body, &mut conversions);
             expected.push((
                 body.submission.input.identity.runtime_id,
                 body.submission.input.previous_bones,

@@ -53,8 +53,28 @@ pub enum RuntimeStage {
     ActorAnimation,
     /// Per-frame actor presentation, culling and layers, before `ActorPublication` builds rigs.
     ActorPreparation,
+    /// Culling, occlusion, scale and pose sampling and skin registration of every body, inside
+    /// `ActorPreparation`.
+    ActorBodySampling,
+    /// Batched remote pose and controller sampling, inside `ActorBodySampling`.
+    ActorPoseSampling,
+    /// First-person hand reuse, local placement, paintings, skin admission and body light, inside
+    /// `ActorPreparation`.
+    ActorBodyPlacement,
+    /// Held and worn equipment selection, scripts and placement, inside `ActorPreparation`.
+    ActorEquipment,
+    /// Controller layers, capes, trims and persona layers, inside `ActorPreparation`.
+    ActorLayers,
+    /// Cosmetics, tints, visibility, flames, fishing lines and carried blocks, inside
+    /// `ActorPreparation`.
+    ActorEffects,
     /// Bone matrices and instance arena build, inside `ActorPublication`.
     ActorRigBuild,
+    /// Local feed, shared players and pose synchronization before animation, inside
+    /// `ActorPublication`.
+    ActorInputs,
+    /// First-person hand and item readiness, inside `ActorPublication`.
+    ActorHandReadiness,
     UiPublication,
     /// Building the UI frame or repeating the last one, inside `UiPublication`.
     UiFrameBuild,
@@ -197,7 +217,15 @@ impl RuntimeStage {
         Self::ActorPublication,
         Self::ActorAnimation,
         Self::ActorPreparation,
+        Self::ActorBodySampling,
+        Self::ActorPoseSampling,
+        Self::ActorBodyPlacement,
+        Self::ActorEquipment,
+        Self::ActorLayers,
+        Self::ActorEffects,
         Self::ActorRigBuild,
+        Self::ActorInputs,
+        Self::ActorHandReadiness,
         Self::UiPublication,
         Self::UiFrameBuild,
         Self::UiNametags,
@@ -394,7 +422,15 @@ impl RuntimeStage {
             Self::ActorPublication => "actor_publication",
             Self::ActorAnimation => "actor_animation",
             Self::ActorPreparation => "actor_preparation",
+            Self::ActorBodySampling => "actor_body_sampling",
+            Self::ActorPoseSampling => "actor_pose_sampling",
+            Self::ActorBodyPlacement => "actor_body_placement",
+            Self::ActorEquipment => "actor_equipment",
+            Self::ActorLayers => "actor_layers",
+            Self::ActorEffects => "actor_effects",
             Self::ActorRigBuild => "actor_rig_build",
+            Self::ActorInputs => "actor_inputs",
+            Self::ActorHandReadiness => "actor_hand_readiness",
             Self::UiPublication => "ui_publication",
             Self::UiFrameBuild => "ui_frame_build",
             Self::UiNametags => "ui_nametags",

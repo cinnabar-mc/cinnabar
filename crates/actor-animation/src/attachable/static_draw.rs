@@ -87,7 +87,7 @@ impl Inputs {
 #[derive(Debug)]
 pub(super) struct StaticDraw {
     pub(super) input: Inputs,
-    pub(super) owner_names: Vec<Box<str>>,
+    pub(super) owner_names: OwnerBoneNames,
     /// Models of the owner's controller layers, whose bones roots may also follow.
     pub(super) owner_layers: Vec<u32>,
 }

@@ -482,9 +482,13 @@ mod tests {
         for (stage, millis) in [
             (RuntimeStage::ActorAnimation, 2),
             (RuntimeStage::ActorPublication, 3),
+            (RuntimeStage::ActorPoseSampling, 1),
+            (RuntimeStage::ActorBodySampling, 2),
+            (RuntimeStage::ActorEquipment, 3),
+            (RuntimeStage::ActorPreparation, 6),
             (RuntimeStage::UpdateGameplay, 1),
-            (RuntimeStage::MainUpdate, 4),
-            (RuntimeStage::MainFrame, 6),
+            (RuntimeStage::MainUpdate, 10),
+            (RuntimeStage::MainFrame, 12),
             (RuntimeStage::SurfacePreparation, 7),
             (RuntimeStage::RenderSubmission, 3),
             (RuntimeStage::RenderFrame, 5),
@@ -501,9 +505,13 @@ mod tests {
         world.insert_resource(profiler);
         let text = sample(&mut world).text(None);
         for expected in [
-            "Main (non-tick): none | Main (tick): 6.00 ms median / 6.00 ms p99 / 6.00 ms mean (1 frames)\n",
+            "Main (non-tick): none | Main (tick): 12.00 ms median / 12.00 ms p99 / 12.00 ms mean (1 frames)\n",
             "Main stages (mean per frame)\n\
-             - main_update 4.00 ms\n\
+             - main_update 10.00 ms\n\
+             \x20 - actor_preparation 6.00 ms\n\
+             \x20   - actor_equipment 3.00 ms\n\
+             \x20   - actor_body_sampling 2.00 ms\n\
+             \x20     - actor_pose_sampling 1.00 ms\n\
              \x20 - actor_publication 3.00 ms\n\
              \x20   - actor_animation 2.00 ms\n\
              \x20 - update_gameplay 1.00 ms\n\
