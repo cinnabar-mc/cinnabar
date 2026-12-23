@@ -1,7 +1,6 @@
 //! Players replayed from a recording, posed exactly where each tick puts them.
 
 use super::*;
-use actor_animation::LocalSwingProgress;
 
 /// The player flags a recording keeps; a flag's place here is its bit in
 /// [`RecordedPlayerTick::flags`].
@@ -38,6 +37,44 @@ pub struct RecordedPlayerTick {
     pub teleported: bool,
 }
 
+impl RecordedPlayerTick {
+    /// The flags a recording keeps for this player.
+    #[must_use]
+    pub fn flags_of(actor: &ActorSnapshot) -> u16 {
+        RECORDED_FLAGS
+            .iter()
+            .enumerate()
+            .filter(|(_, flag)| match flag {
+                ActorFlag::Invisible => actor.is_invisible(),
+                flag => actor.flag(flag.wire_value()),
+            })
+            .fold(0, |bits, (index, _)| bits | 1 << index)
+    }
+
+    /// The flags and scale as the metadata a server would send.
+    pub(super) fn metadata(&self) -> [protocol::ActorMetadata; 3] {
+        let mut words = [0_u64; 2];
+        for (index, flag) in RECORDED_FLAGS.iter().enumerate() {
+            if self.flags & 1 << index != 0 {
+                let bit = flag.wire_value();
+                words[(bit / u64::BITS) as usize] |= 1 << (bit % u64::BITS);
+            }
+        }
+        [
+            (ActorDataKey::Flags, ActorMetadataValue::Flags(words[0])),
+            (
+                ActorDataKey::FlagsTwo,
+                ActorMetadataValue::FlagsExtended(words[1]),
+            ),
+            (ActorDataKey::Scale, ActorMetadataValue::Float(self.scale)),
+        ]
+        .map(|(key, value)| protocol::ActorMetadata {
+            key: key.wire_value(),
+            value,
+        })
+    }
+}
+
 /// The parts of a held or worn stack that a recording keeps for drawing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedItem {
@@ -52,102 +89,6 @@ pub struct RecordedItem {
 
 /// Main hand, off hand, helmet, chestplate, leggings and boots.
 pub type RecordedEquipment = [Option<RecordedItem>; 6];
-
-impl ActorSnapshot {
-    /// The flags a recording keeps for this player.
-    #[must_use]
-    pub fn recorded_flags(&self) -> u16 {
-        RECORDED_FLAGS
-            .iter()
-            .enumerate()
-            .filter(|(_, flag)| match flag {
-                ActorFlag::Invisible => self.is_invisible(),
-                flag => self.flag(flag.wire_value()),
-            })
-            .fold(0, |bits, (index, _)| bits | 1 << index)
-    }
-}
-
-impl ActorStore {
-    /// Lets every player wear its own skin when the recording bounds the memory they share, which
-    /// the live limit counts again for each player.
-    pub(crate) fn share_recorded_skins(&mut self) {
-        self.max_player_skin_bytes = usize::MAX;
-    }
-
-    /// Publishes new and changed appearances whether or not time passes; true while any remain.
-    pub(crate) fn prepare_recorded_appearances(&mut self) -> bool {
-        self.prepare_appearances(true) > 0 || self.appearance_preparation_pending()
-    }
-
-    /// Sets where the next interpolation tick leaves a recorded player, without easing.
-    pub(crate) fn feed_recorded_player(&mut self, runtime_id: u64, tick: &RecordedPlayerTick) {
-        let revision = self.latest_sequence;
-        let Some(actor) = self.actors.get_mut(&runtime_id) else {
-            return;
-        };
-        let mut words = [0_u64; 2];
-        for (index, flag) in RECORDED_FLAGS.iter().enumerate() {
-            if tick.flags & 1 << index != 0 {
-                let bit = flag.wire_value();
-                words[(bit / u64::BITS) as usize] |= 1 << (bit % u64::BITS);
-            }
-        }
-        actor.apply_metadata(
-            &[
-                (ActorDataKey::Flags, ActorMetadataValue::Flags(words[0])),
-                (
-                    ActorDataKey::FlagsTwo,
-                    ActorMetadataValue::FlagsExtended(words[1]),
-                ),
-                (ActorDataKey::Scale, ActorMetadataValue::Float(tick.scale)),
-            ]
-            .map(|(key, value)| protocol::ActorMetadata {
-                key: key.wire_value(),
-                value,
-            }),
-            revision,
-            &mut self.hitbox_budget,
-        );
-        let pose = ActorPose {
-            y_origin: Default::default(),
-            position: tick.position,
-            pitch: tick.pitch,
-            yaw: tick.yaw,
-            head_yaw: tick.head_yaw,
-        };
-        actor.received_pose = pose;
-        // Without a received movement or remaining ticks, a tick lands on the pose exactly.
-        actor.status.movement_interpolation = Default::default();
-        actor.interpolation_ticks_remaining = 0;
-        actor.on_ground = Some(tick.on_ground);
-        actor.teleported = tick.teleported;
-        if tick.teleported {
-            actor.previous_pose = pose;
-            actor.set_current_pose(pose);
-        }
-        self.effect_members.update(actor);
-        if tick.teleported {
-            self.animation.mark_reset(runtime_id);
-        }
-        self.animation.sync_local_swing(
-            runtime_id,
-            LocalSwingProgress {
-                bedrock: tick.swing,
-                java: tick.swing,
-                frame_alpha: None,
-            },
-        );
-    }
-
-    /// Dresses a recorded player; an item the registry does not name draws nothing.
-    pub(crate) fn dress_recorded_player(&mut self, runtime_id: u64, equipment: &RecordedEquipment) {
-        if let Some(lifetime) = self.lifetime(runtime_id) {
-            self.items
-                .dress_recorded(lifetime, self.latest_sequence, equipment);
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -218,7 +159,7 @@ mod tests {
                 },
             );
             let actor = store.get(PLAYER).unwrap();
-            assert_eq!(actor.recorded_flags(), flags);
+            assert_eq!(RecordedPlayerTick::flags_of(actor), flags);
             assert_eq!(actor.render_scale(), 0.0);
         }
     }

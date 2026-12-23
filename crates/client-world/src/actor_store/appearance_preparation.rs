@@ -133,6 +133,11 @@ impl ActorStore {
             &self.unlisted_players,
         )
     }
+
+    /// Publishes new and changed appearances whether or not time passes; true while any remain.
+    pub(crate) fn prepare_recorded_appearances(&mut self) -> bool {
+        self.prepare_appearances(true) > 0 || self.appearance_preparation_pending()
+    }
 }
 
 /// Standard and animated skin bytes keep the source allocation alive until publication.

@@ -4,7 +4,9 @@ use super::WINDOW;
 use actor_animation::ActorLifetimeId;
 use chunk_pipeline::WorldStream;
 use client_presentation::presentation::equipment::{ActorEquipmentInput, WornItem, remote_input};
-use client_world::{ActorSnapshot, PlayerProfile, RecordedEquipment, RecordedItem};
+use client_world::{
+    ActorSnapshot, PlayerProfile, RecordedEquipment, RecordedItem, RecordedPlayerTick,
+};
 use protocol::PlayerSkin;
 use render_api::StandardSkin;
 use std::{
@@ -127,7 +129,7 @@ impl Motion {
             head_yaw: turn(from.head_yaw, actor.head_yaw, alpha),
             scale: actor.render_scale(),
             swing: swing.rem_euclid(1.0),
-            flags: actor.recorded_flags(),
+            flags: RecordedPlayerTick::flags_of(actor),
             on_ground: actor.on_ground.unwrap_or(true),
         })
     }
