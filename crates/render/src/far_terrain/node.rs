@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use bevy::{
     prelude::World,
     render::{
@@ -8,7 +10,7 @@ use bevy::{
     },
 };
 
-use super::gpu::FarTerrainView;
+use super::gpu::{FarBatch, FarDraw, FarTerrainView};
 use crate::scene_target::SceneTarget;
 
 type FarTerrainQuery = (
@@ -21,7 +23,8 @@ type FarTerrainQuery = (
 );
 
 /// One instanced draw per visible tile, settled tiles first so their early depth hides what
-/// fades behind them; no pass at all when nothing is visible.
+/// fades behind them, then water, ice and glass over the finished solid terrain; no pass at all
+/// for a layer with nothing visible.
 pub(super) fn far_terrain(
     world: &World,
     query: bevy::render::renderer::ViewQuery<FarTerrainQuery>,
@@ -29,7 +32,7 @@ pub(super) fn far_terrain(
 ) -> bevy::ecs::error::Result {
     let (camera, target, scene, depth, offset, state) = query.into_inner();
     let pipelines = world.resource::<PipelineCache>();
-    let (Some((_, bind_group)), Some(steady), Some(lightmap)) = (
+    let (Some((_, bind_group)), Some(_), Some(lightmap)) = (
         state.bind_group.as_ref(),
         pipelines.get_render_pipeline(state.steady.pipeline),
         world.get_resource::<crate::lighting::LightmapGpu>(),
@@ -43,41 +46,57 @@ pub(super) fn far_terrain(
     {
         return Ok(());
     }
-    let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
-        label: Some("far terrain"),
-        color_attachments: &[Some(scene.color_attachment(target, false))],
-        depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
-        timestamp_writes: crate::gpu_timing::render_pass_timestamps(
-            world,
-            render_scene::RuntimeStage::GpuFarTerrain,
-        ),
-        occlusion_query_set: None,
-        multiview_mask: None,
-    });
-    if let Some(viewport) = camera.viewport.as_ref() {
-        let extent = crate::render_bounds::extent(scene.color_view(false));
-        let Some(viewport) = crate::render_bounds::viewport(viewport, extent) else {
-            return Ok(());
-        };
-        pass.set_camera_viewport(&viewport);
-    }
-    let handoff = pipelines.get_render_pipeline(state.handoff.pipeline);
-    for (pipeline, draws) in [
-        (Some(steady), &state.steady.draws),
-        (handoff, &state.handoff.draws),
-    ] {
-        let Some(pipeline) = pipeline.filter(|_| !draws.is_empty()) else {
-            continue;
-        };
-        pass.set_render_pipeline(pipeline);
-        pass.set_bind_group(0, bind_group, &[offset.offset]);
-        pass.set_bind_group(1, &lightmap.bind_group, &[]);
-        for draw in draws {
-            pass.draw(
-                draw.quads.start * 6..draw.quads.end * 6,
-                draw.slot..draw.slot + 1,
-            );
+    let mut draw = |label, gamma, batches: &[&FarBatch], quads: fn(&FarDraw) -> &Range<u32>| {
+        let mut batches = batches
+            .iter()
+            .filter(|batch| !batch.draws.is_empty())
+            .filter_map(|batch| {
+                let pipeline = pipelines.get_render_pipeline(batch.pipeline)?;
+                Some((pipeline, &batch.draws))
+            })
+            .peekable();
+        if batches.peek().is_none() {
+            return;
         }
-    }
+        let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some(label),
+            color_attachments: &[Some(scene.color_attachment(target, gamma))],
+            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+            timestamp_writes: crate::gpu_timing::render_pass_timestamps(
+                world,
+                render_scene::RuntimeStage::GpuFarTerrain,
+            ),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some(viewport) = camera.viewport.as_ref() {
+            let extent = crate::render_bounds::extent(scene.color_view(gamma));
+            let Some(viewport) = crate::render_bounds::viewport(viewport, extent) else {
+                return;
+            };
+            pass.set_camera_viewport(&viewport);
+        }
+        for (pipeline, draws) in batches {
+            pass.set_render_pipeline(pipeline);
+            pass.set_bind_group(0, bind_group, &[offset.offset]);
+            pass.set_bind_group(1, &lightmap.bind_group, &[]);
+            for draw in draws {
+                let quads = quads(draw);
+                pass.draw(quads.start * 6..quads.end * 6, draw.slot..draw.slot + 1);
+            }
+        }
+    };
+    draw(
+        "far terrain",
+        false,
+        &[&state.steady, &state.handoff],
+        |draw| &draw.quads,
+    );
+    draw(
+        "far terrain translucent",
+        state.gamma,
+        &[&state.translucent],
+        |draw| &draw.translucent,
+    );
     Ok(())
 }

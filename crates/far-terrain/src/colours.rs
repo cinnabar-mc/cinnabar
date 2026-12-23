@@ -5,11 +5,12 @@ use std::collections::HashMap;
 use assets::{
     BIOME_TINT_FLAG_SEASONAL_FOLIAGE, BLOCK_VISUAL_VARIANT_MATERIAL_MASK,
     BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF, BLOCK_VISUAL_VARIANT_SEASONAL_LEAF,
-    BLOCK_VISUAL_VARIANT_TOP_SNOW, BlockFace, LinearBiomeTints, MATERIAL_FLAG_BIRCH_FOLIAGE,
-    MATERIAL_FLAG_DRY_FOLIAGE, MATERIAL_FLAG_EVERGREEN_FOLIAGE, MATERIAL_FLAG_EXPOSED_FOLIAGE,
-    MATERIAL_FLAG_FOLIAGE_CLASS_MASK, MATERIAL_FLAG_FOLIAGE_TINT, MATERIAL_FLAG_GRASS_TINT,
-    MATERIAL_FLAG_SEASONAL_FOLIAGE, MATERIAL_FLAG_TINT_MASK, MATERIAL_FLAG_WATER_TINT,
-    NetworkIdMode, ResolvedBlock, RuntimeAssets, SEASONAL_LEAF_EXPOSED_OFFSET, VisualKind,
+    BLOCK_VISUAL_VARIANT_TOP_SNOW, BlockFace, LinearBiomeTints, MATERIAL_FLAG_ALPHA_BLEND,
+    MATERIAL_FLAG_BIRCH_FOLIAGE, MATERIAL_FLAG_DRY_FOLIAGE, MATERIAL_FLAG_EVERGREEN_FOLIAGE,
+    MATERIAL_FLAG_EXPOSED_FOLIAGE, MATERIAL_FLAG_FOLIAGE_CLASS_MASK, MATERIAL_FLAG_FOLIAGE_TINT,
+    MATERIAL_FLAG_GRASS_TINT, MATERIAL_FLAG_SEASONAL_FOLIAGE, MATERIAL_FLAG_TINT_MASK,
+    MATERIAL_FLAG_WATER_TINT, NetworkIdMode, ResolvedBlock, RuntimeAssets,
+    SEASONAL_LEAF_EXPOSED_OFFSET, VisualKind,
     seasonal_foliage::{SEASONAL_FOLIAGE_COUNT, seasonal_foliage_palette_index},
 };
 
@@ -37,6 +38,8 @@ struct ModelTop {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MaterialColour {
     rgb: [f32; 3],
+    /// Mean alpha of the texture.
+    opacity: f32,
     flags: u32,
 }
 
@@ -44,17 +47,18 @@ impl SurfaceColours {
     /// Averages each material's base texture layer, weighting texels by alpha.
     #[must_use]
     pub fn new(assets: &RuntimeAssets) -> Self {
-        let mut layers = HashMap::<(u32, u32), [f32; 3]>::new();
+        let mut layers = HashMap::<(u32, u32), ([f32; 3], f32)>::new();
         let materials = assets
             .materials()
             .iter()
             .map(|material| {
                 let key = (material.texture.page(), material.texture.layer());
-                let rgb = *layers
+                let (rgb, opacity) = *layers
                     .entry(key)
                     .or_insert_with(|| layer_average(assets, key.0, key.1));
                 MaterialColour {
                     rgb,
+                    opacity,
                     flags: material.flags,
                 }
             })
@@ -101,6 +105,17 @@ impl SurfaceColours {
         tints: Option<&LinearBiomeTints>,
     ) -> Option<[f32; 3]> {
         Some(self.tinted(*self.tops.get(&material)?, tints))
+    }
+
+    /// Mean texture alpha of a stored block's top, if these assets name it.
+    #[must_use]
+    pub fn opacity(&self, material: MaterialId) -> Option<f32> {
+        let top = *self.tops.get(&material)?;
+        Some(
+            self.materials
+                .get(top as usize)
+                .map_or(1.0, |colour| colour.opacity),
+        )
     }
 
     /// The pack material seen on top of `block`.
@@ -163,6 +178,14 @@ impl SurfaceColours {
         self.materials.get(material as usize).is_some_and(|colour| {
             colour.flags & MATERIAL_FLAG_TINT_MASK == MATERIAL_FLAG_WATER_TINT
         })
+    }
+
+    /// True when `material` blends over what is behind it, as ice and stained glass do.
+    #[must_use]
+    pub fn is_translucent(&self, material: u32) -> bool {
+        self.materials
+            .get(material as usize)
+            .is_some_and(|colour| colour.flags & MATERIAL_FLAG_ALPHA_BLEND != 0)
     }
 }
 
@@ -251,9 +274,12 @@ fn linear_to_srgb(value: f32) -> f32 {
     }
 }
 
-/// Alpha-weighted mean of one layer's base mip, in sRGB 0..=1.
-fn layer_average(assets: &RuntimeAssets, page: u32, layer: u32) -> [f32; 3] {
-    let grey = crate::config::UNKNOWN_SURFACE_RGB.map(|value| f32::from(value) / 255.0);
+/// Alpha-weighted mean of one layer's base mip, in sRGB 0..=1, and its mean alpha.
+fn layer_average(assets: &RuntimeAssets, page: u32, layer: u32) -> ([f32; 3], f32) {
+    let grey = (
+        crate::config::UNKNOWN_SURFACE_RGB.map(|value| f32::from(value) / 255.0),
+        1.0,
+    );
     let Some(mip) = assets
         .texture_pages()
         .get(page as usize)
@@ -278,5 +304,8 @@ fn layer_average(assets: &RuntimeAssets, page: u32, layer: u32) -> [f32; 3] {
     if weight == 0 {
         return grey;
     }
-    sum.map(|channel| channel as f32 / (weight as f32 * 255.0))
+    (
+        sum.map(|channel| channel as f32 / (weight as f32 * 255.0)),
+        weight as f32 / (layer_bytes as f32 / 4.0 * 255.0),
+    )
 }

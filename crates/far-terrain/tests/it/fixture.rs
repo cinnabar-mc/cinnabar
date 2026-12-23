@@ -29,11 +29,16 @@ pub const NUB: u32 = 8;
 pub const CAPPED: u32 = 9;
 /// Seasonal leaves whose sky-exposed top material is sand.
 pub const SEASONAL_LEAVES: u32 = 10;
+/// Ice, whose blended texture is half transparent.
+pub const ICE: u32 = 11;
 /// A seasonal foliage-tinted material, after the leaf materials.
 pub const SEASONAL_MATERIAL: u32 = LEAF_MATERIAL_BASE + assets::SEASONAL_LEAF_MATERIAL_COUNT;
 
 pub const SAND_RGB: [u8; 3] = [200, 180, 100];
 pub const LEAF_RGB: [u8; 3] = [60, 160, 60];
+pub const ICE_RGBA: [u8; 4] = [160, 190, 250, 128];
+/// Untinted colour of the water texture.
+pub const WATER_RGB: [u8; 3] = [128; 3];
 pub const GRASS_TINT: [f32; 3] = [0.2, 0.5, 0.1];
 pub const FOLIAGE_TINT: [f32; 3] = [0.1, 0.4, 0.1];
 pub const WATER_TINT: [f32; 3] = [0.1, 0.2, 0.8];
@@ -70,12 +75,12 @@ fn visual(kind: VisualKind, flags: BlockFlags, material: u32, variant: u32) -> B
     }
 }
 
-/// Layers: white, `sand`, grey, and a leaf texture whose transparent half must not count.
+/// Layers: white, `sand`, grey, a leaf texture whose transparent half must not count, and ice.
 fn textures(sand: [u8; 3]) -> TextureArray {
-    let layers: [Box<dyn Fn(u32) -> [u8; 4]>; 4] = [
+    let layers: [Box<dyn Fn(u32) -> [u8; 4]>; 5] = [
         Box::new(|_| [255; 4]),
         Box::new(move |_| [sand[0], sand[1], sand[2], 255]),
-        Box::new(|_| [128, 128, 128, 255]),
+        Box::new(|_| [WATER_RGB[0], WATER_RGB[1], WATER_RGB[2], 255]),
         Box::new(|texel| {
             if texel % 2 == 0 {
                 [LEAF_RGB[0], LEAF_RGB[1], LEAF_RGB[2], 255]
@@ -83,6 +88,7 @@ fn textures(sand: [u8; 3]) -> TextureArray {
                 [0; 4]
             }
         }),
+        Box::new(|_| ICE_RGBA),
     ];
     TextureArray {
         layers: layers.len() as u32,
@@ -164,7 +170,13 @@ pub fn runtime_assets(sand: [u8; 3]) -> RuntimeAssets {
         DIAGNOSTIC_MATERIAL,
         assets::BLOCK_VISUAL_VARIANT_SEASONAL_LEAF | LEAF_MATERIAL_BASE,
     );
-    visuals.extend([slab, torch, nub, capped, seasonal_leaves]);
+    let ice = visual(
+        VisualKind::Cube,
+        BlockFlags::CUBE_GEOMETRY,
+        SEASONAL_MATERIAL + 1,
+        0,
+    );
+    visuals.extend([slab, torch, nub, capped, seasonal_leaves, ice]);
     let mut materials = vec![
         Material::unvaried(),
         material(0, MATERIAL_FLAG_GRASS_TINT),
@@ -182,6 +194,7 @@ pub fn runtime_assets(sand: [u8; 3]) -> RuntimeAssets {
         3,
         MATERIAL_FLAG_FOLIAGE_TINT | assets::MATERIAL_FLAG_SEASONAL_FOLIAGE,
     ));
+    materials.push(material(4, assets::MATERIAL_FLAG_ALPHA_BLEND));
     let compiled = CompiledAssets {
         light_properties: (0..visuals.len() as u32)
             .map(|block| {

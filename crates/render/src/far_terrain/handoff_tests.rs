@@ -2,7 +2,7 @@ use super::coverage_tests::{device, meshes, populate};
 use super::*;
 use far_terrain::{
     HANDOFF_DEPTH_SHIFT, HANDOFF_DIRECTION_SHIFT, HANDOFF_DURATION, HANDOFF_FAR, HANDOFF_NEAR,
-    HANDOFF_STEPS,
+    HANDOFF_OVER_NEAR, HANDOFF_STEPS, HANDOFF_YIELDS,
 };
 
 const START: Duration = Duration::from_secs(10);
@@ -25,11 +25,19 @@ fn code(resident: &Resident, column: ColumnPos) -> u8 {
 
 /// Splits a presentation byte into its ordered opacity and depth rank.
 fn split(code: u8) -> (u32, u32) {
-    let code = u32::from(code);
+    let code = u32::from(code) & (HANDOFF_YIELDS - 1);
     (
         code & ((1 << HANDOFF_DEPTH_SHIFT) - 1),
         code >> HANDOFF_DEPTH_SHIFT,
     )
+}
+
+/// Whether the shader draws a presentation byte's solid and translucent surfaces at a sample.
+fn draws(code: u8, sample: u32) -> (bool, bool) {
+    let (code, covered) = (u32::from(code), sample < split(code).0);
+    let yields = code & HANDOFF_YIELDS != 0;
+    let over_near = code & HANDOFF_OVER_NEAR != 0;
+    (covered || yields, !over_near && covered != yields)
 }
 
 /// The drawn surfaces over one ordered sample of a column, as `(tile, depth rank)`.
@@ -113,6 +121,93 @@ fn ready_lod_predecessors_stay_drawn_during_ordered_handover() {
         });
         assert_eq!(uploads, (0, 0), "a settled transition stops writing");
     }
+}
+
+/// Tiles whose quads are all but one translucent.
+fn wet(keys: impl IntoIterator<Item = TileKey>) -> Vec<Arc<TileMesh>> {
+    let mut tiles = meshes(keys);
+    for mesh in &mut tiles {
+        let mesh = Arc::get_mut(mesh).unwrap();
+        mesh.quads = vec![mesh.quads[0]; 3].into_boxed_slice();
+        mesh.translucent = 2;
+    }
+    tiles
+}
+
+/// Two tiles' water never blends over one sample while a level change fades, and the solid
+/// predecessor still stays whole.
+#[test]
+fn level_changes_draw_water_once_per_sample() {
+    let (device, queue) = device(256);
+    let mut gpu = FarTerrainGpu::new(&device);
+    let coarse = wet([TileKey {
+        level: 1,
+        x: 0,
+        z: 0,
+    }]);
+    let fine = wet((0..2).flat_map(|x| (0..2).map(move |z| TileKey { level: 0, x, z })));
+    assert!(gpu.apply_tiles_at(&device, &queue, &coarse, Some(START)));
+    assert!(gpu.apply_tiles_at(&device, &queue, &fine, Some(START)));
+    let columns: Vec<_> = coarse[0].key.columns().collect();
+    for step in 0..=HANDOFF_STEPS {
+        gpu.advance_handoffs(&device, &queue, at(step));
+        for &column in &columns {
+            for sample in 0..HANDOFF_STEPS {
+                let drawn = gpu
+                    .resident
+                    .values()
+                    .filter(|resident| resident.visible && resident.mesh.covers(column))
+                    .map(|resident| {
+                        let drawn = draws(code(resident, column), sample);
+                        if resident.mesh.key == coarse[0].key {
+                            assert!(drawn.0, "the predecessor's bed stays whole");
+                        }
+                        usize::from(drawn.1)
+                    });
+                assert_eq!(drawn.sum::<usize>(), 1, "step {step}, sample {sample}");
+            }
+        }
+        if step == HANDOFF_STEPS / 2 {
+            let (steady, handoff) = batches(&gpu, true);
+            assert!(steady.contains(&coarse[0].key), "yielding ranks nothing");
+            assert_eq!(handoff.len(), fine.len());
+        }
+    }
+    assert!(!gpu.resident.contains_key(&coarse[0].key));
+}
+
+/// Near water is drawn whole until its column has changed hands, so far water waits for it both
+/// ways instead of doubling it.
+#[test]
+fn far_water_waits_while_near_water_is_drawn() {
+    let (device, queue) = device(4);
+    let mut gpu = FarTerrainGpu::new(&device);
+    let tile = wet([TileKey {
+        level: 1,
+        x: 0,
+        z: 0,
+    }]);
+    populate(&mut gpu, &device, &queue, &tile);
+    let mut columns = tile[0].key.columns();
+    let (changing, settled) = (columns.next().unwrap(), columns.next().unwrap());
+    for direction in [HANDOFF_NEAR, HANDOFF_FAR] {
+        for step in 0..HANDOFF_STEPS {
+            let packed = direction << HANDOFF_DIRECTION_SHIFT | step;
+            gpu.publish_handoffs(
+                &device,
+                &queue,
+                std::iter::once((changing, packed)),
+                at(step),
+            );
+            let resident = &gpu.resident[&tile[0].key];
+            for sample in 0..HANDOFF_STEPS {
+                assert!(!draws(code(resident, changing), sample).1);
+                assert!(draws(code(resident, settled), sample).1);
+            }
+        }
+    }
+    gpu.publish_handoffs(&device, &queue, std::iter::empty(), at(HANDOFF_STEPS));
+    assert!(draws(code(&gpu.resident[&tile[0].key], changing), 0).1);
 }
 
 /// Reselecting the predecessor mid-fade commits nothing that leaves a sample uncovered.
@@ -423,21 +518,36 @@ fn depth_ranks_move_a_bounded_number_of_blocks_at_every_distance() {
     );
 }
 
-/// Only the transition pipeline replaces fragment depth, so settled frames keep early depth.
+/// Only the transition pipeline replaces fragment depth, so settled frames keep early depth, and
+/// blended surfaces test against solid depth without hiding what is behind them.
 #[test]
-fn settled_pipeline_writes_no_fragment_depth() {
+fn pipelines_write_only_the_depth_they_need() {
     let (device, _) = device(4);
     let gpu = FarTerrainGpu::new(&device);
     let source = crate::shader_source::standalone(include_str!("../far_terrain.wesl"), &[]);
     let module = naga::front::wgsl::parse_str(&source).expect("far terrain shader parses");
-    for fading in [false, true] {
+    for pass in [
+        FarPass::Steady,
+        FarPass::Fading,
+        FarPass::Translucent { gamma: false },
+        FarPass::Translucent { gamma: true },
+    ] {
         let descriptor = pipeline_descriptor(
             gpu.layout.clone(),
             render_scene::SCENE_COLOR_FORMAT,
             1,
-            fading,
+            pass,
         );
-        let name = descriptor.fragment.unwrap().entry_point.unwrap();
+        let fragment = descriptor.fragment.unwrap();
+        let blends = matches!(pass, FarPass::Translucent { .. });
+        assert_eq!(
+            fragment.targets[0].as_ref().unwrap().blend.is_some(),
+            blends
+        );
+        let depth = descriptor.depth_stencil.unwrap();
+        assert_eq!(depth.depth_write_enabled, Some(!blends), "{pass:?}");
+        assert_eq!(depth.depth_compare, Some(CompareFunction::GreaterEqual));
+        let name = fragment.entry_point.unwrap();
         let entry = module
             .entry_points
             .iter()
@@ -456,6 +566,6 @@ fn settled_pipeline_writes_no_fragment_depth() {
                 naga::TypeInner::Struct { members, .. }
                     if members.iter().any(|member| is_depth(member.binding.as_ref()))
             );
-        assert_eq!(writes_depth, fading);
+        assert_eq!(writes_depth, pass == FarPass::Fading);
     }
 }

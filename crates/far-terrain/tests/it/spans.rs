@@ -9,7 +9,7 @@ use far_terrain::{
 use world::{LightChannel, SubChunkLight};
 
 use crate::fixture::{
-    AIR, GRASS, LEAVES, SAND, SAND_RGB, TORCH, TORCH_EMISSION, WATER, WATER_FILTER, column,
+    AIR, GRASS, ICE, LEAVES, SAND, SAND_RGB, TORCH, TORCH_EMISSION, WATER, WATER_FILTER, column,
     context, material_id, palette, repacked_context, section, surface,
 };
 
@@ -98,6 +98,30 @@ fn water_and_its_floor_are_separate_spans() {
     };
     let floor = solid(0, 1, SAND, SpanLight::new(15 - 3 * WATER_FILTER, 0));
     assert_eq!(summary.spans(3, 3), [water, floor]);
+}
+
+/// Ice is its own span too, so what it stands on is not drawn through as well.
+#[test]
+fn blended_blocks_are_separate_spans() {
+    let pond = section(|x, y, _| match y {
+        0..=1 => [SAND, AIR],
+        2..=3 if x < 8 => [WATER, AIR],
+        2..=3 => [SAND, AIR],
+        4 => [ICE, AIR],
+        _ => [AIR, AIR],
+    });
+    let summary = summarise_column(&context(), &column([(0, pond)]));
+    let ice = ColumnSpan {
+        kind: SpanKind::Translucent,
+        ..solid(4, 4, ICE, OPEN_SKY)
+    };
+    let water = ColumnSpan {
+        kind: SpanKind::Water,
+        ..solid(2, 3, WATER, OPEN_SKY)
+    };
+    let floor = solid(0, 1, SAND, SpanLight::new(15 - 2 * WATER_FILTER, 0));
+    assert_eq!(summary.spans(3, 3), [ice, water, floor]);
+    assert_eq!(summary.spans(9, 3), [ice, solid(0, 3, SAND, OPEN_SKY)]);
 }
 
 /// A cell with more spans than fit keeps the visible top, the ones under it and the deepest.

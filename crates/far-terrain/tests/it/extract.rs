@@ -2,8 +2,8 @@ use far_terrain::{SurfaceColumn, SurfaceContext, summarise_column};
 
 use crate::fixture::{
     AIR, CAPPED, FLOWER, FOLIAGE_TINT, GRASS, GRASS_TINT, LEAF_RGB, LEAVES, NUB, SAND, SAND_RGB,
-    SEASONAL_LEAVES, SEASONAL_MATERIAL, SLAB, TORCH, WATER, column, context, section, surface,
-    tints,
+    SEASONAL_LEAVES, SEASONAL_MATERIAL, SLAB, TORCH, WATER, WATER_RGB, WATER_TINT, column, context,
+    section, surface, tints,
 };
 
 fn srgb(linear: f32) -> f32 {
@@ -28,7 +28,7 @@ fn grass_top_is_tinted_and_plants_above_are_seen_through() {
     let summary = surface(&context(), &column([(4, ground)]));
     let cell = summary.cell(5, 9)[0];
     assert_eq!(cell.height, 4 * 16 + 4);
-    assert_eq!(cell.water_depth, 0);
+    assert!(summary.translucent(5, 9).is_empty());
     assert_eq!(cell.rgb, tinted([255; 3], GRASS_TINT));
 }
 
@@ -40,8 +40,9 @@ fn leaves_average_only_their_opaque_texels() {
     assert_eq!(summary.cell(0, 0)[0].rgb, tinted(LEAF_RGB, FOLIAGE_TINT));
 }
 
+/// Water is tinted by its biome and stands clear over its floor, which keeps its own colour.
 #[test]
-fn water_records_its_depth_and_blends_toward_the_floor() {
+fn water_and_its_floor_are_drawn_apart() {
     let lake = section(|_, y, _| match y {
         0..=4 => [SAND, AIR],
         5..=7 => [WATER, AIR],
@@ -49,12 +50,17 @@ fn water_records_its_depth_and_blends_toward_the_floor() {
     });
     let open = section(|_, _, _| [WATER, AIR]);
     let summary = surface(&context(), &column([(0, lake), (-1, open)]));
-    let shallow = summary.cell(3, 3)[0];
-    assert_eq!((shallow.height, shallow.water_depth), (8, 3));
-    assert_ne!(shallow.rgb, SAND_RGB);
-
-    let deep = surface(&context(), &column([(0, section(|_, _, _| [WATER, AIR]))]));
-    assert_eq!(deep.cell(0, 0)[0].water_depth, 16);
+    let [floor] = summary.cell(3, 3) else {
+        panic!("one floor");
+    };
+    assert_eq!((floor.height, floor.bottom, floor.rgb), (5, 0, SAND_RGB));
+    let [shallow, below] = summary.translucent(3, 3) else {
+        panic!("the lake and the water under its floor");
+    };
+    assert_eq!((shallow.height, shallow.bottom), (8, 5));
+    assert_eq!((below.height, below.bottom), (0, -16));
+    assert_eq!(shallow.rgb, tinted(WATER_RGB, WATER_TINT));
+    assert!(shallow.opacity < below.opacity);
 }
 
 #[test]
@@ -64,8 +70,10 @@ fn waterlogged_plants_read_as_water() {
         1 => [FLOWER, WATER],
         _ => [AIR, AIR],
     });
-    let cell = surface(&context(), &column([(0, pond)])).cell(15, 15)[0];
-    assert_eq!((cell.height, cell.water_depth), (2, 1));
+    let surface = surface(&context(), &column([(0, pond)]));
+    assert_eq!(surface.cell(15, 15)[0].height, 1);
+    let water = surface.translucent(15, 15)[0];
+    assert_eq!((water.height, water.bottom), (2, 1));
 }
 
 #[test]

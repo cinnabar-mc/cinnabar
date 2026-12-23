@@ -62,6 +62,9 @@ pub enum SpanKind {
     #[default]
     Solid,
     Water,
+    /// Blended blocks such as ice and stained glass. Columns stored before this kind existed keep
+    /// them as `Solid` until they are summarised again.
+    Translucent,
 }
 
 /// Sky and block light, each 0 to 15.
@@ -127,6 +130,7 @@ impl ColumnSpan {
         self.kind = match kind {
             0 => SpanKind::Solid,
             1 => SpanKind::Water,
+            2 => SpanKind::Translucent,
             _ => return Err(SummaryDecodeError::Spans),
         };
         Ok(())

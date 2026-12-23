@@ -7,3 +7,4 @@ mod spans;
 mod store;
 mod summary;
 mod tiles;
+mod translucent;

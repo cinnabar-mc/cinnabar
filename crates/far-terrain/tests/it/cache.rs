@@ -266,6 +266,25 @@ fn unknown_blocks_never_match() {
     }
 }
 
+/// Ice cached as solid ground, before translucent blocks had their own kind, is still the same ice.
+#[test]
+fn ice_matches_however_it_was_stored() {
+    let palette = SurfacePalette::default();
+    let ice = |kind| {
+        ColumnSummary::from_fn(|_, _| {
+            [ColumnSpan {
+                min_y: 60,
+                max_y: 63,
+                material: SANDSTONE,
+                kind,
+                ..ColumnSpan::default()
+            }]
+        })
+    };
+    let [solid, translucent] = [SpanKind::Solid, SpanKind::Translucent].map(ice);
+    assert_eq!(surface_similarity(&solid, &translucent, &palette), 1.0);
+}
+
 /// A few rebuilt blocks, and states that look the same within a step of colour rounding, still
 /// read as the same world.
 #[test]

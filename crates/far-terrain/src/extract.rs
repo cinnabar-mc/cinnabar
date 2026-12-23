@@ -1,4 +1,4 @@
-//! Finds each cell's solid and water spans in already-decoded column data.
+//! Finds each cell's solid, water and translucent spans in already-decoded column data.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -142,6 +142,12 @@ impl SurfaceContext {
                 if block.variant() & BLOCK_VISUAL_VARIANT_TOP_SNOW == 0 && !covers() =>
             {
                 None
+            }
+            _ if self
+                .colours
+                .is_translucent(self.colours.top_material(block)) =>
+            {
+                Some(SpanKind::Translucent)
             }
             _ => Some(SpanKind::Solid),
         };

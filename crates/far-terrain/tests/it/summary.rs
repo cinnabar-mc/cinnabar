@@ -44,6 +44,25 @@ pub fn hilly() -> ColumnSummary {
     })
 }
 
+/// A blended kind round-trips in the format that already stored solid ground and water, so
+/// columns cached before it stay readable.
+#[test]
+fn every_kind_of_span_shares_one_format() {
+    let hilly = hilly();
+    let icy = edited(&hilly, |span| {
+        if span.kind == SpanKind::Water {
+            span.kind = SpanKind::Translucent;
+        }
+    });
+    let [before, after] = [&hilly, &icy].map(|summary| {
+        let encoded = summary.encode();
+        assert_eq!(&ColumnSummary::decode(&encoded.bytes).unwrap(), summary);
+        encoded
+    });
+    assert_eq!(before.bytes[0], after.bytes[0]);
+    assert_ne!(before.hash, after.hash);
+}
+
 /// `summary` with the spans of its first cell passed through `edit`.
 pub fn edited(summary: &ColumnSummary, edit: impl Fn(&mut ColumnSpan)) -> ColumnSummary {
     ColumnSummary::from_fn(|x, z| {

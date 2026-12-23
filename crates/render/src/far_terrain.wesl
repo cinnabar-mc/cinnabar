@@ -31,7 +31,8 @@ struct VertexOutput {
     @location(5) @interpolate(flat) origin: vec2<i32>,
     @location(6) owner_block: vec2<f32>,
     @location(7) @interpolate(flat) coarse: u32,
-    // Zero for each cell's own colour, else one past the cell whose colour is taken.
+    // Zero for each cell's own colour, else one past the cell whose colour is taken; a
+    // translucent quad's names its cell and opacity instead.
     @location(8) @interpolate(flat) colour: u32,
 }
 
@@ -166,6 +167,64 @@ fn ordered_sample(pixel: vec2<u32>) -> u32 {
         + (((x >> 1u) ^ (y >> 1u)) & 1u) * 2u + ((y >> 1u) & 1u);
 }
 
+// Samples a tile's solid surfaces draw. A yielding tile stays whole under its successor.
+fn solid_samples(presentation: u32) -> u32 {
+    let samples = presentation & ((1u << FAR_TERRAIN_HANDOFF_DEPTH_SHIFT) - 1u);
+    return select(samples, FAR_TERRAIN_HANDOFF_STEPS, (presentation & FAR_TERRAIN_HANDOFF_YIELDS) != 0u);
+}
+
+// Whether a tile's translucent surfaces draw a sample. Blending shows every drawer, so each
+// sample has one: near terrain while it still draws, else the successor of a yielding tile in
+// the samples it has reached.
+fn draws_translucent(presentation: u32, sample: u32) -> bool {
+    if ((presentation & FAR_TERRAIN_HANDOFF_OVER_NEAR) != 0u) {
+        return false;
+    }
+    let samples = presentation & ((1u << FAR_TERRAIN_HANDOFF_DEPTH_SHIFT) - 1u);
+    return (sample < samples) != ((presentation & FAR_TERRAIN_HANDOFF_YIELDS) != 0u);
+}
+
+fn depth_rank(presentation: u32) -> u32 {
+    return (presentation & (FAR_TERRAIN_HANDOFF_YIELDS - 1u)) >> FAR_TERRAIN_HANDOFF_DEPTH_SHIFT;
+}
+
+// The cell a translucent quad takes its colour from.
+fn translucent_cell(code: u32) -> u32 {
+    return code & ((1u << FAR_TERRAIN_QUAD_TRANSLUCENT_CELL_BITS) - 1u);
+}
+
+fn translucent_opacity(code: u32) -> f32 {
+    let step = code >> FAR_TERRAIN_QUAD_TRANSLUCENT_CELL_BITS;
+    return f32(step + 1u) / f32(1u << FAR_TERRAIN_QUAD_OPACITY_BITS);
+}
+
+fn cell_at(index: u32) -> vec2<i32> {
+    return vec2<i32>(vec2(index % FAR_TERRAIN_TILE_CELLS, index / FAR_TERRAIN_TILE_CELLS));
+}
+
+fn drawn_cell(in: VertexOutput) -> vec2<i32> {
+    let last = i32(FAR_TERRAIN_TILE_CELLS) - 1;
+    return clamp(vec2<i32>(floor(in.cell)), vec2(0), vec2(last));
+}
+
+// Drops fragments near terrain covers, and reads the presentation of the cell drawn, whichever
+// cell's colour it takes.
+fn far_presentation(in: VertexOutput) -> u32 {
+    if (in.coarse != 0u) {
+        let block = in.origin + vec2<i32>(floor(in.owner_block));
+        if (near_column(vec2(block.x >> 4u, block.y >> 4u))) {
+            discard;
+        }
+    }
+    return u32(round(textureLoad(colours, drawn_cell(in), i32(in.layer), 0).a * 255.0));
+}
+
+// The gamma colour of a texel under the surface's light, shade and fog.
+fn far_colour(in: VertexOutput, texel: vec2<i32>) -> vec3<f32> {
+    let lit = textureLoad(colours, texel, i32(in.layer), 0).rgb * in.shade * in.light;
+    return actor_distance_fog(lit, in.offset, vec3(0.0));
+}
+
 struct Surface {
     colour: vec4<f32>,
     depth_rank: u32,
@@ -173,26 +232,12 @@ struct Surface {
 
 // Shared coverage and lighting for steady and transitioning pipeline variants.
 fn far_surface(in: VertexOutput) -> Surface {
-    if (in.coarse != 0u) {
-        let block = in.origin + vec2<i32>(floor(in.owner_block));
-        if (near_column(vec2(block.x >> 4u, block.y >> 4u))) {
-            discard;
-        }
-    }
-    let last = i32(FAR_TERRAIN_TILE_CELLS) - 1;
-    let cell = clamp(vec2<i32>(floor(in.cell)), vec2(0), vec2(last));
-    // Presentation belongs to the cell drawn, whichever cell's colour it takes.
-    let presentation = u32(round(textureLoad(colours, cell, i32(in.layer), 0).a * 255.0));
-    let opacity = presentation & ((1u << FAR_TERRAIN_HANDOFF_DEPTH_SHIFT) - 1u);
-    if (ordered_sample(vec2<u32>(in.position.xy)) >= opacity) {
+    let presentation = far_presentation(in);
+    if (ordered_sample(vec2<u32>(in.position.xy)) >= solid_samples(presentation)) {
         discard;
     }
-    let named = in.colour - 1u;
-    let named_cell = vec2<i32>(vec2(named % FAR_TERRAIN_TILE_CELLS, named / FAR_TERRAIN_TILE_CELLS));
-    let texel = select(named_cell, cell, in.colour == 0u);
-    let lit = textureLoad(colours, texel, i32(in.layer), 0).rgb * in.shade * in.light;
-    let fogged = actor_distance_fog(lit, in.offset, vec3(0.0));
-    return Surface(tint_to_linear(vec4(fogged, 1.0)), presentation >> FAR_TERRAIN_HANDOFF_DEPTH_SHIFT);
+    let texel = select(cell_at(in.colour - 1u), drawn_cell(in), in.colour == 0u);
+    return Surface(tint_to_linear(vec4(far_colour(in, texel), 1.0)), depth_rank(presentation));
 }
 
 @fragment
@@ -218,4 +263,24 @@ fn far_fragment_handoff(in: VertexOutput) -> HandoffOutput {
     let surface = far_surface(in);
     let blocks = f32(surface.depth_rank) * FAR_TERRAIN_HANDOFF_RANK_BLOCKS;
     return HandoffOutput(surface.colour, nearer_depth(in.position.z, view.clip_from_view[3].z, blocks));
+}
+
+// Water, ice and glass over the finished solid terrain, in gamma. Background and surface take
+// the same fog, so blending keeps it applied once.
+fn far_translucent(in: VertexOutput) -> vec4<f32> {
+    if (!draws_translucent(far_presentation(in), ordered_sample(vec2<u32>(in.position.xy)))) {
+        discard;
+    }
+    return vec4(far_colour(in, cell_at(translucent_cell(in.colour))), translucent_opacity(in.colour));
+}
+
+// Blends encoded colour, as near water does in ordinary views.
+@fragment
+fn far_fragment_translucent_gamma(in: VertexOutput) -> @location(0) vec4<f32> {
+    return far_translucent(in);
+}
+
+@fragment
+fn far_fragment_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
+    return tint_to_linear(far_translucent(in));
 }

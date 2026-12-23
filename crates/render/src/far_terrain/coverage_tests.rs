@@ -11,6 +11,7 @@ pub(super) fn meshes(keys: impl IntoIterator<Item = TileKey>) -> Vec<Arc<TileMes
                 key,
                 revision: index as u64 + 1,
                 quads: vec![[0, 64]].into_boxed_slice(),
+                translucent: 0,
                 colours: vec![100; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
                 min_y: 0,
                 max_y: 64,

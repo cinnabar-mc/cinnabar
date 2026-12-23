@@ -31,7 +31,8 @@ pub use identity::{NamespaceKey, ServerKey, WorldKey};
 pub use publication::{TerrainPublication, TerrainTarget};
 pub use quad::{
     FACE_DOWN, FACE_NEGATIVE_X, FACE_NEGATIVE_Z, FACE_POSITIVE_X, FACE_POSITIVE_Z, FACE_UP,
-    FarQuad, PackedQuad, QUAD_CELL_BITS, QUAD_FACE_BITS, QUAD_HEIGHT_BITS,
+    FarQuad, PackedQuad, QUAD_CELL_BITS, QUAD_FACE_BITS, QUAD_HEIGHT_BITS, QUAD_OPACITY_BITS,
+    QUAD_TRANSLUCENT_CELL_BITS, split_translucent_code,
 };
 pub use region::{
     REGION_SIDE, RegionDecodeError, RegionPos, decode_region, encode_region, region_index,
@@ -42,7 +43,8 @@ pub use config::FarTerrainConfig;
 pub use extract::{ColumnSnapshot, SurfaceContext, SurfaceScan, summarise_column};
 pub use handoff::{
     HANDOFF_DEPTH_SHIFT, HANDOFF_DIRECTION_SHIFT, HANDOFF_DURATION, HANDOFF_FAR, HANDOFF_NEAR,
-    HANDOFF_RANK_BLOCKS, HANDOFF_STEPS, Handoff, TerrainHandoffs,
+    HANDOFF_OVER_NEAR, HANDOFF_RANK_BLOCKS, HANDOFF_STEPS, HANDOFF_YIELDS, Handoff,
+    TerrainHandoffs,
 };
 pub use store::{Admission, ColumnPos, SummaryStore, Versioned};
 pub use summary::{
