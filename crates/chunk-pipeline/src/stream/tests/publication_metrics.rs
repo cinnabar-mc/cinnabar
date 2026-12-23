@@ -14,23 +14,26 @@ fn render_publication_retry_and_eviction_preserve_diagnostic_identity_summary() 
     let key = SubChunkKey::new(0, 1, 2, 3);
     let source = uniform_sub_chunk(50_000);
     let mesh = mesh_sub_chunk(
-        &stream.classifier,
+        &stream.mesh_inputs.classifier,
         stream.runtime_assets(),
         stream.network_id_mode(),
         &Neighbourhood::empty(),
         &source,
     );
-    stream.mesh_changes.push(super::WorldMeshChange::Upsert {
-        output_permit: None,
-        key,
-        mesh,
-        biome: PackedBiomeRecord::fallback(),
-        tint_identity: stream.biome_tint_identity(),
-        generation: 1,
-        dirty_since: Instant::now(),
-        urgent: false,
-        permit: None,
-    });
+    stream
+        .mesh
+        .mesh_changes
+        .push(super::WorldMeshChange::Upsert {
+            output_permit: None,
+            key,
+            mesh,
+            biome: PackedBiomeRecord::fallback(),
+            tint_identity: stream.biome_tint_identity(),
+            generation: 1,
+            dirty_since: Instant::now(),
+            urgent: false,
+            permit: None,
+        });
 
     let blocked = stream.pop_mesh_change().unwrap();
     stream.retry_mesh_change_front(blocked).unwrap();
@@ -42,13 +45,16 @@ fn render_publication_retry_and_eviction_preserve_diagnostic_identity_summary() 
         &[::meshing::DiagnosticGeometryCount::new(None, 50_000, 96)]
     );
 
-    stream.mesh_changes.push(super::WorldMeshChange::Remove {
-        key,
-        generation: 2,
-        dirty_since: Instant::now(),
-        urgent: false,
-        permit: None,
-    });
+    stream
+        .mesh
+        .mesh_changes
+        .push(super::WorldMeshChange::Remove {
+            key,
+            generation: 2,
+            dirty_since: Instant::now(),
+            urgent: false,
+            permit: None,
+        });
     assert!(matches!(
         stream.pop_mesh_change(),
         Some(super::WorldMeshChange::Remove { key: removed, .. }) if removed == key
@@ -82,8 +88,8 @@ fn remesh_latency_closes_only_when_the_exact_generation_is_applied() {
         .unwrap();
     let source = stream.authority.terrain().sub_chunk(key).unwrap();
     let dirty_since = Instant::now();
-    let generation = stream.revisions.mark_dirty(key, dirty_since);
-    stream.resident.insert(key);
+    let generation = stream.mesh.revisions.mark_dirty(key, dirty_since);
+    stream.residency.resident.insert(key);
     assert_eq!(stream.unacknowledged_mesh_count(), 1);
     assert!(!stream.is_mesh_clean(key));
     stream
@@ -92,9 +98,9 @@ fn remesh_latency_closes_only_when_the_exact_generation_is_applied() {
         .insert(key.chunk(), BTreeMap::from([(key.y, Default::default())]));
     assert_eq!(stream.outstanding_sub_chunk_count(), 1);
     stream.requests.requested.clear();
-    stream.mesh_jobs.in_flight.insert(key, generation);
+    stream.mesh.mesh_jobs.in_flight.insert(key, generation);
     let mesh = mesh_sub_chunk(
-        &stream.classifier,
+        &stream.mesh_inputs.classifier,
         stream.runtime_assets(),
         stream.network_id_mode(),
         &Neighbourhood::empty(),
@@ -141,14 +147,14 @@ fn remesh_latency_closes_only_when_the_exact_generation_is_applied() {
 
     stream.acknowledge_mesh_upload(key, generation + 1, dirty_since, applied_at);
     assert_eq!(stream.stats().max_remesh_latency, std::time::Duration::ZERO);
-    assert!(stream.revisions.is_current(key, generation));
+    assert!(stream.mesh.revisions.is_current(key, generation));
 
     stream.acknowledge_mesh_upload(key, generation, dirty_since, applied_at);
     assert_eq!(
         stream.stats().max_remesh_latency,
         std::time::Duration::from_millis(75)
     );
-    assert!(!stream.revisions.is_current(key, generation));
+    assert!(!stream.mesh.revisions.is_current(key, generation));
     assert_eq!(stream.unacknowledged_mesh_count(), 0);
     assert!(stream.is_mesh_clean(key));
 }
@@ -252,8 +258,8 @@ fn mesh_ack_diagnostic_retains_latest_timestamp_when_acks_arrive_out_of_order() 
     let started = Instant::now();
     let newer_key = SubChunkKey::new(0, 0, 0, 0);
     let older_key = SubChunkKey::new(0, 0, 1, 0);
-    let newer_generation = stream.revisions.mark_dirty(newer_key, started);
-    let older_generation = stream.revisions.mark_dirty(older_key, started);
+    let newer_generation = stream.mesh.revisions.mark_dirty(newer_key, started);
+    let older_generation = stream.mesh.revisions.mark_dirty(older_key, started);
     let newest = started + std::time::Duration::from_millis(100);
     let older = started + std::time::Duration::from_millis(50);
 

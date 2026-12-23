@@ -332,7 +332,7 @@ fn a_refused_grouped_reply_queues_one_retry_per_column() {
     assert!(stream.requests.deferred_retries.is_empty());
     assert!(stream.requests.recoveries.is_empty());
     assert!(stream.requests.collision_failures.is_empty());
-    assert!(stream.known_air.is_empty());
+    assert!(stream.residency.known_air.is_empty());
     assert_eq!(stream.outstanding_sub_chunk_count(), requested.len());
     let stats = stream.stats();
     assert_eq!(stats.sub_chunk_retries_scheduled, requested.len() as u64);
@@ -515,9 +515,9 @@ fn packet_splits_preserve_distant_columns_and_retire_other_dimensions() {
     assert_eq!(stream.outstanding_sub_chunk_count(), 4);
     assert_eq!(stream.pending_request_count(), 0);
     assert!(!stream.requests.requested.contains_key(&other_dimension));
-    assert!(stream.loaded_columns.is_empty());
-    assert!(stream.known_air.is_empty());
-    assert!(stream.resident.is_empty());
+    assert!(stream.residency.loaded_columns.is_empty());
+    assert!(stream.residency.known_air.is_empty());
+    assert!(stream.residency.resident.is_empty());
     assert!(stream.requests.recoveries.is_empty());
     assert!(!stream.requests.unencodable.contains_key(&near));
     assert!(!stream.requests.unencodable.contains_key(&far));
@@ -539,11 +539,11 @@ fn recentered_partial_replies_leave_the_missing_height_pending() {
     apply_sub_chunk_result(&mut stream, answered, super::PreparedSubChunkResult::AllAir);
 
     assert_eq!(stream.outstanding_sub_chunk_count(), 1);
-    assert!(!stream.loaded_columns.contains(&chunk));
+    assert!(!stream.residency.loaded_columns.contains(&chunk));
     assert!(!stream.authority.terrain().is_chunk_loaded(chunk));
     assert!(!stream.authority.terrain().is_sub_chunk_loaded(missing));
     assert!(stream.authority.terrain().is_sub_chunk_loaded(answered));
-    assert!(!stream.known_air.contains(&missing));
+    assert!(!stream.residency.known_air.contains(&missing));
     assert!(stream.requests.recoveries.is_empty());
     assert_eq!(stream.requests.deadlines.len(), 1);
     assert_eq!(stream.requests.deadlines.first().unwrap().1, missing);
@@ -556,7 +556,7 @@ fn recentered_partial_replies_leave_the_missing_height_pending() {
         batch.receipt.members[0].demand
     );
     apply_sub_chunk_result(&mut stream, missing, super::PreparedSubChunkResult::AllAir);
-    assert!(stream.loaded_columns.contains(&chunk));
+    assert!(stream.residency.loaded_columns.contains(&chunk));
     assert!(stream.authority.terrain().is_chunk_loaded(chunk));
 }
 
@@ -579,13 +579,13 @@ fn recentered_recovery_does_not_complete_an_unanswered_height() {
 
     assert!(stream.requests.recoveries.is_empty());
     assert_eq!(stream.outstanding_sub_chunk_count(), 1);
-    assert!(!stream.loaded_columns.contains(&chunk));
+    assert!(!stream.residency.loaded_columns.contains(&chunk));
     assert!(!stream.authority.terrain().is_chunk_loaded(chunk));
     assert!(!stream.authority.terrain().is_sub_chunk_loaded(missing));
     assert!(stream.authority.terrain().is_sub_chunk_loaded(answered));
 
     apply_sub_chunk_result(&mut stream, missing, super::PreparedSubChunkResult::AllAir);
-    assert!(stream.loaded_columns.contains(&chunk));
+    assert!(stream.residency.loaded_columns.contains(&chunk));
     assert!(stream.authority.terrain().is_chunk_loaded(chunk));
 }
 

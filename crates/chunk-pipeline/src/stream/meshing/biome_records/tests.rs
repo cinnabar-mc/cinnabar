@@ -72,7 +72,7 @@ fn pack_reload_and_dimension_change_replace_cache_namespaces() {
     let sources = std::array::from_fn(|_| Some(storage(7)));
     let first = old.record(&sources);
     stream.reload_resource_assets(Arc::new(RuntimeAssets::diagnostic()));
-    assert!(stream.biome_records.is_none());
+    assert!(stream.mesh_inputs.biome_records.is_none());
     let after_reload = stream.biome_record_cache(0);
     assert!(!Arc::ptr_eq(&old, &after_reload));
     assert_ne!(
@@ -89,7 +89,7 @@ fn pack_reload_and_dimension_change_replace_cache_namespaces() {
             }),
         )
         .unwrap();
-    assert!(stream.biome_records.is_none());
+    assert!(stream.mesh_inputs.biome_records.is_none());
     let destination = stream.biome_record_cache(1);
     assert!(!Arc::ptr_eq(&after_reload, &destination));
     // A late old worker can only insert into the old namespace.

@@ -39,7 +39,7 @@ fn inline_only_server_reaches_an_exact_required_cohort() {
     stream.submit(2, inline_air_event(-1)).unwrap();
     stream.submit(3, inline_air_event(0)).unwrap();
     stream.submit(4, inline_air_event(1)).unwrap();
-    assert_eq!(stream.pending_decode.len(), 3);
+    assert_eq!(stream.decode.pending_decode.len(), 3);
 
     complete_pending_decode_jobs(&mut stream);
 
@@ -157,7 +157,7 @@ fn malformed_inline_payload_joins_the_required_cohort_after_decode() {
     assert!(!stream.required_columns().contains(&key));
     complete_pending_decode_jobs(&mut stream);
     assert!(stream.required_columns().contains(&key));
-    assert!(stream.loaded_columns.contains(&key));
+    assert!(stream.residency.loaded_columns.contains(&key));
     assert!(stream.take_fatal_error().is_none());
 }
 

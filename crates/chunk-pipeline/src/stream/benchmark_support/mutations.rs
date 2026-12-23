@@ -25,7 +25,7 @@ impl MutationBurstFixture {
                 .commit_sub_chunk(key, section.clone())
                 .unwrap();
             initial_sections.insert(key, stream.authority.terrain().sub_chunk(key).unwrap());
-            stream.resident.insert(key);
+            stream.residency.resident.insert(key);
             stream.lighting.block_generations.insert(key, generation);
             stream
                 .lighting
@@ -50,16 +50,16 @@ impl MutationBurstFixture {
                 "resident fixture light must be current"
             );
         }
-        stream.polling = true;
-        stream.poll_heavy_guarantee = false;
-        stream.poll_deadline = Some(Instant::now());
+        stream.budget.polling = true;
+        stream.budget.poll_heavy_guarantee = false;
+        stream.budget.poll_deadline = Some(Instant::now());
         let last_sequence = packets.len() as u64;
         for (index, packet) in packets.into_iter().enumerate() {
             stream
                 .submit(index as u64 + 1, WorldEvent::SyncedBlockUpdates(packet))
                 .unwrap();
         }
-        stream.poll_deadline = None;
+        stream.budget.poll_deadline = None;
         Self {
             stream,
             last_sequence,
@@ -73,13 +73,14 @@ impl MutationBurstFixture {
         let mut jobs = 0;
         loop {
             self.stream.apply_ready();
-            let Some(QueuedDecodeJob { queued_at, job }) = self.stream.pending_decode.pop_front()
+            let Some(QueuedDecodeJob { queued_at, job }) =
+                self.stream.decode.pending_decode.pop_front()
             else {
                 assert_eq!(self.stream.committed_sequence(), self.last_sequence);
                 self.assert_changed_sections();
                 for &key in self.initial_sections.keys() {
                     assert!(
-                        self.stream.revisions.dirty(key).is_some(),
+                        self.stream.mesh.revisions.dirty(key).is_some(),
                         "changed section must need a mesh"
                     );
                 }
@@ -92,7 +93,7 @@ impl MutationBurstFixture {
 
     /// Drains the burst through the worker pool, including light, mesh and upload acknowledgment.
     pub fn drain_async(&mut self, camera: [f32; 3]) -> WorldStreamStats {
-        self.stream.polling = false;
+        self.stream.budget.polling = false;
         let started = Instant::now();
         loop {
             self.stream.poll(camera, 64);
@@ -122,7 +123,7 @@ impl MutationBurstFixture {
                 assert!(stages.mesh_uploads_acknowledged >= self.initial_sections.len() as u64);
                 for key in self.initial_sections.keys() {
                     assert!(
-                        self.stream.applied_mesh_generations.contains_key(key),
+                        self.stream.mesh.applied_mesh_generations.contains_key(key),
                         "changed section must be uploaded"
                     );
                 }

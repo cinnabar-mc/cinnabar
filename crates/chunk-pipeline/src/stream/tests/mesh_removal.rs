@@ -20,7 +20,7 @@ fn polling_removals_does_not_require_geometry_credits() {
         stream.mark_dirty_exact_with_priority(key, Instant::now(), urgent);
 
         if urgent {
-            stream.urgent_work_due = true;
+            stream.budget.urgent_work_due = true;
             stream.dispatch_urgent_work();
         } else {
             stream.poll([0.0; 3], 0);
@@ -48,6 +48,7 @@ fn mesh_removals_are_not_blocked_by_a_full_worker_window() {
     stream.mark_dirty_exact(removed, Instant::now());
     for index in 0..super::WORK_RESULT_CAPACITY {
         stream
+            .mesh
             .mesh_jobs
             .in_flight
             .insert(SubChunkKey::new(7, index as i32, 0, 0), index as u64 + 1);
@@ -135,7 +136,7 @@ fn removal_heavy_mesh_work_prioritizes_real_meshes_and_respects_poll_budget() {
         .authority
         .commit_level_chunk(real.chunk(), decoded)
         .unwrap();
-    stream.resident.insert(real);
+    stream.residency.resident.insert(real);
     let block_generation = 7;
     let light_revision = 11;
     stream
@@ -173,12 +174,13 @@ fn removal_heavy_mesh_work_prioritizes_real_meshes_and_respects_poll_budget() {
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 2), 1);
     assert_eq!(
-        stream.mesh_jobs.in_flight.get(&real).copied(),
+        stream.mesh.mesh_jobs.in_flight.get(&real).copied(),
         Some(real_revision)
     );
     assert!(stream.pending_mesh_change_count() <= 2);
     assert_eq!(
         stream
+            .mesh
             .mesh_jobs
             .pending
             .keys()
@@ -220,13 +222,13 @@ fn final_block_removal_latency_waits_for_exact_applied_acknowledgement() {
         .unwrap();
     let dirty_since = Instant::now();
     stream.mark_dirty_exact(key, dirty_since);
-    let generation = stream.revisions.dirty(key).unwrap().revision;
+    let generation = stream.mesh.revisions.dirty(key).unwrap().revision;
 
     stream.dispatch_mesh_jobs([0.0; 3], 1);
 
     assert_eq!(stream.stats().max_remesh_latency, std::time::Duration::ZERO);
     assert!(
-        stream.revisions.is_current(key, generation),
+        stream.mesh.revisions.is_current(key, generation),
         "queued removal must retain its dirty revision until render application"
     );
     let change = stream.pop_mesh_change().unwrap();
@@ -265,12 +267,12 @@ fn evicted_removal_acks_leave_no_applied_generation_behind() {
     let now = Instant::now();
     let resident = SubChunkKey::new(0, 0, 0, 0);
     let evicted = SubChunkKey::new(0, 40, 0, 0);
-    stream.resident.insert(resident);
+    stream.residency.resident.insert(resident);
     for key in [resident, evicted] {
         let generation = stream.mark_dirty_exact(key, now);
         stream.acknowledge_mesh_upload(key, generation, now, now);
     }
-    assert!(stream.applied_mesh_generations.contains_key(&resident));
-    assert!(!stream.applied_mesh_generations.contains_key(&evicted));
-    assert_eq!(stream.applied_mesh_generations.len(), 1);
+    assert!(stream.mesh.applied_mesh_generations.contains_key(&resident));
+    assert!(!stream.mesh.applied_mesh_generations.contains_key(&evicted));
+    assert_eq!(stream.mesh.applied_mesh_generations.len(), 1);
 }

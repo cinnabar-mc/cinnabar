@@ -27,13 +27,20 @@ fn limited_requests_track_omitted_upper_air_and_replace_the_column_atomically() 
     assert_eq!(requests[0].position_count(), 1);
     assert!(
         !stream
+            .residency
             .known_air
             .contains(&SubChunkKey::from_chunk(chunk, -4))
     );
     for y in -3..=19 {
         let key = SubChunkKey::from_chunk(chunk, y);
-        assert!(stream.resident.contains(&key), "missing resident air y={y}");
-        assert!(stream.known_air.contains(&key), "missing known air y={y}");
+        assert!(
+            stream.residency.resident.contains(&key),
+            "missing resident air y={y}"
+        );
+        assert!(
+            stream.residency.known_air.contains(&key),
+            "missing known air y={y}"
+        );
         assert!(
             stream.lighting.jobs.pending.contains_key(&key),
             "unscheduled light y={y}"
@@ -48,10 +55,11 @@ fn limited_requests_track_omitted_upper_air_and_replace_the_column_atomically() 
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
     assert!(stream.take_requests().is_empty());
-    assert!(stream.loaded_columns.contains(&chunk));
+    assert!(stream.residency.loaded_columns.contains(&chunk));
     for y in -4..=19 {
         assert!(
             stream
+                .residency
                 .known_air
                 .contains(&SubChunkKey::from_chunk(chunk, y)),
             "empty replacement lost authoritative air y={y}"
@@ -67,12 +75,13 @@ fn limited_requests_track_omitted_upper_air_and_replace_the_column_atomically() 
     complete_pending_decode_jobs(&mut stream);
     assert_eq!(stream.take_requests().len(), 1);
     let requested = SubChunkKey::from_chunk(chunk, -4);
-    assert!(!stream.resident.contains(&requested));
-    assert!(!stream.known_air.contains(&requested));
+    assert!(!stream.residency.resident.contains(&requested));
+    assert!(!stream.residency.known_air.contains(&requested));
     assert!(stream.requests.is_expected(requested));
     for y in -3..=19 {
         assert!(
             stream
+                .residency
                 .known_air
                 .contains(&SubChunkKey::from_chunk(chunk, y)),
             "filled replacement lost implicit upper air y={y}"
@@ -171,13 +180,13 @@ fn newer_subchunk_is_validated_after_fifo_blocked_dimension_change_commits() {
         )
         .unwrap();
 
-    assert_eq!(stream.pending_decode.len(), 3);
+    assert_eq!(stream.decode.pending_decode.len(), 3);
     complete_pending_decode_jobs(&mut stream);
 
     let key = SubChunkKey::new(1, 100, 0, 0);
     assert_eq!(stream.current_dimension(), 1);
-    assert!(stream.known_air.contains(&key));
-    assert!(stream.loaded_columns.contains(&key.chunk()));
+    assert!(stream.residency.known_air.contains(&key));
+    assert!(stream.residency.loaded_columns.contains(&key.chunk()));
 }
 
 #[test]
@@ -323,9 +332,9 @@ fn one_dispatch_drains_the_entire_bounded_heavy_admission_window() {
 
     stream.dispatch_decode_jobs();
 
-    assert!(stream.pending_decode.is_empty());
+    assert!(stream.decode.pending_decode.is_empty());
     assert_eq!(
-        stream.in_flight_decode_jobs,
+        stream.decode.in_flight_decode_jobs,
         super::MAX_ADMITTED_HEAVY_EVENTS
     );
 }
@@ -375,7 +384,7 @@ fn eviction_purges_unsent_requests_and_late_subchunks_cannot_resurrect_the_colum
         .unwrap();
     assert_eq!(stream.stats().queued_decode_jobs, 1);
     complete_pending_decode_jobs(&mut stream);
-    assert!(!stream.resident.contains(&key));
+    assert!(!stream.residency.resident.contains(&key));
     assert!(stream.authority.terrain().sub_chunk(key).is_none());
 }
 
@@ -421,9 +430,9 @@ fn valid_late_inactive_subchunk_reply_records_stale_without_world_side_effects()
     assert!(!stream.column_is_active(chunk));
     assert!(stream.authority.terrain().sub_chunk(key).is_none());
 
-    let resident_before = stream.resident.clone();
-    let known_air_before = stream.known_air.clone();
-    let loaded_columns_before = stream.loaded_columns.clone();
+    let resident_before = stream.residency.resident.clone();
+    let known_air_before = stream.residency.known_air.clone();
+    let loaded_columns_before = stream.residency.loaded_columns.clone();
     let requested_sub_chunks_before = stream.requests.requested.clone();
     let sub_chunk_deadlines_before = stream.requests.deadlines.clone();
     let deferred_retries_before = stream.requests.deferred_retries.clone();
@@ -433,9 +442,9 @@ fn valid_late_inactive_subchunk_reply_records_stale_without_world_side_effects()
     apply_sub_chunk_result(&mut stream, key, super::PreparedSubChunkResult::AllAir);
 
     assert!(stream.authority.terrain().sub_chunk(key).is_none());
-    assert_eq!(stream.resident, resident_before);
-    assert_eq!(stream.known_air, known_air_before);
-    assert_eq!(stream.loaded_columns, loaded_columns_before);
+    assert_eq!(stream.residency.resident, resident_before);
+    assert_eq!(stream.residency.known_air, known_air_before);
+    assert_eq!(stream.residency.loaded_columns, loaded_columns_before);
     assert_eq!(stream.requests.requested, requested_sub_chunks_before);
     assert_eq!(stream.requests.deadlines, sub_chunk_deadlines_before);
     assert_eq!(stream.requests.deferred_retries, deferred_retries_before);
@@ -470,7 +479,10 @@ fn old_dimension_and_out_of_radius_chunks_are_rejected_and_radii_are_clamped() {
             }),
         )
         .unwrap();
-    assert_eq!(stream.chunk_radius, Some(super::MAX_VIEW_RADIUS_CHUNKS));
+    assert_eq!(
+        stream.retention.chunk_radius,
+        Some(super::MAX_VIEW_RADIUS_CHUNKS)
+    );
     assert_eq!(
         stream.publisher.radius_chunks,
         Some(super::MAX_VIEW_RADIUS_CHUNKS)
@@ -566,8 +578,8 @@ fn subchunk_admission_requires_the_exact_expected_dimension_column_and_y() {
     complete_pending_decode_jobs(&mut stream);
     assert_eq!(stream.stats().queued_decode_jobs, 0);
     let implicit_air = SubChunkKey::new(0, 0, -3, 0);
-    assert!(stream.resident.contains(&implicit_air));
-    assert!(stream.known_air.contains(&implicit_air));
+    assert!(stream.residency.resident.contains(&implicit_air));
+    assert!(stream.residency.known_air.contains(&implicit_air));
     assert!(stream.authority.terrain().sub_chunk(implicit_air).is_none());
     assert_eq!(
         stream.requests.requested[&ChunkKey::new(0, 0, 0)]

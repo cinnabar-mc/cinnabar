@@ -11,9 +11,9 @@ fn clock_daylight_and_weather_commit_in_fifo_order_without_dirtying_world_meshes
         air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
         block_network_ids_are_hashes: false,
     });
-    let pending_mesh_count = stream.mesh_jobs.pending.len();
-    let mesh_change_count = stream.mesh_changes.len();
-    let connectivity_generation = stream.connectivity_generation;
+    let pending_mesh_count = stream.mesh.mesh_jobs.pending.len();
+    let mesh_change_count = stream.mesh.mesh_changes.len();
+    let connectivity_generation = stream.residency.connectivity_generation;
 
     stream
         .submit(1, WorldEvent::SetTime(SetTimeEvent { time: i32::MIN }))
@@ -87,9 +87,12 @@ fn clock_daylight_and_weather_commit_in_fifo_order_without_dirtying_world_meshes
             event: protocol::UiEvent::GameRules { .. },
         }
     )));
-    assert_eq!(stream.mesh_jobs.pending.len(), pending_mesh_count);
-    assert_eq!(stream.mesh_changes.len(), mesh_change_count);
-    assert_eq!(stream.connectivity_generation, connectivity_generation);
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), pending_mesh_count);
+    assert_eq!(stream.mesh.mesh_changes.len(), mesh_change_count);
+    assert_eq!(
+        stream.residency.connectivity_generation,
+        connectivity_generation
+    );
 }
 
 #[test]

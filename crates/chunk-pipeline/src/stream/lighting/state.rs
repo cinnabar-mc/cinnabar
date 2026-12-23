@@ -192,7 +192,7 @@ impl WorldStream {
         mutation: &PreparedSubChunkMutation,
     ) -> bool {
         client_world::ingestion::mutation_changes_light(
-            self.classifier.air_network_id(),
+            self.mesh_inputs.classifier.air_network_id(),
             self.authority.runtime_assets(),
             self.authority.network_id_mode(),
             previous,
@@ -236,13 +236,13 @@ impl WorldStream {
             })
             .filter(|(_, cells)| cells.len() <= MAX_SEEDED_LIGHT_CELLS);
         for key in &sources {
-            if self.resident.contains(key) {
+            if self.residency.resident.contains(key) {
                 self.lighting.next_block_generation =
                     self.lighting.next_block_generation.wrapping_add(1).max(1);
                 self.lighting
                     .block_generations
                     .insert(*key, self.lighting.next_block_generation);
-                let expected_kind = if self.known_air.contains(key) {
+                let expected_kind = if self.residency.known_air.contains(key) {
                     LightSubChunkKind::KnownAir
                 } else if self.authority.terrain().sub_chunk(*key).is_some() {
                     LightSubChunkKind::Resident
@@ -286,7 +286,7 @@ impl WorldStream {
                     ])
                 })
             })
-            .filter(|key| self.resident.contains(key))
+            .filter(|key| self.residency.resident.contains(key))
             .filter(|key| !self.air_fixed_point_survives_sources(*key, &sources))
             .collect::<BTreeSet<_>>();
         for dependent in dependents {
@@ -322,7 +322,9 @@ impl WorldStream {
         if !self.wants_light(key.chunk()) {
             return None;
         }
-        if !self.resident.contains(&key) || !self.lighting.block_generations.contains_key(&key) {
+        if !self.residency.resident.contains(&key)
+            || !self.lighting.block_generations.contains_key(&key)
+        {
             return None;
         }
         self.lighting.failures.remove(&key);
@@ -382,10 +384,10 @@ impl WorldStream {
     /// Classifies `key`'s light with each index read once, since every mesh halo asks this
     /// of 27 keys.
     pub(in crate::stream) fn light_source_state(&self, key: SubChunkKey) -> LightSourceState<'_> {
-        if !self.resident.contains(&key) {
+        if !self.residency.resident.contains(&key) {
             return LightSourceState::Unknown;
         }
-        let expected_kind = if self.known_air.contains(&key) {
+        let expected_kind = if self.residency.known_air.contains(&key) {
             LightSubChunkKind::KnownAir
         } else if self.authority.terrain().contains_sub_chunk(key) {
             LightSubChunkKind::Resident
@@ -417,8 +419,9 @@ impl WorldStream {
         }
     }
     pub(in crate::stream) fn light_source_is_known(&self, key: SubChunkKey) -> bool {
-        self.resident.contains(&key)
-            && (self.known_air.contains(&key) || self.authority.terrain().contains_sub_chunk(key))
+        self.residency.resident.contains(&key)
+            && (self.residency.known_air.contains(&key)
+                || self.authority.terrain().contains_sub_chunk(key))
     }
     /// Checks known halo inputs without retaining the light snapshots used by a mesh worker.
     pub(in crate::stream) fn mesh_light_halo_is_ready(&self, center: SubChunkKey) -> bool {
@@ -480,7 +483,7 @@ impl WorldStream {
             if !self.light_source_is_known(sample_key) {
                 continue;
             }
-            if self.known_air.contains(&sample_key) {
+            if self.residency.known_air.contains(&sample_key) {
                 blocks.insert(sample_key, SnapshotBlock::KnownAir);
             } else if let Some(sub_chunk) = self.authority.terrain().sub_chunk(sample_key) {
                 blocks.insert(sample_key, SnapshotBlock::Resident(sub_chunk));
@@ -497,7 +500,7 @@ impl WorldStream {
         LightBlockSnapshot {
             dimension: key.dimension,
             blocks,
-            classifier: self.classifier,
+            classifier: self.mesh_inputs.classifier,
             network_id_mode: self.authority.network_id_mode(),
             runtime_assets: self.authority.runtime_assets().clone(),
             resolved_light: HashMap::new(),
@@ -542,7 +545,7 @@ impl WorldStream {
                 };
                 let neighbour = ChunkKey::new(center.dimension, x, z);
                 // Requests that ended without data still settle the column: its empty slots are air.
-                let settled = self.loaded_columns.contains(&neighbour)
+                let settled = self.residency.loaded_columns.contains(&neighbour)
                     || (self.requests.collision_failures.contains(&neighbour)
                         && !self.requests.requested.contains_key(&neighbour));
                 if self.publisher.required_columns.contains(&neighbour) && !settled {
@@ -595,7 +598,7 @@ impl WorldStream {
         &self,
         key: SubChunkKey,
     ) -> impl Iterator<Item = SubChunkKey> + '_ {
-        self.resident.column(key.chunk()).copied()
+        self.residency.resident.column(key.chunk()).copied()
     }
 
     /// Extends the admitted sky ceiling to include taller loaded columns.

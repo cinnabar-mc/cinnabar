@@ -18,23 +18,23 @@ pub(super) fn delivered_handoff() -> WorldStream {
         stream.drain_far_summaries(&mut Vec::new());
         stream.far_handoffs().any(|column| column.x == 5)
     });
-    stream.mesh_jobs.pending.clear();
-    stream.between_frames_service = true;
-    stream.service_yield = Some(Arc::new(AtomicBool::new(true)));
+    stream.mesh.mesh_jobs.pending.clear();
+    stream.budget.between_frames_service = true;
+    stream.budget.service_yield = Some(Arc::new(AtomicBool::new(true)));
     stream
 }
 
 /// Checks actual retained and published membership without allowing a replacement upload.
 fn assert_near_coverage(stream: &WorldStream, revision: u64) {
     let column = ChunkKey::new(0, 5, 0);
-    let keys: Vec<_> = stream.resident.column(column).copied().collect();
+    let keys: Vec<_> = stream.residency.resident.column(column).copied().collect();
     assert!(!keys.is_empty(), "the column remains resident");
     assert!(drawn(stream, 5), "published near coverage must remain");
     assert_eq!(stream.near_drawn_columns().0, revision);
     assert!(keys.iter().all(|key| {
-        stream.applied_mesh_generations.contains_key(key)
-            && !stream.withdrawn_meshes.contains(key)
-            && stream.revisions.dirty(*key).is_none()
+        stream.mesh.applied_mesh_generations.contains_key(key)
+            && !stream.mesh.withdrawn_meshes.contains(key)
+            && stream.mesh.revisions.dirty(*key).is_none()
     }));
     assert!(!meshing(stream, 5), "no obsolete removal may be queued");
 }
@@ -80,12 +80,12 @@ fn moving_detail_target_preserves_reentered_handoff_coverage() {
         let mut stream = delivered_handoff();
         let column = ChunkKey::new(0, 5, 0);
         let revision = stream.near_drawn_columns().0;
-        stream.local_player_chunk = Some(ChunkKey::new(0, x, 0));
+        stream.retention.local_player_chunk = Some(ChunkKey::new(0, x, 0));
         stream.finish_far_handoff(column);
         assert_near_coverage(&stream, revision);
         assert!(!stream.far_handoffs().any(|ready| ready == column));
 
-        stream.local_player_chunk = Some(ChunkKey::new(0, 0, 0));
+        stream.retention.local_player_chunk = Some(ChunkKey::new(0, 0, 0));
         assert!(stream.far_handoffs().any(|ready| ready == column));
         stream.finish_far_handoff(column);
         assert!(!drawn(&stream, 5));
@@ -106,5 +106,5 @@ fn deferred_detail_target_still_completes_outgoing_handoffs() {
     assert!(!drawn(&stream, 5));
     assert!(!stream.wants_mesh(column));
     assert!(meshing(&stream, 5));
-    assert!(stream.resident.column(column).next().is_some());
+    assert!(stream.residency.resident.column(column).next().is_some());
 }

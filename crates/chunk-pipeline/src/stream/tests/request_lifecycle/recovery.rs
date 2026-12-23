@@ -257,7 +257,7 @@ fn reconstructed_subchunk_after_original_deadline_commits_without_stale_classifi
     assert_eq!(stream.stats().sub_chunk_timeouts, 0);
     assert_eq!(stream.stats().publication_outcomes.stale, 0);
     assert_eq!(stream.stats().publication_outcomes.all_air, 1);
-    assert!(stream.loaded_columns.contains(&key.chunk()));
+    assert!(stream.residency.loaded_columns.contains(&key.chunk()));
 }
 
 #[test]
@@ -268,14 +268,14 @@ fn timely_sub_chunk_admission_disarms_and_cancels_before_decode_or_expiry() {
 
     let first_deadline = started + super::SUB_CHUNK_RESPONSE_TIMEOUT;
     // A spent poll expires one height at a time, so the second retry follows the first's send.
-    stream.poll_deadline = Some(started);
+    stream.budget.poll_deadline = Some(started);
     stream.expire_sub_chunk_deadlines(first_deadline);
     let sent_retry = stream
         .pop_next_request()
         .expect("the first exact retry should retain FIFO order");
     acknowledge_request_sent(&mut stream, &sent_retry, first_deadline);
     stream.expire_sub_chunk_deadlines(first_deadline);
-    stream.poll_deadline = None;
+    stream.budget.poll_deadline = None;
     assert_eq!(stream.pending_request_count(), 1);
     assert_eq!(stream.requests.deadlines.len(), 1);
 
@@ -296,7 +296,7 @@ fn timely_sub_chunk_admission_disarms_and_cancels_before_decode_or_expiry() {
         )
         .unwrap();
 
-    assert_eq!(stream.pending_decode.len(), 1);
+    assert_eq!(stream.decode.pending_decode.len(), 1);
     assert!(stream.requests.deadlines.is_empty());
     assert_eq!(stream.pending_request_count(), 0);
     let retry_deadline = first_deadline + super::SUB_CHUNK_RESPONSE_TIMEOUT;
@@ -305,8 +305,8 @@ fn timely_sub_chunk_admission_disarms_and_cancels_before_decode_or_expiry() {
     assert_eq!(stream.outstanding_sub_chunk_count(), 2);
 
     stream.dispatch_decode_jobs();
-    assert!(stream.pending_decode.is_empty());
-    assert_eq!(stream.in_flight_decode_jobs, 1);
+    assert!(stream.decode.pending_decode.is_empty());
+    assert_eq!(stream.decode.in_flight_decode_jobs, 1);
     stream.expire_sub_chunk_deadlines(retry_deadline);
     assert_eq!(stream.stats().sub_chunk_timeouts, 2);
     assert_eq!(stream.outstanding_sub_chunk_count(), 2);

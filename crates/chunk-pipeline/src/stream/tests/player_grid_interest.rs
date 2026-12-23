@@ -65,7 +65,7 @@ fn confirmed_player_grid_admits_inline_column_after_publisher_shrinks() {
     stream
         .submit(4, inline_air_event_at(key.dimension, key.x, key.z))
         .expect("admit inline announcement into the decode FIFO");
-    assert!(!stream.loaded_columns.contains(&key));
+    assert!(!stream.residency.loaded_columns.contains(&key));
     assert!(!stream.required_columns().contains(&key));
 
     complete_pending_decode_jobs(&mut stream);
@@ -79,9 +79,14 @@ fn confirmed_player_grid_admits_inline_column_after_publisher_shrinks() {
         inactive_before,
         "a player-grid column must not be rejected as inactive publisher data",
     );
-    assert!(stream.loaded_columns.contains(&key));
+    assert!(stream.residency.loaded_columns.contains(&key));
     assert!(stream.required_columns().contains(&key));
-    assert!(stream.resident.contains(&SubChunkKey::from_chunk(key, -4)));
+    assert!(
+        stream
+            .residency
+            .resident
+            .contains(&SubChunkKey::from_chunk(key, -4))
+    );
 
     let target = stream
         .committed_view_cohort()
@@ -171,8 +176,8 @@ fn request_and_subchunk_completion_use_confirmed_player_grid_interest() {
     assert_eq!(stream.stats().publication_stages.responses_admitted, 1);
     assert_eq!(stream.stats().publication_outcomes.stale, 0);
     assert_eq!(stream.stats().publication_outcomes.all_air, 1);
-    assert!(stream.loaded_columns.contains(&key));
-    assert!(stream.resident.contains(&sub_chunk));
+    assert!(stream.residency.loaded_columns.contains(&key));
+    assert!(stream.residency.resident.contains(&sub_chunk));
 
     stream
         .submit(
@@ -271,7 +276,10 @@ fn confirmed_player_grid_interest_uses_clamped_radius_and_bounded_edges() {
     stream
         .submit(4, WorldEvent::ChunkRadiusUpdated(i32::MAX))
         .expect("admit oversized confirmed radius");
-    assert_eq!(stream.chunk_radius, Some(super::MAX_VIEW_RADIUS_CHUNKS));
+    assert_eq!(
+        stream.retention.chunk_radius,
+        Some(super::MAX_VIEW_RADIUS_CHUNKS)
+    );
 
     let edge = ChunkKey::new(
         0,
@@ -299,7 +307,7 @@ fn unannounced_player_grid_data_remains_foreign_to_publisher_readiness() {
 
     let unannounced = SubChunkKey::new(0, -27, -4, -32);
     stream.record_known_air(unannounced);
-    stream.loaded_columns.insert(unannounced.chunk());
+    stream.residency.loaded_columns.insert(unannounced.chunk());
     let target = stream.committed_view_cohort().unwrap();
     let status = stream.cohort_status(target);
     assert_eq!(status.expected, 1);
@@ -322,7 +330,7 @@ fn inline_column_outside_publisher_and_player_grid_remains_inactive() {
     complete_pending_decode_jobs(&mut stream);
     stream.poll(PLAYER_POSITION, 0);
 
-    assert!(!stream.loaded_columns.contains(&key));
+    assert!(!stream.residency.loaded_columns.contains(&key));
     assert!(!stream.required_columns().contains(&key));
     assert_eq!(
         stream.stats().normalization_reasons.inactive_inline_chunks,
@@ -342,7 +350,7 @@ fn inline_column_in_another_dimension_remains_inactive() {
     complete_pending_decode_jobs(&mut stream);
     stream.poll(PLAYER_POSITION, 0);
 
-    assert!(!stream.loaded_columns.contains(&key));
+    assert!(!stream.residency.loaded_columns.contains(&key));
     assert!(!stream.required_columns().contains(&key));
     assert_eq!(
         stream.stats().normalization_reasons.inactive_inline_chunks,
@@ -371,7 +379,7 @@ fn malformed_inline_wire_outside_both_scopes_is_only_inactive() {
     complete_pending_decode_jobs(&mut stream);
     stream.poll(PLAYER_POSITION, 0);
 
-    assert!(!stream.loaded_columns.contains(&key));
+    assert!(!stream.residency.loaded_columns.contains(&key));
     assert_eq!(
         stream.stats().normalization_reasons.inactive_inline_chunks,
         1
@@ -410,7 +418,7 @@ fn ordinary_long_travel_prunes_evicted_required_history() {
         stream.take_committed_controls();
         assert!(stream.retain_local([destination_x, 43.62, 0.5]));
 
-        assert!(!stream.loaded_columns.contains(&previous));
+        assert!(!stream.residency.loaded_columns.contains(&previous));
         assert!(!stream.required_columns().contains(&previous));
 
         stream
@@ -491,8 +499,8 @@ fn confirmed_radius_shrink_prunes_outer_requirement_but_keeps_inner_pending() {
 
     assert_eq!(stream.required_columns(), &BTreeSet::from([inner, outer]));
     assert!(stream.requests.requested.contains_key(&inner));
-    assert!(!stream.loaded_columns.contains(&inner));
-    assert!(stream.loaded_columns.contains(&outer));
+    assert!(!stream.residency.loaded_columns.contains(&inner));
+    assert!(stream.residency.loaded_columns.contains(&outer));
     assert_eq!(confirmed_attempts_before, 1);
     assert_eq!(stream.requests.deadlines.len(), 1);
 
@@ -500,7 +508,7 @@ fn confirmed_radius_shrink_prunes_outer_requirement_but_keeps_inner_pending() {
 
     assert_eq!(stream.required_columns(), &BTreeSet::from([inner]));
     assert!(stream.requests.requested.contains_key(&inner));
-    assert!(!stream.loaded_columns.contains(&inner));
+    assert!(!stream.residency.loaded_columns.contains(&inner));
     assert_eq!(stream.requests.deadlines, deadlines_before);
     assert_eq!(
         stream.requests.requested[&inner][&request.base_sub_chunk_y].confirmed_attempts,

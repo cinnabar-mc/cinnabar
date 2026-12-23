@@ -37,7 +37,7 @@ pub(in crate::stream) fn mesh_worker_cap() -> usize {
 impl WorldStream {
     /// Stops a superseded job before its next expensive worker phase.
     pub(in crate::stream) fn cancel_mesh_job(&mut self, key: SubChunkKey) {
-        if let Some(cancelled) = self.mesh_cancellations.remove(&key) {
+        if let Some(cancelled) = self.mesh.mesh_cancellations.remove(&key) {
             cancelled.store(true, Ordering::Release);
         }
     }

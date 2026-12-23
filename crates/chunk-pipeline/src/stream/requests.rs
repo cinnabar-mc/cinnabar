@@ -243,9 +243,9 @@ impl WorldStream {
             if self.requests.collision_failures.contains(&key) {
                 return;
             }
-            self.loaded_columns.insert(key);
+            self.residency.loaded_columns.insert(key);
             if self.authority.mark_chunk_loaded(key).is_err() {
-                self.loaded_columns.remove(&key);
+                self.residency.loaded_columns.remove(&key);
                 self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
             } else {
                 self.note_far_column_complete(key);
@@ -278,9 +278,9 @@ impl WorldStream {
                     })
                     .collect::<PendingSubChunkColumn>();
                 if expected.is_empty() {
-                    self.loaded_columns.insert(key);
+                    self.residency.loaded_columns.insert(key);
                     if self.authority.mark_chunk_loaded(key).is_err() {
-                        self.loaded_columns.remove(&key);
+                        self.residency.loaded_columns.remove(&key);
                         self.record_normalization_error(
                             NormalizationErrorReason::BlockMutationFailure,
                         );

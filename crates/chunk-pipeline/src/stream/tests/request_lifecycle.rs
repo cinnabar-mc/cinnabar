@@ -215,7 +215,7 @@ fn outbound_request_fifo_has_a_hard_admission_capacity() {
     complete_pending_decode_jobs(&mut stream);
     assert_eq!(stream.order.deferred_count(), 0);
     assert!(stream.pending_request_count() <= super::OUTBOUND_REQUEST_CAPACITY);
-    assert!(stream.loaded_columns.contains(&empty));
+    assert!(stream.residency.loaded_columns.contains(&empty));
     assert!(stream.authority.terrain().is_chunk_loaded(empty));
 }
 
@@ -237,7 +237,7 @@ fn request_mode_non_air_completion_marks_collision_residency() {
         super::PreparedSubChunkResult::Decoded(decoded),
     );
 
-    assert!(stream.loaded_columns.contains(&key.chunk()));
+    assert!(stream.residency.loaded_columns.contains(&key.chunk()));
     assert!(stream.authority.terrain().is_chunk_loaded(key.chunk()));
     assert!(stream.authority.terrain().sub_chunk(key).is_some());
 }
@@ -248,7 +248,7 @@ fn request_mode_all_air_completion_marks_sparse_collision_residency() {
 
     apply_sub_chunk_result(&mut stream, key, super::PreparedSubChunkResult::AllAir);
 
-    assert!(stream.loaded_columns.contains(&key.chunk()));
+    assert!(stream.residency.loaded_columns.contains(&key.chunk()));
     assert!(stream.authority.terrain().is_chunk_loaded(key.chunk()));
     assert!(stream.authority.terrain().sub_chunk(key).is_none());
     stream.evict_column(key.chunk());
@@ -262,7 +262,7 @@ fn successful_request_sub_chunk_is_collision_ready_before_column_completion() {
 
     apply_sub_chunk_result(&mut stream, keys[0], super::PreparedSubChunkResult::AllAir);
 
-    assert!(!stream.loaded_columns.contains(&chunk));
+    assert!(!stream.residency.loaded_columns.contains(&chunk));
     assert!(!stream.authority.terrain().is_chunk_loaded(chunk));
     assert!(stream.authority.terrain().is_sub_chunk_loaded(keys[0]));
     assert!(!stream.authority.terrain().is_sub_chunk_loaded(keys[1]));
@@ -280,7 +280,7 @@ fn request_mode_collision_failure_latch_spans_column_and_resets_on_eviction() {
     );
     assert!(stream.requests.collision_failures.contains(&chunk));
     apply_sub_chunk_result(&mut stream, keys[1], super::PreparedSubChunkResult::AllAir);
-    assert!(!stream.loaded_columns.contains(&chunk));
+    assert!(!stream.residency.loaded_columns.contains(&chunk));
     assert!(!stream.authority.terrain().is_chunk_loaded(chunk));
     assert!(!stream.authority.terrain().is_sub_chunk_loaded(keys[0]));
     assert!(stream.authority.terrain().is_sub_chunk_loaded(keys[1]));
@@ -356,11 +356,11 @@ fn omitted_sub_chunk_y_retries_at_deadline_then_completes_after_bound() {
             * u32::from(super::MAX_SUB_CHUNK_RETRIES.saturating_add(1));
     stream.expire_sub_chunk_deadlines(terminal_deadline);
 
-    assert!(!stream.loaded_columns.contains(&key.chunk()));
+    assert!(!stream.residency.loaded_columns.contains(&key.chunk()));
     assert!(!stream.requests.requested.contains_key(&key.chunk()));
     // The unfilled slot lights as air while the column stays out of collision authority.
-    assert!(stream.resident.contains(&key));
-    assert!(stream.known_air.contains(&key));
+    assert!(stream.residency.resident.contains(&key));
+    assert!(stream.residency.known_air.contains(&key));
     assert!(stream.requests.deadlines.is_empty());
     assert_eq!(stream.pending_request_count(), 0);
     let stats = stream.stats();
@@ -377,8 +377,8 @@ fn omitted_sub_chunk_y_retries_at_deadline_then_completes_after_bound() {
     let errors_before = stream.stats().normalization_errors;
     apply_sub_chunk_result(&mut stream, key, super::PreparedSubChunkResult::AllAir);
     assert_eq!(stream.stats().normalization_errors, errors_before + 1);
-    assert!(!stream.loaded_columns.contains(&key.chunk()));
-    assert!(stream.known_air.contains(&key));
+    assert!(!stream.residency.loaded_columns.contains(&key.chunk()));
+    assert!(stream.residency.known_air.contains(&key));
 }
 
 #[test]
@@ -427,7 +427,7 @@ fn transport_ack_after_reply_admission_cannot_rearm_expiry_during_decode() {
             }),
         )
         .unwrap();
-    assert_eq!(stream.pending_decode.len(), 1);
+    assert_eq!(stream.decode.pending_decode.len(), 1);
     assert!(stream.requests.deadlines.is_empty());
 
     stream.acknowledge_sub_chunk_request_sent(&receipt, acknowledged_at);
@@ -465,8 +465,8 @@ fn explicit_transient_reply_disarms_old_deadline_and_preserves_retry_bound() {
     acknowledge_request_sent(&mut stream, &second_retry, second_retry_sent_at);
     stream.expire_sub_chunk_deadlines(second_retry_sent_at + super::SUB_CHUNK_RESPONSE_TIMEOUT);
 
-    assert!(!stream.loaded_columns.contains(&key.chunk()));
-    assert!(stream.known_air.contains(&key));
+    assert!(!stream.residency.loaded_columns.contains(&key.chunk()));
+    assert!(stream.residency.known_air.contains(&key));
     let stats = stream.stats();
     assert_eq!(stats.sub_chunk_timeouts, 2);
     assert_eq!(stats.sub_chunk_retries_scheduled, 2);
@@ -534,7 +534,7 @@ fn explicit_transient_retry_preserves_older_deferred_fifo_when_outbound_reopens(
     assert_eq!(stream.outstanding_sub_chunk_count(), 2);
     assert_eq!(stream.stats().sub_chunk_retries_scheduled, 2);
     assert_eq!(stream.stats().normalization_errors, normalization_before);
-    assert!(!stream.loaded_columns.contains(&keys[0].chunk()));
+    assert!(!stream.residency.loaded_columns.contains(&keys[0].chunk()));
 }
 
 #[test]
@@ -557,9 +557,12 @@ fn late_success_cancels_queued_timeout_retry() {
 
     assert!(
         keys.iter()
-            .all(|key| stream.loaded_columns.contains(&key.chunk()))
+            .all(|key| stream.residency.loaded_columns.contains(&key.chunk()))
     );
-    assert!(keys.iter().all(|key| stream.known_air.contains(key)));
+    assert!(
+        keys.iter()
+            .all(|key| stream.residency.known_air.contains(key))
+    );
     assert_eq!(stream.pending_request_count(), 0);
     assert!(stream.requests.deferred_retries.is_empty());
     assert!(stream.requests.deadlines.is_empty());
@@ -575,7 +578,7 @@ fn eviction_purges_deadlines_retries_and_late_reply_state() {
     let (mut stream, keys, initial) = stream_with_unsent_sub_chunks(3);
     acknowledge_request_sent(&mut stream, &initial, started);
     // A spent poll expires one height at a time, leaving one retry armed, one queued.
-    stream.poll_deadline = Some(started);
+    stream.budget.poll_deadline = Some(started);
     stream.expire_sub_chunk_deadlines(started + super::SUB_CHUNK_RESPONSE_TIMEOUT);
     assert_eq!(stream.pending_request_count(), 1);
     let armed_retry = stream.pop_next_request().unwrap();
@@ -605,9 +608,9 @@ fn eviction_purges_deadlines_retries_and_late_reply_state() {
     let errors_before = stream.stats().normalization_errors;
     apply_sub_chunk_result(&mut stream, keys[0], super::PreparedSubChunkResult::AllAir);
     assert_eq!(stream.stats().normalization_errors, errors_before + 1);
-    assert!(!stream.loaded_columns.contains(&chunk));
-    assert!(!stream.resident.contains(&keys[0]));
-    assert!(!stream.known_air.contains(&keys[0]));
+    assert!(!stream.residency.loaded_columns.contains(&chunk));
+    assert!(!stream.residency.resident.contains(&keys[0]));
+    assert!(!stream.residency.known_air.contains(&keys[0]));
 }
 
 #[test]
@@ -780,14 +783,14 @@ fn unavailable_value_is_preserved_and_y_out_of_bounds_leaves_empty_slot_as_air()
     }
 
     assert!(!stream.requests.requested.contains_key(&chunk));
-    assert!(stream.loaded_columns.contains(&chunk));
+    assert!(stream.residency.loaded_columns.contains(&chunk));
     assert!(stream.authority.terrain().sub_chunk(empty).is_none());
-    assert!(stream.known_air.contains(&empty));
+    assert!(stream.residency.known_air.contains(&empty));
     assert!(Arc::ptr_eq(
         &before,
         &stream.authority.terrain().sub_chunk(stored).unwrap()
     ));
-    assert!(!stream.known_air.contains(&stored));
+    assert!(!stream.residency.known_air.contains(&stored));
 }
 
 #[test]
@@ -810,7 +813,7 @@ fn transient_unavailable_results_retry_boundedly_then_complete_without_wedging()
             }
         }
         assert!(!stream.requests.requested.contains_key(&key.chunk()));
-        assert!(!stream.loaded_columns.contains(&key.chunk()));
+        assert!(!stream.residency.loaded_columns.contains(&key.chunk()));
         assert!(!stream.authority.terrain().is_chunk_loaded(key.chunk()));
         assert!(stream.requests.collision_failures.contains(&key.chunk()));
         assert_eq!(stream.pending_request_count(), 0);
@@ -830,7 +833,7 @@ fn malformed_payload_completes_without_retry_and_invalid_dimension_is_terminal_n
         )),
     );
     assert!(stream.take_requests().is_empty());
-    assert!(stream.loaded_columns.contains(&key.chunk()));
+    assert!(stream.residency.loaded_columns.contains(&key.chunk()));
     assert!(!stream.requests.requested.contains_key(&key.chunk()));
 
     let (mut stream, key) = stream_with_one_expected_sub_chunk();
@@ -840,7 +843,7 @@ fn malformed_payload_completes_without_retry_and_invalid_dimension_is_terminal_n
         super::PreparedSubChunkResult::Unavailable(SubChunkUnavailable::InvalidDimension),
     );
     assert_eq!(stream.stats().normalization_errors, 1);
-    assert!(!stream.loaded_columns.contains(&key.chunk()));
+    assert!(!stream.residency.loaded_columns.contains(&key.chunk()));
     assert!(!stream.authority.terrain().is_chunk_loaded(key.chunk()));
     assert!(!stream.requests.requested.contains_key(&key.chunk()));
 }
@@ -864,7 +867,7 @@ fn terminal_unavailable_results_leave_request_columns_missing() {
         );
 
         assert!(!stream.requests.requested.contains_key(&key.chunk()));
-        assert!(!stream.loaded_columns.contains(&key.chunk()));
+        assert!(!stream.residency.loaded_columns.contains(&key.chunk()));
         assert!(!stream.authority.terrain().is_chunk_loaded(key.chunk()));
         assert_eq!(stream.pending_request_count(), 0);
         let cohort = stream.cohort_status(target);
@@ -892,7 +895,7 @@ fn decoded_and_all_air_sections_complete_an_authoritative_request_column() {
     );
     apply_sub_chunk_result(&mut stream, keys[1], super::PreparedSubChunkResult::AllAir);
 
-    assert!(stream.loaded_columns.contains(&keys[0].chunk()));
+    assert!(stream.residency.loaded_columns.contains(&keys[0].chunk()));
     assert!(stream.authority.terrain().is_chunk_loaded(keys[0].chunk()));
     assert!(
         !stream
@@ -927,7 +930,7 @@ fn request_mode_evicts_the_old_column_and_invalidates_its_neighbours() {
         .authority
         .commit_level_chunk(key.chunk(), decoded)
         .unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     stream.mark_changed(key, Instant::now());
     assert_eq!(stream.dispatch_light_jobs([0.0; 3], 1), 1);
     let completion = stream
@@ -937,8 +940,8 @@ fn request_mode_evicts_the_old_column_and_invalidates_its_neighbours() {
         .expect("eviction setup light completion");
     stream.accept_light_completion(completion);
     assert!(stream.light_is_current(key));
-    stream.mesh_jobs.pending.clear();
-    stream.revisions.entries.clear();
+    stream.mesh.mesh_jobs.pending.clear();
+    stream.mesh.revisions.entries.clear();
 
     stream
         .submit(
@@ -955,9 +958,10 @@ fn request_mode_evicts_the_old_column_and_invalidates_its_neighbours() {
     complete_pending_decode_jobs(&mut stream);
 
     assert!(stream.authority.terrain().sub_chunk(key).is_none());
-    assert!(!stream.resident.contains(&key));
+    assert!(!stream.residency.resident.contains(&key));
     assert_eq!(stream.take_requests().len(), 1);
     let actual = stream
+        .mesh
         .mesh_jobs
         .pending
         .keys()
@@ -965,12 +969,12 @@ fn request_mode_evicts_the_old_column_and_invalidates_its_neighbours() {
         .collect::<std::collections::BTreeSet<_>>();
     let evicted_dependents = key
         .mesh_neighbourhood_dependents()
-        .filter(|candidate| *candidate == key || stream.resident.contains(candidate))
+        .filter(|candidate| *candidate == key || stream.residency.resident.contains(candidate))
         .collect::<std::collections::BTreeSet<_>>();
     assert!(evicted_dependents.is_subset(&actual));
     for y in -3..=19 {
         let air = SubChunkKey::new(0, key.x, y, key.z);
-        assert!(stream.known_air.contains(&air));
+        assert!(stream.residency.known_air.contains(&air));
         assert!(stream.lighting.jobs.pending.contains_key(&air));
     }
 }
@@ -987,13 +991,14 @@ fn changed_sub_chunk_dirties_center_and_six_face_neighbours_once() {
         block_network_ids_are_hashes: false,
     });
     let key = SubChunkKey::new(0, 4, -2, 9);
-    stream.resident.extend(key.mesh_dependents());
+    stream.residency.resident.extend(key.mesh_dependents());
 
     stream.mark_changed(key, Instant::now());
     let expected = key
         .mesh_dependents()
         .collect::<std::collections::BTreeSet<_>>();
     let actual = stream
+        .mesh
         .mesh_jobs
         .pending
         .keys()
@@ -1001,5 +1006,5 @@ fn changed_sub_chunk_dirties_center_and_six_face_neighbours_once() {
         .collect::<std::collections::BTreeSet<_>>();
 
     assert_eq!(actual, expected);
-    assert_eq!(stream.mesh_jobs.pending.len(), 7);
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), 7);
 }

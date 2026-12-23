@@ -59,7 +59,7 @@ impl DispatchFixture {
                 .authority
                 .commit_sub_chunk(key, section.clone())
                 .unwrap();
-            stream.resident.insert(key);
+            stream.residency.resident.insert(key);
             stream.lighting.block_generations.insert(key, 1);
             let mut light = SubChunkLight::uniform(0, 15, 1).unwrap();
             light.set(LightChannel::Block, 8, 8, 8, 7).unwrap();

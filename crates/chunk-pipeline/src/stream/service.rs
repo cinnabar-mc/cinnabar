@@ -27,16 +27,16 @@ impl WorldStream {
         max_mesh_jobs: usize,
         yield_request: &Arc<AtomicBool>,
     ) -> (WorldStreamPoll, bool) {
-        self.service_yield = Some(Arc::clone(yield_request));
-        self.frame_deadline = Some(Instant::now() + SERVICE_SLICE);
+        self.budget.service_yield = Some(Arc::clone(yield_request));
+        self.budget.frame_deadline = Some(Instant::now() + SERVICE_SLICE);
         let report = self.poll(camera_position, max_mesh_jobs);
-        self.service_yield = None;
+        self.budget.service_yield = None;
         // Commits, worker activity and queued publications all count as progress.
         // Only a slice that made none sleeps until a worker result can change that.
-        let idle = !self.retention_due
+        let idle = !self.retention.retention_due
             && !self.has_pending_full_detail()
             && report == WorldStreamPoll::default()
-            && self.decode_rx.is_empty()
+            && self.decode.decode_rx.is_empty()
             && self.lighting.rx.is_empty();
         (report, idle)
     }
@@ -50,23 +50,23 @@ impl WorldStream {
     pub(super) fn has_service_work(&self) -> bool {
         self.order.admitted_count() != 0
             || self.order.deferred_count() != 0
-            || !self.deferred_ingress.is_empty()
-            || !self.pending_decode.is_empty()
-            || self.in_flight_decode_jobs != 0
-            || !self.decode_rx.is_empty()
+            || !self.decode.deferred_ingress.is_empty()
+            || !self.decode.pending_decode.is_empty()
+            || self.decode.in_flight_decode_jobs != 0
+            || !self.decode.decode_rx.is_empty()
             || !self.lighting.jobs.pending.is_empty()
             || !self.lighting.jobs.in_flight.is_empty()
             || self.lighting.running_jobs.load(Ordering::Acquire) != 0
             || !self.lighting.rx.is_empty()
-            || !self.mesh_jobs.pending.is_empty()
-            || !self.mesh_jobs.in_flight.is_empty()
-            || self.admitted_mesh_jobs.load(Ordering::Acquire) != 0
-            || !self.mesh_rx.is_empty()
-            || !self.staged_mesh_completions.is_empty()
-            || !self.air_removals.is_empty()
-            || self.urgent_work_due
-            || !self.urgent_mesh_in_flight.is_empty()
-            || self.retention_due
+            || !self.mesh.mesh_jobs.pending.is_empty()
+            || !self.mesh.mesh_jobs.in_flight.is_empty()
+            || self.mesh.admitted_mesh_jobs.load(Ordering::Acquire) != 0
+            || !self.mesh.mesh_rx.is_empty()
+            || !self.mesh.staged_mesh_completions.is_empty()
+            || !self.mesh.air_removals.is_empty()
+            || self.budget.urgent_work_due
+            || !self.mesh.urgent_mesh_in_flight.is_empty()
+            || self.retention.retention_due
             || self.has_pending_full_detail()
             || !self.far_summaries_idle()
     }
@@ -75,9 +75,13 @@ impl WorldStream {
     /// since queued ones wait on capacity only the frame frees.
     fn idle_wait(&self) -> IdleWait {
         IdleWait {
-            decode: self.decode_rx.clone(),
+            decode: self.decode.decode_rx.clone(),
             light: self.lighting.rx.clone(),
-            mesh: self.mesh_rx.is_empty().then(|| self.mesh_rx.clone()),
+            mesh: self
+                .mesh
+                .mesh_rx
+                .is_empty()
+                .then(|| self.mesh.mesh_rx.clone()),
         }
     }
 }
@@ -273,7 +277,7 @@ impl WorldStreamService {
         assert!(!self.servicing, "the service already holds a stream");
         let wake = stream.has_service_work();
         // Its next service run reaches any retention request before the frame's next poll.
-        stream.between_frames_service = true;
+        stream.budget.between_frames_service = true;
         self.handoff_id = self.handoff_id.wrapping_add(1);
         #[cfg(feature = "tracy")]
         let _zone =
@@ -332,7 +336,7 @@ impl WorldStreamService {
             .serving_since
             .map_or(Duration::ZERO, |since| since.elapsed());
         let mut stream = lent.stream;
-        stream.service_poll_time = if lent.report.commit_steps == 0 {
+        stream.budget.service_poll_time = if lent.report.commit_steps == 0 {
             Duration::ZERO
         } else {
             lent.busy
