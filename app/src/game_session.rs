@@ -48,7 +48,10 @@ impl SessionWorld<'_> {
         let _section = leave.section("world_detach");
         let _span = bevy::log::info_span!("session.retire_world").entered();
         self.resource_packs.begin_generation(generation);
-        if let Some(reload) = self.pack_reload.as_mut() {
+        // A join from the menu has no server layers to end, so it must not recompile the globals.
+        if let Some(reload) = self.pack_reload.as_mut()
+            && reload.has_active_session()
+        {
             reload.end_session();
         }
         {

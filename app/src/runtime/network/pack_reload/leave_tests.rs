@@ -1,23 +1,15 @@
 use super::*;
 use crate::{
+    game_session::SessionWorld,
     runtime::{network::CompiledStacks, shutdown::FatalError},
     session::{SessionController, drive_session},
 };
-use bevy::prelude::{AppExit, IntoScheduleConfigs, Update};
+use bevy::prelude::{App, AppExit, IntoScheduleConfigs, Update};
 use client_shell::menu::MenuRuntime;
 use launcher::menu::MenuAction;
 
-/// A player leaving mid-reload must reach a menu holding only their own packs.
-#[test]
-fn leaving_discards_the_servers_reload_in_flight() {
-    let _sounds = client_audio::audio::SERVER_SOUNDS_TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let stack = super::super::pack_reload_tests::stack;
-    let joined = resource_packs::prepare_validated_application(
-        stack(&[("texts/en_US.lang", b"item.stick.name=Server stick")]),
-        Arc::default(),
-    );
+/// The reload and everything a leaving session retires, with a world showing.
+fn app() -> App {
     let mut menu = MenuRuntime::new(true, 2, "Player".to_owned());
     client_shell::menu::test_support::suppress_catalog(&mut menu);
     menu.show_world();
@@ -35,8 +27,23 @@ fn leaving_discards_the_servers_reload_in_flight() {
         .init_resource::<client_interaction::movement::MovementTicker>()
         .init_resource::<client_interaction::movement::LocalPhysicsController>()
         .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
-        .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
-        .add_systems(Update, drive_session.before(reload_resource_packs));
+        .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>();
+    app
+}
+
+/// A player leaving mid-reload must reach a menu holding only their own packs.
+#[test]
+fn leaving_discards_the_servers_reload_in_flight() {
+    let _sounds = client_audio::audio::SERVER_SOUNDS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let stack = super::super::pack_reload_tests::stack;
+    let joined = resource_packs::prepare_validated_application(
+        stack(&[("texts/en_US.lang", b"item.stick.name=Server stick")]),
+        Arc::default(),
+    );
+    let mut app = app();
+    app.add_systems(Update, drive_session.before(reload_resource_packs));
     {
         let mut reload = app.world_mut().resource_mut::<PackReload>();
         reload.request_globals(stack(&[(
@@ -73,7 +80,9 @@ fn leaving_discards_the_servers_reload_in_flight() {
 /// Every join from the menu retires first, which must not recompile the player's packs.
 #[test]
 fn ending_without_a_session_leaves_the_menu_packs_applied() {
-    let mut reload = PackReload::default();
-    reload.end_session();
-    assert!(reload.progress().is_none());
+    let mut app = app();
+    app.world_mut()
+        .run_system_cached(|mut session: SessionWorld| session.retire(1))
+        .unwrap();
+    assert!(app.world().resource::<PackReload>().progress().is_none());
 }

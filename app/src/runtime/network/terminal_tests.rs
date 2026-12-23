@@ -1,12 +1,13 @@
 //! How a session's end reaches the menu: the first cause wins and a dead worker is an end.
 use super::*;
 use crate::{
+    game_session::SessionWorld,
     runtime::{shutdown::FatalError, world::ClientWorld},
     session::{SessionController, recover_session_failure},
 };
 use bevy::prelude::App;
 use client_session::{NetworkFailureOrigin, SequencedWorldEvent, WorldIngress};
-use client_shell::menu::MenuRuntime;
+use client_shell::{menu::MenuRuntime, ui_resources::UiRuntimeResource};
 use protocol::{ServerDisconnectEvent, WorldEvent};
 
 type Controls = tokio::sync::mpsc::Sender<NetworkControlEvent>;
@@ -130,4 +131,61 @@ fn a_dead_worker_ends_the_join_instead_of_connecting_forever() {
     );
     // The retired handle's channels are closed too, and the menu must not fail on them.
     assert_eq!(receive(&mut app), None);
+}
+
+/// Joining clears the player's packs from the UI, so a login that fails before its session
+/// begins must publish them again.
+#[test]
+fn a_login_failing_before_bootstrap_restores_the_menu_packs() {
+    fn publish_packs(app: &mut App) {
+        test_time::eventually("the menu's packs", || {
+            app.world_mut()
+                .run_system_cached(reload_resource_packs)
+                .unwrap();
+            app.world().resource::<PackReload>().progress().is_none()
+        });
+    }
+    fn stick(app: &App) -> String {
+        app.world()
+            .resource::<UiRuntimeResource>()
+            .localized_item_name("minecraft:stick")
+    }
+
+    let _sounds = client_audio::audio::SERVER_SOUNDS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (mut app, controls) = joined_app();
+    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    let mut menu = MenuRuntime::new(true, 2, "Player".to_owned());
+    client_shell::menu::test_support::suppress_catalog(&mut menu);
+    menu.show_connecting();
+    app.insert_resource(menu);
+    app.world_mut()
+        .resource_mut::<PackReload>()
+        .request_globals(pack_reload_tests::stack(&[(
+            "texts/en_US.lang",
+            b"item.stick.name=Own stick",
+        )]));
+    publish_packs(&mut app);
+    assert_eq!(stick(&app), "Own stick");
+
+    app.world_mut()
+        .run_system_cached(|mut session: SessionWorld| session.retire(2))
+        .unwrap();
+    assert_ne!(stick(&app), "Own stick", "joining clears the session UI");
+
+    controls
+        .try_send(NetworkControlEvent::Failed {
+            message: "login refused".into(),
+            decode_error_count: 0,
+            server_disconnect: None,
+            origin: NetworkFailureOrigin::Startup,
+        })
+        .unwrap();
+    assert!(receive(&mut app).is_some());
+    app.world_mut()
+        .run_system_cached(recover_session_failure)
+        .unwrap();
+    publish_packs(&mut app);
+    assert_eq!(stick(&app), "Own stick");
 }
