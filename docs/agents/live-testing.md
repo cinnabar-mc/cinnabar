@@ -279,9 +279,10 @@ changing gameplay. `render_frame` is render-world time excluding drawable acquis
 budget do not.
 `input_age` runs from the update's start, where input is sampled, to the end of its render
 extraction. `input_pacing_wait` is the deliberate main-thread delay before the next input sample, until the
-later of its frame-rate cadence slot and the predicted render-thread completion;
-`frame_pacing_lateness` is how far past that deadline the wait woke. `CINNABAR_INPUT_PACING=0`
-stops only the render-completion delay; a frame-rate cap still applies.
+latest of its frame-rate cadence slot, the predicted render-thread completion and, on Metal and
+DX12 without display sync, the predicted GPU queue drain; `frame_pacing_lateness` is how far past
+that deadline the wait woke. `CINNABAR_INPUT_PACING=0` stops both predicted delays; a frame-rate cap
+still applies.
 `world_service` is the world-stream service thread's polling time between frames, recorded
 at reclaim; it overlaps extraction and pacing and is not main-thread time. Trace exports
 show it as a background-work counter at receipt, not a continuous execution span.
