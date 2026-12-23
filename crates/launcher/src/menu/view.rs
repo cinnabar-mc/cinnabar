@@ -2,7 +2,7 @@
 //! view the renderers draw from.
 
 mod settings;
-pub use settings::SettingsInteraction;
+pub use settings::{SettingsInteraction, VsyncView};
 
 use crate::download::DownloadTracker;
 use std::collections::HashMap;
@@ -520,8 +520,7 @@ pub struct MenuView {
     pub renderer_issue: Option<super::shader_pack_status::PackIssue>,
     /// The render host is still loading the selected shader pack.
     pub shader_pack_loading: bool,
-    /// Session VSync forced by a launch flag; the saved toggle is shown locked to it.
-    pub vsync_override: Option<bool>,
+    pub vsync: VsyncView,
     pub display_name: String,
     pub servers: MenuList<SavedServer>,
     pub featured: MenuList<MenuServerCard>,
@@ -792,7 +791,7 @@ impl MenuView {
             shader_options_available: false,
             renderer_issue: None,
             shader_pack_loading: false,
-            vsync_override: None,
+            vsync: VsyncView::default(),
             display_name,
             servers: MenuList::default(),
             featured: MenuList::default(),

@@ -219,7 +219,7 @@ impl MenuRuntime {
     /// Shows the VSync toggle locked to a launch-flag override.
     #[must_use]
     pub const fn with_vsync_override(mut self, vsync: Option<bool>) -> Self {
-        self.display.vsync_override = vsync;
+        self.display.vsync.forced = vsync;
         self
     }
 

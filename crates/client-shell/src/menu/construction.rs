@@ -151,7 +151,7 @@ impl MenuRuntime {
                 video_settings_writer: None,
                 last_saved_video_settings: saved_video_settings,
                 failed_video_settings_save: None,
-                vsync_override: None,
+                vsync: Default::default(),
             },
             renderer: renderer::RendererMenu {
                 render_mode: initial.render_mode,

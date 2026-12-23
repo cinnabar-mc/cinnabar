@@ -5,6 +5,7 @@ mod display;
 pub(crate) mod display_link;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_presentation;
+pub(crate) mod refresh_cap;
 
 use std::time::{Duration, Instant};
 

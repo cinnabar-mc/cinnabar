@@ -127,7 +127,7 @@ fn display(world: &mut World) -> Display {
         .unwrap_or_default();
     let timing = world
         .get_resource::<crate::present_mode::DisplayRefresh>()
-        .map(|display| display.0.with_vrr_preference(vrr))
+        .map(|display| display.0)
         .unwrap_or_default();
     let limit = world
         .get_resource::<render::FramePacing>()
@@ -157,7 +157,7 @@ fn display(world: &mut World) -> Display {
         frame_latency: window
             .and_then(|window| window.desired_maximum_frame_latency)
             .map(std::num::NonZeroU32::get),
-        vrr: format!("{:?} (setting {vrr:?})", timing.vrr),
+        vrr: format!("{} (setting {vrr:?})", timing.vrr.label()),
         frame_cap: timing
             .refresh
             .filter(|_| synchronized)
@@ -165,6 +165,9 @@ fn display(world: &mut World) -> Display {
             .chain(limit)
             .map(|rate| Duration::from_nanos(rate.period_nanos()))
             .max(),
+        held_at_refresh: world
+            .get_resource::<crate::frame_pacing::refresh_cap::RefreshCapWatch>()
+            .is_some_and(crate::frame_pacing::refresh_cap::RefreshCapWatch::held),
     }
 }
 
@@ -465,6 +468,40 @@ mod tests {
             "[Bottleneck]\nSoftware rendering\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+        }
+    }
+
+    /// Turning the VRR setting off must not print an undetected display as confirmed inactive.
+    #[test]
+    fn an_undetected_vrr_state_and_a_driver_cap_are_named() {
+        let mut world = World::new();
+        let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+        profiler.begin_frame(true, false);
+        profiler.begin_frame(true, false);
+        world.insert_resource(profiler);
+        world.insert_resource(crate::present_mode::DisplayRefresh(
+            render_model::DisplayTiming {
+                refresh: render_model::FrameRate::from_hz(165),
+                vrr: render_model::VrrStatus::Unknown,
+            },
+        ));
+        world.insert_resource(crate::frame_pacing::refresh_cap::tests::held_watch(165));
+        for (preference, setting) in [
+            (render_api::VrrPreference::Off, "Off"),
+            (render_api::VrrPreference::On, "On"),
+        ] {
+            let mut user = ui::UserSettings::default();
+            user.video.vrr = preference;
+            let mut saved = client_state::RuntimeSettings::default();
+            saved.replace_user_settings(user);
+            world.insert_resource(saved);
+            let text = sample(&mut world).text(None);
+            for expected in [
+                format!("| VRR: not detected (setting {setting})\n"),
+                "[Bottleneck]\nDisplay/driver-capped (".to_owned(),
+            ] {
+                assert!(text.contains(&expected), "missing {expected:?} in:\n{text}");
+            }
         }
     }
 

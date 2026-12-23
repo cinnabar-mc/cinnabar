@@ -26,6 +26,7 @@ mod nametag;
 pub mod panorama;
 mod presentation;
 pub mod primitive_shapes;
+mod refresh_cap;
 pub mod terrain_units;
 
 /// Largest in-plane cube seam step in world units per unit of clip w.
@@ -97,6 +98,7 @@ pub use presentation::{
     VrrStatus, configured_present_mode, frame_rate_target, initial_present_mode,
     select_present_mode, vrr_ceiling,
 };
+pub use refresh_cap::{RefreshCapFrames, RefreshCapMonitor, RefreshCapRequest};
 pub use ui::{
     MAX_UI_BATCHES, MAX_UI_DRAW_BYTES, MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_INDICES,
     MAX_UI_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, MAX_UI_TEXTURE_SIDE, MAX_UI_VERTICES,

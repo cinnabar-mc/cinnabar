@@ -76,7 +76,7 @@ impl MenuRuntime {
             shader_options_available: self.shader_options_available(),
             renderer_issue: self.renderer_issue(),
             shader_pack_loading: self.renderer_loading(),
-            vsync_override: self.display.vsync_override,
+            vsync: self.display.vsync,
             display_name: self.presented_display_name(),
             servers: self.catalog.servers.clone(),
             featured: self.catalog.featured.clone(),

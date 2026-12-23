@@ -65,6 +65,9 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "Controlled by the launch options. Remove the VSync override to change it here." => {
             "Désactivez le réglage VSync dans les options de lancement pour le modifier ici."
         }
+        super::labels::REFRESH_CAP_HINT => {
+            "La fréquence d’images semble limitée à celle de votre écran même sans V-Sync. Vérifiez les réglages de synchronisation verticale ou G-SYNC du pilote graphique."
+        }
         "options.renderDistanceFormat" => "%s tronçons",
         "options.cloudDistance" | "options.cloudDistance.name" => "Distance des nuages",
         "options.cloudDistance.description" => {

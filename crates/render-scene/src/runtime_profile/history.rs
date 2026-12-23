@@ -2,7 +2,7 @@
 
 use super::{RuntimeStage, RuntimeStageProfiler, budget_map::StageMeans};
 use crate::{SlowFrameCounts, runtime_profile_slow::HardHitch};
-use render_model::{UiPublication, UiPublicationCounts};
+use render_model::{RefreshCapFrames, UiPublication, UiPublicationCounts};
 use std::{collections::VecDeque, time::Duration};
 use web_time::Instant;
 
@@ -143,6 +143,20 @@ impl Series {
                 (count + 1, total + u64::from(sample.micros))
             });
         (count > 0).then(|| (count, Duration::from_micros(total / count as u64)))
+    }
+
+    /// The nearest-rank median of samples stamped at or after `since`.
+    fn median_since(&self, since: Instant) -> Option<Duration> {
+        let mut samples: Vec<_> = self
+            .0
+            .iter()
+            .rev()
+            .take_while(|sample| sample.at >= since)
+            .map(|sample| sample.micros)
+            .collect();
+        let middle = samples.len().checked_sub(1)? / 2;
+        let (_, median, _) = samples.select_nth_unstable(middle);
+        Some(Duration::from_micros(u64::from(*median)))
     }
 
     fn sorted(&self) -> Vec<u32> {
@@ -376,6 +390,26 @@ impl FrameHistory {
         })
     }
 
+    /// Typical focused frames since the first checkpoint at or after `since`.
+    pub(crate) fn refresh_cap_frames(&self, since: Instant) -> Option<RefreshCapFrames> {
+        const SURFACE: usize = RuntimeStage::SurfacePreparation as usize;
+        let base = self
+            .checkpoints
+            .iter()
+            .find(|checkpoint| checkpoint.at >= since)?;
+        let frames = self.focused.frames - base.focused.frames;
+        let surface = self.focused.stages[SURFACE] - base.focused.stages[SURFACE];
+        Some(RefreshCapFrames {
+            frames: usize::try_from(frames).unwrap_or(usize::MAX),
+            interval: self.frames.median_since(base.at)?,
+            main: self.main.median_since(base.at),
+            render: self.render.median_since(base.at),
+            gpu: self.gpu.median_since(base.at),
+            between_updates: self.between_updates.median_since(base.at),
+            surface_wait: Duration::from_nanos(surface.checked_div(frames)?),
+        })
+    }
+
     /// Summarises the closed focused frames in the retained window.
     pub(crate) fn summary(&self) -> Option<RecentPerformance> {
         let now = self.current.as_ref()?.at;
@@ -466,6 +500,12 @@ impl RuntimeStageProfiler {
     #[must_use]
     pub fn frame_means(&self, since: Instant) -> Option<FrameMeans> {
         self.state.slow.as_ref()?.frame_means(since)
+    }
+
+    /// Typical focused frames since about `since`, for detecting a refresh-rate cap.
+    #[must_use]
+    pub fn refresh_cap_frames(&self, since: Instant) -> Option<RefreshCapFrames> {
+        self.state.slow.as_ref()?.refresh_cap_frames(since)
     }
 }
 
@@ -809,6 +849,43 @@ mod tests {
         assert_eq!(
             history.frame_means(since).unwrap().gpu,
             Some(Duration::from_millis(6))
+        );
+    }
+
+    /// The surface wait must cover the same frames as the medians, not the whole minute.
+    #[test]
+    fn refresh_cap_frames_describe_only_the_requested_stretch() {
+        let start = Instant::now();
+        let mut history = started(start);
+        let mut stages = NO_STAGES;
+        let mut now = start;
+        let mut since = start;
+        for (count, interval, surface) in [(200, 20, 1), (300, 10, 4)] {
+            since = now;
+            for _ in 0..count {
+                history.record(RuntimeStage::MainFrame, Duration::from_millis(3));
+                history.record(RuntimeStage::RenderFrame, Duration::from_millis(2));
+                history.record(RuntimeStage::GpuFrame, Duration::from_millis(1));
+                now += Duration::from_millis(interval);
+                stages[RuntimeStage::SurfacePreparation as usize] += surface * 1_000_000;
+                history.begin_frame(now, true, &stages, SlowFrameCounts::default(), None);
+            }
+        }
+        assert_eq!(
+            history.refresh_cap_frames(since),
+            Some(RefreshCapFrames {
+                frames: 300,
+                interval: Duration::from_millis(10),
+                main: Some(Duration::from_millis(3)),
+                render: Some(Duration::from_millis(2)),
+                gpu: Some(Duration::from_millis(1)),
+                between_updates: Some(Duration::from_millis(7)),
+                surface_wait: Duration::from_millis(4),
+            })
+        );
+        assert_eq!(
+            history.refresh_cap_frames(now + Duration::from_nanos(1)),
+            None
         );
     }
 
