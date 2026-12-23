@@ -1,9 +1,13 @@
 //! Conservative rejection after model admission and before per-copy publication and lighting.
 
 use super::{ModelCache, ModelKey};
+use bevy::{
+    ecs::system::SystemParam,
+    prelude::{Query, Res, With},
+};
 use client_world::{DroppedItemView, MAX_DROPPED_ITEM_COPIES};
 use render_model::{
-    ActorCullView, DroppedItemInstance, DroppedItemShape, DroppedItemSpawnPose,
+    ActorCullView, DroppedItemInstance, DroppedItemModel, DroppedItemShape, DroppedItemSpawnPose,
     dropped_item::DroppedItemFrustum, native_dropped_item_transform,
 };
 
@@ -26,6 +30,38 @@ pub(super) fn retain_lifetimes(cache: &mut ModelCache, dropped: &[DroppedItemVie
     cache
         .spawn_poses
         .retain(|lifetime, _| live.contains(lifetime));
+}
+
+/// Placed items whose holder the block-entity scene culled. That scene updates after item
+/// publication, so its result belongs to the previous frame's camera.
+#[derive(SystemParam)]
+pub(super) struct HolderCulling<'w, 's> {
+    culled: Option<Res<'w, render_scene::CulledItemPlacementsResource>>,
+    pack_cameras: Query<'w, 's, (), With<render_scene::shaderpack::ShaderPackRendering>>,
+}
+
+impl HolderCulling<'_, '_> {
+    /// Whether the holder of the placement at `index` is hidden from this frame's `view`. A
+    /// shader pack's shadow map draws unseen items, so nothing is hidden while one renders.
+    pub(super) fn hides(&self, index: usize, view: Option<ActorCullView>) -> bool {
+        self.culled
+            .as_ref()
+            .is_some_and(|culled| culled.hides(index, view.map(|view| view.clip_from_world)))
+            && self.pack_cameras.is_empty()
+    }
+}
+
+impl ModelCache {
+    /// Whether `model` stays within the reach its holder's cull box assumed.
+    pub(super) fn stays_in_holder(&mut self, model: u32) -> bool {
+        // Static sprites and cubes are centred and span one unit.
+        matches!(
+            self.models[model as usize],
+            DroppedItemModel::Sprite(_) | DroppedItemModel::Cube(_)
+        ) || self
+            .bounds(model)
+            .is_some_and(|bounds| bounds.within(render_model::PLACED_ITEM_REACH))
+    }
 }
 
 /// One item's current interpolation and its lifetime's original first-render inputs.

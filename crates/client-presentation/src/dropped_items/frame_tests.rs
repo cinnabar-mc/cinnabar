@@ -46,6 +46,28 @@ fn icons(kinds: usize) -> (UiPresentationRuntime, Vec<protocol::ItemRegistryEntr
     (icons, entries)
 }
 
+/// `count` framed items cycling through `entries`, each centred at its own index on every axis.
+fn framed_items(
+    entries: &[protocol::ItemRegistryEntry],
+    count: usize,
+) -> render_scene::StaticItemPlacementsResource {
+    let placements = (0..count)
+        .map(|index| render_model::StaticItemPlacement {
+            shield_pattern: None,
+            trim: None,
+            allow_block_models: true,
+            identifier: Arc::clone(&entries[index % entries.len()].identifier),
+            metadata: 0,
+            potted_block: None,
+            carried_block: None,
+            world_from_item: render_model::dropped_item_transform([index as f32; 3], 0.0, 0.5),
+            world_from_block: None,
+            light: None,
+        })
+        .collect();
+    render_scene::StaticItemPlacementsResource(render_model::StaticItemPlacements(placements))
+}
+
 /// Publishes `drops` dropped and `framed` framed items of `kinds` kinds, checking that repeated
 /// frames neither move an instance nor rebuild a model. Returns how many instances were drawn.
 fn repeated_publications(kinds: usize, drops: usize, framed: usize) -> usize {
@@ -83,25 +105,9 @@ fn repeated_publications(kinds: usize, drops: usize, framed: usize) -> usize {
             )
             .unwrap();
     }
-    let placements = (0..framed)
-        .map(|index| render_model::StaticItemPlacement {
-            shield_pattern: None,
-            trim: None,
-            allow_block_models: true,
-            identifier: Arc::clone(&entries[index % kinds].identifier),
-            metadata: 0,
-            potted_block: None,
-            carried_block: None,
-            world_from_item: render_model::dropped_item_transform([index as f32; 3], 0.0, 0.5),
-            world_from_block: None,
-            light: None,
-        })
-        .collect();
     let mut world = World::new();
     world.init_resource::<DroppedItemScene>();
-    world.insert_resource(render_scene::StaticItemPlacementsResource(
-        render_model::StaticItemPlacements(placements),
-    ));
+    world.insert_resource(framed_items(&entries, framed));
     let mut publisher = SystemState::<DroppedItemPublisher<'_, '_>>::new(&mut world);
     let mut publish = |world: &mut World| {
         publisher.get_mut(world).unwrap().publish(
@@ -134,4 +140,56 @@ fn repeated_frames_past_the_atlas_limit_keep_the_published_scene() {
         repeated_publications(kinds, kinds, 0),
         render_model::MAX_ITEM_LAYERS - 1
     );
+}
+
+/// Turning the camera culls and reveals items without republishing the item atlas.
+#[test]
+fn culled_placements_draw_nothing_but_keep_their_artwork() {
+    let (icons, entries) = icons(3);
+    let stream = stream(false, 1);
+    let mut world = World::new();
+    world.init_resource::<DroppedItemScene>();
+    world.insert_resource(framed_items(&entries, 3));
+    let mut publisher = SystemState::<DroppedItemPublisher<'_, '_>>::new(&mut world);
+    let view = ActorCullView {
+        clip_from_world: glam::Mat4::IDENTITY,
+        camera_position: glam::Vec3::ZERO,
+        max_distance: 100.0,
+    };
+    let mut publish = |culled: &[usize]| {
+        let mut holders = render_scene::CulledItemPlacementsResource::default();
+        holders.begin(Some(view.clip_from_world));
+        for &index in culled {
+            let center = index as f32;
+            holders.cull(index..index + 1, [center - 1.0; 3], [center + 1.0; 3]);
+        }
+        world.insert_resource(holders);
+        publisher.get_mut(&mut world).unwrap().publish(
+            Some(&icons),
+            Some(&stream),
+            None,
+            (None, Some(view)),
+            Default::default(),
+            (None, Default::default()),
+        );
+        let scene = world.resource::<DroppedItemScene>();
+        let drawn: Vec<_> = scene
+            .instances
+            .iter()
+            .map(|instance| instance.world_from_item[0][3])
+            .collect();
+        (drawn, scene.models_revision, Arc::clone(&scene.models))
+    };
+    let (all, revision, models) = publish(&[]);
+    assert_eq!(all, [0.0, 1.0, 2.0]);
+    for (culled, expected) in [
+        (&[1][..], &[0.0, 2.0][..]),
+        (&[0, 1, 2][..], &[][..]),
+        (&[][..], &[0.0, 1.0, 2.0][..]),
+    ] {
+        let (drawn, current, resident) = publish(culled);
+        assert_eq!(drawn, expected);
+        assert_eq!(current, revision, "culling {culled:?} rebuilt the atlas");
+        assert_eq!(resident, models);
+    }
 }

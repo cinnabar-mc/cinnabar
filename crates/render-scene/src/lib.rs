@@ -65,7 +65,7 @@ pub use atmosphere::{
 };
 pub use block_entity::{
     BlockEntityFrameResource, BlockEntitySceneResource, BlockSelectionFrameResource,
-    StaticItemPlacementsResource,
+    CulledItemPlacementsResource, StaticItemPlacementsResource,
 };
 pub use chunk::api::{
     ChunkUploadAcknowledgement, ChunkUploadAcknowledgements, ChunkUploadBudget,
