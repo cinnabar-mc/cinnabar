@@ -504,3 +504,162 @@ fn first_delivery_publishes_air_evidence_independently_of_mesh_radius() {
         }
     }
 }
+
+/// The updated target must equal a full read after every load, resend, edit, upload, detail
+/// change and eviction, without touching targets a renderer still holds.
+#[test]
+fn updated_targets_match_full_reads_through_residency_and_detail_changes() {
+    let mut stream = WorldStream::new(WorldBootstrap {
+        local_player_unique_id: 1,
+        dimension: 0,
+        local_player_runtime_id: 1,
+        player_position: [8.0, 0.0, 8.0],
+        world_spawn_position: [0; 3],
+        air_network_id: 12_530,
+        block_network_ids_are_hashes: false,
+    });
+    stream.set_far_terrain_enabled(true);
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = move |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) % bound
+    };
+    let mut maps = TerrainTargetMaps::default();
+    let mut held = VecDeque::new();
+    let mut sequence = 0;
+    let mut required = 0;
+    for step in 0..600 {
+        let x = next(6) as i32;
+        let column = ChunkKey::new(0, x, 0);
+        let action = next(8);
+        let event = match action {
+            0 => Some(inline_block_entity_event(x, 7, Vec::new())),
+            1 => Some(inline_air_event(x)),
+            2 if stream.residency.loaded_columns.contains(&column) => {
+                Some(WorldEvent::BlockUpdates(vec![BlockUpdateEvent {
+                    dimension: 0,
+                    position: [x * 16 + next(16) as i32, -64, 0],
+                    layer: 0,
+                    network_id: if next(2) == 0 { 7 } else { 12_530 },
+                }]))
+            }
+            _ => None,
+        };
+        if let Some(event) = event {
+            sequence += 1;
+            stream.submit(sequence, event).unwrap();
+            complete_pending_decode_jobs(&mut stream);
+        }
+        match action {
+            3 if stream.sections(column).next().is_some() => upload_column(&mut stream, column),
+            4 => {
+                let key = stream.sections(column).next();
+                if let Some(key) = key {
+                    stream.mark_dirty_exact(key, Instant::now());
+                }
+            }
+            5 => stream.evict_column(column),
+            6 => stream.set_full_detail_radius([None, Some(1), Some(3)][next(3) as usize]),
+            7 => {
+                stream.retention.local_player_chunk = Some(column);
+                stream.reevaluate_full_detail();
+            }
+            _ => {}
+        }
+        // Some changes wait unread for a later update, as they do between frames.
+        if next(4) == 0 {
+            continue;
+        }
+        let target = stream.update_terrain_publication_target(&mut maps, 32);
+        let full = stream.terrain_publication_target(32);
+        assert_eq!(target.near, full.near, "step {step}, action {action}");
+        assert_eq!(target.retained, full.retained, "step {step}");
+        assert_eq!(target.centre, full.centre, "step {step}");
+        required += target.near.len();
+        held.push_back((target, full));
+        // The renderer usually lags two targets behind, and sometimes stalls for longer.
+        let lag = if step % 50 < 5 { 6 } else { 2 };
+        while held.len() > lag {
+            held.pop_front();
+        }
+        for (target, full) in &held {
+            assert_eq!(target.near, full.near, "a held target changed at {step}");
+            assert_eq!(target.retained, full.retained, "step {step}");
+        }
+    }
+    assert!(required > 0, "near terrain was required at some step");
+
+    sequence += 1;
+    stream
+        .submit(
+            sequence,
+            WorldEvent::ChangeDimension(protocol::ChangeDimensionEvent {
+                dimension: 1,
+                position: [0.0, 80.0, 0.0],
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    test_time::eventually("the dimension change", || {
+        stream.poll([0.0; 3], 0);
+        stream.current_dimension() == 1
+    });
+    let target = stream.update_terrain_publication_target(&mut maps, 32);
+    let full = stream.terrain_publication_target(32);
+    assert!(target.near.is_empty());
+    assert_eq!(target.retained, full.retained);
+}
+
+/// One remeshed or added section must cost the same whatever else is loaded.
+#[test]
+fn target_updates_visit_only_changed_columns() {
+    let mut work = Vec::new();
+    for count in [1, 512] {
+        let mut stream = WorldStream::new(WorldBootstrap {
+            local_player_unique_id: 1,
+            dimension: 0,
+            local_player_runtime_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        for x in 0..count {
+            let column = ChunkKey::new(0, x, 0);
+            for y in 0..4 {
+                stream.record_known_air(SubChunkKey::from_chunk(column, y));
+            }
+            stream.residency.loaded_columns.insert(column);
+        }
+        let mut maps = TerrainTargetMaps::default();
+        let edited = SubChunkKey::new(0, 0, 0, 0);
+        let first = stream.update_terrain_publication_target(&mut maps, 32);
+        let mut held = vec![first.clone(), first];
+        // Fill the ring of copies while the renderer holds the last two targets.
+        for _ in 0..4 {
+            stream.mark_dirty_exact(edited, Instant::now());
+            held.push(stream.update_terrain_publication_target(&mut maps, 32));
+            held.remove(0);
+        }
+
+        let steady = stream.update_terrain_publication_target(&mut maps, 32);
+        assert!(Arc::ptr_eq(&steady.near, &held[1].near));
+        assert!(Arc::ptr_eq(&steady.retained, &held[1].retained));
+
+        let revision = stream.mark_dirty_exact(edited, Instant::now());
+        let _ = crate::stream::column_set::take_visited_keys();
+        let (remeshed, allocations) =
+            test_alloc::count(|| stream.update_terrain_publication_target(&mut maps, 32));
+        let visited = crate::stream::column_set::take_visited_keys();
+        assert_eq!(remeshed.near.len(), count as usize);
+        assert_eq!(remeshed.near[&edited.chunk()][&edited], revision);
+        assert!(
+            Arc::ptr_eq(&remeshed.retained, &held[1].retained),
+            "a remesh keeps section membership"
+        );
+        work.push((visited, allocations));
+    }
+    assert_eq!(work[0], work[1], "unrelated columns grew the update");
+}

@@ -4,8 +4,8 @@ use std::sync::Arc;
 use assets::{NetworkIdMode, RuntimeIconCatalog};
 use bevy::camera::Projection;
 use bevy::prelude::{
-    App, DetectChangesMut, Local, MessageReader, Query, Res, ResMut, Resource, Time, Transform,
-    Update, With, resource_exists,
+    App, DetectChanges, DetectChangesMut, Local, MessageReader, Query, Res, ResMut, Resource, Time,
+    Transform, Update, With, resource_exists,
 };
 use chunk_pipeline::WorldStream;
 use client_world::{ActorStatusNotice, CommittedParticleEvent};
@@ -31,7 +31,7 @@ use super::{
     ambient::AmbientParticles,
     cosmetics::CosmeticEmitters,
     tiles::{BlockTile, block_tile},
-    world_adapter::StreamParticleWorld,
+    world_adapter::{ParticleShapes, StreamParticleWorld},
 };
 use {
     crate::runtime::world::ClientWorld,
@@ -640,7 +640,8 @@ type ParticleCues<'w, 's> = (
     Option<Res<'w, client_presentation::camera::ServerCameraView>>,
 );
 
-/// Cave culling, profiling and the cosmetic emitters placed by this frame's actor finalization.
+/// Cave culling, profiling, the cosmetic emitters placed by this frame's actor finalization and
+/// the collision boxes kept from the last one.
 type ParticleFrameContext<'w, 's> = (
     Res<'w, crate::runtime::visibility::CaveVisibilityCache>,
     Option<Res<'w, render_scene::RuntimeStageProfiler>>,
@@ -650,6 +651,7 @@ type ParticleFrameContext<'w, 's> = (
     Local<'s, super::ground_effects::GroundEffects>,
     Option<Res<'w, client_presentation::actor_publication::GroundEffectWearers>>,
     Option<Res<'w, client_interaction::movement::MovementTicker>>,
+    Local<'s, ParticleShapes>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -684,6 +686,7 @@ fn drive_particles(
         mut ground,
         ground_wearers,
         movement,
+        mut shapes,
     ): ParticleFrameContext<'_, '_>,
 ) {
     let (time, actor_alpha) = frame_time;
@@ -721,7 +724,8 @@ fn drive_particles(
         inbox.events.retain(|event| event.dimension == identity.1);
     }
     let mode = stream.network_id_mode();
-    let world = StreamParticleWorld::new(stream, collisions.registry(mode), Some(&collisions));
+    let world = StreamParticleWorld::new(stream, collisions.registry(mode), Some(&collisions))
+        .reusing(std::mem::take(&mut *shapes), collisions.last_changed());
     let routing = Routing {
         world: &world,
         stream,
@@ -871,6 +875,7 @@ fn drive_particles(
         ground_wearers.as_deref().map_or(&[], |wearers| &wearers.0),
         &view,
     );
+    *shapes = world.into_shapes();
     if changed {
         frame.set_changed();
     }

@@ -83,7 +83,7 @@ mod map_data;
 mod meshing;
 mod model;
 mod near_drawn;
-pub use near_drawn::TerrainPublicationCursor;
+pub use near_drawn::{TerrainPublicationCursor, TerrainTargetMaps};
 mod particle_events;
 mod polling;
 mod prediction;

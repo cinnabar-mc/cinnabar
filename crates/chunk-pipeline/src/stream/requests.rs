@@ -245,7 +245,7 @@ impl WorldStream {
             }
             self.residency.loaded_columns.insert(key);
             if self.authority.mark_chunk_loaded(key).is_err() {
-                self.residency.loaded_columns.remove(&key);
+                self.unload_column(key);
                 self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
             } else {
                 self.note_far_column_complete(key);
@@ -280,7 +280,7 @@ impl WorldStream {
                 if expected.is_empty() {
                     self.residency.loaded_columns.insert(key);
                     if self.authority.mark_chunk_loaded(key).is_err() {
-                        self.residency.loaded_columns.remove(&key);
+                        self.unload_column(key);
                         self.record_normalization_error(
                             NormalizationErrorReason::BlockMutationFailure,
                         );
