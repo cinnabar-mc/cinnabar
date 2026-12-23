@@ -1,6 +1,6 @@
 //! One use press on the block or actor in reach.
 
-use super::{Aim, AimScene, Interactions, PRESS, Scene, aim::Target};
+use super::{AimScene, Interactions, PRESS, Scene, aim::Target};
 use anyhow::{Result, bail};
 use assets::entity::offered_use::OfferedUse;
 use client_session::BatchSendError;
