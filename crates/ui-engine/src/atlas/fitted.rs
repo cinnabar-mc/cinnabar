@@ -1,18 +1,44 @@
-//! Bounded fitted-image jobs whose inputs and completions follow their atlas lifetime.
+//! Bounded image decodes, fitted to a shared page or a slot, whose inputs and completions follow
+//! their atlas lifetime.
 
-use super::Source;
+use super::{PAGE_SIDE, Source, image_slots::SlotImage};
 use crossbeam_channel::{Receiver, Sender, TrySendError};
+use render_model::UiTexturePage;
 use std::sync::{
     Arc, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 
-type Completed = (String, Option<Vec<u8>>);
+/// `size` scaled down, keeping its aspect, so neither side exceeds `side`.
+pub(super) fn fitted(size: [u32; 2], side: u32) -> [u32; 2] {
+    let largest = size[0].max(size[1]);
+    if largest <= side {
+        return size;
+    }
+    size.map(|edge| (u64::from(edge) * u64::from(side) / u64::from(largest)).max(1) as u32)
+}
+
+impl Source {
+    /// Whether the image is too large for a shared page, which then holds only a downscale.
+    pub(super) fn is_fitted(&self) -> bool {
+        self.size.into_iter().any(|side| side > PAGE_SIDE)
+    }
+}
+
+/// A finished decode: texels to pack onto a shared page, or a whole slot page.
+#[derive(Debug, PartialEq)]
+pub(super) enum Decoded {
+    Texels(Vec<u8>),
+    Page(UiTexturePage),
+}
+
+type Completed = (String, Option<Decoded>);
 
 struct Job {
     key: String,
     bytes: Arc<[u8]>,
     size: [u32; 2],
+    slot: Option<SlotImage>,
     cancelled: Arc<AtomicBool>,
     done: Sender<Completed>,
 }
@@ -30,9 +56,12 @@ impl Job {
         if self.cancelled.load(Ordering::Acquire) {
             return;
         }
-        let pixels = decode(&self.bytes, self.size);
+        let decoded = decode(&self.bytes, self.size).and_then(|texels| match self.slot {
+            Some(slot) => slot.page(&texels).map(Decoded::Page),
+            None => Some(Decoded::Texels(texels)),
+        });
         if !self.cancelled.load(Ordering::Acquire) {
-            let _ = self.done.try_send((self.key, pixels));
+            let _ = self.done.try_send((self.key, decoded));
         }
     }
 }
@@ -98,11 +127,27 @@ impl FittedDecodes {
 
     /// Admits one source without decoding inline or retaining later misses on backpressure.
     pub(super) fn request(&mut self, key: &str, source: &Source) {
-        self.request_to(key, source, worker().map(super::jobs::Worker::sender));
+        self.request_to(key, source, None, worker().map(super::jobs::Worker::sender));
+    }
+
+    /// [`Self::request`] for an image drawn from its own slot, finishing the slot's page too.
+    pub(super) fn request_page(&mut self, key: &str, source: &Source, slot: SlotImage) {
+        self.request_to(
+            key,
+            source,
+            Some(slot),
+            worker().map(super::jobs::Worker::sender),
+        );
     }
 
     /// Applies the same reservation policy to a supplied bounded worker queue.
-    fn request_to(&mut self, key: &str, source: &Source, sender: Option<&Sender<Job>>) {
+    fn request_to(
+        &mut self,
+        key: &str,
+        source: &Source,
+        slot: Option<SlotImage>,
+        sender: Option<&Sender<Job>>,
+    ) {
         if self.pending.is_some() {
             return;
         }
@@ -110,7 +155,8 @@ impl FittedDecodes {
         let job = Job {
             key: key.to_owned(),
             bytes: Arc::clone(&source.bytes),
-            size: source.packed,
+            size: slot.map_or(source.packed, |slot| slot.size),
+            slot,
             cancelled: Arc::clone(&self.cancelled),
             done: self.sender.clone(),
         };

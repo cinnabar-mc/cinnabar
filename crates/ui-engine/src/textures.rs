@@ -44,15 +44,11 @@ pub struct TextureSet {
     pub remote: Arc<dyn RemoteSource>,
     /// The host's clock and threads every installed atlas runs its image work on.
     work: ImageWork,
-    /// Full-resolution art-page copies of server textures the server pages cannot hold.
-    full_res: HashMap<String, IconRef>,
-    /// Source ownership for the installed full-resolution mapping across atlas moves.
-    full_res_sources: crate::atlas::OversizedTextures,
     /// A client part's screen: only portable `textures/` paths, never a URL.
     confined: bool,
     /// Whether active resource packs may override vanilla hotbar textures.
     custom_pack_hotbar: bool,
-    /// Changes whenever the icons, full-resolution art or installed atlas change.
+    /// Changes whenever the icons or installed atlas change.
     revision: Revision,
 }
 
@@ -86,8 +82,6 @@ impl TextureSet {
             builtin: &[],
             remote,
             work,
-            full_res: HashMap::new(),
-            full_res_sources: Default::default(),
             confined: false,
             custom_pack_hotbar: true,
             revision: Default::default(),
@@ -121,13 +115,6 @@ impl TextureSet {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Where oversized server textures' full-resolution copies sit, by texture key.
-    pub fn set_full_res(&mut self, full_res: HashMap<String, IconRef>) {
-        self.full_res = full_res;
-        self.full_res_sources = self.oversized();
-        self.revision.bump();
-    }
-
     /// A package screen's sources: its `files` over the carrier, the icon atlas and the local
     /// vanilla pack, packed into the `pages` dynamic pages from `page`. The server pack, remote
     /// URLs and paths that leave `textures/` are out of reach. The custom pack hotbar setting governs
@@ -150,8 +137,6 @@ impl TextureSet {
             builtin: self.builtin,
             remote: Arc::clone(&self.remote),
             work: self.work.clone(),
-            full_res: HashMap::new(),
-            full_res_sources: Default::default(),
             confined: true,
             custom_pack_hotbar: true,
             revision: Default::default(),
@@ -179,20 +164,6 @@ impl TextureSet {
         self.revision.bump();
         true
     }
-    /// Drawn textures too big for a server page or left without room, with their source bytes.
-    pub fn oversized(&self) -> crate::atlas::OversizedTextures {
-        self.lock().oversized()
-    }
-
-    /// Ends a presented frame, comparing the oversized textures it drew with the `previous`
-    /// frame's and checking each for an installed full-resolution copy.
-    pub fn end_oversized_frame(
-        &self,
-        previous: &std::collections::BTreeSet<String>,
-    ) -> crate::atlas::OversizedFrame {
-        self.lock()
-            .end_oversized_frame(previous, |key| self.full_res.contains_key(key))
-    }
 
     /// Install a server atlas, wired to the vanilla and remote fallbacks.
     pub fn set_atlas(&mut self, atlas: ServerAtlas, server_page: u16) {
@@ -208,10 +179,7 @@ impl TextureSet {
             .with_builtin_images(self.builtin)
             .with_image_work(self.work.clone());
         atlas.set_skip_hotbar_pack_overrides(!self.custom_pack_hotbar);
-        if !self.full_res_sources.same(&atlas.oversized()) {
-            self.full_res.clear();
-            self.full_res_sources = Default::default();
-        }
+        atlas.continue_frame(self.atlas_mut());
         self.atlas = Mutex::new(atlas);
         self.server_page = server_page;
         self.revision.bump();
@@ -274,11 +242,6 @@ impl<'a> Textures<'a> {
                             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
                 })
             })
-    }
-
-    /// Whether the custom pack hotbar setting keeps pack art off `key`.
-    fn hotbar_pack_blocked(&self, key: &str) -> bool {
-        !self.set.custom_pack_hotbar && assets::HudTextureRole::is_hotbar_texture_key(key)
     }
 
     /// The item icon at `key`, matched case-insensitively against the lowercased icon paths;
@@ -348,12 +311,6 @@ impl<'a> Textures<'a> {
             let page = self.native_first_page()?.checked_add(offset)?;
             return Some((u16::try_from(page).ok()?, rect));
         }
-        if !self.hotbar_pack_blocked(key.as_ref())
-            && let Some(art) = self.set.full_res.get(key.as_ref())
-        {
-            let [u0, v0, u1, v1] = art.uv.map(f32::from);
-            return Some((art.page, [u0, v0, u1 - u0, v1 - v0]));
-        }
         if let Some(server) = self.atlas.placement(&key) {
             return Some((
                 self.set.server_page.saturating_add(server.page),
@@ -373,13 +330,9 @@ impl<'a> Textures<'a> {
         None
     }
 
-    /// Frame strips wait for artwork rather than a preview that merges adjacent frames.
+    /// Frame strips draw only at their source size, never from a shrunk copy that merges frames.
     pub fn animation_sprite(&self, path: &str) -> Option<(u16, [f32; 4])> {
         let sprite = self.sprite(path)?;
-        let key = texture_key(path);
-        if !self.hotbar_pack_blocked(key) && self.set.full_res.contains_key(key) {
-            return Some(sprite);
-        }
         let pixels = self.texture(path)?.pixels;
         ([f64::from(sprite.1[2]), f64::from(sprite.1[3])] == pixels).then_some(sprite)
     }
@@ -445,8 +398,8 @@ impl TextureSource for Textures<'_> {
         let key = self.canonical(path);
         let key = key.as_ref();
         // The image and its sidecar each come from the highest layer that has
-        // them: the server pack, then the carrier. An image promoted to the art
-        // pages keeps its source size and sidecar.
+        // them: the server pack, then the carrier. A downscaled image keeps its
+        // source size and sidecar.
         let size = self
             .image(path)
             .map(|image| {
@@ -547,9 +500,6 @@ mod animation_tests;
 #[cfg(test)]
 #[path = "textures/hotbar_tests.rs"]
 mod hotbar_tests;
-#[cfg(test)]
-#[path = "textures/overflow_tests.rs"]
-mod overflow_tests;
 
 #[cfg(test)]
 mod review_tests {

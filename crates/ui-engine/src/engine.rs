@@ -79,6 +79,8 @@ pub struct FormEngine {
     /// The atlas page images last handed to the dynamic pages.
     pub server_pages: Vec<render_model::UiTexturePage>,
     pub server_sheet_pages: Vec<render_model::UiTexturePage>,
+    /// The server image slots' pages; empty while no image needs one.
+    pub server_slot_pages: Vec<render_model::UiTexturePage>,
     /// Whether a server pack's ui files are layered over the base catalog.
     pub server_ui: bool,
     /// The last form's bound tree and laid-out output, reused while unchanged.
@@ -190,6 +192,7 @@ impl FormEngine {
             registry,
             server_pages: Vec::new(),
             server_sheet_pages: Vec::new(),
+            server_slot_pages: Vec::new(),
             server_ui: false,
             cache: None,
             form_templates: json_ui::FormTemplates::default(),
@@ -284,6 +287,7 @@ impl FormEngine {
         }
         self.server_pages = atlas.images().to_vec();
         self.server_sheet_pages = atlas.native_pages().to_vec();
+        self.server_slot_pages = atlas.slot_pages();
         Some(&self.server_pages)
     }
 

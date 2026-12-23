@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use {
-    super::{Artwork, ArtworkSet, DecodeCache, Packed, Source, decode_bytes, ranked_sources},
+    super::{Artwork, ArtworkSet, DecodeCache, Packed, Source, decode_bytes, sources},
     ui::IconRef,
     ui_engine::{
         pages::{ART_PAGE_GUTTER as GUTTER, WHOLE_ART_PAGE},
@@ -30,8 +30,7 @@ fn title() -> Option<&'static Artwork> {
 /// Art that no longer fits is left out, and smaller art after it still fills the open shelf.
 pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: bool) -> Packed {
     let side = render_model::UI_ART_PAGE_SIDE;
-    let (ranked, mut left_out) = ranked_sources(set);
-    let rest: Vec<(String, &Artwork, bool)> = ranked
+    let rest: Vec<(String, &Artwork, bool)> = sources(set)
         .iter()
         .filter_map(|source| {
             let key = source.key();
@@ -66,7 +65,6 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
         if art.width + 2 * GUTTER > side || art.height + 2 * GUTTER > side {
             let dedicated = buffers.len();
             if dedicated >= render_model::MAX_UI_ART_PAGES {
-                left_out = true;
                 omitted.push(index);
                 continue;
             }
@@ -91,7 +89,6 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
             None => {
                 let next = buffers.len();
                 if next >= render_model::MAX_UI_ART_PAGES {
-                    left_out = true;
                     omitted.push(index);
                     continue;
                 }
@@ -135,7 +132,6 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
     Packed {
         id,
         complete,
-        left_out,
         pages,
         refs,
     }

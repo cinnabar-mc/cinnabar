@@ -848,37 +848,34 @@ fn collect_textures(value: &serde_json::Value, paths: &mut std::collections::BTr
 
 /// Appends the server atlas pages after painting; page order comes from the atlas.
 fn add_server_pages(engine: &mut FormEngine, pages: &mut Vec<Page>) {
+    if engine.take_server_pages().is_none() {
+        return;
+    }
     let first = pages.len();
-    if let Some(server) = engine.take_server_pages() {
-        let server = server
-            .iter()
-            .map(|page| {
-                let [width, height] = page.dimensions();
-                Page {
-                    repeat_content: page.repeat_content(),
-                    width,
-                    height,
-                    rgba: page.pixels().into(),
-                }
-            })
-            .collect::<Vec<_>>();
-        pages.resize_with(first + ui_engine::pages::SERVER_UI_PAGE, Page::white);
-        pages.extend(server);
-        if !engine.server_sheet_pages.is_empty() {
-            pages.resize_with(
-                first + render_model::UI_NATIVE_SHEET_PAGE_OFFSET,
-                Page::white,
-            );
-            pages.extend(engine.server_sheet_pages.iter().map(|page| {
-                let [width, height] = page.dimensions();
-                Page {
-                    repeat_content: page.repeat_content(),
-                    width,
-                    height,
-                    rgba: page.pixels().into(),
-                }
-            }));
+    for (offset, server) in [
+        (ui_engine::pages::SERVER_UI_PAGE, &engine.server_pages),
+        (
+            render_model::UI_NATIVE_SHEET_PAGE_OFFSET,
+            &engine.server_sheet_pages,
+        ),
+        (
+            render_model::UI_SERVER_IMAGE_PAGE_OFFSET,
+            &engine.server_slot_pages,
+        ),
+    ] {
+        if server.is_empty() {
+            continue;
         }
+        pages.resize_with(first + offset, Page::white);
+        pages.extend(server.iter().map(|page| {
+            let [width, height] = page.dimensions();
+            Page {
+                repeat_content: page.repeat_content(),
+                width,
+                height,
+                rgba: page.pixels().into(),
+            }
+        }));
     }
 }
 

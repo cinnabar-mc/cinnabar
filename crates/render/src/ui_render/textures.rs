@@ -381,10 +381,10 @@ impl UiGpuTextures {
                 previous[old].take()
             }));
         }
-        // Moving the plan invalidates pages in all superseded or missing buckets.
+        // Moving the plan invalidates pages in all superseded or missing buckets. Glyphs stay
+        // resident unless their own page is among them, which `prepare` sees as a dirty page.
         self.state.rebind(plan, &kept);
         self.residency_generation = self.residency_generation.wrapping_add(1);
-        self.fonts.clear();
         self.allocation_identity = Some(catalog.static_identity());
         self.allocation_plan = Some(plan.clone());
         self.locations = plan.locations().to_vec();
