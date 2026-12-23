@@ -4,7 +4,11 @@ use super::*;
 const PLAYERS: u64 = 40;
 
 /// Each drawn body's root placement and the actor state picks and reach read, floats by bits.
-fn observed(stream: &WorldStream, sampled: &bodies::SampledBodies<'_>, alpha: f32) -> Vec<String> {
+pub(super) fn observed(
+    stream: &WorldStream,
+    sampled: &bodies::SampledBodies<'_>,
+    alpha: f32,
+) -> Vec<String> {
     let authority = stream.authority();
     let bits = |position: [f32; 3]| position.map(f32::to_bits);
     sampled
