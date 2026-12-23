@@ -266,6 +266,12 @@ impl WorldStream {
         }
     }
 
+    /// Marks a column incomplete, so its sections stop being required of near terrain.
+    pub(super) fn unload_column(&mut self, column: ChunkKey) {
+        self.residency.loaded_columns.remove(&column);
+        self.near_drawn.requirement_changes.note(column);
+    }
+
     /// Collects only the sections belonging to the columns being retired, each once.
     fn resident_keys_in_columns(&self, columns: &BTreeSet<ChunkKey>) -> Vec<SubChunkKey> {
         columns

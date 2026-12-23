@@ -94,6 +94,12 @@ impl FullDetail {
 }
 
 impl WorldStream {
+    /// Whether a changed limit still decides mesh eligibility by column age, which changes
+    /// without any one column being visited.
+    pub(super) fn detail_membership_settling(&self) -> bool {
+        self.full_detail.initial_generation.is_some() || self.full_detail.checkpoint.is_some()
+    }
+
     /// Reports maintenance that needs another slice even without worker completions.
     pub(super) fn has_pending_full_detail(&self) -> bool {
         self.full_detail.scan.is_some()
@@ -126,6 +132,8 @@ impl WorldStream {
             });
             checkpoint.eligible_generation = generation;
         }
+        // The radius decides mesh eligibility for every column at once.
+        self.near_drawn.requirement_changes.reset();
         self.full_detail.demotion_cursor = None;
         self.full_detail.scan_residents |= radius.is_none() || self.full_detail.radius.is_none();
         self.full_detail.radius = radius;
@@ -216,6 +224,9 @@ impl WorldStream {
                 let Some(column) = column else {
                     scan.demoting = false;
                     self.full_detail.scan_residents = false;
+                    if self.detail_membership_settling() {
+                        self.near_drawn.requirement_changes.reset();
+                    }
                     self.full_detail.initial_generation = None;
                     self.full_detail.initial_cursor = None;
                     self.full_detail.checkpoint = None;

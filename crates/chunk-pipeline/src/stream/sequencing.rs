@@ -684,7 +684,7 @@ impl WorldStream {
             #[cfg(feature = "tracy")]
             let _zone = tracing::info_span!("stream.request_column_replace").entered();
             if self.authority.terrain().biome_column_matches(key, &biomes) {
-                self.residency.loaded_columns.remove(&key);
+                self.unload_column(key);
                 self.requests.collision_failures.remove(&key);
                 self.requests.purge_columns(&BTreeSet::from([key]));
             } else {

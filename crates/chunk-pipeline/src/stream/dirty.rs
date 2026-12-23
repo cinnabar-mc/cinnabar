@@ -356,6 +356,7 @@ impl WorldStream {
             || self.urgent_mesh_is_in_flight(key);
         self.cancel_mesh_job(key);
         let revision = self.mesh.revisions.mark_dirty(key, now);
+        self.near_drawn.requirement_changes.note(key.chunk());
         let since = self
             .mesh
             .revisions
@@ -481,6 +482,7 @@ impl WorldStream {
             });
         self.cancel_mesh_job(key);
         let revision = self.mesh.revisions.force_dirty_since(key, now);
+        self.near_drawn.requirement_changes.note(key.chunk());
         self.enqueue_mesh_revision(
             key,
             PendingMesh {
