@@ -667,7 +667,8 @@ selects between the two orders is not identified. The riptide release tick, open
 the tick powder snow and soul speed change the speed attribute also still draw small corrections.
 Local physics replays one recorded 1.26.70 session with identical positions, deltas and move
 vectors: flat walking and sprinting, sneaking, low openings, ledges, still water, creative
-flight, teleports, knockback, position corrections, attacks and mining. Gliding, riptide,
+flight, teleports, knockback, position corrections, and moving while attacking and mining. The
+attack and mining packets themselves have no such comparison. Gliding, riptide,
 climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction, air
 drag and bounciness attributes, a full session of matched input packets and the raw jump and
 sneak flags under a server input lock have no such comparison and stay unverified. Incomplete:

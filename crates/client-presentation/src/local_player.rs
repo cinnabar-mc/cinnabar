@@ -188,7 +188,7 @@ impl LocalPlayerFrameCarrier {
             eye: sample.eye,
             feet: sample.feet,
             rotation,
-            direction: aim_direction(sample.rotation),
+            direction: aim_direction(rotation),
         };
         self.pose_generation = pose_generation;
         self.snapshot = Some(snapshot);
@@ -951,10 +951,7 @@ mod sleeping_tests {
 mod aim_tests {
     use super::*;
 
-    #[test]
-    fn picks_follow_the_quantized_look_vector_of_the_reported_angles() {
-        // Sent rotation and the look angles vanilla resolves from it, both (pitch, yaw).
-        let (sent, resolved) = ([20.438_202_f32, 0.798_873_9_f32], [20.435_22, 0.796_501_16]);
+    fn aim(rotation: Quat) -> Vec3 {
         let mut carrier = LocalPlayerFrameCarrier::default();
         carrier
             .publish(LocalPlayerFrameSample {
@@ -967,15 +964,22 @@ mod aim_tests {
                 pose: Transform::default(),
                 eye: Vec3::ZERO,
                 feet: Vec3::ZERO,
-                rotation: Quat::from_euler(
-                    EulerRot::YXZ,
-                    (180.0 - sent[1]).to_radians(),
-                    -sent[0].to_radians(),
-                    0.0,
-                ),
+                rotation,
             })
             .unwrap();
-        let direction = carrier.snapshot().unwrap().direction();
+        carrier.snapshot().unwrap().direction()
+    }
+
+    #[test]
+    fn picks_follow_the_quantized_look_vector_of_the_reported_angles() {
+        // Sent rotation and the look angles vanilla resolves from it, both (pitch, yaw).
+        let (sent, resolved) = ([20.438_202_f32, 0.798_873_9_f32], [20.435_22, 0.796_501_16]);
+        let direction = aim(Quat::from_euler(
+            EulerRot::YXZ,
+            (180.0 - sent[1]).to_radians(),
+            -sent[0].to_radians(),
+            0.0,
+        ));
         let pitch = -direction
             .y
             .atan2(direction.x.hypot(direction.z))
@@ -983,5 +987,12 @@ mod aim_tests {
         let yaw = (-direction.x).atan2(direction.z).to_degrees();
         assert!((pitch - resolved[0]).abs() < 1e-4, "{pitch}");
         assert!((yaw - resolved[1]).abs() < 1e-4, "{yaw}");
+    }
+
+    /// An unnormalized pose aims where its published rotation points.
+    #[test]
+    fn picks_ignore_the_length_of_the_rotation() {
+        let rotation = Quat::from_euler(EulerRot::YXZ, 0.5, -0.4, 0.0);
+        assert!(aim(rotation * 1.5).abs_diff_eq(aim(rotation), 1e-5));
     }
 }
