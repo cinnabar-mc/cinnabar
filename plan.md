@@ -1666,6 +1666,10 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   not drawn.
 - [ ] `P5.4-SCOREBOARD` — Close objective/score and boss-bar create/update/remove,
   ordering, display positions, styles and stacking alongside titles/actionbar.
+  A server pack that authors any `scoreboard` control patches vanilla's sidebar, whose
+  backgrounds follow the text-background opacity setting; other packs keep the Java sidebar.
+  A pack HUD that reuses the row templates without authoring that namespace still gets Java
+  rows, and a side-by-side retail comparison of pack-restyled sidebars remains unverified.
 - [ ] `P5.5-INTERACTION-COMBAT-INVENTORY` — Close targeting, mining/cracks, placement/use,
   combat, hotbar selection, stack/network-ID reconciliation and container/crafting
   prediction, acknowledgements, rollback and stale-session behavior.
