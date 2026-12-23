@@ -183,6 +183,17 @@ struct Slot<L> {
     shutdown: bool,
 }
 
+// Not derived: a derive would require `L: Default`.
+impl<L> Default for Slot<L> {
+    fn default() -> Self {
+        Self {
+            lent: None,
+            panic: None,
+            shutdown: false,
+        }
+    }
+}
+
 /// State both threads lock. The service holds the lock only while it polls a slice, so a
 /// reclaim never waits for an idle or descheduled service thread to wake up.
 struct Shared<L> {
@@ -237,11 +248,7 @@ impl<L: AsMut<WorldStream> + Send + 'static> WorldStreamService<L> {
         // One-slot channel and a preallocated slot keep the hand-off allocation-free.
         let (wake, wake_rx) = bounded(1);
         let shared = Arc::new(Shared {
-            slot: Mutex::new(Slot {
-                lent: None,
-                panic: None,
-                shutdown: false,
-            }),
+            slot: Mutex::new(Slot::default()),
             yield_request: Arc::new(AtomicBool::new(false)),
             #[cfg(test)]
             turns: Mutex::new(()),
