@@ -31,6 +31,7 @@ pub(super) fn identity(adapter: &wgpu::Adapter) -> Adapter {
     let driver_version = if info.backend == wgpu::Backend::Vulkan {
         // SAFETY: This read-only properties query borrows the live adapter and its instance.
         if let Some(native) = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() } {
+            // SAFETY: The physical device comes from this same live instance.
             let properties = unsafe {
                 native
                     .shared_instance()

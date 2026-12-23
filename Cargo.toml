@@ -319,5 +319,7 @@ print_stdout = "warn"
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
+# Every unsafe block and impl says why it is sound.
+undocumented_unsafe_blocks = "warn"
 # Bevy systems and borrowed render contexts take one parameter per resource.
 too_many_arguments = "allow"

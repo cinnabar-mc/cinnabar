@@ -234,10 +234,11 @@ func TestRelayGathersWithoutTURN(t *testing.T) {
 func TestRelayConfigIsSharedAcrossJoins(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	first, second := &fakeTokenSource{name: "first"}, &fakeTokenSource{name: "second"}
-	if relayForAccount(first, logger) != relayForAccount(first, logger) {
+	shared := relayForAccount(first, logger)
+	if relayForAccount(first, logger) != shared {
 		t.Fatal("two joins with one account requested separate relay configs")
 	}
-	if relayForAccount(first, logger) == relayForAccount(second, logger) {
+	if relayForAccount(second, logger) == shared {
 		t.Fatal("another account reused the previous account's relay config")
 	}
 }

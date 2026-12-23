@@ -17,8 +17,9 @@ pub(super) fn prepare_frame_thread() {
         bevy::log::warn!(%error, "frame thread children may inherit its scheduling priority");
         return;
     }
-    // SAFETY: gettid has no preconditions, and both calls address only the calling task.
+    // SAFETY: gettid has no preconditions.
     let task = unsafe { libc::gettid() } as libc::id_t;
+    // SAFETY: This reads only the calling task's niceness.
     let current = unsafe { libc::getpriority(libc::PRIO_PROCESS, task) };
     let raised = raised_niceness(current);
     if raised == current {
