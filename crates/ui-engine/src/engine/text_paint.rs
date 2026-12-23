@@ -5,7 +5,7 @@
 use std::{borrow::Cow, cell::RefCell, sync::Arc};
 
 use assets::{FontLineMetrics, RuntimeFontCatalog};
-use json_ui::{LabelShape, TextAlign, TextMeasure, TextOptions};
+use json_ui::{CARET_GLYPH, LabelShape, TextAlign, TextMeasure, TextOptions};
 use ui::{
     FONT_DESIGN_PIXEL_TEXELS, TextLayoutCache, TextLayoutRequest, TextLineAlign, TextShadow,
     TextWrap, UiNode, UiScale, UiVisual, WordChop, face_draws_text,
@@ -20,7 +20,8 @@ pub const UNWRAPPED_LOGICAL: f64 = 65_536.0;
 /// Normal outline labels occupy twelve GUI pixels of ascent and descent.
 const OUTLINE_LABEL_HEIGHT_GUI: f32 = 12.0;
 
-/// Selects one installed face for measurement, painting, positioning and edit metadata.
+/// Selects one installed face for measurement, painting, positioning and edit metadata, given the
+/// label's [`sizing_text`].
 pub(super) fn label_font<'a>(
     font: &'a RuntimeFontCatalog,
     text: &str,
@@ -29,7 +30,26 @@ pub(super) fn label_font<'a>(
     font.font_named(label_font_name(font, text, options))
 }
 
-/// The name behind [`label_font`], given the label's localized text.
+/// The text that sizes a label and so picks its face: localized, without the edit box's caret.
+/// An empty edit box is sized by the caret alone.
+pub(super) fn sizing_text<'a>(
+    text: &'a str,
+    localize: bool,
+    options: &TextOptions,
+    translate: &dyn Fn(&str) -> Option<Arc<str>>,
+) -> Cow<'a, str> {
+    let text = text
+        .strip_suffix(CARET_GLYPH)
+        .filter(|entered| options.caret && !entered.is_empty())
+        .unwrap_or(text);
+    if localize {
+        localized(text, translate)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// The name behind [`label_font`].
 pub(super) fn label_font_name<'a>(
     font: &RuntimeFontCatalog,
     text: &str,
@@ -388,7 +408,7 @@ pub fn painted_label_request<'a>(
     align: TextAlign,
     px: f32,
 ) -> TextLayoutRequest<'a> {
-    let selected = label_font(font, text, options);
+    let selected = label_font(font, &sizing_text(text, false, options, &|_| None), options);
     label_metrics(metrics, font, selected, scale).painted_request(text, dest, options, align, px)
 }
 
@@ -402,12 +422,13 @@ impl Canvas<'_> {
         clip: [f32; 4],
         style: TextPaint<'_>,
     ) -> Result<(), PaintError> {
+        let sizing = sizing_text(text, style.localize, style.options, self.translate);
+        let selected = label_font(self.font, &sizing, style.options);
         let text = if style.localize {
             localized(text, self.translate)
         } else {
             Cow::Borrowed(text)
         };
-        let selected = label_font(self.font, &text, style.options);
         self.text_in(&text, selected, dest, clip, style)
     }
 

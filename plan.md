@@ -1620,7 +1620,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   face.
   A backup name that no installed face has counts as `default`. A pack's own faces cover only the
   glyphs the pack draws, spaces and line feeds; the last two are unmatched. Mod faces keep all their
-  text.
+  text. A blank sheet cell counts as missing, and an edit box's caret does not count; both are
+  unmatched. Container, book and launcher fields hold the caret in their text, so there it counts.
   The HUD paper doll retains its source geometry and samples its own GPU bone palette while
   a screen shows another player renderer. Animation keeps the HUD topology and texture pages;
   broader HUD and hardware frame-work acceptance remain open.

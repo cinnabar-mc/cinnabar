@@ -179,6 +179,8 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
             let atlas = source.prepared();
             let mut glyphs = shifted(&atlas.glyphs);
             let default = runtime.base_font.with_glyphs(&glyphs, |_| true);
+            let holes = drop_holes(source.cells(), &mut glyphs);
+            let default = default.with_uncounted(holes);
             // A pack face owns only its glyphs, so a label it cannot draw is told apart from one
             // the base font completes. Holes fall through to the base font.
             let blank = runtime
@@ -189,9 +191,7 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
                 .iter()
                 .map(|(name, glyphs)| {
                     let mut glyphs = shifted(glyphs);
-                    glyphs.retain(|glyph| {
-                        glyph.metrics.advance_64 != 0 || !glyph.draw_size_64.contains(&0)
-                    });
+                    drop_holes(&source.named()[name], &mut glyphs);
                     let face = blank
                         .with_glyphs(&glyphs, |_| true)
                         .with_first_fallback(&|_| Some(Arc::clone(&runtime.base_font)));
@@ -200,29 +200,14 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
                 .collect();
             // Immutable carrier aliases keep their own pages across server glyph updates.
             named.extend(runtime.base_font.named_fonts().clone());
-            // Bitmap holes fall through. An outline font may intentionally provide only spacing.
-            let authored: std::collections::BTreeSet<_> = source
-                .cells()
-                .iter()
-                .filter(|cell| cell.authored && cell.draw_size_64.contains(&0))
-                .map(|cell| cell.codepoint)
-                .collect();
-            glyphs.retain_mut(|glyph| {
-                let ch = glyph.metrics.codepoint;
-                if !glyph.draw_size_64.contains(&0) || authored.contains(&ch) {
-                    return true;
-                }
-                if ch == '\u{3000}' {
-                    glyph.metrics.advance_64 = assets::texel_size_64(0, 1) as i16;
-                    return true;
-                }
-                ch.is_whitespace() && glyph.metrics.advance_64 > 0
-            });
+            // Named faces borrow these glyphs, so a label that needs one moves to its backup face.
+            let borrowed = glyphs.iter().map(|glyph| glyph.metrics.codepoint).collect();
             let sheets = Arc::new(
                 runtime
                     .base_font
                     .subset(|_| false)
-                    .with_glyphs(&glyphs, |_| true),
+                    .with_glyphs(&glyphs, |_| true)
+                    .with_uncounted(borrowed),
             );
             if !sheets.glyphs().is_empty() {
                 for face in named.values_mut() {
@@ -239,6 +224,36 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
     } else {
         font
     }
+}
+
+/// Removes from `glyphs` the blank bitmap `cells` that draw nothing, returning their characters.
+/// Spaces stay, as does an outline font's blank glyph, which may intentionally provide only spacing.
+fn drop_holes(
+    cells: &[CellGlyph],
+    glyphs: &mut Vec<assets::SheetGlyph>,
+) -> std::collections::BTreeSet<char> {
+    let authored: std::collections::BTreeSet<_> = cells
+        .iter()
+        .filter(|cell| cell.authored && cell.draw_size_64.contains(&0))
+        .map(|cell| cell.codepoint)
+        .collect();
+    let mut holes = std::collections::BTreeSet::new();
+    glyphs.retain_mut(|glyph| {
+        let ch = glyph.metrics.codepoint;
+        if !glyph.draw_size_64.contains(&0) || authored.contains(&ch) {
+            return true;
+        }
+        if ch == '\u{3000}' {
+            glyph.metrics.advance_64 = assets::texel_size_64(0, 1) as i16;
+            return true;
+        }
+        let spacing = ch.is_whitespace() && glyph.metrics.advance_64 > 0;
+        if !spacing {
+            holes.insert(ch);
+        }
+        spacing
+    });
+    holes
 }
 
 /// The session's sheet glyphs as the first fallback of named `face`, so server text icons and

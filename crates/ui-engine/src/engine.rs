@@ -765,18 +765,21 @@ impl Canvas<'_> {
             self.logical(&drawn.clip)
         };
         let label = if let Draw::Text {
-            text,
+            text: text_key,
             localize,
             options,
             ..
         } = &node.draw
         {
             let text = if *localize {
-                text_paint::localized(text, self.translate)
+                text_paint::localized(text_key, self.translate)
             } else {
-                Cow::Borrowed(text.as_str())
+                Cow::Borrowed(text_key.as_str())
             };
-            let face = text_paint::label_font(self.font, &text, options);
+            let sizing = options
+                .caret
+                .then(|| text_paint::sizing_text(text_key, *localize, options, self.translate));
+            let face = text_paint::label_font(self.font, sizing.as_ref().unwrap_or(&text), options);
             Some((text, face))
         } else {
             None

@@ -1341,6 +1341,82 @@ fn a_formatted_label_paints_in_the_face_that_measured_it() {
     assert_eq!(layout.rendering(), font.font_named(alias).rendering());
 }
 
+/// The blinking caret sizes nothing, so it cannot move an edit box away from the face that
+/// measured its text, translated or not.
+#[test]
+fn a_blinking_caret_keeps_the_edit_label_face() {
+    let font = drawing(&fixture_font(), "_")
+        .with_named_font("pack", &native_font(26))
+        .unwrap();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let blink = |text: &str, localize: bool, caret: bool| {
+        let json = serde_json::json!({
+            "namespace": "fixture",
+            "screen": {
+                "type": "edit_box", "size": [300, 100], "text_control": "value",
+                "controls": [{"value": {
+                    "type": "label", "text": text, "localize": localize,
+                    "size": [300, 100], "font_type": "pack", "#text_edit_caret": caret
+                }}]
+            }
+        })
+        .to_string();
+        let (frame, nodes) = paint_fixture(&font, metrics, &json);
+        let (glyphs, rendering) = nodes
+            .iter()
+            .find_map(|node| match node.visual() {
+                UiVisual::Text { layout, .. } => Some((layout.glyphs().len(), layout.rendering())),
+                _ => None,
+            })
+            .unwrap();
+        (glyphs, rendering, frame.edit_texts[0].font.clone())
+    };
+    let pack = font.font_named("pack").rendering();
+    for (text, localize) in [("00", false), ("000", true)] {
+        let hidden = blink(text, localize, false);
+        let shown = blink(text, localize, true);
+        assert_eq!((hidden.1, hidden.2.as_deref()), (pack, Some("pack")));
+        assert_eq!((shown.1, shown.2.as_deref()), (pack, Some("pack")));
+    }
+    assert_eq!(blink("00", false, true).0, 3);
+    // A typed underscore is text, and a caret alone draws in a face that has it.
+    assert_eq!(blink("0_", false, true).2, None);
+    assert_eq!(blink("", false, true).2, None);
+}
+
+/// An edit box that falls back to an installed `default` face hit-tests with that face.
+#[test]
+fn an_edit_label_reports_an_installed_default_face() {
+    let font = fixture_font()
+        .with_named_font("pack", &native_font(26))
+        .unwrap()
+        .with_named_font("default", &drawing(&native_font(52), "/"))
+        .unwrap();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let (frame, nodes) = paint_edit_label(&font, metrics, 1.0, "pack", "0/");
+    let edit = &frame.edit_texts[0];
+    let layout = nodes
+        .iter()
+        .find_map(|node| match node.visual() {
+            UiVisual::Text { layout, .. } => Some(layout),
+            _ => None,
+        })
+        .unwrap();
+    let spot = TextSpot {
+        layout: None,
+        field: (),
+        bounds: rect(0.0, 0.0, 1.0, 1.0).unwrap(),
+        left: edit.left,
+        factor: edit.scale,
+        effect_scale_1024: edit.effect_scale_1024,
+        font: edit.font.clone(),
+        letter_spacing_64: 0,
+        metrics,
+    };
+    let width = spot.width(&mut TextLayoutCache::new(4, 1 << 20), &font, "0");
+    assert_eq!(width, layout.first_line_caret_x_64(1) as f32 / 64.0);
+}
+
 /// Keep-out bounds of an aligned label cover its glyphs, not the alignment space before them.
 #[test]
 fn right_aligned_label_ink_excludes_leading_alignment_space() {

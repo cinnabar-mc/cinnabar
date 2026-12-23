@@ -10,7 +10,7 @@ use super::{
     retained_paint::{PaintInputs, Painted, RetainedPaint, reusable},
     screen::{CustomRenderer, PaintError, PaintFrame},
     text_paint::{
-        Measure, label_font, label_font_name, label_metrics, label_positioned, localized,
+        Measure, label_font, label_font_name, label_metrics, label_positioned, sizing_text,
     },
     tooltip,
 };
@@ -332,11 +332,7 @@ fn edit_texts(
                     options,
                     ..
                 } if node.key == *target => {
-                    let text = if *localize {
-                        localized(text, translate)
-                    } else {
-                        std::borrow::Cow::Borrowed(text.as_str())
-                    };
+                    let text = sizing_text(text, *localize, options, translate);
                     let face = label_font(font, &text, options);
                     let label = label_metrics(metrics, font, face, *scale);
                     let name = label_font_name(font, &text, options);
@@ -351,7 +347,7 @@ fn edit_texts(
                             )[0],
                         scale: label.factor(),
                         effect_scale_1024: label.effect_scale_1024(),
-                        font: (name != "default").then(|| name.to_owned()),
+                        font: (!std::ptr::eq(face, font)).then(|| name.to_owned()),
                     })
                 }
                 _ => None,

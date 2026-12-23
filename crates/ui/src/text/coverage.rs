@@ -23,10 +23,7 @@ pub fn face_draws_text(
             '\n' => line_feed,
             ' ' => true,
             _ if is_invisible(character) => true,
-            _ if fallback && !is_private_use_glyph(character) => {
-                face.glyph_source(character).is_some()
-            }
-            _ => face.glyph(character).is_some(),
+            _ => face.covers(character, fallback && !is_private_use_glyph(character)),
         };
         if !drawn {
             return false;
