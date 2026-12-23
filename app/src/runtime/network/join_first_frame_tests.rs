@@ -31,7 +31,7 @@ fn commit(app: &mut App, sequence: u64) {
         let mut world = app
             .world_mut()
             .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream.begin_frame_work();
         stream.poll(EYE, 0);
         stream.committed_sequence() >= sequence
@@ -42,7 +42,7 @@ fn commit(app: &mut App, sequence: u64) {
 fn assert_current_frame(app: &mut App) -> render::PublicationActorPreparation {
     let mut query = app.world_mut().query::<&ChunkRenderInstance>();
     let world = app.world().resource::<crate::runtime::world::ClientWorld>();
-    let stream = world.stream.as_ref().unwrap();
+    let stream = world.stream().unwrap();
     let tint = stream.biome_tint_identity();
     assert!(stream.authority().actor(ACTOR).is_some());
     let assets = stream.runtime_assets();
@@ -150,7 +150,7 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
         let mut world = app
             .world_mut()
             .resource_mut::<crate::runtime::world::ClientWorld>();
-        world.stream = None;
+        world.session = None;
         world.entity_assets = Some(entities.clone());
     }
     *app.world_mut()
@@ -185,7 +185,7 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
         let mut world = app
             .world_mut()
             .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream
             .submit(1, terrain(blocks.blocks[0].hashed_states()[0].hash))
             .unwrap();
@@ -195,8 +195,7 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
     let joined_assets = app
         .world()
         .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .runtime_assets()
         .clone();
@@ -221,7 +220,7 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
         let mut world = app
             .world_mut()
             .resource_mut::<crate::runtime::world::ClientWorld>();
-        world.stream.as_mut().unwrap().submit(3, biomes()).unwrap();
+        world.stream_mut().unwrap().submit(3, biomes()).unwrap();
     }
     commit(&mut app, 3);
     test_time::eventually("replacement biome geometry request", || {

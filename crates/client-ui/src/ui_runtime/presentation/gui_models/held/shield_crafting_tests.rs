@@ -27,7 +27,7 @@ fn presentation() -> UiPresentationRuntime {
     let pack = fixture(item, "fixture:other_shield");
     let mut ui = shield_preview::presentation(false, false, false);
     ui.set_preview_pack_equipment(None);
-    let catalog = ui.equipment_catalog.as_ref().unwrap();
+    let catalog = ui.preview.equipment_catalog.as_ref().unwrap();
     let side = render_model::UI_MODEL_ATLAS_SIDE as u16;
     let textures = catalog
         .textures()
@@ -255,7 +255,7 @@ fn computed_shield_crafting_output_reduces_with_the_visible_atlas_demand() {
     let before = CRAFTING_MATCH_CALLS.with(std::cell::Cell::get);
     capture(&mut runtime, &mut ui);
     assert_eq!(CRAFTING_MATCH_CALLS.with(std::cell::Cell::get), before + 1);
-    let first = ui.hud_frame.crafting.clone();
+    let first = ui.hud.hud_frame.crafting.clone();
     let (icon, displayed) = first.output.as_ref().unwrap();
     assert_eq!(displayed.extra_data, output.extra_data);
     let icon = icon.unwrap();
@@ -267,7 +267,7 @@ fn computed_shield_crafting_output_reduces_with_the_visible_atlas_demand() {
     assert_pattern_color(&ui, icon, 7);
     let calls = CRAFTING_MATCH_CALLS.with(std::cell::Cell::get);
     capture(&mut runtime, &mut ui);
-    assert_eq!(first, ui.hud_frame.crafting);
+    assert_eq!(first, ui.hud.hud_frame.crafting);
     assert_eq!(
         CRAFTING_MATCH_CALLS.with(std::cell::Cell::get),
         calls,
@@ -343,7 +343,7 @@ fn trading_shield_previews_reduce_with_the_visible_atlas_demand() {
         );
     };
     capture(&mut runtime, &mut ui);
-    let first = ui.hud_frame.window_icons.recipe.clone();
+    let first = ui.hud.hud_frame.window_icons.recipe.clone();
     assert!(
         first[1].is_none(),
         "the absent second input keeps its offer position"
@@ -359,7 +359,7 @@ fn trading_shield_previews_reduce_with_the_visible_atlas_demand() {
     }
     assert_ne!(first[0], first[2]);
     capture(&mut runtime, &mut ui);
-    assert_eq!(first, ui.hud_frame.window_icons.recipe);
+    assert_eq!(first, ui.hud.hud_frame.window_icons.recipe);
 }
 
 /// Repeated observations of unchanged stacks keep the shield art they need, and a shield that
@@ -480,11 +480,11 @@ fn unchanged_dressings_repeat_and_changes_dress_again() {
             ui.gui_models.dressings
         };
     let first = dress(&mut ui, &player, false);
-    let gear = ui.player_preview_gear.clone();
+    let gear = ui.preview.player_preview_gear.clone();
     assert!(gear.hands[0].is_some(), "the selected banner is held");
     assert_eq!(dress(&mut ui, &player, true), first, "unchanged");
     assert_eq!(dress(&mut ui, &player, true), first, "unchanged");
-    assert_eq!(ui.player_preview_gear, gear);
+    assert_eq!(ui.preview.player_preview_gear, gear);
 
     player.inventory.set_local_selected_slot(1);
     assert_eq!(
@@ -494,7 +494,10 @@ fn unchanged_dressings_repeat_and_changes_dress_again() {
     );
     assert_eq!(dress(&mut ui, &player, true), first + 1);
 
-    assert!(ui.player_preview_gear.hands[0].is_none(), "an empty hand");
+    assert!(
+        ui.preview.player_preview_gear.hands[0].is_none(),
+        "an empty hand"
+    );
 
     player.inventory.set_local_selected_slot(0);
     assert_eq!(dress(&mut ui, &player, false), first + 2);
@@ -504,7 +507,7 @@ fn unchanged_dressings_repeat_and_changes_dress_again() {
         first + 3,
         "gear set another way"
     );
-    assert!(ui.player_preview_gear.hands[0].is_some());
+    assert!(ui.preview.player_preview_gear.hands[0].is_some());
 
     player.inventory.set_local_selected_slot(2);
     assert_eq!(dress(&mut ui, &player, false), first + 4, "the shield");
@@ -597,7 +600,7 @@ fn camera_motion_repeats_the_dressing_and_each_owner_fact_dresses_again() {
     step(&mut world, 90.0, Idle);
     assert_eq!(dress(&mut ui, &player, &world, true), (first + 3, None));
 
-    let artwork = ui.equipment_catalog.as_deref().unwrap().clone();
+    let artwork = ui.preview.equipment_catalog.as_deref().unwrap().clone();
     ui.set_equipment_catalog(Some(Arc::new(artwork)));
     assert_eq!(
         dress(&mut ui, &player, &world, true),
@@ -610,5 +613,5 @@ fn camera_motion_repeats_the_dressing_and_each_owner_fact_dresses_again() {
         (first + 5, None),
         "another held item"
     );
-    assert!(ui.player_preview_gear.hands[0].is_none());
+    assert!(ui.preview.player_preview_gear.hands[0].is_none());
 }

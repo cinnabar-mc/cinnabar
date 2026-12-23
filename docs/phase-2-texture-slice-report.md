@@ -159,8 +159,9 @@ new diagnostics, arbitrary diagnostic-to-invisible laundering, stale or
 uncited invisible entries, and non-canonical baselines. Diagnostic shrinkage is
 reported as an exact identity diff.
 
-Generate a reviewed baseline only when deliberately updating the protocol or
-accepted diagnostic set:
+The `visualcoverage` tool, its baseline and its invisible allowlist have since been
+removed and remain in Git history. A reviewed baseline was generated only when
+deliberately updating the protocol or accepted diagnostic set:
 
 ```powershell
 cargo run -p visualcoverage -- baseline `
@@ -170,7 +171,7 @@ cargo run -p visualcoverage -- baseline `
   --out crates/assets/data/visual-coverage-v1001.json
 ```
 
-The ordinary CI/local ratchet is:
+The ordinary CI/local ratchet was:
 
 ```powershell
 cargo run -p visualcoverage -- ratchet `

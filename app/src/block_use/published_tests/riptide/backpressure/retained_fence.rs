@@ -18,8 +18,7 @@ fn hide_selection(world: &mut World) {
     assert!(client_interaction::block_use::verified_use_selection(player, ui).is_none());
     let stream = world
         .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap();
     assert!(
         gameplay::item_use::selection::selected_riptide_use(player, stream.authority(), true)

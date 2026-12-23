@@ -15,7 +15,7 @@ const MAX_LISTED_MATERIALS: usize = 256;
 pub(super) fn entity_materials(world: &World) -> Value {
     let Some(pack) = world
         .get_resource::<ClientWorld>()
-        .and_then(|client| client.pack_entities.as_ref())
+        .and_then(|client| client.connection.pack_entities.as_ref())
     else {
         return json!({ "server_pack": false });
     };
@@ -240,7 +240,7 @@ mod tests {
         world.insert_resource(ClientWorld::new(Arc::clone(&runtime)));
         assert_eq!(entity_materials(&world)["server_pack"], false);
         let mut client = ClientWorld::new(runtime);
-        client.pack_entities = Some(pack());
+        client.connection.pack_entities = Some(pack());
         world.insert_resource(client);
         let report = entity_materials(&world);
         let glow = report["materials"]
@@ -292,7 +292,7 @@ mod tests {
                     .all(|layer| layer.material_definition.is_none())
             );
             let mut client = ClientWorld::new(Arc::new(assets::RuntimeAssets::diagnostic()));
-            client.pack_entities = Some(pack);
+            client.connection.pack_entities = Some(pack);
             let mut world = World::new();
             world.insert_resource(client);
             let report = entity_materials(&world);
@@ -318,7 +318,7 @@ mod tests {
     #[test]
     fn the_inspector_shows_whether_a_bound_glow_mask_reached_the_gpu() {
         let mut client = ClientWorld::new(Arc::new(assets::RuntimeAssets::diagnostic()));
-        client.pack_entities = Some(session_pack(vec![
+        client.connection.pack_entities = Some(session_pack(vec![
             (
                 "entity/moth.entity.json",
                 json!({"format_version":"1.10.0","minecraft:client_entity":{

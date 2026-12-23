@@ -30,7 +30,7 @@ pub(super) fn prepare(
     due: std::time::Duration,
     clock: RepeatClock,
 ) -> Option<ActorUse> {
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     let ray = origin.outbound_ray()?;
     if !crate::interaction_authority::ray_is_current(
         ray,
@@ -138,8 +138,8 @@ pub(crate) fn advance(
             );
             true
         }
-        Err(client_session::BatchSendError::Full) => false,
-        Err(client_session::BatchSendError::Closed) => {
+        Err(protocol::BatchSendError::Full) => false,
+        Err(protocol::BatchSendError::Closed) => {
             runtime.clear_press();
             true
         }

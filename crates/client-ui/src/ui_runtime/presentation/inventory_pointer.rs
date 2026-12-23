@@ -140,7 +140,7 @@ impl UiPresentationRuntime {
     fn fallback_cell_permitted(&self, screen: InventoryScreen, hit: InventoryCellHit) -> bool {
         !matches!((screen, hit),
             (InventoryScreen::Window(WindowKind::Horse, _), InventoryCellHit::Storage(index))
-            if !self.hud_frame.mount_equipment.permits_inventory_slot(index))
+            if !self.hud.hud_frame.mount_equipment.permits_inventory_slot(index))
     }
 
     /// The recipe-book control under a GUI point, if the screen has a book.

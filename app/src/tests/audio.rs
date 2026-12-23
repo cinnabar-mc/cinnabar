@@ -78,7 +78,7 @@ fn app_audio_seam_drains_each_committed_event_once_in_the_same_call() {
 #[test]
 fn live_playback_reader_consumes_commit_epoch_fences_without_diagnostic_ring() {
     let mut world = connected_client_world();
-    let stream = world.stream.as_mut().unwrap();
+    let stream = world.stream_mut().unwrap();
     stream.submit(1, audio_event("first")).unwrap();
     stream
         .submit(
@@ -209,18 +209,15 @@ fn sequenced_stop(origin_stream_session_id: u64, sequence: u64) -> SequencedAudi
 }
 
 fn connected_client_world() -> ClientWorld {
-    ClientWorld {
-        stream: Some(WorldStream::new(WorldBootstrap {
-            dimension: 0,
-            local_player_runtime_id: 1,
-            local_player_unique_id: 1,
-            player_position: [0.0, 64.0, 0.0],
-            world_spawn_position: [0, 64, 0],
-            air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
-            block_network_ids_are_hashes: false,
-        })),
-        ..ClientWorld::default()
-    }
+    ClientWorld::with_stream(WorldStream::new(WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0, 64.0, 0.0],
+        world_spawn_position: [0, 64, 0],
+        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+        block_network_ids_are_hashes: false,
+    }))
 }
 
 #[derive(Resource)]
@@ -240,18 +237,12 @@ fn session_audio_reader_consumes_each_sequenced_event_exactly_once() {
     // Create an earlier session even when this test runs alone in nextest.
     let previous_world = connected_client_world();
     let previous_session = previous_world
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor_session_id();
     let world = connected_client_world();
-    let stream_session = world
-        .stream
-        .as_ref()
-        .unwrap()
-        .authority()
-        .actor_session_id();
+    let stream_session = world.stream().unwrap().authority().actor_session_id();
     assert_ne!(stream_session, previous_session);
     let mut app = App::new();
     app.add_message::<SequencedAudioEvent>()
@@ -286,12 +277,7 @@ fn session_audio_reader_consumes_each_sequenced_event_exactly_once() {
 #[test]
 fn production_audio_reader_clears_disconnect_state_and_drops_stale_messages() {
     let world = connected_client_world();
-    let stream_session = world
-        .stream
-        .as_ref()
-        .unwrap()
-        .authority()
-        .actor_session_id();
+    let stream_session = world.stream().unwrap().authority().actor_session_id();
     let mut app = App::new();
     app.add_message::<SequencedAudioEvent>()
         .init_resource::<client_presentation::environment::WorldClock>()
@@ -311,7 +297,7 @@ fn production_audio_reader_clears_disconnect_state_and_drops_stale_messages() {
     app.update();
     assert_eq!(app.world().resource::<SessionAudio>().len(), 1);
 
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     app.world_mut()
         .resource_mut::<PendingAudio>()
         .0
@@ -332,7 +318,7 @@ fn production_audio_reader_clears_disconnect_state_and_drops_stale_messages() {
         "repeated disconnected frames must remain idempotent"
     );
 
-    app.world_mut().resource_mut::<ClientWorld>().stream = connected_client_world().stream;
+    app.world_mut().resource_mut::<ClientWorld>().session = connected_client_world().session;
     app.update();
 
     let replacement = app.world().resource::<SessionAudio>();
@@ -392,7 +378,7 @@ fn menu_disconnect_clears_audio_in_its_production_frame() {
 
     app.update();
 
-    assert!(app.world().resource::<ClientWorld>().stream.is_none());
+    assert!(app.world().resource::<ClientWorld>().session.is_none());
     assert!(app.world().resource::<SessionAudio>().is_empty());
     assert_eq!(app.world().resource::<SessionAudio>().resets(), 1);
 }
@@ -418,7 +404,7 @@ fn failure_recovery_clears_audio_in_its_production_frame() {
 
     app.update();
 
-    assert!(app.world().resource::<ClientWorld>().stream.is_none());
+    assert!(app.world().resource::<ClientWorld>().session.is_none());
     assert!(app.world().resource::<SessionAudio>().is_empty());
     assert_eq!(app.world().resource::<SessionAudio>().resets(), 1);
 }
@@ -427,7 +413,7 @@ fn failure_recovery_clears_audio_in_its_production_frame() {
 fn rejected_transfer_clears_audio_in_its_production_frame() {
     let mut app = App::new();
     let mut client_world = connected_client_world();
-    client_world.transfer_notice = Some(TransferNotice {
+    client_world.connection.transfer_notice = Some(TransferNotice {
         host: " ".to_owned(),
         port: 19132,
     });
@@ -447,7 +433,7 @@ fn rejected_transfer_clears_audio_in_its_production_frame() {
 
     app.update();
 
-    assert!(app.world().resource::<ClientWorld>().stream.is_none());
+    assert!(app.world().resource::<ClientWorld>().session.is_none());
     assert!(app.world().resource::<SessionAudio>().is_empty());
     assert_eq!(app.world().resource::<SessionAudio>().resets(), 1);
 }

@@ -351,10 +351,10 @@ impl UiPresentationRuntime {
         width: f32,
         height: f32,
     ) -> Result<bool, UiPresentationError> {
-        if !self.hud_frame.engine_containers || !runtime.inventory_open() {
+        if !self.hud.hud_frame.engine_containers || !runtime.inventory_open() {
             return Ok(false);
         }
-        let window_text = &self.hud_frame.window_text;
+        let window_text = &self.hud.hud_frame.window_text;
         let Some(layout) =
             screen_layout(player_runtime, runtime, window_text.block_entity.as_deref())
         else {
@@ -378,7 +378,7 @@ impl UiPresentationRuntime {
             }
             // A screen the engine cannot draw hands containers back to the Java path.
             None => {
-                self.hud_frame.engine_containers = false;
+                self.hud.hud_frame.engine_containers = false;
                 Ok(false)
             }
         }
@@ -393,7 +393,7 @@ impl UiPresentationRuntime {
         metrics: TextMetrics,
         size: [f32; 2],
     ) {
-        if !self.hud_frame.engine_containers || runtime.inventory_open() {
+        if !self.hud.hud_frame.engine_containers || runtime.inventory_open() {
             return;
         }
         let Some(renderer) = self.engine.as_deref() else {
@@ -403,7 +403,8 @@ impl UiPresentationRuntime {
         if !self.screens.containers.prewarm_inventory(
             renderer,
             &source,
-            self.inventory_preparation_revision
+            self.hud
+                .inventory_preparation_revision
                 .load(std::sync::atomic::Ordering::Relaxed),
         ) {
             return;
@@ -432,7 +433,7 @@ impl UiPresentationRuntime {
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
     ) -> bool {
-        if !self.hud_frame.engine_containers || runtime.inventory_open() {
+        if !self.hud.hud_frame.engine_containers || runtime.inventory_open() {
             return false;
         }
         let Some(engine) = self.engine.as_deref() else {
@@ -441,7 +442,8 @@ impl UiPresentationRuntime {
         self.screens.containers.needs_inventory_preparation(
             engine,
             &ContainerAuthority::new(player, runtime),
-            self.inventory_preparation_revision
+            self.hud
+                .inventory_preparation_revision
                 .load(std::sync::atomic::Ordering::Relaxed),
         )
     }
@@ -460,7 +462,7 @@ impl UiPresentationRuntime {
         [width, height]: [f32; 2],
         prepare: bool,
     ) -> Option<EngineFrame> {
-        let window_text = &self.hud_frame.window_text;
+        let window_text = &self.hud.hud_frame.window_text;
         let renderer = self.engine.as_deref()?;
         let (_, title_key) = layout.screen();
         // A mount's screen is titled with its own entity name.
@@ -479,11 +481,11 @@ impl UiPresentationRuntime {
         });
         let mut source = ContainerAuthority::new(player_runtime, runtime);
         if !prepare {
-            let now = self.clock.seconds();
+            let now = self.time.clock.seconds();
             let blink = &mut self.screens.container_caret;
             source.show_caret(|revision| blink.shown(revision, now));
         }
-        let items = container_frame(&self.hud_frame);
+        let items = container_frame(&self.hud.hud_frame);
         let id_aux = id_aux_icons(&source, &items, |id| self.item_icon(id, 0));
         // The hovered item's full tooltip (name, enchantments, lore) replaces its
         // bound name, so hovering changes no data.
@@ -494,22 +496,22 @@ impl UiPresentationRuntime {
             .and_then(|_| tooltip_text(&window_text.tooltip));
         let preview_view = std::cell::Cell::new(None);
         let mut preview = PreviewRenderer {
-            preview: self.hud_frame.player_preview,
+            preview: self.hud.hud_frame.player_preview,
             view: Some(&preview_view),
             ..PreviewRenderer::default()
         };
         let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut preview];
         let translate = |key: &str| runtime.translation(key);
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: [width, height],
             translate: &translate,
             language: runtime.text_generation(),
-            now: self.clock.seconds(),
+            now: self.time.clock.seconds(),
             nodes,
             next,
             renderers: &mut renderers,
@@ -520,13 +522,13 @@ impl UiPresentationRuntime {
             previous,
             pointer: runtime.inventory_pointer_gui(),
             tooltip: tooltip.as_deref(),
-            clocks: &self.scene_clock,
+            clocks: &self.time.scene_clock,
             id_aux: &id_aux,
         };
         let drawn = if prepare {
             let translator = runtime.translator();
             let resources = ui_engine::engine::layout_task::LayoutResources {
-                font: Arc::clone(&self.font),
+                font: Arc::clone(&self.text.font),
                 layouts: ui::TextLayoutCache::new(
                     super::super::TEXT_CACHE_ENTRIES,
                     super::super::TEXT_CACHE_BYTES,
@@ -548,7 +550,7 @@ impl UiPresentationRuntime {
                 .paint(renderer, &source, &items, input, &mut paint_frame)
         };
         if let Some(view) = preview_view.get() {
-            self.player_preview_view = view;
+            self.preview.player_preview_view = view;
         }
         drawn
     }

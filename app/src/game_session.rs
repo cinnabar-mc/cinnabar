@@ -7,7 +7,7 @@ use crate::runtime::{
 use bevy::{
     ecs::system::SystemParam,
     log::{error, info},
-    prelude::ResMut,
+    prelude::{Commands, ResMut, World},
 };
 use client_interaction::movement::{LocalPhysicsController, MovementTicker};
 use client_presentation::local_player::{
@@ -42,7 +42,8 @@ pub(crate) enum EndCause {
     Transferred(TransferNotice),
 }
 
-/// Everything a session end clears, borrowed from the system that saw it end.
+/// What a session end clears at once, borrowed from the system that saw it end. Resources that
+/// system never writes are `SessionScoped` instead, and restart at the next sync point.
 pub(crate) struct EndingSession<'a> {
     pub(crate) resource_packs: &'a mut ResourcePackAdmissionState,
     pub(crate) pack_reload: Option<&'a mut PackReload>,
@@ -69,7 +70,7 @@ impl EndingSession<'_> {
             reload.end_session();
         }
         self.quiesce(&cause);
-        self.client_world.network_decode_errors = decode_error_count;
+        self.client_world.connection.decode_errors = decode_error_count;
         let failure = match cause {
             EndCause::Failed { failure, .. } => failure,
             EndCause::Stopped => "network session stopped unexpectedly".to_owned(),
@@ -77,9 +78,10 @@ impl EndingSession<'_> {
                 info!(
                     host = notice.host.as_str(),
                     port = notice.port,
+                    decode_error_count,
                     "server transferred the session"
                 );
-                self.client_world.transfer_notice = Some(notice);
+                self.client_world.connection.transfer_notice = Some(notice);
                 return;
             }
             // The host acts on its own ends directly, leaving nothing to record.
@@ -123,35 +125,28 @@ impl EndingSession<'_> {
         }
     }
 
-    /// Drops the ended world and its recorded outcome, and moves authority to `generation`.
-    fn release(self, generation: u64) {
+    /// Drops the recorded outcome, moves authority to `generation` and hands back the ended world.
+    fn release(self, generation: u64) -> Vec<Box<dyn Send>> {
         let leave = bridge::leave_profile::LeaveProfile::current();
         self.resource_packs.begin_generation(generation);
         {
             let _section = leave.section("ui_reset");
             begin_session(self.ui, self.player, generation);
         }
-        let release = leave.section("world_release");
-        release_off_frame((
-            self.client_world.stream.take(),
-            self.client_world.pack_entities.take(),
-            self.client_world.prepared_actor_artwork.take(),
-            self.client_world.session_items.take(),
-            self.client_world.pending_digger_registry.take(),
-            std::mem::take(&mut self.client_world.mining_filters),
-            std::mem::take(&mut self.client_world.digger_filters),
-            release,
-        ));
-        self.client_world.pending_surface_spawn = None;
-        self.client_world.level_identity = None;
-        self.client_world.transfer_notice = None;
         *self.fatal_error = None;
+        vec![
+            // Large, so taken before ending would free it on the frame.
+            Box::new(self.client_world.connection.pack_entities.take()),
+            Box::new(self.client_world.end_session()),
+        ]
     }
 }
 
 /// Game-owned session state, independent of host transport and process services.
 #[derive(SystemParam)]
-pub(crate) struct SessionWorld<'w> {
+pub(crate) struct SessionWorld<'w, 's> {
+    /// Shared with whatever starts the next session, so that start lands after this one's end.
+    pub(crate) commands: Commands<'w, 's>,
     pub(crate) resource_packs: ResMut<'w, ResourcePackAdmissionState>,
     pub(crate) pack_reload: Option<ResMut<'w, PackReload>>,
     pub(crate) runtime: ResMut<'w, UiRuntimeResource>,
@@ -165,7 +160,7 @@ pub(crate) struct SessionWorld<'w> {
     pub(crate) avatar: Option<ResMut<'w, LocalAvatarPresentation>>,
 }
 
-impl SessionWorld<'_> {
+impl SessionWorld<'_, '_> {
     fn ending(&mut self) -> EndingSession<'_> {
         EndingSession {
             resource_packs: &mut self.resource_packs,
@@ -182,13 +177,30 @@ impl SessionWorld<'_> {
         }
     }
 
-    /// Ends the session and fences it before any replacement at `generation` can publish.
+    /// Ends the session and fences it before any replacement at `generation` can publish. Session
+    /// resources restart at the next sync point, and one batch frees everything that ended.
     pub(crate) fn end(&mut self, cause: &EndCause, generation: u64) {
         let leave = bridge::leave_profile::LeaveProfile::current();
         let _section = leave.section("world_detach");
         let _span = bevy::log::info_span!("session.retire_world").entered();
         let mut session = self.ending();
         session.quiesce(cause);
-        session.release(generation);
+        let mut ended = session.release(generation);
+        let release = leave.section("world_release");
+        self.commands.queue(move |world: &mut World| {
+            ended.extend(session_scope::end_session(world));
+            release_off_frame((ended, release));
+        });
     }
+}
+
+/// Chains `end`, which may end a session, before `ingress`, which may start the next one, and
+/// restarts the session resources in between so the restart cannot erase the new session.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn end_before_ingress<End, Ingress>(
+    end: impl bevy::prelude::IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, End>,
+    ingress: impl bevy::prelude::IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, Ingress>,
+) -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    use bevy::prelude::IntoScheduleConfigs;
+    (end, bevy::prelude::ApplyDeferred, ingress).chain()
 }

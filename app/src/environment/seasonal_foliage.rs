@@ -11,7 +11,7 @@ pub(crate) fn update_seasonal_foliage(
     mut client_world: ResMut<ClientWorld>,
     mut active: ResMut<ChunkBiomeTints>,
 ) {
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         return;
     };
     if ticks.dimension != stream.current_dimension() {

@@ -19,7 +19,7 @@ pub(super) fn apply(
     let Some(output) = context.mod_interaction.as_mut() else {
         return;
     };
-    let Some(stream) = context.client_world.stream.as_ref() else {
+    let Some(stream) = context.client_world.stream() else {
         output.block_breaks.clear();
         return;
     };

@@ -90,10 +90,11 @@ fn installed_pages_report_their_trimmed_dimensions() {
     let mut runtime = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     let sheets = Arc::new(SessionGlyphSheets::new(vec![cell('\u{e000}', 3)]));
     observe(&mut runtime, Some(&sheets));
-    let start = runtime.textures.dynamic_start();
-    let glyph = *runtime.font.glyph('\u{e000}').unwrap();
+    let start = runtime.images.textures.dynamic_start();
+    let glyph = *runtime.text.font.glyph('\u{e000}').unwrap();
     assert_eq!(usize::from(glyph.page), start + FIRST_GLYPH_PAGE);
     let page = runtime
+        .images
         .session_glyphs
         .page(start, usize::from(glyph.page))
         .unwrap();
@@ -106,6 +107,7 @@ fn installed_pages_report_their_trimmed_dimensions() {
     assert_eq!(pixels[at..at + 8], 3u64.to_le_bytes());
     assert!(
         runtime
+            .images
             .session_glyphs
             .page(start, usize::from(glyph.page) + 1)
             .is_none()
@@ -119,10 +121,10 @@ fn equal_metrics_with_other_art_replace_the_page() {
     let [first, second] = [1, 2].map(|art| {
         let sheets = Arc::new(SessionGlyphSheets::new(vec![cell('\u{e000}', art)]));
         observe(&mut runtime, Some(&sheets));
-        let page = runtime.textures.dynamic_start() + FIRST_GLYPH_PAGE;
+        let page = runtime.images.textures.dynamic_start() + FIRST_GLYPH_PAGE;
         (
-            runtime.font.identity(),
-            runtime.textures.pages()[page].identity(),
+            runtime.text.font.identity(),
+            runtime.images.textures.pages()[page].identity(),
         )
     });
     assert_eq!(first.0, second.0);
@@ -132,17 +134,17 @@ fn equal_metrics_with_other_art_replace_the_page() {
 /// A presentation drawing `sheets` for `session`.
 fn presenting(session: u64, sheets: &Arc<SessionGlyphSheets>) -> UiPresentationRuntime {
     let mut runtime = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
-    runtime.texture_session = Some(session);
+    runtime.images.texture_session = Some(session);
     observe(&mut runtime, Some(sheets));
     runtime
 }
 
 /// The identities of the layout font and of the first glyph page.
 fn drawn(runtime: &UiPresentationRuntime) -> (assets::FontCatalogIdentity, [u8; 32]) {
-    let page = runtime.textures.dynamic_start() + FIRST_GLYPH_PAGE;
+    let page = runtime.images.textures.dynamic_start() + FIRST_GLYPH_PAGE;
     (
-        runtime.font.identity(),
-        runtime.textures.pages()[page].identity(),
+        runtime.text.font.identity(),
+        runtime.images.textures.pages()[page].identity(),
     )
 }
 
@@ -170,7 +172,7 @@ fn a_new_session_draws_the_builtin_glyphs_while_its_own_decode() {
     let mut runtime = presenting(7, &old);
     let builtin = drawn(&presenting(8, SessionGlyphSheets::builtin()));
     assert_ne!(drawn(&runtime), builtin);
-    runtime.texture_session = Some(8);
+    runtime.images.texture_session = Some(8);
     let (next, publication) = SessionGlyphSheets::pending();
     assert!(observe(&mut runtime, Some(&next)));
     assert_eq!(drawn(&runtime), builtin);

@@ -204,6 +204,46 @@ fn column_requests_survive_backpressure_and_replace_stale_collision() -> Result<
     Ok(())
 }
 
+/// Each column once took its own packet, a pattern the graphical client never sends.
+#[test]
+fn ready_columns_leave_in_the_graphical_clients_packets() -> Result<()> {
+    let mut terrain = fixture()?;
+    for [x, z] in [[1, 0], [0, 0], [-1, 2], [0, -1], [300, 0]] {
+        terrain.column(&LevelChunkEvent { x, z, ..column() }, &[])?;
+    }
+    let mut packets = 0;
+    let mut encoded = Vec::new();
+    terrain.dispatch(|packet| {
+        packets += 1;
+        encoded.extend_from_slice(&protocol::encode(&packet).unwrap());
+        Ok(())
+    })?;
+    assert_eq!(packets, 2, "four near columns share one packet");
+    assert_eq!(
+        encoded,
+        include_bytes!("../../../client-world/fixtures/sub_chunk_requests.bin")
+    );
+    assert!(terrain.requests.is_empty() && terrain.order.is_empty());
+    assert_eq!(terrain.replies.len(), 5);
+    assert!(terrain.replies.values().all(|col| col.pending.len() == 24));
+    Ok(())
+}
+
+/// A refused packet leaves every column queued in order, with no reply deadline.
+#[test]
+fn a_full_queue_restores_every_packed_column() -> Result<()> {
+    let mut terrain = fixture()?;
+    let columns = [1, 0, 2].map(|x| ChunkKey::new(0, x, 0));
+    for key in columns {
+        terrain.queue(key, -4..20)?;
+    }
+    terrain.dispatch(|packet| Err(PacketSendError::Full(packet)))?;
+    assert_eq!(terrain.order, columns);
+    assert!(terrain.requests.values().all(|ys| ys.len() == 24));
+    assert!(terrain.replies.is_empty());
+    Ok(())
+}
+
 #[test]
 fn tall_columns_and_retries_yield_to_waiting_columns() -> Result<()> {
     let mut terrain = fixture()?;

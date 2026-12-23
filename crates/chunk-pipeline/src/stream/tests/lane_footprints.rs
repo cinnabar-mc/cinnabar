@@ -9,10 +9,10 @@ use protocol::{
     CameraShakeAction, CameraShakeEvent, CameraShakeType, DaylightCycleUpdateEvent, EquipmentEvent,
     ExperienceMessage, GameModeEvent, GameModeUpdate, GameRulesEvent, ItemActorEvent,
     ItemRegistryEvent, LevelAudioEvent, MapDataEvent, MovementEffectEvent, MovementEffectKind,
-    OpenCommandBlockEvent, OpenSignEvent, ParticleEvent, PlayerGameMode, PrimitiveShapesEvent,
-    ShowCreditsEvent, SubChunkReplyAdmissionEvent, SyncedBlockUpdateEvent, WorldClockState,
-    WorldClockUpdateEvent,
+    OpenCommandBlockEvent, OpenSignEvent, ParticleEvent, PlayerGameMode, ShowCreditsEvent,
+    SubChunkReplyAdmissionEvent, SyncedBlockUpdateEvent, WorldClockState, WorldClockUpdateEvent,
 };
+use render_api::primitive_shapes::PrimitiveShapesEvent;
 
 const LOCAL: u64 = 1;
 const REMOTE: u64 = 9;

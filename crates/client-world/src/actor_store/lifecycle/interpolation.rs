@@ -21,7 +21,7 @@ impl ActorStore {
         authority: (SessionGeneration, PositionAuthorityGeneration),
         samples: impl IntoIterator<Item = actor_animation::LocalSwingMotionSample>,
     ) {
-        self.local_view_dirty |= self
+        self.local_feed.local_view_dirty |= self
             .animation
             .sync_local_swing_motion(runtime_id, authority, samples);
     }
@@ -32,7 +32,7 @@ impl ActorStore {
         runtime_id: u64,
         progress: actor_animation::LocalSwingProgress,
     ) {
-        self.local_view_dirty |= self.animation.sync_local_swing(runtime_id, progress);
+        self.local_feed.local_view_dirty |= self.animation.sync_local_swing(runtime_id, progress);
     }
 
     /// Advances explicit simulation ticks, retaining the legacy per-tick evaluation contract.
@@ -130,7 +130,7 @@ impl ActorStore {
             actor.status.tick();
             actor.advance_loyalty_return();
             actor.tick_boat_hurt();
-            actor.finish_player_death(self.world_default_game_mode);
+            actor.finish_player_death(self.facts.world_default_game_mode);
             let using_item = actor.is_using_item();
             actor.status.advance_kinetic_hit(using_item);
         }
@@ -138,14 +138,14 @@ impl ActorStore {
 
     /// Keeps motion and status exact while separating frame and simulation evaluation cadence.
     fn advance_interpolation(&mut self, ticks: u32, frame: bool) {
-        let refresh_view = frame && ticks == 0 && self.local_view_dirty;
+        let refresh_view = frame && ticks == 0 && self.local_feed.local_view_dirty;
         if ticks > 0 || refresh_view {
-            self.local_view_dirty = false;
+            self.local_feed.local_view_dirty = false;
         }
         self.prepare_appearances(ticks > 0);
         if ticks > 0 {
             // Vanilla applies queued riding links at its tick; a later spawn boards anew.
-            self.tick_links.clear();
+            self.riding.tick_links.clear();
         }
         // The live actors now reach the positions picks were reading.
         self.picks_ahead = false;
@@ -154,13 +154,13 @@ impl ActorStore {
             && (refresh_view
                 || self.animation.needs_initial_presentation(
                     &self.actors,
-                    self.animation_view.as_ref(),
+                    self.view.animation_view.as_ref(),
                     self.remote_state_excluded_runtime_id,
                     |actor| self.appearance_ready(actor),
                 ));
         for tick in 0..ticks.max(u32::from(prepare_frame)) {
             if !prepare_frame {
-                if let Some(pending) = &mut self.pending_local_damage {
+                if let Some(pending) = &mut self.vitals.pending_local_damage {
                     pending.tick();
                 }
                 self.step_motion();
@@ -176,9 +176,9 @@ impl ActorStore {
             }
             let (session_id, dimension) = (self.session_id, self.dimension);
             let (actors, unique_to_runtime) = (&self.actors, &self.unique_to_runtime);
-            let (rider_to_ridden, items) = (&self.rider_to_ridden, &self.items);
+            let (rider_to_ridden, items) = (&self.riding.rider_to_ridden, &self.items);
             // A local player that got off on the client no longer shows riding.
-            let left_rider = self.local_vehicle.left_rider;
+            let left_rider = self.riding.local_vehicle.left_rider;
             let rider_contexts = rider_contexts(
                 rider_to_ridden
                     .iter()
@@ -191,41 +191,42 @@ impl ActorStore {
                         .is_some_and(|actor| matches!(actor.kind, ActorKind::Player { .. }))
                 },
             );
-            let camera_rotation = self.camera_rotation;
-            let camera_position = self.camera_position;
-            let property_registry = &self.property_registry;
+            let camera_rotation = self.view.camera_rotation;
+            let camera_position = self.view.camera_position;
+            let property_registry = &self.facts.property_registry;
             let prepared = self.animation.has_skin_preparation();
             let players = if prepared {
-                &self.ready_appearances.profiles
+                &self.roster.ready_appearances.profiles
             } else {
-                &self.players
+                &self.roster.players
             };
             let unlisted = if prepared {
-                &self.ready_appearances.profiles
+                &self.roster.ready_appearances.profiles
             } else {
-                &self.unlisted_players
+                &self.roster.unlisted_players
             };
             let local_first_person = self
                 .remote_state_excluded_runtime_id
-                .filter(|_| self.local_first_person);
+                .filter(|_| self.local_feed.local_first_person);
             let local_runtime = self.remote_state_excluded_runtime_id;
-            let local_view_bobbing = self.local_view_bobbing;
-            let local_flying = self.local_flying;
-            let world_game_mode = self.world_default_game_mode;
-            let air_block_network_id = self.air_block_network_id;
-            let local_hands = self.local_hands.clone();
-            let local_equipment_count = self.local_equipment_count;
-            let local_held_network_ids = self.local_held_network_ids;
-            let local_item_use = self.local_item_use;
-            let local_main_metadata = self.local_main_metadata;
-            let local_held_variants = self.local_held_variants;
-            let local_main_slot = self.local_main_slot;
-            let local_main_stack_id = self.local_main_stack_id;
-            let local_bedrock_swing_ticks = self.local_bedrock_swing_ticks;
-            let local_java_swing_ticks = self.local_java_swing_ticks;
-            let view = self.animation_view.as_ref();
+            let local_view_bobbing = self.local_feed.local_view_bobbing;
+            let local_flying = self.local_feed.local_flying;
+            let world_game_mode = self.facts.world_default_game_mode;
+            let air_block_network_id = self.facts.air_block_network_id;
+            let local_hands = self.hands.local_hands.clone();
+            let local_equipment_count = self.hands.local_equipment_count;
+            let local_held_network_ids = self.hands.local_held_network_ids;
+            let local_item_use = self.hands.local_item_use;
+            let local_main_metadata = self.hands.local_main_metadata;
+            let local_held_variants = self.hands.local_held_variants;
+            let local_main_slot = self.hands.local_main_slot;
+            let local_main_stack_id = self.hands.local_main_stack_id;
+            let local_bedrock_swing_ticks = self.hands.local_bedrock_swing_ticks;
+            let local_java_swing_ticks = self.hands.local_java_swing_ticks;
+            let view = self.view.animation_view.as_ref();
             // A locked seat turns its rider's body along the seat's facing.
             let seat_facings: HashMap<i64, f32> = self
+                .riding
                 .rider_to_ridden
                 .keys()
                 .filter_map(|rider| Some((*rider, self.rider_view_lock(*rider, 1.0)?.facing())))
@@ -332,8 +333,8 @@ impl ActorStore {
                     .or_else(|| main_hand_use.animation.fact());
                 actor_animation::ActorTickContext {
                     combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
-                    appearance_pending: !self.ready_appearances.admits(
-                        actor, prepared, &self.players, &self.unlisted_players,
+                    appearance_pending: !self.roster.ready_appearances.admits(
+                        actor, prepared, &self.roster.players, &self.roster.unlisted_players,
                     ),
                     frame_alpha: 0.0,
                     // The last two evaluations split the interval, so script time advances once.

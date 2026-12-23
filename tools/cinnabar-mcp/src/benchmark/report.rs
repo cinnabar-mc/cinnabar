@@ -1,6 +1,6 @@
 //! Shared-shape summaries and conservative comparison of local diagnostic reports.
 
-use super::{Plan, files, matrix::Renderer, trace::Reduced};
+use super::{Plan, Scene, files, matrix::Renderer, trace::Reduced};
 use diagnostics::benchmark::Summary;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
@@ -62,7 +62,7 @@ pub(super) fn write(
     }
     settings["camera"] = effective.first().ok_or("no completed route")?["camera"].clone();
     let conditions = json!({
-        "scenario": format!("frozen-terrain:{}", hashes["scene"].as_str().ok_or("missing scene hash")?),
+        "scenario": format!("{}:{}", plan.scene.map_or("frozen-terrain", Scene::name), hashes["scene"].as_str().ok_or("missing scene hash")?),
         "render_distance": plan.render_distance, "window": plan.window, "vsync": false,
         "offscreen": true, "repeats": 1, "warmup_s": plan.warmup_s, "power": plan.power,
         "backend": initial["gpu"]["backend"],
@@ -77,9 +77,12 @@ pub(super) fn write(
         "semantics": "resident-camera-real-frame-start-v1-stage-trace",
         "instrumentation": "developer-control-and-full-stage-trace", "server_placement": "same_machine",
     });
-    // Plain runs omit the field, keeping them comparable with older reports.
+    // Plain runs omit these fields, keeping them comparable with older reports.
     if let Some((renderer, _)) = renderer {
         comparison_key["renderer"] = json!(renderer);
+    }
+    if let Some(scene) = plan.scene {
+        comparison_key["staged_scene"] = json!(scene.stage()?);
     }
     let created = time::OffsetDateTime::now_utc();
     let created = format!(

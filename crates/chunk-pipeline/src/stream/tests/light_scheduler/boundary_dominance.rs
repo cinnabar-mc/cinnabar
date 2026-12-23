@@ -42,7 +42,7 @@ fn dominated_lower_column_faces_do_not_redirty_current_upper_air() {
     );
     assert!(!stream.lighting.jobs.pending.contains_key(&upper));
     assert!(
-        stream.mesh_jobs.pending.contains_key(&source),
+        stream.mesh.mesh_jobs.pending.contains_key(&source),
         "light dominance must not suppress changed-face mesh invalidation"
     );
 }
@@ -83,7 +83,7 @@ fn dominated_face_does_not_redirty_current_resident_neighbour() {
         "dominated face needlessly dirtied the current resident neighbour"
     );
     assert!(!stream.lighting.jobs.pending.contains_key(&neighbour));
-    assert!(stream.mesh_jobs.pending.contains_key(&source));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&source));
 }
 
 #[test]
@@ -528,7 +528,7 @@ fn release_dense_mixed_boundary_dominance_benchmark() {
                         .authority
                         .commit_sub_chunk(key, super::uniform_sub_chunk(runtime_id))
                         .unwrap();
-                    stream.resident.insert(key);
+                    stream.residency.resident.insert(key);
                 } else {
                     stream.record_known_air(key);
                 }
@@ -563,9 +563,9 @@ fn release_dense_mixed_boundary_dominance_benchmark() {
     let addition_hash = exact_light_hash(&stream, &keys);
     assert_eq!(addition_hash, 0x8406_a83a_02b2_6fbd);
     let mesh_deadline = Instant::now() + Duration::from_secs(10);
-    while !stream.mesh_jobs.pending.is_empty()
-        || !stream.mesh_jobs.in_flight.is_empty()
-        || !stream.staged_mesh_completions.is_empty()
+    while !stream.mesh.mesh_jobs.pending.is_empty()
+        || !stream.mesh.mesh_jobs.in_flight.is_empty()
+        || !stream.mesh.staged_mesh_completions.is_empty()
     {
         stream.poll([8.0, 80.0, 8.0], 64);
         backlog::acknowledge_mesh_changes(&mut stream);

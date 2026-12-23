@@ -5,7 +5,7 @@ fn destination() -> [f32; 3] {
     let side = SUB_CHUNK_SIDE as f32;
     [
         side / 2.0,
-        side * 4.0 + client_world::ingestion::PLAYER_NETWORK_OFFSET,
+        side * 4.0 + protocol::PLAYER_NETWORK_OFFSET,
         side / 2.0,
     ]
 }
@@ -13,7 +13,7 @@ fn destination() -> [f32; 3] {
 fn stationary_light_view(stream: &mut WorldStream, position: [f32; 3]) {
     let view = SchedulerView {
         position,
-        forward: stream.view_forward,
+        forward: stream.priority.view_forward,
         startup_center: None,
     };
     stream
@@ -63,7 +63,7 @@ fn late_destination_light_dependencies_precede_stationary_view_backlog() {
             unrelated_revision,
             SchedulerView {
                 position,
-                forward: stream.view_forward,
+                forward: stream.priority.view_forward,
                 startup_center: None,
             },
             true,
@@ -112,18 +112,19 @@ fn transfer_meshes_precede_backlog_and_release_priority_after_completion() {
     stream.set_view_forward([0.0, 0.0, 1.0]);
     let view = SchedulerView {
         position,
-        forward: stream.view_forward,
+        forward: stream.priority.view_forward,
         startup_center: None,
     };
     stream
+        .mesh
         .mesh_jobs
         .refresh
-        .refresh(view, &mut stream.mesh_jobs.lanes, None, |_, _| true);
+        .refresh(view, &mut stream.mesh.mesh_jobs.lanes, None, |_, _| true);
     let feet_revision = stream.mark_dirty_exact(feet, Instant::now());
     let footing_revision = stream.mark_dirty_exact(footing, Instant::now());
     let unrelated_revision = stream.mark_dirty_exact_with_priority(unrelated, Instant::now(), true);
-    stream.mesh_jobs.scan.clear();
-    stream.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+    stream.mesh.mesh_jobs.scan.clear();
+    stream.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
         .ready
         .push(PendingSchedulerCandidate::new(
             unrelated,
@@ -135,16 +136,27 @@ fn transfer_meshes_precede_backlog_and_release_priority_after_completion() {
 
     for (key, revision) in [(feet, feet_revision), (footing, footing_revision)] {
         assert_eq!(stream.dispatch_mesh_jobs_with_limits(position, 1, 0), 1);
-        assert_eq!(stream.mesh_jobs.in_flight[&key], revision);
-        assert!(!stream.mesh_jobs.in_flight.contains_key(&unrelated));
-        let result = stream.mesh_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(stream.mesh.mesh_jobs.in_flight[&key], revision);
+        assert!(!stream.mesh.mesh_jobs.in_flight.contains_key(&unrelated));
+        let result = stream
+            .mesh
+            .mesh_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
         assert_eq!(result.key, key);
         stream.accept_mesh_completion(result);
     }
     stream.set_dimension_transfer_priority(None);
     assert_eq!(stream.dispatch_mesh_jobs_with_limits(position, 1, 0), 1);
-    assert_eq!(stream.mesh_jobs.in_flight[&unrelated], unrelated_revision);
-    let result = stream.mesh_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        stream.mesh.mesh_jobs.in_flight[&unrelated],
+        unrelated_revision
+    );
+    let result = stream
+        .mesh
+        .mesh_rx
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap();
     stream.accept_mesh_completion(result);
 }
 
@@ -164,17 +176,17 @@ fn transfer_priority_keeps_missing_light_a_mesh_blocker() {
     let revision = stream.mark_dirty_exact(feet, Instant::now());
     stream.set_dimension_transfer_priority(Some(position));
     assert_eq!(stream.dispatch_mesh_jobs_with_limits(position, 1, 0), 0);
-    assert_eq!(stream.mesh_jobs.pending[&feet].revision, revision);
-    assert!(!stream.mesh_jobs.in_flight.contains_key(&feet));
+    assert_eq!(stream.mesh.mesh_jobs.pending[&feet].revision, revision);
+    assert!(!stream.mesh.mesh_jobs.in_flight.contains_key(&feet));
 }
 
 #[test]
 fn nonfinite_positions_and_dimension_changes_clear_transfer_priority() {
     let mut stream = lit_stream(0);
     stream.set_dimension_transfer_priority(Some(destination()));
-    assert!(stream.dimension_transfer_priority.is_some());
+    assert!(stream.priority.dimension_transfer_priority.is_some());
     stream.set_dimension_transfer_priority(Some([f32::NAN, 0.0, 0.0]));
-    assert!(stream.dimension_transfer_priority.is_none());
+    assert!(stream.priority.dimension_transfer_priority.is_none());
     stream.set_dimension_transfer_priority(Some(destination()));
     stream
         .submit(
@@ -186,5 +198,5 @@ fn nonfinite_positions_and_dimension_changes_clear_transfer_priority() {
             }),
         )
         .unwrap();
-    assert!(stream.dimension_transfer_priority.is_none());
+    assert!(stream.priority.dimension_transfer_priority.is_none());
 }

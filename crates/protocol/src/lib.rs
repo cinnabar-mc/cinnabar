@@ -1,5 +1,7 @@
 //! Bedrock packets encoded with the generated wire contract.
 
+#![forbid(unsafe_code)]
+
 mod actor;
 mod audio;
 mod blob_cache;
@@ -225,10 +227,6 @@ pub use raw_text::{
     MAX_RAW_TEXT_OUTPUT_BYTES, RawTextComponent, RawTextDocument, RawTextResolution,
     RawTextResolver, ResolvedRawText, format_translation, format_translation_chars, parse_raw_text,
 };
-pub use render_api::primitive_shapes::{
-    PrimitiveShapeChange, PrimitiveShapeData, PrimitiveShapeKind, PrimitiveShapeUpdate,
-    PrimitiveShapesEvent, PrimitiveText,
-};
 #[cfg(not(target_arch = "wasm32"))]
 pub use session_transport::report_pack_application;
 pub use settings::request_chunk_radius_packet;
@@ -279,10 +277,8 @@ pub use world::{
 };
 mod movement_transport;
 pub use movement_transport::{BatchSendError, InteractionPacketGuard, PhysicsSendIdentity};
-
 mod fast_transfer_action;
 pub use fast_transfer_action::FastTransferAction;
-
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 

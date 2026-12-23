@@ -66,6 +66,17 @@ on both hosts, names an `EndCause` and runs the teardown in `app/src/game_sessio
 network reports quiesces the player first and keeps the world until the host releases it later in
 the frame.
 
+`ClientWorld::end_session` drops the `ConnectionFacts` and hands back the `WorldSession`, which owns
+every value derived from one server world, for release off the frame. It destructures `ClientWorld`
+exhaustively, so a new field does not compile until its lifetime is chosen.
+
+A resource outside `ClientWorld` that holds one session's data implements `SessionScoped` from
+`crates/session-scope`, which says what the next session starts with. The end queues one command that
+restarts every such resource and frees the old values with the world in one off-frame batch. The
+restart is deferred, so a system that ends a session may not write one of these resources, and it must
+run before the next session's first ingress: the browser host puts a sync point between the two, and
+the desktop host reads a new network only on a later frame.
+
 ## Enforcement
 
 The architecture policy rejects direct, aliased, target-specific and transitive

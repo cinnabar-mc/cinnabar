@@ -423,7 +423,7 @@ fn replaced_base_artwork_without_a_session_pack_keeps_actors_drawn() {
         Arc::new(RuntimeAssets::diagnostic()),
         Arc::clone(&entities),
     );
-    client_world.stream = Some(stream);
+    client_world.set_stream(stream);
     let mut world = super::actor_frame_allocations::actor_frame_world(
         client_world,
         scene,

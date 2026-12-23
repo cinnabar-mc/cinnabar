@@ -105,9 +105,7 @@ fn lighting_provenance_retains_sources_until_eviction_and_session_modes_survive(
     stream.diagnose_sub_chunk_commit(key, source);
     stream.diagnose_sub_chunk_reply(
         key,
-        &PreparedSubChunkResult::Unavailable(
-            client_world::ingestion::SubChunkUnavailable::Undefined,
-        ),
+        &PreparedSubChunkResult::Unavailable(protocol::SubChunkUnavailable::Undefined),
         None,
     );
     assert_eq!(
@@ -149,7 +147,7 @@ fn report_formats_heightmaps_advertised_bounds_and_filter_above_the_eye() {
         .commit_decoded_sub_chunk(key, decoded)
         .unwrap();
     stream.sync_resident(key);
-    let map = client_world::ingestion::HeightmapDiagnostic {
+    let map = protocol::HeightmapDiagnostic {
         kind: 2,
         payload_present: false,
         sample_count: 0,
@@ -202,9 +200,9 @@ fn failed_column_evidence_has_a_cap_and_is_pruned_without_resident_terrain() {
     }
     assert_eq!(stream.light_diagnostics.columns.len(), MAX_RETAINED_COLUMNS);
     assert!(stream.light_diagnostics.column_evidence_truncated);
-    assert!(stream.resident.is_empty());
+    assert!(stream.residency.resident.is_empty());
     assert!(stream.requests.requested.is_empty());
-    stream.chunk_radius = Some(1);
+    stream.retention.chunk_radius = Some(1);
     stream.reevaluate_chunk_retention();
     assert!(stream.light_diagnostics.columns.len() < MAX_RETAINED_COLUMNS);
     assert!(

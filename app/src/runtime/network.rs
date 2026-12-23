@@ -79,7 +79,7 @@ pub(crate) fn receive_network_events(
     let display_interval = profiler
         .as_deref()
         .map_or(Duration::ZERO, RuntimeStageProfiler::frame_interval);
-    if let Some(stream) = state.client_world.stream.as_mut() {
+    if let Some(stream) = state.client_world.stream_mut() {
         stream.set_display_interval(display_interval);
         stream.begin_frame_work();
     }
@@ -125,10 +125,13 @@ pub(crate) fn receive_network_events(
     // A worker that panicked closes its channel without a terminal control.
     if terminal.is_none()
         && state.fatal_error.0.is_none()
-        && state.client_world.transfer_notice.is_none()
+        && state.client_world.connection.transfer_notice.is_none()
         && network.worker_ended()
     {
-        terminal = Some((EndCause::Stopped, state.client_world.network_decode_errors));
+        terminal = Some((
+            EndCause::Stopped,
+            state.client_world.connection.decode_errors,
+        ));
     }
     if let Some((cause, decode_error_count)) = terminal {
         EndingSession {

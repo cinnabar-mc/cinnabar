@@ -37,11 +37,10 @@ pub(super) fn identity(adapter: &wgpu::Adapter) -> Adapter {
                     .raw_instance()
                     .get_physical_device_properties(native.raw_physical_device())
             };
-            if cfg!(windows) && info.vendor == launcher::graphics_backend::INTEL_PCI_VENDOR {
-                format!(
-                    "{}.{}",
-                    properties.driver_version >> 14,
-                    properties.driver_version & 0x3fff
+            if cfg!(windows) {
+                launcher::graphics_backend::windows_vulkan_driver_version(
+                    info.vendor,
+                    properties.driver_version,
                 )
             } else {
                 properties.driver_version.to_string()

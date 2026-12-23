@@ -94,7 +94,7 @@ fn player_world(entities: Arc<assets::RuntimeEntityAssets>) -> ClientWorld {
         "fixture has a player rig"
     );
     let mut world = ClientWorld::new_with_entity_assets(assets, entities);
-    world.stream = Some(stream);
+    world.set_stream(stream);
     world
 }
 

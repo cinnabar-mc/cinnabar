@@ -1,11 +1,11 @@
 //! Owned-process orchestration through existing developer-control routes.
 
 use super::{
-    Plan, files,
+    Plan, Scene, files,
     matrix::{self, Renderer},
     observe,
     plan::resident_square_radius,
-    report, trace,
+    report, scene, trace,
 };
 use crate::processes::{Client, Launch, LocalServer};
 use developer_control::{client::Controller, protocol::Command};
@@ -68,6 +68,7 @@ fn run_plan(plan_file: &Path, output: &Path) -> Result<(), String> {
     for path in [&mut plan.frozen_world, &mut plan.user_template] {
         *path = files::canonical(&base.join(&*path))?;
     }
+    plan.resolve_scene()?;
     if plan.machine_id.trim().is_empty()
         || !["ac", "battery"].contains(&plan.power.as_str())
         || !plan.warmup_s.is_finite()
@@ -102,6 +103,7 @@ pub(super) fn run_once(
     output: &Path,
     renderer: Option<Renderer>,
 ) -> Result<(), String> {
+    let stage = plan.scene.map(Scene::stage).transpose()?;
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
     let world = scratch.path().join("world");
     let user = scratch.path().join("user");
@@ -117,20 +119,15 @@ pub(super) fn run_once(
             "binary_sha256": binary_hash, "server_sha256": server_hash, "scene_sha256": scene_hash,
             "user_template_sha256": cache_hash, "hardware": hardware, "machine_id": plan.machine_id,
             "power": plan.power, "window": plan.window, "render_distance": plan.render_distance,
-            "warmup_s": plan.warmup_s, "routes": plan.routes, "renderer": renderer,
+            "warmup_s": plan.warmup_s, "routes": plan.routes, "scene": stage,
+            "renderer": renderer,
         }),
     )?;
     let log_path = output.join("client.log");
     let mut server = LocalServer::start(
         &plan.server_binary,
         &world,
-        &[
-            "-terrain-fixture".into(),
-            "-game-mode".into(),
-            "creative".into(),
-            "-difficulty".into(),
-            "peaceful".into(),
-        ],
+        &scene::server_args(plan.scene),
         output.join("server.log"),
     )?;
     let endpoint = scratch.path().join("endpoint.json");
@@ -187,6 +184,19 @@ pub(super) fn run_once(
     validate_effective(&initial, plan)?;
     if let Some(renderer) = &renderer {
         renderer.check_backend(&initial)?;
+    }
+    if let Some(stage) = &stage {
+        for text in stage.commands() {
+            controller.call(&Command::Chat { text }, TIMEOUT)?;
+        }
+        controller.call(
+            &Command::WaitFor {
+                condition: stage.ready(),
+                timeout_ms: Some(TIMEOUT.as_millis() as u64),
+                max_ticks: None,
+            },
+            TIMEOUT + Duration::from_secs(5),
+        )?;
     }
     let mut effective = Vec::new();
     for route in &plan.routes {

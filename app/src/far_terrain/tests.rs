@@ -28,19 +28,16 @@ pub(super) fn far_terrain_app(render_distance: u8) -> App {
     user.video.render_distance_chunks = render_distance;
     user.video.full_detail_distance_chunks = render_api::far_terrain::MIN_FULL_DETAIL_CHUNKS;
     settings.replace_user_settings(user);
-    let world = ClientWorld {
-        level_identity: Some(42),
-        stream: Some(WorldStream::new(protocol::WorldBootstrap {
-            local_player_unique_id: 1,
-            local_player_runtime_id: 1,
-            dimension: 0,
-            player_position: [0.0; 3],
-            world_spawn_position: [0; 3],
-            air_network_id: 0,
-            block_network_ids_are_hashes: false,
-        })),
-        ..ClientWorld::default()
-    };
+    let mut world = ClientWorld::with_stream(WorldStream::new(protocol::WorldBootstrap {
+        local_player_unique_id: 1,
+        local_player_runtime_id: 1,
+        dimension: 0,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    }));
+    world.session_mut().level_identity = Some(42);
     let mut app = App::new();
     app.insert_resource(settings)
         .insert_resource(world)
@@ -67,7 +64,7 @@ fn default_off_runs_no_far_terrain_work_until_opted_in() {
     };
     let running = |app: &App| {
         let world = app.world().resource::<ClientWorld>();
-        world.stream.as_ref().unwrap().far_terrain_enabled()
+        world.stream().unwrap().far_terrain_enabled()
     };
     set_mode(&mut app, ui::VideoSettings::default().far_terrain);
     assert!(!running(&app));
@@ -95,7 +92,10 @@ fn world_switch_drops_the_previous_visibility_mask() {
         ));
         assert!(far.near.contains(previous));
     }
-    app.world_mut().resource_mut::<ClientWorld>().level_identity = Some(43);
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .session_mut()
+        .level_identity = Some(43);
     app.update();
     assert!(
         !app.world()
@@ -115,12 +115,7 @@ fn a_ready_shader_pack_turns_far_terrain_off_and_meshes_every_column() {
         .insert_resource(ShaderPackStatus::Loading(PathBuf::from("Photon.zip")));
     app.update();
     let stream = |app: &App| {
-        let stream = app
-            .world()
-            .resource::<ClientWorld>()
-            .stream
-            .as_ref()
-            .unwrap();
+        let stream = app.world().resource::<ClientWorld>().stream().unwrap();
         (stream.far_terrain_enabled(), stream.full_detail_radius())
     };
     assert_eq!(
@@ -148,7 +143,7 @@ fn an_opted_in_shader_pack_keeps_far_terrain() {
     let running = |app: &mut App| {
         app.update();
         let world = app.world().resource::<ClientWorld>();
-        world.stream.as_ref().unwrap().far_terrain_enabled()
+        world.stream().unwrap().far_terrain_enabled()
     };
     for opted_in in [false, true, false, true] {
         app.insert_resource(ShaderPackFarTerrain(opted_in));
@@ -169,8 +164,7 @@ fn published_hardware_tier_sets_capacity_and_horizon() {
         app.insert_resource(DeviceTier(tier));
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(12))
             .unwrap();
@@ -195,7 +189,7 @@ fn horizon_is_independent_of_the_requested_chunk_radius() {
         let mut app = far_terrain_app(requested);
         {
             let mut world = app.world_mut().resource_mut::<ClientWorld>();
-            let stream = world.stream.as_mut().unwrap();
+            let stream = world.stream_mut().unwrap();
             stream.set_requested_radius(i32::from(requested));
             stream
                 .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(GRANTED))
@@ -236,12 +230,7 @@ fn horizon_is_independent_of_the_requested_chunk_radius() {
             Some((expected * 16) as f32)
         );
         assert_eq!(horizon(&app), expected);
-        let stream = app
-            .world()
-            .resource::<ClientWorld>()
-            .stream
-            .as_ref()
-            .unwrap();
+        let stream = app.world().resource::<ClientWorld>().stream().unwrap();
         assert_eq!(stream.requested_radius(), Some(i32::from(requested)));
         assert_eq!(
             app.world()
@@ -272,8 +261,7 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
     let mut app = far_terrain_app(horizon as u8);
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(horizon))
         .unwrap();
@@ -293,8 +281,7 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
     payload.push(0);
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             2,
@@ -309,7 +296,7 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
         .unwrap();
     test_time::eventually("distant air column committed", || {
         let mut world = app.world_mut().resource_mut::<ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream.poll([0.0; 3], 0);
         stream
             .near_drawn_columns()
@@ -328,7 +315,7 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
     app.world_mut()
         .resource_scope(|world, mut far: bevy::prelude::Mut<FarTerrain>| {
             let world = world.resource::<ClientWorld>();
-            let stream = world.stream.as_ref().unwrap();
+            let stream = world.stream().unwrap();
             let centre = stream.far_terrain_centre();
             assert!(far.update_near(stream, centre, near_radius, horizon / 2));
             assert!(

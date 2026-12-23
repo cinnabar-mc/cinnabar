@@ -50,7 +50,7 @@ fn all_air_neighbourhood_needs_each_vertical_cell_before_acknowledging() {
     admit_air(&mut stream, missing);
     assert!(stream.dimension_transfer_ready([0.0, 64.0, 0.0]));
     assert!(stream.authority.terrain().chunk(missing.chunk()).is_none());
-    assert!(stream.loaded_columns.is_empty());
+    assert!(stream.residency.loaded_columns.is_empty());
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn unknown_block_ids_are_ready_and_current_dimension_selects_the_terrain() {
         .authority
         .commit_sub_chunk(key, uniform_sub_chunk(u32::MAX))
         .unwrap();
-    stream.known_air.remove(&key);
+    stream.residency.known_air.remove(&key);
     assert!(stream.dimension_transfer_ready([0.0, 64.0, 0.0]));
     stream.authority.reset_dimension(1, 1);
     assert!(!stream.dimension_transfer_ready([0.0, 64.0, 0.0]));
@@ -197,18 +197,21 @@ fn loading_offsets_cover_the_vanilla_ticking_neighbourhood() {
 fn loading_waits_for_selected_columns_even_when_other_columns_are_loaded() {
     use super::super::dimension_transfer::CLIENT_TICKING_OFFSETS;
     let mut stream = destination_stream(1);
-    stream.loaded_columns.extend(
+    stream.residency.loaded_columns.extend(
         CLIENT_TICKING_OFFSETS
             .iter()
             .map(|offset| ChunkKey::new(1, offset[0], offset[1])),
     );
     assert!(stream.dimension_loading_columns_ready());
     let missing = ChunkKey::new(1, -4, 1);
-    stream.loaded_columns.remove(&missing);
-    stream.loaded_columns.insert(ChunkKey::new(1, 100, 100));
+    stream.residency.loaded_columns.remove(&missing);
+    stream
+        .residency
+        .loaded_columns
+        .insert(ChunkKey::new(1, 100, 100));
     assert_eq!(stream.loaded_column_count(), CLIENT_TICKING_OFFSETS.len());
     assert!(!stream.dimension_loading_columns_ready());
-    stream.loaded_columns.insert(missing);
+    stream.residency.loaded_columns.insert(missing);
     assert!(stream.dimension_loading_columns_ready());
 }
 
@@ -216,7 +219,7 @@ fn loading_waits_for_selected_columns_even_when_other_columns_are_loaded() {
 fn loading_offsets_follow_the_live_dimension_and_negative_chunk_coordinates() {
     use super::super::dimension_transfer::CLIENT_TICKING_OFFSETS;
     let mut stream = destination_stream_at(1, [-0.1, 64.0, -16.1]);
-    stream.loaded_columns.extend(
+    stream.residency.loaded_columns.extend(
         CLIENT_TICKING_OFFSETS
             .iter()
             .map(|offset| ChunkKey::new(1, offset[0] - 1, offset[1] - 2)),
@@ -224,8 +227,8 @@ fn loading_offsets_follow_the_live_dimension_and_negative_chunk_coordinates() {
     assert!(stream.dimension_loading_columns_ready());
     stream.authority.reset_dimension(1, 2);
     assert!(!stream.dimension_loading_columns_ready());
-    let wrong_dimension = stream.loaded_columns.clone();
-    stream.loaded_columns.extend(
+    let wrong_dimension = stream.residency.loaded_columns.clone();
+    stream.residency.loaded_columns.extend(
         wrong_dimension
             .iter()
             .map(|key| ChunkKey::new(2, key.x, key.z)),
@@ -236,26 +239,28 @@ fn loading_offsets_follow_the_live_dimension_and_negative_chunk_coordinates() {
 #[test]
 fn dimension_presentation_waits_for_footing_but_not_full_height_neighbor_meshes() {
     let dimension = protocol::NETHER_DIMENSION_ID;
-    let position = [
-        0.0,
-        64.0 + client_world::ingestion::PLAYER_NETWORK_OFFSET,
-        0.0,
-    ];
+    let position = [0.0, 64.0 + protocol::PLAYER_NETWORK_OFFSET, 0.0];
     let mut stream = destination_stream_at(dimension, position);
     air_box(&mut stream, [-1, 3, -1], [1, 5, 1]);
     for x in -1..=1 {
         for z in -1..=1 {
-            stream.loaded_columns.insert(ChunkKey::new(dimension, x, z));
+            stream
+                .residency
+                .loaded_columns
+                .insert(ChunkKey::new(dimension, x, z));
         }
     }
     // A decoded upper section still awaiting light/mesh publication used to
     // hold the entire loading screen even with collision and footing ready.
-    stream.resident.insert(SubChunkKey::new(dimension, 1, 7, 1));
+    stream
+        .residency
+        .resident
+        .insert(SubChunkKey::new(dimension, 1, 7, 1));
     assert!(!stream.local_terrain_ready());
     assert!(stream.dimension_transfer_presentable(position));
 
     let footing = SubChunkKey::new(dimension, 0, 3, 0);
-    stream.known_air.remove(&footing);
+    stream.residency.known_air.remove(&footing);
     assert!(stream.dimension_transfer_ready(position));
     assert!(!stream.dimension_transfer_presentable(position));
     admit_air(&mut stream, footing);
@@ -269,11 +274,20 @@ fn columns_around_a_position_count_only_its_dimension_and_square() {
     assert_eq!(stream.loaded_columns_around(position, 1), (0, 9));
     for x in 1..=3 {
         for z in -2..=0 {
-            stream.loaded_columns.insert(ChunkKey::new(0, x, z));
+            stream
+                .residency
+                .loaded_columns
+                .insert(ChunkKey::new(0, x, z));
         }
     }
-    stream.loaded_columns.insert(ChunkKey::new(1, 2, -1));
-    stream.loaded_columns.insert(ChunkKey::new(0, 9, 9));
+    stream
+        .residency
+        .loaded_columns
+        .insert(ChunkKey::new(1, 2, -1));
+    stream
+        .residency
+        .loaded_columns
+        .insert(ChunkKey::new(0, 9, 9));
     assert_eq!(stream.loaded_columns_around(position, 1), (9, 9));
     assert_eq!(stream.loaded_columns_around(position, 2), (9, 25));
     assert_eq!(stream.loaded_columns_around(position, 0), (1, 1));

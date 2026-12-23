@@ -10,7 +10,7 @@ use client_presentation::{
 };
 use client_state::{PlayerRuntime, ScreenFocus, SemanticInputSnapshot};
 use gameplay::{
-    melee::{Crosshair, TargetRange, classify_block_hit, pick_actor_by, trim_actor_pick},
+    melee::{Crosshair, TargetRange, classify_block_hit, pick_presented_actor, trim_actor_pick},
     mining::{protocol_input_mode, survival_reach},
     movement::player_pose_eye_drop,
 };
@@ -18,7 +18,10 @@ use protocol::PlayerGameMode::Spectator;
 use protocol_ids::ActorFlag;
 use semantic_input::Action;
 
-use crate::{block_ray_cache::CachedPickWorld, runtime::world::ClientWorld};
+use crate::{
+    block_ray_cache::CachedPickWorld,
+    runtime::world::{ClientWorld, WorldSession},
+};
 
 #[cfg(test)]
 mod tests;
@@ -50,10 +53,10 @@ pub(super) fn select(
         && !input.phase(Action::Sneak).pressed;
     let target = world
         .as_deref()
-        .filter(|world| allowed && !world.dimension_transfer.active())
+        .filter(|world| allowed && !world.dimension_transfer_active())
         .and_then(|world| {
-            let stream = world.stream.as_ref()?;
-            let authority = stream.authority();
+            let session = world.session.as_ref()?;
+            let authority = session.stream.authority();
             let target = match follow.target {
                 Some(target) => target,
                 None if !focus.menu_visible
@@ -62,8 +65,7 @@ pub(super) fn select(
                     && input.phase(Action::Attack).pressed =>
                 {
                     pick_player(
-                        world,
-                        stream,
+                        session,
                         collisions.as_ref()?,
                         camera.single().ok()?,
                         view.eye_translation(),
@@ -99,7 +101,7 @@ pub(super) fn present(
         return;
     };
     let mut next = SpectatorCamera::default();
-    if let Some(stream) = world.as_deref().and_then(|world| world.stream.as_ref())
+    if let Some(stream) = world.as_deref().and_then(|world| world.stream())
         && let Some(actor) = stream.authority().actor(target.runtime_id)
         && let Ok(mut camera) = camera.single_mut()
     {
@@ -136,19 +138,19 @@ pub(super) fn present(
 /// Resolves a visible player at the camera's crosshair within `reach` of the local `eye`, using
 /// the shared actor and block pick geometry.
 fn pick_player(
-    world: &ClientWorld,
-    stream: &chunk_pipeline::WorldStream,
+    session: &WorldSession,
     collisions: &Res<PhysicsCollisionRegistries>,
     camera: &Transform,
     eye: Vec3,
     reach: f64,
     alpha: f32,
 ) -> Option<actor_animation::ActorLifetimeId> {
+    let stream = &session.stream;
     let authority = stream.authority();
     let origin = camera.translation;
     let direction = *camera.forward();
     let ray_length = reach + f64::from(origin.distance(eye));
-    let hit = pick_actor_by(
+    let hit = pick_presented_actor(
         authority
             .present_remote_players()
             .filter(|actor| !actor.status.dead && !actor.is_invisible()),
@@ -162,10 +164,11 @@ fn pick_player(
         origin.to_array(),
         direction.to_array(),
         ray_length,
-    )?;
+    )?
+    .into_inner();
     let overlay_ids = authority.decode_ids(stream.current_dimension());
     let picks = CachedPickWorld::new(
-        &world.block_rays,
+        &session.block_rays,
         stream,
         collisions.registry(stream.network_id_mode()),
         collisions.last_changed(),

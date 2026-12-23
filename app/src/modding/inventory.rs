@@ -20,7 +20,7 @@ pub(super) fn apply_inventory_requests(
     };
     let actor_session = world
         .as_ref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| stream.authority().actor_session_id());
     for index in 0..extension.hosts.host_count() {
         for request in extension.hosts.host_mut(index).take_inventory_requests() {

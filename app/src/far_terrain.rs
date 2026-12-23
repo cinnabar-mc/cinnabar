@@ -400,8 +400,7 @@ pub(crate) fn feed_far_terrain(
     let hidden_by_pack = pack.as_deref().is_some_and(ShaderPackStatus::is_ready)
         && !pack_far_terrain.is_some_and(|opted_in| opted_in.0);
     let form = world
-        .stream
-        .as_ref()
+        .stream()
         .filter(|_| !hidden_by_pack)
         .and_then(current_form);
     let available = form.is_some();
@@ -422,22 +421,22 @@ pub(crate) fn feed_far_terrain(
         && available
         && far.published.is_some()
         && world
-            .stream
-            .as_ref()
+            .stream()
             .is_some_and(|stream| !stream.all_loaded_near_drawn())
         && now.saturating_duration_since(*far.drain_since.get_or_insert(now)) < FAR_DRAIN_LIMIT;
     if !draining {
         far.drain_since = None;
     }
     let target: Option<WorldIdentity<&str>> = world
-        .stream
+        .session
         .as_ref()
         .zip(destination)
         .filter(|_| wanted || draining)
-        .map(|(stream, destination)| {
+        .map(|(session, destination)| {
+            let stream = &session.stream;
             (
                 destination,
-                world.level_identity,
+                session.level_identity,
                 stream.current_dimension(),
                 stream.terrain_generation(),
             )
@@ -445,10 +444,9 @@ pub(crate) fn feed_far_terrain(
     let enabled = target.is_some();
     // Borrowed mutably only on a change, so the world is not marked changed every frame.
     if world
-        .stream
-        .as_ref()
+        .stream()
         .is_some_and(|stream| stream.far_terrain_enabled() != enabled)
-        && let Some(stream) = world.stream.as_mut()
+        && let Some(stream) = world.stream_mut()
     {
         stream.set_far_terrain_enabled(enabled);
     }
@@ -495,8 +493,7 @@ pub(crate) fn feed_far_terrain(
     // Preparing colours changes nothing other systems read, so the world stays unchanged.
     let palette = world
         .bypass_change_detection()
-        .stream
-        .as_mut()
+        .stream_mut()
         .filter(|_| enabled)
         .and_then(WorldStream::far_surface_palette);
     #[cfg(test)]
@@ -508,45 +505,37 @@ pub(crate) fn feed_far_terrain(
     let mut summary_budget = SummaryBudget::default();
     far.drain_retiring(now, &mut summary_budget);
     if world
-        .stream
-        .as_ref()
+        .stream()
         .is_some_and(|stream| enabled && stream.has_far_summaries())
-        && let Some(stream) = world.stream.as_mut()
+        && let Some(stream) = world.stream_mut()
     {
         stream.drain_far_summaries_budgeted(&mut far.drained, &mut summary_budget);
     }
     if world
-        .stream
-        .as_ref()
+        .stream()
         .is_some_and(|stream| enabled && stream.has_far_unloaded())
-        && let Some(stream) = world.stream.as_mut()
+        && let Some(stream) = world.stream_mut()
     {
         stream.drain_far_unloaded(&mut far.unloaded);
     }
     // Columns past the full-detail radius skip lighting and meshing; far terrain draws them.
     let full_detail = world
-        .stream
-        .as_ref()
+        .stream()
         .filter(|_| wanted)
         .and_then(|stream| full_detail_radius(stream, video, tier));
     if world
-        .stream
-        .as_ref()
+        .stream()
         .is_some_and(|stream| stream.full_detail_radius() != full_detail)
-        && let Some(stream) = world.stream.as_mut()
+        && let Some(stream) = world.stream_mut()
     {
         stream.set_full_detail_radius(full_detail);
     }
-    if far.source_revision
-        != world
-            .stream
-            .as_ref()
-            .map(WorldStream::terrain_publication_source)
-        && far.publish_source(world.stream.as_mut(), scene.bypass_change_detection())
+    if far.source_revision != world.stream().map(WorldStream::terrain_publication_source)
+        && far.publish_source(world.stream_mut(), scene.bypass_change_detection())
     {
         scene.set_changed();
     }
-    let Some(stream) = world.stream.as_ref().filter(|_| enabled) else {
+    let Some(stream) = world.stream().filter(|_| enabled) else {
         far.cache.poll_budgeted(now, &mut summary_budget);
         far.horizon_blocks = None;
         if far.published.take().is_some() {
@@ -643,7 +632,7 @@ pub(crate) fn feed_far_terrain(
         })
         .collect();
     if !covered.is_empty()
-        && let Some(stream) = world.stream.as_mut()
+        && let Some(stream) = world.stream_mut()
     {
         for column in covered {
             stream.finish_far_handoff(column);
@@ -653,7 +642,7 @@ pub(crate) fn feed_far_terrain(
             scene.near = Arc::clone(&far.near);
         }
     }
-    if let Some(stream) = world.stream.as_ref()
+    if let Some(stream) = world.stream()
         && far.publish_target(stream, horizon, scene.bypass_change_detection())
     {
         scene.set_changed();
@@ -716,7 +705,7 @@ pub(crate) fn finish_far_terrain_on_exit(
         return;
     };
     let mut world = world;
-    let stream = world.as_mut().and_then(|world| world.stream.as_mut());
+    let stream = world.as_mut().and_then(|world| world.stream_mut());
     far.finish(stream);
     client_runtime::shutdown::log_shutdown_phase("far_terrain_finish");
 }

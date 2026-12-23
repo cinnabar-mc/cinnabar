@@ -14,8 +14,7 @@ fn select_authored_swing(world: &mut World, ticks: u32) {
     let mut client = world.resource_mut::<ClientWorld>();
     assert!(
         client
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .seed_item_registry(protocol::ItemRegistryEvent {
                 entries: [protocol::ItemRegistryEntry {
@@ -32,7 +31,7 @@ fn select_authored_swing(world: &mut World, ticks: u32) {
                 .into(),
             })
     );
-    client.session_items = Some(Arc::new(
+    client.session_mut().session_items = Some(Arc::new(
         client_presentation::session_assets::SessionItems {
             components: Arc::new(
                 [(
@@ -124,13 +123,7 @@ fn final_publication_preserves_authored_swing_ticks_without_attack_input() {
         }
         world.run_system_cached(prepare_actor_render_frame).unwrap();
         let client = world.resource::<ClientWorld>();
-        let rig = client
-            .stream
-            .as_ref()
-            .unwrap()
-            .authority()
-            .actor_rig(1)
-            .unwrap();
+        let rig = client.stream().unwrap().authority().actor_rig(1).unwrap();
         let counters = [frame.saturating_sub(1) as f32, frame as f32];
         assert_eq!(
             rig.hand.map(|hand| hand.attack_time),
@@ -174,7 +167,7 @@ fn server_swings_preserve_the_independent_java_restart_guard() {
             .advance_by(Duration::from_millis(50));
         if matches!(tick, 1 | 5) {
             let mut client = world.resource_mut::<ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let stream = client.stream_mut().unwrap();
             stream
                 .submit(
                     stream.committed_sequence() + 1,
@@ -202,8 +195,7 @@ fn server_swings_preserve_the_independent_java_restart_guard() {
         }
         let rig = world
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority()
             .actor_rig(1)
@@ -301,7 +293,7 @@ fn server_swing_echo_uses_inventory_authority_before_the_next_tick() {
             .unwrap();
         {
             let mut client = world.resource_mut::<ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let stream = client.stream_mut().unwrap();
             stream
                 .submit(
                     stream.committed_sequence() + 1,

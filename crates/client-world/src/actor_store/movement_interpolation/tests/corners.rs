@@ -50,7 +50,7 @@ fn remote_player_interpolation_can_cross_a_corner_between_clear_targets() {
         for _ in 0..crate::actor_store::ACTOR_INTERPOLATION_TICKS {
             store.advance_interpolation_ticks(1);
             let actor = store.get(1).unwrap();
-            let displayed = actor.interpolated_position(0.5).unwrap();
+            let displayed = actor.interpolated_position(0.5).unwrap().into_inner();
             crossed_corner |= overlaps_corner(actor, displayed);
             assert_eq!(actor.last_received_pose().position, target);
         }
@@ -83,7 +83,7 @@ fn a_remote_teleport_discards_the_segment_crossing_a_corner() {
         let actor = store.get(1).unwrap();
         assert_eq!(actor.interpolation_ticks_remaining, 0);
         for alpha in [0.0, 0.5, 1.0] {
-            let displayed = actor.interpolated_position(alpha).unwrap();
+            let displayed = actor.interpolated_position(alpha).unwrap().into_inner();
             assert_eq!(displayed, target);
             assert!(!overlaps_corner(actor, displayed));
         }

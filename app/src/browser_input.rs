@@ -25,7 +25,7 @@ pub(crate) fn screen_focus(
     mut focus: ResMut<client_state::ScreenFocus>,
 ) {
     let focused =
-        ui.ui_focused(&player) || presentation.loading_stage().is_some() || world.stream.is_none();
+        ui.ui_focused(&player) || presentation.loading_stage().is_some() || world.session.is_none();
     focus.set_if_neq(client_state::ScreenFocus {
         ui_focused: focused,
         absorbs_input: focused || !capture.0,
@@ -44,7 +44,7 @@ pub(crate) fn sample_input(
     mut controls: ResMut<client_state::GameplayScreenControls>,
 ) {
     let mut frame = (source.0)();
-    frame.window_focus_lost |= world.stream.is_none();
+    frame.window_focus_lost |= world.session.is_none();
     capture.0 = !frame.window_focus_lost;
     let pressed = |control| match control {
         semantic_input::PhysicalControl::KeyboardUsage(key) => frame

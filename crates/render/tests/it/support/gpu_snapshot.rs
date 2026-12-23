@@ -206,6 +206,14 @@ impl Gpu {
         )
     }
 
+    /// Uploads `frame` with its fog colour appended in encoded RGB, as production does.
+    pub fn atmosphere(&self, frame: render_scene::AtmosphereFrame) -> wgpu::Buffer {
+        let mut words: Vec<f32> = bytemuck::cast_slice(bytemuck::bytes_of(&frame)).to_vec();
+        words.extend(render_model::celestial::rgb_to_gamma(frame.fog_color()));
+        words.push(0.0);
+        self.buffer(&words, wgpu::BufferUsages::UNIFORM)
+    }
+
     /// Creates a physical device for explicitly requested snapshot fixtures.
     pub fn new() -> Option<Self> {
         Self::for_fixture("native GPU snapshot")

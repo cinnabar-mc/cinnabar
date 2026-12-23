@@ -9,7 +9,7 @@ fn pack_world() -> World {
     let mut world = fixture_world();
     let mut client = world.resource_mut::<ClientWorld>();
     let entities = client.entity_assets.clone().expect("fixture entities");
-    client.pack_entities = Some(Arc::new(assets::SessionEntityPack {
+    client.connection.pack_entities = Some(Arc::new(assets::SessionEntityPack {
         assets: entities,
         textures: Arc::from([]),
         bindings: Arc::from([]),

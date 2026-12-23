@@ -47,7 +47,7 @@ fn assisted_fixture(distance: f32, clear_block: bool) -> (World, client_session:
         .publish_player_game_mode(PlayerGameMode::Creative);
     if clear_block {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     let point = Vec3::new(4.5, 2.5, 8.5 - distance);
@@ -395,7 +395,7 @@ fn attack_admission_assisted_visibility_uses_the_segment_from_the_published_eye(
         let (mut world, mut captured) = assisted_fixture(3.0, false);
         {
             let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let stream = client.stream_mut().unwrap();
             let block = stream
                 .collision_store()
                 .sub_chunk_ref(world::SubChunkKey::new(0, 0, 0, 0))
@@ -413,7 +413,7 @@ fn attack_admission_assisted_visibility_uses_the_segment_from_the_published_eye(
         let point = world.resource::<AimAssistFrame>().target.unwrap().point;
         {
             let client = world.resource::<crate::runtime::world::ClientWorld>();
-            let stream = client.stream.as_ref().unwrap();
+            let stream = client.stream().unwrap();
             let registries = world.resource::<PhysicsCollisionRegistries>();
             let blocks = sim::PaletteWorld::new(
                 stream.collision_store(),
@@ -454,7 +454,7 @@ fn attack_admission_removed_target_becomes_a_miss() {
     let (mut world, mut captured) = attack_fixture(7.5);
     {
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
             .submit(

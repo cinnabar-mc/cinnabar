@@ -66,6 +66,9 @@ Incomplete: touch scroll dynamics infer the 0.05 s velocity-window blend and no 
 clip-state events are reported but not dispatched; outside server forms, the HUD and toasts, and
 for widget-owned controls inside them, `size` animations scale the painted control without moving
 its siblings. The laid-out HUD and toast animations still need a retail comparison and captures.
+Unverified: retail behavior for extreme factory, grid and slider step counts. Items are no longer
+cut at 4,096; one bind stops at the shared node budget, a server form over it is refused,
+and a slider with more steps than the remaining budget draws no step marks.
 Incomplete: the enchanting book model, rune font, the live horse renderer, banner
 pattern previews, the anvil result preview and repair cost; the paper doll's held item is
 a flat quad and it draws no offhand or armor trims. Needs native measurement: the virtual UI scale (engine

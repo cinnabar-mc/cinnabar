@@ -14,9 +14,9 @@ fn empty_removals_have_separate_bounded_service() {
         stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, removal_budget),
         0
     );
-    assert_eq!(stream.mesh_changes.len(), removal_budget);
-    assert_eq!(stream.mesh_jobs.pending.len(), 1);
-    assert!(stream.mesh_jobs.in_flight.is_empty());
+    assert_eq!(stream.mesh.mesh_changes.len(), removal_budget);
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), 1);
+    assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
 }
 
 /// Times a mesh-heavy transfer after lighting converges, including frame-paced acceptance.
@@ -36,7 +36,7 @@ fn ready_mesh_backlog_drains() {
     let started = Instant::now();
     let mut progressed_at = Instant::now();
     let mut completed = 0;
-    while !stream.mesh_jobs.pending.is_empty() || !stream.mesh_jobs.in_flight.is_empty() {
+    while !stream.mesh.mesh_jobs.pending.is_empty() || !stream.mesh.mesh_jobs.in_flight.is_empty() {
         stream.poll([0.0; 3], 64);
         acknowledge_mesh_changes(&mut stream);
         // A stall is no completed job for a long stretch, not a slow total drain on a busy runner.
@@ -88,9 +88,15 @@ fn mesh_admission_has_a_full_worker_wave() {
         "only {dispatched} jobs admitted for {workers} workers"
     );
     for _ in 0..dispatched {
-        stream.accept_mesh_completion(stream.mesh_rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        stream.accept_mesh_completion(
+            stream
+                .mesh
+                .mesh_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap(),
+        );
     }
-    assert_eq!(stream.admitted_mesh_jobs.load(Ordering::Acquire), 0);
+    assert_eq!(stream.mesh.admitted_mesh_jobs.load(Ordering::Acquire), 0);
 }
 
 /// Repeated light changes keep one successor while the cancelled predecessor retires.
@@ -104,38 +110,46 @@ fn light_churn_supersedes_pending_mesh_in_place() {
         .unwrap();
     install_current_light(&mut stream, key, 0, 0, false);
     let revision = stream.mark_dirty_exact(key, Instant::now());
-    stream.mesh_jobs.pending.remove(&key);
-    stream.mesh_jobs.scan.clear();
-    stream.mesh_jobs.in_flight.insert(key, revision);
+    stream.mesh.mesh_jobs.pending.remove(&key);
+    stream.mesh.mesh_jobs.scan.clear();
+    stream.mesh.mesh_jobs.in_flight.insert(key, revision);
     let cancelled = Arc::new(AtomicBool::new(false));
     stream
+        .mesh
         .mesh_cancellations
         .insert(key, Arc::clone(&cancelled));
     stream.mark_changed_light_mesh_dependents(key, [true; 6], Instant::now(), false);
-    let successor = stream.mesh_jobs.pending[&key];
+    let successor = stream.mesh.mesh_jobs.pending[&key];
     for _ in 0..100 {
         stream.mark_changed_light_mesh_dependents(key, [true; 6], Instant::now(), true);
     }
     assert!(cancelled.load(Ordering::Acquire));
     assert_ne!(successor.revision, revision);
-    assert_eq!(stream.mesh_jobs.pending[&key].revision, successor.revision);
     assert_eq!(
-        stream.mesh_jobs.pending[&key].queued_at,
+        stream.mesh.mesh_jobs.pending[&key].revision,
+        successor.revision
+    );
+    assert_eq!(
+        stream.mesh.mesh_jobs.pending[&key].queued_at,
         successor.queued_at
     );
-    assert!(stream.mesh_jobs.pending[&key].urgent);
-    assert!(stream.mesh_jobs.scan.len() <= 2);
+    assert!(stream.mesh.mesh_jobs.pending[&key].urgent);
+    assert!(stream.mesh.mesh_jobs.scan.len() <= 2);
 
-    stream.mesh_jobs.in_flight.remove(&key);
+    stream.mesh.mesh_jobs.in_flight.remove(&key);
     stream.mark_light_dirty_exact(key).unwrap();
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 0);
     complete_one_light(&mut stream, [0.0; 3]);
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
-    let completion = stream.mesh_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let completion = stream
+        .mesh
+        .mesh_rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
     assert_eq!(completion.revision, successor.revision);
     stream.accept_mesh_completion(completion);
     assert_eq!(stream.stats.stale_mesh_jobs, 0);
-    assert!(stream.mesh_jobs.pending.is_empty());
+    assert!(stream.mesh.mesh_jobs.pending.is_empty());
 }
 
 /// Exercises thousands of resident sub-chunks with roofs, emitters and repeated relighting.
@@ -163,7 +177,7 @@ fn large_lighting_backlog_drains() {
                         .authority
                         .commit_sub_chunk(key, super::uniform_sub_chunk(id))
                         .unwrap();
-                    stream.resident.insert(key);
+                    stream.residency.resident.insert(key);
                 } else {
                     stream.record_known_air(key);
                 }
@@ -189,8 +203,8 @@ fn large_lighting_backlog_drains() {
             eprintln!(
                 "backlog ms={} pending_mesh={} flight_mesh={} pending_light={} flight_light={} accepted={} stale_mesh={}",
                 started.elapsed().as_millis(),
-                stream.mesh_jobs.pending.len(),
-                stream.mesh_jobs.in_flight.len(),
+                stream.mesh.mesh_jobs.pending.len(),
+                stream.mesh.mesh_jobs.in_flight.len(),
                 stream.lighting.jobs.pending.len(),
                 stream.lighting.jobs.in_flight.len(),
                 stream.stats.accepted_light_jobs,
@@ -204,11 +218,11 @@ fn large_lighting_backlog_drains() {
             stream.stats()
         );
         if frame > 16
-            && stream.mesh_jobs.pending.is_empty()
-            && stream.mesh_jobs.in_flight.is_empty()
+            && stream.mesh.mesh_jobs.pending.is_empty()
+            && stream.mesh.mesh_jobs.in_flight.is_empty()
             && stream.lighting.jobs.pending.is_empty()
             && stream.lighting.jobs.in_flight.is_empty()
-            && stream.staged_mesh_completions.is_empty()
+            && stream.mesh.staged_mesh_completions.is_empty()
         {
             polls.sort_unstable();
             eprintln!(
@@ -233,11 +247,11 @@ fn large_lighting_backlog_drains() {
 /// Waits for real worker progress instead of spending scheduler turns on timer wakeups.
 fn wait_for_backlog_completion(stream: &mut WorldStream) {
     if stream.lighting.jobs.in_flight.is_empty()
-        && stream.mesh_jobs.in_flight.is_empty()
+        && stream.mesh.mesh_jobs.in_flight.is_empty()
         && stream.lighting.running_jobs.load(Ordering::Acquire) == 0
-        && stream.admitted_mesh_jobs.load(Ordering::Acquire) == 0
+        && stream.mesh.admitted_mesh_jobs.load(Ordering::Acquire) == 0
         && stream.lighting.rx.is_empty()
-        && stream.mesh_rx.is_empty()
+        && stream.mesh.mesh_rx.is_empty()
     {
         return;
     }
@@ -247,13 +261,13 @@ fn wait_for_backlog_completion(stream: &mut WorldStream) {
             stream.accept_light_completion(completion);
             return;
         }
-        if let Ok(completion) = stream.mesh_rx.try_recv() {
+        if let Ok(completion) = stream.mesh.mesh_rx.try_recv() {
             stream.accept_mesh_completion(completion);
             return;
         }
         // Every publication rings its doorbell after the receives above could have missed it.
         let light = stream.lighting.rx.doorbell();
-        let mesh = stream.mesh_rx.doorbell();
+        let mesh = stream.mesh.mesh_rx.doorbell();
         crossbeam_channel::select! {
             recv(light) -> _ => {}
             recv(mesh) -> _ => {}
@@ -300,8 +314,8 @@ fn ingress_cannot_spend_the_mesh_service_slice() {
         stream.mark_dirty_exact(key, Instant::now());
     }
     stream.begin_frame_work();
-    stream.frame_deadline = Some(Instant::now() + Duration::from_secs(1));
-    stream.poll_deadline = Some(Instant::now());
+    stream.budget.frame_deadline = Some(Instant::now() + Duration::from_secs(1));
+    stream.budget.poll_deadline = Some(Instant::now());
     let report = stream.poll([0.0; 3], 32);
     assert!(
         report.mesh_jobs_dispatched > 1,
@@ -320,12 +334,18 @@ fn arriving_neighbours_coalesce_before_mesh_snapshot() {
         .unwrap();
     install_current_light(&mut stream, key, 0, 0, false);
     stream.mark_changed(key, Instant::now());
-    let pending = stream.mesh_jobs.pending[&key];
-    let queued = stream.mesh_jobs.scan.len();
+    let pending = stream.mesh.mesh_jobs.pending[&key];
+    let queued = stream.mesh.mesh_jobs.scan.len();
     for _ in 0..100 {
         stream.mark_changed(key, Instant::now());
     }
-    assert_eq!(stream.mesh_jobs.pending[&key].revision, pending.revision);
-    assert_eq!(stream.mesh_jobs.pending[&key].queued_at, pending.queued_at);
-    assert_eq!(stream.mesh_jobs.scan.len(), queued);
+    assert_eq!(
+        stream.mesh.mesh_jobs.pending[&key].revision,
+        pending.revision
+    );
+    assert_eq!(
+        stream.mesh.mesh_jobs.pending[&key].queued_at,
+        pending.queued_at
+    );
+    assert_eq!(stream.mesh.mesh_jobs.scan.len(), queued);
 }

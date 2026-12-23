@@ -71,7 +71,8 @@ impl UiPresentationRuntime {
     /// Authored focus order includes controls keyboard navigation can scroll into view.
     pub fn menu_focus_actions(&self) -> impl Iterator<Item = launcher::menu::MenuAction> + '_ {
         self.projections.menu_focus.iter().copied().chain(
-            self.menu_hit_targets
+            self.menu
+                .menu_hit_targets
                 .iter()
                 .map(|(action, _)| *action)
                 .filter(|_| self.projections.menu_focus.is_empty()),
@@ -85,7 +86,8 @@ impl UiPresentationRuntime {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn menu_action_bounds(&self, action: launcher::menu::MenuAction) -> Option<ui::UiRect> {
-        self.menu_hit_targets
+        self.menu
+            .menu_hit_targets
             .iter()
             .rev()
             .find_map(|(candidate, bounds)| (*candidate == action).then_some(*bounds))
@@ -113,7 +115,8 @@ impl UiPresentationRuntime {
             return self.oreui_gui_scale_drag_action(captured_track.unwrap_or(track), point);
         }
         captured_slider_action(
-            self.settings_slider_drag_targets
+            self.menu
+                .settings_slider_drag_targets
                 .iter()
                 .filter(|(action, _)| {
                     matches!(action, launcher::menu::MenuAction::SettingsScale(_))
@@ -128,7 +131,7 @@ impl UiPresentationRuntime {
         track: ui::UiRect,
         point: ui::UiPoint,
     ) -> Option<launcher::menu::MenuAction> {
-        let choices = &self.menu_view.as_ref()?.gui_scale_choices;
+        let choices = &self.menu.menu_view.as_ref()?.gui_scale_choices;
         let width = track.width();
         if choices.len() <= 1 || width <= 0.0 || !point.x().is_finite() {
             return None;
@@ -146,10 +149,10 @@ impl UiPresentationRuntime {
         index: u16,
         point: ui::UiPoint,
     ) -> Option<launcher::menu::MenuAction> {
-        let targets = if self.settings_slider_drag_targets.is_empty() {
-            &self.menu_hit_targets
+        let targets = if self.menu.settings_slider_drag_targets.is_empty() {
+            &self.menu.menu_hit_targets
         } else {
-            &self.settings_slider_drag_targets
+            &self.menu.settings_slider_drag_targets
         };
         captured_slider_action(
             targets.iter().filter(|(action, _)| {
@@ -168,7 +171,7 @@ impl UiPresentationRuntime {
     ) -> Option<launcher::menu::MenuAction> {
         use launcher::menu::MenuAction;
         use launcher::shader_options::{Action, Control, Input};
-        let view = self.menu_view.as_ref()?.shader_options.as_ref()?;
+        let view = self.menu.menu_view.as_ref()?.shader_options.as_ref()?;
         if view.screen != screen {
             return None;
         }

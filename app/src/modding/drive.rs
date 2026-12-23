@@ -543,7 +543,7 @@ pub(super) fn drive_mod(
         .world
         .as_ref()
         .filter(|_| enabled)
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| {
             (
                 stream.authority().actor_session_id(),

@@ -86,8 +86,8 @@ fn presentation(clipped: bool) -> UiPresentationRuntime {
         .unwrap();
     ui.gui_models.enabled = true;
     ui.set_player_preview_skin(Some(&[255; 64 * 64 * 4]), Default::default());
-    ui.hud_frame.player_preview = ui.player_preview_icon();
-    ui.hud_frame.paper_doll_visible = true;
+    ui.hud.hud_frame.player_preview = ui.player_preview_icon();
+    ui.hud.hud_frame.paper_doll_visible = true;
     ui
 }
 

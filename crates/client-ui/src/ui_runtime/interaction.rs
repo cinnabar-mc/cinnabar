@@ -1,4 +1,4 @@
-use protocol::{ChatPacketError, Packet};
+use protocol::{ChatPacketError, FastTransferAction, Packet};
 use semantic_input::KeyboardKey;
 use ui::{ChatClipboard, UiAction};
 
@@ -31,8 +31,6 @@ pub enum ChatFlushError<E> {
     Transport(E),
     SessionChanged { expected: u64, actual: u64 },
 }
-
-pub use protocol::FastTransferAction;
 
 /// Hands queued messages to the transport in FIFO order, each in the frame it was queued.
 /// A transfer command waits for earlier sends to be acknowledged and holds back later ones.

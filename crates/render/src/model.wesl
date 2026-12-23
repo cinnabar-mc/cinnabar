@@ -10,7 +10,7 @@ import render::material::{MaterialGpu, materials, positional_material_id, textur
 import render::enhanced::caster::caster_clip;
 import render::world_projection::{section_camera_offset, camera_offset_clip};
 import render::biome_tint::{blended_biome_tint, blended_biome_tint_gamma};
-import render::lighting::{light_ao_factor, light_colour, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_gamma, tint_to_linear, terrain_light_levels};
+import render::lighting::{light_ao_factor, light_colour, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_linear, terrain_light_levels};
 @if(ALPHA_TO_COVERAGE)
 import render::lighting::{CutoutSample, cutout_alpha_array, cutout_mix};
 @if(ENHANCED)
@@ -851,8 +851,7 @@ dy: vec2<f32>) -> vec4<f32> {
     }
     let lit_gamma = ((sampled_gamma.rgb * tint_gamma) * mix(in.native_ao_face, 1.0, unlit))
         * mix(point_lit_terrain_light_colour(in.native_light_levels, in.world_position), vec3(1.0), unlit) + glow;
-    let fog_gamma = tint_to_gamma(vec4(atmosphere.fog_color_start.rgb, 1.0)).rgb;
-    return vec4(mix(lit_gamma, fog_gamma, distance_fog_amount(in.world_position)), select(sampled_gamma.a, 1.0, overlay));
+    return vec4(mix(lit_gamma, atmosphere.fog_gamma.rgb, distance_fog_amount(in.world_position)), select(sampled_gamma.a, 1.0, overlay));
 }
 
 @if(!ENHANCED)

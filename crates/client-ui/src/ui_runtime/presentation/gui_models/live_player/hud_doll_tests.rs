@@ -34,11 +34,11 @@ fn hud_doll_keeps_its_live_pose_while_the_inventory_shows_its_own_doll() {
         uv: [0, 0, 96, 112],
         glint: false,
     };
-    presentation.player_preview_icon = Some(preview);
+    presentation.preview.player_preview_icon = Some(preview);
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
     // The HUD paints its doll first; the inventory's live renderer paints after it.
-    presentation.hud_preview_view = PreviewView::Hud;
-    presentation.player_preview_view = PreviewView::Live {
+    presentation.preview.hud_preview_view = PreviewView::Hud;
+    presentation.preview.player_preview_view = PreviewView::Live {
         offset: [40.0, -25.0],
     };
     let bounds = crate::ui_runtime::presentation::rect(0.0, 0.0, 96.0, 112.0).unwrap();
@@ -138,10 +138,10 @@ fn doll(view: PreviewView) -> (UiPresentationRuntime, Vec<UiNode>, ui::UiRect) {
         uv: [0, 0, 96, 112],
         glint: false,
     };
-    presentation.player_preview_icon = Some(preview);
+    presentation.preview.player_preview_icon = Some(preview);
     presentation.capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
-    presentation.hud_preview_view = view;
-    presentation.player_preview_view = view;
+    presentation.preview.hud_preview_view = view;
+    presentation.preview.player_preview_view = view;
     let bounds = crate::ui_runtime::presentation::rect(0.0, 0.0, 96.0, 112.0).unwrap();
     let node = UiNode::new(UiNodeId::new(1), None, bounds).with_visual(UiVisual::Sprite {
         texture_page: preview.page,

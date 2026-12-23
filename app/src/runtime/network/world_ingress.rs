@@ -2,7 +2,10 @@ use super::{
     equipment::{EquipmentIngress, route_equipment_ingress},
     resource_packs::PackApplication,
 };
-use crate::runtime::{shutdown::record_fatal_error, world::ClientWorld};
+use crate::runtime::{
+    shutdown::record_fatal_error,
+    world::{ClientWorld, WorldSession},
+};
 use bevy::log::info;
 use bevy::prelude::ResMut;
 use chunk_pipeline::WorldStream;
@@ -55,32 +58,28 @@ pub(super) fn drain(
 ) {
     let mut drain = WorldIngressDrain::new(Instant::now() + WORLD_INGRESS_DRAIN_BUDGET);
     loop {
-        let (ingress, prepared_filters) =
-            if let Some(pending) = client_world.pending_digger_registry.as_mut() {
-                match pending.poll(|event| {
-                    client_world
-                        .stream
-                        .as_ref()
-                        .is_none_or(|stream| stream.can_admit(&event.event))
-                }) {
-                    Ok(Some((event, filters))) => {
-                        client_world.pending_digger_registry = None;
-                        (client_session::WorldIngress::Event(event), Some(filters))
-                    }
-                    Ok(None) => break,
-                    Err(error) => {
-                        record_fatal_error(fatal_error, error.to_owned());
-                        break;
-                    }
+        let (ingress, prepared_filters) = if let Some(WorldSession {
+            stream,
+            pending_digger_registry: held,
+            ..
+        }) = client_world.session.as_mut()
+            && let Some(pending) = held.as_mut()
+        {
+            match pending.poll(|event| stream.can_admit(&event.event)) {
+                Ok(Some((event, filters))) => {
+                    *held = None;
+                    (client_session::WorldIngress::Event(event), Some(filters))
                 }
-            } else {
-                let (receiver, pending) = network.world_ingress_mut();
-                let ingress = match drain.next(
-                    receiver,
-                    pending,
-                    client_world.stream.as_mut(),
-                    Instant::now,
-                ) {
+                Ok(None) => break,
+                Err(error) => {
+                    record_fatal_error(fatal_error, error.to_owned());
+                    break;
+                }
+            }
+        } else {
+            let (receiver, pending) = network.world_ingress_mut();
+            let ingress =
+                match drain.next(receiver, pending, client_world.stream_mut(), Instant::now) {
                     Ok(Some(ingress)) => ingress,
                     Ok(None) => break,
                     Err(error) => {
@@ -91,8 +90,8 @@ pub(super) fn drain(
                         break;
                     }
                 };
-                (ingress, None)
-            };
+            (ingress, None)
+        };
         if prepared_filters.is_none()
             && let Some(trace) = bridge::latency_trace::active()
         {
@@ -128,7 +127,7 @@ pub(super) fn drain(
                     );
                     continue;
                 }
-                let Some(stream) = client_world.stream.as_mut() else {
+                let Some(stream) = client_world.stream_mut() else {
                     record_fatal_error(
                         fatal_error,
                         "received LevelChunk before StartGame bootstrap".to_owned(),
@@ -178,7 +177,7 @@ pub(super) fn drain(
                     );
                     continue;
                 }
-                let Some(stream) = client_world.stream.as_mut() else {
+                let Some(stream) = client_world.stream_mut() else {
                     record_fatal_error(
                         fatal_error,
                         "received fast-transfer barrier before StartGame bootstrap".to_owned(),
@@ -210,26 +209,31 @@ pub(super) fn drain(
             );
             continue;
         }
-        if prepared_filters.is_none()
-            && matches!(
-                &sequenced.event,
-                WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(_))
-            )
-        {
-            client_world.pending_digger_registry =
-                Some(super::digger_registry::PendingRegistry::start(
-                    sequenced,
-                    std::sync::Arc::clone(&client_world.digger_filters),
-                ));
-            break;
-        }
-        let Some(stream) = client_world.stream.as_mut() else {
+        let Some(WorldSession {
+            stream,
+            digger_filters,
+            pending_digger_registry,
+            ..
+        }) = client_world.session.as_mut()
+        else {
             record_fatal_error(
                 fatal_error,
                 "received world data before StartGame bootstrap".to_owned(),
             );
             continue;
         };
+        if prepared_filters.is_none()
+            && matches!(
+                &sequenced.event,
+                WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(_))
+            )
+        {
+            *pending_digger_registry = Some(super::digger_registry::PendingRegistry::start(
+                sequenced,
+                std::sync::Arc::clone(digger_filters),
+            ));
+            break;
+        }
         let sequenced = match route_player_ingress(player_runtime, ui_runtime, stream, sequenced) {
             Ok(Some(sequenced)) => sequenced,
             Ok(None) => continue,
@@ -239,7 +243,7 @@ pub(super) fn drain(
             }
         };
         if let Some(filters) = prepared_filters {
-            let old = std::mem::replace(&mut client_world.digger_filters, filters);
+            let old = std::mem::replace(digger_filters, filters);
             client_runtime::session::release_off_frame(old);
         }
         if matches!(&sequenced.event, WorldEvent::Actor(protocol::ActorEvent::Status(status))
@@ -266,7 +270,7 @@ pub(super) fn drain(
             record_fatal_error(fatal_error, format!("world FIFO rejected data: {error}"));
         }
     }
-    if let Some(stream) = client_world.stream.as_mut() {
+    if let Some(stream) = client_world.stream_mut() {
         client_runtime::item_diagnostics::equipment(stream.take_equipment_notices());
     }
 }

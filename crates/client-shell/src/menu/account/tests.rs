@@ -23,7 +23,7 @@ fn new_core_prompts_take_primary_focus_and_repeats_keep_cancel_selected() {
         uri: "https://example.invalid".into(),
         code: value.into(),
     };
-    menu.focused = 7;
+    menu.nav.focused = 7;
     menu.apply_control_auth(code("FIRST"));
     assert_eq!(menu.view().focused_action, Some(MenuAction::OpenSignInLink));
     menu.move_focus(1);
@@ -39,14 +39,14 @@ fn new_core_prompts_take_primary_focus_and_repeats_keep_cancel_selected() {
 #[test]
 fn completed_add_account_control_preserves_cancel_focus() {
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-    menu.dialog = Some(MenuDialog::Accounts);
-    menu.feeds.account_adding = true;
+    menu.nav.dialog = Some(MenuDialog::Accounts);
+    menu.catalog.feeds.account_adding = true;
     menu.apply_control_auth(AuthState::AwaitingCode {
         uri: "https://example.invalid".into(),
         code: "TEST-CODE".into(),
     });
     menu.move_focus(1);
-    assert_eq!(menu.focused, 1);
+    assert_eq!(menu.nav.focused, 1);
     assert_eq!(menu.view().focused_action, Some(MenuAction::CancelSignIn));
     menu.apply_control_auth(AuthState::Authenticated);
     assert_eq!(menu.view().focused_action, Some(MenuAction::CancelSignIn));
@@ -63,9 +63,9 @@ fn completed_add_account_helper_preserves_cancel_focus() {
     );
     let mut input = child.stdin.take().expect("injected helper input");
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-    menu.dialog = Some(MenuDialog::Accounts);
-    menu.feeds.account_adding = true;
-    menu.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
+    menu.nav.dialog = Some(MenuDialog::Accounts);
+    menu.catalog.feeds.account_adding = true;
+    menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
     test_time::wait_until(Duration::from_secs(5), || {
         menu.poll_sign_in();
         matches!(
@@ -78,7 +78,7 @@ fn completed_add_account_helper_preserves_cancel_focus() {
         AuthState::AwaitingCode { .. } | AuthState::AwaitingXboxSignup { .. }
     ));
     menu.move_focus(1);
-    assert_eq!(menu.focused, 1);
+    assert_eq!(menu.nav.focused, 1);
     assert_eq!(menu.view().focused_action, Some(MenuAction::CancelSignIn));
     input.write_all(b"finish\n").unwrap();
     input.flush().unwrap();
@@ -89,7 +89,7 @@ fn completed_add_account_helper_preserves_cancel_focus() {
     assert_eq!(menu.current_auth().as_ref(), &AuthState::Authenticated);
     menu.poll_accounts();
     let focused = menu.view().focused_action;
-    assert!(menu.accounts.pending_ready);
+    assert!(menu.account.accounts.pending_ready);
     drop(input);
     drop(menu);
     fs::remove_dir_all(directory).unwrap();
@@ -111,18 +111,18 @@ fn assert_failed_start_prompt_survives(status: AuthState) {
     for adding in [false, true] {
         let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
         menu.layout.core_executable = menu.layout.user_data_root.join("missing-helper");
-        menu.feeds.account_adding = adding;
-        menu.dialog = adding.then_some(MenuDialog::Accounts);
+        menu.catalog.feeds.account_adding = adding;
+        menu.nav.dialog = adding.then_some(MenuDialog::Accounts);
         menu.start_sign_in();
         let failure = menu.current_auth().into_owned();
         assert!(matches!(failure, AuthState::Failed(_)));
         menu.apply_control_auth(status.clone());
         menu.poll_accounts();
         assert_eq!(menu.current_auth().as_ref(), &failure);
-        assert!(menu.sign_in_requested);
+        assert!(menu.account.sign_in_requested);
         assert_eq!(menu.view().focused_action, Some(MenuAction::StartSignIn));
-        assert!(menu.accounts.operation.is_none());
-        assert_eq!(menu.control_auth.as_ref(), Some(&status));
+        assert!(menu.account.accounts.operation.is_none());
+        assert_eq!(menu.account.control_auth.as_ref(), Some(&status));
         let hidden_prompt = AuthState::AwaitingCode {
             uri: "https://example.invalid".into(),
             code: "HIDDEN-CODE".into(),
@@ -130,12 +130,12 @@ fn assert_failed_start_prompt_survives(status: AuthState) {
         menu.apply_control_auth(hidden_prompt.clone());
         menu.update_sign_in_browser(false);
         assert_eq!(
-            menu.sign_in_browser.state(&hidden_prompt),
+            menu.account.sign_in_browser.state(&hidden_prompt),
             launcher::menu::sign_in::BrowserState::Waiting
         );
         menu.apply_control_auth(status.clone());
         menu.stop_sign_in();
-        assert!(!menu.sign_in_requested);
+        assert!(!menu.account.sign_in_requested);
         assert_eq!(menu.current_auth().as_ref(), &status);
         menu.start_sign_in();
         assert!(matches!(menu.current_auth().as_ref(), AuthState::Failed(_)));
@@ -151,28 +151,28 @@ fn cancelled_core_prompts_do_not_return_on_repeated_status() {
     };
     menu.apply_control_auth(code.clone());
     menu.activate(MenuAction::CancelSignIn);
-    menu.focused = 1;
+    menu.nav.focused = 1;
     for state in [code, AuthState::Failed("Try again.".into())] {
         menu.apply_control_auth(state);
         menu.update_sign_in_browser(false);
-        assert_eq!(menu.focused, 1);
+        assert_eq!(menu.nav.focused, 1);
         assert_eq!(menu.view().auth_state, AuthState::SignedOut);
         assert!(!menu.view().popup_open());
     }
     menu.apply_control_auth(AuthState::Authenticated);
     assert_eq!(menu.view().auth_state, AuthState::Authenticated);
     menu.start_sign_in();
-    assert!(!menu.sign_in_cancelled);
-    assert!(menu.sign_in_requested);
+    assert!(!menu.account.sign_in_cancelled);
+    assert!(menu.account.sign_in_requested);
 }
 
 #[test]
 fn cached_validation_keeps_home_focus_until_a_device_code_arrives() {
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-    menu.focused = 1;
+    menu.nav.focused = 1;
     for state in [AuthState::Checking, AuthState::Failed("Try again.".into())] {
         menu.apply_control_auth(state);
-        assert_eq!(menu.focused, 1);
+        assert_eq!(menu.nav.focused, 1);
         assert!(!menu.view().sign_in_prompt_open());
         assert!(menu.sign_in_focus().is_none());
     }
@@ -191,14 +191,14 @@ fn catalog_failures_have_safe_recovery_copy_and_preserve_partial_success() {
             r#"{"featured":[{"name":"Available server","address":"example.test:19132","caption":"Live","image_path":""}],"errors":["Realms: POST https://example.test/?token=synthetic-secret: 503 response-body-sentinel"]}"#,
         ).unwrap();
     menu.apply_catalog(catalog);
-    assert_eq!(menu.featured.len(), 1);
-    assert_eq!(menu.featured[0].name, "Available server");
+    assert_eq!(menu.catalog.featured.len(), 1);
+    assert_eq!(menu.catalog.featured[0].name, "Available server");
     assert_eq!(
-        menu.catalog_message.as_deref(),
+        menu.catalog.catalog_message.as_deref(),
         Some("Social: Refresh to try again.")
     );
     menu.apply_catalog(CatalogFile::default());
-    assert!(menu.catalog_message.is_none());
+    assert!(menu.catalog.catalog_message.is_none());
 }
 
 fn launch_layout_with_spaces() -> InstallLayout {
@@ -229,13 +229,13 @@ fn cached_validation_runs_once_but_cancel_is_sticky() {
 #[test]
 fn failed_spawn_is_not_retried_by_frame_polling() {
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
-    menu.auth_attempted = true;
-    menu.auth_process = None;
+    menu.account.auth_attempted = true;
+    menu.account.auth_process = None;
     menu.message = Some("Could not start sign-in helper.".to_owned());
 
     for _ in 0..100 {
         assert!(!menu.should_auto_start_sign_in(true));
-        assert!(menu.auth_attempted && menu.auth_process.is_none());
+        assert!(menu.account.auth_attempted && menu.account.auth_process.is_none());
     }
     assert_eq!(
         menu.message.as_deref(),
@@ -256,26 +256,29 @@ fn active_cancel_is_sticky_and_does_not_block_the_menu_frame() {
     };
     let child = command.stdout(Stdio::piped()).spawn().unwrap();
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
-    menu.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
+    menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
 
     let started = Instant::now();
     menu.stop_sign_in();
     assert!(started.elapsed() < Duration::from_millis(100));
-    assert!(!menu.auth_restart_requested);
+    assert!(!menu.account.auth_restart_requested);
     assert!(!menu.should_auto_start_sign_in(true));
     assert!(matches!(
-        menu.auth_process.as_ref().map(AuthSupervisor::state),
+        menu.account
+            .auth_process
+            .as_ref()
+            .map(AuthSupervisor::state),
         Some(AuthState::SignedOut)
     ));
 
     for _ in 0..8 {
-        assert!(!menu.auth_restart_requested);
+        assert!(!menu.account.auth_restart_requested);
         assert!(!menu.should_auto_start_sign_in(true));
     }
 
     menu.start_sign_in();
-    assert!(menu.auth_restart_requested);
-    assert!(menu.auth_attempted);
+    assert!(menu.account.auth_restart_requested);
+    assert!(menu.account.auth_attempted);
 }
 
 #[test]
@@ -423,24 +426,29 @@ fn connect_abandons_interactive_sign_in_and_waits_for_its_reap() {
         .spawn()
         .unwrap();
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
-    menu.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
-    menu.sign_in_requested = true;
+    menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
+    menu.account.sign_in_requested = true;
 
     menu.request_connect("offline.example:19132".to_owned());
     assert!(menu.take_join_intent().is_none());
     assert!(matches!(
-        menu.auth_process.as_ref().map(AuthSupervisor::state),
+        menu.account
+            .auth_process
+            .as_ref()
+            .map(AuthSupervisor::state),
         Some(AuthState::SignedOut)
     ));
 
     test_time::wait_until(Duration::from_secs(5), || {
         menu.poll_sign_in();
-        menu.auth_process
+        menu.account
+            .auth_process
             .as_ref()
             .is_some_and(AuthSupervisor::cleanup_complete)
     });
     assert!(
-        menu.auth_process
+        menu.account
+            .auth_process
             .as_ref()
             .is_some_and(AuthSupervisor::cleanup_complete),
         "cancelled sign-in helper was not reaped"
@@ -457,17 +465,23 @@ fn authenticated_connect_waits_for_sign_in_reap_and_keeps_validated_cache() {
         r#"{"v":1,"event":"authenticated","method":"cached"}"#,
     ]);
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
-    menu.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
+    menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
 
     test_time::wait_until(Duration::from_secs(5), || {
         menu.poll_sign_in();
         matches!(
-            menu.auth_process.as_ref().map(AuthSupervisor::state),
+            menu.account
+                .auth_process
+                .as_ref()
+                .map(AuthSupervisor::state),
             Some(AuthState::Authenticated)
         )
     });
     assert!(matches!(
-        menu.auth_process.as_ref().map(AuthSupervisor::state),
+        menu.account
+            .auth_process
+            .as_ref()
+            .map(AuthSupervisor::state),
         Some(AuthState::Authenticated)
     ));
 
@@ -475,12 +489,14 @@ fn authenticated_connect_waits_for_sign_in_reap_and_keeps_validated_cache() {
     assert!(menu.take_join_intent().is_none());
     test_time::wait_until(Duration::from_secs(5), || {
         menu.poll_sign_in();
-        menu.auth_process
+        menu.account
+            .auth_process
             .as_ref()
             .is_some_and(AuthSupervisor::cleanup_complete)
     });
     assert!(
-        menu.auth_process
+        menu.account
+            .auth_process
             .as_ref()
             .is_some_and(AuthSupervisor::cleanup_complete),
         "authenticated sign-in helper was not reaped"
@@ -498,29 +514,37 @@ fn validation_failure_releases_the_queued_connection_offline() {
         r#"{"v":1,"event":"error","stage":"cache","message":"validation failed"}"#,
     ]);
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
-    menu.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
+    menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
 
     test_time::wait_until(Duration::from_secs(5), || {
         menu.poll_sign_in();
         matches!(
-            menu.auth_process.as_ref().map(AuthSupervisor::state),
+            menu.account
+                .auth_process
+                .as_ref()
+                .map(AuthSupervisor::state),
             Some(AuthState::Failed(_))
         )
     });
     assert!(matches!(
-        menu.auth_process.as_ref().map(AuthSupervisor::state),
+        menu.account
+            .auth_process
+            .as_ref()
+            .map(AuthSupervisor::state),
         Some(AuthState::Failed(_))
     ));
 
     menu.request_connect("offline-after-failure.example:19132".to_owned());
     test_time::wait_until(Duration::from_secs(5), || {
         menu.poll_sign_in();
-        menu.auth_process
+        menu.account
+            .auth_process
             .as_ref()
             .is_some_and(AuthSupervisor::cleanup_complete)
     });
     assert!(
-        menu.auth_process
+        menu.account
+            .auth_process
             .as_ref()
             .is_some_and(AuthSupervisor::cleanup_complete),
         "failed sign-in helper was not reaped"
@@ -540,8 +564,8 @@ fn connect_during_cached_check_waits_for_it_and_joins_signed_in() {
     );
     let mut input = child.stdin.take().expect("injected helper input");
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
-    menu.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
-    menu.auth_attempted = true;
+    menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
+    menu.account.auth_attempted = true;
     menu.poll_sign_in();
     assert_eq!(menu.sign_in_status(), SignInStatus::Checking);
 
@@ -549,7 +573,10 @@ fn connect_during_cached_check_waits_for_it_and_joins_signed_in() {
     assert!(menu.is_connecting());
     assert!(menu.take_join_intent().is_none());
     assert_eq!(
-        menu.auth_process.as_ref().map(AuthSupervisor::state),
+        menu.account
+            .auth_process
+            .as_ref()
+            .map(AuthSupervisor::state),
         Some(&AuthState::Checking),
         "the join cancelled the cached sign-in check"
     );
@@ -578,11 +605,11 @@ fn expired_sign_in_wait_joins_signed_out_and_the_check_still_applies() {
     );
     let mut input = child.stdin.take().expect("injected helper input");
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
-    menu.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
-    menu.auth_attempted = true;
+    menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
+    menu.account.auth_attempted = true;
 
     menu.request_connect("slow-check.example:19132".to_owned());
-    menu.intents.join_sign_in_deadline = Some(Instant::now());
+    menu.play.intents.join_sign_in_deadline = Some(Instant::now());
     let joined = menu
         .take_join_intent()
         .expect("expired wait releases the join");
@@ -605,10 +632,13 @@ const FALLBACK_PROMPT: &str = r#"{"v":1,"event":"device_code","verification_uri"
 
 /// The browser has not been sent the fallback prompt's code.
 fn fallback_browser_untouched(menu: &MenuRuntime) -> bool {
-    menu.sign_in_browser.state(&AuthState::AwaitingCode {
-        uri: "https://example.invalid".into(),
-        code: FALLBACK_CODE.into(),
-    }) == launcher::menu::sign_in::BrowserState::Waiting
+    menu.account
+        .sign_in_browser
+        .state(&AuthState::AwaitingCode {
+            uri: "https://example.invalid".into(),
+            code: FALLBACK_CODE.into(),
+        })
+        == launcher::menu::sign_in::BrowserState::Waiting
 }
 
 /// A held join's check that falls back to a device code is cancelled before any browser opens.
@@ -617,20 +647,27 @@ fn held_join_cancels_a_fallback_prompt_without_opening_the_browser() {
     let (child, directory) =
         event_child_holding(&[r#"{"v":1,"event":"checking_cache"}"#, FALLBACK_PROMPT]);
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
-    menu.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
-    menu.auth_attempted = true;
+    menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
+    menu.account.auth_attempted = true;
 
     menu.request_connect("fallback.example:19132".to_owned());
     test_time::wait_until(Duration::from_secs(5), || {
         menu.poll_catalog(true);
-        menu.auth_process.as_ref().map(AuthSupervisor::state) != Some(&AuthState::Checking)
+        menu.account
+            .auth_process
+            .as_ref()
+            .map(AuthSupervisor::state)
+            != Some(&AuthState::Checking)
     });
     assert!(
         fallback_browser_untouched(&menu),
         "browser opened for a cancelled prompt"
     );
     assert_eq!(
-        menu.auth_process.as_ref().map(AuthSupervisor::state),
+        menu.account
+            .auth_process
+            .as_ref()
+            .map(AuthSupervisor::state),
         Some(&AuthState::SignedOut)
     );
     let mut joined = None;
@@ -651,25 +688,32 @@ fn check_outliving_its_join_cancels_a_later_fallback_prompt() {
         event_child_waiting(&[r#"{"v":1,"event":"checking_cache"}"#], &[FALLBACK_PROMPT]);
     let mut input = child.stdin.take().expect("injected helper input");
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
-    menu.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
-    menu.auth_attempted = true;
+    menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
+    menu.account.auth_attempted = true;
 
     menu.request_connect("slow-check.example:19132".to_owned());
-    menu.intents.join_sign_in_deadline = Some(Instant::now());
+    menu.play.intents.join_sign_in_deadline = Some(Instant::now());
     assert!(menu.take_join_intent().is_some());
 
     input.write_all(b"finish\n").unwrap();
     input.flush().unwrap();
     test_time::wait_until(Duration::from_secs(5), || {
         menu.poll_catalog(true);
-        menu.auth_process.as_ref().map(AuthSupervisor::state) != Some(&AuthState::Checking)
+        menu.account
+            .auth_process
+            .as_ref()
+            .map(AuthSupervisor::state)
+            != Some(&AuthState::Checking)
     });
     assert!(
         fallback_browser_untouched(&menu),
         "browser opened after the join left"
     );
     assert_eq!(
-        menu.auth_process.as_ref().map(AuthSupervisor::state),
+        menu.account
+            .auth_process
+            .as_ref()
+            .map(AuthSupervisor::state),
         Some(&AuthState::SignedOut)
     );
     drop(input);
@@ -687,9 +731,9 @@ fn signed_in_held_join_waits_for_the_account_core() {
     );
     let mut input = child.stdin.take().expect("injected helper input");
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
-    menu.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
-    menu.auth_attempted = true;
-    menu.account_core = Some(AccountCore {
+    menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
+    menu.account.auth_attempted = true;
+    menu.account.account_core = Some(AccountCore {
         serving: Some(false),
         failed: None,
     });
@@ -703,7 +747,8 @@ fn signed_in_held_join_waits_for_the_account_core() {
     drop(input);
     test_time::wait_until(Duration::from_secs(5), || {
         menu.poll_sign_in();
-        menu.auth_process
+        menu.account
+            .auth_process
             .as_ref()
             .is_some_and(AuthSupervisor::cleanup_complete)
     });
@@ -713,7 +758,7 @@ fn signed_in_held_join_waits_for_the_account_core() {
         "join released before the account core served the account"
     );
 
-    menu.account_core = Some(AccountCore {
+    menu.account.account_core = Some(AccountCore {
         serving: Some(true),
         failed: None,
     });

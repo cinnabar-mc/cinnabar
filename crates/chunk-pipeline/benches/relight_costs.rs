@@ -13,7 +13,7 @@ use assets::{
     NO_ANIMATION, NO_MODEL_TEMPLATE, RuntimeAssets, TextureRef, VisualKind, VisualSupport,
 };
 use chunk_pipeline::{WorldStream, benchmark_support::RelightFixture};
-use client_world::ingestion::{WorldBootstrap, vanilla_dimension_range};
+use protocol::{WorldBootstrap, vanilla_dimension_range};
 use world::{BlockUpdate, SubChunk, SubChunkKey};
 
 #[global_allocator]

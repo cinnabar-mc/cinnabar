@@ -42,10 +42,11 @@ pub(crate) fn retain_block_use_pick(
         runtime.clear_picks();
         return;
     };
-    let Some(stream) = context.client_world.stream.as_ref() else {
+    let Some(session) = context.client_world.session.as_ref() else {
         runtime.clear_picks();
         return;
     };
+    let stream = &session.stream;
     if !crate::interaction_authority::ray_is_current(
         ray,
         simulation_clock::identity::SessionGeneration::new(context.ui.session_id()),
@@ -103,7 +104,7 @@ pub(crate) fn retain_block_use_pick(
         let actor = actor.filter(|_| !liquids || attackable);
         let query_reach = actor.map_or(reach, |hit| range.block_range(hit));
         let picks = crate::block_ray_cache::CachedPickWorld::new(
-            &context.client_world.block_rays,
+            &session.block_rays,
             stream,
             context.collisions.registry(stream.network_id_mode()),
             bevy::ecs::change_detection::DetectChanges::last_changed(&context.collisions),

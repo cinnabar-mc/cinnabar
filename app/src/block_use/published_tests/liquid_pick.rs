@@ -131,7 +131,7 @@ fn liquid_fixture_before(
     }
     {
         let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client_world.stream.as_mut().unwrap();
+        let stream = client_world.stream_mut().unwrap();
         stream
             .submit(3, protocol::WorldEvent::BlockUpdates(updates))
             .unwrap();
@@ -193,8 +193,7 @@ fn hold_bucket(world: &mut World, held: &str) {
     assert!(
         world
             .resource_mut::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .seed_item_registry(registry.clone())
     );
@@ -240,7 +239,7 @@ fn water_cell(world: &World) -> u32 {
 /// The main and extra layer of `cell`.
 fn layers(world: &World, cell: [i32; 3]) -> [u32; 2] {
     let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_ref().unwrap();
+    let stream = client.stream().unwrap();
     let palette = sim::PaletteWorld::new(
         stream.collision_store(),
         world
@@ -531,7 +530,7 @@ fn a_valid_liquid_pick_survives_an_unavailable_ordinary_query() {
     {
         let registry = world.resource::<PhysicsCollisionRegistries>();
         let client = world.resource::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_ref().unwrap();
+        let stream = client.stream().unwrap();
         let source = PaletteWorld::new(
             stream.collision_store(),
             registry.registry(stream.network_id_mode()),
@@ -542,7 +541,7 @@ fn a_valid_liquid_pick_survives_an_unavailable_ordinary_query() {
         .unwrap();
         let _ = (registry, client);
         let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
             .submit(
@@ -576,7 +575,7 @@ fn a_valid_liquid_pick_survives_an_unavailable_ordinary_query() {
     );
     {
         let client = world.resource::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_ref().unwrap();
+        let stream = client.stream().unwrap();
         let registry = world.resource::<PhysicsCollisionRegistries>();
         let ray = origin.outbound_ray().unwrap();
         let vector = |v: Vec3| sim::Vec3::new(f64::from(v.x), f64::from(v.y), f64::from(v.z));

@@ -157,6 +157,41 @@ fn session_change_drops_runtime_id_keyed_caches() {
     );
 }
 
+/// The ended value must hold the caches, so the menu's first frame does not free them.
+#[test]
+fn a_session_end_hands_back_the_block_caches_and_keeps_the_text_layouts() {
+    let mut runtime = BlockEntityRuntime::new();
+    runtime.bind_session(Some((1, 0)));
+    runtime.blocks.insert(7, None);
+    runtime.bell_rings.insert([0; 3], (1, 0.0));
+    runtime.line_width_design_pixels(&beacon_tests::one_glyph_font(), "sign");
+    let layouts = runtime.layouts.built_layout_count();
+    assert_ne!(layouts, 0);
+
+    let next = runtime.next_session();
+    assert_eq!(next.session, None);
+    assert!(next.blocks.is_empty() && next.bell_rings.is_empty());
+    assert_eq!(runtime.blocks.len(), 1);
+    assert_eq!(runtime.bell_rings.len(), 1);
+    assert_eq!(next.layouts.built_layout_count(), layouts);
+}
+
+/// A full catalog left in the ended value means the session change indexed every state again.
+#[test]
+fn session_changes_move_the_beacon_tints_instead_of_rebuilding_them() {
+    let red =
+        protocol::block_state_network_hash("minecraft:hard_red_stained_glass", std::iter::empty());
+    let tint =
+        |runtime: &BlockEntityRuntime| runtime.beacon_tints.get(assets::NetworkIdMode::Hashed, red);
+    let mut runtime = BlockEntityRuntime::new();
+    runtime.bind_session(Some((1, 0)));
+    assert_eq!(tint(&runtime), assets::BeaconTint::Red);
+
+    let next = runtime.next_session();
+    assert_eq!(tint(&next), assets::BeaconTint::Red);
+    assert_eq!(tint(&runtime), assets::BeaconTint::Unresolved);
+}
+
 #[test]
 fn framed_map_wire_colors_reach_the_rgba_canvas() {
     let expected = [
@@ -178,18 +213,15 @@ fn framed_map_wire_colors_reach_the_rgba_canvas() {
 
 /// Supplies a world session without installing optional block-entity artwork or its renderer.
 fn map_request_world() -> ClientWorld {
-    ClientWorld {
-        stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
-            dimension: 0,
-            local_player_runtime_id: 42,
-            local_player_unique_id: 1,
-            player_position: [0.0; 3],
-            world_spawn_position: [0; 3],
-            air_network_id: 0,
-            block_network_ids_are_hashes: false,
-        })),
-        ..ClientWorld::default()
-    }
+    ClientWorld::with_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 42,
+        local_player_unique_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    }))
 }
 
 #[test]
@@ -231,8 +263,7 @@ fn accepted_map_requests_stay_known_until_the_session_changes() {
     let session = app
         .world()
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor_session_id();

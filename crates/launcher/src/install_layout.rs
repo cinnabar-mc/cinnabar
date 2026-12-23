@@ -355,6 +355,12 @@ impl InstallLayout {
         self.user_data_root.join("cache/pipelines")
     }
 
+    /// Bytecode DX12 compiled from shaders, reused across launches; safe to delete.
+    #[must_use]
+    pub fn dx12_shader_cache_dir(&self) -> PathBuf {
+        self.user_data_root.join("cache/dx12-shader-cache")
+    }
+
     /// Translated shader-pack programs reused across launches; safe to delete.
     #[must_use]
     pub fn shader_pack_cache_dir(&self) -> PathBuf {

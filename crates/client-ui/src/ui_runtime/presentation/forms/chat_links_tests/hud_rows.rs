@@ -72,14 +72,14 @@ fn builtin_java_hud_keeps_single_and_wrapped_chat_rows_nine_pixels_high() {
             .draw(
                 ScreenArt::default(),
                 &mut PaintFrame {
-                    layouts: &mut presentation.layouts,
+                    layouts: &mut presentation.text.layouts,
                     font: &font,
                     metrics: TextMetrics::for_viewport(
                         physical,
                         ui::DpiScale::new(1.0).unwrap(),
                         None,
                     ),
-                    solid_page: presentation.solid_texture_page,
+                    solid_page: presentation.images.solid_texture_page,
                     safe_area: ui::SafeArea::ZERO,
                     content: physical.map(|side| side as f32),
                     translate: &|_| None,

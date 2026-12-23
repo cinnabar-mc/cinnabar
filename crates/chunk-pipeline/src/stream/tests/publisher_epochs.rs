@@ -135,7 +135,7 @@ fn provisional_publisher_update_retains_destination_data_interest() {
         air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
         block_network_ids_are_hashes: false,
     });
-    stream.chunk_radius = Some(2);
+    stream.retention.chunk_radius = Some(2);
     stream.publisher.radius_chunks = Some(2);
     stream.publisher.cohort = Some(super::ViewCohort {
         dimension: 0,
@@ -158,7 +158,7 @@ fn provisional_publisher_update_retains_destination_data_interest() {
     let active = ChunkKey::new(0, 66, 65);
     let grid_slack = ChunkKey::new(0, 69, 65);
     stream.publisher.required_columns = BTreeSet::from([active, grid_slack]);
-    stream.loaded_columns = stream.publisher.required_columns.clone();
+    stream.residency.loaded_columns = stream.publisher.required_columns.clone();
 
     stream
         .submit(
@@ -244,7 +244,7 @@ fn raw_128_epoch_requires_all_177_announced_columns() {
     let missing = *required.last().expect("raw-radius cohort is non-empty");
     let mut incomplete = new_stream();
     announce_columns(&mut incomplete, &required_columns);
-    incomplete.loaded_columns.remove(&missing);
+    incomplete.residency.loaded_columns.remove(&missing);
     let incomplete_status = incomplete.cohort_status(target);
     assert_eq!(incomplete.loaded_column_count(), 176);
     assert_eq!(incomplete_status.expected, 177);
@@ -422,7 +422,10 @@ fn required_epoch_reports_stable_only_after_stream_work_drains() {
         .publisher
         .required_columns
         .insert(ChunkKey::new(0, 0, 0));
-    stream.loaded_columns.insert(ChunkKey::new(0, 0, 0));
+    stream
+        .residency
+        .loaded_columns
+        .insert(ChunkKey::new(0, 0, 0));
 
     let drained = stream.publication_snapshot(ChunkKey::new(0, 0, 0));
     assert!(drained.required_cohort_stable);

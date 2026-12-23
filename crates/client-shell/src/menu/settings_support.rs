@@ -7,19 +7,21 @@ impl MenuRuntime {
     pub(super) fn activate_support(&mut self, action: SupportAction) {
         match action {
             SupportAction::Dialog(dialog) => {
-                self.dialog = Some(MenuDialog::SettingsSupport(dialog))
+                self.nav.dialog = Some(MenuDialog::SettingsSupport(dialog))
             }
             SupportAction::Open(link) => {
-                self.dialog = None;
+                self.nav.dialog = None;
                 launcher_host::desktop::open_url(link.url());
             }
-            SupportAction::CopyPerformanceReport => self.performance_report_requested = true,
+            SupportAction::CopyPerformanceReport => {
+                self.preferences.performance_report_requested = true
+            }
         }
     }
 
     /// Takes a pressed "Copy performance report" button for the app to answer.
     pub fn take_performance_report_request(&mut self) -> bool {
-        std::mem::take(&mut self.performance_report_requested)
+        std::mem::take(&mut self.preferences.performance_report_requested)
     }
 }
 

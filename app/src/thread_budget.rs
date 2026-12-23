@@ -17,10 +17,13 @@ use macos as frame_priority;
 #[cfg(windows)]
 use windows as frame_priority;
 
+/// Logical processors from which the rayon pool fits every actor animation helper.
+const ALL_HELPERS_CORES: usize = 16;
+
 /// Thread counts for each shared pool on a machine with `cores` logical processors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ThreadBudget {
-    /// Transparent sorts and off-thread drops.
+    /// Actor animation helpers, transparent sorts and off-thread drops.
     pub(crate) rayon: usize,
     /// Frame systems; the main thread also runs them.
     pub(crate) compute: usize,
@@ -32,7 +35,12 @@ pub(crate) struct ThreadBudget {
 impl ThreadBudget {
     pub(crate) fn for_cores(cores: usize) -> Self {
         Self {
-            rayon: (cores / 4).clamp(1, 2),
+            // Actor animation leaves one pool thread to sorts and drops.
+            rayon: if cores >= ALL_HELPERS_CORES {
+                actor_animation::MAX_HELPERS + 1
+            } else {
+                (cores / 4).clamp(1, 2)
+            },
             compute: (cores / 2).clamp(2, 4),
             async_compute: if cores > 4 { 2 } else { 1 },
             io: 1,
@@ -119,7 +127,7 @@ mod tests {
 
     /// Shared pools stay small at every size instead of scaling with the core count.
     #[test]
-    fn shared_pools_stop_growing_at_eight_cores() {
+    fn shared_pools_stop_growing_at_sixteen_cores() {
         let budget = |rayon, compute, async_compute| ThreadBudget {
             rayon,
             compute,
@@ -130,8 +138,23 @@ mod tests {
             assert_eq!(ThreadBudget::for_cores(cores), budget(1, 2, 1), "{cores}");
         }
         assert_eq!(ThreadBudget::for_cores(6), budget(1, 3, 2));
-        for cores in [8, 12, 16, 24, 32] {
+        for cores in [8, 12, 15] {
             assert_eq!(ThreadBudget::for_cores(cores), budget(2, 4, 2), "{cores}");
+        }
+        for cores in [16, 24, 32] {
+            assert_eq!(ThreadBudget::for_cores(cores), budget(4, 4, 2), "{cores}");
+        }
+    }
+
+    /// A crowded tick's helpers fit beside the main and render threads and a full world pool.
+    #[test]
+    fn actor_helpers_fit_beside_the_frame_threads_and_world_pool() {
+        const MAIN_AND_RENDER: usize = 2;
+        for cores in [8, 12, 16, 24, 32, 64] {
+            let helpers = ThreadBudget::for_cores(cores).rayon - 1;
+            let world = chunk_pipeline::world_worker_threads(cores);
+            assert!(helpers <= actor_animation::MAX_HELPERS, "{cores}");
+            assert!(MAIN_AND_RENDER + world + helpers <= cores, "{cores}");
         }
     }
 }

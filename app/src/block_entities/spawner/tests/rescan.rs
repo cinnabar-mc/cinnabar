@@ -8,7 +8,7 @@ fn update_identifiers(
     sequence: &mut u64,
 ) {
     let mut client = world.resource_mut::<ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     let dimension = stream.current_dimension();
     for &position in positions {
         stream
@@ -55,7 +55,7 @@ fn regression_distant_spawner_scans_are_budgeted_and_near_edits_are_immediate() 
     let mut sequence = 2;
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         for &position in &far {
             admit_spawners(stream, position, &[(position, "custom:display")], sequence);
             sequence += 1;

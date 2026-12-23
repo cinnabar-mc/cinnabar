@@ -32,7 +32,7 @@ impl UiPresentationRuntime {
     ) {
         let previous = std::mem::take(&mut self.gui_models.live_equipment.hands);
         let mut pages = Vec::new();
-        let first = self.textures.dynamic_start()
+        let first = self.images.textures.dynamic_start()
             + render_model::UI_SELECTED_MODEL_PAGE_OFFSET
             + self.gui_models.player_layers.pages.len();
         let mut bytes: usize = self
@@ -42,8 +42,8 @@ impl UiPresentationRuntime {
             .iter()
             .map(|page| page.pixels().len())
             .sum();
-        let hands = &self.player_preview_gear.hands;
-        let base = self.equipment_catalog.as_deref();
+        let hands = &self.preview.player_preview_gear.hands;
+        let base = self.preview.equipment_catalog.as_deref();
         let pack = self.gui_models.pack_equipment.source.as_deref();
         let live = &self.gui_models.live_player;
         let mut draws = std::array::from_fn(|hand| {
@@ -77,7 +77,7 @@ impl UiPresentationRuntime {
                     .for_hand(hand == 1)
             };
             let mut budget = actor_animation::MAX_MOLANG_OPS_PER_ACTOR_TICK;
-            let selected = self.preview_equipment_selection.binding(
+            let selected = self.preview.preview_equipment_selection.binding(
                 base,
                 pack,
                 &item.identifier,
@@ -86,7 +86,7 @@ impl UiPresentationRuntime {
                 None,
                 &mut budget,
             )?;
-            if selected.from_pack && !self.player_preview_gear.show_custom_item_models {
+            if selected.from_pack && !self.preview.player_preview_gear.show_custom_item_models {
                 return None;
             }
             // A held helmet draws as its item, not as the armor it would be when worn. A
@@ -101,10 +101,11 @@ impl UiPresentationRuntime {
                 return None;
             }
             let assets = self
+                .preview
                 .preview_equipment_selection
                 .entities(selected.from_pack)?;
             assets.attachable_rig_binding(selected.binding.attachable_identifier())?;
-            let evaluated = self.preview_equipment_selection.evaluate(
+            let evaluated = self.preview.preview_equipment_selection.evaluate(
                 selected.from_pack,
                 selected.binding.attachable_identifier(),
                 actor,
@@ -252,7 +253,7 @@ impl UiPresentationRuntime {
             .pages
             .iter()
             .enumerate()
-            .all(|(index, page)| self.textures.pages().get(first + index) == Some(page))
+            .all(|(index, page)| self.images.textures.pages().get(first + index) == Some(page))
         {
             for hand in &mut self.gui_models.live_equipment.hands {
                 if hand.as_ref().is_some_and(|layers| !layers.is_empty()) {

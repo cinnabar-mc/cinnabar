@@ -37,7 +37,7 @@ def last_full_run(runs):
     Queued runs will cover it. So do failed ones: ci.yml's own schedule retries those, and another
     dispatch on the same inputs would only repeat the failure. Cancelled runs may never have started.
     """
-    covering = [run for run in runs if run["event"] in ("push", "schedule", "workflow_dispatch")
+    covering = [run for run in runs if run["event"] in ("schedule", "workflow_dispatch")
                 and (run["status"] != "completed" or run["conclusion"] in ("success", "failure"))]
     return max(covering, key=lambda run: run["created_at"], default=None)
 

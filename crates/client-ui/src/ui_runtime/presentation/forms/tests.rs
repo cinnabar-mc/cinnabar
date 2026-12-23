@@ -468,7 +468,8 @@ fn path_and_url_button_images_resolve_like_vanilla() {
             Some(Url(url.as_str().into())),
         ],
     );
-    let server_page = presentation.textures.dynamic_start() + ui_engine::pages::SERVER_UI_PAGE;
+    let server_page =
+        presentation.images.textures.dynamic_start() + ui_engine::pages::SERVER_UI_PAGE;
     let frame = |presentation: &mut UiPresentationRuntime| {
         let nodes = super::pack_harness::render(presentation, &runtime, [1280, 720], 1.0);
         sprite_pages(&nodes)
@@ -780,6 +781,7 @@ fn the_server_list_builds_only_visible_rows() {
             )
             .unwrap();
         let saved = presentation
+            .menu
             .menu_hit_targets
             .iter()
             .filter(|(action, _)| matches!(action, launcher::menu::MenuAction::SelectSaved(_)))
@@ -939,7 +941,7 @@ fn failed_session_menu_modal_does_not_expose_underlying_actions() {
             ui::DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    assert!(!presentation.menu_hit_targets.is_empty());
+    assert!(!presentation.menu.menu_hit_targets.is_empty());
     view.dialog = Some(MenuDialog::SettingsResetBindings(false));
     presentation.set_menu_view(Some(view));
     presentation
@@ -951,7 +953,7 @@ fn failed_session_menu_modal_does_not_expose_underlying_actions() {
             ui::DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    assert!(presentation.menu_hit_targets.is_empty());
+    assert!(presentation.menu.menu_hit_targets.is_empty());
 }
 
 #[test]

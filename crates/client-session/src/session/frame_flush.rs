@@ -1,9 +1,10 @@
 //! Reserves each frame's delimiter before accepting its first command.
 
+use protocol::BatchSendError;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-use super::{BatchSendError, NetworkCommand};
+use super::NetworkCommand;
 
 /// Creates a bounded command queue with one extra slot for the frame delimiter.
 pub(super) fn command_channel(

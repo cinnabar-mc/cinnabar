@@ -21,7 +21,7 @@ fn query_edits_clear_and_category_selection_preserve_saved_options() {
     assert_eq!(menu.view().settings.section, section);
     assert!(menu.view().settings_query.is_empty());
     assert_eq!(menu.view().settings_options, saved);
-    assert!(!menu.settings_dirty);
+    assert!(!menu.preferences.settings_dirty);
 }
 
 /// Opening a result must retain a safe destination for the next navigation confirmation.
@@ -32,7 +32,7 @@ fn category_search_shortcuts_retarget_focus_before_results_disappear() {
 
     for mode in [MenuInputMode::Keyboard, MenuInputMode::Gamepad] {
         let mut menu = MenuRuntime::new(true, 2, "Player".into());
-        menu.input_mode = mode;
+        menu.nav.input_mode = mode;
         menu.activate(MenuAction::Navigate(MenuScreen::Settings));
         menu.activate(MenuAction::SearchSettings);
         menu.edit_text("vsync");
@@ -58,7 +58,7 @@ fn category_search_shortcuts_retarget_focus_before_results_disappear() {
         let saved = menu.view().settings_options;
         menu.activate_focused();
         assert_eq!(menu.view().settings_options, saved);
-        assert!(!menu.settings_dirty);
+        assert!(!menu.preferences.settings_dirty);
     }
 }
 
@@ -74,9 +74,9 @@ fn search_shortcut_pin_locate_and_reset_use_one_live_value() {
     assert!(menu.focus_settings_search());
     menu.edit_text("brightness");
     let id = SettingId::Gamma;
-    menu.settings_apply = false;
+    menu.preferences.settings_apply = false;
     menu.activate(MenuAction::SettingsFavorite(id));
-    assert!(menu.settings_dirty && !menu.settings_apply);
+    assert!(menu.preferences.settings_dirty && !menu.preferences.settings_apply);
     menu.activate(MenuAction::SettingsFilter(SettingsFilter::Favorites));
     menu.activate(MenuAction::SettingsOption(id.index() as u16, 75));
     menu.activate_from_input(MenuAction::SettingsLocate(SettingPanel::VideoGraphics, id));
@@ -264,7 +264,7 @@ fn confirming_a_toggle_search_jump_edits_the_setting_instead_of_pinning_it() {
     let id = SettingId::HideHand;
     for mode in [MenuInputMode::Keyboard, MenuInputMode::Gamepad] {
         let mut menu = MenuRuntime::new(true, 2, "Player".into());
-        menu.input_mode = mode;
+        menu.nav.input_mode = mode;
         menu.activate(MenuAction::Navigate(MenuScreen::Settings));
         menu.activate(MenuAction::SearchSettings);
         menu.edit_text("hide hand");

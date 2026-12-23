@@ -16,7 +16,7 @@ pub(super) fn reconcile(hosts: &mut ModHosts, context: &GameplayContext<'_>) {
     let authority = context
         .world
         .as_ref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| stream.authority());
     let Some(authority) = authority else { return };
     let dimension = authority.current_dimension();
@@ -108,18 +108,18 @@ pub(super) fn publish(
             actors,
             &GlobalTransform::from(*camera),
             |session, dimension, runtime_id| {
-                let authority = context.world.as_ref()?.stream.as_ref()?.authority();
+                let authority = context.world.as_ref()?.stream()?.authority();
                 if authority.actor_session_id() != session
                     || authority.current_dimension() != dimension
                 {
                     return None;
                 }
-                authority.actor(runtime_id)?.interpolated_position(
-                    context
-                        .actor_partial
-                        .as_deref()
-                        .map_or(0., |partial| partial.0),
-                )
+                let partial = context
+                    .actor_partial
+                    .as_deref()
+                    .map_or(0., |partial| partial.0);
+                let actor = authority.actor(runtime_id)?;
+                Some(actor.interpolated_position(partial)?.into_inner())
             },
         );
     }
@@ -166,9 +166,8 @@ fn rebuild_drawing_frame(
     cameras: &Query<&Transform, With<client_presentation::camera::FlyCamera>>,
 ) {
     let authority = world
-        .stream
-        .as_ref()
-        .filter(|_| !world.dimension_transfer.active())
+        .stream()
+        .filter(|_| !world.dimension_transfer_active())
         .map(|stream| stream.authority());
     super::drawing_policy::rebuild_frame(&scene.retained, authority, drawing);
     let Some(authority) = authority else { return };

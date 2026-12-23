@@ -20,7 +20,7 @@ fn drain_actor_audio(
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Audio));
-    if let Some(stream) = world.stream.as_mut() {
+    if let Some(stream) = world.stream_mut() {
         client_audio::audio_ingress::drain_committed_audio(stream, |event| {
             messages.write(event);
         });

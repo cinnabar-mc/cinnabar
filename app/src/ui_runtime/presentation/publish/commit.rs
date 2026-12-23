@@ -192,6 +192,32 @@ mod tests {
         assert!(resized.0 != first.0 && resized.1 > first.1);
     }
 
+    /// Steady labels leave the resource unchanged, so extraction and the atlas upload skip them;
+    /// a new atlas revision alone republishes.
+    #[test]
+    fn labels_republish_only_when_the_atlas_revision_moves() {
+        let mut world = world();
+        world.init_resource::<render_scene::NametagSceneResource>();
+        let published = |world: &World| {
+            let scene = world.resource_ref::<render_scene::NametagSceneResource>();
+            (scene.last_changed(), scene.atlas_revision)
+        };
+        publish(&mut world, [1280, 720]);
+        let first = published(&world);
+        assert_ne!(first.1, 0);
+        world.increment_change_tick();
+        publish(&mut world, [1280, 720]);
+        assert_eq!(published(&world), first);
+        world
+            .resource_mut::<render_scene::NametagSceneResource>()
+            .bypass_change_detection()
+            .atlas_revision = 0;
+        world.increment_change_tick();
+        publish(&mut world, [1280, 720]);
+        let republished = published(&world);
+        assert!(republished.0 != first.0 && republished.1 == first.1);
+    }
+
     #[test]
     fn rejected_render_publication_does_not_end_the_session() {
         let mut world = world();

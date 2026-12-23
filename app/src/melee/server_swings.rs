@@ -34,7 +34,7 @@ pub(crate) fn echo(
     pending.synchronize(movement.interaction_authority_identity());
     let item_duration =
         selected_attack_timing(&player, &world).and_then(|timing| timing.swing_duration_ticks);
-    let Some(stream) = world.stream.as_mut() else {
+    let Some(stream) = world.stream_mut() else {
         return;
     };
     swings.sync_ticks_for_item(
@@ -59,7 +59,7 @@ pub(crate) fn echo(
         &mut swings,
         |packet| network.send_inventory_packets(vec![packet]),
     );
-    if result == Err(gameplay::BatchSendError::Closed)
+    if result == Err(protocol::BatchSendError::Closed)
         && !network.closed_command_has_pending_control()
     {
         record_fatal_error(

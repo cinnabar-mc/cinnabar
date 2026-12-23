@@ -5,7 +5,7 @@ use super::*;
 /// Moves the fixture obstruction and aims its eye-origin ray at the block centre.
 fn target(world: &mut World, block: [i32; 3], eye: [f32; 3], position: [f32; 3]) {
     let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     let runtime_id = stream
         .collision_store()
         .sub_chunk_ref(world::SubChunkKey::new(0, 0, 0, 0))

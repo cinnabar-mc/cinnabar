@@ -17,16 +17,16 @@ use crate::ui_runtime::UiRuntime;
 macro_rules! paint_frame {
     ($runtime:ident, $ui:expr, $nodes:expr, $next:expr, $metrics:expr, $content:expr, $translate:expr, $drawn:expr) => {
         PaintFrame {
-            layouts: &mut $runtime.layouts,
-            font: &$runtime.font,
+            layouts: &mut $runtime.text.layouts,
+            font: &$runtime.text.font,
             metrics: $metrics,
-            solid_page: $runtime.solid_texture_page,
+            solid_page: $runtime.images.solid_texture_page,
             safe_area: $runtime.safe_area,
             content: $content,
             translate: $translate,
             language: $ui.text_generation(),
             now: if $drawn {
-                $runtime.clock.seconds()
+                $runtime.time.clock.seconds()
             } else {
                 0.0
             },
@@ -63,7 +63,7 @@ impl UiPresentationRuntime {
 
     /// Follows the client part's modal in the dynamic pages reserved to its atlas.
     pub fn set_experience_modal(&mut self, modal: Option<ExperienceModal<'_>>) {
-        let page = (self.textures.dynamic_start() + pages::MODAL_UI_PAGE) as u16;
+        let page = (self.images.textures.dynamic_start() + pages::MODAL_UI_PAGE) as u16;
         self.screens.mod_ui.set_experience_modal(modal, page);
     }
 
@@ -84,7 +84,7 @@ impl UiPresentationRuntime {
 
     /// Follows the player mod's screens in the dynamic pages reserved to their atlas.
     pub fn set_mod_screens(&mut self, input: Option<ModScreensInput<'_>>) {
-        let page = (self.textures.dynamic_start() + pages::MOD_UI_PAGE) as u16;
+        let page = (self.images.textures.dynamic_start() + pages::MOD_UI_PAGE) as u16;
         self.screens.mod_ui.set_mod_screens(input, page);
     }
 
@@ -97,7 +97,7 @@ impl UiPresentationRuntime {
     ) -> bool {
         let mod_ui = &self.screens.mod_ui;
         !runtime.ui_focused(player)
-            && self.menu_view.is_none()
+            && self.menu.menu_view.is_none()
             && self.loading_stage.is_none()
             && self
                 .screens
@@ -158,9 +158,9 @@ impl UiPresentationRuntime {
             return;
         }
         let translate = |key: &str| runtime.translation(key);
-        let session_icons = &self.session_icons;
-        let icon_catalog = self.icon_catalog.as_deref();
-        let icon_refs = self.icon_refs.as_deref();
+        let session_icons = &self.images.session_icons;
+        let icon_catalog = self.images.icon_catalog.as_deref();
+        let icon_refs = self.images.icon_refs.as_deref();
         let icon = |id: &str, metadata| {
             super::super::session_icons::lookup_icon(
                 session_icons,
@@ -182,12 +182,13 @@ impl UiPresentationRuntime {
     /// Keeps the label metrics `hud.measure-text` reads on the HUD's font and display scale.
     fn refresh_label_metrics(&mut self, metrics: TextMetrics) {
         if !self
+            .hud
             .label_metrics
             .as_ref()
-            .is_some_and(|label| label.matches(&self.font, metrics))
+            .is_some_and(|label| label.matches(&self.text.font, metrics))
         {
-            self.label_metrics = Some(std::sync::Arc::new(mod_ui::LabelMetrics::new(
-                std::sync::Arc::clone(&self.font),
+            self.hud.label_metrics = Some(std::sync::Arc::new(mod_ui::LabelMetrics::new(
+                std::sync::Arc::clone(&self.text.font),
                 metrics,
             )));
         }
@@ -195,13 +196,16 @@ impl UiPresentationRuntime {
 
     /// Text metrics of the last painted HUD, for `hud.measure-text`.
     pub fn label_metrics(&self) -> Option<std::sync::Arc<mod_ui::LabelMetrics>> {
-        self.label_metrics.clone()
+        self.hud.label_metrics.clone()
     }
 
     /// The last painted HUD root and its vanilla elements, for `hud.read-viewport` and
     /// `hud.read-elements`.
     pub fn hud_elements(&self) -> (Option<ui::mod_hud::HudViewport>, ui::mod_hud::ElementStates) {
-        (self.screens.mod_ui.hud_viewport(), self.hud_elements.states)
+        (
+            self.screens.mod_ui.hud_viewport(),
+            self.hud.hud_elements.states,
+        )
     }
 
     /// Draws the personal panel.
@@ -215,9 +219,9 @@ impl UiPresentationRuntime {
         content: [f32; 2],
     ) {
         let translate = |key: &str| runtime.translation(key);
-        let session_icons = &self.session_icons;
-        let icon_catalog = self.icon_catalog.as_deref();
-        let icon_refs = self.icon_refs.as_deref();
+        let session_icons = &self.images.session_icons;
+        let icon_catalog = self.images.icon_catalog.as_deref();
+        let icon_refs = self.images.icon_refs.as_deref();
         let icon = |id: &str, metadata| {
             super::super::session_icons::lookup_icon(
                 session_icons,
@@ -258,7 +262,7 @@ impl UiPresentationRuntime {
             None => Vec::new(),
         };
         let translate = |key: &str| runtime.translation(key);
-        let hud_frame = &self.hud_frame;
+        let hud_frame = &self.hud.hud_frame;
         let drawn = self.screens.mod_ui.has_experience_modal();
         let mut paint = paint_frame!(
             self, runtime, nodes, next, metrics, content, &translate, drawn

@@ -646,7 +646,7 @@ pub(crate) fn reload_resource_packs(
         .map(|profiler| profiler.time(render_scene::RuntimeStage::PackReload));
     let gpu_reload = gpu_reload.as_deref();
     if let (Some(gpu), Some(current)) = (gpu_reload, textures.as_deref()) {
-        start_early_geometry(&mut reload, world.stream.as_ref(), current, &chunks, gpu);
+        start_early_geometry(&mut reload, world.stream(), current, &chunks, gpu);
     }
     let result = reload.take_result();
     match result {
@@ -663,13 +663,10 @@ pub(crate) fn reload_resource_packs(
             if let (Some(gpu), Some(current)) = (gpu_reload, textures.as_deref())
                 && !Arc::ptr_eq(current.assets(), &prepared.assets)
             {
-                let staged = reload.geometry.request(
-                    &candidate,
-                    current,
-                    world.stream.as_ref(),
-                    &chunks,
-                    gpu,
-                );
+                let staged =
+                    reload
+                        .geometry
+                        .request(&candidate, current, world.stream(), &chunks, gpu);
                 let status = match staged {
                     Ok(true) => gpu.status(candidate.binding_identity()),
                     Ok(false) => None,
@@ -749,7 +746,7 @@ pub(crate) fn reload_resource_packs(
             {
                 current.0 = (**next).clone();
             }
-            if let Some(stream) = world.stream.as_mut() {
+            if let Some(stream) = world.stream_mut() {
                 if terrain_identity_changed
                     && Arc::ptr_eq(stream.runtime_assets(), &prepared.assets)
                 {
@@ -777,15 +774,17 @@ pub(crate) fn reload_resource_packs(
             {
                 **textures = candidate;
             }
-            world.pack_entities = packs.entities.clone();
-            world.prepared_actor_artwork = packs.prepared_actor_artwork.clone();
-            if items_changed {
-                world.session_items = Some(Arc::new(
-                    client_presentation::session_assets::SessionItems {
-                        components: packs.item_components.clone().unwrap_or_default(),
-                        icons: packs.item_icons.clone(),
-                    },
-                ));
+            world.connection.pack_entities = packs.entities.clone();
+            if let Some(session) = world.session.as_mut() {
+                session.prepared_actor_artwork = packs.prepared_actor_artwork.clone();
+                if items_changed {
+                    session.session_items = Some(Arc::new(
+                        client_presentation::session_assets::SessionItems {
+                            components: packs.item_components.clone().unwrap_or_default(),
+                            icons: packs.item_icons.clone(),
+                        },
+                    ));
+                }
             }
             ui.set_server_lang(packs.server_lang);
             ui.set_session_icons(packs.item_icons);

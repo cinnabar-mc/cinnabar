@@ -54,7 +54,7 @@ fn arbitrary_pack_texture_keeps_source_dimensions_sidecar_and_pixels() {
         let [x, y, _, _] = placement.rect;
         let offset = ((u32::from(y) * PAGE_SIDE + u32::from(x)) * 4) as usize;
         assert_eq!(
-            &atlas.pages[usize::from(placement.page)].pixels[offset..offset + 4],
+            &atlas.residency.pages[usize::from(placement.page)].pixels[offset..offset + 4],
             &[24, 48, 72, 255]
         );
     }
@@ -675,7 +675,7 @@ fn a_loading_download_beyond_the_tracked_set_still_wakes_the_frame() {
     atlas.require(urls.iter().map(String::as_str));
     let untracked = urls
         .iter()
-        .find(|url| !atlas.loading_remote.borrow().contains(*url))
+        .find(|url| !atlas.downloads.loading.borrow().contains(*url))
         .expect("one download exceeds the tracked set")
         .clone();
     download

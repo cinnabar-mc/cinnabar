@@ -76,8 +76,7 @@ pub(super) fn maintain_block_use(
         &player_runtime,
         context
             .client_world
-            .stream
-            .as_ref()
+            .stream()
             .map(|stream| stream.authority()),
     );
     if vetoed {

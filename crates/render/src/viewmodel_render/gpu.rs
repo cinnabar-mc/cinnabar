@@ -184,9 +184,7 @@ pub(super) fn prepare(params: PrepareViewmodel) {
             hand_render_extent(
                 token,
                 view.viewport,
-                target
-                    .out_texture()
-                    .map(|output| crate::render_bounds::extent(output)),
+                target.out_texture_size().map(|output| output.to_array()),
                 scaled.map(|scaled| scaled.0.to_array()),
                 [main.width, main.height],
             )

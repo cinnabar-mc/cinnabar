@@ -30,7 +30,7 @@ fn publish(
     fatal: Option<Res<FatalError>>,
     mut cache: Local<Cache>,
 ) {
-    let Some(stream) = world.as_mut().and_then(|world| world.stream.as_mut()) else {
+    let Some(stream) = world.as_mut().and_then(|world| world.stream_mut()) else {
         return;
     };
     let hosts = runtime.as_ref().filter(|runtime| {

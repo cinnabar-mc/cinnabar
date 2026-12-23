@@ -35,20 +35,20 @@ impl UiPresentationRuntime {
         if runtime.hud().toasts().is_empty() && runtime.hud().standing_toast().is_none() {
             return Ok(());
         }
-        let Some(toast) = runtime.hud().showing_toast(self.clock.millis()) else {
+        let Some(toast) = runtime.hud().showing_toast(self.time.clock.millis()) else {
             return Ok(());
         };
         let translate = |key: &str| runtime.translation(key);
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &translate,
             language: runtime.text_generation(),
-            now: self.clock.seconds(),
+            now: self.time.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],

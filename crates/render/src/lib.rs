@@ -130,6 +130,7 @@ mod shaderpack;
 pub use self::shaderpack::ShaderPackRenderPlugin;
 mod surface_capabilities;
 mod surface_lifecycle;
+mod swap_chain;
 mod transparent_phase;
 mod ui_render;
 pub use ui_render::presentation::UiFrameContent;

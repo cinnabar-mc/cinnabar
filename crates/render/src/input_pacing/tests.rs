@@ -546,6 +546,40 @@ fn drawable_wait_does_not_inflate_gpu_feeding_work() {
     assert_eq!(state.model.render_work.quantile(MEDIAN), Some(ms(1.0)));
 }
 
+/// A drawable acquired after preparation is still a wait, and work around it still feeds the GPU.
+#[test]
+fn early_and_late_drawable_waits_are_measured_once() {
+    use crate::swap_chain::{AcquisitionTimers, tests::surface};
+    for late in [true, false] {
+        let clock = FakeClock::new();
+        let pacer = InputPacer::new(clock.clone(), true);
+        let wait = clock.clone();
+        let mut render_app = surface::render_app(move || wait.advance(ms(7.0)));
+        if !late {
+            surface::capture_window(render_app.world_mut());
+        }
+        let mut render_thread = SubApp::new();
+        render_thread.set_extract(|_, _| {});
+        let mut app = App::new();
+        app.insert_sub_app(RenderApp, render_app);
+        app.insert_sub_app(RenderExtractApp, render_thread);
+        app.add_plugins(InputPacingPlugin::with_pacer(pacer.clone()));
+        let (prepare, encode) = (clock.clone(), clock.clone());
+        app.sub_app_mut(RenderApp).add_systems(
+            Render,
+            (
+                (move || prepare.advance(ms(1.0)))
+                    .in_set(RenderSystems::Prepare)
+                    .after(AcquisitionTimers::EarlyEnd),
+                (move || encode.advance(ms(1.0))).in_set(RenderSystems::Render),
+            )
+                .chain(),
+        );
+        app.sub_app_mut(RenderApp).world_mut().run_schedule(Render);
+        assert_eq!(pacer.state().surface_elapsed, ms(7.0), "late {late}");
+    }
+}
+
 /// Render-bound frames slower than the cadence keep the just-in-time sample.
 #[test]
 fn render_bound_frames_under_a_loose_cadence_still_sample_late() {

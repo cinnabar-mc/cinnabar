@@ -67,10 +67,7 @@ pub(crate) fn drive_mob_effect_screen_input(mut input: MobEffectInput) {
         Vec::new()
     };
     let runtime_id = input.runtime.local_runtime_id(&input.player);
-    let stream = input
-        .world
-        .as_deref()
-        .and_then(|world| world.stream.as_ref());
+    let stream = input.world.as_deref().and_then(|world| world.stream());
     let actor_unavailable = runtime_id.is_none()
         || (input.world.is_some() && stream.is_none())
         || runtime_id

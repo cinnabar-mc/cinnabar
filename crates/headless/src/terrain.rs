@@ -6,8 +6,8 @@ use crate::{
     motion::Motion,
 };
 use anyhow::{Result, bail, ensure};
-use client_session::{BatchSendError, NetworkHandle, PacketSendError};
-use client_world::WorldAuthority;
+use client_session::{NetworkHandle, PacketSendError};
+use client_world::{WorldAuthority, sub_chunk_requests::SubChunkRequestPacker};
 use gameplay::movement::{
     PhysicsCollisionRegistries, PhysicsFrameHold, session_blocks::SessionBlockRegistration,
 };
@@ -20,8 +20,8 @@ use std::{
 };
 
 use protocol::{
-    ChangeDimensionEvent, DimensionRange, HudEvent, LevelChunkEvent, LevelChunkMode,
-    SubChunkResult, UiEvent, WorldEvent,
+    BatchSendError, ChangeDimensionEvent, DimensionRange, HudEvent, LevelChunkEvent,
+    LevelChunkMode, SubChunkResult, UiEvent, WorldEvent,
 };
 use world::{BlockIds, ChunkKey, SubChunkKey};
 
@@ -65,8 +65,15 @@ struct ColumnReplies {
 }
 
 const MAX_QUEUED_COLUMNS: usize = 4096;
+/// Queued columns one tick visits, whether they are sent or still wait for retired replies.
+const COLUMNS_PER_TICK: usize = 16;
 /// How long a column's first request may wait for its last reply.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The chunk coordinate holding a world position on one axis.
+fn chunk_coordinate(position: f64) -> i32 {
+    (position.floor() as i32) >> 4
+}
 
 pub struct Terrain {
     pub authority: WorldAuthority,
@@ -209,8 +216,8 @@ impl Terrain {
         let Some([x, _, z]) = self.feet() else {
             return (0, 1);
         };
-        let column = |axis: f64| (axis.floor() as i32) >> 4;
-        let (center, radius) = ([column(x), column(z)], i32::from(radius));
+        let center = [chunk_coordinate(x), chunk_coordinate(z)];
+        let radius = i32::from(radius);
         let dimension = self.authority.current_dimension();
         let square = (-radius..=radius)
             .flat_map(|x| (-radius..=radius).map(move |z| (x, z)))
@@ -340,47 +347,77 @@ impl Terrain {
         if let Some((key, _)) = self.replies.iter().find(|(_, col)| now >= col.deadline) {
             bail!("timed out waiting for terrain in {key:?}");
         }
-        for _ in 0..self.order.len().min(16) {
-            let key = self.order[0];
-            if self.replies.get(&key).is_some_and(|col| col.retired) {
-                self.order.rotate_left(1);
-                continue;
+        let center = self.request_center();
+        let dimension = self.authority.current_dimension();
+        let mut budget = self.order.len().min(COLUMNS_PER_TICK);
+        while budget > 0 {
+            let mut packer = SubChunkRequestPacker::new(center);
+            let mut positions = Vec::new();
+            let mut packed = Vec::new();
+            while budget > 0
+                && let Some(&key) = self.order.front()
+            {
+                if self.replies.get(&key).is_some_and(|col| col.retired) {
+                    self.order.rotate_left(1);
+                    budget -= 1;
+                    continue;
+                }
+                let ys = &self.requests[&key];
+                let count = packer.admit([key.x, key.z], ys.iter().copied());
+                if count == 0 {
+                    break;
+                }
+                positions.extend(ys.iter().take(count).map(|&y| [key.x, y, key.z]));
+                packed.push((key, count));
+                self.order.pop_front();
+                budget -= 1;
             }
-            ensure!(
-                self.replies.contains_key(&key) || self.replies.len() < MAX_QUEUED_COLUMNS,
-                "terrain reply backlog exceeded"
-            );
-            let ys = self.requests.get_mut(&key).expect("queued request");
-            let first = ys[0];
-            let count = ys
-                .iter()
-                .take_while(|y| i8::try_from(y.abs_diff(first)).is_ok())
-                .count();
-            let packet = protocol::request_sub_chunks(
-                key.dimension,
-                [key.x, first, key.z],
-                ys.iter().take(count).map(|&y| [key.x, y, key.z]),
-            )?;
+            if packed.is_empty() {
+                break;
+            }
+            let packet =
+                protocol::request_sub_chunks(dimension, packer.center(), positions.into_iter())?;
             match send(packet) {
                 Ok(()) => {
-                    self.order.pop_front();
-                    let replies = self.replies.entry(key).or_insert_with(|| ColumnReplies {
-                        pending: BTreeSet::new(),
-                        retired: false,
-                        deadline: now + REPLY_TIMEOUT,
-                    });
-                    replies.pending.extend(ys.drain(..count));
-                    if ys.is_empty() {
-                        self.requests.remove(&key);
-                    } else {
-                        self.order.push_back(key);
+                    for (key, count) in packed {
+                        ensure!(
+                            self.replies.contains_key(&key)
+                                || self.replies.len() < MAX_QUEUED_COLUMNS,
+                            "terrain reply backlog exceeded"
+                        );
+                        let ys = self.requests.get_mut(&key).expect("queued request");
+                        let replies = self.replies.entry(key).or_insert_with(|| ColumnReplies {
+                            pending: BTreeSet::new(),
+                            retired: false,
+                            deadline: now + REPLY_TIMEOUT,
+                        });
+                        replies.pending.extend(ys.drain(..count));
+                        if ys.is_empty() {
+                            self.requests.remove(&key);
+                        } else {
+                            self.order.push_back(key);
+                        }
                     }
                 }
-                Err(PacketSendError::Full(_)) => break,
+                Err(PacketSendError::Full(_)) => {
+                    for (key, _) in packed.into_iter().rev() {
+                        self.order.push_front(key);
+                    }
+                    break;
+                }
                 Err(e) => bail!(e),
             }
         }
         Ok(())
+    }
+
+    /// The player's column with a zero height, the packet origin requests prefer.
+    fn request_center(&self) -> [i32; 3] {
+        let [x, _, z] = self.feet().unwrap_or_else(|| {
+            let server = self.authority.resolved_server_position();
+            server.position.map(f64::from)
+        });
+        [chunk_coordinate(x), 0, chunk_coordinate(z)]
     }
 
     fn update(&mut self, update: protocol::BlockUpdateEvent) -> Result<()> {

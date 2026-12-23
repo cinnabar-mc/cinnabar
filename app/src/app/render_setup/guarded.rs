@@ -10,8 +10,8 @@ use super::device::{
     request_device, requested_adapter_name,
 };
 use super::selection::{
-    Candidate, VideoFallback, eligible, probe_backend, rank, summary, try_apis, try_candidates,
-    with_recovery, with_video_fallback,
+    Candidate, FlaggedDrivers, VideoFallback, matches_request, probe_backend, rank, summary,
+    try_apis, try_candidates, with_recovery, with_video_fallback,
 };
 use crate::runtime::shutdown::FatalError;
 use anyhow::{Context, Result};
@@ -61,7 +61,7 @@ pub(crate) struct RendererSelection {
     /// Every adapter of every probed API, including incompatible ones.
     pub adapters: Vec<wgpu::AdapterInfo>,
     pub chosen: wgpu::AdapterInfo,
-    /// The requested API, the API in use and why.
+    /// The requested API, the API in use, why, and how driver rules affected Auto.
     pub reason: String,
 }
 
@@ -119,6 +119,7 @@ pub(super) fn render_plugin(
     let crashed = guard.recovery.crashed_choice();
     let automatic = candidates(defaults, &supported, None, None, &[]);
     let listed = std::cell::RefCell::new(Vec::<wgpu::AdapterInfo>::new());
+    let drivers = std::cell::RefCell::new(FlaggedDrivers::default());
     let ((creation, chosen, info), fallback) = with_video_fallback(
         environment.is_some(),
         video,
@@ -187,21 +188,19 @@ pub(super) fn render_plugin(
                                 ));
                                 continue;
                             }
-                            let candidate = Candidate {
+                            let mut candidate = Candidate {
                                 backend,
                                 identity: identity(&adapter),
                                 device_type: adapter.get_info().device_type,
+                                driver_rule: None,
                                 native: (instance.clone(), adapter),
                             };
-                            if eligible(
-                                &candidate,
-                                platform,
-                                requested_name.as_deref(),
-                                software,
-                                explicit,
-                            ) {
-                                found.push(candidate);
+                            if !matches_request(&candidate, requested_name.as_deref(), software) {
+                                continue;
                             }
+                            drivers.borrow_mut().flag(&mut candidate, platform, explicit);
+                            failures.extend(candidate.driver_rule.clone());
+                            found.push(candidate);
                         }
                         Ok(found)
                     });
@@ -215,6 +214,7 @@ pub(super) fn render_plugin(
                 }
                 rank(&mut adapters, platform, settings.power_preference);
                 try_candidates(adapters, guard, explicit, |candidate| {
+                    drivers.borrow_mut().trying(&candidate);
                     let backend = candidate.backend;
                     let compiler = dx12_shader_compiler.borrow().clone();
                     let (instance, adapter) = fxc_on_warp(app, &settings, &compiler, candidate)?;
@@ -240,7 +240,7 @@ pub(super) fn render_plugin(
                         "No compatible graphics adapter could be initialized".to_owned()
                     } else {
                         format!(
-                            "Graphics adapters lack required capabilities: {}",
+                            "No usable graphics adapter: {}",
                             failures.join("; ")
                         )
                     }
@@ -248,7 +248,13 @@ pub(super) fn render_plugin(
             })
         },
     )?;
-    let reason = summary(environment.as_deref(), video, chosen, fallback.as_ref());
+    let reason = summary(
+        environment.as_deref(),
+        video,
+        chosen,
+        fallback.as_ref(),
+        &drivers.into_inner(),
+    );
     log(format_args!("{reason}"));
     app.insert_resource(RendererSelection {
         adapters: listed.into_inner(),

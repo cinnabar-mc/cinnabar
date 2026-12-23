@@ -90,8 +90,8 @@ impl super::LocalPhysicsController {
     /// Ends render easing at the committed state, for the eye, visual corrections and the
     /// steered boat alike, so a blocked frame shows the rider on its boat.
     pub(super) fn finish_render_interpolation(&mut self) {
-        self.eye_offset.finish_interpolation();
-        self.visual_correction.finish_interpolation();
+        self.view.eye_offset.finish_interpolation();
+        self.view.visual_correction.finish_interpolation();
         self.vehicle.finish_interpolation();
     }
 

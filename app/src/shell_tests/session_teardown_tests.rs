@@ -469,7 +469,7 @@ fn leaving_then_immediately_rejoining_advances_authority_without_old_transfer_co
                 })
                 .is_err()
         );
-        assert!(app.world().resource::<ClientWorld>().stream.is_none());
+        assert!(app.world().resource::<ClientWorld>().session.is_none());
         assert!(app.world().resource::<FatalError>().0.is_none());
         assert!(
             app.world_mut()

@@ -14,7 +14,7 @@ const SAMPLE_FRAMES: u64 = 600;
 /// Adds anonymous, visible vanilla player rigs without a socket, account, or captured session.
 fn add_players(world: &mut World, players: u64) {
     let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     let mut sequence = 0;
     for index in 0..players {
         let mut pixels = vec![200; render_model::STANDARD_SKIN_BYTES];
@@ -82,7 +82,7 @@ fn add_players(world: &mut World, players: u64) {
 /// Moves every player at the simulation cadence while keeping the same camera and population.
 fn move_players(world: &mut World, mut sequence: u64, players: u64, tick: u64) -> u64 {
     let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     for index in 0..players {
         sequence += 1;
         stream
@@ -138,7 +138,7 @@ fn mob_position(index: u64, tick: u64) -> [f32; 3] {
 /// Adds walking vanilla mobs alongside the players.
 fn add_mobs(world: &mut World, first_sequence: u64, mobs: u64) -> u64 {
     let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     let mut sequence = first_sequence;
     for index in 0..mobs {
         sequence += 1;
@@ -174,7 +174,7 @@ fn add_mobs(world: &mut World, first_sequence: u64, mobs: u64) -> u64 {
 
 fn move_mobs(world: &mut World, mut sequence: u64, mobs: u64, tick: u64) -> u64 {
     let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     for index in 0..mobs {
         sequence += 1;
         let yaw = (tick as f32 * 3.0 + index as f32 * 17.0) % 360.0;
@@ -207,8 +207,7 @@ fn move_mobs(world: &mut World, mut sequence: u64, mobs: u64, tick: u64) -> u64 
 fn completed_tick(world: &World) -> u64 {
     world
         .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor_rigs()
@@ -333,8 +332,7 @@ fn synthetic_player_lobby_bench() {
         "PLAYER_LOBBY_BENCH animation {:?}",
         world
             .resource::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority()
             .actor_animation_stats()

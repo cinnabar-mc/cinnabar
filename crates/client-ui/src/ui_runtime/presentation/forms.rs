@@ -302,17 +302,17 @@ impl UiPresentationRuntime {
             catalog,
             item_glint,
         } = prepared;
-        let (textures, first_page) = pages::with_ui_pages(&self.textures, &assets)
+        let (textures, first_page) = pages::with_ui_pages(&self.images.textures, &assets)
             .map_err(|error| format!("ui atlas pages: {error}"))?;
-        self.textures = Arc::new(textures);
-        self.item_glint.base = item_glint;
+        self.images.textures = Arc::new(textures);
+        self.images.item_glint.base = item_glint;
         // Dynamic pages moved up; their references rebuild from the new start.
-        self.preview_dirty = true;
-        self.menu_artwork_dirty = true;
+        self.preview.preview_dirty = true;
+        self.menu.menu_artwork_dirty = true;
         self.rebuild_dynamic_textures();
         let mut engine = FormEngine::with_prepared(assets, catalog, first_page, downloads, work);
         engine.textures.server_page =
-            (self.textures.dynamic_start() + pages::SERVER_UI_PAGE) as u16;
+            (self.images.textures.dynamic_start() + pages::SERVER_UI_PAGE) as u16;
         self.engine = Some(Box::new(engine));
         self.engine_pack = None;
         // A new carrier reads its own credits files and splashes.
@@ -321,7 +321,7 @@ impl UiPresentationRuntime {
         self.refresh_menu_title();
         self.refresh_screen_settings();
         self.sync_hotbar_texture_setting();
-        self.hud_frame.engine_containers = true;
+        self.hud.hud_frame.engine_containers = true;
         Ok(())
     }
 
@@ -330,8 +330,8 @@ impl UiPresentationRuntime {
     /// carrier's from reserved dynamic pages, so the static texture identity the
     /// renderer pins never changes. An empty pack restores vanilla.
     pub fn set_server_ui_pack(&mut self, pack: &ServerUiPack) {
-        self.item_glint.overlay = pack.item_glint.clone();
-        let first = self.textures.dynamic_start() + pages::SERVER_UI_PAGE;
+        self.images.item_glint.overlay = pack.item_glint.clone();
+        let first = self.images.textures.dynamic_start() + pages::SERVER_UI_PAGE;
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
@@ -347,7 +347,7 @@ impl UiPresentationRuntime {
             engine.set_server_pack(&pack.ui_layers);
         }
         // Palette-only reloads can leave every cached text node unchanged.
-        self.last_frame = None;
+        self.publication.last_frame = None;
         let atlas = ui_engine::atlas::ServerAtlas::new(
             &pack.textures,
             pack.view.clone(),
@@ -412,7 +412,7 @@ impl UiPresentationRuntime {
         if update == ImageUpdate::None {
             return false;
         }
-        self.retained_menu = None;
+        self.menu.retained_menu = None;
         if update == ImageUpdate::Metadata {
             self.screens.hud.invalidate_textures();
             self.screens.containers.invalidate_textures();
@@ -524,7 +524,7 @@ impl UiPresentationRuntime {
 
     /// Refreshes screen preferences before painting, including while the menu is hidden.
     pub(super) fn configure_oreui_settings(&mut self) {
-        if let Some(view) = &self.menu_view {
+        if let Some(view) = &self.menu.menu_view {
             self.screens
                 .oreui
                 .configure_accessibility(&view.settings_options);
@@ -745,9 +745,9 @@ impl UiPresentationRuntime {
         {
             return Ok(());
         }
-        let session_icons = &self.session_icons;
-        let icon_catalog = self.icon_catalog.as_deref();
-        let icon_refs = self.icon_refs.as_deref();
+        let session_icons = &self.images.session_icons;
+        let icon_catalog = self.images.icon_catalog.as_deref();
+        let icon_refs = self.images.icon_refs.as_deref();
         let item_icon = |id, aux| {
             let entry = registry?.get(&id)?;
             super::session_icons::lookup_icon(
@@ -779,15 +779,15 @@ impl UiPresentationRuntime {
                     Some(form) => {
                         let rollback = (nodes.len(), *next);
                         let mut frame = PaintFrame {
-                            layouts: &mut self.layouts,
-                            font: &self.font,
+                            layouts: &mut self.text.layouts,
+                            font: &self.text.font,
                             metrics,
-                            solid_page: self.solid_texture_page,
+                            solid_page: self.images.solid_texture_page,
                             safe_area: self.safe_area,
                             content: [width, height],
                             translate: &translate,
                             language: runtime.text_generation(),
-                            now: self.clock.seconds(),
+                            now: self.time.clock.seconds(),
                             nodes: &mut *nodes,
                             next: &mut *next,
                             renderers: &mut [&mut items],

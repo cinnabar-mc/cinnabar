@@ -366,10 +366,7 @@ fn committed_dimension_transition_revokes_live_runtime_in_the_same_frame() {
             UiPresentationRuntime::new(fixture_font()).unwrap(),
         ))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
-        .insert_resource(ClientWorld {
-            stream: Some(stream),
-            ..Default::default()
-        })
+        .insert_resource(ClientWorld::with_stream(stream))
         .init_resource::<crate::runtime::shutdown::FatalError>()
         .init_resource::<client_presentation::environment::WorldClock>()
         .init_resource::<Time<Real>>()

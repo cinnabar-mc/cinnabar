@@ -205,7 +205,7 @@ impl super::gameplay::GameplayContext<'_> {
         let scope = self
             .world
             .as_ref()
-            .and_then(|world| world.stream.as_ref())
+            .and_then(|world| world.stream())
             .map(|stream| {
                 let authority = stream.authority();
                 (authority.actor_session_id(), authority.current_dimension())

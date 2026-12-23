@@ -10,20 +10,22 @@ fn drawn(stream: &WorldStream, column: ChunkKey) -> bool {
 /// Publishes every dirty section of a column without running mesh workers.
 fn upload_column(stream: &mut WorldStream, column: ChunkKey) {
     let keys: Vec<SubChunkKey> = stream
+        .residency
         .resident
         .column(column)
-        .chain(stream.known_air.column(column))
+        .chain(stream.residency.known_air.column(column))
         .copied()
         .collect();
     assert!(!keys.is_empty());
     let now = Instant::now();
     for key in keys {
         if let Some((revision, since)) = stream
+            .mesh
             .revisions
             .dirty(key)
             .map(|dirty| (dirty.revision, dirty.since))
         {
-            stream.mesh_jobs.pending.remove(&key);
+            stream.mesh.mesh_jobs.pending.remove(&key);
             stream.acknowledge_mesh_upload(key, revision, since, now);
         }
     }
@@ -47,19 +49,20 @@ fn columns_are_drawn_once_their_meshes_upload() {
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
     let column = ChunkKey::new(0, 1, 0);
-    assert!(stream.loaded_columns.contains(&column));
+    assert!(stream.residency.loaded_columns.contains(&column));
     assert!(!drawn(&stream, column), "complete but not yet meshed");
 
     let keys: Vec<SubChunkKey> = stream
+        .residency
         .resident
         .column(column)
-        .chain(stream.known_air.column(column))
+        .chain(stream.residency.known_air.column(column))
         .copied()
         .collect();
     assert!(!keys.is_empty());
     let required: std::collections::HashMap<_, _> = keys
         .iter()
-        .map(|&key| (key, stream.revisions.dirty(key).unwrap().revision))
+        .map(|&key| (key, stream.mesh.revisions.dirty(key).unwrap().revision))
         .collect();
     assert_eq!(
         stream.terrain_publication_target(32).near.get(&column),
@@ -118,13 +121,14 @@ fn columns_are_drawn_once_their_meshes_upload() {
 fn assert_near_drawn_invariant(stream: &WorldStream) {
     for column in stream.near_drawn_columns().1 {
         assert!(
-            stream.loaded_columns.contains(&column),
+            stream.residency.loaded_columns.contains(&column),
             "{column:?} is not loaded"
         );
         let keys: Vec<SubChunkKey> = stream
+            .residency
             .resident
             .column(column)
-            .chain(stream.known_air.column(column))
+            .chain(stream.residency.known_air.column(column))
             .copied()
             .collect();
         if stream
@@ -134,7 +138,7 @@ fn assert_near_drawn_invariant(stream: &WorldStream) {
             .is_none_or(|chunk| {
                 chunk
                     .sub_chunks()
-                    .all(|(_, section)| stream.classifier.is_sub_chunk_air(&section))
+                    .all(|(_, section)| stream.mesh_inputs.classifier.is_sub_chunk_air(&section))
             })
         {
             continue;
@@ -142,7 +146,7 @@ fn assert_near_drawn_invariant(stream: &WorldStream) {
         assert!(!keys.is_empty(), "{column:?} holds no tracked sections");
         for key in keys {
             assert!(
-                stream.applied_mesh_generations.contains_key(&key),
+                stream.mesh.applied_mesh_generations.contains_key(&key),
                 "{key:?} has no published mesh"
             );
         }
@@ -182,11 +186,13 @@ fn covered_columns_are_empty_or_have_published_meshes() {
             action @ (1 | 2) => {
                 let column = ChunkKey::new(0, x, 0);
                 let dirty: Vec<(SubChunkKey, u64, Instant)> = stream
+                    .residency
                     .resident
                     .column(column)
-                    .chain(stream.known_air.column(column))
+                    .chain(stream.residency.known_air.column(column))
                     .filter_map(|key| {
                         stream
+                            .mesh
                             .revisions
                             .dirty(*key)
                             .map(|dirty| (*key, dirty.revision, dirty.since))
@@ -229,10 +235,11 @@ fn near_drawn_columns_are_tracked_only_with_far_terrain_on() {
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
     let column = ChunkKey::new(0, 1, 0);
-    let keys: Vec<SubChunkKey> = stream.resident.column(column).copied().collect();
+    let keys: Vec<SubChunkKey> = stream.residency.resident.column(column).copied().collect();
     let now = Instant::now();
     for key in keys {
         if let Some((revision, since)) = stream
+            .mesh
             .revisions
             .dirty(key)
             .map(|dirty| (dirty.revision, dirty.since))
@@ -262,9 +269,9 @@ fn section_membership_stamps_track_insert_remove_replace_and_retire() {
     let a = SubChunkKey::new(0, 0, 0, 0);
     let b = SubChunkKey { y: 1, ..a };
     let c = SubChunkKey { y: 2, ..a };
-    stream.loaded_columns.insert(a.chunk());
+    stream.residency.loaded_columns.insert(a.chunk());
     stream.record_known_air(a);
-    let age = stream.resident.column_generation();
+    let age = stream.residency.resident.column_generation();
     let mut stamp = (
         stream.terrain_publication_source(),
         stream.terrain_publication_revision(),
@@ -299,25 +306,25 @@ fn section_membership_stamps_track_insert_remove_replace_and_retire() {
     };
     stream.record_known_air(b);
     changed(&stream, &[a, b]);
-    stream.resident.remove(&b);
-    stream.known_air.remove(&b);
+    stream.residency.resident.remove(&b);
+    stream.residency.known_air.remove(&b);
     changed(&stream, &[a]);
-    stream.resident.replace_column(a.chunk(), [c]);
-    stream.known_air.replace_column(a.chunk(), [c]);
+    stream.residency.resident.replace_column(a.chunk(), [c]);
+    stream.residency.known_air.replace_column(a.chunk(), [c]);
     changed(&stream, &[c]);
-    assert!(stream.resident.existed_at(a.chunk(), age));
-    assert_eq!(stream.resident.column_generation(), age);
+    assert!(stream.residency.resident.existed_at(a.chunk(), age));
+    assert_eq!(stream.residency.resident.column_generation(), age);
     let before = stream.terrain_publication_source();
-    stream.resident.replace_column(a.chunk(), [c, c]);
-    stream.known_air.replace_column(a.chunk(), [c]);
+    stream.residency.resident.replace_column(a.chunk(), [c, c]);
+    stream.residency.known_air.replace_column(a.chunk(), [c]);
     stream.record_known_air(c);
     assert_eq!(stream.terrain_publication_source(), before);
-    stream.resident.retire();
-    stream.known_air.retire();
+    stream.residency.resident.retire();
+    stream.residency.known_air.retire();
     changed(&stream, &[]);
     let empty = stream.terrain_publication_source();
-    stream.resident.retire();
-    stream.known_air.retire();
+    stream.residency.resident.retire();
+    stream.residency.known_air.retire();
     assert_eq!(stream.terrain_publication_source(), empty);
 }
 
@@ -359,21 +366,24 @@ fn changed_publication_columns_match_current_sections() {
                     stream.sync_resident(key);
                 }
                 2 => {
-                    stream.resident.remove(&key);
+                    stream.residency.resident.remove(&key);
                 }
                 3 => {
-                    stream.known_air.remove(&key);
+                    stream.residency.known_air.remove(&key);
                 }
                 4 => {
                     let keys = (0..next(4)).map(|y| SubChunkKey { y: y as i32, ..key });
-                    stream.resident.replace_column(key.chunk(), keys);
+                    stream.residency.resident.replace_column(key.chunk(), keys);
                 }
-                _ => stream.known_air.replace_column(key.chunk(), [key]),
+                _ => stream
+                    .residency
+                    .known_air
+                    .replace_column(key.chunk(), [key]),
             }
         }
         let retired = step % 97 == 96;
         if retired {
-            stream.resident.retire();
+            stream.residency.resident.retire();
         }
         let (reset, columns) = stream.take_terrain_publication_columns(&cursor);
         if reset {
@@ -388,7 +398,7 @@ fn changed_publication_columns_match_current_sections() {
     let key = SubChunkKey::new(0, 9, 0, 9);
     for _ in 0..8193 {
         stream.record_known_air(key);
-        stream.resident.remove(&key);
+        stream.residency.resident.remove(&key);
     }
     let (reset, columns) = stream.take_terrain_publication_columns(&cursor);
     assert!(!reset);

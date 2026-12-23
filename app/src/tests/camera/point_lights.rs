@@ -23,7 +23,7 @@ fn emissive_world() -> ClientWorld {
             .unwrap(),
     );
     let mut world = ClientWorld::new(assets.clone());
-    world.stream = Some(chunk_pipeline::WorldStream::new_with_assets(
+    world.set_stream(chunk_pipeline::WorldStream::new_with_assets(
         protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
@@ -127,8 +127,7 @@ fn held_light_requires_a_published_local_position_and_clears_on_reset() {
 fn additional_lights_require_a_published_position_even_without_a_local_light() {
     let mut client = emissive_world();
     client
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             1,

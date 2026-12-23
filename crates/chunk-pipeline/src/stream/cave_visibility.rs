@@ -12,7 +12,13 @@ impl WorldStream {
         visible: &mut crate::CaveVisibleSet,
         replacement: &mut crate::CaveVisibleSet,
     ) -> bool {
-        rebuild.update(camera, &self.connectivity, scratch, visible, replacement)
+        rebuild.update(
+            camera,
+            &self.residency.connectivity,
+            scratch,
+            visible,
+            replacement,
+        )
     }
 
     /// Reuses the caller's visibility buffers for the current connectivity graph.
@@ -22,6 +28,6 @@ impl WorldStream {
         scratch: &mut crate::CaveVisibilityScratch,
         visible: &mut crate::CaveVisibleSet,
     ) {
-        crate::culling::fill_visible(camera, &self.connectivity, scratch, visible);
+        crate::culling::fill_visible(camera, &self.residency.connectivity, scratch, visible);
     }
 }

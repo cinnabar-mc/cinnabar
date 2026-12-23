@@ -3,6 +3,21 @@ use super::MenuRuntime;
 use bevy::prelude::ResMut;
 use launcher_host::video_settings::{SavedVideoSettings, save, writer};
 
+/// GUI scale and window settings with their pending save.
+#[derive(Debug)]
+pub(super) struct MenuDisplay {
+    pub(super) gui_scale_preference: Option<u8>,
+    pub(super) gui_scale_offset: i8,
+    pub(super) gui_scale_display_offset: i8,
+    pub(super) gui_scale_choices: Vec<ui::DesktopGuiScaleChoice>,
+    pub(super) fullscreen: bool,
+    pub(super) fullscreen_change: Option<bool>,
+    pub(super) video_settings_writer: Option<writer::Writer>,
+    pub(super) last_saved_video_settings: SavedVideoSettings,
+    pub(super) failed_video_settings_save: Option<SavedVideoSettings>,
+    pub(super) vsync_override: Option<bool>,
+}
+
 /// Run after the fullscreen and GUI adapters so the stored tuple is the applied
 /// mode plus the raw modifier. A viewport clamp never changes the saved value.
 pub fn persist_video_settings(mut menu: ResMut<MenuRuntime>) {
@@ -10,35 +25,36 @@ pub fn persist_video_settings(mut menu: ResMut<MenuRuntime>) {
         return;
     }
     let settings = SavedVideoSettings {
-        fullscreen: menu.fullscreen,
-        gui_scale_offset: menu.gui_scale_offset,
+        fullscreen: menu.display.fullscreen,
+        gui_scale_offset: menu.display.gui_scale_offset,
     };
-    if let Some(writer) = menu.video_settings_writer.as_mut() {
+    if let Some(writer) = menu.display.video_settings_writer.as_mut() {
         let results = writer.poll();
         for (saved, result) in results {
             match result {
                 Ok(()) => {
-                    menu.last_saved_video_settings = saved;
-                    menu.failed_video_settings_save = None;
+                    menu.display.last_saved_video_settings = saved;
+                    menu.display.failed_video_settings_save = None;
                 }
                 Err(error) => {
-                    menu.failed_video_settings_save = Some(saved);
+                    menu.display.failed_video_settings_save = Some(saved);
                     menu.message = Some(format!("Video settings could not be saved: {error}"));
                 }
             }
         }
     }
-    if (settings == menu.last_saved_video_settings && menu.video_settings_writer.is_none())
-        || Some(settings) == menu.failed_video_settings_save
+    if (settings == menu.display.last_saved_video_settings
+        && menu.display.video_settings_writer.is_none())
+        || Some(settings) == menu.display.failed_video_settings_save
     {
         return;
     }
-    if menu.video_settings_writer.is_none() {
+    if menu.display.video_settings_writer.is_none() {
         let root = menu.layout.user_config_root.clone();
         match writer::Writer::new(move |value| {
             save(&root, value).map_err(|error| format!("{error:#}"))
         }) {
-            Ok(writer) => menu.video_settings_writer = Some(writer),
+            Ok(writer) => menu.display.video_settings_writer = Some(writer),
             Err(error) => {
                 menu.message = Some(format!("Video settings writer could not start: {error}"));
                 return;
@@ -46,12 +62,13 @@ pub fn persist_video_settings(mut menu: ResMut<MenuRuntime>) {
         }
     }
     if let Err(error) = menu
+        .display
         .video_settings_writer
         .as_mut()
         .expect("writer started")
         .submit(settings)
     {
-        menu.failed_video_settings_save = Some(settings);
+        menu.display.failed_video_settings_save = Some(settings);
         menu.message = Some(format!("Video settings could not be saved: {error}"));
     }
 }

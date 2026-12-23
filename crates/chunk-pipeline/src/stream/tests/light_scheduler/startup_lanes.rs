@@ -147,9 +147,10 @@ fn startup_deferred_spawn_mesh_precedes_ready_distant_geometry() {
     stream.set_startup_priority(true);
     let view = stream.scheduler_view([8.0, 80.0, 8.0]);
     stream
+        .mesh
         .mesh_jobs
         .refresh
-        .refresh(view, &mut stream.mesh_jobs.lanes, None, |_, _| true);
+        .refresh(view, &mut stream.mesh.mesh_jobs.lanes, None, |_, _| true);
     let spawn = SubChunkKey::new(1, 0, 0, 0);
     let distant = SubChunkKey::new(1, 8, 5, 0);
     for (key, ready) in [(spawn, false), (distant, true)] {
@@ -161,22 +162,26 @@ fn startup_deferred_spawn_mesh_precedes_ready_distant_geometry() {
         stream.mark_dirty_exact(key, Instant::now());
         let candidate = PendingSchedulerCandidate::new(
             key,
-            stream.mesh_jobs.pending[&key].revision,
+            stream.mesh.mesh_jobs.pending[&key].revision,
             view,
             false,
         );
-        let lane = &mut stream.mesh_jobs.lanes[RESIDENT_MESH_LANE];
+        let lane = &mut stream.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE];
         if ready {
             lane.ready.push(candidate);
         } else {
             lane.deferred.push(candidate);
         }
     }
-    stream.mesh_jobs.scan.clear();
+    stream.mesh.mesh_jobs.scan.clear();
     assert_eq!(stream.dispatch_mesh_jobs(view.position, 1), 1);
-    assert!(stream.mesh_jobs.in_flight.contains_key(&spawn));
-    assert!(stream.mesh_jobs.pending.contains_key(&distant));
-    let completion = stream.mesh_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(stream.mesh.mesh_jobs.in_flight.contains_key(&spawn));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&distant));
+    let completion = stream
+        .mesh
+        .mesh_rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
     stream.accept_mesh_completion(completion);
 }
 
@@ -195,6 +200,7 @@ fn startup_priority_holds_until_local_terrain_is_ready() {
     for dx in -1..=1 {
         for dz in -1..=1 {
             stream
+                .residency
                 .loaded_columns
                 .insert(ChunkKey::new(dimension, x + dx, z + dz));
         }
@@ -211,9 +217,10 @@ fn blocked_spawn_mesh_cannot_starve_ready_geometry_in_expired_polls() {
     stream.set_startup_priority(true);
     let view = stream.scheduler_view([8.0, 80.0, 8.0]);
     stream
+        .mesh
         .mesh_jobs
         .refresh
-        .refresh(view, &mut stream.mesh_jobs.lanes, None, |_, _| true);
+        .refresh(view, &mut stream.mesh.mesh_jobs.lanes, None, |_, _| true);
     let spawn = SubChunkKey::new(1, 0, 0, 0);
     let distant = SubChunkKey::new(1, 8, 5, 0);
     for key in [spawn, distant] {
@@ -229,29 +236,33 @@ fn blocked_spawn_mesh_cannot_starve_ready_geometry_in_expired_polls() {
         stream.mark_dirty_exact(key, Instant::now());
         let candidate = PendingSchedulerCandidate::new(
             key,
-            stream.mesh_jobs.pending[&key].revision,
+            stream.mesh.mesh_jobs.pending[&key].revision,
             view,
             false,
         );
-        let lane = &mut stream.mesh_jobs.lanes[RESIDENT_MESH_LANE];
+        let lane = &mut stream.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE];
         if ready {
             lane.ready.push(candidate);
         } else {
             lane.deferred.push(candidate);
         }
     }
-    stream.mesh_jobs.scan.clear();
+    stream.mesh.mesh_jobs.scan.clear();
     let mut dispatched = false;
     for _ in 0..4 {
-        stream.poll_deadline = Some(Instant::now());
+        stream.budget.poll_deadline = Some(Instant::now());
         if stream.dispatch_mesh_jobs(view.position, 1) == 1 {
             dispatched = true;
             break;
         }
     }
-    assert!(dispatched && stream.mesh_jobs.in_flight.contains_key(&distant));
-    assert!(stream.mesh_jobs.pending.contains_key(&spawn));
-    let completion = stream.mesh_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(dispatched && stream.mesh.mesh_jobs.in_flight.contains_key(&distant));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&spawn));
+    let completion = stream
+        .mesh
+        .mesh_rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
     stream.accept_mesh_completion(completion);
 }
 

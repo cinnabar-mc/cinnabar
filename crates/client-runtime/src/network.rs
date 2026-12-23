@@ -6,7 +6,7 @@ use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::{
     Deref, DerefMut, IntoScheduleConfigs, Query, Res, ResMut, Resource, Time, Update,
 };
-use bevy::render::view::ExtractedWindow;
+use bevy::render::view::window::{ExtractedWindow, acquire_deferred_swap_chains};
 use bevy::render::{
     Extract, ExtractSchedule, Render, RenderApp, RenderSystems, renderer::render_system,
 };
@@ -190,6 +190,7 @@ pub(crate) fn trace_presented_frames(app: &mut App) {
                 Render,
                 finish_leave_preparation
                     .after(RenderSystems::Prepare)
+                    .before(acquire_deferred_swap_chains)
                     .before(RenderSystems::Render),
             )
             .add_systems(

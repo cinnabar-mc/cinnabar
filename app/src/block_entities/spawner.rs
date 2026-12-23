@@ -308,7 +308,7 @@ pub(crate) fn prepare_spawner_actors(
     mut publisher: ResMut<SpawnerDisplayPublisher>,
     camera: Query<(&Transform, &Projection), With<FlyCamera>>,
 ) {
-    let (Some(stream), Some(assets)) = (world.stream.as_ref(), world.entity_assets.as_ref()) else {
+    let (Some(stream), Some(assets)) = (world.stream(), world.entity_assets.as_ref()) else {
         publisher.0 = None;
         return;
     };
@@ -331,14 +331,14 @@ pub(crate) fn prepare_spawner_actors(
         ));
     }
     let pool = publisher.0.as_mut().unwrap();
-    let pack_changed = match (&pool.pack, &world.pack_entities) {
+    let pack_changed = match (&pool.pack, &world.connection.pack_entities) {
         (None, None) => false,
         (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
         _ => true,
     };
     if pack_changed {
         pool.actors
-            .set_pack(world.pack_entities.as_ref().map(|pack| {
+            .set_pack(world.connection.pack_entities.as_ref().map(|pack| {
                 (
                     Arc::clone(&pack.assets),
                     pack.bindings
@@ -347,7 +347,7 @@ pub(crate) fn prepare_spawner_actors(
                         .collect(),
                 )
             }));
-        pool.pack = world.pack_entities.clone();
+        pool.pack = world.connection.pack_entities.clone();
         for column in pool.columns.values_mut() {
             for request in &mut column.displays {
                 request.rigless = false;
@@ -433,7 +433,7 @@ pub(crate) fn prepare_spawner_actors(
             .extend(authority.present_remote_players().filter_map(|actor| {
                 actor
                     .interpolated_position(step.partial_tick)
-                    .map(Vec3::from_array)
+                    .map(|feet| Vec3::from_array(feet.into_inner()))
             }));
         if local.is_some_and(|actor| authority.camera_aim_assist_eligible(actor) == Some(true)) {
             scratch.players.push(feet);

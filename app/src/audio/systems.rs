@@ -30,7 +30,8 @@ pub(crate) fn configure(app: &mut App) {
         drive_inventory_audio,
         drive_local_motion,
         drive_ambience,
-        super::weather::drive_rain_audio.after(crate::environment::update_atmosphere_frame),
+        super::weather::drive_rain_audio
+            .after_ignore_deferred(crate::environment::update_atmosphere_frame),
         drive_weather_and_particles,
         // Local break and place cues play in the frame that predicts them.
         drive_block_cues
@@ -46,8 +47,9 @@ pub(crate) fn configure(app: &mut App) {
             .after(client_state::ClientFrameSet::Camera)
             .after(client_state::ModCameraInputSet),
     )
-        .chain()
-        .after(crate::named_audio::drain_live_named_audio);
+        // A late session end precedes these, and its restart can wait for the end of the frame.
+        .chain_ignore_deferred()
+        .after_ignore_deferred(crate::named_audio::drain_live_named_audio);
     #[cfg(not(target_arch = "wasm32"))]
     let systems = systems.after(crate::ui_runtime::drive_world_inventory_keys);
     app.add_plugins(client_audio::ClientAudioPlugin)
@@ -71,7 +73,7 @@ pub(crate) fn drive_inventory_audio(
     client_audio::audio::inventory::drive_inventory_audio(
         &mut player_runtime,
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         view.eye_translation(),
         engine,
@@ -96,7 +98,7 @@ pub(crate) fn ingest_audio_events(
         messages,
         cues,
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         collisions
             .as_deref()
@@ -122,7 +124,7 @@ pub(crate) fn drive_local_motion(
         .map(|profiler| profiler.time(RuntimeStage::Audio));
     client_audio::audio::systems::drive_local_motion(
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         collisions
             .as_deref()
@@ -153,7 +155,7 @@ pub(crate) fn drive_ambience(
     client_audio::audio::systems::ambience::drive_ambience(
         time,
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         collisions
             .as_deref()
@@ -185,7 +187,7 @@ pub(crate) fn drive_weather_and_particles(
     client_audio::audio::systems::drive_weather_and_particles(
         time,
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         collisions
             .as_deref()

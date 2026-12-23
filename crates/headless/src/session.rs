@@ -320,7 +320,10 @@ impl Session {
                 }
                 Control::Transferred { target, .. } => return Ok(Some(target)),
                 Control::Stopped { .. } => bail!("session ended"),
-                _ => {}
+                // Headless tracks no request send times, chat acknowledgements or cache statistics.
+                Control::SubChunkRequestSent { .. }
+                | Control::ChatPacketSent { .. }
+                | Control::BlobCacheTelemetry { .. } => {}
             }
         }
         ensure!(

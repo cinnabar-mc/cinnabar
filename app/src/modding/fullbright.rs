@@ -20,7 +20,9 @@ fn publish(
     fatal_error: Option<Res<FatalError>>,
     mut lighting: ResMut<WorldFullbright>,
 ) {
-    let enabled = world.as_deref().is_some_and(|world| world.stream.is_some())
+    let enabled = world
+        .as_deref()
+        .is_some_and(|world| world.session.is_some())
         && fatal_error.as_deref().is_none_or(|fatal| fatal.0.is_none())
         && runtime.as_deref().is_some_and(|runtime| {
             !runtime.suspended

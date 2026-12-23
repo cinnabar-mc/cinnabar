@@ -7,7 +7,7 @@ const TARGET: [i32; 3] = [4, 2, 6];
 fn block(world: &mut World, replacement: Option<u32>) -> u32 {
     let collisions = world.resource::<PhysicsCollisionRegistries>();
     let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_ref().unwrap();
+    let stream = client.stream().unwrap();
     let before = sim::PaletteWorld::new(
         stream.collision_store(),
         collisions.registry(stream.network_id_mode()),
@@ -19,8 +19,7 @@ fn block(world: &mut World, replacement: Option<u32>) -> u32 {
     if let Some(replacement) = replacement {
         world
             .resource_mut::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .predict_block(TARGET, 0, replacement);
     }
@@ -31,8 +30,7 @@ fn block(world: &mut World, replacement: Option<u32>) -> u32 {
 fn clear_block(world: &mut World) -> u32 {
     let air = world
         .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .air_block_id();
     block(world, Some(air))
@@ -188,8 +186,7 @@ fn ordered_mouse_retry_inputs_clear_actor_pick_rechecks_terrain() {
                 .world_mut()
                 .resource_mut::<crate::runtime::world::ClientWorld>();
             client
-                .stream
-                .as_mut()
+                .stream_mut()
                 .unwrap()
                 .predict_block([4, 2, 8], 0, original);
         }

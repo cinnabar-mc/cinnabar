@@ -206,7 +206,8 @@ pub(super) fn observe_terminal(
     if !mailbox.connected {
         return;
     }
-    let (cause, event) = if let Some(notice) = state.client_world.transfer_notice.take() {
+    let (cause, event) = if let Some(notice) = state.client_world.connection.transfer_notice.take()
+    {
         let event = Event::Transfer {
             host: notice.host.clone(),
             port: notice.port,

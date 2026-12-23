@@ -260,7 +260,7 @@ fn a_promotion_that_loses_its_slot_keeps_the_shrunk_copy() {
     let last = all.last().unwrap();
     let mut atlas = atlas(&all);
     draw(&mut atlas, &all);
-    let (clock, small) = (atlas.clock, atlas.placement(&last.key).unwrap());
+    let (clock, small) = (atlas.residency.clock, atlas.placement(&last.key).unwrap());
     let (slot, lost) = atlas
         .slots
         .claim_larger(&last.key, last.size, 512, clock + 2, clock + 1)

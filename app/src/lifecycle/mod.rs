@@ -4,6 +4,8 @@ use anyhow::{Context, Result};
 use launcher_host::lifecycle::{crash, update};
 
 mod client_logs;
+#[cfg(any(windows, test))]
+pub mod dx12_shaders;
 pub(crate) mod heartbeat;
 
 use launcher::{

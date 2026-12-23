@@ -33,9 +33,9 @@ impl GuiScaleDrag {
         self.scroll_touch = None;
         self.menu_touch = None;
         self.editor_touch = None;
-        menu.settings.slider_pointer = None;
-        menu.settings_input.slider_drag = None;
-        menu.settings_input.shader_slider_drag = None;
+        menu.preferences.settings.slider_pointer = None;
+        menu.preferences.settings_input.slider_drag = None;
+        menu.preferences.settings_input.shader_slider_drag = None;
     }
 
     /// Releases gestures and the held button when Back replaces the screen beneath the pointer.
@@ -46,8 +46,8 @@ impl GuiScaleDrag {
     ) {
         self.release_captures(menu, presentation);
         self.left_held = false;
-        menu.pointer_down = false;
-        menu.pressed = None;
+        menu.nav.pointer_down = false;
+        menu.nav.pressed = None;
     }
 }
 
@@ -59,25 +59,25 @@ impl MenuRuntime {
             self.go_back();
             return;
         }
-        if self.screen == launcher::menu::MenuScreen::Settings
-            && (!self.settings_query.as_str().is_empty()
-                || self.settings.filter != Default::default())
-            && self.settings.slider_selected.is_none()
-            && self.settings.key_remap.is_none()
-            && self.settings.dropdown.is_none()
+        if self.nav.screen == launcher::menu::MenuScreen::Settings
+            && (!self.text.settings_query.as_str().is_empty()
+                || self.preferences.settings.filter != Default::default())
+            && self.preferences.settings.slider_selected.is_none()
+            && self.preferences.settings.key_remap.is_none()
+            && self.preferences.settings.dropdown.is_none()
         {
-            if self.settings_query.as_str().is_empty() {
+            if self.text.settings_query.as_str().is_empty() {
                 self.activate(launcher::menu::MenuAction::SettingsFilter(
-                    self.settings.filter,
+                    self.preferences.settings.filter,
                 ));
             } else {
                 self.activate(launcher::menu::MenuAction::ClearSettingsSearch);
             }
             return;
         }
-        if self.screen == launcher::menu::MenuScreen::Settings
-            && self.settings.section == launcher::menu::settings_storage::SECTION_INDEX
-            && !self.storage_query.as_str().is_empty()
+        if self.nav.screen == launcher::menu::MenuScreen::Settings
+            && self.preferences.settings.section == launcher::menu::settings_storage::SECTION_INDEX
+            && !self.text.storage_query.as_str().is_empty()
         {
             self.activate(launcher::menu::MenuAction::SettingsStorage(
                 launcher::menu::settings_storage::StorageAction::ClearSearch,
@@ -87,17 +87,17 @@ impl MenuRuntime {
         if self.clear_settings_slider_selection() {
             return;
         }
-        if self.screen == launcher::menu::MenuScreen::Inbox
-            && (self.feeds.inbox_state.opened.is_some()
-                || self.feeds.inbox_state.delete_pending.is_some()
-                || self.feeds.inbox_state.filters)
+        if self.nav.screen == launcher::menu::MenuScreen::Inbox
+            && (self.catalog.feeds.inbox_state.opened.is_some()
+                || self.catalog.feeds.inbox_state.delete_pending.is_some()
+                || self.catalog.feeds.inbox_state.filters)
         {
             self.activate_inbox(launcher::menu::inbox::Action::Cancel);
             return;
         }
-        if self.screen == launcher::menu::MenuScreen::AddServer && self.field.is_some() {
+        if self.nav.screen == launcher::menu::MenuScreen::AddServer && self.text.field.is_some() {
             self.edit_field(|editor| editor.place_cursor(editor.cursor_byte()));
-            self.field = None;
+            self.text.field = None;
             return;
         }
         self.go_back();
@@ -115,7 +115,7 @@ mod tests {
         use launcher::menu::{MenuAction, MenuField, MenuScreen, settings_storage::StorageAction};
         let mut menu = MenuRuntime::new(true, 2, "Player".into());
         menu.activate(MenuAction::Navigate(MenuScreen::Settings));
-        menu.settings.section = launcher::menu::settings_storage::SECTION_INDEX;
+        menu.preferences.settings.section = launcher::menu::settings_storage::SECTION_INDEX;
         menu.activate(MenuAction::SettingsStorage(StorageAction::Search));
         menu.edit_text("islands");
         assert_eq!(menu.view().storage_query, "islands");
@@ -148,8 +148,8 @@ mod tests {
         for key in [KeyCode::ControlLeft, KeyCode::SuperLeft, KeyCode::ShiftLeft] {
             for release_with_back in [false, true] {
                 let mut menu = MenuRuntime::new(true, 2, "Player".into());
-                menu.screen = MenuScreen::AddServer;
-                menu.field = Some(MenuField::Name);
+                menu.nav.screen = MenuScreen::AddServer;
+                menu.text.field = Some(MenuField::Name);
                 menu.edit_text("abcd");
                 let mut app = harness(menu);
                 let window = app
@@ -181,7 +181,7 @@ mod tests {
                     app.world().resource::<MenuRuntime>().screen(),
                     MenuScreen::AddServer
                 );
-                app.world_mut().resource_mut::<MenuRuntime>().field = Some(MenuField::Name);
+                app.world_mut().resource_mut::<MenuRuntime>().text.field = Some(MenuField::Name);
                 let shortcut = if key == KeyCode::ShiftLeft {
                     KeyCode::ArrowLeft
                 } else {
@@ -281,9 +281,9 @@ mod tests {
             ));
             let mut presentation = world.resource_mut::<UiPresentationResource>();
             let mut menu = MenuRuntime::new(true, 2, "Player".into());
-            menu.pointer_down = true;
-            menu.pressed = Some(MenuAction::AddBack);
-            menu.settings_input.slider_drag = Some(0);
+            menu.nav.pointer_down = true;
+            menu.nav.pressed = Some(MenuAction::AddBack);
+            menu.preferences.settings_input.slider_drag = Some(0);
             let finger = Some(7);
             let mut drag = GuiScaleDrag {
                 left_held: true,
@@ -312,10 +312,10 @@ mod tests {
             assert_eq!(drag.pending_press, None);
             assert!(drag.touch_press.is_none());
             assert!(!drag.captured);
-            assert_eq!(menu.settings_input.slider_drag, None);
+            assert_eq!(menu.preferences.settings_input.slider_drag, None);
             assert_eq!(drag.left_held, !back);
-            assert_eq!(menu.pointer_down, !back);
-            assert_eq!(menu.pressed.is_some(), !back);
+            assert_eq!(menu.nav.pointer_down, !back);
+            assert_eq!(menu.nav.pressed.is_some(), !back);
         }
     }
 

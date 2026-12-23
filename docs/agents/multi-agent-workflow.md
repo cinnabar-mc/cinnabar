@@ -51,10 +51,15 @@ runs catch platform-only breakage reached through another crate's API. Packaging
 physics-bootstrap, and PowerShell-harness jobs run when their inputs change. The report-only
 [performance budgets](../benchmarks.md#performance-budgets) job runs when a budgeted crate is affected.
 
-The full three-platform matrix runs on every push to `main`, retries failed commits every six
-hours, and can be requested with `gh workflow run ci.yml --ref <branch>`. A run on `main` is never
-cancelled; pushes that land meanwhile share one waiting run on the newest commit. Full runs build
-the Windows tests once and run them in parallel shards from a nextest archive. `ci-cache.yml` checks
+The architecture gate takes `--base <rev>` to compare structural debt with the merge base:
+existing God types and discarded wire events pass, but new or growing ones fail. Pull requests
+run it with their base; elsewhere, pass `--base origin/main`. Only crates in `engine_crates`
+in `tools/architecture/policy.toml` may reach Bevy or wgpu.
+
+Every push to `main` runs the full checks on Linux, so a failure names its merge. The full
+three-platform matrix runs on `main` every six hours and can be requested
+with `gh workflow run ci.yml --ref <branch>`. It builds the Windows tests once and runs them in
+parallel shards from a nextest archive. `ci-cache.yml` checks
 hourly for commits on `main` whose Linux caches aren't saved yet, saves them right after the
 build, then tests them on Linux. It requests the full matrix only when inputs to the Windows and
 macOS caches changed since the last full run, even a failed one. Fix failing scheduled checks

@@ -156,7 +156,7 @@ fn out_of_order_decode_completions_commit_in_sequence() {
     stream
         .submit(2, inline_block_entity_event(0, 7, Vec::new()))
         .unwrap();
-    let completions: Vec<_> = std::iter::from_fn(|| stream.pending_decode.pop_front())
+    let completions: Vec<_> = std::iter::from_fn(|| stream.decode.pending_decode.pop_front())
         .map(|queued| queued.job.run(queued.queued_at))
         .collect();
     assert_eq!(completions.len(), 2);
@@ -223,7 +223,7 @@ fn control_effects_are_exposed_only_after_older_heavy_sequence_commits_in_fifo_o
         count,
         ids,
         ..
-    } = stream.pending_decode.pop_front().unwrap().job
+    } = stream.decode.pending_decode.pop_front().unwrap().job
     else {
         panic!("expected inline decode job")
     };
@@ -334,7 +334,7 @@ fn movement_correction_commits_in_fifo_without_move_player_capture_metadata() {
         count,
         ids,
         ..
-    } = stream.pending_decode.pop_front().unwrap().job
+    } = stream.decode.pending_decode.pop_front().unwrap().job
     else {
         panic!("expected inline decode job")
     };

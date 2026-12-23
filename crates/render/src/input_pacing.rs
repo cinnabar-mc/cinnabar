@@ -343,7 +343,7 @@ impl InputPacer {
         self.state().surface_started = Some(self.clock.now());
     }
 
-    /// Accounts for surface preparation without retaining it as GPU feeding work.
+    /// Accounts for surface acquisition without retaining it as GPU feeding work.
     #[cfg(any(target_os = "macos", test))]
     fn surface_finished(&self) {
         let now = self.clock.now();
@@ -589,14 +589,7 @@ impl Plugin for InputPacingPlugin {
             );
             // Only the GPU queue model separates drawable waits from render work.
             #[cfg(any(target_os = "macos", test))]
-            render_app.add_systems(
-                Render,
-                (
-                    mark_surface_start.before(bevy::render::view::window::prepare_windows),
-                    mark_surface_end.after(bevy::render::view::window::prepare_windows),
-                )
-                    .in_set(RenderSystems::PrepareViews),
-            );
+            crate::swap_chain::time_acquisition(render_app, mark_surface_start, mark_surface_end);
             #[cfg(any(target_os = "macos", test))]
             track_feeding_work(render_app.world_mut());
         }

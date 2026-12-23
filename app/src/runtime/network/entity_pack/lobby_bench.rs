@@ -349,8 +349,8 @@ fn build_world(
         Arc::clone(&loaded.runtime),
         entity_runtime,
     );
-    client_world.pack_entities = pack.map(|(pack, _)| pack);
-    client_world.stream = Some(stream);
+    client_world.connection.pack_entities = pack.map(|(pack, _)| pack);
+    client_world.set_stream(stream);
     let mut world = crate::tests::actor_frame_allocations::actor_frame_world(
         client_world,
         scene,
@@ -537,7 +537,7 @@ fn lobby_frame_bench() {
         let due = rest.len() * (frame + 1) / frames;
         {
             let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
-            let stream = client_world.stream.as_mut().unwrap();
+            let stream = client_world.stream_mut().unwrap();
             while next_packet < due {
                 let (id, body) = &rest[next_packet];
                 replay.apply(stream, *id, body);
@@ -606,8 +606,7 @@ fn lobby_frame_bench() {
     }
     let stream = world
         .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap();
     let population = population(stream);
     eprintln!(

@@ -297,8 +297,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
         position: authority.1,
         dimension: world
             .resource::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .map_or(0, |stream| stream.current_dimension()),
         input: snapshot.authority_generation,
     };
@@ -323,8 +322,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
             != Some(protocol::PlayerGameMode::Spectator)
         && !world
             .resource::<crate::runtime::world::ClientWorld>()
-            .respawn
-            .input_held();
+            .respawn_holds_input();
     let invalidation = runtime
         .frames
         .synchronize(scope, (new_frame && snapshot.authority_released) || !active);

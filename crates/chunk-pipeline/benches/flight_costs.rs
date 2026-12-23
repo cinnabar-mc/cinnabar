@@ -20,11 +20,11 @@ use chunk_pipeline::{
     CaveVisibilityRebuild, CaveVisibilityScratch, CaveVisibleSet, WorldMeshChange, WorldStream,
     benchmark_support,
 };
-use client_world::ingestion::{
-    LevelChunkEvent, LevelChunkMode, WorldBootstrap, vanilla_dimension_range,
-};
 use criterion::{BenchmarkId, Criterion, SamplingMode, criterion_group, criterion_main};
-use protocol::{MovePlayerEvent, PublisherUpdateEvent, WorldEvent};
+use protocol::{
+    LevelChunkEvent, LevelChunkMode, MovePlayerEvent, PublisherUpdateEvent, WorldBootstrap,
+    WorldEvent, vanilla_dimension_range,
+};
 use world::{SubChunkKey, chunk_in_view};
 
 #[cfg(feature = "benchmark-mimalloc")]

@@ -58,11 +58,11 @@ fn loading_screen_keeps_artwork_uvs_with_the_pixels_they_address() {
     // A completed worker atlas is installed while the next frame is being built.
     let path = std::env::temp_dir().join(format!("loading-repack-{}.png", std::process::id()));
     std::fs::write(&path, png([512, 512], [20, 220, 30, 255])).unwrap();
-    let mut set = presentation.menu_artwork_set.clone();
+    let mut set = presentation.menu.menu_artwork_set.clone();
     set.paths.push((path.to_string_lossy().into_owned(), 512));
-    presentation.menu_artwork_set = set.clone();
-    presentation.menu_artwork_loader.request(set);
-    presentation.menu_artwork_loader.wait();
+    presentation.menu.menu_artwork_set = set.clone();
+    presentation.menu.menu_artwork_loader.request(set);
+    presentation.menu.menu_artwork_loader.wait();
     let transition = frame(&player_runtime, &mut presentation);
     snapshot::write(&transition, "artwork-transition");
     let after = snapshot::rasterize(&transition);
@@ -100,7 +100,7 @@ fn settled(
         backdrop_ready
             && (!has_title
                 || presentation
-                    .title_icon(&presentation.menu_artwork.refs)
+                    .title_icon(&presentation.menu.menu_artwork.refs)
                     .is_some())
     });
     presentation.finish_menu_artwork();
@@ -180,7 +180,7 @@ fn zeqa_loading_pixels_survive_artwork_repacking_and_pack_reload() {
     );
     before.validate().unwrap();
     let title_icon = presentation
-        .title_icon(&presentation.menu_artwork.refs)
+        .title_icon(&presentation.menu.menu_artwork.refs)
         .expect("the pack title is ready for loading-screen painting");
     carrier::title_bounds(&presentation);
     let title_bytes = &pack
@@ -207,11 +207,11 @@ fn zeqa_loading_pixels_survive_artwork_repacking_and_pack_reload() {
     }
     let path = std::env::temp_dir().join(format!("zeqa-repack-{}.png", std::process::id()));
     std::fs::write(&path, png([512, 512], [20, 220, 30, 255])).unwrap();
-    let mut set = presentation.menu_artwork_set.clone();
+    let mut set = presentation.menu.menu_artwork_set.clone();
     set.paths.push((path.to_string_lossy().into_owned(), 512));
-    presentation.menu_artwork_set = set.clone();
-    presentation.menu_artwork_loader.request(set);
-    presentation.menu_artwork_loader.wait();
+    presentation.menu.menu_artwork_set = set.clone();
+    presentation.menu.menu_artwork_loader.request(set);
+    presentation.menu.menu_artwork_loader.wait();
     let after = frame(&player_runtime, &mut presentation);
     snapshot::write(&after, "zeqa-after");
     assert!(

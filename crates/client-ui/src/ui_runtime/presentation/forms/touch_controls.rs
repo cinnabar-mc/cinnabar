@@ -264,7 +264,7 @@ impl UiPresentationRuntime {
         );
         data.set_global(
             "#touch_debug_overlay_active",
-            Scalar::Bool(self.debug_lines.is_some()),
+            Scalar::Bool(self.debug.debug_lines.is_some()),
         );
         data.set_global(
             "#touch_player_list_active",
@@ -290,15 +290,15 @@ impl UiPresentationRuntime {
         let translate = |key: &str| runtime.translation(key);
         let language = runtime.text_generation();
         let mut paint = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &translate,
             language,
-            now: self.clock.seconds(),
+            now: self.time.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],

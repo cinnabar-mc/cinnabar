@@ -20,24 +20,25 @@ impl UiPresentationRuntime {
         geometry: Option<HudGeometry>,
         container: bool,
     ) -> Result<(), UiPresentationError> {
-        let (Some(hud_textures), Some(geometry)) = (self.hud_textures.as_ref(), geometry) else {
+        let (Some(hud_textures), Some(geometry)) = (self.hud.hud_textures.as_ref(), geometry)
+        else {
             return Ok(());
         };
         HudLayout::new(
             nodes,
             next_id,
             hud_textures,
-            &mut self.layouts,
-            &self.font,
-            self.solid_texture_page,
+            &mut self.text.layouts,
+            &self.text.font,
+            self.images.solid_texture_page,
             geometry,
         )
         .and_then(|mut layout| {
             layout.append(
                 player_runtime,
                 runtime,
-                &self.hud_frame,
-                &self.clock,
+                &self.hud.hud_frame,
+                &self.time.clock,
                 container,
             )
         })
@@ -52,7 +53,7 @@ impl UiPresentationRuntime {
         physical_size: [u32; 2],
         dpi_scale: DpiScale,
     ) -> Result<UiRenderInput, UiPresentationError> {
-        self.clock.restart(now_millis);
+        self.time.clock.restart(now_millis);
         self.sync_hotbar_texture_setting();
         // A texture change while this frame paints, such as a decode a later request collects,
         // may leave an earlier paint drawn against the old textures: the next frame rebuilds.
@@ -60,9 +61,9 @@ impl UiPresentationRuntime {
             engine.begin_texture_frame();
             engine.texture_stamp()
         });
-        self.hud_painted = [false; 2];
-        self.hud_elements.hide_all();
-        self.hud_frame.mount_equipment = runtime.screen_state().mount_equipment;
+        self.hud.hud_painted = [false; 2];
+        self.hud.hud_elements.hide_all();
+        self.hud.hud_frame.mount_equipment = runtime.screen_state().mount_equipment;
         #[cfg(feature = "tracy")]
         let _build_span = tracing::info_span!("ui.build").entered();
         dynamic_textures::observe_session(self, runtime.session_id());
@@ -75,22 +76,22 @@ impl UiPresentationRuntime {
         self.publish_local_player_identity(runtime.session_id());
         session_glyphs::observe(self, Some(runtime.session_glyphs()));
         // Install artwork before any screen resolves its pixel UVs.
-        if self.menu_artwork_loader.poll() {
+        if self.menu.menu_artwork_loader.poll() {
             self.rebuild_dynamic_textures();
         }
         self.poll_server_ui_images();
         self.configure_oreui_settings();
-        if let Some(view) = &self.menu_view {
-            self.menu_scrolls.configure_motion(
+        if let Some(view) = &self.menu.menu_view {
+            self.menu.menu_scrolls.configure_motion(
                 view.settings_options.value(SettingId::ScreenAnimations) != 0,
-                self.clock.seconds(),
+                self.time.clock.seconds(),
             );
         }
         let frame = (physical_size, dpi_scale.get(), self.safe_area);
         if let Some(input) = self.retained_menu_input(runtime, frame) {
             return Ok(input);
         }
-        self.retained_menu = None;
+        self.menu.retained_menu = None;
         let logical_width = physical_size[0] as f32 / dpi_scale.get();
         let logical_height = physical_size[1] as f32 / dpi_scale.get();
         let metrics =
@@ -98,7 +99,7 @@ impl UiPresentationRuntime {
         // The gameplay HUD lays out in Java GUI pixels; it fails closed to no
         // HUD when the safe viewport cannot contain the fixed-width hotbar.
         let safe_area = self.safe_area;
-        let hud_geometry = self.hud_textures.as_ref().and_then(|_| {
+        let hud_geometry = self.hud.hud_textures.as_ref().and_then(|_| {
             HudGeometry::new(
                 physical_size,
                 dpi_scale.get(),
@@ -111,9 +112,9 @@ impl UiPresentationRuntime {
         // tree translates them by the safe-area origin.
         let content_width = (logical_width - safe_area.left() - safe_area.right()).max(0.0);
         let content_height = (logical_height - safe_area.top() - safe_area.bottom()).max(0.0);
-        let mut nodes = std::mem::take(&mut self.assembly_nodes);
+        let mut nodes = std::mem::take(&mut self.publication.assembly_nodes);
         nodes.clear();
-        let previous_overflows = self.layouts.visual_overflow_count();
+        let previous_overflows = self.text.layouts.visual_overflow_count();
         let result = (|| {
             let mut next_id = 1u32;
             let content = [content_width, content_height];
@@ -121,7 +122,7 @@ impl UiPresentationRuntime {
             let stack = runtime.scenes_in(player_runtime, host, &self.screen_settings());
             let scenes = stack.visible(false);
             if !scenes.iter().all(|scene| scene.repeats_from_inputs()) {
-                self.clock.changes_every_frame();
+                self.time.clock.changes_every_frame();
             }
             // Every cursor style belongs to gameplay input, including pack image
             // replacements. Personal modal surfaces own input outside the scene stack.
@@ -140,13 +141,13 @@ impl UiPresentationRuntime {
             }
             self.begin_form_frame();
             let open: Vec<Scene> = stack.scenes().iter().map(|scene| scene.key).collect();
-            let clock = &self.clock;
-            self.scene_clocks.observe(&open, || clock.seconds());
+            let clock = &self.time.clock;
+            self.time.scene_clocks.observe(&open, || clock.seconds());
             let mut menu_hit_targets = Vec::new();
             // The HUD's own player doll keeps its pose while a screen shows another one.
             let mut hud_nodes = 0..0;
             for scene in &scenes {
-                self.scene_clock = self.scene_clocks.clocks(*scene);
+                self.time.scene_clock = self.time.scene_clocks.clocks(*scene);
                 let (nodes, next) = (&mut nodes, &mut next_id);
                 match scene {
                     Scene::Gameplay => {
@@ -236,7 +237,7 @@ impl UiPresentationRuntime {
                             next,
                             metrics,
                             content,
-                            self.clock.millis(),
+                            self.time.clock.millis(),
                         )?;
                     }
                     Scene::Container => {
@@ -275,7 +276,7 @@ impl UiPresentationRuntime {
                             next,
                             metrics,
                             content,
-                            self.clock.millis(),
+                            self.time.clock.millis(),
                         )?;
                     }
                     Scene::Emote => {
@@ -285,7 +286,7 @@ impl UiPresentationRuntime {
                             next,
                             metrics,
                             content,
-                            self.clock.millis(),
+                            self.time.clock.millis(),
                         )?;
                     }
                     Scene::MobEffects => {
@@ -295,7 +296,7 @@ impl UiPresentationRuntime {
                             next,
                             metrics,
                             content,
-                            self.clock.millis(),
+                            self.time.clock.millis(),
                         )?;
                     }
                     Scene::Loading => {
@@ -304,7 +305,7 @@ impl UiPresentationRuntime {
                                 nodes.push(
                                     UiNode::new(UiNodeId::new(*next), None, viewport).with_visual(
                                         UiVisual::Solid {
-                                            texture_page: self.solid_texture_page,
+                                            texture_page: self.images.solid_texture_page,
                                             color: oreui::loading_screen::RESOURCE_PACK_BACKGROUND,
                                         },
                                     ),
@@ -320,7 +321,7 @@ impl UiPresentationRuntime {
                         nodes.push(
                             UiNode::new(UiNodeId::new(*next), None, viewport).with_visual(
                                 UiVisual::Solid {
-                                    texture_page: self.solid_texture_page,
+                                    texture_page: self.images.solid_texture_page,
                                     color: oreui::loading_screen::RESOURCE_PACK_BACKGROUND,
                                 },
                             ),
@@ -343,7 +344,7 @@ impl UiPresentationRuntime {
                             metrics,
                             content_width,
                             content_height,
-                            self.clock.millis(),
+                            self.time.clock.millis(),
                         )?;
                     }
                     Scene::CommandBlock => {
@@ -390,7 +391,7 @@ impl UiPresentationRuntime {
                             next,
                             metrics,
                             content,
-                            self.clock.millis(),
+                            self.time.clock.millis(),
                         )?;
                     }
                 }
@@ -411,7 +412,7 @@ impl UiPresentationRuntime {
                 self.hide_sign_editor();
             }
             // A client part's modal sits over gameplay only, below toasts and trusted chrome.
-            let over_gameplay = self.menu_view.is_none()
+            let over_gameplay = self.menu.menu_view.is_none()
                 && self.loading_stage.is_none()
                 && scenes
                     .iter()
@@ -426,7 +427,7 @@ impl UiPresentationRuntime {
                 over_gameplay,
             );
             // Toasts live on their own stack, drawn last over every scene.
-            self.scene_clock.clear();
+            self.time.scene_clock.clear();
             self.append_toast_screen(runtime, &mut nodes, &mut next_id, metrics, content)?;
             self.append_experience_chrome(
                 runtime,
@@ -461,12 +462,12 @@ impl UiPresentationRuntime {
             let effects = TextEffects {
                 palette: palette.as_ref(),
                 obfuscation_seed: if nodes.iter().any(obfuscated) {
-                    self.clock.millis()
+                    self.time.clock.millis()
                 } else {
                     // No `§k` text reads the seed.
                     0
                 },
-                obfuscation: Some(&self.obfuscation),
+                obfuscation: Some(&self.text.obfuscation),
             };
             self.apply_gui_models_in(&mut nodes, viewport, safe_area, effects, hud_nodes);
             let render_viewport = UiRenderViewport {
@@ -476,9 +477,12 @@ impl UiPresentationRuntime {
             };
             // `§k` text re-rolls its glyphs every frame; the retained draw re-emits only it.
             let redrawn = redraw_changed(
-                self.last_frame.as_mut(),
-                (self.last_input.as_ref(), &mut self.vertex_buffers),
-                &self.textures,
+                self.publication.last_frame.as_mut(),
+                (
+                    self.publication.last_input.as_ref(),
+                    &mut self.publication.vertex_buffers,
+                ),
+                &self.images.textures,
                 &nodes,
                 frame,
                 (viewport, render_viewport),
@@ -487,22 +491,22 @@ impl UiPresentationRuntime {
                     (&self.gui_models.hud_model, &self.gui_models.screen_model),
                 ),
             )
-            .inspect_err(|_| self.last_frame = None)?;
+            .inspect_err(|_| self.publication.last_frame = None)?;
             if redrawn.is_none() {
                 // A declined redraw leaves the retained frame stale.
-                self.last_frame = None;
+                self.publication.last_frame = None;
             }
             if let Some(redrawn) = redrawn {
                 #[cfg(test)]
                 {
-                    self.redrawn_nodes += redrawn.emitted;
+                    self.publication.redrawn_nodes += redrawn.emitted;
                 }
                 let input = match redrawn.input {
                     Redrawn::Unchanged(input) => input,
                     Redrawn::Changed(input) => self.advance_revision(input),
                     Redrawn::Rebuilt(input) => self.stabilize_revision(input),
                 };
-                self.menu_hit_targets = menu_hit_targets;
+                self.menu.menu_hit_targets = menu_hit_targets;
                 self.remember_menu(runtime, frame);
                 return Ok(input);
             }
@@ -510,7 +514,7 @@ impl UiPresentationRuntime {
             let _span = tracing::info_span!("ui.geometry_rebuild").entered();
             #[cfg(test)]
             {
-                self.tree_builds += 1;
+                self.publication.tree_builds += 1;
             }
             #[cfg(feature = "tracy")]
             let _layout_span = tracing::info_span!("ui.layout_publish").entered();
@@ -527,32 +531,32 @@ impl UiPresentationRuntime {
             );
             let input = render_adapter::adapt_ui_draw_list_with_models(
                 draw.draw_list(),
-                Arc::clone(&self.textures),
+                Arc::clone(&self.images.textures),
                 render_viewport,
                 models,
-                &mut self.vertex_buffers,
+                &mut self.publication.vertex_buffers,
             )
             .map_err(UiPresentationError::Adapter)?;
-            self.last_frame = Some(BuiltFrame {
+            self.publication.last_frame = Some(BuiltFrame {
                 nodes: nodes.clone(),
                 frame,
                 draw,
             });
             let input = self.stabilize_revision(input);
-            self.menu_hit_targets = menu_hit_targets;
+            self.menu.menu_hit_targets = menu_hit_targets;
             self.remember_menu(runtime, frame);
             Ok(input)
         })();
-        self.assembly_nodes = nodes;
+        self.publication.assembly_nodes = nodes;
         if self
             .engine
             .as_deref()
             .map(ui_engine::engine::FormEngine::texture_stamp)
             != textures
         {
-            self.clock.changes_every_frame();
+            self.time.clock.changes_every_frame();
         }
-        let overflows = self.layouts.visual_overflow_count();
+        let overflows = self.text.layouts.visual_overflow_count();
         if overflows > previous_overflows
             && overflows.checked_ilog2() != previous_overflows.checked_ilog2()
         {
@@ -569,8 +573,11 @@ impl UiPresentationRuntime {
     /// The last frame with its HUD doll moved to the current pose, sharing every draw buffer;
     /// `None` when the doll or its textures would draw as more than a new pose.
     pub(super) fn repose_last_frame(&self) -> Option<UiRenderInput> {
-        let (last, previous) = (self.last_frame.as_ref()?, self.last_input.as_ref()?);
-        if previous.textures != self.textures {
+        let (last, previous) = (
+            self.publication.last_frame.as_ref()?,
+            self.publication.last_input.as_ref()?,
+        );
+        if previous.textures != self.images.textures {
             return None;
         }
         let doll = self.repose_hud_doll()?;
@@ -604,6 +611,7 @@ impl UiPresentationRuntime {
     /// Publishes a reposed last frame under the next revision, or `None` when its pose held.
     pub(super) fn publish_reposed(&mut self, input: UiRenderInput) -> Option<UiRenderInput> {
         let moved = self
+            .publication
             .last_input
             .as_ref()
             .is_none_or(|previous| previous.models != input.models);

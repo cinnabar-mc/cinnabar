@@ -15,10 +15,10 @@ fn sprite(metadata: u32) -> SessionIcon {
 /// next observed frame.
 fn install_landed(presentation: &mut UiPresentationRuntime, icons: &Arc<SessionIcons>) {
     observe(presentation, Some(icons));
-    if let Some(packing) = presentation.session_icons.packing.take() {
+    if let Some(packing) = presentation.images.session_icons.packing.take() {
         let (landed, done) = crossbeam_channel::bounded(1);
         landed.send(packing.done.recv().unwrap()).unwrap();
-        presentation.session_icons.packing = Some(Packing { done, ..packing });
+        presentation.images.session_icons.packing = Some(Packing { done, ..packing });
         observe(presentation, Some(icons));
     }
 }
@@ -107,7 +107,7 @@ fn large_session_icons_install_without_blocking_later_server_ui_textures() {
     use super::super::forms::{ServerUiPack, pack_harness, tests::mini_engine_presentation};
 
     let mut presentation = mini_engine_presentation();
-    let static_identity = presentation.textures.static_identity();
+    let static_identity = presentation.images.textures.static_identity();
     let icons = Arc::new(SessionIcons {
         icons: (0..600).map(sprite).collect(),
         block_sheets: Vec::new(),
@@ -116,7 +116,7 @@ fn large_session_icons_install_without_blocking_later_server_ui_textures() {
     });
     install_landed(&mut presentation, &icons);
     let icon = presentation.item_icon("test:variant", 599).unwrap();
-    let page = &presentation.textures.pages()[usize::from(icon.page)];
+    let page = &presentation.images.textures.pages()[usize::from(icon.page)];
     assert_eq!(
         page.dimensions(),
         [MIN_PAGE_SIDE * 2; 2],
@@ -125,7 +125,10 @@ fn large_session_icons_install_without_blocking_later_server_ui_textures() {
     let pixel =
         ((u32::from(icon.uv[1]) * page.dimensions()[0] + u32::from(icon.uv[0])) * 4) as usize;
     assert_eq!(&page.pixels()[pixel..pixel + 4], &[599u32 as u8; 4]);
-    assert_eq!(presentation.textures.static_identity(), static_identity);
+    assert_eq!(
+        presentation.images.textures.static_identity(),
+        static_identity
+    );
 
     let color = [17, 91, 203, 255];
     let mut png = std::io::Cursor::new(Vec::new());
@@ -144,7 +147,8 @@ fn large_session_icons_install_without_blocking_later_server_ui_textures() {
         vec![Some(protocol::FormButtonImage::Path(path.into()))],
     );
     let nodes = pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
-    let server_page = presentation.textures.dynamic_start() + ui_engine::pages::SERVER_UI_PAGE;
+    let server_page =
+        presentation.images.textures.dynamic_start() + ui_engine::pages::SERVER_UI_PAGE;
     let uv = nodes
         .iter()
         .find_map(|node| match node.visual() {
@@ -154,14 +158,17 @@ fn large_session_icons_install_without_blocking_later_server_ui_textures() {
             _ => None,
         })
         .expect("the form draws the server texture");
-    let page = &presentation.textures.pages()[server_page];
+    let page = &presentation.images.textures.pages()[server_page];
     let pixel = ((u32::from(uv[1]) * page.dimensions()[0] + u32::from(uv[0])) * 4) as usize;
     assert_eq!(
         &page.pixels()[pixel..pixel + 4],
         &color,
         "a large session icon page must not block later server UI uploads"
     );
-    assert_eq!(presentation.textures.static_identity(), static_identity);
+    assert_eq!(
+        presentation.images.textures.static_identity(),
+        static_identity
+    );
 }
 
 #[test]
@@ -242,14 +249,15 @@ fn a_large_icon_set_packs_off_the_frame() {
     );
     install_landed(&mut presentation, &large);
     assert!(Arc::ptr_eq(
-        presentation.session_icons.source.as_ref().unwrap(),
+        presentation.images.session_icons.source.as_ref().unwrap(),
         &large
     ));
     assert_eq!(PACKS.with(std::cell::Cell::get), packs);
-    let page = (presentation.textures.dynamic_start() + ui_engine::pages::SESSION_ICON_PAGE) as u16;
+    let page =
+        (presentation.images.textures.dynamic_start() + ui_engine::pages::SESSION_ICON_PAGE) as u16;
     let expected = pack(&large, page).unwrap();
-    assert_eq!(presentation.session_icons.refs, expected.refs);
-    assert_eq!(presentation.session_icons.page, Some(expected.page));
+    assert_eq!(presentation.images.session_icons.refs, expected.refs);
+    assert_eq!(presentation.images.session_icons.page, Some(expected.page));
 }
 
 #[test]
@@ -279,7 +287,7 @@ fn a_wide_short_hd_icon_packs_on_the_worker() {
     install_landed(&mut presentation, &icons);
     assert_eq!(PACKS.with(std::cell::Cell::get), packs);
     let icon = presentation.item_icon("test:wide_hd", 0).unwrap();
-    let page = &presentation.textures.pages()[usize::from(icon.page)];
+    let page = &presentation.images.textures.pages()[usize::from(icon.page)];
     let side = (width + GUTTER * 2).next_power_of_two();
     assert_eq!(page.dimensions(), [side; 2]);
     assert_eq!(
@@ -292,10 +300,10 @@ fn a_wide_short_hd_icon_packs_on_the_worker() {
     let pixel = ((u32::from(icon.uv[1]) * side + u32::from(icon.uv[0])) * 4) as usize;
     assert_eq!(&page.pixels()[pixel..pixel + 4], &[73; 4]);
     let generation = presentation.session_icon_generation();
-    let textures = Arc::clone(&presentation.textures);
+    let textures = Arc::clone(&presentation.images.textures);
     observe(&mut presentation, Some(&icons));
     assert_eq!(presentation.session_icon_generation(), generation);
-    assert!(Arc::ptr_eq(&presentation.textures, &textures));
+    assert!(Arc::ptr_eq(&presentation.images.textures, &textures));
     assert_eq!(PACKS.with(std::cell::Cell::get), packs);
 }
 
@@ -317,6 +325,7 @@ fn shelf_growth_beyond_the_inline_page_packs_on_the_worker() {
     );
     assert_eq!(
         presentation
+            .images
             .session_icons
             .page
             .as_ref()
@@ -325,7 +334,7 @@ fn shelf_growth_beyond_the_inline_page_packs_on_the_worker() {
         [MIN_PAGE_SIDE * 2; 2]
     );
     assert_eq!(
-        presentation.session_icons.refs["test:variant"].len(),
+        presentation.images.session_icons.refs["test:variant"].len(),
         icons.icons.len()
     );
 }
@@ -343,6 +352,7 @@ fn a_small_icon_still_packs_inline_within_the_allocated_page_limit() {
     assert_eq!(PACKS.with(std::cell::Cell::get), packs + 1);
     assert_eq!(
         presentation
+            .images
             .session_icons
             .page
             .as_ref()

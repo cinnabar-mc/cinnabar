@@ -176,7 +176,7 @@ fn publish_server_camera_facts(
 ) {
     let authority = world
         .as_deref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| (stream.authority(), stream.local_player_runtime_id()));
     let dead = authority
         .and_then(|(authority, local_player)| authority.actor(local_player))

@@ -1,6 +1,7 @@
 //! Spatial queries for retained actor snapshots.
 
 use super::*;
+use crate::timing::Observed;
 use protocol_ids::ActorDataKey;
 
 /// Collision dimensions retain a small positive extent after server scaling.
@@ -109,13 +110,20 @@ impl ActorSnapshot {
         self.hit_boxes_at_pose(self.current_pose())
     }
 
+    /// [`Self::hit_boxes`] marked for picks whose result a server can observe.
+    #[must_use]
+    pub fn pick_hit_boxes(&self) -> Observed<ActorHitBoxes<'_>> {
+        Observed::new(self.hit_boxes())
+    }
+
     /// Interaction boxes with collision feet at `position`. Custom pivots are relative
     /// to the native actor position and are independent of render scale and rotation.
     #[must_use]
-    pub fn hit_boxes_at(&self, mut position: [f32; 3]) -> ActorHitBoxes<'_> {
-        let feet = position;
-        position[1] += self.network_position_offset();
-        self.hit_boxes_with_origin(feet, position)
+    pub fn hit_boxes_at(&self, position: Presented<[f32; 3]>) -> Presented<ActorHitBoxes<'_>> {
+        let feet = position.into_inner();
+        let mut native = feet;
+        native[1] += self.network_position_offset();
+        Presented::new(self.hit_boxes_with_origin(feet, native))
     }
 
     /// Uses the exact native origin retained by a current or predicted actor pose.

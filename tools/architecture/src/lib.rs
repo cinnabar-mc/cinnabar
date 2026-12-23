@@ -4,15 +4,14 @@ use std::{
 };
 
 mod artifacts;
-#[cfg(test)]
 mod completion_plan;
 mod conditions;
 mod contracts;
+mod debt;
 mod dependencies;
 mod identifiers;
 mod input_owner;
 mod markers;
-#[cfg(test)]
 mod material_evidence;
 mod modules;
 mod paths;
@@ -23,6 +22,7 @@ mod reexports;
 mod rust_scope;
 mod sources;
 mod timing;
+mod versioned_data;
 mod workspace_docs;
 
 use dependencies::check_dependencies;
@@ -44,9 +44,22 @@ pub enum ArchitectureError {
         path: PathBuf,
         source: toml::de::Error,
     },
+    #[error("git {command} failed: {message}")]
+    Git { command: String, message: String },
 }
 
+/// Returns every policy violation in the working tree, sorted.
 pub fn check_repository(root: &Path, policy_path: &Path) -> Result<Vec<String>, ArchitectureError> {
+    check_repository_since(root, policy_path, None)
+}
+
+/// Like [`check_repository`], also rejecting structural debt added since the merge base of the
+/// git revision `base` and `HEAD`.
+pub fn check_repository_since(
+    root: &Path,
+    policy_path: &Path,
+    base: Option<&str>,
+) -> Result<Vec<String>, ArchitectureError> {
     let policy_text = read(policy_path)?;
     let policy =
         toml::from_str::<Policy>(&policy_text).map_err(|source| ArchitectureError::Policy {
@@ -85,6 +98,10 @@ pub fn check_repository(root: &Path, policy_path: &Path) -> Result<Vec<String>, 
     check_timing(root, &policy, &files, &mut diagnostics)?;
     input_owner::check_input_owner(root, &policy, &files, &mut diagnostics)?;
     identifiers::check_identifiers(root, &policy, &files, &mut diagnostics)?;
+    completion_plan::check_completion_plan(root, &policy, &mut diagnostics)?;
+    material_evidence::check_material_evidence(root, &policy, &mut diagnostics)?;
+    versioned_data::check_versioned_data(root, &policy, &files, &mut diagnostics)?;
+    debt::check_debt(root, &policy, &files, base, &mut diagnostics)?;
     diagnostics.sort();
     diagnostics.dedup();
     Ok(diagnostics)

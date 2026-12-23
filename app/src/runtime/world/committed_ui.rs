@@ -21,11 +21,10 @@ pub(crate) fn drain_committed_ui_before_authority(
 ) {
     let session = clock.session_generation();
     let ability_stream = client_world
-        .stream
-        .as_ref()
+        .stream()
         .filter(|stream| {
             fatal_error.0.is_none()
-                && client_world.transfer_notice.is_none()
+                && client_world.connection.transfer_notice.is_none()
                 && stream.inventory_committed_through().is_some()
         })
         .map(|stream| stream.biome_tint_identity().stream());
@@ -40,8 +39,7 @@ pub(crate) fn drain_committed_ui_before_authority(
             .synchronize_local_abilities(session, ability_stream);
     }
     let craft_identity = client_world
-        .stream
-        .as_ref()
+        .stream()
         .filter(|_| fatal_error.0.is_none())
         .map(|stream| {
             (
@@ -55,7 +53,7 @@ pub(crate) fn drain_committed_ui_before_authority(
             .bypass_change_detection()
             .synchronize_crafting_frontier(player, session, craft_identity)
     });
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         return;
     };
     let authority = stream.authority();
@@ -148,7 +146,7 @@ pub(crate) fn drain_committed_ui_before_authority(
                 };
                 // Authority may already include actors spawned after this form.
                 let npc_actor = npc_unique_id.and_then(|unique_id| {
-                    let authority = client_world.stream.as_ref().unwrap().authority();
+                    let authority = client_world.stream().unwrap().authority();
                     let snapshot = authority.actor_by_unique_id(unique_id)?;
                     let actor = authority
                         .actor_lifetime(snapshot.runtime_id)
@@ -196,7 +194,7 @@ pub(crate) fn drain_committed_ui_before_authority(
             } => continue,
             CommittedUiEvent::Ui { sequence, event } => {
                 if let protocol::UiEvent::Boss(boss) = &event {
-                    let authority = client_world.stream.as_ref().unwrap().authority();
+                    let authority = client_world.stream().unwrap().authority();
                     let actor_present = authority
                         .actor_by_unique_id(boss.target_entity_id)
                         .is_some();
@@ -235,7 +233,7 @@ pub(crate) fn drain_committed_ui_before_authority(
                     bevy::log::debug!(
                         target: "cinnabar::runtime::world::dimension",
                         sequence,
-                        transfer_active = client_world.dimension_transfer.active(),
+                        transfer_active = client_world.dimension_transfer_active(),
                         "player spawn readiness received"
                     );
                 }
@@ -341,7 +339,7 @@ pub(crate) fn drain_committed_ui_before_authority(
             return;
         }
     }
-    if let Some(stream) = client_world.stream.as_ref() {
+    if let Some(stream) = client_world.stream() {
         let has_actor = |id| stream.authority().actor_by_unique_id(id).is_some();
         if !ui_runtime.boss_bars().retains_all(has_actor) {
             ui_runtime.retain_boss_actors(has_actor);

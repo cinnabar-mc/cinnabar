@@ -3,6 +3,8 @@
 //! Control and world channels retain separate bounded FIFOs. Prepared presentation data is
 //! an opaque generic payload: the session publishes it only at the original bootstrap point.
 
+#![forbid(unsafe_code)]
+
 #[cfg(not(target_arch = "wasm32"))]
 pub mod connection;
 pub mod markers;
@@ -13,10 +15,10 @@ pub use session::experience::ExperienceIngress;
 #[cfg(any(test, feature = "test-support"))]
 pub use session::handle_state::CapturedPackets;
 pub use session::{
-    BatchSendError, CONTROL_EVENT_CAPACITY, NetworkControlEvent, NetworkExecutor,
-    NetworkFailureOrigin, NetworkHandle, PacketSendError, PreparedLogin, PreparedSession,
-    SequencedWorldEvent, SessionRead, SessionTransferTarget, WORLD_EVENT_CAPACITY, WorldIngress,
-    prepare_network, session_failure_display,
+    CONTROL_EVENT_CAPACITY, NetworkControlEvent, NetworkExecutor, NetworkFailureOrigin,
+    NetworkHandle, PacketSendError, PreparedLogin, PreparedSession, SequencedWorldEvent,
+    SessionRead, SessionTransferTarget, WORLD_EVENT_CAPACITY, WorldIngress, prepare_network,
+    session_failure_display,
 };
 
 /// Maximum automatic redirects before the player must request a fresh join.

@@ -159,6 +159,7 @@ fn explicit_disconnect_discards_queued_terminal_events_and_closes_the_old_receiv
     assert!(
         app.world()
             .resource::<ClientWorld>()
+            .connection
             .transfer_notice
             .is_none()
     );
@@ -351,8 +352,8 @@ fn failed_automatic_replacement(
         menu.activate(MenuAction::PauseSettings);
     }
 
-    let client_world = ClientWorld {
-        stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+    let mut client_world =
+        ClientWorld::with_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
             local_player_unique_id: 1,
@@ -360,13 +361,11 @@ fn failed_automatic_replacement(
             world_spawn_position: [0, 64, 0],
             air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
             block_network_ids_are_hashes: false,
-        })),
-        transfer_notice: Some(TransferNotice {
-            host: "transfer.example.net".to_owned(),
-            port: 19132,
-        }),
-        ..ClientWorld::default()
-    };
+        }));
+    client_world.connection.transfer_notice = Some(TransferNotice {
+        host: "transfer.example.net".to_owned(),
+        port: 19132,
+    });
     let mut runtime = UiRuntime::new(old_generation);
     let _ = runtime.open_chat(player_runtime);
     runtime.insert_chat_text("old session draft").unwrap();
@@ -389,7 +388,7 @@ fn failed_automatic_replacement(
         .add_systems(Update, follow_server_transfer);
     app.update();
 
-    assert!(app.world().resource::<ClientWorld>().stream.is_none());
+    assert!(app.world().resource::<ClientWorld>().session.is_none());
     let runtime = app.world().resource::<UiRuntimeResource>();
     assert_ne!(runtime.session_id(), old_generation);
     assert!(!runtime.chat_focused());

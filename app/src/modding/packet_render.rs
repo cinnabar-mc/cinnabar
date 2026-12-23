@@ -404,8 +404,8 @@ pub(super) fn session(gameplay: &super::gameplay::GameplayContext<'_>) -> Drawin
     let Some(stream) = gameplay
         .world
         .as_ref()
-        .filter(|world| !world.dimension_transfer.active())
-        .and_then(|world| world.stream.as_ref())
+        .filter(|world| !world.dimension_transfer_active())
+        .and_then(|world| world.stream())
     else {
         return DrawingSession::default();
     };

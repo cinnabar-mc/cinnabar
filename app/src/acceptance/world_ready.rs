@@ -61,7 +61,7 @@ pub(crate) fn emit_world_ready(
     mut cameras: Query<&mut Transform, With<client_presentation::camera::FlyCamera>>,
 ) {
     let missing_mapping_count = client_world.missing_asset_count();
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         return;
     };
     let stats = stream.stats();

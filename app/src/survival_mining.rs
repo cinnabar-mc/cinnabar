@@ -1,6 +1,6 @@
 //! Reads the picked block and pack-owned destroy facts for ordered attack admission.
 
-use crate::{interaction_authority::observe_block, runtime::world::ClientWorld};
+use crate::{interaction_authority::observe_block, runtime::world::WorldSession};
 use assets::compiled::block_destroy::BlockDestroyFacts;
 use client_world::game_mode_capabilities::GameModeCapabilities;
 use gameplay::{
@@ -54,28 +54,24 @@ pub(crate) fn observe_destroy_target(
     if !observed.in_pick_range(pick.ticked.unwrap_or(observed.ray.origin), observed.reach) {
         return None;
     }
-    let client_world: &ClientWorld = &context.client_world;
+    let session = context.client_world.session.as_ref()?;
     DestroyContext {
-        world: client_world.stream.as_ref()?.authority(),
+        world: session.stream.authority(),
         collisions: &context.collisions,
         player: player_runtime,
-        catalog: client_world,
+        catalog: session,
         effects: context.effects.mining_effects(),
         mode: context.physics.as_ref().map(|physics| physics.mode()),
     }
     .observe(observed)
 }
 
-impl DestroyCatalog for ClientWorld {
+impl DestroyCatalog for WorldSession {
     fn native(&self, runtime_id: u32) -> BlockDestroyFacts {
         self.stream
-            .as_ref()
-            .map_or(BlockDestroyFacts::Unresolved, |stream| {
-                stream
-                    .runtime_assets()
-                    .resolve(stream.network_id_mode(), runtime_id)
-                    .destroy()
-            })
+            .runtime_assets()
+            .resolve(self.stream.network_id_mode(), runtime_id)
+            .destroy()
     }
 
     fn custom_seconds(

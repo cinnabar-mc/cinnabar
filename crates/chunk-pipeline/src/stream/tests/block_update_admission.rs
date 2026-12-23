@@ -25,7 +25,7 @@ fn normalization_breakdown_distinguishes_inactive_and_malformed_world_traffic() 
         air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
         block_network_ids_are_hashes: false,
     });
-    stream.chunk_radius = Some(0);
+    stream.retention.chunk_radius = Some(0);
 
     let batches = stream.snapshot_block_mutation_batches(vec![
         BlockUpdateEvent {

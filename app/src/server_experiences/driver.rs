@@ -195,7 +195,7 @@ fn drive(
     let idle_state = match idle.session.state {
         State::Inert => {
             !(fatal_error.0.is_some()
-                || world.transfer_notice.is_some()
+                || world.connection.transfer_notice.is_some()
                 || network.experience_failed())
         }
         State::Disabled => true,
@@ -229,7 +229,7 @@ fn drive(
         let _ = presentation.mod_ui_mut().set_experience_chrome(None, false);
     }
     if fatal_error.0.is_some()
-        || world.transfer_notice.is_some()
+        || world.connection.transfer_notice.is_some()
         || network.experience_failed()
         || presentation.mod_ui().experience_chrome_failed()
     {

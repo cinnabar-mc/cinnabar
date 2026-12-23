@@ -72,11 +72,11 @@ impl Plugin for ShaderPackInputsPlugin {
                 Update,
                 (
                     publish_frame_inputs
-                        .after(update_atmosphere_frame)
+                        .after_ignore_deferred(update_atmosphere_frame)
                         .after(LocalPlayerFrameSet::Interaction)
                         .run_if(shader_work_pending.and_then(shader_inputs_sampled)),
                     publish_dimension
-                        .after(update_atmosphere_frame)
+                        .after_ignore_deferred(update_atmosphere_frame)
                         .run_if(shader_work_pending.and_then(requested_pack_failed)),
                     publish_actor_ids.run_if(shader_work_pending.and_then(actor_ids_published)),
                     mesh_like_java_for_shader_packs
@@ -167,7 +167,7 @@ fn mesh_like_java_for_shader_packs(
     queue: Option<ResMut<ChunkRenderQueue>>,
 ) {
     let ready = status.as_deref().is_some_and(ShaderPackStatus::is_ready);
-    let Some(stream) = client_world.stream.as_ref() else {
+    let Some(stream) = client_world.stream() else {
         return;
     };
     let wanted = ready.then(|| {
@@ -195,7 +195,7 @@ fn mesh_like_java_for_shader_packs(
     });
     // Borrowed mutably only on a change, so the world is not marked changed every frame.
     if stream.java_meshing() != wanted.as_deref()
-        && let Some(stream) = client_world.stream.as_mut()
+        && let Some(stream) = client_world.stream_mut()
     {
         stream.set_java_meshing(wanted, web_time::Instant::now());
         if let Some(mut queue) = queue {
@@ -308,7 +308,7 @@ fn publish_frame_inputs(
     next.sneaking = sneaking;
     next.sprinting = sprinting;
 
-    if let Some(stream) = client_world.stream.as_ref() {
+    if let Some(stream) = client_world.stream() {
         let camera = cameras.single().ok().copied();
         let camera_position = camera.map(|transform| transform.translation.to_array());
         let eye = physics
@@ -453,7 +453,7 @@ fn publish_actor_ids(
     mut actor_ids: ResMut<ShaderPackActorIds>,
 ) {
     let mut next = ShaderPackActorIds::default();
-    if let (true, Some(stream)) = (ids.is_loaded(), client_world.stream.as_ref()) {
+    if let (true, Some(stream)) = (ids.is_loaded(), client_world.stream()) {
         for entry in frame.rig.manifest.iter() {
             let runtime_id = entry.identity.runtime_id;
             let Some(actor) = stream.authority().actor(runtime_id) else {
@@ -673,13 +673,10 @@ mod tests {
             block_network_ids_are_hashes: false,
         });
         let mut app = App::new();
-        app.insert_resource(ClientWorld {
-            stream: Some(stream),
-            ..Default::default()
-        })
-        .init_resource::<ChunkRenderQueue>()
-        .insert_resource(ShaderPackStatus::Ready("test".into()))
-        .add_systems(Update, mesh_like_java_for_shader_packs);
+        app.insert_resource(ClientWorld::with_stream(stream))
+            .init_resource::<ChunkRenderQueue>()
+            .insert_resource(ShaderPackStatus::Ready("test".into()))
+            .add_systems(Update, mesh_like_java_for_shader_packs);
         let upload = world::SubChunkKey::new(0, 0, 0, 0);
         let removal = world::SubChunkKey { x: 1, ..upload };
         for status in [

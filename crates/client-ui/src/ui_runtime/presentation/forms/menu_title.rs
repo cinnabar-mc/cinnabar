@@ -155,7 +155,7 @@ mod tests {
             let icon = presentation.title_icon(&artwork).unwrap();
             assert_ne!(icon, shipped);
             presentation.sync_server_ui_pages();
-            let page = &presentation.textures.pages()[usize::from(icon.page)];
+            let page = &presentation.images.textures.pages()[usize::from(icon.page)];
             let offset = (usize::from(icon.uv[1]) * page.dimensions()[0] as usize
                 + usize::from(icon.uv[0]))
                 * 4;

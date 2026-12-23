@@ -1,4 +1,7 @@
 //! Engine-independent inventory authority, prediction, crafting and commands.
+
+#![forbid(unsafe_code)]
+
 #[cfg(test)]
 #[global_allocator]
 static ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAllocator;

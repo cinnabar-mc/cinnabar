@@ -80,16 +80,16 @@ impl WorldStream {
             let Ok((key, _)) = split_block_update(event.update) else {
                 continue;
             };
-            let generation = if let Some(dirty) = self.revisions.dirty(key) {
+            let generation = if let Some(dirty) = self.mesh.revisions.dirty(key) {
                 dirty.revision
-            } else if let Some(&generation) = self.applied_mesh_generations.get(&key) {
+            } else if let Some(&generation) = self.mesh.applied_mesh_generations.get(&key) {
                 self.deliver_actor_block_sync(key, generation, event);
                 continue;
             } else {
                 // A no-op still needs a mesh fence when this terrain has never been presented.
                 self.sync_resident(key);
                 self.mark_live_mutation_changed(key, Instant::now(), false);
-                let Some(dirty) = self.revisions.dirty(key) else {
+                let Some(dirty) = self.mesh.revisions.dirty(key) else {
                     continue;
                 };
                 dirty.revision

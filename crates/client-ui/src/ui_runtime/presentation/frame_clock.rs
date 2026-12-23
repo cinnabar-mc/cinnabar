@@ -221,12 +221,12 @@ impl Drop for EngineTime<'_> {
 impl super::UiPresentationRuntime {
     /// Sets the clock screens paint at, for tests that drive screens without a build.
     pub fn set_menu_seconds(&mut self, seconds: f64) {
-        self.clock = FrameClock::at_seconds(seconds);
+        self.time.clock = FrameClock::at_seconds(seconds);
     }
 
     /// The clock screens paint at, in seconds.
     pub fn menu_seconds(&self) -> f64 {
-        self.clock.now_seconds
+        self.time.clock.now_seconds
     }
 }
 

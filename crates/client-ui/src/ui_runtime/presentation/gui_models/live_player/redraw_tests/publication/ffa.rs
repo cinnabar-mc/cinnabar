@@ -107,7 +107,7 @@ impl Fight {
             ]],
             ..Default::default()
         });
-        session.presentation.hud_frame.hand_rig_active = true;
+        session.presentation.hud.hud_frame.hand_rig_active = true;
         session
             .runtime
             .publish_inventory_authority(&mut session.player, protocol::InventoryAuthority::Server);
@@ -161,7 +161,7 @@ impl Fight {
     fn settle(&mut self) {
         test_time::eventually("the FFA HUD settles", || {
             let now = self.session.now + 4;
-            !self.frame(now).built && self.session.presentation.menu_artwork_loader.settled()
+            !self.frame(now).built && self.session.presentation.menu.menu_artwork_loader.settled()
         });
     }
 
@@ -209,8 +209,8 @@ impl Fight {
                 ..Default::default()
             })
         });
-        changed |= session.presentation.hud_frame.locator_view != view;
-        session.presentation.hud_frame.locator_view = view;
+        changed |= session.presentation.hud.hud_frame.locator_view != view;
+        session.presentation.hud.hud_frame.locator_view = view;
 
         let before = session.presentation.frames_built();
         let prepared = session.prepared();
@@ -308,7 +308,13 @@ impl Fight {
             self.doll,
             "only a drawn doll publishes its poses"
         );
-        let shown = self.session.presentation.last_input.clone().unwrap();
+        let shown = self
+            .session
+            .presentation
+            .publication
+            .last_input
+            .clone()
+            .unwrap();
         self.session.assert_matches_full_build(&shown, "a held HUD");
         held
     }

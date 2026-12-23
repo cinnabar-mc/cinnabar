@@ -91,8 +91,7 @@ fn respawn_phase(world: &mut World, sequence: u64, state: u8) {
     let position = [4.5, 2.620_01, 8.5];
     world
         .resource_mut::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             sequence,
@@ -239,8 +238,7 @@ fn riptide_respawn_retires_the_modifier_before_physics_and_blocks_full_completio
         assert!(
             world
                 .resource::<crate::runtime::world::ClientWorld>()
-                .respawn
-                .input_held()
+                .respawn_holds_input()
         );
         assert_eq!(world.resource::<ItemUseRuntime>().active_timing(), None);
         assert_eq!(world.resource::<ItemUseRuntime>().movement_modifier(), None);

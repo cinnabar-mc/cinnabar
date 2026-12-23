@@ -3,8 +3,8 @@
 //! Vanilla item use handles build actions, rearms after air use, and sends use
 //! and release transactions.
 //! Extraction retains the accepted-use timing and transport rollback rules unchanged.
-use crate::{BatchSendError, melee::SwingTracker, mining::FrozenMiningSelection};
-use protocol::{HeldItemRequest, PredictedSlotChange, VerifiedNetworkItemStack};
+use crate::{melee::SwingTracker, mining::FrozenMiningSelection};
+use protocol::{BatchSendError, HeldItemRequest, PredictedSlotChange, VerifiedNetworkItemStack};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 mod admission;
 pub mod classify;

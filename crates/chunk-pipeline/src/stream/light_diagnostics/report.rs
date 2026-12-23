@@ -77,7 +77,7 @@ impl WorldStream {
         ids: &DecodeIds,
     ) {
         let sub_chunk = self.authority.terrain().sub_chunk(key);
-        let air = self.known_air.contains(&key)
+        let air = self.residency.known_air.contains(&key)
             || sub_chunk.as_ref().is_some_and(|s| s.has_no_storages());
         if air {
             let identity = self.light_diagnostics.identities.describe(ids, ids.air);
@@ -152,7 +152,7 @@ impl WorldStream {
         for y in sections.iter().take(MAX_SECTIONS) {
             let key = SubChunkKey::from_chunk(column, *y);
             let source = arrival.and_then(|a| a.sections.get(y));
-            let presence = if self.known_air.contains(&key) {
+            let presence = if self.residency.known_air.contains(&key) {
                 "known-air"
             } else if self.authority.terrain().sub_chunk(key).is_some() {
                 "resident"

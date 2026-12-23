@@ -126,7 +126,7 @@ pub(crate) fn update_precipitation_scene(
     mut picked: Local<Vec<[f32; 3]>>,
 ) {
     let level = frame.rain_level();
-    let stream = client_world.stream.as_ref();
+    let stream = client_world.stream();
     let camera = camera.single().ok();
     let (Some(stream), Some(camera), true) = (
         stream,
@@ -219,7 +219,7 @@ pub(crate) fn update_lightning(
     let had_records = !scene.records.is_empty();
     let records = &mut scene.bypass_change_detection().records;
     records.clear();
-    if let Some(stream) = client_world.stream.as_ref() {
+    if let Some(stream) = client_world.stream() {
         let bolts = stream.authority().lightning_bolts();
         seen.retain(|id| bolts.iter().any(|bolt| bolt.unique_id == *id));
         for bolt in bolts {

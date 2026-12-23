@@ -85,7 +85,7 @@ pub fn sync_touch_controls(
     mode: Option<InputMode>,
     presentation: &mut ResMut<UiPresentationResource>,
 ) {
-    let enabled = if !menu.touch_available {
+    let enabled = if !menu.nav.touch_available {
         Some(false)
     } else {
         mode.map(|mode| mode == InputMode::Touch)
@@ -101,7 +101,7 @@ impl MenuRuntime {
     /// Overrides touch availability for tests.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_touch_available(&mut self, available: bool) {
-        self.touch_available = available;
+        self.nav.touch_available = available;
     }
 }
 

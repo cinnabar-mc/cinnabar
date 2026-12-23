@@ -33,6 +33,11 @@ mod fixture_client {
         pub fn run_crash_monitor() -> i32 {
             unreachable!()
         }
+        /// Leaves the shader cache alone; the fixture never starts wgpu.
+        #[cfg(windows)]
+        pub mod dx12_shaders {
+            pub fn persist_dx12_shaders() {}
+        }
         /// The fixture runs with a console, where failures need no window.
         pub fn show_failure(_: &anyhow::Error) {}
         /// Starts file logging, then reproduces a preparation failure before the client runs.

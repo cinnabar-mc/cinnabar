@@ -7,9 +7,9 @@ use {
 /// Builds a signed-in launcher on the Realms tab listing an owned and a joined Realm.
 fn menu() -> MenuRuntime {
     let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
-    menu.control_auth = Some(AuthState::Authenticated);
+    menu.account.control_auth = Some(AuthState::Authenticated);
     menu.enter(MenuScreen::Social);
-    menu.realms = vec![realm("Mine", 3, false), realm("Joined", 7, true)].into();
+    menu.catalog.realms = vec![realm("Mine", 3, false), realm("Joined", 7, true)].into();
     menu
 }
 
@@ -67,7 +67,8 @@ impl AccountControl for LeaveAccount {
 
 /// The names of the Realms the menu still lists.
 fn names(menu: &MenuRuntime) -> Vec<&str> {
-    menu.realms
+    menu.catalog
+        .realms
         .iter()
         .map(|realm| realm.name.as_str())
         .collect()
@@ -123,11 +124,11 @@ fn realms_focus_matches_enabled_oreui_controls() {
             for pending in [false, true] {
                 let mut menu = menu();
                 if !owned_first {
-                    menu.realms.reverse();
+                    menu.catalog.realms.reverse();
                 }
-                menu.feeds.selected_realm = selected;
+                menu.catalog.feeds.selected_realm = selected;
                 if pending {
-                    menu.realm_leave.pending = Some((1, 7, "Joined".into()));
+                    menu.catalog.realm_leave.pending = Some((1, 7, "Joined".into()));
                 }
                 let (drawn, _) = draw(&menu);
                 assert_eq!(
@@ -140,10 +141,10 @@ fn realms_focus_matches_enabled_oreui_controls() {
     }
 
     let mut menu = menu();
-    menu.realms = vec![realm("Joined", 7, true)].into();
+    menu.catalog.realms = vec![realm("Joined", 7, true)].into();
     for state in ["OPEN", "CLOSED"] {
         for target in [format!("{REALM_ADDRESS_PREFIX}7"), String::new()] {
-            let realm = &mut menu.realms[0];
+            let realm = &mut menu.catalog.realms[0];
             realm.state = state.into();
             realm.target = target;
             let (drawn, _) = draw(&menu);
@@ -172,7 +173,7 @@ fn navigation_selects_a_joined_realm_and_opens_its_leave_confirmation() {
     assert_eq!(menu.focused_action(), Some(MenuAction::LeaveRealmDialog(7)));
     assert!(draw(&menu).0.contains(&MenuAction::LeaveRealmDialog(7)));
     menu.activate_focused();
-    assert_eq!(menu.dialog, Some(MenuDialog::LeaveRealm(7)));
+    assert_eq!(menu.nav.dialog, Some(MenuDialog::LeaveRealm(7)));
 }
 
 #[test]
@@ -181,19 +182,19 @@ fn leaving_needs_a_confirmed_dialog_and_never_offers_an_owned_realm() {
     let mut account = LeaveAccount::default();
     menu.activate(MenuAction::ConfirmLeaveRealm(7));
     menu.activate(MenuAction::LeaveRealmDialog(3));
-    assert_eq!(menu.dialog, None, "an owned Realm cannot be left");
+    assert_eq!(menu.nav.dialog, None, "an owned Realm cannot be left");
     menu.sync_realm_leave(&mut account);
     assert!(account.sent.is_empty(), "leaving must be confirmed first");
 
     menu.activate(MenuAction::LeaveRealmDialog(7));
-    assert_eq!(menu.dialog, Some(MenuDialog::LeaveRealm(7)));
+    assert_eq!(menu.nav.dialog, Some(MenuDialog::LeaveRealm(7)));
     menu.activate(MenuAction::DismissDialog);
     menu.sync_realm_leave(&mut account);
     assert!(account.sent.is_empty(), "cancelling must not leave");
 
     menu.activate(MenuAction::LeaveRealmDialog(7));
     menu.activate(MenuAction::ConfirmLeaveRealm(7));
-    assert_eq!(menu.dialog, None);
+    assert_eq!(menu.nav.dialog, None);
     menu.sync_realm_leave(&mut account);
     assert_eq!(account.sent.len(), 1);
     assert_eq!(account.sent[0].1, 7);
@@ -204,19 +205,19 @@ fn leaving_needs_a_confirmed_dialog_and_never_offers_an_owned_realm() {
 fn a_successful_leave_removes_only_that_realm() {
     let mut menu = menu();
     let mut account = LeaveAccount::default();
-    menu.feeds.selected_realm = Some(1);
+    menu.catalog.feeds.selected_realm = Some(1);
     menu.activate(MenuAction::LeaveRealmDialog(7));
     menu.activate(MenuAction::ConfirmLeaveRealm(7));
     menu.sync_realm_leave(&mut account);
     menu.activate(MenuAction::LeaveRealmDialog(7));
     assert_eq!(
-        menu.dialog, None,
+        menu.nav.dialog, None,
         "a second leave waits for the first outcome"
     );
     account.outcome = Some((account.sent[0].0, Ok(())));
     menu.sync_realm_leave(&mut account);
     assert_eq!(names(&menu), ["Mine"]);
-    assert_eq!(menu.feeds.selected_realm, None);
+    assert_eq!(menu.catalog.feeds.selected_realm, None);
     assert_eq!(menu.view().leaving_realm, None);
 }
 
@@ -230,7 +231,7 @@ fn a_failed_leave_shows_an_oreui_notice_and_allows_a_retry() {
     account.outcome = Some((account.sent[0].0, Err(())));
     menu.sync_realm_leave(&mut account);
     assert_eq!(names(&menu), ["Mine", "Joined"]);
-    assert_eq!(menu.dialog, Some(MenuDialog::Notice));
+    assert_eq!(menu.nav.dialog, Some(MenuDialog::Notice));
     let (actions, texts) = draw(&menu);
     assert!(
         texts
@@ -240,9 +241,9 @@ fn a_failed_leave_shows_an_oreui_notice_and_allows_a_retry() {
     assert_eq!(actions, [MenuAction::DismissDialog]);
     assert_eq!(menu.focus_actions(), actions);
     menu.activate_focused();
-    assert_eq!(menu.dialog, None);
+    assert_eq!(menu.nav.dialog, None);
     menu.activate(MenuAction::LeaveRealmDialog(7));
-    assert_eq!(menu.dialog, Some(MenuDialog::LeaveRealm(7)));
+    assert_eq!(menu.nav.dialog, Some(MenuDialog::LeaveRealm(7)));
 }
 
 #[test]
@@ -257,18 +258,24 @@ fn a_leave_failure_waits_for_the_invitation_flow_to_close() {
         menu.sync_realm_leave(&mut account);
         menu.activate(MenuAction::RealmMembership(Action::Open));
         menu.edit_text("fixture-code");
-        let state = menu.realm_membership.state.as_mut().unwrap();
+        let state = menu.catalog.realm_membership.state.as_mut().unwrap();
         state.stage = stage;
         state.realm = (stage == Stage::Confirm).then(|| realm("Invitation", 11, true));
         let invitation = state.clone();
-        let field = menu.field;
+        let field = menu.text.field;
         let focus = menu.focused_action();
 
         account.outcome = Some((account.sent[0].0, Err(())));
         menu.sync_realm_leave(&mut account);
-        assert_eq!(menu.dialog, None, "the invitation keeps input ownership");
-        assert_eq!(menu.realm_membership.state.as_ref(), Some(&invitation));
-        assert_eq!(menu.field, field);
+        assert_eq!(
+            menu.nav.dialog, None,
+            "the invitation keeps input ownership"
+        );
+        assert_eq!(
+            menu.catalog.realm_membership.state.as_ref(),
+            Some(&invitation)
+        );
+        assert_eq!(menu.text.field, field);
         assert_eq!(menu.focused_action(), focus);
         let (drawn, texts) = draw(&menu);
         assert!(
@@ -284,20 +291,20 @@ fn a_leave_failure_waits_for_the_invitation_flow_to_close() {
         assert!(!texts.iter().any(|text| text.contains("Unable to leave")));
 
         for _ in 0..2 {
-            if menu.realm_membership.state.is_none() {
+            if menu.catalog.realm_membership.state.is_none() {
                 break;
             }
             menu.go_back();
         }
-        assert!(menu.realm_membership.state.is_none());
+        assert!(menu.catalog.realm_membership.state.is_none());
         menu.sync_realm_leave(&mut account);
-        assert_eq!(menu.dialog, Some(MenuDialog::Notice));
+        assert_eq!(menu.nav.dialog, Some(MenuDialog::Notice));
         assert_eq!(draw(&menu).0, [MenuAction::DismissDialog]);
         assert_eq!(menu.focus_actions(), [MenuAction::DismissDialog]);
         menu.activate_focused();
         menu.sync_realm_leave(&mut account);
-        assert_eq!(menu.dialog, None);
-        assert!(menu.realm_membership.state.is_none());
+        assert_eq!(menu.nav.dialog, None);
+        assert!(menu.catalog.realm_membership.state.is_none());
         assert_eq!(names(&menu), ["Mine", "Joined"]);
     }
 }
@@ -312,10 +319,10 @@ fn a_leave_failure_waits_for_an_existing_dialog() {
     menu.activate(MenuAction::OpenExitDialog);
     account.outcome = Some((account.sent[0].0, Err(())));
     menu.sync_realm_leave(&mut account);
-    assert_eq!(menu.dialog, Some(MenuDialog::Exit));
+    assert_eq!(menu.nav.dialog, Some(MenuDialog::Exit));
     menu.activate(MenuAction::DismissDialog);
     menu.sync_realm_leave(&mut account);
-    assert_eq!(menu.dialog, Some(MenuDialog::Notice));
+    assert_eq!(menu.nav.dialog, Some(MenuDialog::Notice));
     assert_eq!(menu.focus_actions(), [MenuAction::DismissDialog]);
 }
 
@@ -329,12 +336,12 @@ fn an_account_change_discards_a_deferred_leave_failure() {
     menu.activate(MenuAction::OpenExitDialog);
     account.outcome = Some((account.sent[0].0, Err(())));
     menu.sync_realm_leave(&mut account);
-    assert_eq!(menu.dialog, Some(MenuDialog::Exit));
+    assert_eq!(menu.nav.dialog, Some(MenuDialog::Exit));
     account.generation += 1;
     menu.sync_realm_leave(&mut account);
     menu.activate(MenuAction::DismissDialog);
     menu.sync_realm_leave(&mut account);
-    assert_eq!(menu.dialog, None);
+    assert_eq!(menu.nav.dialog, None);
 }
 
 #[test]

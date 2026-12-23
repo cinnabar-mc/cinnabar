@@ -21,6 +21,7 @@ use protocol::{ActorStatusKind, ParticleEvent, SpawnParticleEffectEvent};
 use render_scene::{
     ParticleGpuFrame, ParticleSimulation, RainSplashQueue, particle_view, update_particle_frame,
 };
+use session_scope::{SessionScopeExt, SessionScoped};
 
 use super::actors::{
     ActorParticleCommand, ActorParticleFrame, follow_actor_particles, queue_actor_particles,
@@ -69,6 +70,10 @@ mod crack_tests;
 #[path = "drive/fishing_tests.rs"]
 mod fishing_tests;
 
+#[cfg(test)]
+#[path = "drive/worldless_tests.rs"]
+mod worldless_tests;
+
 /// Committed particle triggers and actor status notices waiting for the next frame's drive.
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ParticleInbox {
@@ -81,7 +86,18 @@ pub(crate) struct ParticleInbox {
     status_audio: Vec<ActorStatusNotice>,
 }
 
+impl SessionScoped for ParticleInbox {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 impl ParticleInbox {
+    /// Drops everything queued, including audio's copies.
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
     pub(crate) fn take_status_audio(&mut self) -> Vec<ActorStatusNotice> {
         std::mem::take(&mut self.status_audio)
     }
@@ -134,7 +150,7 @@ pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut Pa
 }
 
 pub(crate) fn configure_particles(app: &mut App) {
-    app.init_resource::<ParticleInbox>()
+    app.init_session_resource::<ParticleInbox>()
         .add_message::<LocalBrushDust>()
         .add_systems(
             Update,
@@ -144,7 +160,8 @@ pub(crate) fn configure_particles(app: &mut App) {
                 .after(client_state::ClientFrameSet::ActorPreparation)
                 // Cosmetic emitters follow the attachments this frame's actor finalization placed.
                 .after(client_state::ClientFrameSet::ActorFinalization)
-                .after(crate::environment::update_seasonal_foliage),
+                // A late session end's restart can wait for the end of the frame.
+                .after_ignore_deferred(crate::environment::update_seasonal_foliage),
         );
 }
 
@@ -674,13 +691,11 @@ fn drive_particles(
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Particles));
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         if system.emitter_count() > 0 {
             system.clear();
         }
-        inbox.events.clear();
-        inbox.notices.clear();
-        inbox.actor_commands.clear();
+        inbox.clear();
         block_cues.clear();
         eating_cues.clear();
         brush_strokes.clear();

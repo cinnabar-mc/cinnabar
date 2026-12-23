@@ -89,89 +89,103 @@ impl WorldStream {
         );
         Self {
             light_diagnostics: light_diagnostics::LightingDiagnostics::new(bootstrap.dimension),
-            mesh_memory: meshing::memory::MeshMemoryBudget::new(authority.runtime_assets()),
+            mesh: MeshWork {
+                mesh_tx,
+                mesh_rx,
+                mesh_memory: meshing::memory::MeshMemoryBudget::new(authority.runtime_assets()),
+                revisions: RevisionTracker::default(),
+                applied_mesh_generations: HashMap::new(),
+                withdrawn_meshes: HashSet::new(),
+                mesh_dependency_masks: HashMap::new(),
+                mesh_jobs: Default::default(),
+                admitted_mesh_jobs: Arc::new(AtomicUsize::new(0)),
+                mesh_cancellations: HashMap::new(),
+                air_removals: BTreeMap::new(),
+                air_removal_cursor: None,
+                air_requeued: BTreeMap::new(),
+                air_requeue_cursor: None,
+                urgent_mesh_in_flight: HashSet::new(),
+                staged_mesh_completions: VecDeque::new(),
+                staged_mesh_bytes: 0,
+                publication_allowance: None,
+                mesh_changes: MeshChangeQueue::default(),
+            },
             authority,
             order: client_world::ingestion::OrderedCommitState::new(first_sequence),
             block_cracks: block_cracks::BlockCracks::default(),
             block_entity_visuals: BlockEntityVisualDiagnostics::default(),
-            classifier: BlockClassifier::new(air_network_id),
-            mesh_render_settings: ::meshing::MeshRenderSettings::default(),
-            surface_rules: Arc::from([]),
-            mesh_render_revision: 0,
-            startup_terrain_announced: true,
-            java_meshing: None,
-            seasonal_foliage: seasonal_foliage::SeasonalFoliage::default(),
-            ingress_dimension: bootstrap.dimension,
-            deferred_ingress: VecDeque::new(),
-            pending_decode: VecDeque::new(),
-            in_flight_decode_jobs: 0,
+            mesh_inputs: MeshInputs {
+                classifier: BlockClassifier::new(air_network_id),
+                mesh_render_settings: ::meshing::MeshRenderSettings::default(),
+                surface_rules: Arc::from([]),
+                mesh_render_revision: 0,
+                java_meshing: None,
+                seasonal_foliage: seasonal_foliage::SeasonalFoliage::default(),
+                biome_records: None,
+            },
+            decode: DecodeQueue {
+                ingress_dimension: bootstrap.dimension,
+                deferred_ingress: VecDeque::new(),
+                pending_decode: VecDeque::new(),
+                in_flight_decode_jobs: 0,
+                decode_tx,
+                decode_rx,
+            },
             predictions: prediction::DeferredPredictions::default(),
-            decode_tx,
-            decode_rx,
-            biome_records: None,
-            mesh_tx,
-            mesh_rx,
             lighting: lighting::Lighting::new(),
             fatal_error: None,
-            revisions: RevisionTracker::default(),
-            applied_mesh_generations: HashMap::new(),
-            withdrawn_meshes: HashSet::new(),
             actor_block_syncs: actor_block_sync::ActorBlockSyncs::default(),
-            mesh_dependency_masks: HashMap::new(),
-            mesh_jobs: Default::default(),
-            view_forward: None,
-            startup_priority: false,
-            dimension_transfer_priority: None,
-            admitted_mesh_jobs: Arc::new(AtomicUsize::new(0)),
-            mesh_cancellations: HashMap::new(),
-            air_removals: BTreeMap::new(),
-            air_removal_cursor: None,
-            air_requeued: BTreeMap::new(),
-            air_requeue_cursor: None,
-            urgent_mesh_in_flight: HashSet::new(),
-            staged_mesh_completions: VecDeque::new(),
-            staged_mesh_bytes: 0,
-            resident: ColumnSubChunkSet::default(),
-            known_air: ColumnSubChunkSet::default(),
-            loaded_columns: BTreeSet::new(),
-            connectivity: crate::culling::ConnectivityGrid::default(),
-            connectivity_generation: 0,
+            priority: ViewPriority {
+                startup_terrain_announced: true,
+                view_forward: None,
+                startup_priority: false,
+                dimension_transfer_priority: None,
+                last_camera_position: [0.0; 3],
+            },
+            residency: Residency {
+                resident: ColumnSubChunkSet::default(),
+                known_air: ColumnSubChunkSet::default(),
+                loaded_columns: BTreeSet::new(),
+                connectivity: crate::culling::ConnectivityGrid::default(),
+                connectivity_generation: 0,
+            },
             requests: Default::default(),
-            unsent_column_deadlines: BTreeMap::new(),
-            poll_deadline: None,
-            #[cfg(test)]
-            urgent_pass_budget: URGENT_PASS_BUDGET,
-            frame_deadline: None,
-            poll_budget: commit_budget::WORLD_POLL_BUDGET,
-            polling: false,
-            poll_heavy_guarantee: false,
-            worker_service_due: false,
-            service_yield: None,
-            between_frames_service: false,
-            service_poll_time: Duration::ZERO,
-            retention_due: false,
-            retention_cursor: None,
-            unmarked_neighbours: BTreeSet::new(),
-            maintenance_items: 0,
-            service_item_max: Duration::ZERO,
-            #[cfg(test)]
-            after_service_item: None,
-            maintenance_guarantee: true,
-            chunk_data_offloaded: false,
-            commit_steps: 0,
-            last_camera_position: [0.0; 3],
-            urgent_work_due: false,
-            publication_allowance: None,
-            mesh_changes: MeshChangeQueue::default(),
+            budget: PollBudget {
+                poll_deadline: None,
+                #[cfg(test)]
+                urgent_pass_budget: URGENT_PASS_BUDGET,
+                frame_deadline: None,
+                poll_budget: commit_budget::WORLD_POLL_BUDGET,
+                polling: false,
+                poll_heavy_guarantee: false,
+                worker_service_due: false,
+                service_yield: None,
+                between_frames_service: false,
+                service_poll_time: Duration::ZERO,
+                maintenance_items: 0,
+                service_item_max: Duration::ZERO,
+                #[cfg(test)]
+                after_service_item: None,
+                maintenance_guarantee: true,
+                chunk_data_offloaded: false,
+                commit_steps: 0,
+                urgent_work_due: false,
+            },
+            retention: Retention {
+                unsent_column_deadlines: BTreeMap::new(),
+                retention_due: false,
+                retention_cursor: None,
+                unmarked_neighbours: BTreeSet::new(),
+                chunk_radius: None,
+                requested_radius: None,
+                last_retention_center: None,
+                last_retention_radius: None,
+                local_player_chunk: None,
+            },
             publisher: cohort::PublisherScope {
                 center: publisher_center,
                 ..Default::default()
             },
-            chunk_radius: None,
-            requested_radius: None,
-            last_retention_center: None,
-            last_retention_radius: None,
-            local_player_chunk: None,
             far_terrain: far_summaries::FarTerrainFeed::default(),
             full_detail: full_detail::FullDetail::default(),
             near_drawn: near_drawn::NearDrawn::default(),
@@ -179,7 +193,7 @@ impl WorldStream {
         }
     }
     pub(super) fn enqueue_decode_job(&mut self, job: DecodeJob) {
-        self.pending_decode.push_back(QueuedDecodeJob {
+        self.decode.pending_decode.push_back(QueuedDecodeJob {
             queued_at: Instant::now(),
             job,
         });
@@ -229,7 +243,7 @@ impl WorldStream {
         LaneContext {
             local_runtime_id: self.authority.local_player_runtime_id(),
             local_unique_id: self.authority.local_player_unique_id(),
-            dimension: self.ingress_dimension,
+            dimension: self.decode.ingress_dimension,
         }
     }
 
@@ -285,7 +299,7 @@ impl WorldStream {
         self.order.validate_sequence(sequence)?;
         let footprint = self.ingress_footprint(&event);
         if let WorldEvent::ChangeDimension(change) = &event {
-            self.ingress_dimension = change.dimension;
+            self.decode.ingress_dimension = change.dimension;
         }
         // Admit against the state the caller's `can_admit` saw: promotion below may commit
         // events whose retained deltas take the light credit this event was promised.
@@ -293,7 +307,8 @@ impl WorldStream {
         if self.defers_preparation(&event, &footprint) {
             self.order
                 .admit_deferred(sequence, footprint, retained_commits)?;
-            self.deferred_ingress
+            self.decode
+                .deferred_ingress
                 .push_back((sequence, event, level_chunk_payload));
             self.promote_deferred_ingress();
             return Ok(());
@@ -334,7 +349,7 @@ impl WorldStream {
             || footprint.barrier
             || matches!(event, WorldEvent::SubChunkReplyAdmission(_));
         ordered_preparation
-            && (!self.deferred_ingress.is_empty()
+            && (!self.decode.deferred_ingress.is_empty()
                 || (footprint.heavy
                     && (self.order.heavy_capacity() == 0
                         || (creates_request(event)
@@ -344,9 +359,9 @@ impl WorldStream {
     /// Prepares deferred terrain in wire order while decode and request capacity allow.
     pub(super) fn promote_deferred_ingress(&mut self) {
         let mut promoted = 0;
-        while let Some((sequence, event, _)) = self.deferred_ingress.front() {
+        while let Some((sequence, event, _)) = self.decode.deferred_ingress.front() {
             if self.service_yield_requested()
-                || (self.polling && promoted != 0 && self.poll_budget_exhausted())
+                || (self.budget.polling && promoted != 0 && self.poll_budget_exhausted())
             {
                 return;
             }
@@ -360,6 +375,7 @@ impl WorldStream {
                 return;
             }
             let (sequence, event, payload) = self
+                .decode
                 .deferred_ingress
                 .pop_front()
                 .expect("the front was inspected");

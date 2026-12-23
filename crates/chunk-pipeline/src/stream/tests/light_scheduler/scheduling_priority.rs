@@ -31,7 +31,7 @@ fn live_mutation_marks_light_and_mesh_work_urgent() {
     stream.mark_live_mutation_changed(key, Instant::now(), true);
 
     assert!(stream.lighting.jobs.pending.values().all(|p| p.urgent));
-    assert!(stream.mesh_jobs.pending.values().all(|p| p.urgent));
+    assert!(stream.mesh.mesh_jobs.pending.values().all(|p| p.urgent));
 }
 
 #[test]
@@ -157,8 +157,8 @@ fn mesh_dispatch_bounds_resident_readiness_scan_and_keeps_window_progressing() {
     let farther_revision = stream.mark_dirty_exact(farther, Instant::now());
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 0);
-    assert!(!stream.mesh_jobs.in_flight.contains_key(&farther));
-    assert!(stream.mesh_jobs.pending.contains_key(&farther));
+    assert!(!stream.mesh.mesh_jobs.in_flight.contains_key(&farther));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&farther));
     for index in 0..MAX_PENDING_SCHEDULER_SCANS_PER_POLL {
         let key = SubChunkKey::new(0, index as i32 * 3, 0, 3);
         stream
@@ -172,7 +172,7 @@ fn mesh_dispatch_bounds_resident_readiness_scan_and_keeps_window_progressing() {
 
     assert_eq!(stream.dispatch_mesh_jobs([16.0, 0.0, 0.0], 1), 1);
     assert_eq!(
-        stream.mesh_jobs.in_flight.get(&farther),
+        stream.mesh.mesh_jobs.in_flight.get(&farther),
         Some(&farther_revision)
     );
 }
@@ -205,11 +205,11 @@ fn exhausted_removal_authority_still_reclassifies_ready_resident_work() {
         .unwrap();
     install_current_light(&mut stream, resident, 0, 0, false);
     stream.mark_dirty_exact(resident, Instant::now());
-    let resident_revision = stream.mesh_jobs.pending[&resident].revision;
+    let resident_revision = stream.mesh.mesh_jobs.pending[&resident].revision;
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     assert_eq!(
-        stream.mesh_jobs.in_flight.get(&resident),
+        stream.mesh.mesh_jobs.in_flight.get(&resident),
         Some(&resident_revision)
     );
 }
@@ -230,13 +230,14 @@ fn mesh_worker_budget_keeps_unscanned_residents_behind_nearer_ready_work() {
     }
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
-    assert!(stream.mesh_jobs.in_flight.contains_key(&keys[0]));
-    stream.mesh_jobs.in_flight.remove(&keys[0]);
+    assert!(stream.mesh.mesh_jobs.in_flight.contains_key(&keys[0]));
+    stream.mesh.mesh_jobs.in_flight.remove(&keys[0]);
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
-    assert!(stream.mesh_jobs.in_flight.contains_key(&keys[1]));
+    assert!(stream.mesh.mesh_jobs.in_flight.contains_key(&keys[1]));
     assert!(
         !stream
+            .mesh
             .mesh_jobs
             .in_flight
             .contains_key(keys.last().unwrap())
@@ -267,7 +268,7 @@ fn runtime_light_metadata_propagates_across_a_known_air_seam() {
         .authority
         .commit_sub_chunk(emitter, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(emitter);
+    stream.residency.resident.insert(emitter);
     stream.mark_changed(emitter, Instant::now());
     complete_one_light(&mut stream, [-8.0, 8.0, 8.0]);
     assert!(stream.light_is_current(emitter));
@@ -356,6 +357,7 @@ fn equivalent_block_light_properties_skip_relighting() {
     assert!(stream.lighting.jobs.pending.is_empty());
     assert!(
         stream
+            .mesh
             .mesh_jobs
             .pending
             .values()
@@ -415,18 +417,18 @@ fn light_column_batch_inherits_any_member_urgency() {
 fn ordinary_mesh_redirty_inherits_in_flight_urgency() {
     let mut stream = lit_stream(0);
     let key = SubChunkKey::new(0, 0, 0, 0);
-    stream.urgent_mesh_in_flight.insert(key);
+    stream.mesh.urgent_mesh_in_flight.insert(key);
 
     stream.mark_dirty_exact(key, Instant::now());
 
-    assert!(stream.mesh_jobs.pending[&key].urgent);
+    assert!(stream.mesh.mesh_jobs.pending[&key].urgent);
 }
 
 #[test]
 fn forced_remesh_inherits_queued_publication_urgency() {
     let mut stream = lit_stream(0);
     let key = SubChunkKey::new(0, 0, 0, 0);
-    stream.mesh_changes.push(WorldMeshChange::Upsert {
+    stream.mesh.mesh_changes.push(WorldMeshChange::Upsert {
         output_permit: None,
         key,
         mesh: ChunkMesh::default(),
@@ -440,7 +442,7 @@ fn forced_remesh_inherits_queued_publication_urgency() {
 
     stream.mark_forced_dirty_exact(key, Instant::now());
 
-    assert!(stream.mesh_jobs.pending[&key].urgent);
+    assert!(stream.mesh.mesh_jobs.pending[&key].urgent);
 }
 
 #[test]

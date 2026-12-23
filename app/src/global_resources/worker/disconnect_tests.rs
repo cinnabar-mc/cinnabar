@@ -71,7 +71,7 @@ fn queued_import_requests_finish_when_library_initialization_fails() {
                 Phase::Result
             }
         );
-        assert!(!menu.global_resources.busy);
+        assert!(!menu.content.global_resources.busy);
         if action == ImportAction::Begin {
             assert!(
                 menu.view()
@@ -167,11 +167,19 @@ fn worker_loss_reports_pending_pack_save_failure_without_overwriting_preferences
 fn unchanged_snapshots_retain_their_identity_before_and_after_worker_loss() {
     let (mut app, _incoming, outgoing) = fixture();
     app.update();
-    let initial = Arc::clone(&app.world().resource::<MenuRuntime>().global_resources);
+    let initial = Arc::clone(
+        &app.world()
+            .resource::<MenuRuntime>()
+            .content
+            .global_resources,
+    );
     app.update();
     assert!(Arc::ptr_eq(
         &initial,
-        &app.world().resource::<MenuRuntime>().global_resources
+        &app.world()
+            .resource::<MenuRuntime>()
+            .content
+            .global_resources
     ));
 
     outgoing
@@ -183,19 +191,32 @@ fn unchanged_snapshots_retain_their_identity_before_and_after_worker_loss() {
         }))
         .unwrap();
     app.update();
-    let busy = Arc::clone(&app.world().resource::<MenuRuntime>().global_resources);
+    let busy = Arc::clone(
+        &app.world()
+            .resource::<MenuRuntime>()
+            .content
+            .global_resources,
+    );
     assert_eq!(initial.revision, busy.revision);
     assert_ne!(initial.selected, busy.selected);
     assert!(!Arc::ptr_eq(&initial, &busy));
     drop(outgoing);
     app.update();
-    let stopped = Arc::clone(&app.world().resource::<MenuRuntime>().global_resources);
+    let stopped = Arc::clone(
+        &app.world()
+            .resource::<MenuRuntime>()
+            .content
+            .global_resources,
+    );
     assert!(!stopped.busy);
     assert!(busy.busy, "existing readers keep their immutable snapshot");
     assert!(!Arc::ptr_eq(&busy, &stopped));
     app.update();
     assert!(Arc::ptr_eq(
         &stopped,
-        &app.world().resource::<MenuRuntime>().global_resources
+        &app.world()
+            .resource::<MenuRuntime>()
+            .content
+            .global_resources
     ));
 }

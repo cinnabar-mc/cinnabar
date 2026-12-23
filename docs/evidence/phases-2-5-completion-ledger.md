@@ -766,10 +766,11 @@ choice falls back to Auto without that API. If the same choice previously crashe
 rejected it, startup tries Auto first and retries the saved choice only if Auto fails. Without
 an alternative, startup tries the saved choice directly. A successful fallback shows a menu
 notice naming both APIs and the reason for the switch. `WGPU_BACKEND` stays strict. The startup log
-states the requested API, the API in use and why. Android opens GLES only when Vulkan finds no
-usable device, and Auto there also skips an API whose driver rejected the first window. Each API is enumerated under its own sentinel before eligible adapters are
+states the requested API, the API in use, why, and each adapter a driver rule made Auto skip or use as a last resort.
+Android opens GLES only when Vulkan finds no usable device, and Auto there also skips an API whose driver rejected the first window. Each API is enumerated under its own sentinel before eligible adapters are
 ranked by power preference, device type and platform backend order (Windows: DX12, then Vulkan, for every GPU vendor), with unclassified hardware
-ahead of software. Device failures advance through all candidates;
+ahead of software. Auto ranks hardware with a blocklisted driver behind other hardware and ahead of
+software. Device failures advance through all candidates;
 named GPU selection restricts every API. Exclusions are keyed only by backend and reset on a
 client version change or selecting Auto, including choosing it again; an explicit selection keeps
 them for its Auto fallback. Exhausted candidates permit one retry

@@ -79,7 +79,7 @@ impl SessionController {
 /// instead: it selects the target over `connect.v1` and the session dials it.
 pub(super) fn attempt_connect(
     menu: &mut MenuRuntime,
-    session: &mut SessionResources<'_>,
+    session: &mut SessionResources<'_, '_>,
     cache: &BlobCache,
     intent: JoinIntent,
 ) {
@@ -126,7 +126,7 @@ pub(super) fn attempt_connect(
 }
 
 /// Starts dialing only after enabled grants and the launcher's cache mode agree.
-fn provision_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_>) {
+fn provision_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_, '_>) {
     let Some((intent, destination)) = session.controller.slot.take_admitting() else {
         return;
     };
@@ -175,7 +175,7 @@ fn provision_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_>) {
 }
 
 /// Captures the connection cache mode once enabled mods have finished admission.
-fn prepare_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_>, cache: &BlobCache) {
+fn prepare_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_, '_>, cache: &BlobCache) {
     if !session.controller.slot.is_admitting()
         || session
             .mod_registration
@@ -200,9 +200,8 @@ fn prepare_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_>, cach
 /// Advances the pending join without blocking: starts its network session
 /// once the endpoint is ready, or fails it back to the menu.
 pub(super) fn poll_join(
-    commands: &mut Commands,
     menu: &mut MenuRuntime,
-    session: &mut SessionResources<'_>,
+    session: &mut SessionResources<'_, '_>,
     cache: &BlobCache,
 ) {
     // The join must capture admitted mods, including on a cold cache or a transfer.
@@ -264,7 +263,8 @@ pub(super) fn poll_join(
             let mut login_settings = login_settings(menu, session.input.as_deref());
             login_settings.server_address = server_address;
             let started = start_network(
-                commands,
+                // The queue that ended the replaced session, so its restart runs before this start.
+                &mut session.state.commands,
                 menu,
                 controller.generation,
                 &controller.blob_cache,

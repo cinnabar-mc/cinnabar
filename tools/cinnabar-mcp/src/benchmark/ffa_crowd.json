@@ -1,0 +1,14 @@
+{
+  "players": 48,
+  "center": [-100, 63, 40],
+  "park": [-120.5, 64, 41.5],
+  "route": {
+    "name": "ffa_crowd",
+    "start": [-112, 68, 22],
+    "end": [-88, 68, 22],
+    "yaw": 0,
+    "pitch": 12,
+    "vertical_fov": 70,
+    "speed": 2
+  }
+}

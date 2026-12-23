@@ -6,7 +6,7 @@ use client_runtime::network::NetworkHandle;
 #[cfg(feature = "acceptance")]
 use {
     crate::runtime::movement_evidence::MovementEvidenceEmitter,
-    acceptance::movement_evidence::MovementEvidenceEventKind, bevy::prelude::Vec3,
+    acceptance::movement_evidence::MovementEvidenceEventKind,
 };
 #[cfg(feature = "acceptance")]
 use {acceptance::model_witness::ModelWitnessFileSource, diagnostics::write_stdout_marker};
@@ -41,6 +41,8 @@ pub(crate) use control_apply::{MovePlayerRotation, apply_committed_aim, apply_co
 use std::sync::Arc;
 
 use assets::{RuntimeAssets, RuntimeEntityAssets};
+#[cfg(feature = "acceptance")]
+use bevy::prelude::Vec3;
 use bevy::{
     ecs::system::SystemParam,
     log::info,
@@ -99,15 +101,35 @@ pub(crate) struct TransferNotice {
 
 #[derive(Resource)]
 pub(crate) struct ClientWorld {
-    pub(crate) stream: Option<WorldStream>,
-    pub(crate) movement_colliders: crate::movement::MovementColliderCache,
-    pub(crate) block_rays: crate::block_ray_cache::BlockRayCache,
+    // Process lifetime.
     pub(crate) runtime_assets: Arc<RuntimeAssets>,
     pub(crate) entity_assets: Option<Arc<RuntimeEntityAssets>>,
-    /// The session's server-pack entities, layered over `entity_assets`.
-    pub(crate) pack_entities: Option<Arc<assets::SessionEntityPack>>,
     /// Worker-computed terrain inputs; a change summarises resident columns for far terrain again.
     pub(crate) terrain_resource_identity: [u8; 32],
+    /// What the current connection reported, which can exist before its world.
+    pub(crate) connection: ConnectionFacts,
+    /// The world the server sent; absent in the menu, while joining, and between frames while
+    /// the world service holds it.
+    pub(crate) session: Option<WorldSession>,
+}
+
+/// Facts that can be written without a world and still end with the connection.
+#[derive(Default)]
+pub(crate) struct ConnectionFacts {
+    pub(crate) transfer_notice: Option<TransferNotice>,
+    pub(crate) decode_errors: u64,
+    pub(crate) blob_cache_enabled: bool,
+    pub(crate) blob_cache: BlobCacheStats,
+    /// Pack entities layered over `entity_assets`. A reload also publishes the player's own packs
+    /// here in the menu, where the player preview wears them without a world.
+    pub(crate) pack_entities: Option<Arc<assets::SessionEntityPack>>,
+}
+
+/// One server world and everything derived from it; dropping it is its teardown.
+pub(crate) struct WorldSession {
+    pub(crate) stream: WorldStream,
+    pub(crate) movement_colliders: crate::movement::MovementColliderCache,
+    pub(crate) block_rays: crate::block_ray_cache::BlockRayCache,
     /// Worker-built pack pages, reused only while their base artwork and pack remain current.
     pub(crate) prepared_actor_artwork:
         Option<Arc<client_presentation::prepared_actor_artwork::PreparedActorArtwork>>,
@@ -122,12 +144,36 @@ pub(crate) struct ClientWorld {
     pub(crate) pending_surface_spawn: Option<[i32; 2]>,
     pub(crate) dimension_transfer: client_world::DimensionTransfer,
     pub(crate) respawn: gameplay::respawn::RespawnLifecycle,
-    pub(crate) transfer_notice: Option<TransferNotice>,
-    pub(crate) network_decode_errors: u64,
-    pub(crate) client_blob_cache_enabled: bool,
-    pub(crate) client_blob_cache: BlobCacheStats,
     /// StartGame's hashed world identity, absent when no level ID was supplied.
     pub(crate) level_identity: Option<u64>,
+}
+
+/// Lets the between-frames service poll the stream while it holds the whole session.
+impl AsMut<WorldStream> for WorldSession {
+    fn as_mut(&mut self) -> &mut WorldStream {
+        &mut self.stream
+    }
+}
+
+#[cfg(test)]
+impl WorldSession {
+    /// A session holding `stream` and no pack or StartGame facts.
+    pub(crate) fn new(stream: WorldStream) -> Self {
+        Self {
+            stream,
+            movement_colliders: Default::default(),
+            block_rays: Default::default(),
+            prepared_actor_artwork: None,
+            session_items: None,
+            mining_filters: Arc::default(),
+            digger_filters: Arc::default(),
+            pending_digger_registry: None,
+            pending_surface_spawn: None,
+            dimension_transfer: Default::default(),
+            respawn: Default::default(),
+            level_identity: None,
+        }
+    }
 }
 
 impl Default for ClientWorld {
@@ -139,26 +185,11 @@ impl Default for ClientWorld {
 impl ClientWorld {
     pub(crate) fn new(runtime_assets: Arc<RuntimeAssets>) -> Self {
         Self {
-            stream: None,
-            movement_colliders: Default::default(),
-            block_rays: Default::default(),
             runtime_assets,
             entity_assets: None,
-            pack_entities: None,
             terrain_resource_identity: [0; 32],
-            prepared_actor_artwork: None,
-            session_items: None,
-            mining_filters: Arc::default(),
-            digger_filters: Arc::default(),
-            pending_digger_registry: None,
-            pending_surface_spawn: None,
-            dimension_transfer: Default::default(),
-            respawn: Default::default(),
-            transfer_notice: None,
-            network_decode_errors: 0,
-            client_blob_cache_enabled: false,
-            client_blob_cache: BlobCacheStats::default(),
-            level_identity: None,
+            connection: ConnectionFacts::default(),
+            session: None,
         }
     }
 
@@ -172,13 +203,69 @@ impl ClientWorld {
         }
     }
 
+    /// Ends the connection and hands back its world for release off the frame.
+    #[must_use = "a world is freed off the frame"]
+    pub(crate) fn end_session(&mut self) -> Option<WorldSession> {
+        // Exhaustive, so a new field does not compile until its lifetime is chosen here.
+        let Self {
+            runtime_assets: _,
+            entity_assets: _,
+            terrain_resource_identity: _,
+            connection,
+            session,
+        } = self;
+        *connection = ConnectionFacts::default();
+        session.take()
+    }
+
+    pub(crate) fn stream(&self) -> Option<&WorldStream> {
+        self.session.as_ref().map(|session| &session.stream)
+    }
+
+    pub(crate) fn stream_mut(&mut self) -> Option<&mut WorldStream> {
+        self.session.as_mut().map(|session| &mut session.stream)
+    }
+
+    /// Whether the world is still changing dimension.
+    pub(crate) fn dimension_transfer_active(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.dimension_transfer.active())
+    }
+
+    /// Whether a death or respawn withholds gameplay input.
+    pub(crate) fn respawn_holds_input(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.respawn.input_held())
+    }
+
     /// Unmapped block lookups on the assets the current session meshes with,
     /// which carry any server block overlay.
     pub(crate) fn missing_asset_count(&self) -> u64 {
-        self.stream
-            .as_ref()
+        self.stream()
             .map_or(&self.runtime_assets, |stream| stream.runtime_assets())
             .missing_count()
+    }
+}
+
+#[cfg(test)]
+impl ClientWorld {
+    /// A world playing `stream` over diagnostic assets.
+    pub(crate) fn with_stream(stream: WorldStream) -> Self {
+        Self {
+            session: Some(WorldSession::new(stream)),
+            ..Self::default()
+        }
+    }
+
+    /// Replaces any session with a fresh one around `stream`.
+    pub(crate) fn set_stream(&mut self, stream: WorldStream) {
+        self.session = Some(WorldSession::new(stream));
+    }
+
+    pub(crate) fn session_mut(&mut self) -> &mut WorldSession {
+        self.session.as_mut().expect("the test world has a session")
     }
 }
 
@@ -332,15 +419,15 @@ pub(crate) fn reconcile_world_stream_before_physics(
         time,
         ..
     } = state;
-    let ClientWorld {
+    let Some(WorldSession {
         stream,
         movement_colliders,
         pending_surface_spawn,
         dimension_transfer,
         respawn,
         ..
-    } = &mut *client_world;
-    let Some(stream) = stream.as_mut() else {
+    }) = client_world.session.as_mut()
+    else {
         *frame_poll = WorldStreamFramePoll::default();
         local_frame.reset(LocalPlayerFrameReset::Session);
         interaction.invalidate();
@@ -487,12 +574,12 @@ pub(crate) fn reconcile_world_stream_before_physics(
                     movement.set_control_fence_pending(network.has_pending_latency_reply());
                     gameplay::movement::trace_server_control(&movement, &local_physics, &control)
                 }
-                Err(client_session::BatchSendError::Full) => {
+                Err(protocol::BatchSendError::Full) => {
                     movement.set_control_fence_pending(true);
                     stream.restore_committed_controls(std::iter::once(control).chain(controls));
                     return;
                 }
-                Err(client_session::BatchSendError::Closed) => return,
+                Err(protocol::BatchSendError::Closed) => return,
             }
             continue;
         }

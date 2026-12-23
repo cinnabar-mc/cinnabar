@@ -14,8 +14,7 @@ pub(super) struct SubChunkRequests {
     pub(super) deadlines: BTreeSet<(Instant, SubChunkKey)>,
     pub(super) correlated_attempts: ColumnRecords<SubChunkKey, CorrelatedSubChunkAttempts>,
     pub(super) admitted_replies: ColumnRecords<SubChunkKey, u8>,
-    pub(super) deferred_retries: ColumnQueue<SubChunkKey>,
-    pub(super) deferred_retry_set: HashSet<SubChunkKey>,
+    pub(super) deferred_retries: ColumnQueue<PendingSubChunkRequest>,
     pub(super) deferred_recovery: ColumnQueue<PendingSubChunkRequest>,
     pub(super) recoveries: BTreeMap<ChunkKey, BTreeMap<i32, SubChunkRecovery>>,
     /// The last recovery column visited, so spent polls resume past it.
@@ -82,22 +81,47 @@ impl SubChunkRequests {
         }
         true
     }
+    /// Returns the demand that owns an expected slot.
+    pub(super) fn demand(&self, key: SubChunkKey) -> Option<u64> {
+        self.requested
+            .get(&key.chunk())?
+            .get(&key.y)
+            .map(|pending| pending.demand)
+    }
+    /// Tests the demand generation as well as its coordinates after retirement or reuse.
+    pub(super) fn matches_demand(&self, key: SubChunkKey, demand: u64) -> bool {
+        self.demand(key) == Some(demand)
+    }
+    /// Whether any height of the intent still belongs to its demand.
+    pub(super) fn is_live(&self, request: &PendingSubChunkRequest) -> bool {
+        request
+            .keys()
+            .any(|key| self.matches_demand(key, request.demand))
+    }
+    /// Whether an unsent intent will already ask for the slot under its current demand.
     pub(super) fn retry_is_queued(&self, key: SubChunkKey) -> bool {
-        self.deferred_retry_set.contains(&key)
-            || self.queue.ready_requests().any(|request| {
-                request.chunk == key.chunk()
-                    && request.base_sub_chunk_y == key.y
-                    && request.count == 1
+        let Some(demand) = self.demand(key) else {
+            return false;
+        };
+        self.queue.is_queued(key, demand)
+            || self
+                .deferred_retries
+                .column(key.chunk())
+                .any(|request| request.demand == demand && request.contains(key.y))
+    }
+    /// Adds a height to its demand's unsent retry, outbound first; false when none is waiting.
+    pub(super) fn merge_retry(&mut self, key: SubChunkKey, demand: u64) -> bool {
+        self.queue.merge_retry(key, demand)
+            || self.deferred_retries.update_column(key.chunk(), |request| {
+                request.demand == demand && request.insert(key.y)
             })
     }
+    /// Disarms a slot's deadline and drops its height from every unsent intent.
     pub(super) fn cancel_retry(&mut self, key: SubChunkKey) {
         self.disarm_deadline(key);
-        if self.deferred_retry_set.remove(&key) {
-            self.deferred_retries.retain(|pending| *pending != key);
-        }
-        self.queue.cancel_ready(|request| {
-            request.chunk == key.chunk() && request.base_sub_chunk_y == key.y && request.count == 1
-        });
+        self.deferred_retries
+            .retain_column(key.chunk(), |request| request.remove(key.y));
+        self.queue.cancel_height(key);
     }
     pub(super) fn disarm_deadline(&mut self, key: SubChunkKey) {
         let deadline = self
@@ -123,9 +147,7 @@ impl SubChunkRequests {
         }
         self.queue.cancel_columns(chunks);
         for &chunk in chunks {
-            for key in self.deferred_retries.remove_column(chunk) {
-                self.deferred_retry_set.remove(&key);
-            }
+            self.deferred_retries.remove_column(chunk);
             self.deferred_recovery.remove_column(chunk);
             self.correlated_attempts.remove_column(chunk);
             self.admitted_replies.remove_column(chunk);
@@ -142,20 +164,10 @@ impl SubChunkRequests {
             + self.correlated_attempts.take_cleanup_visits()
             + self.admitted_replies.take_cleanup_visits()
     }
+    /// Counts waiting retry and recovery intents, each covering one column's heights.
     pub(super) fn queued_retry_count(&self) -> usize {
-        let outbound = self
-            .queue
-            .ready_requests()
-            .filter(|request| {
-                request.count == 1
-                    && self
-                        .requested
-                        .get(&request.chunk)
-                        .and_then(|column| column.get(&request.base_sub_chunk_y))
-                        .is_some_and(|pending| pending.retry_attempts != 0)
-            })
-            .count();
-        outbound
+        self.queue
+            .retry_count()
             .saturating_add(self.deferred_retries.len())
             .saturating_add(self.deferred_recovery.len())
     }
@@ -231,9 +243,9 @@ impl WorldStream {
             if self.requests.collision_failures.contains(&key) {
                 return;
             }
-            self.loaded_columns.insert(key);
+            self.residency.loaded_columns.insert(key);
             if self.authority.mark_chunk_loaded(key).is_err() {
-                self.loaded_columns.remove(&key);
+                self.residency.loaded_columns.remove(&key);
                 self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
             } else {
                 self.note_far_column_complete(key);
@@ -248,7 +260,7 @@ impl WorldStream {
                     .publication_stages
                     .requests_constructed
                     .saturating_add(1);
-                if !self.place_outbound_request(sequence, request, false) {
+                if !self.place_outbound_request(sequence, request) {
                     self.record_normalization_error(
                         NormalizationErrorReason::OutboundRequestPlacementFailure,
                     );
@@ -266,9 +278,9 @@ impl WorldStream {
                     })
                     .collect::<PendingSubChunkColumn>();
                 if expected.is_empty() {
-                    self.loaded_columns.insert(key);
+                    self.residency.loaded_columns.insert(key);
                     if self.authority.mark_chunk_loaded(key).is_err() {
-                        self.loaded_columns.remove(&key);
+                        self.residency.loaded_columns.remove(&key);
                         self.record_normalization_error(
                             NormalizationErrorReason::BlockMutationFailure,
                         );
@@ -313,82 +325,47 @@ impl WorldStream {
             }
         }
 
-        let mut ranges: Vec<(i32, i32)> = Vec::new();
-        let mut start: Option<i32> = None;
-        let mut previous: Option<i32> = None;
+        let mut requests: Vec<PendingSubChunkRequest> = Vec::new();
         for y in missing {
-            match (start, previous) {
-                (Some(start_y), Some(previous_y)) if y == previous_y.saturating_add(1) => {
-                    start = Some(start_y);
-                    previous = Some(y);
-                }
-                (Some(start_y), Some(previous_y)) => {
-                    ranges.push((start_y, previous_y));
-                    start = Some(y);
-                    previous = Some(y);
-                }
-                _ => {
-                    start = Some(y);
-                    previous = Some(y);
-                }
-            }
-        }
-        if let (Some(start_y), Some(previous_y)) = (start, previous) {
-            ranges.push((start_y, previous_y));
-        }
-
-        let mut requests = Vec::with_capacity(ranges.len());
-        for (base_y, end_y) in ranges {
-            let count = end_y
-                .checked_sub(base_y)
-                .and_then(|distance| usize::try_from(distance).ok())
-                .and_then(|distance| distance.checked_add(1))
-                .unwrap_or(0);
-            if count == 0 {
+            if requests.last_mut().is_some_and(|request| request.insert(y)) {
                 continue;
             }
             let demand = self.requests.allocate_identity();
-            let Some(request) = PendingSubChunkRequest::new(key, base_y, count, demand) else {
-                self.record_normalization_error(NormalizationErrorReason::RequestEncodingFailure);
-                continue;
-            };
+            requests.push(
+                PendingSubChunkRequest::new(key, y, 1, demand)
+                    .expect("one missing slot is a valid range"),
+            );
+        }
+
+        if !requests.is_empty() {
             self.stats.publication_stages.requests_constructed = self
                 .stats
                 .publication_stages
                 .requests_constructed
-                .saturating_add(1);
-            requests.push((base_y, count, request));
-        }
-
-        if !requests.is_empty() {
+                .saturating_add(requests.len() as u64);
             let expected = self.requests.requested.entry(key).or_default();
-            for (base_y, count, request) in &requests {
-                for offset in 0..*count {
-                    expected
-                        .entry(base_y.saturating_add(i32::try_from(offset).unwrap_or(i32::MAX)))
-                        .or_insert(PendingSubChunk {
-                            demand: request.demand,
-                            ..Default::default()
-                        });
+            for request in &requests {
+                for sub_chunk in request.keys() {
+                    expected.entry(sub_chunk.y).or_insert(PendingSubChunk {
+                        demand: request.demand,
+                        ..Default::default()
+                    });
                 }
             }
         }
 
         let mut reservation = sequence;
-        for (_, _, request) in requests {
-            match reservation {
-                Some(sequence) if self.requests.queue.has_reservation(sequence) => {
-                    let placed = self.requests.queue.replace_reservation(sequence, request);
-                    debug_assert!(placed);
-                    reservation = None;
-                }
-                _ if self.requests.queue.len() >= OUTBOUND_REQUEST_CAPACITY => {
-                    self.requests.deferred_recovery.push_back(request);
-                }
-                _ => {
-                    self.requests.queue.push_ready(request, false);
-                    reservation = None;
-                }
+        for request in requests {
+            if reservation
+                .take()
+                .is_some_and(|sequence| self.requests.queue.replace_reservation(sequence, request))
+            {
+                continue;
+            }
+            if self.requests.queue.len() >= OUTBOUND_REQUEST_CAPACITY {
+                self.requests.deferred_recovery.push_back(request);
+            } else {
+                self.requests.queue.push_ready(request, false);
             }
         }
         if let Some(sequence) = reservation {
@@ -400,7 +377,6 @@ impl WorldStream {
         &mut self,
         sequence: Option<u64>,
         request: PendingSubChunkRequest,
-        retry: bool,
     ) -> bool {
         if let Some(sequence) = sequence {
             return self.requests.queue.replace_reservation(sequence, request);
@@ -408,7 +384,7 @@ impl WorldStream {
         if self.requests.queue.len() >= OUTBOUND_REQUEST_CAPACITY {
             return false;
         }
-        self.requests.queue.push_ready(request, retry);
+        self.requests.queue.push_ready(request, false);
         true
     }
     pub(super) fn cancel_request_reservation(&mut self, sequence: u64) {
@@ -422,12 +398,7 @@ mod cleanup_tests {
 
     /// Builds one valid request identity for the populated retirement fixture.
     fn request(chunk: ChunkKey) -> PendingSubChunkRequest {
-        PendingSubChunkRequest {
-            demand: 0,
-            chunk,
-            base_sub_chunk_y: 0,
-            count: 1,
-        }
+        PendingSubChunkRequest::new(chunk, 0, 1, 0).unwrap()
     }
 
     /// A disjoint populated retirement visits only records owned by each retired column.
@@ -469,9 +440,7 @@ mod cleanup_tests {
         }
         for x in 0..OUTBOUND_REQUEST_CAPACITY as i32 {
             let column = ChunkKey::new(0, x, 0);
-            let key = SubChunkKey::from_chunk(column, 0);
-            requests.deferred_retries.push_back(key);
-            requests.deferred_retry_set.insert(key);
+            requests.deferred_retries.push_back(request(column));
             requests.queue.push_ready(request(column), true);
         }
         let survivor = ChunkKey::new(1, 0, 0);
@@ -488,7 +457,6 @@ mod cleanup_tests {
         assert!(requests.deadlines.is_empty());
         assert!(requests.recoveries.is_empty());
         assert!(requests.deferred_retries.is_empty());
-        assert!(requests.deferred_retry_set.is_empty());
         assert!(requests.deferred_recovery.is_empty());
         assert_eq!(requests.correlated_attempts.len(), 0);
         assert_eq!(requests.admitted_replies.len(), 0);

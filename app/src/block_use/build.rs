@@ -61,7 +61,7 @@ fn prepare(
     let mut observed = attempt.observed.clone();
     let state = &attempt.state;
     let tick = state.tick.saturating_add(1);
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     let server_selection = observed.selection.clone();
     let inventory_revision = context
         .ui
@@ -192,7 +192,7 @@ pub(crate) fn advance(
     let due = attempt.due;
     let clock = attempt.clock;
     let tick = state.tick.saturating_add(1);
-    let Some(stream) = context.client_world.stream.as_ref() else {
+    let Some(stream) = context.client_world.stream() else {
         return false;
     };
     if trigger == ItemUseTrigger::SimulationTick && !resolved.repeats_while_held {
@@ -255,7 +255,7 @@ pub(crate) fn advance(
         runtime.refuse_transport(
             tick,
             resolved.outcome,
-            matches!(result, Some(Err(client_session::BatchSendError::Full))),
+            matches!(result, Some(Err(protocol::BatchSendError::Full))),
         );
         before_swing.defer_unadmitted_attempt(swings);
         *swings = before_swing;
@@ -308,7 +308,7 @@ pub(crate) fn advance(
     // Vanilla voices placement only from the server's level sound event, never locally.
     // Java re-equips the held item after each placement.
     if resolved.outcome == LocalUse::Place
-        && let Some(stream) = context.client_world.stream.as_mut()
+        && let Some(stream) = context.client_world.stream_mut()
     {
         stream.reset_local_java_equip();
     }
@@ -316,7 +316,7 @@ pub(crate) fn advance(
     if let (true, Some(cells), Some(stream)) = (
         sent,
         resolved.cells.as_ref(),
-        context.client_world.stream.as_mut(),
+        context.client_world.stream_mut(),
     ) {
         let applied = stream.predict_blocks(cells);
         if applied {

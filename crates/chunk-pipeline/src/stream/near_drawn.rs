@@ -26,14 +26,18 @@ impl WorldStream {
                 self.authority.actor_session_id(),
                 self.form_dimension_epoch(),
             ),
-            self.resident.membership_revision(),
-            self.known_air.membership_revision(),
+            self.residency.resident.membership_revision(),
+            self.residency.known_air.membership_revision(),
         )
     }
 
     /// Sections whose latest publication receipts may still be used by this stream.
     pub fn terrain_publication_sections(&self) -> impl Iterator<Item = SubChunkKey> + '_ {
-        self.resident.iter().chain(self.known_air.iter()).copied()
+        self.residency
+            .resident
+            .iter()
+            .chain(self.residency.known_air.iter())
+            .copied()
     }
 
     /// Consumes changed columns, including empty deletions, or bootstraps a new consumer.
@@ -45,14 +49,14 @@ impl WorldStream {
         bool,
         impl Iterator<Item = (ChunkKey, Vec<SubChunkKey>)> + '_,
     ) {
-        let resident = self.resident.take_changed_columns(&cursor.0);
-        let air = self.known_air.take_changed_columns(&cursor.0);
+        let resident = self.residency.resident.take_changed_columns(&cursor.0);
+        let air = self.residency.known_air.take_changed_columns(&cursor.0);
         let reset = resident.is_none() || air.is_none();
         let mut columns = resident.unwrap_or_default();
         if reset {
             columns.clear();
-            columns.extend(self.resident.columns());
-            columns.extend(self.known_air.columns());
+            columns.extend(self.residency.resident.columns());
+            columns.extend(self.residency.known_air.columns());
         } else {
             columns.extend(air.unwrap_or_default());
         }
@@ -60,9 +64,10 @@ impl WorldStream {
             reset,
             columns.into_iter().map(move |column| {
                 let keys = self
+                    .residency
                     .resident
                     .column(column)
-                    .chain(self.known_air.column(column))
+                    .chain(self.residency.known_air.column(column))
                     .copied()
                     .collect();
                 (column, keys)
@@ -73,11 +78,11 @@ impl WorldStream {
     /// Changes when section requirements or near membership can change the render target.
     pub fn terrain_publication_revision(&self) -> (u64, u64, u64, u64, usize, Option<i32>) {
         (
-            self.revisions.next_revision,
+            self.mesh.revisions.next_revision,
             self.near_drawn.revision,
-            self.resident.membership_revision(),
-            self.known_air.membership_revision(),
-            self.loaded_columns.len(),
+            self.residency.resident.membership_revision(),
+            self.residency.known_air.membership_revision(),
+            self.residency.loaded_columns.len(),
             self.full_detail_radius(),
         )
     }
@@ -85,6 +90,7 @@ impl WorldStream {
     /// Describes near geometry and delivered air from source and dirty-revision indexes.
     pub fn terrain_publication_target(&self, horizon: i32) -> far_terrain::TerrainTarget {
         let near = self
+            .residency
             .loaded_columns
             .iter()
             .copied()
@@ -94,15 +100,17 @@ impl WorldStream {
             })
             .filter_map(|column| {
                 let keys = self
+                    .residency
                     .resident
                     .column(column)
-                    .chain(self.known_air.column(column))
+                    .chain(self.residency.known_air.column(column))
                     .map(|&key| {
                         let generation = self
+                            .mesh
                             .revisions
                             .dirty(key)
                             .map(|dirty| dirty.revision)
-                            .or_else(|| self.applied_mesh_generations.get(&key).copied())
+                            .or_else(|| self.mesh.applied_mesh_generations.get(&key).copied())
                             .unwrap_or(0);
                         (key, generation)
                     })
@@ -147,7 +155,7 @@ impl WorldStream {
     /// columns wait for every mesh to publish and retain coverage while those meshes change.
     pub(super) fn note_near_drawn(&mut self, column: ChunkKey) {
         // Only far terrain reads coverage; with it off nothing is tracked.
-        if !self.far_terrain_enabled() || !self.loaded_columns.contains(&column) {
+        if !self.far_terrain_enabled() || !self.residency.loaded_columns.contains(&column) {
             return;
         }
         let empty = self.column_is_delivered_air(column);
@@ -159,16 +167,17 @@ impl WorldStream {
             return;
         }
         let mut keys = self
+            .residency
             .resident
             .column(column)
-            .chain(self.known_air.column(column))
+            .chain(self.residency.known_air.column(column))
             .peekable();
         let uploaded = empty
             || (keys.peek().is_some()
                 && keys.all(|key| {
-                    self.applied_mesh_generations.contains_key(key)
-                        && !self.withdrawn_meshes.contains(key)
-                        && self.revisions.dirty(*key).is_none()
+                    self.mesh.applied_mesh_generations.contains_key(key)
+                        && !self.mesh.withdrawn_meshes.contains(key)
+                        && self.mesh.revisions.dirty(*key).is_none()
                 }));
         if uploaded {
             let coverage = if empty {
@@ -184,11 +193,11 @@ impl WorldStream {
 
     /// A completely delivered column proves emptiness from its source, independent of meshing.
     fn column_is_delivered_air(&self, column: ChunkKey) -> bool {
-        self.loaded_columns.contains(&column)
+        self.residency.loaded_columns.contains(&column)
             && self.authority.terrain().chunk(column).is_none_or(|chunk| {
                 chunk
                     .sub_chunks()
-                    .all(|(_, section)| self.classifier.is_sub_chunk_air(&section))
+                    .all(|(_, section)| self.mesh_inputs.classifier.is_sub_chunk_air(&section))
             })
     }
 

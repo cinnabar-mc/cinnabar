@@ -79,43 +79,40 @@ fn app() -> App {
         block_network_ids_are_hashes: false,
     });
     let mut app = App::new();
-    app.insert_resource(ClientWorld {
-        stream: Some(stream),
-        ..ClientWorld::default()
-    })
-    .init_resource::<FatalError>()
-    .insert_resource(clock)
-    .insert_resource(weather)
-    .insert_resource(collisions)
-    .insert_resource(UiRuntimeResource(runtime))
-    .insert_resource(player_runtime.clone())
-    .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
-    .insert_resource(ModelWitnessFileSource::new(None))
-    .init_resource::<MovementTicker>()
-    .init_resource::<LocalPhysicsController>()
-    .init_resource::<LocalMovementEffectTimeline>()
-    .init_resource::<LocalMovementSpeedAuthority>()
-    .init_resource::<client_interaction::movement::LocomotionState>()
-    .init_resource::<client_presentation::camera::look::LookSmoother>()
-    .init_resource::<Time<Real>>()
-    .init_resource::<render_scene::ChunkUploadBudget>()
-    .init_resource::<CameraSettingsAuthority>()
-    .init_resource::<LocalViewPose>()
-    .init_resource::<LocalPlayerFrameCarrier>()
-    .init_resource::<InteractionOriginSnapshot>()
-    .init_resource::<MovementEvidenceEmitter>()
-    .init_resource::<WorldStreamFramePoll>()
-    .init_resource::<ServerCameraInstructions>()
-    .add_message::<SequencedAudioEvent>()
-    .add_systems(
-        Update,
-        (
-            reconcile_world_stream_before_physics,
-            drain_committed_ui_before_authority,
-            drain_inventory_authority,
-        )
-            .chain(),
-    );
+    app.insert_resource(ClientWorld::with_stream(stream))
+        .init_resource::<FatalError>()
+        .insert_resource(clock)
+        .insert_resource(weather)
+        .insert_resource(collisions)
+        .insert_resource(UiRuntimeResource(runtime))
+        .insert_resource(player_runtime.clone())
+        .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
+        .insert_resource(ModelWitnessFileSource::new(None))
+        .init_resource::<MovementTicker>()
+        .init_resource::<LocalPhysicsController>()
+        .init_resource::<LocalMovementEffectTimeline>()
+        .init_resource::<LocalMovementSpeedAuthority>()
+        .init_resource::<client_interaction::movement::LocomotionState>()
+        .init_resource::<client_presentation::camera::look::LookSmoother>()
+        .init_resource::<Time<Real>>()
+        .init_resource::<render_scene::ChunkUploadBudget>()
+        .init_resource::<CameraSettingsAuthority>()
+        .init_resource::<LocalViewPose>()
+        .init_resource::<LocalPlayerFrameCarrier>()
+        .init_resource::<InteractionOriginSnapshot>()
+        .init_resource::<MovementEvidenceEmitter>()
+        .init_resource::<WorldStreamFramePoll>()
+        .init_resource::<ServerCameraInstructions>()
+        .add_message::<SequencedAudioEvent>()
+        .add_systems(
+            Update,
+            (
+                reconcile_world_stream_before_physics,
+                drain_committed_ui_before_authority,
+                drain_inventory_authority,
+            )
+                .chain(),
+        );
     app
 }
 
@@ -134,8 +131,7 @@ fn ingress(app: &mut App, sequence: u64, event: InventoryEvent) {
     });
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .commit(sequence)
         .unwrap();
@@ -239,8 +235,7 @@ fn contextual_grid_ingress_and_mixed_slots_follow_actual_committed_frontier() {
     ));
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .commit(5)
         .unwrap();
@@ -333,8 +328,7 @@ fn contextual_grid_burst_refuses_only_craft_projection_and_recovers_from_fresh_f
     assert_eq!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .inventory_committed_through(),
         Some(68)
@@ -390,8 +384,7 @@ fn contextual_grid_dimension_round_trip_accepts_only_final_epoch_cells() {
     for (sequence, dimension) in [(4, 1), (6, 0), (7, 0)] {
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .submit(
                 sequence,
@@ -408,8 +401,7 @@ fn contextual_grid_dimension_round_trip_accepts_only_final_epoch_cells() {
     assert_eq!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .form_dimension_epoch(),
         7
@@ -478,8 +470,7 @@ fn registry_ingress(app: &mut App, sequence: u64, registry: ItemRegistryEvent) {
     });
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .commit(sequence)
         .unwrap();
@@ -542,8 +533,7 @@ fn committed_registry_position_controls_cell_binding_even_when_ordinary_registry
     let old = runtime.clone();
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .commit(8)
         .unwrap();
@@ -600,8 +590,7 @@ fn missing_world_predecessor_withholds_crafting_but_not_ordinary_inventory_then_
     assert!(runtime.crafting_preview().is_none());
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .commit(1)
         .unwrap();
@@ -631,8 +620,7 @@ fn slot_only_projection_overflow_does_not_disconnect_or_discard_healthy_bootstra
     assert_eq!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .inventory_committed_through(),
         Some(1)
@@ -641,16 +629,14 @@ fn slot_only_projection_overflow_does_not_disconnect_or_discard_healthy_bootstra
     assert!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .remaining_admission_capacity()
             > 0
     );
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .commit(2)
         .unwrap();
@@ -660,8 +646,7 @@ fn slot_only_projection_overflow_does_not_disconnect_or_discard_healthy_bootstra
     assert!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .remaining_admission_capacity()
             > 0
@@ -673,8 +658,7 @@ fn slot_only_projection_overflow_does_not_disconnect_or_discard_healthy_bootstra
         if app
             .world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .inventory_committed_through()
             == Some(65)
@@ -688,8 +672,7 @@ fn slot_only_projection_overflow_does_not_disconnect_or_discard_healthy_bootstra
     assert!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .remaining_admission_capacity()
             > 0
@@ -697,8 +680,7 @@ fn slot_only_projection_overflow_does_not_disconnect_or_discard_healthy_bootstra
     assert_eq!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .inventory_committed_through(),
         Some(65)
@@ -788,16 +770,14 @@ fn immediate_client_loss_blocks_queued_older_server_when_only_the_older_prefix_c
     assert_eq!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .inventory_committed_through(),
         Some(7)
     );
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .commit(8)
         .unwrap();
@@ -824,8 +804,7 @@ fn actual_dimension_boundaries_drop_old_cells_and_accept_only_the_final_epoch_su
     complete_empty_grid(&mut app, 2);
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             7,
@@ -848,8 +827,7 @@ fn actual_dimension_boundaries_drop_old_cells_and_accept_only_the_final_epoch_su
     for (sequence, dimension) in [(9, 0), (10, 0)] {
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .submit(
                 sequence,
@@ -866,8 +844,7 @@ fn actual_dimension_boundaries_drop_old_cells_and_accept_only_the_final_epoch_su
     assert_eq!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .form_dimension_epoch(),
         10
@@ -982,8 +959,7 @@ fn ordinary_transfer_bytes_and_conservation_are_identical_after_craft_only_overf
             assert_eq!(
                 app.world()
                     .resource::<ClientWorld>()
-                    .stream
-                    .as_ref()
+                    .stream()
                     .unwrap()
                     .inventory_committed_through(),
                 Some(2)
@@ -991,16 +967,14 @@ fn ordinary_transfer_bytes_and_conservation_are_identical_after_craft_only_overf
             assert!(
                 app.world()
                     .resource::<ClientWorld>()
-                    .stream
-                    .as_ref()
+                    .stream()
                     .unwrap()
                     .remaining_admission_capacity()
                     > 0
             );
             app.world_mut()
                 .resource_mut::<ClientWorld>()
-                .stream
-                .as_mut()
+                .stream_mut()
                 .unwrap()
                 .commit(3)
                 .unwrap();
@@ -1009,8 +983,7 @@ fn ordinary_transfer_bytes_and_conservation_are_identical_after_craft_only_overf
             assert!(
                 app.world()
                     .resource::<ClientWorld>()
-                    .stream
-                    .as_ref()
+                    .stream()
                     .unwrap()
                     .remaining_admission_capacity()
                     > 0
@@ -1021,8 +994,7 @@ fn ordinary_transfer_bytes_and_conservation_are_identical_after_craft_only_overf
                 if app
                     .world()
                     .resource::<ClientWorld>()
-                    .stream
-                    .as_ref()
+                    .stream()
                     .unwrap()
                     .inventory_committed_through()
                     == Some(66)
@@ -1036,8 +1008,7 @@ fn ordinary_transfer_bytes_and_conservation_are_identical_after_craft_only_overf
             assert!(
                 app.world()
                     .resource::<ClientWorld>()
-                    .stream
-                    .as_ref()
+                    .stream()
                     .unwrap()
                     .remaining_admission_capacity()
                     > 0
@@ -1045,8 +1016,7 @@ fn ordinary_transfer_bytes_and_conservation_are_identical_after_craft_only_overf
             assert_eq!(
                 app.world()
                     .resource::<ClientWorld>()
-                    .stream
-                    .as_ref()
+                    .stream()
                     .unwrap()
                     .inventory_committed_through(),
                 Some(66)
