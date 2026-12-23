@@ -18,6 +18,8 @@ const BOUND_SHARE: f64 = 0.6;
 const STEADY_SHARE: f64 = 0.75;
 /// Refresh rate assumed when the display reports none.
 const DEFAULT_REFRESH_HZ: f64 = 60.0;
+/// Shorter stage times would print as `0.00 ms`.
+const SHORTEST_SHOWN: Duration = Duration::from_micros(5);
 
 /// Everything one report prints.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -115,6 +117,17 @@ pub struct Recent {
     pub slow_frames: u64,
     pub hitches: u64,
     pub hard_hitches: u64,
+    /// `None` without a hard hitch.
+    pub hard_hitch_means: Option<HardHitchMeans>,
+}
+
+/// Mean times per hard hitch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HardHitchMeans {
+    pub main: Duration,
+    pub between_updates: Duration,
+    /// Slowest first.
+    pub slowest_stages: Vec<(String, Duration)>,
 }
 
 /// What limited the median frame.
@@ -459,14 +472,7 @@ impl Recent {
             ("Slowest stages (mean per frame)", &self.slowest_stages),
             ("GPU passes (last timed frame)", &self.gpu_passes),
         ] {
-            if stages.is_empty() {
-                continue;
-            }
-            let stages: Vec<_> = stages
-                .iter()
-                .map(|(name, elapsed)| format!("{name} {}", millis(*elapsed)))
-                .collect();
-            lines.push(format!("{heading}: {}", stages.join(", ")).into());
+            lines.extend(stage_line(heading, stages));
         }
         lines.push(
             format!(
@@ -475,7 +481,31 @@ impl Recent {
             )
             .into(),
         );
+        if let Some(means) = &self.hard_hitch_means {
+            lines.push(
+                format!(
+                    "Hard hitch time (mean per hard hitch): main {} | between updates {}",
+                    millis(means.main),
+                    millis(means.between_updates)
+                )
+                .into(),
+            );
+            lines.extend(stage_line(
+                "Slowest stages before main ended (mean per hard hitch)",
+                &means.slowest_stages,
+            ));
+        }
     }
+}
+
+/// Lists named times after `heading`, or `None` when every one would print as zero.
+fn stage_line(heading: &str, stages: &[(String, Duration)]) -> Option<Line> {
+    let stages: Vec<_> = stages
+        .iter()
+        .filter(|(_, elapsed)| *elapsed >= SHORTEST_SHOWN)
+        .map(|(name, elapsed)| format!("{name} {}", millis(*elapsed)))
+        .collect();
+    (!stages.is_empty()).then(|| format!("{heading}: {}", stages.join(", ")).into())
 }
 
 fn or_not_reported(value: Option<impl ToString>) -> String {

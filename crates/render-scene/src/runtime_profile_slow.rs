@@ -159,6 +159,31 @@ impl SlowFrameEvent {
     }
 }
 
+/// Where one or more hard-hitch frames spent their time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HardHitch {
+    pub(crate) main: Duration,
+    pub(crate) between_updates: Duration,
+    /// Nanoseconds per stage recorded before the main frame ended.
+    pub(crate) stages: [u64; STAGES],
+}
+
+impl HardHitch {
+    pub(crate) const ZERO: Self = Self {
+        main: Duration::ZERO,
+        between_updates: Duration::ZERO,
+        stages: [0; STAGES],
+    };
+
+    pub(crate) fn add(&mut self, later: &Self) {
+        self.main += later.main;
+        self.between_updates += later.between_updates;
+        for (total, nanos) in self.stages.iter_mut().zip(later.stages) {
+            *total += nanos;
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct SlowFrameRecorder {
     totals: [AtomicU64; STAGES],
@@ -194,6 +219,8 @@ struct FrameWindow {
     suppressed: u64,
     sequence: u64,
     counts: SlowFrameCounts,
+    /// The frame just closed, when it was a hard hitch.
+    hard_hitch: Option<HardHitch>,
     /// GPU overruns since the last line, counted on arrival.
     gpu_pending: bool,
 }
@@ -210,6 +237,7 @@ impl Default for FrameWindow {
             suppressed: 0,
             sequence: 0,
             counts: SlowFrameCounts::default(),
+            hard_hitch: None,
             gpu_pending: false,
         }
     }
@@ -299,9 +327,15 @@ impl SlowFrameRecorder {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let outcome = frame.advance(now, totals, focused, occluded, &budgets, violations);
         let counts = frame.counts;
+        let hard_hitch = frame.hard_hitch.take();
         drop(frame);
-        self.history()
-            .begin_frame(now, focused && !occluded, &totals, counts);
+        self.history().begin_frame(
+            now,
+            focused && !occluded,
+            &totals,
+            counts,
+            hard_hitch.as_ref(),
+        );
         outcome
     }
 
@@ -339,7 +373,15 @@ impl FrameWindow {
                 .map_or((None, None), |(started, (main, stages))| {
                     let interval = now.saturating_duration_since(started);
                     self.counts.hitches += u64::from(interval > budgets.hitch);
-                    self.counts.hard_hitches += u64::from(interval >= budgets.hard_hitch);
+                    let hard_hitch = interval >= budgets.hard_hitch;
+                    if hard_hitch {
+                        self.counts.hard_hitches += 1;
+                        self.hard_hitch = Some(HardHitch {
+                            main,
+                            between_updates: interval.saturating_sub(main),
+                            stages,
+                        });
+                    }
                     let mut reasons = violations;
                     if interval > budgets.slow {
                         reasons |= INTERVAL;
@@ -351,7 +393,7 @@ impl FrameWindow {
                         self.counts.record(reasons);
                         SlowFrameEvent {
                             frame_id: self.sequence,
-                            hard_hitch: interval >= budgets.hard_hitch,
+                            hard_hitch,
                             reasons,
                             frame: interval,
                         }
@@ -482,6 +524,7 @@ fn stage_fields(samples: [u64; STAGES]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime_profile::history::HardHitchMeans;
 
     /// Taking a slow-frame snapshot must not allocate while the recorder is locked.
     #[test]
@@ -744,6 +787,144 @@ mod tests {
         assert!(line.contains("slow_frames=3"));
         assert!(line.contains("main_ms=2.000 between_updates_ms=1032.000"));
         assert_eq!([frame.counts.hitches, frame.counts.hard_hitches], [3, 1]);
+    }
+
+    /// Drives a 60 Hz recorder with explicit frame, main and stage times in milliseconds.
+    struct Drive {
+        recorder: SlowFrameRecorder,
+        now: Instant,
+    }
+
+    impl Drive {
+        fn new() -> Self {
+            let recorder = SlowFrameRecorder::default();
+            recorder.set_interval(Duration::from_secs_f64(1.0 / 60.0));
+            let now = Instant::now();
+            recorder.begin_frame(now, true, false);
+            Self { recorder, now }
+        }
+
+        /// Closes the open frame; `focused` describes the next one.
+        fn frame(
+            &mut self,
+            interval: u64,
+            main: u64,
+            stages: &[(RuntimeStage, u64)],
+            focused: bool,
+        ) {
+            for (stage, millis) in stages {
+                self.recorder.record(*stage, Duration::from_millis(*millis));
+            }
+            self.recorder
+                .record(RuntimeStage::MainFrame, Duration::from_millis(main));
+            self.now += Duration::from_millis(interval);
+            self.recorder.begin_frame(self.now, focused, false);
+        }
+
+        fn recent(&self) -> RecentPerformance {
+            self.recorder.recent_performance().unwrap()
+        }
+    }
+
+    /// Ordinary and soft-hitch frames must not dilute or pollute the hard-hitch means.
+    #[test]
+    fn hard_hitch_means_cover_only_hard_hitches() {
+        let mut drive = Drive::new();
+        drive.frame(10, 5, &[(RuntimeStage::Audio, 3)], true);
+        drive.frame(28, 20, &[(RuntimeStage::WorldStream, 15)], true);
+        let recent = drive.recent();
+        assert_eq!(recent.slow_frames.hitches, 1);
+        assert_eq!(recent.hard_hitch_means, None);
+
+        let first = [
+            (RuntimeStage::Audio, 2),
+            (RuntimeStage::Particles, 6),
+            (RuntimeStage::UiPublication, 40),
+            (RuntimeStage::WorldStream, 10),
+            (RuntimeStage::MainUpdate, 60),
+        ];
+        drive.frame(100, 70, &first, true);
+        let second = [
+            (RuntimeStage::UiPublication, 4),
+            (RuntimeStage::Particles, 2),
+        ];
+        drive.frame(50, 10, &second, true);
+        drive.frame(10, 5, &[(RuntimeStage::Audio, 3)], true);
+        let recent = drive.recent();
+        assert_eq!(recent.slow_frames.hard_hitches, 2);
+        assert_eq!(
+            recent.hard_hitch_means,
+            Some(HardHitchMeans {
+                main: Duration::from_millis(40),
+                between_updates: Duration::from_millis(35),
+                slowest_stages: vec![
+                    (RuntimeStage::UiPublication, Duration::from_millis(22)),
+                    (RuntimeStage::WorldStream, Duration::from_millis(5)),
+                    (RuntimeStage::Particles, Duration::from_millis(4)),
+                ],
+            })
+        );
+    }
+
+    /// Work after the main frame belongs to the time between updates, not to a main stage.
+    #[test]
+    fn hard_hitch_stages_stop_at_the_end_of_the_main_frame() {
+        let drive = Drive::new();
+        drive
+            .recorder
+            .record(RuntimeStage::MainFrame, Duration::from_millis(5));
+        drive
+            .recorder
+            .record(RuntimeStage::RenderSubmission, Duration::from_millis(60));
+        drive
+            .recorder
+            .begin_frame(drive.now + Duration::from_millis(80), true, false);
+        let means = drive.recent().hard_hitch_means.unwrap();
+        assert_eq!(means.main, Duration::from_millis(5));
+        assert_eq!(means.between_updates, Duration::from_millis(75));
+        assert!(means.slowest_stages.is_empty());
+    }
+
+    /// A throttled background window stalls on purpose.
+    #[test]
+    fn background_hard_hitches_are_not_attributed() {
+        let mut drive = Drive::new();
+        for focused in [false, false, true] {
+            drive.frame(200, 150, &[(RuntimeStage::PackReload, 140)], focused);
+        }
+        assert_eq!(drive.recorder.counts().hard_hitches, 3);
+        assert_eq!(drive.recent().hard_hitch_means, None);
+    }
+
+    /// Stages of a hitch that left the window must not reappear in a later one.
+    #[test]
+    fn old_hard_hitches_leave_the_window() {
+        let mut drive = Drive::new();
+        drive.frame(200, 150, &[(RuntimeStage::PackReload, 140)], true);
+        assert!(drive.recent().hard_hitch_means.is_some());
+        for _ in 0..6_200 {
+            drive.frame(10, 1, &[], true);
+        }
+        assert_eq!(drive.recent().hard_hitch_means, None);
+        drive.frame(50, 30, &[(RuntimeStage::Audio, 20)], true);
+        assert_eq!(
+            drive.recent().hard_hitch_means,
+            Some(HardHitchMeans {
+                main: Duration::from_millis(30),
+                between_updates: Duration::from_millis(20),
+                slowest_stages: vec![(RuntimeStage::Audio, Duration::from_millis(20))],
+            })
+        );
+    }
+
+    #[test]
+    fn attributing_a_hard_hitch_does_not_allocate() {
+        let mut drive = Drive::new();
+        let ((), allocations) = test_alloc::count(|| {
+            drive.frame(100, 70, &[(RuntimeStage::UiPublication, 40)], true);
+        });
+        assert_eq!(allocations, 0);
+        assert!(drive.recent().hard_hitch_means.is_some());
     }
 
     #[test]

@@ -129,7 +129,7 @@ pub use particles::{ParticleGpuFrame, ParticleSimulation, particle_view, update_
 pub use primitive_shapes::PrimitiveShapesScene;
 pub use readiness::{PipelineWarmupReadiness, SampleCountPreflight, SampleCountRequest};
 pub use runtime_profile::history::{
-    FrameIntervals, FrameMeans, HISTORY_WINDOW, Percentiles, RecentPerformance,
+    FrameIntervals, FrameMeans, HISTORY_WINDOW, HardHitchMeans, Percentiles, RecentPerformance,
 };
 pub use runtime_profile::{
     RuntimeStage, RuntimeStageProfileSnapshot, RuntimeStageProfiler, RuntimeStageSample,

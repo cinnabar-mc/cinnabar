@@ -80,6 +80,15 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
             slow_frames: 31,
             hitches: 7,
             hard_hitches: 2,
+            hard_hitch_means: Some(HardHitchMeans {
+                main: ms(48.0),
+                between_updates: ms(6.5),
+                slowest_stages: vec![
+                    ("ui_publication".into(), ms(31.0)),
+                    ("world_stream".into(), ms(9.25)),
+                    ("audio".into(), Duration::from_nanos(400)),
+                ],
+            }),
         }),
     }
 }
@@ -108,12 +117,24 @@ fn every_section_reaches_the_text() {
         "GPU: 6.00 ms median | 12.00 ms p99\n",
         "Slowest stages (mean per frame): world_stream 2.50 ms\n",
         "GPU passes (last timed frame): opaque 1.25 ms\n",
-        "Slow frames: 31 | hitches 7 | hard hitches 2\n",
+        "Slow frames: 31 | hitches 7 | hard hitches 2\n\
+         Hard hitch time (mean per hard hitch): main 48.00 ms | between updates 6.50 ms\n\
+         Slowest stages before main ended (mean per hard hitch): ui_publication 31.00 ms, world_stream 9.25 ms\n",
         "[Bottleneck]\nCPU-bound\n",
     ] {
         assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
     }
     assert!(!text.contains(PLACEHOLDER), "{text}");
+}
+
+#[test]
+fn a_report_without_hard_hitches_omits_their_breakdown() {
+    let mut report = report([20.0, 18.0, 5.0, 6.0]);
+    let recent = report.recent.as_mut().unwrap();
+    recent.hard_hitches = 0;
+    recent.hard_hitch_means = None;
+    let text = report.text(None);
+    assert!(text.contains("hard hitches 0\n\n[Bottleneck]\n"), "{text}");
 }
 
 #[test]

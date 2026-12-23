@@ -196,7 +196,9 @@ runtime. `CINNABAR_LOG_JSON=1` also writes each event as one JSON object per lin
 
 F3+P, or Settings → General → Advanced → Copy performance report, copies a redacted plain-text
 summary of the build, hardware, display, settings and the last 60 seconds of focused frames, with
-a bottleneck verdict. Ask players for it when they report low or uneven frame rates.
+a bottleneck verdict. After hard hitches it also splits their mean time between the main update and
+the rest of the frame, and names the slowest stages timed before the main update ended. Ask players
+for it when they report low or uneven frame rates.
 
 Every client also starts a `--crash-monitor` process that exits with it and logs to
 `logs/crash-monitor.log`. A crash, abort or kill opens the crash window once the client is gone;

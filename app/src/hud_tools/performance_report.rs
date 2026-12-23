@@ -8,7 +8,8 @@ use client_shell::{
     ui_resources::UiRuntimeResource,
 };
 use diagnostics::performance_report::{
-    Adapter, Build, Display, Hardware, Percentiles, PerformanceReport, Recent, Settings,
+    Adapter, Build, Display, HardHitchMeans, Hardware, Percentiles, PerformanceReport, Recent,
+    Settings,
 };
 use render_scene::{
     ChunkOcclusionCulling, RuntimeStageProfiler, TerrainCulling, TerrainDrawPath,
@@ -266,6 +267,11 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
         slow_frames: recent.slow_frames.slow,
         hitches: recent.slow_frames.hitches,
         hard_hitches: recent.slow_frames.hard_hitches,
+        hard_hitch_means: recent.hard_hitch_means.map(|means| HardHitchMeans {
+            main: means.main,
+            between_updates: means.between_updates,
+            slowest_stages: means.slowest_stages.into_iter().map(named).collect(),
+        }),
     })
 }
 
