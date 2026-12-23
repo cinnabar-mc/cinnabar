@@ -16,6 +16,7 @@ use bevy::{
 };
 
 #[cfg(test)]
+#[path = "swap_chain/tests.rs"]
 pub(crate) mod tests;
 
 /// Where acquisition timers start and stop. One pair runs per frame, around the system that

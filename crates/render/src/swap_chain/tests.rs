@@ -1,6 +1,7 @@
 use super::*;
 use std::sync::{Arc, Mutex};
 
+#[path = "tests/surface.rs"]
 pub(crate) mod surface;
 
 /// What one frame did, in order.
