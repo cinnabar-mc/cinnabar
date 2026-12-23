@@ -389,8 +389,15 @@ fn an_unprepared_view_submits_no_scene_work_after_repeated_installation() {
     crate::render_test_support::assert_empty_render(&mut world);
 }
 
-/// A noop-device MSAA camera with Bevy's view targets and the scene attachment systems.
+/// As [`view_fixture`] in a world without a render adapter.
 fn msaa_view_fixture() -> (World, Entity, Schedule) {
+    let (world, view, schedule, _) = view_fixture();
+    (world, view, schedule)
+}
+
+/// A noop-device MSAA camera with Bevy's view targets and the scene attachment systems, and the
+/// adapter for tests that need its capabilities.
+pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
     use bevy::{
         camera::{
             CameraOutputMode, ClearColorConfig, MsaaWriteback, NormalizedRenderTarget, RenderTarget,
@@ -484,7 +491,7 @@ fn msaa_view_fixture() -> (World, Entity, Schedule) {
         prepare_view_targets.in_set(RenderSystems::PrepareViews),
         render_systems(),
     ));
-    (owned, view, schedule)
+    (owned, view, schedule, RenderAdapter::new(adapter))
 }
 
 /// An MSAA view keeps exactly one multisampled colour texture: the shared scene attachment.

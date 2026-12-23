@@ -51,11 +51,7 @@ fn begin(world: &World, query: ViewQuery<NativeView>, mut context: RenderContext
         return;
     }
     let (target, scene) = query.into_inner();
-    context.command_encoder().copy_texture_to_texture(
-        target.main_texture().as_image_copy(),
-        scene.texture.as_image_copy(),
-        scene.texture.size(),
-    );
+    scene.copy_from_main(&mut context, target);
     scene.resume();
 }
 
