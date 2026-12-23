@@ -11,8 +11,8 @@ use {
 
 impl MenuRuntime {
     pub(in crate::menu) fn focus_settings_search(&mut self) -> bool {
-        if self.screen != launcher::menu::MenuScreen::Settings
-            || self.dialog.is_some()
+        if self.nav.screen != launcher::menu::MenuScreen::Settings
+            || self.nav.dialog.is_some()
             || self.preferences.settings.dropdown.is_some()
             || self.sign_in_focus().is_some()
             || self.join_request_prompted()
@@ -36,10 +36,11 @@ impl MenuRuntime {
     pub(in crate::menu) fn activate_settings(&mut self, action: MenuAction) {
         match action {
             MenuAction::EditTouchControls
-                if self.touch_available && self.screen == launcher::menu::MenuScreen::Settings =>
+                if self.nav.touch_available
+                    && self.nav.screen == launcher::menu::MenuScreen::Settings =>
             {
-                self.field = None;
-                self.touch_editor_open = true;
+                self.text.field = None;
+                self.nav.touch_editor_open = true;
             }
             MenuAction::SearchSettings => {
                 self.preferences.settings.slider_selected = None;
@@ -106,15 +107,15 @@ impl MenuRuntime {
                     target
                 };
                 self.preferences.settings_input.actions = vec![target];
-                self.focused = 0;
+                self.nav.focused = 0;
             }
             MenuAction::ClearSettingsSearch => {
-                self.settings_query.set_text("");
+                self.text.settings_query.set_text("");
                 self.preferences.settings.slider_selected = None;
                 self.preferences.settings.dropdown = None;
                 self.focus_field(MenuField::SettingsQuery);
                 self.preferences.settings_input.actions = vec![MenuAction::SearchSettings];
-                self.focused = 0;
+                self.nav.focused = 0;
             }
             MenuAction::SettingsResetChat => self.reset_chat_settings(),
             MenuAction::SettingsAdvancedGraphics => {
@@ -123,14 +124,14 @@ impl MenuRuntime {
             }
             MenuAction::SettingsScale(offset) => self.set_gui_scale_offset(offset),
             MenuAction::SettingsFullscreen(fullscreen) => {
-                self.fullscreen = fullscreen;
-                self.fullscreen_change = Some(fullscreen);
+                self.display.fullscreen = fullscreen;
+                self.display.fullscreen_change = Some(fullscreen);
             }
             MenuAction::SettingsSection(section) => {
                 if section != self.preferences.settings.section {
                     self.apply_global_resources_on_leave();
                 }
-                self.settings_query.set_text("");
+                self.text.settings_query.set_text("");
                 self.preferences.settings.slider_selected = None;
                 self.preferences.settings.filter = Default::default();
                 self.preferences.settings.section = section;
@@ -144,7 +145,7 @@ impl MenuRuntime {
                 if self.preferences.settings.dropdown == Some(index) {
                     self.preferences.settings_input.actions =
                         vec![MenuAction::SettingsDropdown(index)];
-                    self.focused = 0;
+                    self.nav.focused = 0;
                 }
                 self.set_option(index, value);
                 self.preferences.settings.dropdown = None;
@@ -178,20 +179,22 @@ impl MenuRuntime {
                     } else {
                         MenuAction::SettingsDropdown(index)
                     }];
-                self.focused = 0;
+                self.nav.focused = 0;
             }
             MenuAction::SettingsResetGroup(group) => {
-                self.dialog = Some(launcher::menu::MenuDialog::SettingsResetGroup(group))
+                self.nav.dialog = Some(launcher::menu::MenuDialog::SettingsResetGroup(group))
             }
             MenuAction::SettingsConfirmResetGroup(group) => self.confirm_settings_reset(group),
             MenuAction::SettingsResetBindings(gamepad) => {
-                self.dialog = Some(launcher::menu::MenuDialog::SettingsResetBindings(gamepad));
+                self.nav.dialog = Some(launcher::menu::MenuDialog::SettingsResetBindings(gamepad));
             }
             MenuAction::SettingsConfirmResetBindings(gamepad) => {
-                if self.dialog != Some(launcher::menu::MenuDialog::SettingsResetBindings(gamepad)) {
+                if self.nav.dialog
+                    != Some(launcher::menu::MenuDialog::SettingsResetBindings(gamepad))
+                {
                     return;
                 }
-                self.dialog = None;
+                self.nav.dialog = None;
                 Arc::make_mut(&mut self.preferences.settings_options).reset_bindings(gamepad);
                 self.preferences.settings.key_remap = None;
                 self.preferences.settings_dirty = true;

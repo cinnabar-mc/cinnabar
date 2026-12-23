@@ -84,7 +84,7 @@ fn skin_editor_traps_input_and_saves_the_same_bounded_draft() {
     let index = menu.skins.dressing_room.selected.unwrap();
     menu.activate(MenuAction::DressingRoom(Action::BeginRename(index)));
     assert!(menu.view().popup_open());
-    assert_eq!(menu.field, Some(MenuField::SkinName));
+    assert_eq!(menu.text.field, Some(MenuField::SkinName));
     assert_eq!(
         menu.focus_actions(),
         vec![
@@ -93,8 +93,8 @@ fn skin_editor_traps_input_and_saves_the_same_bounded_draft() {
             MenuAction::DressingRoom(Action::SaveRename)
         ]
     );
-    menu.skin_name.move_home(false);
-    menu.skin_name.move_end(true);
+    menu.text.skin_name.move_home(false);
+    menu.text.skin_name.move_end(true);
     menu.edit_text(&"é".repeat(launcher::dressing_room::MAX_SKIN_NAME_BYTES));
     let draft = menu
         .skins
@@ -105,7 +105,7 @@ fn skin_editor_traps_input_and_saves_the_same_bounded_draft() {
         .draft
         .clone();
     assert!(!draft.is_empty() && draft.len() <= launcher::dressing_room::MAX_SKIN_NAME_BYTES);
-    assert_eq!(draft, menu.skin_name.as_str());
+    assert_eq!(draft, menu.text.skin_name.as_str());
     menu.activate(MenuAction::DressingRoom(Action::Select(0)));
     menu.activate(MenuAction::Navigate(MenuScreen::Home));
     assert_eq!(menu.skins.dressing_room.selected, Some(index));
@@ -114,7 +114,7 @@ fn skin_editor_traps_input_and_saves_the_same_bounded_draft() {
     menu.activate(MenuAction::DressingRoom(Action::SaveRename));
     wait(&mut menu, &mut local, &mut world);
     assert!(!menu.view().popup_open());
-    assert_eq!(menu.field, None);
+    assert_eq!(menu.text.field, None);
     assert_eq!(
         menu.skins.dressing_room.selected_skin().unwrap().name,
         draft
@@ -186,8 +186,8 @@ fn cape_section_selection_and_editor_target_preserve_active_skin() {
         menu.skins.dressing_room.editor.as_ref().unwrap().target,
         SkinEditorTarget::Cape
     );
-    menu.skin_name.move_home(false);
-    menu.skin_name.move_end(true);
+    menu.text.skin_name.move_home(false);
+    menu.text.skin_name.move_end(true);
     menu.edit_text("Renamed cape");
     menu.activate(MenuAction::DressingRoom(Action::SaveRename));
     wait(&mut menu, &mut local, &mut world);
@@ -263,7 +263,7 @@ fn passive_cape_refresh_preserves_open_editor_and_pending_command_count() {
     view.editor = Some(editor.clone());
     view.message = Some("Current editor message".to_owned());
     menu.skins.dressing_room = Arc::new(view.clone());
-    menu.field = Some(MenuField::SkinName);
+    menu.text.field = Some(MenuField::SkinName);
     let (results, receive) = crossbeam_channel::unbounded();
     let (commands, _jobs) = crossbeam_channel::bounded(1);
     view.editor = None;
@@ -283,7 +283,7 @@ fn passive_cape_refresh_preserves_open_editor_and_pending_command_count() {
     });
     menu.poll_dressing_room(None, None, None, 0);
     assert_eq!(menu.skins.dressing_room.editor.as_ref(), Some(&editor));
-    assert_eq!(menu.field, Some(MenuField::SkinName));
+    assert_eq!(menu.text.field, Some(MenuField::SkinName));
     assert_eq!(menu.skins.dressing_room_worker.as_ref().unwrap().pending, 1);
     assert!(menu.skins.dressing_room.busy);
     assert_eq!(
@@ -314,14 +314,14 @@ fn busy_cancel_dismisses_editor_without_cancelling_pending_work() {
         target: launcher::dressing_room::SkinEditorTarget::Cape,
         draft: "Queued name".to_owned(),
     });
-    menu.field = Some(MenuField::SkinName);
+    menu.text.field = Some(MenuField::SkinName);
     assert_eq!(
         menu.focus_actions(),
         vec![MenuAction::DressingRoom(Action::Cancel)]
     );
     menu.activate(MenuAction::DressingRoom(Action::Cancel));
     assert!(menu.skins.dressing_room.editor.is_none());
-    assert_eq!(menu.field, None);
+    assert_eq!(menu.text.field, None);
     assert!(menu.skins.dressing_room.busy);
     assert_eq!(menu.skins.dressing_room_worker.as_ref().unwrap().pending, 1);
     assert!(matches!(jobs.try_recv(),Ok(Job::RenameCape(0,name)) if name=="Queued name"));
@@ -422,17 +422,17 @@ fn busy_skin_name_cannot_receive_text_or_focus() {
         target: launcher::dressing_room::SkinEditorTarget::Skin,
         draft: "Queued".to_owned(),
     });
-    menu.skin_name.set_text("Queued");
-    menu.field = Some(MenuField::SkinName);
+    menu.text.skin_name.set_text("Queued");
+    menu.text.field = Some(MenuField::SkinName);
     menu.edit_text(" changes");
-    assert_eq!(menu.skin_name.as_str(), "Queued");
+    assert_eq!(menu.text.skin_name.as_str(), "Queued");
     assert_eq!(
         menu.skins.dressing_room.editor.as_ref().unwrap().draft,
         "Queued"
     );
-    menu.field = None;
+    menu.text.field = None;
     menu.activate(MenuAction::EditSkinName);
-    assert_eq!(menu.field, None);
+    assert_eq!(menu.text.field, None);
     assert_eq!(
         menu.dressing_room_focus(),
         vec![MenuAction::DressingRoom(Action::Cancel)]
@@ -599,14 +599,14 @@ fn cosmetic_selection_updates_local_presentation_without_sending_a_skin_change()
 fn cosmetic_filter_closes_on_selection_and_back_and_restores_button_focus() {
     use launcher::dressing_room::{CosmeticCategory, DressingRoomSection};
     let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
-    menu.screen = MenuScreen::DressingRoom;
+    menu.nav.screen = MenuScreen::DressingRoom;
     Arc::make_mut(&mut menu.skins.dressing_room).section = DressingRoomSection::Cosmetics;
     let equipped = menu.skins.dressing_room.selected_cosmetics.clone();
     let toggle = MenuAction::DressingRoom(Action::ToggleCosmeticFilter);
     menu.activate_from_navigation(toggle);
     assert!(menu.skins.dressing_room.cosmetic_filter_open);
     assert_eq!(
-        menu.dressing_room_focus()[menu.focused],
+        menu.dressing_room_focus()[menu.nav.focused],
         MenuAction::DressingRoom(Action::SetCosmeticCategory(CosmeticCategory::All))
     );
     menu.activate(MenuAction::DressingRoom(Action::SetCosmeticCategory(
@@ -617,13 +617,13 @@ fn cosmetic_filter_closes_on_selection_and_back_and_restores_button_focus() {
         menu.skins.dressing_room.cosmetic_category,
         CosmeticCategory::Back
     );
-    assert_eq!(menu.dressing_room_focus()[menu.focused], toggle);
+    assert_eq!(menu.dressing_room_focus()[menu.nav.focused], toggle);
     assert_eq!(menu.skins.dressing_room.selected_cosmetics, equipped);
     menu.activate(toggle);
     menu.go_back();
     assert_eq!(menu.screen(), MenuScreen::DressingRoom);
     assert!(!menu.skins.dressing_room.cosmetic_filter_open);
-    assert_eq!(menu.dressing_room_focus()[menu.focused], toggle);
+    assert_eq!(menu.dressing_room_focus()[menu.nav.focused], toggle);
     menu.activate(toggle);
     menu.activate(MenuAction::DressingRoom(Action::SetSection(
         DressingRoomSection::Skins,
@@ -637,7 +637,7 @@ fn pet_filter_lists_the_parrot_without_changing_equipped_cosmetics() {
     let pet = render_model::hats::fixture::shoulder_parrot();
     let hat = render_model::hats::fixture::bunny();
     let mut menu = MenuRuntime::new(false, 2, "fixture".to_owned());
-    menu.screen = MenuScreen::DressingRoom;
+    menu.nav.screen = MenuScreen::DressingRoom;
     let wardrobe = Arc::make_mut(&mut menu.skins.dressing_room);
     wardrobe.section = DressingRoomSection::Cosmetics;
     wardrobe

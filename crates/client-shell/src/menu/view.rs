@@ -17,51 +17,52 @@ impl MenuRuntime {
                     | AuthState::AwaitingCode { .. }
                     | AuthState::AwaitingXboxSignup { .. }
             ) || (auth_state == AuthState::Authenticated
-                && (!self.catalog_started || self.catalog.is_running())));
-        let auth_state = if self.presentation_accounts {
+                && (!self.catalog.catalog_started || self.catalog.catalog.is_running())));
+        let auth_state = if self.account.presentation_accounts {
             AuthState::Authenticated
         } else {
             auth_state
         };
         MenuView {
             updates: launcher_host::lifecycle::update::view(),
-            visible: self.visible,
+            visible: self.nav.visible,
             over_world: self.over_world(),
-            screen: self.screen,
-            focused_action: self.focus_actions().get(self.focused).copied(),
-            hovered: self.hovered,
-            pressed: self.pressed,
-            navigation_focus_visible: self.input_mode.navigation(),
-            gamepad_input: self.input_mode.gamepad(),
-            touch_input: self.input_mode.touch(),
-            touch_available: self.touch_available,
+            screen: self.nav.screen,
+            focused_action: self.focus_actions().get(self.nav.focused).copied(),
+            hovered: self.nav.hovered,
+            pressed: self.nav.pressed,
+            navigation_focus_visible: self.nav.input_mode.navigation(),
+            gamepad_input: self.nav.input_mode.gamepad(),
+            touch_input: self.nav.input_mode.touch(),
+            touch_available: self.nav.touch_available,
             touch_editor_open: self.touch_editor_active(),
-            server_tab: self.server_tab,
-            profile_tab: self.profile_tab,
-            dialog: self.dialog,
-            field: self.field,
-            friend_query: self.friend_query.as_str().to_owned(),
-            settings_query: self.settings_query.as_str().to_owned(),
-            storage_query: self.storage_query.as_str().to_owned(),
+            server_tab: self.nav.server_tab,
+            profile_tab: self.nav.profile_tab,
+            dialog: self.nav.dialog,
+            field: self.text.field,
+            friend_query: self.text.friend_query.as_str().to_owned(),
+            settings_query: self.text.settings_query.as_str().to_owned(),
+            storage_query: self.text.storage_query.as_str().to_owned(),
             caret: self.caret(),
-            name: self.name.as_str().to_owned(),
-            address: self.address.as_str().to_owned(),
-            port: self.port.as_str().to_owned(),
-            macro_commands: (self.screen == launcher::menu::MenuScreen::Settings).then(|| {
-                core::array::from_fn(|slot| self.macro_commands[slot].as_str().to_owned())
+            name: self.text.name.as_str().to_owned(),
+            address: self.text.address.as_str().to_owned(),
+            port: self.text.port.as_str().to_owned(),
+            macro_commands: (self.nav.screen == launcher::menu::MenuScreen::Settings).then(|| {
+                core::array::from_fn(|slot| self.text.macro_commands[slot].as_str().to_owned())
             }),
             message: self.message.clone(),
             death_reason: String::new(),
             death_loading: self.death.death_loading,
             death_presentation: self.death.death_presentation,
             death_controls_visible: self.death_controls_ready(),
-            gui_scale_offset: self.gui_scale_display_offset,
+            gui_scale_offset: self.display.gui_scale_display_offset,
             gui_scale_modifier: self
+                .display
                 .gui_scale_preference
                 .is_none()
-                .then_some(self.gui_scale_offset),
-            gui_scale_choices: self.gui_scale_choices.clone(),
-            fullscreen: self.fullscreen,
+                .then_some(self.display.gui_scale_offset),
+            gui_scale_choices: self.display.gui_scale_choices.clone(),
+            fullscreen: self.display.fullscreen,
             render_mode: self.renderer.render_mode,
             shader_packs: std::sync::Arc::clone(&self.renderer.shader_packs),
             shader_packs_revision: self.renderer.shader_packs_revision,
@@ -75,12 +76,12 @@ impl MenuRuntime {
             shader_options_available: self.shader_options_available(),
             renderer_issue: self.renderer_issue(),
             shader_pack_loading: self.renderer_loading(),
-            vsync_override: self.vsync_override,
+            vsync_override: self.display.vsync_override,
             display_name: self.presented_display_name(),
-            servers: self.servers.clone(),
-            featured: self.featured.clone(),
-            realms: self.realms.clone(),
-            friends: self.friends.clone(),
+            servers: self.catalog.servers.clone(),
+            featured: self.catalog.featured.clone(),
+            realms: self.catalog.realms.clone(),
+            friends: self.catalog.friends.clone(),
             featured_icon: None,
             realm_icon: None,
             friend_icon: None,
@@ -90,18 +91,18 @@ impl MenuRuntime {
             catalog_message: if self.external.is_some() {
                 Some(external::SERVICE_JOINS_UNAVAILABLE.into())
             } else {
-                self.catalog_message.clone()
+                self.catalog.catalog_message.clone()
             },
-            sign_in_browser: self.sign_in_browser.state(&auth_state),
-            sign_in_requested: self.sign_in_requested,
+            sign_in_browser: self.account.sign_in_browser.state(&auth_state),
+            sign_in_requested: self.account.sign_in_requested,
             auth_state,
             connecting: self.is_connecting(),
             dressing_room: self.skins.dressing_room.clone(),
             player_skin: Some(self.skins.player_skin.standard_skin()),
             player_skin_model: self.skins.player_skin.model(),
-            disconnect_message: self.disconnect_message.clone(),
+            disconnect_message: self.play.disconnect_message.clone(),
             can_reconnect: self.can_reconnect(),
-            editing: self.editing,
+            editing: self.text.editing,
             local_worlds: self.worlds.local_worlds.clone(),
             local: self.local_view(),
             settings: self.preferences.settings,
@@ -112,8 +113,8 @@ impl MenuRuntime {
             hosting: self.hosting_world(),
             world_settings: self.world_settings_view(),
             invite: self.invite_view(),
-            realm_membership: self.realm_membership.state.clone(),
-            leaving_realm: self.realm_leave.leaving(),
+            realm_membership: self.catalog.realm_membership.state.clone(),
+            leaving_realm: self.catalog.realm_leave.leaving(),
             join_request: self.join_request_view(),
             global_resources: self.content.global_resources.clone(),
             mods: self.content.mods.clone(),

@@ -26,7 +26,7 @@ impl MenuRuntime {
             && start_pressed(gamepads)
             && !bound_to_action(&self.preferences.settings_options);
         if start {
-            self.input_mode = MenuInputMode::Gamepad;
+            self.nav.input_mode = MenuInputMode::Gamepad;
         }
         if escape || start {
             self.open_pause();
@@ -244,7 +244,10 @@ mod tests {
         });
         fixture.tap(GamepadButton::Start);
         assert_eq!(fixture.menu().scene(), None);
-        assert!(!matches!(fixture.menu().input_mode, MenuInputMode::Gamepad));
+        assert!(!matches!(
+            fixture.menu().nav.input_mode,
+            MenuInputMode::Gamepad
+        ));
     }
 
     #[test]
@@ -260,10 +263,10 @@ mod tests {
     fn start_leaves_a_popup_over_pause_alone() {
         let mut fixture = Fixture::new();
         fixture.menu().open_pause();
-        fixture.menu().dialog = Some(MenuDialog::Exit);
+        fixture.menu().nav.dialog = Some(MenuDialog::Exit);
         fixture.tap(GamepadButton::Start);
         assert_eq!(fixture.menu().scene(), Some(MenuScreen::Pause));
-        assert_eq!(fixture.menu().dialog, Some(MenuDialog::Exit));
+        assert_eq!(fixture.menu().nav.dialog, Some(MenuDialog::Exit));
     }
 
     #[test]

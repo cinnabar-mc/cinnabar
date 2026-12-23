@@ -319,10 +319,10 @@ impl MenuRuntime {
                 let view = Arc::make_mut(&mut self.skins.dressing_room);
                 view.section = section;
                 view.cosmetic_filter_open = false;
-                self.field = None;
-                self.hovered = None;
-                self.pressed = None;
-                self.focused = 0;
+                self.text.field = None;
+                self.nav.hovered = None;
+                self.nav.pressed = None;
+                self.nav.focused = 0;
             }
             Action::ToggleCosmeticFilter => {
                 self.set_cosmetic_filter_open(!self.skins.dressing_room.cosmetic_filter_open);
@@ -366,20 +366,20 @@ impl MenuRuntime {
     /// Opens category choices or restores focus to their filter button after dismissal.
     fn set_cosmetic_filter_open(&mut self, open: bool) {
         Arc::make_mut(&mut self.skins.dressing_room).cosmetic_filter_open = open;
-        self.field = None;
-        self.hovered = None;
-        self.pressed = None;
+        self.text.field = None;
+        self.nav.hovered = None;
+        self.nav.pressed = None;
         let action = MenuAction::DressingRoom(if open {
             Action::SetCosmeticCategory(self.skins.dressing_room.cosmetic_category)
         } else {
             Action::ToggleCosmeticFilter
         });
-        self.focused = self
+        self.nav.focused = self
             .dressing_room_focus()
             .iter()
             .position(|candidate| *candidate == action)
             .unwrap_or_default();
-        self.navigation_focus.record_input(Some(action));
+        self.nav.navigation_focus.record_input(Some(action));
     }
 
     /// Uses the same skin importer as the Dressing Room file picker.
@@ -443,8 +443,8 @@ impl MenuRuntime {
                 } else if result.view.message.is_some() {
                     result.view.editor = self.skins.dressing_room.editor.clone();
                 } else if self.skins.dressing_room.editor.is_some() {
-                    self.field = None;
-                    self.focused = 0;
+                    self.text.field = None;
+                    self.nav.focused = 0;
                 }
                 if result.changed
                     && let Some(selected) = result.view.selected_skin()

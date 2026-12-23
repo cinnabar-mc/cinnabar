@@ -57,7 +57,7 @@ pub(super) fn drive(
             menu.preferences.settings_dirty = true;
             menu.preferences.settings_apply = true;
         }
-        menu.touch_editor_open = false;
+        menu.nav.touch_editor_open = false;
         capture.editor_touch = None;
         capture.left_held = false;
     }
@@ -116,11 +116,11 @@ impl Capture {
 impl MenuRuntime {
     /// A draft owns input only while its settings surface remains unobstructed.
     pub(in crate::menu) fn touch_editor_active(&self) -> bool {
-        self.touch_editor_open
-            && self.visible
-            && self.screen == launcher::menu::MenuScreen::Settings
-            && self.dialog.is_none()
-            && self.disconnect_message.is_none()
+        self.nav.touch_editor_open
+            && self.nav.visible
+            && self.nav.screen == launcher::menu::MenuScreen::Settings
+            && self.nav.dialog.is_none()
+            && self.play.disconnect_message.is_none()
             && !self.is_connecting()
     }
 }

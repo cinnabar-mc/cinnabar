@@ -7,7 +7,7 @@ use launcher::{
 /// The action a press on the thumb of slider `row` (by
 /// [`MenuAction::settings_slider_row`]) starts, at the slider's current value.
 pub(super) fn slider_thumb_action(menu: &MenuRuntime, row: u16) -> MenuAction {
-    let gui_scale = MenuAction::SettingsScale(menu.gui_scale_display_offset);
+    let gui_scale = MenuAction::SettingsScale(menu.display.gui_scale_display_offset);
     if gui_scale.settings_slider_row() == Some(row) {
         gui_scale
     } else {
@@ -41,7 +41,7 @@ pub(super) fn update_slider(
         menu.preferences.settings.slider_pointer = None;
     }
     if pointer_just_pressed {
-        menu.preferences.settings_input.slider_drag = match menu.hovered {
+        menu.preferences.settings_input.slider_drag = match menu.nav.hovered {
             Some(launcher::menu::MenuAction::SettingsOption(index, _))
                 if matches!(
                     launcher::menu::settings_options::SETTINGS_OPTIONS[usize::from(index)].kind,
@@ -64,8 +64,8 @@ pub(super) fn update_slider(
         && let Some(action @ launcher::menu::MenuAction::SettingsOption(_, value)) =
             pointer.and_then(|point| presentation.settings_slider_drag_action(index, point))
     {
-        menu.hovered = Some(action);
-        menu.pressed = Some(action);
+        menu.nav.hovered = Some(action);
+        menu.nav.pressed = Some(action);
         if !pointer_just_pressed {
             menu.set_option(index, value);
         }
@@ -75,7 +75,7 @@ pub(super) fn update_slider(
                 .map(|fraction| launcher::menu::view::SettingsSliderPointer {
                     option: index,
                     fraction,
-                    mouse_input: menu.input_mode.mouse(),
+                    mouse_input: menu.nav.input_mode.mouse(),
                 })
         });
     }
@@ -89,12 +89,12 @@ fn update_shader_slider(
     held: bool,
     just_pressed: bool,
 ) {
-    if menu.screen() != launcher::menu::MenuScreen::Settings || menu.dialog.is_some() {
+    if menu.screen() != launcher::menu::MenuScreen::Settings || menu.nav.dialog.is_some() {
         menu.preferences.settings_input.shader_slider_drag = None;
         return;
     }
     if just_pressed {
-        menu.preferences.settings_input.shader_slider_drag = match menu.hovered {
+        menu.preferences.settings_input.shader_slider_drag = match menu.nav.hovered {
             Some(MenuAction::ShaderOptions(Action::Element {
                 screen,
                 index,
@@ -121,8 +121,8 @@ fn update_shader_slider(
                 menu.activate_from_input(action);
             }
             menu.preferences.settings_input.shader_slider_drag = Some((screen, index, step));
-            menu.hovered = Some(action);
-            menu.pressed = Some(action);
+            menu.nav.hovered = Some(action);
+            menu.nav.pressed = Some(action);
         } else {
             menu.preferences.settings_input.shader_slider_drag = None;
         }
@@ -157,7 +157,7 @@ pub(super) fn shader_touch_drag(
             menu.activate_from_input(action);
         }
         *captured = action;
-        menu.pressed = Some(action);
+        menu.nav.pressed = Some(action);
     }
     true
 }

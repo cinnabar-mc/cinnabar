@@ -56,8 +56,8 @@ impl MenuRuntime {
     /// Back on Settings while the screen is open leaves its sub-screen or closes it.
     pub(super) fn shader_options_back(&mut self) -> bool {
         let open = self.renderer.shader_options.view.is_some()
-            && self.dialog.is_none()
-            && self.screen == MenuScreen::Settings;
+            && self.nav.dialog.is_none()
+            && self.nav.screen == MenuScreen::Settings;
         if open {
             self.renderer.shader_options.actions.push(Action::Back);
         }

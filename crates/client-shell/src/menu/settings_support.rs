@@ -7,10 +7,10 @@ impl MenuRuntime {
     pub(super) fn activate_support(&mut self, action: SupportAction) {
         match action {
             SupportAction::Dialog(dialog) => {
-                self.dialog = Some(MenuDialog::SettingsSupport(dialog))
+                self.nav.dialog = Some(MenuDialog::SettingsSupport(dialog))
             }
             SupportAction::Open(link) => {
-                self.dialog = None;
+                self.nav.dialog = None;
                 launcher_host::desktop::open_url(link.url());
             }
             SupportAction::CopyPerformanceReport => {

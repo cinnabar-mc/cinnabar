@@ -43,9 +43,9 @@ impl GuiScaleDrag {
         menu.preferences.settings.slider_pointer = None;
         menu.preferences.settings_input.slider_drag = None;
         menu.preferences.settings_input.shader_slider_drag = None;
-        menu.pressed = None;
-        menu.hovered = None;
-        menu.pointer_down = false;
+        menu.nav.pressed = None;
+        menu.nav.hovered = None;
+        menu.nav.pointer_down = false;
         *self = Self {
             mouse_cursor: std::mem::take(&mut self.mouse_cursor),
             ..Default::default()

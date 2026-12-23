@@ -57,8 +57,8 @@ impl MenuRuntime {
         let Some(name) = name else {
             return;
         };
-        self.skin_name.set_text(&name);
-        let draft = self.skin_name.as_str().to_owned();
+        self.text.skin_name.set_text(&name);
+        let draft = self.text.skin_name.as_str().to_owned();
         let view = Arc::make_mut(&mut self.skins.dressing_room);
         view.editor = Some(SkinEditor {
             index,
@@ -67,13 +67,13 @@ impl MenuRuntime {
             target,
         });
         view.message = None;
-        self.hovered = None;
-        self.pressed = None;
-        self.focused = usize::from(mode == SkinEditorMode::Rename);
+        self.nav.hovered = None;
+        self.nav.pressed = None;
+        self.nav.focused = usize::from(mode == SkinEditorMode::Rename);
         if mode == SkinEditorMode::Rename {
             self.focus_field(MenuField::SkinName);
         } else {
-            self.field = None;
+            self.text.field = None;
         }
     }
 
@@ -81,7 +81,7 @@ impl MenuRuntime {
         if let Some(editor) = Arc::make_mut(&mut self.skins.dressing_room).editor.as_mut()
             && editor.mode == SkinEditorMode::Rename
         {
-            editor.draft = self.skin_name.as_str().to_owned();
+            editor.draft = self.text.skin_name.as_str().to_owned();
         }
     }
 
@@ -95,7 +95,7 @@ impl MenuRuntime {
         else {
             return;
         };
-        let name = self.skin_name.as_str().to_owned();
+        let name = self.text.skin_name.as_str().to_owned();
         let job = match editor.target {
             SkinEditorTarget::Skin => Job::Rename(editor.index, name),
             SkinEditorTarget::Cape => Job::RenameCape(editor.index, name),
@@ -123,9 +123,9 @@ impl MenuRuntime {
         let Some(editor) = Arc::make_mut(&mut self.skins.dressing_room).editor.take() else {
             return;
         };
-        self.field = None;
-        self.hovered = None;
-        self.pressed = None;
+        self.text.field = None;
+        self.nav.hovered = None;
+        self.nav.pressed = None;
         let action = MenuAction::DressingRoom(match (editor.target, editor.mode) {
             (SkinEditorTarget::Skin, SkinEditorMode::Rename) => Action::BeginRename(editor.index),
             (SkinEditorTarget::Skin, SkinEditorMode::Delete) => Action::BeginDelete(editor.index),
@@ -136,7 +136,7 @@ impl MenuRuntime {
                 Action::BeginDeleteCape(editor.index)
             }
         });
-        self.focused = self
+        self.nav.focused = self
             .focus_actions()
             .iter()
             .position(|candidate| *candidate == action)

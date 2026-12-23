@@ -4,7 +4,7 @@ use super::*;
 fn favorite_star_reveal_preserves_the_first_touch_on_a_toggle() {
     let (mut app, window, option, value, row) = accessibility_fixture();
     let star = MenuAction::SettingsFavorite(option);
-    app.world_mut().resource_mut::<MenuRuntime>().input_mode = MenuInputMode::Touch;
+    app.world_mut().resource_mut::<MenuRuntime>().nav.input_mode = MenuInputMode::Touch;
     build(&mut app);
     let slot = app
         .world()
@@ -16,7 +16,7 @@ fn favorite_star_reveal_preserves_the_first_touch_on_a_toggle() {
         (slot.min().y() + slot.max().y()) * 0.5,
     );
     assert!(row.contains(UiPoint::new(at.x, at.y).unwrap()));
-    app.world_mut().resource_mut::<MenuRuntime>().input_mode = MenuInputMode::Mouse;
+    app.world_mut().resource_mut::<MenuRuntime>().nav.input_mode = MenuInputMode::Mouse;
     build(&mut app);
     assert!(
         app.world()

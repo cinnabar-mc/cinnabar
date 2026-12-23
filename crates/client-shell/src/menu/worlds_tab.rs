@@ -121,7 +121,8 @@ impl MenuRuntime {
     /// The local world the player is in, by id; `None` outside one.
     #[must_use]
     pub fn playing_local_world(&self) -> Option<&str> {
-        self.local_world_active
+        self.play
+            .local_world_active
             .then_some(self.worlds.local_ui.world_id.as_deref())
             .flatten()
     }
@@ -129,7 +130,7 @@ impl MenuRuntime {
     /// Whether the Worlds tab is on screen, where dropped world files import.
     #[must_use]
     pub fn showing_worlds(&self) -> bool {
-        self.visible && self.screen == MenuScreen::Play
+        self.nav.visible && self.nav.screen == MenuScreen::Play
     }
 
     /// The core's stable local-world identifier, independent of a rename or invite.
@@ -140,7 +141,7 @@ impl MenuRuntime {
     /// Includes deliberate joins whose local-world preparation completes on a later frame.
     pub(super) fn gameplay_return_pending(&self) -> bool {
         use launcher::local_worlds::prompt::{PromptButton, PromptFor};
-        self.intents.join.is_some()
+        self.play.intents.join.is_some()
             || self.worlds.local_world_requested.is_some()
             || self
                 .worlds
@@ -208,20 +209,20 @@ impl MenuRuntime {
             self.request_local_world_join(name, hosted);
             self.worlds.local_ui.max_players = worlds.menu().max_players();
         }
-        if self.local_world_joined && self.is_connecting() {
+        if self.play.local_world_joined && self.is_connecting() {
             let name = self.worlds.local_ui.joining.as_deref().unwrap_or_default();
             view.progress = Some(Progress::connecting(name));
         }
         self.finish_storage_world(view.screen);
         self.worlds.local_ui.view = view;
-        let active = self.local_world_joined && (in_session || self.is_connecting());
+        let active = self.play.local_world_joined && (in_session || self.is_connecting());
         self.sync_world_settings(worlds, active && in_session);
-        if active != self.local_world_active {
-            self.local_world_active = active;
+        if active != self.play.local_world_active {
+            self.play.local_world_active = active;
             if !active {
                 // The core saves and stops the world once its session is over.
                 worlds.leave_world();
-                self.local_world_joined = false;
+                self.play.local_world_joined = false;
                 self.worlds.local_ui.joining = None;
                 self.worlds.local_ui.hosted = false;
                 self.worlds.local_ui.max_players = None;
@@ -233,7 +234,7 @@ impl MenuRuntime {
     fn sync_world_settings(&mut self, worlds: &mut LocalWorlds, playing: bool) {
         use launcher::local_worlds::in_world::Action;
         let id = self.worlds.local_ui.world_id.clone().filter(|_| playing);
-        let field = self.field;
+        let field = self.text.field;
         let ui = &mut self.worlds.local_ui;
         for &option in &ui.in_world_editing {
             let current = ui
@@ -333,7 +334,7 @@ impl MenuRuntime {
     /// Whether a local-world screen covers the worlds tab (Escape then backs out of it).
     pub(super) fn local_screen_open(&self) -> bool {
         matches!(
-            self.screen,
+            self.nav.screen,
             MenuScreen::Play | MenuScreen::Social | MenuScreen::Servers
         ) && !matches!(
             self.worlds.local_ui.view.screen,
@@ -355,7 +356,7 @@ impl MenuRuntime {
                 worlds.input(Input::SetOptionText(id, text.to_owned()));
             }
         }
-        let field = self.field;
+        let field = self.text.field;
         self.worlds
             .local_ui
             .editing
@@ -398,11 +399,11 @@ impl MenuRuntime {
         }
         if !matches!(view.screen, Screen::Create | Screen::Edit)
             && matches!(
-                self.field,
+                self.text.field,
                 Some(MenuField::WorldName | MenuField::WorldSeed | MenuField::WorldOption(_))
             )
         {
-            self.field = None;
+            self.text.field = None;
         }
     }
 
@@ -509,13 +510,13 @@ impl MenuRuntime {
     }
 
     pub fn request_local_world_join(&mut self, name: String, hosted: bool) {
-        self.retry_target = None;
+        self.play.retry_target = None;
         self.remember_session_origin();
         self.stop_catalog();
-        self.local_world_joined = true;
+        self.play.local_world_joined = true;
         self.worlds.local_ui.joining = Some(name.clone());
         self.worlds.local_ui.hosted = hosted;
-        self.intents.join = Some(client_state::JoinIntent {
+        self.play.intents.join = Some(client_state::JoinIntent {
             address: name,
             auth_cache: None,
             local_world: true,
@@ -525,16 +526,20 @@ impl MenuRuntime {
 
     /// The account that hosts local worlds, from the menu's account state.
     fn local_world_host(&self) -> Host {
-        let state = self.auth_process.as_ref().map(|process| process.state());
+        let state = self
+            .account
+            .auth_process
+            .as_ref()
+            .map(|process| process.state());
         local_world_host(
-            &self.feeds.profile,
+            &self.catalog.feeds.profile,
             matches!(state, Some(AuthState::Checking | AuthState::Authenticated)),
         )
     }
 
     /// The open world is hosted for Xbox friends under the signed-in account.
     pub(super) fn hosting_world(&self) -> bool {
-        self.worlds.local_ui.hosted && !self.feeds.profile.xuid.is_empty()
+        self.worlds.local_ui.hosted && !self.catalog.feeds.profile.xuid.is_empty()
     }
 
     /// The address Discord friends join the open world by, while the core hosts it for Xbox
@@ -544,7 +549,7 @@ impl MenuRuntime {
             format!(
                 "{}{}",
                 launcher::menu::FRIEND_ADDRESS_PREFIX,
-                self.feeds.profile.xuid
+                self.catalog.feeds.profile.xuid
             )
         })
     }
@@ -656,21 +661,22 @@ mod tests {
         let mut worlds = LocalWorlds::default();
         menu.request_local_world_join("Home".to_owned(), false);
         assert!(
-            menu.intents
+            menu.play
+                .intents
                 .join
                 .as_ref()
                 .is_some_and(|join| join.local_world)
         );
         menu.sync_local_worlds(&mut worlds, false);
-        assert!(menu.local_world_active, "connecting counts as live");
+        assert!(menu.play.local_world_active, "connecting counts as live");
         assert_eq!(
             menu.view().local.progress,
             Some(Progress::connecting("Home")),
             "the loading screen's last stage is the join"
         );
-        menu.intents.join = None;
+        menu.play.intents.join = None;
         menu.sync_local_worlds(&mut worlds, false);
-        assert!(!menu.local_world_active && !menu.local_world_joined);
+        assert!(!menu.play.local_world_active && !menu.play.local_world_joined);
     }
 
     #[test]
@@ -679,7 +685,7 @@ mod tests {
         let mut worlds = LocalWorlds::default();
         menu.request_local_world_join("Home".to_owned(), true);
         assert_eq!(menu.hosted_world_address(), None, "no signed-in XUID yet");
-        menu.feeds.profile.xuid = "2535400000000001".to_owned();
+        menu.catalog.feeds.profile.xuid = "2535400000000001".to_owned();
         assert_eq!(
             menu.hosted_world_address(),
             Some(format!(
@@ -695,7 +701,7 @@ mod tests {
         );
         menu.request_local_world_join("Home".to_owned(), true);
         menu.sync_local_worlds(&mut worlds, false);
-        menu.intents.join = None;
+        menu.play.intents.join = None;
         menu.sync_local_worlds(&mut worlds, false);
         assert_eq!(
             menu.hosted_world_address(),
@@ -719,7 +725,7 @@ mod tests {
             "the form's text loads"
         );
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::NameField));
-        assert_eq!(menu.field, Some(MenuField::WorldName));
+        assert_eq!(menu.text.field, Some(MenuField::WorldName));
         menu.worlds.local_ui.name.set_text("Castle");
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::GameMode(
             GameMode::Creative,
@@ -734,7 +740,7 @@ mod tests {
         menu.go_back();
         menu.sync_local_worlds(&mut worlds, false);
         assert_eq!(menu.view().local.screen, Screen::List);
-        assert_eq!(menu.field, None, "leaving the form drops its field");
+        assert_eq!(menu.text.field, None, "leaving the form drops its field");
     }
     #[test]
     fn world_options_numeric_edits_survive_losing_field_focus() {
@@ -756,7 +762,7 @@ mod tests {
             .unwrap()
             .set_text("35");
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::Tab(Tab::Cheats)));
-        assert_eq!(menu.field, None);
+        assert_eq!(menu.text.field, None);
         menu.sync_local_worlds(&mut worlds, false);
         assert_eq!(
             worlds.menu().create_form().options.get(O::SleepPercentage),
@@ -811,7 +817,7 @@ mod tests {
             .unwrap();
         editor.set_text("355");
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::Tab(Tab::Cheats)));
-        assert_eq!(menu.field, None);
+        assert_eq!(menu.text.field, None);
         menu.sync_local_worlds(&mut worlds, false);
         assert_eq!(worlds.menu().view().numeric_text(O::SleepPercentage), "355");
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::Create));
@@ -844,7 +850,7 @@ mod tests {
             size_bytes: 0,
         }]));
         menu.worlds.local_ui.world_id = Some("world-id".into());
-        menu.local_world_joined = true;
+        menu.play.local_world_joined = true;
         menu.sync_local_worlds(&mut worlds, false);
         assert!(menu.view().world_settings.is_none(), "not yet in the world");
         menu.sync_local_worlds(&mut worlds, true);
@@ -854,11 +860,14 @@ mod tests {
         )));
         menu.sync_local_worlds(&mut worlds, true);
         assert_eq!(worlds.menu().worlds()[0].difficulty, Difficulty::Hard);
-        menu.screen = MenuScreen::Settings;
+        menu.nav.screen = MenuScreen::Settings;
         menu.activate(MenuAction::WorldSettings(Action::OptionField(
             O::RespawnRadius,
         )));
-        assert_eq!(menu.field, Some(MenuField::WorldOption(O::RespawnRadius)));
+        assert_eq!(
+            menu.text.field,
+            Some(MenuField::WorldOption(O::RespawnRadius))
+        );
         assert_eq!(
             menu.worlds.local_ui.options[&O::RespawnRadius].as_str(),
             "10"

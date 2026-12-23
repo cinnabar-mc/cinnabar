@@ -15,7 +15,7 @@ impl MenuRuntime {
         if matches!(
             action,
             Action::Apply | Action::ConfirmApply | Action::ConfirmRevert
-        ) && !self.saves.can_save()
+        ) && !self.catalog.saves.can_save()
         {
             self.message = Some(
                 "Saved servers could not be recovered. Restore their file before importing."
@@ -40,17 +40,17 @@ impl MenuRuntime {
         }
         let state = UserState {
             settings: (*self.persistent_settings()).clone(),
-            servers: self.servers.to_vec(),
+            servers: self.catalog.servers.to_vec(),
             video: launcher_host::video_settings::SavedVideoSettings {
-                fullscreen: self.fullscreen,
-                gui_scale_offset: self.gui_scale_offset,
+                fullscreen: self.display.fullscreen,
+                gui_scale_offset: self.display.gui_scale_offset,
             },
             active: self.content.global_resources.selection.clone(),
         };
         self.content
             .minecraft_import_requests
             .push(Request { action, state });
-        self.dialog = Some(MenuDialog::MinecraftImport);
+        self.nav.dialog = Some(MenuDialog::MinecraftImport);
         let snapshot = Arc::make_mut(&mut self.content.minecraft_import);
         snapshot.phase = Phase::Busy;
         snapshot.body = match action {
@@ -63,8 +63,8 @@ impl MenuRuntime {
             Action::Begin | Action::Select(_) => "Preparing the import preview…",
         }
         .to_owned();
-        self.focused = 0;
-        self.field = None;
+        self.nav.focused = 0;
+        self.text.field = None;
     }
 
     /// Drains explicit user commands for the existing serial resource pack worker.
@@ -79,13 +79,13 @@ impl MenuRuntime {
             snapshot.phase = Phase::Idle;
             snapshot.body.clear();
             snapshot.pack_status.clear();
-            self.dialog = None;
+            self.nav.dialog = None;
         } else {
             snapshot.phase = Phase::Result;
             snapshot.body = message.to_owned();
-            self.dialog = Some(MenuDialog::MinecraftImport);
+            self.nav.dialog = Some(MenuDialog::MinecraftImport);
         }
-        self.focused = 0;
+        self.nav.focused = 0;
     }
 
     /// Keeps runtime pack progress and failures visible in the import result dialog.
@@ -138,25 +138,27 @@ impl MenuRuntime {
             self.preferences.language_pending =
                 state.settings.language() != self.preferences.settings_options.language();
             self.preferences.settings_options = Arc::new(state.settings);
-            self.servers.replace(state.servers);
-            self.fullscreen = state.video.fullscreen;
-            self.fullscreen_change = Some(self.fullscreen);
-            self.gui_scale_offset = state.video.gui_scale_offset;
+            self.catalog.servers.replace(state.servers);
+            self.display.fullscreen = state.video.fullscreen;
+            self.display.fullscreen_change = Some(self.display.fullscreen);
+            self.display.gui_scale_offset = state.video.gui_scale_offset;
             self.preferences.settings_dirty = true;
             self.preferences.settings_apply = true;
             self.preferences.settings_retry_at = None;
             self.save_servers();
-            self.macro_commands =
+            self.text.macro_commands =
                 super::input::command_macros::macro_editors(&self.preferences.settings_options);
         }
-        self.dialog = (snapshot.phase != Phase::Idle).then_some(MenuDialog::MinecraftImport);
+        self.nav.dialog = (snapshot.phase != Phase::Idle).then_some(MenuDialog::MinecraftImport);
         self.content.minecraft_import = Arc::new(snapshot);
-        self.focused = 0;
+        self.nav.focused = 0;
     }
 
     /// Treats escape and the generic dialog close as persisted refusal for the first offer.
     pub(super) fn dismiss_minecraft_import(&mut self, action: MenuAction) -> bool {
-        if self.dialog != Some(MenuDialog::MinecraftImport) || action != MenuAction::DismissDialog {
+        if self.nav.dialog != Some(MenuDialog::MinecraftImport)
+            || action != MenuAction::DismissDialog
+        {
             return false;
         }
         self.activate_minecraft_import(if self.content.minecraft_import.phase == Phase::Offered {

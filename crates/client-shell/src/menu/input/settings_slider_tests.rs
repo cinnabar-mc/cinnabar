@@ -98,24 +98,24 @@ fn add_server_fields_do_not_activate_on_touch_down_or_cancel() {
         (bounds.min().x() + bounds.max().x()) * 0.5,
         (bounds.min().y() + bounds.max().y()) * 0.5,
     );
-    let revision = app.world().resource::<MenuRuntime>().field_activation;
+    let revision = app.world().resource::<MenuRuntime>().text.field_activation;
     touch(&mut app, window, point, TouchPhase::Started);
     assert_eq!(
-        app.world().resource::<MenuRuntime>().field_activation,
+        app.world().resource::<MenuRuntime>().text.field_activation,
         revision
     );
     touch(&mut app, window, point, TouchPhase::Canceled);
     assert_eq!(
-        app.world().resource::<MenuRuntime>().field_activation,
+        app.world().resource::<MenuRuntime>().text.field_activation,
         revision
     );
     touch(&mut app, window, point, TouchPhase::Started);
     touch(&mut app, window, point, TouchPhase::Ended);
     assert_eq!(
-        app.world().resource::<MenuRuntime>().field,
+        app.world().resource::<MenuRuntime>().text.field,
         Some(MenuField::Address)
     );
-    assert!(app.world().resource::<MenuRuntime>().field_activation > revision);
+    assert!(app.world().resource::<MenuRuntime>().text.field_activation > revision);
 }
 
 /// A short Add Server viewport scrolls under the finger instead of selecting a field.
@@ -138,12 +138,12 @@ fn add_server_overflow_accepts_a_touch_scroll() {
         (bounds.min().x() + bounds.max().x()) * 0.5,
         (bounds.min().y() + bounds.max().y()) * 0.5,
     );
-    let revision = app.world().resource::<MenuRuntime>().field_activation;
+    let revision = app.world().resource::<MenuRuntime>().text.field_activation;
     touch(&mut app, window, start, TouchPhase::Started);
     touch(&mut app, window, start - Vec2::Y * 100.0, TouchPhase::Moved);
     touch(&mut app, window, start - Vec2::Y * 100.0, TouchPhase::Ended);
     assert_eq!(
-        app.world().resource::<MenuRuntime>().field_activation,
+        app.world().resource::<MenuRuntime>().text.field_activation,
         revision
     );
     build(&mut app);
@@ -500,7 +500,7 @@ fn fixture(test: &str) -> Option<(App, Entity)> {
         return None;
     };
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
-    menu.input_mode = MenuInputMode::Keyboard;
+    menu.nav.input_mode = MenuInputMode::Keyboard;
     menu.set_gui_scale_preference(None);
     menu.set_option(gamma(), SETTINGS_OPTIONS[usize::from(gamma())].default);
     menu.activate(MenuAction::Navigate(MenuScreen::Settings));
@@ -664,7 +664,7 @@ fn focus_gamma(app: &mut App) {
     let action = MenuAction::SettingsOption(gamma(), persisted(app));
     let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
     menu.focus_pointer(action);
-    menu.input_mode = MenuInputMode::Keyboard;
+    menu.nav.input_mode = MenuInputMode::Keyboard;
     assert_eq!(menu.view().focused_action, Some(action));
 }
 
@@ -864,7 +864,7 @@ fn native_slider_rail_hover_keeps_focus_and_thumb_hover_is_independent() {
     assert!(
         matches!(view.focused_action, Some(MenuAction::SettingsOption(index, _)) if index == gamma())
     );
-    app.world_mut().resource_mut::<MenuRuntime>().input_mode = MenuInputMode::Keyboard;
+    app.world_mut().resource_mut::<MenuRuntime>().nav.input_mode = MenuInputMode::Keyboard;
     app.update();
     assert_eq!(
         app.world()
@@ -997,7 +997,7 @@ fn native_picker_space_commits_the_focused_choice() {
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
         menu.focus_pointer(MenuAction::SettingsOption(index, 1));
-        menu.input_mode = MenuInputMode::Keyboard;
+        menu.nav.input_mode = MenuInputMode::Keyboard;
         assert_eq!(
             menu.view().focused_action,
             Some(MenuAction::SettingsOption(index, 1))

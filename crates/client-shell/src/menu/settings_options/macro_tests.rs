@@ -98,7 +98,7 @@ fn command_macro_space_types_arguments_in_native_settings() {
         menu_input_app_with(crate::menu::MenuClipboard::default(), presentation);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.screen = MenuScreen::Settings;
+        menu.nav.screen = MenuScreen::Settings;
         menu.preferences.settings.section =
             client_ui::test_support::settings_section_index("keyboard_and_mouse_forced_index")
                 .unwrap();
@@ -154,7 +154,7 @@ fn command_macro_space_types_arguments_in_native_settings() {
 #[test]
 fn command_macro_invalid_draft_does_not_replace_the_saved_command() {
     let mut menu = MenuRuntime::new(true, 2, "Macros".into());
-    menu.screen = MenuScreen::Settings;
+    menu.nav.screen = MenuScreen::Settings;
     menu.preferences.settings.section =
         client_ui::test_support::settings_section_index("keyboard_and_mouse_forced_index").unwrap();
     menu.activate(MenuAction::SettingsMacroCommand(0));

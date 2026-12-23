@@ -81,43 +81,43 @@ impl MenuRuntime {
         if let MenuField::WorldOption(id) = field {
             self.worlds
                 .local_ui
-                .begin_option_edit(id, self.screen == launcher::menu::MenuScreen::Settings);
+                .begin_option_edit(id, self.nav.screen == launcher::menu::MenuScreen::Settings);
         }
-        self.field_activation = self.field_activation.wrapping_add(1);
-        self.field = Some(field);
+        self.text.field_activation = self.text.field_activation.wrapping_add(1);
+        self.text.field = Some(field);
         self.edit_field(|editor| editor.move_end(false));
     }
 
     fn has_focused_field(&self) -> bool {
-        self.field.is_some()
+        self.text.field.is_some()
     }
 
     fn editor(&self, field: MenuField) -> &ChatEditor {
         match field {
-            MenuField::FriendQuery => &self.friend_query,
-            MenuField::SettingsQuery => &self.settings_query,
-            MenuField::StorageQuery => &self.storage_query,
-            MenuField::RealmCode => &self.realm_membership.code,
-            MenuField::Name => &self.name,
-            MenuField::Address => &self.address,
-            MenuField::Port => &self.port,
+            MenuField::FriendQuery => &self.text.friend_query,
+            MenuField::SettingsQuery => &self.text.settings_query,
+            MenuField::StorageQuery => &self.text.storage_query,
+            MenuField::RealmCode => &self.catalog.realm_membership.code,
+            MenuField::Name => &self.text.name,
+            MenuField::Address => &self.text.address,
+            MenuField::Port => &self.text.port,
             MenuField::WorldName => &self.worlds.local_ui.name,
             MenuField::WorldSeed => &self.worlds.local_ui.seed,
             MenuField::WorldOption(id) => &self.worlds.local_ui.options[&id],
-            MenuField::SkinName => &self.skin_name,
-            MenuField::MacroCommand(slot) => &self.macro_commands[slot],
+            MenuField::SkinName => &self.text.skin_name,
+            MenuField::MacroCommand(slot) => &self.text.macro_commands[slot],
         }
     }
 
     fn editor_mut(&mut self, field: MenuField) -> &mut ChatEditor {
         match field {
-            MenuField::FriendQuery => &mut self.friend_query,
-            MenuField::SettingsQuery => &mut self.settings_query,
-            MenuField::StorageQuery => &mut self.storage_query,
-            MenuField::RealmCode => &mut self.realm_membership.code,
-            MenuField::Name => &mut self.name,
-            MenuField::Address => &mut self.address,
-            MenuField::Port => &mut self.port,
+            MenuField::FriendQuery => &mut self.text.friend_query,
+            MenuField::SettingsQuery => &mut self.text.settings_query,
+            MenuField::StorageQuery => &mut self.text.storage_query,
+            MenuField::RealmCode => &mut self.catalog.realm_membership.code,
+            MenuField::Name => &mut self.text.name,
+            MenuField::Address => &mut self.text.address,
+            MenuField::Port => &mut self.text.port,
             MenuField::WorldName => &mut self.worlds.local_ui.name,
             MenuField::WorldSeed => &mut self.worlds.local_ui.seed,
             MenuField::WorldOption(id) => self
@@ -126,8 +126,8 @@ impl MenuRuntime {
                 .options
                 .get_mut(&id)
                 .expect("numeric world option"),
-            MenuField::SkinName => &mut self.skin_name,
-            MenuField::MacroCommand(slot) => &mut self.macro_commands[slot],
+            MenuField::SkinName => &mut self.text.skin_name,
+            MenuField::MacroCommand(slot) => &mut self.text.macro_commands[slot],
         }
     }
 
@@ -139,13 +139,15 @@ impl MenuRuntime {
     pub(super) fn caret(&self) -> MenuCaret {
         MenuCaret {
             byte: self
+                .text
                 .field
                 .map_or(0, |field| self.editor(field).cursor_byte()),
             selection: self
+                .text
                 .field
                 .and_then(|field| self.editor(field).selection())
                 .map(|range| [range.start, range.end]),
-            revision: self.caret_revision,
+            revision: self.text.caret_revision,
             shown: true,
         }
     }
@@ -153,7 +155,7 @@ impl MenuRuntime {
     /// Apply `edit` to the focused field; every edit or caret move restarts the blink,
     /// as vanilla's text edit box shows its caret again after typing.
     fn edit_field(&mut self, edit: impl FnOnce(&mut ChatEditor)) {
-        let Some(field) = self.field else {
+        let Some(field) = self.text.field else {
             return;
         };
         if field == MenuField::SkinName && self.skins.dressing_room.busy {
@@ -164,12 +166,12 @@ impl MenuRuntime {
             self.sync_macro_command(slot);
         }
         if field == MenuField::RealmCode
-            && let Some(state) = &mut self.realm_membership.state
+            && let Some(state) = &mut self.catalog.realm_membership.state
         {
-            state.code = self.realm_membership.code.as_str().to_owned();
+            state.code = self.catalog.realm_membership.code.as_str().to_owned();
             state.error = None;
         }
-        self.caret_revision = self.caret_revision.wrapping_add(1);
+        self.text.caret_revision = self.text.caret_revision.wrapping_add(1);
         if field == MenuField::SkinName {
             self.sync_skin_name_draft();
         }
@@ -188,18 +190,19 @@ impl MenuRuntime {
     }
 
     fn selected_text(&self) -> Option<&str> {
-        let editor = self.editor(self.field?);
+        let editor = self.editor(self.text.field?);
         editor.selection().map(|range| &editor.as_str()[range])
     }
 
     fn remaining_text_capacity(&self) -> usize {
-        self.field
+        self.text
+            .field
             .map_or(0, |field| self.editor(field).remaining_insert_capacity())
     }
 
     /// Insert what fits of `text` at the caret, replacing any selection.
     pub(super) fn edit_text(&mut self, text: &str) {
-        let Some(field) = self.field else {
+        let Some(field) = self.text.field else {
             return;
         };
         // The port box takes number characters only, as vanilla's `NumberChars` text type.
@@ -336,9 +339,9 @@ pub fn drive_menu_input(
     if consent.is_some_and(|consent| consent.0) || pack_cover {
         gui_scale_drag.release_captures(&mut menu, &mut presentation);
         keyboard_messages.clear();
-        menu.pressed = None;
-        menu.hovered = None;
-        menu.pointer_down = false;
+        menu.nav.pressed = None;
+        menu.nav.hovered = None;
+        menu.nav.pointer_down = false;
         *modifiers = MenuModifiers::default();
         if pack_cover {
             keys.reset_all();
@@ -399,7 +402,7 @@ pub fn drive_menu_input(
         keyboard_messages.clear();
         return;
     }
-    menu.pressed = None;
+    menu.nav.pressed = None;
     if driven.is_none()
         && (!window.focused || focus.as_ref().is_some_and(|focus| !focus.available()))
     {
@@ -423,7 +426,7 @@ pub fn drive_menu_input(
         }
         *modifiers = MenuModifiers::default();
         keyboard_messages.clear();
-        menu.pointer_down = false;
+        menu.nav.pointer_down = false;
         return;
     }
     if menu.touch_editor_active() {
@@ -456,7 +459,7 @@ pub fn drive_menu_input(
         crate::physical_input::release_cursor(&mut cursor);
         return;
     }
-    menu.touch_editor_open = false;
+    menu.nav.touch_editor_open = false;
     presentation.close_touch_editor();
     gui_scale_drag.editor_touch = None;
     gui_scale_drag.editor_mode = false;
@@ -482,8 +485,8 @@ pub fn drive_menu_input(
         // Gameplay/chat handled these messages already. In particular, do not
         // replay the Escape that opens pause as "back" on the following frame.
         *modifiers = MenuModifiers::default();
-        menu.hovered = None;
-        menu.pointer_down = false;
+        menu.nav.hovered = None;
+        menu.nav.pointer_down = false;
         let world_owns_input = owner.is_none_or(|owner| owner.0 == Scene::Gameplay)
             && !(runtime.as_ref()).is_some_and(|runtime| {
                 presentation.absorbs_gameplay_input(&player_runtime, runtime, &*menu)
@@ -502,7 +505,7 @@ pub fn drive_menu_input(
             // A free cursor pressing an actionable toast runs its press, and nothing beneath;
             // the held press is not a new one for the menu.
             menu.press_toast(press);
-            menu.pointer_down = true;
+            menu.nav.pointer_down = true;
             mouse_buttons.reset(MouseButton::Left);
         }
         return;
@@ -534,7 +537,7 @@ pub fn drive_menu_input(
         keys.reset_all();
         mouse_buttons.reset_all();
         if !menu.is_visible()
-            && !menu.intents.disconnect
+            && !menu.play.intents.disconnect
             && let Some(focus) = focus.as_deref_mut()
         {
             focus.authorize_screen_return();
@@ -548,7 +551,7 @@ pub fn drive_menu_input(
     crate::physical_input::release_cursor(&mut cursor);
     // The join request popup takes the keyboard from any box focused beneath it.
     if menu.join_request_prompted() {
-        menu.field = None;
+        menu.text.field = None;
     }
     let native_settings = presentation.uses_oreui_settings();
     let cursor_position = window.cursor_position();
@@ -558,7 +561,7 @@ pub fn drive_menu_input(
         .map(|point| presentation.settings_pointer(point));
     let pointer_moved = cursor_position != gui_scale_drag.previous_pointer;
     gui_scale_drag.previous_pointer = cursor_position;
-    menu.hovered = pointer.and_then(|position| presentation.hit_test_menu(position));
+    menu.nav.hovered = pointer.and_then(|position| presentation.hit_test_menu(position));
     menu.preferences.settings.slider_hovered = native_settings
         .then(|| pointer.and_then(|point| presentation.settings_slider_thumb_hit_test(point)))
         .flatten();
@@ -582,8 +585,8 @@ pub fn drive_menu_input(
             }
     };
     let pointer_pressed = mouse_buttons.pressed(MouseButton::Left) || gui_scale_drag.left_held;
-    let pointer_just_pressed =
-        mouse_buttons.just_pressed(MouseButton::Left) || (pointer_pressed && !menu.pointer_down);
+    let pointer_just_pressed = mouse_buttons.just_pressed(MouseButton::Left)
+        || (pointer_pressed && !menu.nav.pointer_down);
     if gui_scale_drag.menu_touch.is_none() {
         gui_scale_drag.menu_touch = touches.iter_just_pressed().next().map(|touch| touch.id());
     }
@@ -598,25 +601,26 @@ pub fn drive_menu_input(
         touch_owner,
         &mut gui_scale_drag.server_list_touch,
     );
-    let preview_owns_pointer =
-        if menu.dialog.is_some() || (menu.is_connecting() && menu.feeds.server_trust.is_some()) {
-            gui_scale_drag.preview_touch = None;
-            presentation.menu_player_preview_pointer(Some(menu.screen()), pointer, false, false);
-            false
-        } else {
-            preview::drive(
-                &mut presentation,
-                menu.screen(),
-                pointer,
-                pointer_pressed,
-                pointer_just_pressed,
-                &touches,
-                touch_owner,
-                &mut gui_scale_drag.preview_touch,
-            )
-        };
+    let preview_owns_pointer = if menu.nav.dialog.is_some()
+        || (menu.is_connecting() && menu.catalog.feeds.server_trust.is_some())
+    {
+        gui_scale_drag.preview_touch = None;
+        presentation.menu_player_preview_pointer(Some(menu.screen()), pointer, false, false);
+        false
+    } else {
+        preview::drive(
+            &mut presentation,
+            menu.screen(),
+            pointer,
+            pointer_pressed,
+            pointer_just_pressed,
+            &touches,
+            touch_owner,
+            &mut gui_scale_drag.preview_touch,
+        )
+    };
     if preview_owns_pointer {
-        menu.hovered = None;
+        menu.nav.hovered = None;
     }
     let pointer_switch = match (gui_scale_drag.pointer_anchor, cursor_position) {
         (Some(anchor), Some(position)) => anchor.distance_squared(position) > 100.0,
@@ -626,10 +630,10 @@ pub fn drive_menu_input(
         gui_scale_drag.pointer_anchor = cursor_position;
     }
     if pointer_switch || pointer_just_pressed || !wheel.is_empty() {
-        menu.input_mode = MenuInputMode::Mouse;
+        menu.nav.input_mode = MenuInputMode::Mouse;
     }
     if (pointer_moved || pointer_just_pressed)
-        && let Some(action) = menu.hovered.filter(|action| pointer_can_focus(*action))
+        && let Some(action) = menu.nav.hovered.filter(|action| pointer_can_focus(*action))
     {
         menu.focus_pointer(action);
     }
@@ -637,9 +641,9 @@ pub fn drive_menu_input(
         && let Some(point) = pointer
         && let Some(row) = presentation.settings_slider_thumb_hit_test(point)
     {
-        menu.hovered = Some(settings_pointer::slider_thumb_action(&menu, row));
+        menu.nav.hovered = Some(settings_pointer::slider_thumb_action(&menu, row));
     }
-    menu.pointer_down = pointer_pressed;
+    menu.nav.pointer_down = pointer_pressed;
     if !pointer_pressed || menu.screen() != launcher::menu::MenuScreen::Settings {
         gui_scale_drag.captured = false;
     }
@@ -655,7 +659,7 @@ pub fn drive_menu_input(
         || (pointer_just_pressed
             && pointer.is_some_and(|point| presentation.press_menu_scrollbar(point)));
     if on_scrollbar {
-        menu.hovered = None;
+        menu.nav.hovered = None;
     }
     let scrolled = scroll::drive(
         &mut presentation,
@@ -666,7 +670,7 @@ pub fn drive_menu_input(
     );
     if scrolled.is_some() {
         gui_scale_drag.touch_press = None;
-        menu.pressed = None;
+        menu.nav.pressed = None;
     }
     let press = |menu: &mut MenuRuntime, action, sound: bool| {
         let action = if native_settings {
@@ -691,15 +695,15 @@ pub fn drive_menu_input(
     if pointer_just_pressed
         && !on_scrollbar
         && matches!(
-            menu.hovered,
+            menu.nav.hovered,
             Some(launcher::menu::MenuAction::SettingsScale(_))
         )
         && pointer.is_some_and(|point| presentation.gui_scale_drag_action(point, None).is_some())
     {
         gui_scale_drag.captured = pointer_pressed;
         gui_scale_drag.gui_scale_track = presentation.gui_scale_slider_track();
-        if native_settings && let Some(action) = menu.hovered {
-            menu.field = None;
+        if native_settings && let Some(action) = menu.nav.hovered {
+            menu.text.field = None;
             menu.focus_pointer(action);
         }
     }
@@ -710,11 +714,11 @@ pub fn drive_menu_input(
                 presentation.gui_scale_drag_action(point, gui_scale_drag.gui_scale_track)
             })
     {
-        menu.hovered = Some(action);
+        menu.nav.hovered = Some(action);
         if pointer_just_pressed || offset != menu.gui_scale_offset() {
             menu.activate(action);
         } else {
-            menu.pressed = Some(action);
+            menu.nav.pressed = Some(action);
         }
     }
     // A press inside a text box also puts its caret at the nearest character.
@@ -722,13 +726,13 @@ pub fn drive_menu_input(
     if pointer_just_pressed
         && !on_scrollbar
         && !gui_scale_drag.captured
-        && let Some(action) = menu.hovered
+        && let Some(action) = menu.nav.hovered
     {
         if native_settings {
             gui_scale_drag.pending_press = (menu.preferences.settings_input.slider_drag.is_none()
                 && menu.preferences.settings_input.shader_slider_drag.is_none())
             .then_some(action);
-            menu.pressed = Some(action);
+            menu.nav.pressed = Some(action);
             if pointer_can_focus(action) {
                 menu.focus_pointer(action);
             }
@@ -741,13 +745,13 @@ pub fn drive_menu_input(
     }
     if pointer_pressed {
         if let Some(action) = gui_scale_drag.pending_press
-            && native_release_action(action, menu.hovered).is_some()
+            && native_release_action(action, menu.nav.hovered).is_some()
         {
-            menu.pressed = Some(action);
+            menu.nav.pressed = Some(action);
         }
     } else if let Some(action) = gui_scale_drag.pending_press.take()
         && native_settings
-        && let Some(action) = native_release_action(action, menu.hovered)
+        && let Some(action) = native_release_action(action, menu.nav.hovered)
     {
         press(&mut menu, action, false);
         caret_press = pointer.zip(action.text_field());
@@ -765,7 +769,7 @@ pub fn drive_menu_input(
     )
     .or(caret_press);
     if let Some((point, field)) = caret_press
-        && menu.field == Some(field)
+        && menu.text.field == Some(field)
         && let Some(byte) = presentation.menu_caret_at(point, field, menu.field_text(field))
     {
         menu.place_caret(byte);
@@ -773,7 +777,7 @@ pub fn drive_menu_input(
     menu.resume_from_start(&gamepads);
     for gamepad in &gamepads {
         if gamepad.get_just_pressed().next().is_some() {
-            menu.input_mode = MenuInputMode::Gamepad;
+            menu.nav.input_mode = MenuInputMode::Gamepad;
         }
         if gamepad.just_pressed(GamepadButton::DPadLeft) {
             menu.move_horizontal_focus(-1);
@@ -825,7 +829,7 @@ pub fn drive_menu_input(
                 | KeyCode::BracketLeft
                 | KeyCode::BracketRight
         ) {
-            menu.input_mode = MenuInputMode::Keyboard;
+            menu.nav.input_mode = MenuInputMode::Keyboard;
         }
         if input.key_code == KeyCode::KeyF && modifiers.shortcut() && menu.focus_settings_search() {
             continue;
@@ -892,7 +896,9 @@ pub fn drive_menu_input(
             KeyCode::BracketRight if !input.repeat && !menu.has_focused_field() => {
                 menu.step_play_tab(1)
             }
-            KeyCode::Enter | KeyCode::NumpadEnter if menu.field == Some(MenuField::SkinName) => {
+            KeyCode::Enter | KeyCode::NumpadEnter
+                if menu.text.field == Some(MenuField::SkinName) =>
+            {
                 menu.activate(launcher::menu::MenuAction::DressingRoom(
                     launcher::dressing_room::Action::SaveRename,
                 ));
@@ -909,14 +915,14 @@ pub fn drive_menu_input(
             _ => {}
         }
     }
-    if let Some((point, notches)) = menu.navigation_focus.regions.take_scroll() {
+    if let Some((point, notches)) = menu.nav.navigation_focus.regions.take_scroll() {
         presentation.scroll_menu(point, notches, false);
     }
     if (!menu.is_visible()
         || (!gameplay_pending && menu.gameplay_return_pending())
         || (!respawn_pending && menu.death.death_loading)
-        || menu.pressed == Some(launcher::menu::MenuAction::ServerTrust(true)))
-        && !menu.intents.disconnect
+        || menu.nav.pressed == Some(launcher::menu::MenuAction::ServerTrust(true)))
+        && !menu.play.intents.disconnect
         && let Some(focus) = focus.as_deref_mut()
     {
         focus.authorize_screen_return();
@@ -924,7 +930,7 @@ pub fn drive_menu_input(
     // The menu owns the pointer and keyboard for this frame. This also keeps
     // the camera's recapture-on-click path from turning a menu click into a
     // gameplay attack or mouse grab.
-    let mouse_input = menu.input_mode.mouse();
+    let mouse_input = menu.nav.input_mode.mouse();
     if let Some(pointer) = menu.preferences.settings.slider_pointer.as_mut() {
         pointer.mouse_input = mouse_input;
     }

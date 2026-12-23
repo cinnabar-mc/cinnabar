@@ -3,7 +3,7 @@ use super::MenuRuntime;
 
 /// Prevents catalog workers from starting in an isolated session fixture.
 pub fn suppress_catalog(menu: &mut MenuRuntime) {
-    menu.catalog_started = true;
+    menu.catalog.catalog_started = true;
 }
 
 /// Points a fixture at a missing core without changing its user directories.
@@ -13,14 +13,14 @@ pub fn use_missing_core(menu: &mut MenuRuntime) {
 
 /// Publishes a controlled external join stage for teardown fixtures.
 pub fn set_join_stage(menu: &mut MenuRuntime, stage: launcher::menu::view::JoinStage) {
-    menu.feeds.join =
+    menu.catalog.feeds.join =
         launcher::menu::view::JoinProgress::new(launcher::menu::view::JoinKind::External);
-    menu.feeds.join.observe(Some(stage));
+    menu.catalog.feeds.join.observe(Some(stage));
 }
 
 /// Queues cancellation without changing the retained connecting screen.
 pub fn request_disconnect(menu: &mut MenuRuntime) {
-    menu.intents.disconnect = true;
+    menu.play.intents.disconnect = true;
 }
 
 /// Holds or releases a settings slider's thumb without laying out the settings screen.
@@ -35,7 +35,7 @@ pub fn hold_settings_slider(menu: &mut MenuRuntime, held: bool) {
 
 /// Reports the menu's local-world lifecycle flags to session fixtures.
 pub fn local_world_state(menu: &MenuRuntime) -> (bool, bool) {
-    (menu.local_world_active, menu.local_world_joined)
+    (menu.play.local_world_active, menu.play.local_world_joined)
 }
 
 /// Rebinds a physical control in an isolated input fixture.

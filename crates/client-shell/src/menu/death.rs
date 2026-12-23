@@ -21,7 +21,8 @@ pub(super) struct DeathMenu {
 impl MenuRuntime {
     /// Opens one death route, replacing a world menu; returns false if already shown.
     pub fn open_death(&mut self) -> bool {
-        if self.is_connecting() || self.death.death_shown || self.visible && !self.over_world() {
+        if self.is_connecting() || self.death.death_shown || self.nav.visible && !self.over_world()
+        {
             return false;
         }
         self.preferences.settings.key_remap = None;
@@ -35,8 +36,8 @@ impl MenuRuntime {
                 != 0,
             false,
         );
-        self.dialog = None;
-        self.history.reset(MenuScreen::Death);
+        self.nav.dialog = None;
+        self.nav.history.reset(MenuScreen::Death);
         self.show_top();
         true
     }
@@ -44,19 +45,19 @@ impl MenuRuntime {
     /// Recovery permits a later death and closes the retained loading screen.
     pub fn note_player_alive(&mut self) {
         self.reset_death();
-        if self.screen == MenuScreen::Death && self.visible {
+        if self.nav.screen == MenuScreen::Death && self.nav.visible {
             self.set_visible(false);
-            self.history.reset(MenuScreen::Home);
-            self.screen = MenuScreen::Home;
+            self.nav.history.reset(MenuScreen::Home);
+            self.nav.screen = MenuScreen::Home;
         }
     }
 
     /// Consumes a pending respawn command only when the outbound queue accepts it.
     pub fn send_respawn_request(&mut self, send: impl FnOnce() -> bool) -> bool {
-        if !self.intents.respawn || !send() {
+        if !self.play.intents.respawn || !send() {
             return false;
         }
-        self.intents.respawn = false;
+        self.play.intents.respawn = false;
         true
     }
 
@@ -69,7 +70,7 @@ impl MenuRuntime {
                 && let Some(remaining) = &mut self.death.death_retry_remaining
             {
                 if delta >= *remaining {
-                    self.intents.respawn = true;
+                    self.play.intents.respawn = true;
                     *remaining = std::time::Duration::from_secs_f64(
                         launcher::menu::death::RESPAWN_RETRY_SECONDS,
                     );
@@ -82,8 +83,8 @@ impl MenuRuntime {
 
     /// Reports whether a visible death route can accept a button action.
     pub(super) fn death_controls_ready(&self) -> bool {
-        self.visible
-            && self.screen == MenuScreen::Death
+        self.nav.visible
+            && self.nav.screen == MenuScreen::Death
             && self.death.death_shown
             && !self.death.death_loading
             && self.death.death_presentation.controls_ready()
@@ -91,14 +92,17 @@ impl MenuRuntime {
 
     /// Retains the loading route and queues one request, including immediate respawn.
     pub(super) fn request_respawn(&mut self) {
-        if self.screen == MenuScreen::Death && self.death.death_shown && !self.death.death_loading {
-            self.intents.respawn = true;
+        if self.nav.screen == MenuScreen::Death
+            && self.death.death_shown
+            && !self.death.death_loading
+        {
+            self.play.intents.respawn = true;
             self.death.death_loading = true;
             self.death.death_presentation.respawn_seconds = Some(0.0);
             self.death.death_retry_remaining = Some(std::time::Duration::from_secs_f64(
                 launcher::menu::death::STAGE_SECONDS + launcher::menu::death::RESPAWN_RETRY_SECONDS,
             ));
-            self.dialog = None;
+            self.nav.dialog = None;
         }
     }
 
@@ -120,6 +124,6 @@ impl MenuRuntime {
         self.death.death_loading = false;
         self.death.death_presentation = launcher::menu::death::DeathPresentation::default();
         self.death.death_retry_remaining = None;
-        self.intents.respawn = false;
+        self.play.intents.respawn = false;
     }
 }

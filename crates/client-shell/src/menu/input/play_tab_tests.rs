@@ -12,7 +12,7 @@ fn bracket_shortcuts_use_keyboard_hints_after_gamepad_or_touch_input() {
         ] {
             let mut menu = MenuRuntime::new(true, 2, "Player".into());
             menu.activate(MenuAction::Navigate(MenuScreen::Social));
-            menu.input_mode = mode;
+            menu.nav.input_mode = mode;
             let mut app = App::new();
             app.add_message::<KeyboardInput>()
                 .init_resource::<ButtonInput<KeyCode>>()

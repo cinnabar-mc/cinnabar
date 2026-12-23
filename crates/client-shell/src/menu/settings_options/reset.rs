@@ -13,9 +13,9 @@ impl MenuRuntime {
                 launcher::menu::MenuAction::SettingsFullscreen(defaults.fullscreen),
             ),
             SettingId::GuiScale => {
-                self.gui_scale_preference = None;
-                self.gui_scale_offset = defaults.gui_scale_offset;
-                self.gui_scale_display_offset = defaults.gui_scale_offset;
+                self.display.gui_scale_preference = None;
+                self.display.gui_scale_offset = defaults.gui_scale_offset;
+                self.display.gui_scale_display_offset = defaults.gui_scale_offset;
             }
             _ => {
                 let before = self.preferences.session_overrides.len();
@@ -52,10 +52,10 @@ impl MenuRuntime {
 
     /// Applies a section reset only after its matching confirmation remains open.
     pub(in crate::menu) fn confirm_settings_reset(&mut self, group: SettingsGroup) {
-        if self.dialog != Some(MenuDialog::SettingsResetGroup(group)) {
+        if self.nav.dialog != Some(MenuDialog::SettingsResetGroup(group)) {
             return;
         }
-        self.dialog = None;
+        self.nav.dialog = None;
         self.clear_settings_group(group);
         if SettingId::GuiScale
             .definition()
@@ -63,9 +63,9 @@ impl MenuRuntime {
             .contains(&group)
         {
             let defaults = launcher_host::video_settings::SavedVideoSettings::default();
-            self.gui_scale_preference = None;
-            self.gui_scale_offset = defaults.gui_scale_offset;
-            self.gui_scale_display_offset = defaults.gui_scale_offset;
+            self.display.gui_scale_preference = None;
+            self.display.gui_scale_offset = defaults.gui_scale_offset;
+            self.display.gui_scale_display_offset = defaults.gui_scale_offset;
             if SettingId::FullScreen
                 .definition()
                 .reset_group
@@ -131,7 +131,7 @@ mod tests {
         );
         menu.activate(MenuAction::SettingsResetGroup(SettingsGroup::Video));
         menu.activate(MenuAction::SettingsConfirmResetGroup(SettingsGroup::Video));
-        assert!(menu.dialog.is_none());
+        assert!(menu.nav.dialog.is_none());
         assert_eq!(
             menu.preferences
                 .settings_options

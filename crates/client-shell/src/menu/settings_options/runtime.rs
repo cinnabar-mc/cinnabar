@@ -116,7 +116,7 @@ impl MenuRuntime {
             let mut user = self.preferences.settings_options.user_settings();
             // Native window and viewport adapters own these saved preferences.
             user.video.ui_scale = runtime.user_settings_update().1.video.ui_scale;
-            user.video.fullscreen = self.fullscreen;
+            user.video.fullscreen = self.display.fullscreen;
             user.video.render_mode = runtime.user_settings_update().1.video.render_mode;
             user.video.shader_pack = runtime.user_settings_update().1.video.shader_pack.clone();
             runtime.replace_user_settings(user);
