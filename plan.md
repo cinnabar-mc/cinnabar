@@ -540,8 +540,14 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   Terrain requests use a packet origin that fits their absolute positions and leave distant
   columns queued for later packets.
   Failed sends restore demand, and view retirement still cancels stale columns.
-  Unresolved cached SubChunk replies have a session recovery timer that retries exact missing
-  heights and preserves valid late bodies.
+  Cached and inline SubChunk replies wait per column, so a missing body holds only its own
+  column. Newer terrain for a height replaces an older reply still waiting there and publishes
+  at once; the late body only warms the cache. Vanilla installs entries
+  independently but discards a second reply while the first waits, so replacing is a deliberate
+  choice for servers that answer misses with new replies. How it orders block updates and full
+  columns behind missing bodies is unverified, and no retail side-by-side run has covered this.
+  Every unresolved SubChunk reply has a recovery interval that starts on arrival, retries its
+  exact missing heights and preserves valid late bodies.
   Full cached columns retain their original biome and inline data while waiting for bodies;
   SubChunk recovery cannot replace that complete payload. Fresh recovery replies can request
   expired shared misses again. This interval is an internal liveness policy. Recovery of a

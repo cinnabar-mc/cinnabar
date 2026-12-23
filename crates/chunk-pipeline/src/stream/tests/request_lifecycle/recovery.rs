@@ -182,6 +182,45 @@ fn recovery_clears_stale_admission_after_another_reply_completed_the_y() {
     assert_eq!((retry.base_sub_chunk_y, retry.count), (key.y, 1));
 }
 
+/// A replaced cached reply never publishes, so its admission must not outlive a full resync and
+/// keep the height out of every later request.
+#[test]
+fn full_resync_requests_heights_whose_replaced_reply_left_an_admission() {
+    let started = Instant::now();
+    let (mut stream, keys, initial) = stream_with_unsent_sub_chunks(1);
+    let key = keys[0];
+    acknowledge_request_sent(&mut stream, &initial, started);
+    stream.requests.admitted_replies.insert(key, 2);
+    apply_sub_chunk_result(&mut stream, key, super::PreparedSubChunkResult::AllAir);
+    assert!(stream.requests.admitted_replies.contains_key(&key));
+
+    stream
+        .submit(
+            2,
+            WorldEvent::ChunkResync(ChunkResyncEvent {
+                dimension: key.dimension,
+                x: key.x,
+                z: key.z,
+                requested_sub_chunks: Some(1),
+                requested_sub_chunk_ys: None,
+            }),
+        )
+        .unwrap();
+
+    let batch = stream
+        .prepare_sub_chunk_request([key.x, key.y, key.z], 1)
+        .expect("the full resync must request the height again");
+    assert_eq!(
+        batch
+            .receipt
+            .members
+            .iter()
+            .map(|member| member.position)
+            .collect::<Vec<_>>(),
+        [[key.x, key.y, key.z]]
+    );
+}
+
 #[test]
 fn reconstructed_subchunk_after_original_deadline_commits_without_stale_classification() {
     let started = Instant::now();
