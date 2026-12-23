@@ -549,19 +549,23 @@ pub(crate) fn prepare_enhanced_views(
             // Without a resolve the grade and reflections skip; the world stays visible.
             let source = crate::scene_sampling::view_depth(depth).id();
             state.resolved_depth = failed_depth.attempt(entity, source, || {
-                ResolvedDepth::new(&device, depth, render_scene::RuntimeStage::GpuPost)
+                ResolvedDepth::new(
+                    &device,
+                    depth,
+                    render_scene::RuntimeStage::GpuPost,
+                    state.resolved_depth.as_ref(),
+                )
             });
         }
+        let (size, format) = (target.main_texture().size(), target.main_texture_format());
         if state
             .hand_layer
             .as_ref()
-            .is_none_or(|layer| !layer.matches(target))
+            .is_none_or(|layer| !layer.matches(size, format))
         {
-            state.hand_layer = failed_hands.attempt(
-                entity,
-                (target.main_texture().size(), target.main_texture_format()),
-                || super::hand_layer::HandLayer::new(&device, target),
-            );
+            state.hand_layer = failed_hands.attempt(entity, (size, format), || {
+                super::hand_layer::HandLayer::new(&device, size, format, state.hand_layer.as_ref())
+            });
         }
         let resolution = frame.flags.z;
         let cascades = frame.flags.y;
