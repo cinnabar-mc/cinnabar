@@ -6,15 +6,15 @@ use assets::RuntimeFontCatalog;
 use sha2::{Digest, Sha256};
 
 use crate::ui::{
-    MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, MAX_UI_TEXTURE_SIDE,
-    UiRenderRejectReason,
+    MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, MAX_UI_TEXTURE_PAGES,
+    MAX_UI_TEXTURE_SIDE, UiRenderRejectReason,
 };
 
 mod mipmaps;
 use mipmaps::{UiMip, storage_bytes};
 
 /// Buckets bind independently; page count and byte limits bound their residency.
-pub const MAX_UI_TEXTURE_BUCKETS: usize = MAX_UI_TEXTURE_LAYERS as usize;
+pub const MAX_UI_TEXTURE_BUCKETS: usize = MAX_UI_TEXTURE_PAGES as usize;
 /// Replaceable pages after static UI: models, session glyphs, server UI, local font and particles.
 pub const MAX_UI_DYNAMIC_PAGES: usize = UI_PACK_EQUIPMENT_PAGE_OFFSET + MAX_UI_PACK_EQUIPMENT_PAGES;
 /// Side length shared by general dynamic UI pages outside original-resolution model slots.
@@ -31,8 +31,12 @@ pub const UI_SESSION_ICON_PAGE_OFFSET: usize =
 /// Bounded session-font allocation, shared by the default and named bitmap fonts.
 pub const UI_SESSION_GLYPH_PAGE_OFFSET: usize = UI_SESSION_ICON_PAGE_OFFSET + 1;
 pub const UI_SESSION_GLYPH_PAGES: usize = 8;
-/// Dynamic pages reserved for server resource-pack UI textures.
-pub const UI_SERVER_UI_PAGES: usize = 8;
+/// Dynamic pages reserved for server resource-pack UI textures: 32 for a screenful of large menu
+/// icons, each of which can fill a page, and eight for the smaller sprites drawn with them.
+pub const UI_SERVER_UI_PAGES: usize = 32 + 8;
+pub(crate) const UI_SERVER_UI_BYTES: usize = UI_SERVER_UI_PAGES
+    * (UI_DYNAMIC_PAGE_SIDE * UI_DYNAMIC_PAGE_SIDE) as usize
+    * UiTextureFormat::Rgba8.bytes_per_texel();
 /// Dynamic pages reserved for a client part's modal textures.
 pub const UI_MODAL_UI_PAGES: usize = 4;
 /// Dynamic pages reserved for a player mod's screen textures.
@@ -84,6 +88,15 @@ pub const MAX_UI_NATIVE_SHEET_PAGES: usize = 8;
 pub const UI_SELECTED_MODEL_PAGE_OFFSET: usize =
     UI_NATIVE_SHEET_PAGE_OFFSET + MAX_UI_NATIVE_SHEET_PAGES;
 pub const MAX_UI_NATIVE_SHEET_BYTES: usize = 96 * 1024 * 1024;
+/// Bytes a page of `byte_len` takes from [`MAX_UI_NATIVE_SHEET_BYTES`], which native sheets,
+/// selected model sources and held equipment share. A blank slot's bytes are reserved already.
+pub const fn ui_native_sheet_growth(byte_len: usize) -> usize {
+    byte_len.saturating_sub(
+        UI_DYNAMIC_PAGE_SIDE as usize
+            * UI_DYNAMIC_PAGE_SIDE as usize
+            * UiTextureFormat::Rgba8.bytes_per_texel(),
+    )
+}
 /// Virtual sheets are tiled into ordinary device-supported texture extents.
 pub const MAX_UI_NATIVE_SHEET_SIDE: u32 = MAX_UI_TEXTURE_SIDE * 4;
 /// Growth beyond blank extents of bounded skin, model, session-icon and UI-image slots.
@@ -390,7 +403,7 @@ impl UiTexturePlan {
     fn with_levels(
         pages: &[([u32; 2], UiTextureFormat, u32)],
     ) -> Result<Self, UiRenderRejectReason> {
-        if pages.is_empty() || pages.len() > MAX_UI_TEXTURE_LAYERS as usize {
+        if pages.is_empty() || pages.len() > MAX_UI_TEXTURE_PAGES as usize {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
         let mut buckets = Vec::<UiTextureBucket>::new();
@@ -410,6 +423,7 @@ impl UiTexturePlan {
                 b.dimensions == dimensions
                     && b.format == format
                     && b.mip_level_count == mip_level_count
+                    && b.layers < MAX_UI_TEXTURE_LAYERS
             }) {
                 index
             } else {
@@ -546,7 +560,7 @@ impl UiTextureCatalog {
     ) -> Result<Self, UiRenderRejectReason> {
         if dynamic_start > pages.len()
             || pages.is_empty()
-            || pages.len() > MAX_UI_TEXTURE_LAYERS as usize
+            || pages.len() > MAX_UI_TEXTURE_PAGES as usize
         {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
@@ -575,11 +589,10 @@ impl UiTextureCatalog {
         {
             return Err(UiRenderRejectReason::InvalidTextureExtent);
         }
-        let blank_bytes = UI_DYNAMIC_PAGE_SIDE as usize * UI_DYNAMIC_PAGE_SIDE as usize * 4;
         let native_bytes = dynamic
             .iter()
             .skip(UI_NATIVE_SHEET_PAGE_OFFSET)
-            .map(|page| page.byte_len().saturating_sub(blank_bytes))
+            .map(|page| ui_native_sheet_growth(page.byte_len()))
             .sum::<usize>();
         if native_bytes > MAX_UI_NATIVE_SHEET_BYTES {
             return Err(UiRenderRejectReason::TextureByteLimitExceeded {

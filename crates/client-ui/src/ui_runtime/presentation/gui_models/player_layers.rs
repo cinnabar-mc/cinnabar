@@ -161,6 +161,9 @@ impl UiPresentationRuntime {
         local: Option<client_world::ui_read::LocalPlayerUi<'_>>,
         ui_output: Option<actor_animation::ActorRenderLayers<'_>>,
     ) {
+        let page_growth =
+            |page: &UiTexturePage| render_model::ui_native_sheet_growth(page.byte_len());
+        let sheet_growth: usize = self.server_ui_sheet_pages().iter().map(page_growth).sum();
         let layers = &mut self.gui_models.player_layers;
         layers.clear_capture();
         let Some(local) = local else { return };
@@ -216,12 +219,15 @@ impl UiPresentationRuntime {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let changed = wanted != layers.selected;
+        // Server sheets that load after the selection can leave no room for it.
+        let displaced = sheet_growth + layers.pages.iter().map(page_growth).sum::<usize>()
+            > render_model::MAX_UI_NATIVE_SHEET_BYTES;
+        let changed = wanted != layers.selected || displaced;
         if changed {
             layers.selected = wanted;
             layers.pages.clear();
             layers.icons.clear();
-            let available = (render_model::MAX_UI_TEXTURE_LAYERS as usize).saturating_sub(
+            let available = (render_model::MAX_UI_TEXTURE_PAGES as usize).saturating_sub(
                 self.textures.dynamic_start() + render_model::UI_SELECTED_MODEL_PAGE_OFFSET,
             );
             let selected = layers
@@ -229,8 +235,12 @@ impl UiPresentationRuntime {
                 .iter()
                 .filter_map(|id| source.textures.iter().find(|texture| texture.source == *id))
                 .collect::<Vec<_>>();
-            let bytes: usize = selected.iter().map(|texture| texture.rgba8.len()).sum();
-            if selected.len() <= available && bytes <= render_model::MAX_UI_NATIVE_SHEET_BYTES {
+            let growth = selected
+                .iter()
+                .map(|texture| render_model::ui_native_sheet_growth(texture.rgba8.len()))
+                .sum::<usize>()
+                + sheet_growth;
+            if selected.len() <= available && growth <= render_model::MAX_UI_NATIVE_SHEET_BYTES {
                 for texture in selected {
                     let size = [u32::from(texture.width), u32::from(texture.height)];
                     let Ok(page) = UiTexturePage::owned(size, Arc::clone(&texture.rgba8)) else {
@@ -252,7 +262,7 @@ impl UiPresentationRuntime {
             } else {
                 tracing::warn!(
                     textures = selected.len(),
-                    bytes,
+                    growth,
                     "selected player artwork exceeds the UI catalog budget"
                 );
             }
@@ -304,6 +314,7 @@ impl UiPresentationRuntime {
                     live.icon = None;
                     live.model = None;
                 }
+                layers.pages.clear();
                 layers.icons.clear();
                 layers.selected.clear();
             }

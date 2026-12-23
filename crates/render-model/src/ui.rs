@@ -11,9 +11,14 @@ pub const MAX_UI_INDICES: usize = 393_216;
 pub const MAX_UI_BATCHES: usize = 8_192;
 pub const MAX_UI_DRAW_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_UI_TEXTURE_SIDE: u32 = assets::texture::policy::MAX_TEXTURE_SIDE;
+/// Layers in one bucket's texture array; further pages of its extent start another bucket.
 pub const MAX_UI_TEXTURE_LAYERS: u32 = 256;
-/// Fixed artwork and blank native slots retain the ordinary UI budget.
-pub const MAX_UI_FIXED_TEXTURE_BYTES: usize = 128 * 1024 * 1024;
+/// Logical pages in one catalog. Server pages are added to the count every other page shares, so
+/// reserving more of them never rejects a font or carrier.
+pub const MAX_UI_TEXTURE_PAGES: u32 = 256 + crate::ui_textures::UI_SERVER_UI_PAGES as u32;
+/// Fixed artwork and blank native slots retain the ordinary UI budget beside the server pages.
+pub const MAX_UI_FIXED_TEXTURE_BYTES: usize =
+    128 * 1024 * 1024 + crate::ui_textures::UI_SERVER_UI_BYTES;
 /// Native slot growth has dedicated capacity without allocating unused reserves.
 pub const MAX_UI_TEXTURE_BYTES: usize =
     MAX_UI_FIXED_TEXTURE_BYTES + crate::ui_textures::MAX_UI_NATIVE_TEXTURE_GROWTH_BYTES;

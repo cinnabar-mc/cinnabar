@@ -267,6 +267,59 @@ fn a_full_atlas_evicts_the_least_recently_drawn_page() {
     );
 }
 
+// Plutonium's market settings draw their backdrops, checkboxes and radio buttons from separate
+// 512-pixel files, so one screen needs far more than eight whole pages.
+#[test]
+fn a_menu_of_large_icons_draws_every_icon() {
+    let keys: Vec<_> = (0..32)
+        .map(|index| format!("textures/custom/ui/icon{index}"))
+        .collect();
+    let files: Vec<_> = keys
+        .iter()
+        .enumerate()
+        .map(|(index, key)| {
+            let mut bytes = Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(512, 512, image::Rgba([index as u8, 0, 0, 255]))
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            (format!("{key}.png"), bytes.into_inner())
+        })
+        .collect();
+    let mut atlas = ServerAtlas::new(&files, None, crate::pages::SERVER_UI_PAGES)
+        .with_image_work(ImageWork::inline());
+    atlas.require(keys.iter().map(String::as_str));
+    for (index, key) in keys.iter().enumerate() {
+        let placement = atlas
+            .placement(key)
+            .unwrap_or_else(|| panic!("missing {key}"));
+        let [x, y, _, _] = placement.rect.map(usize::from);
+        let image = &atlas.images()[usize::from(placement.page)];
+        let offset = (y * PAGE_SIDE as usize + x) * 4;
+        assert_eq!(image.pixels()[offset..offset + 4], [index as u8, 0, 0, 255]);
+    }
+}
+
+// Small sprites pack first onto pages of their own, so the large icons need theirs besides.
+#[test]
+fn small_sprites_leave_room_for_a_menu_of_page_sized_icons() {
+    let mut files: Vec<_> = (0..32)
+        .map(|index| {
+            (
+                format!("textures/ui/icon{index}.png"),
+                png(PAGE_SIDE, PAGE_SIDE),
+            )
+        })
+        .collect();
+    files.extend((0..8).map(|index| (format!("textures/ui/arrow{index}.png"), png(200, 200))));
+    let mut atlas = ServerAtlas::new(&files, None, crate::pages::SERVER_UI_PAGES)
+        .with_image_work(ImageWork::inline());
+    let keys = files.iter().map(|(path, _)| path.trim_end_matches(".png"));
+    atlas.require(keys.clone());
+    for key in keys {
+        assert!(atlas.placement(key).is_some(), "missing {key}");
+    }
+}
+
 #[test]
 fn server_ui_reservation_keeps_eight_page_sized_images_resident_together() {
     let side = PAGE_SIDE - GUTTER * 2;

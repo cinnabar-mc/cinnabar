@@ -281,3 +281,69 @@ fn held_custom_wearable_draws_the_ordinary_held_model() {
         (true, 24)
     );
 }
+
+/// Held artwork that does not fit beside the server's sheets must not keep the sheets, or any
+/// other rebuilt page, out of the published catalog.
+#[test]
+fn held_artwork_never_blocks_server_sheets_that_leave_it_no_room() {
+    use super::super::super::test_support::{fill_native_sheets, native_sheets_published};
+    let mut files = animated_item();
+    edit_item(&mut files, "attachables/tool.json", |document| {
+        document["minecraft:attachable"]["description"]["textures"]["default"] =
+            serde_json::json!("textures/entity/large");
+    });
+    let mut large = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(1024, 1024, image::Rgba([20, 200, 150, 255]))
+        .write_to(&mut large, image::ImageFormat::Png)
+        .unwrap();
+    files.push(("textures/entity/large.png".into(), large.into_inner()));
+    let pack = pack_with_files(false, files);
+    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
+    equip(&mut stream, Some("fixture:tool"));
+    for sheets_first in [true, false] {
+        let mut ui = presentation(Arc::clone(&pack));
+        enable_empty_json_ui(&mut ui);
+        ui.set_preview_equipment_assets(None, Some(Arc::clone(&pack.assets)));
+        ui.set_preview_pack_equipment(pack.equipment.clone());
+        ui.set_player_preview_gear([None; 4], Some(("fixture:tool", 0)));
+        if sheets_first {
+            fill_native_sheets(&mut ui);
+        }
+        ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+        if !sheets_first {
+            assert!(!ui.gui_models.live_equipment.pages.is_empty());
+            fill_native_sheets(&mut ui);
+            ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+        }
+        assert!(native_sheets_published(&ui));
+        assert!(ui.gui_models.live_equipment.pages.is_empty());
+        let before = Arc::clone(&ui.textures);
+        ui.set_player_preview_skin(Some(&[90; 64 * 64 * 4]), Default::default());
+        ui.rebuild_dynamic_textures();
+        assert_ne!(
+            ui.textures.identity(),
+            before.identity(),
+            "a later rebuild publishes the new skin; sheets first {sheets_first}"
+        );
+    }
+}
+
+/// Enables a JSON-UI engine without screens, whose server sheets the catalog publishes.
+fn enable_empty_json_ui(ui: &mut UiPresentationRuntime) {
+    let files = [
+        ("ui/_global_variables.json", "{}"),
+        ("ui/_ui_defs.json", r#"{"ui_defs":[]}"#),
+    ]
+    .map(|(path, text)| assets::UiFile {
+        path: path.into(),
+        bytes: text.as_bytes().into(),
+    });
+    let page = assets::UiAtlasPage {
+        width: 1,
+        height: 1,
+        rgba8: vec![255; 4].into(),
+    };
+    let encoded = assets::encode_ui_catalog([1; 32], &[page], &[], &[], &files).unwrap();
+    ui.enable_json_ui_inline(Arc::new(assets::RuntimeUiAssets::decode(&encoded).unwrap()))
+        .unwrap();
+}

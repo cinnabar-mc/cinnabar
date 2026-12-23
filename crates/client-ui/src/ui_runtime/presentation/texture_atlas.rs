@@ -4,7 +4,7 @@
 
 use assets::{HudTextureRole, RuntimeFontCatalog, RuntimeHudCatalog, RuntimeIconCatalog};
 use render_model::{
-    MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, UiRenderTextureArray, UiTextureFormat,
+    MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_TEXTURE_PAGES, UiRenderTextureArray, UiTextureFormat,
     UiTexturePage, UiTexturePlan,
 };
 use sha2::{Digest, Sha256};
@@ -125,7 +125,7 @@ pub(super) fn font_texture_array_with_hud_and_icons(
     let height = VANILLA_HUD_ATLAS_SIDE;
     let font_layers =
         u32::try_from(font.pages().len()).map_err(|_| UiPresentationError::InvalidFontTexture)?;
-    if font_layers >= MAX_UI_TEXTURE_LAYERS {
+    if font_layers >= MAX_UI_TEXTURE_PAGES {
         return Err(UiPresentationError::InvalidFontTexture);
     }
     let solid_texture_page =
@@ -173,7 +173,7 @@ pub(super) fn font_texture_array_with_hud_and_icons(
         .checked_add(1)
         .and_then(|layers| layers.checked_add(hud_layers))
         .and_then(|layers| layers.checked_add(icon_layers))
-        .filter(|layers| *layers <= MAX_UI_TEXTURE_LAYERS)
+        .filter(|layers| *layers <= MAX_UI_TEXTURE_PAGES)
         .ok_or(UiPresentationError::InvalidFontTexture)?;
     let layer_bytes = usize::try_from(width)
         .ok()
