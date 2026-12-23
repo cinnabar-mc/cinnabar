@@ -55,7 +55,7 @@ pub(super) fn stride(
     let raised = Vec3::new(feet.x, feet.y.max(support + LIFT), feet.z);
     if clear(raised, yaw) {
         let moved = clip(raised, yaw, requested);
-        if level.is_none() || moved.distance(requested) <= 0.001 {
+        if level.is_none_or(|(_, low)| moved.length() > low.length() + 0.001) {
             return Some((raised, moved));
         }
     }
@@ -63,14 +63,15 @@ pub(super) fn stride(
 }
 
 /// Commits a supported step up or down that makes progress and fits throughout the flight.
-/// Over a `recess`, landing level on its far side is preferred to dropping in.
+/// Over a `recess`, landing level on its far side is preferred to dropping in, but only with
+/// ground below the whole flight.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn hop(
     feet: Vec3,
     goal: Vec3,
     direction: Vec3,
     yaw: f32,
-    mut recess: bool,
+    recess: bool,
     terrain: &mut impl FnMut(Vec3, f32, f32) -> Option<f32>,
     clip: &mut impl FnMut(Vec3, f32, Vec3) -> Vec3,
     clear: &mut impl FnMut(Vec3, f32) -> bool,
@@ -83,8 +84,6 @@ pub(super) fn hop(
         }
         let probe = feet + direction * length;
         let Some(ground) = terrain(probe, 1.0, 3.0) else {
-            // Nothing to stand on here, so whatever lies beyond is not a mere recess.
-            recess = false;
             continue;
         };
         let level = (ground - feet.y).abs() <= STEP;
@@ -111,8 +110,9 @@ pub(super) fn hop(
             let valid = (1..=24).all(|step| {
                 let point = hop.point(hop.duration * step as f32 / 24.0);
                 let movement = point - previous;
-                let valid =
-                    clear(point, yaw) && clip(previous, yaw, movement).distance(movement) <= 0.001;
+                let valid = clear(point, yaw)
+                    && clip(previous, yaw, movement).distance(movement) <= 0.001
+                    && (!level || terrain(point, 0.05, 3.0).is_some());
                 previous = point;
                 valid
             });

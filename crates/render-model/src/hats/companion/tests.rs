@@ -626,3 +626,23 @@ fn a_pet_held_by_a_wall_rarely_retries_the_lift() {
     // Five steering sweeps and one falling sweep a frame, plus a lift a few times a second.
     assert!(clips.get() <= 400, "{} sweeps", clips.get());
 }
+
+// Beside a wall the sideways part of a step stays blocked, which must not hide the lift's gain.
+#[test]
+fn a_lip_beside_a_wall_is_stepped_over_and_the_wall_alone_is_not() {
+    let feet = Vec3::new(0.0, 0.9375, 0.0);
+    let requested = Vec3::new(0.05, 0.0, 0.05);
+    for (lip, forward) in [(1.0, 0.05), (2.0, 0.0)] {
+        let (start, moved) = navigation::stride(
+            feet,
+            0.0,
+            requested,
+            Some(feet.y),
+            &mut |feet, _, delta| Vec3::new(0.0, 0.0, if feet.y >= lip { delta.z } else { 0.0 }),
+            &mut |_, _| true,
+        )
+        .unwrap();
+        assert_eq!(moved, Vec3::new(0.0, 0.0, forward), "lip at {lip}");
+        assert_eq!(start.y > feet.y, forward > 0.0, "lip at {lip}");
+    }
+}
