@@ -63,5 +63,4 @@ assets/licenses/GeyserMC-mappings-MIT.txt text eol=lf
 assets/licenses/GeyserMC-Geyser-MIT.txt text eol=lf
 # Agents append independent entries; keep both sides instead of conflicting.
 plan.md merge=union
-docs/evidence/*-completion-ledger.md merge=union
 crates/render-model/src/hats/**/*.json text eol=lf

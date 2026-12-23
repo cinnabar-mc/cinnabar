@@ -40,7 +40,7 @@ engine_crates = [
 
 [completion_plan]
 roadmap = "plan.md"
-ledger = "docs/evidence/phases-2-5-completion-ledger.md"
+ledger = "docs/evidence/gates.toml"
 
 [material_evidence]
 matrix = "docs/evidence/material-behavior.tsv"
@@ -59,8 +59,8 @@ path = "plan.md"
 max_bytes = 111616
 
 [[doc_budgets]]
-path = "docs/evidence/phases-2-5-completion-ledger.md"
-max_bytes = 59392
+path = "docs/evidence/gates.toml"
+max_bytes = 43008
 
 # Checked only against a merge base (`--base`), so existing debt passes until it grows.
 [god_types]
