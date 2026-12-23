@@ -84,16 +84,7 @@ fn joined_server_packs_allow_global_replacement_and_removal() {
             None,
             None,
         );
-        let prepared = reload
-            .pending
-            .take()
-            .unwrap()
-            .result
-            .into_inner()
-            .unwrap()
-            .recv()
-            .unwrap()
-            .unwrap();
+        let prepared = reload.finish_compile();
         let language = prepared.application.server_lang.as_ref().unwrap();
         assert_eq!(language.lookup("global"), expected);
         assert_eq!(language.lookup("shared"), Some("server"));

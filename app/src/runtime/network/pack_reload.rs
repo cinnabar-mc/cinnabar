@@ -29,14 +29,23 @@ mod leave_tests;
 mod publication_tests;
 
 #[cfg(test)]
+mod phase_tests;
+
+#[cfg(test)]
 mod post_join_tests;
 
 #[cfg(test)]
 mod saved_globals_tests;
 
-struct Prepared {
+/// The request a result answers; a result for any other ticket is stale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Ticket {
     revision: u64,
     generation: u64,
+}
+
+struct Prepared {
+    ticket: Ticket,
     application: PackApplication,
     assets: Arc<assets::RuntimeAssets>,
     environment: Option<PreparedEnvironment>,
@@ -44,12 +53,119 @@ struct Prepared {
 }
 
 struct Pending {
-    revision: u64,
-    generation: u64,
+    ticket: Ticket,
     result: Mutex<mpsc::Receiver<Result<Prepared, String>>>,
     /// The block carrier, sent before artwork and UI finish so meshing can start against it.
     carrier: Mutex<mpsc::Receiver<Arc<assets::RuntimeAssets>>>,
     early: Option<Arc<assets::RuntimeAssets>>,
+}
+
+impl Pending {
+    /// The worker's outcome once it finishes; a worker that died without one has failed.
+    fn poll(&self) -> Option<Result<Prepared, String>> {
+        match self
+            .result
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .try_recv()
+        {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Some(Err("Resource pack worker stopped".to_owned()))
+            }
+        }
+    }
+}
+
+/// Where the current attempt stands. Attempts in flight keep the failure before them, which
+/// stays reported until a publication or a new global stack replaces it.
+#[derive(Default)]
+enum ReloadPhase {
+    #[default]
+    Idle,
+    Compiling {
+        pending: Pending,
+        prior_failure: Option<String>,
+    },
+    AwaitingGpu {
+        prepared: Box<Prepared>,
+        prior_failure: Option<String>,
+    },
+    Failed(String),
+}
+
+impl ReloadPhase {
+    /// The phase with nothing in flight that still reports `failure`.
+    fn at_rest(failure: Option<String>) -> Self {
+        failure.map_or(Self::Idle, Self::Failed)
+    }
+
+    fn is_at_rest(&self) -> bool {
+        matches!(self, Self::Idle | Self::Failed(_))
+    }
+
+    fn failure(&self) -> Option<&str> {
+        match self {
+            Self::Idle => None,
+            Self::Compiling { prior_failure, .. } | Self::AwaitingGpu { prior_failure, .. } => {
+                prior_failure.as_deref()
+            }
+            Self::Failed(failure) => Some(failure),
+        }
+    }
+
+    fn into_failure(self) -> Option<String> {
+        match self {
+            Self::Idle => None,
+            Self::Compiling { prior_failure, .. } | Self::AwaitingGpu { prior_failure, .. } => {
+                prior_failure
+            }
+            Self::Failed(failure) => Some(failure),
+        }
+    }
+
+    /// Stops reporting a failure without disturbing work in flight.
+    fn forget_failure(&mut self) {
+        match self {
+            Self::Idle => {}
+            Self::Compiling { prior_failure, .. } | Self::AwaitingGpu { prior_failure, .. } => {
+                *prior_failure = None;
+            }
+            Self::Failed(_) => *self = Self::Idle,
+        }
+    }
+}
+
+/// Whose packs a reload composes above the player's.
+enum ReloadScope {
+    Menu,
+    Session {
+        generation: u64,
+        server: Arc<ValidatedPackStack>,
+    },
+}
+
+impl ReloadScope {
+    /// The session generation, or zero in the menus.
+    fn generation(&self) -> u64 {
+        match self {
+            Self::Menu => 0,
+            Self::Session { generation, .. } => *generation,
+        }
+    }
+
+    /// The server's stack, which is empty in the menus.
+    fn server(&self) -> Arc<ValidatedPackStack> {
+        match self {
+            Self::Menu => empty_stack(),
+            Self::Session { server, .. } => server.clone(),
+        }
+    }
+}
+
+fn empty_stack() -> Arc<ValidatedPackStack> {
+    resource_pack::validate_handoff(protocol::ResourcePackHandoff::default())
 }
 
 /// A bounded worker transaction; only the newest requested stack may be published.
@@ -57,21 +173,20 @@ struct Pending {
 pub(crate) struct PackReload {
     geometry: client_runtime::pack_geometry::GeometryPreparation,
     globals: Arc<ValidatedPackStack>,
-    server: Arc<ValidatedPackStack>,
+    scope: ReloadScope,
+    phase: ReloadPhase,
     inputs: Arc<PackInputs>,
     items: Option<Arc<client_ui::ui_runtime::item_facts::SessionItemComponents>>,
-    generation: u64,
+    /// The newest request.
     revision: u64,
+    /// The newest request that published or failed.
     applied: u64,
-    /// Whether the current revision was requested by a user-facing global-pack change.
-    /// Session handoffs use the normal world-entry cover instead.
-    loading_screen_requested: bool,
-    pending: Option<Pending>,
-    ready: Option<Prepared>,
+    /// The revision a user-facing global-pack change requested. Session handoffs supersede it
+    /// and use the normal world-entry cover instead.
+    covered_revision: Option<u64>,
     last_duration: Option<Duration>,
     /// When the newest global stack was requested; the publication log reports latency from it.
     requested_at: Option<Instant>,
-    error: Option<String>,
     previous: Option<PackApplication>,
     aim_assist_textures: [Option<Arc<render_scene::AimAssistTexture>>; 2],
     previous_assets: Option<Arc<assets::RuntimeAssets>>,
@@ -83,22 +198,18 @@ pub(crate) struct PackReload {
 
 impl Default for PackReload {
     fn default() -> Self {
-        let empty = resource_pack::validate_handoff(protocol::ResourcePackHandoff::default());
         Self {
             geometry: Default::default(),
-            globals: empty.clone(),
-            server: empty,
+            globals: empty_stack(),
+            scope: ReloadScope::Menu,
+            phase: ReloadPhase::Idle,
             inputs: Arc::default(),
             items: None,
-            generation: 0,
             revision: 0,
             applied: 0,
-            loading_screen_requested: false,
-            pending: None,
-            ready: None,
+            covered_revision: None,
             last_duration: None,
             requested_at: None,
-            error: None,
             previous: None,
             aim_assist_textures: Default::default(),
             previous_assets: None,
@@ -116,6 +227,22 @@ impl PackReload {
             kept,
             ..Self::default()
         }
+    }
+
+    /// Waits for the compile in flight and takes its result without publishing it.
+    #[cfg(test)]
+    fn finish_compile(&mut self) -> Prepared {
+        let phase = std::mem::take(&mut self.phase);
+        let ReloadPhase::Compiling {
+            pending,
+            prior_failure,
+        } = phase
+        else {
+            panic!("no compile is in flight");
+        };
+        self.phase = ReloadPhase::at_rest(prior_failure);
+        let result = pending.result.into_inner().unwrap();
+        result.recv().unwrap().unwrap()
     }
 
     /// Prepared texture overrides remain owned by the currently accepted pack application.
@@ -140,9 +267,9 @@ impl PackReload {
     ) -> u64 {
         self.globals = stack;
         self.requested_at = Some(Instant::now());
-        self.loading_screen_requested = show_cover;
         self.revision += 1;
-        self.error = None;
+        self.covered_revision = show_cover.then_some(self.revision);
+        self.phase.forget_failure();
         self.revision
     }
 
@@ -168,12 +295,12 @@ impl PackReload {
 
     /// Whether a global-pack change needs its own full-screen cover.
     pub(crate) fn loading_screen(&self) -> bool {
-        self.loading_screen_requested && self.applied != self.revision
+        self.covered_revision == Some(self.revision) && self.applied != self.revision
     }
 
     /// Reports the latest preparation failure separately from pending work.
     pub(crate) fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+        self.phase.failure()
     }
 
     /// The last completed request; `error` distinguishes failed preparation from publication.
@@ -188,16 +315,15 @@ impl PackReload {
 
     /// Retains server-owned facts while keeping user packs below the server stack.
     pub(super) fn begin_session(&mut self, generation: u64, packs: &PackApplication) {
-        self.generation = generation;
-        self.loading_screen_requested = false;
         self.aim_assist_textures = packs.aim_assist_textures.clone();
         self.replace_previous(Some(packs.clone()));
         self.previous_assets = None;
-        self.server = match &packs.server {
-            PackAdmission::Validated(stack) => stack.clone(),
-            PackAdmission::None => {
-                resource_pack::validate_handoff(protocol::ResourcePackHandoff::default())
-            }
+        self.scope = ReloadScope::Session {
+            generation,
+            server: match &packs.server {
+                PackAdmission::Validated(stack) => stack.clone(),
+                PackAdmission::None => empty_stack(),
+            },
         };
         self.inputs = packs.inputs.clone();
         self.items = packs.item_components.clone();
@@ -206,17 +332,15 @@ impl PackReload {
 
     /// Whether a joined session's server layers are in effect.
     pub(crate) fn has_active_session(&self) -> bool {
-        self.generation != 0
+        matches!(self.scope, ReloadScope::Session { .. })
     }
 
     /// Retires server layers and republishes the globals for the menus, even when a login
     /// fails before its session begins.
     pub(crate) fn end_session(&mut self) {
-        self.server = resource_pack::validate_handoff(protocol::ResourcePackHandoff::default());
-        self.loading_screen_requested = false;
+        self.scope = ReloadScope::Menu;
         self.inputs = Arc::default();
         self.items = None;
-        self.generation = 0;
         self.aim_assist_textures = Default::default();
         self.replace_previous(None);
         self.revision += 1;
@@ -229,6 +353,75 @@ impl PackReload {
         }
     }
 
+    /// The request a result must answer to be published.
+    fn ticket(&self) -> Ticket {
+        Ticket {
+            revision: self.revision,
+            generation: self.scope.generation(),
+        }
+    }
+
+    /// Takes a finished compile or a replacement waiting on the GPU, leaving nothing in flight.
+    /// A compile still running stays in place.
+    fn take_result(&mut self) -> Option<(Ticket, Result<Box<Prepared>, String>)> {
+        match std::mem::take(&mut self.phase) {
+            ReloadPhase::Compiling {
+                pending,
+                prior_failure,
+            } => {
+                let Some(result) = pending.poll() else {
+                    self.phase = ReloadPhase::Compiling {
+                        pending,
+                        prior_failure,
+                    };
+                    return None;
+                };
+                self.phase = ReloadPhase::at_rest(prior_failure);
+                Some((pending.ticket, result.map(Box::new)))
+            }
+            ReloadPhase::AwaitingGpu {
+                prepared,
+                prior_failure,
+            } => {
+                self.phase = ReloadPhase::at_rest(prior_failure);
+                Some((prepared.ticket, Ok(prepared)))
+            }
+            at_rest => {
+                self.phase = at_rest;
+                None
+            }
+        }
+    }
+
+    /// Holds a compiled replacement until its geometry and GPU resources are staged.
+    fn await_gpu(&mut self, prepared: Box<Prepared>) {
+        self.phase = ReloadPhase::AwaitingGpu {
+            prepared,
+            prior_failure: std::mem::take(&mut self.phase).into_failure(),
+        };
+    }
+
+    /// Settles the current request as failed, dropping its staged work and keeping the packs
+    /// already published.
+    fn fail(
+        &mut self,
+        error: String,
+        gpu: Option<&render_scene::ChunkTextureReload>,
+        current: Option<&render_scene::ChunkTextureAssets>,
+    ) {
+        self.geometry = Default::default();
+        cancel_staged(gpu, current);
+        self.phase = ReloadPhase::Failed(error);
+        self.applied = self.revision;
+    }
+
+    /// Settles the current request as published.
+    fn complete(&mut self, elapsed: Duration) {
+        self.phase = ReloadPhase::Idle;
+        self.applied = self.revision;
+        self.last_duration = Some(elapsed);
+    }
+
     /// Starts one worker at a time, coalescing edits made during an existing build.
     fn start(
         &mut self,
@@ -239,24 +432,26 @@ impl PackReload {
         block_items: Option<client_presentation::presentation::equipment::BlockItemPreparer>,
     ) {
         let globals = self.globals.clone();
-        let server = self.server.clone();
+        let server = self.scope.server();
         let inputs = self.inputs.clone();
         let items = self.items.clone();
         let previous = self.previous.clone();
         let previous_assets = self.previous_assets.clone();
         let kept = self.kept;
         let entity_context = self.entity_context.clone();
-        let revision = self.revision;
-        let generation = self.generation;
+        let ticket = self.ticket();
+        let in_session = self.has_active_session();
         let (tx, rx) = mpsc::sync_channel(1);
         let (carrier_tx, carrier_rx) = mpsc::sync_channel(1);
-        self.pending = Some(Pending {
-            revision,
-            generation,
-            result: Mutex::new(rx),
-            carrier: Mutex::new(carrier_rx),
-            early: None,
-        });
+        self.phase = ReloadPhase::Compiling {
+            pending: Pending {
+                ticket,
+                result: Mutex::new(rx),
+                carrier: Mutex::new(carrier_rx),
+                early: None,
+            },
+            prior_failure: std::mem::take(&mut self.phase).into_failure(),
+        };
         let work = move || {
             let start = Instant::now();
             let _zone = bevy::log::info_span!("pack_apply.prepare").entered();
@@ -365,7 +560,7 @@ impl PackReload {
                         let blocks =
                             block_items
                                 .as_ref()
-                                .filter(|_| generation != 0)
+                                .filter(|_| in_session)
                                 .and_then(|preparer| {
                                     previous
                                         .as_ref()
@@ -373,10 +568,8 @@ impl PackReload {
                                         .and_then(|prepared| prepared.block_items_for(&assets))
                                         .or_else(|| preparer.prepare(&assets))
                                 });
-                        application.prepare_actor_artwork(
-                            artwork.as_ref().filter(|_| generation != 0),
-                            blocks,
-                        );
+                        application
+                            .prepare_actor_artwork(artwork.as_ref().filter(|_| in_session), blocks);
                     }
                     if let (Some(pack), Some(catalog)) =
                         (application.server_ui.as_ref(), catalog.as_ref())
@@ -403,8 +596,7 @@ impl PackReload {
                         "resource pack preparation finished"
                     );
                     Prepared {
-                        revision,
-                        generation,
+                        ticket,
                         application,
                         assets,
                         environment,
@@ -417,6 +609,16 @@ impl PackReload {
         std::thread::spawn(work);
         #[cfg(target_arch = "wasm32")]
         crate::browser::jobs::reload(work);
+    }
+}
+
+/// Retires replacement work the renderer holds beside the published atlas.
+fn cancel_staged(
+    gpu: Option<&render_scene::ChunkTextureReload>,
+    current: Option<&render_scene::ChunkTextureAssets>,
+) {
+    if let (Some(gpu), Some(current)) = (gpu, current) {
+        gpu.cancel_except(current.binding_identity());
     }
 }
 
@@ -442,228 +644,169 @@ pub(crate) fn reload_resource_packs(
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::PackReload));
-    if let (Some(gpu), Some(current)) = (gpu_reload.as_ref(), textures.as_ref()) {
+    let gpu_reload = gpu_reload.as_deref();
+    if let (Some(gpu), Some(current)) = (gpu_reload, textures.as_deref()) {
         start_early_geometry(&mut reload, world.stream.as_ref(), current, &chunks, gpu);
     }
-    let result = reload
-        .ready
-        .take()
-        .map(|prepared| (prepared.revision, prepared.generation, Ok(prepared)))
-        .or_else(|| {
-            reload.pending.as_ref().and_then(|rx| {
-                match rx
-                    .result
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .try_recv()
-                {
-                    Ok(result) => Some((rx.revision, rx.generation, result)),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                    Err(mpsc::TryRecvError::Disconnected) => Some((
-                        rx.revision,
-                        rx.generation,
-                        Err("Resource pack worker stopped".to_owned()),
-                    )),
-                }
-            })
-        });
-    if let Some((revision, generation, result)) = result {
-        reload.pending = None;
-        let result = if revision == reload.revision && generation == reload.generation {
-            Some(result)
-        } else {
-            if let (Some(gpu), Some(current)) = (gpu_reload.as_ref(), textures.as_ref()) {
-                gpu.cancel_except(current.binding_identity());
-            }
-            None
-        };
-        match result {
-            Some(Ok(prepared))
-                if prepared.revision == reload.revision
-                    && prepared.generation == reload.generation =>
+    let result = reload.take_result();
+    match result {
+        None => {}
+        Some((ticket, _)) if ticket != reload.ticket() => {
+            cancel_staged(gpu_reload, textures.as_deref());
+        }
+        Some((_, Err(error))) => reload.fail(error, gpu_reload, textures.as_deref()),
+        Some((ticket, Ok(prepared))) => {
+            let candidate = render_scene::ChunkTextureAssets::with_revision(
+                prepared.assets.clone(),
+                ticket.revision,
+            );
+            if let (Some(gpu), Some(current)) = (gpu_reload, textures.as_deref())
+                && !Arc::ptr_eq(current.assets(), &prepared.assets)
             {
-                let candidate = render_scene::ChunkTextureAssets::with_revision(
-                    prepared.assets.clone(),
-                    prepared.revision,
+                let staged = reload.geometry.request(
+                    &candidate,
+                    current,
+                    world.stream.as_ref(),
+                    &chunks,
+                    gpu,
                 );
-                if let (Some(gpu), Some(current)) = (gpu_reload.as_ref(), textures.as_ref())
-                    && !Arc::ptr_eq(current.assets(), &prepared.assets)
-                {
-                    match reload.geometry.request(
-                        &candidate,
-                        current,
-                        world.stream.as_ref(),
-                        &chunks,
-                        gpu,
-                    ) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            reload.ready = Some(prepared);
-                            return;
-                        }
-                        Err(error) => {
-                            gpu.cancel_except(current.binding_identity());
-                            reload.error = Some(error);
-                            reload.applied = reload.revision;
-                            reload.loading_screen_requested = false;
-                            return;
-                        }
+                let status = match staged {
+                    Ok(true) => gpu.status(candidate.binding_identity()),
+                    Ok(false) => None,
+                    Err(error) => Some(Err(error)),
+                };
+                match status {
+                    None => {
+                        reload.await_gpu(prepared);
+                        return;
                     }
-                    match gpu.status(candidate.binding_identity()) {
-                        None => {
-                            reload.ready = Some(prepared);
-                            return;
-                        }
-                        Some(Err(error)) => {
-                            gpu.cancel_except(current.binding_identity());
-                            reload.error = Some(error);
-                            reload.applied = reload.revision;
-                            reload.loading_screen_requested = false;
-                            return;
-                        }
-                        Some(Ok(())) => {}
+                    Some(Err(error)) => {
+                        reload.fail(error, gpu_reload, Some(current));
+                        return;
                     }
-                } else if let (Some(gpu), Some(current)) = (gpu_reload.as_ref(), textures.as_ref())
-                {
-                    gpu.cancel_except(current.binding_identity());
+                    Some(Ok(())) => {}
                 }
-                let art_changed = reload.previous.as_ref().is_none_or(|old| {
-                    !same_optional(
-                        &old.block_entity_art,
-                        &prepared.application.block_entity_art,
-                    )
-                });
-                if art_changed
-                    && let (Some(scene), Some(art)) = (
-                        block_entity_scene.as_mut(),
-                        prepared.application.block_entity_art.as_ref(),
-                    )
-                    && !scene.reload_prepared_assets(art)
+            } else {
+                cancel_staged(gpu_reload, textures.as_deref());
+            }
+            let prepared = *prepared;
+            let art_changed = reload.previous.as_ref().is_none_or(|old| {
+                !same_optional(
+                    &old.block_entity_art,
+                    &prepared.application.block_entity_art,
+                )
+            });
+            if art_changed
+                && let (Some(scene), Some(art)) = (
+                    block_entity_scene.as_mut(),
+                    prepared.application.block_entity_art.as_ref(),
+                )
+                && !scene.reload_prepared_assets(art)
+            {
+                reload.fail(
+                    "Block-entity artwork cannot fit cached canvases and sign capacity".to_owned(),
+                    gpu_reload,
+                    textures.as_deref(),
+                );
+                return;
+            }
+            if let Some(gpu) = gpu_reload
+                && reload
+                    .geometry
+                    .publish(&mut chunks, chunk_changes.as_deref(), gpu)
+                && textures.as_ref().is_some_and(|current| {
+                    !current.assets().has_same_geometry(&prepared.assets)
+                        || current.assets().biome_assets() != prepared.assets.biome_assets()
+                })
+                && let Some(queue) = render_queue.as_mut()
+            {
+                queue.discard_resource_work();
+            }
+            let entities_changed = reload
+                .previous
+                .as_ref()
+                .is_none_or(|old| !same_optional(&old.entities, &prepared.application.entities));
+            let sounds_changed = reload.previous.as_ref().is_none_or(|old| {
+                !same_optional(&old.server_sounds, &prepared.application.server_sounds)
+            });
+            let items_changed = reload.previous.as_ref().is_none_or(|old| {
+                !same_optional(&old.item_icons, &prepared.application.item_icons)
+                    || !same_optional(&old.item_components, &prepared.application.item_components)
+            });
+            reload.aim_assist_textures = prepared.application.aim_assist_textures.clone();
+            reload.replace_previous(Some(prepared.application.clone()));
+            reload.previous_assets = Some(prepared.assets.clone());
+            if let Some(prepared) = prepared.environment {
+                environment.publish(prepared);
+            }
+            let packs = prepared.application;
+            let terrain_identity_changed =
+                world.terrain_resource_identity != packs.terrain_identity;
+            world.terrain_resource_identity = packs.terrain_identity;
+            if let (Some(current), Some(next)) =
+                (entity_artwork.as_mut(), packs.entity_artwork.as_ref())
+                && current.identity() != next.identity()
+            {
+                current.0 = (**next).clone();
+            }
+            if let Some(stream) = world.stream.as_mut() {
+                if terrain_identity_changed
+                    && Arc::ptr_eq(stream.runtime_assets(), &prepared.assets)
                 {
-                    reload.geometry = Default::default();
-                    if let (Some(gpu), Some(current)) = (gpu_reload.as_ref(), textures.as_ref()) {
-                        gpu.cancel_except(current.binding_identity());
-                    }
-                    reload.error = Some(
-                        "Block-entity artwork cannot fit cached canvases and sign capacity"
-                            .to_owned(),
-                    );
-                    reload.applied = reload.revision;
-                    reload.loading_screen_requested = false;
-                    return;
+                    stream.reload_far_terrain_resources();
+                } else {
+                    stream.reload_resource_assets(prepared.assets.clone());
                 }
-                if let Some(gpu) = gpu_reload.as_ref()
-                    && reload
-                        .geometry
-                        .publish(&mut chunks, chunk_changes.as_deref(), gpu)
-                    && textures.as_ref().is_some_and(|current| {
-                        !current.assets().has_same_geometry(&prepared.assets)
-                            || current.assets().biome_assets() != prepared.assets.biome_assets()
-                    })
-                    && let Some(queue) = render_queue.as_mut()
-                {
-                    queue.discard_resource_work();
+                if let Some(tints) = biome_tints.as_mut() {
+                    crate::runtime::world::synchronize_biome_tints(stream, tints);
                 }
-                let entities_changed = reload.previous.as_ref().is_none_or(|old| {
-                    !same_optional(&old.entities, &prepared.application.entities)
-                });
-                let sounds_changed = reload.previous.as_ref().is_none_or(|old| {
-                    !same_optional(&old.server_sounds, &prepared.application.server_sounds)
-                });
-                let items_changed = reload.previous.as_ref().is_none_or(|old| {
-                    !same_optional(&old.item_icons, &prepared.application.item_icons)
-                        || !same_optional(
-                            &old.item_components,
-                            &prepared.application.item_components,
+                if entities_changed {
+                    stream.set_pack_entities(packs.entities.as_ref().map(|pack| {
+                        (
+                            pack.assets.clone(),
+                            pack.bindings
+                                .iter()
+                                .map(|binding| binding.geometry_candidate)
+                                .collect(),
                         )
-                });
-                reload.aim_assist_textures = prepared.application.aim_assist_textures.clone();
-                reload.replace_previous(Some(prepared.application.clone()));
-                reload.previous_assets = Some(prepared.assets.clone());
-                if let Some(prepared) = prepared.environment {
-                    environment.publish(prepared);
+                    }));
                 }
-                let packs = prepared.application;
-                let terrain_identity_changed =
-                    world.terrain_resource_identity != packs.terrain_identity;
-                world.terrain_resource_identity = packs.terrain_identity;
-                if let (Some(current), Some(next)) =
-                    (entity_artwork.as_mut(), packs.entity_artwork.as_ref())
-                    && current.identity() != next.identity()
-                {
-                    current.0 = (**next).clone();
-                }
-                if let Some(stream) = world.stream.as_mut() {
-                    if terrain_identity_changed
-                        && Arc::ptr_eq(stream.runtime_assets(), &prepared.assets)
-                    {
-                        stream.reload_far_terrain_resources();
-                    } else {
-                        stream.reload_resource_assets(prepared.assets.clone());
-                    }
-                    if let Some(tints) = biome_tints.as_mut() {
-                        crate::runtime::world::synchronize_biome_tints(stream, tints);
-                    }
-                    if entities_changed {
-                        stream.set_pack_entities(packs.entities.as_ref().map(|pack| {
-                            (
-                                pack.assets.clone(),
-                                pack.bindings
-                                    .iter()
-                                    .map(|binding| binding.geometry_candidate)
-                                    .collect(),
-                            )
-                        }));
-                    }
-                }
-                if let Some(textures) = textures.as_mut()
-                    && !Arc::ptr_eq(textures.assets(), &prepared.assets)
-                {
-                    **textures = candidate;
-                }
-                world.pack_entities = packs.entities.clone();
-                world.prepared_actor_artwork = packs.prepared_actor_artwork.clone();
-                if items_changed {
-                    world.session_items = Some(Arc::new(
-                        client_presentation::session_assets::SessionItems {
-                            components: packs.item_components.clone().unwrap_or_default(),
-                            icons: packs.item_icons.clone(),
-                        },
-                    ));
-                }
-                ui.set_server_lang(packs.server_lang);
-                ui.set_session_icons(packs.item_icons);
-                ui.set_session_items(packs.item_components);
-                ui.set_session_glyphs(packs.glyph_sheets);
-                ui.set_server_ui(packs.server_ui);
-                if sounds_changed {
-                    client_audio::audio::publish_server_sounds(packs.server_sounds);
-                }
-                bevy::log::info!(
-                    prepare_ms = prepared.elapsed.as_millis() as u64,
-                    since_request_ms = ?reload
-                        .requested_at
-                        .take()
-                        .map(|requested| requested.elapsed().as_millis() as u64),
-                    "resource packs published"
-                );
-                reload.applied = prepared.revision;
-                reload.last_duration = Some(prepared.elapsed);
-                reload.error = None;
-                reload.loading_screen_requested = false;
             }
-            Some(Ok(_)) | None => {}
-            Some(Err(error)) => {
-                if let (Some(gpu), Some(current)) = (gpu_reload.as_ref(), textures.as_ref()) {
-                    gpu.cancel_except(current.binding_identity());
-                }
-                reload.error = Some(error);
-                reload.applied = reload.revision;
-                reload.loading_screen_requested = false;
+            if let Some(textures) = textures.as_mut()
+                && !Arc::ptr_eq(textures.assets(), &prepared.assets)
+            {
+                **textures = candidate;
             }
+            world.pack_entities = packs.entities.clone();
+            world.prepared_actor_artwork = packs.prepared_actor_artwork.clone();
+            if items_changed {
+                world.session_items = Some(Arc::new(
+                    client_presentation::session_assets::SessionItems {
+                        components: packs.item_components.clone().unwrap_or_default(),
+                        icons: packs.item_icons.clone(),
+                    },
+                ));
+            }
+            ui.set_server_lang(packs.server_lang);
+            ui.set_session_icons(packs.item_icons);
+            ui.set_session_items(packs.item_components);
+            ui.set_session_glyphs(packs.glyph_sheets);
+            ui.set_server_ui(packs.server_ui);
+            if sounds_changed {
+                client_audio::audio::publish_server_sounds(packs.server_sounds);
+            }
+            bevy::log::info!(
+                prepare_ms = prepared.elapsed.as_millis() as u64,
+                since_request_ms = ?reload
+                    .requested_at
+                    .take()
+                    .map(|requested| requested.elapsed().as_millis() as u64),
+                "resource packs published"
+            );
+            reload.complete(prepared.elapsed);
         }
     }
-    if reload.pending.is_none() && reload.ready.is_none() && reload.applied != reload.revision {
+    if reload.phase.is_at_rest() && reload.applied != reload.revision {
         reload.start(
             world.runtime_assets.clone(),
             presentation
@@ -687,10 +830,11 @@ fn start_early_geometry(
     chunks: &client_runtime::pack_geometry::ResidentChunkInstances,
     gpu: &render_scene::ChunkTextureReload,
 ) {
-    let Some(pending) = reload.pending.as_mut() else {
+    let ticket = reload.ticket();
+    let ReloadPhase::Compiling { pending, .. } = &mut reload.phase else {
         return;
     };
-    if pending.revision != reload.revision || pending.generation != reload.generation {
+    if pending.ticket != ticket {
         return;
     }
     if pending.early.is_none() {
@@ -704,7 +848,7 @@ fn start_early_geometry(
     if let Some(assets) = pending.early.clone()
         && !Arc::ptr_eq(current.assets(), &assets)
     {
-        let candidate = render_scene::ChunkTextureAssets::with_revision(assets, pending.revision);
+        let candidate = render_scene::ChunkTextureAssets::with_revision(assets, ticket.revision);
         let _ = reload
             .geometry
             .request(&candidate, current, stream, chunks, gpu);

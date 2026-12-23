@@ -54,7 +54,10 @@ fn leaving_discards_the_servers_reload_in_flight() {
     }
     app.update();
     assert!(
-        app.world().resource::<PackReload>().pending.is_some(),
+        matches!(
+            app.world().resource::<PackReload>().phase,
+            ReloadPhase::Compiling { .. }
+        ),
         "the join's reload must be in flight"
     );
 
@@ -73,8 +76,8 @@ fn leaving_discards_the_servers_reload_in_flight() {
         "Own stick"
     );
     let reload = app.world().resource::<PackReload>();
-    assert!(reload.server.packs().is_empty());
-    assert_eq!(reload.generation, 0);
+    assert!(reload.scope.server().packs().is_empty());
+    assert!(matches!(reload.scope, ReloadScope::Menu));
 }
 
 /// Every join from the menu retires first, which must not recompile the player's packs.
