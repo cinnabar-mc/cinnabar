@@ -10,6 +10,7 @@ pub mod ingestion;
 mod item;
 mod local_player_facts;
 pub mod server_position;
+pub mod sub_chunk_requests;
 mod timing;
 pub mod ui_read;
 

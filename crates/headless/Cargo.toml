@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [package.metadata.cinnabar]
-reads = ["crates/assets/data/*"]
+reads = ["crates/assets/data/*", "crates/client-world/fixtures/sub_chunk_requests.bin"]
 
 [dependencies]
 anyhow.workspace = true

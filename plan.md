@@ -577,7 +577,8 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   Retained updates also preserve ordering with later cached terrain on the same column.
   Terrain requests use a packet origin that fits their absolute positions and leave distant
   columns queued for later packets. A packet carries at most 1,024 positions, because common
-  server software disconnects above that, and later columns wait for the next one. Refused or
+  server software disconnects above that, and later columns wait for the next one. The
+  graphical and headless clients share this packing rule in `client-world`. Refused or
   unanswered heights share one retry per column. No retail side-by-side run has covered request
   splitting or retry timing, so both remain unverified.
   Failed sends restore demand, and view retirement still cancels stale columns.
