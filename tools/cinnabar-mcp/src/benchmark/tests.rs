@@ -137,6 +137,7 @@ fn effective_radius_compares_numeric_values_across_wire_representations() {
         render_distance: 12,
         warmup_s: 2.,
         routes: vec![route()],
+        scene: None,
         matrix: None,
     };
     let mut state = json!({
@@ -301,6 +302,99 @@ fn plans_without_a_matrix_still_decode() {
             .matrix
             .is_some()
     );
+}
+
+/// Decodes a plan that names only the FFA scene, with `extra` fields added.
+fn ffa_plan(extra: Value) -> Result<Plan, String> {
+    let mut plan = json!({
+        "binary": "bin/cinnabar", "server_binary": "bin/server", "frozen_world": "world",
+        "user_template": "user", "machine_id": "test", "power": "ac", "window": [1920, 1080],
+        "render_distance": 12, "warmup_s": 2, "scene": "ffa_crowd",
+    });
+    plan.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let mut plan: Plan = serde_json::from_value(plan).map_err(|e| e.to_string())?;
+    plan.resolve_scene()?;
+    Ok(plan)
+}
+
+#[test]
+fn the_ffa_scene_supplies_its_route_and_rejects_others() {
+    let plan = ffa_plan(json!({})).unwrap();
+    assert_eq!(plan.routes.len(), 1);
+    assert_eq!(plan.routes[0].name, Scene::FfaCrowd.name());
+    assert_eq!(json!(Scene::FfaCrowd), json!(Scene::FfaCrowd.name()));
+    assert_eq!(
+        plan.routes[0].path(plan.warmup_s).unwrap().duration(),
+        plan.warmup_s + 12.
+    );
+    assert!(ffa_plan(json!({"matrix": {"backends": ["vulkan"]}})).is_ok());
+    assert!(ffa_plan(json!({"routes": [route()]})).is_err());
+    assert!(ffa_plan(json!({"scene": "unknown"})).is_err());
+}
+
+#[test]
+fn the_ffa_scene_stages_a_crowd_the_ready_wait_can_reach() {
+    let stage = Scene::FfaCrowd.stage().unwrap();
+    assert_eq!(
+        stage.commands(),
+        [
+            "/tp -120.5 64 41.5",
+            "/hudfixture",
+            "/actorburst 48 ffa at -100 63 40",
+        ]
+    );
+    let developer_control::protocol::Condition::Entity { matches, radius } = stage.ready() else {
+        panic!("readiness must wait for a staged player");
+    };
+    assert_eq!(matches, "Fixture 048");
+    let radius = radius.unwrap();
+    let from_center =
+        |point: [f32; 3]| (point[0] - stage.center[0]).hypot(point[2] - stage.center[2]);
+    // The server keeps the crowd within 16 blocks of its center.
+    assert!(from_center(stage.park) + 16. < radius);
+    assert!(from_center([0.; 3]) - 16. > radius);
+
+    let args = scene::server_args(Some(Scene::FfaCrowd));
+    assert!(args.contains(&"-actor-burst".into()) && args.contains(&"adventure".into()));
+    let args = scene::server_args(None);
+    assert!(!args.contains(&"-actor-burst".into()) && args.contains(&"creative".into()));
+}
+
+#[test]
+fn ffa_reports_name_the_scene_and_compare_only_with_the_same_staging() {
+    let plan = ffa_plan(json!({})).unwrap();
+    let output = tempfile::tempdir().unwrap();
+    files::write(&output.path().join("stages.json"), &trace_fixture()).unwrap();
+    let state = json!({
+        "title_ms": 900., "world_ms": 2500., "build_profile": "release",
+        "gpu": {"name": "test GPU", "backend": "test", "driver": "test driver"},
+        "camera": {"viewport": [1920, 1080], "projection": "test projection"},
+        "video": {"native_video_options": "test video"},
+    });
+    report::write(
+        output.path(),
+        &plan,
+        None,
+        &state,
+        std::slice::from_ref(&state),
+        json!({"os_version": "test OS", "cpu": {"name": "test CPU"}}),
+        json!({}),
+        trace::reduce(&trace_fixture(), &plan.routes, plan.warmup_s).unwrap(),
+        json!({"binary": "client", "server": "server", "scene": "world", "cache": "user"}),
+    )
+    .unwrap();
+    let read = |name: &str| files::read::<Value>(&output.path().join(name)).unwrap();
+    let (report, manifest) = (read("report.json"), read("manifest.json"));
+    assert_eq!(report["conditions"]["scenario"], "ffa_crowd:world");
+    assert_eq!(report["frames"][0]["phase"], "ffa_crowd");
+    assert!(report["metrics"]["fps.ffa_crowd.low_1pct_fps"].is_object());
+    assert!(report::compatible(&report, &manifest, &report, &manifest).is_ok());
+
+    let mut smaller = manifest.clone();
+    smaller["comparison_key"]["staged_scene"]["players"] = json!(8);
+    assert!(report::compatible(&report, &manifest, &report, &smaller).is_err());
 }
 
 /// A fallback would otherwise file one renderer's frames under another's name.

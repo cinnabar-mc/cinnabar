@@ -6,11 +6,13 @@ mod observe;
 mod plan;
 mod report;
 mod run;
+mod scene;
 #[cfg(test)]
 mod tests;
 mod trace;
 
 use plan::{Plan, Route};
+use scene::Scene;
 use std::path::Path;
 
 /// Handles explicit benchmark CLI modes, leaving ordinary stdio MCP invocation unchanged.

@@ -3184,7 +3184,9 @@ The scripted resident-render benchmark copies a frozen fixture and isolated user
 flies real-time camera paths and exports exact interval statistics with native stage spans.
 It rejects lost frame evidence and incompatible report conditions. An optional matrix crosses
 graphics backends, culling modes and DX12 shader compilers and fails cells whose client reports
-a different backend or compiler. No matrix has run on Windows hardware yet. Visible-cohort readiness,
+a different backend or compiler. No matrix has run on Windows hardware yet. The `ffa_crowd` scene
+films 48 fighting players under a changing HUD, but has no hardware run or nightly job yet, and
+`scripts/perf_paired.py` compares paired CPU runs by hand. Visible-cohort readiness,
 authoritative streaming routes, GPU source-frame coverage, repeated-run confidence intervals,
 shipping-artifact equivalence and hardware release qualification remain incomplete.
 
