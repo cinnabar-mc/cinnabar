@@ -163,6 +163,12 @@ Zero-size and oversized windows suspend window rendering and resume at a valid s
 Displayed recovery on Vulkan, DX12 and Wayland, oversized native-window resize,
 displayed-frame pacing and complete resize/platform acceptance remain incomplete.
 
+Video presets run from Minimum to Ultra. Balanced follows the device defaults, and
+`HardwareTier` sizes render distance and MSAA for Quality and Ultra. Presets leave the
+frame-rate cap, VSync, variable refresh rate and Render Resolution alone. Video > Overview
+names the detected tier and adapter. The tier sizes still need frame-time and memory
+captures on Low, Mid and High hardware.
+
 An optional `render/frame-generation` build feature provides SDR world-image
 optical flow, camera/depth interpolation and disocclusion filling. It has no
 production caller or Video control and adds no generated presentations. Pipeline
@@ -480,7 +486,7 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   the feet, independent of camera perspective. Vanilla fragments convert source falloff
   into fractional block-light levels and sample the existing lightmap, preserving sky
   light and texture shading without chunk rebuilds. Video settings expose a default-off
-  toggle; the Quality preset enables it. Strength and range are not public settings. Each held
+  toggle; the Quality and Ultra presets enable it. Strength and range are not public settings. Each held
   or dropped item receives a profile derived from its resolved Bedrock block emission:
   normalized emission controls strength and maps to a provisional 2–8 block radius.
   Up to eight sources (the local player plus the nearest seven remote-player or dropped-item

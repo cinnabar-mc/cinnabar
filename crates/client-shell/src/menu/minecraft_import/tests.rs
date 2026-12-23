@@ -319,6 +319,26 @@ fn published_explicit_render_distance_keeps_its_choice_and_device_defaults() {
     }
 }
 
+/// Imported settings carry no hardware, which would leave presets sized for an unknown device.
+#[test]
+fn published_settings_keep_the_detected_hardware() {
+    use launcher::menu::settings_options::video_presets::DetectedHardware;
+    let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
+    let hardware = DetectedHardware {
+        tier: render_api::HardwareTier::High,
+        adapter: Some("Fixture GPU".into()),
+    };
+    menu.sync_detected_hardware(hardware.clone());
+    menu.publish_minecraft_import(
+        launcher::minecraft_import::Snapshot {
+            phase: Phase::Result,
+            ..Default::default()
+        },
+        Some(saved_state(&SettingsOptions::default())),
+    );
+    assert_eq!(*menu.view().settings_options.detected_hardware(), hardware);
+}
+
 #[test]
 fn servers_only_import_and_revert_preserve_fixed_gui_scale_and_saved_offset() {
     let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
