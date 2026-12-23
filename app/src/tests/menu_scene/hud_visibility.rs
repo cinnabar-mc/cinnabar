@@ -277,6 +277,87 @@ fn idle_frames_repeat_and_a_hud_setting_change_rebuilds() {
     test_time::eventually("the hidden HUD repeats", || !frame(&mut world));
 }
 
+/// Camera motion rebuilds the HUD only while the dimension has a locator marker; the vignette's
+/// brightness still follows the camera without one.
+#[test]
+fn camera_motion_rebuilds_the_hud_only_for_locator_markers() {
+    use crate::ui_runtime::presentation::publish_ui_runtime;
+    let mut world = fixture_world();
+    world.init_resource::<render_scene::UiRenderSceneResource>();
+    world.init_resource::<render_scene::UiRenderStatsResource>();
+    world
+        .resource_mut::<UiPresentationResource>()
+        .startup_mut()
+        .release(1);
+    // A shown paper doll sways with the time and builds every frame.
+    world
+        .resource_mut::<MenuRuntime>()
+        .set_session_option(SettingId::HidePaperdoll, Some(1));
+    world
+        .resource_mut::<UiPresentationResource>()
+        .set_frame_reuse(client_ui::ui_runtime::presentation::FrameReuse::Skip);
+    let frame = |world: &mut World| {
+        let built = world.resource::<UiPresentationResource>().frames_built();
+        world.run_system_cached(prepare_ui_runtime).unwrap();
+        world.run_system_cached(publish_ui_runtime).unwrap();
+        world.increment_change_tick();
+        world.resource::<UiPresentationResource>().frames_built() != built
+    };
+    let look = |world: &mut World, position: Vec3, yaw: f32| {
+        let mut cameras = world.query_filtered::<&mut Transform, With<FlyCamera>>();
+        *cameras.single_mut(world).unwrap() =
+            Transform::from_translation(position).with_rotation(Quat::from_rotation_y(yaw));
+    };
+    let mark = |world: &mut World, fifo_sequence: u64, position: Option<[f32; 3]>| {
+        world.resource_scope(|world, mut player: Mut<PlayerRuntime>| {
+            world
+                .resource_mut::<UiRuntimeResource>()
+                .apply(
+                    &mut player,
+                    client_ui::ui_runtime::SequencedUiEvent {
+                        session_id: 1,
+                        fifo_sequence,
+                        local_millis: 0,
+                        server_tick: None,
+                        event: protocol::UiEvent::Locator(vec![protocol::LocatorEvent::Player {
+                            actor_unique_id: 7,
+                            position,
+                            dimension: 0,
+                        }]),
+                    },
+                )
+                .unwrap();
+        });
+    };
+    let view = |world: &World| {
+        let presentation = world.resource::<UiPresentationResource>();
+        presentation.hud_frame().locator_view
+    };
+    test_time::eventually("an idle frame repeats", || !frame(&mut world));
+    look(&mut world, Vec3::new(1.0, 66.0, 0.0), 0.5);
+    assert!(!frame(&mut world), "motion without markers repeats");
+    assert_eq!(view(&world), None);
+
+    mark(&mut world, 1, Some([0.0, 64.0, 10.0]));
+    assert!(frame(&mut world), "a marker rebuilds the frame");
+    assert_eq!(view(&world).unwrap().position, [1.0, 66.0, 0.0]);
+    test_time::eventually("a still camera repeats", || !frame(&mut world));
+    look(&mut world, Vec3::new(2.0, 66.0, 0.0), 1.0);
+    assert!(frame(&mut world), "motion with a marker rebuilds");
+    assert_eq!(view(&world).unwrap().position, [2.0, 66.0, 0.0]);
+
+    mark(&mut world, 2, None);
+    assert!(frame(&mut world), "removing the marker rebuilds");
+    assert_eq!(view(&world), None);
+    test_time::eventually("the cleared HUD repeats", || !frame(&mut world));
+    // Above the world, where the sky light needs no chunk.
+    look(&mut world, Vec3::new(2.0, 1_000.0, 0.0), 1.5);
+    world.run_system_cached(prepare_ui_runtime).unwrap();
+    let presentation = world.resource::<UiPresentationResource>();
+    assert_eq!(presentation.hud_frame().ambient_brightness, Some(1.0));
+    assert_eq!(view(&world), None);
+}
+
 /// Publication marks neither the UI runtime nor the presentation changed, whether it builds or
 /// repeats the frame, so their change ticks revision only what other systems wrote.
 #[test]

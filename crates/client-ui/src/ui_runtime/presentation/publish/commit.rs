@@ -121,7 +121,7 @@ fn publish_item_viewmodels(
     presentation: &mut UiPresentationRuntime,
     (held, offhand): (Option<IconRef>, Option<IconRef>),
 ) {
-    if presentation.hud_frame.hand_rig_active || !presentation.hud_frame.first_person {
+    if !presentation.hud_frame.owns_viewmodel() {
         presentation.hud_frame.held_item_icon = None;
         presentation.hud_frame.offhand_viewmodel_icon = None;
         return;

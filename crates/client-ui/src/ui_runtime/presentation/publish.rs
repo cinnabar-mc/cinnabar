@@ -165,12 +165,14 @@ pub fn capture_hud_frame(
     changed |= store(&mut frame.offhand_icon, equipment.offhand_icon);
     // The preview, hand and viewmodel carriers are publication's: it sets them before every
     // build from the preview and the returned icons.
+    // Stored even while undrawn, so the frame that hands the viewmodel to the HUD, itself a
+    // change, draws the current pitch.
     changed |= store(
         &mut frame.viewmodel_pitch_degrees,
         world
             .and_then(|world| world.local_player().actor())
             .map_or(0.0, |actor| actor.pitch),
-    );
+    ) && frame.owns_viewmodel();
     changed |= store(&mut frame.selected_item_name, equipment.selected_item_name);
     changed |= store(&mut frame.holding_filled_map, equipment.holding_filled_map);
     changed |= store(&mut frame.mount_jump, mount_jump);

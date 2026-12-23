@@ -49,7 +49,8 @@ impl Default for FrameReuse {
 #[derive(PartialEq)]
 pub(in crate::ui_runtime::presentation) struct CapturedInputs {
     skin: Option<Arc<[u8]>>,
-    preview: (bool, player_preview::PlayerPreviewPose, bool, bool),
+    /// The pose is `None` while neither the preview nor the hands show, as nothing draws it.
+    preview: (bool, Option<player_preview::PlayerPreviewPose>, bool, bool),
     item_icons: (Option<IconRef>, Option<IconRef>),
     physical_size: [u32; 2],
     dpi_scale: DpiScale,
@@ -58,9 +59,10 @@ pub(in crate::ui_runtime::presentation) struct CapturedInputs {
 impl CapturedInputs {
     pub(in crate::ui_runtime::presentation) fn of(prepared: &PendingUiPublication) -> Self {
         let preview = &prepared.preview;
+        let pose = (preview.shown || preview.hands).then_some(preview.pose);
         Self {
             skin: preview.skin.clone(),
-            preview: (preview.ready, preview.pose, preview.shown, preview.hands),
+            preview: (preview.ready, pose, preview.shown, preview.hands),
             item_icons: prepared.item_icons,
             physical_size: prepared.physical_size,
             dpi_scale: prepared.dpi_scale,

@@ -524,25 +524,21 @@ pub(crate) fn prepare_ui_runtime(
         let feet = frame.feet();
         [feet.x, feet.y, feet.z].map(|axis| axis.floor() as i32)
     });
-    let locator_view = cameras
+    let camera = cameras
         .single()
         .ok()
-        .and_then(|(_, transform, projection)| {
-            let Projection::Perspective(projection) = projection else {
-                return None;
-            };
-            Some(ui_screens::hud_renderers::LocatorView {
-                position: transform.translation.to_array(),
-                forward: transform.forward().to_array(),
-                right: transform.right().to_array(),
-                vertical_fov: projection.fov,
-            })
+        .and_then(|(_, transform, projection)| match projection {
+            Projection::Perspective(projection) => Some((transform, projection)),
+            _ => None,
         });
-    let ambient_brightness = client_world
-        .stream
-        .as_ref()
-        .zip(locator_view)
-        .and_then(|(stream, view)| stream.ambient_brightness_at(view.position));
+    let ambient_brightness =
+        client_world
+            .stream
+            .as_ref()
+            .zip(camera)
+            .and_then(|(stream, (transform, _))| {
+                stream.ambient_brightness_at(transform.translation.to_array())
+            });
     let in_world = client_world.stream.is_some();
     let dimension = client_world
         .stream
@@ -556,6 +552,15 @@ pub(crate) fn prepare_ui_runtime(
                 .authority()
                 .actor_by_unique_id(id)?
                 .interpolated_position(actor_partial.0.clamp(0.0, 1.0))
+        })
+    });
+    let locator_view = runtime.locator_view(dimension, || {
+        let (transform, projection) = camera?;
+        Some(ui_screens::hud_renderers::LocatorView {
+            position: transform.translation.to_array(),
+            forward: transform.forward().to_array(),
+            right: transform.right().to_array(),
+            vertical_fov: projection.fov,
         })
     });
     let days_played = Some(

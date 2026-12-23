@@ -122,6 +122,11 @@ pub struct HudFrame {
 }
 
 impl HudFrame {
+    /// Whether the HUD, not the hand rig, draws the first-person hand and item sprites.
+    pub(super) fn owns_viewmodel(&self) -> bool {
+        self.first_person && !self.hand_rig_active
+    }
+
     /// Shares the HUD binding's model visibility with capture, so hidden modes do no model work.
     pub fn paper_doll_requested(
         &self,
