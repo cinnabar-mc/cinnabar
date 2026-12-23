@@ -103,6 +103,11 @@ class PlanTests(unittest.TestCase):
         self.full_runs.insert(0, self.full_run(tip, "2026-01-02", "workflow_dispatch", "queued", None))
         self.assertEqual(self.decide()["full"], "false")
 
+    def test_push_run_covers_the_change(self):
+        tip = self.commit("Cargo.lock")
+        self.full_runs.insert(0, self.full_run(tip, "2026-01-02", "push", "in_progress", None))
+        self.assertEqual(self.decide()["full"], "false")
+
     def test_cancelled_and_pull_request_runs_do_not_cover_the_change(self):
         tip = self.commit("Cargo.lock")
         self.full_runs = [self.full_run(tip, "2026-01-03", conclusion="cancelled"),
