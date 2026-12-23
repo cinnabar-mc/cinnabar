@@ -583,6 +583,7 @@ fn a_repacked_page_rebinds_only_itself_and_keeps_bone_slots() {
     next.rig.manifest = Arc::from([entry]);
     next.instance_pages = Arc::from([1]);
     let artwork = Arc::make_mut(&mut next.artwork);
+    artwork.identity = [2; 32];
     artwork.entity_identity = [2; 32];
     Arc::make_mut(&mut artwork.pages)[0] = publication(2, &[90], 1).artwork.pages[0].clone();
     assert_eq!(draw_frame(&mut app, &next).len(), 1);

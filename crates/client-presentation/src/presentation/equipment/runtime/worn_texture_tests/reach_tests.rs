@@ -138,7 +138,7 @@ fn wearers_of_one_kit_share_each_items_reach_for_a_frame() {
     };
     let first = runtime.reach(&kit, &rig);
     assert!(first > 0.0 && first.is_finite());
-    assert_eq!(runtime.worn.frame_reaches.measured, 2);
+    assert_eq!(runtime.measured_reaches(), 2);
 
     let mut battered = kit.clone();
     for stack in [&mut battered.main, &mut battered.armor[0]] {
@@ -154,7 +154,7 @@ fn wearers_of_one_kit_share_each_items_reach_for_a_frame() {
         f32::INFINITY,
         "shared armor still follows each wearer's own bones"
     );
-    assert_eq!(runtime.worn.frame_reaches.measured, 2);
+    assert_eq!(runtime.measured_reaches(), 2);
 
     let swapped = ActorEquipmentInput {
         armor: [Some(item("minecraft:golden_helmet")), None, None, None],
@@ -163,12 +163,13 @@ fn wearers_of_one_kit_share_each_items_reach_for_a_frame() {
     };
     runtime.reach(&swapped, &rig);
     assert_eq!(
-        runtime.worn.frame_reaches.measured, 4,
+        runtime.measured_reaches(),
+        4,
         "another item or hand is measured on its own"
     );
     runtime.begin_frame();
     assert_eq!(runtime.reach(&kit, &rig), first);
-    assert_eq!(runtime.worn.frame_reaches.measured, 6);
+    assert_eq!(runtime.measured_reaches(), 6);
 }
 
 /// Checks the built-in models against the installed vanilla carriers, which no fixture replaces.

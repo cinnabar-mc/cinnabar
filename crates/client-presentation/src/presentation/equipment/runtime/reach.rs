@@ -26,7 +26,7 @@ pub(super) struct FrameReaches {
     held: Vec<(Arc<str>, HeldFacts, f32)>,
     worn: Vec<(Arc<str>, (ArmorSlot, HeldKind), WornReach)>,
     #[cfg(test)]
-    pub(super) measured: usize,
+    measured: usize,
 }
 
 impl FrameReaches {
@@ -132,6 +132,12 @@ impl EquipmentRuntime {
             }
         }
         reach
+    }
+
+    /// Held and worn items measured since the runtime was built; clearing a frame keeps the count.
+    #[cfg(test)]
+    pub(in crate::presentation::equipment) fn measured_reaches(&self) -> usize {
+        self.worn.frame_reaches.measured
     }
 
     /// This frame's held reach of `item`, measured for the first player holding it.
