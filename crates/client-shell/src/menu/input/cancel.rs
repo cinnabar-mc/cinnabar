@@ -54,7 +54,7 @@ impl GuiScaleDrag {
 impl MenuRuntime {
     /// A selected vanilla edit box consumes cancel before the screen handles it, unless another
     /// layer covers that screen.
-    pub(super) fn go_back_from_input(&mut self) {
+    pub(in crate::menu) fn go_back_from_input(&mut self) {
         if self.input_owner() != MenuInputOwner::Screen {
             self.go_back();
             return;
