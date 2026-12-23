@@ -43,6 +43,7 @@ pub(super) struct LayerCaches<'a> {
     pub cape_state: &'a mut CapeState,
     pub skin_layers: &'a mut ActorLayerCache,
     pub skin_rigs: &'a mut SkinRigCache,
+    pub profiler: Option<&'a RuntimeStageProfiler>,
 }
 
 /// Attaches equipment to unmasked poses, then masks the body before composing capes.
@@ -78,8 +79,10 @@ pub(super) fn attach(
         cape_state,
         skin_layers,
         skin_rigs,
+        profiler,
     } = caches;
     let (partial_tick, delta_seconds, glint_settings) = frame;
+    let equipping = profiler.map(|profiler| profiler.time(RuntimeStage::ActorEquipment));
     let wearing_elytra = if let (Some(equipment), Some(stream)) = (equipment.as_deref_mut(), stream)
     {
         equipment_layers::attach(
@@ -113,6 +116,8 @@ pub(super) fn attach(
     } else {
         Default::default()
     };
+    drop(equipping);
+    let _layering = profiler.map(|profiler| profiler.time(RuntimeStage::ActorLayers));
     let mut layers_of = |runtime_id| {
         let render_frame = render_frame.as_mut()?;
         let layers = if local_coverage && runtime_id == local_runtime_id {

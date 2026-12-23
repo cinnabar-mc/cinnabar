@@ -130,9 +130,17 @@ impl RuntimeStage {
             | Self::UpdateActors
             | Self::UpdateUi
             | Self::UpdateMaintenance => (Main, RemainderOf(Self::MainUpdate)),
-            Self::ActorSessionSetup | Self::ActorAnimation | Self::ActorRigBuild => {
-                (Main, NestedUnder(Self::ActorPublication))
-            }
+            Self::ActorSessionSetup
+            | Self::ActorAnimation
+            | Self::ActorRigBuild
+            | Self::ActorInputs
+            | Self::ActorHandReadiness => (Main, NestedUnder(Self::ActorPublication)),
+            Self::ActorBodySampling
+            | Self::ActorBodyPlacement
+            | Self::ActorEquipment
+            | Self::ActorLayers
+            | Self::ActorEffects => (Main, NestedUnder(Self::ActorPreparation)),
+            Self::ActorPoseSampling => (Main, NestedUnder(Self::ActorBodySampling)),
             Self::ActorGeometrySetup | Self::ActorArtworkSetup | Self::ActorEquipmentSetup => {
                 (Main, NestedUnder(Self::ActorSessionSetup))
             }

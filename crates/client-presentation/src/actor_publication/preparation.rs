@@ -285,6 +285,9 @@ pub fn advance_actor_frame(
             equipment.set_session_items(items.as_deref(), staged, locations);
         }
     }
+    let inputs = profiler
+        .as_deref()
+        .map(|profiler| profiler.time(RuntimeStage::ActorInputs));
     let artwork = session_artwork.as_ref().unwrap_or(&artwork);
     let step = early.unwrap_or_else(|| actor_clock.advance(time.delta()));
     partial_tick.0 = step.partial_tick;
@@ -377,6 +380,7 @@ pub fn advance_actor_frame(
             let view = animation_view_memo.view(&transform, projection)?;
             Some(views::limit_entities(view, settings.actor_distance()))
         }));
+        drop(inputs);
         let _animation = profiler
             .as_deref()
             .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorAnimation));
@@ -385,6 +389,8 @@ pub fn advance_actor_frame(
             sample_world(stream);
         }
         stream.advance_actor_interpolation_frame(step.ticks);
+    } else {
+        drop(inputs);
     }
     let authoritative_subject_eye = authoritative_local_actor_eye(
         input.predicted_eye,
@@ -425,6 +431,9 @@ pub fn advance_actor_frame(
         )
     });
     input.local_feed = local_feed;
+    let readying = profiler
+        .as_deref()
+        .map(|profiler| profiler.time(RuntimeStage::ActorHandReadiness));
     let mut geometries = Vec::new();
     let hand_visible = first_person && input.renders_game && !input.hide_hand;
     let canonical_local = hand_visible
@@ -567,6 +576,7 @@ pub fn advance_actor_frame(
         _ => hand::is_ready(&hand_builder.0, hand_source.as_ref(), fov),
     };
     hand_reuse.ready = Some((ready_key, *hand_ready));
+    drop(readying);
     *captured_view = *view;
     *captured_sampling_camera = sampling_camera;
     *captured_aspect = aspect;

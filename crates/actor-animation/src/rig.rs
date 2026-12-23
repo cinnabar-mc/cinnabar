@@ -111,6 +111,45 @@ impl PresentationRevision {
             rig,
         }
     }
+
+    /// Whether both name one stored rig state. The default revision names none, so snapshots
+    /// built or altered outside a store never match.
+    fn same_state(self, other: Self) -> bool {
+        self.actor.is_some() && self == other
+    }
+}
+
+/// An owner's retained bone names, compared by value only when its rig may have changed.
+#[derive(Debug, Default)]
+pub struct OwnerBoneNames {
+    names: Vec<Box<str>>,
+    revision: PresentationRevision,
+}
+
+impl OwnerBoneNames {
+    /// Whether `names`, read from a snapshot at `revision`, are the retained ones.
+    pub fn matches(&mut self, names: &[Box<str>], revision: PresentationRevision) -> bool {
+        if revision.same_state(self.revision) {
+            debug_assert!(
+                self.names == names,
+                "one rig state has one set of bone names"
+            );
+            return true;
+        }
+        if self.names != names {
+            return false;
+        }
+        self.revision = revision;
+        true
+    }
+
+    /// Retains `names`, copying them only when they differ.
+    pub fn retain(&mut self, names: &[Box<str>], revision: PresentationRevision) {
+        if !self.matches(names, revision) {
+            self.names = names.to_vec();
+            self.revision = revision;
+        }
+    }
 }
 
 /// Local swing samples from the committed physics ticks, independent of the remote actor clock.
@@ -203,4 +242,42 @@ pub struct ActorAnimationStats {
     pub invalid_server_stop_expressions: u64,
     pub unrigged_spawns: u64, // spawns with entity assets loaded but no compiled rig
     pub invalid_skin_geometries: u64, // skin models that fell back to the default geometry
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(names: &[&str]) -> Vec<Box<str>> {
+        names.iter().map(|name| Box::from(*name)).collect()
+    }
+
+    /// A revision vouches only for the names it was retained with, and the default one for none.
+    #[test]
+    fn retained_bone_names_follow_the_rig_state_they_were_read_from() {
+        let actor = ActorLifetimeId {
+            session_id: 1,
+            dimension: 0,
+            runtime_id: 2,
+            spawn_revision: 3,
+        };
+        let revision = |rig| PresentationRevision::new(actor, 1, rig);
+        let (body, other) = (names(&["body", "head"]), names(&["body", "tail"]));
+        let mut retained = OwnerBoneNames::default();
+        retained.retain(&body, revision(1));
+        assert!(retained.matches(&body, revision(1)));
+        assert!(
+            retained.matches(&body, revision(2)),
+            "a new tick keeps them"
+        );
+        assert!(!retained.matches(&other, revision(3)));
+        assert!(retained.matches(&body, revision(2)));
+
+        let unknown = PresentationRevision::default();
+        retained.retain(&body, unknown);
+        assert!(!retained.matches(&other, unknown));
+        retained.retain(&other, unknown);
+        assert!(retained.matches(&other, unknown));
+        assert!(!retained.matches(&body, unknown));
+    }
 }

@@ -7,6 +7,8 @@ pub(super) struct Inputs<'a> {
     pub assets: &'a Arc<RuntimeEntityAssets>,
     pub bones: &'a Arc<BodyBones>,
     pub owner_names: &'a [Box<str>],
+    /// The owner rig state `owner_names` were read from.
+    pub owner_revision: actor_animation::PresentationRevision,
     /// The owner's controller layers; roots may follow bones of the models they draw.
     pub owner_layers: &'a [actor_animation::RenderTextureLayer],
     pub geometry: (u32, u32),
@@ -47,7 +49,7 @@ struct Entry {
     lifetime: (u64, i32, u64),
     assets: Arc<RuntimeEntityAssets>,
     bones: Arc<BodyBones>,
-    owner_names: Vec<Box<str>>,
+    owner_names: actor_animation::OwnerBoneNames,
     owner_layers: Vec<OwnerLayer>,
     geometry: (u32, u32),
     local: Vec<BoneTransform>,
@@ -86,6 +88,7 @@ impl PlacementCache {
             assets,
             bones,
             owner_names,
+            owner_revision,
             owner_layers,
             geometry,
             local,
@@ -106,7 +109,7 @@ impl PlacementCache {
             && entry.lifetime == lifetime
             && Arc::ptr_eq(&entry.assets, assets)
             && entry.bones == *bones
-            && entry.owner_names == owner_names
+            && entry.owner_names.matches(owner_names, owner_revision)
             && entry.owner_layers.len() == owner_draws(owner_layers).count()
             && entry
                 .owner_layers
@@ -164,9 +167,7 @@ impl PlacementCache {
         if !paired {
             poses[1] = Arc::clone(&poses[0]);
         }
-        if known_names != owner_names {
-            known_names = owner_names.to_vec();
-        }
+        known_names.retain(owner_names, owner_revision);
         known_layers.clear();
         known_layers.extend(owner_draws(owner_layers).map(OwnerLayer::new));
         known_local.clear();

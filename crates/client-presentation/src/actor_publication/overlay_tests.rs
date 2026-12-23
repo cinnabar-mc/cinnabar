@@ -143,6 +143,7 @@ fn publish_overlay(
             cape_state: &mut state.cape_state,
             skin_layers: &mut state.skin_layers,
             skin_rigs: &mut state.skin_rigs,
+            profiler: None,
         },
         pages,
         Some(entities),
