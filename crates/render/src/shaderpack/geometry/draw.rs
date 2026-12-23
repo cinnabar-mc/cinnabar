@@ -101,9 +101,10 @@ pub(crate) fn eye_cells(eye: DVec3) -> [(i64, i64); 3] {
 }
 
 /// The sections one view's lists are built from and the camera they are seen from, reduced
-/// to what the lists depend on: [`Self::key`] changes exactly when [`ViewDraws::build`]
-/// would list something else, so a moving camera rebuilds only when the sections it lists,
-/// its native transparent-face ordering class or the facing groups it sees change.
+/// to what the lists depend on: [`Self::key`] changes whenever [`ViewDraws::build`] would
+/// list something else, so a moving camera rebuilds only when the sections it lists, their
+/// native transparent-face ordering class (for a near one, the exact camera) or the facing
+/// groups it sees change.
 pub(crate) struct DrawInputs<'a> {
     /// Current-epoch sections, in the order given.
     sections: Vec<&'a ResidentFaces>,
@@ -146,9 +147,13 @@ impl<'a> DrawInputs<'a> {
             if !section.translucent.is_empty()
                 && let Some(eye) = self.face_eye
             {
-                TransparentFaceMetric::new(eye.as_vec3())
-                    .class(section_key(section))
-                    .hash(&mut hasher);
+                let camera = eye.as_vec3();
+                let class = TransparentFaceMetric::new(camera).class(section_key(section));
+                class.hash(&mut hasher);
+                // A near class rounds the camera its faces are sorted from.
+                if matches!(class, FaceOrderClass::Near(_)) {
+                    camera.to_array().map(f32::to_bits).hash(&mut hasher);
+                }
             }
         }
         self.eye
@@ -196,7 +201,8 @@ impl ViewDraws {
     }
 
     /// The lists [`Self::build`] makes, copying from these the face order of every section
-    /// whose placement and order class (for a near one, the exact camera) still hold. Only
+    /// whose placement and order class (for a near one, the exact camera) still hold. Both
+    /// must list one residency's sections, as stamps name placements only within it. Only
     /// listed sections' orders are kept.
     pub(crate) fn rebuild(&self, inputs: &DrawInputs<'_>) -> Self {
         let mut by_page = inputs.sections.clone();

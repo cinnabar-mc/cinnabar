@@ -170,17 +170,40 @@ fn only_sections_whose_order_class_changed_are_sorted_again() {
     assert_full_sort(&draws, &crossed);
 }
 
+/// A near section with two faces centred at `xs` along the x axis.
+fn near_pair(xs: [f32; 2]) -> ResidentFaces {
+    let mut near = section(0, [0, 0, 0]);
+    near.translucent.truncate(2);
+    for (face, x) in near.translucent.iter_mut().zip(xs) {
+        face.centroid = Vec3::new(x, 8.0, 8.0);
+    }
+    near
+}
+
+/// Camera motion too small to change the near class must still outdate a list it reorders.
+#[test]
+fn near_orders_follow_the_camera_within_its_quantum() {
+    let sections = [near_pair([7.5, 8.5])];
+    let [before, after] = [7.999, 8.001].map(|x| DVec3::new(x, 8.0, 8.0));
+    let class =
+        |eye: DVec3| TransparentFaceMetric::new(eye.as_vec3()).class(SubChunkKey::new(0, 0, 0, 0));
+    assert_eq!(class(before), class(after));
+    let gpu = noop_gpu();
+    let mut draws = ViewDraws::default();
+    advance(&mut draws, &inputs(&sections, before), &gpu);
+    let moved = inputs(&sections, after);
+    if !draws.is_current(moved.key()) {
+        advance(&mut draws, &moved, &gpu);
+    }
+    assert_full_sort(&draws, &moved);
+}
+
 /// A rebuild another section forces must not keep a near order sorted from elsewhere in the
 /// camera quantum.
 #[test]
 fn near_orders_are_reused_only_at_the_exact_camera() {
-    let mut near = section(0, [0, 0, 0]);
-    near.translucent.truncate(2);
-    for (face, x) in near.translucent.iter_mut().zip([11.5, 12.5]) {
-        face.centroid = Vec3::new(x, 8.0, 8.0);
-    }
-    // Turns near as the camera enters block 12.
-    let sections = [near, section(1, [1, 0, 0])];
+    // The second turns near as the camera enters block 12.
+    let sections = [near_pair([11.5, 12.5]), section(1, [1, 0, 0])];
     let gpu = noop_gpu();
     let mut draws = ViewDraws::default();
     let before = DVec3::new(11.999, 8.0, 8.0);
