@@ -668,7 +668,10 @@ impl ItemStateStore {
             shield_pattern: None,
             charged_projectile: None,
             damage: None,
-            durability: self.item_durability(identity.network_id),
+            durability: record.map_or(
+                assets::item::durability::ItemDurability::Unresolved,
+                |record| record.durability,
+            ),
             enchanted: false,
         }
     }
