@@ -34,16 +34,7 @@ fn first_reload_skips_unused_file_reads() {
             None,
             None,
         );
-        let prepared = reload
-            .pending
-            .as_ref()
-            .unwrap()
-            .result
-            .lock()
-            .unwrap()
-            .recv()
-            .unwrap()
-            .unwrap();
+        let prepared = reload.finish_compile();
         for source in [&server, &globals] {
             assert_eq!(
                 file_read_count(&source.packs()[0], "extras/unused.bin"),
@@ -67,7 +58,7 @@ fn global_packs_only_recompile_subscribers_with_changed_reads() {
     let mut reload = PackReload::default();
     reload.request_globals(globals.clone());
     reload.begin_session(1, &joined);
-    let composed = ValidatedPackStack::compose(&globals, &reload.server).unwrap();
+    let composed = ValidatedPackStack::compose(&globals, &reload.scope.server()).unwrap();
     let changes = Changes::between(
         &composed,
         reload
@@ -173,16 +164,7 @@ fn first_reload_still_prepares_biomes_and_environment() {
         None,
         None,
     );
-    let prepared = reload
-        .pending
-        .as_ref()
-        .unwrap()
-        .result
-        .lock()
-        .unwrap()
-        .recv()
-        .unwrap()
-        .unwrap();
+    let prepared = reload.finish_compile();
     assert_eq!(
         &prepared.assets.biome_assets().tint_maps_rgb8[..3],
         &[12, 34, 56]
@@ -269,7 +251,8 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
             "texts/en_US.lang",
             b"global=value",
         )]));
-        let composed = ValidatedPackStack::compose(&reload.globals, &reload.server).unwrap();
+        let composed =
+            ValidatedPackStack::compose(&reload.globals, &reload.scope.server()).unwrap();
         let changes = Changes::between(
             &composed,
             Some((
@@ -311,16 +294,7 @@ fn prepare_reload(
     catalog: Option<&Arc<json_ui::Catalog>>,
 ) -> Prepared {
     reload.start(base.clone(), catalog.cloned(), None, None, None);
-    reload
-        .pending
-        .take()
-        .unwrap()
-        .result
-        .into_inner()
-        .unwrap()
-        .recv()
-        .unwrap()
-        .unwrap()
+    reload.finish_compile()
 }
 
 /// Reloads resolve entities against the carriers installed on this owner.
@@ -458,7 +432,10 @@ fn joining_compiles_the_players_packs_below_the_servers() {
         let mut reload = PackReload::default();
         reload.request_globals(globals.clone());
         reload.begin_session(1, &joined);
-        assert_eq!(reload.server.packs().len(), usize::from(has_server_packs));
+        assert_eq!(
+            reload.scope.server().packs().len(),
+            usize::from(has_server_packs)
+        );
         let base = Arc::new(assets::RuntimeAssets::diagnostic());
         let reloaded = prepare_reload(&mut reload, &base, Some(&catalog)).application;
         assert!(Arc::ptr_eq(
