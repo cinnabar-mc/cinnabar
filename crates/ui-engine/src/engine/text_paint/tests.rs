@@ -298,7 +298,7 @@ fn paint_fixture(
     metrics: TextMetrics,
     json: &str,
 ) -> (EngineFrame, Vec<UiNode>) {
-    paint_fixture_selection(font, metrics, json, None, None)
+    paint_fixture_selection(font, metrics, json, None, None, None)
 }
 
 #[test]
@@ -355,6 +355,7 @@ fn paint_fixture_selection(
     json: &str,
     selection: Option<[usize; 2]>,
     opacity_scale: Option<f32>,
+    text_format: Option<crate::engine::TextFormat<'_>>,
 ) -> (EngineFrame, Vec<UiNode>) {
     static REGISTRY: std::sync::OnceLock<ScreenRegistry> = std::sync::OnceLock::new();
     let registry = REGISTRY.get_or_init(|| ScreenRegistry::new(Context::desktop()));
@@ -398,6 +399,7 @@ fn paint_fixture_selection(
         .draw(
             ScreenArt {
                 opacity_scale,
+                text_format,
                 view: selection.map(|_| &view),
                 edit: selection.map(|range| super::super::host_edit::Feedback::new(Some(range))),
                 ..Default::default()
@@ -771,7 +773,7 @@ fn named_descender_selection_covers_the_painted_glyph() {
                 .iter()
                 .all(|node| !matches!(node.visual(), UiVisual::InvertedSprite { .. }))
         );
-        let (_, nodes) = paint_fixture_selection(&font, metrics, &json, Some([0, 1]), None);
+        let (_, nodes) = paint_fixture_selection(&font, metrics, &json, Some([0, 1]), None, None);
         let (bounds, layout) = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -811,7 +813,7 @@ fn multi_line_selection_skips_formatting_codes_and_highlights_each_line_box() {
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
     let highlights = |selection| {
         let (_, nodes) =
-            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None);
+            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None, None);
         let text = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -858,7 +860,7 @@ fn centered_single_line_selection_covers_the_selected_glyphs_where_they_are_pain
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
     for (selection, glyphs) in [([1, 2], 1..2), ([0, 3], 0..3)] {
         let (_, nodes) =
-            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None);
+            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None, None);
         let (bounds, layout) = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -883,8 +885,14 @@ fn centered_single_line_selection_covers_the_selected_glyphs_where_they_are_pain
         assert_eq!(boxes[0].min().y(), bounds.min().y());
         assert_eq!(boxes[0].max().y(), bounds.max().y());
 
-        let (_, faded) =
-            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), Some(0.4));
+        let (_, faded) = paint_fixture_selection(
+            &fixture_font(),
+            metrics,
+            &json,
+            Some(selection),
+            Some(0.4),
+            None,
+        );
         let mut tree = UiTree::new(faded).unwrap();
         tree.layout(
             rect(0.0, 0.0, 1280.0, 720.0).unwrap(),
@@ -915,7 +923,8 @@ fn screen_opacity_does_not_change_custom_invert_artwork() {
     }})
     .to_string();
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
-    let (_, nodes) = paint_fixture_selection(&fixture_font(), metrics, &json, None, Some(0.4));
+    let (_, nodes) =
+        paint_fixture_selection(&fixture_font(), metrics, &json, None, Some(0.4), None);
     assert!(
         nodes
             .iter()
@@ -947,17 +956,13 @@ fn filtered_outline_labels_preserve_fractional_positions() {
             };
             let first = label_positioned(
                 [8.125, 8.125, 100., 20.],
-                &font,
-                "0",
-                &options,
+                label_font(&font, "0", &options),
                 metrics.gui_scale,
                 px,
             );
             let next = label_positioned(
                 [8.375, 8.375, 100., 20.],
-                &font,
-                "0",
-                &options,
+                label_font(&font, "0", &options),
                 metrics.gui_scale,
                 px,
             );
@@ -1149,18 +1154,39 @@ fn backup_selection_preserves_available_primary_and_open_default() {
     }
 }
 
+/// Draws `characters` with the metrics of `face`'s `0`.
+fn drawing(face: &RuntimeFontCatalog, characters: &str) -> RuntimeFontCatalog {
+    let glyphs: Vec<_> = characters
+        .chars()
+        .map(|codepoint| assets::SheetGlyph {
+            metrics: GlyphMetrics {
+                codepoint,
+                ..*face.glyph('0').unwrap()
+            },
+            draw_size_64: [12 * 64, 16 * 64],
+        })
+        .collect();
+    face.with_glyphs(&glyphs, |_| true)
+}
+
 /// Matched retail labels: a pixel face has no line feed and no named face has sheet glyphs, so
 /// the whole label moves to its backup, or stays when the backup cannot draw it either.
 #[test]
 fn a_label_its_face_cannot_draw_uses_the_backup_face() {
     let ten = assets::carriers::FONT_TEN.font_face.unwrap();
     let smooth = assets::carriers::FONT_SMOOTH.font_face.unwrap();
-    let font = fixture_font()
+    let font = drawing(&fixture_font(), "§☺\u{e100}")
         .with_named_font(ten.name, &native_font(26))
         .unwrap()
         .with_named_font(smooth.name, &native_font(26))
         .unwrap()
-        .with_named_font("mod", &native_font(26))
+        .with_named_font("pack", &native_font(26))
+        .unwrap()
+        .with_named_font("heart", &drawing(&native_font(26), "♥"))
+        .unwrap()
+        .with_named_font(ui::mod_panel::FONT_NAME, &native_font(26))
+        .unwrap()
+        .with_named_font(ui::mod_panel::SANS_FONT_NAME, &native_font(26))
         .unwrap();
     let ten = ten.json_ui_alias.unwrap();
     let smooth = smooth.json_ui_alias.unwrap();
@@ -1179,10 +1205,31 @@ fn a_label_its_face_cannot_draw_uses_the_backup_face() {
         ("0☺", ten, Some(smooth), ten),
         ("0☺", smooth, None, "default"),
         ("0☺", smooth, Some(ten), smooth),
+        ("0♥", ten, None, ten),
+        ("0♥", ten, Some("unavailable"), ten),
+        ("0♥", smooth, None, smooth),
+        ("0♥", ten, Some("heart"), "heart"),
+        ("0♥", "default", Some("heart"), "heart"),
         ("\u{e100} 0", ten, None, "default"),
         ("\u{e100} 0", ten, Some(smooth), ten),
         ("\u{e100} 0", smooth, None, "default"),
-        ("0\n☺", "mod", None, "mod"),
+        ("0 0\n0", "pack", None, "pack"),
+        ("0☺", "pack", None, "default"),
+        ("0♥", "pack", Some("heart"), "heart"),
+        ("0♥", "pack", None, "pack"),
+        ("\u{e100} 0", "pack", None, "default"),
+        (
+            "0\n☺",
+            ui::mod_panel::FONT_NAME,
+            None,
+            ui::mod_panel::FONT_NAME,
+        ),
+        (
+            "0\n☺",
+            ui::mod_panel::SANS_FONT_NAME,
+            None,
+            ui::mod_panel::SANS_FONT_NAME,
+        ),
     ] {
         assert_eq!(
             face_for_text(&font, text, primary, backup),
@@ -1243,6 +1290,55 @@ fn a_localized_edit_label_reports_the_painted_face() {
     };
     assert_eq!(edit_font(false).as_deref(), Some(alias));
     assert_eq!(edit_font(true), None);
+}
+
+/// Only the shipped substitute stands for a native face without a line feed.
+#[test]
+fn a_pack_face_named_like_the_substitute_keeps_its_lines() {
+    let ten = assets::carriers::FONT_TEN.font_face.unwrap();
+    let alias = ten.json_ui_alias.unwrap();
+    let font = fixture_font()
+        .with_named_font(ten.name, &native_font(26))
+        .unwrap()
+        .with_named_font(alias, &native_font(52))
+        .unwrap();
+    assert_eq!(face_for_text(&font, "0\n0", alias, None), alias);
+    assert_eq!(face_for_text(&font, "0/", alias, None), "default");
+}
+
+/// A formatter that adds a line cannot move the painted text away from the face that sized the
+/// label, placed it and described its edit box.
+#[test]
+fn a_formatted_label_paints_in_the_face_that_measured_it() {
+    let ten = assets::carriers::FONT_TEN.font_face.unwrap();
+    let font = fixture_font()
+        .with_named_font(ten.name, &native_font(26))
+        .unwrap();
+    let alias = ten.json_ui_alias.unwrap();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let json = serde_json::json!({
+        "namespace": "fixture",
+        "screen": {
+            "type": "edit_box", "size": [300, 100], "text_control": "value",
+            "controls": [{"value": {
+                "type": "label", "text": "0", "localize": false,
+                "size": [300, 100], "font_type": alias
+            }}]
+        }
+    })
+    .to_string();
+    let format = |_: &json_ui::DrawNode, text: &str| Some(format!("{text}\n{text}"));
+    let (frame, nodes) = paint_fixture_selection(&font, metrics, &json, None, None, Some(&format));
+    let layout = nodes
+        .iter()
+        .find_map(|node| match node.visual() {
+            UiVisual::Text { layout, .. } => Some(layout),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(layout.line_count(), 2);
+    assert_eq!(frame.edit_texts[0].font.as_deref(), Some(alias));
+    assert_eq!(layout.rendering(), font.font_named(alias).rendering());
 }
 
 /// Keep-out bounds of an aligned label cover its glyphs, not the alignment space before them.

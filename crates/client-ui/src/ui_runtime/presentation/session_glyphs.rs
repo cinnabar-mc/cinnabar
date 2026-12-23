@@ -179,14 +179,23 @@ pub(super) fn font(runtime: &UiPresentationRuntime) -> Arc<assets::RuntimeFontCa
             let atlas = source.prepared();
             let mut glyphs = shifted(&atlas.glyphs);
             let default = runtime.base_font.with_glyphs(&glyphs, |_| true);
+            // A pack face owns only its glyphs, so a label it cannot draw is told apart from one
+            // the base font completes. Holes fall through to the base font.
+            let blank = runtime
+                .base_font
+                .subset(|character| character == char::REPLACEMENT_CHARACTER);
             let mut named: std::collections::BTreeMap<_, _> = atlas
                 .named
                 .iter()
                 .map(|(name, glyphs)| {
-                    (
-                        name.clone(),
-                        runtime.base_font.with_glyphs(&shifted(glyphs), |_| true),
-                    )
+                    let mut glyphs = shifted(glyphs);
+                    glyphs.retain(|glyph| {
+                        glyph.metrics.advance_64 != 0 || !glyph.draw_size_64.contains(&0)
+                    });
+                    let face = blank
+                        .with_glyphs(&glyphs, |_| true)
+                        .with_first_fallback(&|_| Some(Arc::clone(&runtime.base_font)));
+                    (name.clone(), face)
                 })
                 .collect();
             // Immutable carrier aliases keep their own pages across server glyph updates.

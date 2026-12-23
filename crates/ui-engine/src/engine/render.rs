@@ -337,17 +337,15 @@ fn edit_texts(
                     } else {
                         std::borrow::Cow::Borrowed(text.as_str())
                     };
-                    let label =
-                        label_metrics(metrics, font, label_font(font, &text, options), *scale);
+                    let face = label_font(font, &text, options);
+                    let label = label_metrics(metrics, font, face, *scale);
                     let name = label_font_name(font, &text, options);
                     Some(EditText {
                         key: region.key.clone(),
                         left: left
                             + label_positioned(
                                 [node.dest.x, node.dest.y, node.dest.w, node.dest.h],
-                                font,
-                                &text,
-                                options,
+                                face,
                                 metrics.gui_scale,
                                 px,
                             )[0],

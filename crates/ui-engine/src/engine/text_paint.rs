@@ -29,7 +29,7 @@ pub(super) fn label_font<'a>(
     font.font_named(label_font_name(font, text, options))
 }
 
-/// The name behind [`label_font`], given the text as painted.
+/// The name behind [`label_font`], given the label's localized text.
 pub(super) fn label_font_name<'a>(
     font: &RuntimeFontCatalog,
     text: &str,
@@ -51,29 +51,31 @@ fn face_for_text<'a>(
     primary: &'a str,
     backup: Option<&'a str>,
 ) -> &'a str {
-    let draws = |name: &str| draws_text(font, name, text);
     let selected = font.resolve_font_name(primary, backup);
-    if draws(selected) {
-        return selected;
-    }
     let backup = backup.filter(|_| selected == primary).unwrap_or("default");
     let backup = font.resolve_font_name(backup, None);
-    if draws(backup) { backup } else { selected }
+    if backup != selected && !draws_text(font, selected, text) && draws_text(font, backup, text) {
+        backup
+    } else {
+        selected
+    }
 }
 
-/// Native `MinecraftTen` has no line feed, while `smooth` has one. Faces without a native
-/// counterpart, such as a mod's, keep all their text, as does the default font.
+/// Mod faces keep all their text. Of the others, only the shipped substitute for native
+/// `MinecraftTen` lacks a line feed; a pack's own face of that name replaces the substitute.
 fn draws_text(font: &RuntimeFontCatalog, name: &str, text: &str) -> bool {
-    let is = |carrier: assets::carriers::Carrier| {
-        carrier
-            .font_face
-            .is_some_and(|face| face.json_ui_alias == Some(name))
-    };
-    let ten = is(assets::carriers::FONT_TEN);
-    if !ten && !is(assets::carriers::FONT_SMOOTH) {
+    if [ui::mod_panel::FONT_NAME, ui::mod_panel::SANS_FONT_NAME].contains(&name) {
         return true;
     }
-    face_draws_text(font.font_named(name), !ten, text)
+    let named = font.named_fonts().contains_key(name);
+    let alias = |face: assets::carriers::FontFace| !named && face.json_ui_alias == Some(name);
+    let fallback = name == "default"
+        || assets::carriers::CARRIERS
+            .iter()
+            .filter_map(|carrier| carrier.font_face)
+            .any(|face| face.name == name || alias(face));
+    let line_feed = !assets::carriers::FONT_TEN.font_face.is_some_and(alias);
+    face_draws_text(font.font_named(name), line_feed, fallback, text)
 }
 
 /// Resolved face geometry shared by label measurement, painting and edit metadata.
@@ -152,13 +154,10 @@ pub fn label_origin(
 /// Filtered outline labels retain fractional placement; pixel faces use the physical grid.
 pub(super) fn label_positioned(
     dest: [f64; 4],
-    font: &RuntimeFontCatalog,
-    text: &str,
-    options: &TextOptions,
+    selected: &RuntimeFontCatalog,
     gui_scale: f32,
     px: f32,
 ) -> [f32; 4] {
-    let selected = label_font(font, text, options);
     if selected.linear_sampling() {
         let [x, y, w, h] = dest.map(|value| value as f32 * px);
         [x, y, x + w, y + h]
@@ -408,12 +407,24 @@ impl Canvas<'_> {
         } else {
             Cow::Borrowed(text)
         };
+        let selected = label_font(self.font, &text, style.options);
+        self.text_in(&text, selected, dest, clip, style)
+    }
+
+    /// [`Self::text`] for already localized `text` in the face `selected` for its label.
+    pub(super) fn text_in(
+        &mut self,
+        text: &str,
+        selected: &RuntimeFontCatalog,
+        dest: [f32; 4],
+        clip: [f32; 4],
+        style: TextPaint<'_>,
+    ) -> Result<(), PaintError> {
         if text.is_empty() {
             return Ok(());
         }
-        let selected = label_font(self.font, &text, style.options);
         let metrics = label_metrics(self.metrics, self.font, selected, style.scale);
-        let request = metrics.painted_request(&text, dest, style.options, style.align, self.px);
+        let request = metrics.painted_request(text, dest, style.options, style.align, self.px);
         let Ok(layout) = self.layouts.layout(request) else {
             return Ok(());
         };
@@ -445,8 +456,8 @@ impl Canvas<'_> {
         // tall ink stays covered; wrapped lines each span their own line box.
         let single_line = layout.line_count() == 1;
         let boxes = style.edit.and_then(|edit| edit.selection).map(|selection| {
-            let [start, end] = selection.map(|byte| crate::caret::caret_byte(&text, byte));
-            layout.range_boxes_64(&text, start..end)
+            let [start, end] = selection.map(|byte| crate::caret::caret_byte(text, byte));
+            layout.range_boxes_64(text, start..end)
         });
         let id = self.id();
         self.nodes.push(

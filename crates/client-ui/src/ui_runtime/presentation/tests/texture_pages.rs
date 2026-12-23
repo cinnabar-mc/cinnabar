@@ -1112,3 +1112,52 @@ fn pack_font_named_noto_sans_is_not_shadowed_by_the_shipped_smooth_face() {
     assert!(usize::from(drawn.page) >= first_glyph_page);
     assert_eq!(drawn.advance_64, 4 * 64);
 }
+
+/// The base font completes a pack face's drawing, not its coverage: a label with a character the
+/// pack never drew, or left as a hole, measures as the default font throughout.
+#[test]
+fn a_label_a_pack_font_cannot_draw_moves_to_the_default_font() {
+    let mut presentation = UiPresentationRuntime::new(independent_font(&[64, 64])).unwrap();
+    let cell = |codepoint, side: u32| assets::CellGlyph {
+        authored: false,
+        codepoint,
+        size: [side; 2],
+        rgba8: vec![200; (side * side * 4) as usize].into(),
+        bearing: [0, 0],
+        advance_64: side as i16 * 64,
+        draw_size_64: [side * 64; 2],
+    };
+    let sheets = Arc::new(SessionGlyphSheets::with_named(
+        Vec::new(),
+        std::collections::BTreeMap::from([
+            ("caption".into(), vec![cell('A', 4)]),
+            ("holed".into(), vec![cell('A', 4), cell('一', 0)]),
+        ]),
+    ));
+    session_glyphs::observe(&mut presentation, Some(&sheets));
+    let mut layouts = ui::TextLayoutCache::new(8, 1 << 20);
+    let layouts = std::cell::RefCell::new(&mut layouts);
+    let measure = ui_engine::engine::text_paint::Measure {
+        layouts: &layouts,
+        font: &presentation.font,
+        metrics: ui_engine::text_metrics::TextMetrics::for_viewport(
+            [1280, 720],
+            ui::DpiScale::new(1.0).unwrap(),
+            Some(2),
+        ),
+        px: 2.0,
+        translate: &|_| None,
+    };
+    let shape = json_ui::LabelShape {
+        scale: 1.0,
+        line_padding: 0.0,
+        hide_hyphen: false,
+    };
+    let width = |text: &str, face: &str| {
+        json_ui::TextMeasure::named_label(&measure, text, face, None, None, shape)[0]
+    };
+    for face in ["caption", "holed"] {
+        assert!(width("AA", face) < width("AA", "default"));
+        assert_eq!(width("AAA一", face), width("AAA一", "default"));
+    }
+}
