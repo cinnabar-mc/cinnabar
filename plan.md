@@ -1624,8 +1624,9 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   duplicates from every row in the layout on both remap and row reset, while Cinnabar's other
   rows can still share a control or refuse the reset. Vanilla's handling of a keyboard Menu Cancel inside text boxes is unverified, and
   cross-platform device acceptance remains incomplete.
-  Controller Start opens pause in a world, unless another screen owns input, and resumes from it. Whether
-  vanilla's pause screen also closes on Start is unverified, and physical controller acceptance remains open.
+  Controller Start opens pause in a world, unless another screen owns input or a gameplay action is bound to
+  it, and resumes from it, as the 1.26.50.4 `pause_screen.json` maps `button.controller_start` to
+  `button.menu_continue`. Physical controller acceptance and vanilla's handling of a rebound Start are unverified.
   Signs, command blocks, server forms, data-driven forms, emotes, mob effects, chat and inventories take keyboard
   Signs, server forms, data-driven forms, emotes, mob effects, chat and inventories take keyboard
   and pointer input as the frame's owner: the scene on top when the frame began, while it stays on
