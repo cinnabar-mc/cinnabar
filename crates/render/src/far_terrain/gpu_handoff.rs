@@ -1,0 +1,294 @@
+//! Retains covering GPU allocations through ordered presentation changes.
+use super::*;
+use far_terrain::{
+    HANDOFF_DEPTH_SHIFT, HANDOFF_DIRECTION_SHIFT, HANDOFF_FAR, HANDOFF_NEAR, HANDOFF_RANK_BLOCKS,
+    HANDOFF_STEPS, Handoff,
+};
+
+/// Depth rank of an incoming tile over its solid predecessor.
+const TILE_RANK: u32 = 1;
+/// Depth rank of a far tile over the near terrain it replaces or yields to.
+const NEAR_RANK: u32 = 2;
+/// Both changes can reach one column at once.
+pub(super) const MAX_RANK: u32 = TILE_RANK + NEAR_RANK;
+
+// `far_terrain.wesl` ranks samples in a four-by-four ordered pattern.
+const _: () = assert!(HANDOFF_STEPS == 16);
+const _: () = assert!(MAX_RANK << HANDOFF_DEPTH_SHIFT | HANDOFF_STEPS <= u8::MAX as u32);
+// Farther ahead than this, a fading tile could show through a nearby occluder.
+const _: () = assert!(MAX_RANK as f32 * HANDOFF_RANK_BLOCKS <= 0.1);
+
+/// Presentation of a tile no transition touches: every sample drawn at its own depth.
+const SETTLED: u8 = HANDOFF_STEPS as u8;
+
+impl FarTerrainGpu {
+    /// Frees a resident's slot, quads and transition.
+    pub(super) fn retire(&mut self, key: TileKey) {
+        self.tile_handoffs.remove(&key);
+        if let Some(old) = self.resident.remove(&key) {
+            self.draws.retain(|draw| draw.slot != old.slot);
+            self.ranges.release(old.quads);
+            self.free_slots.push(old.slot);
+            self.growth_blocked = false;
+        }
+    }
+
+    /// Completes proven replacements before a new selection changes their coverage evidence.
+    pub(super) fn finish_tile_handoffs(&mut self) {
+        for key in std::mem::take(&mut self.tile_handoffs).into_keys() {
+            self.retire(key);
+        }
+        self.presentation_steps.clear();
+    }
+
+    /// Starts whole overlapping groups together, keeping every blocked group's cover intact.
+    /// Without a presentation clock a covered predecessor retires at once.
+    pub(super) fn update_coverage(&mut self, tiles: &[Arc<TileMesh>], now: Option<Duration>) {
+        let mut fallbacks = std::mem::take(&mut self.scratch.fallbacks);
+        let mut ready = std::mem::take(&mut self.scratch.keys);
+        let mut blocked = std::mem::take(&mut self.scratch.blocked);
+        fallbacks.clear();
+        fallbacks.extend(
+            self.resident
+                .keys()
+                .copied()
+                .filter(|key| !self.tile_goal.contains(key)),
+        );
+        ready.clear();
+        ready.extend(
+            fallbacks
+                .iter()
+                .copied()
+                .filter(|key| self.replaced(*key, tiles, None)),
+        );
+        blocked.clear();
+        blocked.extend(self.tile_goal.iter().copied().filter(|key| {
+            fallbacks
+                .iter()
+                .any(|old| old.overlaps(*key) && !ready.contains(old))
+        }));
+        for &key in &ready {
+            if blocked.iter().any(|selected| selected.overlaps(key)) {
+                continue;
+            }
+            match now {
+                Some(now) => {
+                    self.tile_handoffs
+                        .entry(key)
+                        .or_insert_with(|| Handoff::new(now, false));
+                }
+                None => self.retire(key),
+            }
+        }
+        fallbacks.retain(|key| self.resident.contains_key(key));
+        self.draws.clear();
+        for (key, resident) in &mut self.resident {
+            resident.visible = !self.tile_goal.contains(key)
+                || !fallbacks
+                    .iter()
+                    .any(|old| old.overlaps(*key) && !self.tile_handoffs.contains_key(old));
+        }
+        // Keep scene order stable for view queues and append only retained predecessors.
+        for key in tiles
+            .iter()
+            .map(|mesh| mesh.key)
+            .chain(fallbacks.iter().copied())
+        {
+            let Some(resident) = self.resident.get(&key).filter(|resident| resident.visible) else {
+                continue;
+            };
+            if !resident.mesh.quads.is_empty() {
+                self.draws.push(FarDraw {
+                    slot: resident.slot,
+                    quads: resident.quads.clone(),
+                    bounds: tile_bounds(&resident.mesh),
+                });
+            }
+        }
+        self.scratch.fallbacks = fallbacks;
+        self.scratch.keys = ready;
+        self.scratch.blocked = blocked;
+    }
+
+    /// Advances only active transitions; unchanged quantized samples issue no texture writes.
+    /// Returns whether a predecessor retired.
+    pub(super) fn advance_handoffs(
+        &mut self,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        now: Duration,
+    ) -> bool {
+        let steps: HashMap<_, _> = self
+            .tile_handoffs
+            .iter()
+            .map(|(&key, fade)| (key, fade.step(now)))
+            .collect();
+        if steps == self.presentation_steps {
+            return false;
+        }
+        self.presentation_steps = steps;
+        let expired: Vec<_> = self
+            .tile_handoffs
+            .iter()
+            .filter(|(_, fade)| fade.complete(now))
+            .map(|(&key, _)| key)
+            .collect();
+        for &key in &expired {
+            self.retire(key);
+        }
+        if !expired.is_empty() {
+            self.publication_revision = self.publication_revision.wrapping_add(1);
+        }
+        self.refresh_presentation(device, queue, now);
+        !expired.is_empty()
+    }
+
+    /// Publishes the same near/far transition that keeps near allocations admitted.
+    pub(crate) fn publish_handoffs(
+        &mut self,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        columns: impl Iterator<Item = (ColumnPos, u32)>,
+        now: Duration,
+    ) {
+        let columns = columns.collect();
+        if self.column_handoffs != columns {
+            self.column_handoffs = columns;
+            self.refresh_presentation(device, queue, now);
+        }
+    }
+
+    /// Updates colour alpha only when a tile's per-column presentation actually changes.
+    pub(super) fn refresh_presentation(
+        &mut self,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        now: Duration,
+    ) {
+        let fades: HashMap<_, _> = self
+            .tile_handoffs
+            .iter()
+            .flat_map(|(&key, fade)| {
+                let step = fade.step(now);
+                key.columns().map(move |column| (column, (key, step)))
+            })
+            .collect();
+        let ready: HashSet<_> = if self.empty_far.is_empty() || fades.is_empty() {
+            HashSet::new()
+        } else {
+            self.resident
+                .iter()
+                .filter(|(key, _)| self.tile_goal.contains(key))
+                .flat_map(|(_, resident)| resident.mesh.covered_columns())
+                .collect()
+        };
+        for (&key, resident) in self
+            .resident
+            .iter_mut()
+            .filter(|(_, resident)| resident.visible)
+        {
+            // Untouched settled tiles keep their uploaded codes; only transitions pay per step.
+            if resident.presentation.iter().all(|&code| code == SETTLED)
+                && !self.tile_handoffs.keys().any(|old| old.overlaps(key))
+                && !self
+                    .column_handoffs
+                    .keys()
+                    .any(|column| super::coverage::contains_column(key, *column))
+            {
+                continue;
+            }
+            let codes: Vec<_> = key
+                .columns()
+                .map(|column| {
+                    let mut opacity = HANDOFF_STEPS;
+                    let mut rank = 0;
+                    if let Some(&(old, step)) = fades.get(&column) {
+                        if old == key {
+                            if self.empty_far.contains(&column) && !ready.contains(&column) {
+                                opacity = HANDOFF_STEPS - step;
+                            }
+                        } else if self.tile_goal.contains(&key) {
+                            opacity = step;
+                            rank = TILE_RANK;
+                        }
+                    }
+                    if let Some(&code) = self.column_handoffs.get(&column) {
+                        let step = code & ((1 << HANDOFF_DIRECTION_SHIFT) - 1);
+                        match code >> HANDOFF_DIRECTION_SHIFT {
+                            HANDOFF_NEAR => opacity = opacity.min(step),
+                            HANDOFF_FAR => opacity = opacity.min(HANDOFF_STEPS - step),
+                            _ => {}
+                        }
+                        rank += NEAR_RANK;
+                    }
+                    (opacity | rank << HANDOFF_DEPTH_SHIFT) as u8
+                })
+                .collect();
+            if resident.presentation == codes {
+                continue;
+            }
+            // A failed write discards this whole terrain generation, so nothing is recorded.
+            if crate::gpu_allocation::terrain_write(
+                device,
+                "far terrain tile upload",
+                TILE_LAYER_BYTES,
+                || write_colours(queue, &self.colours, &resident.mesh, resident.slot, &codes),
+            )
+            .is_err()
+            {
+                return;
+            }
+            resident.presentation = codes;
+        }
+    }
+}
+
+/// Presentation of every column of a tile outside any transition.
+pub(super) fn settled(key: TileKey) -> Vec<u8> {
+    vec![SETTLED; key.columns().count()]
+}
+
+/// Keeps surface RGB intact and expands per-column presentation over each owned cell.
+pub(super) fn colours(mesh: &TileMesh, codes: &[u8]) -> Vec<u8> {
+    let side = mesh.key.width_blocks() as usize / far_terrain::COLUMN_SIDE;
+    let mut colours = mesh.colours.to_vec();
+    for (index, cell) in colours.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let x = ((index % TILE_CELLS) << mesh.key.level) / far_terrain::COLUMN_SIDE;
+        let z = ((index / TILE_CELLS) << mesh.key.level) / far_terrain::COLUMN_SIDE;
+        cell[3] = codes[z * side + x];
+    }
+    colours
+}
+
+/// Writes a tile's colour layer with its presentation in alpha.
+pub(super) fn write_colours(
+    queue: &RenderQueue,
+    texture: &Texture,
+    mesh: &TileMesh,
+    slot: u32,
+    codes: &[u8],
+) {
+    queue.profiled_write_texture(
+        TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: Origin3d {
+                x: 0,
+                y: 0,
+                z: slot,
+            },
+            aspect: TextureAspect::All,
+        },
+        &colours(mesh, codes),
+        TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(TILE_CELLS as u32 * 4),
+            rows_per_image: Some(TILE_CELLS as u32),
+        },
+        Extent3d {
+            width: TILE_CELLS as u32,
+            height: TILE_CELLS as u32,
+            depth_or_array_layers: 1,
+        },
+    );
+}
