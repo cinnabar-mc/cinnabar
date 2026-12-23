@@ -5,7 +5,7 @@ use actor_animation::BoneTransform;
 /// Only inputs consumed while composing an already evaluated attachment under its owner.
 pub(super) struct Inputs<'a> {
     pub assets: &'a Arc<RuntimeEntityAssets>,
-    pub bones: &'a BodyBones,
+    pub bones: &'a Arc<BodyBones>,
     pub owner_names: &'a [Box<str>],
     /// The owner's controller layers; roots may follow bones of the models they draw.
     pub owner_layers: &'a [actor_animation::RenderTextureLayer],
@@ -17,19 +17,45 @@ pub(super) struct Inputs<'a> {
     pub paired: bool,
 }
 
+/// One placed bone, and whether the owner's pose or the frame time moved it.
+pub(super) enum Placed {
+    Fixed(RenderBoneTransform),
+    Following(RenderBoneTransform),
+}
+
+impl Placed {
+    /// Classifies a bone composed under `root`; only the actor's own frame never moves.
+    pub(super) fn under(
+        root: actor_animation::AttachableBoneParent<'_>,
+        bone: RenderBoneTransform,
+    ) -> Self {
+        if root == actor_animation::AttachableBoneParent::Actor {
+            Self::Fixed(bone)
+        } else {
+            Self::Following(bone)
+        }
+    }
+}
+
+/// The owner pose and frame time that following bones were placed with.
+struct OwnerFrame {
+    alpha: Option<u32>,
+    poses: [RenderPose; 2],
+}
+
 struct Entry {
     lifetime: (u64, i32, u64),
     assets: Arc<RuntimeEntityAssets>,
-    bones: BodyBones,
+    bones: Arc<BodyBones>,
     owner_names: Vec<Box<str>>,
     owner_layers: Vec<OwnerLayer>,
     geometry: (u32, u32),
     local: Vec<BoneTransform>,
     hidden: Arc<[u32]>,
     scale: [u32; 3],
-    alpha: Option<u32>,
     paired: bool,
-    owner: [RenderPose; 2],
+    /// Absent when no bone follows the owner, so its motion cannot move the placement.
+    owner: Option<OwnerFrame>,
     poses: [RenderPose; 2],
     frame: u64,
 }
@@ -54,7 +80,7 @@ impl PlacementCache {
         layer: (bool, u8),
         frame: u64,
         inputs: Inputs<'_>,
-        mut transform: impl FnMut(usize, usize) -> Option<RenderBoneTransform>,
+        mut transform: impl FnMut(usize, usize) -> Option<Placed>,
     ) -> Option<[RenderPose; 2]> {
         let Inputs {
             assets,
@@ -90,7 +116,6 @@ impl PlacementCache {
             && entry.geometry == geometry
             && entry.hidden == *hidden
             && entry.scale == scale.map(f32::to_bits)
-            && entry.alpha == alpha.map(f32::to_bits)
             && entry.paired == paired
             && entry.local.len() == local.len()
             && entry
@@ -98,20 +123,37 @@ impl PlacementCache {
                 .iter()
                 .zip(local)
                 .all(|(a, b)| local_equal(*a, *b))
-            && entry
-                .owner
-                .iter()
-                .zip(owner)
-                .all(|(a, b)| Arc::ptr_eq(a, b) || render_equal(a, b))
+            && entry.owner.as_ref().is_none_or(|known| {
+                known.alpha == alpha.map(f32::to_bits)
+                    && known
+                        .poses
+                        .iter()
+                        .zip(owner)
+                        .all(|(a, b)| Arc::ptr_eq(a, b) || render_equal(a, b))
+            })
         {
             entry.frame = frame;
             return Some(entry.poses.clone());
         }
-        self.entries.remove(&key);
+        // A moved owner changes only the poses, so the replaced entry's storage is reused.
+        let (mut known_names, mut known_layers, mut known_local) = self
+            .entries
+            .remove(&key)
+            .map(|entry| (entry.owner_names, entry.owner_layers, entry.local))
+            .unwrap_or_default();
+        let mut follows = false;
         let mut poses: [RenderPose; 2] = [Arc::from([]), Arc::from([])];
         for endpoint in 0..if paired { 2 } else { 1 } {
             let pose: Vec<_> = (0..local.len())
-                .map(|index| transform(endpoint, index))
+                .map(|index| {
+                    Some(match transform(endpoint, index)? {
+                        Placed::Fixed(bone) => bone,
+                        Placed::Following(bone) => {
+                            follows = true;
+                            bone
+                        }
+                    })
+                })
                 .collect::<Option<_>>()?;
             poses[endpoint] = if endpoint == 1 && render_equal(&poses[0], &pose) {
                 Arc::clone(&poses[0])
@@ -122,21 +164,30 @@ impl PlacementCache {
         if !paired {
             poses[1] = Arc::clone(&poses[0]);
         }
+        if known_names != owner_names {
+            known_names = owner_names.to_vec();
+        }
+        known_layers.clear();
+        known_layers.extend(owner_draws(owner_layers).map(OwnerLayer::new));
+        known_local.clear();
+        known_local.extend_from_slice(local);
         self.entries.insert(
             key,
             Entry {
                 lifetime,
                 assets: Arc::clone(assets),
-                bones: bones.clone(),
-                owner_names: owner_names.to_vec(),
-                owner_layers: owner_draws(owner_layers).map(OwnerLayer::new).collect(),
+                bones: Arc::clone(bones),
+                owner_names: known_names,
+                owner_layers: known_layers,
                 geometry,
-                local: local.to_vec(),
+                local: known_local,
                 hidden: Arc::clone(hidden),
                 scale: scale.map(f32::to_bits),
-                alpha: alpha.map(f32::to_bits),
                 paired,
-                owner: owner.map(Arc::clone),
+                owner: follows.then(|| OwnerFrame {
+                    alpha: alpha.map(f32::to_bits),
+                    poses: owner.map(Arc::clone),
+                }),
                 poses: poses.clone(),
                 frame,
             },

@@ -95,7 +95,7 @@ impl EquipmentRuntime {
             ArmorSlot,
         ),
         body: &ActorRigSubmission,
-        bones: &BodyBones,
+        bones: &Arc<BodyBones>,
     ) -> Result<Option<ExternalArmorModel>, ()> {
         let variables = [(
             assets::entity::EngineVariable::IsEnchanted.name(),
@@ -119,11 +119,13 @@ impl EquipmentRuntime {
             Ok(render) => render,
             Err(()) => None,
         };
+        let authored = binding.geometry.identifier.as_ref();
         let identifier = render
             .as_ref()
-            .map_or(&binding.geometry.identifier, |render| &render.geometry);
+            .and_then(types::WornRender::geometry)
+            .unwrap_or(authored);
         let geometry = self.armor_geometry_for(identifier, false).ok_or(())?;
-        if identifier != &binding.geometry.identifier
+        if identifier != authored
             && self.rigs.selected.insert(geometry.rig)
             && let Some(index) = find_geometry_index(&self.assets, identifier)
             && let Some(mesh) =
@@ -132,7 +134,7 @@ impl EquipmentRuntime {
             self.pending.push(mesh);
         }
         Ok(Some(ExternalArmorModel {
-            identifier: identifier.clone(),
+            identifier: identifier.into(),
             geometry,
             render,
         }))

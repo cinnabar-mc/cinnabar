@@ -2,9 +2,6 @@
 
 use super::*;
 
-/// Separates armor mappings sourced from a replaceable pack.
-pub(super) const ARMOR_CACHE_PREFIX: &str = "\u{1}pack:";
-
 /// The selected model and the owner-admitted startup definition for missing artwork.
 pub(super) struct BindingSource {
     pub catalog: Arc<RuntimeEquipmentCatalog>,
@@ -344,8 +341,8 @@ impl EquipmentRuntime {
         self.rigs
             .selected
             .retain(|rig| !render_model::is_pack_equipment_rig_id(*rig));
-        self.worn.armor_maps.retain(|(body, geometry), _| {
-            !geometry.starts_with(ARMOR_CACHE_PREFIX) && !is_pack_body_key(*body)
+        self.worn.armor_maps.retain(|(body, armor), _| {
+            !render_model::is_pack_equipment_rig_id(*armor) && !is_pack_body_key(*body)
         });
         self.bones.body.retain(|body, _| !is_pack_body_key(*body));
         self.pack = layer.map(|(assets, catalog, locations)| PackEquipment {

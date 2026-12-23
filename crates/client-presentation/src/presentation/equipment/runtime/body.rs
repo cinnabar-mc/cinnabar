@@ -128,8 +128,9 @@ impl EquipmentRuntime {
             },
             |_, index| {
                 if selected.hidden_bones.contains(&(index as u32)) {
-                    return Some(hidden_bone());
+                    return Some(placement_cache::Placed::Fixed(hidden_bone()));
                 }
+                let root = evaluated.bone_parent(geometry_index, index)?;
                 actor_animation::attachment::compose_parent(
                     actor_animation::attachment::parent_for_root(
                         actor_animation::attachment::OwnerSkeleton::body(
@@ -139,11 +140,12 @@ impl EquipmentRuntime {
                         )
                         .with_layers(animation.rig),
                         input,
-                        evaluated.bone_parent(geometry_index, index)?,
+                        root,
                         scale,
                     )?,
                     local[index],
                 )
+                .map(|bone| placement_cache::Placed::under(root, bone))
             },
         ) else {
             return;

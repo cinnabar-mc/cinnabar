@@ -1,7 +1,7 @@
 //! Per-category equipment layer builders for a drawn body.
 
 use {
-    super::*,
+    super::{placement_cache::Placed, *},
     render_model::equipment::{
         BoneChannels, ItemDisplay, SpriteGrip, attach_to_bone, held_block_display_for_hand,
         held_sprite_display_for_hand,
@@ -418,7 +418,7 @@ impl EquipmentRuntime {
     pub(super) fn push_armor(
         &mut self,
         body: &ActorRigSubmission,
-        bones: &BodyBones,
+        bones: &Arc<BodyBones>,
         body_geometry: u32,
         (slot, layer): (ArmorSlot, u8),
         item: &WornItem,
@@ -460,16 +460,15 @@ impl EquipmentRuntime {
             accepts_trim(item, binding) && selected.as_ref().is_none_or(|worn| worn.layer.trimmed);
         let texture = selected
             .as_ref()
-            .map(|selected| selected.texture.as_ref())
+            .and_then(|selected| selected.texture(binding))
             .unwrap_or(&binding.texture.identifier);
         let Some((artwork, texture_index, location)) = self.draw_artwork(texture, &source) else {
             return;
         };
         let geometry_identifier = selected
             .as_ref()
-            .map_or(binding.geometry.identifier.as_ref(), |selected| {
-                selected.geometry.as_ref()
-            });
+            .and_then(types::WornRender::geometry)
+            .unwrap_or(&binding.geometry.identifier);
         let direct = self.armor_geometry_for(geometry_identifier, from_pack);
         let external = if direct.is_none()
             && binding.geometry.resolution == EntityDependencyResolution::External
@@ -564,26 +563,23 @@ impl EquipmentRuntime {
         let map = Arc::clone(
             self.worn
                 .armor_maps
-                .entry((
-                    body_geometry,
-                    if from_pack {
-                        format!("{}{}", pack::ARMOR_CACHE_PREFIX, geometry_identifier).into()
-                    } else {
-                        geometry_identifier.into()
-                    },
-                ))
+                .entry((body_geometry, geometry.rig))
                 .or_insert_with(|| bone_map(&geometry.names, &bones.names).into()),
         );
         let tint = binding.color_mask_rgb(item.dye_rgb).map_or(0, pack_tint);
-        let (mut previous, mut current) = (
-            remap_pose(&map, &body.input.previous_bones),
-            remap_pose(&map, &body.input.current_bones),
-        );
+        let mut remapped = std::mem::take(&mut self.poses.armor);
+        for (poses, bones) in remapped
+            .iter_mut()
+            .zip([&body.input.previous_bones, &body.input.current_bones])
+        {
+            poses.clear();
+            poses.extend(remap_pose(&map, bones));
+        }
         if let Some(selected) = selected
             .as_ref()
             .or_else(|| external.as_ref().and_then(|model| model.render.as_ref()))
         {
-            for poses in [&mut previous, &mut current] {
+            for poses in &mut remapped {
                 for (index, pose) in poses.iter_mut().enumerate() {
                     if selected.layer.hidden_bones.contains(&(index as u32)) {
                         *pose = hidden_bone();
@@ -595,7 +591,9 @@ impl EquipmentRuntime {
                 }
             }
         }
-        let poses = self.poses.memo.share(body, layer, [&previous, &current]);
+        let [previous, current] = &remapped;
+        let poses = self.poses.memo.share(body, layer, [previous, current]);
+        self.poses.armor = remapped;
         let mut presentation = layer_presentation(body, layer, geometry.rig, poses, location, tint);
         let color_mask = profile == render_api::CombatVisuals::Legacy112
             && binding.color_mask == assets::EquipmentColorMask::Dye;
@@ -642,7 +640,7 @@ impl EquipmentRuntime {
         from_pack: bool,
         binding: &assets::EquipmentBinding,
         body: &ActorRigSubmission,
-        bones: &BodyBones,
+        bones: &Arc<BodyBones>,
     ) -> Result<Option<types::WornRender>, ()> {
         let variables = [
             (
@@ -677,12 +675,6 @@ impl EquipmentRuntime {
             return Ok(None);
         };
         let geometry_index = layer.geometry.unwrap_or(evaluated.geometry);
-        let geometry = assets
-            .geometries()
-            .get(geometry_index as usize)
-            .ok_or(())?
-            .identifier
-            .clone();
         let local = if layer.pose.is_empty() {
             evaluated.pose
         } else {
@@ -725,10 +717,10 @@ impl EquipmentRuntime {
                                     .any(|owner| owner.eq_ignore_ascii_case(name))
                             }))
                     {
-                        return Some(hidden_bone());
+                        return Some(Placed::Fixed(hidden_bone()));
                     }
                     let Some(root) = evaluated.bone_parent(geometry_index, index) else {
-                        return Some(hidden_bone());
+                        return Some(Placed::Fixed(hidden_bone()));
                     };
                     let Some(parent) = actor_animation::attachment::parent_for_root(
                         actor_animation::attachment::OwnerSkeleton::body(
@@ -741,31 +733,28 @@ impl EquipmentRuntime {
                         root,
                         evaluated.axis_scale.map(|axis| axis * evaluated.scale),
                     ) else {
-                        return Some(hidden_bone());
+                        return Some(Placed::under(root, hidden_bone()));
                     };
-                    Some(
+                    Some(Placed::under(
+                        root,
                         actor_animation::attachment::compose_parent(parent, *local)
                             .unwrap_or_else(hidden_bone),
-                    )
+                    ))
                 },
             )
             .ok_or(())?[0]
             .clone();
-        let texture = if layer.trimmed {
-            binding.texture.identifier.clone()
-        } else {
-            let path = &assets.sources().get(layer.source as usize).ok_or(())?.path;
-            path.strip_suffix(".png")
-                .or_else(|| path.strip_suffix(".tga"))
-                .ok_or(())?
-                .into()
-        };
-        Ok(Some(types::WornRender {
-            texture,
-            geometry,
+        let render = types::WornRender {
+            geometry: geometry_index,
             layer: layer.clone(),
             pose,
-        }))
+            assets,
+        };
+        // A draw whose catalog cannot name its model or texture falls back to the binding's own.
+        if render.geometry().is_none() || render.texture(binding).is_none() {
+            return Err(());
+        }
+        Ok(Some(render))
     }
 
     /// A worn head riding the body's head bone.
