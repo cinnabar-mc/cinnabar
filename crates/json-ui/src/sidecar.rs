@@ -65,10 +65,18 @@ pub struct AsepriteFrame {
     pub duration_ms: i64,
 }
 
-/// The `frames` of an aseprite sheet sidecar, in order.
-pub fn parse_aseprite_frames(value: &Value) -> Option<Vec<AsepriteFrame>> {
+/// An aseprite sheet's timeline and the sheet size its sidecar was authored for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AsepriteSheet {
+    pub frames: Vec<AsepriteFrame>,
+    /// `meta.size`; an axis without a usable value is zero.
+    pub size: [f32; 2],
+}
+
+/// An aseprite sheet sidecar: its `frames` in order and its `meta.size`.
+pub fn parse_aseprite_sheet(value: &Value) -> Option<AsepriteSheet> {
     let frames = value.get("frames")?.as_array()?;
-    frames
+    let frames = frames
         .iter()
         .map(|frame| {
             let rect = frame.get("frame")?;
@@ -78,7 +86,17 @@ pub fn parse_aseprite_frames(value: &Value) -> Option<Vec<AsepriteFrame>> {
                 duration_ms: frame.get("duration")?.as_i64()?,
             })
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    let axis = |pointer: &str| {
+        value
+            .pointer(pointer)
+            .and_then(Value::as_i64)
+            .map_or(0.0, |size| size.max(0) as f32)
+    };
+    Some(AsepriteSheet {
+        frames,
+        size: [axis("/meta/size/w"), axis("/meta/size/h")],
+    })
 }
 
 /// A scalar or four-edge `nineslice_size`.
@@ -190,5 +208,37 @@ mod tests {
         assert_eq!(meta.base_size, [0.0, 0.0]);
         assert_eq!(meta.nineslice.map(|slice| slice.left), Some(4.0));
         assert!(parse_texture_meta(&json!({ "frames": [] })).is_none());
+    }
+
+    // An unusable `meta.size` axis reads zero and never costs the sheet its frames.
+    #[test]
+    fn aseprite_sheet_keeps_usable_authored_axes() {
+        for (meta, size) in [
+            (json!({ "size": { "w": 818, "h": 64 } }), [818.0, 64.0]),
+            (json!({ "size": { "w": 0, "h": 64 } }), [0.0, 64.0]),
+            (json!({ "size": { "w": 818, "h": -1 } }), [818.0, 0.0]),
+            (json!({ "size": { "w": "818", "h": null } }), [0.0, 0.0]),
+            (json!({ "size": { "h": 64 } }), [0.0, 64.0]),
+            (json!({ "size": [818, 64] }), [0.0, 0.0]),
+            (json!({}), [0.0, 0.0]),
+            (json!(null), [0.0, 0.0]),
+        ] {
+            let sheet = parse_aseprite_sheet(&json!({
+                "frames": [{ "frame": { "x": 8, "y": 4, "w": 8, "h": 8 }, "duration": 50 }],
+                "meta": meta,
+            }))
+            .unwrap();
+            assert_eq!(sheet.size, size, "{meta}");
+            assert_eq!(
+                sheet.frames,
+                [AsepriteFrame {
+                    x: 8,
+                    y: 4,
+                    duration_ms: 50,
+                }]
+            );
+        }
+        let bare = json!({ "frames": [{ "frame": { "x": 8, "y": 4 }, "duration": 50 }] });
+        assert_eq!(parse_aseprite_sheet(&bare).unwrap().size, [0.0, 0.0]);
     }
 }

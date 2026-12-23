@@ -433,9 +433,9 @@ impl TextureSource for Textures<'_> {
             .wrapping_add(self.atlas.metadata_revision())
     }
 
-    fn aseprite_frames(&self, path: &str) -> Option<Arc<[json_ui::AsepriteFrame]>> {
+    fn aseprite_sheet(&self, path: &str) -> Option<Arc<json_ui::AsepriteSheet>> {
         self.admits(path).then_some(())?;
-        self.atlas.aseprite_frames(&self.canonical(path))
+        self.atlas.aseprite_sheet(&self.canonical(path))
     }
 
     fn texture(&self, path: &str) -> Option<TextureMeta> {
