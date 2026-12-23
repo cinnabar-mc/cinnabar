@@ -308,19 +308,17 @@ impl UiPresentationRuntime {
         (!hud || hud_holds()) && (!crosshair || self.screens.hud.native_paint_holds(true, None))
     }
 
-    /// Repeats, for a frame at `now_millis` that is not built, what reusing the last build's
-    /// held HUD paints does besides drawing; `false` when a paint would draw differently.
-    pub(in super::super) fn repeat_hud_paints(&mut self, now_millis: u64) -> bool {
+    /// Ticks held HUD animations at `now_millis` without drawing; `false` when a paint would now
+    /// draw differently. Idempotent at the same `now_millis`, so a check build or animation
+    /// rebuild may follow immediately.
+    pub(in super::super) fn hud_animations_hold(&self, now_millis: u64) -> bool {
         let Some(engine) = self.engine.as_deref() else {
             return !self.hud.hud_painted.contains(&true);
         };
         // The time the paints would have read, as `EngineTime` gives it.
         let seconds = now_millis as f64 / 1_000.0;
-        let painted = [false, true].map(|crosshair| self.hud.hud_painted[usize::from(crosshair)]);
-        // Every paint ticks before any hunger control advances, so a frame that must be built
-        // after all advances them once, in its build.
         for crosshair in [false, true] {
-            if painted[usize::from(crosshair)]
+            if self.hud.hud_painted[usize::from(crosshair)]
                 && !self
                     .screens
                     .hud
@@ -329,6 +327,14 @@ impl UiPresentationRuntime {
                 return false;
             }
         }
+        true
+    }
+
+    /// Advances per-frame HUD renderers (hunger and vignette) for a frame at `now_millis` that is
+    /// repeated rather than built; call only once [`Self::hud_animations_hold`] succeeded and no
+    /// build will follow.
+    pub(in super::super) fn finish_repeated_hud_paints(&mut self, now_millis: u64) {
+        let painted = [false, true].map(|crosshair| self.hud.hud_painted[usize::from(crosshair)]);
         for crosshair in [false, true] {
             if painted[usize::from(crosshair)] {
                 self.screens.hud.repeat_settled_hunger(crosshair);
@@ -339,7 +345,6 @@ impl UiPresentationRuntime {
         {
             self.hud.hud_vignette = light;
         }
-        true
     }
 }
 

@@ -57,12 +57,14 @@ pub fn render_prepared_ui(
     } else {
         None
     };
-    let reuses = reuse == Reuse::Repeat || reposed.is_some();
+    let reuses = (reuse == Reuse::Repeat || reposed.is_some())
+        && presentation.animations_hold_for_repeat(prepared.now_millis);
     #[cfg(debug_assertions)]
     let check = reuses && presentation.checks_repeat();
     #[cfg(not(debug_assertions))]
     let check = false;
-    if reuses && !check && presentation.repeat_built_frame(prepared.now_millis) {
+    if reuses && !check {
+        presentation.repeat_built_frame(prepared.now_millis);
         let published = reposed.and_then(|reposed| {
             presentation.remember_reposed(inputs);
             presentation.publish_reposed(reposed)
