@@ -267,6 +267,26 @@ fn a_full_atlas_evicts_the_least_recently_drawn_page() {
     );
 }
 
+// Plutonium's market settings draw their backdrops, checkboxes and radio buttons from separate
+// 512-pixel files, so one screen needs far more than eight whole pages.
+#[test]
+fn a_menu_of_large_icons_draws_every_icon() {
+    let icon = png(512, 512);
+    let keys: Vec<_> = (0..oversized::MAX_OVERSIZED)
+        .map(|index| format!("textures/custom/ui/icon{index}"))
+        .collect();
+    let files: Vec<_> = keys
+        .iter()
+        .map(|key| (format!("{key}.png"), icon.clone()))
+        .collect();
+    let mut atlas = ServerAtlas::new(&files, None, crate::pages::SERVER_UI_PAGES)
+        .with_image_work(ImageWork::inline());
+    atlas.require(keys.iter().map(String::as_str));
+    for key in &keys {
+        assert!(atlas.placement(key).is_some(), "missing {key}");
+    }
+}
+
 #[test]
 fn server_ui_reservation_keeps_eight_page_sized_images_resident_together() {
     let side = PAGE_SIDE - GUTTER * 2;
