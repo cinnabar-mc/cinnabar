@@ -29,7 +29,6 @@ dependencies = [
  "client-presentation",
  "client-world",
  "diagnostics",
- "env-compat",
  "protocol",
  "render-model",
  "render-scene",
@@ -495,7 +494,6 @@ version = "0.3.6"
 dependencies = [
  "bitflags 2.13.0",
  "block-transform",
- "env-compat",
  "flate2",
  "fontdue",
  "glam",
@@ -2289,7 +2287,6 @@ dependencies = [
  "crossbeam-channel",
  "developer-control",
  "diagnostics",
- "env-compat",
  "experience-sdk",
  "far-terrain",
  "first-run",
@@ -2671,7 +2668,6 @@ dependencies = [
  "client-ui",
  "client-world",
  "diagnostics",
- "env-compat",
  "launcher-host",
  "meshing",
  "pack-runtime",
@@ -2794,7 +2790,6 @@ dependencies = [
  "client-world",
  "cosmetics",
  "crossbeam-channel",
- "env-compat",
  "glam",
  "image",
  "inventory 0.3.6",
@@ -3649,7 +3644,6 @@ dependencies = [
  "client-ui",
  "crash-report",
  "criterion",
- "env-compat",
  "libc",
  "meshing",
  "render-model",
@@ -3910,10 +3904,6 @@ dependencies = [
  "quote",
  "syn 2.0.118",
 ]
-
-[[package]]
-name = "env-compat"
-version = "0.3.6"
 
 [[package]]
 name = "equivalent"
@@ -4381,7 +4371,6 @@ dependencies = [
  "block-transform",
  "client-world",
  "criterion",
- "env-compat",
  "hashbrown 0.16.1",
  "inventory 0.3.6",
  "meshing",
@@ -7876,7 +7865,6 @@ dependencies = [
  "block-transform",
  "bytemuck",
  "criterion",
- "env-compat",
  "far-terrain",
  "glam",
  "image",
@@ -7956,7 +7944,6 @@ dependencies = [
  "assets",
  "bevy",
  "bytemuck",
- "env-compat",
  "far-terrain",
  "glam",
  "meshing",

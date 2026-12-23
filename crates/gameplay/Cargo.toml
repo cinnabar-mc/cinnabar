@@ -22,7 +22,6 @@ harness = false
 hashbrown = "0.16"
 web-time.workspace = true
 protocol-ids = { path = "../protocol-ids" }
-env-compat = { path = "../env-compat" }
 simulation-clock = { path = "../simulation-clock" }
 block-transform = { path = "../block-transform" }
 assets = { path = "../assets" }

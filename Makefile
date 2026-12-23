@@ -19,13 +19,6 @@ NO_VSYNC ?= 0
 TRACY ?= 0
 CLIENT_FEATURES = $(if $(filter 1,$(TRACY)),--features tracy)
 # Identifies the client build in its session log and supplies runtime acceptance markers.
-# The pre-rename RUST_MCBE_BUILD_COMMIT is still honoured for one release.
-ifdef RUST_MCBE_BUILD_COMMIT
-ifndef CINNABAR_BUILD_COMMIT
-$(warning RUST_MCBE_BUILD_COMMIT is deprecated; set CINNABAR_BUILD_COMMIT instead)
-CINNABAR_BUILD_COMMIT := $(RUST_MCBE_BUILD_COMMIT)
-endif
-endif
 CINNABAR_BUILD_COMMIT ?= $(shell git rev-parse HEAD)
 DIST_PLATFORM ?= $(if $(filter Windows_NT,$(OS)),windows,$(if $(findstring Darwin,$(shell uname -s)),macos,linux))
 DIST_CLIENT ?= target/release/$(if $(filter windows,$(DIST_PLATFORM)),cinnabar.exe,cinnabar)

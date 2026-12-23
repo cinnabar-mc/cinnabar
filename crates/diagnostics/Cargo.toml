@@ -19,7 +19,6 @@ reads = [
 web-time = "1"
 assets = { path = "../assets" }
 chunk-pipeline = { path = "../chunk-pipeline" }
-env-compat = { path = "../env-compat" }
 meshing = { path = "../meshing" }
 render-model = { path = "../render-model" }
 serde = { version = "1", features = ["derive"] }

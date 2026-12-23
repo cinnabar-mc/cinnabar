@@ -145,7 +145,7 @@ impl FrameTrace {
     /// Preallocates recent history, using the larger recording budget for explicit exports.
     pub fn new(path: Option<PathBuf>, epoch: Instant) -> Self {
         let capacity = if path.is_some() {
-            trace_capacity(env_compat::var(TRACE_CAPACITY_ENV).ok().as_deref())
+            trace_capacity(std::env::var(TRACE_CAPACITY_ENV).ok().as_deref())
         } else {
             GAMEPLAY_CAPACITY
         };

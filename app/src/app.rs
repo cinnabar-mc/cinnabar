@@ -506,7 +506,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     );
     let diagnostics_enabled = args.acceptance_seconds.is_some() || args.metrics_out.is_some();
     let stage_profile_enabled =
-        env_compat::var_os(diagnostics::markers::STAGE_PROFILE).as_deref() == Some(OsStr::new("1"));
+        std::env::var_os(diagnostics::markers::STAGE_PROFILE).as_deref() == Some(OsStr::new("1"));
     #[cfg(feature = "developer-control")]
     let hidden_surface = crate::developer_control::hidden_window_requested();
     #[cfg(not(feature = "developer-control"))]
@@ -747,7 +747,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         const MAIN_FRAME: usize = render_scene::RuntimeStage::MainFrame as usize;
         app.insert_resource(crate::runtime::frame_profile::profiler(
             stage_profile_enabled,
-            env_compat::var_os(diagnostics::markers::STAGE_PROFILE_FRAMES)
+            std::env::var_os(diagnostics::markers::STAGE_PROFILE_FRAMES)
                 .map(std::path::PathBuf::from),
         ))
         .init_resource::<render_scene::RuntimeStageSpans>()

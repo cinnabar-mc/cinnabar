@@ -85,7 +85,6 @@ web-time.workspace = true
 cosmetics = { path = "../crates/cosmetics" }
 protocol-ids = { path = "../crates/protocol-ids" }
 pack-json = { path = "../crates/pack-json" }
-env-compat = { path = "../crates/env-compat" }
 client-shell = { path = "../crates/client-shell" }
 client-interaction = { path = "../crates/client-interaction" }
 client-runtime = { path = "../crates/client-runtime" }

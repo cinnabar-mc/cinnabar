@@ -144,7 +144,7 @@ fn init_cloud_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         }),
         colour: [0.0; 8],
-        diagnostics: env_compat::var_os("CINNABAR_CLOUD_DIAGNOSTICS")
+        diagnostics: std::env::var_os("CINNABAR_CLOUD_DIAGNOSTICS")
             .is_some_and(|value| value == "1"),
         work: CloudWork::default(),
         #[cfg(test)]

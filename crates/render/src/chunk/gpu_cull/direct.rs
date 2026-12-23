@@ -288,9 +288,9 @@ impl DirectOcclusion {
             kernels: CullKernels::new(device.wgpu_device()),
             masks: super::unit_mask::UnitMasks::new(device.wgpu_device()),
             same_frame: cfg!(target_os = "macos")
-                && env_compat::var("CINNABAR_TERRAIN_VISIBILITY").as_deref() == Ok("1"),
+                && std::env::var("CINNABAR_TERRAIN_VISIBILITY").as_deref() == Ok("1"),
             adaptive: cfg!(target_os = "macos")
-                && env_compat::var("CINNABAR_TERRAIN_VISIBILITY").as_deref() == Ok("adaptive"),
+                && std::env::var("CINNABAR_TERRAIN_VISIBILITY").as_deref() == Ok("adaptive"),
             reset_masks: false,
             admission: default(),
             measured_candidates: std::array::from_fn(|_| Vec::new()),
