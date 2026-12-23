@@ -12,8 +12,9 @@ use std::collections::BTreeSet;
 use {
     crate::{
         app::configure_client_production_frame_systems,
-        runtime::world::{ClientWorld, drain_committed_ui_before_authority},
+        runtime::world::drain_committed_ui_before_authority,
     },
+    session_world::ClientWorld,
     ui_engine::test_support::fixture_font,
 };
 
@@ -115,7 +116,7 @@ fn join_app(state: State) -> App {
         ))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .init_resource::<ClientWorld>()
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
@@ -367,7 +368,7 @@ fn committed_dimension_transition_revokes_live_runtime_in_the_same_frame() {
         ))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .insert_resource(ClientWorld::with_stream(stream))
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .init_resource::<client_presentation::environment::WorldClock>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
@@ -442,7 +443,7 @@ fn unadvertised_experience_preserves_input_and_rendered_menu() {
         .insert_resource(UiPresentationResource(presentation))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .init_resource::<ClientWorld>()
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()

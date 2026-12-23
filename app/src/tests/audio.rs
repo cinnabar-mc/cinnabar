@@ -20,7 +20,7 @@ use client_ui::ui_runtime::UiRuntime;
 use {
     crate::{
         app::{configure_client_production_frame_systems, session::configure_finish_system},
-        runtime::world::{ClientWorld, TransferNotice, reconcile_world_stream_before_physics},
+        runtime::world::reconcile_world_stream_before_physics,
         session::{drive_session, follow_server_transfer, recover_session_failure},
         session_audio::drain_sequenced_audio_into_session,
     },
@@ -30,6 +30,7 @@ use {
     },
     client_shell::menu::MenuRuntime,
     launcher::menu::MenuAction,
+    session_world::{ClientWorld, TransferNotice},
 };
 
 fn audio_event(name: &str) -> WorldEvent {
@@ -348,7 +349,7 @@ fn add_audio_teardown_resources(app: &mut App, client_world: ClientWorld, menu: 
         .insert_resource(SessionAudioCatalog(None))
         .insert_session_resource::<SessionAudio>(retained_session_audio())
         .insert_resource(client_world)
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(menu)
         .insert_resource(crate::session::SessionController::default())
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
@@ -394,7 +395,7 @@ fn failure_recovery_clears_audio_in_its_production_frame() {
         MenuRuntime::new(true, 2, "Player".to_owned()),
     );
     app.world_mut()
-        .resource_mut::<crate::runtime::shutdown::FatalError>()
+        .resource_mut::<session_world::FatalError>()
         .0 = Some("session failed".to_owned());
     app.add_systems(
         Update,

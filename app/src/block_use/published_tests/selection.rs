@@ -135,7 +135,7 @@ fn nametag_pick_reuses_eye_ray_reach_occlusion_and_mount_exclusion() {
         let (mut world, _) = fixture();
         actor_use_tests::spawn(&mut world, 13.5 - distance);
         {
-            let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+            let mut client = world.resource_mut::<session_world::ClientWorld>();
             let stream = client.stream_mut().unwrap();
             let sequence = stream.committed_sequence() + 1;
             stream.submit(sequence, empty_column(0, -1)).unwrap();

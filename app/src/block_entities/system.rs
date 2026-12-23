@@ -29,11 +29,9 @@ use super::{
 };
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::{
-        telemetry::camera_sub_chunk_key, visibility::CaveVisibilityCache, world::ClientWorld,
-    },
     client_interaction::movement::PhysicsCollisionRegistries,
     client_presentation::{actor_publication::ActorFramePartialTick, local_player::LocalViewPose},
+    session_world::{ClientWorld, camera_sub_chunk_key, visibility::CaveVisibilityCache},
 };
 
 const BLOCK_ENTITY_ASSETS_FILENAME: &str = assets::carriers::BLOCK_ENTITY.output;

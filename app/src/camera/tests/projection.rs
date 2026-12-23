@@ -171,15 +171,13 @@ fn a_rig_committed_during_camera_input_changes_the_fov_in_the_same_frame() {
 #[test]
 fn death_fov_samples_this_frames_actor_clock_and_clears_on_recovery_and_session_retirement() {
     use chunk_pipeline::WorldStream;
+    use client_presentation::actor_publication::ActorFramePartialTick;
     use protocol::{
         ActorAttribute, ActorEvent, ActorKind, ActorSpawnEvent, HudEvent, UiEvent, WorldBootstrap,
         WorldEvent,
     };
+    use session_world::ClientWorld;
     use std::sync::Arc;
-    use {
-        crate::runtime::world::ClientWorld,
-        client_presentation::actor_publication::ActorFramePartialTick,
-    };
 
     /// Advances the actor clock at the production actor preparation boundary.
     fn advance_death_clock(
@@ -334,15 +332,13 @@ fn death_fov_samples_this_frames_actor_clock_and_clears_on_recovery_and_session_
 #[test]
 fn world_hurt_rotation_samples_actor_ticks_and_clears_when_the_stream_retires() {
     use chunk_pipeline::WorldStream;
+    use client_presentation::actor_publication::ActorFramePartialTick;
     use protocol::{
         ActorEvent, ActorKind, ActorSpawnEvent, ActorStatusEvent, ActorStatusKind, WorldBootstrap,
         WorldEvent,
     };
+    use session_world::ClientWorld;
     use std::sync::Arc;
-    use {
-        crate::runtime::world::ClientWorld,
-        client_presentation::actor_publication::ActorFramePartialTick,
-    };
 
     /// Gives the rendered camera its ordinary pose before presentation each frame.
     fn reset_pose(mut cameras: Query<&mut Transform, With<FlyCamera>>) {

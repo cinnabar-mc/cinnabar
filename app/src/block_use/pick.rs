@@ -47,7 +47,7 @@ pub(crate) fn retain_block_use_pick(
         return;
     };
     let stream = &session.stream;
-    if !crate::interaction_authority::ray_is_current(
+    if !session_world::interaction_authority::ray_is_current(
         ray,
         simulation_clock::identity::SessionGeneration::new(context.ui.session_id()),
         stream,
@@ -103,7 +103,7 @@ pub(crate) fn retain_block_use_pick(
         // An actor beyond attack range hides ordinary blocks but not the liquids items use.
         let actor = actor.filter(|_| !liquids || attackable);
         let query_reach = actor.map_or(reach, |hit| range.block_range(hit));
-        let picks = crate::block_ray_cache::CachedPickWorld::new(
+        let picks = session_world::block_ray_cache::CachedPickWorld::new(
             &session.block_rays,
             stream,
             context.collisions.registry(stream.network_id_mode()),

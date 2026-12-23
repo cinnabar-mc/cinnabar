@@ -21,7 +21,7 @@ pub(crate) fn screen_focus(
     player: Res<client_state::PlayerRuntime>,
     ui: Res<client_shell::ui_resources::UiRuntimeResource>,
     presentation: Res<client_shell::ui_resources::UiPresentationResource>,
-    world: Res<world::ClientWorld>,
+    world: Res<session_world::ClientWorld>,
     mut focus: ResMut<client_state::ScreenFocus>,
 ) {
     let focused =
@@ -39,7 +39,7 @@ pub(crate) fn sample_input(
     mut source: NonSendMut<InputSource>,
     mut capture: ResMut<CanvasCapture>,
     mut pending: ResMut<semantic_controls::PendingDeviceFrame>,
-    world: Res<world::ClientWorld>,
+    world: Res<session_world::ClientWorld>,
     options: Res<BrowserOptions>,
     mut controls: ResMut<client_state::GameplayScreenControls>,
 ) {

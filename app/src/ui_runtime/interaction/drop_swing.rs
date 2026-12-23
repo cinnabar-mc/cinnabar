@@ -16,7 +16,7 @@ pub(crate) struct DropSwing<'w> {
             >,
         >,
     >,
-    client_world: Option<Res<'w, crate::runtime::world::ClientWorld>>,
+    client_world: Option<Res<'w, session_world::ClientWorld>>,
 }
 
 impl DropSwing<'_> {

@@ -198,7 +198,7 @@ pub(crate) fn drive_gameplay_touch_targets(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut state: Local<TouchControlState>,
     mut mod_button_epoch: Local<u64>,
-    world: Option<Res<crate::runtime::world::ClientWorld>>,
+    world: Option<Res<session_world::ClientWorld>>,
     mut world_touches: WorldTouchContext,
 ) {
     targets.release_all();

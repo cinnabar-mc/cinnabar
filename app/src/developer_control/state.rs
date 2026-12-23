@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use super::{camera::ScriptedCamera, capture::Recording};
 use {
-    crate::runtime::world::ClientWorld, client_presentation::local_player::LocalViewPose,
-    client_shell::menu::MenuRuntime,
+    client_presentation::local_player::LocalViewPose, client_shell::menu::MenuRuntime,
+    session_world::ClientWorld,
 };
 
 /// Waits without a timeout give up after this long so a controller is never wedged.
@@ -438,8 +438,8 @@ pub(super) fn snapshot(world: &World) -> Value {
             "skips": format!("{:?}", camera.skips()),
         })),
         "aim_assist": aim_assist(world),
-        "cave_visibility": world.get_resource::<crate::runtime::visibility::CaveVisibilityCache>()
-            .map(crate::runtime::visibility::CaveVisibilityCache::telemetry_snapshot),
+        "cave_visibility": world.get_resource::<session_world::visibility::CaveVisibilityCache>()
+            .map(session_world::visibility::CaveVisibilityCache::telemetry_snapshot),
         "recording": world.get_resource::<Recording>().map(Recording::summary),
         "game_seconds": world.resource::<Time>().elapsed_secs_f64(),
         "frame_count": world.get_resource::<bevy::diagnostic::FrameCount>().map(|count| count.0),
@@ -453,7 +453,7 @@ pub(super) fn snapshot(world: &World) -> Value {
     snapshot["frame_stats"] = frame_stats(world);
     snapshot["terrain_culling"] = json!({
         "occlusion_enabled": world.get_resource::<render_scene::ChunkOcclusionCulling>().map(|preference| preference.0),
-        "sections": world.get_resource::<crate::runtime::visibility::CaveVisibilityCache>().map(|cache| json!({
+        "sections": world.get_resource::<session_world::visibility::CaveVisibilityCache>().map(|cache| json!({
             "resident": cache.rendered.len(),
             "cave_visible": cache.visible_rendered,
         })),

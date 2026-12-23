@@ -47,7 +47,7 @@ pub(super) fn observe_use_target(
         .filter(|held| gameplay::block_use::orientation_sensitive(*held))
         .and_then(|_| runtime.intention.first_world_hit());
     let observe = |liquids| {
-        let mut observed = crate::interaction_authority::observe_block_ray_using(
+        let mut observed = session_world::interaction_authority::observe_block_ray_using(
             origin,
             &context.ui,
             &context.client_world,

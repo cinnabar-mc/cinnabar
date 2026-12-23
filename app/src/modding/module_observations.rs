@@ -63,7 +63,7 @@ pub(super) fn current_target(
     let input = context.input.as_deref()?.snapshot()?;
     let player = context.player.as_deref()?;
     if !movement.accepts_block_interactions()
-        || !crate::interaction_authority::ray_is_current(
+        || !session_world::interaction_authority::ray_is_current(
             ray,
             SessionGeneration::new(ui.session_id()),
             stream,
@@ -87,7 +87,7 @@ pub(super) fn current_target(
         interaction,
     );
     let selection = gameplay::mining::hand_interaction_selection(player)?;
-    let observed = crate::interaction_authority::observe_block_ray(
+    let observed = session_world::interaction_authority::observe_block_ray(
         origin,
         ui,
         world,

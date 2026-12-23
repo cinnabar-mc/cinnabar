@@ -4,7 +4,7 @@ use bevy::prelude::{DetectChangesMut, Local, Res, ResMut};
 use client_interaction::movement::LocalPhysicsController;
 use render_scene::RuntimeStageProfiler;
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 /// Records the tick local physics has simulated, so arm actors that arrive later continue
 /// from the progress their arm reached and moving arms revise their columns. Frames that

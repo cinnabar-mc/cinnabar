@@ -8,9 +8,9 @@ use client_presentation::camera::{
 use client_presentation::server_camera::ServerCameraInstructions;
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     client_presentation::local_player::LocalViewPose,
+    session_world::ClientWorld,
 };
 
 /// Borrows the semantic frame, HUD effects and movement speed for this frame's FOV inputs.

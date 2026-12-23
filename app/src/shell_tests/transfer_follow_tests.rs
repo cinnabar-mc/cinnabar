@@ -12,14 +12,12 @@ use bevy::prelude::{App, Update};
 
 use client_ui::ui_runtime::UiRuntime;
 use {
-    crate::{
-        runtime::world::{ClientWorld, TransferNotice},
-        session::{SessionController, drive_session, follow_server_transfer},
-    },
+    crate::session::{SessionController, drive_session, follow_server_transfer},
     client_runtime::{
         blob_cache::ClientBlobCacheOwner, pack_admission::ResourcePackAdmissionState,
     },
     launcher::install_layout::{InstallEnvironment, InstallLayout, Platform},
+    session_world::{ClientWorld, TransferNotice},
 };
 use {
     client_shell::menu::MenuRuntime,
@@ -138,7 +136,7 @@ fn explicit_disconnect_discards_queued_terminal_events_and_closes_the_old_receiv
             1,
         )))
         .insert_resource(ClientWorld::default())
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(client_interaction::movement::MovementTicker::default())
         .insert_resource(client_interaction::movement::LocalPhysicsController::default())
         .insert_resource(client_presentation::local_player::LocalPlayerFrameCarrier::default())
@@ -195,7 +193,7 @@ fn app_with_core(root: &Path, script: &str) -> App {
             1,
         )))
         .insert_resource(ClientWorld::default())
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(client_interaction::movement::MovementTicker::default())
         .insert_resource(client_interaction::movement::LocalPhysicsController::default())
         .insert_resource(client_presentation::local_player::LocalPlayerFrameCarrier::default())
@@ -380,7 +378,7 @@ fn failed_automatic_replacement(
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
         .insert_resource(client_world)
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(client_interaction::movement::MovementTicker::default())
         .insert_resource(client_interaction::movement::LocalPhysicsController::default())
         .insert_resource(client_presentation::local_player::LocalPlayerFrameCarrier::default())

@@ -19,7 +19,7 @@ use protocol::NetworkItemStack;
 use serde_json::{Value, json};
 use ui_screens::container_actions::InventoryCellHit;
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 /// How long `inventory_open` waits for the screen to accept clicks.
 const OPEN_WAIT_MS: u64 = 5_000;

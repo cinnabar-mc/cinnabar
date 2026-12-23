@@ -9,8 +9,8 @@ use client_presentation::{
 };
 use meshing::CameraMedium;
 
-use super::ClientWorld;
 use crate::environment;
+use session_world::ClientWorld;
 
 /// The camera's biome samples and medium, re-read only when the camera or its terrain changes.
 #[derive(Default)]

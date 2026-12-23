@@ -4,12 +4,12 @@ use super::{
     pack_reload::{PackReload, reload_resource_packs},
     resource_packs,
 };
-use crate::runtime::world::ClientWorld;
 use bevy::prelude::{App, Update};
 use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::ui_runtime::UiRuntime;
 use pack_runtime::PackInputs;
 use resource_pack::ValidatedPackStack;
+use session_world::ClientWorld;
 use std::io::Write;
 use std::{io::Cursor, sync::Arc, time::Duration};
 use web_time::Instant;

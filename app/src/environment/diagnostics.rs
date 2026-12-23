@@ -8,9 +8,8 @@ use diagnostics::rate::LogBudget;
 use render_scene::{AtmosphereFrame, WorldLighting};
 
 use client_presentation::environment::{EnvironmentContext, EnvironmentProfileRoute, WorldClock};
-use {
-    crate::runtime::world::ClientWorld, client_presentation::local_player::LocalPlayerFrameCarrier,
-};
+use client_presentation::local_player::LocalPlayerFrameCarrier;
+use session_world::ClientWorld;
 
 const INTERVAL: Duration = Duration::from_secs(5);
 

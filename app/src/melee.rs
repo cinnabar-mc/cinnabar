@@ -24,13 +24,13 @@ use crosshair::resolve_crosshair;
 use crate::interaction_override::ModInteraction;
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::movement::{
         LocalMovementEffectTimeline, MovementTicker, PhysicsCollisionRegistries,
     },
     client_presentation::local_player::InteractionOriginSnapshot,
     client_state::SemanticInputSnapshot,
     gameplay::mining::{hand_interaction_selection, protocol_input_mode},
+    session_world::ClientWorld,
 };
 
 use gameplay::melee::{PressContext, press_admission, swing_duration};

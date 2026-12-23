@@ -345,7 +345,7 @@ fn build_world(
     let eye = Vec3::from_array(replay.local_position) + Vec3::Y * 1.62;
     let target = entity_centroid(&stream).unwrap_or(eye + Vec3::NEG_Z);
     let target = if away { eye * 2.0 - target } else { target };
-    let mut client_world = crate::runtime::world::ClientWorld::new_with_entity_assets(
+    let mut client_world = session_world::ClientWorld::new_with_entity_assets(
         Arc::clone(&loaded.runtime),
         entity_runtime,
     );
@@ -536,7 +536,7 @@ fn lobby_frame_bench() {
         let frame = frame_index;
         let due = rest.len() * (frame + 1) / frames;
         {
-            let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
+            let mut client_world = world.resource_mut::<session_world::ClientWorld>();
             let stream = client_world.stream_mut().unwrap();
             while next_packet < due {
                 let (id, body) = &rest[next_packet];
@@ -605,7 +605,7 @@ fn lobby_frame_bench() {
         vertex_invocations.0.push(invocations as f64);
     }
     let stream = world
-        .resource::<crate::runtime::world::ClientWorld>()
+        .resource::<session_world::ClientWorld>()
         .stream()
         .unwrap();
     let population = population(stream);

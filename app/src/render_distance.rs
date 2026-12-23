@@ -2,11 +2,11 @@
 //! grants; the server's response only widens what residency keeps.
 
 use crate::runtime::network::resource_packs::PackApplication;
-use crate::runtime::world::ClientWorld;
 use bevy::prelude::{Local, Res, ResMut};
 use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_state::RuntimeSettings;
+use session_world::ClientWorld;
 
 /// Sends the selected radius after joining and whenever it changes, retrying backpressure.
 pub(crate) fn apply_render_distance(

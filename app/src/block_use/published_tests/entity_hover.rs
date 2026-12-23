@@ -87,9 +87,7 @@ fn entity_hover_actor_data_update_reports_the_same_actor_again() {
     let (mut app, mut captured) = hover_app();
     assert_eq!(hover_tick(&mut app, &mut captured, 102).len(), 1);
     {
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
         let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream

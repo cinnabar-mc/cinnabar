@@ -9,7 +9,7 @@ fn a_frame_without_a_world_drops_queued_level_sounds() {
         .init_resource::<ParticleSimulation>()
         .init_resource::<ParticleGpuFrame>()
         .init_resource::<ClientWorld>()
-        .init_resource::<crate::runtime::visibility::CaveVisibilityCache>()
+        .init_resource::<session_world::visibility::CaveVisibilityCache>()
         .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
         .add_message::<client_audio::audio::LocalBlockCue>()
         .add_message::<client_audio::audio::predicted::LocalEatingCue>();

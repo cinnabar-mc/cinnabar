@@ -4,7 +4,8 @@
 use bevy::prelude::*;
 use launcher_host::lifecycle::crash::heartbeat::{self, Loading};
 
-use crate::{runtime::world::ClientWorld, session::SessionController};
+use crate::session::SessionController;
+use session_world::ClientWorld;
 
 /// In-world frames a join stays loading for: with pipelined rendering the main thread waits on
 /// the first in-world frame's rendering during the next frame.

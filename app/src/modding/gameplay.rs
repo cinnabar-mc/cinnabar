@@ -9,9 +9,10 @@ use mod_host::{
     CameraDelta, GameplayMovementSnapshot, GameplaySnapshot, GameplayVector3, ModGrants,
 };
 
-use crate::runtime::{network::resource_packs::PackApplication, world::ClientWorld};
+use crate::runtime::network::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_state::SemanticInputSnapshot;
+use session_world::ClientWorld;
 
 #[derive(SystemParam)]
 pub(super) struct GameplayContext<'w> {

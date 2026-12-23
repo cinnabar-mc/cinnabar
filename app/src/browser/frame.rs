@@ -26,15 +26,15 @@ pub(super) fn configure(app: &mut App) {
     ))
     .init_resource::<crate::acceptance::AcceptanceRun>()
     .init_resource::<client_interaction::movement::LocomotionState>()
-    .init_resource::<world::WorldStreamFramePoll>()
+    .init_resource::<session_world::WorldStreamFramePoll>()
     .init_resource::<client_state::ScreenInputConsumed>()
     .init_resource::<crate::ui_runtime::presentation::publish::PreparedUiPublication>()
     .init_resource::<crate::melee::MeleeTarget>()
     .init_session_resource::<client_presentation::server_camera::ServerCameraInstructions>()
     .init_resource::<client_presentation::local_player_camera_receipt::CameraPublicationAttempt>()
     .add_message::<client_audio::audio_ingress::SequencedAudioEvent>()
-    .add_observer(crate::runtime::visibility::apply_added_chunk_visibility)
-    .add_observer(crate::runtime::visibility::remove_chunk_visibility)
+    .add_observer(session_world::visibility::apply_added_chunk_visibility)
+    .add_observer(session_world::visibility::remove_chunk_visibility)
     .add_systems(
         Startup,
         (
@@ -123,7 +123,7 @@ pub(super) fn configure(app: &mut App) {
             crate::environment::update_seasonal_foliage,
             crate::environment::update_precipitation_scene,
             crate::environment::update_lightning,
-            crate::runtime::visibility::refresh_cave_visibility,
+            session_world::visibility::refresh_cave_visibility,
             crate::runtime::telemetry::update_visibility_diagnostics
                 .after(render_scene::ChunkRenderApplySet),
         )

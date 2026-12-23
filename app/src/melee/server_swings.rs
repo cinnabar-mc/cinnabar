@@ -1,9 +1,9 @@
 //! Echo admitted server swings before local input and simulation consume the frame.
 
 use super::*;
-use crate::runtime::shutdown::{FatalError, record_fatal_error};
 use bevy::prelude::Local;
 use gameplay::melee::{ServerSwingContext, ServerSwingEcho};
+use session_world::{FatalError, record_fatal_error};
 
 /// Registers server callbacks after inventory authority and before input finalization on either host.
 pub(crate) fn configure(app: &mut bevy::prelude::App) {

@@ -1,10 +1,11 @@
 use super::*;
 use crate::environment::CameraMediumState;
-use crate::runtime::world::{ClientWorld, camera_environment::update_camera_medium};
+use crate::runtime::world::camera_environment::update_camera_medium;
 use client_presentation::camera::FlyCamera;
 use client_presentation::environment::{
     EnvironmentContext, atmosphere::derive_profiled_atmosphere_frame, fog::FogBindings,
 };
+use session_world::ClientWorld;
 
 #[test]
 fn camera_environment_samples_the_live_biome_for_atmosphere_profiles() {

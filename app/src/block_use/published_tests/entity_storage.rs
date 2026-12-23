@@ -32,7 +32,7 @@ fn open_storage(world: &mut World, owner: i64) {
 
 /// Commits a chest boat beside the player independently of the attacked actor.
 fn spawn_container_owner(world: &mut World) {
-    let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
     let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream

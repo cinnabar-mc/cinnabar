@@ -7,7 +7,7 @@ use inventory::inventory_ledger::InventoryGestureError;
 use mod_host::InventoryRequest;
 
 use super::ModRuntime;
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 pub(super) fn apply_inventory_requests(
     extension: Option<ResMut<ModRuntime>>,

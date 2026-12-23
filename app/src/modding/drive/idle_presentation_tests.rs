@@ -107,8 +107,8 @@ fn app(guest: &str, grants: ModGrants) -> App {
         .init_resource::<render_scene::UiRenderSceneResource>()
         .init_resource::<render_scene::UiRenderStatsResource>()
         .init_resource::<render_scene::HandRigScene>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::ClientWorld>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(crate::environment::VisualTimeOverride(None))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,

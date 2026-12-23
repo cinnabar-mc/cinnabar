@@ -2335,6 +2335,7 @@ dependencies = [
  "serde_json",
  "server-experience",
  "session-scope",
+ "session-world",
  "sha2",
  "shaderpack",
  "sim",
@@ -8474,6 +8475,39 @@ name = "session-scope"
 version = "0.3.6"
 dependencies = [
  "bevy",
+]
+
+[[package]]
+name = "session-world"
+version = "0.3.6"
+dependencies = [
+ "assets",
+ "bevy",
+ "chunk-pipeline",
+ "client-interaction",
+ "client-presentation",
+ "client-session",
+ "client-state",
+ "client-ui",
+ "client-world",
+ "crossbeam-channel",
+ "diagnostics",
+ "gameplay",
+ "glam",
+ "pack-runtime",
+ "particles",
+ "protocol",
+ "protocol-ids",
+ "render-model",
+ "render-scene",
+ "semantic-input",
+ "serde_json",
+ "sim",
+ "simulation-clock",
+ "test-alloc",
+ "test-time",
+ "web-time",
+ "world",
 ]
 
 [[package]]

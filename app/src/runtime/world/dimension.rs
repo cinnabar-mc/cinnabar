@@ -5,8 +5,8 @@ use client_runtime::network::NetworkHandle;
 
 /// Transfer control packets keep progressing when the window cannot present.
 pub(crate) fn advance_dimension_transfer(
-    mut client_world: bevy::prelude::ResMut<super::ClientWorld>,
-    mut fatal_error: bevy::prelude::ResMut<super::FatalError>,
+    mut client_world: bevy::prelude::ResMut<session_world::ClientWorld>,
+    mut fatal_error: bevy::prelude::ResMut<session_world::FatalError>,
     network: bevy::prelude::Res<NetworkHandle<PackApplication>>,
     clock: bevy::prelude::Res<client_presentation::environment::WorldClock>,
     time: bevy::prelude::Res<bevy::prelude::Time<bevy::time::Real>>,
@@ -14,7 +14,7 @@ pub(crate) fn advance_dimension_transfer(
         bevy::prelude::ResMut<client_shell::menu::MenuRuntime>,
     >,
 ) {
-    let Some(super::WorldSession {
+    let Some(session_world::WorldSession {
         stream,
         dimension_transfer,
         respawn,
@@ -55,14 +55,20 @@ pub(crate) fn advance_dimension_transfer(
         })
     {
         if error.is_closed() {
-            super::record_fatal_error(&mut fatal_error.0, format!("dimension transfer: {error}"));
+            session_world::record_fatal_error(
+                &mut fatal_error.0,
+                format!("dimension transfer: {error}"),
+            );
         }
         return;
     }
     if let Err(error) = respawn.queue_completion(|packet| network.send_dimension_packet(packet))
         && error.is_closed()
     {
-        super::record_fatal_error(&mut fatal_error.0, format!("respawn completion: {error}"));
+        session_world::record_fatal_error(
+            &mut fatal_error.0,
+            format!("respawn completion: {error}"),
+        );
     }
 }
 

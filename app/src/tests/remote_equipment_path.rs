@@ -1,9 +1,6 @@
 //! Remote packets must survive pack replacement, publication and native draw preparation.
 
-use crate::runtime::{
-    network::{advance_actor_frame, prepare_actor_render_frame},
-    world::ClientWorld,
-};
+use crate::runtime::network::{advance_actor_frame, prepare_actor_render_frame};
 use bevy::prelude::{Vec3, World};
 use client_presentation::{
     actor_publication::{HandRigBuilder, publish_actor_render_frame},
@@ -14,6 +11,7 @@ use protocol::{WorldEvent, test_support::remote_equipment as packets};
 use render::{EquipmentPreparation, PreparedEquipmentDraw};
 use render_model::ActorArtworkPages;
 use render_scene::{ActorRenderFrame, ActorRenderScene};
+use session_world::ClientWorld;
 use std::sync::Arc;
 
 mod ffa_crowd;

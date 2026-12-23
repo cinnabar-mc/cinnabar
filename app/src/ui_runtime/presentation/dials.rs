@@ -10,7 +10,7 @@ use bevy::{
 use client_shell::ui_resources::UiPresentationResource;
 use inventory::{ClockReading, CompassReading, DialFrames, DialNeedle};
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 /// The local player's dial needles, the tick they last advanced on, and the random state
 /// their spin draws from.

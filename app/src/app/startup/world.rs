@@ -105,10 +105,8 @@ fn poll(world: &mut World) {
         match result {
             Ok(mut queue) => queue.apply(world),
             Err(error) => {
-                crate::runtime::shutdown::record_fatal_error(
-                    &mut world
-                        .resource_mut::<crate::runtime::shutdown::FatalError>()
-                        .0,
+                session_world::record_fatal_error(
+                    &mut world.resource_mut::<session_world::FatalError>().0,
                     format!("World startup failed: {error:#}"),
                 );
             }
@@ -237,10 +235,10 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         ui_runtime.set_item_fuel_catalog(Arc::clone(&entities));
         ui_runtime.set_food_catalog(equipment);
         world
-            .resource_mut::<crate::runtime::visibility::AppMetrics>()
+            .resource_mut::<session_world::visibility::AppMetrics>()
             .0
             .set_asset_metrics(metrics);
-        world.insert_resource(crate::runtime::world::ClientWorld::new_with_entity_assets(
+        world.insert_resource(session_world::ClientWorld::new_with_entity_assets(
             Arc::clone(&runtime),
             entities,
         ));

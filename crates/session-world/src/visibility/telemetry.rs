@@ -56,7 +56,7 @@ impl CaveFrameTrace {
 
 impl CaveVisibilityCache {
     /// Serializes the bounded trace only when a developer requests a state snapshot.
-    pub(crate) fn telemetry_snapshot(&self) -> Value {
+    pub fn telemetry_snapshot(&self) -> Value {
         let chunk_pipeline::CaveRebuildStats {
             started,
             completed,

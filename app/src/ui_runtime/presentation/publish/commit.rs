@@ -143,7 +143,7 @@ mod tests {
         world.init_resource::<render_scene::UiRenderSceneResource>();
         world.init_resource::<render_scene::UiRenderStatsResource>();
         world.init_resource::<ClientWorld>();
-        world.init_resource::<crate::runtime::shutdown::FatalError>();
+        world.init_resource::<session_world::FatalError>();
         world.init_resource::<render_scene::HandRigScene>();
         world
     }
@@ -172,7 +172,7 @@ mod tests {
 
     /// The session's recorded fatal error, if publication ended it.
     fn fatal_error(world: &World) -> &Option<String> {
-        &world.resource::<crate::runtime::shutdown::FatalError>().0
+        &world.resource::<session_world::FatalError>().0
     }
 
     /// A warm, unchanged frame republishes nothing, so render extraction does not clone the scene.

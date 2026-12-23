@@ -8,7 +8,7 @@ use client_audio::session_audio::{SessionAudio, SessionAudioCatalog};
 pub(crate) fn drain_sequenced_audio_into_session(
     messages: MessageReader<SequencedAudioEvent>,
     clock: Res<client_presentation::environment::WorldClock>,
-    client_world: Res<crate::runtime::world::ClientWorld>,
+    client_world: Res<session_world::ClientWorld>,
     catalog: Res<SessionAudioCatalog>,
     #[cfg(feature = "acceptance")] mut wire_messages: MessageReader<SequencedAudioEvent>,
     #[cfg(feature = "acceptance")] mut wire: Option<ResMut<acceptance::audio_wire::WireEvidence>>,

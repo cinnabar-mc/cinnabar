@@ -188,7 +188,7 @@ fn requested(extension: Option<&ModRuntime>, world_active: bool) -> u32 {
 }
 pub(super) fn publish_packet_delay(
     extension: Option<Res<ModRuntime>>,
-    world: Option<Res<crate::runtime::world::ClientWorld>>,
+    world: Option<Res<session_world::ClientWorld>>,
     network: Option<Res<NetworkHandle<PackApplication>>>,
     ui: Option<Res<UiRuntimeResource>>,
     mut snapshot: ResMut<RealPositionSnapshot>,

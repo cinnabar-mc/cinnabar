@@ -65,7 +65,7 @@ fn seated_boxes(client_world: &ClientWorld, registries: &PhysicsCollisionRegistr
     let session = client_world.session.as_ref().unwrap();
     let stream = &session.stream;
     assert_eq!(stream.authority().local_mount_unique_id(), Some(77));
-    boxes_at_the_boat(&super::super::collision_world(
+    boxes_at_the_boat(&session_world::colliders::collision_world(
         stream,
         registries.registry(stream.network_id_mode()),
         &session.movement_colliders,
@@ -111,7 +111,7 @@ fn a_player_left_inside_the_boat_passes_through_it_until_clear() {
     );
     let session = client_world.session.as_ref().unwrap();
     let stream = &session.stream;
-    let world = super::super::collision_world(
+    let world = session_world::colliders::collision_world(
         stream,
         registries.registry(stream.network_id_mode()),
         &session.movement_colliders,
@@ -123,7 +123,7 @@ fn a_player_left_inside_the_boat_passes_through_it_until_clear() {
     );
     let session = client_world.session.as_ref().unwrap();
     let stream = &session.stream;
-    let world = super::super::collision_world(
+    let world = session_world::colliders::collision_world(
         stream,
         registries.registry(stream.network_id_mode()),
         &session.movement_colliders,

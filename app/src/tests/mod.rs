@@ -87,20 +87,13 @@ use {
 use {
     crate::runtime::{
         network::{actor_render_source, update_actor_render_scene},
-        shutdown::{
-            exit_on_window_close_requested, fatal_runtime_exit, record_fatal_error,
-            window_close_exit,
-        },
+        shutdown::{exit_on_window_close_requested, fatal_runtime_exit, window_close_exit},
         telemetry::{
-            CommittedBiomeBlendSnapshot, bedrock_camera_rotation,
-            biome_blend_diagnostic_marker_if_changed, biome_blend_diagnostics_enabled,
-            camera_sub_chunk_key, refresh_diagnostic_attribution, update_visibility_diagnostics,
+            CommittedBiomeBlendSnapshot, biome_blend_diagnostic_marker_if_changed,
+            biome_blend_diagnostics_enabled, refresh_diagnostic_attribution,
+            update_visibility_diagnostics,
         },
-        visibility::{CaveVisibilityCache, apply_added_chunk_visibility, remove_chunk_visibility},
-        world::{
-            apply_committed_control, flush_sub_chunk_requests, startup_biome_tints,
-            synchronize_biome_tints, world_stream_fatal_message,
-        },
+        world::{apply_committed_control, flush_sub_chunk_requests, startup_biome_tints},
     },
     client_runtime::{
         endpoint::{preflight_bridge_endpoint, resolve_socket_dir_from},
@@ -109,6 +102,11 @@ use {
             drain_network_controls, drain_network_ingress,
         },
         shutdown::{ShutdownWatchdog, TeardownWatchdog, arm_shutdown_watchdog},
+    },
+    session_world::{
+        bedrock_camera_rotation, camera_sub_chunk_key, record_fatal_error, synchronize_biome_tints,
+        visibility::{CaveVisibilityCache, apply_added_chunk_visibility, remove_chunk_visibility},
+        world_stream_fatal_message,
     },
 };
 use {

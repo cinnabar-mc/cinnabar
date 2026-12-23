@@ -8,7 +8,7 @@ use client_presentation::{
     local_player::LocalViewPose,
 };
 
-use super::ClientWorld;
+use session_world::ClientWorld;
 
 /// Carries the look heading with the vehicle's turn this frame and holds it within the
 /// seat's range. A boat the player steers turns at its predicted heading for this frame;

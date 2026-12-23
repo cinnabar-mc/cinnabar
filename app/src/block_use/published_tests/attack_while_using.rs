@@ -134,7 +134,7 @@ fn a_same_frame_slot_change_ends_the_attack_veto() {
         .vetoes_build_action(
             world.resource::<client_state::PlayerRuntime>(),
             world
-                .resource::<crate::runtime::world::ClientWorld>()
+                .resource::<session_world::ClientWorld>()
                 .stream()
                 .map(|stream| stream.authority()),
         );

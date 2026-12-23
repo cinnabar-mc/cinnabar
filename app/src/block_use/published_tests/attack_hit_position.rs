@@ -43,7 +43,7 @@ pub(super) fn attack_fixture(z: f32) -> (World, client_session::CapturedPackets)
 
 /// Reads the fixture actor's first interaction box for a selected assisted target.
 pub(super) fn actor_pick_bounds(world: &World) -> (Vec3, Vec3) {
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
+    let client = world.resource::<session_world::ClientWorld>();
     let authority = client.stream().unwrap().authority();
     let (minimum, maximum) = authority
         .pick_hit_boxes(authority.actor(99).unwrap())
@@ -56,7 +56,7 @@ pub(super) fn actor_pick_bounds(world: &World) -> (Vec3, Vec3) {
 /// Reads the complete lifetime captured with an assisted actor's geometry.
 pub(super) fn actor_pick_lifetime(world: &World) -> actor_animation::ActorLifetimeId {
     world
-        .resource::<crate::runtime::world::ClientWorld>()
+        .resource::<session_world::ClientWorld>()
         .stream()
         .unwrap()
         .authority()
@@ -89,7 +89,7 @@ pub(super) fn attack(world: &mut World) {
 
 /// Reads the ordinary actor ray without changing its frame or interaction authority.
 pub(super) fn picked_point(world: &World) -> [f32; 3] {
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
+    let client = world.resource::<session_world::ClientWorld>();
     let authority = client.stream().unwrap().authority();
     let ray = world
         .resource::<InteractionOriginSnapshot>()
@@ -108,7 +108,7 @@ pub(super) fn picked_point(world: &World) -> [f32; 3] {
 
 /// Applies one ordered actor movement and advances the requested interpolation steps.
 pub(super) fn move_actor(world: &mut World, position: [Option<f32>; 3], ticks: u32) {
-    let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
     let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream
@@ -190,7 +190,7 @@ fn attack_hit_position_retains_completed_geometry_after_catchup() {
 /// Publishes a frame whose interaction admission waits for its hotbar announcement.
 pub(super) fn defer_hand_admission(world: &mut World) {
     let runtime_id = world
-        .resource::<crate::runtime::world::ClientWorld>()
+        .resource::<session_world::ClientWorld>()
         .stream()
         .unwrap()
         .local_player_runtime_id();

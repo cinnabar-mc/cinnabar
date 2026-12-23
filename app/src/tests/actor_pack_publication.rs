@@ -9,12 +9,13 @@ use {
 };
 
 use {
-    crate::runtime::{network::prepare_actor_render_frame, world::ClientWorld},
+    crate::runtime::network::prepare_actor_render_frame,
     assets::SessionEntityPack,
     client_presentation::{
         actor_publication::{HandRigBuilder, publish_actor_render_frame},
         session_assets::SessionItems,
     },
+    session_world::ClientWorld,
 };
 
 /// Publishes through the actor stages used by the native main frame.

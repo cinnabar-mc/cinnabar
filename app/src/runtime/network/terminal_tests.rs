@@ -2,13 +2,13 @@
 use super::*;
 use crate::{
     game_session::{EndCause, SessionWorld},
-    runtime::{shutdown::FatalError, world::ClientWorld},
     session::{SessionController, recover_session_failure},
 };
 use bevy::prelude::App;
 use client_session::{NetworkFailureOrigin, SequencedWorldEvent, WorldIngress};
 use client_shell::{menu::MenuRuntime, ui_resources::UiRuntimeResource};
 use protocol::{ServerDisconnectEvent, WorldEvent};
+use session_world::{ClientWorld, FatalError};
 
 type Controls = tokio::sync::mpsc::Sender<NetworkControlEvent>;
 
@@ -23,7 +23,7 @@ fn joined_app() -> (App, Controls) {
         .init_resource::<PackReload>()
         .insert_resource(PhysicsAuthorityGate::ProductionEnabled)
         .insert_resource(AutoFly::new(false))
-        .insert_resource(crate::runtime::visibility::AppMetrics(
+        .insert_resource(session_world::visibility::AppMetrics(
             diagnostics::metrics::MetricsCollector::new(),
         ))
         .insert_resource(NetworkHandle::connected(network, "unused-endpoint".into()));

@@ -33,7 +33,7 @@ fn select_assisted_actor(world: &mut World) {
         }),
     );
     world.resource_scope(|world, mut frame: Mut<AimAssistFrame>| {
-        let client = world.resource::<crate::runtime::world::ClientWorld>();
+        let client = world.resource::<session_world::ClientWorld>();
         let stream = client.stream().unwrap();
         let collisions = world.resource::<PhysicsCollisionRegistries>();
         let blocks = sim::PaletteWorld::new(
@@ -62,7 +62,7 @@ fn select_assisted_actor(world: &mut World) {
 
 /// Commits one status or lifetime event before resolving the attack press.
 fn actor_event(world: &mut World, event: protocol::ActorEvent) {
-    let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
     let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream
@@ -122,7 +122,7 @@ fn attack_validation_input_and_game_mode_changes_revalidate_pick_distance() {
                 .facts
                 .publish_player_game_mode(PlayerGameMode::Creative);
             {
-                let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+                let mut client = world.resource_mut::<session_world::ClientWorld>();
                 let stream = client.stream_mut().unwrap();
                 stream.predict_block([4, 2, 6], 0, stream.air_block_id());
             }
@@ -172,7 +172,7 @@ impl Invalidity {
                 });
             }
             Self::Blocked => {
-                let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+                let mut client = world.resource_mut::<session_world::ClientWorld>();
                 let stream = client.stream_mut().unwrap();
                 let block = stream
                     .collision_store()

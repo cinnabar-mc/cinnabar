@@ -419,7 +419,7 @@ fn replaced_base_artwork_without_a_session_pack_keeps_actors_drawn() {
         render_scene::ActorRenderScene::with_runtime_entity_assets_and_equipment(&entities, &[])
             .unwrap();
     scene.configure_artwork(artwork.clone());
-    let mut client_world = crate::runtime::world::ClientWorld::new_with_entity_assets(
+    let mut client_world = session_world::ClientWorld::new_with_entity_assets(
         Arc::new(RuntimeAssets::diagnostic()),
         Arc::clone(&entities),
     );

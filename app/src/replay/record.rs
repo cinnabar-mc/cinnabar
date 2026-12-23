@@ -3,7 +3,6 @@ use super::{
     clip::{Cells, Clip},
     library::ReplayLibrary,
 };
-use crate::runtime::world::ClientWorld;
 use anyhow::{Context, Result, ensure};
 use assets::{NetworkIdMode, RuntimeAssets};
 use bevy::{
@@ -24,6 +23,7 @@ use client_shell::{
 };
 use client_ui::ui_runtime::scene_stack::Scene;
 use launcher::menu::settings_options::SettingId;
+use session_world::ClientWorld;
 use std::{path::PathBuf, sync::Arc, thread::JoinHandle};
 use world::{SUB_CHUNK_SIDE, SubChunk, SubChunkKey};
 

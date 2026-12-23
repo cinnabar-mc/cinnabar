@@ -268,7 +268,7 @@ pub(crate) fn drive_chat_keyboard_input(
     (owner, driven, world): (
         InputOwner,
         Option<Res<client_state::DrivenInput>>,
-        Option<Res<crate::runtime::world::ClientWorld>>,
+        Option<Res<session_world::ClientWorld>>,
     ),
     mut focus: Option<ResMut<client_state::CursorFocus>>,
     (window_events, mut window_cursor, mut semantic): (
