@@ -935,7 +935,9 @@ Multi-pass body equipment and matched native visual qualification remain incompl
 Baby mobs that publish `variable.use_dedicated_baby_armor` draw the pack's dedicated baby armor
 models and textures. The startup compiler fills the pinned attachables' missing branch with
 owner-conditioned variants that use those assets; session collection completes the same
-variants. The exact native selection rule remains unverified.
+variants. A pack definition conditioned only on its owner replaces the installed variants of those
+wearers; any other pack definition replaces them all. The exact native baby selection rule, and how
+native pack layers order several definitions of one item, remain unverified.
 A worn trim shows only where the render controller, reading `variable.has_trim`, selects
 `variable.trim_path`, drawn as the trim over the definition's default texture. The dedicated baby
 models accept no trim, as the sample's `armor.v2` controller prefers the baby texture to a trim.
