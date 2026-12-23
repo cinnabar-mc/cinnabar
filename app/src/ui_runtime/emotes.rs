@@ -107,8 +107,7 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
     let stream = input.world.as_deref().and_then(|world| world.stream());
     let identity = local_emote_identity(&input.runtime, &input.player, input.world.as_deref());
     if identity != input.observed.identity {
-        input.runtime.emotes_mut().close();
-        input.runtime.emotes_mut().stop();
+        retire(&mut input.runtime);
         input.observed.identity = identity;
         input.observed.preferences = None;
         input.observed.pointer = None;
@@ -141,8 +140,7 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
     if blocked {
         input.observed.modifiers.reset_all();
         input.keyboard.clear();
-        input.runtime.emotes_mut().close();
-        input.runtime.emotes_mut().stop();
+        retire(&mut input.runtime);
         if let Some(presentation) = input.presentation.as_mut() {
             client_shell::ui_resources::update(presentation, |presentation| {
                 presentation.set_emote_pointer(None)
@@ -374,11 +372,18 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
                 }
             }
         }
-    } else if let Some(presentation) = input.presentation.as_deref_mut() {
-        presentation.set_emote_pointer(None);
+    } else if let Some(presentation) = input.presentation.as_mut() {
+        client_shell::ui_resources::update(presentation, |presentation| {
+            presentation.set_emote_pointer(None)
+        });
         input.observed.pointer = None;
     }
-    if let Some(preferences) = input.runtime.emotes_mut().take_preferences()
+    // No frame draws the unsaved slots handed to the menu, so taking them marks nothing changed.
+    if let Some(preferences) = input
+        .runtime
+        .bypass_change_detection()
+        .emotes_mut()
+        .take_preferences()
         && let Some(menu) = input.menu.as_deref_mut()
     {
         menu.set_emote_slot_preferences(preferences.clone());
@@ -403,8 +408,18 @@ pub(crate) fn cancel_emote_from_gameplay(
     semantic: Res<SemanticInputSnapshot>,
     mut runtime: ResMut<UiRuntimeResource>,
 ) {
-    if should_stop_emote(&semantic) {
+    // Movement and attacks are held for most of a fight, usually with no emote to stop.
+    if runtime.emotes().playback().is_some() && should_stop_emote(&semantic) {
         runtime.emotes_mut().stop();
+    }
+}
+
+/// Closes the wheel and stops the emote, marking the runtime changed only when either was up.
+fn retire(runtime: &mut ResMut<UiRuntimeResource>) {
+    if runtime.emotes().is_open() || runtime.emotes().playback().is_some() {
+        let emotes = runtime.emotes_mut();
+        emotes.close();
+        emotes.stop();
     }
 }
 

@@ -202,6 +202,9 @@ impl Fight {
             ItemIconFrames::default(),
         );
         changed |= capture.runtime_changed | capture.presentation_changed;
+        // The hidden menu and closed emote wheel reset these on every frame of a fight.
+        changed |= session.presentation.close_touch_editor();
+        changed |= session.presentation.set_emote_pointer(None);
         let (sine, cosine) = yaw.to_radians().sin_cos();
         let view = session.runtime.locator_view(0, || {
             Some(LocatorView {

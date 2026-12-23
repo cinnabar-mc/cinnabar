@@ -460,7 +460,9 @@ pub fn drive_menu_input(
         return;
     }
     menu.nav.touch_editor_open = false;
-    presentation.close_touch_editor();
+    crate::ui_resources::update(&mut presentation, |presentation| {
+        presentation.close_touch_editor()
+    });
     gui_scale_drag.editor_touch = None;
     gui_scale_drag.editor_mode = false;
     if !menu.is_visible()

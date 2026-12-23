@@ -97,14 +97,17 @@ impl super::UiPresentationRuntime {
     }
 
     /// Whether [`Self::set_menu_preview_skin`] would change nothing and report the model ready:
-    /// the model already shows `skin` with no other preparation pending.
+    /// the model already shows `skin` with no other preparation left to cancel.
     pub fn menu_preview_skin_shown(&self, skin: &render_api::StandardSkin) -> bool {
         let cape = skin.cape.as_ref().filter(|cape| cape.is_valid());
         self.preview
             .menu_preview_model
             .pending
             .as_ref()
-            .is_none_or(|pending| same_source(pending.source.as_ref(), skin.geometry.as_ref()))
+            .is_none_or(|pending| {
+                same_source(pending.source.as_ref(), skin.geometry.as_ref())
+                    || pending.cancelled.load(std::sync::atomic::Ordering::Relaxed)
+            })
             && self.preview.menu_preview_model.body_matches(skin)
             && super::cape::same(self.preview.menu_preview_model.cape.as_ref(), cape)
     }
@@ -438,6 +441,10 @@ mod tests {
             .clone();
         assert!(runtime.set_menu_preview_skin(&displayed));
         assert!(cancelled.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(
+            runtime.menu_preview_skin_shown(&displayed),
+            "cancelled work must not make every frame set the skin again"
+        );
     }
 
     #[test]

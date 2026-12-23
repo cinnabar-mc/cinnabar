@@ -170,6 +170,25 @@ mod tests {
         assert!(ui.server_forms().owns_input());
     }
 
+    /// The UI frame repeats only while the presentation keeps its change tick.
+    #[test]
+    fn a_hidden_menu_leaves_the_presentation_unchanged() {
+        let mut fixture = Fixture::new();
+        fixture.app.update();
+        let changed = |fixture: &Fixture| {
+            fixture
+                .app
+                .world()
+                .resource_ref::<UiPresentationResource>()
+                .last_changed()
+        };
+        let settled = changed(&fixture);
+        for _ in 0..3 {
+            fixture.app.update();
+            assert_eq!(changed(&fixture), settled);
+        }
+    }
+
     #[test]
     fn start_opens_pause_and_resumes_from_it() {
         let mut fixture = Fixture::new();

@@ -21,9 +21,10 @@ pub(super) struct FramePolicy {
     pub sample: Option<gameplay::movement::InteractionSample>,
 }
 
-/// Observes one proposal without executing a held-use tick or sending a packet.
+/// Observes one proposal without executing a held-use tick or sending a packet. Marks the player
+/// changed only when its inventory permissions were stale.
 pub(super) fn observe(
-    player_runtime: &mut client_state::PlayerRuntime,
+    player_runtime: &mut ResMut<client_state::PlayerRuntime>,
     context: &ItemUseContext,
     runtime: &mut ItemUseRuntime,
     movement: &MovementTicker,
@@ -61,7 +62,9 @@ pub(super) fn observe(
     // The ledger owns armor admission, locks and Curse of Binding; a plan here
     // means the swap can be shown as soon as the press is admitted. Permissions
     // come from this frame's facts, not the last command that refreshed them.
-    player_runtime.inventory_commands();
+    client_shell::ui_resources::update(player_runtime, |player| {
+        player.refresh_inventory_permissions()
+    });
     let armor_slot = if air_use.is_none() {
         selection.as_ref().and_then(|selection| {
             context
@@ -204,7 +207,7 @@ fn attack_holds_off(
 
 /// Commits one proposal through the existing item-use admission and release-fence owners.
 pub(crate) fn admit(
-    player_runtime: &mut client_state::PlayerRuntime,
+    player_runtime: &mut ResMut<client_state::PlayerRuntime>,
     context: &mut ItemUseContext,
     runtime: &mut ItemUseRuntime,
     movement: &mut MovementTicker,
