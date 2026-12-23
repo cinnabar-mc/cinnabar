@@ -40,6 +40,8 @@ pub(super) struct Policy {
     #[serde(default)]
     pub(super) completion_plan: Option<CompletionPlan>,
     #[serde(default)]
+    pub(super) doc_budgets: Vec<DocBudget>,
+    #[serde(default)]
     pub(super) material_evidence: Option<MaterialEvidence>,
     #[serde(default)]
     pub(super) god_types: Option<GodTypeLimits>,
@@ -61,6 +63,18 @@ pub(super) struct Policy {
 pub(super) struct CompletionPlan {
     pub(super) roadmap: String,
     pub(super) ledger: String,
+}
+
+/// The most bytes a document may hold.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DocBudget {
+    pub(super) path: String,
+    pub(super) max_bytes: usize,
+    /// Text between `<!-- name:start -->` and `<!-- name:end -->` is synced from another
+    /// repository and not counted.
+    #[serde(default)]
+    pub(super) synced_block: Option<String>,
 }
 
 /// The material evidence matrix and the tokens it must cover.

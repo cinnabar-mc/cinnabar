@@ -165,7 +165,16 @@ pub(super) fn check_reads(
                 .versioned_data
                 .iter()
                 .map(|rules| (&rules.target, "policy.versioned_data"));
-            for (target, setting) in identifiers.chain(plan).chain(evidence).chain(versions) {
+            let budgets = policy
+                .doc_budgets
+                .iter()
+                .map(|budget| (&budget.path, "policy.doc_budgets"));
+            for (target, setting) in identifiers
+                .chain(plan)
+                .chain(evidence)
+                .chain(versions)
+                .chain(budgets)
+            {
                 if let Some(target) = resolve("", target).filter(|target| {
                     owning_crate(&roots, target).is_none_or(|(owner, _)| owner != *crate_root)
                 }) {

@@ -14,10 +14,9 @@ map](docs/architecture/workspace.md) explains code ownership.
   test or refactor does not by itself close a parity or performance gate.
 - Keep each phase requirement ID consistent with the completion ledger. The architecture check
   requires each ID exactly once in its owning phase below.
-- Write a brief imperative PR title and apply one category label for release history. Do not append
-  a PR diary here or maintain a second handwritten changelog.
-- Keep internal research and agent reports in the private maintainer checkout described in
-  [AGENTS.md](AGENTS.md). Earlier plan revisions remain in Git history.
+- `tools/architecture/policy.toml` caps this file's size. Shorten or replace text to make room; do
+  not append a PR diary or keep a second handwritten changelog. [AGENTS.md](AGENTS.md) covers PR
+  titles, labels and where internal research goes.
 
 ## Current priorities
 
@@ -41,9 +40,7 @@ map](docs/architecture/workspace.md) explains code ownership.
 **The unchecked boxes below describe full acceptance requirements, not absent features.** Terrain
 rendering, movement, actors, chat, HUD, inventories and forms already have implementations. These
 criteria come from the earlier plan and have not had a complete status audit against current code.
-Check the implementation and later evidence before treating an inherited entry as new work. Missing
-acceptance evidence means a feature is not fully qualified; it does not mean the feature is
-unimplemented.
+Check the implementation and later evidence before treating an inherited entry as new work.
 
 ## Offline gameplay replay
 
@@ -107,8 +104,7 @@ manifest](assets/bedrock-target.json).
 Implemented: [terrain meshing](crates/meshing/src/lib.rs), [packed biome
 storage](crates/world/src/biome.rs), [biome tint preparation](crates/meshing/src/biome.rs), and
 [cloud](crates/render/src/cloud_render.rs) and [weather](crates/render/src/weather_render.rs)
-rendering. The criteria below concern complete target coverage, native comparisons and resource
-qualification; they do not imply these systems need to be written.
+rendering.
 
 Render Resolution (10-100% world resolution, FSR1 upscaling, device-tier default) and Video presets
 sized by `HardwareTier` are implemented. Incomplete:
@@ -428,8 +424,7 @@ architecture](docs/architecture/chunk-pipeline.md) for detailed contracts.
 
 Implemented: [movement, collision and prediction](crates/sim/src/lib.rs), [semantic
 input](crates/input/src/lib.rs) and the [client interaction
-adapters](crates/client-interaction/src/lib.rs). Open acceptance is a broader claim than the
-presence of these features.
+adapters](crates/client-interaction/src/lib.rs).
 
 - [ ] `P3-MOVEMENT` — Close movement, collision, prediction/correction and live-server acceptance
   for the pinned target. A server-compatible run is not full native parity.
@@ -551,9 +546,7 @@ speed](docs/reference/effective-movement-speed.md) and [camera behavior](docs/re
 
 Implemented: [actor rigs, Molang, controllers, attachables and pose
 evaluation](crates/actor-animation/src/lib.rs), with [client
-presentation](crates/client-presentation/src/lib.rs) and [rendering](crates/render/src/lib.rs). The
-open gates require complete behavioral and rendered qualification, not initial implementation of
-those systems.
+presentation](crates/client-presentation/src/lib.rs) and [rendering](crates/render/src/lib.rs).
 
 Crowds and mobs:
 
@@ -565,8 +558,6 @@ Crowds and mobs:
   depth qualification remains open.
 - Ocelots: contributor captures confirm the sitting pose; moving-state visual qualification remains
   open.
-- [Villager and NPC spawn-egg icons](docs/reference/retail-villager-eggs.md) are implemented;
-  gameplay comparisons confirm the legacy trader artwork and visible server-announced NPC egg.
 
 Equipment and attachables:
 
@@ -783,7 +774,8 @@ capes, shadows, particles and equipment materials. Preserve existing accepted Ja
 animation/cape/name-tag and combat-visual deviations described in [AGENTS.md](AGENTS.md).
 
 See [actor animation clocks](docs/reference/actor-animation-clocks.md), [projectile
-rendering](docs/projectile-rendering.md) and [presentation
+rendering](docs/projectile-rendering.md), [spawn-egg
+icons](docs/reference/retail-villager-eggs.md) and [presentation
 ownership](docs/architecture/client-presentation.md).
 
 ## Phase 5 — Interaction, inventory and UI
@@ -791,8 +783,6 @@ ownership](docs/architecture/client-presentation.md).
 Implemented: [chat, HUD and scoreboard state](crates/ui/src/lib.rs), [UI runtime and server
 forms](crates/client-ui/src/ui_runtime.rs), [inventory prediction and
 crafting](crates/inventory/src/lib.rs), and [menus and settings](crates/client-shell/src/menu.rs).
-The boxes track full acceptance across these existing features; they are not a list of missing
-screens or systems.
 
 Inventory sessions:
 
@@ -1155,13 +1145,10 @@ content is owned by the API repository.
 
 ## Phase 7 — Local worlds
 
-All player local worlds use BDS, including Infinite and Flat terrain. Creation and import refuse
-unsupported runtimes; there is no bundled Dragonfly fallback. Existing Dragonfly saves stay listed
-with an explicit conversion-required error and no automatic file changes. Android export and
-conversion remain unavailable. The checkout-only server, `cinnabarext`, Dragonfly extension example,
-Experience runtime and `cinnabar-cxb` remain developer tools. Qualify creation, offline play,
-reload, import, persistence and hosting/session teardown across supported platforms; the accepted
-local-world scope does not establish full vanilla world-generation parity.
+All player local worlds use BDS; see [local worlds](docs/local-worlds.md). Existing Dragonfly saves
+stay listed but cannot be opened or converted, and Android export remains unavailable. Qualify
+creation, offline play, reload, import, persistence and hosting/session teardown across supported
+platforms; the accepted local-world scope does not establish full vanilla world-generation parity.
 
 - World options persist through generated server properties, level data and live console commands.
   Console write success does not confirm the server applied the player mode; live acceptance and
@@ -1179,8 +1166,6 @@ local-world scope does not establish full vanilla world-generation parity.
   APK and physical-phone retesting remain open.
 - Full APK and physical-phone lifecycle acceptance, battery cost, startup profiling and the
   ten-second join target remain open.
-
-See [local worlds](docs/local-worlds.md).
 
 ## Phase 8 — Audio, polish and packaging
 
@@ -1401,9 +1386,8 @@ Touch, controller and text input:
   and ChromeOS acceptance with USB and Bluetooth devices, uncaptured mouse use in menus, and
   touchpad and stylus classification.
 
-iOS (`docs/ios.md`): on an iPhone 18 Pro Max (iOS 27) the IPA launches full screen, renders with
-Metal, signs in and joins servers, including a Java shader pack; servers that send large packs need
-the increased-memory-limit capability.
+iOS ([`docs/ios.md`](docs/ios.md)): menus, sign-in, joining servers and a Java shader pack work on
+an iPhone 18 Pro Max (iOS 27).
 
 - The 120 Hz display link, Game Mode and opening the device-code page have no device evidence yet.
   Safe-area insets are not applied, so the Dynamic Island can cover HUD edges, and there is no
@@ -1437,8 +1421,7 @@ Mod host and server experiences:
   gates. Live input qualification remains open. Wheel observations and chord reservations:
   physical-device and multi-platform acceptance remain incomplete.
 - Action filtering, click caps, local weather overrides, actor reach requests and crosshair mining
-  holds: populated-world interaction and rendering acceptance remain incomplete. Reach requests
-  preserve attack eligibility, obstruction checks and ordinary block reach.
+  holds: populated-world interaction and rendering acceptance remain incomplete.
 - Client-part drawing: hardware frame-cost qualification of block grids and mesh clips, and hardware
   performance qualification of the headless-captured planet / star-cube rendering, remain
   incomplete.
@@ -1454,8 +1437,6 @@ Mod host and server experiences:
   `meshing/overlays` measures about 0.8 µs per overlay on mesh workers. Headless captures of
   overlays on the developer client and vanilla-client confirmation that the unknown block entity and
   hidden palette entries leave the host drawn alone remain outstanding.
-- The local server's Dragonfly fork (`cinnabar-mc/dragonfly`, pinned in `tools/localserver/go.mod`)
-  salts colliding custom block hashes and sends clients the salted states.
 - Server policy can stop personal mods by stable ID, list modules to turn off and stop native
   freelook; it never changes settings, grants or bindings. The client does not show the policy or
   its reason to the player; the official mod's use of the lists, an author command that embeds a mod
@@ -1486,8 +1467,6 @@ Mod presentation:
 - Dimension transfers retain guest memory and HUD surfaces: fresh live transfer acceptance remains
   pending.
 - Server-day HUD rows: executed checks and populated-world acceptance remain pending.
-- Personal HUD editing belongs to the first-party mod. The host layout editor serves only the
-  built-in touch controls; mods draw their own artwork and build their own editors.
 
 Enhanced rendering remains restricted until its GPU faults and freezes are resolved. Diagnostics or
 bounded fixtures do not establish safe general gameplay use. Its MSAA nametag composite blends
@@ -1539,11 +1518,9 @@ Off. `shaderpack` translates packs and the render host runs Iris's frame.
   open-sky light rather than each column's light.
 - In-game acceptance across packs and platforms remains incomplete; Metal is unverified.
 
-`registryc --kind java-mapping` generates `crates/assets/data/java-mapping-v2259.bin` from the
-GeyserMC data pinned in `assets/geyser-mappings-source.json`. States Geyser never produces take the
-closest same-block state and are flagged approximate; Bedrock-only biomes and blocks stay unmapped.
-The mapping has no texture names, so the provisional PBR texture-name table waits for a
-model-derived source.
+In the Java mapping, states Geyser never produces take the closest same-block state and are flagged
+approximate; Bedrock-only biomes and blocks stay unmapped. It has no texture names, so the
+provisional PBR texture-name table waits for a model-derived source.
 
 Runtime pack compatibility still includes custom texture inheritance/tints, authored geometry and
 block/item component behavior beyond the currently supported cases.
