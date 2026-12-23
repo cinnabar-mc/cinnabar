@@ -42,6 +42,15 @@ fn grid(level: u8, column: impl Fn(ColumnPos) -> Option<SurfaceColumn>) -> TileG
     TileGrid::build(tile(level), &columns)
 }
 
+/// The tile at the origin with nothing known around it, so its edges have no sides. Beside a
+/// known column they do wherever a coarser level drops a thin run.
+fn lone_grid(level: u8, column: &SurfaceColumn) -> TileGrid {
+    let inside = 0..tile(level).width_blocks() / COLUMN_SIDE as i32;
+    grid(level, |pos| {
+        (inside.contains(&pos.x) && inside.contains(&pos.z)).then(|| column.clone())
+    })
+}
+
 fn quads(mesh: &TileMesh) -> Vec<FarQuad> {
     mesh.quads.iter().copied().map(FarQuad::unpack).collect()
 }
@@ -118,7 +127,7 @@ fn bridges_span_open_air() {
     });
     let palette = SurfacePalette::default();
     let column = SurfaceResolver::new(&palette).column(&summary);
-    let quads = quads(&mesh_tile(&grid(0, |_| Some(column.clone()))));
+    let quads = quads(&mesh_tile(&lone_grid(0, &column)));
     let (cells, decked) = ((TILE_CELLS * TILE_CELLS) as u32, 16 * 16 * 3);
     assert_eq!(area(&quads, FACE_UP, 82), decked);
     assert_eq!(area(&quads, FACE_DOWN, 80), decked);
@@ -194,7 +203,7 @@ fn canopies_stand_on_their_trunks_alone() {
     assert_eq!(area(&quads, FACE_UP, 71), 25);
     assert_eq!(area(&quads, FACE_DOWN, 68), 24, "all but the trunk");
     assert_eq!(area(&quads, FACE_UP, 64), 64 * 64 - 1);
-    let (trunk, canopy): (Vec<_>, Vec<_>) = quads
+    let (trunk, canopy): (Vec<&FarQuad>, Vec<&FarQuad>) = quads
         .iter()
         .filter(|quad| is_side(quad))
         .partition(|quad| quad.bottom < 68);
@@ -408,7 +417,7 @@ fn layers_cost_a_bounded_number_of_quads() {
         })
     });
     for level in 0..3 {
-        let mesh = mesh_tile(&grid(level, |_| Some(layered.clone())));
+        let mesh = mesh_tile(&lone_grid(level, &layered));
         let squares = if level == 0 { 16 } else { 1 };
         assert_eq!(
             mesh.quads.len(),
