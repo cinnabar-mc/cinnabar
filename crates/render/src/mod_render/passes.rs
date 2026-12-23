@@ -413,7 +413,10 @@ fn prepare(
             {
                 // Without a resolve the pass binds its placeholder depth instead.
                 let source = crate::scene_sampling::view_depth(depth).id();
-                match failed.attempt(entity, source, || ResolvedDepth::new(&device, depth, stage)) {
+                let previous = gpu.resolved_depth.get(&entity);
+                match failed.attempt(entity, source, || {
+                    ResolvedDepth::new(&device, depth, stage, previous)
+                }) {
                     Some(resolved) => gpu.resolved_depth.insert(entity, resolved),
                     None => gpu.resolved_depth.remove(&entity),
                 };

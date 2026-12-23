@@ -3,7 +3,7 @@ use crate::scene_target::SceneTarget;
 use bevy::{
     prelude::*,
     render::{
-        render_resource::{Texture, TextureView},
+        render_resource::{Extent3d, Texture, TextureFormat, TextureView},
         renderer::{RenderContext, RenderDevice},
         view::ViewTarget,
     },
@@ -19,20 +19,24 @@ pub(crate) struct HandLayer {
 }
 
 impl HandLayer {
-    /// Retains the composite pipeline and binding until the viewport format or extent changes.
+    /// Keeps `previous`'s compiled composite pipeline unless the format changed.
     /// `None` when the device is out of memory.
-    pub(crate) fn new(device: &RenderDevice, target: &ViewTarget) -> Option<Self> {
-        let size = target.main_texture().size();
+    pub(crate) fn new(
+        device: &RenderDevice,
+        size: Extent3d,
+        format: TextureFormat,
+        previous: Option<&Self>,
+    ) -> Option<Self> {
         let bytes = u64::from(size.width) * u64::from(size.height) * 8;
         let texture =
             crate::gpu_allocation::checked(device, "enhanced resolved hand", bytes, || {
                 device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("enhanced resolved hand"),
-                    size: target.main_texture().size(),
+                    size,
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: target.main_texture_format(),
+                    format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING
                         | wgpu::TextureUsages::COPY_DST,
@@ -40,44 +44,22 @@ impl HandLayer {
                 })
             })?;
         let view = texture.create_view(&Default::default());
-        let gpu = device.wgpu_device();
-        let shader = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("enhanced hand composite"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("hand_layer.wgsl").into()),
-        });
-        let pipeline = gpu.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("enhanced hand composite"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vertex"),
-                compilation_options: default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fragment"),
-                compilation_options: default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: texture.format(),
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: default(),
-            depth_stencil: None,
-            multisample: default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        let binding = gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("enhanced hand composite input"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            }],
-        });
+        let pipeline = previous
+            .filter(|previous| previous.texture.format() == format)
+            .map_or_else(
+                || composite_pipeline(device, format),
+                |previous| previous.pipeline.clone(),
+            );
+        let binding = device
+            .wgpu_device()
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("enhanced hand composite input"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                }],
+            });
         Some(Self {
             texture,
             view,
@@ -87,10 +69,43 @@ impl HandLayer {
     }
 
     /// A stable viewport needs no new attachment or bind group.
-    pub(crate) fn matches(&self, target: &ViewTarget) -> bool {
-        self.texture.size() == target.main_texture().size()
-            && self.texture.format() == target.main_texture_format()
+    pub(crate) fn matches(&self, size: Extent3d, format: TextureFormat) -> bool {
+        self.texture.size() == size && self.texture.format() == format
     }
+}
+
+/// Compiles the premultiplied composite for a single-sample target of `format`.
+fn composite_pipeline(device: &RenderDevice, format: TextureFormat) -> wgpu::RenderPipeline {
+    let gpu = device.wgpu_device();
+    let shader = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("enhanced hand composite"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("hand_layer.wgsl").into()),
+    });
+    gpu.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("enhanced hand composite"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vertex"),
+            compilation_options: default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fragment"),
+            compilation_options: default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: default(),
+        depth_stencil: None,
+        multisample: default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// Starts a transparent hand layer in the same attachment after the world has been resolved.
@@ -190,6 +205,36 @@ pub(crate) fn enhanced_hand_composite(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A resize must not recompile the composite; a format change must.
+    #[test]
+    fn resized_hand_layers_keep_their_pipeline_until_the_format_changes() {
+        let (app, _) = crate::queue_review_support::app();
+        let device = app.world().resource::<RenderDevice>();
+        let format = TextureFormat::Rgba16Float;
+        let extent = |width, height| Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let first = HandLayer::new(device, extent(2, 2), format, None).unwrap();
+        assert!(!first.matches(extent(4, 3), format));
+
+        let resized = HandLayer::new(device, extent(4, 3), format, Some(&first)).unwrap();
+        assert!(resized.matches(extent(4, 3), format));
+        assert_eq!(resized.pipeline, first.pipeline);
+        assert_ne!(resized.texture.id(), first.texture.id());
+        assert_ne!(resized.view.id(), first.view.id());
+        assert_ne!(resized.binding, first.binding);
+
+        let changed = TextureFormat::Rgba8UnormSrgb;
+        assert!(!resized.matches(extent(4, 3), changed));
+        let reformatted = HandLayer::new(device, extent(4, 3), changed, Some(&resized)).unwrap();
+        assert!(reformatted.matches(extent(4, 3), changed));
+        assert_ne!(reformatted.pipeline, resized.pipeline);
+    }
+
     #[test]
     fn hand_layer_shader_validates() {
         let module = naga::front::wgsl::parse_str(include_str!("hand_layer.wgsl")).unwrap();
