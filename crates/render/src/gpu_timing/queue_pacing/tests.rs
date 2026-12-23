@@ -53,7 +53,7 @@ fn a_settled_frame_is_placed_on_the_cpu_clock_once() {
 #[cfg(not(target_os = "macos"))]
 fn a_readback_keeps_the_paced_frame_that_recorded_it() {
     use crate::{
-        gpu_timing::{tests::complete_readback, timed},
+        gpu_timing::{SLOTS, tests::complete_readback, timed},
         render_test_support::record,
     };
     let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);
@@ -103,6 +103,12 @@ fn a_readback_keeps_the_paced_frame_that_recorded_it() {
                 .skip(1)
                 .all(|slot| slot.paced_frame.is_none())
         );
+        // Slots are claimed in turn, so the ring comes back round to the decoded one.
+        for frame in 3..SLOTS as u64 + 2 {
+            timestamps.begin(frame, |_, _, _| unreachable!("nothing else was read back"));
+        }
+        assert_eq!(timestamps.frame.slot.load(Ordering::Acquire), 0);
+        assert_eq!(timestamps.slots[0].paced_frame, None, "stale label");
     }
 }
 
