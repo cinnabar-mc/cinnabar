@@ -304,6 +304,7 @@ struct Caches {
     equipment: Option<EquipmentRuntime>,
     cape_reach: f32,
     remote_hats: Vec<RemoteHat>,
+    remote_emotes: Vec<RemoteEmote>,
     poses: PoseConversions,
     java_poses: java::PoseScratch,
     native_pose: hand::NativePoseCache,
@@ -341,6 +342,7 @@ impl Caches {
         let mut geometries = Vec::new();
         let input = ActorFrameInput {
             remote_hats: self.remote_hats.clone(),
+            remote_emotes: self.remote_emotes.clone(),
             ..input()
         };
         let sampled = bodies::sample(

@@ -101,6 +101,24 @@ fn attachable(
     Arc<assets::RuntimeEntityAssets>,
     Arc<assets::RuntimeEquipmentCatalog>,
 ) {
+    attachable_with_material(identifier, bone, width, None)
+}
+
+/// [`attachable`] drawn with a pack material of the given fields instead of the stock armor one.
+fn attachable_with_material(
+    identifier: &str,
+    bone: &str,
+    width: i32,
+    fields: Option<serde_json::Value>,
+) -> (
+    Arc<assets::RuntimeEntityAssets>,
+    Arc<assets::RuntimeEquipmentCatalog>,
+) {
+    let material = if fields.is_some() {
+        "worn_fixture"
+    } else {
+        "armor"
+    };
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(16, 16, image::Rgba([180, 80, 20, 255]))
         .write_to(&mut png, image::ImageFormat::Png)
@@ -110,12 +128,12 @@ fn attachable(
     } else {
         "geometry.worn_fixture"
     };
-    let files: Vec<(Box<str>, Vec<u8>)> = vec![
+    let mut files: Vec<(Box<str>, Vec<u8>)> = vec![
         (
             "attachables/fixture.json".into(),
             serde_json::to_vec(&serde_json::json!({
                 "format_version": "1.10.0", "minecraft:attachable": {"description": {
-                    "identifier": identifier, "materials": {"default": "armor"},
+                    "identifier": identifier, "materials": {"default": material},
                     "textures": {"default": "textures/worn"},
                     "geometry": {"default": geometry},
                     "render_controllers": ["controller.render.worn"]
@@ -147,6 +165,15 @@ fn attachable(
         ),
         ("textures/worn.png".into(), png.into_inner()),
     ];
+    if let Some(fields) = fields {
+        files.push((
+            "materials/worn.material".into(),
+            serde_json::to_vec(&serde_json::json!({"materials": {
+                "version": "1.0.0", "worn_fixture:entity_alphatest": fields
+            }}))
+            .unwrap(),
+        ));
+    }
     let pack = pack_entity_compiler::compile_actor_pack(files)
         .unwrap()
         .unwrap();
@@ -180,6 +207,20 @@ fn equipment(
         .unwrap(),
     );
     EquipmentRuntime::build(entities, catalog, icons, None, None, Default::default()).0
+}
+
+/// An equipment runtime whose server pack holds only `definition`.
+fn pack_equipment(
+    (entities, catalog): (
+        Arc<assets::RuntimeEntityAssets>,
+        Arc<assets::RuntimeEquipmentCatalog>,
+    ),
+) -> EquipmentRuntime {
+    let mut runtime = equipment(None);
+    let (_, locations) = ActorArtworkPages::default()
+        .with_equipment_rasters(&EquipmentRuntime::pack_rasters(&catalog));
+    runtime.set_pack_layer(Some((entities, Some(catalog), locations)));
+    runtime
 }
 
 /// Whether production sampling still draws the player from behind `wall`.
@@ -317,13 +358,8 @@ fn models_of_unknown_extent_keep_the_player_drawn_behind_any_wall() {
     // A server pack's held model is posed by its own animations.
     let (mut stream, artwork) = world(skin(1, false));
     hold_sword(&mut stream);
-    let mut runtime = equipment(None);
-    let (entities, catalog) = attachable(SWORD, "rightitem", 8);
-    let (_, locations) = ActorArtworkPages::default()
-        .with_equipment_rasters(&EquipmentRuntime::pack_rasters(&catalog));
-    runtime.set_pack_layer(Some((entities, Some(catalog), locations)));
     let mut caches = Caches {
-        equipment: Some(runtime),
+        equipment: Some(pack_equipment(attachable(SWORD, "rightitem", 8))),
         ..Default::default()
     };
     assert!(drawn(&mut caches, &stream, &artwork, wide_wall));
@@ -336,6 +372,183 @@ fn models_of_unknown_extent_keep_the_player_drawn_behind_any_wall() {
         ..Default::default()
     };
     assert!(drawn(&mut caches, &stream, &artwork, wide_wall));
+}
+
+/// Pack armor that ignores terrain depth stays visible through any wall.
+#[test]
+fn see_through_pack_armor_keeps_its_player_drawn_behind_any_wall() {
+    let (mut stream, artwork) = world(skin(1, false));
+    wear(&mut stream, CHESTPLATE);
+    for (fields, see_through) in [
+        (serde_json::json!({"depthFunc": "LessEqual"}), false),
+        (serde_json::json!({"depthFunc": "Always"}), true),
+        (serde_json::json!({"+states": ["DisableDepthTest"]}), true),
+    ] {
+        let armor = attachable_with_material(CHESTPLATE, "body", 8, Some(fields.clone()));
+        let mut caches = Caches {
+            equipment: Some(pack_equipment(armor)),
+            ..Default::default()
+        };
+        // The second frame reads the cached measurement.
+        for _ in 0..2 {
+            assert_eq!(
+                drawn(&mut caches, &stream, &artwork, wide_wall),
+                see_through,
+                "{fields}"
+            );
+        }
+    }
+}
+
+/// Flames extend past the body's measured box.
+#[test]
+fn a_burning_player_stays_drawn_behind_any_wall() {
+    let (mut stream, artwork) = world(skin(1, false));
+    let mut caches = Caches::default();
+    assert!(!drawn(&mut caches, &stream, &artwork, wide_wall));
+    stream
+        .submit(
+            3,
+            WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                dimension: 0,
+                runtime_id: 1,
+                metadata: Arc::from([protocol::ActorMetadata {
+                    key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                    value: protocol::ActorMetadataValue::Flags(
+                        1 << protocol_ids::ActorFlag::OnFire.wire_value(),
+                    ),
+                }]),
+                properties: Arc::from([]),
+                tick: 0,
+            })),
+        )
+        .unwrap();
+    assert!(drawn(&mut caches, &stream, &artwork, wide_wall));
+}
+
+/// An emote can move the body anywhere; one left by an earlier spawn must not count.
+#[test]
+fn an_emoting_player_stays_drawn_behind_any_wall() {
+    let (stream, artwork) = world(skin(1, false));
+    let spawn_revision = stream.authority().actor(1).unwrap().spawn_revision;
+    for (spawn_revision, emoting) in [(spawn_revision + 1, false), (spawn_revision, true)] {
+        let mut caches = Caches {
+            remote_emotes: vec![RemoteEmote {
+                runtime_id: 1,
+                spawn_revision,
+                emote: cosmetics::test_support::playback_emote(),
+                elapsed: 0.1,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(drawn(&mut caches, &stream, &artwork, wide_wall), emoting);
+    }
+}
+
+/// The line starts at its owner's hand, so only the owner's body must stay.
+#[test]
+fn a_player_with_a_cast_line_stays_drawn_behind_any_wall() {
+    for (owner, cast) in [(99, false), (1, true)] {
+        let (mut stream, artwork) = world(skin(1, false));
+        // Behind the camera, so the hook itself never counts as a drawn body.
+        let mut hook = spawn(
+            3,
+            ActorKind::Entity {
+                identifier: "minecraft:fishing_hook".into(),
+            },
+            [0.0, 0.0, 20.0],
+        );
+        hook.metadata = Arc::from([protocol::ActorMetadata {
+            key: protocol_ids::ActorDataKey::Owner.wire_value(),
+            value: protocol::ActorMetadataValue::Long(owner),
+        }]);
+        stream
+            .submit(3, WorldEvent::Actor(ActorEvent::Spawn(hook)))
+            .unwrap();
+        assert_eq!(
+            drawn(&mut Caches::default(), &stream, &artwork, wide_wall),
+            cast
+        );
+    }
+}
+
+/// A shader pack's shadow map draws hidden bodies too, so the frame must ignore terrain occlusion.
+#[test]
+fn a_shader_pack_camera_keeps_occluded_players() {
+    use bevy::ecs::system::SystemState;
+    use bevy::prelude::{PerspectiveProjection, Projection, Time, Transform, World};
+    use bevy::time::Real;
+
+    for shader_pack in [false, true] {
+        let (mut stream, artwork) = world(skin(1, false));
+        let (entities, _) = catalog(None, true, "Geometry.default");
+        let mut world = World::new();
+        let mut time = Time::<Real>::default();
+        time.advance_by(simulation_clock::TICK_DURATION);
+        world.insert_resource(time);
+        world.insert_resource(render_scene::ActorArtworkResource(artwork));
+        world.insert_resource(
+            render_scene::ActorRenderScene::with_runtime_entity_assets(&entities).unwrap(),
+        );
+        world.insert_resource(HandRigBuilder::from_runtime_assets(&entities).unwrap());
+        world.init_resource::<ActorFrameState>();
+        world.init_resource::<PreparedActorPublication>();
+        world.init_resource::<ActorFramePartialTick>();
+        world.init_resource::<render_scene::HandRigScene>();
+        world.init_resource::<crate::local_player::LocalAvatarPresentation>();
+        world.init_resource::<crate::local_player::LocalAvatarVisibilityCarrier>();
+        world.init_resource::<crate::camera::CameraSettingsAuthority>();
+        world.init_resource::<crate::local_player::LocalViewPose>();
+        let camera = world
+            .spawn((
+                Transform::from_translation(Vec3::Y),
+                Projection::Perspective(PerspectiveProjection::default()),
+                crate::camera::FlyCamera::default(),
+            ))
+            .id();
+        if shader_pack {
+            world
+                .entity_mut(camera)
+                .insert(render_scene::shaderpack::ShaderPackRendering);
+        }
+        let mut params = SystemState::<ActorFramePublication>::new(&mut world);
+        let mut prepared_artwork = None;
+        advance_actor_frame(
+            ActorWorld {
+                stream: Some(&mut stream),
+                collisions: None,
+                entity_assets: Some(&entities),
+                pack_entities: None,
+                session_items: None,
+                prepared_actor_artwork: &mut prepared_artwork,
+            },
+            input(),
+            |_| {},
+            |_, _| (None, None),
+            params.get_mut(&mut world).unwrap(),
+        );
+        prepare_actor_render_frame(
+            ActorWorld {
+                stream: Some(&mut stream),
+                collisions: None,
+                entity_assets: Some(&entities),
+                pack_entities: None,
+                session_items: None,
+                prepared_actor_artwork: &mut prepared_artwork,
+            },
+            None,
+            |_, _, _, _| true,
+            None,
+            params.get_mut(&mut world).unwrap(),
+        );
+        let drawn = world
+            .resource::<PreparedActorPublication>()
+            .submissions()
+            .unwrap()
+            .iter()
+            .any(|body| body.input.identity.runtime_id == 1);
+        assert_eq!(drawn, shader_pack);
+    }
 }
 
 /// The persona fixture with its base or animated-face visibility box removed.

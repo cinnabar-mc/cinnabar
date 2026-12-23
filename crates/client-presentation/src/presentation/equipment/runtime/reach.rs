@@ -15,8 +15,9 @@ const BUILT_IN_WING_REACH: f32 = 2.5;
 /// The cube a block without its own model is held as.
 const BLOCK_BOUNDS: [[f32; 3]; 2] = [[-0.5; 3], [0.5; 3]];
 
-/// Each drawn bone of an item's worn models with how far its vertices sit from its pivot.
-pub(super) type BoneReaches = Arc<[(Box<str>, f32)]>;
+/// Each drawn bone of an item's worn models with how far its vertices sit from its pivot. `None`
+/// when terrain cannot hide the item, whatever its size.
+pub(super) type BoneReaches = Option<Arc<[(Box<str>, f32)]>>;
 
 /// How far any vertex sits from the bone that carries it.
 pub(super) fn mesh_reach(geometry: &ActorRigGeometry) -> f32 {
@@ -165,13 +166,16 @@ impl EquipmentRuntime {
     /// own controller, so its place is unknown here.
     fn armor_reach(&mut self, identifier: &str, bones: &[Box<str>]) -> f32 {
         let measured = match self.worn_reaches.get(identifier) {
-            Some(measured) => Arc::clone(measured),
+            Some(measured) => measured.clone(),
             None => {
                 let measured = self.measure_armor(identifier);
                 self.worn_reaches
-                    .insert(identifier.into(), Arc::clone(&measured));
+                    .insert(identifier.into(), measured.clone());
                 measured
             }
+        };
+        let Some(measured) = measured else {
+            return f32::INFINITY;
         };
         measured
             .iter()
@@ -192,6 +196,14 @@ impl EquipmentRuntime {
             && let Some(catalog) = &pack.catalog
         {
             for binding in catalog.bindings_for(identifier) {
+                // Only pack armor draws with its authored depth test.
+                if pack
+                    .assets
+                    .attachable_rig_binding(binding.attachable_identifier())
+                    .is_some_and(|rig| pack.assets.may_draw_behind_terrain(rig))
+                {
+                    return None;
+                }
                 models.extend(model_names(&pack.assets, binding).map(|name| (true, name)));
             }
         }
@@ -242,7 +254,7 @@ impl EquipmentRuntime {
                 }
             }
         }
-        reaches.into_iter().collect()
+        Some(reaches.into_iter().collect())
     }
 
     /// The box holding every block model `item` can be held as; `None` for a plain item.
