@@ -386,7 +386,7 @@ impl WorldStream {
             in_flight_mesh_jobs: self.mesh.mesh_jobs.in_flight.len(),
             pending_light_jobs: self.lighting.jobs.pending.len(),
             in_flight_light_jobs: self.lighting.jobs.in_flight.len(),
-            terminal_light_failures: self.lighting.failures.len(),
+            terminal_light_failures: usize::from(self.lighting.failed_section.is_some()),
             admitted_world_events: self.order.admitted_count(),
             admitted_heavy_events: self.order.heavy_count(),
             committed_audio_events: self.authority.committed_audio_count(),

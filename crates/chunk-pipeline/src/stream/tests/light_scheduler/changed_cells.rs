@@ -48,7 +48,7 @@ fn relight_one(stream: &mut WorldStream, key: SubChunkKey, context: &str) -> boo
 
 /// Whether open sky reaches some but not all of the section.
 fn has_partial_direct_sky(stream: &WorldStream, key: SubChunkKey) -> bool {
-    let direct = &stream.lighting.direct_sky[&key];
+    let direct = stream.lighting.sections.sky(key);
     matches!(direct.mask.as_ref(), DirectSkyMask::Packed(_))
 }
 

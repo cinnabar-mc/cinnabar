@@ -71,7 +71,7 @@ fn limited_empty_column_propagates_direct_sky_into_the_mesh_light_sidecar() {
             .get(LightChannel::Sky, 0, 0, 0),
         Some(15)
     );
-    assert!(stream.lighting.direct_sky[&bottom].mask.get(0, 0, 0));
+    assert!(stream.lighting.sections.sky(bottom).mask.get(0, 0, 0));
     let halo = stream
         .mesh_light_halo(bottom)
         .expect("settled implicit air exposes a current mesh-light sidecar");
@@ -96,7 +96,7 @@ fn nether_and_end_never_seed_sky() {
                 .get(LightChannel::Sky, 0, 15, 0),
             Some(0)
         );
-        assert!(!stream.lighting.direct_sky[&key].mask.get(0, 15, 0));
+        assert!(!stream.lighting.sections.sky(key).mask.get(0, 15, 0));
     }
 }
 
@@ -144,6 +144,6 @@ fn mixed_vertical_batches_propagate_emission_into_air_above() {
             Some(expected_sky),
             "dimension {dimension}"
         );
-        assert!(stream.lighting.waiters.is_empty());
+        assert!(stream.lighting.waiters.inputs().is_empty());
     }
 }

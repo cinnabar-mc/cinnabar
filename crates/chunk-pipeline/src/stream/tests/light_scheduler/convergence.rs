@@ -27,7 +27,7 @@ fn adjacent_light_jobs_converge_from_either_camera_priority() {
         );
         assert!(stream.light_is_current(emitter));
         assert!(stream.light_is_current(air));
-        assert!(stream.lighting.waiters.is_empty());
+        assert!(stream.lighting.waiters.inputs().is_empty());
     }
 }
 
@@ -67,7 +67,7 @@ fn mutually_dependent_lit_air_regions_converge() {
     for key in std::iter::once(emitter).chain(air) {
         assert!(stream.light_is_current(key));
     }
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn staggered_emitter_region_converges_to_exact_light() {
     assert_eq!(stream.stats().stale_light_jobs, 0);
     assert!(stream.lighting.jobs.pending.is_empty());
     assert!(stream.lighting.jobs.in_flight.is_empty());
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
     for key in keys {
         assert!(stream.light_is_current(key));
         for x in 0_u8..16 {
@@ -154,15 +154,7 @@ fn staggered_emitter_region_converges_to_exact_light() {
                         Some(0),
                         "wrong sky light at {position:?}"
                     );
-                    assert!(
-                        !stream
-                            .lighting
-                            .direct_sky
-                            .get(&key)
-                            .unwrap()
-                            .mask
-                            .get(x, y, z)
-                    );
+                    assert!(!stream.lighting.sections.sky(key).mask.get(x, y, z));
                 }
             }
         }

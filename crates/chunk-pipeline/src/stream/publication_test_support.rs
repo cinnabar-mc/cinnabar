@@ -50,22 +50,16 @@ impl WorldStream {
         let block_generation = self.lighting.next_block_generation;
         let light_revision = block_generation.wrapping_add(10_000);
         self.lighting
-            .block_generations
-            .insert(key, block_generation);
+            .sections
+            .set_block_generation(key, block_generation);
         self.lighting.store.insert_resident(
             key,
             SubChunkLight::uniform(0, 15, light_revision)
                 .expect("fixture light channels are bounded"),
         );
-        self.lighting.ownership.insert(
+        self.lighting.sections.record_solve(
             key,
-            LightOwnership {
-                block_generation,
-                light_revision,
-            },
-        );
-        self.lighting.direct_sky.insert(
-            key,
+            block_generation,
             StoredDirectSky {
                 light_revision,
                 mask: Arc::new(DirectSkyMask::Uniform(true)),

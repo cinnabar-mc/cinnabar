@@ -7,14 +7,25 @@ use crate::{
 use client_world::CommittedControlEvent;
 use protocol::Packet;
 
+/// Where the local player's respawn handshake stands.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum RespawnPhase {
+    /// No respawn is in progress.
+    #[default]
+    Settled,
+    /// A committed death or searching respawn waits for its ready control.
+    Searching,
+    /// A ready control applied; the server is still owed this actor's completion.
+    Completing { actor: u64 },
+}
+
 /// Holds the local player's input from death until the server hears it has respawned.
 #[derive(Debug, Default)]
 pub struct RespawnLifecycle {
     session: Option<u64>,
     last_sequence: Option<u64>,
     pending_control_sequence: Option<u64>,
-    searching: bool,
-    completion_actor: Option<u64>,
+    phase: RespawnPhase,
 }
 
 impl RespawnLifecycle {
@@ -31,14 +42,13 @@ impl RespawnLifecycle {
     /// Whether a committed death or searching respawn still waits for its ready phase.
     #[must_use]
     pub const fn awaiting_respawn(&self) -> bool {
-        self.searching
+        matches!(self.phase, RespawnPhase::Searching)
     }
 
     /// Input remains withheld until the native completion precedes it in the queue.
     #[must_use]
     pub fn input_held(&self) -> bool {
-        self.searching
-            || self.completion_actor.is_some()
+        self.phase != RespawnPhase::Settled
             || self
                 .pending_control_sequence
                 .is_some_and(|pending| self.last_sequence.is_none_or(|consumed| consumed < pending))
@@ -97,8 +107,7 @@ impl RespawnLifecycle {
         if let Some(item_use) = item_use {
             item_use.cancel_for_respawn();
         }
-        self.searching = false;
-        self.completion_actor = Some(local_actor);
+        self.phase = RespawnPhase::Completing { actor: local_actor };
         false
     }
 
@@ -109,14 +118,13 @@ impl RespawnLifecycle {
         physics: &mut LocalPhysicsController,
         item_use: Option<&mut ItemUseRuntime>,
     ) {
-        if !self.searching {
+        if self.phase != RespawnPhase::Searching {
             movement.begin_respawn_search(physics);
             if let Some(item_use) = item_use {
                 item_use.cancel_for_respawn();
             }
         }
-        self.searching = true;
-        self.completion_actor = None;
+        self.phase = RespawnPhase::Searching;
     }
 
     /// Sends the completion a ready control owes; a refused packet leaves it owed.
@@ -124,9 +132,9 @@ impl RespawnLifecycle {
         &mut self,
         send: impl FnOnce(Packet) -> Result<(), E>,
     ) -> Result<(), E> {
-        if let Some(actor) = self.completion_actor {
+        if let RespawnPhase::Completing { actor } = self.phase {
             send(protocol::respawn_ready_packet(actor))?;
-            self.completion_actor = None;
+            self.phase = RespawnPhase::Settled;
         }
         Ok(())
     }

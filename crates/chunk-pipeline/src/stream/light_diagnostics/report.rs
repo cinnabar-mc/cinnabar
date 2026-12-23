@@ -39,13 +39,13 @@ impl WorldStream {
             self.describe_block(&mut out, key, local, &ids);
             let stored = self.solved_light_at(position.map(|v| v as f32));
             let current = self.light_is_current(key);
-            let direct = self.lighting.direct_sky.get(&key);
+            let direct = self.lighting.sections.direct_sky(key);
             let _ = write!(
                 out,
                 " stored_block_sky={stored:?} solved_block_sky={:?} solve_current={current} light_generation={:?} block_generation={:?} direct_generation={:?} direct_sky={:?} pending={} in_flight={}; ",
                 stored.filter(|_| current),
                 self.lighting.store.light(key).map(|l| l.generation()),
-                self.lighting.block_generations.get(&key),
+                self.lighting.sections.block_generation(key),
                 direct.map(|d| d.light_revision),
                 direct.map(|d| d.mask.get(local[0], local[1], local[2])),
                 self.lighting.jobs.pending.contains_key(&key),

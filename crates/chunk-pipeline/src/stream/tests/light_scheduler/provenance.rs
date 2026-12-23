@@ -12,13 +12,18 @@ fn unchanged_packed_light_completion_advances_only_block_ownership() {
     stream.mark_changed(key, Instant::now());
     complete_one_light(&mut stream, [8.0; 3]);
     let original_light = Arc::clone(stream.lighting.store.light(key).unwrap());
-    let original_direct = Arc::clone(&stream.lighting.direct_sky[&key].mask);
-    let original_light_revision = stream.lighting.ownership[&key].light_revision;
+    let original_direct = Arc::clone(&stream.lighting.sections.sky(key).mask);
+    let original_light_revision = stream
+        .lighting
+        .sections
+        .ownership(key)
+        .unwrap()
+        .light_revision;
     assert_eq!(original_light.get(LightChannel::Block, 8, 8, 8), Some(15));
     assert_ne!(original_light.get(LightChannel::Block, 0, 0, 0), Some(15));
 
     stream.mark_light_changed_sources([key]);
-    let replacement_block_generation = stream.lighting.block_generations[&key];
+    let replacement_block_generation = stream.lighting.sections.block_generation(key).unwrap();
     let pending_mesh_before = stream
         .mesh
         .mesh_jobs
@@ -40,11 +45,11 @@ fn unchanged_packed_light_completion_advances_only_block_ownership() {
         &original_light
     ));
     assert!(Arc::ptr_eq(
-        &stream.lighting.direct_sky[&key].mask,
+        &stream.lighting.sections.sky(key).mask,
         &original_direct
     ));
     assert_eq!(
-        stream.lighting.ownership[&key],
+        stream.lighting.sections.ownership(key).unwrap(),
         LightOwnership {
             block_generation: replacement_block_generation,
             light_revision: original_light_revision,
@@ -77,7 +82,7 @@ fn unchanged_completion_rejects_missing_prior_provenance_without_publication() {
     let mut stream = lit_stream(1);
     let key = SubChunkKey::new(1, 0, 0, 0);
     install_current_light(&mut stream, key, 0, 0, false);
-    let original_ownership = stream.lighting.ownership[&key];
+    let original_ownership = stream.lighting.sections.ownership(key).unwrap();
     let completion = synthetic_light_completion(
         &mut stream,
         key,
@@ -86,13 +91,16 @@ fn unchanged_completion_rejects_missing_prior_provenance_without_publication() {
         false,
         [false; 6],
     );
-    stream.lighting.direct_sky.remove(&key);
+    stream.lighting.sections.take_direct_sky(key);
 
     stream.accept_light_completion(completion);
 
     assert_eq!(stream.stats().stale_light_jobs, 1);
     assert_eq!(stream.stats().accepted_light_jobs, 0);
-    assert_eq!(stream.lighting.ownership[&key], original_ownership);
+    assert_eq!(
+        stream.lighting.sections.ownership(key).unwrap(),
+        original_ownership
+    );
     assert!(stream.lighting.revisions.dirty(key).is_some());
 }
 
@@ -106,8 +114,13 @@ fn provenance_only_completion_preserves_sampled_mesh_identity() {
         .unwrap();
     install_current_light(&mut stream, key, 0, 0, false);
     let original_light = Arc::clone(stream.lighting.store.light(key).unwrap());
-    let original_direct = Arc::clone(&stream.lighting.direct_sky[&key].mask);
-    let original_light_revision = stream.lighting.ownership[&key].light_revision;
+    let original_direct = Arc::clone(&stream.lighting.sections.sky(key).mask);
+    let original_light_revision = stream
+        .lighting
+        .sections
+        .ownership(key)
+        .unwrap()
+        .light_revision;
     let mesh_revision = stream.mark_dirty_exact(key, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     let mesh_completion = stream
@@ -131,15 +144,20 @@ fn provenance_only_completion_preserves_sampled_mesh_identity() {
         &original_light
     ));
     assert!(!Arc::ptr_eq(
-        &stream.lighting.direct_sky[&key].mask,
+        &stream.lighting.sections.sky(key).mask,
         &original_direct
     ));
     assert_eq!(
-        stream.lighting.direct_sky[&key].light_revision,
+        stream.lighting.sections.sky(key).light_revision,
         original_light_revision
     );
     assert_eq!(
-        stream.lighting.ownership[&key].light_revision,
+        stream
+            .lighting
+            .sections
+            .ownership(key)
+            .unwrap()
+            .light_revision,
         original_light_revision
     );
     assert_eq!(
@@ -238,8 +256,7 @@ fn stale_light_value_mesh_is_requeued_but_provenance_identity_is_ignored() {
         .mesh_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("provenance-only identity mesh completion");
-    stream.lighting.direct_sky.get_mut(&corner).unwrap().mask =
-        Arc::new(DirectSkyMask::Uniform(false));
+    stream.lighting.sections.direct_sky_mut(corner).mask = Arc::new(DirectSkyMask::Uniform(false));
     stream.accept_mesh_completion(completion);
     assert_eq!(stream.stats().stale_mesh_jobs, 1);
     assert_eq!(stream.take_mesh_changes().len(), 1);
@@ -307,7 +324,7 @@ fn worker_distinguishes_provenance_only_output_from_sampled_light_changes() {
         stream.lighting.store.light(key).unwrap(),
         &original_light
     ));
-    assert!(stream.lighting.direct_sky[&key].mask.get(0, 15, 0));
+    assert!(stream.lighting.sections.sky(key).mask.get(0, 15, 0));
     assert_eq!(stream.stats().provenance_only_light_jobs, 1);
     assert_eq!(stream.stats().light_mesh_invalidations, 0);
 }

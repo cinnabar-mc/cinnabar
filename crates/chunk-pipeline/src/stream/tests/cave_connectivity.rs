@@ -129,7 +129,7 @@ fn inline_zero_storage_is_a_graph_node_until_column_eviction() {
     assert!(stream.authority.terrain().sub_chunk(key).is_none());
     assert!(stream.residency.resident.contains(&key));
     assert!(stream.residency.known_air.contains(&key));
-    assert!(stream.lighting.block_generations.contains_key(&key));
+    assert!(stream.lighting.sections.block_generation(key).is_some());
     assert!(stream.lighting.jobs.pending.contains_key(&key));
     assert_eq!(
         stream.lighting.store.kind(key),

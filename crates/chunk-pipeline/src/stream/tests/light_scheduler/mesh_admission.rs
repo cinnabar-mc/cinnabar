@@ -378,10 +378,7 @@ fn stationary_spawn_light_competes_with_far_propagation_wakeups() {
         install_current_light(&mut stream, key, 0, 0, false);
         stream.mark_light_dirty_exact(key).unwrap();
     }
-    stream
-        .lighting
-        .priority_wakeups
-        .insert(far, stream.lighting.jobs.pending[&far].revision);
+    stream.lighting.wake_pending(far);
     assert_eq!(stream.dispatch_light_jobs(view.position, 1), 1);
     assert!(
         stream.lighting.jobs.in_flight.contains_key(&top),
@@ -493,7 +490,7 @@ fn stationary_spawn_mesh_wakes_when_coalesced_light_becomes_ready() {
 fn stationary_spawn_mesh_wakes_after_unchanged_light_completion() {
     let (mut stream, view, near, revision) = deferred_stationary_spawn_mesh();
     install_current_light(&mut stream, near, 0, 0, false);
-    let direct = stream.lighting.direct_sky[&near].clone();
+    let direct = stream.lighting.sections.sky(near).clone();
     stream.finish_accepted_light_completion(near, 0, &direct, [false; 6], false);
     assert_eq!(stream.mesh.mesh_jobs.pending[&near].revision, revision);
     assert!(stream.mesh.mesh_jobs.scan.is_empty());
@@ -595,7 +592,7 @@ fn stationary_mesh_light_wakeups_preserve_unrelated_backoff() {
             if changed {
                 stream.mark_changed_light_mesh_dependents(near, [false; 6], Instant::now(), false);
             } else {
-                let direct = stream.lighting.direct_sky[&near].clone();
+                let direct = stream.lighting.sections.sky(near).clone();
                 stream.finish_accepted_light_completion(near, 0, &direct, [false; 6], false);
             }
             assert_eq!(stream.mesh.mesh_jobs.pending[&near].revision, revision);
@@ -745,7 +742,7 @@ fn capacity_retry_keeps_a_woken_mesh_after_the_camera_moves() {
 
 /// Commits `light` as `key`'s next light revision without touching its blocks, as a relight does.
 fn relight_in_place(stream: &mut WorldStream, key: SubChunkKey, light: SubChunkLight) {
-    let ownership = stream.lighting.ownership[&key];
+    let ownership = stream.lighting.sections.ownership(key).unwrap();
     let light_revision = ownership.light_revision + 1;
     let light = light.with_generation(light_revision);
     if stream.authority.terrain().sub_chunk(key).is_some() {
@@ -753,19 +750,14 @@ fn relight_in_place(stream: &mut WorldStream, key: SubChunkKey, light: SubChunkL
     } else {
         stream.lighting.store.insert_known_air(key, light);
     }
-    stream.lighting.ownership.insert(
+    stream.lighting.sections.renew_ownership(
         key,
         LightOwnership {
             light_revision,
             ..ownership
         },
     );
-    stream
-        .lighting
-        .direct_sky
-        .get_mut(&key)
-        .expect("installed direct sky")
-        .light_revision = light_revision;
+    stream.lighting.sections.direct_sky_mut(key).light_revision = light_revision;
 }
 
 /// Meshes `center` with lit face neighbour `face`, then relights one cell of `face` before the

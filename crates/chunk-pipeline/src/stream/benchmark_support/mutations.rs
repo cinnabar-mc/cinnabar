@@ -26,20 +26,17 @@ impl MutationBurstFixture {
                 .unwrap();
             initial_sections.insert(key, stream.authority.terrain().sub_chunk(key).unwrap());
             stream.residency.resident.insert(key);
-            stream.lighting.block_generations.insert(key, generation);
+            stream
+                .lighting
+                .sections
+                .set_block_generation(key, generation);
             stream
                 .lighting
                 .store
                 .insert_resident(key, SubChunkLight::uniform(0, 0, generation).unwrap());
-            stream.lighting.ownership.insert(
+            stream.lighting.sections.record_solve(
                 key,
-                LightOwnership {
-                    block_generation: generation,
-                    light_revision: generation,
-                },
-            );
-            stream.lighting.direct_sky.insert(
-                key,
+                generation,
                 StoredDirectSky {
                     light_revision: generation,
                     mask: Arc::new(DirectSkyMask::Uniform(false)),

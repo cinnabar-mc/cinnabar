@@ -91,7 +91,7 @@ fn monotonic_proof_requires_sound_prior_direct_provenance() {
     let source = SubChunkKey::new(1, 0, 0, 0);
     let mut stream = lit_stream(1);
     install_current_light(&mut stream, source, 0, 15, false);
-    stream.lighting.direct_sky.remove(&source);
+    stream.lighting.sections.take_direct_sky(source);
     assert_eq!(
         stream.monotonic_light_faces(
             source,
@@ -102,7 +102,7 @@ fn monotonic_proof_requires_sound_prior_direct_provenance() {
     );
 
     install_current_light(&mut stream, source, 0, 0, false);
-    stream.lighting.direct_sky.remove(&source);
+    stream.lighting.sections.take_direct_sky(source);
     assert_eq!(
         stream.monotonic_light_faces(
             source,
@@ -115,9 +115,8 @@ fn monotonic_proof_requires_sound_prior_direct_provenance() {
     install_current_light(&mut stream, source, 0, 0, false);
     stream
         .lighting
-        .direct_sky
-        .get_mut(&source)
-        .unwrap()
+        .sections
+        .direct_sky_mut(source)
         .light_revision += 1;
     assert_eq!(
         stream.monotonic_light_faces(
@@ -167,8 +166,7 @@ fn monotonic_proof_checks_each_nonuniform_face_orientation() {
             .set(LightChannel::Sky, position[0], position[1], position[2], 15)
             .unwrap();
         stream.lighting.store.insert_known_air(source, previous);
-        stream.lighting.direct_sky.get_mut(&source).unwrap().mask =
-            Arc::new(direct_mask_with(position));
+        stream.lighting.sections.direct_sky_mut(source).mask = Arc::new(direct_mask_with(position));
         let mut replacement = SubChunkLight::dark(generation + 1);
         replacement
             .set(LightChannel::Sky, position[0], position[1], position[2], 15)
@@ -272,7 +270,7 @@ fn dominance_proof_fails_closed_for_decrease_provenance_and_target_state() {
         &SubChunkLight::uniform(0, 15, 30_000).unwrap(),
         &gained_direct,
     );
-    stream.lighting.direct_sky.get_mut(&above).unwrap().mask = Arc::new(gained_direct);
+    stream.lighting.sections.direct_sky_mut(above).mask = Arc::new(gained_direct);
     assert!(!stream.current_known_target_dominates_source_face(above, below, gained_faces));
     install_current_light(&mut stream, below, 0, 15, true);
     assert!(stream.current_known_target_dominates_source_face(above, below, gained_faces));
@@ -300,15 +298,10 @@ fn dominance_proof_fails_closed_for_decrease_provenance_and_target_state() {
         &SubChunkLight::uniform(0, 15, 30_003).unwrap(),
         &DirectSkyMask::Uniform(true),
     );
-    stream
-        .lighting
-        .direct_sky
-        .get_mut(&side)
-        .unwrap()
-        .light_revision += 1;
+    stream.lighting.sections.direct_sky_mut(side).light_revision += 1;
     assert!(!stream.current_known_target_dominates_source_face(above, side, dominated_faces));
     install_current_light(&mut stream, side, 0, 14, false);
-    *stream.lighting.block_generations.get_mut(&side).unwrap() += 1;
+    stream.lighting.sections.bump_block_generation(side);
     assert!(!stream.current_known_target_dominates_source_face(above, side, dominated_faces));
     install_current_light(&mut stream, side, 0, 14, false);
     stream.mark_light_dirty_exact(side).unwrap();
@@ -316,7 +309,7 @@ fn dominance_proof_fails_closed_for_decrease_provenance_and_target_state() {
     stream.lighting.jobs.pending.remove(&side);
     let identity = LightJobIdentity {
         revision: stream.lighting.revisions.dirty(side).unwrap().revision,
-        block_generation: stream.lighting.block_generations[&side],
+        block_generation: stream.lighting.sections.block_generation(side).unwrap(),
         previous_light_generation: Some(stream.lighting.store.light(side).unwrap().generation()),
         batch_id: 90_000,
         urgent: false,
@@ -333,9 +326,12 @@ fn dominance_proof_fails_closed_for_decrease_provenance_and_target_state() {
         .unwrap();
     install_current_light(&mut stream, non_air, 0, 14, false);
     assert!(stream.current_known_target_dominates_source_face(above, non_air, dominated_faces));
-    let source_direct = stream.lighting.direct_sky.remove(&above).unwrap();
+    let source_direct = stream.lighting.sections.take_direct_sky(above).unwrap();
     assert!(!stream.current_known_target_dominates_source_face(above, non_air, dominated_faces));
-    stream.lighting.direct_sky.insert(above, source_direct);
+    stream
+        .lighting
+        .sections
+        .set_direct_sky(above, source_direct);
 
     stream
         .authority
@@ -410,12 +406,7 @@ fn waiter_requeues_only_when_new_contribution_exceeds_current_air() {
         let destination = SubChunkKey::new(1, 1, 0, 0);
         install_current_light(&mut stream, source, 0, 0, false);
         install_current_light(&mut stream, destination, destination_level, 0, false);
-        stream
-            .lighting
-            .waiters
-            .entry(source)
-            .or_default()
-            .insert(destination);
+        stream.lighting.waiters.await_input(source, destination);
         let mut completion = synthetic_light_completion(
             &mut stream,
             source,
@@ -489,7 +480,7 @@ fn release_dense_mixed_boundary_dominance_benchmark() {
                         for value in [
                             light.get(LightChannel::Block, x, y, z).unwrap(),
                             light.get(LightChannel::Sky, x, y, z).unwrap(),
-                            u8::from(stream.lighting.direct_sky[key].mask.get(x, y, z)),
+                            u8::from(stream.lighting.sections.sky(*key).mask.get(x, y, z)),
                         ] {
                             hash ^= u64::from(value);
                             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
@@ -505,7 +496,7 @@ fn release_dense_mixed_boundary_dominance_benchmark() {
         assert!(keys.iter().all(|key| stream.light_is_current(*key)));
         assert!(stream.lighting.jobs.pending.is_empty());
         assert!(stream.lighting.jobs.in_flight.is_empty());
-        assert!(stream.lighting.waiters.is_empty());
+        assert!(stream.lighting.waiters.inputs().is_empty());
     }
 
     let mut stream = lit_stream(0);

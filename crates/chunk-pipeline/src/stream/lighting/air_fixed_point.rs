@@ -19,7 +19,7 @@ impl WorldStream {
         let Some(light) = self.lighting.store.light(target) else {
             return false;
         };
-        let Some(direct) = self.lighting.direct_sky.get(&target) else {
+        let Some(direct) = self.lighting.sections.direct_sky(target) else {
             return false;
         };
         if !is_uniform_direct_sky(light, direct.mask.as_ref()) {
@@ -58,8 +58,8 @@ impl WorldStream {
             return false;
         }
         match (
-            self.lighting.ownership.get(&key),
-            self.lighting.direct_sky.get(&key),
+            self.lighting.sections.ownership(key),
+            self.lighting.sections.direct_sky(key),
         ) {
             (Some(ownership), Some(direct)) => {
                 ownership.light_revision == light.generation()

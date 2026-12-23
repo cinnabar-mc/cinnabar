@@ -12,7 +12,7 @@ impl WorldStream {
         let Some(previous) = self.lighting.store.light(key) else {
             return [false; 6];
         };
-        let previous_direct = match self.lighting.direct_sky.get(&key) {
+        let previous_direct = match self.lighting.sections.direct_sky(key) {
             Some(direct) if direct.light_revision == previous.generation() => Some(&direct.mask),
             Some(_) => return [false; 6],
             None if previous.channel(LightChannel::Sky).is_uniform()
@@ -103,16 +103,16 @@ impl WorldStream {
         };
         let Some(source_direct) = self
             .lighting
-            .direct_sky
-            .get(&source_key)
+            .sections
+            .direct_sky(source_key)
             .filter(|direct| direct.light_revision == source.generation())
         else {
             return false;
         };
         let Some(destination_direct) = self
             .lighting
-            .direct_sky
-            .get(&destination_key)
+            .sections
+            .direct_sky(destination_key)
             .filter(|direct| direct.light_revision == destination.generation())
         else {
             return false;

@@ -5,6 +5,8 @@ pub(in crate::stream) struct PendingLight {
     pub(in crate::stream) revision: u64,
     pub(in crate::stream) queued_at: Instant,
     pub(in crate::stream) urgent: bool,
+    /// A dependency landed or an urgent change joined, so ingress makes this revision ready.
+    pub(in crate::stream) woken: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,13 +34,6 @@ pub(in crate::stream) enum LightSourceState<'a> {
         ownership: LightOwnership,
         light: &'a Arc<SubChunkLight>,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::stream) struct LightFailure {
-    pub(in crate::stream) revision: u64,
-    pub(in crate::stream) block_generation: u64,
-    pub(in crate::stream) error: LightJobError,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

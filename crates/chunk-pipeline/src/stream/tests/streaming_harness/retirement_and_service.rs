@@ -118,8 +118,8 @@ fn settled_light(stream: &WorldStream) -> HashMap<SubChunkKey, Vec<(u8, u8, bool
             let light = stream.lighting.store.light(*key).expect("settled light");
             let direct = stream
                 .lighting
-                .direct_sky
-                .get(key)
+                .sections
+                .direct_sky(*key)
                 .filter(|direct| direct.light_revision == light.generation());
             let cells = (0..4096_u16)
                 .map(|cell| {

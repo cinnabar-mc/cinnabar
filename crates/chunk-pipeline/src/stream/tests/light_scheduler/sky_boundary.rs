@@ -21,7 +21,7 @@ fn omitted_inline_upper_sub_chunks_carry_sky_to_open_air() {
             "{key:?}"
         );
         assert!(
-            stream.lighting.direct_sky[&key].mask.get(8, 8, 8),
+            stream.lighting.sections.sky(key).mask.get(8, 8, 8),
             "{key:?}"
         );
     }
@@ -61,7 +61,7 @@ fn omitted_inline_upper_sub_chunks_carry_sky_above_terrain() {
             "{key:?}"
         );
         assert!(
-            stream.lighting.direct_sky[&key].mask.get(8, 8, 8),
+            stream.lighting.sections.sky(key).mask.get(8, 8, 8),
             "{key:?}"
         );
     }
@@ -145,8 +145,8 @@ fn overworld_seeds_direct_sky_from_known_cells_at_dimension_top() {
     let light = stream.lighting.store.light(top).unwrap();
     assert_eq!(light.get(LightChannel::Sky, 0, 15, 0), Some(15));
     assert_eq!(light.get(LightChannel::Sky, 0, 14, 0), Some(15));
-    assert!(stream.lighting.direct_sky[&top].mask.get(0, 15, 0));
-    assert!(stream.lighting.direct_sky[&top].mask.get(0, 14, 0));
+    assert!(stream.lighting.sections.sky(top).mask.get(0, 15, 0));
+    assert!(stream.lighting.sections.sky(top).mask.get(0, 14, 0));
 
     let below = SubChunkKey::new(0, 0, 18, 0);
     stream.record_known_air(below);
@@ -163,7 +163,7 @@ fn overworld_seeds_direct_sky_from_known_cells_at_dimension_top() {
             .get(LightChannel::Sky, 0, 0, 0),
         Some(15)
     );
-    assert!(stream.lighting.direct_sky[&below].mask.get(0, 0, 0));
+    assert!(stream.lighting.sections.sky(below).mask.get(0, 0, 0));
     assert!(stream.light_is_current(top));
     assert!(stream.light_is_current(below));
 
@@ -175,7 +175,12 @@ fn overworld_seeds_direct_sky_from_known_cells_at_dimension_top() {
         .ready
         .push(PendingSchedulerCandidate::new(
             top,
-            stream.lighting.ownership[&top].light_revision,
+            stream
+                .lighting
+                .sections
+                .ownership(top)
+                .unwrap()
+                .light_revision,
             SchedulerView {
                 position: [8.0, 296.0, 8.0],
                 forward: stream.priority.view_forward,
@@ -198,7 +203,7 @@ fn overworld_seeds_direct_sky_from_known_cells_at_dimension_top() {
     assert_eq!(dispatched, 2);
     assert!(stream.lighting.jobs.in_flight.contains_key(&top));
     assert!(stream.lighting.jobs.in_flight.contains_key(&below));
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
     for _ in 0..2 {
         let completion = stream
             .lighting
@@ -207,7 +212,7 @@ fn overworld_seeds_direct_sky_from_known_cells_at_dimension_top() {
             .unwrap();
         stream.accept_light_completion(completion);
     }
-    assert!(stream.lighting.direct_sky[&below].mask.get(0, 0, 0));
+    assert!(stream.lighting.sections.sky(below).mask.get(0, 0, 0));
     assert_eq!(
         stream
             .lighting

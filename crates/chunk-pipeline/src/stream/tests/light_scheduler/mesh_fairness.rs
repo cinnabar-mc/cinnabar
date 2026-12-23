@@ -14,7 +14,7 @@ fn completed_light_notifications_coalesce_readiness() {
     install_current_light(&mut stream, finished, 0, 0, false);
     install_current_light(&mut stream, blocked, 0, 0, false);
     stream.mark_light_dirty_exact(blocked).unwrap();
-    let direct = stream.lighting.direct_sky[&finished].clone();
+    let direct = stream.lighting.sections.sky(finished).clone();
     meshing::MESH_READINESS_CHECKS.with(|checks| checks.set(0));
     for _ in 0..32 {
         stream.finish_accepted_light_completion(finished, 0, &direct, [false; 6], false);
@@ -27,7 +27,7 @@ fn completed_light_notifications_coalesce_readiness() {
     assert!(!stream.mesh.mesh_jobs.in_flight.contains_key(&visible));
 
     install_current_light(&mut stream, blocked, 0, 0, false);
-    let direct = stream.lighting.direct_sky[&blocked].clone();
+    let direct = stream.lighting.sections.sky(blocked).clone();
     stream.finish_accepted_light_completion(blocked, 0, &direct, [false; 6], false);
     assert_eq!(stream.dispatch_mesh_jobs(view.position, 1), 1);
     let completion = stream
@@ -45,7 +45,7 @@ fn completed_light_notifications_wait_for_geometry_capacity() {
     let (mut stream, view, visible, _) = deferred_mesh_stream();
     let finished = SubChunkKey::new(1, visible.x + 1, 1, 1);
     install_current_light(&mut stream, finished, 0, 0, false);
-    let direct = stream.lighting.direct_sky[&finished].clone();
+    let direct = stream.lighting.sections.sky(finished).clone();
     stream.finish_accepted_light_completion(finished, 0, &direct, [false; 6], false);
     stream
         .mesh
@@ -71,7 +71,7 @@ fn retired_mesh_releases_coalesced_dependency_notification() {
     let (mut stream, view, visible, backlog) = deferred_mesh_stream();
     let finished = SubChunkKey::new(1, visible.x + 1, 1, 1);
     install_current_light(&mut stream, finished, 0, 0, false);
-    let direct = stream.lighting.direct_sky[&finished].clone();
+    let direct = stream.lighting.sections.sky(finished).clone();
     for _ in 0..32 {
         stream.finish_accepted_light_completion(finished, 0, &direct, [false; 6], false);
     }
@@ -107,7 +107,7 @@ fn ready_geometry_precedes_lower_rank_dependency_preparation() {
     let finished = SubChunkKey::new(1, visible.x + 1, 1, 1);
     install_current_light(&mut stream, finished, 0, 0, false);
     stream.mark_light_dirty_exact(visible).unwrap();
-    let direct = stream.lighting.direct_sky[&finished].clone();
+    let direct = stream.lighting.sections.sky(finished).clone();
     stream.finish_accepted_light_completion(finished, 0, &direct, [false; 6], false);
     meshing::MESH_READINESS_CHECKS.with(|checks| checks.set(0));
     let camera = [(backlog.x * 16 + 8) as f32, 8.0, 8.0];
@@ -173,7 +173,7 @@ fn far_settled_halo_publishes_before_ready_backlog() {
     let revision = stream.mesh.mesh_jobs.pending[&visible].revision;
 
     install_current_light(&mut stream, corner, 0, 0, false);
-    let direct = stream.lighting.direct_sky[&corner].clone();
+    let direct = stream.lighting.sections.sky(corner).clone();
     stream.finish_accepted_light_completion(corner, 0, &direct, [false; 6], false);
     assert_eq!(stream.mesh.mesh_jobs.pending[&visible].revision, revision);
     assert!(stream.mesh.mesh_jobs.scan.is_empty());
@@ -654,7 +654,7 @@ fn partial_light_halo_does_not_delay_ready_geometry() {
             stream.mark_light_dirty_exact(key).unwrap();
         }
         install_current_light(&mut stream, first, 0, 0, false);
-        let direct = stream.lighting.direct_sky[&first].clone();
+        let direct = stream.lighting.sections.sky(first).clone();
         stream.finish_accepted_light_completion(first, 0, &direct, [false; 6], false);
         assert!(stream.mesh_light_halo(visible).is_none());
         assert!(stream.mesh_light_halo(backlog).is_some());
@@ -687,7 +687,7 @@ fn light_completion_fanout_preserves_ready_geometry() {
     install_current_light(&mut stream, source, 15, 0, false);
     install_current_light(&mut stream, neighbour, 0, 0, false);
     assert!(stream.mesh_light_halo(visible).is_some());
-    let direct = stream.lighting.direct_sky[&source].clone();
+    let direct = stream.lighting.sections.sky(source).clone();
     let changed_faces = LIGHT_NEIGHBOUR_OFFSETS.map(|offset| offset == [0, -1, 0]);
     stream.finish_accepted_light_completion(source, 0, &direct, changed_faces, false);
     assert!(stream.lighting.jobs.pending.contains_key(&neighbour));

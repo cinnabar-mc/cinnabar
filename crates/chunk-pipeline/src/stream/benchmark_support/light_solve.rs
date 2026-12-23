@@ -79,7 +79,7 @@ impl LightSolveFixture {
             .flat_map(|x| (-1..=1).map(move |z| column(x, z)))
             .collect();
         for &key in columns.iter().flatten() {
-            stream.lighting.block_generations.insert(key, 1);
+            stream.lighting.sections.set_block_generation(key, 1);
             if let Some(section) = section(key) {
                 stream.authority.commit_sub_chunk(key, section).unwrap();
                 stream.residency.resident.insert(key);
@@ -143,18 +143,12 @@ impl LightSolveFixture {
         } else {
             lighting.store.insert_resident(key, solved.replacement);
         }
-        lighting.direct_sky.insert(
+        lighting.sections.record_solve(
             key,
+            1,
             StoredDirectSky {
                 light_revision,
                 mask: solved.direct_sky,
-            },
-        );
-        lighting.ownership.insert(
-            key,
-            LightOwnership {
-                block_generation: 1,
-                light_revision,
             },
         );
         assert!(self.stream.light_is_current(key));
