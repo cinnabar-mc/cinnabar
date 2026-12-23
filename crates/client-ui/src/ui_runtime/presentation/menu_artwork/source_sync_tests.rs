@@ -10,8 +10,13 @@ use ui_engine::{
 
 /// Encodes an original oversized source with deterministic pixels.
 fn png(color: u8) -> Vec<u8> {
+    sized_png(512, color)
+}
+
+/// Encodes a square source of one color.
+fn sized_png(side: u32, color: u8) -> Vec<u8> {
     let mut bytes = Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(512, 512, image::Rgba([color, 2, 3, 255]))
+    image::RgbaImage::from_pixel(side, side, image::Rgba([color, 2, 3, 255]))
         .write_to(&mut bytes, image::ImageFormat::Png)
         .unwrap();
     bytes.into_inner()
@@ -761,4 +766,88 @@ fn a_closed_screen_restores_the_launcher_artwork_the_source_cap_left_out() {
     runtime.end_ui_frame();
     runtime.finish_menu_artwork();
     assert!(runtime.menu_artwork_icon(&last).is_some());
+}
+
+/// Server icons past the server pages reach the published art pages with their own pixels at
+/// their source size.
+#[test]
+fn icons_past_the_server_pages_publish_on_the_art_pages() {
+    let mut runtime = presentation();
+    let keys: Vec<String> = (0..24).map(|i| format!("textures/icon{i:02}")).collect();
+    let files: Vec<_> = (0u8..)
+        .zip(&keys)
+        .map(|(color, key)| (format!("{key}.png"), sized_png(128, color)))
+        .collect();
+    let pages = ui_engine::pages::SERVER_UI_PAGES;
+    let textures = &mut runtime.engine.as_mut().unwrap().textures;
+    textures.set_atlas(ServerAtlas::new(&files, None, pages), textures.server_page);
+    textures
+        .atlas_mut()
+        .require(keys.iter().map(String::as_str));
+    runtime.end_ui_frame();
+    runtime.finish_menu_artwork();
+    let engine = runtime.engine.as_ref().unwrap();
+    let atlas = engine.textures.lock();
+    let textures = ui_engine::textures::Textures {
+        assets: engine.assets(),
+        set: &engine.textures,
+        atlas: &atlas,
+        images: None,
+    };
+    let mut overflowed = 0;
+    for (color, key) in (0u8..).zip(&keys) {
+        let (page, rect) = textures.sprite(key).expect("every icon draws");
+        assert_eq!(rect[2..], [128.0; 2]);
+        if atlas.placement(key).is_some() {
+            continue;
+        }
+        overflowed += 1;
+        let page = &runtime.textures.pages()[usize::from(page)];
+        assert_eq!(page.dimensions(), [render_model::UI_ART_PAGE_SIDE; 2]);
+        let [left, top] = [rect[0], rect[1]].map(|edge| edge as usize);
+        for [x, y] in [[left, top], [left + 127, top + 127]] {
+            let texel = (y * page.dimensions()[0] as usize + x) * 4;
+            assert_eq!(page.pixels()[texel..texel + 4], [color, 2, 3, 255]);
+        }
+    }
+    assert_eq!(overflowed, keys.len() - pages);
+}
+
+/// Overflowed icons rank behind textures too big for a server page, whatever their keys, and
+/// still fill the room left beside large art that does not fit.
+#[test]
+fn overflowed_icons_fill_the_room_large_art_leaves() {
+    let icons: Vec<String> = (0..16).map(|i| format!("a-icon{i:02}")).collect();
+    let large: Vec<String> = (0..3).map(|i| format!("z-large{i}")).collect();
+    let source = |key: &String, side: u32| -> (String, Arc<[u8]>) {
+        (key.clone(), sized_png(side, 1).into())
+    };
+    let set = ArtworkSet {
+        oversized: icons
+            .iter()
+            .map(|key| source(key, 128))
+            .chain(large.iter().map(|key| source(key, 512)))
+            .collect(),
+        drawn_oversized: icons.iter().chain(&large).cloned().collect(),
+        ..Default::default()
+    };
+    let mut cache = DecodeCache::default();
+    let missing = cache.missing(&set);
+    let order: Vec<_> = missing.iter().map(|source| source.key().0).collect();
+    for (index, key) in large.iter().enumerate() {
+        assert_eq!(order[index], format!("{SERVER_ART_PREFIX}{key}"));
+    }
+    cache.decode(&missing);
+    let packed = pack(&set, &cache, 0, true);
+    let has_art = |key: &String| {
+        packed
+            .refs
+            .contains_key(&format!("{SERVER_ART_PREFIX}{key}"))
+    };
+    assert!(has_art(&large[0]) && has_art(&large[1]));
+    assert!(
+        packed.left_out && !has_art(&large[2]),
+        "the fixture overfills the pages"
+    );
+    assert!(icons.iter().all(has_art), "a misfit blanked smaller icons");
 }

@@ -44,7 +44,7 @@ pub struct TextureSet {
     pub remote: Arc<dyn RemoteSource>,
     /// The host's clock and threads every installed atlas runs its image work on.
     work: ImageWork,
-    /// Full-resolution art-page copies of server textures too big for a server page.
+    /// Full-resolution art-page copies of server textures the server pages cannot hold.
     full_res: HashMap<String, IconRef>,
     /// Source ownership for the installed full-resolution mapping across atlas moves.
     full_res_sources: crate::atlas::OversizedTextures,
@@ -179,7 +179,7 @@ impl TextureSet {
         self.revision.bump();
         true
     }
-    /// Drawn textures too big for a server page, with their source bytes.
+    /// Drawn textures too big for a server page or left without room, with their source bytes.
     pub fn oversized(&self) -> crate::atlas::OversizedTextures {
         self.lock().oversized()
     }
@@ -547,6 +547,9 @@ mod animation_tests;
 #[cfg(test)]
 #[path = "textures/hotbar_tests.rs"]
 mod hotbar_tests;
+#[cfg(test)]
+#[path = "textures/overflow_tests.rs"]
+mod overflow_tests;
 
 #[cfg(test)]
 mod review_tests {
