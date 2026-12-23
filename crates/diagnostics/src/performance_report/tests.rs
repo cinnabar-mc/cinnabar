@@ -1,4 +1,5 @@
 use super::*;
+use render_model::{UiPublication, UiRebuildCauses};
 
 fn ms(millis: f64) -> Duration {
     Duration::from_secs_f64(millis / 1e3)
@@ -35,6 +36,26 @@ fn row(name: &str, depth: usize, mean: Duration) -> StageRow {
         depth,
         mean,
     }
+}
+
+/// Twelve builds, two of them for two causes at once, with more causes than the report lists.
+fn ui_publications() -> UiPublicationCounts {
+    let mut counts = UiPublicationCounts::default();
+    let mut both = UiRebuildCauses::from(UiRebuildCause::UiRuntime);
+    both.insert(UiRebuildCause::PlayerState);
+    for (publication, frames) in [
+        (UiPublication::Built(both), 2),
+        (UiPublication::Built(UiRebuildCause::PlayerState.into()), 7),
+        (UiPublication::Built(UiRebuildCause::Animation.into()), 2),
+        (UiPublication::Built(UiRebuildCause::Viewport.into()), 1),
+        (UiPublication::Repeated, 40),
+        (UiPublication::PoseOnly, 3),
+    ] {
+        for _ in 0..frames {
+            counts.record(publication);
+        }
+    }
+    counts
 }
 
 fn frame_map(frame: f64, main: f64) -> FrameMap {
@@ -124,12 +145,14 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
             gpu: times(gpu),
             slowest_stages: vec![("world_stream".into(), ms(2.5))],
             gpu_passes: vec![("opaque".into(), ms(1.25))],
+            ui_publications: ui_publications(),
             slow_frames: 31,
             hitches: 7,
             hard_hitches: 2,
             hard_hitch_means: Some(HardHitchMeans {
                 main: ms(48.0),
                 between_updates: ms(6.5),
+                surface_wait: ms(4.25),
                 slowest_stages: vec![
                     ("ui_publication".into(), ms(31.0)),
                     ("world_stream".into(), ms(9.25)),
@@ -165,8 +188,10 @@ fn every_section_reaches_the_text() {
         "GPU: 6.00 ms median | 12.00 ms p99\n",
         "Slowest stages (mean per frame): world_stream 2.50 ms\n",
         "GPU passes (last timed frame): opaque 1.25 ms\n",
-        "Slow frames: 31 | hitches 7 | hard hitches 2\n\
-         Hard hitch time (mean per hard hitch): main 48.00 ms | between updates 6.50 ms\n\
+        "HUD publication: 12 built / 40 repeated / 3 pose-only \
+         (top rebuild causes: player_state 9, ui_runtime 2, animation 2)\n\
+         Slow frames: 31 | hitches 7 | hard hitches 2\n\
+         Hard hitch time (mean per hard hitch): main 48.00 ms | between updates 6.50 ms | surface wait 4.25 ms\n\
          Slowest stages before main ended (mean per hard hitch): ui_publication 31.00 ms, world_stream 9.25 ms\n",
         "[Bottleneck]\nCPU-bound\n",
     ] {
@@ -225,6 +250,25 @@ fn a_report_without_hard_hitches_omits_their_breakdown() {
     recent.hard_hitch_means = None;
     let text = report.text(None);
     assert!(text.contains("hard hitches 0\n\n[Bottleneck]\n"), "{text}");
+}
+
+#[test]
+fn hud_publication_is_listed_only_for_published_frames() {
+    let line = |counts: UiPublicationCounts| {
+        let mut report = report([20.0, 18.0, 5.0, 6.0]);
+        report.recent.as_mut().unwrap().ui_publications = counts;
+        let text = report.text(None);
+        text.lines()
+            .find(|line| line.starts_with("HUD publication"))
+            .map(str::to_owned)
+    };
+    assert_eq!(line(UiPublicationCounts::default()), None);
+    let mut idle = UiPublicationCounts::default();
+    idle.record(UiPublication::Repeated);
+    assert_eq!(
+        line(idle).as_deref(),
+        Some("HUD publication: 0 built / 1 repeated / 0 pose-only")
+    );
 }
 
 #[test]

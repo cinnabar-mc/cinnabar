@@ -65,6 +65,12 @@ fn assert_waits_until(harness: &mut Harness, end: u64, repeats: bool) {
     }
     harness.now = end;
     assert!(harness.frame(), "the wait's end at {end} builds");
+    assert_eq!(
+        harness.repeating.last_publication(),
+        Some(render_model::UiPublication::Built(
+            render_model::UiRebuildCause::Animation.into()
+        ))
+    );
     assert_eq!(paints(harness), before + 1, "the wait's end paints");
 }
 

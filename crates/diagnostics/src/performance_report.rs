@@ -4,6 +4,7 @@
 //! Every line goes through the shared redaction rules before it leaves this module.
 
 use crash_report::redact::{Learned, PLACEHOLDER};
+use render_model::{UiPublicationCounts, UiRebuildCause};
 use std::time::Duration;
 
 mod frame_map;
@@ -23,6 +24,8 @@ const STEADY_SHARE: f64 = 0.75;
 const DEFAULT_REFRESH_HZ: f64 = 60.0;
 /// Shorter stage times would print as `0.00 ms`.
 const SHORTEST_SHOWN: Duration = Duration::from_micros(5);
+/// Rebuild causes listed after the HUD publication counts.
+const TOP_REBUILD_CAUSES: usize = 3;
 
 /// Everything one report prints.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -117,6 +120,7 @@ pub struct Recent {
     pub slowest_stages: Vec<(String, Duration)>,
     /// The latest individually timed GPU passes, when any were measured.
     pub gpu_passes: Vec<(String, Duration)>,
+    pub ui_publications: UiPublicationCounts,
     pub slow_frames: u64,
     pub hitches: u64,
     pub hard_hitches: u64,
@@ -130,6 +134,8 @@ pub struct Recent {
 pub struct HardHitchMeans {
     pub main: Duration,
     pub between_updates: Duration,
+    /// Overlaps the other times.
+    pub surface_wait: Duration,
     /// Slowest first.
     pub slowest_stages: Vec<(String, Duration)>,
 }
@@ -486,6 +492,7 @@ impl Recent {
         ] {
             lines.extend(stage_line(heading, stages));
         }
+        lines.extend(ui_publication_line(&self.ui_publications));
         lines.push(
             format!(
                 "Slow frames: {} | hitches {} | hard hitches {}",
@@ -496,9 +503,10 @@ impl Recent {
         if let Some(means) = &self.hard_hitch_means {
             lines.push(
                 format!(
-                    "Hard hitch time (mean per hard hitch): main {} | between updates {}",
+                    "Hard hitch time (mean per hard hitch): main {} | between updates {} | surface wait {}",
                     millis(means.main),
-                    millis(means.between_updates)
+                    millis(means.between_updates),
+                    millis(means.surface_wait)
                 )
                 .into(),
             );
@@ -508,6 +516,32 @@ impl Recent {
             ));
         }
     }
+}
+
+/// How the HUD's frames were published, or `None` without any.
+fn ui_publication_line(counts: &UiPublicationCounts) -> Option<Line> {
+    if counts.frames() == 0 {
+        return None;
+    }
+    let mut causes: Vec<_> = UiRebuildCause::ALL
+        .into_iter()
+        .map(|cause| (cause.name(), counts.caused_by(cause)))
+        .filter(|(_, builds)| *builds > 0)
+        .collect();
+    causes.sort_by_key(|(_, builds)| std::cmp::Reverse(*builds));
+    causes.truncate(TOP_REBUILD_CAUSES);
+    let mut line = format!(
+        "HUD publication: {} built / {} repeated / {} pose-only",
+        counts.built, counts.repeated, counts.pose_only
+    );
+    if !causes.is_empty() {
+        let causes: Vec<_> = causes
+            .iter()
+            .map(|(name, builds)| format!("{name} {builds}"))
+            .collect();
+        line.push_str(&format!(" (top rebuild causes: {})", causes.join(", ")));
+    }
+    Some(line.into())
 }
 
 /// Lists named times after `heading`, or `None` when every one would print as zero.

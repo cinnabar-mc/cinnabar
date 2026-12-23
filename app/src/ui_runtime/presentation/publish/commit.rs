@@ -1,6 +1,7 @@
 //! Pure UI rasterization, layout and publication after input enqueue.
 use super::*;
 use bevy::prelude::{DetectChanges, DetectChangesMut};
+use render_model::{UiRebuildCause, UiRebuildCauses};
 use std::sync::Arc;
 
 /// Publishes the UI captured during preparation, repeating the last frame when nothing it was
@@ -22,8 +23,15 @@ pub(crate) fn publish_ui_runtime(
 ) {
     // The frame's revisioned inputs: change ticks of every resource a build reads. This system's
     // own writes never count, and changes accumulate until a build has seen them.
-    inputs_changed.0 |=
-        runtime.is_changed() || player_runtime.is_changed() || presentation.is_changed();
+    for (changed, cause) in [
+        (runtime.is_changed(), UiRebuildCause::UiRuntime),
+        (player_runtime.is_changed(), UiRebuildCause::PlayerState),
+        (presentation.is_changed(), UiRebuildCause::Presentation),
+    ] {
+        if changed {
+            inputs_changed.0.insert(cause);
+        }
+    }
     let Some(prepared) = prepared.0.take() else {
         return;
     };
@@ -40,7 +48,7 @@ pub(crate) fn publish_ui_runtime(
         runtime.bypass_change_detection(),
         presentation,
         prepared,
-        !inputs_changed.0,
+        inputs_changed.0,
     ) {
         Ok(built) => built,
         Err(error) => {
@@ -49,7 +57,12 @@ pub(crate) fn publish_ui_runtime(
             return;
         }
     };
-    inputs_changed.0 = false;
+    inputs_changed.0 = UiRebuildCauses::default();
+    if let (Some(profiler), Some(publication)) =
+        (profiler.as_deref(), presentation.last_publication())
+    {
+        profiler.record_ui_publication(publication);
+    }
     if let Some(mut scene) = nametag_scene {
         // Writing only a changed scene keeps the resource unchanged, so render extraction
         // neither clones nor re-uploads identical labels.
@@ -102,9 +115,9 @@ pub(crate) fn publish_ui_runtime(
     }
 }
 
-/// Whether a revisioned input of the UI frame changed since the last build saw them.
+/// The revisioned inputs of the UI frame that changed since the last build saw them.
 #[derive(Default)]
-pub(crate) struct InputsChanged(bool);
+pub(crate) struct InputsChanged(UiRebuildCauses);
 
 #[cfg(test)]
 mod tests {

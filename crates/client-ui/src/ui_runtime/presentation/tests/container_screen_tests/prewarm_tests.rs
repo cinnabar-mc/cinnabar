@@ -645,7 +645,7 @@ fn inventory_preparation_finishes_while_frames_would_repeat() {
     let (mut presentation, mut runtime, mut player) = inventory_fixture(once_name_screen());
     populate(&mut runtime, &mut player);
     presentation.set_frame_reuse(FrameReuse::Skip);
-    let mut publish = |presentation: &mut UiPresentationRuntime, now: u64, unchanged: bool| {
+    let mut publish = |presentation: &mut UiPresentationRuntime, now: u64, changed| {
         let prepared = PendingUiPublication {
             inventory: runtime.capture_presentation_inventory(&player),
             preview: PreviewCapture {
@@ -660,15 +660,16 @@ fn inventory_preparation_finishes_while_frames_would_repeat() {
             physical_size: [320, 240],
             dpi_scale: DpiScale::new(1.0).unwrap(),
         };
-        render_prepared_ui(&player, &mut runtime, presentation, prepared, unchanged).unwrap()
+        render_prepared_ui(&player, &mut runtime, presentation, prepared, changed).unwrap()
     };
-    assert!(publish(&mut presentation, 0, false).is_some());
+    let changed = render_model::UiRebuildCause::UiRuntime.into();
+    assert!(publish(&mut presentation, 0, changed).is_some());
     let mut now = 0;
     test_time::eventually(
         "closed-inventory preparation under unchanged frames",
         || {
             now += 16;
-            publish(&mut presentation, now, true);
+            publish(&mut presentation, now, Default::default());
             !presentation.engine_inventory_preparation_pending()
         },
     );

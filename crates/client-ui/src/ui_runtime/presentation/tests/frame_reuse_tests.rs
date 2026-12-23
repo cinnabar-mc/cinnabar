@@ -15,6 +15,7 @@ use crate::ui_runtime::presentation::{
 };
 
 mod layout_animation;
+mod outcomes;
 mod waits;
 
 /// A presentation over fixture artwork, the minimal UI carrier and a small HUD screen drawing
@@ -332,7 +333,11 @@ impl Harness {
                 &mut self.runtime,
                 presentation,
                 prepared,
-                !changed,
+                if changed {
+                    render_model::UiRebuildCause::UiRuntime.into()
+                } else {
+                    Default::default()
+                },
             )
             .unwrap()
         };

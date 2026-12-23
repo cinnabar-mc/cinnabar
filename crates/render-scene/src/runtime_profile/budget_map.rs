@@ -37,7 +37,8 @@ impl FrameLane {
         }
     }
 
-    /// The stage timing the whole lane; `None` where no single span does.
+    /// The stage timing the whole lane; `None` where no single span does. `RenderTail` follows
+    /// the render lane's, so [`StageMeans::lane_total`] adds it.
     #[must_use]
     pub const fn total_stage(self) -> Option<RuntimeStage> {
         let mut index = 0;
@@ -141,6 +142,7 @@ impl RuntimeStage {
 
             Self::RenderFrame => (Render, LaneTotal),
             Self::RenderSubmission
+            | Self::RenderTail
             | Self::GpuPreparation
             | Self::IndirectPreparation
             | Self::TransparentPreparation
@@ -290,7 +292,11 @@ impl StageMeans {
     pub fn lane_total(&self, lane: FrameLane) -> Option<Duration> {
         match lane {
             FrameLane::FrameOverhead => Some(self.between_updates),
-            FrameLane::Main | FrameLane::Render | FrameLane::Gpu | FrameLane::Diagnostic => {
+            // The tail starts after the render frame ends, so the two never overlap.
+            FrameLane::Render => {
+                Some(self.get(RuntimeStage::RenderFrame) + self.get(RuntimeStage::RenderTail))
+            }
+            FrameLane::Main | FrameLane::Gpu | FrameLane::Diagnostic => {
                 lane.total_stage().map(|stage| self.get(stage))
             }
         }
@@ -411,6 +417,35 @@ mod tests {
             Some(Duration::from_millis(1))
         );
         assert_eq!(unattributed(FrameLane::Diagnostic), None);
+    }
+
+    /// The tail runs after the render frame, so it must not use up the frame's unnamed time.
+    #[test]
+    fn the_render_tail_extends_its_lane() {
+        let means = means(
+            &[
+                (RuntimeStage::RenderFrame, 5),
+                (RuntimeStage::RenderSubmission, 3),
+                (RuntimeStage::RenderTail, 4),
+            ],
+            0,
+        );
+        assert_eq!(
+            means.lane_total(FrameLane::Render),
+            Some(Duration::from_millis(9))
+        );
+        assert_eq!(
+            means.unattributed(FrameLane::Render),
+            Some(Duration::from_millis(2))
+        );
+        assert_eq!(
+            means
+                .rows(FrameLane::Render)
+                .iter()
+                .map(|row| (row.name, row.depth))
+                .collect::<Vec<_>>(),
+            [("render_tail", 0), ("render_submission", 0)]
+        );
     }
 
     /// Stages sampled across different frame windows can exceed the lane by a little.

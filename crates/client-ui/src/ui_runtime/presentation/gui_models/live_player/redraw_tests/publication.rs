@@ -7,6 +7,7 @@ use crate::ui_runtime::presentation::{
     player_preview::{PlayerPreviewPose, PreviewHandItem, PreviewTexture},
     render_prepared_ui,
 };
+use render_model::{UiPublication, UiRebuildCause};
 
 mod ffa;
 
@@ -93,6 +94,7 @@ impl Session {
         }
     }
 
+    /// Publishes a frame, telling publication whether its revisioned inputs held.
     fn render(&mut self, inputs_unchanged: bool) -> Option<UiRenderInput> {
         let prepared = self.prepared();
         render_prepared_ui(
@@ -100,7 +102,11 @@ impl Session {
             &mut self.runtime,
             &mut self.presentation,
             prepared,
-            inputs_unchanged,
+            if inputs_unchanged {
+                Default::default()
+            } else {
+                UiRebuildCause::Presentation.into()
+            },
         )
         .unwrap()
     }
@@ -195,6 +201,10 @@ fn moving_a_drawn_doll_publishes_poses_without_building_the_hud() {
             let (built, input) = session.publish();
             let input = input.expect("a moved doll publishes");
             assert!(!built, "round {round} step {step} built the HUD");
+            assert_eq!(
+                session.presentation.last_publication(),
+                Some(UiPublication::PoseOnly)
+            );
             assert_ne!(input.models, previous.models);
             assert!(input.shares_draw_buffers(&previous));
             assert!(input.revision > previous.revision);
@@ -205,6 +215,10 @@ fn moving_a_drawn_doll_publishes_poses_without_building_the_hud() {
         // A doll that held its pose publishes nothing.
         let (built, input) = session.publish();
         assert!(!built && input.is_none());
+        assert_eq!(
+            session.presentation.last_publication(),
+            Some(UiPublication::Repeated)
+        );
         session.assert_matches_full_build(&previous, "moved doll");
     }
 }
@@ -235,6 +249,12 @@ fn doll_visibility_and_dressing_changes_build_the_hud() {
     }
 
     session.skin = Some(vec![90; 64 * 64 * 4].into());
+    session.publish();
+    assert_eq!(
+        session.presentation.last_publication(),
+        Some(UiPublication::Built(UiRebuildCause::PlayerPreview.into()))
+    );
+    session.skin = Some(vec![91; 64 * 64 * 4].into());
     session.assert_builds("a skin");
 
     let armor = PreviewTexture {

@@ -166,7 +166,7 @@ impl Fight {
     fn settle(&mut self) {
         test_time::eventually("the FFA HUD settles", || {
             let now = self.session.now + 4;
-            !self.frame(now).built
+            !self.frame(now).built && self.session.presentation.menu_artwork_loader.settled()
         });
     }
 
@@ -225,7 +225,11 @@ impl Fight {
                 &mut session.runtime,
                 &mut session.presentation,
                 prepared,
-                !changed,
+                if changed {
+                    UiRebuildCause::UiRuntime.into()
+                } else {
+                    Default::default()
+                },
             )
             .unwrap()
         });

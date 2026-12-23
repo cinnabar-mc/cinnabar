@@ -2,7 +2,7 @@
 
 use super::production_frame_app;
 use crate::game_frame::configure_client_frame_schedule;
-use crate::runtime::frame_profile::{install, update_section};
+use crate::runtime::frame_profile::{CLIENT_FRAME_SETS, install, update_section};
 use bevy::{
     app::RunFixedMainLoop,
     ecs::schedule::{
@@ -40,7 +40,7 @@ fn every_frame_set_runs_in_its_named_section() {
     struct Seen(Vec<(ClientFrameSet, Option<RuntimeStage>)>);
     let (mut app, _) = timed_app();
     app.init_resource::<Seen>();
-    for set in ClientFrameSet::ALL {
+    for set in CLIENT_FRAME_SETS {
         let probe = move |sections: Res<UpdateSections>, mut seen: ResMut<Seen>| {
             seen.0.push((set, sections.open()));
         };
@@ -49,7 +49,7 @@ fn every_frame_set_runs_in_its_named_section() {
     app.update();
     assert_eq!(
         app.world().resource::<Seen>().0,
-        ClientFrameSet::ALL.map(|set| (set, Some(update_section(set))))
+        CLIENT_FRAME_SETS.map(|set| (set, Some(update_section(set))))
     );
     assert_eq!(app.world().resource::<UpdateSections>().open(), None);
 }
@@ -180,7 +180,7 @@ fn unplaced_systems(app: &App) -> Vec<String> {
         .get(Update)
         .expect("production Update schedule")
         .graph();
-    let frame_sets = ClientFrameSet::ALL.map(|set| {
+    let frame_sets = CLIENT_FRAME_SETS.map(|set| {
         NodeId::Set(
             graph
                 .system_sets
