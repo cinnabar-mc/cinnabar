@@ -397,9 +397,8 @@ impl MockHud {
             sidebar: self.sidebar.as_ref().map(|sidebar| Sidebar {
                 title: sidebar.title.clone(),
                 rows: sidebar.rows.clone(),
-                background_opacity: 0.3,
-                title_background_opacity: 0.4,
             }),
+            text_background_alpha: 0.5,
             boss_bars: self
                 .boss_bars
                 .iter()

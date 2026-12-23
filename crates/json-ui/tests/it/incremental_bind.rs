@@ -216,9 +216,8 @@ fn lobby() -> HudModel {
             rows: (0..15)
                 .map(|row| (format!("Stat {row}"), (row * 3).to_string()))
                 .collect(),
-            background_opacity: 0.3,
-            title_background_opacity: 0.4,
         }),
+        text_background_alpha: 0.5,
         ..HudModel::default()
     }
 }
