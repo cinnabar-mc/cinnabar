@@ -103,10 +103,10 @@ impl EquipmentRuntime {
             &selected.pose
         };
         let scale = evaluated.axis_scale.map(|axis| axis * evaluated.scale);
-        let Some(poses) = self.attachment_poses.sample(
+        let Some(poses) = self.poses.attachments.sample(
             body,
             (true, input.worn_slot),
-            self.poses.frame,
+            self.poses.memo.frame,
             placement_cache::Inputs {
                 assets: &assets,
                 bones: &bones,
@@ -183,9 +183,9 @@ impl EquipmentRuntime {
             let registered = if source.from_pack {
                 registered == Some(geometry_index)
             } else {
-                self.startup_geometries.contains(&geometry.rig)
+                self.rigs.startup.contains(&geometry.rig)
             };
-            if !registered && !self.selected_geometries.contains(&geometry.rig) {
+            if !registered && !self.rigs.selected.contains(&geometry.rig) {
                 let Some(mesh) = render_model::equipment_geometry(
                     &assets,
                     geometry_index as usize,
@@ -194,7 +194,7 @@ impl EquipmentRuntime {
                     return;
                 };
                 self.pending.push(mesh);
-                self.selected_geometries.insert(geometry.rig);
+                self.rigs.selected.insert(geometry.rig);
             }
             geometry.rig
         };
@@ -211,7 +211,8 @@ impl EquipmentRuntime {
         geometry_index: u32,
     ) -> bool {
         *self
-            .texture_mesh_geometries
+            .rigs
+            .texture_meshes
             .entry((from_pack, geometry_index))
             .or_insert_with(|| {
                 render_model::resolve_geometry_bones(assets, geometry_index as usize)

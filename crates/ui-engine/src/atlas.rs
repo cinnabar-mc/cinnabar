@@ -23,6 +23,7 @@ use render_model::UiTexturePage;
 
 use crate::revision::{AtlasRevision, Revision};
 use crate::sources::{ImageWork, LocalPack, RemoteSource, is_remote};
+use residency::{Page, Residency};
 
 mod client_rasters;
 mod fallbacks;
@@ -34,6 +35,7 @@ pub mod jobs;
 mod local_sources;
 mod outlines;
 mod pending_work;
+mod residency;
 pub use client_rasters::LOCAL_PLAYER_HEAD;
 pub mod native_sheets;
 pub mod preread;
@@ -240,40 +242,11 @@ struct Source {
     packed: [u32; 2],
 }
 
-/// One reserved page: its pixels, shelf cursor, residents, and last use.
-struct Page {
-    pixels: Vec<u8>,
-    cursor: [u32; 3],
-    keys: Vec<String>,
-    used: u64,
-    image: UiTexturePage,
-}
-
-impl Page {
-    fn blank() -> Option<Self> {
-        let pixels = vec![0; (PAGE_SIDE * PAGE_SIDE * 4) as usize];
-        let image = UiTexturePage::owned([PAGE_SIDE; 2], pixels.clone().into()).ok()?;
-        Some(Self {
-            pixels,
-            cursor: [0; 3],
-            keys: Vec::new(),
-            used: 0,
-            image,
-        })
-    }
-
-    /// A shelf slot for `size`, advancing the cursor, or `None` when full.
-    fn allocate(&mut self, size: [u32; 2]) -> Option<[u32; 2]> {
-        let [mut x, mut y, mut shelf] = self.cursor;
-        if x + size[0] > PAGE_SIDE {
-            (x, y, shelf) = (0, y + shelf + GUTTER, 0);
-        }
-        if y + size[1] > PAGE_SIDE {
-            return None;
-        }
-        self.cursor = [x + size[0] + GUTTER, y, shelf.max(size[1])];
-        Some([x, y])
-    }
+/// Changes to image dimensions and readiness that painted geometry depends on.
+#[derive(Default)]
+struct Metadata {
+    revision: u64,
+    dirty: bool,
 }
 
 /// The server pack's UI textures, packed on demand into a fixed number of
@@ -289,36 +262,12 @@ pub struct ServerAtlas {
     sidecars: BTreeMap<String, TextureMeta>,
     frames: frame_sidecars::FrameSidecars,
     pack: Option<PackTextures>,
-    /// Vanilla images and downloaded URLs, found on first use; `None` when absent.
-    extra: RefCell<BTreeMap<String, Option<Source>>>,
-    /// Hotbar pieces sliced lazily from the pack's `textures/gui/gui`.
-    gui_sheet_crops: RefCell<BTreeMap<String, Option<Source>>>,
-    gui_sheet_slices: gui_sheet::GuiSheetSlices,
-    local_reads: source_reads::SourceReads,
-    /// Local vanilla sidecars inherit independently from the texture image.
-    extra_sidecars: RefCell<BTreeMap<String, Option<TextureMeta>>>,
-    /// The local vanilla resource pack vanilla image paths read from.
-    vanilla: Option<Arc<dyn LocalPack>>,
-    /// Referenced encoded images retained beside the carrier's UI JSON.
-    carrier: Option<Arc<assets::RuntimeUiAssets>>,
-    builtin: BuiltinImages,
-    remote: Option<Arc<dyn RemoteSource>>,
-    /// Downloaded URLs a paint asked for while they were still loading.
-    loading_remote: RefCell<std::collections::BTreeSet<String>>,
-    /// Whether a paint this frame asked for a loading URL [`Self::loading_remote`] had no room
-    /// to track, so its completion cannot be noticed.
-    untracked_remote: std::cell::Cell<bool>,
-    resident: BTreeMap<String, ServerTexture>,
-    pages: Vec<Page>,
-    images: Vec<UiTexturePage>,
-    max_pages: usize,
-    /// Counts requests; a page or slot is stamped with the last one that drew it.
-    clock: u64,
-    /// The first requests of the previous and current frames, once a host marks frames.
-    frame_starts: Option<[u64; 2]>,
+    fallbacks: fallbacks::FallbackCaches,
+    installed: fallbacks::InstalledSources,
+    downloads: fallbacks::Downloads,
+    residency: Residency,
     dirty: bool,
-    metadata_revision: u64,
-    metadata_dirty: bool,
+    metadata: Metadata,
     /// Images too big for a page or left without room there.
     slots: image_slots::ImageSlots,
     decodes: Decodes,
@@ -461,7 +410,10 @@ impl ServerAtlas {
             sidecars,
             frames,
             pack,
-            max_pages,
+            residency: Residency {
+                max_pages,
+                ..Residency::default()
+            },
             dirty: true,
             ..Self::default()
         }
@@ -473,31 +425,31 @@ impl ServerAtlas {
         vanilla: Option<Arc<dyn LocalPack>>,
         remote: Option<Arc<dyn RemoteSource>>,
     ) -> Self {
-        if !source_reset::same_owner(&self.vanilla, &vanilla)
-            || !source_reset::same_owner(&self.remote, &remote)
+        if !source_reset::same_owner(&self.installed.vanilla, &vanilla)
+            || !source_reset::same_owner(&self.downloads.remote, &remote)
         {
             self.reset_fallback_artwork();
         }
         self.frames.set_vanilla(vanilla.clone());
-        self.vanilla = vanilla;
-        self.remote = remote;
+        self.installed.vanilla = vanilla;
+        self.downloads.remote = remote;
         self
     }
 
     pub fn with_carrier(mut self, carrier: Option<Arc<assets::RuntimeUiAssets>>) -> Self {
-        if !source_reset::same_owner(&self.carrier, &carrier) {
+        if !source_reset::same_owner(&self.installed.carrier, &carrier) {
             self.reset_fallback_artwork();
         }
-        self.carrier = carrier;
+        self.installed.carrier = carrier;
         self
     }
 
     /// Serves `images` below the server pack and above the carrier and local pack.
     pub fn with_builtin_images(mut self, images: BuiltinImages) -> Self {
-        if !std::ptr::eq(self.builtin, images) {
+        if !std::ptr::eq(self.installed.builtin, images) {
             self.reset_fallback_artwork();
         }
-        self.builtin = images;
+        self.installed.builtin = images;
         self
     }
 
@@ -537,7 +489,7 @@ impl ServerAtlas {
         }
         let carrier = (!self.has_image(key))
             .then(|| {
-                let carrier = self.carrier.as_ref()?;
+                let carrier = self.installed.carrier.as_ref()?;
                 let slot = carrier.texture(key)?;
                 Some(outlines::Input::Carrier {
                     page: carrier.atlas_pages().get(usize::from(slot.page))?.clone(),
@@ -591,8 +543,8 @@ impl ServerAtlas {
             | self.collect_local_source()
             | self.collect_gui_sheet_slices();
         if ready {
-            self.metadata_revision = self.metadata_revision.wrapping_add(1);
-            self.metadata_dirty = true;
+            self.metadata.revision = self.metadata.revision.wrapping_add(1);
+            self.metadata.dirty = true;
             self.revision.bump();
         }
         ready | self.native.collect() | self.outlines.collect() | self.collect_decodes()
@@ -600,7 +552,7 @@ impl ServerAtlas {
 
     /// Changes to image dimensions must rebuild normalized UVs, aspect ratios and slice geometry.
     pub fn metadata_revision(&self) -> u64 {
-        self.metadata_revision
+        self.metadata.revision
     }
 
     /// The current residency, readiness and source state that painted sprites resolve against.
@@ -614,7 +566,7 @@ impl ServerAtlas {
 
     /// Keeps readiness observed during painting visible to the next retained-frame poll.
     pub fn take_metadata_changed(&mut self) -> bool {
-        std::mem::take(&mut self.metadata_dirty)
+        std::mem::take(&mut self.metadata.dirty)
     }
 
     /// Original virtual-image pages, separate from the ordinary small atlas.
@@ -688,13 +640,13 @@ impl ServerAtlas {
     /// A local vanilla sidecar when neither the server pack nor carrier has it.
     /// Cache misses as well as hits, matching the bounded image fallback cache.
     pub fn fallback_sidecar(&self, key: &str) -> Option<TextureMeta> {
-        if let Some(found) = self.extra_sidecars.borrow().get(key) {
+        if let Some(found) = self.fallbacks.extra_sidecars.borrow().get(key) {
             return *found;
         }
         if is_remote(key) {
             return None;
         }
-        let root = self.vanilla.as_ref()?;
+        let root = self.installed.vanilla.as_ref()?;
         let relative = key.strip_prefix(VANILLA_IN_PACKAGE).unwrap_or(key);
         let found = (key.starts_with("textures/") || relative != key)
             .then(|| {
@@ -706,7 +658,7 @@ impl ServerAtlas {
                 parse_texture_meta(&value)
             })
             .flatten();
-        let mut extra = self.extra_sidecars.borrow_mut();
+        let mut extra = self.fallbacks.extra_sidecars.borrow_mut();
         if extra.len() >= MAX_EXTRA {
             extra.pop_first();
         }
@@ -715,12 +667,12 @@ impl ServerAtlas {
     }
 
     pub fn placement(&self, key: &str) -> Option<ServerTexture> {
-        self.resident.get(key).copied()
+        self.residency.resident.get(key).copied()
     }
 
     /// Page images in order, for the reserved dynamic pages.
     pub fn images(&self) -> &[UiTexturePage] {
-        &self.images
+        &self.residency.images
     }
 
     /// `true` once since the page images last changed.
@@ -732,7 +684,7 @@ impl ServerAtlas {
     /// vanilla images and downloaded URLs. A texture that fits nowhere without evicting one
     /// drawn this frame is counted and left undrawn.
     pub fn require<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
-        self.clock += 1;
+        self.residency.clock += 1;
         self.require_current(keys);
     }
 
@@ -755,7 +707,7 @@ impl ServerAtlas {
                     continue;
                 }
             }
-            match self.resident.get(key) {
+            match self.residency.resident.get(key) {
                 Some(&texture) => {
                     if self.draw_resident(key, texture) && !native {
                         shrunk.push(key);
@@ -782,7 +734,7 @@ impl ServerAtlas {
         let mut changed = Vec::new();
         let mut overflow = Vec::new();
         for key in missing {
-            if !self.resident.contains_key(key)
+            if !self.residency.resident.contains_key(key)
                 && let Some(page) = self.place(key, self.work.before(deadline), &mut overflow)
             {
                 changed.push(page);
@@ -803,19 +755,25 @@ impl ServerAtlas {
         changed.sort_unstable();
         changed.dedup();
         for page in changed {
-            let page = &mut self.pages[page];
+            let page = &mut self.residency.pages[page];
             if let Ok(image) = UiTexturePage::owned([PAGE_SIDE; 2], page.pixels.clone().into()) {
                 page.image = image;
             }
         }
-        if self.images.len() != self.pages.len()
+        if self.residency.images.len() != self.residency.pages.len()
             || self
+                .residency
                 .images
                 .iter()
-                .zip(&self.pages)
+                .zip(&self.residency.pages)
                 .any(|(image, page)| image.identity() != page.image.identity())
         {
-            self.images = self.pages.iter().map(|page| page.image.clone()).collect();
+            self.residency.images = self
+                .residency
+                .pages
+                .iter()
+                .map(|page| page.image.clone())
+                .collect();
             self.dirty = true;
             self.revision.bump();
         }
@@ -854,7 +812,7 @@ impl ServerAtlas {
             overflow.extend(source.map(|source| (key, source)));
             return None;
         };
-        let page = &mut self.pages[index];
+        let page = &mut self.residency.pages[index];
         let row_bytes = PAGE_SIDE as usize * 4;
         let width = size[0] as usize * 4;
         for row in 0..size[1] as usize {
@@ -863,10 +821,10 @@ impl ServerAtlas {
                 .copy_from_slice(&rgba[row * width..(row + 1) * width]);
         }
         page.keys.push(key.to_owned());
-        page.used = self.clock;
+        page.used = self.residency.clock;
         let rect = [origin[0], origin[1], size[0], size[1]].map(|value| value as u16);
         self.revision.bump();
-        self.resident.insert(
+        self.residency.resident.insert(
             key.to_owned(),
             ServerTexture {
                 page: index as u16,
@@ -879,31 +837,33 @@ impl ServerAtlas {
     /// Room for `size`: an existing page, a new page, or the least recently
     /// drawn page not drawn this frame, cleared.
     fn slot(&mut self, size: [u32; 2]) -> Option<(usize, [u32; 2])> {
-        for (index, page) in self.pages.iter_mut().enumerate() {
+        for (index, page) in self.residency.pages.iter_mut().enumerate() {
             if let Some(origin) = page.allocate(size) {
                 return Some((index, origin));
             }
         }
-        if self.pages.len() < self.max_pages {
-            self.pages.push(Page::blank()?);
-            let index = self.pages.len() - 1;
-            return Some((index, self.pages[index].allocate(size)?));
+        if self.residency.pages.len() < self.residency.max_pages {
+            self.residency.pages.push(Page::blank()?);
+            let index = self.residency.pages.len() - 1;
+            return Some((index, self.residency.pages[index].allocate(size)?));
         }
         let protected = self.protected();
         let (index, _) = self
+            .residency
             .pages
             .iter()
             .enumerate()
             .filter(|(_, page)| page.used < protected)
             .min_by_key(|(_, page)| page.used)?;
-        let page = &mut self.pages[index];
+        let page = &mut self.residency.pages[index];
         for key in page.keys.drain(..) {
             if self
+                .residency
                 .resident
                 .get(&key)
                 .is_some_and(|slot| usize::from(slot.page) == index)
             {
-                self.resident.remove(&key);
+                self.residency.resident.remove(&key);
             }
         }
         self.revision.bump();

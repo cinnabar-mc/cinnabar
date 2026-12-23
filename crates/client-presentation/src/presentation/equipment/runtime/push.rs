@@ -108,7 +108,10 @@ impl EquipmentRuntime {
         ) else {
             return;
         };
-        let poses = self.poses.share(body, layer, [&[previous], &[current]]);
+        let poses = self
+            .poses
+            .memo
+            .share(body, layer, [&[previous], &[current]]);
         layers.push(held_glint(
             layer_presentation(body, layer, mesh, poses, location, 0),
             item,
@@ -206,7 +209,10 @@ impl EquipmentRuntime {
         ) else {
             return false;
         };
-        let poses = self.poses.share(body, layer, [&[previous], &[current]]);
+        let poses = self
+            .poses
+            .memo
+            .share(body, layer, [&[previous], &[current]]);
         layers.push(attachable_glint(
             layer_presentation(body, layer, geometry.rig, poses, location, 0),
             item,
@@ -242,7 +248,7 @@ impl EquipmentRuntime {
                 ItemArtwork::StartupCube => {
                     if let Some(&(rig, location, span)) =
                         HeldBlockEntity::from_item(&item.identifier)
-                            .and_then(|kind| runtime.held_block_entities.models.get(&kind))
+                            .and_then(|kind| runtime.block_entities.held.models.get(&kind))
                     {
                         return Some((rig, location, true, span));
                     }
@@ -287,8 +293,9 @@ impl EquipmentRuntime {
     /// Resolves an item's startup sprite and its admitted atlas placement together.
     fn held_icon_parts(&self, item: &WornItem) -> Option<(usize, Placement, ActorArtworkLocation)> {
         let index = self.held_icon_index(item)?;
-        let placement = self.placements.get(index).copied().flatten()?;
+        let placement = self.artwork.placements.get(index).copied().flatten()?;
         let location = self
+            .artwork
             .atlas_locations
             .get(placement.layer)
             .copied()
@@ -396,7 +403,10 @@ impl EquipmentRuntime {
         ) else {
             return;
         };
-        let poses = self.poses.share(body, layer, [&[previous], &[current]]);
+        let poses = self
+            .poses
+            .memo
+            .share(body, layer, [&[previous], &[current]]);
         layers.push(held_glint(
             layer_presentation(body, layer, mesh, poses, location, 0),
             item,
@@ -537,7 +547,7 @@ impl EquipmentRuntime {
         };
         if selected.is_some()
             && geometry_identifier != binding.geometry.identifier.as_ref()
-            && self.selected_geometries.insert(geometry.rig)
+            && self.rigs.selected.insert(geometry.rig)
         {
             let assets = if from_pack {
                 &self.pack.as_ref().unwrap().assets
@@ -552,7 +562,8 @@ impl EquipmentRuntime {
             }
         }
         let map = Arc::clone(
-            self.armor_maps
+            self.worn
+                .armor_maps
                 .entry((
                     body_geometry,
                     if from_pack {
@@ -584,7 +595,7 @@ impl EquipmentRuntime {
                 }
             }
         }
-        let poses = self.poses.share(body, layer, [&previous, &current]);
+        let poses = self.poses.memo.share(body, layer, [&previous, &current]);
         let mut presentation = layer_presentation(body, layer, geometry.rig, poses, location, tint);
         let color_mask = profile == render_api::CombatVisuals::Legacy112
             && binding.color_mask == assets::EquipmentColorMask::Dye;
@@ -678,11 +689,12 @@ impl EquipmentRuntime {
             &layer.pose
         };
         let pose = self
-            .attachment_poses
+            .poses
+            .attachments
             .sample(
                 body,
                 (true, input.worn_slot),
-                self.poses.frame,
+                self.poses.memo.frame,
                 placement_cache::Inputs {
                     assets: &assets,
                     bones,
@@ -765,7 +777,7 @@ impl EquipmentRuntime {
         head: Option<usize>,
         layers: &mut Vec<EquipmentPresentation>,
     ) {
-        let Some(&(rig, location)) = self.skulls.get(&kind_index(kind)) else {
+        let Some(&(rig, location)) = self.block_entities.skulls.get(&kind_index(kind)) else {
             return;
         };
         let Some(head) = head else {
@@ -777,7 +789,10 @@ impl EquipmentRuntime {
         ) else {
             return;
         };
-        let poses = self.poses.share(body, layer, [&[*previous], &[*current]]);
+        let poses = self
+            .poses
+            .memo
+            .share(body, layer, [&[*previous], &[*current]]);
         layers.push(layer_presentation(body, layer, rig, poses, location, 0));
     }
 }

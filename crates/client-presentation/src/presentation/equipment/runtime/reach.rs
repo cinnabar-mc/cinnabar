@@ -126,7 +126,7 @@ impl EquipmentRuntime {
         let mut reach = 0.0_f32;
         if slot == ArmorSlot::Helmet {
             if skull_kind(identifier).is_some() {
-                return self.skull_reach;
+                return self.worn.skull_reach;
             }
             if matches!(
                 item.kind,
@@ -165,11 +165,12 @@ impl EquipmentRuntime {
     /// Armor follows the wearer's bones by name; one the wearer lacks is posed by the attachable's
     /// own controller, so its place is unknown here.
     fn armor_reach(&mut self, identifier: &str, bones: &[Box<str>]) -> f32 {
-        let measured = match self.worn_reaches.get(identifier) {
+        let measured = match self.worn.reaches.get(identifier) {
             Some(measured) => measured.clone(),
             None => {
                 let measured = self.measure_armor(identifier);
-                self.worn_reaches
+                self.worn
+                    .reaches
                     .insert(identifier.into(), measured.clone());
                 measured
             }
@@ -214,7 +215,7 @@ impl EquipmentRuntime {
             // A definition naming an external model family draws that family's own variants.
             let families: BTreeSet<&str> = models
                 .iter()
-                .flat_map(|(_, name)| self.external_armor.items(name))
+                .flat_map(|(_, name)| self.worn.external_armor.items(name))
                 .map(AsRef::as_ref)
                 .collect();
             for item in families {
@@ -270,9 +271,9 @@ impl EquipmentRuntime {
             .session_held_block(&item.identifier)
             .map(|(index, ..)| model(self.session_block_model(index)));
         let entity = HeldBlockEntity::from_item(&item.identifier)
-            .and_then(|kind| self.held_block_entities.models.get(&kind))
+            .and_then(|kind| self.block_entities.held.models.get(&kind))
             .and_then(|(rig, ..)| {
-                let mut models = self.held_block_entities.geometries.iter();
+                let mut models = self.block_entities.held.geometries.iter();
                 models.find(|geometry| geometry.id == *rig)
             })
             .map(|geometry| {
