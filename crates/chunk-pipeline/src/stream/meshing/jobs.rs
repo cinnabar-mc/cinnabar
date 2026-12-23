@@ -164,7 +164,6 @@ impl WorldStream {
                     .pop()
                     .expect("a peeked ready candidate");
                 let key = candidate.key;
-                self.mesh.air_requeued.remove(&key);
                 let Some(pending) = self.mesh.mesh_jobs.pending.get(&key).copied() else {
                     continue;
                 };
@@ -286,15 +285,10 @@ impl WorldStream {
             };
             let snapshot = self.mesh_snapshot_with_overlays(key, center, light_halo, overlays);
             self.mesh.mesh_jobs.remove_pending(&key);
-            self.mesh.mesh_jobs.in_flight.insert(key, pending.revision);
-            if pending.urgent {
-                self.mesh.urgent_mesh_in_flight.insert(key);
-            }
+            let job = MeshJob::new(pending.revision, pending.urgent);
+            let cancelled = job.cancellation();
+            self.mesh.mesh_jobs.in_flight.insert(key, job);
             let job_permit = super::admission::MeshJobPermit::new(&self.mesh.admitted_mesh_jobs);
-            let cancelled = Arc::new(AtomicBool::new(false));
-            self.mesh
-                .mesh_cancellations
-                .insert(key, Arc::clone(&cancelled));
             let tx = self.mesh.mesh_tx.clone();
             let classifier = self.mesh_inputs.classifier;
             let network_id_mode = self.authority.network_id_mode();
@@ -586,10 +580,14 @@ impl WorldStream {
             .saturating_add(1);
         self.stats
             .observe_mesh_queue_wait(completion.queue_wait, completion.dispatch_wait);
-        if self.mesh.mesh_jobs.in_flight.get(&completion.key) == Some(&completion.revision) {
+        if self
+            .mesh
+            .mesh_jobs
+            .in_flight
+            .get(&completion.key)
+            .is_some_and(|job| job.revision == completion.revision)
+        {
             self.mesh.mesh_jobs.in_flight.remove(&completion.key);
-            self.mesh.mesh_cancellations.remove(&completion.key);
-            self.mesh.urgent_mesh_in_flight.remove(&completion.key);
         }
         if let Some(denied) = self.publish_mesh_completion(completion) {
             self.stage_denied_mesh_completion(denied);

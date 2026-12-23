@@ -217,7 +217,7 @@ fn biome_only_reentry_keeps_unfinished_geometry_withdrawal() {
             };
             stream.acknowledge_mesh_upload(key, generation, dirty_since, dirty_since);
             assert!(stream.mesh.revisions.dirty(key).is_none());
-            assert!(!stream.mesh.applied_mesh_generations.contains_key(&key));
+            assert_eq!(stream.mesh.sections.applied_generation(key), None);
             assert!(stream.mesh.mesh_jobs.in_flight.contains_key(&key));
         }
 
@@ -315,8 +315,7 @@ fn settled_empty_column_retention_spends_no_removal_operations() {
             for key in keys {
                 assert!(!stream.residency.resident.contains(&key));
                 assert!(!stream.residency.known_air.contains(&key));
-                assert!(!stream.mesh.applied_mesh_generations.contains_key(&key));
-                assert!(!stream.mesh.withdrawn_meshes.contains(&key));
+                assert!(!stream.mesh.sections.contains(key));
                 assert!(stream.authority.terrain().sub_chunk(key).is_none());
                 assert!(stream.mesh.revisions.dirty(key).is_none());
             }

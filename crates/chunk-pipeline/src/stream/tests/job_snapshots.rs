@@ -466,7 +466,11 @@ fn edits_while_jobs_wait_preserve_inputs_and_requeue_stale_completions() {
     };
     let revision = stream.mark_dirty_exact(key, Instant::now());
     stream.mesh.mesh_jobs.pending.remove(&key);
-    stream.mesh.mesh_jobs.in_flight.insert(key, revision);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(revision, false));
     let classifier = stream.mesh_inputs.classifier;
     let assets = Arc::clone(stream.authority.runtime_assets());
     let mode = stream.network_id_mode();
@@ -809,12 +813,9 @@ fn quality_toggles_capture_new_settings_and_reject_late_meshes_after_a_round_tri
             duration: Duration::ZERO,
             urgent: false,
         };
-        stream.mesh.mesh_jobs.in_flight.insert(key, revision);
-        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        stream
-            .mesh
-            .mesh_cancellations
-            .insert(key, Arc::clone(&cancelled));
+        let job = MeshJob::new(revision, false);
+        let cancelled = job.cancellation();
+        stream.mesh.mesh_jobs.in_flight.insert(key, job);
         stream.mesh.staged_mesh_bytes =
             chunk_publication_byte_len(&completion.mesh, &completion.biome);
         stream.mesh.staged_mesh_completions.push_back(completion);
@@ -876,12 +877,9 @@ fn java_mode_toggles_withdraw_old_meshes_and_reject_late_round_trip_results() {
             duration: Duration::ZERO,
             urgent: false,
         };
-        stream.mesh.mesh_jobs.in_flight.insert(key, revision);
-        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        stream
-            .mesh
-            .mesh_cancellations
-            .insert(key, Arc::clone(&cancelled));
+        let job = MeshJob::new(revision, false);
+        let cancelled = job.cancellation();
+        stream.mesh.mesh_jobs.in_flight.insert(key, job);
         stream.mesh.staged_mesh_bytes =
             chunk_publication_byte_len(&completion.mesh, &completion.biome);
         stream.mesh.staged_mesh_completions.push_back(completion);

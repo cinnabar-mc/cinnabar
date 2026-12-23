@@ -101,7 +101,7 @@ impl<'a> OcclusionSections<'a> {
             return current;
         }
         let current = self.stream.is_mesh_clean(key)
-            && self.stream.mesh.applied_mesh_generations.contains_key(&key);
+            && self.stream.mesh.sections.applied_generation(key).is_some();
         self.mesh = Some((key, current));
         current
     }

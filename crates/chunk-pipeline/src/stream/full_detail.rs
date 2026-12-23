@@ -384,10 +384,7 @@ impl WorldStream {
                 .resident
                 .column(column)
                 .chain(self.residency.known_air.column(column))
-                .any(|key| {
-                    self.mesh.applied_mesh_generations.contains_key(key)
-                        && !self.mesh.withdrawn_meshes.contains(key)
-                })
+                .any(|key| self.mesh.sections.is_presented(*key))
     }
 
     /// Queues removal of the column's near meshes after its far coverage is ready.

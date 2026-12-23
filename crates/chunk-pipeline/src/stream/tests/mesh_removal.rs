@@ -47,11 +47,10 @@ fn mesh_removals_are_not_blocked_by_a_full_worker_window() {
     let removed = SubChunkKey::new(0, 0, -4, 0);
     stream.mark_dirty_exact(removed, Instant::now());
     for index in 0..super::WORK_RESULT_CAPACITY {
-        stream
-            .mesh
-            .mesh_jobs
-            .in_flight
-            .insert(SubChunkKey::new(7, index as i32, 0, 0), index as u64 + 1);
+        stream.mesh.mesh_jobs.in_flight.insert(
+            SubChunkKey::new(7, index as i32, 0, 0),
+            MeshJob::new(index as u64 + 1, false),
+        );
     }
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 0);
@@ -174,8 +173,8 @@ fn removal_heavy_mesh_work_prioritizes_real_meshes_and_respects_poll_budget() {
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 2), 1);
     assert_eq!(
-        stream.mesh.mesh_jobs.in_flight.get(&real).copied(),
-        Some(real_revision)
+        stream.mesh.mesh_jobs.in_flight[&real].revision,
+        real_revision
     );
     assert!(stream.pending_mesh_change_count() <= 2);
     assert_eq!(
@@ -272,7 +271,123 @@ fn evicted_removal_acks_leave_no_applied_generation_behind() {
         let generation = stream.mark_dirty_exact(key, now);
         stream.acknowledge_mesh_upload(key, generation, now, now);
     }
-    assert!(stream.mesh.applied_mesh_generations.contains_key(&resident));
-    assert!(!stream.mesh.applied_mesh_generations.contains_key(&evicted));
-    assert_eq!(stream.mesh.applied_mesh_generations.len(), 1);
+    let applied = stream.mesh.sections.applied_generations();
+    assert_eq!(applied.keys().collect::<Vec<_>>(), [&resident]);
+    assert!(!stream.mesh.sections.contains(evicted));
+}
+
+/// Commits a solid section with registered dependencies and an acknowledged mesh.
+fn present_section(stream: &mut WorldStream, key: SubChunkKey) -> u64 {
+    stream
+        .authority
+        .commit_sub_chunk(key, uniform_sub_chunk(2))
+        .unwrap();
+    stream.sync_resident(key);
+    let now = Instant::now();
+    let generation = stream.mark_dirty_exact(key, now);
+    assert!(stream.register_mesh_dependency_mask(key, generation, MeshDependencyMask::default()));
+    stream.acknowledge_mesh_upload(key, generation, now, now);
+    assert!(stream.mesh.sections.is_presented(key));
+    assert!(stream.mesh_dependency_mask(key).is_some());
+    generation
+}
+
+/// Eviction drops a section's acknowledged mesh and dependency facts together, whether it
+/// empties the whole view or leaves other columns resident.
+#[test]
+fn eviction_retires_every_publication_fact_of_its_sections() {
+    for keeps_other_column in [false, true] {
+        let mut stream = light_scheduler::lit_stream(1);
+        let evicted = SubChunkKey::new(1, 0, 0, 0);
+        let kept = SubChunkKey::new(1, 8, 0, 0);
+        present_section(&mut stream, evicted);
+        if keeps_other_column {
+            present_section(&mut stream, kept);
+        }
+
+        stream.evict_column(evicted.chunk());
+
+        assert!(!stream.mesh.sections.contains(evicted));
+        assert_eq!(stream.mesh.sections.is_presented(kept), keeps_other_column);
+        assert_eq!(
+            stream.mesh_dependency_mask(kept).is_some(),
+            keeps_other_column
+        );
+    }
+}
+
+/// A section turning to air loses its dependency facts but stays presented until its removal
+/// is acknowledged; one never acknowledged keeps no entry.
+#[test]
+fn air_forgets_dependencies_without_losing_the_acknowledged_mesh() {
+    let mut stream = light_scheduler::lit_stream(1);
+    let presented = SubChunkKey::new(1, 0, 0, 0);
+    let unpublished = SubChunkKey::new(1, 8, 0, 0);
+    let generation = present_section(&mut stream, presented);
+    stream.residency.resident.insert(unpublished);
+    let revision = stream.mark_dirty_exact(unpublished, Instant::now());
+    assert!(stream.register_mesh_dependency_mask(
+        unpublished,
+        revision,
+        MeshDependencyMask::default()
+    ));
+
+    stream.record_known_air(presented);
+    stream.record_known_air(unpublished);
+
+    assert_eq!(stream.mesh_dependency_mask(presented), None);
+    assert_eq!(
+        stream.mesh.sections.applied_generation(presented),
+        Some(generation)
+    );
+    assert!(!stream.mesh.sections.contains(unpublished));
+}
+
+/// Eviction cancels a running job but keeps its record, with its urgency, until the result
+/// lands; publishing the removal then leaves nothing behind for the section.
+#[test]
+fn an_evicted_urgent_job_retires_with_its_result() {
+    let mut stream = light_scheduler::lit_stream(1);
+    let key = SubChunkKey::new(1, 0, 0, 0);
+    stream
+        .authority
+        .commit_sub_chunk(key, uniform_sub_chunk(2))
+        .unwrap();
+    light_scheduler::install_current_light(&mut stream, key, 0, 0, false);
+    stream.mark_dirty_exact_with_priority(key, Instant::now(), true);
+    assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
+    let cancelled = stream.mesh.mesh_jobs.in_flight[&key].cancellation();
+    assert!(!cancelled.load(Ordering::Acquire));
+
+    stream.evict_column(key.chunk());
+
+    assert!(cancelled.load(Ordering::Acquire));
+    assert!(stream.urgent_mesh_is_in_flight(key));
+    assert!(stream.mesh.mesh_jobs.pending[&key].urgent);
+
+    let completion = stream
+        .mesh
+        .mesh_rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    stream.accept_mesh_completion(completion);
+    assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
+
+    stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, 1);
+    let Some(WorldMeshChange::Remove {
+        key: removed,
+        generation,
+        dirty_since,
+        ..
+    }) = stream.pop_mesh_change()
+    else {
+        panic!("the evicted section publishes its removal");
+    };
+    assert_eq!(removed, key);
+    stream.acknowledge_mesh_upload(key, generation, dirty_since, dirty_since);
+
+    assert!(!stream.mesh.sections.contains(key));
+    assert!(stream.mesh.air_removals.is_empty());
+    assert!(stream.mesh.mesh_jobs.pending.is_empty());
+    assert!(stream.mesh.revisions.entries.is_empty());
 }

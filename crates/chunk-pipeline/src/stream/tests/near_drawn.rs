@@ -146,7 +146,7 @@ fn assert_near_drawn_invariant(stream: &WorldStream) {
         assert!(!keys.is_empty(), "{column:?} holds no tracked sections");
         for key in keys {
             assert!(
-                stream.mesh.applied_mesh_generations.contains_key(&key),
+                stream.mesh.sections.applied_generation(key).is_some(),
                 "{key:?} has no published mesh"
             );
         }

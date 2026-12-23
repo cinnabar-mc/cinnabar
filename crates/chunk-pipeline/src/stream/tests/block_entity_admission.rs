@@ -158,7 +158,7 @@ fn block_entity_visual_diagnostics_preserve_zero_churn_inline_nbt_replacements()
     let light_revision_before = stream.lighting.revisions.next_revision;
     let render_generation_before = stream.residency.connectivity_generation;
     let block_generations_before = stream.lighting.block_generations.clone();
-    let applied_mesh_generations_before = stream.mesh.applied_mesh_generations.clone();
+    let applied_generations_before = stream.mesh.sections.applied_generations();
     let pending_mesh_before = stream.mesh.mesh_jobs.pending.len();
     let pending_light_before = stream.lighting.jobs.pending.len();
     let mesh_changes_before = stream.mesh.mesh_changes.len();
@@ -189,8 +189,8 @@ fn block_entity_visual_diagnostics_preserve_zero_churn_inline_nbt_replacements()
     );
     assert_eq!(stream.lighting.block_generations, block_generations_before);
     assert_eq!(
-        stream.mesh.applied_mesh_generations,
-        applied_mesh_generations_before
+        stream.mesh.sections.applied_generations(),
+        applied_generations_before
     );
     assert_eq!(stream.mesh.mesh_jobs.pending.len(), pending_mesh_before);
     assert_eq!(stream.lighting.jobs.pending.len(), pending_light_before);

@@ -102,14 +102,8 @@ fn forced_remesh_of_frozen_published_manifest_skips_unpublished_and_air_keys() {
     }
     stream.record_known_air(known_air);
     let frozen = Arc::<[(SubChunkKey, u64)]>::from([(published[0], 40), (published[1], 41)]);
-    stream
-        .mesh
-        .applied_mesh_generations
-        .insert(published[0], 40);
-    stream
-        .mesh
-        .applied_mesh_generations
-        .insert(published[1], 41);
+    stream.mesh.sections.acknowledge(published[0], 40, false);
+    stream.mesh.sections.acknowledge(published[1], 41, false);
     let resident_before = stream.residency.resident.clone();
     let known_air_before = stream.residency.known_air.clone();
     let started = Instant::now();
@@ -173,7 +167,7 @@ fn published_manifest_remesh_rejects_stale_duplicate_or_nonresident_allocations(
             )
             .unwrap();
         stream.residency.resident.insert(key);
-        stream.mesh.applied_mesh_generations.insert(key, 7);
+        stream.mesh.sections.acknowledge(key, 7, false);
         (stream, key)
     };
     let now = Instant::now();

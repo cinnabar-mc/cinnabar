@@ -98,7 +98,11 @@ fn remesh_latency_closes_only_when_the_exact_generation_is_applied() {
         .insert(key.chunk(), BTreeMap::from([(key.y, Default::default())]));
     assert_eq!(stream.outstanding_sub_chunk_count(), 1);
     stream.requests.requested.clear();
-    stream.mesh.mesh_jobs.in_flight.insert(key, generation);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(generation, false));
     let mesh = mesh_sub_chunk(
         &stream.mesh_inputs.classifier,
         stream.runtime_assets(),

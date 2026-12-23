@@ -110,7 +110,10 @@ impl WorldStream {
                 let dirty_since = Instant::now();
                 let generation = self.mark_dirty_exact(key, dirty_since);
                 self.mesh.mesh_jobs.remove_pending(&key);
-                self.mesh.mesh_jobs.in_flight.insert(key, generation);
+                self.mesh
+                    .mesh_jobs
+                    .in_flight
+                    .insert(key, MeshJob::new(generation, false));
                 let source = self
                     .authority
                     .terrain()

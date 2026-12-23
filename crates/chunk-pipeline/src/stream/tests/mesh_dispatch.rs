@@ -203,7 +203,11 @@ fn stale_mesh_completion_cannot_replace_current_revision() {
     stream.residency.resident.insert(key);
     let old_revision = stream.mark_dirty_exact(key, Instant::now());
     let current_revision = stream.mark_dirty_exact(key, Instant::now());
-    stream.mesh.mesh_jobs.in_flight.insert(key, old_revision);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(old_revision, false));
     let classifier = BlockClassifier::new(protocol_ids::SEQUENTIAL_AIR_NETWORK_ID);
     let mesh = mesh_sub_chunk(
         &classifier,
@@ -270,11 +274,10 @@ fn mesh_dispatch_never_exceeds_the_bounded_worker_window() {
     stream.residency.resident.insert(key);
     stream.mark_changed(key, Instant::now());
     for index in 0..super::WORK_RESULT_CAPACITY {
-        stream
-            .mesh
-            .mesh_jobs
-            .in_flight
-            .insert(SubChunkKey::new(7, index as i32, 0, 0), index as u64 + 1);
+        stream.mesh.mesh_jobs.in_flight.insert(
+            SubChunkKey::new(7, index as i32, 0, 0),
+            MeshJob::new(index as u64 + 1, false),
+        );
     }
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 0);

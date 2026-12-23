@@ -327,7 +327,7 @@ impl WorldStream {
     /// mesh results accepted.
     pub fn service_urgent_work(&mut self) -> usize {
         if !self.budget.urgent_work_due
-            && self.mesh.urgent_mesh_in_flight.is_empty()
+            && !self.mesh.mesh_jobs.in_flight.values().any(|job| job.urgent)
             && !self
                 .lighting
                 .jobs

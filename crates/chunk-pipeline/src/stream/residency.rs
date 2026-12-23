@@ -33,7 +33,7 @@ impl WorldStream {
         let became_resident = self.residency.resident.insert(key);
         let became_known_air = self.residency.known_air.insert(key);
         if became_known_air {
-            self.mesh.mesh_dependency_masks.remove(&key);
+            self.mesh.sections.forget_dependencies(key);
         }
         self.set_connectivity(key, Some(FaceConnectivity::all()));
         became_resident || became_known_air
@@ -101,9 +101,7 @@ impl WorldStream {
             (
                 self.residency.resident.retire(),
                 self.residency.known_air.retire(),
-                std::mem::take(&mut self.mesh.applied_mesh_generations),
-                std::mem::take(&mut self.mesh.withdrawn_meshes),
-                std::mem::take(&mut self.mesh.mesh_dependency_masks),
+                std::mem::take(&mut self.mesh.sections),
                 std::mem::take(&mut self.residency.connectivity),
             )
         });
@@ -120,9 +118,7 @@ impl WorldStream {
             for key in &retiring {
                 self.residency.resident.remove(key);
                 self.residency.known_air.remove(key);
-                self.mesh.applied_mesh_generations.remove(key);
-                self.mesh.withdrawn_meshes.remove(key);
-                self.mesh.mesh_dependency_masks.remove(key);
+                self.mesh.sections.retire(*key);
                 if columns.len() == 1 {
                     self.residency.connectivity.remove(key);
                 }
@@ -177,7 +173,7 @@ impl WorldStream {
     /// Proves current air was acknowledged with no newer or unfinished mesh work.
     pub(super) fn has_settled_air_publication(&self, key: SubChunkKey) -> bool {
         self.is_mesh_clean(key)
-            && self.mesh.applied_mesh_generations.contains_key(&key)
+            && self.mesh.sections.applied_generation(key).is_some()
             && !self.mesh.mesh_jobs.pending.contains_key(&key)
             && !self.mesh.mesh_jobs.in_flight.contains_key(&key)
             && self.terrain_removal_kind(key) == render_api::TerrainRemovalKind::Empty
@@ -187,7 +183,7 @@ impl WorldStream {
     /// neighbour's retirement cannot change that removal, so marking it again only repeats it.
     fn owns_air_publication(&self, key: SubChunkKey) -> bool {
         (self.mesh.revisions.dirty(key).is_some()
-            || self.mesh.applied_mesh_generations.contains_key(&key))
+            || self.mesh.sections.applied_generation(key).is_some())
             && self.terrain_removal_kind(key) == render_api::TerrainRemovalKind::Empty
     }
 
@@ -198,7 +194,7 @@ impl WorldStream {
         self.residency.resident.contains(&key)
             || self.authority.terrain().contains_sub_chunk(key)
             || self.mesh.revisions.dirty(key).is_some()
-            || self.mesh.applied_mesh_generations.contains_key(&key)
+            || self.mesh.sections.applied_generation(key).is_some()
             || self.mesh.mesh_jobs.in_flight.contains_key(&key)
     }
 

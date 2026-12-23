@@ -82,7 +82,7 @@ impl WorldStream {
             };
             let generation = if let Some(dirty) = self.mesh.revisions.dirty(key) {
                 dirty.revision
-            } else if let Some(&generation) = self.mesh.applied_mesh_generations.get(&key) {
+            } else if let Some(generation) = self.mesh.sections.applied_generation(key) {
                 self.deliver_actor_block_sync(key, generation, event);
                 continue;
             } else {

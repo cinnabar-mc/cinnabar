@@ -123,7 +123,7 @@ impl MutationBurstFixture {
                 assert!(stages.mesh_uploads_acknowledged >= self.initial_sections.len() as u64);
                 for key in self.initial_sections.keys() {
                     assert!(
-                        self.stream.mesh.applied_mesh_generations.contains_key(key),
+                        self.stream.mesh.sections.applied_generation(*key).is_some(),
                         "changed section must be uploaded"
                     );
                 }

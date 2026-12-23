@@ -110,7 +110,7 @@ impl WorldStream {
                             .revisions
                             .dirty(key)
                             .map(|dirty| dirty.revision)
-                            .or_else(|| self.mesh.applied_mesh_generations.get(&key).copied())
+                            .or_else(|| self.mesh.sections.applied_generation(key))
                             .unwrap_or(0);
                         (key, generation)
                     })
@@ -175,8 +175,7 @@ impl WorldStream {
         let uploaded = empty
             || (keys.peek().is_some()
                 && keys.all(|key| {
-                    self.mesh.applied_mesh_generations.contains_key(key)
-                        && !self.mesh.withdrawn_meshes.contains(key)
+                    self.mesh.sections.is_presented(*key)
                         && self.mesh.revisions.dirty(*key).is_none()
                 }));
         if uploaded {

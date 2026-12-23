@@ -268,7 +268,7 @@ impl WorldStream {
         &self,
         key: SubChunkKey,
     ) -> Option<MeshDependencyMask> {
-        let registered = self.mesh.mesh_dependency_masks.get(&key)?;
+        let registered = self.mesh.sections.dependencies(key)?;
         if !std::ptr::eq(
             registered.assets.as_ptr(),
             Arc::as_ptr(self.authority.runtime_assets()),
@@ -296,7 +296,7 @@ impl WorldStream {
         {
             return false;
         }
-        self.mesh.mesh_dependency_masks.insert(
+        self.mesh.sections.register_dependencies(
             key,
             RegisteredMeshDependencies {
                 #[cfg(test)]
@@ -318,8 +318,8 @@ impl WorldStream {
         key: SubChunkKey,
     ) -> Option<(u64, MeshDependencyMask)> {
         self.mesh
-            .mesh_dependency_masks
-            .get(&key)
+            .sections
+            .dependencies(key)
             .map(|registered| (registered.generation, registered.mask))
     }
     pub(super) fn mark_dirty_exact(&mut self, key: SubChunkKey, now: Instant) -> u64 {
@@ -353,7 +353,7 @@ impl WorldStream {
                 .pending
                 .get(&key)
                 .is_some_and(|pending| pending.urgent)
-            || self.mesh.urgent_mesh_in_flight.contains(&key);
+            || self.urgent_mesh_is_in_flight(key);
         self.cancel_mesh_job(key);
         let revision = self.mesh.revisions.mark_dirty(key, now);
         let since = self
@@ -379,13 +379,11 @@ impl WorldStream {
         startup: bool,
     ) {
         if self.mesh_requires_geometry(key) {
-            self.mesh.air_removals.remove(&key);
+            self.mesh.air_removals.remove(key);
             self.mesh
                 .mesh_jobs
                 .enqueue_prioritized(key, pending, startup);
         } else {
-            // Air retires a queued geometry return, even when its revision is coalesced.
-            self.mesh.air_requeued.remove(&key);
             self.mesh.mesh_jobs.enqueue_unrouted(key, pending);
             self.mesh.air_removals.insert(key, pending.revision);
             if pending.urgent || startup {
@@ -470,7 +468,7 @@ impl WorldStream {
             .pending
             .get(&key)
             .is_some_and(|pending| pending.urgent)
-            || self.mesh.urgent_mesh_in_flight.contains(&key)
+            || self.urgent_mesh_is_in_flight(key)
             || self.mesh.mesh_changes.iter().any(|change| {
                 matches!(
                     change,
@@ -515,7 +513,6 @@ impl WorldStream {
         for key in renderable {
             self.mark_forced_dirty_exact(key, now);
             self.mesh.mesh_jobs.in_flight.remove(&key);
-            self.mesh.urgent_mesh_in_flight.remove(&key);
         }
         self.retain_mesh_changes(|change| !matches!(change, WorldMeshChange::Upsert { .. }));
     }

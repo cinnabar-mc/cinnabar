@@ -130,7 +130,7 @@ fn acknowledge_current(stream: &mut WorldStream, key: SubChunkKey) {
 #[test]
 fn falling_landing_updates_collision_before_mesh_and_hides_only_after_current_upload() {
     let (mut stream, key) = fixture();
-    let old_generation = stream.mesh.applied_mesh_generations[&key];
+    let old_generation = stream.mesh.sections.applied_generation(key).unwrap();
     synced_update(&mut stream, 3, 0, 99, 2);
     assert_eq!(
         stream
@@ -232,7 +232,7 @@ fn falling_sync_for_extra_storage_does_not_change_actor_visibility() {
 #[test]
 fn falling_sync_for_unpublished_noop_air_waits_for_empty_mesh_ack() {
     let (mut stream, key) = fixture();
-    stream.mesh.applied_mesh_generations.remove(&key);
+    stream.mesh.sections.retire(key);
     synced_update(
         &mut stream,
         3,
