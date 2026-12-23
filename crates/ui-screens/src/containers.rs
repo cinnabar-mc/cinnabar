@@ -622,10 +622,10 @@ pub(crate) fn hover_text(
     if name.is_none() && display.lore.is_empty() {
         return String::new();
     }
-    let color = if display.enchantments.is_empty() {
-        "§f"
-    } else {
+    let color = if protocol::item_has_enchantment_list(&stack.extra_data) {
         "§b"
+    } else {
+        "§f"
     };
     let mut text = format!("{italic}{color}{}§r", name.as_deref().unwrap_or_default());
     for line in display.lore {

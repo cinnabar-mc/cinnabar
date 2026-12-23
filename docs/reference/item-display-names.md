@@ -55,13 +55,15 @@ offset (`'%.31s' * #hover_text`). Native 1.26.70.3 was measured with a resource 
 | Empty cell | empty |
 
 A server's own text therefore starts at byte six of a custom name (`§` is two bytes).
+An empty `ench` list, which servers send for a plain glint, counts as enchanted.
 
 Still missing from Cinnabar's value, with the native form:
 
 - Lines between the name and the lore: enchantments (`⏎§r§7Sharpness I§r`), then attributes
   (`⏎§9+8 Attack Damage§r`), and item descriptions (`⏎§7Storage`, `⏎§7Prevents death`).
 - Vanilla rarity colours: `§e` for the totem of undying and bottle o' enchanting, `§b` for the
-  enchanted golden apple and nether star. These read `§f` unless enchanted.
+  enchanted golden apple and nether star. These read `§f` unless enchanted. An enchanted book keeps
+  its own rarity colour in native; Cinnabar gives it `§b`.
 - A component item's own name colour. The colour of an enchanted epic item is unmeasured.
 
 ## Validation

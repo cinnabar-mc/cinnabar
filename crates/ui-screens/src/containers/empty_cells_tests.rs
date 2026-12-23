@@ -107,6 +107,33 @@ fn server_packs_slice_custom_names_after_their_six_byte_prefix() {
     assert_eq!(text[32..38].trim(), "x16");
 }
 
+/// Any `ench` list colours the name, including the empty one servers send for a plain glint.
+#[test]
+fn an_enchantment_list_colours_the_hover_name_even_when_empty() {
+    let names = [((1, 0), Arc::from("Stone"))].into();
+    let sharpness = b"\x02\x02\0id\x09\0\x02\x03\0lvl\x01\0\0";
+    for (count, entries) in [(0i32, &[][..]), (1, &sharpness[..])] {
+        let mut extra_data = vec![0xff, 0xff, 1, 10, 0, 0, 9, 4, 0];
+        extra_data.extend_from_slice(b"ench");
+        extra_data.push(10);
+        extra_data.extend_from_slice(&count.to_le_bytes());
+        extra_data.extend_from_slice(entries);
+        extra_data.push(0);
+        extra_data.extend_from_slice(&[0; 8]);
+        let stack = NetworkItemStack {
+            network_id: 1,
+            count: 1,
+            extra_data: extra_data.into(),
+            ..NetworkItemStack::empty()
+        };
+        assert_eq!(
+            protocol::item_display(&stack.extra_data).enchantments.len(),
+            entries.len().min(1)
+        );
+        assert_eq!(super::hover_text(&names, &stack), "§bStone§r§r§r");
+    }
+}
+
 fn cell_control() -> Arc<ResolvedControl> {
     Arc::new(ResolvedControl {
         name: "inventory".into(),
