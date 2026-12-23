@@ -67,6 +67,7 @@ anyhow.workspace = true
 bytes.workspace = true
 glam.workspace = true
 bevy.workspace = true
+session-scope = { path = "../crates/session-scope" }
 simulation-clock = { path = "../crates/simulation-clock" }
 render-scene = { path = "../crates/render-scene" }
 bridge = { path = "../crates/bridge" }

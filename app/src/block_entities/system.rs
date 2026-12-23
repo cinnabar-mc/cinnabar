@@ -15,6 +15,7 @@ use render_model::{
     SignFace, SignModel, StaticItemPlacement, item_frame_block_transform,
     item_frame_item_transform, matrix_rows,
 };
+use session_scope::{SessionScopeExt, SessionScoped};
 use ui::TextLayoutCache;
 use world::{ChunkKey, SUB_CHUNK_SIDE, SubChunkKey};
 
@@ -149,11 +150,26 @@ pub(crate) struct BlockEntityRuntime {
     submissions: Vec<BlockEntitySubmission>,
 }
 
+impl SessionScoped for BlockEntityRuntime {
+    /// Text layouts are keyed by their content and beacon tints are pinned, so both stay valid.
+    fn next_session(&mut self) -> Self {
+        let no_tints = assets::BeaconTintCatalog::from_records(&[]);
+        let mut next = Self::with_beacon_tints(std::mem::replace(&mut self.beacon_tints, no_tints));
+        std::mem::swap(&mut next.layouts, &mut self.layouts);
+        next
+    }
+}
+
 impl BlockEntityRuntime {
     pub(crate) fn new() -> Self {
+        Self::with_beacon_tints(assets::BeaconTintCatalog::pinned())
+    }
+
+    /// Takes the catalog because indexing every pinned state is too slow for a session change.
+    fn with_beacon_tints(beacon_tints: assets::BeaconTintCatalog) -> Self {
         Self {
             lids: ContainerLids::default(),
-            beacon_tints: assets::BeaconTintCatalog::pinned(),
+            beacon_tints,
             columns: HashMap::new(),
             rescans: columns::RescanOrder::default(),
             settled: None,
@@ -197,18 +213,8 @@ impl BlockEntityRuntime {
         if self.session == session {
             return;
         }
+        *self = self.next_session();
         self.session = session;
-        self.beam_source = None;
-        self.lids = ContainerLids::default();
-        self.missing_maps.clear();
-        self.columns.clear();
-        self.settled = None;
-        self.rescans = columns::RescanOrder::default();
-        self.blocks.clear();
-        self.shapes.clear();
-        self.bell_rings.clear();
-        self.piston_motions.clear();
-        self.books = books::TableBooks::default();
     }
 }
 
@@ -225,7 +231,7 @@ impl BlockEntityRuntime {
 
 pub(crate) fn configure(app: &mut App, font: Arc<RuntimeFontCatalog>) {
     app.insert_resource(BlockEntityFont(font))
-        .insert_resource(BlockEntityRuntime::new())
+        .insert_session_resource(BlockEntityRuntime::new())
         .add_systems(
             Update,
             (

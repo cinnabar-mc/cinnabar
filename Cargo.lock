@@ -2334,6 +2334,7 @@ dependencies = [
  "serde",
  "serde_json",
  "server-experience",
+ "session-scope",
  "sha2",
  "shaderpack",
  "sim",
@@ -2646,6 +2647,7 @@ dependencies = [
  "semantic-input",
  "serde",
  "serde_json",
+ "session-scope",
  "sha2",
  "sim",
  "simulation-clock",
@@ -8463,6 +8465,13 @@ dependencies = [
  "tokio",
  "url",
  "zip",
+]
+
+[[package]]
+name = "session-scope"
+version = "0.3.6"
+dependencies = [
+ "bevy",
 ]
 
 [[package]]

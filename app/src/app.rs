@@ -29,6 +29,7 @@ use client_state::ClientFrameSet;
 use launcher_host::core_process::{CoreProcessGuard, spawn_core_for_address, wait_for_core};
 use launcher_host::session_cleanup::reclaim_stale_session_directories;
 use render_api::PublicationServiceConfig;
+use session_scope::SessionScopeExt;
 use std::io::Write;
 use std::{ffi::OsStr, sync::Arc};
 #[cfg(feature = "acceptance")]
@@ -145,7 +146,7 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
     crate::audio::configure(app);
     app.add_plugins(client_interaction::ClientInteractionPlugin)
         .init_resource::<crate::melee::MeleeTarget>()
-        .init_resource::<client_presentation::server_camera::ServerCameraInstructions>()
+        .init_session_resource::<client_presentation::server_camera::ServerCameraInstructions>()
         .init_resource::<client_presentation::local_player_camera_receipt::CameraPublicationAttempt>()
         .add_systems(
             Update,
@@ -158,14 +159,15 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
         // The session-audio reader consumes exactly what the world-stream
         // writer above produced. It also owns teardown of retained outcomes,
         // so it must observe every system that can remove or replace the
-        // active stream in this frame.
+        // active stream in this frame. What follows a late teardown ignores
+        // its deferred restart, which the end of the frame applies.
         .add_systems(
             Update,
             crate::session_audio::drain_sequenced_audio_into_session
                 .after(reconcile_world_stream_before_physics)
                 .after(drive_session)
-                .after(follow_server_transfer)
-                .after(recover_session_failure),
+                .after_ignore_deferred(follow_server_transfer)
+                .after_ignore_deferred(recover_session_failure),
         )
 
         .add_systems(
@@ -182,8 +184,8 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
                 .after(drive_world_stream)
                 .after(reconcile_world_stream_before_physics)
                 .after(drive_session)
-                .after(follow_server_transfer)
-                .after(recover_session_failure),
+                .after_ignore_deferred(follow_server_transfer)
+                .after_ignore_deferred(recover_session_failure),
         )
         .add_systems(
             Update,
@@ -278,7 +280,8 @@ pub(crate) fn configure_client_runtime_frame_systems(app: &mut App) {
                 record_metrics,
                 publish_runtime_stage_profile,
             )
-                .chain()
+                // Nothing here defers; a sync point would only flush a late teardown early.
+                .chain_ignore_deferred()
                 .after(FlyCameraUpdateSet),
         );
 }

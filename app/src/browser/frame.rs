@@ -5,6 +5,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use client_state::ClientFrameSet;
+use session_scope::SessionScopeExt;
 
 use crate::browser_input::{CanvasCapture, sample_input, screen_focus};
 
@@ -29,7 +30,7 @@ pub(super) fn configure(app: &mut App) {
     .init_resource::<client_state::ScreenInputConsumed>()
     .init_resource::<crate::ui_runtime::presentation::publish::PreparedUiPublication>()
     .init_resource::<crate::melee::MeleeTarget>()
-    .init_resource::<client_presentation::server_camera::ServerCameraInstructions>()
+    .init_session_resource::<client_presentation::server_camera::ServerCameraInstructions>()
     .init_resource::<client_presentation::local_player_camera_receipt::CameraPublicationAttempt>()
     .add_message::<client_audio::audio_ingress::SequencedAudioEvent>()
     .add_observer(crate::runtime::visibility::apply_added_chunk_visibility)
@@ -49,8 +50,11 @@ pub(super) fn configure(app: &mut App) {
     .add_systems(
         Update,
         (
-            super::session::apply_commands,
-            network::receive_network_events,
+            // The page can hand over a network that already holds StartGame.
+            crate::game_session::end_before_ingress(
+                super::session::apply_commands,
+                network::receive_network_events,
+            ),
             super::session::observe_terminal,
             world::reconcile_world_stream_before_physics,
             crate::ui_runtime::outbound::reconcile_mining_inventory,
