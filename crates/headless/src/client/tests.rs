@@ -1,5 +1,7 @@
 use super::*;
 use crate::core_process::tests::{LEAVING, requests, stand_in};
+use crate::interact::tests::Rig;
+use crate::items::tests::holding;
 use crate::messages::tests::text;
 use crate::waits::Waits;
 use client_session::{NetworkControlEvent, NetworkHandle};
@@ -125,6 +127,7 @@ fn waits_are_bounded_by_ticks_and_end_with_the_session() -> Result<()> {
 
 /// Places the player of a playing session at `x`.
 fn place(session: &mut Session, x: f32) {
+    assert!(session.playing().is_some(), "waits ignore a loading world");
     let motion = &mut session.terrain.as_mut().unwrap().motion;
     motion
         .physics
@@ -138,7 +141,9 @@ fn moved_and_chat_waits_restart_on_the_server_they_transfer_to() -> Result<()> {
     let mut client = Client::new(root.path().to_owned(), stand_in)?;
     client.transfers_left = MAX_TRANSFER_CHAIN_HOPS;
     let hello = text(TextKind::System, "hello");
+    let playing = || anyhow::Ok(Rig::new(holding(1))?.terrain);
     let mut old = transferring_to("localhost")?;
+    old.terrain = Some(playing()?);
     place(&mut old, 100.5);
     for _ in 0..3 {
         old.messages.receive(&hello);
@@ -159,7 +164,9 @@ fn moved_and_chat_waits_restart_on_the_server_they_transfer_to() -> Result<()> {
 
     client.advance();
     assert_eq!(client.generation(), 1);
-    let mut joined = Session::fixture(NetworkHandle::disconnected(), terrain::tests::fixture()?);
+    let mut joined = Session::fixture(NetworkHandle::disconnected(), playing()?);
+    // Both places share one height, so the distance below is exact.
+    place(&mut joined, 0.5);
     joined.messages.receive(&hello);
     client.session = Some(joined);
     waits.poll(&client);
