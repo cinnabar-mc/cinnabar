@@ -32,15 +32,13 @@ fn shown(form: &mut FormEngine, mode: InputMode) -> Vec<String> {
 #[test]
 fn a_form_rebinds_only_when_the_input_mode_changes() {
     let mut form = engine(gated_form());
-    for (step, (mode, expected)) in [
-        (InputMode::Mouse, &["desktop"][..]),
+    let switches: [(InputMode, &[&str]); 4] = [
+        (InputMode::Mouse, &["desktop"]),
         (InputMode::Touch, &["touch"]),
         (InputMode::Gamepad, &["desktop", "gamepad"]),
         (InputMode::Mouse, &["desktop"]),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ];
+    for (step, (mode, expected)) in switches.into_iter().enumerate() {
         for frame in 0..3 {
             assert_eq!(shown(&mut form, mode), expected, "{mode:?} frame {frame}");
             assert_eq!(form.passes, [step + 1; 2], "{mode:?} frame {frame}");
