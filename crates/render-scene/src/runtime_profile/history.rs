@@ -1,7 +1,7 @@
 //! The last minute of focused frame timing, kept in fixed buffers for player reports.
 
 use super::{RuntimeStage, RuntimeStageProfiler};
-use crate::SlowFrameCounts;
+use crate::{SlowFrameCounts, runtime_profile_slow::HardHitch};
 use std::{collections::VecDeque, time::Duration};
 use web_time::Instant;
 
@@ -15,6 +15,8 @@ const CHECKPOINTS: usize = HISTORY_WINDOW.as_secs() as usize + 1;
 const STAGES: usize = RuntimeStage::ALL.len();
 /// Stages listed as the slowest.
 const SLOWEST: usize = 5;
+/// Stages listed for hard hitches.
+const HARD_HITCH_SLOWEST: usize = 3;
 
 /// Median and 99th percentile of one per-frame measurement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +47,18 @@ pub struct RecentPerformance {
     /// Frame-thread stages by mean time per frame, slowest first; nested stages overlap.
     pub slowest_stages: Vec<(RuntimeStage, Duration)>,
     pub slow_frames: SlowFrameCounts,
+    /// `None` without a hard hitch in the window.
+    pub hard_hitch_means: Option<HardHitchMeans>,
+}
+
+/// Mean times per hard hitch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HardHitchMeans {
+    pub main: Duration,
+    /// The rest of the interval, such as waiting for the render thread.
+    pub between_updates: Duration,
+    /// Stages timed before the main frame ended, slowest first; nested stages overlap.
+    pub slowest_stages: Vec<(RuntimeStage, Duration)>,
 }
 
 /// Mean times of recent focused frames.
@@ -141,6 +155,7 @@ struct Totals {
     frames: u64,
     stages: [u64; STAGES],
     counts: SlowFrameCounts,
+    hard_hitches: HardHitch,
 }
 
 /// Focused totals at one moment; two of them bound a window.
@@ -185,6 +200,7 @@ impl Default for FrameHistory {
                 frames: 0,
                 stages: [0; STAGES],
                 counts: SlowFrameCounts::default(),
+                hard_hitches: HardHitch::ZERO,
             },
         }
     }
@@ -210,13 +226,15 @@ impl FrameHistory {
     }
 
     /// Closes the previous frame. Background frames are throttled on purpose, so an interval
-    /// counts only when the window was in front at both ends.
+    /// counts only when the window was in front at both ends. `hard_hitch` is that frame's
+    /// attribution, given exactly when `counts` gained a hard hitch.
     pub(crate) fn begin_frame(
         &mut self,
         now: Instant,
         foreground: bool,
         stages: &[u64; STAGES],
         counts: SlowFrameCounts,
+        hard_hitch: Option<&HardHitch>,
     ) {
         if let Some(started) = &self.current
             && started.foreground
@@ -229,6 +247,9 @@ impl FrameHistory {
                 *total += stages[index].saturating_sub(started.stages[index]);
             }
             self.focused.counts.add(counts.since(started.counts));
+            if let Some(hard_hitch) = hard_hitch {
+                self.focused.hard_hitches.add(hard_hitch);
+            }
         }
         self.current = Some(Boundary {
             at: now,
@@ -281,17 +302,6 @@ impl FrameHistory {
             .find(|checkpoint| now.saturating_duration_since(checkpoint.at) <= HISTORY_WINDOW)?
             .focused;
         let frames = (self.focused.frames - base.frames).max(1);
-        let mut slowest: Vec<_> = RuntimeStage::ALL
-            .into_iter()
-            .filter(|stage| is_frame_work(*stage))
-            .map(|stage| {
-                let total = self.focused.stages[stage as usize] - base.stages[stage as usize];
-                (stage, Duration::from_nanos(total / frames))
-            })
-            .filter(|(_, mean)| !mean.is_zero())
-            .collect();
-        slowest.sort_by_key(|(_, mean)| std::cmp::Reverse(*mean));
-        slowest.truncate(SLOWEST);
         let intervals = self.frames.sorted();
         let covered: u64 = intervals.iter().map(|micros| u64::from(*micros)).sum();
         Some(RecentPerformance {
@@ -301,10 +311,45 @@ impl FrameHistory {
             main: percentiles(&self.main.sorted()),
             render: percentiles(&self.render.sorted()),
             gpu: percentiles(&self.gpu.sorted()),
-            slowest_stages: slowest,
+            slowest_stages: slowest_stages(&self.focused.stages, &base.stages, frames, SLOWEST),
             slow_frames: self.focused.counts.since(base.counts),
+            hard_hitch_means: self.focused.hard_hitch_means(base),
         })
     }
+}
+
+impl Totals {
+    fn hard_hitch_means(&self, base: &Self) -> Option<HardHitchMeans> {
+        let count = self.counts.hard_hitches - base.counts.hard_hitches;
+        let divisor = u32::try_from(count).unwrap_or(u32::MAX);
+        let (total, base) = (&self.hard_hitches, &base.hard_hitches);
+        (count > 0).then(|| HardHitchMeans {
+            main: (total.main - base.main) / divisor,
+            between_updates: (total.between_updates - base.between_updates) / divisor,
+            slowest_stages: slowest_stages(&total.stages, &base.stages, count, HARD_HITCH_SLOWEST),
+        })
+    }
+}
+
+/// Up to `limit` stages by mean time over `frames` frames since `base`, slowest first.
+fn slowest_stages(
+    total: &[u64; STAGES],
+    base: &[u64; STAGES],
+    frames: u64,
+    limit: usize,
+) -> Vec<(RuntimeStage, Duration)> {
+    let mut slowest: Vec<_> = RuntimeStage::ALL
+        .into_iter()
+        .filter(|stage| is_frame_work(*stage))
+        .map(|stage| {
+            let total = total[stage as usize] - base[stage as usize];
+            (stage, Duration::from_nanos(total / frames))
+        })
+        .filter(|(_, mean)| !mean.is_zero())
+        .collect();
+    slowest.sort_by_key(|(_, mean)| std::cmp::Reverse(*mean));
+    slowest.truncate(limit);
+    slowest
 }
 
 /// Whether a stage names frame-thread work that can explain a slow frame.
@@ -434,14 +479,14 @@ mod tests {
         let mut now = start;
         for _ in 0..count {
             now += interval;
-            history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default());
+            history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default(), None);
         }
         now
     }
 
     fn started(now: Instant) -> FrameHistory {
         let mut history = FrameHistory::default();
-        history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default());
+        history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default(), None);
         history
     }
 
@@ -488,11 +533,11 @@ mod tests {
             stages[RuntimeStage::WorldStream as usize] += 100_000_000;
             counts.slow += 1;
             counts.hitches += 1;
-            history.begin_frame(now, foreground, &stages, counts);
+            history.begin_frame(now, foreground, &stages, counts, None);
         }
         stages[RuntimeStage::Audio as usize] += 11_000_000;
         counts.slow += 1;
-        history.begin_frame(now + Duration::from_millis(10), true, &stages, counts);
+        history.begin_frame(now + Duration::from_millis(10), true, &stages, counts, None);
 
         let recent = history.summary().unwrap();
         assert_eq!(recent.covered, Duration::from_millis(110));
@@ -522,13 +567,14 @@ mod tests {
             hitches: 7,
             ..SlowFrameCounts::default()
         };
-        history.begin_frame(start, true, &stages, before);
+        history.begin_frame(start, true, &stages, before, None);
         for frame in 1..=3 {
             history.begin_frame(
                 start + Duration::from_millis(10 * frame),
                 true,
                 &stages,
                 before,
+                None,
             );
         }
         for (stage, millis) in [
@@ -543,7 +589,13 @@ mod tests {
             hitches: 9,
             ..before
         };
-        history.begin_frame(start + Duration::from_millis(40), true, &stages, after);
+        history.begin_frame(
+            start + Duration::from_millis(40),
+            true,
+            &stages,
+            after,
+            None,
+        );
         let recent = history.summary().unwrap();
         assert_eq!(
             recent.slowest_stages,
@@ -563,7 +615,7 @@ mod tests {
             let mut now = start;
             for _ in 0..SAMPLES + 10 {
                 now += Duration::from_micros(500);
-                history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default());
+                history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default(), None);
                 history.record(RuntimeStage::GpuFrame, Duration::from_micros(400));
             }
         });
@@ -582,13 +634,19 @@ mod tests {
         let mut now = since;
         for millis in [10, 20, 30] {
             now += Duration::from_millis(millis);
-            history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default());
+            history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default(), None);
             history.record(RuntimeStage::MainFrame, Duration::from_millis(millis / 2));
             history.record(RuntimeStage::RenderFrame, Duration::from_millis(4));
         }
         for foreground in [false, false, true] {
             now += Duration::from_millis(400);
-            history.begin_frame(now, foreground, &NO_STAGES, SlowFrameCounts::default());
+            history.begin_frame(
+                now,
+                foreground,
+                &NO_STAGES,
+                SlowFrameCounts::default(),
+                None,
+            );
             if !foreground {
                 history.record(RuntimeStage::MainFrame, Duration::from_millis(300));
             }
