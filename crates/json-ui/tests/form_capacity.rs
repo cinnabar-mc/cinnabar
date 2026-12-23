@@ -1,5 +1,6 @@
 use json_ui::{
-    ActionElement, ActionForm, BindState, Catalog, Context, FormButton, FormModel, bind_form,
+    ActionElement, ActionForm, BindState, Catalog, Context, CustomElement, CustomForm, FormButton,
+    FormModel, bind_form,
 };
 use serde_json::json;
 
@@ -61,5 +62,87 @@ fn complete_menus_above_4096_keep_the_final_collection_cursor() {
             last.properties.get("collection_index"),
             Some(&json!(count - 1))
         );
+    }
+}
+
+/// A custom form whose dropdown and multi-select list their options while open.
+fn options_catalog() -> Catalog {
+    let element = |name: &str| {
+        let bind = |source: String, target: &str| {
+            json!({
+                "binding_type": "collection", "binding_collection_name": "custom_form",
+                "binding_name": source, "binding_name_override": target
+            })
+        };
+        json!({"type": "panel", "controls": [{"options": {
+            "type": "stack_panel", "collection_name": name,
+            "factory": {"name": "options", "control_name": "server_form.option"},
+            "bindings": [
+                bind(format!("#{name}"), "#visible"),
+                bind(format!("#{name}_length"), "#collection_length")
+            ]
+        }}]})
+    };
+    let mut catalog = Catalog::default();
+    catalog.overlay_text(
+        "ui/server_form.json",
+        &json!({
+            "namespace": "server_form",
+            "custom_form": {
+                "type": "stack_panel", "collection_name": "custom_form",
+                "factory": {"name": "elements", "control_ids": {
+                    "dropdown": "server_form.dropdown",
+                    "multiselect": "server_form.multiselect"
+                }}
+            },
+            "dropdown": element("custom_dropdown"),
+            "multiselect": element("custom_multiselect"),
+            "option": {"type": "panel"}
+        })
+        .to_string(),
+    );
+    catalog
+}
+
+// Options past 4,096 neither refuse the form nor get cut, and cost no controls while closed.
+#[test]
+fn dropdowns_and_multi_selects_list_every_option_past_4096() {
+    const OPTIONS: usize = 4_200;
+    let catalog = options_catalog();
+    let options: Vec<_> = (0..OPTIONS)
+        .map(|index| format!("Option {index}"))
+        .collect();
+    for open in [false, true] {
+        let model = FormModel::Custom(CustomForm {
+            elements: vec![
+                CustomElement::Dropdown {
+                    text: "Mode".into(),
+                    options: options.clone(),
+                    index: 0,
+                    open,
+                    tooltip: String::new(),
+                },
+                CustomElement::MultiSelect {
+                    text: "Channels".into(),
+                    options: options.clone(),
+                    selected: vec![0],
+                    open,
+                    tooltip: String::new(),
+                },
+            ],
+            ..Default::default()
+        });
+        let bound = bind_form(&model, &catalog, &Context::desktop()).unwrap();
+        assert_eq!(bound.children.len(), 2);
+        for element in &bound.children {
+            let list = element.child("options").unwrap();
+            assert_eq!(list.children.len(), if open { OPTIONS } else { 0 });
+            if let Some(last) = list.children.last() {
+                assert_eq!(
+                    last.properties.get("collection_index"),
+                    Some(&json!(OPTIONS - 1))
+                );
+            }
+        }
     }
 }

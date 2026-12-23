@@ -154,14 +154,15 @@ impl SliderManager {
     }
 }
 
-/// The step marks a step slider's component creates through its factory:
-/// one per inner step, spaced across the slider, the ones past the current step drawn
-/// as progress. A slider needing more than `budget` marks creates none, so it still shows.
+/// The step marks a step slider's component creates through its factory: one per inner
+/// step, spaced across the slider, in a run up to the current step and a run of progress
+/// past it. A slider with more than `budget` marks creates none; the budget counts only the
+/// marks, so ones with children of their own can still exhaust it.
 pub(crate) fn step_marks(
     control: &ResolvedControl,
     own: &BTreeMap<String, Scalar>,
     budget: usize,
-) -> Option<Vec<FactoryItem>> {
+) -> Option<[impl Iterator<Item = FactoryItem>; 2]> {
     if control.control_type.as_deref() != Some("slider") || control.factory.is_none() {
         return None;
     }
@@ -181,20 +182,19 @@ pub(crate) fn step_marks(
         return None;
     }
     let current = number("#slider_value").unwrap_or(0.0) as i64;
-    let items = (1..steps - 1)
-        .map(|step| {
-            let id = if current < step {
-                "slider_step_progress"
-            } else {
-                "slider_step"
-            };
+    let progress = current.clamp(0, steps - 2) + 1;
+    let runs = [
+        ("slider_step", 1..progress),
+        ("slider_step_progress", progress..steps - 1),
+    ];
+    Some(runs.map(move |(id, run)| {
+        run.map(move |step| {
             // `-w/2 + step·w/(steps-1)` from the slider's centre, as a share of its width.
             let share = (step as f64 / (steps - 1) as f64 - 0.5) * 100.0;
             FactoryItem::new(id, 0.0)
                 .var("step_offset", serde_json::json!([format!("{share}%"), 0]))
         })
-        .collect();
-    Some(items)
+    }))
 }
 
 #[cfg(test)]
@@ -261,7 +261,8 @@ mod tests {
             factory: Some(crate::tree::Factory::default()),
         };
         let marks = |steps, budget| {
-            step_marks(&control(steps), &BTreeMap::new(), budget).map(|marks| marks.len())
+            step_marks(&control(steps), &BTreeMap::new(), budget)
+                .map(|runs| runs.into_iter().flatten().count())
         };
         assert_eq!(marks(4_202, 4_200), Some(4_200));
         assert_eq!(marks(4_202, 4_199), None);

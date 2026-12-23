@@ -675,7 +675,7 @@ impl<'a> Binder<'a> {
         } else {
             // A step slider creates its step marks through its own factory.
             crate::component::slider_step_marks(control, &node.own, self.remaining_nodes())
-                .map(|items| self.expand_feed(control, &items, scope))
+                .map(|runs| self.expand_step_marks(control, runs, scope))
         };
         if let Some(factory) = &control.factory {
             // A `control_name` template clears the declaration-time children.
