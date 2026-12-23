@@ -17,8 +17,13 @@ use far_terrain::{
     ColumnPos, EncodedSummary, FarTerrainCache, FarTerrainConfig, FarTiles, NearMask,
     RetiringSession, SummaryBudget, TileLimits, TileView,
 };
-use render_api::far_terrain::{DeviceTier, far_horizon_chunks, full_detail_chunks};
-use render_scene::{FarTerrainCapacity, FarTerrainScene, shaderpack::ShaderPackStatus};
+use render_api::{
+    HardwareTier,
+    far_terrain::{far_horizon_chunks, full_detail_chunks},
+};
+use render_scene::{
+    FarTerrainCapacity, FarTerrainScene, device_memory::DeviceTier, shaderpack::ShaderPackStatus,
+};
 
 use crate::{runtime::world::ClientWorld, session::SessionController};
 
@@ -367,7 +372,7 @@ pub(crate) fn feed_far_terrain(
     world: Option<ResMut<ClientWorld>>,
     session: Option<Res<SessionController>>,
     settings: Res<RuntimeSettings>,
-    menu: Option<Res<client_shell::menu::MenuRuntime>>,
+    device_tier: Option<Res<DeviceTier>>,
     scene: Option<ResMut<FarTerrainScene>>,
     pack: Option<Res<ShaderPackStatus>>,
     device: Option<Res<RenderDevice>>,
@@ -378,14 +383,7 @@ pub(crate) fn feed_far_terrain(
     };
     let far = &mut *far;
     let video = &settings.user_settings_update().1.video;
-    let tier = menu.as_ref().map_or(DeviceTier::Mid, |menu| {
-        DeviceTier::from_recommended_render_distance(
-            menu.settings_snapshot()
-                .0
-                .render_distance_defaults()
-                .recommended,
-        )
-    });
+    let tier = device_tier.map_or(HardwareTier::Mid, |tier| tier.0);
     let mut capacity = FarTerrainCapacity::for_tier(tier);
     if let Some(device) = &device {
         capacity = capacity.within(&device.limits());
@@ -672,7 +670,7 @@ fn loaded_radius(stream: &WorldStream, video: &ui::VideoSettings) -> i32 {
 fn full_detail_radius(
     stream: &WorldStream,
     video: &ui::VideoSettings,
-    tier: DeviceTier,
+    tier: HardwareTier,
 ) -> Option<i32> {
     let loaded = loaded_radius(stream, video);
     full_detail_chunks(

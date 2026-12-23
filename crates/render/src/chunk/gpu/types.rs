@@ -144,7 +144,7 @@ const QUALCOMM_VULKAN_DRIVER: &str = "Qualcomm Technologies Inc. Adreno Vulkan D
 /// Keeps Apple expansion costs, proprietary Adreno Vulkan failures, Adreno DX12 and legacy
 /// Intel DX12 driver failures on direct terrain draws.
 pub(in crate::chunk) fn direct_draws_required(info: &wgpu::AdapterInfo) -> bool {
-    apple_gpu_identity(info.vendor, &info.driver, &info.name)
+    render_api::apple_gpu_identity(info.vendor, &info.driver, &info.name)
         || (info.backend == wgpu::Backend::Vulkan
             && info.vendor == QUALCOMM_VENDOR_ID
             && info.driver == QUALCOMM_VULKAN_DRIVER)
@@ -156,12 +156,6 @@ pub(in crate::chunk) fn direct_draws_required(info: &wgpu::AdapterInfo) -> bool 
 fn adreno_dx12(info: &wgpu::AdapterInfo) -> bool {
     info.backend == wgpu::Backend::Dx12
         && matches!(info.vendor, QUALCOMM_VENDOR_ID | QUALCOMM_DXGI_VENDOR_ID)
-}
-
-/// Recognizes Apple hardware through its vendor ID or Vulkan driver and adapter names.
-pub(in crate::chunk) fn apple_gpu_identity(vendor: u32, driver: &str, name: &str) -> bool {
-    const APPLE_VENDOR_ID: u32 = 0x106B;
-    vendor == APPLE_VENDOR_ID || driver == "Honeykrisp" || name.starts_with("Apple ")
 }
 
 pub(in crate::chunk) fn select_chunk_draw_mode(

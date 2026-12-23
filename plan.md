@@ -592,8 +592,10 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   buried over 32 blocks under a column's lowest surface are not stored, snow building up on
   seasonal leaves in a storm does not reach far tiles until the next reload, and light is an
   estimate until a lit column is summarised again on leaving full detail or the loaded area.
-  Tier ceilings are chosen from tile counts, not hardware captures. Owner-approved
-  transition captures and on/off hardware profiling at 32+ chunks remain incomplete.
+  The tier comes from the GPU kind, its dedicated memory and installed RAM, never from the
+  recommended render distance. Tier ceilings are chosen from tile counts, not hardware
+  captures. Owner-approved transition captures and on/off hardware profiling at 32+ chunks
+  remain incomplete.
 - [ ] Close mesh-neighbour readiness acceptance with slow-delivery and seam coverage.
   Distinguish eligible horizontal columns from the provisional full-neighbour/quiet-time
   fallback; its timeout is not established native behavior.

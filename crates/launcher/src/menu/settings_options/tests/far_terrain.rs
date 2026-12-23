@@ -1,8 +1,9 @@
 //! Restored controls require a new explicit choice and never reuse retired saved keys.
 
 use super::*;
-use render_api::far_terrain::{
-    DeviceTier, FULL_DETAIL_AUTO, FarTerrainMode, MAX_FULL_DETAIL_CHUNKS,
+use render_api::{
+    HardwareTier,
+    far_terrain::{FULL_DETAIL_AUTO, FarTerrainMode, MAX_FULL_DETAIL_CHUNKS},
 };
 
 /// Resolves the new persisted contract without relying on registry positions.
@@ -31,7 +32,7 @@ fn far_terrain_controls_require_explicit_opt_in() {
             .user_settings()
             .video
             .far_terrain
-            .enabled(64, DeviceTier::High)
+            .enabled(64, HardwareTier::High)
     );
 }
 
@@ -114,6 +115,6 @@ fn retired_saved_far_terrain_settings_do_not_enable_it() {
         let settings = SettingsOptions::decode(bytes.as_bytes()).unwrap();
         let video = settings.user_settings().video;
         assert_eq!(video.far_terrain, FarTerrainMode::Off);
-        assert!(!video.far_terrain.enabled(64, DeviceTier::High));
+        assert!(!video.far_terrain.enabled(64, HardwareTier::High));
     }
 }

@@ -140,12 +140,35 @@ fn a_ready_shader_pack_turns_far_terrain_off_and_meshes_every_column() {
     assert!(app.world().resource::<FarTerrainScene>().tiles.is_empty());
 }
 
+/// The published hardware tier sets the far-terrain budget and horizon.
+#[test]
+fn published_hardware_tier_sets_capacity_and_horizon() {
+    for tier in [HardwareTier::Low, HardwareTier::Mid, HardwareTier::High] {
+        let mut app = far_terrain_app(12);
+        app.insert_resource(DeviceTier(tier));
+        app.world_mut()
+            .resource_mut::<ClientWorld>()
+            .stream
+            .as_mut()
+            .unwrap()
+            .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(12))
+            .unwrap();
+        app.update();
+        let scene = app.world().resource::<FarTerrainScene>();
+        assert_eq!(scene.capacity, FarTerrainCapacity::for_tier(tier));
+        assert_eq!(
+            scene.target.as_ref().unwrap().horizon,
+            far_horizon_chunks(12, tier) as i32
+        );
+    }
+}
+
 /// The horizon follows the device tier past what the server loaded. Neither it nor its fog
 /// changes the radius the server is asked for, and a wider request does not move it.
 #[test]
 fn horizon_is_independent_of_the_requested_chunk_radius() {
     const GRANTED: i32 = 12;
-    let expected = far_horizon_chunks(GRANTED as u32, DeviceTier::Mid) as i32;
+    let expected = far_horizon_chunks(GRANTED as u32, HardwareTier::Mid) as i32;
     assert!(expected > 64);
     for requested in [GRANTED as u8, 64] {
         let mut app = far_terrain_app(requested);
@@ -162,7 +185,7 @@ fn horizon_is_independent_of_the_requested_chunk_radius() {
             let scene = app.world().resource::<FarTerrainScene>();
             assert_eq!(
                 scene.capacity,
-                FarTerrainCapacity::for_tier(DeviceTier::Mid)
+                FarTerrainCapacity::for_tier(HardwareTier::Mid)
             );
             scene.target.as_ref().unwrap().horizon
         };
