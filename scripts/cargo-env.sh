@@ -9,11 +9,18 @@
 
 warn() { echo "cargo-env: $*" >&2; }
 
+# True when the user's Cargo config has a key matching the pattern, even with an empty value.
+cargo_config_sets() {
+  home=${CARGO_HOME:-${HOME:-}/.cargo}
+  grep -qsE "^[^#]*($1)" "$home/config.toml" "$home/config"
+}
+
 # True when the sccache server starts or already runs; an unreachable remote cache fails here
 # instead of failing every compile.
 sccache_works() {
   command -v sccache >/dev/null 2>&1 || return 1
-  output=$(sccache --start-server 2>&1) && return 0
+  # With SCCACHE_NO_DAEMON=1 the server would stay in the foreground and never return.
+  output=$(unset SCCACHE_NO_DAEMON; sccache --start-server 2>&1) && return 0
   case $output in *"Address in use"*) return 0 ;; esac
   warn "sccache is installed but its server does not start; building without it"
   return 1
@@ -21,6 +28,7 @@ sccache_works() {
 
 sccache_settings() {
   [ -z "${RUSTC_WRAPPER+set}${CARGO_BUILD_RUSTC_WRAPPER+set}" ] || return 0
+  ! cargo_config_sets rustc-wrapper || return 0
   # sccache rejects every compile when either is 1. Unset, it passes incremental crates through.
   case "${CARGO_INCREMENTAL:-} ${CARGO_BUILD_INCREMENTAL:-}" in
     "1 "* | *" 1")
@@ -35,21 +43,22 @@ sccache_settings() {
 
 # True when the C compiler rustc links through can link with the named linker; an old GCC
 # rejects -fuse-ld=mold even with mold installed.
-links_with() {
-  directory=$(mktemp -d) || return 1
+links_with() (
+  directory=$(mktemp -d) || exit 1
+  trap 'rm -rf "$directory"' EXIT
+  # Not every shell runs the EXIT trap when a signal ends it.
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   echo 'int main(void) { return 0; }' > "$directory/probe.c"
   cc "$directory/probe.c" "-fuse-ld=$1" -o "$directory/probe" >/dev/null 2>&1
-  status=$?
-  rm -rf "$directory"
-  return $status
-}
+)
 
 # True when the user already chose a linker or flags, which ours would replace or conflict with.
 linker_configured() {
   [ -z "${RUSTFLAGS+set}${CARGO_ENCODED_RUSTFLAGS+set}" ] || return 0
   env | grep -qE "^CARGO_(BUILD|TARGET_$1)_(LINKER|RUSTFLAGS)=" && return 0
-  home=${CARGO_HOME:-${HOME:-}/.cargo}
-  grep -qsE '^[^#]*(linker|rustflags)' "$home/config.toml" "$home/config"
+  cargo_config_sets 'linker|rustflags'
 }
 
 linker_settings() {

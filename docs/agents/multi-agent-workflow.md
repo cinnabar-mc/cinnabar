@@ -30,7 +30,7 @@ scripts/cargo-env.sh cargo check -p <crate>   # run one command with it
 | Host | Setup | Linker chosen by `auto` |
 | --- | --- | --- |
 | macOS | `brew install sccache` | Apple's; `brew install lld` and `CINNABAR_LINKER=lld` to try LLD |
-| Linux x86_64 (`warmrack`, `dev2`) | `cargo install sccache --locked`; `mold` from the distribution, with GCC 12.1+ or Clang | mold, else the LLD bundled with Rust |
+| Linux x86_64 | `cargo install sccache --locked`; `mold` from the distribution, with GCC 12.1+ or Clang | mold, else the LLD bundled with Rust |
 | Linux arm64 | as above, or `lld` | mold, then LLD, else the system linker |
 | Windows | `winget install Mozilla.sccache` | MSVC's; install LLVM and set `CINNABAR_LINKER=lld` to try `lld-link` |
 
@@ -38,7 +38,8 @@ On Windows run the script from Git Bash. In PowerShell set `$env:RUSTC_WRAPPER =
 for LLD, `$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = "lld-link"`.
 
 - `RUSTC_WRAPPER=` turns sccache off and `CINNABAR_LINKER=off` keeps the default linker. An existing
-  wrapper, `RUSTFLAGS`, or a linker or rustflags in `$CARGO_HOME/config.toml` also wins.
+  wrapper or `RUSTFLAGS`, or a `rustc-wrapper`, linker or rustflags in `$CARGO_HOME/config.toml`,
+  also wins.
 - `auto` never changes the linker when `CI` is set, and `make package-*` never changes it.
 - Changing linker flags makes Cargo rebuild, so use the same entry point throughout a worktree.
 
@@ -47,7 +48,7 @@ for LLD, `$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = "lld-link"`.
 Every worktree of one user shares the local cache with no setup, while each keeps its own
 `build-dir`. Set its size with `SCCACHE_CACHE_SIZE`, for example `30G`. Registry and Git
 dependencies are shared. Workspace crates are not, because the checkout path is part of their key,
-and neither are binaries or proc macros. `cargo check` output is not cached.
+and neither are binaries or proc macros.
 
 Leave `CARGO_INCREMENTAL` unset when editing: dependencies come from sccache and workspace crates
 stay incremental. Set it to `0` for one-off or rebuilt-in-place checkouts, so workspace crates are

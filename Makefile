@@ -11,8 +11,9 @@ EXE = $(if $(filter Windows_NT,$(OS)),.exe)
 # Use sccache and a fast linker where they work; packages always link with the default linker.
 # `make` passes command-line variables to $(shell) only from 4.4, so hand them over explicitly.
 CINNABAR_LINKER ?= auto
+shell_quote = '$(subst ','\'',$(1))'
 ifneq ($(filter-out help,$(MAKECMDGOALS)),)
-CARGO_ENV := $(shell CARGO_INCREMENTAL="$(CARGO_INCREMENTAL)" CINNABAR_LINKER="$(if $(filter package-%,$(MAKECMDGOALS)),off,$(CINNABAR_LINKER))" sh scripts/cargo-env.sh)
+CARGO_ENV := $(shell CARGO_INCREMENTAL=$(call shell_quote,$(CARGO_INCREMENTAL)) CINNABAR_LINKER=$(call shell_quote,$(if $(filter package-%,$(MAKECMDGOALS)),off,$(CINNABAR_LINKER))) sh scripts/cargo-env.sh)
 $(foreach setting,$(CARGO_ENV),$(eval export $(setting)))
 endif
 GO ?= go

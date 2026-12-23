@@ -86,6 +86,34 @@ class CargoEnvTest(unittest.TestCase):
                 with self.subTest(name=name, value=value):
                     self.assertEqual(self.settings(**{name: value}), {})
 
+    def test_wrapper_in_cargo_config_wins_even_when_empty(self):
+        self.tool("sccache")
+        directory = self.home / ".cargo"
+        directory.mkdir()
+        for name in ("config.toml", "config"):
+            config = directory / name
+            for value in ("/opt/my-wrapper", ""):
+                with self.subTest(name=name, value=value):
+                    config.write_text(f'[build]\nrustc-wrapper = "{value}"\n')
+                    self.assertEqual(self.settings(), {})
+            config.write_text('[build]\n# rustc-wrapper = "other"\n')
+            self.assertEqual(self.settings(), SCCACHE)
+            config.unlink()
+
+    def test_server_probe_never_runs_in_the_foreground(self):
+        self.tool("sccache", '[ -z "${SCCACHE_NO_DAEMON+set}" ]')
+        self.assertEqual(self.settings(SCCACHE_NO_DAEMON="1"), SCCACHE)
+
+    def test_interrupted_linker_probe_removes_its_directory(self):
+        for signal in ("HUP", "INT", "TERM"):
+            with self.subTest(signal=signal):
+                # The compiler's parent is the shell that owns the directory.
+                self.tool("cc", f'echo "$1" > "$HOME/source"; kill -{signal} $PPID; exit 1')
+                self.assertEqual(self.settings(), {})
+                source = Path((self.home / "source").read_text().strip())
+                self.assertEqual(source.name, "probe.c")
+                self.assertFalse(source.parent.exists())
+
     def test_auto_prefers_mold_and_uses_lld_only_where_rustc_does_not(self):
         arm = "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS"
         for machine, linkers, expected in (
@@ -171,6 +199,12 @@ class CargoEnvTest(unittest.TestCase):
         self.assertEqual(self.make_environment(), {**SCCACHE, **linker})
         self.assertEqual(self.make_environment("CARGO_INCREMENTAL=1"), linker)
         self.assertEqual(self.make_environment("CINNABAR_LINKER=off"), SCCACHE)
+        injected = self.home / "injected"
+        for name in ("CINNABAR_LINKER", "CARGO_INCREMENTAL"):
+            for value in ("it's", f'"; echo > {injected}; "', f"'; echo > {injected}; '", f"`echo > {injected}`"):
+                with self.subTest(name=name, value=value):
+                    self.make_environment(f"{name}={value}")
+                    self.assertFalse(injected.exists())
         self.assertEqual(self.make_environment("RUSTC_WRAPPER=")["RUSTC_WRAPPER"], "")
         self.assertEqual(self.make_environment(goal="package-probe"), SCCACHE)
 
