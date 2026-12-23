@@ -1544,6 +1544,10 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Client-owned panel collections support bounded five-column card grids with
   item-scoped expressions, vector artwork and one-time guest requests to reveal filtered
   items without rebuilding the catalog; hardware frame-work acceptance remains open.
+  A controller's Menu (Start) button opens Pause over gameplay and resumes from it, as in vanilla's
+  pause screen; other screens and popups ignore it, and binding an action to it stops it pausing.
+  No Controls row rebinds pausing itself. Sending chat and opening the dressing room from
+  the emote wheel with it are missing, and it is untested on a physical controller.
   Menu Cancel (`key.menuCancel`) is a remappable keyboard and mouse control that defaults to
   the mouse Back button, as in vanilla. It cancels menus, containers, the bed screen, chat
   popups, forms, player mod views, signs, credits, mob effects and emotes beside the fixed

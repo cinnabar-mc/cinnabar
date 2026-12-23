@@ -10,6 +10,7 @@ use modifiers::MenuModifiers;
 pub(super) mod fields;
 mod ime;
 pub use ime::drive_window_ime;
+mod pause;
 mod preview;
 mod remapping;
 mod scroll;
@@ -484,7 +485,17 @@ pub fn drive_menu_input(
         }
         menu.hovered = None;
         menu.pointer_down = false;
-        if keys.just_pressed(KeyCode::Escape) && (escape_fresh || !escape_pressed) {
+        let menu_button = pause::pressed_in_gameplay(
+            &gamepads,
+            &player_runtime,
+            runtime.as_deref().map(|runtime| &runtime.0),
+            &menu,
+            &presentation,
+        );
+        if menu_button {
+            menu.input_mode = MenuInputMode::Gamepad;
+        }
+        if menu_button || keys.just_pressed(KeyCode::Escape) && (escape_fresh || !escape_pressed) {
             modifiers.capture_pressed(&keys);
             menu.open_pause();
             crate::physical_input::release_cursor(&mut cursor);
@@ -804,6 +815,9 @@ pub fn drive_menu_input(
             ),
         ) {
             menu.go_back_from_input();
+        }
+        if gamepad.just_pressed(GamepadButton::Start) {
+            menu.resume_from_menu_button();
         }
     }
     for input in keyboard_messages.read() {
