@@ -312,16 +312,17 @@ impl Terrain {
         }
         let (count, _) = event.mode.requests(height).expect("handled inline column");
         self.authority.detach_chunks(&BTreeSet::from([key]));
+        if count == 0 {
+            self.authority.mark_chunk_loaded(key)?;
+            return Ok(());
+        }
         for offset in count..height {
             let section =
                 SubChunkKey::new(key.dimension, key.x, base + i32::try_from(offset)?, key.z);
             self.authority.apply_request_mode_air(section)?;
             self.authority.mark_sub_chunk_loaded(section)?;
         }
-        if count > 0 {
-            self.queue(key, base..base + i32::try_from(count)?)?;
-        }
-        Ok(())
+        self.queue(key, base..base + i32::try_from(count)?)
     }
 
     fn queue(&mut self, key: ChunkKey, ys: impl IntoIterator<Item = i32>) -> Result<()> {
@@ -494,6 +495,11 @@ impl Terrain {
                         }
                     }
                     self.authority.mark_sub_chunk_loaded(key)?;
+                    // A complete column is also known outside the dimension's height, which
+                    // picks and movement near its floor read.
+                    if self.column_loaded(&column) {
+                        self.authority.mark_chunk_loaded(column)?;
+                    }
                 }
             }
             WorldEvent::BlockUpdates(updates) => {

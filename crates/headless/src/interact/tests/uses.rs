@@ -66,8 +66,8 @@ impl Rig {
         .ok()
     }
 
-    /// Presses Use looking `pitch` degrees down and returns the one click it sends, with the id
-    /// of the item it leaves in the hand.
+    /// Presses Use looking `pitch` degrees down and returns the one block click it sends, with
+    /// the id of the item it leaves in the hand. Only a failed click is followed by an air use.
     fn click(&mut self, pitch: f32) -> Result<(ItemUseObservation, Option<i32>)> {
         self.face(pitch, 0.)?;
         self.press("key.use")?;
@@ -77,7 +77,19 @@ impl Rig {
             .filter_map(observe_transaction)
             .filter(|transaction| transaction.item_use().is_some())
             .collect();
-        assert_eq!(clicks.len(), 1, "{sent:?}");
+        let actions: Vec<_> = clicks
+            .iter()
+            .filter_map(|transaction| transaction.item_use())
+            .map(|used| (used.action, used.predicted_success))
+            .collect();
+        let expected: &[_] = match actions.first() {
+            Some((_, true)) => &[(ItemUseAction::ClickBlock, true)],
+            _ => &[
+                (ItemUseAction::ClickBlock, false),
+                (ItemUseAction::ClickAir, false),
+            ],
+        };
+        assert_eq!(actions, expected, "{sent:?}");
         let click = clicks.remove(0);
         let left = click
             .actions
