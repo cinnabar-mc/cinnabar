@@ -41,7 +41,8 @@ fn idle_input_relays_pending_animation_end_events() {
         reset_name: None,
         has_sprite: false,
         render_texture: None,
-        layout_authoritative: true,
+        size_motion: Default::default(),
+        offset_motion: Default::default(),
     });
     let mut animator = json_ui::Animator::starting_at(0.0);
     animator.sample(&anims, 0.0, None);

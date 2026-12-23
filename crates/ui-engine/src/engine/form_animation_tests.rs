@@ -438,7 +438,7 @@ fn server_form_legacy_destruction_hides_children_without_restarting() {
         let (_, nodes) = paint(&mut engine, now, |engine, frame| {
             engine.render(&model(), &ViewState::default(), frame)
         });
-        assert_eq!(nodes.is_empty(), now >= 2.0);
+        assert_eq!(nodes.is_empty(), now >= 1.0);
     }
     assert_eq!(engine.animator().take_events().len(), 1);
 }
@@ -721,14 +721,16 @@ fn legacy_reset_wait_keeps_exact_from_with_exponential_easing() {
 #[test]
 fn unsupported_moving_ancestor_keeps_child_transform_composition() {
     let catalog = catalog(
-        json!({"type":"panel","size":[100,50],"anims":["@fixture.grow","@fixture.fade"],
-        "anchor_from":"top_left","anchor_to":"top_left","controls":[
-            {"child":{"type":"panel","size":"@fixture.child","anchor_from":"top_left","anchor_to":"top_left","controls":[
-                {"fill":{"type":"image","size":[5,5],"color":[1,0,0],"anchor_from":"top_left","anchor_to":"top_left"}}
+        json!({"type":"slider","size":[100,50],"#slider_value":0.5,"slider_box_control":"box",
+        "offset":"@fixture.hold","anchor_from":"top_left","anchor_to":"top_left","controls":[
+            {"box":{"type":"panel","size":[20,10],"anims":["@fixture.grow"],"anchor_from":"top_left","anchor_to":"top_left","controls":[
+                {"child":{"type":"panel","size":"@fixture.child","anchor_from":"top_left","anchor_to":"top_left","controls":[
+                    {"fill":{"type":"image","size":[5,5],"color":[1,0,0],"anchor_from":"top_left","anchor_to":"top_left"}}
+                ]}}
             ]}}
         ]}),
-        json!({"grow":{"anim_type":"size","from":[100,50],"to":[200,100],"duration":1},
-            "fade":{"anim_type":"alpha","from":1,"to":1,"duration":1},
+        json!({"hold":{"anim_type":"offset","from":[0,0],"to":[0,0],"duration":1},
+            "grow":{"anim_type":"size","from":[20,10],"to":[40,20],"duration":1},
             "child":{"anim_type":"size","from":[10,10],"to":[20,20],"duration":1}}),
     );
     let mut form = engine(catalog.clone());

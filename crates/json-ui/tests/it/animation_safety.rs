@@ -33,7 +33,8 @@ fn program(graph: AnimGraph) -> Arc<ControlAnims> {
         reset_name: Some("reset".into()),
         has_sprite: true,
         render_texture: None,
-        layout_authoritative: true,
+        size_motion: Default::default(),
+        offset_motion: Default::default(),
     })
 }
 

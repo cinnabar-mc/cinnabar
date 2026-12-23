@@ -33,12 +33,12 @@ struct MeasuredWith {
 /// A form's bound tree in its current stage.
 pub(super) enum FormTree {
     Bound(Box<BoundTree>),
-    /// Unsupported components retain their original paint-time lifecycle.
+    /// Paint applies whatever animates.
     Static(Box<LaidTree>),
     Geometry(Box<GeometryForm>),
 }
 
-/// A form whose automatic entrances change its layout.
+/// A form whose size and offset animations change its layout.
 pub(super) struct GeometryForm {
     /// The tree as bound; `layout` animates its own copy.
     bound: BoundTree,
@@ -46,7 +46,7 @@ pub(super) struct GeometryForm {
 }
 
 impl FormTree {
-    /// Selects automatic entrances while other programs keep their paint lifecycle.
+    /// Samples animations before layout when it can apply any of them.
     fn lay_out(bound: BoundTree, root: [f64; 2], env: &LayoutEnv, view: &ViewState) -> Self {
         match GeometryLayout::new(bound.control(), root, env, view) {
             Some(layout) => Self::Geometry(Box::new(GeometryForm { bound, layout })),
@@ -62,7 +62,7 @@ impl FormTree {
         }
     }
 
-    /// Publishes the current form's paint and input geometry; only automatic entrances pre-sample.
+    /// Publishes the current form's paint and input geometry.
     fn frame(
         &mut self,
         animator: &Mutex<json_ui::Animator>,

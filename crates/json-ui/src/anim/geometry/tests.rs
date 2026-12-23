@@ -65,7 +65,7 @@ fn fractional_parent_sizes_retain_only_current_descendant_measurements() {
 }
 
 #[test]
-fn mixed_components_keep_their_original_paint_activation() {
+fn mixed_components_start_with_their_layout() {
     for kind in [
         "alpha",
         "color",
@@ -75,54 +75,60 @@ fn mixed_components_keep_their_original_paint_activation() {
         "aseprite_flip_book",
         "wait",
     ] {
-        let mut catalog = crate::Catalog::default();
-        catalog.overlay_text("ui/fixture.json",&json!({
-            "namespace":"fixture",
+        let bound = bound(json!({
             "still":{"anim_type":"offset","from":[0,0],"to":[0,0],"duration":10},
-            "move":{"anim_type":"offset","from":[0,0],"to":[20,0],"duration":1,"end_event":"fixture.unseen"},
+            "move":{"anim_type":"offset","from":[0,0],"to":[20,0],"duration":1,"end_event":"fixture.done"},
             "other":{"anim_type":kind,"from":0,"to":1,"duration":1},
             "root":{"type":"panel","size":[200,100],"anchor_from":"top_left","anchor_to":"top_left","offset":"@fixture.still","controls":[
                 {"mixed":{"type":"image","size":[10,10],"color":[1,0,0],"anchor_from":"top_left","anchor_to":"top_left","anims":["@fixture.move","@fixture.other"]}}
             ]}
-        }).to_string());
-        let bound = crate::resolve(&catalog, "fixture.root", &crate::Context::desktop())
-            .control
-            .unwrap();
+        }));
         let env = LayoutEnv {
             text: &Metrics,
             textures: &Metrics,
         };
         let view = ViewState::default();
-        let mut layout = GeometryLayout::new(&bound, [200.0, 100.0], &env, &view).unwrap();
+        let mut layout = GeometryLayout::new(&bound, SIZE, &env, &view).unwrap();
         let mut animator = Animator::new();
         drop(layout.sample(&mut animator, 0.0, None, &env, &view));
         animator.end_frame();
         let frame = layout.sample(&mut animator, 2.0, None, &env, &view);
-        assert!(
-            animator.take_events().is_empty(),
-            "{kind} must not start in layout"
+        assert_eq!(
+            animator.take_events(),
+            [crate::AnimEvent::End("fixture.done".into())],
+            "{kind}"
         );
         let mixed = frame
             .nodes
             .iter()
             .find(|node| node.name == "mixed")
             .unwrap();
-        assert_eq!(mixed.dest.x, 0.0);
+        assert_eq!(mixed.dest.x, 20.0, "{kind}");
         let drawn = mixed.animate(&mut animator, 2.0, None, None);
-        assert_eq!(
-            drawn.dest.x, 0.0,
-            "{kind} component starts with its first paint"
-        );
-        assert!(animator.take_events().is_empty());
-        let mut only_mixed = bound.children[0].clone();
-        only_mixed.name = "root".into();
-        assert!(GeometryLayout::new(&only_mixed, [200.0, 100.0], &env, &view).is_none());
+        assert_eq!(drawn.dest.x, 20.0, "{kind}: paint moved it again");
+        assert!(animator.take_events().is_empty(), "{kind} ended twice");
     }
 }
 
+fn enters_layout(document: Value) -> bool {
+    let env = LayoutEnv {
+        text: &Metrics,
+        textures: &Metrics,
+    };
+    GeometryLayout::new(&bound(document), SIZE, &env, &ViewState::default()).is_some()
+}
+
 #[test]
-fn only_single_automatic_geometry_chains_enter_layout() {
+fn every_program_on_an_ordinarily_placed_channel_enters_layout() {
     let base = json!({"anim_type":"offset","from":[0,0],"to":[20,10],"duration":1});
+    let chain = |key: &str, value: Value| {
+        let mut second = base.clone();
+        second[key] = value;
+        json!({
+            "first":{"anim_type":"offset","from":[0,0],"to":[0,0],"duration":0.25,"next":"@fixture.second"},
+            "second":second,"root":{"type":"panel","offset":"@fixture.first"}
+        })
+    };
     for (key, value) in [
         ("wait_until_rendered_to_play", json!(true)),
         ("play_event", json!("fixture.play")),
@@ -131,63 +137,123 @@ fn only_single_automatic_geometry_chains_enter_layout() {
         ("destroy_at_end", json!("root")),
         ("duration", json!(0)),
         ("duration", json!(-1)),
-        ("duration", json!(1e100)),
         ("anim_type", json!("size")),
         ("next", json!("@fixture.first")),
     ] {
-        let mut second = base.clone();
-        second[key] = value;
-        let mut catalog = crate::Catalog::default();
-        catalog.overlay_text("ui/fixture.json",&json!({
-            "namespace":"fixture","first":{"anim_type":"offset","from":[0,0],"to":[0,0],"duration":0.25,"next":"@fixture.second"},
-            "second":second,"root":{"type":"panel","offset":"@fixture.first"}
-        }).to_string());
-        let bound = crate::resolve(&catalog, "fixture.root", &crate::Context::desktop())
-            .control
-            .unwrap();
-        assert!(
-            GeometryLayout::new(
-                &bound,
-                [200.0, 100.0],
-                &LayoutEnv {
-                    text: &Metrics,
-                    textures: &Metrics
-                },
-                &ViewState::default()
-            )
-            .is_none(),
-            "unsupported {key}"
-        );
+        assert!(enters_layout(chain(key, value)), "{key}");
     }
-    for properties in [
-        json!({"animation_reset_name":"fixture.reset"}),
-        json!({"disable_anim_fast_forward":true}),
-        json!({"anims":["@fixture.move","@fixture.move"]}),
+    // A duration no `f32` holds drops the control's whole program.
+    assert!(!enters_layout(chain("duration", json!(1e100))));
+    for (properties, enters) in [
+        (json!({"animation_reset_name":"fixture.reset"}), true),
+        (json!({"disable_anim_fast_forward":true}), true),
+        (json!({"anims":["@fixture.move","@fixture.move"]}), true),
+        (
+            json!({"use_anchored_offset":true,"anchor_from":"top_left",
+                "property_bag":{"#anchored_offset_value_x":0.5}}),
+            false,
+        ),
+        (json!({"follows_cursor":true}), false),
     ] {
-        let mut root = json!({"type":"panel","offset":"@fixture.move"});
-        root.as_object_mut()
+        let mut moving = json!({"type":"panel","offset":"@fixture.move"});
+        let context = properties.to_string();
+        moving
+            .as_object_mut()
             .unwrap()
             .extend(properties.as_object().unwrap().clone());
-        let mut catalog = crate::Catalog::default();
-        catalog.overlay_text(
-            "ui/fixture.json",
-            &json!({"namespace":"fixture","move":base,"root":root}).to_string(),
-        );
-        let bound = crate::resolve(&catalog, "fixture.root", &crate::Context::desktop())
-            .control
-            .unwrap();
-        assert!(
-            GeometryLayout::new(
-                &bound,
-                [200.0, 100.0],
-                &LayoutEnv {
-                    text: &Metrics,
-                    textures: &Metrics
-                },
-                &ViewState::default()
-            )
-            .is_none()
-        );
+        let document = |kind: &str| json!({"move":base,"root":{"type":kind,"size":[100,50],"controls":[{"moving":moving}]}});
+        assert_eq!(enters_layout(document("panel")), enters, "{context}");
+        assert!(!enters_layout(document("stack_panel")), "{context} packed");
+    }
+}
+
+/// Artwork whose size is known while its pixels may still load.
+struct Artwork(Cell<bool>);
+impl crate::TextureSource for Artwork {
+    fn texture(&self, _: &str) -> Option<crate::TextureMeta> {
+        Some(crate::TextureMeta::plain([16.0; 2]))
+    }
+    fn loading(&self, _: &str) -> bool {
+        self.0.get()
+    }
+}
+
+// An image can finish before a layout or between it and its paint; neither shows the authored
+// size, which the draw keeps only while its pixels are missing.
+#[test]
+fn a_render_waiting_image_never_shows_at_its_authored_size() {
+    for (authored, finishes_before_layout) in [(50, true), (50, false), (10, false)] {
+        let bound = bound(json!({
+            "grow":{"anim_type":"size","from":[10,10],"to":[20,20],"duration":1,
+                "wait_until_rendered_to_play":true,"end_event":"fixture.done"},
+            "root":{"type":"image","texture":"textures/fixture","size":[authored,authored],
+                "anims":["@fixture.grow"]}
+        }));
+        let art = Artwork(Cell::new(true));
+        let env = LayoutEnv {
+            text: &Metrics,
+            textures: &art,
+        };
+        let view = ViewState::default();
+        let mut layout = GeometryLayout::new(&bound, SIZE, &env, &view).unwrap();
+        let mut animator = Animator::new();
+        for (now, width) in [
+            (0.0, None),
+            (5.0, None),
+            (6.0, Some(10.0)),
+            (6.5, Some(15.0)),
+        ] {
+            if now == 6.0 {
+                art.0.set(!finishes_before_layout);
+            }
+            let frame = layout.sample(&mut animator, now, None, &env, &view);
+            if now == 6.0 {
+                art.0.set(false);
+            }
+            let drawn = frame.nodes[0].animate(&mut animator, now, None, Some(&art));
+            animator.end_frame();
+            assert!(animator.take_events().is_empty(), "held until 6.0");
+            let Some(width) = width else {
+                assert_eq!(drawn.dest.w, f64::from(authored), "no write while waiting");
+                continue;
+            };
+            let late = now == 6.0 && !finishes_before_layout && authored != 10;
+            assert_eq!(drawn.hidden, late, "authored {authored} at {now}");
+            assert!(drawn.hidden || drawn.dest.w == width, "{authored} at {now}");
+        }
+        drop(layout.sample(&mut animator, 7.0, None, &env, &view));
+        assert_eq!(animator.take_events().len(), 1);
+    }
+}
+
+// The draw list is what asks for a texture, so a clipped image must stay on it to ever start.
+#[test]
+fn a_render_waiting_image_outside_its_clip_still_requests_its_texture() {
+    let bound = bound(json!({
+        "enter":{"anim_type":"offset","from":[300,0],"to":[0,0],"duration":1,
+            "wait_until_rendered_to_play":true},
+        "root":{"type":"panel","size":[200,100],"clips_children":true,"controls":[
+            {"art":{"type":"image","texture":"textures/fixture","size":[10,10],
+                "anchor_from":"top_left","anchor_to":"top_left","offset":"@fixture.enter"}}
+        ]}
+    }));
+    let art = Artwork(Cell::new(true));
+    let env = LayoutEnv {
+        text: &Metrics,
+        textures: &art,
+    };
+    let view = ViewState::default();
+    let mut layout = GeometryLayout::new(&bound, SIZE, &env, &view).unwrap();
+    let mut animator = Animator::new();
+    for (now, x) in [(0.0, 300.0), (1.0, 300.0), (2.0, 0.0)] {
+        let frame = layout.sample(&mut animator, now, None, &env, &view);
+        animator.end_frame();
+        let node = frame.nodes.iter().find(|node| node.name == "art").unwrap();
+        assert_eq!(node.dest.x, x, "at {now}");
+        if now == 1.0 {
+            art.0.set(false);
+            drop(layout.sample(&mut animator, now, None, &env, &view));
+        }
     }
 }
 
