@@ -444,6 +444,8 @@ settings! {
         [(SettingPanel::VideoPerformance, 3)], [SettingsGroup::Video], None, None;
     ChunkOcclusionCulling => "chunk_occlusion_culling", toggle("Chunk Occlusion Culling", render_api::DEFAULT_CHUNK_OCCLUSION_CULLING),
         [(SettingPanel::VideoPerformance, 6)], [SettingsGroup::Video], None, None;
+    EntityDistance => "entity_distance", stepped_slider("Entity Distance", render_api::EntityDistance::MIN_PERCENT, render_api::EntityDistance::MAX_PERCENT, render_api::EntityDistance::MAX_PERCENT, render_api::EntityDistance::STEP_PERCENT),
+        [(SettingPanel::VideoPerformance, 7)], [SettingsGroup::Video], None, None;
     MaxFramerate => "max_framerate", slider("options.framerateLimit", MIN_FIXED_FRAME_RATE, FRAME_RATE_UNLIMITED, FRAME_RATE_UNLIMITED),
         [(SettingPanel::VideoPerformance, 0), (SettingPanel::VideoOverview, 3)], [SettingsGroup::Video], None, None;
     Msaa => "msaa", slider("options.msaa", ui::ANTI_ALIASING_SAMPLE_COUNTS[0] as i32, ui::ANTI_ALIASING_SAMPLE_COUNTS[ui::ANTI_ALIASING_SAMPLE_COUNTS.len() - 1] as i32, ui::DEFAULT_ANTI_ALIASING_SAMPLES as i32),

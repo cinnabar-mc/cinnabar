@@ -72,6 +72,8 @@ impl SettingsOptions {
         settings.video.full_detail_distance_chunks =
             self.value(SettingId::FullDetailDistance) as u32;
         settings.video.chunk_occlusion_culling = self.value(SettingId::ChunkOcclusionCulling) != 0;
+        settings.video.entity_distance =
+            render_api::EntityDistance::from_percent(self.value(SettingId::EntityDistance));
         settings.video.view_bobbing =
             ui::ViewBobbing::from_value(self.value(SettingId::ViewBobbing));
         settings.video.java_animations = self.value(ANIMATIONS_OPTION.id) == 0;
@@ -128,6 +130,23 @@ mod tests {
         assert!(!restored.user_settings().video.chunk_occlusion_culling);
         restored.reset_group(super::super::SettingsGroup::Video);
         assert!(restored.user_settings().video.chunk_occlusion_culling);
+    }
+
+    #[test]
+    fn entity_distance_defaults_full_and_survives_save_presets_and_reset() {
+        use render_api::EntityDistance;
+        let mut options = SettingsOptions::default();
+        let distance = |options: &SettingsOptions| options.user_settings().video.entity_distance;
+        assert_eq!(distance(&options), EntityDistance::FULL);
+        assert!(options.set(SettingId::EntityDistance.index(), 50));
+        let mut restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
+        assert_eq!(distance(&restored), EntityDistance::from_percent(50));
+        for preset in super::super::video_presets::VideoPreset::ALL {
+            restored.apply_video_preset(preset);
+            assert_eq!(distance(&restored), EntityDistance::from_percent(50));
+        }
+        restored.reset_group(super::super::SettingsGroup::Video);
+        assert_eq!(distance(&restored), EntityDistance::FULL);
     }
 
     #[test]

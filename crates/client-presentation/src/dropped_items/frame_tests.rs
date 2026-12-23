@@ -68,42 +68,47 @@ fn framed_items(
     render_scene::StaticItemPlacementsResource(render_model::StaticItemPlacements(placements))
 }
 
+/// Spawns drop number `id`, counted from zero in spawn order.
+fn drop_item(stream: &mut WorldStream, id: u64, network_id: i32, position: [f32; 3]) {
+    stream
+        .submit(
+            id + 1,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(protocol::ActorSpawnEvent {
+                dimension: 0,
+                unique_id: id as i64 + 7,
+                runtime_id: id + 7,
+                kind: protocol::ActorKind::Entity {
+                    identifier: "minecraft:item".into(),
+                },
+                position,
+                velocity: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                body_yaw: 0.0,
+                held_item: protocol::NetworkItemStack {
+                    network_id,
+                    count: 1,
+                    ..Default::default()
+                },
+                metadata: Arc::from([]),
+                attributes: Arc::from([]),
+                properties: Arc::from([]),
+                links: Arc::from([]),
+            })),
+        )
+        .unwrap();
+}
+
 /// Publishes `drops` dropped and `framed` framed items of `kinds` kinds, checking that repeated
 /// frames neither move an instance nor rebuild a model. Returns how many instances were drawn.
 fn repeated_publications(kinds: usize, drops: usize, framed: usize) -> usize {
     let (icons, entries) = icons(kinds);
     let mut stream = stream(false, 1);
     for id in 0..drops as u64 {
-        stream
-            .submit(
-                id + 1,
-                protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(
-                    protocol::ActorSpawnEvent {
-                        dimension: 0,
-                        unique_id: id as i64 + 7,
-                        runtime_id: id + 7,
-                        kind: protocol::ActorKind::Entity {
-                            identifier: "minecraft:item".into(),
-                        },
-                        position: [(id % 16) as f32, 2.0, (id / 16) as f32],
-                        velocity: [0.0; 3],
-                        pitch: 0.0,
-                        yaw: 0.0,
-                        head_yaw: 0.0,
-                        body_yaw: 0.0,
-                        held_item: protocol::NetworkItemStack {
-                            network_id: entries[id as usize % kinds].network_id,
-                            count: 1,
-                            ..Default::default()
-                        },
-                        metadata: Arc::from([]),
-                        attributes: Arc::from([]),
-                        properties: Arc::from([]),
-                        links: Arc::from([]),
-                    },
-                )),
-            )
-            .unwrap();
+        let position = [(id % 16) as f32, 2.0, (id / 16) as f32];
+        let network_id = entries[id as usize % kinds].network_id;
+        drop_item(&mut stream, id, network_id, position);
     }
     let mut world = World::new();
     world.init_resource::<DroppedItemScene>();
@@ -192,4 +197,50 @@ fn culled_placements_draw_nothing_but_keep_their_artwork() {
         assert_eq!(current, revision, "culling {culled:?} rebuilt the atlas");
         assert_eq!(resident, models);
     }
+}
+
+/// Hides only the drops past the chosen distance and brings them back with their spawn pose.
+#[test]
+fn entity_distance_hides_far_drops_and_restores_them_unchanged() {
+    let (icons, entries) = icons(1);
+    let mut stream = stream(false, 1);
+    let half = render_model::ACTOR_CANDIDATE_RADIUS_BLOCKS / 2.0;
+    // The last drop lies past the mob limit, where the full distance still draws drops.
+    let depths = [half - 6.0, half + 6.0, half * 2.0 + 6.0];
+    for (id, depth) in depths.into_iter().enumerate() {
+        drop_item(
+            &mut stream,
+            id as u64,
+            entries[0].network_id,
+            [0.0, 2.0, depth],
+        );
+    }
+    let mut world = World::new();
+    world.init_resource::<DroppedItemScene>();
+    let mut publisher = SystemState::<DroppedItemPublisher<'_, '_>>::new(&mut world);
+    let view = ActorCullView {
+        clip_from_world: glam::Mat4::IDENTITY,
+        camera_position: glam::Vec3::ZERO,
+        max_distance: render_model::MAX_ACTOR_RENDER_DISTANCE_BLOCKS,
+    };
+    let mut publish = |percent, heading| {
+        publisher.get_mut(&mut world).unwrap().publish(
+            Some(&icons),
+            Some(&stream),
+            None,
+            (Some(([0.0; 3], heading)), Some(view)),
+            DroppedItemFrame {
+                entity_distance: render_api::EntityDistance::from_percent(percent),
+                ..Default::default()
+            },
+            (None, Default::default()),
+        );
+        let mut drawn = world.resource::<DroppedItemScene>().instances.to_vec();
+        drawn.sort_by(|a, b| a.world_from_item[2][3].total_cmp(&b.world_from_item[2][3]));
+        drawn
+    };
+    let full = publish(100, 30.0);
+    assert_eq!(full.len(), depths.len());
+    assert_eq!(publish(50, 30.0), full[..1]);
+    assert_eq!(publish(100, 120.0), full);
 }

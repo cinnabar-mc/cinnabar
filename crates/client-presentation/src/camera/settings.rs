@@ -104,6 +104,8 @@ pub struct CameraFeelSettings {
     pub show_custom_item_models: bool,
     /// Whether other players' catalog cosmetics and their effects are drawn.
     pub show_other_player_cosmetics: bool,
+    /// Draw distance of everything but players.
+    pub entity_distance: render_api::EntityDistance,
     pub touch_look_sensitivity: f32,
 }
 
@@ -127,6 +129,7 @@ impl CameraFeelSettings {
             java_animations: settings.video.java_animations,
             show_custom_item_models: settings.video.show_custom_item_models,
             show_other_player_cosmetics: settings.video.show_other_player_cosmetics,
+            entity_distance: settings.video.entity_distance,
             touch_look_sensitivity: settings.controls.touch_look_sensitivity,
         }
     }
@@ -502,6 +505,19 @@ mod tests {
         let mut camera = CameraSettingsAuthority::default();
         camera.replace(1, &settings).unwrap();
         assert!(!camera.feel().show_custom_item_models);
+    }
+
+    #[test]
+    fn camera_authority_publishes_the_entity_distance() {
+        let mut settings = UserSettings::default();
+        let mut camera = CameraSettingsAuthority::default();
+        assert!(camera.feel().entity_distance.is_full());
+        settings.video.entity_distance = render_api::EntityDistance::from_percent(50);
+        camera.replace(1, &settings).unwrap();
+        assert_eq!(
+            camera.feel().entity_distance,
+            settings.video.entity_distance
+        );
     }
 
     #[test]

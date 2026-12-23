@@ -27,6 +27,7 @@ pub mod discord_presence_setting;
 pub mod dynamic_lights_setting;
 pub mod emote_screen;
 pub mod enhanced_setting;
+pub mod entity_distance_setting;
 pub mod far_terrain_setting;
 pub mod furnace_book;
 pub mod global_resources;

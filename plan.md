@@ -169,6 +169,13 @@ frame-rate cap, VSync, variable refresh rate and Render Resolution alone. Video 
 names the detected tier and adapter. The tier sizes still need frame-time and memory
 captures on Low, Mid and High hardware.
 
+Video > Performance has an Entity Distance slider from 50% to 100%, default 100%. Below 100% it
+scales the 72-block draw limit for mobs and other non-player entities, stops their
+animation past it, and applies the same limit to dropped items, which otherwise have none.
+Players, picks, hitboxes and ticks never read it, and presets leave it alone. Block
+entities, falling blocks, primed TNT, leads and nametags keep their own distances.
+Frame-time captures in a mob farm remain outstanding.
+
 An optional `render/frame-generation` build feature provides SDR world-image
 optical flow, camera/depth interpolation and disocclusion filling. It has no
 production caller or Video control and adds no generated presentations. Pipeline

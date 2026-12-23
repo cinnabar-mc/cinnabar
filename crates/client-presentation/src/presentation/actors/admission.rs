@@ -1,8 +1,48 @@
 /// Admits non-player actors inside vanilla's camera-centred candidate cube, including its edge.
 pub fn within_actor_candidate_cube(position: [f32; 3], camera: [f32; 3]) -> bool {
-    !(0..3).any(|axis| {
-        (position[axis] - camera[axis]).abs() > render_model::ACTOR_CANDIDATE_RADIUS_BLOCKS
-    })
+    within_cube(
+        position,
+        camera,
+        render_model::ACTOR_CANDIDATE_RADIUS_BLOCKS,
+    )
+}
+
+/// Whether the Entity Distance setting draws a non-player at `position`. The full distance adds
+/// no limit, so callers keep their own.
+pub fn within_entity_distance(
+    position: [f32; 3],
+    camera: [f32; 3],
+    distance: render_api::EntityDistance,
+) -> bool {
+    distance.is_full()
+        || within_cube(
+            position,
+            camera,
+            distance.scale(render_model::ACTOR_CANDIDATE_RADIUS_BLOCKS),
+        )
+}
+
+fn within_cube(position: [f32; 3], camera: [f32; 3], radius: f32) -> bool {
+    !(0..3).any(|axis| (position[axis] - camera[axis]).abs() > radius)
+}
+
+/// [`within_entity_distance`] at an actor's drawn feet; players are always within it.
+pub(crate) fn actor_within_entity_distance(
+    actor: &client_world::ActorSnapshot,
+    partial_tick: f32,
+    view: Option<render_model::ActorCullView>,
+    distance: render_api::EntityDistance,
+) -> bool {
+    if distance.is_full() || matches!(actor.kind, protocol::ActorKind::Player { .. }) {
+        return true;
+    }
+    let (Some(view), Some(feet)) = (
+        view,
+        super::interpolated_position(actor, partial_tick.clamp(0.0, 1.0)),
+    ) else {
+        return true;
+    };
+    within_entity_distance(feet, view.camera_position.to_array(), distance)
 }
 
 /// Rejects distant actors before frame model sampling, including the non-player candidate cube.

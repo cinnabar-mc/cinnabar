@@ -320,13 +320,18 @@ pub(crate) fn update_block_entity_scene(
     mut culled_placements: ResMut<render_scene::CulledItemPlacementsResource>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
     cave: Option<Res<CaveVisibilityCache>>,
+    settings: Option<Res<client_presentation::camera::CameraSettingsAuthority>>,
 ) {
     let camera = camera.single().ok();
+    let entity_distance = settings
+        .map(|settings| settings.feel().entity_distance)
+        .unwrap_or_default();
     if !scene.has_assets() {
         dragon_death::update_without_atlas(
             client_world.stream.as_ref(),
             actor_partial_tick.0,
             camera.map(|(transform, ..)| transform.translation),
+            entity_distance,
             &mut scene,
             &mut frame,
         );
@@ -669,27 +674,35 @@ pub(crate) fn update_block_entity_scene(
     });
     #[cfg(feature = "tracy")]
     let before_global = submissions.len();
+    // An effect drawn from an entity hides with it.
+    let near = |owner| owner_is_near(owner, camera_position, entity_distance);
+    let mut beams = stream.authority().crystal_beams(actor_partial_tick.0);
+    beams.retain(|beam| near(beam.owner_position));
     crystal_beams::submit(
         &mut submissions,
-        stream.authority().crystal_beams(actor_partial_tick.0),
+        beams,
         camera_position,
         |runtime_id, owner_position| {
             let actor = stream.authority().actor(runtime_id)?;
             stream.solved_light_at(actor.brightness_sample_position(owner_position))
         },
     );
+    let mut ropes = stream.authority().loyalty_ropes(actor_partial_tick.0);
+    ropes.retain(|rope| near(rope.trident));
     loyalty_ropes::submit(
         &mut submissions,
-        stream.authority().loyalty_ropes(actor_partial_tick.0),
+        ropes,
         camera_position,
         |runtime_id, trident| {
             let actor = stream.authority().actor(runtime_id)?;
             stream.solved_light_at(actor.brightness_sample_position(trident))
         },
     );
+    let mut rays = stream.authority().dragon_death_rays(actor_partial_tick.0);
+    rays.retain(|ray| near(ray.owner_position));
     dragon_death::submit(
         &mut submissions,
-        stream.authority().dragon_death_rays(actor_partial_tick.0),
+        rays,
         camera_position,
         |runtime_id, owner_position| {
             let actor = stream.authority().actor(runtime_id)?;
@@ -716,6 +729,21 @@ pub(crate) fn update_block_entity_scene(
     );
     submissions.clear();
     runtime.submissions = submissions;
+}
+
+/// Whether the Entity Distance setting draws the entity at `owner`; always without a camera.
+fn owner_is_near(
+    owner: [f32; 3],
+    camera: Option<Vec3>,
+    distance: render_api::EntityDistance,
+) -> bool {
+    camera.is_none_or(|camera| {
+        client_presentation::presentation::actors::within_entity_distance(
+            owner,
+            camera.to_array(),
+            distance,
+        )
+    })
 }
 
 struct FrameContext<'a> {

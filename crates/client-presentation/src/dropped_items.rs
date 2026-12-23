@@ -24,17 +24,6 @@ use {
 
 use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 
-/// Sampled frame inputs shared by dropped-item and rope publication.
-#[derive(Default)]
-pub(crate) struct DroppedItemFrame<'a> {
-    pub(crate) partial_tick: f32,
-    pub(crate) fishing_line_anchors:
-        &'a [crate::actor_publication::fishing_line::FishingLineAnchor],
-    /// Blocks actors carry this frame, drawn with the world's block models.
-    pub(crate) carried_blocks: &'a [crate::actor_publication::carried_blocks::CarriedBlock],
-    pub(crate) prepared_blocks: Option<&'a Arc<crate::presentation::equipment::PreparedBlockItems>>,
-}
-
 mod dials;
 mod lighting;
 mod preparation;
@@ -44,6 +33,7 @@ use crate::session_artwork::ItemArtwork;
 mod special;
 mod trims;
 use preparation::DropPreparation;
+pub(crate) use preparation::DroppedItemFrame;
 use trims::{placed_trim_model, trimmed_model};
 
 // Provisional world sizes and colours; each needs independent measurement.
@@ -611,6 +601,7 @@ impl DroppedItemPublisher<'_, '_> {
     ) {
         let DroppedItemFrame {
             partial_tick,
+            entity_distance,
             fishing_line_anchors,
             carried_blocks,
             prepared_blocks,
@@ -709,6 +700,7 @@ impl DroppedItemPublisher<'_, '_> {
         let frustum = Self::frustum_for(&self.cameras, cull_view);
         let start_revision = cache.revision;
         preparation::retain_lifetimes(cache, dropped);
+        preparation::retain_near(dropped, cull_view, entity_distance);
         cache.prepare(|cache| {
             instances.clear();
             terrain_instances.clear();
