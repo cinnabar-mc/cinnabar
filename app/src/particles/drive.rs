@@ -69,6 +69,10 @@ mod crack_tests;
 #[path = "drive/fishing_tests.rs"]
 mod fishing_tests;
 
+#[cfg(test)]
+#[path = "drive/worldless_tests.rs"]
+mod worldless_tests;
+
 /// Committed particle triggers and actor status notices waiting for the next frame's drive.
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ParticleInbox {
@@ -82,6 +86,11 @@ pub(crate) struct ParticleInbox {
 }
 
 impl ParticleInbox {
+    /// Drops everything queued, including audio's copies.
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
     pub(crate) fn take_status_audio(&mut self) -> Vec<ActorStatusNotice> {
         std::mem::take(&mut self.status_audio)
     }
@@ -678,9 +687,7 @@ fn drive_particles(
         if system.emitter_count() > 0 {
             system.clear();
         }
-        inbox.events.clear();
-        inbox.notices.clear();
-        inbox.actor_commands.clear();
+        inbox.clear();
         block_cues.clear();
         eating_cues.clear();
         brush_strokes.clear();
