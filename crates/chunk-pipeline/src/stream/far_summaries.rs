@@ -342,8 +342,10 @@ impl WorldStream {
         feed.queued.clear();
         feed.pending.clear();
         if feed.enabled {
-            feed.queued.extend(self.loaded_columns.iter().copied());
-            feed.pending.extend(self.loaded_columns.iter().copied());
+            feed.queued
+                .extend(self.residency.loaded_columns.iter().copied());
+            feed.pending
+                .extend(self.residency.loaded_columns.iter().copied());
         }
     }
 
@@ -397,7 +399,7 @@ impl WorldStream {
             self.clear_near_drawn();
         } else if !was_enabled {
             // Columns already resident were never summarised or tracked as drawn while off.
-            let columns: Vec<ChunkKey> = self.loaded_columns.iter().copied().collect();
+            let columns: Vec<ChunkKey> = self.residency.loaded_columns.iter().copied().collect();
             for column in columns {
                 self.note_far_column_complete(column);
             }
@@ -412,7 +414,7 @@ impl WorldStream {
     /// The radius the server last said it sends, in chunks.
     #[must_use]
     pub const fn server_view_radius(&self) -> Option<i32> {
-        self.chunk_radius
+        self.retention.chunk_radius
     }
 
     /// The radius the client's chunk grid retains, once the server has confirmed one.
@@ -472,7 +474,8 @@ impl WorldStream {
 
     /// True while the column holds blocks, including during a resend.
     fn far_column_resident(&self, column: ChunkKey) -> bool {
-        self.loaded_columns.contains(&column) || self.resident.column(column).next().is_some()
+        self.residency.loaded_columns.contains(&column)
+            || self.residency.resident.column(column).next().is_some()
     }
 
     /// Appends the newest summary of each column finished since the last call.
@@ -503,7 +506,7 @@ impl WorldStream {
     /// inbox their summaries arrive in, so edits made this session are not lost.
     pub fn retire_far_terrain(&mut self) -> FarSummaryInbox {
         if self.far_terrain.enabled {
-            let columns = self.loaded_columns.clone();
+            let columns = self.residency.loaded_columns.clone();
             let mut snapshots: Vec<_> = self.far_terrain.retiring.drain(..).collect();
             snapshots.extend(self.far_retiring_snapshots(&columns));
             self.spawn_far_summaries(snapshots);
@@ -535,7 +538,7 @@ impl WorldStream {
             let next = self.far_terrain.retiring.pop_front().or_else(|| {
                 while let Some(column) = self.far_terrain.pending.pop_front() {
                     self.far_terrain.queued.remove(&column);
-                    if self.loaded_columns.contains(&column) {
+                    if self.residency.loaded_columns.contains(&column) {
                         return Some((column, self.far_snapshot(column)));
                     }
                 }
@@ -559,7 +562,7 @@ impl WorldStream {
         }
         columns
             .iter()
-            .filter(|column| self.loaded_columns.contains(column))
+            .filter(|column| self.residency.loaded_columns.contains(column))
             .map(|&column| (column, self.far_snapshot(column)))
             .collect()
     }

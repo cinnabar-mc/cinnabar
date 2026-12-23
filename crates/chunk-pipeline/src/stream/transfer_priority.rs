@@ -14,7 +14,7 @@ impl WorldStream {
     /// Changes work order during a transfer without changing dirty revisions,
     /// light dependencies, decode admission or publication readiness.
     pub fn set_dimension_transfer_priority(&mut self, position: Option<[f32; 3]>) {
-        self.dimension_transfer_priority = position
+        self.priority.dimension_transfer_priority = position
             .and_then(|position| self.authority.dimension_transfer_probe_position(position))
             .map(|position| DimensionTransferPriority {
                 dimension: self.authority.current_dimension(),
@@ -39,7 +39,8 @@ impl WorldStream {
     }
 
     fn transfer_priority(&self) -> Option<&DimensionTransferPriority> {
-        self.dimension_transfer_priority
+        self.priority
+            .dimension_transfer_priority
             .as_ref()
             .filter(|priority| priority.dimension == self.authority.current_dimension())
     }
@@ -93,13 +94,13 @@ impl WorldStream {
             startup_center: None,
         };
         for key in priority.meshes {
-            let Some(pending) = self.mesh_jobs.pending.get(&key).copied() else {
+            let Some(pending) = self.mesh.mesh_jobs.pending.get(&key).copied() else {
                 continue;
             };
-            if !self.resident.contains(&key)
-                || self.known_air.contains(&key)
-                || self.mesh_jobs.in_flight.contains_key(&key)
-                || !self.revisions.is_current(key, pending.revision)
+            if !self.residency.resident.contains(&key)
+                || self.residency.known_air.contains(&key)
+                || self.mesh.mesh_jobs.in_flight.contains_key(&key)
+                || !self.mesh.revisions.is_current(key, pending.revision)
             {
                 continue;
             }

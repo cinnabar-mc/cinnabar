@@ -28,7 +28,7 @@ fn an_abandoned_sub_chunk_is_requested_again_until_it_arrives() {
     let chunk = keys[0].chunk();
     let abandoned = abandon(&mut stream, request, started);
     assert_eq!(stream.stats().sub_chunk_retry_exhaustions, 1);
-    assert!(!stream.loaded_columns.contains(&chunk));
+    assert!(!stream.residency.loaded_columns.contains(&chunk));
 
     stream.request_due_sub_chunk_recoveries(abandoned);
     assert!(
@@ -52,7 +52,7 @@ fn an_abandoned_sub_chunk_is_requested_again_until_it_arrives() {
         super::super::PreparedSubChunkResult::AllAir,
     );
     assert!(
-        stream.loaded_columns.contains(&chunk),
+        stream.residency.loaded_columns.contains(&chunk),
         "the column now has collision"
     );
     assert!(stream.requests.recoveries.is_empty());
@@ -115,7 +115,7 @@ fn collision_waits_for_every_staggered_recovery_in_a_column() {
     );
 
     assert!(stream.requests.collision_failures.contains(&chunk));
-    assert!(!stream.loaded_columns.contains(&chunk));
+    assert!(!stream.residency.loaded_columns.contains(&chunk));
     assert!(!stream.authority.terrain().is_chunk_loaded(chunk));
     assert!(stream.authority.terrain().is_sub_chunk_loaded(keys[0]));
     assert!(!stream.authority.terrain().is_sub_chunk_loaded(keys[1]));
@@ -136,7 +136,7 @@ fn collision_waits_for_every_staggered_recovery_in_a_column() {
 
     assert!(stream.requests.recoveries.is_empty());
     assert!(!stream.requests.collision_failures.contains(&chunk));
-    assert!(stream.loaded_columns.contains(&chunk));
+    assert!(stream.residency.loaded_columns.contains(&chunk));
     assert!(stream.authority.terrain().is_chunk_loaded(chunk));
 }
 
@@ -156,7 +156,7 @@ fn new_request_ranges_preserve_unrecovered_collision_failures() {
     );
 
     assert!(stream.requests.collision_failures.contains(&chunk));
-    assert!(!stream.loaded_columns.contains(&chunk));
+    assert!(!stream.residency.loaded_columns.contains(&chunk));
     assert!(!stream.authority.terrain().is_chunk_loaded(chunk));
     assert!(stream.authority.terrain().is_sub_chunk_loaded(keys[0]));
     assert!(!stream.authority.terrain().is_sub_chunk_loaded(keys[1]));
@@ -171,7 +171,7 @@ fn empty_request_ranges_preserve_unrecovered_collision_failures() {
     stream.enqueue_request(key.chunk(), key.y, 0, None);
 
     assert!(stream.requests.collision_failures.contains(&key.chunk()));
-    assert!(!stream.loaded_columns.contains(&key.chunk()));
+    assert!(!stream.residency.loaded_columns.contains(&key.chunk()));
     assert!(!stream.authority.terrain().is_sub_chunk_loaded(key));
 }
 
@@ -196,7 +196,7 @@ fn stream_with_abandoned_columns(count: i32) -> (WorldStream, Vec<SubChunkKey>) 
 fn recovery_delay_initialization_respects_the_poll_budget() {
     let started = Instant::now();
     let (mut stream, keys) = stream_with_abandoned_columns(4);
-    stream.poll_deadline = Some(started);
+    stream.budget.poll_deadline = Some(started);
 
     for initialized in 1..=keys.len() {
         stream.request_due_sub_chunk_recoveries(started);
@@ -227,7 +227,7 @@ fn due_recoveries_resume_under_budget_with_a_full_outbound_queue() {
             false,
         );
     }
-    stream.poll_deadline = Some(started);
+    stream.budget.poll_deadline = Some(started);
     let due = started + super::super::SUB_CHUNK_RECOVERY_DELAY;
     for (index, &key) in keys.iter().enumerate() {
         stream.request_due_sub_chunk_recoveries(due);
@@ -250,7 +250,7 @@ fn recovery_requests_honor_service_yield() {
     let (mut stream, keys) = stream_with_abandoned_columns(4);
     stream.request_due_sub_chunk_recoveries(started);
     let yield_request = Arc::new(AtomicBool::new(true));
-    stream.service_yield = Some(Arc::clone(&yield_request));
+    stream.budget.service_yield = Some(Arc::clone(&yield_request));
     let due = started + super::super::SUB_CHUNK_RECOVERY_DELAY;
     stream.request_due_sub_chunk_recoveries(due);
 
@@ -268,7 +268,7 @@ fn recovery_cursor_resumes_after_its_column_is_evicted() {
     let started = Instant::now();
     let (mut stream, keys) = stream_with_abandoned_columns(4);
     stream.request_due_sub_chunk_recoveries(started);
-    stream.poll_deadline = Some(started);
+    stream.budget.poll_deadline = Some(started);
     let due = started + super::super::SUB_CHUNK_RECOVERY_DELAY;
     stream.request_due_sub_chunk_recoveries(due);
     assert!(stream.requests.is_expected(keys[0]));

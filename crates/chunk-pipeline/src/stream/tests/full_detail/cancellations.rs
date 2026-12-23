@@ -12,28 +12,28 @@ fn limited_service() -> WorldStream {
     complete_pending_decode_jobs(&mut stream);
     assert!(!stream.has_pending_full_detail());
     assert!(!upload(&mut stream, 0).is_empty());
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
     stream.lighting.jobs.pending.clear();
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     stream
 }
 
 /// Finishes detail maintenance while granting at most one column of work per slice.
 fn finish_detail(stream: &mut WorldStream) {
-    stream.service_yield = Some(Arc::new(AtomicBool::new(false)));
+    stream.budget.service_yield = Some(Arc::new(AtomicBool::new(false)));
     test_time::eventually("the latest full-detail target", || {
-        stream.poll_deadline = Some(Instant::now());
-        stream.maintenance_guarantee = true;
-        let before = stream.maintenance_items;
+        stream.budget.poll_deadline = Some(Instant::now());
+        stream.budget.maintenance_guarantee = true;
+        let before = stream.budget.maintenance_items;
         stream.reevaluate_full_detail();
         assert!(
-            stream.maintenance_items - before <= 1,
+            stream.budget.maintenance_items - before <= 1,
             "maintenance must remain resumable"
         );
         !stream.has_pending_full_detail()
     });
-    stream.poll_deadline = None;
-    stream.service_yield = None;
+    stream.budget.poll_deadline = None;
+    stream.budget.service_yield = None;
 }
 
 /// Admits a previously empty disk column after the first restoration was cancelled.
@@ -47,6 +47,7 @@ fn cancelled_arrival(repetitions: usize) -> (WorldStream, SubChunkKey) {
     complete_pending_decode_jobs(&mut stream);
     let column = ChunkKey::new(0, 3, 0);
     let key = stream
+        .residency
         .resident
         .column(column)
         .copied()
@@ -73,7 +74,7 @@ fn repeated_cancellation_schedules_new_resident_meshes() {
         .map(|repetitions| {
             let (mut stream, key) = cancelled_arrival(repetitions);
             finish_detail(&mut stream);
-            assert!(stream.resident.contains(&key));
+            assert!(stream.residency.resident.contains(&key));
             assert!(stream.wants_mesh(key.chunk()));
             (repetitions, meshing(&stream, 3))
         })
@@ -106,19 +107,20 @@ fn repeated_cancellation_schedules_new_resident_lighting() {
 fn repeated_cancellation_preserves_existing_members() {
     let mut stream = limited_service();
     let key = *stream
+        .residency
         .resident
         .column(ChunkKey::new(0, 0, 0))
         .next()
         .unwrap();
-    let applied = stream.applied_mesh_generations[&key];
+    let applied = stream.mesh.applied_mesh_generations[&key];
     for _ in 0..4 {
         stream.set_full_detail_radius(None);
         stream.set_full_detail_radius(Some(3));
     }
     finish_detail(&mut stream);
     assert!(drawn(&stream, 0));
-    assert_eq!(stream.applied_mesh_generations[&key], applied);
-    assert!(!stream.withdrawn_meshes.contains(&key));
+    assert_eq!(stream.mesh.applied_mesh_generations[&key], applied);
+    assert!(!stream.mesh.withdrawn_meshes.contains(&key));
     assert!(
         !meshing(&stream, 0),
         "unchanged membership needs no refresh"
@@ -147,7 +149,7 @@ fn repeated_cancellation_allows_a_completed_restoration() {
     );
     assert!(!upload(&mut stream, 3).is_empty());
     assert!(drawn(&stream, 3));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
     stream.set_full_detail_radius(Some(1));
     finish_detail(&mut stream);
     assert!(
@@ -166,18 +168,23 @@ fn repeated_cancellation_allows_a_completed_restoration() {
 fn repeated_cancellation_preserves_a_newly_published_member() {
     let (mut stream, key) = cancelled_arrival(1);
     stream.set_full_detail_radius(None);
-    let keys: Vec<_> = stream.resident.column(key.chunk()).copied().collect();
+    let keys: Vec<_> = stream
+        .residency
+        .resident
+        .column(key.chunk())
+        .copied()
+        .collect();
     stream.mark_changed_sources(keys, Instant::now());
     assert!(!upload(&mut stream, 3).is_empty());
     assert!(drawn(&stream, 3));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
     stream.lighting.jobs.pending.clear();
     stream.set_full_detail_radius(Some(3));
     stream.mark_changed_sources([key], Instant::now());
     finish_detail(&mut stream);
     assert!(drawn(&stream, 3), "the published mesh remains covered");
     assert!(
-        stream.mesh_jobs.pending.contains_key(&key),
+        stream.mesh.mesh_jobs.pending.contains_key(&key),
         "the intervening edit must reach the mesh"
     );
     assert!(
@@ -194,7 +201,7 @@ fn repeated_cancellation_finishes_pending_restoration_work() {
     finish_detail(&mut stream);
     assert_eq!(stream.full_detail_radius(), None);
     assert!(
-        stream.mesh_jobs.pending.contains_key(&key),
+        stream.mesh.mesh_jobs.pending.contains_key(&key),
         "completed restoration must schedule the deferred mesh"
     );
     assert!(

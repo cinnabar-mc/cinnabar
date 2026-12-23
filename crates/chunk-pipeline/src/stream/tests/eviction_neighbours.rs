@@ -16,7 +16,10 @@ fn settled_view() -> WorldStream {
             if !chunk_in_view(2, [x, z], [0, 0]) {
                 continue;
             }
-            stream.loaded_columns.insert(ChunkKey::new(0, x, z));
+            stream
+                .residency
+                .loaded_columns
+                .insert(ChunkKey::new(0, x, z));
             stream
                 .authority
                 .commit_sub_chunk(
@@ -32,7 +35,7 @@ fn settled_view() -> WorldStream {
             stream.mark_dirty_exact(SubChunkKey::new(0, x, SETTLED_AIR_Y, z), now);
         }
     }
-    stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, stream.resident.len());
+    stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, stream.residency.resident.len());
     for change in stream.take_mesh_changes() {
         let WorldMeshChange::Remove {
             key,
@@ -46,7 +49,7 @@ fn settled_view() -> WorldStream {
         stream.acknowledge_mesh_upload(key, generation, dirty_since, dirty_since);
         assert!(stream.has_settled_air_publication(key));
     }
-    assert!(stream.mesh_jobs.pending.is_empty() && stream.lighting.jobs.pending.is_empty());
+    assert!(stream.mesh.mesh_jobs.pending.is_empty() && stream.lighting.jobs.pending.is_empty());
     stream
 }
 
@@ -54,12 +57,13 @@ fn settled_view() -> WorldStream {
 /// with whether it would change the second's light.
 fn dependents(stream: &WorldStream) -> Vec<(SubChunkKey, SubChunkKey, bool)> {
     stream
+        .residency
         .resident
         .iter()
         .flat_map(|&source| {
             source
                 .mesh_neighbourhood_dependents()
-                .filter(|key| stream.resident.contains(key))
+                .filter(|key| stream.residency.resident.contains(key))
                 .map(move |key| {
                     let faces = source.mesh_dependents().any(|dependent| dependent == key);
                     let relights = faces && stream.removal_can_change_light(source, key);
@@ -76,11 +80,12 @@ fn assert_survivors_marked(
     context: &str,
 ) {
     for &(source, key, relights) in dependents {
-        if stream.resident.contains(&source) || !stream.resident.contains(&key) {
+        if stream.residency.resident.contains(&source) || !stream.residency.resident.contains(&key)
+        {
             continue;
         }
         assert_eq!(
-            stream.mesh_jobs.pending.contains_key(&key),
+            stream.mesh.mesh_jobs.pending.contains_key(&key),
             key.y != SETTLED_AIR_Y,
             "{context}: mesh of {key:?} beside {source:?}"
         );
@@ -93,16 +98,16 @@ fn assert_survivors_marked(
 
 /// Runs one retention item, as a service whose allocation is already spent would.
 pub(super) fn retire_one_item(stream: &mut WorldStream) {
-    stream.poll_deadline = Some(Instant::now());
-    stream.maintenance_guarantee = true;
+    stream.budget.poll_deadline = Some(Instant::now());
+    stream.budget.maintenance_guarantee = true;
     stream.apply_due_chunk_retention();
 }
 
 /// Finishes the pending retention pass without a deadline.
 fn finish_retention(stream: &mut WorldStream) {
-    stream.poll_deadline = Some(Instant::now() + Duration::from_secs(3600));
+    stream.budget.poll_deadline = Some(Instant::now() + Duration::from_secs(3600));
     stream.apply_due_chunk_retention();
-    assert!(!stream.retention_due && stream.unmarked_neighbours.is_empty());
+    assert!(!stream.retention.retention_due && stream.retention.unmarked_neighbours.is_empty());
 }
 
 fn block_position(column: [i32; 2]) -> [f32; 3] {
@@ -116,18 +121,24 @@ fn crossing_marks_each_affected_section_once() {
     for center in [[1, 0], [0, -1], [2, 1]] {
         let mut stream = settled_view();
         let dependents = dependents(&stream);
-        let before = stream.revisions.next_revision;
+        let before = stream.mesh.revisions.next_revision;
         assert!(stream.retain_local(block_position(center)));
-        assert!(!stream.retention_due);
+        assert!(!stream.retention.retention_due);
         assert_survivors_marked(&stream, &dependents, "whole pass");
         let affected = dependents
             .iter()
-            .filter(|(source, key, _)| !stream.resident.contains(source) && key.y != SETTLED_AIR_Y)
+            .filter(|(source, key, _)| {
+                !stream.residency.resident.contains(source) && key.y != SETTLED_AIR_Y
+            })
             .map(|(_, key, _)| *key)
             .collect::<BTreeSet<_>>();
-        assert!(affected.iter().any(|key| stream.resident.contains(key)));
+        assert!(
+            affected
+                .iter()
+                .any(|key| stream.residency.resident.contains(key))
+        );
         assert_eq!(
-            stream.revisions.next_revision - before,
+            stream.mesh.revisions.next_revision - before,
             affected.len() as u64,
             "crossing to {center:?}"
         );
@@ -140,8 +151,8 @@ fn a_second_eviction_leaves_an_unacknowledged_air_removal_alone() {
     let mut stream = settled_view();
     let air = SubChunkKey::new(0, 0, UNSETTLED_AIR_Y, 0);
     stream.evict_column(ChunkKey::new(0, -1, 0));
-    assert!(stream.mesh_jobs.pending.contains_key(&air));
-    stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, stream.mesh_jobs.pending.len());
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&air));
+    stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, stream.mesh.mesh_jobs.pending.len());
     let (generation, dirty_since) = stream
         .take_mesh_changes()
         .into_iter()
@@ -157,7 +168,7 @@ fn a_second_eviction_leaves_an_unacknowledged_air_removal_alone() {
         .expect("the first eviction published the air");
 
     stream.evict_column(ChunkKey::new(0, 0, -1));
-    assert!(!stream.mesh_jobs.pending.contains_key(&air));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&air));
     stream.acknowledge_mesh_upload(air, generation, dirty_since, dirty_since);
     assert!(stream.has_settled_air_publication(air));
 }
@@ -172,20 +183,20 @@ fn turning_back_mid_pass_leaves_no_stale_neighbour() {
             for items in 1.. {
                 let mut stream = settled_view();
                 let dependents = dependents(&stream);
-                stream.between_frames_service = true;
+                stream.budget.between_frames_service = true;
                 assert!(stream.retain_local(block_position(outbound)));
                 for _ in 0..items {
                     retire_one_item(&mut stream);
                 }
-                if !stream.retention_due {
+                if !stream.retention.retention_due {
                     break;
                 }
-                let unmarked = stream.unmarked_neighbours.clone();
+                let unmarked = stream.retention.unmarked_neighbours.clone();
                 stream.retain_local(block_position(back));
                 finish_retention(&mut stream);
                 kept_unvisited |= unmarked
                     .iter()
-                    .any(|column| stream.resident.column(*column).next().is_some());
+                    .any(|column| stream.residency.resident.column(*column).next().is_some());
                 assert_survivors_marked(
                     &stream,
                     &dependents,
@@ -206,21 +217,21 @@ fn turning_back_mid_pass_leaves_no_stale_neighbour() {
 fn a_column_the_server_republishes_mid_pass_is_marked() {
     let mut stream = settled_view();
     let dependents = dependents(&stream);
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     assert!(stream.retain_local(block_position([20, 0])));
     let republished = |column: &ChunkKey| column.x.abs().max(column.z.abs()) <= 2;
-    while !stream.unmarked_neighbours.iter().any(republished) {
+    while !stream.retention.unmarked_neighbours.iter().any(republished) {
         retire_one_item(&mut stream);
-        assert!(stream.retention_due);
+        assert!(stream.retention.retention_due);
     }
-    let unmarked = stream.unmarked_neighbours.clone();
+    let unmarked = stream.retention.unmarked_neighbours.clone();
     stream.publisher.center = Some([0, 0, 0]);
     stream.publisher.radius_chunks = Some(2);
     finish_retention(&mut stream);
     assert!(
         unmarked
             .iter()
-            .any(|column| stream.resident.column(*column).next().is_some())
+            .any(|column| stream.residency.resident.column(*column).next().is_some())
     );
     assert_survivors_marked(&stream, &dependents, "republished");
 }
@@ -239,9 +250,9 @@ fn interrupting_the_marking_of_kept_neighbours_loses_none() {
             assert!(stream.retain_local(destination));
         }),
         ("unload", |stream| {
-            let unloaded = *stream.unmarked_neighbours.last().unwrap();
+            let unloaded = *stream.retention.unmarked_neighbours.last().unwrap();
             stream.evict_column(unloaded);
-            assert!(!stream.unmarked_neighbours.contains(&unloaded));
+            assert!(!stream.retention.unmarked_neighbours.contains(&unloaded));
         }),
         ("scope update", |stream| {
             let update = PublisherUpdateEvent {
@@ -251,10 +262,10 @@ fn interrupting_the_marking_of_kept_neighbours_loses_none() {
             stream
                 .submit(2, WorldEvent::PublisherUpdate(update))
                 .unwrap();
-            while stream.retention_due {
+            while stream.retention.retention_due {
                 assert_eq!(stream.publisher.center, Some(FAR));
-                stream.poll_deadline = Some(Instant::now());
-                stream.maintenance_guarantee = true;
+                stream.budget.poll_deadline = Some(Instant::now());
+                stream.budget.maintenance_guarantee = true;
                 stream.apply_ready();
             }
             assert_eq!(stream.publisher.center, Some([0; 3]));
@@ -263,29 +274,32 @@ fn interrupting_the_marking_of_kept_neighbours_loses_none() {
     for (name, interrupt) in interruptions {
         let mut stream = settled_view();
         let dependents = dependents(&stream);
-        stream.between_frames_service = true;
+        stream.budget.between_frames_service = true;
         stream.publisher.center = Some(FAR);
         stream.publisher.radius_chunks = Some(1);
         assert!(stream.retain_local(block_position([20, 0])));
-        while stream.unmarked_neighbours.len() < 4 {
+        while stream.retention.unmarked_neighbours.len() < 4 {
             retire_one_item(&mut stream);
-            assert!(stream.retention_due);
+            assert!(stream.retention.retention_due);
         }
-        let deferred = stream.unmarked_neighbours.len();
+        let deferred = stream.retention.unmarked_neighbours.len();
         assert!(stream.retain_local(block_position([0, 0])));
-        while stream.unmarked_neighbours.len() == deferred {
+        while stream.retention.unmarked_neighbours.len() == deferred {
             retire_one_item(&mut stream);
-            assert!(stream.retention_due);
+            assert!(stream.retention.retention_due);
         }
-        let unmarked = stream.unmarked_neighbours.clone();
+        let unmarked = stream.retention.unmarked_neighbours.clone();
         assert_eq!(unmarked.len(), deferred - 1);
 
         interrupt(&mut stream);
         finish_retention(&mut stream);
         assert!(
-            unmarked
-                .iter()
-                .any(|column| stream.resident.column(*column).next().is_some()),
+            unmarked.iter().any(|column| stream
+                .residency
+                .resident
+                .column(*column)
+                .next()
+                .is_some()),
             "{name}"
         );
         assert_survivors_marked(&stream, &dependents, name);

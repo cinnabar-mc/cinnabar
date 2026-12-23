@@ -24,7 +24,7 @@ fn published_stream() -> WorldStream {
 fn deliver(stream: &mut WorldStream, x: i32, z: i32, now: Instant) {
     let column = ChunkKey::new(0, x, z);
     stream.record_column_arrival(column, now);
-    stream.loaded_columns.insert(column);
+    stream.residency.loaded_columns.insert(column);
 }
 
 /// Data outside a missing neighbour's local cohort cannot renew its deadline.
@@ -32,7 +32,7 @@ fn deliver(stream: &mut WorldStream, x: i32, z: i32, now: Instant) {
 fn unrelated_arrivals_do_not_renew_neighbour_deadlines() {
     let (mut stream, key) = stream_with_one_expected_sub_chunk();
     let missing = SubChunkKey::new(key.dimension, key.x + 1, key.y, key.z);
-    let deadline = stream.unsent_column_deadlines[&missing.chunk()];
+    let deadline = stream.retention.unsent_column_deadlines[&missing.chunk()];
     stream.record_column_arrival(ChunkKey::new(0, 8, 8), deadline);
     assert!(!stream.sub_chunk_is_due(missing, deadline));
     stream.record_column_arrival(key.chunk(), deadline);

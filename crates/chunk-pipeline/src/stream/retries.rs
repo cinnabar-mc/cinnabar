@@ -60,12 +60,12 @@ impl WorldStream {
         if completed {
             self.requests.requested.remove(&chunk);
             if self.requests.collision_failures.contains(&chunk) {
-                self.loaded_columns.remove(&chunk);
+                self.residency.loaded_columns.remove(&chunk);
                 return;
             }
-            self.loaded_columns.insert(chunk);
+            self.residency.loaded_columns.insert(chunk);
             if self.authority.mark_chunk_loaded(chunk).is_err() {
-                self.loaded_columns.remove(&chunk);
+                self.residency.loaded_columns.remove(&chunk);
                 self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
             } else {
                 self.note_far_column_complete(chunk);

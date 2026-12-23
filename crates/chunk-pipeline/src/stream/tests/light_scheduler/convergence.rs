@@ -10,7 +10,7 @@ fn adjacent_light_jobs_converge_from_either_camera_priority() {
             .authority
             .commit_sub_chunk(emitter, super::uniform_sub_chunk(1))
             .unwrap();
-        stream.resident.insert(emitter);
+        stream.residency.resident.insert(emitter);
         stream.record_known_air(air);
         stream.mark_light_changed_sources([emitter, air]);
         assert_eq!(stream.dispatch_light_jobs(camera, 2), 1);
@@ -44,7 +44,7 @@ fn mutually_dependent_lit_air_regions_converge() {
         .authority
         .commit_sub_chunk(emitter, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(emitter);
+    stream.residency.resident.insert(emitter);
     for key in air {
         stream.record_known_air(key);
     }
@@ -82,7 +82,7 @@ fn staggered_emitter_region_converges_to_exact_light() {
                     .authority
                     .commit_sub_chunk(key, super::uniform_sub_chunk(1))
                     .unwrap();
-                stream.resident.insert(key);
+                stream.residency.resident.insert(key);
             } else {
                 stream.record_known_air(key);
             }
@@ -187,7 +187,7 @@ fn mixed_roof_and_air_columns_converge() {
                                 super::uniform_sub_chunk(if roof { 2 } else { 3 }),
                             )
                             .unwrap();
-                        stream.resident.insert(key);
+                        stream.residency.resident.insert(key);
                     } else {
                         stream.record_known_air(key);
                     }
@@ -224,7 +224,7 @@ fn adjacent_initial_emitter_and_air_converge_without_stale_completions() {
         .authority
         .commit_sub_chunk(emitter, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(emitter);
+    stream.residency.resident.insert(emitter);
     stream.record_known_air(air);
     stream.mark_light_changed_sources([emitter, air]);
 

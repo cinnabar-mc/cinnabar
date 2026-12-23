@@ -196,14 +196,14 @@ impl WorldStream {
         stages.requests_ready = self.pending_request_count();
         stages.requests_transport_pending = self.requests.transport.len();
         stages.subchunks_awaiting_response = self.requests.deadlines.len();
-        stages.decode_jobs_queued = self.pending_decode.len();
-        stages.decode_jobs_in_flight = self.in_flight_decode_jobs;
+        stages.decode_jobs_queued = self.decode.pending_decode.len();
+        stages.decode_jobs_in_flight = self.decode.in_flight_decode_jobs;
         stages.light_jobs_queued = self.lighting.jobs.pending.len();
         stages.light_jobs_in_flight = self.lighting.jobs.in_flight.len();
-        stages.mesh_jobs_queued = self.mesh_jobs.pending.len();
-        stages.mesh_jobs_in_flight = self.mesh_jobs.in_flight.len();
-        stages.mesh_changes_pending = self.mesh_changes.len();
-        stages.mesh_uploads_unacknowledged = self.revisions.entries.len();
+        stages.mesh_jobs_queued = self.mesh.mesh_jobs.pending.len();
+        stages.mesh_jobs_in_flight = self.mesh.mesh_jobs.in_flight.len();
+        stages.mesh_changes_pending = self.mesh.mesh_changes.len();
+        stages.mesh_uploads_unacknowledged = self.mesh.revisions.entries.len();
         let request_queue = self.requests.queue.evidence(
             self.requests.last_player_chunk,
             &self.publisher.required_columns,
@@ -218,14 +218,18 @@ impl WorldStream {
             publisher_radius_chunks: self.publisher.radius_chunks,
             required_cohort_hash: deterministic_chunk_key_hash(&required),
             required_columns: required.len(),
-            loaded_required_columns: self.loaded_columns.intersection(&required).count(),
+            loaded_required_columns: self
+                .residency
+                .loaded_columns
+                .intersection(&required)
+                .count(),
             player_column_required: required.contains(&player_column),
-            player_column_loaded: self.loaded_columns.contains(&player_column),
+            player_column_loaded: self.residency.loaded_columns.contains(&player_column),
             required_cohort_stable: !required.is_empty()
                 && self.order.admitted_count() == 0
-                && self.pending_decode.is_empty()
-                && self.in_flight_decode_jobs == 0
-                && self.decode_rx.is_empty()
+                && self.decode.pending_decode.is_empty()
+                && self.decode.in_flight_decode_jobs == 0
+                && self.decode.decode_rx.is_empty()
                 && self.requests.queue.is_empty()
                 && self.requests.transport.is_empty()
                 && self.requests.requested.is_empty()
@@ -234,12 +238,12 @@ impl WorldStream {
                 && self.lighting.jobs.pending.is_empty()
                 && self.lighting.jobs.in_flight.is_empty()
                 && self.lighting.rx.is_empty()
-                && self.mesh_jobs.pending.is_empty()
-                && self.mesh_jobs.in_flight.is_empty()
-                && self.staged_mesh_completions.is_empty()
-                && self.mesh_rx.is_empty()
-                && self.mesh_changes.is_empty()
-                && self.revisions.entries.is_empty(),
+                && self.mesh.mesh_jobs.pending.is_empty()
+                && self.mesh.mesh_jobs.in_flight.is_empty()
+                && self.mesh.staged_mesh_completions.is_empty()
+                && self.mesh.mesh_rx.is_empty()
+                && self.mesh.mesh_changes.is_empty()
+                && self.mesh.revisions.entries.is_empty(),
             inactive_level_chunks: self.stats.normalization_reasons.inactive_level_chunks,
             local_reset_armed: self.publisher.provisional_rebase,
             local_resets_armed: self.publisher.local_reset.armed,

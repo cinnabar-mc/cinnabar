@@ -8,7 +8,7 @@ fn packed_stream() -> (WorldStream, SubChunkKey) {
         .authority
         .update_block(key, BlockUpdate::new(8, 8, 8, 0, 1), 0)
         .unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     stream.mark_changed(key, Instant::now());
     complete_one_light(&mut stream, [8.0; 3]);
     (stream, key)

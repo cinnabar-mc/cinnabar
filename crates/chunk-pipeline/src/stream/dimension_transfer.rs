@@ -83,7 +83,7 @@ impl WorldStream {
         let center_x = floor_to_i32(position[0]).div_euclid(SIDE as i32);
         let center_z = floor_to_i32(position[2]).div_euclid(SIDE as i32);
         CLIENT_TICKING_OFFSETS.iter().all(|offset| {
-            self.loaded_columns.contains(&ChunkKey::new(
+            self.residency.loaded_columns.contains(&ChunkKey::new(
                 dimension,
                 center_x + offset[0],
                 center_z + offset[1],
@@ -103,7 +103,7 @@ impl WorldStream {
         CLIENT_TICKING_OFFSETS
             .iter()
             .map(|offset| ChunkKey::new(dimension, center_x + offset[0], center_z + offset[1]))
-            .filter(|column| !self.loaded_columns.contains(column))
+            .filter(|column| !self.residency.loaded_columns.contains(column))
             .collect()
     }
 
@@ -127,7 +127,7 @@ impl WorldStream {
             for z in minimum[2]..=maximum[2] {
                 for y in minimum[1]..=maximum[1] {
                     let key = SubChunkKey::new(dimension, x, y, z);
-                    if !self.known_air.contains(&key)
+                    if !self.residency.known_air.contains(&key)
                         && !self.authority.terrain().is_sub_chunk_loaded(key)
                     {
                         return false;
@@ -158,7 +158,8 @@ impl WorldStream {
             }) {
                 return true;
             }
-            self.known_air.contains(&key) || (self.light_is_current(key) && self.is_mesh_clean(key))
+            self.residency.known_air.contains(&key)
+                || (self.light_is_current(key) && self.is_mesh_clean(key))
         })
     }
 }

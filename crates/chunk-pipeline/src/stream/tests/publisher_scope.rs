@@ -61,8 +61,11 @@ fn unannounced_prefetch_column_prevents_explicit_cohort_exactness() {
         ..target
     }
     .classifier_columns();
-    stream.loaded_columns = stream.publisher.required_columns.clone();
-    stream.loaded_columns.insert(ChunkKey::new(0, 1, 1));
+    stream.residency.loaded_columns = stream.publisher.required_columns.clone();
+    stream
+        .residency
+        .loaded_columns
+        .insert(ChunkKey::new(0, 1, 1));
 
     let status = stream.cohort_status(target);
 
@@ -92,13 +95,19 @@ fn in_scope_prefetch_cannot_replace_a_missing_required_column() {
         ..target
     }
     .classifier_columns();
-    stream.loaded_columns = stream.publisher.required_columns.clone();
-    stream.loaded_columns.remove(&ChunkKey::new(0, 1, 0));
-    stream.loaded_columns.insert(ChunkKey::new(0, 1, 1));
+    stream.residency.loaded_columns = stream.publisher.required_columns.clone();
+    stream
+        .residency
+        .loaded_columns
+        .remove(&ChunkKey::new(0, 1, 0));
+    stream
+        .residency
+        .loaded_columns
+        .insert(ChunkKey::new(0, 1, 1));
 
     let status = stream.cohort_status(target);
 
-    assert_eq!(stream.loaded_columns.len(), status.expected);
+    assert_eq!(stream.residency.loaded_columns.len(), status.expected);
     assert_eq!(status.loaded_target, 4);
     assert_eq!(status.missing_target, 1);
     assert_eq!(status.foreign_loaded, 1);
@@ -123,8 +132,11 @@ fn columns_outside_square_prefetch_scope_prevent_exact_cohort_readiness() {
         publisher_geometry: None,
     };
     stream.publisher.cohort = Some(target);
-    stream.loaded_columns = target.classifier_columns();
-    stream.loaded_columns.insert(ChunkKey::new(0, 2, 0));
+    stream.residency.loaded_columns = target.classifier_columns();
+    stream
+        .residency
+        .loaded_columns
+        .insert(ChunkKey::new(0, 2, 0));
 
     let status = stream.cohort_status(target);
 
@@ -235,8 +247,8 @@ fn source_capture_occurs_at_move_fifo_commit_before_later_publisher_eviction() {
             radius_blocks: 256,
         }),
     };
-    stream.loaded_columns.insert(source);
-    stream.chunk_radius = Some(16);
+    stream.residency.loaded_columns.insert(source);
+    stream.retention.chunk_radius = Some(16);
     stream.schedule_source_capture(2);
 
     stream
@@ -296,7 +308,7 @@ fn only_disjoint_local_teleports_may_provisionally_rebase_publisher_retention() 
             air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
             block_network_ids_are_hashes: false,
         });
-        stream.chunk_radius = Some(8);
+        stream.retention.chunk_radius = Some(8);
         stream.publisher.radius_chunks = Some(8);
         let resident = SubChunkKey::new(0, 0, -4, 0);
         let requested = SubChunkKey::new(0, 1, -4, 0);
@@ -305,8 +317,8 @@ fn only_disjoint_local_teleports_may_provisionally_rebase_publisher_retention() 
             response_deadline: Some(deadline),
             ..Default::default()
         };
-        stream.loaded_columns.insert(resident.chunk());
-        stream.resident.insert(resident);
+        stream.residency.loaded_columns.insert(resident.chunk());
+        stream.residency.resident.insert(resident);
         stream
             .requests
             .requested
@@ -425,8 +437,8 @@ fn equal_resident_and_known_air_counts_with_key_replacement_change_identity_hash
     stream.record_known_air(key_a);
     let before = stream.cohort_status(target);
 
-    stream.resident.clear();
-    stream.known_air.clear();
+    stream.residency.resident.clear();
+    stream.residency.known_air.clear();
     stream.record_known_air(key_b);
     let after = stream.cohort_status(target);
 

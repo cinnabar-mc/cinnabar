@@ -11,9 +11,9 @@ pub fn cohort_fixture(mut stream: WorldStream, radius: i32) -> WorldStream {
     for x in -radius..=radius {
         for z in -radius..=radius {
             let column = ChunkKey::new(stream.current_dimension(), x, z);
-            stream.loaded_columns.insert(column);
+            stream.residency.loaded_columns.insert(column);
             for offset in 0..range.sub_chunk_count {
-                stream.resident.insert(SubChunkKey::from_chunk(
+                stream.residency.resident.insert(SubChunkKey::from_chunk(
                     column,
                     range.base_sub_chunk_y + offset as i32,
                 ));
@@ -26,6 +26,7 @@ pub fn cohort_fixture(mut stream: WorldStream, radius: i32) -> WorldStream {
 /// Retained block-storage bytes, including edit bookkeeping and materialized canonical caches.
 pub fn terrain_block_bytes(stream: &WorldStream) -> usize {
     stream
+        .residency
         .loaded_columns
         .iter()
         .filter_map(|column| stream.authority.terrain().chunk(*column))
@@ -43,26 +44,26 @@ pub fn terrain_block_bytes(stream: &WorldStream) -> usize {
 
 /// Lets every poll finish the work it can reach, so counts do not depend on machine speed.
 pub fn remove_poll_deadline(stream: &mut WorldStream) {
-    stream.poll_budget = Duration::from_secs(3600);
+    stream.budget.poll_budget = Duration::from_secs(3600);
 }
 
 /// Whether every dispatched worker job has published its result.
 pub fn workers_are_quiet(stream: &WorldStream) -> bool {
-    stream.decode_rx.len() >= stream.in_flight_decode_jobs
+    stream.decode.decode_rx.len() >= stream.decode.in_flight_decode_jobs
         && stream.lighting.rx.len() >= stream.lighting.jobs.in_flight.len()
-        && stream.mesh_rx.len() >= stream.admitted_mesh_jobs.load(Ordering::Acquire)
+        && stream.mesh.mesh_rx.len() >= stream.mesh.admitted_mesh_jobs.load(Ordering::Acquire)
 }
 
 /// Checks completion without performing the diagnostic population scans being benchmarked.
 pub fn work_is_idle(stream: &WorldStream) -> bool {
-    stream.pending_decode.is_empty()
-        && stream.in_flight_decode_jobs == 0
+    stream.decode.pending_decode.is_empty()
+        && stream.decode.in_flight_decode_jobs == 0
         && stream.lighting.jobs.pending.is_empty()
         && stream.lighting.jobs.in_flight.is_empty()
-        && stream.mesh_jobs.pending.is_empty()
-        && stream.mesh_jobs.in_flight.is_empty()
-        && stream.mesh_changes.is_empty()
-        && stream.staged_mesh_completions.is_empty()
+        && stream.mesh.mesh_jobs.pending.is_empty()
+        && stream.mesh.mesh_jobs.in_flight.is_empty()
+        && stream.mesh.mesh_changes.is_empty()
+        && stream.mesh.staged_mesh_completions.is_empty()
         && stream.requests.requested.is_empty()
         && stream.far_summaries_idle()
 }
@@ -97,14 +98,14 @@ impl RetentionFixture {
             air_network_id: 0,
             block_network_ids_are_hashes: false,
         });
-        stream.chunk_radius = Some(radius);
+        stream.retention.chunk_radius = Some(radius);
         stream.reevaluate_chunk_retention();
         let reach = radius + world::CHUNK_VIEW_SLACK;
         for x in -reach..=reach {
             for z in -reach..=reach {
                 if chunk_in_view(radius, [x, z], [0, 0]) {
                     let column = ChunkKey::new(0, x, z);
-                    stream.loaded_columns.insert(column);
+                    stream.residency.loaded_columns.insert(column);
                     stream.record_known_air(SubChunkKey::from_chunk(column, 0));
                 }
             }
@@ -115,12 +116,13 @@ impl RetentionFixture {
     /// Uses non-air resident markers to exercise neighbour invalidation during retirement.
     pub fn with_connectivity(radius: i32) -> Self {
         let mut fixture = Self::new(radius);
-        for column in fixture.stream.loaded_columns.iter().copied() {
+        for column in fixture.stream.residency.loaded_columns.iter().copied() {
             let key = SubChunkKey::from_chunk(column, 0);
-            fixture.stream.known_air.remove(&key);
-            fixture.stream.resident.insert(key);
+            fixture.stream.residency.known_air.remove(&key);
+            fixture.stream.residency.resident.insert(key);
             fixture
                 .stream
+                .residency
                 .connectivity
                 .insert(key, FaceConnectivity::all());
         }
@@ -129,7 +131,7 @@ impl RetentionFixture {
 
     /// Retires the trailing boundary after a one-column crossing.
     pub fn cross(&mut self) {
-        self.stream.local_player_chunk = Some(ChunkKey::new(0, 1, 0));
+        self.stream.retention.local_player_chunk = Some(ChunkKey::new(0, 1, 0));
         assert!(self.stream.reevaluate_chunk_retention());
         std::hint::black_box(self.stream.loaded_column_count());
     }
@@ -156,7 +158,7 @@ impl ViewFillFixture {
             air_network_id: 0,
             block_network_ids_are_hashes: false,
         });
-        stream.chunk_radius = Some(radius);
+        stream.retention.chunk_radius = Some(radius);
         stream.reserve_connectivity_for_view();
         let range = vanilla_dimension_range(0).unwrap();
         let top = range.base_sub_chunk_y + range.sub_chunk_count as i32;

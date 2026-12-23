@@ -128,6 +128,7 @@ fn out_of_bounds_reply_preserves_the_source_of_preexisting_known_air() {
     );
     assert!(
         stream
+            .residency
             .known_air
             .contains(&SubChunkKey::from_chunk(key, base))
     );

@@ -181,7 +181,7 @@ fn unchanged_exclusion_completions_preserve_incremental_light_input() {
             target,
             stream.authority.terrain().sub_chunk(target).as_deref(),
             &[BlockUpdate::new(8, 8, 8, 0, 1)],
-            stream.classifier.air_network_id(),
+            stream.mesh_inputs.classifier.air_network_id(),
         )
         .unwrap();
         assert!(stream.commit_block_mutations(vec![mutation]));

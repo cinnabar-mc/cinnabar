@@ -239,7 +239,7 @@ impl WorldStream {
         position: [u8; 3],
         filters: &mut DestinationFilters,
     ) -> Option<u8> {
-        if self.known_air.contains(&key) {
+        if self.residency.known_air.contains(&key) {
             return Some(0);
         }
         if filters.sub_chunk.is_none() {
@@ -247,20 +247,25 @@ impl WorldStream {
         }
         let sub_chunk = filters.sub_chunk.as_deref()?;
         let resolved = &mut filters.resolved;
-        match sample_resident_light(sub_chunk, position, self.classifier, |runtime_id| {
-            if let Some(&(_, properties)) = resolved.iter().find(|(id, _)| *id == runtime_id) {
-                return properties;
-            }
-            let light = self
-                .authority
-                .runtime_assets()
-                .resolve(self.authority.network_id_mode(), runtime_id)
-                .light_properties();
-            let properties = SolverLightProperties::new(light.emission(), light.filter())
-                .expect("runtime light properties are nibble-bounded");
-            resolved.push((runtime_id, properties));
-            properties
-        }) {
+        match sample_resident_light(
+            sub_chunk,
+            position,
+            self.mesh_inputs.classifier,
+            |runtime_id| {
+                if let Some(&(_, properties)) = resolved.iter().find(|(id, _)| *id == runtime_id) {
+                    return properties;
+                }
+                let light = self
+                    .authority
+                    .runtime_assets()
+                    .resolve(self.authority.network_id_mode(), runtime_id)
+                    .light_properties();
+                let properties = SolverLightProperties::new(light.emission(), light.filter())
+                    .expect("runtime light properties are nibble-bounded");
+                resolved.push((runtime_id, properties));
+                properties
+            },
+        ) {
             LightBlockSample::KnownAir => Some(0),
             LightBlockSample::Resident(properties) => Some(properties.filter()),
             LightBlockSample::Unknown => None,
