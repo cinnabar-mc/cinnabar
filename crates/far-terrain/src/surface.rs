@@ -88,7 +88,7 @@ impl<'a> CellRuns<'a> {
                 (Some(_), _) => &mut solid,
                 (None, _) => &mut translucent,
             };
-            let runs: &'a [SurfaceRun] = *next;
+            let runs: &'a [SurfaceRun] = next;
             let (first, rest) = runs.split_first()?;
             *next = rest;
             Some(first)

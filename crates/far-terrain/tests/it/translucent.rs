@@ -268,11 +268,9 @@ fn ice_blends_over_the_water_below_it() {
     let through = opacity(3) * (1.0 - alpha);
     let expected = alpha + through;
     assert!((f32::from(ice.opacity) - expected * 255.0).abs() <= 1.0);
-    for channel in 0..3 {
-        let blended = (f32::from(ICE_RGBA[channel]) * alpha
-            + f32::from(open.rgb[channel]) * through)
-            / expected;
-        assert!((f32::from(ice.rgb[channel]) - blended).abs() <= 1.5);
+    for ((&ice_c, &ice_rgba), &open_c) in ice.rgb.iter().zip(&ICE_RGBA[..3]).zip(&open.rgb) {
+        let blended = (f32::from(ice_rgba) * alpha + f32::from(open_c) * through) / expected;
+        assert!((f32::from(ice_c) - blended).abs() <= 1.5);
     }
 }
 
