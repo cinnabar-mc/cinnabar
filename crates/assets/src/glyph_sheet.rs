@@ -1,7 +1,8 @@
 //! Bedrock `font/glyph_XX.png` sheets: a 16x16 grid of cells per high byte. Each cell is
-//! trimmed to its opaque box and packed into atlas pages. Private-use sheets (E0-F8) draw at
-//! one GUI px per texel; every other sheet is normalised so a cell is 8 GUI px wide. Cells
-//! are centred vertically on the text line.
+//! trimmed to its opaque box and packed into atlas pages. Cells are whole pixels, so the
+//! remainder of an uneven sheet's right and bottom edges is unused. Private-use sheets
+//! (E0-F8) draw at one GUI px per texel; every other sheet is normalised so a cell is 8 GUI
+//! px wide. Cells are centred vertically on the text line.
 
 use crate::GlyphMetrics;
 
@@ -66,10 +67,8 @@ fn valid(sheet: &GlyphSheet) -> bool {
     let bytes = (sheet.width as usize)
         .checked_mul(sheet.height as usize)
         .and_then(|pixels| pixels.checked_mul(4));
-    sheet.width != 0
-        && sheet.height != 0
-        && sheet.width.is_multiple_of(SHEET_GRID)
-        && sheet.height.is_multiple_of(SHEET_GRID)
+    sheet.width >= SHEET_GRID
+        && sheet.height >= SHEET_GRID
         && sheet.width / SHEET_GRID <= 512
         && bytes == Some(sheet.rgba8.len())
 }
@@ -453,13 +452,48 @@ mod tests {
         assert!(capped.glyphs.len() < many.len());
     }
 
+    /// Uneven sheets keep every cell on the truncated grid, reading rows at the full width.
+    #[test]
+    fn uneven_sheets_crop_whole_pixel_cells_and_ignore_the_remainder() {
+        let color = |x: u32, y: u32| [x as u8, y as u8, ((x >> 8) | ((y >> 8) << 1)) as u8, 255];
+        for (width, height, cell_h) in [(260, 260, 16), (260, 132, 8), (271, 143, 8)] {
+            // Each cell is clear left of column 3 and above row 2; the remainder is opaque.
+            let rgba8: Vec<u8> = (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .flat_map(|(x, y)| {
+                    let in_grid = x < 16 * SHEET_GRID && y < cell_h * SHEET_GRID;
+                    if in_grid && (x % 16 < 3 || y % cell_h < 2) {
+                        [0; 4]
+                    } else {
+                        color(x, y)
+                    }
+                })
+                .collect();
+            let cells = extract_cells(&GlyphSheet {
+                high_byte: 0xe0,
+                width,
+                height,
+                rgba8: rgba8.into(),
+            });
+            assert_eq!(cells.len(), 256);
+            for (index, cell) in (0u32..).zip(&cells) {
+                let (left, top) = (index % SHEET_GRID * 16 + 3, index / SHEET_GRID * cell_h + 2);
+                assert_eq!(cell.size, [13, cell_h - 2]);
+                let expected: Vec<u8> = (top..top + cell_h - 2)
+                    .flat_map(|y| (left..left + 13).flat_map(move |x| color(x, y)))
+                    .collect();
+                assert_eq!(*cell.rgba8, *expected, "{width}x{height} cell {index}");
+            }
+        }
+    }
+
     #[test]
     fn malformed_sheets_yield_no_cells() {
         let bad = GlyphSheet {
             high_byte: 0xe0,
-            width: 17,
+            width: 15,
             height: 16,
-            rgba8: vec![0; 17 * 16 * 4].into(),
+            rgba8: vec![0; 15 * 16 * 4].into(),
         };
         let short = GlyphSheet {
             high_byte: 0xe0,
