@@ -1,9 +1,10 @@
 use super::*;
+use client_world::sub_chunk_requests::{SubChunkRequestPacker, has_room};
 
 impl WorldStream {
     /// Prepares the oldest admitted column intents without crossing a reservation.
     /// Uses the preferred center when it fits, otherwise a live column's packet origin.
-    /// An intent past [`SUB_CHUNK_REQUEST_DISPATCH_LIMIT`] stays queued for the next packet.
+    /// An intent the packet has no room for stays queued for the next one.
     pub fn prepare_sub_chunk_request(
         &mut self,
         center: [i32; 3],
@@ -19,7 +20,7 @@ impl WorldStream {
             let Some(count) = self.requests.queue.next_position_count() else {
                 break;
             };
-            if positions != 0 && positions + count > SUB_CHUNK_REQUEST_DISPATCH_LIMIT {
+            if !has_room(positions, count) {
                 break;
             }
             positions += count;
@@ -37,10 +38,11 @@ impl WorldStream {
     /// Collects current slots once; rollback keeps the compact column intents.
     fn collect_request_intents(
         &mut self,
-        mut center: [i32; 3],
+        center: [i32; 3],
         intents: Vec<PendingSubChunkRequest>,
     ) -> Option<SubChunkRequestBatch> {
         let dimension = self.current_dimension();
+        let mut packer = SubChunkRequestPacker::new(center);
         let mut members = Vec::new();
         let mut included = HashSet::new();
         let mut retained = Vec::new();
@@ -65,20 +67,19 @@ impl WorldStream {
             if members.len() == before {
                 let _ = self.requests.queue.confirm_popped(&intent);
             } else {
-                if members[before..]
-                    .iter()
-                    .any(|member| sub_chunk_request_offset(center, member.position).is_none())
-                {
-                    if before != 0 {
-                        members.truncate(before);
-                        for deferred in std::iter::once(intent).chain(intents).rev() {
-                            self.requests.queue.retry_front(deferred);
-                        }
-                        break;
+                let admitted = packer.admit(
+                    [intent.chunk.x, intent.chunk.z],
+                    members[before..].iter().map(|member| member.position[1]),
+                );
+                if admitted == 0 {
+                    members.truncate(before);
+                    for deferred in std::iter::once(intent).chain(intents).rev() {
+                        self.requests.queue.retry_front(deferred);
                     }
-                    // One compact column fits around its first live height.
-                    center = members[0].position;
+                    break;
                 }
+                // One height mask spans no more than a packet reaches, so intents never split.
+                debug_assert_eq!(admitted, members.len() - before);
                 retained.push(intent);
             }
         }
@@ -92,7 +93,7 @@ impl WorldStream {
             members: members.into(),
         };
         Some(SubChunkRequestBatch {
-            center,
+            center: packer.center(),
             receipt,
             intents: retained,
         })

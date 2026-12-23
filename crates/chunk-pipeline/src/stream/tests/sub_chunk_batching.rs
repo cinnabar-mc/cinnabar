@@ -1,4 +1,5 @@
 use super::*;
+use render_api::sub_chunk_requests::SUB_CHUNK_REQUEST_DISPATCH_LIMIT;
 
 /// Creates a request owner without worker or transport activity.
 fn request_stream() -> WorldStream {
@@ -309,6 +310,32 @@ fn overworld_burst_fills_whole_columns_and_restores_a_rejected_packet() {
         stream.record_sub_chunk_request_transport_pending(&batch);
     }
     assert_eq!(stream.pending_request_count(), 0);
+}
+
+/// The headless client must send these exact bytes for the same columns and centre.
+#[test]
+fn ready_columns_encode_the_packets_shared_with_the_headless_client() {
+    let mut stream = request_stream();
+    for [x, z] in [[1, 0], [0, 0], [-1, 2], [0, -1], [300, 0]] {
+        stream.enqueue_request(ChunkKey::new(0, x, z), -4, 24, None);
+    }
+    let mut encoded = Vec::new();
+    for columns in [4, 1] {
+        let batch = stream.prepare_sub_chunk_request([0; 3], 16).unwrap();
+        assert_eq!(batch.receipt.members.len(), columns * 24);
+        stream.record_sub_chunk_request_transport_pending(&batch);
+        let packet = protocol::request_sub_chunks(
+            batch.receipt.dimension,
+            batch.center,
+            batch.receipt.members.iter().map(|member| member.position),
+        )
+        .unwrap();
+        encoded.extend_from_slice(&protocol::encode(&packet).unwrap());
+    }
+    assert_eq!(
+        encoded,
+        include_bytes!("../../../../client-world/fixtures/sub_chunk_requests.bin")
+    );
 }
 
 /// Refused heights once took a queue slot each, so most of a grouped reply was abandoned.
