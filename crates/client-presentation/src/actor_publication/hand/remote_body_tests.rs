@@ -164,6 +164,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                 let mut native_pose = NativePoseCache::default();
                 let mut skin_rigs = crate::presentation::skin_rig::SkinRigCache::default();
                 let mut geometries = Vec::new();
+                let resolved = crate::presentation::equipment::REMOTE_RESOLUTIONS.get();
                 let mut bodies = super::super::bodies::sample(
                     Some(&stream),
                     &input,
@@ -229,6 +230,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     super::super::layers::LayerCaches {
                         layer_poses: &mut layer_poses,
                         equipment: None,
+                        remote_equipment: &mut bodies.remote_equipment,
                         cape_state: &mut cape,
                         skin_layers: &mut skin_layers,
                         skin_rigs: &mut skin_rigs,
@@ -238,6 +240,11 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     &mut scene,
                     (alpha, 0.0, None),
                     &mut geometries,
+                );
+                assert_eq!(
+                    crate::presentation::equipment::REMOTE_RESOLUTIONS.get() - resolved,
+                    if java_mode { 2 } else { 0 },
+                    "only Java's held item reads equipment when no layer is worn"
                 );
                 for id in [2u64, 3] {
                     let rig = stream.authority().actor_rig(id).unwrap();
@@ -261,6 +268,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                             &rig,
                             actor,
                             None,
+                            false,
                             alpha,
                             &mut java::PoseScratch::default(),
                         )

@@ -1,7 +1,10 @@
 //! Bounds and preparation counters for terrain-culled actor bodies.
 
 use super::ActorFrameInput;
-use crate::presentation::{actors::ActorPresentationBatch, equipment::EquipmentRuntime};
+use crate::presentation::{
+    actors::ActorPresentationBatch,
+    equipment::{ActorEquipmentInput, EquipmentRuntime},
+};
 use bevy::math::Vec3;
 use chunk_pipeline::WorldStream;
 
@@ -36,6 +39,8 @@ impl PreparationWork {
 pub(super) struct Attachments<'a> {
     pub input: &'a ActorFrameInput,
     pub equipment: Option<&'a mut EquipmentRuntime>,
+    /// The player's resolved equipment, measured in this mode's grip.
+    pub worn: &'a mut ActorEquipmentInput,
     pub cape_reach: f32,
     pub java_mode: bool,
 }
@@ -50,7 +55,7 @@ impl Attachments<'_> {
         actor: &client_world::ActorSnapshot,
     ) -> f32 {
         let runtime_id = actor.runtime_id;
-        let mut worn = crate::presentation::equipment::remote_input(stream, runtime_id);
+        let worn = self.worn;
         let equipped = [&worn.main, &worn.off, &worn.body]
             .into_iter()
             .chain(&worn.armor)
@@ -86,7 +91,7 @@ impl Attachments<'_> {
         let equipment = self
             .equipment
             .filter(|_| equipped)
-            .map_or(0.0, |equipment| equipment.reach(&worn, rig));
+            .map_or(0.0, |equipment| equipment.reach(worn, rig));
         hats.max(cape).max(equipment)
     }
 }

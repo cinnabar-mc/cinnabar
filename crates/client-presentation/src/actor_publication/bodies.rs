@@ -5,7 +5,9 @@ use crate::presentation::actors::{
     ActorRigPresentation, SkinReservations, admission_order,
     local_actor_presentation_for_visibility, local_diagnostic_presentation, player_skin,
 };
-use crate::presentation::{actors::PoseConversions, skin_rig::SkinRigCache};
+use crate::presentation::{
+    actors::PoseConversions, equipment::RemoteEquipment, skin_rig::SkinRigCache,
+};
 use bevy::math::Vec3;
 use render_model::ActorCullView;
 
@@ -42,25 +44,29 @@ pub(super) struct BodyCaches<'a> {
 pub(super) type RemoteSkinLayers =
     bevy::platform::collections::HashMap<u64, Arc<[actor_animation::SkinRenderLayer]>>;
 
-/// Storage of the per-frame Java poses and remote persona layers, kept between frames so a
-/// steady frame does not reallocate it.
+/// Storage of the per-frame Java poses, remote persona layers and remote equipment, kept between
+/// frames so a steady frame does not reallocate it.
 #[derive(Default)]
 pub(super) struct BodyScratch {
     java_posed: Vec<java::Posed>,
     remote_skin_layers: RemoteSkinLayers,
+    remote_equipment: RemoteEquipment,
 }
 
 impl BodyScratch {
-    /// Takes back a finished frame's storage, emptied so no pose outlives its frame.
+    /// Takes back a finished frame's storage, emptied so nothing sampled outlives its frame.
     pub(super) fn recycle(
         &mut self,
         mut java_posed: Vec<java::Posed>,
         mut remote_skin_layers: RemoteSkinLayers,
+        mut remote_equipment: RemoteEquipment,
     ) {
         java_posed.clear();
         remote_skin_layers.clear();
+        remote_equipment.clear();
         self.java_posed = java_posed;
         self.remote_skin_layers = remote_skin_layers;
+        self.remote_equipment = remote_equipment;
     }
 }
 
@@ -79,6 +85,8 @@ pub(super) struct SampledBodies<'a> {
     pub java_posed: Vec<java::Posed>,
     pub native_body_sampled: bool,
     pub remote_skin_layers: RemoteSkinLayers,
+    /// Equipment already resolved for these bodies, for the layers drawn on them.
+    pub remote_equipment: RemoteEquipment,
     pub occlusion: occlusion::PreparationWork,
     pub render_frame: Option<actor_animation::ActorRenderFrame<'a>>,
 }
@@ -134,6 +142,8 @@ pub(super) fn sample<'a>(
     let mut remote_emote_poses = bevy::platform::collections::HashMap::new();
     let mut remote_skin_layers = std::mem::take(&mut scratch.remote_skin_layers);
     remote_skin_layers.clear();
+    let mut remote_equipment = std::mem::take(&mut scratch.remote_equipment);
+    remote_equipment.clear();
     let mut occlusion_work = occlusion::PreparationWork::default();
     let mut render_frame = stream.map(|stream| stream.authority().actor_render_frame(partial_tick));
     if let (Some(frame), Some(lod)) = (render_frame.as_mut(), animation_lod) {
@@ -253,6 +263,7 @@ pub(super) fn sample<'a>(
                                     let attachments = occlusion::Attachments {
                                         input,
                                         equipment: equipment.as_deref_mut(),
+                                        worn: remote_equipment.resolve(stream, actor.runtime_id),
                                         cape_reach,
                                         java_mode,
                                     };
@@ -320,8 +331,21 @@ pub(super) fn sample<'a>(
                             && remote_emote_pose.is_none()
                             && !(local && (first_person || input.custom_emote.is_some())))
                         .then(|| {
-                            let local = local.then_some(&*input.local_equipment);
-                            java::third_person(stream, &rig, actor, local, partial_tick, java_poses)
+                            let worn = if local {
+                                &*input.local_equipment
+                            } else {
+                                &*remote_equipment.resolve(stream, actor.runtime_id)
+                            };
+                            let main = worn.main.as_ref().map(|item| item.identifier.as_ref());
+                            java::third_person(
+                                stream,
+                                &rig,
+                                actor,
+                                main,
+                                local,
+                                partial_tick,
+                                java_poses,
+                            )
                         })
                         .flatten();
                         let presented = if remote_emote_pose.is_some() {
@@ -472,6 +496,7 @@ pub(super) fn sample<'a>(
         java_posed,
         native_body_sampled,
         remote_skin_layers,
+        remote_equipment,
         occlusion: occlusion_work,
         render_frame,
     }

@@ -2,13 +2,13 @@
 
 use super::*;
 use crate::presentation::actors::ActorPresentationBatch;
-use crate::presentation::equipment::remote_input;
+use crate::presentation::equipment::{JavaGrip, RemoteEquipment};
 
 /// Adds held and worn layers using the local actor identity and inventory facts.
 /// Cape artwork is applied afterward and may replace a worn wing texture.
 pub(super) fn attach(
     batch: &mut ActorPresentationBatch,
-    equipment: &mut EquipmentRuntime,
+    (equipment, remote_equipment): (&mut EquipmentRuntime, &mut RemoteEquipment),
     stream: &WorldStream,
     mut render_frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
     poses: &super::layers::LayerPoses<'_>,
@@ -26,18 +26,20 @@ pub(super) fn attach(
         equipment,
         |equipment, body, runtime_skin| {
             let runtime_id = body.input.identity.runtime_id;
-            let mut input = if runtime_id == poses.local_runtime_id {
-                local_equipment(stream, runtime_id, poses.local_equipment)
+            let mut local;
+            let input = if runtime_id == poses.local_runtime_id {
+                local = local_equipment(stream, runtime_id, poses.local_equipment);
+                &mut local
             } else {
-                remote_input(stream, runtime_id)
+                remote_equipment.resolve(stream, runtime_id)
             };
-            if java::posed(poses.java_posed, runtime_id).is_some() {
-                let using = stream
+            // Occlusion may have measured this actor in a grip its pose did not take.
+            input.java = java::posed(poses.java_posed, runtime_id).map(|_| JavaGrip {
+                blocking: stream
                     .authority()
                     .actor(runtime_id)
-                    .is_some_and(|actor| actor.is_using_item());
-                input.java = Some(crate::presentation::equipment::JavaGrip { blocking: using });
-            }
+                    .is_some_and(|actor| actor.is_using_item()),
+            });
             let local_rig = local_coverage && runtime_id == poses.local_runtime_id;
             // The covered local body draws its UI layers.
             let ui_layers = local_rig
@@ -80,7 +82,7 @@ pub(super) fn attach(
             }
             let selected = equipment.layers_for_profile(
                 &styled_body,
-                &input,
+                input,
                 poses.combat_visuals,
                 animation.as_ref().map(|(owner, rig)| {
                     crate::presentation::equipment::EquipmentAnimation {

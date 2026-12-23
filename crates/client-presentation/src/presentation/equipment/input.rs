@@ -135,8 +135,40 @@ fn fishing_rod_cast(stream: &WorldStream, runtime_id: u64) -> bool {
         .is_some_and(|actor| stream.authority().has_fishing_hook(actor.unique_id))
 }
 
-/// A remote actor's equipment from its replicated equipment and armor events.
+/// Remote actors' equipment resolved this frame, by runtime id.
+#[derive(Default)]
+pub(crate) struct RemoteEquipment(bevy::platform::collections::HashMap<u64, ActorEquipmentInput>);
+
+impl RemoteEquipment {
+    /// Drops the finished frame's equipment and keeps its storage.
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// The actor's [`remote_input`], resolved on its first use in the frame. `java` keeps the
+    /// last caller's choice, so a caller whose result depends on it sets it first.
+    pub(crate) fn resolve(
+        &mut self,
+        stream: &WorldStream,
+        runtime_id: u64,
+    ) -> &mut ActorEquipmentInput {
+        self.0
+            .entry(runtime_id)
+            .or_insert_with(|| remote_input(stream, runtime_id))
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Remote equipment resolutions on this test thread.
+    pub(crate) static REMOTE_RESOLUTIONS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A remote actor's equipment from its replicated equipment and armor events. Frame
+/// preparation reads it through `RemoteEquipment`.
 pub fn remote_input(stream: &WorldStream, runtime_id: u64) -> ActorEquipmentInput {
+    #[cfg(test)]
+    REMOTE_RESOLUTIONS.set(REMOTE_RESOLUTIONS.get() + 1);
     let fishing_rod_cast = fishing_rod_cast(stream, runtime_id);
     let held = |hand| {
         stream
@@ -451,6 +483,31 @@ mod tests {
             assert_eq!(local.worn, worn);
             assert_eq!(remote.worn, worn);
         }
+    }
+
+    /// A crowd the size of the last frame's resolves without growing the storage.
+    #[test]
+    fn remote_equipment_reuses_its_storage_between_frames() {
+        let stream = WorldStream::new(protocol::WorldBootstrap {
+            local_player_unique_id: 1,
+            local_player_runtime_id: 1,
+            dimension: 0,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        let mut equipment = RemoteEquipment::default();
+        let mut frame = || {
+            equipment.clear();
+            let before = test_alloc::thread_allocations();
+            for runtime_id in 2..66 {
+                equipment.resolve(&stream, runtime_id);
+            }
+            test_alloc::thread_allocations() - before
+        };
+        assert_ne!(frame(), 0, "the first frame grows the storage");
+        assert_eq!(frame(), 0);
     }
 
     /// Unchanged stacks and actor facts reuse the input; a sneaking actor or a new item registry

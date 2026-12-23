@@ -626,3 +626,44 @@ fn hiding_an_equipped_player_leaves_simulation_and_picks_unchanged() {
     };
     assert_eq!(run(None), run(Some(wide_wall)));
 }
+
+/// The equipment occlusion measures serves the rest of its frame, and the next frame reads anew.
+#[test]
+fn measured_equipment_lasts_exactly_one_frame() {
+    use crate::presentation::equipment::REMOTE_RESOLUTIONS;
+    let (mut stream, artwork) = world(skin(1, false));
+    hold_sword(&mut stream);
+    let mut caches = Caches {
+        equipment: Some(equipment(None)),
+        wall: Some(narrow_wall),
+        ..Default::default()
+    };
+    for held in [true, false] {
+        if !held {
+            stream
+                .submit(
+                    4,
+                    WorldEvent::Equipment(protocol::EquipmentEvent {
+                        actor_runtime_id: 1,
+                        stack: Default::default(),
+                        inventory_slot: 0,
+                        selected_slot: 0,
+                        window_id: 0,
+                        handedness: Some(protocol::ActorHandedness::Right),
+                    }),
+                )
+                .unwrap();
+        }
+        let before = REMOTE_RESOLUTIONS.get();
+        let (mut sampled, _) = caches.sample(&stream, &artwork, 0.5);
+        assert_eq!(REMOTE_RESOLUTIONS.get() - before, 1);
+        let worn = sampled.remote_equipment.resolve(&stream, 1);
+        assert_eq!(worn.main.is_some(), held);
+        assert_eq!(REMOTE_RESOLUTIONS.get() - before, 1);
+        caches.scratch.recycle(
+            sampled.java_posed,
+            sampled.remote_skin_layers,
+            sampled.remote_equipment,
+        );
+    }
+}
