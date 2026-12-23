@@ -399,6 +399,36 @@ fn a_control_the_layout_destroys_as_its_wait_ends_is_not_drawn_again() {
     }
 }
 
+/// A paint forced on the frame a wait ends destroys the control after drawing it, so keeping that
+/// paint would leave the control on screen.
+#[test]
+fn a_control_destroyed_during_a_forced_paint_is_hidden_from_the_next_frame() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({"namespace":"fixture",
+            "stay":{"anim_type":"wait","duration":1,"destroy_at_end":"gone"},
+            "root":{"type":"panel","size":[100,80],"controls":[{"gone":{
+                "type":"custom","renderer":json_ui::rounded::RENDERER,"size":[40,20],
+                "color":[0.8,0.6,0.4,1],"radius":6,"anims":["@fixture.stay"]}}]}}),
+    );
+    for now in [0.0, 0.5] {
+        assert!(!fixture.frame(now, true, true).0.is_empty(), "at {now}");
+    }
+    assert_eq!(fixture.retained.paints, 1);
+    fixture.solid_page = 1;
+    fixture.frame(1.0, true, true);
+    assert_eq!(fixture.retained.paints, 2);
+    assert!(!fixture.repeat(1.25), "the destroyed control must go");
+    for now in [1.25, 1.5] {
+        assert!(fixture.frame(now, true, true).0.is_empty(), "at {now}");
+        assert_eq!(fixture.retained.paints, 3, "at {now}");
+    }
+    assert!(fixture.repeat(1.75), "a screen without it settles");
+    fixture.solid_page = 2;
+    assert!(fixture.frame(2.0, true, true).0.is_empty());
+    assert_eq!(fixture.retained.paints, 4);
+}
+
 /// A replayed screen reuses the atlas keys it resolved and still requires them each frame;
 /// changed renderer paths, texture sources or layout resolve them again.
 #[test]

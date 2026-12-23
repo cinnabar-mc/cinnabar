@@ -136,6 +136,7 @@ pub struct Animator {
     origin: Option<f64>,
     /// The paint being recorded between [`Animator::record`] and [`Animator::finish_record`].
     recording: Option<AnimationRecord>,
+    destroyed_before: usize, // Removed roots when that recording started.
     /// What the last screen's layout sampled, for the paint that follows it.
     laid_out: AnimationRecord,
     /// Button events fired so far; any of them may restart a settled animation.
@@ -157,7 +158,8 @@ pub struct AnimationRecord {
 }
 
 impl AnimationRecord {
-    /// Whether a drawn animation still changes every frame; one in a `wait` does not.
+    /// Whether the next frame may draw differently: a drawn animation changes every frame, which a
+    /// `wait` does not, or its end removed a control the paint had already drawn.
     pub fn playing(&self) -> bool {
         self.playing
     }
@@ -415,11 +417,14 @@ impl Animator {
     /// [`Self::finish_record`] returns it.
     pub fn record(&mut self) {
         self.recording = Some(std::mem::take(&mut self.laid_out));
+        self.destroyed_before = self.destroyed.len();
     }
 
     /// Ends the recording [`Self::record`] started.
     pub fn finish_record(&mut self) -> AnimationRecord {
         let mut record = self.recording.take().unwrap_or_default();
+        // The sample that removed a control came after its draw was found visible.
+        record.playing |= self.destroyed.len() > self.destroyed_before;
         record.sampled.sort_unstable();
         record.sampled.dedup();
         for keys in [&mut record.ticked, &mut record.met] {

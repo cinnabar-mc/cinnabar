@@ -54,7 +54,8 @@ impl Screen {
         self.animator.end_frame();
         self.every_frame.end_frame();
         let drawn = &self.last.as_ref().unwrap().1;
-        // A paint only finds a control destroyed after sampling it, one frame after a repeat does.
+        // A paint that ends a wait still draws the control it destroys and hides it a frame later;
+        // a repeat ends the wait before painting, so it hides the control at once.
         if !drawn.iter().any(|drawn| drawn.hidden) {
             assert_eq!(drawn, &every_frame, "at {ms} ms");
         }
