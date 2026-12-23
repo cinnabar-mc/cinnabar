@@ -17,7 +17,7 @@ use crate::Context;
 use crate::bind::{BindState, CollectionItem, ControlLibrary, DataSource, bind_stateful};
 use crate::catalog::Catalog;
 use crate::emit::{DrawNode, RectOut, emit};
-use crate::input::{HitRegion, global_mapping, hit_regions};
+use crate::input::{HitRegion, InputMode, global_mapping, hit_regions};
 use crate::layout::{LayoutEnv, MeasureCache, layout_with};
 use crate::predicate::Scalar;
 use crate::state::{LayoutReport, ViewState};
@@ -225,13 +225,16 @@ fn image_bindings(image: Option<&ButtonImage>) -> (&str, &str) {
     }
 }
 
-/// Map a form model onto the `#binding` names its template reads.
-pub fn form_data_source(model: &FormModel) -> DataSource {
+/// Map a form model onto the `#binding` names its template reads, for the input mode of the
+/// `context` the template resolves in.
+pub fn form_data_source(model: &FormModel, context: &Context) -> DataSource {
     let mut data = DataSource::new();
     // Server packs may inherit the shared container-only overlay in form content.
     data.set_global(Binding::IsContainerScreen.as_str(), Scalar::Bool(false));
-    // Forms take pointer input, so gamepad-only chrome (focus outlines) stays hidden.
-    data.set_global(Binding::IsUsingGamepad.as_str(), Scalar::Bool(false));
+    data.set_global(
+        Binding::IsUsingGamepad.as_str(),
+        Scalar::Bool(context.input_mode() == InputMode::Gamepad),
+    );
     match model {
         FormModel::Action(form) => long_form_source(&mut data, form),
         FormModel::Modal(form) => {
@@ -745,7 +748,7 @@ pub fn bind_form_over(
     }
     let template = templates.get(model, catalog, context);
     let root = template.root.as_ref()?;
-    let mut data = form_data_source(model);
+    let mut data = form_data_source(model, &template.context);
     data.set_components(components.clone());
     if let Some(id) = template.factory_id {
         data.set_factory_id(id);

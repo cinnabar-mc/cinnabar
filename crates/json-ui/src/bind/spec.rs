@@ -104,6 +104,15 @@ impl Binding {
         }
     }
 
+    /// Whether the control's visibility decides when this binding runs; views ignore it.
+    pub(super) fn uses_visibility(&self) -> bool {
+        !matches!(self.kind, Kind::View { .. })
+            && matches!(
+                self.condition,
+                Condition::Visible | Condition::AlwaysWhenVisible | Condition::VisibilityChanged
+            )
+    }
+
     /// The collection name a `once` binding waits on an item index for.
     pub(super) fn collection(&self) -> Option<&str> {
         match &self.kind {

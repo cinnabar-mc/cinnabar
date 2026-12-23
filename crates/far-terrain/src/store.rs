@@ -23,7 +23,7 @@ impl ColumnPos {
 pub enum Admission {
     Inserted,
     Replaced,
-    /// The stored summary already had this content; only its recency and version changed.
+    /// The stored summary already drew the same; only light, recency and version changed.
     Unchanged,
     /// The stored summary is at least as new; nothing changed.
     Stale,
@@ -78,16 +78,9 @@ impl SummaryStore {
         }
     }
 
-    /// Stores `summary` as newer than anything stored; equal content only refreshes recency.
+    /// Stores `summary` as newer than anything stored.
     pub fn admit(&mut self, pos: ColumnPos, summary: &ColumnSummary) -> Admission {
         let version = self.version(pos).map_or(0, |version| version + 1);
-        if let Some(entry) = self.entries.get_mut(&pos)
-            && entry.summary.hash == summary.content_hash()
-        {
-            entry.version = version;
-            self.touch(pos);
-            return Admission::Unchanged;
-        }
         self.admit_versioned(
             pos,
             Versioned {

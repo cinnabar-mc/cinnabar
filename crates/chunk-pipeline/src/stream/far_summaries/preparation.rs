@@ -110,13 +110,12 @@ impl Drop for Preparing {
     }
 }
 
-/// The dimension's registry and biome routing stay with the immutable source snapshot.
+/// The dimension's registry and fallback biome stay with the immutable source snapshot.
 pub(super) struct PendingContext {
     pub(super) prepared: Arc<PreparedAssets>,
     pub(super) air: u32,
     pub(super) assets: Arc<RuntimeAssets>,
     pub(super) mode: NetworkIdMode,
-    pub(super) tints: Arc<ResolvedBiomeTints>,
     pub(super) default_biome: u32,
 }
 
@@ -128,7 +127,6 @@ impl PendingContext {
             assets: Arc::clone(&self.assets),
             mode: self.mode,
             colours: self.prepared.colours()?,
-            tints: Arc::clone(&self.tints),
             default_biome: self.default_biome,
         })
     }

@@ -597,7 +597,7 @@ fn a_new_world_does_not_inherit_fallbacks_or_upload_acknowledgements() {
 /// The renderer consumes decoded column evidence, including partial empty and solid tiles.
 #[test]
 fn partial_summary_builds_never_prove_unknown_columns_or_replace_their_fallback() {
-    use far_terrain::{ColumnSummary, SurfaceCell, TileGrid, mesh_tile};
+    use far_terrain::{SurfaceCell, SurfaceColumn, TileGrid, mesh_tile};
     let (device, queue) = device(256);
     let key = TileKey {
         level: 0,
@@ -606,7 +606,7 @@ fn partial_summary_builds_never_prove_unknown_columns_or_replace_their_fallback(
     };
     let known = key.columns().next().unwrap();
     let unknown = ColumnPos::new(known.x + 1, known.z);
-    let mut solid = ColumnSummary::default();
+    let mut solid = SurfaceColumn::default();
     solid.cells_mut().fill(SurfaceCell {
         height: 64,
         rgb: [80; 3],
@@ -622,7 +622,7 @@ fn partial_summary_builds_never_prove_unknown_columns_or_replace_their_fallback(
     assert!(residency.ready(known, &partial));
     assert!(!residency.ready(unknown, &partial));
 
-    let empty = mesh_tile(&TileGrid::build(key, &[(known, ColumnSummary::default())]));
+    let empty = mesh_tile(&TileGrid::build(key, &[(known, SurfaceColumn::default())]));
     let empty_columns: HashSet<_> = empty.covered_columns().collect();
     gpu.invalidate_publication();
     gpu.set_empty_coverage(Some(&empty_columns));

@@ -22,6 +22,7 @@ use bevy::{
     window::{CursorOptions, PrimaryWindow},
 };
 use client_shell::{
+    input_activity::STICK_PRESS,
     menu::{
         MenuRuntime,
         settings_options::control_bindings::{
@@ -33,9 +34,6 @@ use client_shell::{
 };
 use client_ui::ui_runtime::scene_stack::Scene;
 use semantic_input::KeyboardKey;
-
-/// Stick deflection that counts as a directional press (needs native measurement).
-const STICK_PRESS: f32 = 0.5;
 
 /// Gamepad presses as the keys the engine path reads: the d-pad and left
 /// stick as arrows, South as Enter (`button.menu_select`) and East as Escape

@@ -70,7 +70,7 @@ fn selection_caption_is_derived_and_description_stays_below_the_choices() {
         if selected.is_none() {
             let index = SETTINGS_OPTIONS
                 .iter()
-                .position(|option| option.id == SettingId::MaxFramerate)
+                .position(|option| option.id == SettingId::SmoothLighting)
                 .unwrap();
             settings.set(index, SETTINGS_OPTIONS[index].min);
         }

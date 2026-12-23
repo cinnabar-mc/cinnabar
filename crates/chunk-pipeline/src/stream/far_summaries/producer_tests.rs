@@ -50,13 +50,11 @@ fn inbox(owner: &Arc<Admission>, manual: &Manual) -> FarSummaryInbox {
 
 /// Captures registry handles exactly as an owner stream does, with replaceable asset identity.
 fn context(assets: &Arc<RuntimeAssets>) -> PendingContext {
-    let tints = Arc::new(assets.biome_assets().resolve_live(&[]).unwrap());
     PendingContext {
         prepared: PreparedAssets::shared(Arc::clone(assets)),
         air: 0,
         assets: Arc::clone(assets),
         mode: NetworkIdMode::Sequential,
-        tints,
         default_biome: 0,
     }
 }
@@ -357,7 +355,6 @@ fn interleaved_contexts_match_their_synchronous_builder() {
             assets: Arc::clone(&captured.assets),
             mode: captured.mode,
             colours: Arc::new(SurfaceColours::new(&assets)),
-            tints: Arc::clone(&captured.tints),
             default_biome: captured.default_biome,
         };
         let column = ChunkKey::new(dimension as i32, 0, 0);

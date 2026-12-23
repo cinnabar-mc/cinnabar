@@ -1,4 +1,4 @@
-//! Far-terrain level of detail from terrain the server sent: per-column surface summaries,
+//! Far-terrain level of detail from terrain the server sent: per-column vertical summaries,
 //! their caches and the bounds that govern them. Bevy-free; rendering lives in `render`.
 
 pub mod config;
@@ -14,6 +14,7 @@ mod publication;
 mod region;
 mod store;
 mod summary;
+mod surface;
 mod surface_slice;
 mod tile_coverage;
 mod tile_mesh;
@@ -23,7 +24,7 @@ mod tiles;
 pub use budget::SummaryBudget;
 pub use cache::{FarTerrainCache, RetiringSession};
 pub use disk::{DiskBounds, DiskCache, DiskEvent, ResolutionIntent};
-pub use identity::{NamespaceKey, ServerKey, WorldKey, surface_similarity};
+pub use identity::{NamespaceKey, ServerKey, WorldKey};
 pub use publication::{TerrainPublication, TerrainTarget};
 pub use region::{
     REGION_SIDE, RegionDecodeError, RegionPos, decode_region, encode_region, region_index,
@@ -38,7 +39,11 @@ pub use handoff::{
 };
 pub use store::{Admission, ColumnPos, SummaryStore, Versioned};
 pub use summary::{
-    COLUMN_CELLS, COLUMN_SIDE, ColumnSummary, EncodedSummary, SummaryDecodeError, SurfaceCell,
+    COLUMN_CELLS, COLUMN_SIDE, ColumnSpan, ColumnSummary, EncodedSummary, MAX_COLUMN_SPANS,
+    MaterialId, SpanKind, SpanLight, SummaryDecodeError,
+};
+pub use surface::{
+    SurfaceCell, SurfaceColumn, SurfacePalette, SurfaceResolver, surface_similarity,
 };
 pub use surface_slice::SurfaceSlice;
 pub use tile_coverage::TileCoverage;

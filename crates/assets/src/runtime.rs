@@ -407,6 +407,11 @@ impl RuntimeAssets {
         self.hashed.get(network_hash)
     }
 
+    /// Every network hash the registry names with its sequential ID, in ascending hash order.
+    pub fn network_hashes(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.hashed.entries().iter().copied()
+    }
+
     /// Returns the unique network identity marked as air by the validated
     /// runtime registry. The lookup is bounded by the decoded visual and hash
     /// table limits and fails closed when either identity is ambiguous.

@@ -17,6 +17,7 @@ use bevy::{
     },
     window::WindowPlugin,
 };
+use far_terrain::{MaterialId, SurfacePalette};
 
 const WIDTH: u32 = 256;
 const HEIGHT: u32 = 192;
@@ -56,6 +57,8 @@ impl Capture {
         let device = RenderDevice::from(device);
         let queue = RenderQueue::new(queue);
         let mut app = far_terrain_app(64);
+        app.world_mut().resource_mut::<FarTerrain>().fixture_palette =
+            Some(SurfacePalette::fixed(WORLD_COLOURS));
         app.add_plugins(MinimalPlugins)
             .add_plugins(WindowPlugin {
                 primary_window: None,
@@ -175,19 +178,19 @@ impl Capture {
     }
 }
 
-/// Admits an original flat summary with a distinct world color.
-fn surface(app: &mut App, position: ColumnPos, height: i16, rgb: [u8; 3]) {
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(far_terrain::SurfaceCell {
-        height,
-        rgb,
-        water_depth: 0,
-    });
+/// The ground of each world and the colour that marks it.
+const OLD_GROUND: MaterialId = MaterialId::from_network_hash(1);
+const NEW_GROUND: MaterialId = MaterialId::from_network_hash(2);
+const WORLD_COLOURS: [(MaterialId, [u8; 3]); 2] =
+    [(OLD_GROUND, [20, 240, 20]), (NEW_GROUND, [20, 20, 240])];
+
+/// Admits one column's summary to the active visit.
+fn surface(app: &mut App, position: ColumnPos, summary: &ColumnSummary) {
     app.world_mut()
         .resource_mut::<FarTerrain>()
         .cache
         .store()
-        .admit(position, &summary);
+        .admit(position, summary);
 }
 
 /// Adds original near geometry to the same production upload queue as the client.
@@ -252,7 +255,11 @@ fn dimension_round_trip_renders_no_previous_world_in_any_frame() {
     capture.frame();
     let old_near = near(&mut capture.app, 4);
     for (x, z) in [(30, 0), (32, 0), (30, 2)] {
-        surface(&mut capture.app, ColumnPos::new(x, z), 96, [20, 240, 20]);
+        surface(
+            &mut capture.app,
+            ColumnPos::new(x, z),
+            &ColumnSummary::flat(96, OLD_GROUND),
+        );
     }
     let mut before = Vec::new();
     test_time::eventually_within(
@@ -300,13 +307,16 @@ fn dimension_round_trip_renders_no_previous_world_in_any_frame() {
         }
     }
     near(&mut capture.app, 1);
-    surface(&mut capture.app, ColumnPos::new(30, 0), 48, [20, 20, 240]);
+    surface(
+        &mut capture.app,
+        ColumnPos::new(30, 0),
+        &ColumnSummary::flat(48, NEW_GROUND),
+    );
     for (x, z) in [(32, 0), (30, 2)] {
         surface(
             &mut capture.app,
             ColumnPos::new(x, z),
-            far_terrain::SurfaceCell::EMPTY_HEIGHT,
-            [0; 3],
+            &ColumnSummary::default(),
         );
     }
     let mut after = Vec::new();

@@ -1,18 +1,23 @@
 use std::time::Instant;
 
 use far_terrain::{
-    ColumnPos, ColumnSummary, FACE_UP, FarTiles, NearMask, SummaryStore, SurfaceCell, TileGrid,
-    TileKey, TileView, config::TILE_CELLS, mesh_tile, select_tiles,
+    ColumnPos, ColumnSummary, FACE_UP, FarTiles, MaterialId, NearMask, SummaryStore, SurfaceCell,
+    SurfaceColumn, TileGrid, TileKey, TileView, config::TILE_CELLS, mesh_tile, select_tiles,
 };
 
 fn flat(height: i16) -> ColumnSummary {
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(SurfaceCell {
+    ColumnSummary::flat(height, MaterialId::UNKNOWN)
+}
+
+/// Level ground as the mesher reads it.
+fn flat_surface(height: i16) -> SurfaceColumn {
+    let mut surface = SurfaceColumn::default();
+    surface.cells_mut().fill(SurfaceCell {
         height,
         rgb: [10, 200, 30],
         water_depth: 0,
     });
-    summary
+    surface
 }
 
 fn view() -> TileView {
@@ -174,7 +179,7 @@ fn flat_level_zero_tiles_merge_within_columns() {
         x: 0,
         z: 0,
     };
-    let columns: Vec<_> = key.columns().map(|pos| (pos, flat(70))).collect();
+    let columns: Vec<_> = key.columns().map(|pos| (pos, flat_surface(70))).collect();
     let mesh = mesh_tile(&TileGrid::build(key, &columns));
     let tops: Vec<_> = mesh
         .quads
@@ -204,9 +209,9 @@ fn coarse_cells_lean_toward_their_highest_blocks() {
         x: 0,
         z: 0,
     };
-    let mut summary = flat(60);
-    summary.cells_mut()[0].height = 100;
-    let grid = TileGrid::build(key, &[(ColumnPos::new(0, 0), summary)]);
+    let mut surface = flat_surface(60);
+    surface.cells_mut()[0].height = 100;
+    let grid = TileGrid::build(key, &[(ColumnPos::new(0, 0), surface)]);
     let cell = grid.cell(0, 0);
     assert!(cell.height > 60 && cell.height < 100, "{}", cell.height);
     assert!(grid.cell(1, 0).is_empty());
@@ -262,18 +267,18 @@ fn coarse_water_cells_keep_the_sea_level() {
         x: 0,
         z: 0,
     };
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(SurfaceCell {
+    let mut surface = SurfaceColumn::default();
+    surface.cells_mut().fill(SurfaceCell {
         height: 63,
         rgb: [20, 60, 200],
         water_depth: 6,
     });
-    summary.cells_mut()[0] = SurfaceCell {
+    surface.cells_mut()[0] = SurfaceCell {
         height: 90,
         rgb: [30, 140, 40],
         water_depth: 0,
     };
-    let grid = TileGrid::build(key, &[(ColumnPos::new(0, 0), summary)]);
+    let grid = TileGrid::build(key, &[(ColumnPos::new(0, 0), surface)]);
     assert_eq!(grid.cell(0, 0).height, 63);
     assert!(grid.cell(0, 0).water_depth > 0);
 }
@@ -446,12 +451,12 @@ fn skirts_reach_a_lower_neighbour() {
         x: 0,
         z: 0,
     };
-    let inside: Vec<(ColumnPos, ColumnSummary)> = (0..4)
-        .flat_map(|x| (0..4).map(move |z| (ColumnPos::new(x, z), flat(64))))
+    let inside: Vec<(ColumnPos, SurfaceColumn)> = (0..4)
+        .flat_map(|x| (0..4).map(move |z| (ColumnPos::new(x, z), flat_surface(64))))
         .collect();
     let alone = mesh_tile(&TileGrid::build(key, &inside));
     let mut with_ring = inside.clone();
-    with_ring.push((ColumnPos::new(-1, 0), flat(10)));
+    with_ring.push((ColumnPos::new(-1, 0), flat_surface(10)));
     let beside_valley = mesh_tile(&TileGrid::build(key, &with_ring));
     assert!(beside_valley.min_y <= 10 - far_terrain::config::SKIRT_DEPTH_BLOCKS);
     assert!(alone.min_y > beside_valley.min_y);

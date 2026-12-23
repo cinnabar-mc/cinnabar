@@ -15,7 +15,7 @@
 use serde_json::Value;
 
 use crate::anim::{Inherited, NodeAnim};
-use crate::sidecar::TextureMeta;
+use crate::sidecar::TextureSource;
 use crate::state::{LayoutReport, ViewState};
 use crate::tree::ResolvedControl;
 use crate::widgets;
@@ -142,22 +142,6 @@ pub trait TextMeasure {
             _ => self.extent(text),
         };
         [w * shape.scale, h * shape.scale]
-    }
-}
-
-/// Resolves a `texture` path to its sidecar metadata (base size, nine-slice). The
-/// atlas is bound later; only the metadata is needed to size and slice a sprite.
-pub trait TextureSource {
-    fn texture(&self, path: &str) -> Option<TextureMeta>;
-
-    /// Changes when metadata or its source namespace changes; immutable providers may keep zero.
-    fn metadata_revision(&self) -> u64 {
-        0
-    }
-
-    /// An aseprite sheet's sidecar, for `aseprite_flip_book`.
-    fn aseprite_sheet(&self, _path: &str) -> Option<std::sync::Arc<crate::sidecar::AsepriteSheet>> {
-        None
     }
 }
 

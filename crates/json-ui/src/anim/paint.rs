@@ -8,7 +8,8 @@ use std::sync::Arc;
 use super::def::{AnimGraph, AnimKind};
 use super::runtime::{Animator, Written};
 use crate::emit::{Draw, DrawNode, RectOut, UvRect};
-use crate::layout::{Rect, TextureSource};
+use crate::layout::Rect;
+use crate::sidecar::TextureSource;
 
 /// Flip-book frames sit this far inside their cell, in texture pixels.
 const FRAME_INSET: f32 = 0.00390625;
@@ -34,6 +35,8 @@ pub struct ControlAnims {
     pub reset_name: Option<String>,
     /// Sprite animations (clip, color, uv) only run on a control with a sprite.
     pub has_sprite: bool,
+    /// The control's texture, which must load before `wait_until_rendered` nodes start.
+    pub render_texture: Option<String>,
     /// Placement consumes the entrance's authored property without replacing it.
     pub layout_authoritative: bool,
 }
@@ -53,6 +56,7 @@ impl ControlAnims {
             disable_fast_forward,
             reset_name,
             has_sprite: _,
+            render_texture: _,
             layout_authoritative,
         } = self;
         if !layout_authoritative || *disable_fast_forward || reset_name.is_some() {
@@ -146,7 +150,8 @@ pub struct Animated {
 
 impl DrawNode {
     /// This draw under `animator` at `now`; `clocks` hold creation times that
-    /// factory clocks name, `textures` sizes flip-book frames.
+    /// factory clocks name, `textures` sizes flip-book frames and holds render-waiting
+    /// animations while their image loads.
     pub fn animate(
         &self,
         animator: &mut Animator,
@@ -191,7 +196,7 @@ impl DrawNode {
             .alpha
             .iter()
             .fold(anim.alpha_static, |opacity, control| {
-                let written = animator.sample(control, now, clocks);
+                let written = animator.sample_loaded(control, now, clocks, textures);
                 opacity * written.alpha.unwrap_or(control.rest_alpha)
             });
         // A draw its settled alphas leave at zero paints nothing whatever its other animations
@@ -203,7 +208,7 @@ impl DrawNode {
                 .all(|control| !animator.playing(&control.key));
         let quiet = animator.set_quiet(unseen);
         if let Some(own) = &anim.own {
-            let written = animator.sample(own, now, clocks);
+            let written = animator.sample_loaded(own, now, clocks, textures);
             if let Draw::Sprite { texture, uv, .. } = &self.draw {
                 out.color = written.color.map(|color| {
                     color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
@@ -248,12 +253,12 @@ impl DrawNode {
             }
         }
         for mover in anim.movers.iter().rev() {
-            let written = animator.sample(mover, now, clocks);
+            let written = animator.sample_loaded(mover, now, clocks, textures);
             out.dest = moved(mover, &written, out.dest);
             out.slice = out.slice.map(|parent| moved(mover, &written, parent));
         }
         for mover in anim.clip_movers.iter().rev() {
-            let written = animator.sample(mover, now, clocks);
+            let written = animator.sample_loaded(mover, now, clocks, textures);
             out.clip = moved(mover, &written, out.clip);
         }
         animator.set_quiet(quiet);

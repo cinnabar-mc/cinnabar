@@ -1,6 +1,11 @@
 //! Video presets share one table with application and derived selection.
 
-use super::{FRAME_RATE_UNLIMITED, SETTINGS_OPTIONS, SettingId, SettingsOptions};
+use super::{SETTINGS_OPTIONS, SettingId, SettingsOptions};
+
+/// Quality's distance on constrained graphics; a lower recommendation marks a device as constrained.
+const CONSTRAINED_QUALITY_DISTANCE: u8 = 16;
+/// Quality's MSAA ceiling on constrained graphics.
+const CONSTRAINED_QUALITY_SAMPLES: u32 = 4;
 
 /// Named graphics choices; a selection is Custom when none matches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,7 +59,7 @@ struct PresetOption {
 use Value::{Default, Fixed, HighestSamples, PerformanceDistance, QualityDistance};
 
 // Each row supplies every preset. Balanced reads existing defaults, including device limits.
-// VSync stays a separate player preference when applying or matching graphics presets.
+// VSync and the frame-rate cap stay separate player preferences when applying or matching presets.
 const PRESET_OPTIONS: &[PresetOption] = &[
     PresetOption {
         id: SettingId::RenderDistance,
@@ -84,14 +89,6 @@ const PRESET_OPTIONS: &[PresetOption] = &[
         ],
     },
     PresetOption {
-        id: SettingId::MaxFramerate,
-        values: [
-            Fixed(FRAME_RATE_UNLIMITED),
-            Default,
-            Fixed(FRAME_RATE_UNLIMITED),
-        ],
-    },
-    PresetOption {
         id: SettingId::GraphicsMode,
         values: [Fixed(0), Default, Fixed(1)],
     },
@@ -117,6 +114,11 @@ const PRESET_OPTIONS: &[PresetOption] = &[
     },
 ];
 
+/// Reports shared-memory, low-memory and unidentified devices, which all get low recommendations.
+fn constrained_graphics(settings: &SettingsOptions) -> bool {
+    settings.render_distance_defaults().recommended < CONSTRAINED_QUALITY_DISTANCE
+}
+
 impl PresetOption {
     /// Finds the owning registry entry; the table coverage test guards this contract.
     fn index(&self) -> usize {
@@ -133,17 +135,25 @@ impl PresetOption {
             }
             QualityDistance { minimum, maximum } => {
                 let defaults = settings.render_distance_defaults();
+                let minimum = if constrained_graphics(settings) {
+                    CONSTRAINED_QUALITY_DISTANCE
+                } else {
+                    minimum
+                };
                 defaults
                     .recommended
                     .max(minimum)
                     .min(maximum)
                     .min(defaults.native_maximum) as i32
             }
-            HighestSamples => settings
-                .anti_aliasing_support()
-                .counts()
-                .next_back()
-                .unwrap_or(1) as i32,
+            HighestSamples => {
+                let constrained = constrained_graphics(settings);
+                settings
+                    .anti_aliasing_support()
+                    .counts()
+                    .rfind(|count| !constrained || *count <= CONSTRAINED_QUALITY_SAMPLES)
+                    .unwrap_or(1) as i32
+            }
         };
         if self.id == SettingId::Msaa {
             settings.anti_aliasing_support().select(value as u32) as i32

@@ -160,3 +160,25 @@ fn a_fading_chat_line_paints_every_frame_until_it_settles() {
     let (_, paints) = fixture.next();
     assert_eq!(paints, [0, 0], "the faded chat line settles");
 }
+
+/// The vignette paints only while its light moves, then the HUD is reused again.
+#[test]
+fn a_changed_ambient_brightness_settles_and_is_reused() {
+    let Some(mut fixture) = Fixture::settled() else {
+        eprintln!(
+            "skipping a_changed_ambient_brightness_settles_and_is_reused: fixture unavailable; requires installed local carriers (make assets)"
+        );
+        return;
+    };
+    fixture.next();
+    for brightness in [0.0, 1.0, 0.35] {
+        fixture.frame(|frame| frame.ambient_brightness = Some(brightness));
+        let (_, paints) = fixture.next();
+        assert_eq!(paints[0], 1, "brightness {brightness} paints");
+        for _ in 0..8 {
+            fixture.next();
+        }
+        let (_, paints) = fixture.next();
+        assert_eq!(paints, [0, 0], "brightness {brightness} settles");
+    }
+}

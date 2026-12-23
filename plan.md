@@ -151,7 +151,7 @@ filtering covers pending or failed FSR pipelines, which compile on first use.
 Menus, HUD and inventory previews retain native output pixels; the hand, world-space
 nametags, shader-pack targets and Enhanced world effects use the reduced world size. Screenshots retain native output dimensions.
 If native UI composition is unavailable, screen UI draws into the reduced view.
-The default is 100% on every device. Launcher, partial and shared-output views stay native.
+The default is 75% on Android and 100% elsewhere. Launcher, partial and shared-output views stay native.
 Lost surfaces are recreated on the existing device after retained outputs are released.
 Repeated acquisition validation failures escalate from configuration to recreation.
 Zero-size and oversized windows suspend window rendering and resume at a valid size.
@@ -586,6 +586,12 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   follows the loaded radius and device tier rather than the requested render distance. Each
   tier has a hard GPU storage ceiling; selections over it coarsen, starting with columns still
   handing over, then draw the horizon in.
+  Cached columns hold up to eight solid or water spans per cell, each with a stable block
+  identity, biome and light, so pack switches recolour them in place. Only the top is drawn:
+  meshing lower spans, drawing stored light and omitting unknown edges remain open. Caves
+  buried over 32 blocks under a column's lowest surface are not stored, snow building up on
+  seasonal leaves in a storm does not reach far tiles until the next reload, and light is an
+  estimate until a lit column is summarised again on leaving full detail or the loaded area.
   Tier ceilings are chosen from tile counts, not hardware captures. Owner-approved
   transition captures and on/off hardware profiling at 32+ chunks remain incomplete.
 - [ ] Close mesh-neighbour readiness acceptance with slow-delivery and seam coverage.
@@ -1503,10 +1509,14 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Resource-pack UI documents keep the lowest file's namespace, ignore `null` members, run
   `modifications` deepest control first after the file merges, and rank UV-mapped textures by
   pack layer. A retail comparison of the same multi-pack stack remains unverified.
+  Child control keys expand every `$var` from the enclosing scope before the name and `@base`
+  split; a retail comparison of such keys remains unverified.
   Rounded JSON-UI chrome supports bounded analytic box shadows with cached geometry;
   full menu visual and hardware frame-work acceptance remains open.
   Aseprite flip-books rescale `uv_size` by the sheet's real size over its `meta.size`;
   the retail comparison with a resized sheet remains open.
+  Render-gated animations on textured controls hold at their start until the image loads or
+  fails; the retail comparison with slow-loading artwork remains unverified.
   Profile banners and the Create World preview use prepared perspective views of the
   fetched panorama, with featured screenshots and saved-world thumbnails taking priority.
   Optional panorama views use the capacity left after other UI textures; budget fallback
@@ -1545,6 +1555,12 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Command edit shortcuts from the modifiers held at the end of the frame and skip them for a frame in
   which Alt was held, so an Alt release followed by Ctrl+V within one frame types `v` instead of
   pasting; per-press ordering of modifier changes within a frame remains incomplete.
+  Server forms read the device last used as `$mouse`, `$touch`, `$game_pad` and
+  `#is_using_gamepad`. An open form resolves again when it changes, while the reference client
+  appears to choose the `$` variables only when it creates or reloads a screen. `$pocket_screen`
+  stays false because there is no UI profile option, gamepad presses still reach form button
+  mappings as keyboard input, and the retail comparison is unverified. The gameplay router can
+  still report a connected but idle gamepad while a screen is open.
   stable retained resources and correct supported DPI/aspect behavior. Tiled images
   retain full coverage with bounded repeat geometry across cropped regions and sliced
   borders; large collection admission and hardware frame-work acceptance remain incomplete.
@@ -1580,6 +1596,11 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   pending native-reference and rendered-frame acceptance; they do not close this gate.
   Server language values decode newline and backslash escapes before text arguments
   are inserted, preserving multiline HUD text. Broader HUD acceptance remains open.
+  The HUD vignette draws with Fancy graphics from smoothed ambient light, sleep and a
+  control's `opacity_override`. Its ambient light reads the sky light at the camera, where
+  vanilla averages the drawn chunks that sky light reaches; it fills its control, where
+  vanilla fills the screen; and what advances vanilla's sleep value is unverified. These
+  and the retail visual comparison remain incomplete.
   Finite notification toasts emit their [interface sound](docs/reference/toast-audio.md)
   once when their queued presentation begins. Native sound timing and matched live
   achievement notification acceptance remain incomplete.
@@ -1859,6 +1880,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Inventory preparation retains unchanged bindings and measurements across late display inputs.
   The first visible frame starts animations and defers scroll feedback to the following frame.
   Binding refreshes reuse paths and named sources while template identity and order stay fixed.
+  Visibility-scheduled bindings follow the control's visibility under its ancestors, so a reopened
+  panel takes current values. A retail comparison of reopened panels remains open.
   Unchanged bound output keeps its laid-out draw nodes. Draw updates retain replacement buffers,
   and immutable vertex arrays reuse storage only after every reader releases them.
   First-open and repeated-open hardware timing and combined-screen acceptance remain open.

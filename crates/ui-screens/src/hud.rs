@@ -37,6 +37,8 @@ pub mod prepared;
 mod retention_tests;
 mod titles;
 #[cfg(test)]
+mod vignette_tests;
+#[cfg(test)]
 mod visibility_tests;
 
 /// The built-in Java-styled HUD pack: `(pack path, namespace, bytes)`, layered

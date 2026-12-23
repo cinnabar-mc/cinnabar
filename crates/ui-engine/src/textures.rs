@@ -433,6 +433,17 @@ impl TextureSource for Textures<'_> {
             .wrapping_add(self.atlas.metadata_revision())
     }
 
+    fn loading(&self, path: &str) -> bool {
+        if !self.admits(path) || self.image(path).is_some() {
+            return false;
+        }
+        let key = self.canonical(path);
+        if self.native_sheet(path) {
+            return !self.atlas.native_sheet_ready(&key);
+        }
+        self.sprite(path).is_none() && self.atlas.image_loading(&key)
+    }
+
     fn aseprite_sheet(&self, path: &str) -> Option<Arc<json_ui::AsepriteSheet>> {
         self.admits(path).then_some(())?;
         self.atlas.aseprite_sheet(&self.canonical(path))

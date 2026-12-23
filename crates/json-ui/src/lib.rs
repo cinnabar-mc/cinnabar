@@ -101,7 +101,7 @@ pub use input::{
 };
 pub use label::{LabelShape, TextOptions};
 pub use layout::{
-    LaidOut, LayoutEnv, MeasureCache, Rect, SiblingKeys, TextMeasure, TextureSource, child_key,
+    LaidOut, LayoutEnv, MeasureCache, Rect, SiblingKeys, TextMeasure, child_key,
     grid_template_columns, layout, layout_with,
 };
 pub use layout_cache_key::LayoutCacheKey;
@@ -115,7 +115,8 @@ pub use screens::{
     rebind_screen, render_screen, resolve_screen, root_settings, screen_settings,
 };
 pub use sidecar::{
-    AsepriteFrame, AsepriteSheet, NineSlice, TextureMeta, parse_aseprite_sheet, parse_texture_meta,
+    AsepriteFrame, AsepriteSheet, NineSlice, TextureMeta, TextureSource, parse_aseprite_sheet,
+    parse_texture_meta,
 };
 pub use sprite::nine_slice;
 pub use state::{FocusMemory, LayoutReport, ScrollMetrics, ScrollRetained, ViewState};

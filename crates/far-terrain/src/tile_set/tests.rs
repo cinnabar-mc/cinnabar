@@ -1,5 +1,21 @@
 use super::*;
-use crate::{SurfaceCell, Versioned};
+use crate::{MaterialId, SurfaceCell, Versioned};
+
+/// Ground that is nothing but its height.
+fn flat() -> ColumnSummary {
+    ColumnSummary::flat(64, MaterialId::UNKNOWN)
+}
+
+/// The same ground as the mesher reads it.
+fn flat_surface() -> SurfaceColumn {
+    let mut surface = SurfaceColumn::default();
+    surface.cells_mut().fill(SurfaceCell {
+        height: 64,
+        rgb: [80; 3],
+        water_depth: 0,
+    });
+    surface
+}
 
 /// A level-four tile and all of its halo, with shared flat encodings.
 fn full_tile() -> (TileKey, SummaryStore) {
@@ -9,13 +25,7 @@ fn full_tile() -> (TileKey, SummaryStore) {
         z: 0,
     };
     let side = key.width_blocks() as usize / COLUMN_SIDE + 2;
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(SurfaceCell {
-        height: 64,
-        rgb: [10, 200, 30],
-        water_depth: 0,
-    });
-    let encoded = summary.encode();
+    let encoded = flat().encode();
     let mut store = SummaryStore::new(usize::MAX);
     for index in 0..side * side {
         store.admit_versioned(
@@ -88,22 +98,21 @@ fn resumed_gathers_preserve_the_mesh() {
         columns: Vec::new(),
     };
     while !gather.advance(&store, &mut SummaryBudget::new(700, usize::MAX)) {}
+    let palette = SurfacePalette::default();
+    let mut resolver = SurfaceResolver::new(&palette);
+    let mut surface =
+        |encoded: &EncodedSummary| resolver.column(&ColumnSummary::decode(&encoded.bytes).unwrap());
     let decoded: Vec<_> = gather
         .columns
         .into_iter()
-        .map(|(pos, encoded)| (pos, ColumnSummary::decode(&encoded.bytes).unwrap()))
+        .map(|(pos, encoded)| (pos, surface(&encoded)))
         .collect();
     let resumed = mesh_tile(&TileGrid::build(key, &decoded));
     let [x, z] = key.origin().map(|block| block / COLUMN_SIDE as i32);
     let side = key.width_blocks() / COLUMN_SIDE as i32;
     let expected: Vec<_> = (z - 1..=z + side)
         .flat_map(|cz| (x - 1..=x + side).map(move |cx| ColumnPos::new(cx, cz)))
-        .map(|pos| {
-            (
-                pos,
-                ColumnSummary::decode(&store.encoded(pos).unwrap().bytes).unwrap(),
-            )
-        })
+        .map(|pos| (pos, surface(store.encoded(pos).unwrap())))
         .collect();
     let expected = mesh_tile(&TileGrid::build(key, &expected));
     assert_eq!(resumed.quads, expected.quads);
@@ -240,12 +249,7 @@ fn incomplete_summaries_cannot_retire_visible_coverage() {
             z: 0,
         };
         let columns: Vec<_> = old_key.columns().collect();
-        let mut solid = ColumnSummary::default();
-        solid.cells_mut().fill(SurfaceCell {
-            height: 64,
-            rgb: [80; 3],
-            water_depth: 0,
-        });
+        let solid = flat();
         let mut store = SummaryStore::new(usize::MAX);
         for &column in &columns {
             store.admit(column, &solid);
@@ -313,12 +317,7 @@ fn partial_coarsening_keeps_all_children_drawn() {
         x: parent.x * 2 + (index % 2) as i32,
         z: parent.z * 2 + (index / 2) as i32,
     });
-    let mut solid = ColumnSummary::default();
-    solid.cells_mut().fill(SurfaceCell {
-        height: 64,
-        rgb: [80; 3],
-        water_depth: 0,
-    });
+    let solid = flat_surface();
     for empty in [false, true] {
         let mut tiles = FarTiles::default();
         for &key in &children {
@@ -326,7 +325,7 @@ fn partial_coarsening_keeps_all_children_drawn() {
             tiles.retire(Arc::new(mesh_tile(&TileGrid::build(key, &columns))));
         }
         let replacement = if empty {
-            ColumnSummary::default()
+            SurfaceColumn::default()
         } else {
             solid.clone()
         };
@@ -497,12 +496,7 @@ fn refining_waits_for_room_for_the_finer_steps_tiles() {
         x: 0,
         z: 0,
     };
-    let mut solid = ColumnSummary::default();
-    solid.cells_mut().fill(SurfaceCell {
-        height: 64,
-        rgb: [80; 3],
-        water_depth: 0,
-    });
+    let solid = flat_surface();
     let columns: Vec<_> = key.columns().map(|pos| (pos, solid.clone())).collect();
     let mesh = Arc::new(mesh_tile(&TileGrid::build(key, &columns)));
     for (budget, pressure) in [(2, 1), (8, 0)] {
@@ -531,12 +525,7 @@ fn retired_tiles_still_draw_past_the_render_distance() {
         x: 2,
         z: 0,
     };
-    let mut solid = ColumnSummary::default();
-    solid.cells_mut().fill(SurfaceCell {
-        height: 64,
-        rgb: [80; 3],
-        water_depth: 0,
-    });
+    let solid = flat_surface();
     let columns: Vec<_> = key.columns().map(|pos| (pos, solid.clone())).collect();
     let mut tiles = FarTiles {
         view: Some(handover_view(4, 4, 32).0),
@@ -558,12 +547,7 @@ fn retired_tiles_still_draw_past_the_render_distance() {
 /// detail returns once there is ample room.
 #[test]
 fn quad_limits_coarsen_without_holes() {
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(SurfaceCell {
-        height: 64,
-        rgb: [80; 3],
-        water_depth: 0,
-    });
+    let summary = flat();
     let mut store = SummaryStore::new(usize::MAX);
     for x in -40..40 {
         for z in -40..40 {
@@ -615,4 +599,44 @@ fn quad_limits_coarsen_without_holes() {
         ..view
     });
     assert_eq!(tiles.pressure, pressure - 1);
+}
+
+/// A pack switch recolours tiles from the summaries already stored, and unchanged colours
+/// rebuild nothing.
+#[test]
+fn a_new_palette_recolours_tiles_from_the_same_summaries() {
+    let ground = MaterialId::from_network_hash(7);
+    let key = TileKey {
+        level: 0,
+        x: 0,
+        z: 0,
+    };
+    let column = key.columns().next().unwrap();
+    let mut store = SummaryStore::new(usize::MAX);
+    store.admit(column, &ColumnSummary::flat(64, ground));
+    let stored = store.encoded(column).unwrap().clone();
+    store.take_changed();
+    let mut tiles = FarTiles::default();
+    tiles.selected.insert(key, Tile::default());
+    let mut now = Instant::now();
+    for rgb in [[200, 180, 100], [30, 60, 90]] {
+        let palette = SurfacePalette::fixed([(ground, rgb)]);
+        tiles.set_palette(&palette);
+        now += TILE_REBUILD_INTERVAL;
+        test_time::eventually("the tile takes the palette's colours", || {
+            tiles.update(&mut store, now);
+            tiles.ready(column)
+        });
+        let mesh = tiles.ready_mesh(column).unwrap();
+        assert_eq!(mesh.colours[..3], rgb);
+        let revision = tiles.revision();
+        tiles.set_palette(&palette);
+        assert_eq!(tiles.revision(), revision);
+        assert!(tiles.ready(column));
+    }
+    assert!(Arc::ptr_eq(
+        &stored.bytes,
+        &store.encoded(column).unwrap().bytes
+    ));
+    assert!(store.take_changed().is_empty());
 }

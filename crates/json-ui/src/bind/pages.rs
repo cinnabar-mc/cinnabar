@@ -15,7 +15,7 @@ pub(super) struct Pages {
     /// Whether this bind built an indicator.
     pub(super) built: bool,
     /// Cyclers looked for and not found yet.
-    missed: HashSet<String>,
+    pub(super) missed: HashSet<String>,
     /// Missed cyclers whose indicators wait one more round for them.
     awaited: HashSet<String>,
 }
@@ -43,7 +43,7 @@ impl Binder<'_> {
         let mut links: HashMap<String, Link> = HashMap::new();
         for name in names {
             let mut link = find(root, &name).map(link_of);
-            while link.is_none() && self.expand_named(root, &name) {
+            while link.is_none() && self.expand_named(root, &name, &|| true) {
                 changed = true;
                 link = find(root, &name).map(link_of);
             }

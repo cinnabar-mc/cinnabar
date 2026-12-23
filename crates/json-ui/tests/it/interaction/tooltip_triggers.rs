@@ -120,6 +120,34 @@ fn leaving_hides_the_popup_over_a_kept_bind_state() {
     }
 }
 
+// A trigger shows a popup authored hidden, so bindings inside that wait for visibility must run.
+#[test]
+fn a_hidden_popup_binds_contents_scheduled_on_visibility() {
+    for condition in ["visible", "always_when_visible", "visibility_changed"] {
+        let mut screen = screen_at(100.0, vec![trigger("t", json!({}))]);
+        let text = &mut screen.root.children[1].children[1].children[0];
+        text.properties.insert("text".into(), json!("#tip"));
+        text.properties.insert(
+            "bindings".into(),
+            json!([{ "binding_name": "#tip", "binding_condition": condition }]),
+        );
+        let root = Arc::new(screen.root.clone());
+        let mut state = BindState::new();
+        for (point, shown) in [(AWAY, None), ([5.0, 105.0], Some("tip")), (AWAY, None)] {
+            screen.hover(point);
+            for _ in 0..2 {
+                let mut data = DataSource::new();
+                data.set_global("#tip", Scalar::Text("tip".into()));
+                data.set_components(screen.view.components.clone());
+                let bound = bind_incremental(&root, &Arc::new(data), &EmptyLibrary, &mut state);
+                let drawn = texts_of(&bound, &screen.view);
+                assert_eq!(drawn.first().map(String::as_str), shown, "{condition}");
+                assert!(!state.has_pending_visibility(), "{condition}");
+            }
+        }
+    }
+}
+
 // The top popup may touch the area's top edge; only crossing it flips to the bottom one.
 #[test]
 fn crossing_the_area_top_flips_to_the_bottom_popup() {

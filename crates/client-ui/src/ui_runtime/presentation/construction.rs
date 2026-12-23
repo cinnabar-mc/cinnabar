@@ -97,6 +97,7 @@ impl UiPresentationRuntime {
             player_model_revision: 0,
             hud_renderers: Default::default(),
             mod_hud_bindings: Default::default(),
+            hud_vignette: Default::default(),
             label_metrics: None,
             hud_elements: Default::default(),
             last_hud_diagnostics: Default::default(),

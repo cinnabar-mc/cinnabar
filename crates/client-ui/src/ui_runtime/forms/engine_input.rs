@@ -33,6 +33,15 @@ mod paste_tests;
 #[cfg(test)]
 mod tests;
 
+/// The JSON-UI input mode of the device the player is using.
+pub(crate) const fn engine_mode(mode: semantic_input::InputMode) -> InputMode {
+    match mode {
+        semantic_input::InputMode::KeyboardMouse => InputMode::Mouse,
+        semantic_input::InputMode::Touch => InputMode::Touch,
+        semantic_input::InputMode::GamePad => InputMode::Gamepad,
+    }
+}
+
 /// The primary pointer button's edges this frame and whether it is down.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PointerButtons {

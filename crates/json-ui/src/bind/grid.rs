@@ -75,7 +75,7 @@ impl Binder<'_> {
                     let prior = self
                         .pool
                         .remove(&cached.key)
-                        .map(|placeholder| self.replace(placeholder).1);
+                        .and_then(|placeholder| self.replace(placeholder).1);
                     self.pool.insert(cached.key, cached);
                     prior
                 });
@@ -202,7 +202,7 @@ impl Binder<'_> {
                         .cache_grid_cell(grid_cell_cache_key(scope.parent_key, index), previous);
                     None
                 } else {
-                    Some(self.replace(previous).1)
+                    self.replace(previous).1
                 }
             }
             None => None,
@@ -219,6 +219,7 @@ impl Binder<'_> {
             bindings: Arc::default(),
             children: Vec::new(),
             deferred: None,
+            built_hidden: None,
             retained: false,
             scope: scope.clone(),
             track: super::reuse::Track::built(Default::default(), false, None, prior),
@@ -248,6 +249,7 @@ impl Binder<'_> {
             bindings: Arc::default(),
             children,
             deferred: None,
+            built_hidden: None,
             retained: false,
             scope: Scope::default(),
             track: super::reuse::Track::built(Default::default(), false, None, None),

@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::apply::BagScope;
 use super::native;
-use super::spec::{Kind, Source, ViewScope};
+use super::spec::{Binding, Kind, Source, ViewScope};
 use super::{Binder, Node, Src};
 use crate::predicate::{self, Scalar};
 
@@ -227,19 +227,33 @@ fn holds(control: &crate::tree::ResolvedControl, name: &str) -> bool {
         .any(|child| child.name == name || holds(child, name))
 }
 
+/// Whether showing `node`'s ancestors lets a visibility-scheduled binding in its subtree run.
+fn awaits_visibility(node: &Node) -> bool {
+    (node.native.visible(node.src.get()) && node.bindings.iter().any(Binding::uses_visibility))
+        || (node.scope.shows_contents(&node.src, &node.native)
+            && node.children.iter().any(awaits_visibility))
+}
+
 impl Binder<'_> {
     /// Settle every view until no observed value changes, building subtrees
-    /// views reveal and hidden ones holding a control a view names.
+    /// views reveal and hidden ones holding a control a view names, and rebuilding
+    /// the latter once revealed.
     pub(super) fn settle_views(&mut self, root: &mut Node) {
         let mut work = std::mem::take(&mut self.state.view_work);
         let mut tried = HashSet::new();
         let mut settled = false;
         for _ in 0..EXPANSION_ROUNDS {
             let (missed, converged) = self.settle_round(root, &mut work);
+            if self.rebuild_revealed(root) {
+                // Rebuilding drops the still-hidden subtrees that names had built.
+                tried.clear();
+                self.pages.missed.clear();
+                continue;
+            }
             let mut expanded = self.link_pages(root);
             for name in missed {
                 if tried.insert(name.clone()) {
-                    expanded |= self.expand_named(root, &name);
+                    expanded |= self.expand_named(root, &name, &|| true);
                 }
             }
             expanded |= self.expand_deferred(root, false);
@@ -253,19 +267,60 @@ impl Binder<'_> {
     }
 
     /// Build the hidden subtrees whose templates hold a control named `name`,
-    /// as the client resolves names through hidden controls.
-    pub(super) fn expand_named(&mut self, node: &mut Node, name: &str) -> bool {
+    /// as the client resolves names through hidden controls. `shown` tells whether
+    /// `node`'s ancestors show their contents, asked only where a subtree builds.
+    pub(super) fn expand_named(
+        &mut self,
+        node: &mut Node,
+        name: &str,
+        shown: &dyn Fn() -> bool,
+    ) -> bool {
         let mut expanded = false;
         if node.deferred.is_some() && holds(node.src.get(), name) {
             let scope = node.deferred.take().unwrap_or_default();
-            self.build_deferred(node, &scope);
+            let shown = shown() && node.scope.shows_contents(&node.src, &node.native);
+            self.build_deferred(node, scope, shown);
             expanded = true;
         }
-        for child in &mut node.children {
-            expanded |= self.expand_named(child, name);
+        let Node {
+            src,
+            native,
+            children,
+            scope,
+            ..
+        } = node;
+        let shown_below = || shown() && scope.shows_contents(src, native);
+        for child in children {
+            expanded |= self.expand_named(child, name, &shown_below);
         }
         node.track.dirty |= expanded;
         expanded
+    }
+
+    /// Rebuild subtrees built while hidden that views have since shown, so the bindings that
+    /// waited for visibility run in this refresh; `true` when any was rebuilt.
+    fn rebuild_revealed(&mut self, node: &mut Node) -> bool {
+        if node.track.quiet() && !node.track.hidden_below {
+            return false;
+        }
+        if !node.scope.shows_contents(&node.src, &node.native) {
+            return false;
+        }
+        let mut rebuilt = false;
+        // Kept while nothing can run yet: a view may still show a panel further down.
+        if node.built_hidden.is_some()
+            && node.children.iter().any(awaits_visibility)
+            && let Some(scope) = node.built_hidden.take()
+        {
+            self.build_deferred(node, *scope, true);
+            rebuilt = true;
+        } else {
+            for child in &mut node.children {
+                rebuilt |= self.rebuild_revealed(child);
+            }
+        }
+        node.track.dirty |= rebuilt;
+        rebuilt
     }
 
     /// Passes of view notifications; returns the source names that missed and whether no
