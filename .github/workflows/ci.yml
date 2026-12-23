@@ -160,6 +160,9 @@ jobs:
           components: rustfmt
       - name: Check formatting
         run: cargo fmt --check
+      - name: Test the paired performance script
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest scripts/test_perf_paired.py
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
       - name: Plan affected checks
@@ -339,6 +342,32 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo nextest run --workspace -E "$TESTS" --locked --no-fail-fast --no-tests=warn
+      # The run above skips these tests because their fixtures are missing. This one builds both Go
+      # programs beside the client, so a missing fixture fails. Report-only until the tests have
+      # passed here; then remove `continue-on-error`.
+      - name: Test the headless client against local servers
+        if: >-
+          ${{ !cancelled() && runner.os == 'Linux' && steps.build-tests.outcome == 'success'
+          && (needs.changes.outputs.full == 'true'
+            || contains(format(' {0} ', needs.preflight.outputs.names), ' cinnabar-headless ')) }}
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        env:
+          CINNABAR_REQUIRE_FIXTURES: "1"
+          CINNABAR_HEADLESS_FIXTURE: 127.0.0.1:19142
+        run: |
+          go build -o target/debug/bedrock-core ./core/cmd/bedrock-core
+          GOWORK=off go -C tools/localserver build -o "$PWD/target/debug/bedrock-local-server" .
+          world=$(mktemp -d)
+          # The server prints `ready`, and stops when this script exits and closes its input.
+          coproc SERVER {
+            target/debug/bedrock-local-server -addr "$CINNABAR_HEADLESS_FIXTURE" -dir "$world" \
+              -game-mode survival -difficulty peaceful
+          }
+          read -r -t 60 line <&"${SERVER[0]}"
+          test "$line" = ready
+          cargo nextest run --workspace -E 'package(=cinnabar-headless) & binary(=loopback)' --locked --no-fail-fast
       - name: Upload Linux test build timings
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         uses: actions/upload-artifact@v7
@@ -595,7 +624,7 @@ jobs:
         shell: bash
     env:
       # Only test steps expose race flags to Go; cache planning uses the shared configuration.
-      RACE_TEST_FLAGS: ${{ github.event_name != 'pull_request' && matrix.os == 'ubuntu-latest' && '-race' || '' }}
+      RACE_TEST_FLAGS: ${{ matrix.os == 'ubuntu-latest' && '-race' || '' }}
       # Fixture preparation and the test helper share isolated guest intermediates.
       EXPERIENCE_GUEST_BUILD_DIR: "{workspace-root}/target/experience-guests/build"
     steps:
@@ -680,6 +709,19 @@ jobs:
           go test ./... -count=1
           unset GOFLAGS
           go vet ./...
+      # Bug checks only. SA1019 is off because tests still use APIs their dependencies deprecate.
+      - name: Check every Go module with staticcheck
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          GOWORK: "off"
+        run: |
+          GOBIN="$RUNNER_TEMP" go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          status=0
+          while read -r module; do
+            echo "$module"
+            (cd "$(dirname "$module")" && "$RUNNER_TEMP/staticcheck" -checks 'SA*,-SA1019' ./...) || status=1
+          done < <(git ls-files '*go.mod')
+          exit "$status"
 
       # ci-cache.yml saves main's Linux caches, so a run per push need not.
       - name: Save Go build cache

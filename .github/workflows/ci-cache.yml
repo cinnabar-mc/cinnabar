@@ -85,11 +85,16 @@ jobs:
       - name: Warm Go caches
         run: |
           go build -trimpath -ldflags "$(bash packaging/common/core-ldflags.sh)" -o "$RUNNER_TEMP/bedrock-core" ./core/cmd/bedrock-core
-          go test -run '^$' ./core/...
-          go -C tools/registrygen test -run '^$' ./...
-          for module in chunkfix localserver bedsimtrace; do
-            GOWORK=off go -C "tools/$module" test -run '^$' ./...
-          done
+          warm() {
+            go test "$@" -run '^$' ./core/...
+            go -C tools/registrygen test "$@" -run '^$' ./...
+            for module in chunkfix localserver bedsimtrace; do
+              GOWORK=off go -C "tools/$module" test "$@" -run '^$' ./...
+            done
+          }
+          warm
+          # ci.yml's Linux tests use the race detector.
+          warm -race
       - name: Save Go build cache
         if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         uses: ./.github/actions/build-cache
