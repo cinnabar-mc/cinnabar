@@ -637,7 +637,8 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   remain incomplete.
 - [ ] Close mesh-neighbour readiness acceptance with slow-delivery and seam coverage.
   Distinguish eligible horizontal columns from the provisional full-neighbour/quiet-time
-  fallback; its timeout is not established native behavior.
+  fallback; its timeout is not established native behavior. New columns within two chunks
+  renew it, so slow delivery can still mesh a chunk before the next ring reaches it.
 - [ ] Close publisher membership/retention acceptance using FIFO-committed announcements
   and epoch identity. Keep raw-radius classification and confirmed player interest
   separate; no single enumerable Euclidean disk defines all server cohorts.

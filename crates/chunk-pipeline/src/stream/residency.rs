@@ -1,13 +1,5 @@
 use {super::*, render_api::MAX_VIEW_RADIUS_CHUNKS};
 
-/// Tracks new data in one publisher cohort without treating re-sends as progress.
-pub(super) struct ArrivalCohort {
-    epoch: u64,
-    view: ViewCohort,
-    seen: HashSet<(ChunkKey, Option<i32>)>,
-    deadline: Instant,
-}
-
 impl WorldStream {
     pub(super) fn provisionally_rebase_for_local_teleport(&mut self, position: [f32; 3]) {
         let center = position.map(floor_to_i32);
@@ -22,7 +14,6 @@ impl WorldStream {
 
         // Vanilla keeps chunk data across a teleport and drops only what the moved view no
         // longer covers, so overlap stays presented.
-        self.arrival_cohort = None;
         self.publisher.center = Some(center);
         // The same resumable scan retires the old view before the next ordered commit.
         self.retention_due = true;
@@ -282,7 +273,6 @@ impl WorldStream {
     pub(super) fn evict_all_resident(&mut self) {
         self.light_diagnostics.columns.clear();
         self.unsent_column_deadlines.clear();
-        self.arrival_cohort = None;
         let mut columns = self.tracked_columns();
         columns.extend(self.requests.collision_failures.iter().copied());
         self.evict_columns(columns);
@@ -630,53 +620,32 @@ impl WorldStream {
             .collect();
     }
 
-    /// Starts a missing column's deadline only when adjacent data first arrives.
+    /// Starts or renews the wait for columns the server has not sent around `column`.
+    /// Call before `column` is loaded or requested: only its first arrival renews, so re-sends
+    /// and distant columns never prolong a wait.
     pub(super) fn record_column_arrival(&mut self, column: ChunkKey, now: Instant) {
-        self.record_cohort_progress(column, None, now);
-        for dx in -1..=1 {
-            for dz in -1..=1 {
+        let first = !self.loaded_columns.contains(&column)
+            && !self.requests.requested.contains_key(&column);
+        // A mesh waits on adjacent columns, so its other neighbours are up to two from the gap.
+        let reach = if first { 2 } else { 1 };
+        let deadline = now + UNSENT_COLUMN_GRACE;
+        for dx in -reach..=reach {
+            for dz in -reach..=reach {
                 let Some((x, z)) = column.x.checked_add(dx).zip(column.z.checked_add(dz)) else {
                     continue;
                 };
-                let neighbour = ChunkKey::new(column.dimension, x, z);
-                if self.column_is_data_interesting(neighbour) {
-                    self.unsent_column_deadlines
-                        .entry(neighbour)
-                        .or_insert(now + UNSENT_COLUMN_GRACE);
+                let nearby = ChunkKey::new(column.dimension, x, z);
+                if !self.column_is_data_interesting(nearby) {
+                    continue;
+                }
+                let wait = self
+                    .unsent_column_deadlines
+                    .entry(nearby)
+                    .or_insert(deadline);
+                if first {
+                    *wait = deadline;
                 }
             }
-        }
-    }
-
-    /// Counts each delivered slot once in the current cohort's quiet period.
-    pub(super) fn record_sub_chunk_arrival(&mut self, key: SubChunkKey, now: Instant) {
-        self.record_column_arrival(key.chunk(), now);
-        self.record_cohort_progress(key.chunk(), Some(key.y), now);
-    }
-
-    /// Renews only for new data in the current publisher epoch and bounds.
-    fn record_cohort_progress(&mut self, column: ChunkKey, y: Option<i32>, now: Instant) {
-        let Some(view) = self.publisher.cohort else {
-            return;
-        };
-        if !view.contains_column(column.dimension, [column.x, column.z]) {
-            return;
-        }
-        if self
-            .arrival_cohort
-            .as_ref()
-            .is_none_or(|cohort| cohort.epoch != self.publisher.epoch || cohort.view != view)
-        {
-            self.arrival_cohort = Some(ArrivalCohort {
-                epoch: self.publisher.epoch,
-                view,
-                seen: HashSet::new(),
-                deadline: now + UNSENT_COLUMN_GRACE,
-            });
-        }
-        let cohort = self.arrival_cohort.as_mut().expect("cohort initialized");
-        if cohort.seen.insert((column, y)) {
-            cohort.deadline = now + UNSENT_COLUMN_GRACE;
         }
     }
 
@@ -716,18 +685,10 @@ impl WorldStream {
         let requested = self.requests.requested.contains_key(&column);
         let unsent_owes = !loaded
             && !requested
-            && (self
+            && self
                 .unsent_column_deadlines
                 .get(&column)
                 .is_some_and(|deadline| now < *deadline)
-                || self.arrival_cohort.as_ref().is_some_and(|cohort| {
-                    cohort.epoch == self.publisher.epoch
-                        && Some(cohort.view) == self.publisher.cohort
-                        && cohort
-                            .view
-                            .contains_column(column.dimension, [column.x, column.z])
-                        && now < cohort.deadline
-                }))
             && self.column_is_data_interesting(column)
             && self.publisher.cohort.is_none_or(|cohort| {
                 let dx = i64::from(column.x) - i64::from(cohort.center[0]);
@@ -748,7 +709,7 @@ impl WorldStream {
 pub(super) struct ColumnDue {
     loaded: bool,
     requested: bool,
-    /// Unloaded and unrequested, yet inside an unsent-column or cohort grace window.
+    /// Unloaded and unrequested, yet inside its unsent-column grace window.
     unsent_owes: bool,
 }
 

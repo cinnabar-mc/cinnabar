@@ -150,7 +150,7 @@ pub const SUB_CHUNK_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 const SUB_CHUNK_RECOVERY_DELAY: Duration = Duration::from_secs(2);
 const MAX_SUB_CHUNK_RECOVERY_DELAY: Duration = Duration::from_secs(16);
 pub const MAX_PENDING_MESH_CHANGES: usize = 512;
-/// Quiet wait after local relevance or new publisher-cohort progress.
+/// How long a mesh waits for an unsent column after the last new column arrived near it.
 const UNSENT_COLUMN_GRACE: Duration = Duration::from_secs(1);
 /// Completed meshes held for a publication permit rather than remeshed.
 const MAX_STAGED_MESH_COMPLETIONS: usize = 256;
@@ -425,7 +425,6 @@ pub struct WorldStream {
     connectivity_generation: u64,
     requests: requests::SubChunkRequests,
     unsent_column_deadlines: BTreeMap<ChunkKey, Instant>,
-    arrival_cohort: Option<residency::ArrivalCohort>,
     poll_deadline: Option<Instant>,
     /// Test allocation for exercising an expired urgent pass without timing assertions.
     #[cfg(test)]
