@@ -126,6 +126,9 @@ hardware gets lower resolution or view distance, never permission to stutter.
   from the window's current monitor, or a slower frame cap. Text is rate-limited; every event is
   counted, marked in the frame trace and totalled as `slow_frames` in `CINNABAR_STAGE_PROFILE`.
 
+For repeatable FPS comparisons of graphics backends, culling modes and DX12 shader compilers,
+use the [renderer matrix](../benchmarks.md#renderer-matrix).
+
 ## Tracy frame attribution
 
 Tracy is the standard interactive frame/stall trace. `make play TRACY=1` enables

@@ -74,6 +74,12 @@ pub const STARTUP_TIMING_MARKER: &str = "CINNABAR_STARTUP";
 /// Requests an acceptance client to exit after reporting its first completed menu frame.
 pub const STARTUP_BENCHMARK_ENV: &str = "CINNABAR_STARTUP_BENCHMARK";
 
+/// Forces CPU terrain culling for A/B measurement when set to anything but `0`.
+pub const CPU_CULLING_ENV: &str = "CINNABAR_CPU_CULLING";
+
+/// Startup log text before `dxc` or `fxc`, the compiler of a DX12 device about to be created.
+pub const DX12_COMPILER_LOG: &str = "Renderer DX12 device shader compiler:";
+
 /// Absolute directory that replaces the platform's user config and data roots.
 pub const USER_ROOT_ENV: &str = "CINNABAR_USER_ROOT";
 /// Environment option selecting the bounded stage-trace event budget.
