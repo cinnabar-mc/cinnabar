@@ -61,7 +61,7 @@ fn deleting_without_selection_preserves_every_cached_pack() {
     menu.activate_storage(StorageAction::Select(0));
     menu.activate_storage(StorageAction::Select(0));
     menu.activate_storage(StorageAction::RequestDelete);
-    assert_ne!(menu.dialog, Some(MenuDialog::StorageDelete));
+    assert_ne!(menu.nav.dialog, Some(MenuDialog::StorageDelete));
     menu.activate_storage(StorageAction::ConfirmDelete);
     wait_storage(&mut menu);
     assert_eq!(entries(&cache).unwrap().len(), 2);
@@ -110,7 +110,7 @@ fn pack_delete_and_clear_all_preserve_imports_and_cache_housekeeping() {
     let summary = menu.preferences.storage.delete_summary.clone();
     assert!(summary.contains(&menu.preferences.storage.cached[1].name));
     assert!(requested.exists());
-    menu.storage_query.set_text("different search");
+    menu.text.storage_query.set_text("different search");
     menu.activate_storage(StorageAction::ConfirmDelete);
     wait_storage(&mut menu);
     assert!(!requested.exists());
@@ -123,7 +123,7 @@ fn pack_delete_and_clear_all_preserve_imports_and_cache_housekeeping() {
     assert!(cache.join(".packcache.lock").exists());
     assert!(imported.join("keep.mcpack").exists());
     menu.activate_storage(StorageAction::RequestClear);
-    assert_ne!(menu.dialog, Some(MenuDialog::StorageDelete));
+    assert_ne!(menu.nav.dialog, Some(MenuDialog::StorageDelete));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -136,13 +136,13 @@ fn connected_session_refuses_pack_deletion() {
     fs::create_dir_all(&cache).unwrap();
     fs::write(cache.join("pack.mcpack"), b"pack").unwrap();
     refresh(&mut menu);
-    menu.session.owns_directory = true;
+    menu.play.session.owns_directory = true;
     menu.activate_storage(StorageAction::DeletePack(0));
-    assert_eq!(menu.dialog, Some(MenuDialog::StorageError));
+    assert_eq!(menu.nav.dialog, Some(MenuDialog::StorageError));
     menu.activate_storage(StorageAction::ConfirmDelete);
     wait_storage(&mut menu);
     assert!(cache.join("pack.mcpack").exists());
-    menu.session.owns_directory = false;
+    menu.play.session.owns_directory = false;
     menu.activate_storage(StorageAction::DeletePack(0));
     menu.activate(launcher::menu::MenuAction::DismissDialog);
     menu.activate_storage(StorageAction::ConfirmDelete);

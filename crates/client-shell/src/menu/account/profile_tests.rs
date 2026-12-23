@@ -10,11 +10,11 @@ fn profile_loading_ends_without_a_feed_worker_in_both_startup_modes() {
             launcher::test_support::scratch("profile-no-worker"),
             crate::player_skin::LocalPlayerSkin::generated_default("Fixture"),
         );
-        menu.control_auth = Some(AuthState::Authenticated);
-        menu.catalog_started = true;
+        menu.account.control_auth = Some(AuthState::Authenticated);
+        menu.catalog.catalog_started = true;
         menu.enter(launcher::menu::MenuScreen::Profile);
         assert!(
-            menu.feeds.profile_refresh_requested,
+            menu.catalog.feeds.profile_refresh_requested,
             "opening must request Profile"
         );
         menu.poll_catalog(false);
@@ -48,11 +48,11 @@ fn profile_account_feed_does_not_prevent_cached_validation_in_direct_mode() {
     menu.enter(launcher::menu::MenuScreen::Profile);
     menu.poll_catalog(true);
     assert!(
-        menu.auth_attempted,
+        menu.account.auth_attempted,
         "an attached signed-out core suppressed cached validation"
     );
     assert!(
-        menu.auth_process.is_none(),
+        menu.account.auth_process.is_none(),
         "fixture must not start a real authentication helper"
     );
     std::fs::remove_file(auth_path).unwrap();

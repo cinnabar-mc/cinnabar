@@ -17,13 +17,13 @@ impl MenuRuntime {
     pub(super) fn activate_replays(&mut self, action: Action) {
         match action {
             Action::Delete(index) if index < self.content.replays.library.clips.len() => {
-                self.dialog = Some(MenuDialog::RemoveReplay(index));
-                self.focused = 0;
+                self.nav.dialog = Some(MenuDialog::RemoveReplay(index));
+                self.nav.focused = 0;
             }
             Action::ConfirmDelete(index)
-                if self.dialog == Some(MenuDialog::RemoveReplay(index)) =>
+                if self.nav.dialog == Some(MenuDialog::RemoveReplay(index)) =>
             {
-                self.dialog = None;
+                self.nav.dialog = None;
                 self.content.replays.requests.push(action);
             }
             Action::SaveRecent => {
@@ -57,8 +57,8 @@ impl MenuRuntime {
     /// Shows a scan's result; an open delete question closes, since its index may have moved.
     pub fn publish_replays(&mut self, library: Library) {
         if *self.content.replays.library != library {
-            if matches!(self.dialog, Some(MenuDialog::RemoveReplay(_))) {
-                self.dialog = None;
+            if matches!(self.nav.dialog, Some(MenuDialog::RemoveReplay(_))) {
+                self.nav.dialog = None;
             }
             self.content.replays.library = Arc::new(library);
         }
@@ -95,9 +95,9 @@ mod tests {
         menu.activate(MenuAction::Replays(Action::ConfirmDelete(1)));
         assert!(menu.take_replay_requests().is_empty());
         menu.activate(MenuAction::Replays(Action::Delete(1)));
-        assert_eq!(menu.dialog, Some(MenuDialog::RemoveReplay(1)));
+        assert_eq!(menu.nav.dialog, Some(MenuDialog::RemoveReplay(1)));
         menu.activate(MenuAction::Replays(Action::ConfirmDelete(1)));
-        assert_eq!(menu.dialog, None);
+        assert_eq!(menu.nav.dialog, None);
         assert_eq!(menu.take_replay_requests(), [Action::ConfirmDelete(1)]);
     }
 
@@ -107,6 +107,6 @@ mod tests {
         menu.publish_replays(library(2));
         menu.activate(MenuAction::Replays(Action::Delete(1)));
         menu.publish_replays(library(1));
-        assert_eq!(menu.dialog, None);
+        assert_eq!(menu.nav.dialog, None);
     }
 }

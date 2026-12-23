@@ -12,10 +12,10 @@ use launcher_host::account_control::{AccountControl, AccountEvent};
 impl MenuRuntime {
     /// Answers the shown trust prompt; "Don't Trust" also cancels the join.
     pub fn answer_server_trust(&mut self, trusted: bool) {
-        let Some(prompt) = self.feeds.server_trust.take() else {
+        let Some(prompt) = self.catalog.feeds.server_trust.take() else {
             return;
         };
-        self.feeds.server_trust_answer = Some((prompt, trusted));
+        self.catalog.feeds.server_trust_answer = Some((prompt, trusted));
         if !trusted {
             self.request_disconnect();
         }
@@ -24,6 +24,7 @@ impl MenuRuntime {
     /// Shows a per-session core's trust question while joining and sends it the answer.
     pub fn sync_session_trust(&mut self, source: &dyn super::server_trust::TrustSource) {
         if let Some((prompt, trusted)) = self
+            .catalog
             .feeds
             .server_trust_answer
             .take_if(|(prompt, _)| prompt.from_session_core)
@@ -31,8 +32,8 @@ impl MenuRuntime {
             source.answer(prompt.id, trusted);
         }
         match source.prompt().filter(|_| self.is_connecting()) {
-            Some(prompt) => self.feeds.server_trust = Some(prompt),
-            None if self.server_trust_from_session_core() => self.feeds.server_trust = None,
+            Some(prompt) => self.catalog.feeds.server_trust = Some(prompt),
+            None if self.server_trust_from_session_core() => self.catalog.feeds.server_trust = None,
             None => {}
         }
     }
@@ -40,32 +41,36 @@ impl MenuRuntime {
     /// Drops a per-session core's question and any answer to it once that core is gone, so neither
     /// reaches the next join's core, whose prompt ids start over.
     pub fn forget_session_trust(&mut self) {
-        self.feeds
+        self.catalog
+            .feeds
             .server_trust_answer
             .take_if(|(prompt, _)| prompt.from_session_core);
         if self.server_trust_from_session_core() {
-            self.feeds.server_trust = None;
+            self.catalog.feeds.server_trust = None;
         }
     }
 
     /// Drops the launcher core's question and any answer to it when that core is retired, so a
     /// restarted core, whose prompt ids start over, never receives them.
     pub fn forget_launcher_trust(&mut self) {
-        self.feeds
+        self.catalog
+            .feeds
             .server_trust_answer
             .take_if(|(prompt, _)| !prompt.from_session_core);
         if self
+            .catalog
             .feeds
             .server_trust
             .as_ref()
             .is_some_and(|prompt| !prompt.from_session_core)
         {
-            self.feeds.server_trust = None;
+            self.catalog.feeds.server_trust = None;
         }
     }
 
     fn server_trust_from_session_core(&self) -> bool {
-        self.feeds
+        self.catalog
+            .feeds
             .server_trust
             .as_ref()
             .is_some_and(|prompt| prompt.from_session_core)
@@ -76,60 +81,73 @@ impl MenuRuntime {
     /// a pending sign-out request is sent.
     pub fn sync_account_control(&mut self, control: &mut dyn AccountControl) {
         if let Some(realms) = control.realms() {
-            self.realms.replace(realms);
+            self.catalog.realms.replace(realms);
         }
         if let Some(mut friends) = control.friends() {
             // The friends service can list one session twice; show each host's world once.
             let mut seen = std::collections::HashSet::new();
             friends.retain(|friend| seen.insert((friend.xuid.clone(), friend.world_name.clone())));
-            self.friends.replace(friends);
+            self.catalog.friends.replace(friends);
         }
         if let Some(featured) = control.featured() {
             let selected = self
+                .catalog
                 .feeds
                 .selected_featured
-                .and_then(|index| self.featured.get(index))
+                .and_then(|index| self.catalog.featured.get(index))
                 .map(|card| card.address.clone());
-            self.feeds.details.extend(
+            self.catalog.feeds.details.extend(
                 featured
                     .iter()
                     .map(|(card, details)| (card.address.clone(), details.clone())),
             );
-            self.featured
+            self.catalog
+                .featured
                 .replace(featured.into_iter().map(|(card, _)| card).collect());
             if let Some(address) = selected {
-                self.feeds.selected_featured = self
+                self.catalog.feeds.selected_featured = self
+                    .catalog
                     .featured
                     .iter()
                     .position(|card| card.address == address);
             }
             if self
+                .catalog
                 .feeds
                 .selected_featured
-                .is_some_and(|index| index >= self.featured.len())
+                .is_some_and(|index| index >= self.catalog.featured.len())
             {
-                self.feeds.selected_featured = None;
+                self.catalog.feeds.selected_featured = None;
             }
         }
-        if std::mem::take(&mut self.feeds.profile_refresh_requested) {
+        if std::mem::take(&mut self.catalog.feeds.profile_refresh_requested) {
             control.refresh_profile();
         }
         if let Some(profile) = control.profile() {
-            self.feeds.profile = profile;
+            self.catalog.feeds.profile = profile;
         }
         if let Some(home) = control.home() {
-            self.feeds.home = home;
-            self.feeds.inbox_state.reconcile(&mut self.feeds.home);
+            self.catalog.feeds.home = home;
+            self.catalog
+                .feeds
+                .inbox_state
+                .reconcile(&mut self.catalog.feeds.home);
         }
-        for event in std::mem::take(&mut self.feeds.inbox_state.pending) {
+        for event in std::mem::take(&mut self.catalog.feeds.inbox_state.pending) {
             control.report_message(event);
         }
-        let targets = if self.visible && !self.is_connecting() {
+        let targets = if self.nav.visible && !self.is_connecting() {
             ping_targets(
-                self.featured
+                self.catalog
+                    .featured
                     .iter()
                     .map(|server| server.address.as_str())
-                    .chain(self.servers.iter().map(|server| server.address.as_str())),
+                    .chain(
+                        self.catalog
+                            .servers
+                            .iter()
+                            .map(|server| server.address.as_str()),
+                    ),
             )
         } else {
             Vec::new()
@@ -138,13 +156,14 @@ impl MenuRuntime {
         control.set_player_counts_visible(self.experience_counts_visible());
         // A round updates the rows it covered; others keep their last pong.
         if let Some(pings) = control.pings() {
-            self.feeds.pings.extend(pings);
+            self.catalog.feeds.pings.extend(pings);
         }
         control.set_joining(self.is_connecting());
         if self.is_connecting() {
-            self.feeds.join.observe(control.join_stage());
+            self.catalog.feeds.join.observe(control.join_stage());
         }
         if let Some((prompt, trusted)) = self
+            .catalog
             .feeds
             .server_trust_answer
             .take_if(|(prompt, _)| !prompt.from_session_core)
@@ -153,7 +172,7 @@ impl MenuRuntime {
         }
         let asked = control.server_trust().filter(|_| self.is_connecting());
         if asked.is_some() || !self.server_trust_from_session_core() {
-            self.feeds.server_trust = asked;
+            self.catalog.feeds.server_trust = asked;
         }
         if let Some(status) = control.account_status() {
             self.apply_control_auth(status);
@@ -162,12 +181,12 @@ impl MenuRuntime {
             match event {
                 AccountEvent::Auth(state) => self.apply_control_auth(state),
                 AccountEvent::Disconnected { reason } => {
-                    self.disconnect_message =
+                    self.play.disconnect_message =
                         Some(launcher::menu::disconnect::from_server(&reason));
                 }
             }
         }
-        if std::mem::take(&mut self.sign_out_requested) {
+        if std::mem::take(&mut self.account.sign_out_requested) {
             control.sign_out();
             self.finish_sign_out();
         }
@@ -178,7 +197,7 @@ impl MenuRuntime {
 
     /// Sign out without a launcher core: the saved tokens are removed here.
     pub fn sign_out_locally(&mut self) {
-        if std::mem::take(&mut self.sign_out_requested) {
+        if std::mem::take(&mut self.account.sign_out_requested) {
             let _ = std::fs::remove_file(self.layout.auth_cache());
             self.finish_sign_out();
         }
@@ -188,34 +207,35 @@ impl MenuRuntime {
     /// launcher core then restarts offline and signing in again runs the
     /// device-code helper.
     fn finish_sign_out(&mut self) {
-        self.retry_target = None;
-        self.accounts.operation = Some(launcher_host::accounts::Operation::SignOut);
-        self.feeds.account_active_id = None;
-        self.auth_process = None;
-        self.auth_attempted = true;
-        self.control_auth = None;
+        self.play.retry_target = None;
+        self.account.accounts.operation = Some(launcher_host::accounts::Operation::SignOut);
+        self.catalog.feeds.account_active_id = None;
+        self.account.auth_process = None;
+        self.account.auth_attempted = true;
+        self.account.control_auth = None;
         self.stop_catalog();
-        self.catalog_started = false;
-        self.realms.replace(Vec::new());
-        self.friends.replace(Vec::new());
-        for details in self.feeds.details.values_mut() {
+        self.catalog.catalog_started = false;
+        self.catalog.realms.replace(Vec::new());
+        self.catalog.friends.replace(Vec::new());
+        for details in self.catalog.feeds.details.values_mut() {
             details.player_count = None;
         }
-        self.feeds.profile = MenuProfile::default();
-        self.feeds.home = MenuHome::default();
-        self.catalog_message = None;
+        self.catalog.feeds.profile = MenuProfile::default();
+        self.catalog.feeds.home = MenuHome::default();
+        self.catalog.catalog_message = None;
         self.enter(launcher::menu::MenuScreen::Profile);
     }
 
     /// An experience details panel owns the live count subscription for its visible lifetime.
     fn experience_counts_visible(&self) -> bool {
-        self.visible
+        self.nav.visible
             && !self.is_connecting()
-            && self.screen == launcher::menu::MenuScreen::Servers
-            && self.feeds.selected_saved.is_none()
+            && self.nav.screen == launcher::menu::MenuScreen::Servers
+            && self.catalog.feeds.selected_saved.is_none()
             && self
+                .catalog
                 .featured
-                .get(self.feeds.selected_featured.unwrap_or(0))
+                .get(self.catalog.feeds.selected_featured.unwrap_or(0))
                 .is_some_and(|server| !launcher::menu::pingable(&server.address))
     }
 }
@@ -274,8 +294,8 @@ mod tests {
             icon: None,
         };
         let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
-        menu.featured = vec![card("first.test:19132"), card("picked.test:19132")].into();
-        menu.feeds.selected_featured = Some(1);
+        menu.catalog.featured = vec![card("first.test:19132"), card("picked.test:19132")].into();
+        menu.catalog.feeds.selected_featured = Some(1);
         let previous = menu.view();
         let mut control = Catalog(Some(vec![
             (
@@ -288,19 +308,19 @@ mod tests {
             (card("first.test:19132"), ServerDetails::default()),
         ]));
         menu.sync_account_control(&mut control);
-        assert_eq!(menu.feeds.selected_featured, Some(0));
+        assert_eq!(menu.catalog.feeds.selected_featured, Some(0));
         assert_eq!(previous.featured[1].address, "picked.test:19132");
         assert_eq!(previous.feeds.selected_featured, Some(1));
         assert!(!previous.featured.shares_storage(&menu.view().featured));
         assert!(previous.realms.shares_storage(&menu.view().realms));
         assert!(previous.friends.shares_storage(&menu.view().friends));
         assert_eq!(
-            menu.featured[menu.feeds.selected_featured.unwrap()].address,
+            menu.catalog.featured[menu.catalog.feeds.selected_featured.unwrap()].address,
             "picked.test:19132"
         );
         control.0 = Some(vec![(card("first.test:19132"), ServerDetails::default())]);
         menu.sync_account_control(&mut control);
-        assert_eq!(menu.feeds.selected_featured, None);
+        assert_eq!(menu.catalog.feeds.selected_featured, None);
         assert_eq!(previous.featured.len(), 2);
     }
 
@@ -351,7 +371,7 @@ mod tests {
     #[test]
     fn player_counts_are_requested_only_for_visible_experience_details() {
         let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
-        menu.featured.push(MenuServerCard {
+        menu.catalog.featured.push(MenuServerCard {
             name: "Experience".into(),
             address: format!("{}example", launcher::menu::EXPERIENCE_ADDRESS_PREFIX),
             caption: String::new(),
@@ -361,12 +381,12 @@ mod tests {
         assert!(!menu.experience_counts_visible());
         menu.enter(launcher::menu::MenuScreen::Servers);
         assert!(menu.experience_counts_visible());
-        menu.feeds.selected_saved = Some(0);
+        menu.catalog.feeds.selected_saved = Some(0);
         assert!(!menu.experience_counts_visible());
-        menu.feeds.selected_saved = None;
-        menu.visible = false;
+        menu.catalog.feeds.selected_saved = None;
+        menu.nav.visible = false;
         assert!(!menu.experience_counts_visible());
-        menu.visible = true;
+        menu.nav.visible = true;
         menu.observe_session(client_state::SessionStatus {
             connecting: true,
             owns_directory: false,
@@ -437,7 +457,7 @@ mod tests {
             connecting: true,
             owns_directory: false,
         });
-        menu.feeds.join = JoinProgress::new(JoinKind::Realm);
+        menu.catalog.feeds.join = JoinProgress::new(JoinKind::Realm);
         let mut control = Staged(None);
         let mut step = |menu: &mut MenuRuntime, stage| {
             control.0 = stage;
@@ -668,7 +688,7 @@ mod tests {
         menu.activate(launcher::menu::MenuAction::SignOut);
         menu.sync_account_control(&mut control);
         assert!(control.signed_out);
-        assert!(menu.friends.is_empty());
+        assert!(menu.catalog.friends.is_empty());
         assert_eq!(
             view.friends.len(),
             1,
@@ -681,7 +701,7 @@ mod tests {
     #[test]
     fn a_join_to_a_featured_server_carries_its_logo_however_the_address_is_written() {
         let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
-        menu.featured = vec![MenuServerCard {
+        menu.catalog.featured = vec![MenuServerCard {
             name: "The Hive".into(),
             address: "geo.hivebedrock.network".into(),
             caption: String::new(),
@@ -689,7 +709,7 @@ mod tests {
             icon: None,
         }]
         .into();
-        menu.feeds.details.insert(
+        menu.catalog.feeds.details.insert(
             "geo.hivebedrock.network".into(),
             ServerDetails {
                 logo_url: "https://cdn.example/hive.png".into(),
@@ -704,7 +724,7 @@ mod tests {
             ("https://cdn.example/hive.png", "The Hive")
         );
         assert!(menu.featured_badge("play.example.net").is_none());
-        menu.feeds.details.clear();
+        menu.catalog.feeds.details.clear();
         assert!(menu.featured_badge("geo.hivebedrock.network").is_none());
     }
 }

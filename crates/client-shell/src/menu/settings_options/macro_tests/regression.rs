@@ -13,7 +13,7 @@ fn command_field() -> (App, Entity, ui::UiPoint, usize) {
         menu_input_app_with(crate::menu::MenuClipboard::default(), presentation);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.screen = MenuScreen::Settings;
+        menu.nav.screen = MenuScreen::Settings;
         menu.preferences.settings.section =
             client_ui::test_support::settings_section_index("keyboard_and_mouse_forced_index")
                 .unwrap();

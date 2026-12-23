@@ -59,10 +59,10 @@ impl MenuRuntime {
             && self.renderer.shader_pack_removing.is_none()
             && self.shader_options_view().is_none()
         {
-            self.dialog = Some(launcher::menu::MenuDialog::RemoveShaderPack(
+            self.nav.dialog = Some(launcher::menu::MenuDialog::RemoveShaderPack(
                 index, revision,
             ));
-            self.focused = 0;
+            self.nav.focused = 0;
         }
     }
 
@@ -70,7 +70,7 @@ impl MenuRuntime {
     /// The host decides whether deleting this entry changes the active renderer.
     pub(super) fn confirm_remove_shader_pack(&mut self, index: u16, revision: u64) {
         if revision != self.renderer.shader_packs_revision
-            || self.dialog
+            || self.nav.dialog
                 != Some(launcher::menu::MenuDialog::RemoveShaderPack(
                     index, revision,
                 ))
@@ -82,7 +82,7 @@ impl MenuRuntime {
         let Some(name) = self.renderer.shader_packs.get(usize::from(index)).cloned() else {
             return;
         };
-        self.dialog = None;
+        self.nav.dialog = None;
         self.renderer.shader_pack_removing = Some(std::sync::Arc::from(name.as_str()));
         self.renderer.shader_pack_remove_request = Some(name);
     }
@@ -105,10 +105,10 @@ impl MenuRuntime {
             self.renderer.shader_packs = names.into();
             self.renderer.shader_packs_revision += 1;
             if matches!(
-                self.dialog,
+                self.nav.dialog,
                 Some(launcher::menu::MenuDialog::RemoveShaderPack(..))
             ) {
-                self.dialog = None;
+                self.nav.dialog = None;
             }
         }
     }
@@ -182,8 +182,8 @@ impl MenuRuntime {
     #[must_use]
     pub fn takes_shader_pack_drops(&self) -> bool {
         use launcher::menu::settings_sections::SettingSection;
-        self.visible
-            && self.screen == MenuScreen::Settings
+        self.nav.visible
+            && self.nav.screen == MenuScreen::Settings
             && SettingSection::from_index(self.preferences.settings.section)
                 == Some(SettingSection::Shaders)
     }
@@ -396,7 +396,7 @@ mod tests {
     fn only_shader_settings_takes_dropped_shader_packs() {
         use launcher::menu::settings_sections::SettingSection;
         let mut menu = menu();
-        menu.screen = MenuScreen::Settings;
+        menu.nav.screen = MenuScreen::Settings;
         for section in [
             SettingSection::General,
             SettingSection::GlobalTexturePack,
@@ -410,10 +410,10 @@ mod tests {
                 "{section:?}"
             );
         }
-        menu.visible = false;
+        menu.nav.visible = false;
         assert!(!menu.takes_shader_pack_drops());
-        menu.visible = true;
-        menu.screen = MenuScreen::Play;
+        menu.nav.visible = true;
+        menu.nav.screen = MenuScreen::Play;
         assert!(!menu.takes_shader_pack_drops());
     }
 

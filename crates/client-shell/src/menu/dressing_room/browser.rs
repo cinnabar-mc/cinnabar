@@ -115,7 +115,7 @@ impl MenuRuntime {
         }
         let action = match position {
             Some(point) => presentation.hit_test_menu(point)?,
-            None => *self.focus_actions().get(self.focused)?,
+            None => *self.focus_actions().get(self.nav.focused)?,
         };
         let cape = match (action, self.skins.dressing_room.section) {
             (

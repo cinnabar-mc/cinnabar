@@ -46,8 +46,8 @@ impl GuiScaleDrag {
     ) {
         self.release_captures(menu, presentation);
         self.left_held = false;
-        menu.pointer_down = false;
-        menu.pressed = None;
+        menu.nav.pointer_down = false;
+        menu.nav.pressed = None;
     }
 }
 
@@ -59,14 +59,14 @@ impl MenuRuntime {
             self.go_back();
             return;
         }
-        if self.screen == launcher::menu::MenuScreen::Settings
-            && (!self.settings_query.as_str().is_empty()
+        if self.nav.screen == launcher::menu::MenuScreen::Settings
+            && (!self.text.settings_query.as_str().is_empty()
                 || self.preferences.settings.filter != Default::default())
             && self.preferences.settings.slider_selected.is_none()
             && self.preferences.settings.key_remap.is_none()
             && self.preferences.settings.dropdown.is_none()
         {
-            if self.settings_query.as_str().is_empty() {
+            if self.text.settings_query.as_str().is_empty() {
                 self.activate(launcher::menu::MenuAction::SettingsFilter(
                     self.preferences.settings.filter,
                 ));
@@ -75,9 +75,9 @@ impl MenuRuntime {
             }
             return;
         }
-        if self.screen == launcher::menu::MenuScreen::Settings
+        if self.nav.screen == launcher::menu::MenuScreen::Settings
             && self.preferences.settings.section == launcher::menu::settings_storage::SECTION_INDEX
-            && !self.storage_query.as_str().is_empty()
+            && !self.text.storage_query.as_str().is_empty()
         {
             self.activate(launcher::menu::MenuAction::SettingsStorage(
                 launcher::menu::settings_storage::StorageAction::ClearSearch,
@@ -87,17 +87,17 @@ impl MenuRuntime {
         if self.clear_settings_slider_selection() {
             return;
         }
-        if self.screen == launcher::menu::MenuScreen::Inbox
-            && (self.feeds.inbox_state.opened.is_some()
-                || self.feeds.inbox_state.delete_pending.is_some()
-                || self.feeds.inbox_state.filters)
+        if self.nav.screen == launcher::menu::MenuScreen::Inbox
+            && (self.catalog.feeds.inbox_state.opened.is_some()
+                || self.catalog.feeds.inbox_state.delete_pending.is_some()
+                || self.catalog.feeds.inbox_state.filters)
         {
             self.activate_inbox(launcher::menu::inbox::Action::Cancel);
             return;
         }
-        if self.screen == launcher::menu::MenuScreen::AddServer && self.field.is_some() {
+        if self.nav.screen == launcher::menu::MenuScreen::AddServer && self.text.field.is_some() {
             self.edit_field(|editor| editor.place_cursor(editor.cursor_byte()));
-            self.field = None;
+            self.text.field = None;
             return;
         }
         self.go_back();
@@ -148,8 +148,8 @@ mod tests {
         for key in [KeyCode::ControlLeft, KeyCode::SuperLeft, KeyCode::ShiftLeft] {
             for release_with_back in [false, true] {
                 let mut menu = MenuRuntime::new(true, 2, "Player".into());
-                menu.screen = MenuScreen::AddServer;
-                menu.field = Some(MenuField::Name);
+                menu.nav.screen = MenuScreen::AddServer;
+                menu.text.field = Some(MenuField::Name);
                 menu.edit_text("abcd");
                 let mut app = harness(menu);
                 let window = app
@@ -181,7 +181,7 @@ mod tests {
                     app.world().resource::<MenuRuntime>().screen(),
                     MenuScreen::AddServer
                 );
-                app.world_mut().resource_mut::<MenuRuntime>().field = Some(MenuField::Name);
+                app.world_mut().resource_mut::<MenuRuntime>().text.field = Some(MenuField::Name);
                 let shortcut = if key == KeyCode::ShiftLeft {
                     KeyCode::ArrowLeft
                 } else {
@@ -281,8 +281,8 @@ mod tests {
             ));
             let mut presentation = world.resource_mut::<UiPresentationResource>();
             let mut menu = MenuRuntime::new(true, 2, "Player".into());
-            menu.pointer_down = true;
-            menu.pressed = Some(MenuAction::AddBack);
+            menu.nav.pointer_down = true;
+            menu.nav.pressed = Some(MenuAction::AddBack);
             menu.preferences.settings_input.slider_drag = Some(0);
             let finger = Some(7);
             let mut drag = GuiScaleDrag {
@@ -314,8 +314,8 @@ mod tests {
             assert!(!drag.captured);
             assert_eq!(menu.preferences.settings_input.slider_drag, None);
             assert_eq!(drag.left_held, !back);
-            assert_eq!(menu.pointer_down, !back);
-            assert_eq!(menu.pressed.is_some(), !back);
+            assert_eq!(menu.nav.pointer_down, !back);
+            assert_eq!(menu.nav.pressed.is_some(), !back);
         }
     }
 

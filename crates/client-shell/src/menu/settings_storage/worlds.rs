@@ -68,10 +68,10 @@ impl MenuRuntime {
             worlds.input(Input::BeginEdit(index));
             worlds.input(Input::RequestDelete);
             Arc::make_mut(&mut self.preferences.storage).return_from_world = true;
-            self.screen = MenuScreen::Play;
+            self.nav.screen = MenuScreen::Play;
         } else {
             Arc::make_mut(&mut self.preferences.storage).error = Some("This world is not available in the local world catalog. Reopen Storage after the world list loads.".into());
-            self.dialog = Some(MenuDialog::StorageError);
+            self.nav.dialog = Some(MenuDialog::StorageError);
         }
     }
 
@@ -79,7 +79,7 @@ impl MenuRuntime {
     pub(in crate::menu) fn finish_storage_world(&mut self, screen: Screen) {
         if self.preferences.storage.return_from_world && screen == Screen::List {
             Arc::make_mut(&mut self.preferences.storage).return_from_world = false;
-            self.screen = MenuScreen::Settings;
+            self.nav.screen = MenuScreen::Settings;
             self.refresh_storage();
         }
     }

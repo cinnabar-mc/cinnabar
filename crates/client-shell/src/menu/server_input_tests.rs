@@ -437,7 +437,12 @@ fn node_point(node: &ui::UiNode, nodes: &[ui::UiNode]) -> UiPoint {
 impl Drop for Harness {
     /// Flushes queued writes before removing the isolated config directory.
     fn drop(&mut self) {
-        self.app.world().resource::<MenuRuntime>().saves.flush();
+        self.app
+            .world()
+            .resource::<MenuRuntime>()
+            .catalog
+            .saves
+            .flush();
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
@@ -707,7 +712,7 @@ fn exercise_server_fields(dpi: f32) {
         );
         h.click(MenuAction::AddSave);
         let menu = h.app.world().resource::<MenuRuntime>();
-        menu.saves.flush();
+        menu.catalog.saves.flush();
         let saved = load_servers(&menu.layout.server_file()).servers;
         assert_eq!(saved.len(), 1);
         assert_eq!(
@@ -725,7 +730,7 @@ fn exercise_server_fields(dpi: f32) {
         h.app.world().resource::<MenuRuntime>().screen(),
         MenuScreen::AddServer
     );
-    assert!(h.app.world().resource::<MenuRuntime>().field.is_none());
+    assert!(h.app.world().resource::<MenuRuntime>().text.field.is_none());
     h.press(KeyCode::Escape, None);
     assert_ne!(
         h.app.world().resource::<MenuRuntime>().screen(),
@@ -754,7 +759,7 @@ fn exercise_server_fields(dpi: f32) {
         .expect("Play queues connection");
     assert_eq!(pending.address, "localhost:19134");
     let menu = h.app.world().resource::<MenuRuntime>();
-    menu.saves.flush();
+    menu.catalog.saves.flush();
     assert!(
         load_servers(&menu.layout.server_file())
             .servers
@@ -799,8 +804,8 @@ fn failed_server_loads_do_not_authorize_replacing_the_original_list() {
         // A transient failure can recover; the menu still has no authority for this snapshot.
         let original = br#"[{"name":"Keep","address":"keep.example"}]"#;
         std::fs::write(&path, original).unwrap();
-        assert!(menu.saves.save(&[]).is_err());
-        menu.saves.flush();
+        assert!(menu.catalog.saves.save(&[]).is_err());
+        menu.catalog.saves.flush();
         assert_eq!(std::fs::read(&path).unwrap(), original);
         drop(menu);
         std::fs::remove_dir_all(root).unwrap();

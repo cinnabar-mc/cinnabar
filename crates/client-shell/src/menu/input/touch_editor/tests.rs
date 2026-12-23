@@ -17,7 +17,7 @@ fn fixture() -> Option<(App, Entity)> {
         return None;
     };
     let mut menu = MenuRuntime::new(false, 2, "Player".into());
-    menu.touch_available = true;
+    menu.nav.touch_available = true;
     menu.activate(MenuAction::Navigate(MenuScreen::Settings));
     menu.activate(MenuAction::EditTouchControls);
     assert!(menu.touch_editor_active());

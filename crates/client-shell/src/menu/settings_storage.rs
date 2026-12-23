@@ -18,7 +18,7 @@ impl MenuRuntime {
                 }
                 Err(error) => {
                     Arc::make_mut(&mut self.preferences.storage).error = Some(error.to_string());
-                    self.dialog = Some(MenuDialog::StorageError);
+                    self.nav.dialog = Some(MenuDialog::StorageError);
                     return;
                 }
             }
@@ -36,7 +36,7 @@ impl MenuRuntime {
             view.loading = false;
             view.error = Some(error.to_string());
             self.preferences.storage_reader = None;
-            self.dialog = Some(MenuDialog::StorageError);
+            self.nav.dialog = Some(MenuDialog::StorageError);
         }
     }
 
@@ -63,10 +63,10 @@ impl MenuRuntime {
             }
         }
         if self.preferences.storage.error.is_some()
-            && self.screen == launcher::menu::MenuScreen::Settings
+            && self.nav.screen == launcher::menu::MenuScreen::Settings
             && self.preferences.settings.section == SECTION_INDEX
         {
-            self.dialog = Some(MenuDialog::StorageError);
+            self.nav.dialog = Some(MenuDialog::StorageError);
         }
     }
 
@@ -96,7 +96,7 @@ impl MenuRuntime {
             }
             StorageAction::Search => {}
             StorageAction::ClearSearch => {
-                self.storage_query.set_text("");
+                self.text.storage_query.set_text("");
                 self.focus_field(launcher::menu::MenuField::StorageQuery);
             }
             StorageAction::Toggle(index) => {
@@ -123,10 +123,10 @@ impl MenuRuntime {
             StorageAction::RequestClear
             | StorageAction::RequestDelete
             | StorageAction::RequestScreenshots => {
-                if self.over_world() || self.is_connecting() || self.session.owns_directory {
+                if self.over_world() || self.is_connecting() || self.play.session.owns_directory {
                     Arc::make_mut(&mut self.preferences.storage).error =
                         Some("Leave the world before clearing downloaded packs.".into());
-                    self.dialog = Some(MenuDialog::StorageError);
+                    self.nav.dialog = Some(MenuDialog::StorageError);
                     return;
                 }
                 if action == StorageAction::RequestDelete
@@ -189,17 +189,17 @@ impl MenuRuntime {
                 if action != StorageAction::RequestDelete {
                     Arc::make_mut(&mut self.preferences.storage).selected = None;
                 }
-                self.dialog = Some(MenuDialog::StorageDelete);
+                self.nav.dialog = Some(MenuDialog::StorageDelete);
             }
             StorageAction::OpenFolder(folder) => {
                 launcher_host::desktop::open_folder(folder.dir(&self.layout));
             }
             StorageAction::ConfirmDelete => {
-                if self.dialog != Some(MenuDialog::StorageDelete) {
+                if self.nav.dialog != Some(MenuDialog::StorageDelete) {
                     return;
                 }
-                self.dialog = None;
-                if self.over_world() || self.is_connecting() || self.session.owns_directory {
+                self.nav.dialog = None;
+                if self.over_world() || self.is_connecting() || self.play.session.owns_directory {
                     return;
                 }
                 let Some((root, paths)) = Arc::make_mut(&mut self.preferences.storage)
@@ -215,7 +215,7 @@ impl MenuRuntime {
                 if let Err(error) = result {
                     Arc::make_mut(&mut self.preferences.storage).error =
                         Some(format!("Could not delete stored content: {error}"));
-                    self.dialog = Some(MenuDialog::StorageError);
+                    self.nav.dialog = Some(MenuDialog::StorageError);
                 }
             }
         }

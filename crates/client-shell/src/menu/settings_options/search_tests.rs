@@ -32,7 +32,7 @@ fn category_search_shortcuts_retarget_focus_before_results_disappear() {
 
     for mode in [MenuInputMode::Keyboard, MenuInputMode::Gamepad] {
         let mut menu = MenuRuntime::new(true, 2, "Player".into());
-        menu.input_mode = mode;
+        menu.nav.input_mode = mode;
         menu.activate(MenuAction::Navigate(MenuScreen::Settings));
         menu.activate(MenuAction::SearchSettings);
         menu.edit_text("vsync");
@@ -264,7 +264,7 @@ fn confirming_a_toggle_search_jump_edits_the_setting_instead_of_pinning_it() {
     let id = SettingId::HideHand;
     for mode in [MenuInputMode::Keyboard, MenuInputMode::Gamepad] {
         let mut menu = MenuRuntime::new(true, 2, "Player".into());
-        menu.input_mode = mode;
+        menu.nav.input_mode = mode;
         menu.activate(MenuAction::Navigate(MenuScreen::Settings));
         menu.activate(MenuAction::SearchSettings);
         menu.edit_text("hide hand");
