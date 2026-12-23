@@ -165,7 +165,7 @@ pub struct FaceAtlas {
 /// Private-use cells take priority; cells that do not fit are dropped.
 pub fn pack_cells(cells: &[CellGlyph], first_page: u16, side: u32, max_pages: usize) -> GlyphAtlas {
     let packing = Packing::new(&[cells]);
-    let placed = packing.place(side, max_pages);
+    let placed = packing.place(side, max_pages, false);
     let mut pages: Vec<Box<[u8]>> = placed
         .rows
         .iter()
@@ -180,25 +180,22 @@ pub fn pack_cells(cells: &[CellGlyph], first_page: u16, side: u32, max_pages: us
 }
 
 /// Packs every face together at the smallest page side that holds them all, and counts glyph
-/// pages from zero. Faces too big for one demand atlas spread over up to `max_pages`, so each
-/// page's atlas can hold part of a frame. A cell larger than a demand atlas is dropped.
+/// pages from zero. Faces too big for one demand atlas are shared evenly over `max_pages`, so a
+/// frame can fill every page's atlas. A cell larger than a demand atlas is dropped.
 pub fn pack_faces(faces: &[&[CellGlyph]], max_pages: usize) -> FaceAtlas {
     let packing = Packing::new(faces);
     let mut side = MIN_FACE_PAGE_SIDE;
+    let mut page_count = max_pages.min(1);
     let placed = loop {
-        let one_atlas = side < crate::FONT_FALLBACK_ATLAS_SIDE;
-        let placed = packing.place(
-            side,
-            if one_atlas {
-                max_pages.min(1)
-            } else {
-                max_pages
-            },
-        );
+        let placed = packing.place(side, page_count, true);
         if side >= MAX_FACE_PAGE_SIDE || packing.holds_all(&placed) {
             break placed;
         }
-        side *= 2;
+        if side == crate::FONT_FALLBACK_ATLAS_SIDE && page_count < max_pages {
+            page_count = max_pages;
+        } else {
+            side *= 2;
+        }
     };
     let mut pages: Vec<FacePage> = placed
         .rows
@@ -238,6 +235,42 @@ struct Packing<'a> {
 struct Placed {
     slots: Vec<Option<(usize, [u32; 2])>>,
     rows: Vec<u32>,
+}
+
+/// One page being filled with rows from the top.
+#[derive(Default)]
+struct PageRows {
+    /// Where the next raster of the open row goes.
+    next: [u32; 2],
+    row_height: u32,
+    /// Rows used so far.
+    used: u32,
+    /// Texels its rasters cover, gutters included.
+    texels: u32,
+}
+
+impl PageRows {
+    /// Where a raster fits on the open row or, past its end, on a new one.
+    fn fit(&self, [width, height]: [u32; 2], side: u32) -> Option<[u32; 2]> {
+        let [x, y] = self.next;
+        let origin = if x + width > side {
+            [0, y + self.row_height]
+        } else {
+            [x, y]
+        };
+        (origin[1] + height <= side).then_some(origin)
+    }
+
+    /// Takes the space `fit` found.
+    fn take(&mut self, origin: [u32; 2], [width, height]: [u32; 2]) {
+        if origin[1] != self.next[1] {
+            self.row_height = 0;
+        }
+        self.next = [origin[0] + width, origin[1]];
+        self.row_height = self.row_height.max(height);
+        self.used = self.used.max(origin[1] + height);
+        self.texels += width * height;
+    }
 }
 
 /// Private-use cells first, then the tallest, so rows waste little height.
@@ -295,39 +328,41 @@ impl<'a> Packing<'a> {
         }
     }
 
-    /// Fills rows left to right on pages of `side`, skipping rasters that do not fit.
-    fn place(&self, side: u32, max_pages: usize) -> Placed {
-        let mut placed = Placed {
-            slots: vec![None; self.rasters.len()],
-            rows: Vec::new(),
-        };
-        let mut cursor = [0u32; 2];
-        let mut row_height = 0u32;
+    /// Fills rows left to right on pages of `side`, skipping rasters that do not fit. `spread`
+    /// puts each raster on the emptiest page; otherwise a page opens once the last one is full.
+    fn place(&self, side: u32, max_pages: usize, spread: bool) -> Placed {
+        let mut slots = vec![None; self.rasters.len()];
+        let mut pages: Vec<PageRows> = Vec::new();
         for &index in &self.order {
             let raster = self.rasters[index];
-            let [width, height] = raster.size.map(|size| size + GUTTER * 2);
-            if width > side || height > side || !fits_demand_atlas(raster) {
+            let size = raster.size.map(|size| size + GUTTER * 2);
+            if size.iter().any(|&size| size > side) || !fits_demand_atlas(raster) {
                 continue;
             }
-            if cursor[0] + width > side {
-                cursor = [0, cursor[1] + row_height];
-                row_height = 0;
-            }
-            if placed.rows.is_empty() || cursor[1] + height > side {
-                if placed.rows.len() >= max_pages {
-                    continue;
+            let can_open = pages.len() < max_pages;
+            let candidates = match (spread, can_open) {
+                (true, true) => pages.len()..pages.len(),
+                (true, false) => 0..pages.len(),
+                (false, _) => pages.len().saturating_sub(1)..pages.len(),
+            };
+            let room = candidates
+                .filter_map(|page| Some((page, pages[page].fit(size, side)?)))
+                .min_by_key(|&(page, _)| pages[page].texels);
+            let (page, origin) = match room {
+                Some(room) => room,
+                None if can_open => {
+                    pages.push(PageRows::default());
+                    (pages.len() - 1, [0, 0])
                 }
-                cursor = [0, 0];
-                row_height = 0;
-                placed.rows.push(0);
-            }
-            placed.slots[index] = Some((placed.rows.len() - 1, cursor));
-            cursor[0] += width;
-            row_height = row_height.max(height);
-            let rows = placed.rows.last_mut().expect("page just ensured");
-            *rows = (*rows).max(cursor[1] + height);
+                None => continue,
+            };
+            pages[page].take(origin, size);
+            slots[index] = Some((page, origin));
         }
-        placed
+        Placed {
+            slots,
+            rows: pages.iter().map(|page| page.used).collect(),
+        }
     }
 
     /// Whether no raster a demand atlas could draw is missing.
@@ -664,8 +699,34 @@ mod tests {
         let cells: Vec<_> = (0..10).map(|index| numbered(index, 256)).collect();
         let atlas = pack_faces(&[&cells], 2);
         let dimensions: Vec<_> = atlas.pages.iter().map(|page| page.dimensions).collect();
-        assert_eq!(dimensions, [[1024, 3 * 258], [1024, 258]]);
+        assert_eq!(dimensions, [[1024, 2 * 258]; 2]);
         assert_eq!(atlas.dropped, 0);
+    }
+
+    /// Packs too big for two atlas-sized pages still give each page's atlas half the icons.
+    #[test]
+    fn medium_packs_share_their_glyphs_between_both_pages() {
+        for count in [19u32, 20, 49] {
+            let cells: Vec<_> = (0..count).map(|index| numbered(index, 256)).collect();
+            let atlas = pack_faces(&[&cells], 2);
+            assert_eq!(atlas.dropped, 0);
+            assert_eq!(atlas.pages.len(), 2);
+            let mut glyphs = [0u32; 2];
+            for (index, glyph) in (0u32..).zip(&atlas.faces[0]) {
+                glyphs[usize::from(glyph.metrics.page)] += 1;
+                assert_eq!(first_texel(&atlas, glyph), index.to_le_bytes());
+            }
+            assert_eq!(glyphs, [count.div_ceil(2), count / 2]);
+        }
+    }
+
+    /// Nine 256-pixel cells fill one atlas, so they need no second page.
+    #[test]
+    fn faces_that_fit_one_atlas_use_one_page() {
+        let cells: Vec<_> = (0..9).map(|index| numbered(index, 256)).collect();
+        let atlas = pack_faces(&[&cells], 2);
+        assert_eq!(atlas.pages.len(), 1);
+        assert_eq!(atlas.pages[0].dimensions, [1024, 3 * 258]);
     }
 
     /// Faces share a page and one copy of equal rasters, whether or not they share storage.

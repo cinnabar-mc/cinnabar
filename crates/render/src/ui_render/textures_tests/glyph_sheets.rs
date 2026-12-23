@@ -86,3 +86,68 @@ fn replacing_server_glyphs_keeps_outline_glyphs_resident() {
     let replaced = frame(&outline, catalog(&outline, sheet(2)));
     assert_eq!(draw(&replaced), [SERVER_BYTES]);
 }
+
+/// Retained layers repaint when a left-out glyph gets a slot, and not while the same one stays out.
+#[test]
+fn a_change_of_dropped_glyphs_advances_the_residency_generation() {
+    const CELL: u32 = 256;
+    const COLUMNS: u32 = 7;
+    let size = [2048, (CELL + 2) * 2];
+    let (device, queue) = noop_device();
+    let outline = crate::ui_render::font_atlas_tests::input();
+    let page = UiTexturePage::glyph_sheet(size, vec![9; (size[0] * size[1] * 4) as usize].into());
+    let textures = Arc::new(catalog(&outline, page.unwrap()));
+    let frame = |cells: std::ops::Range<u32>| {
+        let template = outline.vertices[0];
+        let quads = cells.len() as u32;
+        let vertices: Vec<_> = cells
+            .flat_map(|cell| {
+                let [x, y] =
+                    [cell % COLUMNS, cell / COLUMNS].map(|at| (at * (CELL + 2) + 1) as f32);
+                let [right, bottom] = [x, y].map(|edge| edge + CELL as f32);
+                [[x, y], [right, y], [right, bottom], [x, bottom]]
+            })
+            .map(|uv| UiRenderVertex {
+                position: uv,
+                uv,
+                ..template
+            })
+            .collect();
+        let indices: Vec<_> = (0..quads)
+            .flat_map(|quad| [0, 1, 2, 0, 2, 3].map(|corner| quad * 4 + corner))
+            .collect();
+        let scissor = UiScissor::new(0, 0, 256, 256);
+        UiRenderInput {
+            vertices: vertices.into(),
+            indices: indices.into(),
+            batches: [UiRenderBatch::new(
+                SHEET_PAGE as u32,
+                scissor,
+                0,
+                quads * 6,
+                0,
+            )]
+            .into(),
+            textures: Arc::clone(&textures),
+            ..outline.clone()
+        }
+    };
+    let mut gpu = UiGpuTextures::default();
+    let mut draw = |input: &UiRenderInput| {
+        gpu.prepare(&input.textures, &device, &queue, None, Duration::ZERO)
+            .unwrap();
+        gpu.prepare_fonts(input, &device, &queue, None, Duration::ZERO)
+            .unwrap();
+        gpu.fonts.commit_vertices();
+        (gpu.fonts.dropped_glyphs(), gpu.residency_generation)
+    };
+    // One atlas holds nine of these icons.
+    let crowded = frame(0..10);
+    let (dropped, first) = draw(&crowded);
+    assert_eq!(dropped, 1);
+    assert_eq!(draw(&crowded), (1, first), "the same glyph stays out");
+    let (dropped, recovered) = draw(&frame(1..10));
+    assert_eq!(dropped, 0);
+    assert_ne!(recovered, first, "the left-out glyph now draws");
+    assert_eq!(draw(&frame(1..10)), (0, recovered));
+}

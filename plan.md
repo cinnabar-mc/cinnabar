@@ -1586,8 +1586,9 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Server glyphs keep their source pixels in up to two pages of 4096² and upload each glyph when a
   frame draws it, into two atlases of at most 1024² that evict the least recently drawn rows. A
   frame needing more glyphs than those atlases hold leaves some out; cells past the two source
-  pages, or over 1022 pixels, are also left out. Both cases are logged and remain incomplete
-  parity, as do the 16 MiB file and 64 MiB per-face source caps. Decoding every sheet still holds
+  pages, or over 1022 pixels, are also left out. Each bitmap font keeps at most 64 MiB of cropped
+  RGBA pixels (16 Mi texels, or 256 full 256-pixel cells) and loses every later cell. These cases
+  are logged and remain incomplete parity, as does the 16 MiB file cap. Decoding every sheet holds
   the join. Compiled test results, frame captures, phone and browser memory, and a matched native
   width and placement comparison remain unverified.
   Unmapped cursor-following buttons pass held-stack presses through to inventory and

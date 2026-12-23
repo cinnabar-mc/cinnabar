@@ -46,6 +46,10 @@ struct SheetCells<'a> {
     cropped: HashMap<(String, SheetKind), Option<Rc<[CellGlyph]>>>,
     /// Pixel bytes `cropped` may still retain; sheets beyond it decode again on reuse.
     budget: usize,
+    /// Cropped pixel bytes one bitmap face may draw.
+    face_limit: usize,
+    /// Bitmap faces that lost their remaining cells to a limit.
+    truncated: usize,
 }
 
 impl<'a> SheetCells<'a> {
@@ -54,6 +58,8 @@ impl<'a> SheetCells<'a> {
             view,
             cropped: HashMap::new(),
             budget: assets::MAX_FONT_SOURCE_BYTES as usize,
+            face_limit: assets::MAX_FONT_SOURCE_BYTES as usize,
+            truncated: 0,
         }
     }
 
@@ -101,6 +107,13 @@ fn compile_faces(view: &LayeredPackView) -> Option<Faces> {
         bitmap(sheets, None, Some(DEFAULT_UNICODE_PREFIX)),
     );
     metadata::apply(sheets, &cells, &mut named);
+    if sheets.truncated > 0 {
+        bevy::log::warn!(
+            fonts = sheets.truncated,
+            limit_bytes = sheets.face_limit,
+            "server fonts lost glyphs past the per-font pixel limit"
+        );
+    }
     let builtin = builtin_emoticon_cells();
     let cells = match named.remove("default") {
         Some(resolved) => with_missing_emoticons(resolved, &cells, &builtin),
@@ -176,7 +189,8 @@ fn bitmap(
                         blank_space(&mut cell);
                     }
                     bytes += cell.rgba8.len();
-                    if cells.len() >= MAX_CELLS || bytes > assets::MAX_FONT_SOURCE_BYTES as usize {
+                    if cells.len() >= MAX_CELLS || bytes > sheets.face_limit {
+                        sheets.truncated += 1;
                         return cells;
                     }
                     cells.push(cell);

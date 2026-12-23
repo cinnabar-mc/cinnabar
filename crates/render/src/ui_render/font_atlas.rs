@@ -82,8 +82,13 @@ impl super::textures::UiGpuTextures {
                 bytes: failed_bytes,
             });
         }
+        result?;
+        if self.fonts.dropped_changed() {
+            // Damage compares source vertices, which hide a glyph gaining or losing its slot.
+            self.residency_generation = self.residency_generation.wrapping_add(1);
+        }
         warn_dropped_glyphs(self.fonts.dropped_glyphs());
-        result
+        Ok(())
     }
 }
 

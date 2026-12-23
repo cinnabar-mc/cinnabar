@@ -477,3 +477,29 @@ fn compiled_faces_are_packed_for_the_session() {
     let [left, top, right, bottom] = glyph.metrics.uv;
     assert_eq!([right - left, bottom - top], [64, 64]);
 }
+
+/// A font past its pixel limit keeps the cells before it and is counted for the warning.
+#[test]
+fn a_font_past_its_pixel_limit_is_counted() {
+    let view = view(vec![archive(
+        1,
+        &[
+            ("font/custom_E1.png", sheet_png(8, 2)),
+            ("font/custom_E2.png", sheet_png(8, 2)),
+        ],
+    )]);
+    let mut sheets = super::SheetCells::new(&view);
+    let mut compile = |limit| {
+        sheets.face_limit = limit;
+        let cells = super::bitmap(&mut sheets, None, Some("font/custom_"));
+        let drawn: Vec<_> = cells
+            .iter()
+            .filter(|cell| cell.size != [0, 0])
+            .map(|cell| cell.codepoint)
+            .collect();
+        (drawn, sheets.truncated)
+    };
+    let both = 2 * 8 * 8 * 4;
+    assert_eq!(compile(both), (vec!['\u{e102}', '\u{e202}'], 0));
+    assert_eq!(compile(both - 1), (vec!['\u{e102}'], 1));
+}

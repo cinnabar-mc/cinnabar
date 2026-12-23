@@ -188,7 +188,7 @@ impl FontAtlas {
     /// Resolves every sorted, unique request before any texture write or draw can occur.
     /// Placements stay unchanged when it returns false.
     pub fn prepare(&mut self, requested: &[FontRect]) -> bool {
-        let fits = self.resolve(requested) == 0;
+        let fits = self.resolve(requested, false) == 0;
         if fits {
             self.commit();
         }
@@ -196,15 +196,17 @@ impl FontAtlas {
     }
 
     /// Places the unique requests that fit, in order, and returns how many did not. Resident
-    /// glyphs win, so repeating an overfull frame leaves out the same ones.
+    /// glyphs win unless repacking the page draws more, so repeating an overfull frame leaves
+    /// out the same ones.
     pub fn prepare_available(&mut self, requested: &[FontRect]) -> usize {
-        let missed = self.resolve(requested);
+        let missed = self.resolve(requested, true);
         self.commit();
         missed
     }
 
-    /// Plans the frame's missing glyphs, returning how many have no room.
-    fn resolve(&mut self, requested: &[FontRect]) -> usize {
+    /// Plans the frame's missing glyphs, returning how many have no room. Only a `partial`
+    /// frame may adopt a repack that still misses some.
+    fn resolve(&mut self, requested: &[FontRect], partial: bool) -> usize {
         self.uploads.clear();
         self.plan.placed.clear();
         self.repacked = false;
@@ -231,13 +233,19 @@ impl FontAtlas {
         if missed == 0 {
             return 0;
         }
+        // A tie keeps the placements, so a repeated frame neither moves nor uploads a glyph.
+        let limit = if partial { missed } else { 1 };
         self.repack.restart(&[], 0);
-        self.repacked = requested
+        // Partial frames fill every shelf's gaps, or the next frame would find room in them.
+        let repack_missed = requested
             .iter()
-            .all(|&rect| self.repack.place(rect, self.side, self.frame, true));
+            .filter(|&&rect| !self.repack.place(rect, self.side, self.frame, !partial))
+            .take(limit)
+            .count();
+        self.repacked = repack_missed < limit;
         if self.repacked {
             std::mem::swap(&mut self.plan, &mut self.repack);
-            return 0;
+            return repack_missed;
         }
         missed
     }
@@ -438,5 +446,64 @@ mod tests {
             "strict pages still refuse the frame"
         );
         assert_eq!(requested.map(|rect| atlas.origin(rect)), drawn);
+    }
+
+    /// `count` distinct squares, on a source row no other `row` shares.
+    fn squares(side: u16, row: u16, count: u16) -> Vec<FontRect> {
+        (0..count)
+            .map(|index| {
+                let [x, y] = [index * (side + 2), row * 300];
+                [x, y, x + side, y + side]
+            })
+            .collect()
+    }
+
+    /// Prepares `frame`, expecting all but one glyph drawn and nothing to change on a repeat.
+    fn assert_one_left_out_and_stable(atlas: &mut FontAtlas, frame: &[FontRect]) {
+        let origins = |atlas: &FontAtlas| -> Vec<_> {
+            frame.iter().map(|&rect| atlas.origin(rect)).collect()
+        };
+        assert_eq!(atlas.prepare_available(frame), 1);
+        let drawn = origins(atlas);
+        assert_eq!(drawn.iter().flatten().count(), frame.len() - 1);
+        for _ in 0..3 {
+            assert_eq!(atlas.prepare_available(frame), 1);
+            assert!(atlas.uploads().is_empty());
+            assert_eq!(origins(atlas), drawn);
+        }
+    }
+
+    /// Idle shelves too short for the new icons must not keep the page from them.
+    #[test]
+    fn an_overfull_frame_replaces_idle_short_shelves() {
+        let mut atlas = FontAtlas::default();
+        let small: Vec<_> = (0..15).flat_map(|row| squares(64, row, 15)).collect();
+        assert_eq!(atlas.prepare_available(&small), 0);
+        let icons = squares(256, 20, 10);
+        assert_one_left_out_and_stable(&mut atlas, &icons);
+        assert!(small.iter().all(|&rect| atlas.origin(rect).is_none()));
+    }
+
+    /// Text still drawn beside old icons must not hold their whole shelf.
+    #[test]
+    fn an_overfull_frame_moves_text_off_a_tall_shelf() {
+        let mut atlas = FontAtlas::default();
+        let text = squares(16, 0, 60);
+        let first = [squares(256, 1, 3), text.clone()].concat();
+        assert_eq!(atlas.prepare_available(&first), 0);
+        let second = [squares(256, 2, 10), text].concat();
+        assert_one_left_out_and_stable(&mut atlas, &second);
+    }
+
+    /// Outline text may repack only when the whole frame then fits.
+    #[test]
+    fn a_strict_frame_never_adopts_a_partial_repack() {
+        let mut atlas = FontAtlas::default();
+        let small: Vec<_> = (0..15).flat_map(|row| squares(64, row, 15)).collect();
+        assert!(atlas.prepare(&small));
+        let icons = squares(256, 20, 10);
+        assert!(!atlas.prepare(&icons));
+        assert!(small.iter().all(|&rect| atlas.origin(rect).is_some()));
+        assert!(atlas.prepare(&icons[..9]));
     }
 }

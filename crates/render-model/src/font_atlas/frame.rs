@@ -29,7 +29,11 @@ pub struct FontAtlasFrame {
     pub vertices: Vec<FontAtlasVertex>,
     pub previous_vertices: Vec<FontAtlasVertex>,
     scratch: Vec<u8>,
-    dropped: usize,
+    /// The page and rectangle of each glyph the last accepted frame left out.
+    dropped: Vec<(usize, FontRect)>,
+    /// The same for the frame being prepared.
+    next_dropped: Vec<(usize, FontRect)>,
+    dropped_changed: bool,
 }
 
 impl FontAtlasFrame {
@@ -40,9 +44,15 @@ impl FontAtlasFrame {
         }
     }
 
-    /// Glyphs the last prepared frame left out because their glyph-sheet page was full.
+    /// Glyphs the last accepted frame left out because their glyph-sheet page was full.
     pub fn dropped_glyphs(&self) -> usize {
-        self.dropped
+        self.dropped.len()
+    }
+
+    /// Whether the last accepted frame left out other glyphs than the one before it, so an
+    /// unchanged quad may have appeared or vanished.
+    pub fn dropped_changed(&self) -> bool {
+        self.dropped_changed
     }
 
     /// Drops every page's placements after a failed upload or a rejected frame.
@@ -58,9 +68,13 @@ impl FontAtlasFrame {
         input: &UiRenderInput,
         write: impl FnMut(usize, [u32; 2], [u32; 2], &[u8]),
     ) -> Result<(), UiRenderRejectReason> {
+        self.dropped_changed = false;
         let result = self.prepare_inner(input, write);
         if result.is_err() {
             self.clear();
+        } else {
+            self.dropped_changed = self.dropped != self.next_dropped;
+            std::mem::swap(&mut self.dropped, &mut self.next_dropped);
         }
         result
     }
@@ -71,7 +85,7 @@ impl FontAtlasFrame {
         input: &UiRenderInput,
         mut write: impl FnMut(usize, [u32; 2], [u32; 2], &[u8]),
     ) -> Result<(), UiRenderRejectReason> {
-        self.dropped = 0;
+        self.next_dropped.clear();
         self.pages
             .resize_with(input.textures.pages().len(), Page::default);
         for (page, source) in self.pages.iter_mut().zip(input.textures.pages()) {
@@ -103,13 +117,22 @@ impl FontAtlasFrame {
                 page.requests.push(rect);
             }
         }
-        for (page, source) in self.pages.iter_mut().zip(input.textures.pages()) {
+        let sources = input.textures.pages();
+        for (index, (page, source)) in self.pages.iter_mut().zip(sources).enumerate() {
             if source.is_glyph_sheet() {
                 // Tallest first wastes the least room when a frame nearly fills the page.
                 page.requests
                     .sort_unstable_by_key(|rect| (Reverse(rect[3] - rect[1]), *rect));
                 page.requests.dedup();
-                self.dropped += page.atlas.prepare_available(&page.requests);
+                if page.atlas.prepare_available(&page.requests) > 0 {
+                    let missing = |rect: &&FontRect| page.atlas.origin(**rect).is_none();
+                    self.next_dropped.extend(
+                        page.requests
+                            .iter()
+                            .filter(missing)
+                            .map(|&rect| (index, rect)),
+                    );
+                }
                 continue;
             }
             page.requests.sort_unstable();
