@@ -45,7 +45,7 @@ pub(super) fn recipe_entries(
                 registry: items.authority.map(|authority| {
                     std::sync::Arc::clone(authority.item_presentation_generation())
                 }),
-                catalog: presentation.icon_catalog.clone(),
+                catalog: presentation.images.icon_catalog.clone(),
                 session_icons: presentation.session_icon_generation(),
                 dials: presentation.dial_frames(),
             };

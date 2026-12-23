@@ -246,9 +246,9 @@ impl UiPresentationRuntime {
     /// Captures stable atlas addresses without preparing any item geometry.
     pub fn gui_model_preparation(&self) -> GuiModelPreparation {
         GuiModelPreparation {
-            icons: self.icon_catalog.clone(),
-            icon_refs: self.icon_refs.clone(),
-            first: (self.textures.dynamic_start() + MODEL_PAGE) as u16,
+            icons: self.images.icon_catalog.clone(),
+            icon_refs: self.images.icon_refs.clone(),
+            first: (self.images.textures.dynamic_start() + MODEL_PAGE) as u16,
             shield: self.item_icon(assets::gui_item::SHIELD_IDENTIFIER, 0),
         }
     }
@@ -262,7 +262,7 @@ impl UiPresentationRuntime {
         let prepared = self.gui_model_preparation().prepare(
             world,
             entities,
-            self.equipment_catalog.as_deref(),
+            self.preview.equipment_catalog.as_deref(),
         )?;
         self.install_gui_model_sources(prepared);
         Ok(())
@@ -313,7 +313,7 @@ impl UiPresentationRuntime {
         let page = UiTexturePage::owned([side as u32; 2], Arc::from(skin)).ok()?;
         let identity = page.identity();
         self.gui_models.skin = Some(page);
-        self.preview_dirty = true;
+        self.preview.preview_dirty = true;
         Some(identity)
     }
 
@@ -384,7 +384,7 @@ impl UiPresentationRuntime {
                     .sources
                     .models
                     .get(key)
-                    .or_else(|| self.session_icons.models.get(key))
+                    .or_else(|| self.images.session_icons.models.get(key))
             },
             |mesh, color, glint| modulated_meshes.get(mesh, color, glint),
         );
@@ -393,13 +393,13 @@ impl UiPresentationRuntime {
             .apply(nodes, &mut modulated_meshes);
         modulated_meshes.retain_drawn();
         drop(modulated_meshes);
-        if let Some(key) = self.player_preview_icon.map(icon_key) {
-            let shared_hud = self.player_preview_view == player_preview::PreviewView::Hud
-                && self.hud_preview_view == player_preview::PreviewView::Hud;
+        if let Some(key) = self.preview.player_preview_icon.map(icon_key) {
+            let shared_hud = self.preview.player_preview_view == player_preview::PreviewView::Hud
+                && self.preview.hud_preview_view == player_preview::PreviewView::Hud;
             // Screens draw over the HUD, so their doll is admitted first.
             for (in_hud, view) in [
-                (false, self.player_preview_view),
-                (true, self.hud_preview_view),
+                (false, self.preview.player_preview_view),
+                (true, self.preview.hud_preview_view),
             ] {
                 if shared_hud && !in_hud {
                     continue;
@@ -683,7 +683,7 @@ impl UiPresentationRuntime {
         &self,
         held: [Option<player_preview::PreviewHeldModel>; 2],
     ) -> Option<Arc<UiMesh>> {
-        let view = self.player_preview_view;
+        let view = self.preview.player_preview_view;
         self.project_gui_player_mesh(&self.gui_player_sources(view)?, held, view)
     }
 
@@ -696,12 +696,12 @@ impl UiPresentationRuntime {
         let [width, height] = skin.dimensions();
         let skin = IconRef {
             color_mask: None,
-            page: (self.textures.dynamic_start() + SKIN_PAGE) as u16,
+            page: (self.images.textures.dynamic_start() + SKIN_PAGE) as u16,
             uv: [0, 0, width.try_into().ok()?, height.try_into().ok()?],
             glint: false,
         };
         let armor = std::array::from_fn(|slot| {
-            let texture = self.player_preview_gear.armor[slot].as_ref()?;
+            let texture = self.preview.player_preview_gear.armor[slot].as_ref()?;
             self.gui_models
                 .trim_icons
                 .region(texture)
@@ -710,13 +710,14 @@ impl UiPresentationRuntime {
                     let key = atlas::key([texture.width, texture.height], &texture.rgba);
                     self.gui_models.sources.textures.get(&key).copied()
                 })
-                .map(|icon| icon.with_glint(self.player_preview_gear.armor_glint[slot]))
+                .map(|icon| icon.with_glint(self.preview.player_preview_gear.armor_glint[slot]))
         });
         let unposed = [None; 6];
         // Only the HUD doll draws the live actor; other renderers pose the menu model.
         let live =
             (view == player_preview::PreviewView::Hud).then_some(&self.gui_models.live_player);
         let body = self
+            .preview
             .menu_preview_model
             .vertices
             .as_deref()
@@ -729,37 +730,42 @@ impl UiPresentationRuntime {
                     .filter(|(vertices, _)| !vertices.is_empty())
             })
             .or(body);
-        let cape = self.menu_preview_model.cape_key.as_deref().and_then(|key| {
-            if self.gui_models.wearing_elytra {
-                return None;
-            }
-            let vertices = if let Some(_live) = live {
-                #[cfg(not(test))]
-                {
+        let cape = self
+            .preview
+            .menu_preview_model
+            .cape_key
+            .as_deref()
+            .and_then(|key| {
+                if self.gui_models.wearing_elytra {
                     return None;
                 }
-                #[cfg(test)]
-                {
-                    let vertices = _live.cape_vertices.as_slice();
-                    if vertices.is_empty() {
+                let vertices = if let Some(_live) = live {
+                    #[cfg(not(test))]
+                    {
                         return None;
                     }
-                    vertices
-                }
-            } else {
-                player_preview::cape::rest_vertices()
-            };
-            self.menu_artwork_icon(key).map(|icon| (vertices, icon))
-        });
+                    #[cfg(test)]
+                    {
+                        let vertices = _live.cape_vertices.as_slice();
+                        if vertices.is_empty() {
+                            return None;
+                        }
+                        vertices
+                    }
+                } else {
+                    player_preview::cape::rest_vertices()
+                };
+                self.menu_artwork_icon(key).map(|icon| (vertices, icon))
+            });
         let mut sources = player_preview::geometry::MeshSources::new(
             body,
             skin,
-            &self.player_preview_gear,
+            &self.preview.player_preview_gear,
             armor,
             self.gui_fire_frame(view),
             cape,
         );
-        for &hat in &self.menu_preview_model.cosmetics {
+        for &hat in &self.preview.menu_preview_model.cosmetics {
             if render_model::hats::rig(hat).is_ground_effect() {
                 continue;
             }
@@ -781,7 +787,7 @@ impl UiPresentationRuntime {
             sources = sources.with_attachment(vertices, icon);
         }
         // Particles follow the view they were last placed for.
-        if view == self.player_preview_view {
+        if view == self.preview.player_preview_view {
             sources = sources.with_particles(self.gui_models.particles.mesh.as_deref());
         }
         Some(sources)
@@ -796,9 +802,9 @@ impl UiPresentationRuntime {
     ) -> Option<Arc<UiMesh>> {
         player_preview::geometry::mesh_from_sources(
             sources,
-            self.player_preview_pose.unwrap_or_default(),
+            self.preview.player_preview_pose.unwrap_or_default(),
             view,
-            self.player_preview_bob,
+            self.preview.player_preview_bob,
             held.each_ref().map(Option::as_ref),
             true, // Current desktop default is the native Fancy material group.
             if view == player_preview::PreviewView::Hud {

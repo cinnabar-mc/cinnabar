@@ -124,7 +124,7 @@ fn the_connecting_loader_animates_over_its_cached_layout() {
         .iter()
         .find(|(_, sprite)| *sprite != first_sprite)
         .expect("installed loading animation has distinct frames");
-    let page = presentation.textures.dynamic_start() as u16;
+    let page = presentation.images.textures.dynamic_start() as u16;
     presentation.enable_oreui_originals(images).unwrap();
     let mut view = launcher::menu::MenuView::new(true, "Test".into());
     view.connecting = true;
@@ -279,7 +279,7 @@ fn the_server_list_scrolls_under_the_wheel() {
         let input = presentation
             .build(&player_runtime, &runtime, millis, [1280, 720], dpi)
             .unwrap();
-        (presentation.menu_hit_targets.clone(), input)
+        (presentation.menu.menu_hit_targets.clone(), input)
     };
     let row = |hits: &[(MenuAction, ui::UiRect)], index| {
         hits.iter()

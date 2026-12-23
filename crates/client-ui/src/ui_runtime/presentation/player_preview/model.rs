@@ -71,15 +71,16 @@ impl super::UiPresentationRuntime {
     /// Updates headwear without reloading skin geometry or regenerating skin textures.
     /// Whether the cosmetics changed.
     pub fn set_preview_cosmetics(&mut self, items: &[cosmetics::Item]) -> bool {
-        if self.menu_preview_model.cosmetics == items {
+        if self.preview.menu_preview_model.cosmetics == items {
             return false;
         }
-        self.menu_preview_model.cosmetics = items.to_vec();
+        self.preview.menu_preview_model.cosmetics = items.to_vec();
         let mut bounds = self
+            .preview
             .menu_preview_model
             .body_bounds
             .unwrap_or_else(super::fitting::standard);
-        if self.menu_preview_model.cape.is_some() {
+        if self.preview.menu_preview_model.cape.is_some() {
             bounds = bounds.with_static_geometry(super::cape::rest_vertices());
         }
         for &hat in items {
@@ -88,9 +89,9 @@ impl super::UiPresentationRuntime {
             }
             bounds = bounds.with_static_geometry(&render_model::hats::rig(hat).rest_vertices);
         }
-        self.menu_preview_model.bounds = Some(bounds);
-        self.last_frame = None;
-        self.player_preview_source_hash = None;
+        self.preview.menu_preview_model.bounds = Some(bounds);
+        self.publication.last_frame = None;
+        self.preview.player_preview_source_hash = None;
         self.sync_equipped_cosmetic_artwork();
         true
     }
@@ -99,17 +100,18 @@ impl super::UiPresentationRuntime {
     /// the model already shows `skin` with no other preparation pending.
     pub fn menu_preview_skin_shown(&self, skin: &render_api::StandardSkin) -> bool {
         let cape = skin.cape.as_ref().filter(|cape| cape.is_valid());
-        self.menu_preview_model
+        self.preview
+            .menu_preview_model
             .pending
             .as_ref()
             .is_none_or(|pending| same_source(pending.source.as_ref(), skin.geometry.as_ref()))
-            && self.menu_preview_model.body_matches(skin)
-            && super::cape::same(self.menu_preview_model.cape.as_ref(), cape)
+            && self.preview.menu_preview_model.body_matches(skin)
+            && super::cape::same(self.preview.menu_preview_model.cape.as_ref(), cape)
     }
 
     /// Publishes a worker-built model, retaining the previous preview while a changed source prepares.
     pub fn set_menu_preview_skin(&mut self, skin: &render_api::StandardSkin) -> bool {
-        if let Some(pending) = &self.menu_preview_model.pending
+        if let Some(pending) = &self.preview.menu_preview_model.pending
             && !same_source(pending.source.as_ref(), skin.geometry.as_ref())
         {
             pending
@@ -117,18 +119,18 @@ impl super::UiPresentationRuntime {
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
         let cape = skin.cape.as_ref().filter(|cape| cape.is_valid());
-        let body_matches = self.menu_preview_model.body_matches(skin);
-        let cape_matches = super::cape::same(self.menu_preview_model.cape.as_ref(), cape);
+        let body_matches = self.preview.menu_preview_model.body_matches(skin);
+        let cape_matches = super::cape::same(self.preview.menu_preview_model.cape.as_ref(), cape);
         if body_matches && cape_matches {
             return true;
         }
         let (vertices, mut bounds) = if body_matches {
             (
-                self.menu_preview_model.vertices.clone(),
-                self.menu_preview_model.body_bounds,
+                self.preview.menu_preview_model.vertices.clone(),
+                self.preview.menu_preview_model.body_bounds,
             )
         } else {
-            let Some(prepared) = self.menu_preview_model.prepare(skin) else {
+            let Some(prepared) = self.preview.menu_preview_model.prepare(skin) else {
                 return false;
             };
             (Some(prepared.vertices), prepared.bounds)
@@ -141,7 +143,7 @@ impl super::UiPresentationRuntime {
                     .with_static_geometry(super::cape::rest_vertices()),
             );
         }
-        for &hat in &self.menu_preview_model.cosmetics {
+        for &hat in &self.preview.menu_preview_model.cosmetics {
             if render_model::hats::rig(hat).is_ground_effect() {
                 continue;
             }
@@ -151,11 +153,11 @@ impl super::UiPresentationRuntime {
                     .with_static_geometry(&render_model::hats::rig(hat).rest_vertices),
             );
         }
-        self.menu_preview_model = MenuPreviewModel {
-            cosmetics: self.menu_preview_model.cosmetics.clone(),
+        self.preview.menu_preview_model = MenuPreviewModel {
+            cosmetics: self.preview.menu_preview_model.cosmetics.clone(),
             source: skin.geometry.clone(),
             cape_key: if cape_matches {
-                self.menu_preview_model.cape_key.clone()
+                self.preview.menu_preview_model.cape_key.clone()
             } else {
                 cape.map(super::super::menu_artwork::cape_texture_key)
             },
@@ -163,12 +165,12 @@ impl super::UiPresentationRuntime {
             bounds,
             body_bounds,
             vertices,
-            pending: self.menu_preview_model.pending.take(),
+            pending: self.preview.menu_preview_model.pending.take(),
             completed: None,
             rejected: None,
         };
-        self.player_preview_source_hash = None;
-        self.last_frame = None;
+        self.preview.player_preview_source_hash = None;
+        self.publication.last_frame = None;
         true
     }
 }
@@ -332,11 +334,12 @@ mod tests {
     fn select(runtime: &mut super::super::UiPresentationRuntime, skin: &render_api::StandardSkin) {
         while !runtime.set_menu_preview_skin(skin) {
             let pending = runtime
+                .preview
                 .menu_preview_model
                 .pending
                 .take()
                 .expect("model worker");
-            runtime.menu_preview_model.completed = pending.receiver.recv().unwrap();
+            runtime.preview.menu_preview_model.completed = pending.receiver.recv().unwrap();
             assert!(runtime.set_menu_preview_skin(skin));
         }
     }
@@ -349,24 +352,39 @@ mod tests {
         let before = BUILT_ON_THIS_THREAD.with(std::cell::Cell::get);
         let wide = skin(4.0);
         select(&mut runtime, &wide);
-        let previous = runtime.menu_preview_model.vertices.clone().unwrap();
+        let previous = runtime.preview.menu_preview_model.vertices.clone().unwrap();
         let slim = skin(3.0);
         assert!(!runtime.set_menu_preview_skin(&slim));
         assert!(Arc::ptr_eq(
             &previous,
-            runtime.menu_preview_model.vertices.as_ref().unwrap()
+            runtime
+                .preview
+                .menu_preview_model
+                .vertices
+                .as_ref()
+                .unwrap()
         ));
         select(&mut runtime, &slim);
         assert!(!Arc::ptr_eq(
             &previous,
-            runtime.menu_preview_model.vertices.as_ref().unwrap()
+            runtime
+                .preview
+                .menu_preview_model
+                .vertices
+                .as_ref()
+                .unwrap()
         ));
         assert_eq!(BUILT_ON_THIS_THREAD.with(std::cell::Cell::get), before);
-        let ready = runtime.menu_preview_model.vertices.clone().unwrap();
+        let ready = runtime.preview.menu_preview_model.vertices.clone().unwrap();
         select(&mut runtime, &slim);
         assert!(Arc::ptr_eq(
             &ready,
-            runtime.menu_preview_model.vertices.as_ref().unwrap()
+            runtime
+                .preview
+                .menu_preview_model
+                .vertices
+                .as_ref()
+                .unwrap()
         ));
     }
 
@@ -377,7 +395,7 @@ mod tests {
                 .unwrap();
         let initial = skin(4.0);
         select(&mut runtime, &initial);
-        let previous = runtime.menu_preview_model.vertices.clone().unwrap();
+        let previous = runtime.preview.menu_preview_model.vertices.clone().unwrap();
         let obsolete = skin(3.0);
         let latest = skin(2.0);
         assert!(!runtime.set_menu_preview_skin(&obsolete));
@@ -386,13 +404,18 @@ mod tests {
             if !ready {
                 assert!(Arc::ptr_eq(
                     &previous,
-                    runtime.menu_preview_model.vertices.as_ref().unwrap()
+                    runtime
+                        .preview
+                        .menu_preview_model
+                        .vertices
+                        .as_ref()
+                        .unwrap()
                 ));
             }
             ready
         });
         assert_eq!(
-            runtime.menu_preview_model.vertices.as_deref(),
+            runtime.preview.menu_preview_model.vertices.as_deref(),
             model_vertices(&latest).as_deref()
         );
     }
@@ -406,6 +429,7 @@ mod tests {
         select(&mut runtime, &displayed);
         assert!(!runtime.set_menu_preview_skin(&skin(3.0)));
         let cancelled = runtime
+            .preview
             .menu_preview_model
             .pending
             .as_ref()
@@ -457,7 +481,7 @@ mod tests {
                 .expect("diagnostic presentation");
         let mut skin = skin(4.0);
         select(&mut runtime, &skin);
-        let body = runtime.menu_preview_model.vertices.clone().unwrap();
+        let body = runtime.preview.menu_preview_model.vertices.clone().unwrap();
         skin.cape = Some(render_api::CapeImage {
             width: 64,
             height: 32,
@@ -466,19 +490,29 @@ mod tests {
         select(&mut runtime, &skin);
         assert!(Arc::ptr_eq(
             &body,
-            runtime.menu_preview_model.vertices.as_ref().unwrap()
+            runtime
+                .preview
+                .menu_preview_model
+                .vertices
+                .as_ref()
+                .unwrap()
         ));
-        assert!(runtime.menu_preview_model.cape_key.is_some());
-        runtime.player_preview_source_hash = Some([17; 32]);
+        assert!(runtime.preview.menu_preview_model.cape_key.is_some());
+        runtime.preview.player_preview_source_hash = Some([17; 32]);
         select(&mut runtime, &skin.clone());
-        assert_eq!(runtime.player_preview_source_hash, Some([17; 32]));
+        assert_eq!(runtime.preview.player_preview_source_hash, Some([17; 32]));
         skin.cape = None;
         select(&mut runtime, &skin);
-        assert!(runtime.menu_preview_model.cape.is_none());
-        assert!(runtime.menu_preview_model.cape_key.is_none());
+        assert!(runtime.preview.menu_preview_model.cape.is_none());
+        assert!(runtime.preview.menu_preview_model.cape_key.is_none());
         assert!(Arc::ptr_eq(
             &body,
-            runtime.menu_preview_model.vertices.as_ref().unwrap()
+            runtime
+                .preview
+                .menu_preview_model
+                .vertices
+                .as_ref()
+                .unwrap()
         ));
     }
 
@@ -528,6 +562,7 @@ mod ground_tests {
         runtime.set_preview_cosmetics(&[render_model::hats::fixture::ground_effect()]);
         assert_eq!(
             runtime
+                .preview
                 .menu_preview_model
                 .bounds
                 .unwrap()

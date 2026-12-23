@@ -96,26 +96,26 @@ fn unchanged_frames_skip_tree_layout_and_draw_list() {
         .build(&player_runtime, &runtime, 100, [1280, 720], dpi)
         .unwrap();
     assert!(!first.vertices.is_empty(), "the inventory must draw");
-    let builds = presentation.tree_builds;
+    let builds = presentation.publication.tree_builds;
     for now in 101..120 {
         let again = presentation
             .build(&player_runtime, &runtime, now, [1280, 720], dpi)
             .unwrap();
         assert_eq!(again, first);
     }
-    assert_eq!(presentation.tree_builds, builds);
+    assert_eq!(presentation.publication.tree_builds, builds);
     runtime.toggle_inventory(&mut player_runtime, None);
     let closed = presentation
         .build(&player_runtime, &runtime, 120, [1280, 720], dpi)
         .unwrap();
     assert_ne!(closed.vertices, first.vertices);
-    assert_eq!(presentation.tree_builds, builds + 1);
+    assert_eq!(presentation.publication.tree_builds, builds + 1);
     runtime.toggle_inventory(&mut player_runtime, None);
     let resized = presentation
         .build(&player_runtime, &runtime, 121, [1920, 1080], dpi)
         .unwrap();
     assert_eq!(resized.viewport_size, [1920, 1080]);
-    assert_eq!(presentation.tree_builds, builds + 2);
+    assert_eq!(presentation.publication.tree_builds, builds + 2);
 }
 
 #[test]

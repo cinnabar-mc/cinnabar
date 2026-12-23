@@ -89,22 +89,22 @@ struct LaidOverlay {
 
 impl UiPresentationRuntime {
     pub fn set_debug_lines(&mut self, lines: Option<DebugLines>) {
-        if self.debug_lines != lines {
-            self.debug_lines = lines;
+        if self.debug.debug_lines != lines {
+            self.debug.debug_lines = lines;
         }
     }
 
     /// Borrows the current diagnostic publication without copying its strings.
     pub fn debug_lines(&self) -> Option<&DebugLines> {
-        self.debug_lines.as_ref()
+        self.debug.debug_lines.as_ref()
     }
 
     /// Publishes changed diagnostics and returns the preceding buffers to the caller.
     pub fn swap_debug_lines(&mut self, lines: &mut Option<DebugLines>) -> bool {
-        if self.debug_lines == *lines {
+        if self.debug.debug_lines == *lines {
             return false;
         }
-        std::mem::swap(&mut self.debug_lines, lines);
+        std::mem::swap(&mut self.debug.debug_lines, lines);
         true
     }
 }

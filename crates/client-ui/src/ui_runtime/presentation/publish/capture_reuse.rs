@@ -57,11 +57,12 @@ impl Key {
             sleeping: world
                 .and_then(|world| world.local_player().actor())
                 .is_some_and(|actor| actor.is_sleeping()),
-            hand_pitch: (first_person && !presentation.hud_frame.hand_rig_active)
+            hand_pitch: (first_person && !presentation.hud.hud_frame.hand_rig_active)
                 .then(|| local_pitch(world)),
             registry: world.map(|world| Arc::clone(world.item_presentation_generation())),
-            textures: Arc::clone(&presentation.textures),
+            textures: Arc::clone(&presentation.images.textures),
             icon_epoch: presentation
+                .hud
                 .inventory_cache
                 .as_ref()
                 .map_or(0, |cache| cache.icon_epoch()),
@@ -122,6 +123,7 @@ pub fn capture_hud_frame_if_changed(
         && !presentation.gui_models.shield_icons.dirty()
         && !presentation.gui_models.trim_icons.dirty();
     let last = presentation
+        .hud
         .inventory_cache
         .as_mut()
         .and_then(|cache| cache.hud_capture.take());
@@ -137,7 +139,7 @@ pub fn capture_hud_frame_if_changed(
             runtime.session_id(),
         );
         // Kept current while undrawn, so the frame that hands the hand to the HUD draws it.
-        presentation.hud_frame.viewmodel_pitch_degrees = local_pitch(world);
+        presentation.hud.hud_frame.viewmodel_pitch_degrees = local_pitch(world);
         #[cfg(debug_assertions)]
         {
             let fresh = capture_hud_frame(
@@ -155,7 +157,7 @@ pub fn capture_hud_frame_if_changed(
             );
         }
         let icons = last.icons;
-        if let Some(cache) = presentation.inventory_cache.as_mut() {
+        if let Some(cache) = presentation.hud.inventory_cache.as_mut() {
             cache.hud_capture = Some(last);
         }
         return HudCapture {
@@ -175,7 +177,7 @@ pub fn capture_hud_frame_if_changed(
     );
     #[cfg(test)]
     {
-        presentation.hud_captures += 1;
+        presentation.hud.hud_captures += 1;
     }
     // The key is taken after the capture, which may refresh the artwork sources it reads.
     let key = Key::of(
@@ -186,7 +188,7 @@ pub fn capture_hud_frame_if_changed(
         first_person,
         icon_frames,
     );
-    if let Some(cache) = presentation.inventory_cache.as_mut() {
+    if let Some(cache) = presentation.hud.inventory_cache.as_mut() {
         cache.hud_capture = Some(CaptureRecord {
             key,
             icons: capture.icons,

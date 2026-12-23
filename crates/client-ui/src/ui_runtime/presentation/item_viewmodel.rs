@@ -22,17 +22,22 @@ struct Vertex {
 
 impl super::UiPresentationRuntime {
     pub(super) fn set_item_viewmodels(&mut self, main: Option<IconRef>, offhand: Option<IconRef>) {
-        if self.held_viewmodel_source == main && self.offhand_viewmodel_source == offhand {
+        if self.hands.held_viewmodel_source == main
+            && self.hands.offhand_viewmodel_source == offhand
+        {
             return;
         }
-        self.held_viewmodel_source = main;
-        self.offhand_viewmodel_source = offhand;
-        self.preview_dirty = true;
+        self.hands.held_viewmodel_source = main;
+        self.hands.offhand_viewmodel_source = offhand;
+        self.preview.preview_dirty = true;
         self.rebuild_dynamic_textures();
     }
 
     pub(super) const fn item_viewmodel_icons(&self) -> (Option<IconRef>, Option<IconRef>) {
-        (self.held_viewmodel_icon, self.offhand_viewmodel_icon)
+        (
+            self.hands.held_viewmodel_icon,
+            self.hands.offhand_viewmodel_icon,
+        )
     }
 }
 

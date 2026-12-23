@@ -730,6 +730,7 @@ fn closing_a_prepared_inventory_stops_requesting_the_open_screens_art() {
             resolve,
         );
         presentation
+            .hud
             .inventory_cache
             .as_ref()
             .unwrap()

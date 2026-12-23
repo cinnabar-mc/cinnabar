@@ -23,7 +23,7 @@ fn world_entry_loading_leaves_the_menu_panorama_visible() {
             )
             .unwrap();
         assert!(
-            !presentation.last_frame.as_ref().unwrap().nodes.iter().any(|node| {
+            !presentation.publication.last_frame.as_ref().unwrap().nodes.iter().any(|node| {
                 node.bounds().width() >= 1280.0
                     && node.bounds().height() >= 720.0
                     && matches!(node.visual(), ui::UiVisual::Solid { color, .. } if color[3] == 255)
@@ -56,6 +56,7 @@ fn painted_sprite(presentation: &UiPresentationRuntime, wanted: &str) -> bool {
         return false;
     };
     presentation
+        .publication
         .last_frame
         .as_ref()
         .unwrap()
@@ -76,6 +77,7 @@ fn painted_text(presentation: &UiPresentationRuntime, wanted: &str) -> bool {
             .to_uppercase()
     };
     presentation
+        .publication
         .last_frame
         .as_ref()
         .unwrap()

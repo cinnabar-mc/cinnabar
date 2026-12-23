@@ -207,7 +207,7 @@ fn admitted_effects_publish_from_raw_messages() {
                 ui::DpiScale::new(1.0).unwrap(),
             )
             .unwrap();
-        let frame = presentation.last_frame.as_ref().unwrap();
+        let frame = presentation.publication.last_frame.as_ref().unwrap();
         assert!(!pack_harness::drawn_texts(&frame.nodes).contains(&trigger.to_owned()));
         let drawn = presentation
             .hud_draw_nodes()
@@ -429,9 +429,16 @@ fn assert_published_sheet_uv(
     expected: [u16; 4],
 ) {
     assert!(
-        presentation.last_frame.as_ref().unwrap().nodes.iter().any(
-            |node| matches!(node.visual(), ui::UiVisual::Sprite { uv, .. } if *uv == expected)
-        ),
+        presentation
+            .publication
+            .last_frame
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .any(
+                |node| matches!(node.visual(), ui::UiVisual::Sprite { uv, .. } if *uv == expected)
+            ),
         "authored sheet frame was not mapped to its atlas placement: {expected:?}"
     );
 }

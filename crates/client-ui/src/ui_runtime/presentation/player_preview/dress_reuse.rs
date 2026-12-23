@@ -72,12 +72,19 @@ impl Key {
             use_ticks: owner
                 .and_then(|(actor, rig)| actor.is_using_item().then_some(rig.hand[1].use_ticks)),
             registry: world.map(|world| Arc::clone(world.item_presentation_generation())),
-            equipment: presentation.equipment_catalog.clone(),
+            equipment: presentation.preview.equipment_catalog.clone(),
             pack: presentation.gui_models.pack_equipment.source.clone(),
-            selection: [false, true]
-                .map(|pack| presentation.preview_equipment_selection.entities(pack)),
-            textures: Arc::clone(&presentation.textures),
-            show_custom_item_models: presentation.player_preview_gear.show_custom_item_models,
+            selection: [false, true].map(|pack| {
+                presentation
+                    .preview
+                    .preview_equipment_selection
+                    .entities(pack)
+            }),
+            textures: Arc::clone(&presentation.images.textures),
+            show_custom_item_models: presentation
+                .preview
+                .player_preview_gear
+                .show_custom_item_models,
             models_enabled: presentation.gui_models.enabled,
         }
     }
@@ -185,7 +192,7 @@ impl UiPresentationRuntime {
         resolve: &impl Fn(&protocol::NetworkItemStack) -> Option<client_world::CanonicalItemStack>,
     ) -> bool {
         let ledger = runtime.inventory_ledger(player_runtime);
-        let base = self.equipment_catalog.as_deref();
+        let base = self.preview.equipment_catalog.as_deref();
         let pack = self.gui_models.pack_equipment.source.as_deref();
         (0..4)
             .map(|slot| ledger.target_stack(InventoryTarget::Armor(slot)))
@@ -198,7 +205,8 @@ impl UiPresentationRuntime {
             .flatten()
             .filter_map(|stack| resolve(stack)?.identifier)
             .any(|identifier| {
-                self.preview_equipment_selection
+                self.preview
+                    .preview_equipment_selection
                     .conditional(base, pack, &identifier)
             })
     }
@@ -267,7 +275,7 @@ impl UiPresentationRuntime {
     ) {
         let digest = |presentation: &Self| {
             super::super::gui_models::debug_digest(&(
-                &presentation.player_preview_gear,
+                &presentation.preview.player_preview_gear,
                 presentation.gui_models.wearing_elytra,
                 presentation.gui_models.live_equipment.input,
             ))

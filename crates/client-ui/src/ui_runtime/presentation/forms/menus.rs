@@ -47,27 +47,29 @@ impl UiPresentationRuntime {
         width: f32,
         height: f32,
     ) -> Result<Vec<(MenuAction, UiRect)>, UiPresentationError> {
-        self.menu_preview.begin_frame(
-            self.menu_view
+        self.preview.menu_preview.begin_frame(
+            self.menu
+                .menu_view
                 .as_ref()
                 .filter(|view| view.visible)
                 .map(|view| view.screen),
         );
         if self
+            .menu
             .menu_view
             .as_ref()
             .is_some_and(|view| view.popup_open())
         {
-            self.menu_preview.revoke_capture();
+            self.preview.menu_preview.revoke_capture();
         }
-        self.settings_slider_drag_targets.clear();
+        self.menu.settings_slider_drag_targets.clear();
         self.projections.menu_focus_context = None;
         self.projections.menu_focus.clear();
         self.projections.menu_focus_geometry.clear();
         self.projections.menu_focus_landmarks.clear();
         self.projections.oreui_slider_tracks.clear();
         self.projections.oreui_settings_input = false;
-        let Some(mut view) = self.menu_view.take() else {
+        let Some(mut view) = self.menu.menu_view.take() else {
             return Ok(Vec::new());
         };
         self.begin_menu_caret(Arc::make_mut(&mut view));
@@ -75,13 +77,14 @@ impl UiPresentationRuntime {
             Arc::make_mut(&mut view).death_reason = runtime.death_reason().to_owned();
         }
         let shown = view.as_ref();
-        self.menu_scrolls.begin_frame(format!(
+        self.menu.menu_scrolls.begin_frame(format!(
             "{:?}/{:?}/{:?}",
             shown.screen, shown.server_tab, shown.profile_tab
         ));
-        self.menu_scrolls
+        self.menu
+            .menu_scrolls
             .begin_page(shown.settings.section, oreui::SETTINGS_SIDEBAR_SCROLL_KEY);
-        self.menu_scrolls.clear_areas();
+        self.menu.menu_scrolls.clear_areas();
         let drawn = if shown.visible && shown.touch_editor_open {
             self.append_touch_editor(runtime, shown, nodes, next, metrics, [width, height])
                 .map(|()| Some(Vec::new()))
@@ -105,14 +108,14 @@ impl UiPresentationRuntime {
                     fallback.as_ref().unwrap_or(shown),
                     nodes,
                     next,
-                    &mut self.layouts,
-                    &self.font,
+                    &mut self.text.layouts,
+                    &self.text.font,
                     metrics,
-                    self.solid_texture_page,
+                    self.images.solid_texture_page,
                     width,
                     height,
                     self.safe_area,
-                    &mut self.menu_scrolls,
+                    &mut self.menu.menu_scrolls,
                     product_title.as_deref(),
                 )
                 .map(|hits| {
@@ -140,13 +143,13 @@ impl UiPresentationRuntime {
             }
         };
         if shown.popup_open() {
-            self.menu_preview.control = None;
-            self.menu_preview.revoke_capture();
+            self.preview.menu_preview.control = None;
+            self.preview.menu_preview.revoke_capture();
         }
         if result.is_ok() && shown.visible {
             self.projections.menu_focus_context = Some((shown.screen, shown.popup_open()));
         }
-        self.menu_view = Some(view);
+        self.menu.menu_view = Some(view);
         result
     }
 
@@ -177,7 +180,7 @@ impl UiPresentationRuntime {
             &view.feeds.home.persona_head,
         ]
         .into_iter()
-        .find_map(|path| self.menu_artwork.refs.get(path).copied());
+        .find_map(|path| self.menu.menu_artwork.refs.get(path).copied());
         if let Some(mut hits) = self.append_oreui_screen(
             view,
             nodes,
@@ -233,6 +236,7 @@ impl UiPresentationRuntime {
                 .map(|(_, key)| key.clone())
         };
         let scroll = self
+            .menu
             .menu_scrolls
             .offsets()
             .iter()
@@ -297,15 +301,15 @@ impl UiPresentationRuntime {
             }
             let art = engine::ScreenArt {
                 edit,
-                pointer: self.menu_preview.pointer.map(|point| {
+                pointer: self.preview.menu_preview.pointer.map(|point| {
                     let gui_pixel = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
                     [
                         (point.x() - self.safe_area.left()) / gui_pixel,
                         (point.y() - self.safe_area.top()) / gui_pixel,
                     ]
                 }),
-                images: Some(&self.menu_artwork.refs),
-                clocks: Some(&self.scene_clock),
+                images: Some(&self.menu.menu_artwork.refs),
+                clocks: Some(&self.time.scene_clock),
                 ..engine::ScreenArt::default()
             };
             let mut menu = MenuRenderer {
@@ -327,26 +331,26 @@ impl UiPresentationRuntime {
                     &view.feeds.home.persona_head,
                 ]
                 .into_iter()
-                .find_map(|path| self.menu_artwork.refs.get(path).copied()),
-                now: self.clock.seconds(),
+                .find_map(|path| self.menu.menu_artwork.refs.get(path).copied()),
+                now: self.time.clock.seconds(),
                 splash_epoch: &self.screens.splash_epoch,
             };
             let mut preview = PreviewRenderer {
-                preview: self.hud_frame.player_preview,
+                preview: self.hud.hud_frame.player_preview,
                 view: Some(&preview_view),
                 control: Some(&preview_control),
-                rotation: self.menu_preview.rotation(),
+                rotation: self.preview.menu_preview.rotation(),
             };
             let mut paint_frame = PaintFrame {
-                layouts: &mut self.layouts,
-                font: &self.font,
+                layouts: &mut self.text.layouts,
+                font: &self.text.font,
                 metrics,
-                solid_page: self.solid_texture_page,
+                solid_page: self.images.solid_texture_page,
                 safe_area: self.safe_area,
                 content: [width, height],
                 translate: &translate,
                 language: runtime.text_generation(),
-                now: self.clock.seconds(),
+                now: self.time.clock.seconds(),
                 nodes: &mut *nodes,
                 next: &mut *next,
                 renderers: &mut [&mut menu, &mut preview],
@@ -368,7 +372,7 @@ impl UiPresentationRuntime {
             }
         }
         if let Some(view) = preview_view.get() {
-            self.player_preview_view = view;
+            self.preview.player_preview_view = view;
         }
         let Some(frame) = drawn else {
             if let Some((hits, keys)) =
@@ -396,7 +400,7 @@ impl UiPresentationRuntime {
             }) {
                 control.bounds = bounds;
             }
-            self.menu_preview.control = Some(control);
+            self.preview.menu_preview.control = Some(control);
         }
         let mut hits = Vec::new();
         let mut keys = Vec::new();
@@ -412,19 +416,22 @@ impl UiPresentationRuntime {
         let focused_key = keys.iter().find_map(|(action, key)| {
             (Some(*action) == view.focused_action).then_some(key.as_str())
         });
-        self.menu_scrolls
+        self.menu
+            .menu_scrolls
             .reveal_engine_focus(view.focused_action, focused_key, &frame);
         let mut sounds = Vec::new();
         let mut spots = Vec::new();
         let origin = [self.safe_area.left(), self.safe_area.top()];
-        self.menu_scrolls.set_areas(scroll_areas(&frame, origin));
+        self.menu
+            .menu_scrolls
+            .set_areas(scroll_areas(&frame, origin));
         for region in frame.hits.iter().filter(|region| region.enabled) {
             if let Some(actions) = ui_screens::global_resources::slider_actions(view, region)
                 .or_else(|| menu_screens::slider_actions(view, region))
             {
                 let mut track = region.clone();
                 track.clip = track.rect;
-                self.settings_slider_drag_targets.extend(
+                self.menu.settings_slider_drag_targets.extend(
                     segments(&track, actions.len(), frame.scale, origin)
                         .into_iter()
                         .map(|(step, bounds)| (actions[step], bounds)),
@@ -551,15 +558,15 @@ impl UiPresentationRuntime {
             MODAL_POPUP
         };
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: [width, height],
             translate: &translate,
             language: runtime.text_generation(),
-            now: self.clock.seconds(),
+            now: self.time.clock.seconds(),
             nodes: &mut *nodes,
             next: &mut *next,
             renderers: &mut [],
@@ -570,7 +577,7 @@ impl UiPresentationRuntime {
             &context,
             state,
             engine::ScreenArt {
-                images: Some(&self.menu_artwork.refs),
+                images: Some(&self.menu.menu_artwork.refs),
                 ..engine::ScreenArt::default()
             },
             &mut paint_frame,
@@ -580,12 +587,14 @@ impl UiPresentationRuntime {
             _ => {
                 nodes.truncate(rollback.0);
                 *next = rollback.1;
-                self.menu_scrolls.set_areas(Vec::new());
+                self.menu.menu_scrolls.set_areas(Vec::new());
                 return Some((Vec::new(), Vec::new()));
             }
         };
         let origin = [self.safe_area.left(), self.safe_area.top()];
-        self.menu_scrolls.set_areas(scroll_areas(&popup, origin));
+        self.menu
+            .menu_scrolls
+            .set_areas(scroll_areas(&popup, origin));
         let mut hits = Vec::new();
         let mut keys = Vec::new();
         let mut sounds = Vec::new();

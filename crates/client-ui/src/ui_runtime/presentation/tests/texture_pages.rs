@@ -78,15 +78,15 @@ fn full_icon_catalog_and_reserved_dynamic_pages_are_admitted_together() {
         independent_icons(735, 16),
     )
     .unwrap();
-    assert!(presentation.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
-    assert_eq!(presentation.icon_refs.as_ref().unwrap().len(), 735);
+    assert!(presentation.images.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
+    assert_eq!(presentation.images.icon_refs.as_ref().unwrap().len(), 735);
     // The largest icon carrier still fits beside the CJK font; the planner refuses whole
     // catalogs past the byte budget (see render's `planner_checks_entire_catalog_and_all_limits`).
     let large =
         UiPresentationRuntime::with_hud_and_icons(font, fixture_hud(), independent_icons(900, 64))
             .unwrap();
-    assert_eq!(large.icon_refs.as_ref().unwrap().len(), 900);
-    assert!(large.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
+    assert_eq!(large.images.icon_refs.as_ref().unwrap().len(), 900);
+    assert!(large.images.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
 }
 
 #[test]
@@ -101,9 +101,11 @@ fn ordinary_cube_thumbnail_pages_share_the_complete_static_budget() {
         independent_icons(1024, 16),
     )
     .unwrap();
-    assert_eq!(presentation.icon_refs.as_ref().unwrap().len(), 1024);
-    assert!(presentation.textures.dynamic_start() < presentation.textures.pages().len());
-    assert!(presentation.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
+    assert_eq!(presentation.images.icon_refs.as_ref().unwrap().len(), 1024);
+    assert!(
+        presentation.images.textures.dynamic_start() < presentation.images.textures.pages().len()
+    );
+    assert!(presentation.images.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
     assert!(
         UiPresentationRuntime::with_hud_and_icons(font, fixture_hud(), independent_icons(900, 64))
             .is_ok(),
@@ -155,7 +157,8 @@ fn projected_nametag_glyphs_keep_logical_page_order_without_shadow() {
 fn mixed_native_font_pages_keep_source_pixels_with_bounded_gpu_residency() {
     let font = independent_font(&[1024, 2048, 2048, 2048]);
     let presentation = UiPresentationRuntime::new(Arc::clone(&font)).unwrap();
-    let font_bytes: usize = presentation.textures.pages()[..presentation.base_font.pages().len()]
+    let font_bytes: usize = presentation.images.textures.pages()
+        [..presentation.text.base_font.pages().len()]
         .iter()
         .map(|page| {
             let [width, height] = page.resident_dimensions();
@@ -167,7 +170,7 @@ fn mixed_native_font_pages_keep_source_pixels_with_bounded_gpu_residency() {
     let dynamic_bytes = (render_model::MAX_UI_DYNAMIC_PAGES - 1) * small_page_bytes
         + page_bytes(render_model::UI_LOCAL_FONT_PAGE_SIDE);
     assert_eq!(
-        presentation.textures.plan().bytes(),
+        presentation.images.textures.plan().bytes(),
         font_bytes
             + small_page_bytes
             + dynamic_bytes
@@ -176,7 +179,7 @@ fn mixed_native_font_pages_keep_source_pixels_with_bounded_gpu_residency() {
             + render_model::UI_SERVER_IMAGE_PAGES * page_bytes(1)
     );
     for (index, source) in font.pages().iter().enumerate() {
-        let page = &presentation.textures.pages()[index];
+        let page = &presentation.images.textures.pages()[index];
         assert_eq!(page.dimensions(), [source.width, source.height]);
         assert_eq!(page.pixels().as_ptr(), source.pixels.bytes().as_ptr());
     }
@@ -187,11 +190,15 @@ fn mixed_native_font_pages_keep_source_pixels_with_bounded_gpu_residency() {
 fn rgba_font_reserves_only_the_authored_sans_coverage_layers() {
     let font = independent_font(&[256]);
     let presentation = UiPresentationRuntime::new(Arc::clone(&font)).unwrap();
-    for (source, page) in font.pages().iter().zip(presentation.textures.pages()) {
+    for (source, page) in font
+        .pages()
+        .iter()
+        .zip(presentation.images.textures.pages())
+    {
         assert_eq!(page.format(), render_model::UiTextureFormat::Rgba8);
         assert_eq!(page.pixels().as_ptr(), source.pixels.bytes().as_ptr());
     }
-    let authored_pages = &presentation.base_font.pages()[font.pages().len()..];
+    let authored_pages = &presentation.text.base_font.pages()[font.pages().len()..];
     assert!(!authored_pages.is_empty());
     assert!(
         authored_pages
@@ -199,6 +206,7 @@ fn rgba_font_reserves_only_the_authored_sans_coverage_layers() {
             .all(|page| matches!(page.pixels, FontPixels::Coverage(_)))
     );
     let coverage_layers: usize = presentation
+        .images
         .textures
         .plan()
         .buckets()
@@ -291,7 +299,7 @@ fn actual_preview_updates_share_static_pages_and_retire_superseded_scenes() {
 
     let mut presentation = UiPresentationRuntime::new(independent_font(&[256])).unwrap();
     presentation.set_player_preview_skin(None, player_preview::PlayerPreviewPose::default());
-    let retained = Arc::clone(&presentation.textures);
+    let retained = Arc::clone(&presentation.images.textures);
     let static_pointer = retained.pages()[0].pixels().as_ptr();
     let retained_dynamic = retained.pages()[retained.dynamic_start()].pixels().to_vec();
     let stats = UiRenderStats::default();
@@ -307,7 +315,7 @@ fn actual_preview_updates_share_static_pages_and_retire_superseded_scenes() {
             player_preview::PlayerPreviewPose::new(40.0, 40.0, frame as f32, false),
         );
         assert_eq!(
-            presentation.textures.pages()[0].pixels().as_ptr(),
+            presentation.images.textures.pages()[0].pixels().as_ptr(),
             static_pointer
         );
         let input = presentation
@@ -325,25 +333,25 @@ fn actual_preview_updates_share_static_pages_and_retire_superseded_scenes() {
         if let Some(old) = prior.take() {
             assert!(std::sync::Weak::upgrade(&old).is_none());
         }
-        prior = Some(Arc::downgrade(&presentation.textures));
-        for index in 0..presentation.textures.dynamic_start() {
+        prior = Some(Arc::downgrade(&presentation.images.textures));
+        for index in 0..presentation.images.textures.dynamic_start() {
             assert!(std::ptr::eq(
-                presentation.textures.pages()[index].pixels(),
+                presentation.images.textures.pages()[index].pixels(),
                 retained.pages()[index].pixels()
             ));
         }
     }
-    assert_ne!(presentation.textures.identity(), retained.identity());
+    assert_ne!(presentation.images.textures.identity(), retained.identity());
     assert_eq!(
         retained.pages()[retained.dynamic_start()].pixels(),
         retained_dynamic
     );
-    let before = Arc::clone(&presentation.textures);
+    let before = Arc::clone(&presentation.images.textures);
     presentation.set_player_preview_skin(
         None,
         player_preview::PlayerPreviewPose::new(40.0, 40.0, 100.0, false),
     );
-    assert!(Arc::ptr_eq(&before, &presentation.textures));
+    assert!(Arc::ptr_eq(&before, &presentation.images.textures));
     assert!(extracted.input.is_some());
 }
 
@@ -354,20 +362,20 @@ fn hidden_preview_defers_pose_changes_until_shown() {
     let pose =
         |yaw: f32, pitch: f32| player_preview::PlayerPreviewPose::new(yaw, yaw, pitch, false);
     presentation.sync_player_preview(None, pose(0.0, 0.0), false, false, 0.0);
-    let drawn = Arc::clone(&presentation.textures);
+    let drawn = Arc::clone(&presentation.images.textures);
     for frame in 1..=100 {
         let turn = frame as f32;
         presentation.sync_player_preview(None, pose(turn, turn / 4.0), false, false, 0.0);
         // Yaw alone does not move the CPU hands.
         presentation.sync_player_preview(None, pose(turn, 0.0), false, true, 0.0);
     }
-    assert!(Arc::ptr_eq(&drawn, &presentation.textures));
+    assert!(Arc::ptr_eq(&drawn, &presentation.images.textures));
     presentation.sync_player_preview(None, pose(100.0, 0.0), true, false, 0.0);
-    assert!(!Arc::ptr_eq(&drawn, &presentation.textures));
-    let shown = Arc::clone(&presentation.textures);
+    assert!(!Arc::ptr_eq(&drawn, &presentation.images.textures));
+    let shown = Arc::clone(&presentation.images.textures);
     presentation.sync_player_preview(None, pose(100.0, 5.0), false, true, 0.0);
-    assert!(!Arc::ptr_eq(&shown, &presentation.textures));
-    let hands = Arc::clone(&presentation.textures);
+    assert!(!Arc::ptr_eq(&shown, &presentation.images.textures));
+    let hands = Arc::clone(&presentation.images.textures);
     presentation.sync_player_preview(
         Some(&vec![255; 64 * 64 * 4]),
         pose(7.0, 5.0),
@@ -376,7 +384,7 @@ fn hidden_preview_defers_pose_changes_until_shown() {
         0.0,
     );
     assert!(
-        !Arc::ptr_eq(&hands, &presentation.textures),
+        !Arc::ptr_eq(&hands, &presentation.images.textures),
         "skin changes still redraw"
     );
 }
@@ -449,7 +457,7 @@ fn resize_and_session_reset_do_not_reload_static_pixels_or_retain_dynamic_owners
             ),
         }
     }
-    assert!(presentation.player_preview_icon.is_none());
+    assert!(presentation.preview.player_preview_icon.is_none());
     assert!(reset.revision > resized.revision);
     let stats = UiRenderStats::default();
     let mut scene = UiRenderScene::default();
@@ -477,7 +485,7 @@ fn preview_changes_do_not_reread_menu_files_or_copy_cached_menu_pages() {
     presentation.sync_menu_artwork(vec![(name.clone(), 512)]);
     presentation.finish_menu_artwork();
     let menu = presentation.menu_artwork_icon(&name).unwrap();
-    let retained = Arc::clone(&presentation.textures);
+    let retained = Arc::clone(&presentation.images.textures);
     let menu_pixels = retained.pages()[menu.page as usize].pixels().as_ptr();
     std::fs::remove_file(&path).unwrap();
     for frame in 0..100 {
@@ -487,24 +495,25 @@ fn preview_changes_do_not_reread_menu_files_or_copy_cached_menu_pages() {
         );
         assert_eq!(presentation.menu_artwork_icon(&name), Some(menu));
         assert_eq!(
-            presentation.textures.pages()[menu.page as usize]
+            presentation.images.textures.pages()[menu.page as usize]
                 .pixels()
                 .as_ptr(),
             menu_pixels
         );
         assert!(
-            presentation.menu_artwork_loader.pending().is_none(),
+            presentation.menu.menu_artwork_loader.pending().is_none(),
             "admitted artwork retires the pending raster owner"
         );
     }
-    let preview_pixels = presentation.textures.pages()[presentation.textures.dynamic_start()]
-        .pixels()
-        .as_ptr();
+    let preview_pixels = presentation.images.textures.pages()
+        [presentation.images.textures.dynamic_start()]
+    .pixels()
+    .as_ptr();
     presentation.sync_menu_artwork(Vec::new());
     presentation.finish_menu_artwork();
     assert!(presentation.menu_artwork_icon(&name).is_none());
     assert_eq!(
-        presentation.textures.pages()[presentation.textures.dynamic_start()]
+        presentation.images.textures.pages()[presentation.images.textures.dynamic_start()]
             .pixels()
             .as_ptr(),
         preview_pixels
@@ -554,7 +563,7 @@ fn session_icons_pack_onto_the_last_dynamic_page() {
     });
     session_icons::observe(&mut presentation, Some(&icons));
     let icon = presentation.item_icon("test:gem", 0).expect("session icon");
-    let dynamic_start = presentation.textures.dynamic_start();
+    let dynamic_start = presentation.images.textures.dynamic_start();
     assert_eq!(
         usize::from(icon.page),
         dynamic_start + ui_engine::pages::SESSION_ICON_PAGE
@@ -573,7 +582,7 @@ fn session_icons_pack_onto_the_last_dynamic_page() {
 #[test]
 fn session_glyph_sheets_extend_the_font_and_reset_with_the_session() {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    assert!(presentation.font.glyph('\u{e005}').is_none());
+    assert!(presentation.text.font.glyph('\u{e005}').is_none());
     presentation.set_nametag_anchors(vec![super::super::nametags::NametagAnchor {
         runtime_id: 1,
         position: glam::Vec3::new(0.0, 2.0, 0.0),
@@ -609,29 +618,33 @@ fn session_glyph_sheets_extend_the_font_and_reset_with_the_session() {
         &changed.atlas[0].rgba8
     ));
     assert_ne!(before.records[1].rect, changed.records[1].rect);
-    let glyph = *presentation.font.glyph('\u{e005}').expect("sheet glyph");
-    let dynamic_start = presentation.textures.dynamic_start();
+    let glyph = *presentation
+        .text
+        .font
+        .glyph('\u{e005}')
+        .expect("sheet glyph");
+    let dynamic_start = presentation.images.textures.dynamic_start();
     assert_eq!(
         usize::from(glyph.page),
         dynamic_start + ui_engine::pages::FIRST_GLYPH_PAGE
     );
     assert_eq!(glyph.advance_64, 18 * 64);
-    let page = &presentation.textures.pages()[usize::from(glyph.page)];
+    let page = &presentation.images.textures.pages()[usize::from(glyph.page)];
     let [left, top, ..] = glyph.uv;
     assert_eq!(
         page.pixels()
             [(usize::from(top) * page.dimensions()[0] as usize + usize::from(left)) * 4 + 3],
         255
     );
-    assert!(presentation.base_font.glyph('\u{e005}').is_none());
+    assert!(presentation.text.base_font.glyph('\u{e005}').is_none());
 
     session_glyphs::observe(&mut presentation, None);
-    assert!(presentation.font.glyph('\u{e005}').is_none());
+    assert!(presentation.text.font.glyph('\u{e005}').is_none());
     let restored = presentation.nametag_scene();
     assert_eq!(restored.records[1].rect, before.records[1].rect);
     assert_eq!(restored.atlas[0].rgba8, before.atlas[0].rgba8);
     assert_eq!(
-        presentation.textures.pages().len(),
+        presentation.images.textures.pages().len(),
         dynamic_start + render_model::UI_SELECTED_MODEL_PAGE_OFFSET
     );
 }
@@ -645,15 +658,16 @@ fn startup_named_font_survives_session_alias_updates_without_changing_default_me
             .unwrap(),
     );
     let mut presentation = UiPresentationRuntime::new(startup).unwrap();
-    let startup = Arc::clone(&presentation.base_font);
-    let original = *presentation.font.glyph('A').unwrap();
+    let startup = Arc::clone(&presentation.text.base_font);
+    let original = *presentation.text.font.glyph('A').unwrap();
     let alias = *presentation
+        .text
         .font
         .font_named(ui::mod_panel::FONT_NAME)
         .glyph('A')
         .unwrap();
     assert_eq!(alias.page, 1);
-    let textures = Arc::clone(&presentation.textures);
+    let textures = Arc::clone(&presentation.images.textures);
     let cell = assets::CellGlyph {
         authored: false,
         codepoint: 'A',
@@ -668,29 +682,31 @@ fn startup_named_font_survives_session_alias_updates_without_changing_default_me
         std::collections::BTreeMap::from([(ui::mod_panel::FONT_NAME.into(), vec![cell])]),
     ));
     session_glyphs::observe(&mut presentation, Some(&sheets));
-    assert_eq!(presentation.font.glyph('A'), Some(&original));
+    assert_eq!(presentation.text.font.glyph('A'), Some(&original));
     assert_eq!(
         presentation
+            .text
             .font
             .font_named(ui::mod_panel::FONT_NAME)
             .glyph('A'),
         Some(&alias)
     );
-    assert_eq!(presentation.textures.pages()[1], textures.pages()[1]);
-    let count = presentation.textures.pages().len();
+    assert_eq!(presentation.images.textures.pages()[1], textures.pages()[1]);
+    let count = presentation.images.textures.pages().len();
     session_glyphs::observe(&mut presentation, Some(&sheets));
-    assert_eq!(presentation.textures.pages().len(), count);
+    assert_eq!(presentation.images.textures.pages().len(), count);
     session_glyphs::observe(&mut presentation, None);
-    assert_eq!(presentation.font.glyph('A'), Some(&original));
+    assert_eq!(presentation.text.font.glyph('A'), Some(&original));
     assert_eq!(
         presentation
+            .text
             .font
             .font_named(ui::mod_panel::FONT_NAME)
             .glyph('A'),
         Some(&alias)
     );
-    assert!(Arc::ptr_eq(&presentation.font, &startup));
-    assert_eq!(presentation.textures.pages().len(), count);
+    assert!(Arc::ptr_eq(&presentation.text.font, &startup));
+    assert_eq!(presentation.images.textures.pages().len(), count);
 }
 
 /// Asserts `identifier` resolves to an icon whose UV rect is opaque on its uploaded page.
@@ -699,6 +715,7 @@ fn assert_icon_drawable(presentation: &UiPresentationRuntime, identifier: &str) 
         .item_icon(identifier, 0)
         .unwrap_or_else(|| panic!("{identifier} has no icon"));
     let page = presentation
+        .images
         .textures
         .pages()
         .get(usize::from(icon.page))
@@ -797,9 +814,9 @@ fn real_carriers_keep_icons_drawable_with_session_pages() {
     presentation.enable_json_ui(carrier).unwrap();
     eprintln!(
         "pages {} dynamic_start {} bytes {}",
-        presentation.textures.pages().len(),
-        presentation.textures.dynamic_start(),
-        presentation.textures.plan().bytes()
+        presentation.images.textures.pages().len(),
+        presentation.images.textures.dynamic_start(),
+        presentation.images.textures.plan().bytes()
     );
     assert_icon_drawable(&presentation, &sample);
     let sheets = Arc::new(SessionGlyphSheets::new(assets::extract_cells(
@@ -811,10 +828,10 @@ fn real_carriers_keep_icons_drawable_with_session_pages() {
         },
     )));
     session_glyphs::observe(&mut presentation, Some(&sheets));
-    assert!(presentation.font.glyph('\u{e005}').is_some());
+    assert!(presentation.text.font.glyph('\u{e005}').is_some());
     assert_icon_drawable(&presentation, &sample);
-    let installed = presentation.textures.pages()
-        [presentation.textures.dynamic_start() + ui_engine::pages::FIRST_GLYPH_PAGE]
+    let installed = presentation.images.textures.pages()
+        [presentation.images.textures.dynamic_start() + ui_engine::pages::FIRST_GLYPH_PAGE]
         .pixels()
         .iter()
         .any(|byte| *byte != 0);
@@ -854,17 +871,18 @@ fn coverage_font_pages_fit_the_bucket_budget_with_every_reserved_slot() {
     let presentation =
         UiPresentationRuntime::with_hud(Arc::clone(&font), crate::test_support::fixture_hud())
             .unwrap();
-    let plan = presentation.textures.plan();
+    let plan = presentation.images.textures.plan();
     assert!(plan.buckets().len() <= render_model::MAX_UI_TEXTURE_BUCKETS);
-    for (index, page) in presentation.textures.pages().iter().enumerate() {
-        let expected = if index < presentation.base_font.pages().len() {
+    for (index, page) in presentation.images.textures.pages().iter().enumerate() {
+        let expected = if index < presentation.text.base_font.pages().len() {
             render_model::UiTextureFormat::Coverage
         } else {
             render_model::UiTextureFormat::Rgba8
         };
         assert_eq!(page.format(), expected, "page {index}");
     }
-    let local = presentation.textures.dynamic_start() + render_model::UI_LOCAL_FONT_PAGE_OFFSET;
+    let local =
+        presentation.images.textures.dynamic_start() + render_model::UI_LOCAL_FONT_PAGE_OFFSET;
     let bucket = plan.buckets()[plan.locations()[local].bucket];
     assert_eq!(bucket.format, render_model::UiTextureFormat::Rgba8);
     assert_eq!(
@@ -886,7 +904,7 @@ fn multiple_coverage_families_use_their_actual_bytes_during_startup_admission() 
     let presentation =
         UiPresentationRuntime::with_hud(Arc::new(font), crate::test_support::fixture_hud())
             .unwrap();
-    let plan = presentation.textures.plan();
+    let plan = presentation.images.textures.plan();
     assert!(plan.bytes() < render_model::MAX_UI_TEXTURE_BYTES);
     assert!(plan.validate_device(4096, 256).is_ok());
     for index in 0..9 {

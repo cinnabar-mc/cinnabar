@@ -33,7 +33,7 @@ impl UiPresentationRuntime {
         &mut self,
         font: Option<Arc<RuntimeFontCatalog>>,
     ) -> Result<(), UiPresentationError> {
-        let unchanged = match (&self.mod_panel_font, &font) {
+        let unchanged = match (&self.text.mod_panel_font, &font) {
             (None, None) => true,
             (Some(current), Some(next)) => current.source.identity() == next.identity(),
             _ => false,
@@ -41,20 +41,22 @@ impl UiPresentationRuntime {
         if unchanged {
             return Ok(());
         }
-        let first = self.textures.dynamic_start() + UI_LOCAL_FONT_PAGE_OFFSET;
+        let first = self.images.textures.dynamic_start() + UI_LOCAL_FONT_PAGE_OFFSET;
         let installed = font.map(|source| prepare(source, first)).transpose()?;
         let page = installed
             .as_ref()
             .map_or_else(blank_page, |font| font.page.clone());
-        let mut dynamic = self.textures.pages()[self.textures.dynamic_start()..].to_vec();
+        let mut dynamic =
+            self.images.textures.pages()[self.images.textures.dynamic_start()..].to_vec();
         dynamic[UI_LOCAL_FONT_PAGE_OFFSET] = page;
         let textures = self
+            .images
             .textures
             .replace_dynamic(dynamic)
             .map_err(|_| UiPresentationError::InvalidFontTexture)?;
-        self.mod_panel_font = installed;
-        self.textures = Arc::new(textures);
-        self.font = session_glyphs::font(self);
+        self.text.mod_panel_font = installed;
+        self.images.textures = Arc::new(textures);
+        self.text.font = session_glyphs::font(self);
         self.screens.mod_ui.invalidate_mod_panel_font();
         Ok(())
     }

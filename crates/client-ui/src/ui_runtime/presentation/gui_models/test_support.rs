@@ -35,7 +35,7 @@ pub fn assert_installed_geometry(
         rgba8: [31, 47, 59, 255].repeat(16 * 32).into(),
     };
     presentation.set_gui_fire_texture(Some(&flame));
-    let icons = presentation.icon_catalog.as_deref().unwrap();
+    let icons = presentation.images.icon_catalog.as_deref().unwrap();
     for identifier in ["minecraft:dirt", "minecraft:grass_block"] {
         let icon = presentation.item_icon(identifier, 0).unwrap();
         assert!(
@@ -59,7 +59,7 @@ pub fn assert_installed_geometry(
             player_preview::PreviewHeldPlacement::Block
         ));
     }
-    if presentation.equipment_catalog.is_some() {
+    if presentation.preview.equipment_catalog.is_some() {
         let shield = presentation
             .gui_models
             .sources
@@ -101,6 +101,7 @@ pub fn assert_installed_geometry(
         }
     }
     let modelled = presentation
+        .images
         .icon_catalog
         .as_deref()
         .is_some_and(|icons| !icons.block_models().is_empty());
@@ -122,12 +123,12 @@ pub fn assert_installed_geometry(
         }
     }
     assert_installed_blended_thumbnails(&presentation, world, entities, icons);
-    let dynamic = presentation.textures.dynamic_start();
+    let dynamic = presentation.images.textures.dynamic_start();
     assert_eq!(
-        presentation.textures.pages()[dynamic + MODEL_PAGE].dimensions(),
+        presentation.images.textures.pages()[dynamic + MODEL_PAGE].dimensions(),
         [render_model::UI_MODEL_ATLAS_SIDE; 2]
     );
-    assert!(presentation.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
+    assert!(presentation.images.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
     presentation
         .set_gui_models(&RuntimeAssets::diagnostic(), entities)
         .unwrap();

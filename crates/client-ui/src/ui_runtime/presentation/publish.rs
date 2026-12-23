@@ -67,6 +67,7 @@ pub fn capture_hud_frame(
             world?.canonical_item_stack(stack)
         });
     let mut inventory_cache = presentation
+        .hud
         .inventory_cache
         .take()
         .expect("inventory cache retained");
@@ -76,12 +77,14 @@ pub fn capture_hud_frame(
         authority: world,
     };
     let projections = inventory_cache.capture(player_runtime, &items, &icon_frames);
-    presentation.inventory_cache = Some(inventory_cache);
+    presentation.hud.inventory_cache = Some(inventory_cache);
     let mut window_icons = container::ghost_icons(presentation, runtime.inventory_open());
     window_icons.ui = projections
         .decorations
         .as_ref()
-        .map_or(presentation.hud_frame.window_icons.ui, |(_, icons)| *icons);
+        .map_or(presentation.hud.hud_frame.window_icons.ui, |(_, icons)| {
+            *icons
+        });
     runtime_changed |= observations::open_lectern(player_runtime, runtime, world);
     let items = ItemResolver {
         runtime,

@@ -45,6 +45,7 @@ fn authored_section_reset_buttons_route_to_their_own_group() {
             .build(&player_runtime, &runtime, 0, [1280, 720], dpi)
             .unwrap();
         let bounds = presentation
+            .menu
             .menu_hit_targets
             .iter()
             .find_map(|(candidate, bounds)| (*candidate == action).then_some(*bounds))

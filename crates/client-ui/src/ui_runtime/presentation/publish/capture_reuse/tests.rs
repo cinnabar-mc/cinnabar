@@ -67,7 +67,7 @@ fn unchanged_hud_captures_repeat_and_each_input_runs_again() {
             frames,
             unchanged,
         );
-        presentation.hud_captures
+        presentation.hud.hud_captures
     };
     let frames = ItemIconFrames::default();
     let first = capture(&mut presentation, &player, false, true, frames);
@@ -201,7 +201,7 @@ fn camera_motion_repeats_the_hud_capture_and_each_actor_fact_runs_it_again() {
             ItemIconFrames::default(),
             unchanged,
         );
-        (presentation.hud_captures, capture.presentation_changed)
+        (presentation.hud.hud_captures, capture.presentation_changed)
     };
 
     // The GPU hand rig owns the hand, as in ordinary first person play.

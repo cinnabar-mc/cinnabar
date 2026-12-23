@@ -245,8 +245,8 @@ impl Harness {
         // Background artwork packing and image decodes land at the same frame on both
         // presentations, so neither draws work the other has not received.
         for presentation in [&mut self.repeating, &mut self.building] {
-            if !presentation.menu_artwork_loader.settled() {
-                presentation.menu_artwork_loader.wait();
+            if !presentation.menu.menu_artwork_loader.settled() {
+                presentation.menu.menu_artwork_loader.wait();
             }
             if let Some(engine) = presentation.engine.as_deref() {
                 test_time::eventually("background image work", || !engine.image_work_in_flight());
@@ -529,7 +529,11 @@ fn turning_repeats_a_hidden_preview_and_reveals_the_current_pose() {
     harness.assert_repeats("turn while hidden");
     harness.preview.hands = true;
     assert!(harness.frame(), "showing the hands builds");
-    let drawn = harness.repeating.player_preview_raster_pose.unwrap();
+    let drawn = harness
+        .repeating
+        .preview
+        .player_preview_raster_pose
+        .unwrap();
     assert_eq!(drawn.pitch_degrees, turned.pitch_degrees);
     harness.preview.pose.pitch_degrees = -10.0;
     assert!(harness.frame(), "turning shown hands builds");
@@ -540,7 +544,7 @@ fn turning_repeats_a_hidden_preview_and_reveals_the_current_pose() {
     harness.assert_repeats("turn after hiding the hands");
     harness.preview.shown = true;
     assert!(harness.frame(), "showing the preview builds");
-    assert_eq!(harness.repeating.player_preview_pose, Some(turned));
+    assert_eq!(harness.repeating.preview.player_preview_pose, Some(turned));
 }
 
 /// A HUD image whose download finishes while frames repeat draws on the next frame.
