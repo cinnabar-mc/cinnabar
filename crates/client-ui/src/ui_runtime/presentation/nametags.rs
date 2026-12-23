@@ -319,19 +319,15 @@ fn nametag_geometry_at_feet(
     Some((position, distance_squared))
 }
 
-/// Keeps only the nonempty line prefix that the scene and text layout can consume.
+/// Keeps only the nonempty line prefix that the scene can consume.
 fn nametag_lines(text: &str) -> Arc<[Arc<str>]> {
-    // A glyph needs at least one byte; each additional styled span needs a code and a glyph.
-    let line_bytes = ui::UiLimits::MAX_TEXT_BYTES
-        .min(ui::MAX_GLYPHS_PER_LAYOUT)
-        .min(ui::MAX_TEXT_SPANS.saturating_mul("§aA".len()));
     // A tag holds several formatted lines, so it is bounded as the metadata string it came from
     // rather than as one line of presented text.
     bounded_text(text, protocol::MAX_ACTOR_METADATA_STRING_BYTES)
         .split('\n')
         .filter(|line| !line.is_empty())
         .take(MAX_NAMETAG_LINES)
-        .map(|line| Arc::from(bounded_text(line, line_bytes)))
+        .map(|line| Arc::from(bounded_text(line, ui::UiLimits::MAX_TEXT_BYTES)))
         .collect::<Vec<_>>()
         .into()
 }

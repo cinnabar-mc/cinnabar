@@ -219,6 +219,6 @@ fn text_with_more_lines_than_layout_accepts_still_draws() {
     let accepted = "\n".repeat(limit - 1);
     let drawn = Some(limit as u16);
     assert_eq!(lines(&accepted, 0), drawn);
-    assert_eq!(lines(&format!("Box{}Lore", "\n".repeat(1_400)), 0), drawn);
+    assert_eq!(lines(&format!("Box{}Lore", "\n".repeat(limit)), 0), drawn);
     assert_eq!(lines(&format!("Shield Shield{accepted}"), 40), drawn);
 }

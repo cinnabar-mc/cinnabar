@@ -1,6 +1,6 @@
 //! Bedrock `§` formatting-code parser.
 
-use super::{BedrockColor, MAX_TEXT_SPANS, TextError, TextSpan, TextSpans, TextStyle};
+use super::{BedrockColor, TextError, TextSpan, TextSpans, TextStyle};
 
 pub fn parse_bedrock_text(text: &str, max_bytes: usize) -> Result<TextSpans, TextError> {
     parse_bedrock_text_with_style(text, max_bytes, TextStyle::default())
@@ -80,7 +80,7 @@ pub(super) fn parse_bedrock_text_with_sources(
     while let Some((end, character)) = characters.next() {
         if character != '§' {
             if style != buffer_style {
-                push_span(&mut spans, &mut buffer, buffer_style)?;
+                push_span(&mut spans, &mut buffer, buffer_style);
                 buffer_style = style;
             }
             buffer.push(character);
@@ -90,7 +90,7 @@ pub(super) fn parse_bedrock_text_with_sources(
 
         let Some((_, code)) = characters.peek().copied() else {
             if style != buffer_style {
-                push_span(&mut spans, &mut buffer, buffer_style)?;
+                push_span(&mut spans, &mut buffer, buffer_style);
                 buffer_style = style;
             }
             buffer.push(character);
@@ -115,7 +115,7 @@ pub(super) fn parse_bedrock_text_with_sources(
             FormattingChange::Reset => style = base_style,
         }
     }
-    push_span(&mut spans, &mut buffer, buffer_style)?;
+    push_span(&mut spans, &mut buffer, buffer_style);
     Ok((TextSpans(spans), sources))
 }
 
@@ -145,29 +145,13 @@ impl Iterator for NormalizedChars<'_> {
 }
 
 /// Commits one contiguous run once its visible style changes.
-fn push_span(
-    spans: &mut Vec<TextSpan>,
-    buffer: &mut String,
-    style: TextStyle,
-) -> Result<(), TextError> {
-    if buffer.is_empty() {
-        return Ok(());
-    }
-    let actual = spans
-        .len()
-        .checked_add(1)
-        .ok_or(TextError::FixedPointOverflow)?;
-    if actual > MAX_TEXT_SPANS {
-        return Err(TextError::SpanLimitExceeded {
-            actual,
-            limit: MAX_TEXT_SPANS,
+fn push_span(spans: &mut Vec<TextSpan>, buffer: &mut String, style: TextStyle) {
+    if !buffer.is_empty() {
+        spans.push(TextSpan {
+            text: std::mem::take(buffer).into_boxed_str(),
+            style,
         });
     }
-    spans.push(TextSpan {
-        text: std::mem::take(buffer).into_boxed_str(),
-        style,
-    });
-    Ok(())
 }
 
 #[derive(Clone, Copy)]

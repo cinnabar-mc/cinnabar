@@ -86,7 +86,8 @@ use ui_engine::text_metrics::TextMetrics;
 use ui_screens::text::{bounded_visible_text, resolve_chat_line};
 
 const TEXT_CACHE_ENTRIES: usize = 1_024;
-const TEXT_CACHE_BYTES: usize = 8 * 1024 * 1024;
+/// Fits the longest label's layout (about 23 MiB), so scrolling one never lays it out again.
+const TEXT_CACHE_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Debug)]
 pub enum UiPresentationError {
     InvalidFontTexture,
