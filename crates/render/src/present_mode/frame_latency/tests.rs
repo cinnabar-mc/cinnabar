@@ -45,8 +45,8 @@ fn policy_app() -> App {
         .add_schedule(Schedule::new(ExtractSchedule))
         .add_schedule(Render::base_schedule());
     let mut app = App::new();
-    app.insert_sub_app(RenderApp, render_app)
-        .add_plugins(PresentModePolicyPlugin::new(PresentModePolicy::default()));
+    app.insert_sub_app(RenderApp, render_app);
+    app.add_plugins(PresentModePolicyPlugin::new(PresentModePolicy::default()));
     app
 }
 
