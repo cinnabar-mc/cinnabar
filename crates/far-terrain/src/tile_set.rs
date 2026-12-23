@@ -6,13 +6,14 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
     ColumnPos, ColumnSummary, EncodedSummary, SummaryBudget, SummaryStore, TileCoverage, TileGrid,
-    TileKey, TileMesh, TileView,
+    TileKey, TileLimits, TileMesh, TileView,
     config::{
-        LEVEL_COUNT, MAX_TILE_BUILDS, TILE_BUILD_BYTES_PER_UPDATE, TILE_BUILD_COLUMNS_PER_UPDATE,
-        TILE_REBUILD_INTERVAL,
+        DETAIL_STEPS, LEVEL_COUNT, MAX_TILE_BUILDS, TILE_BUILD_BYTES_PER_UPDATE,
+        TILE_BUILD_COLUMNS_PER_UPDATE, TILE_REBUILD_INTERVAL,
     },
-    mesh_tile, select_tiles,
+    mesh_tile,
     summary::COLUMN_SIDE,
+    tiles::select_tiles_within,
 };
 
 #[derive(Default)]
@@ -71,6 +72,11 @@ impl Gathering {
 /// drawn until everything covering its area has a mesh, so changing level never opens a hole.
 pub struct FarTiles {
     view: Option<TileView>,
+    limits: TileLimits,
+    /// The finest detail step the built geometry has been found to fit.
+    pressure: usize,
+    /// The detail step selected now, at least `pressure`.
+    step: usize,
     selected: BTreeMap<TileKey, Tile>,
     retired: Vec<Arc<TileMesh>>,
     next_token: u64,
@@ -88,6 +94,9 @@ impl Default for FarTiles {
         let (tx, rx) = unbounded();
         Self {
             view: None,
+            limits: TileLimits::default(),
+            pressure: 0,
+            step: 0,
             selected: BTreeMap::new(),
             retired: Vec::new(),
             next_token: 0,
@@ -108,7 +117,87 @@ impl FarTiles {
             return;
         }
         self.view = Some(view);
-        let wanted = select_tiles(view);
+        // A finer step can at most about double the quads, so half the budget leaves room.
+        if self.pressure > 0
+            && self.selected.values().all(|tile| tile.mesh.is_some())
+            && self.quads() <= self.limits.quads / 2
+        {
+            self.pressure -= 1;
+        }
+        self.reselect();
+    }
+
+    /// Fits the selection to what the renderer can store, coarsening it before its horizon
+    /// comes in. Every column short of [`Self::reach_blocks`] stays selected.
+    pub fn set_limits(&mut self, limits: TileLimits) {
+        if self.limits == limits {
+            return;
+        }
+        self.limits = limits;
+        self.pressure = 0;
+        self.step = 0;
+        self.reselect();
+    }
+
+    /// Distance the selection reaches after fitting its limits.
+    #[must_use]
+    pub fn reach_blocks(&self) -> f32 {
+        self.view.map_or(0.0, |view| {
+            view.at_step(self.step, self.limits.keep_blocks)
+                .0
+                .reach_blocks()
+        })
+    }
+
+    /// Whether a tile with geometry lies wholly past `blocks` from the camera.
+    #[must_use]
+    pub fn draws_past(&self, blocks: f32) -> bool {
+        self.view.is_some_and(|view| {
+            self.selected.iter().any(|(key, tile)| {
+                tile.mesh
+                    .as_ref()
+                    .is_some_and(|mesh| !mesh.quads.is_empty())
+                    && key.distances(view.centre).0 >= blocks
+            })
+        })
+    }
+
+    /// Quads of every selected tile built so far.
+    fn quads(&self) -> usize {
+        self.selected
+            .values()
+            .filter_map(|tile| tile.mesh.as_ref())
+            .map(|mesh| mesh.quads.len())
+            .sum()
+    }
+
+    /// The finest step from `pressure` whose tile count fits, and its tiles; the last step
+    /// when none does.
+    fn fit(&self, view: TileView) -> (usize, Vec<TileKey>) {
+        let mut step = self.pressure;
+        loop {
+            let (stepped, split_widths) = view.at_step(step, self.limits.keep_blocks);
+            let tiles = select_tiles_within(stepped, split_widths);
+            // Refining needs slack, so a count on the edge does not alternate between steps.
+            let room = if step < self.step {
+                self.limits.tiles - self.limits.tiles / 8
+            } else {
+                self.limits.tiles
+            };
+            if tiles.len() <= room || step + 1 == DETAIL_STEPS.len() {
+                return (step, tiles);
+            }
+            step += 1;
+        }
+    }
+
+    /// Selects the current view's tiles, retiring drawn ones until they are covered.
+    fn reselect(&mut self) {
+        let Some(view) = self.view else {
+            return;
+        };
+        let (step, wanted) = self.fit(view);
+        self.step = step;
         let mut kept = BTreeMap::new();
         for key in wanted {
             kept.insert(key, self.selected.remove(&key).unwrap_or_default());
@@ -163,6 +252,7 @@ impl FarTiles {
         if self.revision != before {
             self.retire_covered();
         }
+        self.relieve_quads();
         let mut budget =
             SummaryBudget::new(TILE_BUILD_COLUMNS_PER_UPDATE, TILE_BUILD_BYTES_PER_UPDATE);
         if !self.gather(store, &mut budget) {
@@ -195,6 +285,14 @@ impl FarTiles {
             self.retire_covered();
         }
         self.revision != before
+    }
+
+    /// Steps the selection down once its built geometry outgrows the quad budget.
+    fn relieve_quads(&mut self) {
+        if self.step + 1 < DETAIL_STEPS.len() && self.quads() > self.limits.quads {
+            self.pressure = self.step + 1;
+            self.reselect();
+        }
     }
 
     /// Meshes to draw: settled selected tiles plus retired ones still covering a gap.
@@ -262,6 +360,8 @@ impl FarTiles {
         self.selected.clear();
         self.retired.clear();
         self.view = None;
+        self.pressure = 0;
+        self.step = 0;
         self.revision += 1;
     }
 

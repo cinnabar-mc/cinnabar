@@ -137,6 +137,106 @@ fn reversing_a_started_lod_fade_keeps_every_ordered_sample_covered() {
     assert_eq!(gpu.resident.len(), old.len());
 }
 
+/// A coarse tile and its four finer replacements, `offset` coarse tiles along x.
+fn split_at(offset: i32) -> (Vec<Arc<TileMesh>>, Vec<Arc<TileMesh>>) {
+    let coarse = meshes([TileKey {
+        level: 1,
+        x: offset,
+        z: 0,
+    }]);
+    let fine = meshes((0..2).flat_map(|x| {
+        (0..2).map(move |z| TileKey {
+            level: 0,
+            x: offset * 2 + x,
+            z,
+        })
+    }));
+    (coarse, fine)
+}
+
+/// Keys drawn by the steady and handoff pipelines when every tile is in view.
+fn batches(gpu: &FarTerrainGpu, compiled: bool) -> (HashSet<TileKey>, HashSet<TileKey>) {
+    let (mut steady, mut handoff) = (Vec::new(), Vec::new());
+    gpu.batch_draws(|_| true, &mut steady, compiled.then_some(&mut handoff));
+    assert_eq!(steady.len() + handoff.len(), gpu.draws.len());
+    let keys = |draws: Vec<FarDraw>| draws.iter().map(|draw| draw.key).collect();
+    (keys(steady), keys(handoff))
+}
+
+/// Only tiles drawn ahead of their predecessor leave the early-depth pipeline, for a level
+/// change and for a near/far change alike.
+#[test]
+fn settled_tiles_keep_the_steady_pipeline_beside_a_fade() {
+    let (device, queue) = device(256);
+    let mut gpu = FarTerrainGpu::new(&device);
+    let (coarse, fine) = split_at(0);
+    let (settled, _) = split_at(8);
+    let keys = |tiles: &[Arc<TileMesh>]| -> HashSet<_> { tiles.iter().map(|m| m.key).collect() };
+    let scene = |tiles: &[Arc<TileMesh>]| [tiles, settled.as_slice()].concat();
+    gpu.apply_tiles_at(&device, &queue, &scene(&coarse), Some(START));
+    assert!(batches(&gpu, true).1.is_empty());
+
+    gpu.apply_tiles_at(&device, &queue, &scene(&fine), Some(START));
+    gpu.advance_handoffs(&device, &queue, at(HANDOFF_STEPS / 2));
+    let (steady, handoff) = batches(&gpu, true);
+    assert_eq!(handoff, keys(&fine));
+    assert_eq!(steady, keys(&scene(&coarse)));
+    assert!(
+        batches(&gpu, false).1.is_empty(),
+        "steady covers every tile until the handoff pipeline compiles"
+    );
+    gpu.advance_handoffs(&device, &queue, at(HANDOFF_STEPS));
+    assert_eq!(batches(&gpu, true), (keys(&scene(&fine)), HashSet::new()));
+
+    let column = settled[0].key.columns().next().unwrap();
+    let code = HANDOFF_FAR << HANDOFF_DIRECTION_SHIFT | 1;
+    gpu.publish_handoffs(
+        &device,
+        &queue,
+        std::iter::once((column, code)),
+        at(HANDOFF_STEPS),
+    );
+    assert_eq!(batches(&gpu, true), (keys(&fine), keys(&settled)));
+    gpu.publish_handoffs(&device, &queue, std::iter::empty(), at(HANDOFF_STEPS));
+    assert!(batches(&gpu, true).1.is_empty());
+}
+
+/// A selection change elsewhere neither ends nor restarts a fade; one over it ends it.
+#[test]
+fn unrelated_fades_continue_when_the_selection_changes() {
+    let (device, queue) = device(256);
+    let mut gpu = FarTerrainGpu::new(&device);
+    let (first, first_fine) = split_at(0);
+    let (second, second_fine) = split_at(8);
+    let concat = |a: &[Arc<TileMesh>], b: &[Arc<TileMesh>]| [a, b].concat();
+    gpu.apply_tiles_at(&device, &queue, &concat(&first, &second), Some(START));
+    gpu.apply_tiles_at(&device, &queue, &concat(&first_fine, &second), Some(START));
+    let half = HANDOFF_STEPS / 2;
+    gpu.advance_handoffs(&device, &queue, at(half));
+
+    let next = concat(&first_fine, &second_fine);
+    gpu.apply_tiles_at(&device, &queue, &next, Some(at(half)));
+    assert_samples_covered(&gpu, &concat(&first, &second));
+    let column = first[0].key.columns().next().unwrap();
+    let incoming = first_fine.iter().find(|mesh| mesh.covers(column)).unwrap();
+    assert_eq!(
+        split(code(&gpu.resident[&incoming.key], column)),
+        (half, 1),
+        "the first fade keeps its progress"
+    );
+    assert!(gpu.advance_handoffs(&device, &queue, at(HANDOFF_STEPS)));
+    assert!(!gpu.resident.contains_key(&first[0].key));
+    assert!(
+        gpu.resident.contains_key(&second[0].key),
+        "the second fade started later"
+    );
+
+    // Dropping the second area's replacements ends its fade at once.
+    gpu.apply_tiles_at(&device, &queue, &first_fine, Some(at(HANDOFF_STEPS)));
+    assert!(gpu.tile_handoffs.is_empty());
+    assert!(!gpu.resident.contains_key(&second[0].key));
+}
+
 /// Geometry replaced by proven air fades out instead of vanishing in one frame.
 #[test]
 fn proven_empty_replacement_fades_its_predecessor_out() {

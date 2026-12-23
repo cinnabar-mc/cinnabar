@@ -33,12 +33,23 @@ impl FarTerrainGpu {
         }
     }
 
-    /// Completes proven replacements before a new selection changes their coverage evidence.
-    pub(super) fn finish_tile_handoffs(&mut self) {
-        for key in std::mem::take(&mut self.tile_handoffs).into_keys() {
+    /// Completes the proven replacements whose coverage evidence the wanted selection changes:
+    /// those over a tile it adds or drops. Fades elsewhere keep their progress.
+    pub(super) fn finish_retargeted_handoffs(&mut self) {
+        let finished: Vec<_> = self
+            .tile_handoffs
+            .keys()
+            .copied()
+            .filter(|old| {
+                self.tile_goal
+                    .symmetric_difference(&self.scratch.wanted)
+                    .any(|changed| changed.overlaps(*old))
+            })
+            .collect();
+        for key in finished {
+            self.presentation_steps.remove(&key);
             self.retire(key);
         }
-        self.presentation_steps.clear();
     }
 
     /// Starts whole overlapping groups together, keeping every blocked group's cover intact.
@@ -99,6 +110,7 @@ impl FarTerrainGpu {
             };
             if !resident.mesh.quads.is_empty() {
                 self.draws.push(FarDraw {
+                    key,
                     slot: resident.slot,
                     quads: resident.quads.clone(),
                     bounds: tile_bounds(&resident.mesh),
@@ -238,7 +250,29 @@ impl FarTerrainGpu {
             {
                 return;
             }
+            resident.ranked = codes.iter().any(|&code| code >> HANDOFF_DEPTH_SHIFT != 0);
             resident.presentation = codes;
+        }
+    }
+
+    /// Adds the draws `in_view` to the pipeline each needs: only tiles with a depth rank leave
+    /// the steady one, so settled tiles keep early depth beside a fade. Without a compiled
+    /// `handoff` pipeline every tile is steady.
+    pub(super) fn batch_draws(
+        &self,
+        in_view: impl Fn(&FarDraw) -> bool,
+        steady: &mut Vec<FarDraw>,
+        mut handoff: Option<&mut Vec<FarDraw>>,
+    ) {
+        for draw in self.draws.iter().filter(|draw| in_view(draw)) {
+            let ranked = self
+                .resident
+                .get(&draw.key)
+                .is_some_and(|resident| resident.ranked);
+            match handoff.as_deref_mut() {
+                Some(handoff) if ranked => handoff.push(draw.clone()),
+                _ => steady.push(draw.clone()),
+            }
         }
     }
 }

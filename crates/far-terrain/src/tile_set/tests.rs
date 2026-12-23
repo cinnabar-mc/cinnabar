@@ -384,3 +384,110 @@ fn partial_coarsening_keeps_all_children_drawn() {
         }
     }
 }
+
+/// A selection over its tile budget coarsens, then draws its horizon in as far as the loaded
+/// radius, and still covers every block it reaches exactly once.
+#[test]
+fn tile_limits_coarsen_before_the_horizon_comes_in() {
+    let (near_radius, loaded, horizon) = (24, 56, 128);
+    let near = crate::NearMask::around([0, 0], horizon, near_radius, []);
+    let view = TileView::around([0, 0], &near, near_radius, horizon);
+    let keep_blocks = (loaded * 16) as f32;
+    let mut coarsest = 0;
+    let mut came_in = false;
+    for limit in [usize::MAX, 384, 300, 240, 200] {
+        let mut tiles = FarTiles::default();
+        tiles.set_limits(TileLimits {
+            tiles: limit,
+            keep_blocks,
+            ..Default::default()
+        });
+        tiles.set_view(view);
+        assert!(tiles.selected.len() <= limit, "{limit}");
+        assert!(tiles.step >= coarsest, "{limit}");
+        coarsest = tiles.step;
+        let reach = tiles.reach_blocks();
+        assert!((keep_blocks..=view.reach_blocks()).contains(&reach));
+        came_in |= reach < view.reach_blocks();
+        assert!(!came_in || limit == 200, "{limit} lost its horizon");
+        for x in (-horizon * 16..horizon * 16).step_by(72) {
+            for z in (-horizon * 16..horizon * 16).step_by(72) {
+                let distance = (x as f32 - view.centre[0]).hypot(z as f32 - view.centre[1]);
+                if !(view.near_blocks..reach).contains(&distance) {
+                    continue;
+                }
+                let covering = (0..LEVEL_COUNT)
+                    .filter(|&level| {
+                        tiles
+                            .selected
+                            .contains_key(&TileKey::containing(level, x, z))
+                    })
+                    .count();
+                assert_eq!(covering, 1, "block {x},{z} at limit {limit}");
+            }
+        }
+    }
+    assert!(came_in);
+}
+
+/// Geometry past the quad budget is replaced by coarser tiles without uncovering a column, and
+/// detail returns once there is ample room.
+#[test]
+fn quad_limits_coarsen_without_holes() {
+    let mut summary = ColumnSummary::default();
+    summary.cells_mut().fill(SurfaceCell {
+        height: 64,
+        rgb: [80; 3],
+        water_depth: 0,
+    });
+    let mut store = SummaryStore::new(usize::MAX);
+    for x in -40..40 {
+        for z in -40..40 {
+            store.admit(ColumnPos::new(x, z), &summary);
+        }
+    }
+    let view = TileView {
+        centre: [8.0, 8.0],
+        near_blocks: 64.0,
+        skip_blocks: 0.0,
+        far_blocks: 448.0,
+    };
+    let keep = 20;
+    let settled = |tiles: &FarTiles| {
+        tiles.retired.is_empty() && tiles.selected.values().all(|tile| tile.mesh.is_some())
+    };
+    let mut tiles = FarTiles::default();
+    tiles.set_view(view);
+    let now = Instant::now();
+    test_time::eventually("full detail builds", || {
+        tiles.update(&mut store, now);
+        settled(&tiles)
+    });
+    let quads = tiles.quads() * 3 / 4;
+    tiles.set_limits(TileLimits {
+        quads,
+        keep_blocks: (keep * 16) as f32,
+        ..Default::default()
+    });
+    test_time::eventually("coarser tiles fit", || {
+        tiles.update(&mut store, now);
+        let drawn = tiles.drawn();
+        for x in -keep / 2..keep / 2 {
+            for z in -keep / 2..keep / 2 {
+                let column = ColumnPos::new(x, z);
+                let covering = drawn.iter().filter(|mesh| mesh.covers(column)).count();
+                assert_eq!(covering, 1, "drawers over {column:?}");
+            }
+        }
+        settled(&tiles) && tiles.quads() <= quads
+    });
+    let pressure = tiles.pressure;
+    assert!(pressure > 0);
+
+    tiles.limits.quads = tiles.quads() * 2;
+    tiles.set_view(TileView {
+        centre: [24.0, 8.0],
+        ..view
+    });
+    assert_eq!(tiles.pressure, pressure - 1);
+}

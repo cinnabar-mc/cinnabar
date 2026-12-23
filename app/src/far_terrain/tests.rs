@@ -118,6 +118,86 @@ fn a_ready_shader_pack_turns_far_terrain_off_and_meshes_every_column() {
     assert!(app.world().resource::<FarTerrainScene>().tiles.is_empty());
 }
 
+/// The horizon follows the device tier past what the server loaded. Neither it nor its fog
+/// changes the radius the server is asked for, and a wider request does not move it.
+#[test]
+fn horizon_is_independent_of_the_requested_chunk_radius() {
+    const GRANTED: i32 = 12;
+    let expected = far_horizon_chunks(GRANTED as u32, DeviceTier::Mid) as i32;
+    assert!(expected > 64);
+    for requested in [GRANTED as u8, 64] {
+        let mut app = far_terrain_app(requested);
+        {
+            let mut world = app.world_mut().resource_mut::<ClientWorld>();
+            let stream = world.stream.as_mut().unwrap();
+            stream.set_requested_radius(i32::from(requested));
+            stream
+                .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(GRANTED))
+                .unwrap();
+        }
+        app.update();
+        let horizon = |app: &App| {
+            let scene = app.world().resource::<FarTerrainScene>();
+            assert_eq!(
+                scene.capacity,
+                FarTerrainCapacity::for_tier(DeviceTier::Mid)
+            );
+            scene.target.as_ref().unwrap().horizon
+        };
+        assert_eq!(horizon(&app), expected);
+        assert_eq!(
+            app.world().resource::<FarTerrain>().horizon_blocks(),
+            None,
+            "fog stays put until something is drawn past the render distance"
+        );
+        app.world_mut()
+            .resource_mut::<FarTerrain>()
+            .cache
+            .store()
+            .admit(
+                ColumnPos::new(100, 0),
+                &ColumnSummary::decode(&flat(64).bytes).unwrap(),
+            );
+        test_time::eventually("cached terrain is drawn past the render distance", || {
+            app.update();
+            app.world()
+                .resource::<FarTerrain>()
+                .horizon_blocks()
+                .is_some()
+        });
+        assert_eq!(
+            app.world().resource::<FarTerrain>().horizon_blocks(),
+            Some((expected * 16) as f32)
+        );
+        assert_eq!(horizon(&app), expected);
+        let stream = app
+            .world()
+            .resource::<ClientWorld>()
+            .stream
+            .as_ref()
+            .unwrap();
+        assert_eq!(stream.requested_radius(), Some(i32::from(requested)));
+        assert_eq!(
+            app.world()
+                .resource::<RuntimeSettings>()
+                .user_settings_update()
+                .1
+                .video
+                .render_distance_chunks,
+            requested
+        );
+    }
+}
+
+/// One server's disk cap holds every column out to the farthest horizon.
+#[test]
+fn server_disk_cap_holds_the_farthest_horizon() {
+    use far_terrain::config::{DEFAULT_SERVER_DISK_CAP_BYTES, MAX_HORIZON_CHUNKS};
+    let farthest = summary_budget_bytes(MAX_HORIZON_CHUNKS as i32) as u64;
+    assert!(DEFAULT_SERVER_DISK_CAP_BYTES >= farthest);
+    assert!(DEFAULT_SERVER_DISK_CAP_BYTES < farthest * 2);
+}
+
 /// Distant air follows horizon changes without refining unrelated far tiles.
 #[test]
 fn distant_air_masks_follow_horizon_without_refining_far_ring() {

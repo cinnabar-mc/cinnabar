@@ -3,11 +3,20 @@
 /// Compressed column summaries kept in memory before the least recently used are dropped.
 pub const DEFAULT_MEMORY_BUDGET_BYTES: usize = 32 << 20;
 
-/// Disk cache cap for one server.
-pub const DEFAULT_SERVER_DISK_CAP_BYTES: u64 = 64 << 20;
+/// The farthest horizon far terrain is drawn to, in chunks.
+pub const MAX_HORIZON_CHUNKS: u32 = 255;
+
+/// Average size of one compressed column summary.
+pub const AVERAGE_SUMMARY_BYTES: u64 = 512;
+
+/// Disk cache cap for one server: every column of a square around the farthest horizon.
+pub const DEFAULT_SERVER_DISK_CAP_BYTES: u64 =
+    (2 * (MAX_HORIZON_CHUNKS as u64 + 1)).pow(2) * AVERAGE_SUMMARY_BYTES;
 
 /// Disk cache cap across every server.
 pub const DEFAULT_GLOBAL_DISK_CAP_BYTES: u64 = 512 << 20;
+
+const _: () = assert!(DEFAULT_SERVER_DISK_CAP_BYTES <= DEFAULT_GLOBAL_DISK_CAP_BYTES / 2);
 
 /// A region's waiting changes are written once this many columns wait.
 pub const REGION_FLUSH_COLUMNS: usize = 128;
@@ -51,6 +60,19 @@ pub const LEVEL_COUNT: u8 = 5;
 /// A tile splits into four finer ones while it is closer to the near-terrain edge than this
 /// many of its own widths.
 pub const LEVEL_SPLIT_DISTANCE: f32 = 1.0;
+
+/// How a selection over its budget steps down: the split distance, then the share of the
+/// horizon past the loaded radius given up. Tiles coarsen before the horizon comes in.
+pub const DETAIL_STEPS: [(f32, f32); 8] = [
+    (LEVEL_SPLIT_DISTANCE, 0.0),
+    (0.5, 0.0),
+    (0.25, 0.0),
+    (0.0, 0.0),
+    (0.0, 0.25),
+    (0.0, 0.5),
+    (0.0, 0.75),
+    (0.0, 1.0),
+];
 
 /// Finest tiles are kept built this far either side of the near-terrain edge, so a column
 /// changing drawer already has its far tile.

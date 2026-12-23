@@ -481,15 +481,15 @@ fn releasing_a_drawn_view_drops_its_bind_group() {
         mask: gpu.mask.id(),
     };
     let mut view = FarTerrainView {
-        pipeline: CachedRenderPipelineId::INVALID,
-        visible: Vec::new(),
+        steady: FarBatch::new(CachedRenderPipelineId::INVALID),
+        handoff: FarBatch::new(CachedRenderPipelineId::INVALID),
         bind_group: Some((
             key,
             device.create_bind_group("far terrain test", &layout, &[]),
         )),
     };
     view.release();
-    assert!(view.bind_group.is_none() && view.visible.is_empty());
+    assert!(view.bind_group.is_none() && view.is_empty());
 }
 
 /// Quad, slot and mask growth that runs out of memory keeps the old storage and retries.
@@ -674,7 +674,7 @@ fn repeated_apply_tiles_protect_coverage_and_eviction_reuse_scratch_buffers() {
     // Clear protection so every coarse tile enters `allocate_tile`'s candidate list, then
     // warm up and verify repeated failed eviction retries allocate nothing.
     gpu.protect_coverage(std::iter::empty());
-    let oversized = tile_with_quads(-1, max_quads(&device) as usize + 1);
+    let oversized = tile_with_quads(-1, gpu.ceiling(&device).quads as usize + 1);
     let mut with_oversized = coarse.clone();
     with_oversized.push(Arc::clone(&oversized));
     gpu.apply_tiles(&device, &queue, &with_oversized);
@@ -688,4 +688,68 @@ fn repeated_apply_tiles_protect_coverage_and_eviction_reuse_scratch_buffers() {
         test_alloc::count(|| gpu.allocate_tile(&device, &queue, &fine, &with_oversized, (0, 0)));
     assert!(evicted.is_some());
     assert_eq!(evict_allocs, 0);
+}
+
+/// GPU bytes of the tile storage currently held.
+fn storage_bytes(gpu: &FarTerrainGpu) -> u64 {
+    gpu.quads.size()
+        + gpu.records.size()
+        + u64::from(gpu.colours.depth_or_array_layers()) * TILE_LAYER_BYTES
+}
+
+/// However much the scene asks for, storage stops at the tier's ceiling with the finest tiles
+/// kept, and moving to a lower tier drops what no longer fits.
+#[test]
+fn storage_never_passes_the_tier_ceiling() {
+    use bevy::{ecs::system::RunSystemOnce, prelude::World};
+    let (device, queue) = device();
+    let mut world = World::new();
+    world.insert_resource(FarTerrainGpu::new(&device));
+    world.insert_resource(device);
+    world.insert_resource(queue);
+    let mut scene = tiles(48);
+    for mesh in &mut scene[16..] {
+        Arc::get_mut(mesh).unwrap().key.level = 2;
+    }
+    let scene: Arc<[Arc<TileMesh>]> = scene.into();
+    let residency = FarTerrainResidency::default();
+    for capacity in [
+        FarTerrainCapacity {
+            slots: 32,
+            quads: 1024,
+        },
+        FarTerrainCapacity {
+            slots: 1024,
+            quads: 24,
+        },
+        FarTerrainCapacity {
+            slots: 16,
+            quads: 16,
+        },
+    ] {
+        let ceiling = u64::from(capacity.slots) * (TILE_RECORD_BYTES + TILE_LAYER_BYTES)
+            + u64::from(capacity.quads) * QUAD_BYTES;
+        world.insert_resource(FarTerrainScene {
+            tiles: scene.clone(),
+            capacity,
+            residency: residency.clone(),
+            ..Default::default()
+        });
+        for _ in 0..scene.len() {
+            world.run_system_once(prepare_far_terrain).unwrap();
+            let gpu = world.resource::<FarTerrainGpu>();
+            assert!(storage_bytes(gpu) <= ceiling, "{capacity:?} was passed");
+        }
+        let gpu = world.resource::<FarTerrainGpu>();
+        assert_eq!(
+            gpu.resident.len() as u32,
+            capacity.slots.min(capacity.quads)
+        );
+        assert!(
+            scene[..16]
+                .iter()
+                .all(|mesh| gpu.resident[&mesh.key].visible),
+            "the finest tiles stay drawn"
+        );
+    }
 }

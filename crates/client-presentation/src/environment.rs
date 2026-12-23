@@ -35,6 +35,9 @@ pub struct EnvironmentContext {
     /// Known precipitation-admitting cells in the native weather/fog lattice.
     pub precipitation_sample_count: Option<usize>,
     pub render_distance_blocks: Option<f32>,
+    /// How far cached terrain is drawn past the render distance, in whole blocks; air and
+    /// weather fog scale to it.
+    pub far_horizon_blocks: Option<f32>,
 }
 
 /// Active client profile identifiers. Lighting remains routed through the

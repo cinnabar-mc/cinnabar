@@ -7,15 +7,18 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use bevy::prelude::{AppExit, DetectChangesMut, Local, MessageReader, Res, ResMut, Resource};
+use bevy::{
+    prelude::{AppExit, DetectChangesMut, Local, MessageReader, Res, ResMut, Resource},
+    render::renderer::RenderDevice,
+};
 use chunk_pipeline::{FarColumnSummary, FarSummaryInbox, TerrainPublicationCursor, WorldStream};
 use client_state::RuntimeSettings;
 use far_terrain::{
     ColumnPos, EncodedSummary, FarTerrainCache, FarTerrainConfig, FarTiles, NearMask,
-    RetiringSession, SummaryBudget, TileView,
+    RetiringSession, SummaryBudget, TileLimits, TileView,
 };
-use render_api::far_terrain::{DeviceTier, far_reach_chunks, full_detail_chunks};
-use render_scene::{FarTerrainScene, shaderpack::ShaderPackStatus};
+use render_api::far_terrain::{DeviceTier, far_horizon_chunks, full_detail_chunks};
+use render_scene::{FarTerrainCapacity, FarTerrainScene, shaderpack::ShaderPackStatus};
 
 use crate::{runtime::world::ClientWorld, session::SessionController};
 
@@ -40,6 +43,9 @@ pub(crate) struct FarTerrain {
     drain_since: Option<Instant>,
     near_radius: NearRadius,
     published: Option<u64>,
+    /// How far published tiles are drawn, once some stand past the render distance; whole
+    /// blocks, as fog requires.
+    horizon_blocks: Option<f32>,
     /// Stream requirements, tile revision and viewport used by the render publication target.
     publication: Option<PublicationKey>,
     /// Session/dimension identity and residency indexes used by near publication receipts.
@@ -78,11 +84,17 @@ impl FarTerrain {
             drain_since: None,
             near_radius: NearRadius::default(),
             published: None,
+            horizon_blocks: None,
             publication: None,
             source_revision: None,
             source_cursor: TerrainPublicationCursor::default(),
             retiring: Vec::new(),
         }
+    }
+
+    /// The distance fog ends at when far terrain draws past the render distance.
+    pub(crate) fn horizon_blocks(&self) -> Option<f32> {
+        self.horizon_blocks
     }
 
     /// Rebuilds the CPU selection mask when its radius or acknowledged near columns change.
@@ -352,6 +364,7 @@ pub(crate) fn feed_far_terrain(
     menu: Option<Res<client_shell::menu::MenuRuntime>>,
     scene: Option<ResMut<FarTerrainScene>>,
     pack: Option<Res<ShaderPackStatus>>,
+    device: Option<Res<RenderDevice>>,
     mut active: Local<ActiveWorld>,
 ) {
     let (Some(mut far), Some(mut world), Some(mut scene)) = (far, world, scene) else {
@@ -367,6 +380,10 @@ pub(crate) fn feed_far_terrain(
                 .recommended,
         )
     });
+    let mut capacity = FarTerrainCapacity::for_tier(tier);
+    if let Some(device) = &device {
+        capacity = capacity.within(&device.limits());
+    }
     // Auto runs far terrain only past what this device meshes in full detail by default;
     // below that nothing of it runs, exactly as with Off. A loaded shader pack draws the
     // world as Java does, without far terrain (its frames show sky past render distance), so
@@ -457,11 +474,13 @@ pub(crate) fn feed_far_terrain(
         far.tiles.clear();
         far.near_view = None;
         far.published = None;
+        far.horizon_blocks = None;
         far.publication = None;
         far.drained.clear();
         far.unloaded.clear();
         *scene = FarTerrainScene {
             publications: scene.publications.clone(),
+            capacity: scene.capacity,
             ..Default::default()
         };
         active.0 = target.map(|(destination, level, dimension, generation, resources)| {
@@ -517,9 +536,11 @@ pub(crate) fn feed_far_terrain(
     }
     let Some(stream) = world.stream.as_ref().filter(|_| enabled) else {
         far.cache.poll_budgeted(now, &mut summary_budget);
+        far.horizon_blocks = None;
         if far.published.take().is_some() {
             *scene = FarTerrainScene {
                 publications: scene.publications.clone(),
+                capacity: scene.capacity,
                 ..Default::default()
             };
         }
@@ -549,42 +570,49 @@ pub(crate) fn feed_far_terrain(
     }
     let centre = stream.far_terrain_centre();
     let loaded = loaded_radius(stream, video);
-    let reach = far_reach_chunks(
-        u32::from(video.render_distance_chunks),
-        loaded.max(0) as u32,
-        tier,
-    ) as i32;
+    // The render distance only sets what the server is asked for; the horizon is the device's.
+    let horizon = far_horizon_chunks(loaded.max(0) as u32, tier) as i32;
     // Near terrain owns everything within the full-detail radius, or all it is sent without
     // one, even before its meshes load; past that, delivered air or published near geometry
     // hides far terrain, including columns still handing over to it.
     let near_radius = far
         .near_radius
         .update(draining, full_detail.unwrap_or(loaded));
-    let near_changed = far.update_near(stream, centre, near_radius, loaded + reach);
+    let near_changed = far.update_near(stream, centre, near_radius, horizon);
+    far.cache.set_memory_budget(summary_budget_bytes(horizon));
     far.cache
-        .set_memory_budget(summary_budget_bytes(loaded + reach));
-    far.cache
-        .set_focus(ColumnPos::new(centre.x, centre.z), loaded + reach);
+        .set_focus(ColumnPos::new(centre.x, centre.z), horizon);
     far.cache.poll_budgeted(now, &mut summary_budget);
     let changed = far.cache.store().take_changed();
     far.tiles.mark_changed(&changed);
+    far.tiles.set_limits(TileLimits::within_storage(
+        capacity.slots,
+        capacity.quads,
+        (loaded.max(0) * 16) as f32,
+    ));
     far.tiles.set_view(TileView::around(
         [centre.x, centre.z],
         &far.near,
         near_radius,
-        loaded + reach,
+        horizon,
     ));
     far.tiles.update(far.cache.store(), now);
     let revision = far.tiles.revision();
-    if near_changed || far.published != Some(revision) {
+    if near_changed || far.published != Some(revision) || scene.capacity != capacity {
         *scene = FarTerrainScene {
             publications: scene.publications.clone(),
             tiles: far.tiles.drawn().into(),
             near: Arc::clone(&far.near),
             residency: scene.residency.clone(),
             target: scene.target.clone(),
+            capacity,
         };
         far.published = Some(revision);
+        let past = stream.render_distance_blocks().max((loaded * 16) as f32);
+        far.horizon_blocks = far
+            .tiles
+            .draws_past(past)
+            .then(|| far.tiles.reach_blocks().round().min((horizon * 16) as f32));
     }
     // A CPU-ready tile may still be waiting for its upload or a covering GPU fallback.
     let store = far.cache.store();
@@ -606,16 +634,20 @@ pub(crate) fn feed_far_terrain(
             stream.finish_far_handoff(column);
         }
         // This CPU mask selects tiles; render publication owns the effective draw mask.
-        if far.update_near(stream, centre, near_radius, loaded + reach) {
+        if far.update_near(stream, centre, near_radius, horizon) {
             scene.near = Arc::clone(&far.near);
         }
     }
     if let Some(stream) = world.stream.as_ref()
-        && far.publish_target(stream, loaded + reach, scene.bypass_change_detection())
+        && far.publish_target(stream, horizon, scene.bypass_change_detection())
     {
         scene.set_changed();
     }
 }
+
+const _: () = assert!(
+    render_api::far_terrain::MAX_FAR_HORIZON_CHUNKS == far_terrain::config::MAX_HORIZON_CHUNKS
+);
 
 // Entities are drawn only on full-detail terrain: their render distance stays inside the
 // smallest full-detail radius.
@@ -649,10 +681,11 @@ fn full_detail_radius(
     .filter(|radius| *radius < loaded)
 }
 
-/// Compressed summaries for every column out to the horizon, at an average of 512 bytes.
+/// Compressed summaries for every column out to the horizon.
 fn summary_budget_bytes(horizon_chunks: i32) -> usize {
     let columns = std::f64::consts::PI * f64::from(horizon_chunks.max(0)).powi(2);
-    far_terrain::config::DEFAULT_MEMORY_BUDGET_BYTES.max((columns * 512.0) as usize)
+    far_terrain::config::DEFAULT_MEMORY_BUDGET_BYTES
+        .max((columns * far_terrain::config::AVERAGE_SUMMARY_BYTES as f64) as usize)
 }
 
 /// Writes far-terrain summaries still in flight when the app exits.
