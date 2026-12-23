@@ -83,7 +83,7 @@ pub use contracts::{
     CommittedUiEvent, PublisherViewGeometry, ViewCohort,
 };
 pub use map_data::MapImage;
-pub use movement_attribute::MovementSpeedAttribute;
+pub use movement_attribute::{MovementModifiers, MovementSpeedAttribute, SpeedEffect, approach};
 pub use sign_edit::SignEditRequest;
 
 static NEXT_BIOME_TINT_STREAM_ID: AtomicU64 = AtomicU64::new(1);
@@ -147,7 +147,11 @@ pub struct WorldAuthority {
     local_player_runtime_id: u64,
     local_player_unique_id: i64,
     local_actor_position: Option<local_actor_move::LocalActorPosition>,
+    /// Yaw and pitch last sent in actor moves for the local player; moves omit unchanged axes.
+    local_actor_aim: [f32; 2],
     local_movement_speed: Option<f64>,
+    /// Default the local player's next movement attribute replaces.
+    local_movement_default: f32,
     /// The bootstrap lifetime is zero; session setup already clears its consumers.
     published_local_actor_revision: u64,
     resolved_server_position: ResolvedServerPosition,
@@ -160,6 +164,7 @@ pub struct WorldAuthority {
     committed_audio: VecDeque<CommittedAudioEvent>,
     committed_camera: VecDeque<CommittedCameraEvent>,
     committed_primitive_shapes: VecDeque<PrimitiveShapesEvent>,
+    committed_item_cooldowns: VecDeque<protocol::ItemCooldownEvent>,
     committed_particles: VecDeque<CommittedParticleEvent>,
 }
 
@@ -256,7 +261,9 @@ impl WorldAuthority {
             local_player_runtime_id: bootstrap.local_player_runtime_id,
             local_player_unique_id: bootstrap.local_player_unique_id,
             local_actor_position: None,
+            local_actor_aim: [0.0; 2],
             local_movement_speed: None,
+            local_movement_default: movement_attribute::REGISTERED_MOVEMENT_SPEED,
             published_local_actor_revision: 0,
             resolved_server_position,
             latest_movement_correction_tick: None,
@@ -267,6 +274,7 @@ impl WorldAuthority {
             committed_audio: VecDeque::new(),
             committed_camera: VecDeque::new(),
             committed_primitive_shapes: VecDeque::new(),
+            committed_item_cooldowns: VecDeque::new(),
             committed_particles: VecDeque::new(),
         }
     }

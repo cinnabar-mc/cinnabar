@@ -78,6 +78,8 @@ impl ActorDamageState {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ActorStatus {
     pub(crate) creeper_swell: super::creeper::CreeperSwell,
+    /// A shulker's lid-open fraction as its box shows it.
+    pub(super) shulker_peek: f32,
     pub(super) terrain_interlock: super::terrain_interlock::TerrainInterlock,
     pub(super) movement_interpolation: super::movement_interpolation::MovementInterpolation,
     /// Teleports applied over this lifetime; later ordinary moves never hide one.

@@ -202,6 +202,12 @@ impl HudScreens {
         self.loading.invalidate_textures();
     }
 
+    /// Drops what the HUD and crosshair latched, as a new session creates both screens again.
+    pub fn restart_bindings(&mut self) {
+        self.hud.restart_bindings();
+        self.crosshair.restart_bindings();
+    }
+
     /// The HUD screens' context: `base` with the HUD flags and `placement`'s chat and hotbar.
     /// It is rebuilt only when `base` or the placement changes.
     pub fn context(

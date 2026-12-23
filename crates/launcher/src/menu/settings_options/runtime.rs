@@ -49,7 +49,7 @@ impl SettingsOptions {
         settings.video.brightness = self.value(SettingId::Gamma) as f32 / 100.0;
         settings.video.distortion_scale = self.value(SettingId::ScreenDistortion) as f32 / 100.0;
         settings.controls.gamepad_look_sensitivity =
-            (self.value(SettingId::ControllerSensitivity) as f32 / 50.0).max(0.01);
+            self.value(SettingId::ControllerSensitivity) as f32 / 100.0;
         settings.controls.touch_look_sensitivity = (self.value(SettingId::TouchSensitivity) as f32
             / SettingId::TouchSensitivity.definition().default as f32)
             .max(0.01);
@@ -137,6 +137,17 @@ mod tests {
         assert!(options.set(SettingId::GraphicsMode.index(), 0));
         let restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
         assert!(!restored.user_settings().video.fancy_graphics);
+    }
+
+    /// The controller slider covers vanilla's whole option range and starts at its default.
+    #[test]
+    fn controller_sensitivity_slider_sets_the_unit_option() {
+        let mut options = SettingsOptions::default();
+        for (percent, option) in [(50, 0.5), (0, 0.0), (75, 0.75), (100, 1.0)] {
+            options.set(SettingId::ControllerSensitivity.index(), percent);
+            let controls = options.user_settings().controls;
+            assert_eq!(controls.gamepad_look_sensitivity, option);
+        }
     }
 
     /// Touch sensitivity survives a save and changes only the touch look multiplier.

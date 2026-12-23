@@ -2,6 +2,7 @@ mod cache;
 mod disk;
 mod extract;
 mod fixture;
+mod mesh;
 mod spans;
 mod store;
 mod summary;

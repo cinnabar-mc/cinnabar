@@ -74,6 +74,8 @@ pub(crate) struct PublishExtras<'w, 's> {
     melee: Res<'w, client_interaction::melee::MeleeRuntime>,
     movement: Res<'w, client_interaction::movement::MovementTicker>,
     physics: Res<'w, client_interaction::movement::LocalPhysicsController>,
+    publication: Option<ResMut<'w, client_runtime::publication::PublicationController>>,
+    upload_budget: Option<ResMut<'w, render_scene::ChunkUploadBudget>>,
     /// The runtime revisions the last HUD capture read.
     captured: Local<'s, consumed::ConsumedTicks<2>>,
     /// The runtime revisions the last dressing of the player model read.
@@ -134,6 +136,8 @@ pub(crate) fn prepare_ui_runtime(
         melee,
         movement,
         physics,
+        publication,
+        upload_budget,
         mut captured,
         mut dressed,
         mut dressed_presentation,
@@ -235,6 +239,11 @@ pub(crate) fn prepare_ui_runtime(
     );
     if presentation.loading_stage() != loading_stage {
         presentation.set_changed();
+    }
+    // Rendering extracts the budget after this, so the frame that reveals the world is paced.
+    if let (Some(mut publication), Some(mut upload_budget)) = (publication, upload_budget) {
+        publication.set_world_covered(presentation.loading_stage().is_some());
+        upload_budget.set_if_neq(publication.budget());
     }
     if diagnostics_input.startup_probe_enabled() != probe_enabled {
         diagnostics_input.set_changed();

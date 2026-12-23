@@ -5,6 +5,7 @@ use bevy::{
     prelude::{Commands, Res, ResMut, warn},
     render::renderer::{RenderAdapter, RenderDevice},
 };
+use launcher::menu::settings_options::video_presets::DetectedHardware;
 use render_api::{DevicePlatform, GpuKind, HardwareFacts, HardwareTier, apple_gpu_identity};
 
 #[cfg(target_os = "macos")]
@@ -14,7 +15,8 @@ mod macos;
 use objc2_metal::MTLDevice;
 
 /// Applies installed memory to untouched preferences after the renderer has selected its adapter,
-/// and publishes the adapter's dedicated memory and the device's hardware tier.
+/// publishes the adapter's dedicated memory and the device's hardware tier, and gives the menu that
+/// tier and the adapter's name.
 pub fn initialize_render_distance(
     adapter: Option<Res<RenderAdapter>>,
     device: Option<Res<RenderDevice>>,
@@ -35,13 +37,21 @@ pub fn initialize_render_distance(
         dedicated_graphics_memory_bytes: graphics_bytes.unwrap_or(0),
         use_full_graphics_memory: false,
     };
-    let gpu = adapter.map_or(GpuKind::Virtual, |adapter| gpu_kind(&adapter.get_info()));
-    commands.insert_resource(render_scene::device_memory::DeviceTier(hardware_tier(
-        gpu,
-        DevicePlatform::CURRENT,
-        memory,
-    )));
+    let info = adapter.map(|adapter| adapter.get_info());
+    let gpu = info.as_ref().map_or(GpuKind::Virtual, gpu_kind);
+    let tier = hardware_tier(gpu, DevicePlatform::CURRENT, memory);
+    commands.insert_resource(render_scene::device_memory::DeviceTier(tier));
+    menu.sync_detected_hardware(DetectedHardware {
+        tier,
+        adapter: info.and_then(|info| adapter_label(&info.name)),
+    });
     menu.sync_render_distance_device(memory);
+}
+
+/// The adapter name shown in Video settings, or `None` when the backend reports a blank one.
+fn adapter_label(name: &str) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// The tier of a device with this GPU and the memory its render distance is recommended from.
@@ -348,6 +358,24 @@ mod tier_tests {
         assert_eq!(
             world.get_resource::<render_scene::device_memory::DeviceTier>(),
             Some(&render_scene::device_memory::DeviceTier(Low))
+        );
+        let menu = world.resource::<crate::menu::MenuRuntime>().view();
+        assert_eq!(
+            *menu.settings_options.detected_hardware(),
+            DetectedHardware {
+                tier: Low,
+                adapter: None
+            }
+        );
+    }
+
+    /// The caption must not end in an empty name.
+    #[test]
+    fn blank_adapter_names_are_not_shown() {
+        assert_eq!(adapter_label(" "), None);
+        assert_eq!(
+            adapter_label("Apple M4 Max ").as_deref(),
+            Some("Apple M4 Max")
         );
     }
 }

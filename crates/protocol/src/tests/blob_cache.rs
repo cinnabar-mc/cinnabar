@@ -24,6 +24,8 @@ mod head_of_line;
 mod ordinary_pressure;
 #[path = "blob_cache/outstanding_recovery.rs"]
 mod outstanding_recovery;
+#[path = "blob_cache/replacements.rs"]
+mod replacements;
 #[path = "blob_cache/reply_ownership.rs"]
 mod reply_ownership;
 #[path = "blob_cache/resolver_lifecycle.rs"]
@@ -153,6 +155,19 @@ pub(crate) fn miss_response(blobs: Vec<(u64, Vec<u8>)>) -> ClientCacheMissRespon
             })
             .collect(),
     }
+}
+
+/// Pops one reconstructed SubChunk reply and returns the column of its first entry.
+fn pop_sub_chunk_column(resolver: &mut BlobCacheResolver) -> (i32, i32) {
+    let packet = pop_packet(resolver, "reconstructed terrain");
+    let packets::Packet::SubChunk(packet) = &*packet.data else {
+        panic!("expected SubChunk, got {packet:?}");
+    };
+    let offset = &packet.sub_chunk_data[0].sub_chunk_pos_offset;
+    (
+        packet.center_pos.subchunk_position_x.0 + i32::from(offset.subchunk_offset_x.0),
+        packet.center_pos.subchunk_position_z.0 + i32::from(offset.subchunk_offset_z.0),
+    )
 }
 
 fn pop_packet(resolver: &mut BlobCacheResolver, label: &str) -> protocol::Packet {
@@ -388,6 +403,10 @@ fn cached_subchunk_attaches_block_entity_tail_and_ignores_all_air_blob_id() {
         .expect("accept cached subchunk");
     assert_eq!(status.missing(), [hash]);
     assert!(status.have().is_empty());
+    let air = pop_packet(&mut resolver, "the all-air column does not wait");
+    let packets::Packet::SubChunk(air) = *air.data else {
+        panic!("expected subchunk")
+    };
     resolver
         .accept_miss_response(miss_response(vec![(hash, subchunk.to_vec())]))
         .expect("resolve subchunk");
@@ -400,7 +419,11 @@ fn cached_subchunk_attaches_block_entity_tail_and_ignores_all_air_blob_id() {
     // `cache_enabled` is cleared and every entry's `blob_id` is `None`; the
     // result enum is no longer translated between two parallel shapes.
     assert!(!packet.cache_enabled, "cache marker must be removed");
-    let entries = &packet.sub_chunk_data;
+    let entries = [&packet.sub_chunk_data[0], &air.sub_chunk_data[0]];
+    assert_eq!(
+        (packet.sub_chunk_data.len(), air.sub_chunk_data.len()),
+        (1, 1)
+    );
     assert!(entries.iter().all(|entry| entry.blob_id.is_none()));
     assert_eq!(
         entries[0].sub_chunk_request_result,
@@ -419,7 +442,7 @@ fn cached_subchunk_attaches_block_entity_tail_and_ignores_all_air_blob_id() {
         SubChunkRequestResult::SuccessAllAir
     );
     assert_eq!(entries[1].serialized_sub_chunk.as_deref(), Some(&[][..]));
-    assert_eq!(resolver.stats().reconstructed_sub_chunks, 1);
+    assert_eq!(resolver.stats().reconstructed_sub_chunks, 2);
 }
 
 #[test]

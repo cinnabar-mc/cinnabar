@@ -23,7 +23,7 @@ impl ColumnPos {
 pub enum Admission {
     Inserted,
     Replaced,
-    /// The stored summary already drew the same; only light, recency and version changed.
+    /// The stored summary already drew the same; only recency and version changed.
     Unchanged,
     /// The stored summary is at least as new; nothing changed.
     Stale,
@@ -101,23 +101,19 @@ impl SummaryStore {
         let Versioned { version, summary } = summary;
         let stamp = self.stamp();
         let bytes = entry_bytes(&summary);
-        let hash = summary.hash;
+        let admission = match self.entries.get(&pos) {
+            Some(old) if old.summary == summary => Admission::Unchanged,
+            Some(_) => Admission::Replaced,
+            None => Admission::Inserted,
+        };
         let entry = Entry {
             summary,
             version,
             stamp,
         };
-        let admission = match self.entries.insert(pos, entry) {
-            Some(old) => {
-                self.retire(pos, &old);
-                if old.summary.hash == hash {
-                    Admission::Unchanged
-                } else {
-                    Admission::Replaced
-                }
-            }
-            None => Admission::Inserted,
-        };
+        if let Some(old) = self.entries.insert(pos, entry) {
+            self.retire(pos, &old);
+        }
         if self.pinned.contains(&pos) {
             self.pinned_bytes += bytes;
         } else {

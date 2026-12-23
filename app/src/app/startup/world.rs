@@ -249,7 +249,7 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         crate::runtime::network::install_actor_scene(world, actors);
         install_entity_context(world, entity_context);
         world.insert_resource(equipment_runtime);
-        world.insert_resource(hands);
+        crate::runtime::network::install_hand_rig(world, hands);
         world.insert_resource(collision);
         world.insert_resource(biome);
         world.insert_resource(render_scene::ChunkTextureAssets::new(runtime));

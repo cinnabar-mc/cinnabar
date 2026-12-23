@@ -13,7 +13,7 @@ mod colliders;
 mod construction;
 mod effect_members;
 mod offered_use;
-pub use colliders::ActorCollisionBounds;
+pub use colliders::{ActorCollider, ActorCollisionBounds};
 pub use local_vehicle::{LocalVehicleFeed, VehicleRevision};
 pub use offered_use::{HandStack, UseEquipment, equipment_enchantments};
 mod death_visibility;
@@ -339,6 +339,18 @@ impl ActorSnapshot {
     #[must_use]
     pub fn is_sheared(&self) -> bool {
         self.flag(ActorFlag::Sheared.wire_value())
+    }
+
+    /// Whether passengers and fellow riders can pick the actor despite the ride between them.
+    #[must_use]
+    pub fn is_pickable_by_passengers(&self) -> bool {
+        self.flag(ActorFlag::PassengerCanPick.wire_value())
+    }
+
+    /// Whether rays starting inside the actor's box pass through it.
+    #[must_use]
+    pub fn is_unpickable_from_inside(&self) -> bool {
+        self.flag(ActorFlag::NotPickableFromInside.wire_value())
     }
 
     /// Reads a rendering flag, including the local rig's visual primary word.
@@ -777,6 +789,7 @@ mod projectile;
 pub(crate) mod properties;
 mod query;
 mod shadow;
+mod shulker;
 mod spatial;
 pub use spatial::MIN_COLLISION_DIMENSION;
 mod synchronized_audio;

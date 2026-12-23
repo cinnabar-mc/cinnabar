@@ -272,6 +272,21 @@ fn restored_untouched_render_distance_uses_the_current_device_recommendation() {
 }
 
 #[test]
+fn restored_untouched_resolution_keeps_the_live_default() {
+    let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
+    menu.sync_render_resolution_default(65);
+    menu.publish_minecraft_import(
+        launcher::minecraft_import::Snapshot {
+            phase: Phase::Result,
+            ..Default::default()
+        },
+        Some(saved_state(&SettingsOptions::default())),
+    );
+    assert_eq!(menu.render_resolution_default(), Some(65));
+    assert_eq!(menu.settings_options.value(SettingId::RenderResolution), 65);
+}
+
+#[test]
 fn published_explicit_render_distance_keeps_its_choice_and_device_defaults() {
     let device = ui::RenderDistanceDevice {
         physical_memory_bytes: 16 << 30,
@@ -302,6 +317,26 @@ fn published_explicit_render_distance_keeps_its_choice_and_device_defaults() {
         let stored = serde_json::to_value(published.as_ref()).unwrap();
         assert_eq!(stored["values"]["render_distance"], distance);
     }
+}
+
+/// Imported settings carry no hardware, which would leave presets sized for an unknown device.
+#[test]
+fn published_settings_keep_the_detected_hardware() {
+    use launcher::menu::settings_options::video_presets::DetectedHardware;
+    let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
+    let hardware = DetectedHardware {
+        tier: render_api::HardwareTier::High,
+        adapter: Some("Fixture GPU".into()),
+    };
+    menu.sync_detected_hardware(hardware.clone());
+    menu.publish_minecraft_import(
+        launcher::minecraft_import::Snapshot {
+            phase: Phase::Result,
+            ..Default::default()
+        },
+        Some(saved_state(&SettingsOptions::default())),
+    );
+    assert_eq!(*menu.view().settings_options.detected_hardware(), hardware);
 }
 
 #[test]

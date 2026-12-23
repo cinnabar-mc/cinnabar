@@ -26,11 +26,21 @@ fn world(skin: protocol::PlayerSkin) -> (WorldStream, ActorArtworkPages) {
 fn world_at(skin: protocol::PlayerSkin, feet: [f32; 3]) -> (WorldStream, ActorArtworkPages) {
     let (assets, artwork) = catalog(None, true, "Geometry.default");
     let mut stream = player_world(&assets, 0, |_| skin.clone(), feet);
-    let entries: Vec<_> = protocol::vanilla_item_registry()
+    let mut entries: Vec<_> = protocol::vanilla_item_registry()
         .iter()
         .filter(|entry| [SWORD, CHESTPLATE, ELYTRA].contains(&entry.identifier.as_ref()))
         .cloned()
         .collect();
+    // The fixture pack has no item visuals, so the sword's upright grip comes from the server.
+    for entry in &mut entries {
+        if entry.identifier.as_ref() == SWORD {
+            entry.components = Some(Arc::new(protocol::ItemComponents {
+                hand_equipped: Some(true),
+                hand_equipped_declared: true,
+                ..Default::default()
+            }));
+        }
+    }
     assert_eq!(entries.len(), 3, "the registry names every fixture item");
     assert!(stream.seed_item_registry(protocol::ItemRegistryEvent {
         entries: entries.into(),

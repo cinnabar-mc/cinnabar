@@ -146,6 +146,10 @@ impl MovementOverlay {
                 }
             }
             let buttons = &mut snapshot.movement_buttons;
+            // A replaced axis splits a D-pad diagonal into its two plain sides.
+            if axes.iter().any(Option::is_some) {
+                buttons.split_diagonals();
+            }
             if let Some(right) = axes[0] {
                 buttons.left = right < 0.0;
                 buttons.right = right > 0.0;
@@ -326,6 +330,48 @@ mod tests {
         let mut expected = physical();
         MovementOverlay::default().hold(&mut expected, [true, false, false]);
         assert_eq!(buttons.snapshot(), expected.snapshot());
+    }
+
+    /// A D-pad diagonal keeps only its side on the untouched axis once the other is replaced.
+    #[test]
+    fn replaced_axes_split_dpad_diagonals() {
+        let remapped = |axes| {
+            let mut frame = snapshot_with_carriers([0.0; 2], [-1.0, 1.0], [0.0; 2]);
+            frame.0.as_mut().unwrap().movement_buttons = crate::MovementButtons {
+                forward_left: true,
+                ..Default::default()
+            };
+            MovementOverlay::default().remap(&mut frame, Some((axes, [false; 3])));
+            frame.snapshot().unwrap().movement_buttons
+        };
+        let buttons = crate::MovementButtons::default;
+        for (axes, expected) in [
+            (
+                [None, None],
+                crate::MovementButtons {
+                    forward_left: true,
+                    ..buttons()
+                },
+            ),
+            (
+                [Some(1.0), None],
+                crate::MovementButtons {
+                    forward: true,
+                    right: true,
+                    ..buttons()
+                },
+            ),
+            (
+                [None, Some(0.0)],
+                crate::MovementButtons {
+                    left: true,
+                    ..buttons()
+                },
+            ),
+            ([Some(0.0), Some(0.0)], buttons()),
+        ] {
+            assert_eq!(remapped(axes), expected, "{axes:?}");
+        }
     }
 
     #[test]

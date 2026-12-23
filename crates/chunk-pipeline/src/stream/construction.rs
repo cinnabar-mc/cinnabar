@@ -138,7 +138,6 @@ impl WorldStream {
             connectivity_generation: 0,
             requests: Default::default(),
             unsent_column_deadlines: BTreeMap::new(),
-            arrival_cohort: None,
             poll_deadline: None,
             #[cfg(test)]
             urgent_pass_budget: URGENT_PASS_BUDGET,

@@ -121,6 +121,11 @@ impl WorldAuthority {
         self.actors.item_identifier(network_id)
     }
 
+    /// The network id this session's registry gives `identifier`.
+    pub fn item_network_id(&self, identifier: &str) -> Option<i32> {
+        self.actors.item_network_id(identifier)
+    }
+
     /// Reads protection resolved for this numeric item registry entry.
     pub fn item_armour(&self, network_id: i32) -> assets::item::armour::ItemArmour {
         self.actors.item_armour(network_id)
@@ -643,6 +648,10 @@ impl WorldAuthority {
     pub fn item_use_profile(&self, network_id: i32) -> crate::EffectiveItemUse {
         self.actors.item_use_profile(network_id)
     }
+    /// Resolves a category named by [`protocol::cooldown_category`] that a registered item uses.
+    pub fn use_cooldown_category(&self, name: &str) -> Option<crate::UseCooldownCategory> {
+        self.actors.use_cooldown_category(name)
+    }
     /// Installs effective item-directed attack and kinetic presentation facts.
     pub fn set_item_attack_timings(
         &mut self,
@@ -683,7 +692,7 @@ impl WorldAuthority {
 
     /// Shares solid bounds for prediction, excluding the local actor, its current mount and
     /// its own riders.
-    pub fn movement_actor_colliders(&self) -> std::sync::Arc<[crate::ActorCollisionBounds]> {
+    pub fn movement_actor_colliders(&self) -> std::sync::Arc<[crate::ActorCollider]> {
         self.actors
             .movement_collider_snapshot(self.local_player_runtime_id, self.local_player_unique_id)
     }
@@ -695,15 +704,20 @@ impl WorldAuthority {
             .actors()
             .filter(move |actor| actor.runtime_id != local)
     }
-    /// Actors the local player's rays may pick: every remote actor except its direct
-    /// passengers. Its own mount is excluded by id.
+    /// Actors the local player's rays may pick.
     pub fn pick_candidates(&self) -> impl Iterator<Item = &ActorSnapshot> {
         self.remote_actors()
-            .filter(|actor| !self.rides_local_player(actor.unique_id))
+            .filter(|actor| self.ride_allows_pick(actor))
     }
-    /// Whether the actor is a direct passenger of the local player.
-    pub fn rides_local_player(&self, unique_id: i64) -> bool {
-        self.actors.rides(unique_id, self.local_player_unique_id)
+    /// Whether no ride hides the actor from the local player's rays, as one does for its mount,
+    /// its direct passengers and the other riders of its mount.
+    pub fn ride_allows_pick(&self, actor: &ActorSnapshot) -> bool {
+        let mount = self.local_mount_unique_id();
+        let ridden = self.actors.ridden_unique_id(actor.unique_id);
+        actor.is_pickable_by_passengers()
+            || (mount != Some(actor.unique_id)
+                && ridden != Some(self.local_player_unique_id)
+                && (ridden.is_none() || ridden != mount))
     }
     /// Interaction boxes at the completed simulation pose, before any pending actor ticks.
     pub fn pick_hit_boxes<'a>(&self, actor: &'a ActorSnapshot) -> crate::ActorHitBoxes<'a> {

@@ -7,7 +7,7 @@ use client_presentation::{
     aim_assist::{AimAssistTarget, TargetKind},
     local_player::InteractionOriginSnapshot,
 };
-use gameplay::melee::{ActorHit, Crosshair, classify, pick_actor_by, pick_distance};
+use gameplay::melee::{ActorHit, Crosshair, TargetRange, classify, pick_actor_by, pick_distance};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 use std::{ops::Range, sync::Arc};
 
@@ -337,14 +337,12 @@ fn resolve_frame(
     let actor_reach = reach.actor;
     let attack_reach = reach.attack;
     let origin = ray.origin().to_array();
-    let mount = world.local_mount_unique_id();
     let eligible = |identity: ActorLifetimeId| {
         world.actor(identity.runtime_id).filter(|actor| {
             world.actor_lifetime(identity.runtime_id) == Some(identity)
                 && !actor.status.dead
                 && identity.runtime_id != stream.local_player_runtime_id()
-                && Some(actor.unique_id) != mount
-                && !world.rides_local_player(actor.unique_id)
+                && world.ride_allows_pick(actor)
                 && gameplay::melee::actor_is_pickable(actor)
         })
     };
@@ -355,7 +353,6 @@ fn resolve_frame(
                 .iter()
                 .filter_map(|actor| eligible(actor.identity)),
             |actor| frame.hit_boxes(actor.runtime_id),
-            mount,
             origin,
             ray.direction().to_array(),
             actor_reach,
@@ -416,9 +413,19 @@ fn resolve_frame(
         .as_ref()
         .and_then(|observed| observed.value.as_ref())
         .map(|block| block.hit_distance());
-    // Hover, attack and interaction share one target: the pick ray finds actors along the
-    // whole pick range, but only a hit within the effective attack range becomes the target.
-    let mut crosshair = classify(actor, block_distance, attack_reach);
+    // Hover, attack and interaction share one target.
+    let creative = player
+        .facts
+        .game_mode_capabilities()
+        .is_some_and(|caps| caps.creative_reach);
+    // An assisted actor was admitted by its box, so its selected point may lie past the pick range.
+    let pick = if assisted_actor {
+        attack_reach
+    } else {
+        actor_reach
+    };
+    let range = TargetRange::new(pick, attack_reach, creative);
+    let mut crosshair = classify(actor, block_distance, range);
     // The longer ray checks actor obstructions without extending block targeting.
     if actor_reach > reach.block
         && crosshair == Crosshair::Block
@@ -434,11 +441,7 @@ fn resolve_frame(
             .as_ref()
             .and_then(|observed| observed.value.as_ref())
             .is_some_and(|block| {
-                !gameplay::interaction_authority::block_pick_in_range(
-                    block.target.position,
-                    frame.pick_position.unwrap_or(origin),
-                    reach.block,
-                )
+                !block.in_pick_range(frame.pick_position.unwrap_or(origin), reach.block)
             })
     {
         crosshair = Crosshair::Miss;

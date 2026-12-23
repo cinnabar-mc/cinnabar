@@ -45,10 +45,12 @@ surface behavior. The look vector uses the float sine table for the negative
 pitch and for `-yaw - pi`.
 
 When continuation fails, vanilla emits stop-swimming only if the standing pose
-fits. There is no unconditional grounded stop. A blocked standing probe
-therefore retains swimming and its low box, including on land; dry travel must
-still apply ordinary land/air forces. Cinnabar formerly relabeled this condition
-as crawling and also ended a swim whenever sprint or forward input cleared.
+fits. There is no unconditional grounded stop. When standing is blocked, the pose
+rules that follow the trigger decide:
+
+- Where a crouch fits, a swimmer whose squared move vector is below `0.49999997`
+  stops swimming and crouches. Faster input keeps the swim.
+- Where only the low box fits, a wet swimmer keeps swimming and a dry one crawls.
 
 Sprint intent skips its stop action when the preceding swimming flag and current
 body-water flag are set. This preserves an existing sprint through

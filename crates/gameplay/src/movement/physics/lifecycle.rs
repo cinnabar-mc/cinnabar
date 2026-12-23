@@ -36,6 +36,7 @@ impl LocalPhysicsController {
             .map(motion_ticks::CompletedMotionTick::anchor);
         self.server_motions.clear();
         self.actor_position_pending = None;
+        self.current_correction = None;
         self.server_ground_pending = None;
         self.movement_lerp = None;
         self.network_height = None;
@@ -49,7 +50,6 @@ impl LocalPhysicsController {
         self.modes.reset();
         self.last_environment = sim::MovementEnvironment::default();
         self.dimension_waiting = false;
-        self.anchor_state.reset();
         self.history = PredictionHistory::new(self.history_capacity)
             .expect("local physics history capacity is non-zero");
     }
@@ -113,6 +113,7 @@ impl LocalPhysicsController {
         self.server_motions.clear();
         self.server_flags.reset_history();
         self.actor_position_pending = None;
+        self.current_correction = None;
         self.server_ground_pending = None;
         self.movement_lerp = None;
         self.network_height = Some(movement_lerp::NetworkHeight::new(network_position[1]));
@@ -123,10 +124,6 @@ impl LocalPhysicsController {
         self.riptide_pending = None;
         self.last_environment = sim::MovementEnvironment::default();
         self.dimension_waiting = false;
-        // Every hard anchor starts a fresh bounded probe epoch: the new
-        // position is probed before its first simulated tick, and any prior
-        // failure budget or frozen embedded-anchor hold is replaced.
-        self.anchor_state.note_hard_anchor();
         self.history = PredictionHistory::new(self.history_capacity)
             .expect("local physics history capacity is non-zero");
     }

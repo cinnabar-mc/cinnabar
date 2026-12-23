@@ -1,9 +1,5 @@
-//! The anchor probe reads the mover's contextual collision.
-//!
-//! Teleports and corrections can place the player inside scaffolding or
-//! powder snow. The player's own move passes through both there, and vanilla's
-//! closest-space push reads the same contextual shapes, so the probe must
-//! leave such an anchor where the server put it. Ordinary solids still count.
+//! Teleports and corrections into scaffolding or powder snow stay where the server put them,
+//! because the player's own move passes through both. Ordinary solids still eject.
 
 use std::time::Duration;
 
@@ -13,7 +9,6 @@ use sim::{
 };
 use world::{BlockUpdate, ChunkKey, ChunkStore, SubChunkKey};
 
-use super::anchor_probe::{AnchorMover, AnchorProbeState, BeforeTick};
 use super::{
     LocalPhysicsController, MovementTicker, PhysicsCorrectionMode,
     reconcile_candidate_physics_correction,
@@ -195,8 +190,6 @@ fn a_teleport_inside_a_solid_column_is_still_pushed_clear() {
     assert!(!Aabb::player_at(pushed).intersects(column), "{pushed:?}");
 }
 
-/// A replayed correction that lands inside the column re-arms the probe, which
-/// must still leave the player in the scaffolding.
 #[test]
 fn a_correction_inside_scaffolding_is_not_pushed_out() {
     let (store, registry) = (store(SCAFFOLDING), registry());
@@ -234,9 +227,6 @@ fn a_correction_inside_scaffolding_is_not_pushed_out() {
     assert_not_pushed(&resumed, corrected);
 }
 
-/// Powder snow the player sinks into is passable to the probe, with or without
-/// the snow-standing capability. Ordinary collision never gave powder snow a
-/// shape, so this guards the contextual shapes rather than reproducing the bug.
 #[test]
 fn a_teleport_into_powder_snow_is_not_pushed_out() {
     let (store, registry) = (store(SCAFFOLDING), registry());
@@ -250,28 +240,5 @@ fn a_teleport_into_powder_snow_is_not_pushed_out() {
         let sample =
             first_tick_after_teleport(&world, feet, MovementInput::default(), can_stand_on_snow);
         assert_not_pushed(&sample, feet);
-    }
-}
-
-/// The probe itself proceeds inside scaffolding and adjusts inside stone.
-#[test]
-fn the_probe_reads_the_movers_contextual_collision() {
-    let registry = registry();
-    let feet = column_feet(BOTTOM_FEET);
-    let feet = Vec3::new(feet[0], feet[1], feet[2]);
-    let state = sim::PlayerState::new(feet);
-    let input = MovementInput::default();
-    let mover = AnchorMover {
-        state: &state,
-        input: &input,
-    };
-    for (column, pushed) in [(SCAFFOLDING, false), (STONE, true)] {
-        let store = store(column);
-        let world = PaletteWorld::for_movement(&store, &registry, 0);
-        let mut probe = AnchorProbeState::new();
-        probe.note_hard_anchor();
-        let decision = probe.before_tick(&world, mover, feet, sim::PLAYER_HEIGHT);
-        let moved = matches!(decision, BeforeTick::Adjust(cleared) if cleared != feet);
-        assert_eq!(moved, pushed, "{column}: {decision:?}");
     }
 }

@@ -394,6 +394,11 @@ impl UiPresentationRuntime {
         drop(retired);
     }
 
+    /// Starts the HUD and crosshair bindings afresh, so no server's titles outlive its session.
+    pub(super) fn reset_hud_bindings(&mut self) {
+        self.screens.hud.restart_bindings();
+    }
+
     /// Publishes completed original images before a saved menu frame can be reused; whether
     /// any arrived.
     pub(super) fn poll_server_ui_images(&mut self) -> bool {

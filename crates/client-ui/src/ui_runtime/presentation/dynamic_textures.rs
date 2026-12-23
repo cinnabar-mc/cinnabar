@@ -23,6 +23,7 @@ pub(super) fn observe_session(runtime: &mut UiPresentationRuntime, session: u64)
         return first;
     }
     runtime.reset_container_screens();
+    runtime.reset_hud_bindings();
     runtime.clear_player_list();
     runtime.player_preview_source_hash = None;
     runtime.player_preview_pose = None;

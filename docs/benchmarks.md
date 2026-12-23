@@ -56,6 +56,7 @@ runs a developer-control client headlessly against a copied, pregenerated
 user/cache template for each process, disables VSync, and rejects an effective
 frame cap, scaled rendering, resized target or different server-granted radius.
 Prepare the template with the desired explicit render distance and unlimited FPS.
+The runner saves 100% Render Resolution in each copy unless the template already has a choice.
 Keep templates, worlds and output outside the checkout. Input paths are relative
 to the plan file. The output directory must not already exist.
 

@@ -147,7 +147,7 @@ fn ordered_mouse_large_complete_burst_sends_every_actor_attack() {
         .collect();
     // Keep packet admission available so this exercises input retention rather than transport pressure.
     let (network, mut captured) =
-        NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(states.len());
+        NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(states.len() + 1);
     world.insert_resource(network);
     mouse_frame(&mut world, MouseButton::Left, &states);
     assert_eq!(attack_count(&mut captured), 300);

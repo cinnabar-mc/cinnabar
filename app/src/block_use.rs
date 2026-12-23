@@ -7,7 +7,8 @@
 
 use client_interaction::block_use::{
     BlockUseRuntime, FramePick, held_block_store_id, paired_item_block, paired_item_fits,
-    predicted_placement, predicted_seed_planting, predicted_toggle, verified_use_selection,
+    predicted_cake, predicted_placement, predicted_seed_planting, predicted_toggle,
+    predicted_vessel, verified_use_selection,
 };
 
 use crate::runtime::network::resource_packs::PackApplication;

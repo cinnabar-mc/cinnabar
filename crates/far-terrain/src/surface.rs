@@ -1,70 +1,97 @@
-//! The visible top of a column in the active pack's colours.
+//! What shows of a column in the active pack's colours.
 
 use std::{collections::HashMap, sync::Arc};
 
 use assets::ResolvedBiomeTints;
 
 use crate::{
-    COLUMN_CELLS, COLUMN_SIDE, ColumnSpan, ColumnSummary, MaterialId, SpanKind, SurfaceColours,
+    COLUMN_CELLS, COLUMN_SIDE, ColumnSpan, ColumnSummary, MAX_COLUMN_SPANS, MaterialId, SpanKind,
+    SpanLight, SurfaceColours,
     config::{
         MAX_WATER_SCAN_DEPTH, UNKNOWN_SURFACE_RGB, WATER_DEPTH_TRANSMITTANCE, WATER_SURFACE_OPACITY,
     },
+    extract::stopped_short,
 };
 
-/// The visible top of one block column.
+/// Blocks stacked without a gap, seen as one opaque body with the look of its top.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct SurfaceCell {
-    /// Y of the top face of the highest visible block, or [`SurfaceCell::EMPTY_HEIGHT`].
+pub struct SurfaceRun {
+    /// Y of the top face.
     pub height: i16,
+    /// Y of the underside, or for `rooted` ground the depth it is known to reach.
+    pub bottom: i16,
+    /// The ground goes on below `bottom`, too deep to have been stored.
+    pub rooted: bool,
     /// sRGB colour as seen from above, with any water already blended over its floor.
     pub rgb: [u8; 3],
+    /// Light in the cell above the top.
+    pub light: SpanLight,
     /// Blocks of water above the floor; zero for dry land.
     pub water_depth: u8,
 }
 
-impl SurfaceCell {
-    /// Height of a column with no visible block.
-    pub const EMPTY_HEIGHT: i16 = i16::MIN;
-    pub const EMPTY: Self = Self {
-        height: Self::EMPTY_HEIGHT,
-        rgb: [0; 3],
-        water_depth: 0,
-    };
-
-    #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.height == Self::EMPTY_HEIGHT
-    }
-}
-
-/// Surface cells of one 16×16 column, indexed `z * 16 + x`.
+/// The runs of every cell of a square column, each cell's from the highest down with air
+/// between them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SurfaceColumn {
-    cells: Box<[SurfaceCell; COLUMN_CELLS]>,
+    side: usize,
+    runs: Vec<SurfaceRun>,
+    /// Where each cell's runs end in `runs`.
+    ends: Vec<u16>,
 }
 
+const _: () = assert!(COLUMN_CELLS * MAX_COLUMN_SPANS <= u16::MAX as usize);
+
 impl Default for SurfaceColumn {
+    /// A column of air.
     fn default() -> Self {
-        Self {
-            cells: Box::new([SurfaceCell::EMPTY; COLUMN_CELLS]),
-        }
+        Self::with_cells(COLUMN_SIDE, |_, _, _| {})
     }
 }
 
 impl SurfaceColumn {
+    /// Builds a full-detail column from each cell's runs, for fixtures.
     #[must_use]
-    pub fn cells(&self) -> &[SurfaceCell; COLUMN_CELLS] {
-        &self.cells
+    pub fn from_fn<R: AsRef<[SurfaceRun]>>(mut cell: impl FnMut(usize, usize) -> R) -> Self {
+        Self::with_cells(COLUMN_SIDE, |x, z, runs| {
+            runs.extend_from_slice(cell(x, z).as_ref());
+        })
     }
 
-    pub fn cells_mut(&mut self) -> &mut [SurfaceCell; COLUMN_CELLS] {
-        &mut self.cells
+    /// Open sunlit ground of one colour whose surface is at `height`, for fixtures.
+    #[must_use]
+    pub fn flat(height: i16, rgb: [u8; 3]) -> Self {
+        let ground = SurfaceRun {
+            height,
+            bottom: height - 16,
+            rgb,
+            light: SpanLight::new(15, 0),
+            ..SurfaceRun::default()
+        };
+        Self::from_fn(|_, _| [ground])
     }
 
-    /// The cell at local `x`, `z`, each below 16.
+    /// Fills `side`² cells in order; `cell` appends the runs at its `x` and `z`.
+    pub(crate) fn with_cells(
+        side: usize,
+        mut cell: impl FnMut(usize, usize, &mut Vec<SurfaceRun>),
+    ) -> Self {
+        let mut runs = Vec::new();
+        let ends = (0..side * side)
+            .map(|index| {
+                cell(index % side, index / side, &mut runs);
+                runs.len() as u16
+            })
+            .collect();
+        Self { side, runs, ends }
+    }
+
+    /// The runs at `x`, `z`, from the highest down.
     #[must_use]
-    pub fn cell(&self, x: usize, z: usize) -> SurfaceCell {
-        self.cells[z * COLUMN_SIDE + x]
+    pub fn cell(&self, x: usize, z: usize) -> &[SurfaceRun] {
+        let index = z * self.side + x;
+        let start = index.checked_sub(1).map_or(0, |above| self.ends[above]);
+        &self.runs[usize::from(start)..usize::from(self.ends[index])]
     }
 }
 
@@ -146,20 +173,41 @@ impl<'a> SurfaceResolver<'a> {
         }
     }
 
-    /// The column's surface, looking through water to its floor.
+    /// The column's runs, looking through water to its floor.
     #[must_use]
     pub fn column(&mut self, summary: &ColumnSummary) -> SurfaceColumn {
-        let mut column = SurfaceColumn::default();
-        for (cell, spans) in column.cells.iter_mut().zip(summary.cells()) {
-            *cell = self.cell(spans);
-        }
-        column
+        let stopped_short = stopped_short(summary);
+        let is_rooted = |spans: &[ColumnSpan]| spans.last().is_some_and(&stopped_short);
+        // One depth for all ground cut short, so no step shows where scans ended apart.
+        let root = summary
+            .cells()
+            .filter(|spans| is_rooted(spans))
+            .filter_map(|spans| Some(spans.last()?.min_y))
+            .min();
+        let mut cells = summary.cells();
+        SurfaceColumn::with_cells(COLUMN_SIDE, |_, _, runs| {
+            let mut spans = cells.next().expect("a summary has every cell");
+            let root = root.filter(|_| is_rooted(spans));
+            while let Some((run, below)) = split_run(spans) {
+                spans = below;
+                runs.extend(Surface::of(run).map(|surface| {
+                    let root = root.filter(|_| below.is_empty());
+                    let deepest = run.last().unwrap_or(surface.top);
+                    SurfaceRun {
+                        height: surface.top.max_y.saturating_add(1),
+                        bottom: root.unwrap_or(deepest.min_y),
+                        rooted: root.is_some(),
+                        rgb: self.rgb(&surface),
+                        light: surface.top.light,
+                        water_depth: surface.water_depth,
+                    }
+                }));
+            }
+        })
     }
 
-    fn cell(&mut self, spans: &[ColumnSpan]) -> SurfaceCell {
-        let Some(surface) = Surface::of(spans) else {
-            return SurfaceCell::EMPTY;
-        };
+    /// The colour seen from above, in sRGB.
+    fn rgb(&mut self, surface: &Surface<'_>) -> [u8; 3] {
         let top = self.colour_or_unknown(surface.top);
         let rgb = match surface.floor {
             Some(floor) => {
@@ -171,11 +219,7 @@ impl<'a> SurfaceResolver<'a> {
             }
             None => top,
         };
-        SurfaceCell {
-            height: surface.top.max_y.saturating_add(1),
-            rgb: rgb.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8),
-            water_depth: surface.water_depth,
-        }
+        rgb.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
     }
 
     fn colour(&mut self, span: &ColumnSpan) -> Option<[f32; 3]> {
@@ -197,6 +241,14 @@ impl<'a> SurfaceResolver<'a> {
                 .floor
                 .is_none_or(|floor| self.colour(floor).is_some())
     }
+}
+
+/// The highest spans without air between them, and those below; `None` once none are left.
+fn split_run(spans: &[ColumnSpan]) -> Option<(&[ColumnSpan], &[ColumnSpan])> {
+    let run = spans
+        .chunk_by(|above, below| i32::from(below.max_y) + 1 == i32::from(above.min_y))
+        .next()?;
+    Some((run, &spans[run.len()..]))
 }
 
 /// The spans of a cell that are seen from above.
@@ -262,10 +314,9 @@ pub fn surface_similarity(a: &ColumnSummary, b: &ColumnSummary, palette: &Surfac
                         || resolver.knows(&x)
                             && resolver.knows(&y)
                             && resolver
-                                .cell(a)
-                                .rgb
+                                .rgb(&x)
                                 .into_iter()
-                                .zip(resolver.cell(b).rgb)
+                                .zip(resolver.rgb(&y))
                                 .all(|(a, b)| a.abs_diff(b) <= COLOUR_TOLERANCE))
             }
             _ => false,

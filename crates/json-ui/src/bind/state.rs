@@ -54,7 +54,7 @@ impl Hasher for Prehashed {
 pub(crate) type KeyMap<V> = HashMap<u64, V, BuildHasherDefault<Prehashed>>;
 
 /// A screen's live binding state, kept by the caller across binds of the same
-/// screen and dropped when the screen changes.
+/// screen and dropped when the screen changes. [`Self::reload`] keeps it across its packs.
 #[derive(Clone, Debug, Default)]
 pub struct BindState {
     /// A smaller caller budget; absent keeps the shared resolved-tree maximum.
@@ -147,6 +147,10 @@ pub(super) struct Retained {
     pub(super) generation: u64,
     /// Whether its subtree waited hidden then.
     pub(super) deferred: bool,
+    /// What the control was declared as, recorded when it is dropped or its packs reload.
+    pub(super) declared: Option<Box<super::reload::Declared>>,
+    /// Packs reloaded since, so only an unchanged declaration may resume this memory.
+    pub(super) reloaded: bool,
 }
 
 impl Retained {

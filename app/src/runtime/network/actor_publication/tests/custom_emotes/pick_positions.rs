@@ -24,7 +24,6 @@ fn pick_ahead(world: Res<ClientWorld>, mut picked: ResMut<Picked>) {
     picked.0 = gameplay::melee::pick_actor_by(
         authority.remote_actors(),
         |actor| authority.pick_hit_boxes(actor),
-        None,
         [2.0, 65.0, 1.5],
         [0.0, 0.0, 1.0],
         3.0,

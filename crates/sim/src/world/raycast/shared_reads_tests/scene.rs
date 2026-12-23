@@ -360,6 +360,7 @@ fn registry(space: CollisionIdSpace) -> CollisionRegistry {
                 is_solid: false,
                 blocked_faces: 0,
                 allowed_faces: 63,
+                stairs: false,
                 liquid_depth: Some(depth),
             },
         );

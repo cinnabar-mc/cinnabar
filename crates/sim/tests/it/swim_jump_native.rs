@@ -351,3 +351,48 @@ fn correction_replay_retains_prior_pose_and_rebuilds_the_blend_jump_gate() {
     assert_eq!(state.swim_amount, 0.0);
     assert!(replayed.last().unwrap().jump_initiated);
 }
+
+#[test]
+fn a_suppressed_jump_cancels_the_same_ticks_sink() {
+    let mut state = PlayerState::new(Vec3::new(0.5, 5.0, 0.5));
+    state.swim_amount = 0.5;
+    let output = Simulator::default()
+        .tick(
+            &mut state,
+            MovementInput {
+                sneaking: true,
+                ..jump(MovementMode::Swimming)
+            },
+            &JumpWorld::submerged(),
+        )
+        .unwrap();
+    assert_eq!(output.movement.y, 0.0);
+}
+
+#[test]
+fn water_sinks_for_a_held_control_whatever_the_pose() {
+    for (sneaking, sneak_control, fly_down_slow, sinks) in [
+        (false, Some(true), false, true),
+        (true, Some(false), false, false),
+        (false, Some(false), true, true),
+    ] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 5.0, 0.5));
+        let output = Simulator::default()
+            .tick(
+                &mut state,
+                MovementInput {
+                    sneaking,
+                    sneak_control,
+                    fly_down_slow,
+                    ..MovementInput::default()
+                },
+                &JumpWorld::submerged(),
+            )
+            .unwrap();
+        assert_eq!(
+            output.movement.y < 0.0,
+            sinks,
+            "sneaking {sneaking}, control {sneak_control:?}, slow {fly_down_slow}"
+        );
+    }
+}

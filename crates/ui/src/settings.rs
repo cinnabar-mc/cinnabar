@@ -1,4 +1,4 @@
-use render_api::{FrameRateLimit, VrrPreference};
+use render_api::{DevicePlatform, FrameRateLimit, HardwareTier, VrrPreference};
 use semantic_input::{ControlSettings, PerspectiveMode};
 
 #[path = "settings/view_bobbing.rs"]
@@ -35,12 +35,49 @@ pub const MAX_RENDER_SCALE_PERCENT: u8 = 100;
 pub const DEFAULT_RENDER_SCALE_SHARPEN: bool = true;
 /// FSR1 RCAS sharpness in stops, where zero is strongest and each stop halves strength.
 pub const FSR_SHARPNESS_STOPS: f32 = 0.2;
-/// Starting world resolution percentage; menus and the HUD stay at output resolution.
-pub const DEFAULT_RENDER_SCALE_PERCENT: u8 = if cfg!(target_os = "android") {
-    75
-} else {
-    MAX_RENDER_SCALE_PERCENT
-};
+/// This platform's highest starting world resolution, used until the device and window are known.
+pub const DEFAULT_RENDER_SCALE_PERCENT: u8 = platform_render_scale_percent(DevicePlatform::CURRENT);
+/// Lowest recommended world resolution: FSR1 is made for at most 2x upscaling per dimension.
+const MIN_RECOMMENDED_RENDER_SCALE_PERCENT: u8 = 50;
+/// Recommendations from here up use native resolution: upscaling would cost more than it saves.
+const NATIVE_RENDER_SCALE_THRESHOLD_PERCENT: u8 = 95;
+const RECOMMENDED_RENDER_SCALE_STEP: f64 = 5.0;
+
+/// The highest world resolution a platform starts with.
+const fn platform_render_scale_percent(platform: DevicePlatform) -> u8 {
+    match platform {
+        DevicePlatform::Android => 75,
+        DevicePlatform::Computer | DevicePlatform::Ios => MAX_RENDER_SCALE_PERCENT,
+    }
+}
+
+/// The starting world resolution that keeps a window of `size` physical pixels near the tier's
+/// pixel budget. An empty window gives the platform's starting value.
+#[must_use]
+pub fn recommended_render_scale_percent(
+    tier: HardwareTier,
+    platform: DevicePlatform,
+    size: [u32; 2],
+) -> u8 {
+    let ceiling = platform_render_scale_percent(platform);
+    let pixels = u64::from(size[0]) * u64::from(size[1]);
+    let Some(budget) = tier
+        .world_pixel_budget()
+        .filter(|budget| u64::from(*budget) < pixels)
+    else {
+        return ceiling;
+    };
+    let exact = 100.0 * (f64::from(budget) / pixels as f64).sqrt();
+    let step = RECOMMENDED_RENDER_SCALE_STEP;
+    let snapped = ((exact / step).round() * step) as u8;
+    let percent = if snapped >= NATIVE_RENDER_SCALE_THRESHOLD_PERCENT {
+        MAX_RENDER_SCALE_PERCENT
+    } else {
+        snapped.max(MIN_RECOMMENDED_RENDER_SCALE_PERCENT)
+    };
+    percent.min(ceiling)
+}
+
 /// Lowest supported on-screen touch control opacity percentage.
 pub const MIN_TOUCH_CONTROLS_OPACITY_PERCENT: u8 = 15;
 /// Full on-screen touch control opacity percentage.
@@ -397,6 +434,101 @@ mod tests {
             Some(RenderMode::ShaderPack)
         );
         assert_eq!(RenderMode::parse("shaders"), None);
+    }
+}
+
+#[cfg(test)]
+mod render_scale_tests {
+    use super::*;
+    use DevicePlatform::{Android, Computer, Ios};
+    use HardwareTier::{High, Low, Mid};
+
+    /// Common displays land near each tier's pixel budget without crossing the floor or ceiling.
+    #[test]
+    fn recommended_resolution_matches_real_displays() {
+        for (size, low, mid) in [
+            ([1280, 720], 100, 100),
+            ([1920, 1080], 100, 100),
+            ([1920, 1200], 100, 100),
+            ([2560, 1440], 75, 100),
+            ([2560, 1600], 70, 100),
+            ([2560, 1664], 70, 100),
+            ([3024, 1964], 60, 80),
+            ([3840, 2160], 50, 65),
+            ([5120, 2880], 50, 50),
+            ([7680, 4320], 50, 50),
+        ] {
+            for platform in [Computer, Ios] {
+                for (tier, expected) in [(Low, low), (Mid, mid), (High, 100)] {
+                    assert_eq!(
+                        recommended_render_scale_percent(tier, platform, size),
+                        expected,
+                        "{tier:?} {platform:?} {size:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn android_recommendations_never_exceed_the_platform_default() {
+        for (size, expected) in [
+            ([720, 1600], 75),
+            ([1080, 2400], 75),
+            ([1440, 3200], 65),
+            ([3200, 1440], 65),
+        ] {
+            assert_eq!(
+                recommended_render_scale_percent(Low, Android, size),
+                expected,
+                "{size:?}"
+            );
+        }
+        assert_eq!(
+            recommended_render_scale_percent(High, Android, [1440, 3200]),
+            75
+        );
+    }
+
+    #[test]
+    fn degenerate_windows_use_the_platform_default_or_the_floor() {
+        for tier in [Low, Mid, High] {
+            for size in [[0, 0], [0, 1080], [3840, 0], [1, 1]] {
+                assert_eq!(recommended_render_scale_percent(tier, Computer, size), 100);
+                assert_eq!(recommended_render_scale_percent(tier, Android, size), 75);
+            }
+        }
+        let largest = [u32::MAX; 2];
+        assert_eq!(recommended_render_scale_percent(Low, Computer, largest), 50);
+        assert_eq!(
+            recommended_render_scale_percent(High, Computer, largest),
+            100
+        );
+    }
+
+    /// Growing a window must never raise its percentage, or a resize could oscillate.
+    #[test]
+    fn recommendations_fall_in_five_percent_steps_as_windows_grow() {
+        for tier in [Low, Mid] {
+            let mut previous = MAX_RENDER_SCALE_PERCENT;
+            for width in (640..=8192).step_by(16) {
+                let percent =
+                    recommended_render_scale_percent(tier, Computer, [width, width * 9 / 16]);
+                assert!(percent <= previous, "{tier:?} {width}");
+                assert_eq!(percent % 5, 0);
+                assert!(percent == 100 || (50..=90).contains(&percent));
+                previous = percent;
+            }
+            assert_eq!(previous, 50);
+        }
+    }
+
+    #[test]
+    fn unsaved_settings_start_at_this_platforms_default() {
+        assert_eq!(
+            UserSettings::default().video.render_scale_percent,
+            platform_render_scale_percent(DevicePlatform::CURRENT)
+        );
     }
 }
 

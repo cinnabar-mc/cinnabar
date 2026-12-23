@@ -27,7 +27,7 @@ Values marked *(measure)* may now be taken directly from the client references (
   to intended velocity so an embedded start injects no inputless drift; `pos_delta` is
   the per-tick displacement. Independently reviewed (APPROVE, FIX1 proven red→green).
   Provisional pending native measurement: the retained **vertical** MTV push-out is the
-  sole recovery envelope, plus the anchor-probe budgets, the 32-tick history window, and
+  sole recovery envelope, plus the 32-tick history window, and
   the 16-block teleport-snap bound. Owner gate: AC server stops kicking + normal server
   feels unchanged.
 - Camera third-person boom: lenient camera collision query skips unknown/unloaded cells
@@ -255,8 +255,9 @@ animated rig remotes use. All three below flow from that.
 - Presets, target, attach and detach are applied; orbit presets ignore collision. Not applied: view/entity offsets,
   spline instructions, blindness/darkness/night-vision consumers (`VisionEffects`), first-person hand consumer of
   `FirstPersonHandMotion` (MED).
-- Look sensitivity now follows a provisional slider curve, gamepad look is frame-rate normalized, optional
-  cinematic smoothing; pitch clamp 89.9 vs 90 still *(measure)*; FOV default 60 and range 30..110 match vanilla (MED).
+- Mouse and stick look use vanilla's sensitivity curve, and a held stick turns by elapsed time. The stick's full-tilt
+  rate has no side-by-side comparison yet, and its dead zone and partial-deflection response are unverified. The touch
+  curve is provisional, cinematic smoothing is optional; pitch clamp 89.9 vs 90 still *(measure)*; FOV default 60 and range 30..110 match vanilla (MED).
 
 ## Movement / physics / controls (Bedrock target)
 Core physics binary-confirmed correct (gravity/drag/friction/jump/speed). Gaps:

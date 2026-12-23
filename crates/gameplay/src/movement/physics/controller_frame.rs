@@ -18,14 +18,13 @@ pub(super) struct ControllerFrame {
     /// Modifier state and actor flag after this tick, including ticks before an attribute arrives.
     pub speed: crate::movement::speed_authority::EffectiveMovementSpeed,
     pub start_sprinting: bool,
+    pub refused_sprint: bool,
     /// Accepted attribute, effect and live metadata edits before this tick's local sprint edges.
     pub speed_updates: Vec<crate::movement::speed_authority::MovementSpeedUpdate>,
     pub sync_state: posture::SyncState,
     pub sync_server: Vec<posture::ServerWrite>,
     /// Feet position before travel, retained independently of live position updates.
     pub position_before_tick: Vec3,
-    /// Recovery state after this tick, including freezes that defer the first probe.
-    pub anchor_state: AnchorProbeState,
     /// Velocity before this tick applies liquid travel and drag.
     pub entry_velocity: [f32; 3],
     /// A live fall-distance restoration consumed before this tick's movement actions.
@@ -35,6 +34,8 @@ pub(super) struct ControllerFrame {
     pub jump_edge: bool,
     pub jump_down: bool,
     pub requested_sneak: bool,
+    /// The physical sneak control, which gates the next tick's sprint double tap.
+    pub sneak_down: bool,
     pub requested_sprint: bool,
     pub sprint_down: bool,
     /// Server sprint flag applied before this tick, live or from a delayed write.
@@ -79,30 +80,32 @@ impl ControllerFrame {
         self.eye_offset = *eye;
     }
 
-    /// Re-evaluates pose, jump edges and ride placement from the corrected pre-tick state.
+    /// Re-evaluates pose, jump edges and ride placement from the corrected pre-tick state,
+    /// stepping the ease this frame retained or, without one, `movement_lerp`.
     pub(super) fn prepare(
         &mut self,
         modes: &mut ModeTracker,
-        anchor_state: &mut AnchorProbeState,
         environment: sim::MovementEnvironment,
         state: &mut PlayerState,
         input: &mut MovementInput,
+        movement_lerp: &mut Option<super::movement_lerp::MovementLerp>,
         world: &dyn CollisionWorld,
     ) -> Result<(), SimulationError> {
         if let Some(distance) = self.fall_distance_override {
             state.restore_fall_distance(distance);
         }
         posture::replay_actor_modes(&self.sync_server, modes);
+        input.skip_travel = self.input.skip_travel;
         if let Some(position) = self.actor_position {
             position.apply(state);
             self.network_height = Some(position.height);
-            anchor_state.note_hard_anchor();
+            input.skip_travel |= position.skips_travel();
         }
         if let Some(on_ground) = self.server_ground {
             state.on_ground = on_ground;
         }
-        if let Some(lerp) = self.movement_lerp {
-            lerp.step(state, &mut self.network_height);
+        if let Some(lerp) = self.movement_lerp.or(*movement_lerp) {
+            *movement_lerp = lerp.step(state, &mut self.network_height);
         }
         input.no_clip = self.intent.no_clip;
         let previous_sprinting = input.sprinting;
@@ -133,14 +136,15 @@ impl ControllerFrame {
             modes.restore_controls(false, modes.sneaking());
         }
         let previous_modes = *modes;
-        // Live intent reads the sneak request before this tick's pose can force a crouch, while
-        // the retained input already carries that forced pose.
-        let intent_input = MovementInput {
-            sneaking: self.sneak_override.unwrap_or(self.requested_sneak),
-            ..*input
-        };
-        let [move_sideways, move_forward] = modes.intent_vector(intent_input, environment.in_water);
-        let mut observed = ModeObservation {
+        input.pose_speed_factor = Some(modes.pose_speed_factor(
+            self.sneak_override.unwrap_or(self.requested_sneak),
+            environment.in_water,
+        ));
+        let [move_sideways, move_forward] = input
+            .processed_controls()
+            .move_vector
+            .map(|axis| axis as f32);
+        let observed = ModeObservation {
             feet: state.position,
             on_ground: state.on_ground,
             in_water: environment.in_water,
@@ -160,10 +164,8 @@ impl ControllerFrame {
             liquid_contact_height: input.liquid_contact_height,
             jump_edge: self.jump_edge,
             jump_down: self.jump_down,
-            spinning: state.spin_attack_ticks.is_some(),
+            spinning: state.spins_through(input),
         };
-        anchor_state.prepare_tick(world, *modes, self.intent, &mut observed, state, *input);
-        state.position = observed.feet;
         let choice = modes.select(self.intent, observed, world);
         let choice = match choice {
             Ok(choice) => choice,
@@ -171,17 +173,22 @@ impl ControllerFrame {
                 *modes = previous_modes;
                 super::super::locomotion::ModeChoice {
                     mode: modes.mode(),
+                    travel_mode: None,
+                    sneaking: self.requested_sneak || self.forced_sneak,
                     forced_sneak: self.forced_sneak,
                     sprinting: input.sprinting,
                     start_sprinting: false,
+                    refused_sprint: false,
                     flight_request: None,
                     glide_ascent: false,
                 }
             }
             Err(error) => return Err(error.into()),
         };
+        self.refused_sprint = choice.refused_sprint;
         self.start_sprinting = choice.start_sprinting && self.sprint_override != Some(false);
         input.mode = self.mode_override.unwrap_or(choice.mode);
+        input.travel_mode = choice.travel_mode.filter(|_| self.mode_override.is_none());
         input.sprinting = self
             .sprint_override
             .filter(|sprinting| !sprinting)
@@ -189,13 +196,16 @@ impl ControllerFrame {
         input.glide_ascent = choice.glide_ascent;
         modes.restore_mode(input.mode);
         input.horizontal_pose = modes.pose_flags().horizontal();
+        input.swim_flag = modes.pose_flags().swimming;
         input.swim_pose_active = Some(modes.pose_flags().swim_pose());
         self.forced_sneak = choice.forced_sneak;
         self.flight_request = choice.flight_request;
         if self.flight_request.is_some() {
             state.clear_fall_distance();
         }
-        input.sneaking = self.sneak_override.unwrap_or(self.requested_sneak) || choice.forced_sneak;
+        input.sneaking = self
+            .sneak_override
+            .map_or(choice.sneaking, |sneaking| sneaking || choice.forced_sneak);
         if matches!(
             input.mode,
             sim::MovementMode::Crawling | sim::MovementMode::Riding
@@ -226,7 +236,7 @@ impl ControllerFrame {
             ]);
             state.position = seat;
         }
-        modes.record_controls(*input, self.requested_sneak);
+        modes.record_controls(*input, self.sneak_down);
         self.entry_velocity = [
             state.velocity.x as f32,
             state.velocity.y as f32,
@@ -234,7 +244,6 @@ impl ControllerFrame {
         ];
         self.position_before_tick = state.position;
         self.modes = *modes;
-        self.anchor_state = *anchor_state;
         self.input = *input;
         Ok(())
     }

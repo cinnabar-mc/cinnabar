@@ -49,17 +49,11 @@ impl LocalPhysicsController {
     /// Zero-stamped motion only replaces live velocity; it is not replay input.
     /// Stamped motion replaces velocity before the tick after its stamp.
     /// Live ticks replace velocity now; stale ticks clamp to the oldest retained
-    /// frame as vanilla's frame correction does. Non-finite
+    /// frame as vanilla's frame correction does, and a stamp ahead of the client
+    /// belongs to the current frame in later replays. Non-finite
     /// motion is ignored; when inactive there is no timeline to enter.
     pub fn queue_server_motion(&mut self, motion: [f32; 3], tick: u64) -> Option<u64> {
         if !motion.into_iter().all(f32::is_finite) {
-            return None;
-        }
-        if !motion_is_simulable(motion) {
-            super::super::diagnostics::note_skipped_authority(
-                "motion",
-                motion.into_iter().map(f32::abs).fold(0.0, f32::max).into(),
-            );
             return None;
         }
         let velocity = Vec3::new(
@@ -77,17 +71,33 @@ impl LocalPhysicsController {
             TimelineSlot::Rewind(tick) => Some(tick),
             TimelineSlot::Stale => self.history.oldest_tick(),
         };
+        let current = self.state.as_ref()?.tick;
+        let current_retained = self.retains_tick(current);
         let state = self.state.as_mut()?;
         let applies_before = match rewind {
             Some(tick) => tick.checked_add(1)?,
             None => {
                 state.velocity = velocity;
-                state.tick.checked_add(1)?
+                if tick > current && current_retained {
+                    current
+                } else {
+                    current.checked_add(1)?
+                }
             }
         };
-        let oldest = self.history.oldest_tick().unwrap_or(state.tick);
+        let oldest = self.history.oldest_tick().unwrap_or(current);
         self.deferred_corrections
             .replace_motion(applies_before, motion);
+        if applies_before > current {
+            if let Some(placement) = self.actor_position_pending.as_mut() {
+                placement.replace_teleport_velocity(velocity);
+            }
+        } else if let Some(placement) = self
+            .controller_frame_mut(applies_before)
+            .and_then(|frame| frame.actor_position.as_mut())
+        {
+            placement.replace_teleport_velocity(velocity);
+        }
         self.server_motions.retain(|overlay| overlay.tick > oldest);
         if self.server_motions.len() >= self.history_capacity {
             self.server_motions.pop_front();
@@ -98,6 +108,12 @@ impl LocalPhysicsController {
             velocity,
         });
         rewind
+    }
+
+    /// Drops impulses a newer correction of `tick` replaces on the following frame.
+    pub(in crate::movement) fn discard_corrected_motion(&mut self, tick: u64) {
+        self.server_motions
+            .retain(|motion| Some(motion.tick) != tick.checked_add(1));
     }
 
     /// Rewrites the movement speed of retained ticks after an `UpdateAttributes`
@@ -156,20 +172,37 @@ impl LocalPhysicsController {
         Some((changed.then_some(tick), speed))
     }
 
-    /// Rewrites the air-drag modifier of retained ticks after an `UpdateAttributes`
-    /// stamped `tick`; returns the tick to replay from when an input changed.
-    pub(crate) fn retime_air_drag_modifier(&mut self, tick: u64, current: f32) -> Option<u64> {
+    /// Rewrites the modifiers of retained ticks after an `UpdateAttributes` stamped `tick`.
+    /// Returns the tick to replay from when an input changed.
+    pub(crate) fn retime_movement_modifiers(
+        &mut self,
+        tick: u64,
+        modifiers: client_world::MovementModifiers,
+    ) -> Option<u64> {
         let tick = match self.timeline_slot(tick) {
             TimelineSlot::Live => return None,
             TimelineSlot::Rewind(tick) => tick,
             TimelineSlot::Stale => self.history.oldest_tick()?,
         };
-        rewrite_server_owned(
-            self.history.retained_inputs_after_mut(tick),
-            |input| &mut input.vertical_physics.air_drag_modifier,
-            Some(f64::from(current)),
-        )
-        .then_some(tick)
+        let mut rewrite = |current: Option<f32>, lane: fn(&mut MovementInput) -> &mut _| {
+            current.is_some_and(|current| {
+                rewrite_server_owned(
+                    self.history.retained_inputs_after_mut(tick),
+                    lane,
+                    Some(f64::from(current)),
+                )
+            })
+        };
+        let mut changed = rewrite(modifiers.friction, |input| {
+            &mut input.vertical_physics.friction_modifier
+        });
+        changed |= rewrite(modifiers.bounciness, |input| {
+            &mut input.vertical_physics.bounciness
+        });
+        changed |= rewrite(modifiers.air_drag, |input| {
+            &mut input.vertical_physics.air_drag_modifier
+        });
+        changed.then_some(tick)
     }
 
     /// Records a server boost stamped `tick`, which starts on the tick after
@@ -367,6 +400,20 @@ impl LocalPhysicsController {
                 uniform,
             );
         }
+        if let Some(legacy) = flags.legacy_friction {
+            changed |= rewrite_server_owned(
+                self.history.retained_inputs_after_mut(tick),
+                |input| &mut input.vertical_physics.legacy_friction,
+                legacy,
+            );
+        }
+        if let Some(push) = flags.push_towards_closest_space {
+            changed |= rewrite_server_owned(
+                self.history.retained_inputs_after_mut(tick),
+                |input| &mut input.push_towards_closest_space,
+                push,
+            );
+        }
         if let Some(sprinting) = flags.sprinting
             && let Some((edited, reached)) = self.rewrite_sprint(tick, anchor.sprinting, sprinting)
         {
@@ -494,13 +541,12 @@ impl LocalPhysicsController {
         {
             flags.sprinting = None;
         }
-        let flags = self
-            .modes
-            .adopt_actor_flags(client_world::MovementFlagUpdate {
-                sneaking: flags.sneaking,
-                sprinting: flags.sprinting,
-                ..Default::default()
-            });
+        let flags = client_world::MovementFlagUpdate {
+            sneaking: flags.sneaking,
+            sprinting: flags.sprinting,
+            ..Default::default()
+        };
+        self.modes.adopt_actor_flags(flags);
         self.sync_pending.push(posture::ServerWrite::Controls(
             client_world::MovementFlagUpdate {
                 sprinting: if rewound { None } else { flags.sprinting },
@@ -520,9 +566,16 @@ impl LocalPhysicsController {
         if flags.sprinting.is_some() {
             self.live_posture.sprint_stamp = stamp;
         }
+        // In flight the sneak control descends, so the actor's sneak flag must not end it.
+        let sneaking = flags
+            .sneaking
+            .filter(|_| self.modes.mode() != sim::MovementMode::Flying);
+        if flags.sprinting.is_none() && sneaking.is_none() {
+            return;
+        }
         let pending = self.server_control_flags.get_or_insert_default();
         pending.sprinting = flags.sprinting.or(pending.sprinting);
-        pending.sneaking = flags.sneaking.or(pending.sneaking);
+        pending.sneaking = sneaking.or(pending.sneaking);
     }
 }
 
@@ -563,12 +616,4 @@ fn rewrite_server_owned<'a, T: PartialEq + Copy + 'a>(
         *slot = value;
     }
     changed
-}
-
-/// Whether a velocity keeps the next tick's collision sweep inside the query extent.
-pub(super) fn motion_is_simulable(motion: [f32; 3]) -> bool {
-    motion.into_iter().all(|axis| {
-        axis.is_finite()
-            && f64::from(axis.abs()) + sim::PLAYER_HEIGHT < sim::MAX_COLLISION_QUERY_EXTENT
-    })
 }

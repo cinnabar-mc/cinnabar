@@ -839,6 +839,8 @@ fn same_template(old: &Src, new: &Src) -> bool {
 /// The retained memory of `node`'s subtree, for controls dropped from the tree.
 pub(super) fn dormant(node: Node, generation: u64, out: &mut KeyMap<Retained>) {
     let Node {
+        src,
+        scope,
         key,
         own,
         native,
@@ -857,6 +859,7 @@ pub(super) fn dormant(node: Node, generation: u64, out: &mut KeyMap<Retained>) {
         memory.generation = generation;
         memory.deferred = deferred.is_some();
         memory.hidden = true;
+        memory.declare(src.get(), &scope);
         out.insert(key, memory);
     }
 }
