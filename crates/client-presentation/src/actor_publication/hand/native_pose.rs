@@ -239,10 +239,11 @@ impl NativePoseCache {
         presentation: &mut ActorRigPresentation,
     ) -> Option<Arc<[actor_animation::SkinRenderLayer]>> {
         let runtime_id = presentation.submission.input.identity.runtime_id;
+        let layers = frame.layers_with_skin(runtime_id)?;
         let NativeBodyPose {
             bones: [previous, current],
             skin,
-        } = body_pose(presentation, &frame.layers_with_skin(runtime_id)?)?;
+        } = body_pose(presentation, &layers)?;
         presentation.submission.input.previous_bones = previous;
         presentation.submission.input.current_bones = current;
         skin
