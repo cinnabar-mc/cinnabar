@@ -492,6 +492,7 @@ impl WorldStream {
                         .requested_sub_chunks
                         .unwrap_or(range.sub_chunk_count)
                         .min(range.sub_chunk_count);
+                    self.requests.purge_columns(&BTreeSet::from([key]));
                     self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
                 }
             }
