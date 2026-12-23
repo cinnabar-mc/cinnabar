@@ -109,6 +109,35 @@ pub(super) fn hardware() -> Result<Value, String> {
     )
 }
 
+/// Memory held by a process family at one instant, or its peaks across samples.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Memory {
+    pub(super) resident: u64,
+    pub(super) private: Option<u64>, // committed private bytes, read only on Windows
+}
+
+impl Memory {
+    /// Keeps the larger of each measurement; the two may peak at different times.
+    fn highest(self, other: Self) -> Self {
+        Self {
+            resident: self.resident.max(other.resident),
+            private: self.private.max(other.private),
+        }
+    }
+}
+
+/// Describes the sampled peaks, omitting private bytes where the platform does not report them.
+pub(super) fn memory_summary(peak: Memory, samples: u64, failed: u64) -> Value {
+    let mut summary = json!({"sampled_family_peak_bytes": (samples > 0).then_some(peak.resident), "samples": samples,
+        "failed_samples": failed, "interval_ms": 250, "method": "sum_current_descendant_rss",
+        "limitations": ["shared pages may be counted more than once", "short-lived or reparented helpers can be missed", "OS native high-water measurement unavailable"]});
+    if let Some(private) = peak.private {
+        summary["sampled_family_private_peak_bytes"] = json!(private);
+        summary["private_method"] = json!("sum_current_descendant_private_commit");
+    }
+    summary
+}
+
 /// A bounded-lifetime sampler owned by the exact client process created by this runner.
 pub(super) struct Sampler {
     stop: Arc<AtomicBool>,
@@ -116,27 +145,25 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
-    /// Samples RSS for the root and its current descendants from immediately after process spawn.
+    /// Samples memory for the root and its current descendants from immediately after process spawn.
     pub(super) fn start(pid: u32) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let worker = thread::spawn(move || {
-            let mut peak = 0_u64;
+            let mut peak = Memory::default();
             let mut samples = 0_u64;
             let mut failed = 0_u64;
             while !stopping.load(Ordering::Acquire) {
                 match sample_family(pid) {
-                    Ok(bytes) => {
-                        peak = peak.max(bytes);
+                    Ok(memory) => {
+                        peak = peak.highest(memory);
                         samples += 1;
                     }
                     Err(_) => failed += 1,
                 }
                 thread::sleep(Duration::from_millis(250));
             }
-            json!({"sampled_family_peak_bytes": (samples > 0).then_some(peak), "samples": samples,
-                "failed_samples": failed, "interval_ms": 250, "method": "sum_current_descendant_rss",
-                "limitations": ["shared pages may be counted more than once", "short-lived or reparented helpers can be missed", "OS native high-water measurement unavailable"]})
+            memory_summary(peak, samples, failed)
         });
         Self {
             stop,
@@ -166,24 +193,24 @@ impl Drop for Sampler {
 
 /// Reads the resident bytes of `root` and its current descendants.
 #[cfg(not(windows))]
-pub(super) fn sample_family(root: u32) -> Result<u64, String> {
-    probe("ps", &["-axo", "pid=,ppid=,rss="]).and_then(|text| family_rss(&text, root))
+pub(super) fn sample_family(root: u32) -> Result<Memory, String> {
+    let text = probe("ps", &["-axo", "pid=,ppid=,rss="])?;
+    Ok(Memory {
+        resident: family_rss(&text, root)?,
+        private: None,
+    })
 }
 
-/// Reads the working-set bytes of `root` and its current descendants. Native calls keep the
-/// sampler from starting a process during measured frames.
+/// Reads the working-set and private bytes of `root` and its current descendants. Native calls
+/// keep the sampler from starting a process during measured frames.
 #[cfg(windows)]
-pub(super) fn sample_family(root: u32) -> Result<u64, String> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+pub(super) fn sample_family(root: u32) -> Result<Memory, String> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::{
         Foundation::INVALID_HANDLE_VALUE,
-        System::{
-            Diagnostics::ToolHelp::{
-                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-                TH32CS_SNAPPROCESS,
-            },
-            ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
-            Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
         },
     };
     let mut parents = Vec::new();
@@ -204,35 +231,93 @@ pub(super) fn sample_family(root: u32) -> Result<u64, String> {
             found = Process32NextW(snapshot, &mut entry);
         }
     }
-    let mut bytes = 0;
-    for pid in family(&parents, root)? {
-        let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-        let mut counters = PROCESS_MEMORY_COUNTERS {
-            cb: size,
-            ..Default::default()
-        };
-        // SAFETY: the process handle is checked and owned, and `counters` holds `size` bytes.
-        let read = unsafe {
-            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            // A helper can exit between the snapshot and this query.
-            if process.is_null() {
-                continue;
-            }
-            let process = OwnedHandle::from_raw_handle(process);
-            K32GetProcessMemoryInfo(process.as_raw_handle(), &mut counters, size)
-        };
-        if read != 0 {
-            bytes += counters.WorkingSetSize as u64;
+    owned_memory(&parents, root, read_process)
+}
+
+/// One process's creation time and memory.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy)]
+pub(super) struct Process {
+    pub(super) started: u64, // 100 ns ticks
+    pub(super) resident: u64,
+    pub(super) private: u64,
+}
+
+/// Reads one process through a single handle, or `None` once it has exited.
+#[cfg(windows)]
+fn read_process(pid: u32) -> Option<Process> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::{
+            ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+            Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        },
+    };
+    let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+        cb: size,
+        ..Default::default()
+    };
+    let [mut started, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the process handle is checked and owned, every output outlives its call, and
+    // `counters` holds `size` bytes in the extended layout this call accepts.
+    let read = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
         }
+        let process = OwnedHandle::from_raw_handle(process);
+        let handle = process.as_raw_handle();
+        GetProcessTimes(handle, &mut started, &mut exited, &mut kernel, &mut user) != 0
+            && K32GetProcessMemoryInfo(handle, (&raw mut counters).cast(), size) != 0
+    };
+    read.then(|| Process {
+        started: (u64::from(started.dwHighDateTime) << 32) | u64::from(started.dwLowDateTime),
+        resident: counters.WorkingSetSize as u64,
+        private: counters.PrivateUsage as u64,
+    })
+}
+
+/// Sums `root` and its descendants. Windows keeps a dead parent's PID in its children and may give
+/// that PID to a new process, so a process older than its listed parent is not its child.
+#[cfg(any(windows, test))]
+pub(super) fn owned_memory(
+    parents: &[(u32, u32)],
+    root: u32,
+    mut read: impl FnMut(u32) -> Option<Process>,
+) -> Result<Memory, String> {
+    const UNREADABLE: &str = "owned client memory is unreadable";
+    let mut owned = std::collections::BTreeMap::from([(root, read(root).ok_or(UNREADABLE)?)]);
+    family(parents, root, |pid, parent| {
+        let Some(process) = read(pid) else {
+            return false;
+        };
+        let child = owned
+            .get(&parent)
+            .is_some_and(|parent| parent.started <= process.started);
+        if child {
+            owned.insert(pid, process);
+        }
+        child
+    })?;
+    let resident: u64 = owned.values().map(|process| process.resident).sum();
+    if resident == 0 {
+        return Err(UNREADABLE.into());
     }
-    if bytes == 0 {
-        return Err("owned client memory is unreadable".into());
-    }
-    Ok(bytes)
+    Ok(Memory {
+        resident,
+        private: Some(owned.values().map(|process| process.private).sum()),
+    })
 }
 
 /// Selects `root` and its descendants from `(pid, parent)` rows, never by process name.
-fn family(parents: &[(u32, u32)], root: u32) -> Result<BTreeSet<u32>, String> {
+/// `is_child` confirms each listed child and parent.
+fn family(
+    parents: &[(u32, u32)],
+    root: u32,
+    mut is_child: impl FnMut(u32, u32) -> bool,
+) -> Result<BTreeSet<u32>, String> {
     if !parents.iter().any(|row| row.0 == root) {
         return Err("owned client has exited".into());
     }
@@ -240,7 +325,7 @@ fn family(parents: &[(u32, u32)], root: u32) -> Result<BTreeSet<u32>, String> {
     loop {
         let before = selected.len();
         for &(pid, parent) in parents {
-            if selected.contains(&parent) {
+            if selected.contains(&parent) && !selected.contains(&pid) && is_child(pid, parent) {
                 selected.insert(pid);
             }
         }
@@ -265,7 +350,7 @@ pub(super) fn family_rss(text: &str, root: u32) -> Result<u64, String> {
         parents.push((pid, id(parent)?));
         resident.push((pid, kib.parse::<u64>().map_err(|e| e.to_string())?));
     }
-    let selected = family(&parents, root)?;
+    let selected = family(&parents, root, |_, _| true)?;
     Ok(resident
         .iter()
         .filter(|(pid, _)| selected.contains(pid))
