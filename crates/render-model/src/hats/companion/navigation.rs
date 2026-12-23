@@ -3,6 +3,10 @@ use glam::Vec3;
 
 pub(super) const GRAVITY: f32 = 20.0;
 pub(super) const ARRIVAL: f32 = 0.25;
+/// Height difference walked without a hop, just over the 1/16-block lip of a grass path.
+pub(super) const STEP: f32 = 0.07;
+/// Height above the floor that clears such a lip and still counts as supported.
+const LIFT: f32 = 0.065;
 
 pub(super) struct Hop {
     pub start: Vec3,
@@ -31,17 +35,48 @@ impl Hop {
     }
 }
 
+/// Sweeps a walking step, lifting the body off its `support` when that frees it from a lip.
+/// Returns the height-adjusted start and the movement from it, or nothing if `yaw` cannot fit.
+pub(super) fn stride(
+    feet: Vec3,
+    yaw: f32,
+    requested: Vec3,
+    support: Option<f32>,
+    clip: &mut impl FnMut(Vec3, f32, Vec3) -> Vec3,
+    clear: &mut impl FnMut(Vec3, f32) -> bool,
+) -> Option<(Vec3, Vec3)> {
+    let level = clear(feet, yaw).then(|| (feet, clip(feet, yaw, requested)));
+    let Some(support) = support else {
+        return level;
+    };
+    if level.is_some_and(|(_, moved)| moved.distance(requested) <= 0.001) {
+        return level;
+    }
+    let raised = Vec3::new(feet.x, feet.y.max(support + LIFT), feet.z);
+    if clear(raised, yaw) {
+        let moved = clip(raised, yaw, requested);
+        if level.is_none() || moved.distance(requested) <= 0.001 {
+            return Some((raised, moved));
+        }
+    }
+    level
+}
+
 /// Commits a supported step up or down that makes progress and fits throughout the flight.
+/// Over a `recess`, landing level on its far side is preferred to dropping in.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn hop(
     feet: Vec3,
     goal: Vec3,
     direction: Vec3,
     yaw: f32,
+    recess: bool,
     terrain: &mut impl FnMut(Vec3, f32, f32) -> Option<f32>,
     clip: &mut impl FnMut(Vec3, f32, Vec3) -> Vec3,
     clear: &mut impl FnMut(Vec3, f32) -> bool,
 ) -> Option<Hop> {
     let distance = ((goal - feet) * Vec3::new(1.0, 0.0, 1.0)).length();
+    let mut step = None;
     for length in [0.35_f32, 0.55, 0.75, 1.0, 1.25, 1.5] {
         if length > distance + ARRIVAL {
             continue;
@@ -50,7 +85,8 @@ pub(super) fn hop(
         let Some(ground) = terrain(probe, 1.0, 3.0) else {
             continue;
         };
-        if (ground - feet.y).abs() <= 0.05 || ground > feet.y + 1.001 {
+        let level = (ground - feet.y).abs() <= STEP;
+        if ground > feet.y + 1.001 || (level && !recess) || (!level && step.is_some()) {
             continue;
         }
         let end = Vec3::new(probe.x, ground, probe.z);
@@ -79,11 +115,15 @@ pub(super) fn hop(
                 valid
             });
             if valid {
-                return Some(hop);
+                if level || !recess {
+                    return Some(hop);
+                }
+                step = Some(hop);
+                break;
             }
         }
     }
-    None
+    step
 }
 
 /// Finds a nearby supported destination, rather than chasing an obstructed raw owner slot.
