@@ -72,6 +72,11 @@ impl ControlAnims {
         self.motions().contains(&Motion::Placeable)
     }
 
+    /// Whether the layout it came from applied its size or offset animation.
+    pub(crate) fn laid_out(&self) -> bool {
+        self.motions().contains(&Motion::Layout)
+    }
+
     /// Whether paint must move the control, so layout cannot place what it holds.
     pub(crate) fn paint_only(&self) -> bool {
         self.motions().contains(&Motion::Paint)
@@ -144,6 +149,19 @@ pub struct NodeAnim {
     pub transform: Option<crate::transform::Affine>,
     /// The Cinnabar filtered subtree this draw paints into.
     pub filter: Option<std::sync::Arc<crate::filter::FilterGroup>>,
+}
+
+impl NodeAnim {
+    /// The control's own animations when layout may apply them: paint moves nothing it sits in.
+    pub(crate) fn placeable(&self) -> Option<&Arc<ControlAnims>> {
+        self.own.as_ref().filter(|own| {
+            own.placeable()
+                && self
+                    .movers
+                    .iter()
+                    .all(|mover| Arc::ptr_eq(mover, own) || !mover.paint_only())
+        })
+    }
 }
 
 /// A draw as its animations leave it at one moment.

@@ -3,11 +3,12 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 use super::geometry::{self, Entry, Geometry, Lengths};
 use super::{Axis, LayoutEnv, Rect, ResolvedControl, axis_index, grid, size, stack};
+use crate::anim::Animator;
 use crate::expr::{Length, Unit};
 
 /// A control's address and known extent.
@@ -313,7 +314,7 @@ impl MeasureCache {
     }
 
     /// Lets animation place the controls at `paths` in `tree`, which this cache has not laid
-    /// out yet. An animated tree is never patched.
+    /// out yet.
     pub(crate) fn drive<'p>(
         &mut self,
         tree: &ResolvedControl,
@@ -331,7 +332,80 @@ impl MeasureCache {
         tree: &ResolvedControl,
         changed: impl IntoIterator<Item = (&'p [usize], Lengths)>,
     ) {
+        self.begin_tick();
+        for (path, lengths) in changed {
+            self.set_lengths(geometry::trail(tree, path), lengths);
+        }
+    }
+
+    /// Samples at `now` the size and offset animations the tree's last ungated layout showed.
+    /// Returns whether one changed a length: the same tree must then be laid out again, placing
+    /// only those controls, their ancestors and whatever they resize or move. Lengths that are
+    /// not finite are ignored and add to `skipped`.
+    pub fn sample_animations(
+        &mut self,
+        animator: &mut Animator,
+        now: f64,
+        clocks: Option<&BTreeMap<String, f64>>,
+        env: &LayoutEnv,
+        skipped: &mut u64,
+    ) -> bool {
+        let mut programs = std::mem::take(&mut self.placements.programs);
+        animator.record_layout(|animator| {
+            for program in programs.values_mut() {
+                program.sample(animator, now, clocks, env, skipped);
+            }
+        });
+        let changed = programs.values().any(|program| program.pending());
+        if changed {
+            // Nothing logged what these measured before they were animated.
+            let mut unlogged: Addresses = programs
+                .iter()
+                .filter(|(_, program)| program.pending() && program.authored())
+                .flat_map(|(trail, _)| trail.iter().copied())
+                .collect();
+            if !unlogged.is_empty() {
+                unlogged.insert(self.root);
+                self.unmeasure(&unlogged);
+            }
+            self.begin_tick();
+            for (trail, program) in &mut programs {
+                let first = program.authored();
+                let Some(lengths) = program.take() else {
+                    continue;
+                };
+                if first {
+                    self.geometry.drive(trail.iter().copied());
+                }
+                self.set_lengths(trail.iter().copied(), lengths);
+            }
+        }
+        self.placements.programs = programs;
+        changed
+    }
+
+    /// Drops what the last sampled lengths measured, before new ones are set.
+    fn begin_tick(&mut self) {
         self.show_scroll_bars();
+        self.drop_logged();
+        self.vacate_root();
+    }
+
+    /// Sets the lengths of the driven control at the end of `trail`.
+    fn set_lengths(&mut self, trail: impl Iterator<Item = usize>, lengths: Lengths) {
+        let mut control = super::reuse::ROOT;
+        for address in trail {
+            self.placements.forget(address, false);
+            control = address;
+        }
+        for slot in 0..size::SLOTS {
+            self.lengths.remove(&(control, slot));
+        }
+        self.flags.remove(&control);
+        self.geometry.write(control, lengths);
+    }
+
+    fn drop_logged(&mut self) {
         for entry in self.geometry.tick() {
             match entry {
                 Entry::Children(key) => {
@@ -348,19 +422,16 @@ impl MeasureCache {
                 }
             }
         }
-        self.vacate_root();
-        for (path, lengths) in changed {
-            let mut control = super::reuse::ROOT;
-            for address in geometry::trail(tree, path) {
-                self.placements.forget(address, false);
-                control = address;
-            }
-            for slot in 0..size::SLOTS {
-                self.lengths.remove(&(control, slot));
-            }
-            self.flags.remove(&control);
-            self.geometry.write(control, lengths);
-        }
+    }
+
+    /// Drops every measurement that reads a length of `controls`.
+    fn unmeasure(&mut self, controls: &Addresses) {
+        self.children.retain(|key, _| !controls.contains(&key.0));
+        self.natural.retain(|key, _| !controls.contains(&key.0));
+        self.sizes.retain(|key, _| !controls.contains(&key.0));
+        self.lengths.retain(|key, _| !controls.contains(&key.0));
+        self.flags.retain(|key, _| !controls.contains(key));
+        self.placed.retain(|key, _| !controls.contains(&key.0));
     }
 
     /// Starts the next layout as a first one does, with no scroll bar panel suppressed yet:
@@ -400,9 +471,9 @@ impl MeasureCache {
             removed,
         }: Dirty,
     ) {
-        debug_assert!(self.geometry.is_empty(), "an animated tree was patched");
-        // The root moves into the render call; its cached address differs from `tree`.
-        dirty.insert(self.root);
+        // The root moves into the render call; its cached address differs from `tree`. The
+        // placements key it apart from any address, and every change reaches it.
+        dirty.extend([self.root, super::reuse::ROOT]);
         if !self.suppressed.is_empty() {
             *self = Self {
                 restarted: true,
@@ -412,17 +483,22 @@ impl MeasureCache {
         }
         self.restarted = false;
         self.placements.unpin();
-        self.children.retain(|key, _| !dirty.contains(&key.0));
-        self.natural.retain(|key, _| !dirty.contains(&key.0));
-        self.sizes.retain(|key, _| !dirty.contains(&key.0));
-        self.lengths.retain(|key, _| !dirty.contains(&key.0));
-        self.flags.retain(|key, _| !dirty.contains(key));
-        self.placed.retain(|key, _| !dirty.contains(&key.0));
+        if self.geometry.drives_any(&dirty) {
+            // New endpoints freeze against authored sizes, so the next layout reads those
+            // everywhere; the animator's timelines then put every animation back where it was.
+            self.drop_logged();
+            dirty.extend(self.geometry.release());
+        } else {
+            self.geometry.forget(&dirty);
+        }
+        // The next layout may splice any other control, which would not note its animation again.
+        self.placements
+            .programs
+            .retain(|trail, _| trail.last().is_none_or(|control| !dirty.contains(control)));
+        self.unmeasure(&dirty);
         self.targets.retain(|key, _| !dirty.contains(&key.0));
         self.styles.retain(|key, _| !dirty.contains(key));
         self.roles.retain(|view, _| !dirty.contains(view));
-        // Every change reaches the root, which the placements key apart from its address.
-        self.placements.forget(super::reuse::ROOT, false);
         for address in dirty {
             self.placements.forget(address, removed.contains(&address));
         }

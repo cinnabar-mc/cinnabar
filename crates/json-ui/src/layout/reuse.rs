@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use super::geometry::{self, Programs};
 use super::measure::Memo;
 use super::{LaidOut, LayoutEnv, Rect};
 use crate::anim::Inherited;
@@ -114,6 +115,8 @@ pub(super) struct Placements {
     pinned: Option<Memo<usize, ()>>,
     /// Each scroll view's role controls when a layout last opened it, by record key.
     scroll_roles: Memo<usize, [Option<usize>; 5]>,
+    /// The size and offset animations ungated layouts found, whether or not they kept records.
+    pub(super) programs: Programs,
     /// The last output's draws and hit regions, shared with it.
     draws: Retained<DrawNode>,
     hits: Retained<HitRegion>,
@@ -256,6 +259,7 @@ impl Placements {
             *self = Self {
                 view: Some((view, cull, layout)),
                 generation: self.generation,
+                programs: std::mem::take(&mut self.programs),
                 ..Self::default()
             };
         }
@@ -413,6 +417,7 @@ pub(super) fn output(
         draws: Vec::new(),
         hits: Vec::new(),
         order: 0,
+        trail: Vec::new(),
         gating: gated.then(Gating::default),
     };
     let (cancel, root_panel) = walk.node(root, ROOT, (0, 0), Some(&HitScope::default()), true);
@@ -442,6 +447,8 @@ struct Walk<'p, 'e, 'x> {
     draws: Vec<DrawNode>,
     hits: Vec<HitRegion>,
     order: usize,
+    /// Record keys from the root to the control being emitted.
+    trail: Vec<usize>,
     /// The gated emit's state, when it emits gated.
     gating: Option<Gating>,
 }
@@ -467,11 +474,13 @@ impl Walk<'_, '_, '_> {
         drawing: bool,
     ) -> (Option<String>, Option<RectOut>) {
         let start = (self.draws.len(), self.hits.len());
+        self.trail.push(address);
         let found = match &node.reused {
             Some(reused) => self.splice(reused),
             None if self.gating.is_some() => self.place_gated(node, scope, drawing),
             None => self.place(node, scope),
         };
+        self.trail.pop();
         if let Some(record) = self.placements.records.get_mut(&address) {
             record.seen = self.placements.generation;
             record.draws = (start.0 - parent.0, self.draws.len() - start.0);
@@ -489,6 +498,12 @@ impl Walk<'_, '_, '_> {
     ) -> (Option<String>, Option<RectOut>) {
         let start = (self.draws.len(), self.hits.len());
         let shows = scope.filter(|_| node.visible);
+        geometry::record(
+            &mut self.placements.programs,
+            &self.trail,
+            node.anim.as_deref(),
+            shows.is_some(),
+        );
         let mut cancel = None;
         let inner = shows.map(|scope| scope.inner(node.control, &node.key, node.rect));
         if let Some((inner, opened)) = &inner {

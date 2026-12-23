@@ -63,8 +63,9 @@ A hover change never lays out again; scrolling lays out only visible scroll cont
 Layout solves the client's layout-variable rules (sizes and bounds, stack, grid and scroll
 components, clipping, locks, anchored and cursor/drag offsets; `crates/json-ui/tests/layout_parity.rs`).
 Incomplete: touch scroll dynamics infer the 0.05 s velocity-window blend and no host ticks them;
-clip-state events are reported but not dispatched; outside server forms, and for widget-owned
-controls inside them, `size` animations scale the painted control without moving its siblings.
+clip-state events are reported but not dispatched; outside server forms, the HUD and toasts, and
+for widget-owned controls inside them, `size` animations scale the painted control without moving
+its siblings. The laid-out HUD and toast animations still need a retail comparison and captures.
 Incomplete: the enchanting book model, rune font, the live horse renderer, banner
 pattern previews, the anvil result preview and repair cost; the paper doll's held item is
 a flat quad and it draws no offhand or armor trims. Needs native measurement: the virtual UI scale (engine
