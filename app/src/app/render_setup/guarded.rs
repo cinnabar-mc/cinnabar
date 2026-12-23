@@ -219,6 +219,18 @@ pub(super) fn render_plugin(
                     let compiler = dx12_shader_compiler.borrow().clone();
                     let (instance, adapter) = fxc_on_warp(app, &settings, &compiler, candidate)?;
                     let info = adapter.get_info();
+                    if backend == Backend::Dx12 {
+                        let fxc = matches!(compiler, wgpu::Dx12Compiler::Fxc)
+                            || render::device_settings::software_adapter_requires_fxc(
+                                &compiler,
+                                &info,
+                            );
+                        log(format_args!(
+                            "{} {}",
+                            render_api::DX12_COMPILER_LOG,
+                            if fxc { "fxc" } else { "dxc" }
+                        ));
+                    }
                     bevy::tasks::block_on(create_renderer(instance, adapter, &settings))
                         .map(|creation| (creation, backend, info))
                 })

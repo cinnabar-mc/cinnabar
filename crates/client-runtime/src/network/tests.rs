@@ -210,3 +210,22 @@ fn leave_then_immediate_rejoin_keeps_old_and_new_ingress_separate() {
     ));
     assert!(network.control_events_mut().try_recv().is_err());
 }
+
+/// Only a live session can lose its worker, and its last control is delivered first.
+#[test]
+fn a_worker_has_ended_only_after_its_last_control_is_taken() {
+    let (inner, controls) = client_session::NetworkHandle::<()>::stub_with_control_sender();
+    let mut network = NetworkHandle::connected(inner, PathBuf::from("unused-test-endpoint"));
+    assert!(!network.worker_ended());
+    controls
+        .try_send(client_session::NetworkControlEvent::Stopped {
+            decode_error_count: 0,
+        })
+        .unwrap();
+    drop(controls);
+    assert!(!network.worker_ended());
+    network.control_events_mut().try_recv().unwrap();
+    assert!(network.worker_ended());
+    network.retire();
+    assert!(!network.worker_ended());
+}

@@ -23,6 +23,15 @@ inventory open, click and close. The inventory snapshot reports a zero-based
 `selected_hotbar_slot`. State separates the last authoritative `server_position`
 from predicted feet and eye positions. Its `chat` list holds up to 16 recent
 messages or command message IDs, truncated to 1,024 characters each.
+`ignored_events` counts, by event name, everything received that the client does
+not simulate, such as `Abilities`, `ActorLink` or `ServerPolicy`. Check it before
+trusting a scenario that depends on one of them.
+
+Movement uses the graphical client's collision rules: columns that have not
+arrived are solid barriers and solid actors collide. Block IDs outside the pinned
+registry and the server's custom blocks become air. A latency probe is answered
+only after every earlier movement input is queued.
+
 A nonzero pack count reports admission only. There is no audio, window, camera,
 screenshot or recording output. Unsupported commands fail. A transfer, respawn
 or dimension change ends the session with an error. A terrain column has five
@@ -39,7 +48,8 @@ archives. Send `quit` to stop the process.
 
 Start an offline overworld fixture on an unused loopback port that accepts
 successive joins. Build the two executables above, then run the test with its
-address. The test skips when no address is configured or the sibling `bedrock-core` is missing.
+address. The test skips when no address is configured or the sibling `bedrock-core` is missing;
+set `CINNABAR_REQUIRE_FIXTURES=1` to fail instead.
 
 ```sh
 export CINNABAR_HEADLESS_FIXTURE="127.0.0.1:$fixture_port"

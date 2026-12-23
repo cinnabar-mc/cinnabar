@@ -16,6 +16,7 @@ mod model_draw_bases;
 pub(in crate::chunk) mod model_validation;
 mod publication_removals;
 use arena_writes::ArenaWrites;
+#[cfg(test)]
 pub(in crate::chunk) use lighting::packed_lighting_records;
 #[cfg(test)]
 pub(in crate::chunk) use model_draw_bases::absolutize_model_draw_refs;

@@ -1,0 +1,361 @@
+use super::coverage_tests::{device, meshes, populate};
+use super::*;
+use far_terrain::{
+    HANDOFF_DEPTH_SHIFT, HANDOFF_DIRECTION_SHIFT, HANDOFF_DURATION, HANDOFF_FAR, HANDOFF_NEAR,
+    HANDOFF_STEPS,
+};
+
+const START: Duration = Duration::from_secs(10);
+
+/// Presentation time of an ordered sample within a transition that started at `START`.
+fn at(step: u32) -> Duration {
+    START + HANDOFF_DURATION * step / HANDOFF_STEPS
+}
+
+/// Reads the presentation byte of a column within an uploaded tile.
+fn code(resident: &Resident, column: ColumnPos) -> u8 {
+    let [x, z] = resident
+        .mesh
+        .key
+        .origin()
+        .map(|block| block / far_terrain::COLUMN_SIDE as i32);
+    let side = resident.mesh.key.width_blocks() as usize / far_terrain::COLUMN_SIDE;
+    resident.presentation[(column.z - z) as usize * side + (column.x - x) as usize]
+}
+
+/// Splits a presentation byte into its ordered opacity and depth rank.
+fn split(code: u8) -> (u32, u32) {
+    let code = u32::from(code);
+    (
+        code & ((1 << HANDOFF_DEPTH_SHIFT) - 1),
+        code >> HANDOFF_DEPTH_SHIFT,
+    )
+}
+
+/// The drawn surfaces over one ordered sample of a column, as `(tile, depth rank)`.
+fn drawers(gpu: &FarTerrainGpu, column: ColumnPos, sample: u32) -> Vec<(TileKey, u32)> {
+    gpu.resident
+        .values()
+        .filter(|resident| {
+            resident.visible
+                && resident.mesh.covers(column)
+                && gpu.draws.iter().any(|draw| draw.slot == resident.slot)
+        })
+        .filter_map(|resident| {
+            let (opacity, rank) = split(code(resident, column));
+            (sample < opacity).then_some((resident.mesh.key, rank))
+        })
+        .collect()
+}
+
+/// Every ordered sample keeps a drawer, and overlapping drawers never share a depth rank.
+fn assert_samples_covered(gpu: &FarTerrainGpu, old: &[Arc<TileMesh>]) {
+    for column in old.iter().flat_map(|mesh| mesh.key.columns()) {
+        for sample in 0..HANDOFF_STEPS {
+            let mut ranks: Vec<_> = drawers(gpu, column, sample)
+                .into_iter()
+                .map(|(_, rank)| rank)
+                .collect();
+            assert!(!ranks.is_empty(), "sample {sample} lost {column:?}");
+            ranks.sort_unstable();
+            ranks.dedup();
+            assert_eq!(
+                ranks.len(),
+                drawers(gpu, column, sample).len(),
+                "coplanar drawers over {column:?}"
+            );
+        }
+    }
+}
+
+/// A ready replacement fades in ahead of its solid predecessor, which retires only when whole.
+#[test]
+fn ready_lod_predecessors_stay_drawn_during_ordered_handover() {
+    for reverse in [false, true] {
+        let (device, queue) = device(256);
+        let mut gpu = FarTerrainGpu::new(&device);
+        let coarse = meshes([TileKey {
+            level: 1,
+            x: 0,
+            z: 0,
+        }]);
+        let fine = meshes((0..2).flat_map(|x| (0..2).map(move |z| TileKey { level: 0, x, z })));
+        let (old, replacement) = if reverse {
+            (fine, coarse)
+        } else {
+            (coarse, fine)
+        };
+        assert!(gpu.apply_tiles_at(&device, &queue, &old, Some(START)));
+        assert!(gpu.apply_tiles_at(&device, &queue, &replacement, Some(START)));
+        for step in 0..HANDOFF_STEPS {
+            gpu.advance_handoffs(&device, &queue, at(step));
+            assert_samples_covered(&gpu, &old);
+            for column in old.iter().flat_map(|mesh| mesh.key.columns()) {
+                let outgoing = old.iter().find(|mesh| mesh.covers(column)).unwrap();
+                let incoming = replacement.iter().find(|mesh| mesh.covers(column)).unwrap();
+                assert_eq!(
+                    split(code(&gpu.resident[&outgoing.key], column)),
+                    (HANDOFF_STEPS, 0)
+                );
+                assert_eq!(
+                    split(code(&gpu.resident[&incoming.key], column)),
+                    (step, 1),
+                    "incoming draws its revealed samples just ahead of the predecessor"
+                );
+            }
+        }
+        assert!(gpu.advance_handoffs(&device, &queue, at(HANDOFF_STEPS)));
+        assert!(old.iter().all(|mesh| !gpu.resident.contains_key(&mesh.key)));
+        assert_samples_covered(&gpu, &replacement);
+        assert_eq!(gpu.draws.len(), replacement.len());
+        let (_, uploads) = render_scene::runtime_profile_uploads::measure(|| {
+            gpu.advance_handoffs(&device, &queue, at(HANDOFF_STEPS) + HANDOFF_DURATION);
+        });
+        assert_eq!(uploads, (0, 0), "a settled transition stops writing");
+    }
+}
+
+/// Reselecting the predecessor mid-fade commits nothing that leaves a sample uncovered.
+#[test]
+fn reversing_a_started_lod_fade_keeps_every_ordered_sample_covered() {
+    let (device, queue) = device(256);
+    let mut gpu = FarTerrainGpu::new(&device);
+    let old = meshes([TileKey {
+        level: 1,
+        x: 0,
+        z: 0,
+    }]);
+    let replacement = meshes((0..2).flat_map(|x| (0..2).map(move |z| TileKey { level: 0, x, z })));
+    gpu.apply_tiles_at(&device, &queue, &old, Some(START));
+    gpu.apply_tiles_at(&device, &queue, &replacement, Some(START));
+    gpu.advance_handoffs(&device, &queue, at(HANDOFF_STEPS / 2));
+    assert_samples_covered(&gpu, &old);
+    gpu.apply_tiles_at(&device, &queue, &old, Some(at(HANDOFF_STEPS / 2)));
+    assert_samples_covered(&gpu, &old);
+    gpu.advance_handoffs(&device, &queue, at(HANDOFF_STEPS * 3));
+    assert_samples_covered(&gpu, &old);
+    assert_eq!(gpu.resident.len(), old.len());
+}
+
+/// Geometry replaced by proven air fades out instead of vanishing in one frame.
+#[test]
+fn proven_empty_replacement_fades_its_predecessor_out() {
+    let (device, queue) = device(4);
+    let mut gpu = FarTerrainGpu::new(&device);
+    let old = meshes([TileKey {
+        level: 2,
+        x: 0,
+        z: 0,
+    }]);
+    populate(&mut gpu, &device, &queue, &old);
+    let column = old[0].key.columns().next().unwrap();
+    gpu.set_empty_coverage(Some(&old[0].key.columns().collect()));
+    assert!(gpu.apply_tiles_at(&device, &queue, &[], Some(START)));
+    for step in 0..HANDOFF_STEPS {
+        gpu.advance_handoffs(&device, &queue, at(step));
+        assert_eq!(
+            split(code(&gpu.resident[&old[0].key], column)),
+            (HANDOFF_STEPS - step, 0)
+        );
+        assert_eq!(gpu.draws.len(), 1);
+    }
+    gpu.advance_handoffs(&device, &queue, at(HANDOFF_STEPS));
+    assert!(gpu.draws.is_empty());
+    assert!(gpu.covers_column(column));
+}
+
+/// Near/far changes reach every far tile over the column, ahead of near terrain's depth.
+#[test]
+fn near_and_far_changes_order_far_samples_ahead_of_near_terrain() {
+    let (device, queue) = device(4);
+    let mut gpu = FarTerrainGpu::new(&device);
+    let tile = meshes([TileKey {
+        level: 1,
+        x: 0,
+        z: 0,
+    }]);
+    populate(&mut gpu, &device, &queue, &tile);
+    let mut columns = tile[0].key.columns();
+    let (changing, steady) = (columns.next().unwrap(), columns.next().unwrap());
+    for (direction, shown) in [
+        (HANDOFF_NEAR, (|step| step) as fn(u32) -> u32),
+        (HANDOFF_FAR, |step| HANDOFF_STEPS - step),
+    ] {
+        for step in 0..HANDOFF_STEPS {
+            let packed = direction << HANDOFF_DIRECTION_SHIFT | step;
+            gpu.publish_handoffs(
+                &device,
+                &queue,
+                std::iter::once((changing, packed)),
+                at(step),
+            );
+            let resident = &gpu.resident[&tile[0].key];
+            assert_eq!(split(code(resident, changing)), (shown(step), 2));
+            assert_eq!(split(code(resident, steady)), (HANDOFF_STEPS, 0));
+        }
+    }
+    gpu.publish_handoffs(&device, &queue, std::iter::empty(), at(HANDOFF_STEPS));
+    assert_eq!(
+        split(code(&gpu.resident[&tile[0].key], changing)),
+        (HANDOFF_STEPS, 0)
+    );
+}
+
+/// The render system starts tile fades on the extracted frame clock, not instantly.
+#[test]
+fn far_preparation_fades_on_the_frame_clock() {
+    use bevy::{ecs::system::RunSystemOnce, prelude::World};
+    let (device, queue) = device(256);
+    let mut world = World::new();
+    world.insert_resource(FarTerrainGpu::new(&device));
+    world.insert_resource(device);
+    world.insert_resource(queue);
+    let mut time = Time::<()>::default();
+    time.advance_to(START);
+    world.insert_resource(time);
+    let coarse = meshes([TileKey {
+        level: 1,
+        x: 0,
+        z: 0,
+    }]);
+    let fine = meshes((0..2).flat_map(|x| (0..2).map(move |z| TileKey { level: 0, x, z })));
+    world.insert_resource(FarTerrainScene {
+        tiles: coarse.clone().into(),
+        ..Default::default()
+    });
+    world.run_system_once(prepare_far_terrain).unwrap();
+    world.resource_mut::<FarTerrainScene>().tiles = fine.clone().into();
+    world.run_system_once(prepare_far_terrain).unwrap();
+    assert!(
+        world
+            .resource::<FarTerrainGpu>()
+            .resident
+            .contains_key(&coarse[0].key)
+    );
+    assert_samples_covered(world.resource::<FarTerrainGpu>(), &coarse);
+    world.resource_mut::<Time>().advance_to(at(HANDOFF_STEPS));
+    world.run_system_once(prepare_far_terrain).unwrap();
+    let gpu = world.resource::<FarTerrainGpu>();
+    assert!(!gpu.resident.contains_key(&coarse[0].key));
+    assert_eq!(gpu.draws.len(), fine.len());
+}
+
+/// Evaluates a parsed scalar shader expression over the function's arguments.
+fn scalar(
+    function: &naga::Function,
+    expression: naga::Handle<naga::Expression>,
+    arguments: &[f32],
+) -> f32 {
+    use naga::{BinaryOperator, Expression, Literal, MathFunction};
+    let value = |expression| scalar(function, expression, arguments);
+    match function.expressions[expression] {
+        Expression::Literal(Literal::F32(literal)) => literal,
+        Expression::FunctionArgument(index) => arguments[index as usize],
+        Expression::Binary { op, left, right } => match op {
+            BinaryOperator::Subtract => value(left) - value(right),
+            BinaryOperator::Multiply => value(left) * value(right),
+            BinaryOperator::Divide => value(left) / value(right),
+            _ => panic!("unsupported depth operator {op:?}"),
+        },
+        Expression::Math {
+            fun: MathFunction::Max,
+            arg,
+            arg1: Some(other),
+            ..
+        } => value(arg).max(value(other)),
+        ref other => panic!("unsupported depth expression {other:?}"),
+    }
+}
+
+/// A fading tile stays behind an occluder one block closer, yet ahead of its coplanar predecessor.
+#[test]
+fn depth_ranks_move_a_bounded_number_of_blocks_at_every_distance() {
+    let source = crate::shader_source::standalone(include_str!("../far_terrain.wesl"), &[]);
+    let module = naga::front::wgsl::parse_str(&source).expect("far terrain shader parses");
+    let (_, function) = module
+        .functions
+        .iter()
+        .find(|(_, function)| function.name.as_deref() == Some("nearer_depth"))
+        .expect("fragment depth helper");
+    let result = function
+        .body
+        .iter()
+        .find_map(|statement| match statement {
+            naga::Statement::Return { value } => *value,
+            _ => None,
+        })
+        .expect("depth return value");
+    let near = render_api::CAMERA_NEAR_PLANE_BLOCKS;
+    let ranked = |depth: f32, rank: u32| {
+        let blocks = rank as f32 * far_terrain::HANDOFF_RANK_BLOCKS;
+        scalar(function, result, &[depth, near, blocks])
+    };
+    for distance in [2.0_f32, 16.0, 512.0, 4080.0] {
+        let depth = near / distance;
+        assert_eq!(
+            ranked(depth, 0),
+            depth,
+            "unranked surfaces keep their depth"
+        );
+        // Single-precision depth resolves about a thousandth of a block at 4,080 blocks.
+        let rounding = distance * f32::EPSILON * 4.0;
+        for rank in 1..=handoff::MAX_RANK {
+            let biased = ranked(depth, rank);
+            assert!(
+                biased > ranked(depth, rank - 1),
+                "rank {rank} ties at {distance} blocks"
+            );
+            let moved = distance - near / biased;
+            assert!(
+                moved <= 0.1 + rounding,
+                "rank {rank} moved {moved} blocks at {distance}"
+            );
+            assert!(
+                biased < near / (distance - 1.0),
+                "rank {rank} drew over an occluder one block closer at {distance}"
+            );
+        }
+    }
+    assert_eq!(
+        ranked(1.0, handoff::MAX_RANK),
+        1.0,
+        "clamped at the near plane"
+    );
+}
+
+/// Only the transition pipeline replaces fragment depth, so settled frames keep early depth.
+#[test]
+fn settled_pipeline_writes_no_fragment_depth() {
+    let (device, _) = device(4);
+    let gpu = FarTerrainGpu::new(&device);
+    let source = crate::shader_source::standalone(include_str!("../far_terrain.wesl"), &[]);
+    let module = naga::front::wgsl::parse_str(&source).expect("far terrain shader parses");
+    for fading in [false, true] {
+        let descriptor = pipeline_descriptor(
+            gpu.layout.clone(),
+            render_scene::SCENE_COLOR_FORMAT,
+            1,
+            fading,
+        );
+        let name = descriptor.fragment.unwrap().entry_point.unwrap();
+        let entry = module
+            .entry_points
+            .iter()
+            .find(|entry| entry.name == name)
+            .expect("pipeline entry point");
+        let output = entry.function.result.as_ref().expect("fragment output");
+        let is_depth = |binding: Option<&naga::Binding>| {
+            matches!(
+                binding,
+                Some(naga::Binding::BuiltIn(naga::BuiltIn::FragDepth))
+            )
+        };
+        let writes_depth = is_depth(output.binding.as_ref())
+            || matches!(
+                &module.types[output.ty].inner,
+                naga::TypeInner::Struct { members, .. }
+                    if members.iter().any(|member| is_depth(member.binding.as_ref()))
+            );
+        assert_eq!(writes_depth, fading);
+    }
+}

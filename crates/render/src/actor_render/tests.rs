@@ -17,8 +17,8 @@ use bevy::{
 
 use super::{
     ACTOR_SHADER_SOURCE, ActorGpu, ActorPipelineKey, ActorPipelineSpecializer,
-    ActorRenderInstalled, ActorRenderPlugin, actor_bind_group_layout, actor_pipeline_descriptor,
-    player_skins_resident,
+    ActorRenderInstalled, ActorRenderPlugin, actor_artwork_layout, actor_bind_group_layout,
+    actor_pipeline_descriptor, player_skins_resident,
 };
 
 #[path = "pipeline_prewarm_tests.rs"]
@@ -316,9 +316,9 @@ fn first_generic_only_frame_prepares_after_an_empty_skin_revision() {
     assert!(world.resource::<ActorGpu>().artwork_current);
 }
 
-/// Texels written into an already allocated skin layer keep the actor bindings.
+/// Texels written into an already allocated skin layer keep the player bindings.
 #[test]
-fn in_place_skin_updates_keep_the_actor_bind_group() {
+fn in_place_skin_updates_keep_the_player_bind_group() {
     use bevy::ecs::system::RunSystemOnce;
     let mut app = app_with_noop_render_sub_app();
     app.add_plugins(ActorRenderPlugin);
@@ -334,7 +334,7 @@ fn in_place_skin_updates_keep_the_actor_bind_group() {
         .unwrap();
     let device = world.resource::<RenderDevice>().clone();
     let layout = device.create_bind_group_layout("test actor layout", &[]);
-    world.resource_mut::<ActorGpu>().bind_group =
+    world.resource_mut::<ActorGpu>().artwork.player_bind_group =
         Some(device.create_bind_group("test actor bindings", &layout, &[]));
 
     let skin = render_api::SkinRgba8::from(vec![7; render_model::STANDARD_SKIN_BYTES]);
@@ -352,7 +352,7 @@ fn in_place_skin_updates_keep_the_actor_bind_group() {
         .unwrap();
     let gpu = world.resource::<ActorGpu>();
     assert_eq!(gpu.skin_revision, 2);
-    assert!(gpu.bind_group.is_some());
+    assert!(gpu.artwork.player_bind_group.is_some());
 }
 
 /// Installs a headless validation device and the render schedules used by actor fixtures.
@@ -562,11 +562,13 @@ fn pipeline_descriptor_specializes_and_noop_backend_accepts_the_binding_layout()
     use bevy::render::render_resource::Specializer;
 
     let layout = actor_bind_group_layout();
-    crate::shader_test_support::assert_binding_visibility(
-        &standalone_actor_shader_source(),
-        0,
-        &layout,
-    );
+    for (group, layout) in [(0, &layout), (2, &actor_artwork_layout())] {
+        crate::shader_test_support::assert_binding_visibility(
+            &standalone_actor_shader_source(),
+            group,
+            layout,
+        );
+    }
 
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
         let mut descriptor = actor_pipeline_descriptor(layout.clone());
@@ -867,6 +869,7 @@ fn failed_actor_buffer_publications_skip_draws_and_later_publications_recover() 
             frame.rig.geometry_vertices = render_model::ActorRigVertexSegments::from_vertices(
                 vec![render_model::ActorRigVertex::default(); 12],
             );
+            frame.rig.geometry_spans = vec![frame.rig.geometry_spans[0]; 2].into();
         }
         {
             let _failure = crate::gpu_allocation::inject(move |owner, _| owner == label);

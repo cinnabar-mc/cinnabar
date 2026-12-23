@@ -315,20 +315,3 @@ pub struct LayoutReport {
     /// cells laid out in view, which [`crate::BindState::show_grid_cells`] has bound next.
     pub grid_cells: BTreeMap<u64, std::ops::Range<usize>>,
 }
-
-impl LayoutReport {
-    /// Each scroll view's published values by control name, for the data
-    /// source's `view` binding lookups ([`crate::DataSource::set_control_values`]).
-    pub fn scroll_feedback(&self) -> BTreeMap<String, BTreeMap<String, Scalar>> {
-        self.scrolls
-            .iter()
-            .map(|(key, metrics)| (control_name(key).to_owned(), metrics.feedback()))
-            .collect()
-    }
-}
-
-/// The instance name at the end of a layout key, less any `[index]`.
-fn control_name(key: &str) -> &str {
-    let last = key.rsplit('/').next().unwrap_or(key);
-    last.split('[').next().unwrap_or(last)
-}

@@ -15,7 +15,7 @@ impl WorldStream {
     /// light dependencies, decode admission or publication readiness.
     pub fn set_dimension_transfer_priority(&mut self, position: Option<[f32; 3]>) {
         self.dimension_transfer_priority = position
-            .and_then(|position| self.transfer_probe_position(position))
+            .and_then(|position| self.authority.dimension_transfer_probe_position(position))
             .map(|position| DimensionTransferPriority {
                 dimension: self.authority.current_dimension(),
                 position,
@@ -26,7 +26,7 @@ impl WorldStream {
     }
 
     pub(super) fn transfer_mesh_keys(&self, position: [f32; 3]) -> Option<[SubChunkKey; 2]> {
-        let position = self.transfer_probe_position(position)?;
+        let position = self.authority.dimension_transfer_probe_position(position)?;
         let dimension = self.authority.current_dimension();
         let side = SUB_CHUNK_SIDE as i32;
         let x = floor_to_i32(position[0]).div_euclid(side);

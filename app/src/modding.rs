@@ -65,7 +65,7 @@ pub(crate) struct ModCueFeed(pub Vec<mod_host::ModCue>);
 #[derive(Default, Resource)]
 pub(crate) struct ModControlModes(pub(crate) Option<mod_host::GameplayControlModes>);
 
-/// Whether a granted mod supplied the current frame's resolved control vector.
+/// Whether a granted mod supplied this frame's forward axis, so sprint follows its direction.
 #[derive(Default, Resource)]
 pub(crate) struct ModMovementInputActive(pub(crate) bool);
 

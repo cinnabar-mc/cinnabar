@@ -41,7 +41,9 @@ pub(super) fn prepare_loading(
                 .max(observation.snapshot.frame_generation),
         );
     }
-    if observation.menu_visible && !client_world.dimension_transfer.active() {
+    // A menu over a joined world covers loading without holding it up: the server waits for its end.
+    let covered = observation.menu_visible && !client_world.dimension_transfer.active();
+    if covered && client_world.stream.is_none() {
         presentation.set_loading_stage(None);
         diagnostics.set_startup_probe_enabled(false);
         return;
@@ -130,7 +132,7 @@ pub(super) fn prepare_loading(
     if released && let Some(stream) = client_world.stream.as_mut() {
         stream.finish_startup_priority();
     }
-    if released && !presentation.startup_mut().completion_queued {
+    if released && !presentation.startup_mut().completion_queued() {
         let transfer_finished = if client_world.dimension_transfer.active() {
             match client_world.dimension_transfer.finish_presentation(network) {
                 Ok(queued) => queued,
@@ -144,17 +146,20 @@ pub(super) fn prepare_loading(
         };
         // An early transfer still owes the session its one-shot initialization.
         // Keep completion pending if either readiness command needs queue capacity.
-        presentation.startup_mut().completion_queued =
-            transfer_finished && network.finish_loading();
+        if transfer_finished && network.finish_loading() {
+            presentation.startup_mut().complete();
+        }
     }
     if released
-        && presentation.startup_mut().completion_queued
+        && presentation.startup_mut().completion_queued()
         && !client_world.dimension_transfer.active()
     {
         bridge::join_profile::JoinProfile::current().ready_for_presentation();
     }
     diagnostics.set_startup_probe_enabled(presentation.startup_mut().probe_enabled(connected));
-    presentation.set_loading_stage(if !connected {
+    presentation.set_loading_stage(if covered {
+        None
+    } else if !connected {
         Some(LoadingStage::Connecting)
     } else if released && !client_world.dimension_transfer.active() {
         None

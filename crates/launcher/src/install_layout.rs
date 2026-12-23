@@ -14,7 +14,6 @@ pub fn vanilla_pack_relative() -> String {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(dead_code)]
 pub enum Platform {
     Windows,
     Linux,

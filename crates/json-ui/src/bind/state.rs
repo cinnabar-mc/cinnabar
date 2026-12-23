@@ -327,12 +327,8 @@ impl BindState {
         self.set_grid_policy(collection, initial, false, None);
     }
 
-    /// Opts in cells whose descendants paint at most `margin_cells` cell extents past their rect.
-    pub fn virtualize_grid_with_margin(&mut self, collection: &str, margin_cells: usize) {
-        self.virtualize_grid_with_window_and_margin(collection, INITIAL_GRID_WINDOW, margin_cells);
-    }
-
-    /// Selects a warmup window for cells with a bounded paint overflow.
+    /// Selects a warmup window for cells whose descendants paint at most `margin_cells` cell
+    /// extents past their rect.
     pub fn virtualize_grid_with_window_and_margin(
         &mut self,
         collection: &str,

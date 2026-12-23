@@ -1,8 +1,7 @@
 use crate::{items::Items, motion::Motion, terrain::Terrain};
 use anyhow::{Context, Result, bail, ensure};
 use client_session::{
-    BatchSendError, NetworkConfig, NetworkControlEvent as Control, NetworkHandle, PreparedSession,
-    WorldIngress,
+    NetworkConfig, NetworkControlEvent as Control, NetworkHandle, PreparedSession, WorldIngress,
 };
 use developer_control::protocol::Command as Request;
 use gameplay::movement::PhysicsCollisionRegistries;
@@ -206,6 +205,7 @@ impl Session {
             .is_some_and(|items| items.session.ledger().screen_accepts_gestures())
     }
     pub fn state(&self) -> Value {
+        let ignored = self.terrain.as_ref().map(|t| &t.ignored);
         match &self.terrain {
             Some(t) if t.motion.ticker.sent_physics_packet_count() > 0 => {
                 json!({
@@ -221,10 +221,16 @@ impl Session {
                     "chat":self.chat,
                     "tick": t.motion.ticker.sent_physics_packet_count(),
                     "grounded": t.motion.physics.state().is_some_and(|s|s.on_ground),
-                    "packs": t.packs
+                    "packs": t.packs,
+                    "ignored_events": ignored
                 })
             }
-            _ => json!({"session_active":true,"in_world":false,"screens":["Loading"]}),
+            _ => json!({
+                "session_active": true,
+                "in_world": false,
+                "screens": ["Loading"],
+                "ignored_events": ignored
+            }),
         }
     }
     pub fn pump(&mut self, physics: &mut PhysicsCollisionRegistries) -> Result<()> {
@@ -279,7 +285,8 @@ impl Session {
                         motion,
                         overworld_range,
                         packs,
-                        registration.remap,
+                        registration,
+                        &custom_blocks,
                     )?);
                     ensure!(net.finish_loading(), "loading queue full");
                     net.flush_frame();
@@ -316,12 +323,9 @@ impl Session {
         };
         let items = self.items.as_mut().context("missing inventory")?;
         let session = &mut items.session;
-        for _ in 0..256 {
-            match net.flush_latency_reply() {
-                Ok(()) => {}
-                Err(BatchSendError::Full) => break,
-                Err(error) => bail!("{error:?}"),
-            }
+        let mut budget = 256;
+        while t.answer_latency_probe(net)? && budget > 0 {
+            budget -= 1;
             let Ok(ingress) = net.world_events_mut().try_recv() else {
                 break;
             };
@@ -374,12 +378,9 @@ impl Session {
                                         append(&msg.message_id);
                                     }
                                 }
-                                _ => {}
+                                event => t.ignore(&event),
                             }
                         }
-                        WorldEvent::NetworkStackLatency(time) => net
-                            .send_latency_reply(time)
-                            .map_err(|e| anyhow::anyhow!("{e:?}"))?,
                         event => t.apply(event, physics)?,
                     }
                 }
@@ -415,6 +416,50 @@ mod tests {
         assert!(!core_ready(dir.path()));
         set_permissions(&path, Permissions::from_mode(0o600))?;
         assert!(core_ready(dir.path()));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    use crate::terrain::{registries, tests::fixture};
+
+    /// Server state this client does not model must show up in `state`.
+    #[test]
+    fn state_counts_ignored_events_by_name() -> Result<()> {
+        let mut terrain = fixture()?;
+        let physics = registries()?;
+        for event in [
+            WorldEvent::ServerPolicy(Default::default()),
+            WorldEvent::PublisherUpdate(protocol::PublisherUpdateEvent {
+                center: [0; 3],
+                radius_blocks: 64,
+            }),
+            WorldEvent::ServerPolicy(Default::default()),
+        ] {
+            terrain.apply(event, &physics)?;
+        }
+        let idle = Command::new(env::current_exe()?)
+            .arg("--list")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        let session = Session {
+            network: NetworkHandle::disconnected(),
+            terrain: Some(terrain),
+            next: Instant::now(),
+            items: None,
+            identity: Default::default(),
+            chat_sequence: 0,
+            chat: Default::default(),
+            _core: Core(idle),
+            _dir: tempfile::tempdir()?,
+        };
+        assert_eq!(
+            session.state()["ignored_events"],
+            json!({"PublisherUpdate": 1, "ServerPolicy": 2})
+        );
         Ok(())
     }
 }

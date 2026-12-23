@@ -85,6 +85,19 @@ struct LoadingScreen {
     id: Option<u32>,
 }
 
+/// The next step a transfer owes. Steps only advance, at most one per update.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TransferPhase {
+    /// The server may acknowledge before the start report is accepted.
+    AnnounceStart { server_acknowledged: bool },
+    /// Ends on acknowledgement or `SERVER_ACK_TIMEOUT`.
+    AwaitServerAck,
+    /// Dimension-done is owed once destination terrain is ready.
+    AwaitTerrain,
+    /// Dimension-done is queued; the screen ends once the destination is presented.
+    AwaitPresentation,
+}
+
 #[derive(Debug)]
 struct PendingTransfer {
     session: u64,
@@ -92,13 +105,11 @@ struct PendingTransfer {
     change: ChangeDimensionEvent,
     actor: u64,
     started_at: Duration,
-    presentation_pending: bool,
+    phase: TransferPhase,
+    presentation_pending: bool, // One-shot reset taken by the next published frame in any phase.
     /// Vanilla shows and reports a dimension loading screen only for a living player, so a
     /// respawn into another dimension sends no loading-screen packets the server never expects.
     reports_loading_screen: bool,
-    start_queued: bool,
-    server_acknowledged: bool,
-    switch_queued: bool,
     last_wait_log: Duration,
 }
 
@@ -126,23 +137,37 @@ impl DimensionTransfer {
             change,
             actor,
             started_at: now,
+            phase: TransferPhase::AnnounceStart {
+                server_acknowledged: false,
+            },
             presentation_pending: true,
             reports_loading_screen: local_player_alive,
-            start_queued: false,
-            server_acknowledged: false,
-            switch_queued: false,
             last_wait_log: now,
         });
     }
 
     pub(crate) fn acknowledge(&mut self, epoch: u64) {
-        if let Some(pending) = &mut self.active
-            && pending.epoch == epoch
-            && !pending.server_acknowledged
-        {
-            pending.server_acknowledged = true;
-            bevy::log::debug!(epoch, "dimension server acknowledgement received");
-        }
+        let Some(pending) = self
+            .active
+            .as_mut()
+            .filter(|pending| pending.epoch == epoch)
+        else {
+            return;
+        };
+        pending.phase = match pending.phase {
+            TransferPhase::AnnounceStart {
+                server_acknowledged: false,
+            } => TransferPhase::AnnounceStart {
+                server_acknowledged: true,
+            },
+            TransferPhase::AwaitServerAck => TransferPhase::AwaitTerrain,
+            TransferPhase::AnnounceStart {
+                server_acknowledged: true,
+            }
+            | TransferPhase::AwaitTerrain
+            | TransferPhase::AwaitPresentation => return,
+        };
+        bevy::log::debug!(epoch, "dimension server acknowledgement received");
     }
 
     pub(crate) fn synchronize_session(&mut self, session: Option<u64>) {
@@ -182,7 +207,7 @@ impl DimensionTransfer {
     pub(crate) fn waiting_for_switch(&self) -> bool {
         self.active
             .as_ref()
-            .is_some_and(|pending| !pending.switch_queued)
+            .is_some_and(|pending| pending.phase != TransferPhase::AwaitPresentation)
     }
 
     pub(crate) fn queue_switch(
@@ -205,38 +230,47 @@ impl DimensionTransfer {
         let Some(pending) = &mut self.active else {
             return Ok(());
         };
-        if !pending.start_queued {
-            if let Some(screen) = &mut self.screen {
-                if let Some(id) = pending.change.loading_screen_id {
-                    screen.id = Some(id);
+        match pending.phase {
+            TransferPhase::AnnounceStart {
+                server_acknowledged,
+            } => {
+                if let Some(screen) = &mut self.screen {
+                    if let Some(id) = pending.change.loading_screen_id {
+                        screen.id = Some(id);
+                    }
+                } else if pending.reports_loading_screen {
+                    send(protocol::loading_screen_packet(
+                        LoadingScreenPhase::Start,
+                        pending.change.loading_screen_id,
+                    ))?;
+                    self.screen = Some(LoadingScreen {
+                        id: pending.change.loading_screen_id,
+                    });
                 }
-            } else if pending.reports_loading_screen {
-                send(protocol::loading_screen_packet(
-                    LoadingScreenPhase::Start,
-                    pending.change.loading_screen_id,
-                ))?;
-                self.screen = Some(LoadingScreen {
-                    id: pending.change.loading_screen_id,
-                });
+                pending.phase = if server_acknowledged {
+                    TransferPhase::AwaitTerrain
+                } else {
+                    TransferPhase::AwaitServerAck
+                };
+                bevy::log::debug!(epoch = pending.epoch, loading_screen_id = ?pending.change.loading_screen_id, "dimension loading screen start queued");
             }
-            pending.start_queued = true;
-            bevy::log::debug!(epoch = pending.epoch, loading_screen_id = ?pending.change.loading_screen_id, "dimension loading screen start queued");
-            return Ok(());
-        }
-        if !pending.server_acknowledged {
-            if now.saturating_sub(pending.started_at) > SERVER_ACK_TIMEOUT {
-                pending.server_acknowledged = true;
+            TransferPhase::AwaitServerAck
+                if now.saturating_sub(pending.started_at) > SERVER_ACK_TIMEOUT =>
+            {
+                pending.phase = TransferPhase::AwaitTerrain;
             }
-            return Ok(());
-        }
-        if destination_ready && !pending.switch_queued {
-            send(protocol::dimension_change_done_packet(pending.actor))?;
-            pending.switch_queued = true;
-            bevy::log::debug!(
-                epoch = pending.epoch,
-                runtime_id = pending.actor,
-                "dimension done queued after destination readiness"
-            );
+            TransferPhase::AwaitTerrain if destination_ready => {
+                send(protocol::dimension_change_done_packet(pending.actor))?;
+                pending.phase = TransferPhase::AwaitPresentation;
+                bevy::log::debug!(
+                    epoch = pending.epoch,
+                    runtime_id = pending.actor,
+                    "dimension done queued after destination readiness"
+                );
+            }
+            TransferPhase::AwaitServerAck
+            | TransferPhase::AwaitTerrain
+            | TransferPhase::AwaitPresentation => {}
         }
         Ok(())
     }
@@ -255,7 +289,7 @@ impl DimensionTransfer {
         let Some(pending) = &self.active else {
             return Ok(true);
         };
-        if !pending.switch_queued {
+        if pending.phase != TransferPhase::AwaitPresentation {
             return Ok(false);
         }
         if let Some(screen) = self.screen.as_ref() {

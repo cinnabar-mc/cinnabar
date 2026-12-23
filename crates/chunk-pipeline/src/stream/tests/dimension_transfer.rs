@@ -132,7 +132,9 @@ fn advertised_overworld_height_controls_destination_probe_and_presentation() {
     assert!(stream.dimension_transfer_presentable(staging));
     assert!(stream.dimension_transfer_ready([0.0, -0.5, 0.0]));
     assert_eq!(
-        stream.transfer_probe_position([0.0, -1.0, 0.0]),
+        stream
+            .authority
+            .dimension_transfer_probe_position([0.0, -1.0, 0.0]),
         Some([0.0; 3]),
     );
 }

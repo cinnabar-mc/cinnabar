@@ -55,8 +55,6 @@ pub(in crate::chunk) use node::{DrawGpuCulledCommands, draw_function_ids, instal
 pub(in crate::chunk) use prepare::ChunkHiddenEntities;
 use prepare::{GpuCull, extract_hidden_chunks, prepare_gpu_cull, upload_gpu_cull};
 
-/// Forces the CPU culling path for A/B measurement.
-const CPU_CULLING_ENV: &str = "CINNABAR_CPU_CULLING";
 /// ARM's PCI vendor ID, reported by Mali adapters.
 const ARM_MALI_VENDOR_ID: u32 = 0x13B5;
 /// Imagination Technologies' PCI vendor ID, reported by PowerVR adapters.
@@ -149,7 +147,7 @@ pub(in crate::chunk) fn install(app: &mut App) {
     let unstable = gpu_cull_unstable(info.vendor);
     let forced_cpu = cpu_culling_required(
         info.vendor,
-        env_compat::var_os(CPU_CULLING_ENV).is_some_and(|value| value != "0"),
+        env_compat::var_os(render_api::CPU_CULLING_ENV).is_some_and(|value| value != "0"),
         &device.limits(),
     );
     let draw_mode = select_chunk_draw_mode(

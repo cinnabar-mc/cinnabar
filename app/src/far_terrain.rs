@@ -176,7 +176,7 @@ impl FarTerrain {
     /// Summarises the stream's resident columns before it is dropped, so this session's
     /// edits reach the cache even though no column retires through eviction.
     pub(crate) fn retire_stream(&mut self, stream: &mut WorldStream) {
-        if !stream.far_terrain_enabled() {
+        if !stream.far_terrain_enabled() || !in_overworld(stream) {
             return;
         }
         let Some(session) = self.cache.retire_session() else {
@@ -309,6 +309,12 @@ impl FarTerrain {
     }
 }
 
+/// Far terrain exists only in the Overworld; the other dimensions never summarise, cache or
+/// draw it.
+fn in_overworld(stream: &WorldStream) -> bool {
+    stream.current_dimension() == protocol::OVERWORLD_DIMENSION_ID
+}
+
 /// Longest far terrain stays after being turned off while near terrain catches up.
 const FAR_DRAIN_LIMIT: Duration = Duration::from_secs(10);
 
@@ -366,7 +372,8 @@ pub(crate) fn feed_far_terrain(
     // world as Java does, without far terrain (its frames show sky past render distance), so
     // none of it runs then either and near terrain meshes every loaded column.
     let shader_pack = pack.as_deref().is_some_and(ShaderPackStatus::is_ready);
-    let wanted = !shader_pack
+    let available = !shader_pack && world.stream.as_ref().is_some_and(in_overworld);
+    let wanted = available
         && video
             .far_terrain
             .enabled(u32::from(video.render_distance_chunks), tier);
@@ -377,9 +384,10 @@ pub(crate) fn feed_far_terrain(
         .and_then(SessionController::destination_identity);
     let now = Instant::now();
     // Turned off, by the setting or by Auto, far terrain stays until near terrain has drawn
-    // every column it covered; a shader pack never shows it, so nothing waits for it then.
+    // every column it covered; a shader pack or another dimension never shows it, so nothing
+    // waits for it then.
     let draining = !wanted
-        && !shader_pack
+        && available
         && far.published.is_some()
         && world
             .stream
@@ -664,6 +672,10 @@ pub(crate) fn finish_far_terrain_on_exit(
     far.finish(stream);
     client_runtime::shutdown::log_shutdown_phase("far_terrain_finish");
 }
+
+#[cfg(test)]
+#[path = "far_terrain/dimension_tests.rs"]
+mod dimension_tests;
 
 #[cfg(test)]
 #[path = "far_terrain/resource_tests.rs"]

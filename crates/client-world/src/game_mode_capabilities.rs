@@ -115,7 +115,6 @@ pub struct EditMarkers {
 /// rule and allow/deny marker authority. The full surface is modeled from the
 /// authoritative reference; not every field gates a producer yet.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[allow(dead_code)]
 pub struct GameModeCapabilities {
     pub can_build: bool,
     pub can_mine: bool,

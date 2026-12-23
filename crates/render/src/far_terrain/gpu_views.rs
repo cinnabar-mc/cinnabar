@@ -72,8 +72,13 @@ pub(crate) fn prepare_far_terrain_views(
         colours: gpu.colours_view.id(),
         mask: gpu.mask.id(),
     };
+    let fading = !gpu.tile_handoffs.is_empty() || !gpu.column_handoffs.is_empty();
     for (entity, view, msaa, scene, state) in &mut views {
-        let pipeline = gpu.pipeline(&cache, scene.format(), msaa.samples());
+        let steady = gpu.pipeline(&cache, scene.format(), msaa.samples(), false);
+        // An uncompiled transition variant must never drop the pass: steady still covers.
+        let pipeline = Some(gpu.pipeline(&cache, scene.format(), msaa.samples(), true))
+            .filter(|id| fading && cache.get_render_pipeline(*id).is_some())
+            .unwrap_or(steady);
         let mut state = match state {
             Some(state) => state,
             None => {
