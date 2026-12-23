@@ -54,6 +54,8 @@ pub(super) mod columns;
 mod crystal_beams;
 mod culling;
 mod dragon_death;
+#[cfg(test)]
+mod held_culling_tests;
 mod loyalty_ropes;
 mod maps;
 mod placement;
@@ -341,7 +343,7 @@ pub(crate) fn update_block_entity_scene(
     let Some(stream) = client_world.stream.as_ref() else {
         runtime.bind_session(None);
         placements.0.0.clear();
-        culled_placements.0.clear();
+        culled_placements.begin(None);
         frame.0 = scene.update(clock, &[], &[]).clone();
         return;
     };
@@ -440,7 +442,7 @@ pub(crate) fn update_block_entity_scene(
     let mut scans = std::mem::take(&mut runtime.columns);
     let mut held = std::mem::take(&mut placements.0.0);
     held.clear();
-    culled_placements.0.clear();
+    culled_placements.begin(clip_from_world);
     runtime.lids.begin();
     let mut rescans_left = columns::MAX_COLUMN_RESCANS_PER_FRAME;
     let eye_column = [eye.x, eye.z].map(|axis| (axis / SUB_CHUNK_SIDE as f32).floor() as i32);
@@ -615,8 +617,8 @@ pub(crate) fn update_block_entity_scene(
                         hidden,
                     )
                 };
-                if hidden {
-                    culled_placements.0.extend(first_held..held.len());
+                if hidden && let Some(bounds) = bounds {
+                    culled_placements.cull(first_held..held.len(), bounds.low, bounds.high);
                 }
                 if let Some(kind) = kind {
                     // Stateless portal surfaces are admitted from the primary palette above.

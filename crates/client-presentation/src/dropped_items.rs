@@ -82,7 +82,7 @@ pub(super) struct DroppedItemPublisher<'w, 's> {
     textures: Option<Res<'w, ChunkTextureAssets>>,
     block_entities: Option<Res<'w, render_scene::BlockEntitySceneResource>>,
     placements: Option<Res<'w, render_scene::StaticItemPlacementsResource>>,
-    culled: Option<Res<'w, render_scene::CulledItemPlacementsResource>>,
+    culled: preparation::HolderCulling<'w, 's>,
     cache: Local<'s, ModelCache>,
     scratch: Local<'s, PublishScratch>,
     device: Option<Res<'w, bevy::render::renderer::RenderDevice>>,
@@ -746,7 +746,7 @@ impl DroppedItemPublisher<'_, '_> {
                         continue;
                     };
                     if cache.is_planning()
-                        || cache.placement_is_culled(index, model, self.culled.as_deref())
+                        || (self.culled.hides(index, cull_view) && cache.stays_in_holder(model))
                     {
                         continue;
                     }

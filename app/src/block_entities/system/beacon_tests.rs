@@ -21,7 +21,7 @@ fn varint(mut value: u32, out: &mut Vec<u8>) {
 }
 
 /// Encodes a network NBT string, including its length.
-fn string(value: &str, out: &mut Vec<u8>) {
+pub(super) fn string(value: &str, out: &mut Vec<u8>) {
     varint(value.len() as u32, out);
     out.extend_from_slice(value.as_bytes());
 }
@@ -41,7 +41,7 @@ fn beacon_nbt(revision: i32) -> Vec<u8> {
 }
 
 /// Commits a fixture event through the production stream before returning.
-fn commit(stream: &mut chunk_pipeline::WorldStream, event: WorldEvent) {
+pub(super) fn commit(stream: &mut chunk_pipeline::WorldStream, event: WorldEvent) {
     let sequence = stream.committed_sequence() + 1;
     stream.submit(sequence, event).unwrap();
     test_time::eventually("beacon fixture event committed", || {
@@ -51,7 +51,7 @@ fn commit(stream: &mut chunk_pipeline::WorldStream, event: WorldEvent) {
 }
 
 /// A single loaded column with active beacons and an authored beam texture.
-fn fixture(beacon_count: usize, eye: Vec3, fill_portals: bool) -> World {
+pub(super) fn fixture(beacon_count: usize, eye: Vec3, fill_portals: bool) -> World {
     let bytes = assets::pinned_block_registry_bytes();
     let version = assets::active_content_registry_protocol();
     let records = assets::read_registry_for_protocol(bytes, version).unwrap();

@@ -171,7 +171,6 @@ fn draw(
 /// A model past the reach its holder's cull box assumed is drawn even when the holder is culled.
 #[test]
 fn culled_placements_still_draw_models_that_outreach_their_holder() {
-    let culled = render_scene::CulledItemPlacementsResource(vec![0, 2]);
     let slab = DroppedItemModel::Sprite(DroppedItemSprite {
         width: 1,
         height: 1,
@@ -198,13 +197,7 @@ fn culled_placements_still_draw_models_that_outreach_their_holder() {
                 || Some(model.clone()),
             )
             .unwrap();
-        assert_eq!(
-            cache.placement_is_culled(0, slot, Some(&culled)),
-            hidden,
-            "{model:?}"
-        );
-        assert!(!cache.placement_is_culled(1, slot, Some(&culled)));
-        assert!(!cache.placement_is_culled(0, slot, None));
+        assert_eq!(cache.stays_in_holder(slot), hidden, "{model:?}");
     }
 }
 

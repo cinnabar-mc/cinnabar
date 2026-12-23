@@ -1,6 +1,10 @@
 //! Conservative rejection after model admission and before per-copy publication and lighting.
 
 use super::{ModelCache, ModelKey};
+use bevy::{
+    ecs::system::SystemParam,
+    prelude::{Query, Res, With},
+};
 use client_world::{DroppedItemView, MAX_DROPPED_ITEM_COPIES};
 use render_model::{
     ActorCullView, DroppedItemInstance, DroppedItemModel, DroppedItemShape, DroppedItemSpawnPose,
@@ -28,18 +32,28 @@ pub(super) fn retain_lifetimes(cache: &mut ModelCache, dropped: &[DroppedItemVie
         .retain(|lifetime, _| live.contains(lifetime));
 }
 
+/// Placed items whose holder the block-entity scene culled. That scene updates after item
+/// publication, so its result belongs to the previous frame's camera.
+#[derive(SystemParam)]
+pub(super) struct HolderCulling<'w, 's> {
+    culled: Option<Res<'w, render_scene::CulledItemPlacementsResource>>,
+    pack_cameras: Query<'w, 's, (), With<render_scene::shaderpack::ShaderPackRendering>>,
+}
+
+impl HolderCulling<'_, '_> {
+    /// Whether the holder of the placement at `index` is hidden from this frame's `view`. A
+    /// shader pack's shadow map draws unseen items, so nothing is hidden while one renders.
+    pub(super) fn hides(&self, index: usize, view: Option<ActorCullView>) -> bool {
+        self.culled
+            .as_ref()
+            .is_some_and(|culled| culled.hides(index, view.map(|view| view.clip_from_world)))
+            && self.pack_cameras.is_empty()
+    }
+}
+
 impl ModelCache {
-    /// Whether the placement at `index` was culled and its `model` stays within the reach its
-    /// holder's cull box assumed.
-    pub(super) fn placement_is_culled(
-        &mut self,
-        index: usize,
-        model: u32,
-        culled: Option<&render_scene::CulledItemPlacementsResource>,
-    ) -> bool {
-        if culled.is_none_or(|culled| culled.0.binary_search(&index).is_err()) {
-            return false;
-        }
+    /// Whether `model` stays within the reach its holder's cull box assumed.
+    pub(super) fn stays_in_holder(&mut self, model: u32) -> bool {
         // Static sprites and cubes are centred and span one unit.
         matches!(
             self.models[model as usize],

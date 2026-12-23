@@ -151,13 +151,24 @@ fn culled_placements_draw_nothing_but_keep_their_artwork() {
     world.init_resource::<DroppedItemScene>();
     world.insert_resource(framed_items(&entries, 3));
     let mut publisher = SystemState::<DroppedItemPublisher<'_, '_>>::new(&mut world);
+    let view = ActorCullView {
+        clip_from_world: glam::Mat4::IDENTITY,
+        camera_position: glam::Vec3::ZERO,
+        max_distance: 100.0,
+    };
     let mut publish = |culled: &[usize]| {
-        world.insert_resource(render_scene::CulledItemPlacementsResource(culled.to_vec()));
+        let mut holders = render_scene::CulledItemPlacementsResource::default();
+        holders.begin(Some(view.clip_from_world));
+        for &index in culled {
+            let center = index as f32;
+            holders.cull(index..index + 1, [center - 1.0; 3], [center + 1.0; 3]);
+        }
+        world.insert_resource(holders);
         publisher.get_mut(&mut world).unwrap().publish(
             Some(&icons),
             Some(&stream),
             None,
-            (None, None),
+            (None, Some(view)),
             Default::default(),
             (None, Default::default()),
         );
