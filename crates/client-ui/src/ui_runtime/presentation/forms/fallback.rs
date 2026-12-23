@@ -88,7 +88,7 @@ impl UiPresentationRuntime {
             _ => None,
         };
         // Controlled diagnostic text has its own layout budget, never reducing
-        // the valid server-authored body's 16 KiB text budget.
+        // the valid server-authored body's text budget.
         let notice_layout = notice
             .as_deref()
             .map(|notice| {
@@ -108,8 +108,7 @@ impl UiPresentationRuntime {
             {
                 Ok(layout) => layout,
                 Err(_) => {
-                    // Server-authored formatting can exhaust the renderer's own
-                    // span budget. Remain nonfatal and offer cancel, not fake controls.
+                    // Remain nonfatal and offer cancel, not fake controls.
                     body = "The server's text could not be displayed. Close this form.";
                     buttons = &[];
                     self.layouts
@@ -311,7 +310,7 @@ pub(super) fn fit_line(
     value: &str,
     width: f32,
 ) -> Result<Arc<TextLayout>, UiPresentationError> {
-    // Layout never shows more than its byte limit, so only that prefix is worth fitting.
+    // The few lines a label shows never need more than this prefix.
     let full = value.len();
     let value = &value[..value.floor_char_boundary(ui::UiLimits::MAX_TEXT_BYTES.min(full))];
     let ends = value

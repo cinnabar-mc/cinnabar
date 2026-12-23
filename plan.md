@@ -1545,7 +1545,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   extreme structured-text and live rendered-form acceptance remain open.
   The per-form expansion budget (`MAX_FORM_TEXT_EXPANSION_BYTES`), shared by all display strings
   and their nested arguments, is an unverified parity bound.
-  Rendering text beyond `MAX_TEXT_BYTES` remains an unverified parity gap.
+  Labels lay out up to `MAX_LAYOUT_TEXT_BYTES` (256 KiB) and `MAX_WRAP_LINES` (65,535 lines).
+  Longer text ends early, and Bedrock's own limits there remain unverified.
   Tiled images retain full coverage with bounded repeat geometry across cropped
   regions and sliced borders; large collection admission and hardware frame-work
   acceptance remain incomplete.

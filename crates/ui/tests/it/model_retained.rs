@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use ui::{
     RetainedDraw, SafeArea, TextEffects, TextLayout, TextLayoutCache, TextLayoutRequest,
     TextShadow, TextStyle, UiBlendMode, UiDrawList, UiError, UiLimits, UiMesh, UiMeshBatch,
-    UiMeshVertex, UiNode, UiNodeId, UiPoint, UiRect, UiScale, UiTree, UiVisual,
+    UiMeshVertex, UiNode, UiNodeId, UiPoint, UiRect, UiScale, UiTransform, UiTree, UiVisual,
 };
 /// Creates finite bounds for a fixture node.
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> UiRect {
@@ -739,4 +739,103 @@ fn changing_gpu_model_tint_emits_no_vertices() {
         assert!(!update.rebuilt);
         assert_eq!(*retained.draw_list(), original);
     }
+}
+
+/// A shadowed 80 KiB label of one-pixel lines, `scroll` pixels up inside a ten-pixel clip.
+fn scrolled_label(layout: &Arc<TextLayout>, scroll: f32) -> Vec<UiNode> {
+    let height = layout.size_64()[1] as f32 / 64.0;
+    vec![
+        UiNode::new(id(1), None, rect(0.0, 20.0, 50.0, 30.0)).with_clip_children(true),
+        UiNode::new(
+            id(2),
+            Some(id(1)),
+            rect(0.0, -scroll, 50.0, height - scroll),
+        )
+        .with_visual(UiVisual::Text {
+            layout: Arc::clone(layout),
+            color: [255; 4],
+            shadow: TextShadow::Offset64(64),
+        }),
+    ]
+}
+
+/// Counting every glyph of a long label rejected the whole frame, however little of it showed.
+#[test]
+fn long_labels_draw_only_the_lines_their_clip_shows() {
+    let font = font();
+    let label = text(&font, &"AAA\n".repeat(20 * 1024));
+    let build = |nodes: &[UiNode]| {
+        let mut tree = UiTree::new(nodes.to_vec()).unwrap();
+        tree.layout(viewport(), UiScale::default(), SafeArea::ZERO)
+            .unwrap();
+        tree.build_draw_list().unwrap()
+    };
+    let mut last = scrolled_label(&label, 0.0);
+    let mut retained = RetainedDraw::build(
+        &last,
+        viewport(),
+        UiScale::default(),
+        SafeArea::ZERO,
+        TextEffects::default(),
+    )
+    .unwrap();
+    for scroll in [0.0, 7.5, 10_000.0, 20_000.0] {
+        let next = scrolled_label(&label, scroll);
+        retained
+            .update(
+                &mut last,
+                &next,
+                viewport(),
+                UiScale::default(),
+                SafeArea::ZERO,
+                TextEffects::default(),
+            )
+            .unwrap();
+        let full = build(&next);
+        assert_eq!(retained.draw_list().vertices, full.vertices);
+        assert_eq!(retained.draw_list().indices, full.indices);
+        assert_eq!(retained.draw_list().batches, full.batches);
+        assert!(
+            full.vertices.len() < 200 * 4,
+            "off-clip lines must not draw"
+        );
+        // Every pixel row of the clip still has its line's glyph.
+        for row in 20..30 {
+            let middle = row as f32 + 0.25;
+            assert!(
+                full.vertices
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|quad| quad[0].position[1] <= middle && middle <= quad[2].position[1]),
+                "row {row} is blank at scroll {scroll}"
+            );
+        }
+    }
+}
+
+/// A form's opening animation transforms its labels, so culling must follow the drawn position.
+#[test]
+fn transformed_long_labels_keep_the_lines_moved_into_the_clip() {
+    let font = font();
+    let label = text(&font, &"AAA\n".repeat(20 * 1024));
+    let mut nodes = scrolled_label(&label, 0.0);
+    // Halves the label, then lifts line 1,000 to the top of the clip.
+    nodes[1] = nodes[1].clone().with_transform(UiTransform {
+        linear: [0.5, 0.0, 0.0, 0.5],
+        translation: [0.0, -500.0],
+    });
+    let mut tree = UiTree::new(nodes).unwrap();
+    tree.layout(viewport(), UiScale::default(), SafeArea::ZERO)
+        .unwrap();
+    let draw = tree.build_draw_list().unwrap();
+    assert!(draw.vertices.len() < 400 * 4);
+    let tops = || {
+        draw.vertices
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|quad| quad[0].position[1])
+    };
+    assert!(tops().any(|top| top == 20.0) && tops().any(|top| top == 29.5));
 }

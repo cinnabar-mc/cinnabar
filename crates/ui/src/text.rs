@@ -26,9 +26,8 @@ pub use palette::FormattingPalette;
 use layout::build_layout;
 pub use parse::{active_formatting_codes, formatting_code_boundary, parse_bedrock_text};
 
-pub const MAX_TEXT_SPANS: usize = 4_096;
-pub const MAX_GLYPHS_PER_LAYOUT: usize = 16_384;
-pub const MAX_WRAP_LINES: usize = 1_024;
+/// Every line a glyph can index; a longer layout ends its last line in `...`.
+pub const MAX_WRAP_LINES: usize = u16::MAX as usize;
 
 // The compiled Cinnangles Sans atlas is rasterized at 18 px/em (see
 // `assets/cinnangles-sans-source.json`). Its reviewed pixel grid uses two texels
@@ -291,7 +290,7 @@ impl TextLayout {
 
     /// Checks complete text and geometry identity before reusing an externally retained layout.
     pub fn matches_request(&self, mut request: TextLayoutRequest<'_>) -> bool {
-        request.text = text_prefix(request.text, crate::UiLimits::MAX_TEXT_BYTES);
+        request.text = text_prefix(request.text, crate::UiLimits::MAX_LAYOUT_TEXT_BYTES);
         self.key == layout_key(request, Sha256::digest(request.text.as_bytes()).into())
     }
 
@@ -314,7 +313,7 @@ impl TextLayout {
     /// right, bottom]` in output 1/64 pixels spanning the line box vertically, top line first.
     /// Formatting codes draw no glyphs, so they add no box.
     pub fn range_boxes_64(&self, text: &str, bytes: core::ops::Range<usize>) -> Vec<[i32; 4]> {
-        let text = text_prefix(text, crate::UiLimits::MAX_TEXT_BYTES);
+        let text = text_prefix(text, crate::UiLimits::MAX_LAYOUT_TEXT_BYTES);
         let Ok((_, ends)) =
             parse::parse_bedrock_text_with_sources(text, text.len(), TextStyle::default())
         else {
@@ -328,7 +327,8 @@ impl TextLayout {
                 continue;
             }
             let [left, right] = glyph.pen_64;
-            match boxes.iter_mut().find(|(line, _)| *line == glyph.line) {
+            // Glyphs are in line order, so only the newest box can share this line.
+            match boxes.last_mut().filter(|(line, _)| *line == glyph.line) {
                 Some((_, area)) => {
                     area[0] = area[0].min(left);
                     area[2] = area[2].max(right);
@@ -341,7 +341,6 @@ impl TextLayout {
                 }
             }
         }
-        boxes.sort_by_key(|(line, _)| *line);
         boxes.into_iter().map(|(_, area)| area).collect()
     }
 
@@ -447,18 +446,6 @@ pub enum TextError {
         actual: usize,
         limit: usize,
     },
-    SpanLimitExceeded {
-        actual: usize,
-        limit: usize,
-    },
-    GlyphLimitExceeded {
-        actual: usize,
-        limit: usize,
-    },
-    WrapLineLimitExceeded {
-        actual: usize,
-        limit: usize,
-    },
     VisualWidthExceeded {
         actual_64: u64,
         limit_64: u64,
@@ -481,24 +468,6 @@ impl fmt::Display for TextError {
                 write!(
                     formatter,
                     "text has {actual} bytes, exceeding limit {limit}"
-                )
-            }
-            Self::SpanLimitExceeded { actual, limit } => {
-                write!(
-                    formatter,
-                    "text has {actual} spans, exceeding limit {limit}"
-                )
-            }
-            Self::GlyphLimitExceeded { actual, limit } => {
-                write!(
-                    formatter,
-                    "layout has {actual} glyphs, exceeding limit {limit}"
-                )
-            }
-            Self::WrapLineLimitExceeded { actual, limit } => {
-                write!(
-                    formatter,
-                    "layout has {actual} lines, exceeding limit {limit}"
                 )
             }
             Self::VisualWidthExceeded {

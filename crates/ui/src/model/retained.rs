@@ -5,7 +5,7 @@ use std::ops::Range;
 use super::{
     DrawCounts, TextEffects, UiDrawBatch, UiDrawList, UiError, UiNode, UiNodeId, UiTree, UiVertex,
     UiVisual,
-    draw::{DrawSpace, FrameAffine, emit_visual, is_empty},
+    draw::{DrawSpace, emit_visual, is_empty},
     intersect, scale_rect,
 };
 use crate::{FormattingPalette, SafeArea, UiLimits, UiRect, UiScale};
@@ -135,11 +135,13 @@ impl RetainedDraw {
                 open.pop();
             }
             let node = &tree.nodes[&id];
-            let node_counts = DrawCounts::of(&node.visual)?;
-            counts = counts.add(node_counts)?;
             let bounds = layout
                 .bounds(id)
                 .ok_or(UiError::MissingLayoutBounds { node: id })?;
+            let clip = draw_clip(node, inherited)?;
+            let space = DrawSpace::for_node(node, bounds, clip, layout.scale);
+            let node_counts = DrawCounts::of(&node.visual, Some((bounds, space)))?;
+            counts = counts.add(node_counts)?;
             let position = placed.len();
             placed.push(Placed {
                 node: index_of[&id],
@@ -153,7 +155,6 @@ impl RetainedDraw {
                 counts: node_counts,
             });
             open.push(position);
-            let clip = draw_clip(node, inherited)?;
             let (child_clip, child_depth) = if node.clip_children {
                 let actual = clip_depth
                     .checked_add(1)
@@ -305,7 +306,11 @@ impl RetainedDraw {
             counts = subtract(counts, self.placed[position].counts);
         }
         for (position, _) in dirty.iter().enumerate().filter(|(_, dirty)| **dirty) {
-            let node_counts = DrawCounts::of(&nodes[self.placed[position].node].visual).ok()?;
+            let place = &self.placed[position];
+            let node = &nodes[place.node];
+            let clip = draw_clip(node, place.inherited).ok()?;
+            let space = DrawSpace::for_node(node, place.bounds, clip, self.frame.scale.get());
+            let node_counts = DrawCounts::of(&node.visual, Some((place.bounds, space))).ok()?;
             counts = counts.add(node_counts).ok()?;
             self.placed[position].counts = node_counts;
         }
@@ -404,15 +409,7 @@ impl RetainedDraw {
         emit_visual(
             &node.visual,
             place.bounds,
-            DrawSpace {
-                clip,
-                projection: node.world_projection.as_ref(),
-                node: node.id,
-                transform: node.transform.as_ref().map(|transform| {
-                    FrameAffine::for_node(transform, place.bounds, self.frame.scale.get())
-                }),
-                filter: node.filter_group,
-            },
+            DrawSpace::for_node(node, place.bounds, clip, self.frame.scale.get()),
             effects,
             &mut scratch.vertices,
             &mut scratch.indices,

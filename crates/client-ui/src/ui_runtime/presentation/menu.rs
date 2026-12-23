@@ -547,7 +547,7 @@ fn fitting_status_layout<'a>(
                 return Ok(Some((message, extent)));
             }
         }
-        Err(TextError::VisualWidthExceeded { .. } | TextError::WrapLineLimitExceeded { .. }) => {}
+        Err(TextError::VisualWidthExceeded { .. }) => {}
         Err(error) => return Err(UiPresentationError::Text(error)),
     }
 
@@ -569,9 +569,7 @@ fn fitting_status_layout<'a>(
         let value = &message[..end];
         let layout = match layouts.layout(metrics.request(value, (width * 64.0) as u32, font)) {
             Ok(layout) => layout,
-            Err(
-                TextError::VisualWidthExceeded { .. } | TextError::WrapLineLimitExceeded { .. },
-            ) => {
+            Err(TextError::VisualWidthExceeded { .. }) => {
                 high = middle;
                 continue;
             }
