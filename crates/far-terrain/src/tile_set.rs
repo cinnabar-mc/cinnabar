@@ -5,8 +5,9 @@ use std::{collections::BTreeMap, sync::Arc, time::Instant};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
-    ColumnPos, ColumnSummary, EncodedSummary, SummaryBudget, SummaryStore, TileCoverage, TileGrid,
-    TileKey, TileLimits, TileMesh, TileView,
+    ColumnPos, ColumnSummary, EncodedSummary, SummaryBudget, SummaryStore, SurfaceColumn,
+    SurfacePalette, SurfaceResolver, TileCoverage, TileGrid, TileKey, TileLimits, TileMesh,
+    TileView,
     config::{
         DETAIL_STEPS, LEVEL_COUNT, MAX_TILE_BUILDS, TILE_BUILD_BYTES_PER_UPDATE,
         TILE_BUILD_COLUMNS_PER_UPDATE, TILE_REBUILD_INTERVAL,
@@ -73,6 +74,7 @@ impl Gathering {
 pub struct FarTiles {
     view: Option<TileView>,
     limits: TileLimits,
+    palette: SurfacePalette,
     /// The finest detail step the built geometry has been found to fit.
     pressure: usize,
     /// The detail step selected now, at least `pressure`.
@@ -95,6 +97,7 @@ impl Default for FarTiles {
         Self {
             view: None,
             limits: TileLimits::default(),
+            palette: SurfacePalette::default(),
             pressure: 0,
             step: 0,
             selected: BTreeMap::new(),
@@ -111,6 +114,19 @@ impl Default for FarTiles {
 }
 
 impl FarTiles {
+    /// Colours later builds with `palette`, rebuilding every tile if it differs. Tiles stay
+    /// drawn in their old colours until then.
+    pub fn set_palette(&mut self, palette: &SurfacePalette) {
+        if self.palette == *palette {
+            return;
+        }
+        self.palette = palette.clone();
+        for tile in self.selected.values_mut() {
+            tile.dirty = true;
+        }
+        self.revision += 1;
+    }
+
     /// Reselects tiles when the view differs from the last one.
     pub fn set_view(&mut self, view: TileView) {
         if self.view == Some(view) {
@@ -411,15 +427,18 @@ impl FarTiles {
         }
         self.in_flight += 1;
         let tx = self.tx.clone();
+        let palette = self.palette.clone();
         rayon::spawn(move || {
-            let decoded: Vec<(ColumnPos, ColumnSummary)> = columns
+            let mut resolver = SurfaceResolver::new(&palette);
+            let surfaces: Vec<(ColumnPos, SurfaceColumn)> = columns
                 .into_iter()
                 .filter_map(|(pos, encoded)| {
                     let summary = ColumnSummary::decode(&encoded.bytes).ok()?;
-                    (summary.content_hash() == encoded.hash).then_some((pos, summary))
+                    (summary.content_hash() == encoded.hash)
+                        .then(|| (pos, resolver.column(&summary)))
                 })
                 .collect();
-            let mesh = mesh_tile(&TileGrid::build(key, &decoded));
+            let mesh = mesh_tile(&TileGrid::build(key, &surfaces));
             let _ = tx.send(Built { key, token, mesh });
         });
         true

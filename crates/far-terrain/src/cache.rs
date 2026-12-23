@@ -13,15 +13,15 @@ use web_time::Instant;
 
 use crate::{
     ColumnPos, ColumnSummary, EncodedSummary, FarTerrainConfig, NamespaceKey, ServerKey,
-    SummaryBudget, SummaryStore, Versioned, WorldKey,
+    SummaryBudget, SummaryStore, SurfacePalette, Versioned, WorldKey,
     config::{
         MAX_PENDING_WRITE_REGIONS, MAX_UNRESOLVED_COLUMNS, REGION_FLUSH_AFTER,
         REGION_FLUSH_COLUMNS, WORLD_DIVERGED_COLUMNS, WORLD_PROBE_COLUMNS, WORLD_PROBE_SIMILARITY,
         WORLD_PROBE_TIMEOUT, WORLD_VERIFY_COLUMNS,
     },
     disk::{DiskBounds, DiskCache, ResolutionIntent},
-    identity::surface_similarity,
     region::{REGION_SIDE, RegionPos, region_index},
+    surface_similarity,
 };
 
 mod completion;
@@ -136,6 +136,8 @@ pub struct FarTerrainCache {
     disk: Option<DiskCache>,
     disk_root: Option<(PathBuf, DiskBounds)>,
     store: SummaryStore,
+    /// Colours cached and live columns are compared in.
+    palette: SurfacePalette,
     world: Option<WorldKey>,
     namespace: Option<NamespaceKey>,
     /// The world left by the last world change; late summaries for it go straight to disk.
@@ -187,6 +189,7 @@ impl FarTerrainCache {
             disk: None,
             disk_root: disk_root.map(|root| (root, bounds)),
             store: SummaryStore::new(config.memory_budget_bytes),
+            palette: SurfacePalette::default(),
             world: None,
             namespace: None,
             retired: None,
@@ -216,7 +219,6 @@ impl FarTerrainCache {
             server: ServerKey::from_destination(destination),
             dimension,
             level,
-            resources: [0; 32],
         };
         if self.world != Some(world) {
             self.begin_visit(destination, level, dimension);
@@ -227,45 +229,37 @@ impl FarTerrainCache {
     /// already entered, as after a transfer: nothing from the previous visit stays shown,
     /// and its namespace is resolved again from new probes.
     pub fn begin_visit(&mut self, destination: &str, level: u64, dimension: i32) {
-        self.begin_visit_with_resources(destination, level, dimension, [0; 32]);
-    }
-
-    /// Starts a visit whose disk and memory summaries belong to these resource inputs.
-    pub fn begin_visit_with_resources(
-        &mut self,
-        destination: &str,
-        level: u64,
-        dimension: i32,
-        resources: [u8; 32],
-    ) {
         self.end_entry();
         if let Some((root, bounds)) = self.disk_root.take() {
             self.disk = DiskCache::spawn(root, bounds);
+            if let Some(disk) = &self.disk {
+                disk.set_palette(&self.palette);
+            }
         }
         self.world = Some(WorldKey {
             server: ServerKey::from_destination(destination),
             dimension,
             level,
-            resources,
         });
     }
 
     /// Starts a visit without a stable world identity. It always reserves a new epoch,
     /// so matching lobby columns cannot enable reuse.
     pub fn begin_uncertain_visit(&mut self, destination: &str, dimension: i32) {
-        self.begin_uncertain_visit_with_resources(destination, dimension, [0; 32]);
-    }
-
-    /// Reserves a fresh world epoch while keeping other resource generations separate.
-    pub fn begin_uncertain_visit_with_resources(
-        &mut self,
-        destination: &str,
-        dimension: i32,
-        resources: [u8; 32],
-    ) {
-        self.begin_visit_with_resources(destination, 0, dimension, resources);
+        self.begin_visit(destination, 0, dimension);
         self.intent = ResolutionIntent::Fresh;
         self.start_resolving();
+    }
+
+    /// Compares columns by their colours in `palette`. Cached columns stay as they are.
+    pub fn set_palette(&mut self, palette: &SurfacePalette) {
+        if self.palette == *palette {
+            return;
+        }
+        self.palette = palette.clone();
+        if let Some(disk) = &self.disk {
+            disk.set_palette(palette);
+        }
     }
 
     /// Leaves the current world, as on disconnect, after scheduling its retained writes.
@@ -646,7 +640,7 @@ impl FarTerrainCache {
             return false;
         };
         self.compared += 1;
-        if surface_similarity(&cached, &live) < WORLD_PROBE_SIMILARITY {
+        if surface_similarity(&cached, &live, &self.palette) < WORLD_PROBE_SIMILARITY {
             self.mismatched += 1;
         }
         self.mismatched >= WORLD_DIVERGED_COLUMNS && self.mismatched * 4 >= self.compared

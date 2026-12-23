@@ -107,7 +107,7 @@ pub(crate) struct ClientWorld {
     pub(crate) entity_assets: Option<Arc<RuntimeEntityAssets>>,
     /// The session's server-pack entities, layered over `entity_assets`.
     pub(crate) pack_entities: Option<Arc<assets::SessionEntityPack>>,
-    /// Worker-computed terrain inputs used to select the far-terrain cache namespace.
+    /// Worker-computed terrain inputs; a change summarises resident columns for far terrain again.
     pub(crate) terrain_resource_identity: [u8; 32],
     /// Worker-built pack pages, reused only while their base artwork and pack remain current.
     pub(crate) prepared_actor_artwork:

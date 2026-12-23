@@ -535,7 +535,7 @@ fn compile_application(
     })
 }
 
-/// Separates cached terrain colors using the base pack and the block compiler's tracked reads.
+/// Identifies what decides how blocks look: the base pack and the block compiler's tracked reads.
 pub(super) fn terrain_identity(
     stack: &resource_pack::ValidatedPackStack,
     dependencies: &pack_runtime::reload_diff::Dependencies,
