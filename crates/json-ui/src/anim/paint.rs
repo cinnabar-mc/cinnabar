@@ -16,6 +16,26 @@ const FRAME_INSET: f32 = 0.00390625;
 /// And are this much smaller than it.
 const FRAME_SHRINK: f32 = -0.0078125;
 
+/// Where a control's `size` or `offset` animation is applied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Motion {
+    /// Nowhere: nothing animates it, or a stack or grid ignores the offset.
+    #[default]
+    Still,
+    /// At paint: a widget, the pointer or an anchored offset owns the placement.
+    Paint,
+    /// At paint, unless the screen samples its animations before layout.
+    Placeable,
+    /// In the layout this control came from.
+    Layout,
+}
+
+impl Motion {
+    fn painted(self) -> bool {
+        matches!(self, Self::Paint | Self::Placeable)
+    }
+}
+
 /// One animated control as laid out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlAnims {
@@ -35,34 +55,26 @@ pub struct ControlAnims {
     pub reset_name: Option<String>,
     /// Sprite animations (clip, color, uv) only run on a control with a sprite.
     pub has_sprite: bool,
-    /// The control's texture, which must load before `wait_until_rendered` nodes start.
+    /// The control's texture, which must load before `wait_until_rendered` and flip-book
+    /// nodes start.
     pub render_texture: Option<String>,
-    /// Placement consumes the entrance's authored property without replacing it.
-    pub layout_authoritative: bool,
+    pub size_motion: Motion,
+    pub offset_motion: Motion,
 }
 
 impl ControlAnims {
-    /// Selects an automatic entrance using only the existing component clock.
-    pub(crate) fn entrance_property(&self) -> Option<&'static str> {
-        let Self {
-            key: _,
-            graph,
-            rest_alpha: _,
-            rest_offset: _,
-            rect: _,
-            anchor: _,
-            born: _,
-            clock: _,
-            disable_fast_forward,
-            reset_name,
-            has_sprite: _,
-            render_texture: _,
-            layout_authoritative,
-        } = self;
-        if !layout_authoritative || *disable_fast_forward || reset_name.is_some() {
-            return None;
-        }
-        graph.entrance_property()
+    fn motions(&self) -> [Motion; 2] {
+        [self.size_motion, self.offset_motion]
+    }
+
+    /// Whether layout may apply its size or offset animation.
+    pub(crate) fn placeable(&self) -> bool {
+        self.motions().contains(&Motion::Placeable)
+    }
+
+    /// Whether paint must move the control, so layout cannot place what it holds.
+    pub(crate) fn paint_only(&self) -> bool {
+        self.motions().contains(&Motion::Paint)
     }
 
     /// Whether `other` runs the same animations, whatever their pixel ends.
@@ -95,11 +107,17 @@ impl ControlAnims {
     }
 
     pub(crate) fn writes(&self, kind: AnimKind) -> bool {
-        self.graph.nodes.iter().any(|node| node.kind == kind)
+        self.graph.writes(kind)
     }
 
-    pub(crate) fn moves(&self) -> bool {
-        self.writes(AnimKind::Offset) || self.writes(AnimKind::Size)
+    /// Whether its descendants' draws must sample its size and offset animations. Those layout
+    /// applied need no paint, but their draws still request the texture the animations wait for.
+    pub(crate) fn moves_draws(&self) -> bool {
+        let motions = self.motions();
+        self.graph.moves()
+            && (!motions.contains(&Motion::Layout)
+                || motions.into_iter().any(Motion::painted)
+                || self.render_texture.is_some())
     }
 }
 
@@ -210,6 +228,8 @@ impl DrawNode {
         if let Some(own) = &anim.own {
             let written = animator.sample_loaded(own, now, clocks, textures);
             if let Draw::Sprite { texture, uv, .. } = &self.draw {
+                // Artwork that finished after layout starts here; its rect is right next frame.
+                out.hidden = animator.outran_layout(own);
                 out.color = written.color.map(|color| {
                     color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
                 });
@@ -358,10 +378,10 @@ fn clip_crop(
     }
 }
 
-/// `rect` moved by `mover`'s written offset and size.
+/// `rect` moved by `mover`'s written offset and size, less what layout already applied.
 fn moved(mover: &ControlAnims, written: &Written, rect: RectOut) -> RectOut {
     let mut rect = rect;
-    if let Some(size) = written.size {
+    if let Some(size) = written.size.filter(|_| mover.size_motion.painted()) {
         let [x, y, w, h] = mover.rect;
         let size = size.map(f64::from);
         let origin = [
@@ -379,7 +399,7 @@ fn moved(mover: &ControlAnims, written: &Written, rect: RectOut) -> RectOut {
             h: rect.h * scale[1],
         };
     }
-    if let Some(offset) = written.offset {
+    if let Some(offset) = written.offset.filter(|_| mover.offset_motion.painted()) {
         rect.x += f64::from(offset[0] - mover.rest_offset[0]);
         rect.y += f64::from(offset[1] - mover.rest_offset[1]);
     }

@@ -171,6 +171,6 @@ pub(super) fn offset(control: &ResolvedControl) -> Option<[Length; 2]> {
 }
 
 /// Whether layout places the control by its animation, so paint must not move it again.
-pub(crate) fn drives(control: &ResolvedControl) -> bool {
+pub(super) fn drives(control: &ResolvedControl) -> bool {
     lengths(control, |_| ()).is_some()
 }

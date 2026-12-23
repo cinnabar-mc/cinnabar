@@ -1937,19 +1937,19 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
 - [ ] `P5.6-FORMS` — Close modal/menu/custom form navigation, validation, cancellation
   and responses, including server-pack definitions, structured text, custom controls,
   scaling and image/layout behavior against matched native views.
-  Simple automatic server-form entrance chains whose size or offset remains authoritative
-  in placement feed dimensional expressions into layout, clipping, culling and actual-state
-  hit regions. Anchored offset replacements and widget/pointer-owned placement retain the
-  legacy paint path; their layout composition remains incomplete. Event/reset,
-  render-wait, destruction, mixed and generic-screen animation semantics retain their
-  legacy paths and remain incomplete. Keyword endpoints, complex child/sibling dependencies
-  and native-view acceptance remain unverified. Each animated frame lays out incrementally:
+  In server forms, every size or offset animation whose length ordinary placement owns drives
+  layout, clipping, culling and hit regions, including events, resets, loops, destruction,
+  render waits and channels mixed on one control. Anchored offsets, widget- and pointer-owned
+  controls and everything under them stay on the paint path; their layout composition remains
+  incomplete, as do generic screens. Space freed by `destroy_at_end` is not yet given back to
+  its stack. `%cm`/`%sm` and keyword endpoints, complex child/sibling dependencies and
+  native-view acceptance remain unverified; no retail capture of the event, loop or
+  render-wait cases has been made. Each animated frame lays out incrementally:
   it measures and places the animated controls, their ancestors and what they move, and
   scrolling a settled form keeps its measurements. While a fitting scroll view hides its bar,
   a frame still places the whole form. The `grow_*` and `settled_scroll` cases of the
   `server_form_edits` benchmark have not been run, so performance acceptance remains open.
-  Next are layout for every size/offset program in server forms (events, resets, loops and
-  mixed channels), then the same for generic screens, HUD first.
+  Next is the same layout path for generic screens, HUD first.
   Overlapping requests keep the active form and answer busy, including reused IDs.
   Answered button and custom forms retain their rendered surface for an explicitly provisional
   250 ms handoff grace: a replacement received in that window swaps in place, otherwise the

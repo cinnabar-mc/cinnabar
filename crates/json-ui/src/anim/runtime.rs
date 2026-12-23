@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::def::{AnimKind, AnimNode};
-use super::paint::ControlAnims;
+use super::paint::{ControlAnims, Motion};
 use crate::sidecar::TextureSource;
 
 /// Floor under a duration when normalizing elapsed time.
@@ -49,11 +49,30 @@ pub struct Written {
     pub size: Option<[f32; 2]>,
 }
 
-/// The last layout writer and its normalized progress, before resolving dimensional terms.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) struct LayoutSample {
-    pub(super) node: usize,
-    pub(super) progress: f32,
+/// The last write to `size` or `offset`, before resolving dimensional terms.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum LayoutSample {
+    /// A node at a normalized progress.
+    At { node: usize, progress: f32 },
+    /// A reset node's exact start, which its easing need not pass through.
+    From(usize),
+}
+
+/// The last write to each channel layout can apply; an unwritten one keeps its authored rule.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct LayoutSamples {
+    pub(super) size: Option<LayoutSample>,
+    pub(super) offset: Option<LayoutSample>,
+}
+
+impl LayoutSamples {
+    fn write(&mut self, kind: AnimKind, sample: LayoutSample) {
+        match kind {
+            AnimKind::Size => self.size = Some(sample),
+            AnimKind::Offset => self.offset = Some(sample),
+            _ => {}
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +97,9 @@ struct Component {
     instances: Vec<Instance>,
     active: Vec<usize>,
     written: Written,
-    layout_sample: Option<LayoutSample>,
+    layout: LayoutSamples,
+    /// What the last layout took from `layout`.
+    placed: LayoutSamples,
     rendered: bool,
     /// Clock value the component was created at, when set by the caller.
     born: Option<f64>,
@@ -150,17 +171,52 @@ fn initial_state(node: &AnimNode, rendered: bool) -> State {
 }
 
 impl Animator {
-    /// Samples an eligible entrance and returns its last actual geometry write.
-    pub(super) fn sample_entrance(
+    /// Samples `anims` for the layout about to place it. A render-waiting node starts once its
+    /// image has a size and its pixels, so the layout that first shows it is already animated.
+    /// Until its sheet is ready a flip-book holds the whole component, as its paint does.
+    pub(super) fn sample_layout(
         &mut self,
         anims: &Arc<ControlAnims>,
         now: f64,
         clocks: Option<&BTreeMap<String, f64>>,
-    ) -> Option<LayoutSample> {
-        self.sample(anims, now, clocks);
+        textures: &dyn TextureSource,
+    ) -> LayoutSamples {
+        let ready = || {
+            anims
+                .render_texture
+                .as_deref()
+                .is_none_or(|path| textures.texture(path).is_some() && !textures.loading(path))
+        };
+        if anims.graph.flips() && !self.components.contains_key(&anims.key) && !ready() {
+            return LayoutSamples::default();
+        }
+        self.sample_when(anims, now, clocks, ready);
         self.components
-            .get(&anims.key)
-            .and_then(|component| component.layout_sample)
+            .get_mut(&anims.key)
+            .map_or_else(LayoutSamples::default, |component| {
+                component.placed = component.layout;
+                component.layout
+            })
+    }
+
+    /// Whether the control `anims` animates started after its layout sampled it and belongs at
+    /// another rect than that layout gave it.
+    pub(super) fn outran_layout(&self, anims: &ControlAnims) -> bool {
+        self.components.get(&anims.key).is_some_and(|component| {
+            let Component {
+                layout,
+                placed,
+                written,
+                ..
+            } = component;
+            let [_, _, w, h] = anims.rect.map(|side| side as f32);
+            (anims.size_motion == Motion::Layout
+                && layout.size != placed.size
+                && written.size != Some([w, h]))
+                || (anims.offset_motion == Motion::Layout
+                    && layout.offset != placed.offset
+                    && written.offset != Some(anims.rest_offset))
+        })
     }
 
     pub fn new() -> Self {
@@ -195,16 +251,26 @@ impl Animator {
         clocks: Option<&BTreeMap<String, f64>>,
         textures: Option<&dyn TextureSource>,
     ) -> Written {
-        if !anims.graph.valid() {
-            return Written::default();
-        }
-        let loaded = || {
+        self.sample_when(anims, now, clocks, || {
             anims
                 .render_texture
                 .as_deref()
                 .zip(textures)
                 .is_none_or(|(path, source)| !source.loading(path))
-        };
+        })
+    }
+
+    /// [`Self::sample`], holding render-waiting nodes until `loaded`.
+    fn sample_when(
+        &mut self,
+        anims: &Arc<ControlAnims>,
+        now: f64,
+        clocks: Option<&BTreeMap<String, f64>>,
+        loaded: impl Fn() -> bool,
+    ) -> Written {
+        if !anims.graph.valid() {
+            return Written::default();
+        }
         let born = anims
             .clock
             .as_ref()
@@ -442,7 +508,8 @@ impl Component {
             anims,
             instances,
             written: Written::default(),
-            layout_sample: None,
+            layout: LayoutSamples::default(),
+            placed: LayoutSamples::default(),
             rendered: false,
             born,
             last: now,
@@ -535,6 +602,7 @@ impl Component {
         let instance = &mut self.instances[index];
         instance.state = initial_state(node, self.rendered);
         instance.elapsed = 0.0;
+        self.layout.write(node.kind, LayoutSample::From(index));
         let written = &mut self.written;
         match node.kind {
             AnimKind::Alpha => written.alpha = Some(node.from[0]),
@@ -669,12 +737,13 @@ impl Component {
             AnimKind::Size => written.size = Some([ease(0), ease(1)]),
             _ => {}
         }
-        if matches!(node.kind, AnimKind::Offset | AnimKind::Size) {
-            self.layout_sample = Some(LayoutSample {
+        self.layout.write(
+            node.kind,
+            LayoutSample::At {
                 node: index,
                 progress: t,
-            });
-        }
+            },
+        );
         (raw >= 1.0).then(|| (instance.elapsed - node.duration.max(0.0)).max(0.0))
     }
 }
@@ -725,29 +794,25 @@ mod tests {
     use super::*;
     use crate::anim::{AnimGraph, Easing};
 
-    #[test]
-    fn entrance_sample_identifies_the_last_write_when_a_chain_yields() {
-        let count = MAX_LINKS_PER_TICK + 2;
-        let graph = AnimGraph {
-            heads: vec![0],
-            nodes: (0..count)
-                .map(|index| {
-                    let mut node = AnimNode::parse(
-                        serde_json::json!({"anim_type":"offset","duration":1})
-                            .as_object()
-                            .unwrap(),
-                    )
-                    .unwrap();
-                    node.from = [index as f32, 0.0, 0.0, 0.0];
-                    node.to = [index as f32 + 1.0, 0.0, 0.0, 0.0];
-                    node.next = (index + 1 < count).then_some(index + 1);
-                    node
-                })
-                .collect(),
-        };
-        let anim = Arc::new(ControlAnims {
+    struct Ready;
+    impl TextureSource for Ready {
+        fn texture(&self, _: &str) -> Option<crate::TextureMeta> {
+            Some(crate::TextureMeta::plain([16.0; 2]))
+        }
+    }
+
+    fn node(kind: &str, from: f32, to: f32) -> AnimNode {
+        let props = serde_json::json!({"anim_type":kind,"duration":1});
+        let mut node = AnimNode::parse(props.as_object().unwrap()).unwrap();
+        node.from = [from, 0.0, 0.0, 0.0];
+        node.to = [to, 0.0, 0.0, 0.0];
+        node
+    }
+
+    fn control(nodes: Vec<AnimNode>, heads: Vec<usize>) -> Arc<ControlAnims> {
+        Arc::new(ControlAnims {
             key: "/root".into(),
-            graph,
+            graph: AnimGraph { nodes, heads },
             rest_alpha: 1.0,
             rest_offset: [0.0; 2],
             rect: [0.0, 0.0, 10.0, 10.0],
@@ -758,18 +823,57 @@ mod tests {
             reset_name: None,
             has_sprite: false,
             render_texture: None,
-            layout_authoritative: true,
-        });
-        assert_eq!(anim.entrance_property(), Some("offset"));
+            size_motion: Motion::Placeable,
+            offset_motion: Motion::Placeable,
+        })
+    }
+
+    #[test]
+    fn layout_sample_identifies_the_last_write_when_a_chain_yields() {
+        let count = MAX_LINKS_PER_TICK + 2;
+        let nodes = (0..count)
+            .map(|index| {
+                let mut node = node("offset", index as f32, index as f32 + 1.0);
+                node.next = (index + 1 < count).then_some(index + 1);
+                node
+            })
+            .collect();
+        let anim = control(nodes, vec![0]);
         let mut animator = Animator::new();
-        animator.sample_entrance(&anim, 0.0, None);
-        let sample = animator.sample_entrance(&anim, count as f64, None).unwrap();
+        animator.sample_layout(&anim, 0.0, None, &Ready);
+        let samples = animator.sample_layout(&anim, count as f64, None, &Ready);
+        assert_eq!(samples.size, None);
+        let Some(LayoutSample::At { node, progress }) = samples.offset else {
+            panic!("a played offset is sampled");
+        };
         let written = animator.sample(&anim, count as f64, None).offset.unwrap();
-        let node = &anim.graph.nodes[sample.node];
+        let node = &anim.graph.nodes[node];
         assert_eq!(
             written[0],
-            Easing::Linear.apply(node.from[0], node.to[0], sample.progress)
+            Easing::Linear.apply(node.from[0], node.to[0], progress)
         );
         assert_eq!(written[0], MAX_LINKS_PER_TICK as f32);
+    }
+
+    // Two heads writing one channel resolve in head order, whichever other channels they skip.
+    #[test]
+    fn the_last_head_to_write_a_channel_wins_it() {
+        let at = |node, progress| Some(LayoutSample::At { node, progress });
+        for (heads, winner) in [(vec![0, 1, 2], 1), (vec![1, 2, 0], 0)] {
+            let nodes = vec![
+                node("size", 0.0, 10.0),
+                node("size", 50.0, 60.0),
+                node("offset", 0.0, 4.0),
+            ];
+            let anim = control(nodes, heads);
+            let mut animator = Animator::new();
+            animator.sample_layout(&anim, 0.0, None, &Ready);
+            let samples = animator.sample_layout(&anim, 0.5, None, &Ready);
+            assert_eq!(samples.size, at(winner, 0.5));
+            assert_eq!(samples.offset, at(2, 0.5));
+            let node = &anim.graph.nodes[winner];
+            let written = animator.sample(&anim, 0.5, None).size.unwrap();
+            assert_eq!(written[0], node.from[0] + 5.0);
+        }
     }
 }

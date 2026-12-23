@@ -89,7 +89,7 @@ impl Inherited {
             if fades {
                 alpha_anims.push(Arc::clone(own));
             }
-            if own.moves() && !crate::layout::drives(control) {
+            if own.moves_draws() {
                 movers.push(Arc::clone(own));
             }
         }

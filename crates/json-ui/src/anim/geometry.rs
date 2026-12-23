@@ -1,13 +1,13 @@
-//! Explicit layout projection for simple automatic size or offset entrance chains.
-//! Other components retain their ordinary paint-time lifecycle and resource readiness.
+//! Applies size and offset animations to layout wherever ordinary placement owns that length.
+//! The rest stay with paint, on the same component and clock.
 
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
 };
 
-use super::runtime::LayoutSample;
-use super::{AnimNode, Animator, ControlAnims, GRAPH_KEY};
+use super::runtime::{LayoutSample, LayoutSamples};
+use super::{AnimNode, Animator, ControlAnims, GRAPH_KEY, Motion};
 use crate::expr::{Length, length_from_value};
 use crate::layout::Lengths;
 use crate::{FormRender, LaidOut, LayoutEnv, MeasureCache, ResolvedControl, ViewState};
@@ -19,11 +19,10 @@ struct Program {
     path: Vec<usize>,
     animation: Arc<ControlAnims>,
     gates: Vec<crate::emit::StateGate>,
-    property: &'static str,
     /// Each graph node's ends per axis, parsed once.
     ends: Vec<[(Length, Length); 2]>,
-    /// The sample `lengths` came from; none while the authored rule holds.
-    sample: Option<LayoutSample>,
+    /// What `lengths` came from; none while the authored rules hold.
+    samples: LayoutSamples,
     lengths: Lengths,
 }
 
@@ -45,15 +44,15 @@ impl GeometryLayout {
         self.rendered.as_deref().expect("geometry frame retained")
     }
 
-    /// Captures automatic entrances before culling can omit an entering control.
-    /// Returns none when every component needs the ordinary paint-time lifecycle.
+    /// Captures the animations layout applies before culling can omit an entering control.
+    /// Returns none when paint applies every one.
     pub fn new(
         bound: &ResolvedControl,
         root: [f64; 2],
         env: &LayoutEnv,
         view: &ViewState,
     ) -> Option<Self> {
-        if !has_entrance(bound) {
+        if !moves(bound) {
             return None;
         }
         let mut paths = HashMap::new();
@@ -96,7 +95,8 @@ impl GeometryLayout {
     /// Samples caller-supplied time before measuring changed geometry. Unchanged lengths
     /// reuse the complete frame, including its clips, scroll extents and hit regions, and
     /// changed ones place only what they resize or move.
-    /// Interaction-hidden programs stop; clipped entering controls still advance.
+    /// Interaction-hidden programs stop; clipped controls still advance, and destroyed ones
+    /// keep their last lengths.
     pub fn sample(
         &mut self,
         animator: &mut Animator,
@@ -109,21 +109,28 @@ impl GeometryLayout {
         animator.keep_removed(&self.owned_controls, clocks);
         let mut changed = Vec::new();
         for (index, program) in self.programs.iter_mut().enumerate() {
-            let hidden = animator.is_destroyed(&program.animation.key);
-            let sample = if !hidden && program.gates.iter().all(|gate| gate.shown(view)) {
-                animator.sample_entrance(&program.animation, now, clocks)
+            if animator.is_destroyed(&program.animation.key) {
+                continue;
+            }
+            let samples = if program.gates.iter().all(|gate| gate.shown(view)) {
+                animator.sample_layout(&program.animation, now, clocks, env.textures)
             } else {
-                None
+                LayoutSamples::default()
             };
-            if sample == program.sample {
+            if samples == program.samples {
                 continue;
             }
-            let lengths = sample.map_or_else(Lengths::default, |sample| program.at(sample));
-            if !is_finite(&lengths) {
-                self.non_finite += 1;
-                continue;
+            program.samples = samples;
+            let mut lengths = program.at(samples);
+            for (length, last) in [
+                (&mut lengths.size, &program.lengths.size),
+                (&mut lengths.offset, &program.lengths.offset),
+            ] {
+                if !length.iter().flatten().all(Length::is_finite) {
+                    length.clone_from(last);
+                    self.non_finite += 1;
+                }
             }
-            program.sample = sample;
             if lengths != program.lengths {
                 program.lengths = lengths;
                 changed.push(index);
@@ -180,36 +187,33 @@ impl Program {
         (&self.path, self.lengths.clone())
     }
 
-    /// The lengths `sample` writes. Coefficients interpolate, so percentages keep following
+    /// The lengths `samples` write, on the channels layout may apply.
+    fn at(&self, samples: LayoutSamples) -> Lengths {
+        let written = |motion: Motion, sample: Option<LayoutSample>| {
+            let sample = sample.filter(|_| motion == Motion::Placeable)?;
+            Some(self.pair(sample))
+        };
+        Lengths {
+            size: written(self.animation.size_motion, samples.size),
+            offset: written(self.animation.offset_motion, samples.offset),
+        }
+    }
+
+    /// One write's length per axis. Coefficients interpolate, so percentages keep following
     /// current layout dimensions.
-    fn at(&self, sample: LayoutSample) -> Lengths {
-        let easing = self.animation.graph.nodes[sample.node].easing;
-        let ease =
-            |from: f64, to: f64| f64::from(easing.apply(from as f32, to as f32, sample.progress));
-        let pair = self.ends[sample.node]
-            .each_ref()
-            .map(|(from, to)| from.blend(to, ease).expect("both ends are sums of terms"));
-        if self.property == "size" {
-            Lengths {
-                size: Some(pair),
-                offset: None,
-            }
-        } else {
-            Lengths {
-                size: None,
-                offset: Some(pair),
+    fn pair(&self, sample: LayoutSample) -> [Length; 2] {
+        match sample {
+            LayoutSample::From(node) => self.ends[node].each_ref().map(|(from, _)| from.clone()),
+            LayoutSample::At { node, progress } => {
+                let easing = self.animation.graph.nodes[node].easing;
+                let ease =
+                    |from: f64, to: f64| f64::from(easing.apply(from as f32, to as f32, progress));
+                self.ends[node]
+                    .each_ref()
+                    .map(|(from, to)| from.blend(to, ease).expect("both ends are sums of terms"))
             }
         }
     }
-}
-
-fn is_finite(lengths: &Lengths) -> bool {
-    let Lengths { size, offset } = lengths;
-    [size, offset]
-        .into_iter()
-        .flatten()
-        .flatten()
-        .all(Length::is_finite)
 }
 
 /// A node's ends on each axis; one that is not a pair of expressions takes its solved pixels.
@@ -226,14 +230,14 @@ fn ends(node: &AnimNode) -> [(Length, Length); 2] {
     })
 }
 
-/// Whether this subtree can contain an automatic entrance before placement checks its context.
-fn has_entrance(control: &ResolvedControl) -> bool {
+/// Whether any control in this subtree animates its size or offset, wherever that applies.
+fn moves(control: &ResolvedControl) -> bool {
     control
         .properties
         .get(GRAPH_KEY)
         .and_then(|value| serde_json::from_value::<super::AnimGraph>(value.clone()).ok())
-        .is_some_and(|graph| graph.entrance_property().is_some())
-        || control.children.iter().any(has_entrance)
+        .is_some_and(|graph| graph.moves())
+        || control.children.iter().any(moves)
 }
 
 /// Associates immutable control addresses with paths in the owned bound tree.
@@ -261,19 +265,18 @@ fn collect(
         owned.push(laid.key.clone());
         if let Some(context) = &laid.anim
             && let Some(own) = &context.own
-            && let Some(property) = own.entrance_property()
+            && own.placeable()
             && context
                 .movers
                 .iter()
-                .all(|mover| mover.entrance_property().is_some())
+                .all(|mover| Arc::ptr_eq(mover, own) || !mover.paint_only())
         {
             out.push(Program {
                 path: paths[&std::ptr::from_ref(laid.control).addr()].clone(),
                 animation: Arc::clone(own),
                 gates: gates.to_vec(),
-                property,
                 ends: own.graph.nodes.iter().map(ends).collect(),
-                sample: None,
+                samples: LayoutSamples::default(),
                 lengths: Lengths::default(),
             });
         }
