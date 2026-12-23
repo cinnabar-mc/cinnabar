@@ -2,7 +2,7 @@
 
 use crate::Vec3;
 
-/// Blocks per tick. A request beyond this on any axis does not move at all.
+/// Blocks per tick. A request beyond this, or not a number, on any axis does not move at all.
 const MAX_REQUEST_AXIS: f32 = 500.0;
 /// Longer requests are shortened to this many blocks along their direction.
 const MAX_MOVE_DISTANCE: f32 = 16.0;
@@ -17,7 +17,8 @@ pub(super) fn limit_request(
     let original = *velocity;
     if [original.x, original.y, original.z]
         .into_iter()
-        .any(|axis| (axis as f32).abs() > MAX_REQUEST_AXIS)
+        .map(|axis| (axis as f32).abs())
+        .any(|axis| axis.is_nan() || axis > MAX_REQUEST_AXIS)
     {
         *velocity = Vec3::ZERO;
     }

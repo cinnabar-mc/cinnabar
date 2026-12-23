@@ -93,6 +93,13 @@ impl LocalPhysicsController {
             .max(1 + usize::from(self.current_correction.is_some()));
         self.history.set_capacity(retained_ticks);
         for tick_index in 0..allowed {
+            // A vent boosts the bodies in its plume before they move.
+            if state.in_geyser_plume(&input, world) {
+                self.boosts.predict_geyser(state.tick + 1);
+                if let Some(oldest) = self.history.oldest_tick() {
+                    self.boosts.forget_before(oldest + 1);
+                }
+            }
             let fall_distance_override = self
                 .history
                 .state_at(state.tick)

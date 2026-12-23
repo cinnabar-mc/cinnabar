@@ -24,6 +24,7 @@ mod transport_tests;
 #[path = "integration_tests/crouch_camera.rs"]
 mod crouch_camera;
 mod frame_sprint_speed;
+mod geyser;
 mod held_correction;
 mod input_lock_sources;
 mod refused_sprint;

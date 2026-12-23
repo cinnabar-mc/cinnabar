@@ -1,11 +1,11 @@
 //! The lift of an erupting geyser: potent sulfur under one to four source water blocks.
 
 use crate::{
-    Aabb, BlockPhysicsFacts, BlockPhysicsFlags, CollisionWorld, SurfaceResponse, Vec3,
-    fluid::is_source,
+    Aabb, BlockPhysicsFacts, BlockPhysicsFlags, CollisionWorld, MovementInput, PlayerState,
+    SurfaceResponse, Vec3, fluid::is_source,
 };
 
-/// Cells searched downward from the feet for the first block with collision.
+/// Cells searched downward from the feet for a vent, the tallest plume's reach.
 const SEARCH_DEPTH: i32 = 24;
 /// Upward velocity gained each tick below the plume's speed limit.
 const LIFT: f32 = 0.2;
@@ -51,11 +51,36 @@ impl Cell {
     }
 
     fn lets_the_plume_out(&self) -> bool {
-        !is_source(self.primary) && !self.extra.is_some_and(is_source) && self.passable()
+        let liquid = |facts: BlockPhysicsFacts| {
+            facts.flags.contains(BlockPhysicsFlags::WATER)
+                || facts.flags.contains(BlockPhysicsFlags::LAVA)
+        };
+        !liquid(self.primary) && !self.extra.is_some_and(liquid) && self.passable()
     }
 }
 
-/// Lifts a body whose centre column holds an erupting vent close enough below it.
+impl PlayerState {
+    /// Whether an erupting vent grants this body the geyser boost on the coming tick. Unlike the
+    /// lift, any overlap with the plume below its topmost block counts, whatever lies between.
+    #[must_use]
+    pub fn in_geyser_plume(&self, input: &MovementInput, world: &impl CollisionWorld) -> bool {
+        let body = self.collision_box(self.moving_height(self.hitbox_height(*input)));
+        let [low, high] = [body.min, body.max]
+            .map(|corner| [corner.x, corner.y, corner.z].map(|axis| axis as f32));
+        let first = low.map(|axis| axis.floor() as i32);
+        let last = high.map(|axis| (axis.ceil() as i32).saturating_sub(1));
+        (first[0]..=last[0]).any(|x| {
+            (first[2]..=last[2]).any(|z| {
+                (first[1].saturating_sub(SEARCH_DEPTH)..=last[1]).any(|y| {
+                    vent_depth(world, [x, y, z])
+                        .is_some_and(|depth| (y + plume_height(depth)) as f32 > low[1])
+                })
+            })
+        })
+    }
+}
+
+/// Lifts a boosted body whose centre column holds an erupting vent close enough below it.
 ///
 /// The column shares a chunk with the body's centre, so the tick's identity already covers it.
 pub(super) fn lift(world: &impl CollisionWorld, player: Aabb, velocity: &mut Vec3) {
@@ -82,12 +107,21 @@ fn plume_depth(world: &impl CollisionWorld, player: Aabb) -> Option<usize> {
     let z = centre(player.min.z, player.max.z);
     let mut y = feet.floor() as i32;
     let lowest = y - SEARCH_DEPTH;
-    let mut cell = Cell::read(world, [x, y, z])?;
-    while cell.passable() && y > lowest {
+    while y > lowest && Cell::read(world, [x, y, z])?.passable() {
         y -= 1;
-        cell = Cell::read(world, [x, y, z])?;
     }
-    if cell.primary.surface_response != SurfaceResponse::Geyser {
+    let depth = vent_depth(world, [x, y, z])?;
+    ((y + plume_height(depth) + 1) as f32 > feet).then_some(depth)
+}
+
+/// Blocks from a vent under `depth` water blocks to the top of its boost.
+const fn plume_height(depth: usize) -> i32 {
+    depth as i32 * (1 + PLUME_PER_WATER_BLOCK)
+}
+
+/// Source water blocks over the erupting vent at `vent`, or `None` when it throws no plume.
+fn vent_depth(world: &impl CollisionWorld, [x, y, z]: [i32; 3]) -> Option<usize> {
+    if Cell::read(world, [x, y, z])?.primary.surface_response != SurfaceResponse::Geyser {
         return None;
     }
     let mut depth = 0;
@@ -96,9 +130,6 @@ fn plume_depth(world: &impl CollisionWorld, player: Aabb) -> Option<usize> {
     {
         depth += 1;
     }
-    if depth == 0 || !Cell::read(world, [x, y + depth + 1, z])?.lets_the_plume_out() {
-        return None;
-    }
-    let top = y + depth + PLUME_PER_WATER_BLOCK * depth + 1;
-    (top as f32 > feet).then_some(depth as usize)
+    (depth > 0 && Cell::read(world, [x, y + depth + 1, z])?.lets_the_plume_out())
+        .then_some(depth as usize)
 }

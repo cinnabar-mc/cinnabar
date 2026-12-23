@@ -109,7 +109,7 @@ pub(super) fn after_move(
     sampled: &mut SampledEnvironment,
     identity: &mut WorldCollisionIdentity,
 ) -> Result<(), WorldQueryError> {
-    if input.travel() != MovementMode::Flying {
+    if input.effects.geyser_boost && input.travel() != MovementMode::Flying {
         super::geyser::lift(world, player, &mut next.velocity);
     }
     let velocity = &mut next.velocity;

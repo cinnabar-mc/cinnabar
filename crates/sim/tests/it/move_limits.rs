@@ -190,3 +190,40 @@ fn only_a_held_sneak_control_guards_an_edge() {
         );
     }
 }
+
+/// A request that is not a number stays put like one past the limit instead of failing the tick.
+#[test]
+fn requests_that_are_not_numbers_do_not_move() {
+    let start = Vec3::new(0.5, 100.0, 0.5);
+    let sprint = MovementInput {
+        forward: 1.0,
+        sprinting: true,
+        movement_speed: Some(f64::MAX),
+        yaw_degrees: 45.0,
+        ..MovementInput::default()
+    };
+    let glide = MovementInput {
+        mode: MovementMode::Gliding,
+        yaw_degrees: 45.0,
+        ..MovementInput::default()
+    };
+    let world = Boxes::new(Vec::new());
+    for (input, on_ground, velocity) in [
+        (sprint, true, Vec3::ZERO),
+        (glide, false, Vec3::new(1e30, -1e30, -1e30)),
+        (glide, false, Vec3::new(f64::from(f32::MAX), -0.5, 0.0)),
+    ] {
+        let mut state = PlayerState::new(start);
+        state.on_ground = on_ground;
+        state.velocity = velocity;
+        for tick in 0..3 {
+            let output = Simulator::default().tick(&mut state, input, &world);
+            let output = output.unwrap_or_else(|error| panic!("{:?}: {error}", input.mode));
+            assert!(output.velocity.is_finite(), "{:?}", output.velocity);
+            assert!(output.position.is_finite(), "{:?}", output.position);
+            if tick == 0 {
+                assert_eq!(output.movement, Vec3::ZERO, "{:?}", input.mode);
+            }
+        }
+    }
+}

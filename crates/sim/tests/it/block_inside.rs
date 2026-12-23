@@ -541,8 +541,14 @@ fn geyser_lift(world: &Cells, feet: f64, vertical: f64, input: MovementInput) ->
     after(world) - after(&Cells::default())
 }
 
+fn boosted() -> MovementInput {
+    let mut input = MovementInput::default();
+    input.effects.geyser_boost = true;
+    input
+}
+
 #[test]
-fn a_geyser_lifts_bodies_inside_its_plume() {
+fn a_geyser_lifts_boosted_bodies_inside_its_plume() {
     for depth in 1..=4 {
         let world = geyser(depth);
         let top = f64::from(6 * depth + 1);
@@ -551,10 +557,40 @@ fn a_geyser_lifts_bodies_inside_its_plume() {
             (top - 0.5, true),
             (top + 0.5, false),
         ] {
-            let lift = geyser_lift(&world, feet, 0.0, MovementInput::default());
+            let lift = geyser_lift(&world, feet, 0.0, boosted());
             assert_eq!((lift - 0.2).abs() < 1e-6, lifted, "{depth} {feet}: {lift}");
+            let unboosted = geyser_lift(&world, feet, 0.0, MovementInput::default());
+            assert_eq!(unboosted, 0.0, "{depth} {feet}");
         }
     }
+}
+
+/// The boost reaches one block less than the lift, from any overlap with the vent's column.
+#[test]
+fn a_geyser_boosts_bodies_overlapping_its_plume() {
+    let input = MovementInput::default();
+    let boosts = |world: &Cells, x: f64, feet: f64| {
+        PlayerState::new(Vec3::new(x, feet, 0.5)).in_geyser_plume(&input, world)
+    };
+    let stone = facts(BlockPhysicsFlags::default(), SurfaceResponse::None);
+    for depth in 1..=4 {
+        let world = geyser(depth);
+        let top = f64::from(6 * depth);
+        for (feet, inside) in [
+            (top, false),
+            (top - 0.01, true),
+            (1.0, true),
+            (-1.79, true),
+            (-1.81, false),
+        ] {
+            assert_eq!(boosts(&world, 0.5, feet), inside, "{depth} {feet}");
+        }
+        assert!(boosts(&world, 1.29, top - 0.01) && !boosts(&world, 1.31, top - 0.01));
+        // A block between the vent and the body stops the lift, not the boost.
+        let roofed = geyser(depth).with([0, depth + 2, 0], stone);
+        assert!(boosts(&roofed, 0.5, top - 0.01), "{depth}");
+    }
+    assert!(!boosts(&geyser(0), 0.5, 2.0) && !boosts(&geyser(5), 0.5, 7.0));
 }
 
 #[test]
@@ -569,7 +605,7 @@ fn a_deeper_vent_lifts_faster_bodies() {
     ] {
         let world = geyser(depth);
         let feet = f64::from(depth) + 1.5;
-        let lift = |vertical| geyser_lift(&world, feet, vertical, MovementInput::default());
+        let lift = |vertical| geyser_lift(&world, feet, vertical, boosted());
         assert!((lift(below) - 0.2).abs() < 1e-6, "{depth}");
         assert_eq!(lift(above), 0.0, "{depth}");
     }
@@ -579,7 +615,30 @@ fn a_deeper_vent_lifts_faster_bodies() {
 fn a_covered_drowned_or_dry_vent_throws_no_plume() {
     let stone = facts(BlockPhysicsFlags::default(), SurfaceResponse::None);
     for world in [geyser(0), geyser(5), geyser(2).with([0, 3, 0], stone)] {
-        assert_eq!(geyser_lift(&world, 6.5, 0.0, MovementInput::default()), 0.0);
+        assert_eq!(geyser_lift(&world, 6.5, 0.0, boosted()), 0.0);
+    }
+}
+
+/// Any liquid above the column stops the plume, not only its sources.
+#[test]
+fn moving_liquid_over_the_column_stops_the_plume() {
+    for liquid in [BlockPhysicsFlags::WATER, BlockPhysicsFlags::LAVA] {
+        let flags = liquid.bits() | BlockPhysicsFlags::PASSABLE.bits();
+        let flags = BlockPhysicsFlags::from_bits(flags).unwrap();
+        // A flowing level, then a falling liquid's full height.
+        for fluid_height_blocks in [4.0 / 9.0, 1.0] {
+            let world = geyser(2).with(
+                [0, 3, 0],
+                BlockPhysicsFacts {
+                    fluid_height_blocks,
+                    ..facts(flags, SurfaceResponse::None)
+                },
+            );
+            let lift = geyser_lift(&world, 6.5, 0.0, boosted());
+            assert_eq!(lift, 0.0, "{flags:?} {fluid_height_blocks}");
+            let state = PlayerState::new(Vec3::new(0.5, 6.5, 0.5));
+            assert!(!state.in_geyser_plume(&boosted(), &world));
+        }
     }
 }
 
@@ -587,7 +646,7 @@ fn a_covered_drowned_or_dry_vent_throws_no_plume() {
 fn flying_players_ignore_geysers() {
     let flying = MovementInput {
         mode: MovementMode::Flying,
-        ..Default::default()
+        ..boosted()
     };
     assert_eq!(geyser_lift(&geyser(2), 5.5, 0.0, flying), 0.0);
 }
@@ -598,7 +657,9 @@ fn unloaded_cells_below_the_body_hold_no_geyser() {
         unloaded_below: Some(0),
         ..Cells::default()
     };
-    assert_eq!(geyser_lift(&world, 6.5, 0.0, MovementInput::default()), 0.0);
+    assert_eq!(geyser_lift(&world, 6.5, 0.0, boosted()), 0.0);
+    let state = PlayerState::new(Vec3::new(0.5, 6.5, 0.5));
+    assert!(!state.in_geyser_plume(&boosted(), &world));
 }
 
 /// The slowdown belongs to the block touched after the previous move, so replacing a web between

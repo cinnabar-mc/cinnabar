@@ -166,6 +166,32 @@ fn bounciness_reflects_every_collided_axis_unless_sneaking() {
     assert_eq!([sneaking.x, sneaking.y], [0.0, 0.0]);
 }
 
+/// The rest of the tick's gravity pulls the way the body moved before it hit, so a ceiling's
+/// share points up.
+#[test]
+fn a_ceiling_bounce_keeps_the_gravity_left_after_the_impact() {
+    let ceiling = Aabb::new(Vec3::new(-8.0, 5.0, -8.0), Vec3::new(8.0, 6.0, 8.0));
+    let start = (Vec3::new(0.0, 3.1, 0.0), Vec3::new(0.0, 0.42, 0.0), false);
+    let bounce = |sneaking| {
+        let input = MovementInput {
+            sneaking,
+            vertical_physics: VerticalPhysics {
+                bounciness: Some(0.5),
+                ..VerticalPhysics::default()
+            },
+            ..MovementInput::default()
+        };
+        velocity_after(vec![ceiling], SurfaceResponse::None, start, input).y as f32
+    };
+    let (speed, gravity) = (0.42_f32, 0.08_f32);
+    let travel = 5.0_f32 - (3.1_f32 + 1.8_f32);
+    let impact_speed = ((gravity + gravity) * travel + speed * speed).sqrt();
+    let impact_time = ((speed - impact_speed) / gravity).abs();
+    let expected = (speed * -0.5 + gravity * (1.0 - impact_time)) * 0.98;
+    assert_eq!(bounce(false), expected);
+    assert_eq!(bounce(true), -0.08_f32 * 0.98, "sneaking stops the bounce");
+}
+
 #[test]
 fn the_higher_of_block_and_actor_rebound_wins() {
     let land = |surface, speed, bounciness| {

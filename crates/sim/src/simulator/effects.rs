@@ -22,6 +22,9 @@ pub struct MovementEffects {
     /// Server-granted dolphin swim boost (`MovementEffect` dolphin boost) for this tick.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dolphin_boost: bool,
+    /// Active geyser boost, without which a plume lifts nothing this tick.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub geyser_boost: bool,
 }
 
 impl MovementEffects {
@@ -34,6 +37,7 @@ impl MovementEffects {
             && !self.blindness
             && !self.glide_boost
             && !self.dolphin_boost
+            && !self.geyser_boost
     }
 }
 
@@ -149,8 +153,9 @@ fn scaled_retention(drag: f32, modifier: Option<f64>) -> f32 {
 
 const UNIFORM_AIR_DRAG_RETENTION: f32 = 0.91;
 
-/// Returns the gravity remaining after a downward rebound. Requested speed and
-/// clipped travel determine impact time; negligible travel keeps full gravity.
+/// Returns the gravity remaining after a vertical rebound, which pulls the way the body moved
+/// before it hit. Requested speed and clipped travel determine impact time; negligible travel
+/// keeps full gravity.
 pub(super) fn gravity_after_bounce(gravity: f64, requested_y: f64, resolved_y: f64) -> f64 {
     let gravity = gravity as f32;
     let magnitude = gravity.abs();
@@ -161,7 +166,7 @@ pub(super) fn gravity_after_bounce(gravity: f64, requested_y: f64, resolved_y: f
     let speed = (requested_y as f32).abs();
     let impact_speed = ((magnitude + magnitude) * distance + speed * speed).sqrt();
     let impact_time = ((speed - impact_speed) / gravity).abs();
-    f64::from(magnitude * (1.0 - impact_time))
+    f64::from(-(requested_y as f32).signum() * magnitude * (1.0 - impact_time))
 }
 
 /// Applies levitation or gravity, then the travel mode's vertical drag.
