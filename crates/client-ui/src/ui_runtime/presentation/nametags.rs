@@ -293,7 +293,11 @@ fn nametag_geometry(
     picked_actor: Option<u64>,
     partial_tick: f32,
 ) -> Option<(Vec3, f32)> {
-    let feet = Vec3::from_array(actor.interpolated_position(partial_tick.clamp(0.0, 1.0))?);
+    let feet = Vec3::from_array(
+        actor
+            .interpolated_position(partial_tick.clamp(0.0, 1.0))?
+            .into_inner(),
+    );
     nametag_geometry_at_feet(actor, camera_position, picked_actor, feet)
 }
 
@@ -370,7 +374,11 @@ pub fn extract_nametag(
     scoreboards: &ui::ScoreboardStore,
     partial_tick: f32,
 ) -> Option<NametagAnchor> {
-    let feet = Vec3::from_array(actor.interpolated_position(partial_tick.clamp(0.0, 1.0))?);
+    let feet = Vec3::from_array(
+        actor
+            .interpolated_position(partial_tick.clamp(0.0, 1.0))?
+            .into_inner(),
+    );
     extract_nametag_at_feet(actor, view, picked_actor, name, Some(scoreboards), feet)
 }
 

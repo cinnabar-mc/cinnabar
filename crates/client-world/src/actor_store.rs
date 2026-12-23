@@ -34,6 +34,7 @@ use protocol::{
 use crate::{
     action::{ActorSourceTick, MAX_ACTION_EVENTS_PER_TICK, RemoteActionStore},
     item::ItemStateStore,
+    timing::Presented,
 };
 use actor_animation::{ActorAnimationStore, ActorLifetimeId, MAX_ANIMATED_ACTORS};
 
@@ -237,7 +238,7 @@ impl ActorSnapshot {
     /// The render position `alpha` of the way from the previous tick's pose to the current one,
     /// or `None` when a component is not finite.
     #[must_use]
-    pub fn interpolated_position(&self, alpha: f32) -> Option<[f32; 3]> {
+    pub fn interpolated_position(&self, alpha: f32) -> Option<Presented<[f32; 3]>> {
         let mut position = std::array::from_fn(|axis| {
             self.previous_pose.position[axis]
                 + (self.position[axis] - self.previous_pose.position[axis]) * alpha
@@ -258,7 +259,7 @@ impl ActorSnapshot {
         position
             .iter()
             .all(|value| value.is_finite())
-            .then_some(position)
+            .then_some(Presented::new(position))
     }
 
     fn current_pose(&self) -> ActorPose {

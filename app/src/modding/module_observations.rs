@@ -360,9 +360,10 @@ fn observed_actor(
     partial: f32,
     target: Option<Option<u64>>,
 ) -> ObservedActor {
-    let position = actor
+    let presented = actor
         .interpolated_position(partial)
-        .unwrap_or(actor.position);
+        .unwrap_or(client_world::Presented::new(actor.position));
+    let position = presented.into_inner();
     let name = authority
         .actor_name_tag(actor.unique_id)
         .or_else(|| authority.actor_display_name(actor.unique_id));
@@ -403,7 +404,8 @@ fn observed_actor(
             player: matches!(actor.kind, protocol::ActorKind::Player { .. }),
             position: (position[0], position[1], position[2]),
             boxes: actor
-                .hit_boxes_at(position)
+                .hit_boxes_at(presented)
+                .into_inner()
                 .take(mod_api::MAX_OBSERVED_ACTOR_BOXES)
                 .map(|(min, max)| ActorObservationBounds {
                     min: (min[0], min[1], min[2]),

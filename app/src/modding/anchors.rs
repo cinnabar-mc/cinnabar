@@ -114,12 +114,12 @@ pub(super) fn publish(
                 {
                     return None;
                 }
-                authority.actor(runtime_id)?.interpolated_position(
-                    context
-                        .actor_partial
-                        .as_deref()
-                        .map_or(0., |partial| partial.0),
-                )
+                let partial = context
+                    .actor_partial
+                    .as_deref()
+                    .map_or(0., |partial| partial.0);
+                let actor = authority.actor(runtime_id)?;
+                Some(actor.interpolated_position(partial)?.into_inner())
             },
         );
     }

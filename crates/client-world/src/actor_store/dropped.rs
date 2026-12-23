@@ -154,7 +154,7 @@ impl ActorStore {
                 .actors
                 .get(&pickup.collector_runtime_id)
                 .filter(|actor| actor.spawn_revision == pickup.collector_spawn_revision)?;
-            let mut target = collector.interpolated_position(alpha)?;
+            let mut target = collector.interpolated_position(alpha)?.into_inner();
             target[1] += collector.network_position_offset() + COLLECTOR_Y_OFFSET;
             let progress =
                 (f32::from(pickup.ticks) + alpha) / f32::from(super::PICKUP_DURATION_TICKS);
@@ -189,7 +189,7 @@ impl ActorStore {
             return None;
         }
         let ticks = actor.status.age_ticks as f32 + alpha;
-        let mut position = actor.interpolated_position(alpha)?;
+        let mut position = actor.interpolated_position(alpha)?.into_inner();
         // Vanilla renders actors from their network position,
         // whereas our actor store retains collision feet for boxes and brightness.
         position[1] += ITEM_ACTOR_NETWORK_OFFSET;

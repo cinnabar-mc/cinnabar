@@ -13,7 +13,7 @@ pub fn actor_emitter_transform(
 ) -> Option<ActorEmitterTransform> {
     let Some(rig) = rig else {
         return Some(ActorEmitterTransform {
-            position: actor.interpolated_position(alpha)?,
+            position: actor.interpolated_position(alpha)?.into_inner(),
             basis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         });
     };

@@ -224,7 +224,7 @@ fn replay_frames(fps: u64, local_moving: bool, worst_case: bool, arrival: Arriva
         let alpha = accumulated as f32 / TICK_NANOS as f32;
         let actor = stream.authority().actor(REMOTE).expect("remote player");
         rendered.push(Frame {
-            render: actor.interpolated_position(alpha).unwrap()[0],
+            render: actor.interpolated_position(alpha).unwrap().into_inner()[0],
             pick: actor.position[0],
             target,
             nanos: now,

@@ -15,7 +15,10 @@ struct PickedBox(Option<([f32; 3], [f32; 3])>);
 /// Captures the completed interaction box before live actor ticks advance.
 fn capture_pick_box(world: Res<ClientWorld>, mut predicted: ResMut<PickedBox>) {
     let authority = world.stream.as_ref().unwrap().authority();
-    predicted.0 = authority.pick_hit_boxes(authority.actor(2).unwrap()).next();
+    predicted.0 = authority
+        .pick_hit_boxes(authority.actor(2).unwrap())
+        .into_inner()
+        .next();
 }
 
 /// Casts a melee pick along +Z from between the actor's old and current-tick positions.

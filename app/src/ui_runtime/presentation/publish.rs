@@ -552,6 +552,7 @@ pub(crate) fn prepare_ui_runtime(
                 .authority()
                 .actor_by_unique_id(id)?
                 .interpolated_position(actor_partial.0.clamp(0.0, 1.0))
+                .map(client_world::Presented::into_inner)
         })
     });
     let locator_view = runtime.locator_view(dimension, || {
@@ -735,7 +736,9 @@ pub(crate) fn prepare_ui_runtime(
             .set_hud_projection(hud_camera, &|runtime_id| {
                 let actor = actor_stream?.authority().actor(runtime_id)?;
                 Some(mod_ui::ProjectedActor {
-                    feet: actor.interpolated_position(actor_partial.0.clamp(0.0, 1.0))?,
+                    feet: actor
+                        .interpolated_position(actor_partial.0.clamp(0.0, 1.0))?
+                        .into_inner(),
                     player: matches!(actor.kind, protocol::ActorKind::Player { .. }),
                 })
             })

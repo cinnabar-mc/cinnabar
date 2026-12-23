@@ -10,7 +10,7 @@ use client_presentation::{
 };
 use client_state::{PlayerRuntime, ScreenFocus, SemanticInputSnapshot};
 use gameplay::{
-    melee::{Crosshair, TargetRange, classify_block_hit, pick_actor_by, trim_actor_pick},
+    melee::{Crosshair, TargetRange, classify_block_hit, pick_presented_actor, trim_actor_pick},
     mining::{protocol_input_mode, survival_reach},
     movement::player_pose_eye_drop,
 };
@@ -148,7 +148,7 @@ fn pick_player(
     let origin = camera.translation;
     let direction = *camera.forward();
     let ray_length = reach + f64::from(origin.distance(eye));
-    let hit = pick_actor_by(
+    let hit = pick_presented_actor(
         authority
             .present_remote_players()
             .filter(|actor| !actor.status.dead && !actor.is_invisible()),
@@ -162,7 +162,8 @@ fn pick_player(
         origin.to_array(),
         direction.to_array(),
         ray_length,
-    )?;
+    )?
+    .into_inner();
     let overlay_ids = authority.decode_ids(stream.current_dimension());
     let picks = CachedPickWorld::new(
         &world.block_rays,

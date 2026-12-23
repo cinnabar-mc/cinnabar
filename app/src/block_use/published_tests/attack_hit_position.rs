@@ -47,6 +47,7 @@ pub(super) fn actor_pick_bounds(world: &World) -> (Vec3, Vec3) {
     let authority = client.stream.as_ref().unwrap().authority();
     let (minimum, maximum) = authority
         .pick_hit_boxes(authority.actor(99).unwrap())
+        .into_inner()
         .next()
         .unwrap();
     (Vec3::from_array(minimum), Vec3::from_array(maximum))

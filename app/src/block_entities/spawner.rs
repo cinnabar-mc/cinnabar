@@ -433,7 +433,7 @@ pub(crate) fn prepare_spawner_actors(
             .extend(authority.present_remote_players().filter_map(|actor| {
                 actor
                     .interpolated_position(step.partial_tick)
-                    .map(Vec3::from_array)
+                    .map(|feet| Vec3::from_array(feet.into_inner()))
             }));
         if local.is_some_and(|actor| authority.camera_aim_assist_eligible(actor) == Some(true)) {
             scratch.players.push(feet);

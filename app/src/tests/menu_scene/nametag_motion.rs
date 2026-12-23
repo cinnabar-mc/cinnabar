@@ -421,7 +421,8 @@ fn own_nametag_tracks_render_feet_through_fractional_motion_in_both_third_person
                     .actor(2)
                     .unwrap()
                     .interpolated_position(alpha)
-                    .unwrap(),
+                    .unwrap()
+                    .into_inner(),
             );
             remote_changed |=
                 prior_remote.is_some_and(|prior: Vec3| !prior.abs_diff_eq(remote_feet, 1e-5));

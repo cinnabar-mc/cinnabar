@@ -829,7 +829,7 @@ pub fn glide_tilted(mut rows: [[f32; 4]; 3], rotation: Option<[f32; 2]>) -> [[f3
 }
 
 fn interpolated_position(actor: &ActorSnapshot, partial_tick: f32) -> Option<[f32; 3]> {
-    actor.interpolated_position(partial_tick)
+    Some(actor.interpolated_position(partial_tick)?.into_inner())
 }
 
 pub(crate) fn lerp_degrees(start: f32, end: f32, alpha: f32) -> f32 {
