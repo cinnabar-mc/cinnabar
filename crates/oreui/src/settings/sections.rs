@@ -561,3 +561,56 @@ fn discord(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     options(content, SettingPanel::DiscordDetails)?;
     reset(content, SettingsGroup::Discord, "discord.settings.reset")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review_tests::paint;
+    use launcher::menu::{
+        MenuView,
+        settings_options::{SettingId, layout::VideoTab},
+    };
+    use std::collections::HashMap;
+
+    /// Far Terrain and its near-detail radius follow Render Distance at both row widths.
+    #[test]
+    fn far_terrain_rows_follow_render_distance() {
+        let mut view = MenuView::new(true, "Player".into());
+        view.settings.video_tab = VideoTab::Performance;
+        for width in [400.0, 800.0] {
+            let mut tracks = HashMap::new();
+            let (_, hits, _) = paint(HashMap::new(), |canvas| {
+                let mut content = Content {
+                    canvas,
+                    view: &view,
+                    span: [100.0, 100.0 + width],
+                    column_width: width,
+                    y: 100.0,
+                    translate: &|_| None,
+                    nested: false,
+                };
+                draw(&mut content, SettingSection::Video).unwrap();
+                for (action, track, _) in &content.canvas.slider_tracks {
+                    if let MenuAction::SettingsOption(index, _) = action {
+                        tracks.insert(usize::from(*index), *track);
+                    }
+                }
+            });
+            let render = tracks[&SettingId::RenderDistance.index()];
+            let full = tracks[&SettingId::FullDetailDistance.index()];
+            let far = hits
+                .iter()
+                .find_map(|(action, bounds)| match action {
+                    MenuAction::SettingsDropdown(index) | MenuAction::SettingsOption(index, _)
+                        if usize::from(*index) == SettingId::FarTerrain.index() =>
+                    {
+                        Some(*bounds)
+                    }
+                    _ => None,
+                })
+                .expect("far terrain selector");
+            assert!(render.max().y() < far.min().y());
+            assert!(far.max().y() < full.min().y());
+        }
+    }
+}
