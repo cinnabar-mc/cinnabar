@@ -480,6 +480,87 @@ fn registry_items_named_after_custom_blocks_are_block_items() {
     );
 }
 
+/// An item sharing its block's name draws its declared icon flat, and keeps the block when that
+/// icon names an image no pack ships.
+#[test]
+fn a_declared_icon_without_an_image_keeps_the_block_rendering() {
+    let compiled = |icon: &str| {
+        let view = view_with(vec![
+            (
+                "textures/terrain_texture.json",
+                br#"{"texture_data": {"crate": {"textures": "textures/blocks/crate"}}}"#.to_vec(),
+            ),
+            (
+                "textures/item_texture.json",
+                br#"{"texture_data": {"flat": {"textures": "textures/items/flat"},
+                    "unshipped": {"textures": "textures/ui/unshipped"}}}"#
+                    .to_vec(),
+            ),
+            ("textures/blocks/crate.png", png(16, 16)),
+            ("textures/items/flat.png", png(8, 8)),
+        ]);
+        let mut game_data = protocol::GameData::default();
+        game_data.custom_blocks.blocks = vec![protocol::CustomBlock {
+            mining: Default::default(),
+            state_physics_complete: false,
+            state_physics: Default::default(),
+            state_mining: Default::default(),
+            player_interact: false,
+            sound: None,
+            name: "t:crate".into(),
+            tags: Default::default(),
+            tags_complete: true,
+            state_count: 1,
+            collides: true,
+            collision_boxes: None,
+            selection: Default::default(),
+            friction: None,
+            visual: Arc::new(protocol::CustomBlockVisuals {
+                base: protocol::CustomVisualComponents {
+                    geometry: Some("minecraft:geometry.full_block".into()),
+                    materials: Some(
+                        [protocol::CustomMaterialInstance::with_authored_defaults(
+                            "*", "crate",
+                        )]
+                        .into(),
+                    ),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        }]
+        .into();
+        let facts = protocol::ItemComponents {
+            icon: Some(icon.into()),
+            ..Default::default()
+        };
+        game_data.items.identifiers = [Arc::from("t:crate")].into();
+        game_data.items.icon_keys = [("t:crate".into(), icon.into())].into();
+        game_data.items.components = [("t:crate".into(), facts)].into();
+        let inputs =
+            pack_runtime::prepare_session_packs(Default::default(), &game_data, u64::MAX).inputs;
+        let icons = super::super::resource_packs::prepare_validated_application(
+            view.shared_stack(),
+            inputs,
+        )
+        .item_icons
+        .expect("session icons");
+        let sprites = icons
+            .icons
+            .iter()
+            .filter(|icon| icon.identifier.as_ref() == "t:crate")
+            .map(|icon| icon.width)
+            .collect::<Vec<_>>();
+        (sprites, icons.block_sheets.len())
+    };
+    assert_eq!(compiled("flat"), (vec![8], 0), "the declared sprite alone");
+    assert_eq!(
+        compiled("unshipped"),
+        (vec![32], 1),
+        "the block thumbnail and held sheet"
+    );
+}
+
 // Real cached packs (`CINNABAR_PACKCACHE_DIR`): every item_texture.json key a pack declares
 // resolves to a bounded icon through the same path a `minecraft:icon` component takes.
 #[test]

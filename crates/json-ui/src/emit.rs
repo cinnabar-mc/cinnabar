@@ -422,9 +422,11 @@ fn image_color(control: &ResolvedControl) -> [u8; 4] {
 
 fn text_draw(control: &ResolvedControl, enabled: bool) -> Draw {
     let mut text = crate::label::text(control);
+    let mut options = crate::label::options(control);
     // A selected edit box's text target draws its blinking caret after the text.
     if crate::widgets::bound_bool(control, crate::component::CARET_PROPERTY) == Some(true) {
         text.push(crate::component::CARET_GLYPH);
+        options.caret = true;
     }
     Draw::Text {
         text,
@@ -433,7 +435,7 @@ fn text_draw(control: &ResolvedControl, enabled: bool) -> Draw {
         align: alignment(control),
         scale: crate::label::font_scale(control) as f32,
         localize: crate::label::localizes(control),
-        options: crate::label::options(control),
+        options,
     }
 }
 

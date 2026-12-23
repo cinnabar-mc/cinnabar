@@ -9,7 +9,9 @@ use super::{
     Art, Canvas, FormEngine, ScreenArt, dependencies, host_edit,
     retained_paint::{PaintInputs, Painted, RetainedPaint, reusable},
     screen::{CustomRenderer, PaintError, PaintFrame},
-    text_paint::{Measure, label_font, label_metrics, label_positioned},
+    text_paint::{
+        Measure, label_font, label_font_name, label_metrics, label_positioned, sizing_text,
+    },
     tooltip,
 };
 use crate::{
@@ -242,6 +244,7 @@ fn paint(
             origin[0],
             frame.metrics,
             frame.font,
+            frame.translate,
         ),
         top,
     };
@@ -316,31 +319,36 @@ fn edit_texts(
     left: f32,
     metrics: TextMetrics,
     font: &assets::RuntimeFontCatalog,
+    translate: &dyn Fn(&str) -> Option<std::sync::Arc<str>>,
 ) -> Vec<EditText> {
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     hits.iter()
         .filter_map(|region| {
             let (target, _) = region.widget.edit.as_ref()?.text_target.as_ref()?;
             nodes.iter().find_map(|node| match &node.draw {
-                Draw::Text { scale, options, .. } if node.key == *target => {
-                    let label = label_metrics(metrics, font, label_font(font, options), *scale);
-                    let name = font.resolve_font_name(
-                        options.font_type.as_deref().unwrap_or("default"),
-                        options.backup_font_type.as_deref(),
-                    );
+                Draw::Text {
+                    text,
+                    scale,
+                    localize,
+                    options,
+                    ..
+                } if node.key == *target => {
+                    let text = sizing_text(text, *localize, options, translate);
+                    let face = label_font(font, &text, options);
+                    let label = label_metrics(metrics, font, face, *scale);
+                    let name = label_font_name(font, &text, options);
                     Some(EditText {
                         key: region.key.clone(),
                         left: left
                             + label_positioned(
                                 [node.dest.x, node.dest.y, node.dest.w, node.dest.h],
-                                font,
-                                options,
+                                face,
                                 metrics.gui_scale,
                                 px,
                             )[0],
                         scale: label.factor(),
                         effect_scale_1024: label.effect_scale_1024(),
-                        font: (name != "default").then(|| name.to_owned()),
+                        font: (!std::ptr::eq(face, font)).then(|| name.to_owned()),
                     })
                 }
                 _ => None,
