@@ -4,15 +4,19 @@ name: CI
 # change. Rust jobs build the whole workspace, so the cache leaves only changed crates and their
 # dependents to compile; preflight's `devtool ci-plan` limits tests to those crates, and the
 # Windows and macOS jobs to changes in crates declaring that platform. Scheduled and manual runs are full: every test, clippy and Go check on
-# all three OSes. `ci-ok` passes when every job succeeded or was intentionally skipped.
+# all three OSes. Each push to main runs the full checks on Linux only, so a regression names the
+# merge that caused it. `ci-ok` passes when every job succeeded or was intentionally skipped.
 on:
   pull_request:
+  push:
+    branches: [main]
   schedule:
     - cron: "41 */6 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Pushes get a group each: a shared one keeps only the newest pending run and skips merges.
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Verification needs assertions, but not large debug-symbol artifacts.
@@ -40,8 +44,8 @@ jobs:
       runtime: ${{ github.event_name != 'pull_request' || steps.classify.outputs.runtime != 'false' }}
       os: ${{ steps.plan.outputs.os }}
       packaging: ${{ steps.plan.outputs.full == 'true' || steps.filter.outputs.packaging == 'true' }}
-      physics: ${{ steps.plan.outputs.full == 'true' || steps.filter.outputs.physics == 'true' }}
-      scripts: ${{ steps.plan.outputs.full == 'true' || steps.filter.outputs.scripts == 'true' }}
+      physics: ${{ steps.plan.outputs.all_os == 'true' || steps.filter.outputs.physics == 'true' }}
+      scripts: ${{ steps.plan.outputs.all_os == 'true' || steps.filter.outputs.scripts == 'true' }}
     steps:
       - id: plan
         env:
@@ -51,21 +55,22 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           SHA: ${{ github.sha }}
         run: |
-          full=false run=true
+          full=false all_os=false run=true
           if [ "$EVENT" != pull_request ]; then full=true; fi
-          # A scheduled run is skipped only when a full run already passed on this commit, so failed
-          # or interrupted runs are retried.
+          if [ "$full" = true ] && [ "$EVENT" != push ]; then all_os=true; fi
+          # A scheduled run is skipped only when a run on every OS already passed on this commit, so
+          # failed or interrupted runs are retried.
           if [ "$EVENT" = schedule ]; then
             passed=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&status=success&per_page=50" \
-              --jq "[.workflow_runs[] | select(.id != $RUN_ID and .event != \"pull_request\")] | length")
+              --jq "[.workflow_runs[] | select(.id != $RUN_ID and .event != \"pull_request\" and .event != \"push\")] | length")
             if [ "$passed" -gt 0 ]; then run=false; fi
           fi
-          if [ "$full" = true ]; then
+          if [ "$all_os" = true ]; then
             os='["ubuntu-latest","windows-latest","macos-latest"]'
           else
             os='["ubuntu-latest"]'
           fi
-          { echo "full=$full"; echo "run=$run"; echo "os=$os"; } >> "$GITHUB_OUTPUT"
+          { echo "full=$full"; echo "all_os=$all_os"; echo "run=$run"; echo "os=$os"; } >> "$GITHUB_OUTPUT"
       - id: filter
         if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@v4
@@ -163,7 +168,10 @@ jobs:
         run: cargo run -p devtool --locked -- ci-plan --base HEAD^1 | tee -a "$GITHUB_OUTPUT"
       - name: Enforce architecture boundaries
         if: ${{ !cancelled() }}
-        run: cargo run -p architecture --locked -- check --root . --policy tools/architecture/policy.toml
+        # Pull requests also may not add structural debt their base lacks.
+        run: >-
+          cargo run -p architecture --locked -- check --root . --policy tools/architecture/policy.toml
+          ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '' }}
       - name: Check the wgpu fork pin is on its release branch
         if: ${{ !cancelled() }}
         env:
@@ -214,7 +222,7 @@ jobs:
       - name: Lint Rust workspace
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Lint off-by-default features
+      - name: Lint shipped and off-by-default features
         if: ${{ !cancelled() }}
         run: |
           affected() { [ "$FULL" = true ] || [[ " $AFFECTED " == *" $1 "* ]]; }
@@ -222,6 +230,7 @@ jobs:
             cargo clippy -p render --features enhanced --all-targets --locked -- -D warnings
           fi
           if affected cinnabar; then
+            cargo clippy -p cinnabar --no-default-features --locked -- -D warnings
             cargo clippy -p cinnabar --features enhanced,developer-control,tracy --locked -- -D warnings
             cargo clippy -p cinnabar --features reports --tests --locked -- -D warnings
           fi
@@ -401,6 +410,12 @@ jobs:
         uses: ./.github/actions/build-cache
         with:
           language: go
+      # Linux only: Windows checks out CRLF, which gofmt reports as unformatted.
+      - name: Check Go formatting
+        if: runner.os == 'Linux'
+        run: |
+          gofmt -l . | tee "$RUNNER_TEMP/unformatted"
+          test ! -s "$RUNNER_TEMP/unformatted"
       - name: Build release Go core
         run: go build -trimpath -ldflags "$(bash packaging/common/core-ldflags.sh)" -o "$RUNNER_TEMP/bedrock-core$(go env GOEXE)" ./core/cmd/bedrock-core
       - name: Test and vet Go core
@@ -467,8 +482,9 @@ jobs:
           unset GOFLAGS
           go vet ./...
 
+      # ci-cache.yml saves main's Linux caches, so a run per push need not.
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        if: ${{ !cancelled() && github.event_name != 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         continue-on-error: true
         uses: ./.github/actions/build-cache
         with:

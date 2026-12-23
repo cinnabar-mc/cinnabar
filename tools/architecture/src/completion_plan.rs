@@ -1,6 +1,8 @@
-use std::{fs, path::Path};
+use std::path::Path;
 
-pub const REQUIRED_COMPLETION_IDS: &[&str] = &[
+use crate::{ArchitectureError, policy::Policy, read};
+
+const REQUIRED_COMPLETION_IDS: &[&str] = &[
     "P2.5-NATIVE-BIOME",
     "P2-CHUNK-PUBLICATION",
     "P2.7-ATMOSPHERE",
@@ -19,22 +21,23 @@ pub const REQUIRED_COMPLETION_IDS: &[&str] = &[
     "P5.8-SETTINGS",
 ];
 
-#[test]
-fn completion_plan_tracks_each_required_id_once() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .expect("architecture crate must live beneath the repository root");
-    let roadmap = fs::read_to_string(root.join("plan.md")).expect("plan.md must be readable");
-    let ledger = fs::read_to_string(root.join("docs/evidence/phases-2-5-completion-ledger.md"))
-        .unwrap_or_default();
-    let failures = completion_contract_failures(&roadmap, &ledger);
-
-    assert!(
-        failures.is_empty(),
-        "completion requirement IDs must occur once in each contract:\n{}",
-        failures.join("\n")
+/// Requires every completion ID exactly once in its roadmap phase and once in the ledger.
+pub(super) fn check_completion_plan(
+    root: &Path,
+    policy: &Policy,
+    diagnostics: &mut Vec<String>,
+) -> Result<(), ArchitectureError> {
+    let Some(plan) = &policy.completion_plan else {
+        return Ok(());
+    };
+    let roadmap = read(&root.join(&plan.roadmap))?;
+    let ledger = read(&root.join(&plan.ledger))?;
+    diagnostics.extend(
+        completion_contract_failures(&roadmap, &ledger)
+            .into_iter()
+            .map(|failure| format!("{}: {failure}", plan.roadmap)),
     );
+    Ok(())
 }
 
 fn completion_contract_failures(roadmap: &str, ledger: &str) -> Vec<String> {
@@ -116,66 +119,86 @@ fn exact_inline_code_count(line: &str, required_id: &str) -> usize {
         .count()
 }
 
-#[test]
-fn suffixed_requirement_id_does_not_satisfy_roadmap_contract() {
-    let (roadmap, ledger) = valid_contract();
-    let roadmap = roadmap.replace("`P3-MOVEMENT`", "`P3-MOVEMENT-OLD`");
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let failures = completion_contract_failures(&roadmap, &ledger);
+    #[test]
+    fn each_required_id_once_is_a_valid_contract() {
+        let (roadmap, ledger) = valid_contract();
+        assert!(completion_contract_failures(&roadmap, &ledger).is_empty());
+    }
 
-    assert!(
-        failures
-            .iter()
-            .any(|failure| failure.contains("P3-MOVEMENT"))
-    );
-}
+    #[test]
+    fn a_missing_ledger_heading_is_reported() {
+        let (roadmap, ledger) = valid_contract();
+        let failures =
+            completion_contract_failures(&roadmap, &ledger.replace("## P3-MOVEMENT", ""));
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].starts_with("P3-MOVEMENT:"), "{failures:?}");
+    }
 
-#[test]
-fn misplaced_prose_reference_does_not_satisfy_roadmap_contract() {
-    let (roadmap, ledger) = valid_contract();
-    let roadmap = roadmap.replace("`P3-MOVEMENT`", "").replacen(
-        "## Phase 2",
-        "## Phase 2\nHistorical prose reference: `P3-MOVEMENT`.",
-        1,
-    );
+    #[test]
+    fn suffixed_requirement_id_does_not_satisfy_roadmap_contract() {
+        let (roadmap, ledger) = valid_contract();
+        let roadmap = roadmap.replace("`P3-MOVEMENT`", "`P3-MOVEMENT-OLD`");
 
-    let failures = completion_contract_failures(&roadmap, &ledger);
+        let failures = completion_contract_failures(&roadmap, &ledger);
 
-    assert!(
-        failures
-            .iter()
-            .any(|failure| failure.contains("P3-MOVEMENT"))
-    );
-}
+        assert!(
+            failures
+                .iter()
+                .any(|failure| failure.contains("P3-MOVEMENT"))
+        );
+    }
 
-fn valid_contract() -> (String, String) {
-    let roadmap = [
-        "## Phase 2",
-        "`P2.5-NATIVE-BIOME`",
-        "`P2-CHUNK-PUBLICATION`",
-        "`P2.7-ATMOSPHERE`",
-        "## Phase 3",
-        "`P3-MOVEMENT`",
-        "`P3.4-INPUT-CAMERA`",
-        "## Phase 4",
-        "`P4.3-RIGS`",
-        "`P4.4-LIVE-ACTOR`",
-        "`P4.5-ITEM-ACTIONS`",
-        "## Phase 5",
-        "`P5.1-UI`",
-        "`P5.2-HUD`",
-        "`P5.3-CHAT`",
-        "`P5.4-SCOREBOARD`",
-        "`P5.5-INTERACTION-COMBAT-INVENTORY`",
-        "`P5.6-FORMS`",
-        "`P5.7-PARITY-PERF`",
-        "`P5.8-SETTINGS`",
-    ]
-    .join("\n");
-    let ledger = REQUIRED_COMPLETION_IDS
-        .iter()
-        .map(|required_id| format!("## {required_id}"))
-        .collect::<Vec<_>>()
+    #[test]
+    fn misplaced_prose_reference_does_not_satisfy_roadmap_contract() {
+        let (roadmap, ledger) = valid_contract();
+        let roadmap = roadmap.replace("`P3-MOVEMENT`", "").replacen(
+            "## Phase 2",
+            "## Phase 2\nHistorical prose reference: `P3-MOVEMENT`.",
+            1,
+        );
+
+        let failures = completion_contract_failures(&roadmap, &ledger);
+
+        assert!(
+            failures
+                .iter()
+                .any(|failure| failure.contains("P3-MOVEMENT"))
+        );
+    }
+
+    fn valid_contract() -> (String, String) {
+        let roadmap = [
+            "## Phase 2",
+            "`P2.5-NATIVE-BIOME`",
+            "`P2-CHUNK-PUBLICATION`",
+            "`P2.7-ATMOSPHERE`",
+            "## Phase 3",
+            "`P3-MOVEMENT`",
+            "`P3.4-INPUT-CAMERA`",
+            "## Phase 4",
+            "`P4.3-RIGS`",
+            "`P4.4-LIVE-ACTOR`",
+            "`P4.5-ITEM-ACTIONS`",
+            "## Phase 5",
+            "`P5.1-UI`",
+            "`P5.2-HUD`",
+            "`P5.3-CHAT`",
+            "`P5.4-SCOREBOARD`",
+            "`P5.5-INTERACTION-COMBAT-INVENTORY`",
+            "`P5.6-FORMS`",
+            "`P5.7-PARITY-PERF`",
+            "`P5.8-SETTINGS`",
+        ]
         .join("\n");
-    (roadmap, ledger)
+        let ledger = REQUIRED_COMPLETION_IDS
+            .iter()
+            .map(|required_id| format!("## {required_id}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        (roadmap, ledger)
+    }
 }

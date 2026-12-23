@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod action;
 mod actor_store;
 mod block_cracks;

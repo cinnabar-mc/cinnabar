@@ -1,5 +1,7 @@
 //! Engine-independent local gameplay, prediction and ordered interaction admission.
 
+#![forbid(unsafe_code)]
+
 pub mod block_use;
 pub mod edit_markers;
 pub mod entity_hover;
