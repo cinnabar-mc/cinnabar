@@ -445,6 +445,7 @@ collision fixes do not establish complete collision-engine parity.
 Evidence so far: local physics replays one recorded 1.26.70 session with identical positions, deltas
 and move vectors, covering flat walking and sprinting, sneaking, low openings, ledges, still water,
 creative flight, teleports, knockback, position corrections, and moving while attacking and mining.
+A separate retail recording covers teleports into chunks that arrive late.
 
 Movement and collision:
 

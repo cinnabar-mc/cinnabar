@@ -71,6 +71,12 @@ pub(super) struct ControllerFrame {
 impl ControllerFrame {
     /// Advances the pose eye once after a successful tick and retains its interpolation state.
     pub(super) fn finish_eye(&mut self, eye: &mut eye::LocalEyeOffset, state: &PlayerState) {
+        // A body waiting for terrain keeps its pose, so the camera stands still.
+        if self.input.terrain_wait.is_some() {
+            eye.finish_interpolation();
+            self.eye_offset = *eye;
+            return;
+        }
         eye.tick(
             self.input.mode,
             self.input.sneaking,
@@ -114,6 +120,7 @@ impl ControllerFrame {
         }
         self.grounded_before_tick = state.on_ground;
         self.jump_repeated = !input.immobile
+            && input.terrain_wait.is_none()
             && !self.jump_edge
             && input.jumping
             && state.on_ground
@@ -166,10 +173,26 @@ impl ControllerFrame {
             jump_down: self.jump_down,
             spinning: state.spins_through(input),
         };
-        let choice = modes.select(self.intent, observed, world);
+        // Without terrain the live tick kept its controls instead of selecting a mode.
+        let kept = input.terrain_wait == Some(sim::TerrainWait::Missing);
+        let choice = (!kept).then(|| modes.select(self.intent, observed, world));
         let choice = match choice {
-            Ok(choice) => choice,
-            Err(_) if input.immobile => {
+            Some(Ok(choice)) => choice,
+            None => {
+                *modes = previous_modes;
+                super::super::locomotion::ModeChoice {
+                    mode: input.mode,
+                    travel_mode: input.travel_mode,
+                    sneaking: input.sneaking,
+                    forced_sneak: self.forced_sneak,
+                    sprinting: input.sprinting,
+                    start_sprinting: false,
+                    refused_sprint: false,
+                    flight_request: None,
+                    glide_ascent: false,
+                }
+            }
+            Some(Err(_)) if input.immobile => {
                 *modes = previous_modes;
                 super::super::locomotion::ModeChoice {
                     mode: modes.mode(),
@@ -183,7 +206,7 @@ impl ControllerFrame {
                     glide_ascent: false,
                 }
             }
-            Err(error) => return Err(error.into()),
+            Some(Err(error)) => return Err(error.into()),
         };
         self.refused_sprint = choice.refused_sprint;
         self.start_sprinting = choice.start_sprinting && self.sprint_override != Some(false);

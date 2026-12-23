@@ -30,9 +30,40 @@ pub struct TickInput {
     pub server_pose_flags: Option<super::PoseFlags>,
     /// Riptide spin this tick started with, after server flag writes.
     pub server_spinning: Option<bool>,
+    /// Slow controls a tick without terrain keeps while its raw buttons change.
+    pub held_slow_controls: Option<HeldSlowControls>,
+}
+
+/// The processed jump and flight controls, apart from their raw buttons.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeldSlowControls {
+    jump: bool,
+    ascend: bool,
+    descend: bool,
 }
 
 impl TickInput {
+    /// This tick's controls over the raw buttons `live` observed without terrain.
+    pub(super) fn held_through_terrain_wait(self, live: Self) -> Self {
+        Self {
+            jump: live.jump,
+            sneak: live.sneak,
+            fly_up_slow: live.fly_up_slow,
+            fly_down_slow: live.fly_down_slow,
+            server_sprinting: None,
+            server_sneaking: None,
+            server_mode: None,
+            server_pose_flags: None,
+            server_spinning: None,
+            held_slow_controls: Some(HeldSlowControls {
+                jump: self.jump_down(),
+                ascend: self.ascend_slow_down(),
+                descend: self.descend_slow_down(),
+            }),
+            ..self
+        }
+    }
+
     /// The held forward key, already masked by movement locks.
     pub(super) fn forward_down(&self) -> bool {
         self.movement_buttons.forward
@@ -40,17 +71,26 @@ impl TickInput {
 
     /// The held jump control, which a jump lock masks.
     pub(super) fn jump_down(&self) -> bool {
-        self.jump.held && !self.locks.blocks(protocol::ClientInputLock::Jump)
+        self.held_slow_controls.map_or(
+            self.jump.held && !self.locks.blocks(protocol::ClientInputLock::Jump),
+            |held| held.jump,
+        )
     }
 
     /// The held slow-ascend control, which a jump lock masks.
     pub(super) fn ascend_slow_down(&self) -> bool {
-        self.fly_up_slow.held && !self.locks.blocks(protocol::ClientInputLock::Jump)
+        self.held_slow_controls.map_or(
+            self.fly_up_slow.held && !self.locks.blocks(protocol::ClientInputLock::Jump),
+            |held| held.ascend,
+        )
     }
 
     /// The held slow-descend control, which a sneak lock masks.
     pub(super) fn descend_slow_down(&self) -> bool {
-        self.fly_down_slow.held && !self.locks.blocks(protocol::ClientInputLock::Sneak)
+        self.held_slow_controls.map_or(
+            self.fly_down_slow.held && !self.locks.blocks(protocol::ClientInputLock::Sneak),
+            |held| held.descend,
+        )
     }
 }
 

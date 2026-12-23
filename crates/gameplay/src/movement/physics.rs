@@ -32,6 +32,7 @@ mod lifecycle;
 mod motion_ticks;
 mod movement_lerp;
 mod posture;
+mod terrain_wait;
 pub(in crate::movement) use posture::ClimberFlags;
 mod timeline;
 mod visual_correction;
@@ -370,6 +371,7 @@ pub struct LocalPhysicsController {
     modes: ModeTracker,
     last_environment: sim::MovementEnvironment,
     dimension_waiting: bool,
+    terrain: terrain_wait::TerrainHold,
     pub(super) prediction_sync: super::prediction_sync::PredictionSyncCountdown,
     /// The steered boat's prediction.
     vehicle: super::vehicle::VehiclePrediction,
@@ -441,6 +443,7 @@ impl Default for LocalPhysicsController {
             modes: ModeTracker::default(),
             last_environment: sim::MovementEnvironment::default(),
             dimension_waiting: false,
+            terrain: Default::default(),
             prediction_sync: Default::default(),
             vehicle: Default::default(),
         }

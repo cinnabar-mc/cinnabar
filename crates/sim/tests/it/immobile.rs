@@ -213,3 +213,27 @@ fn immobility_defaults_false_and_round_trips_when_captured() {
         captured
     );
 }
+
+/// Missing terrain holds the body without reading it, and keeps the velocity it resumes with.
+#[test]
+fn waiting_for_terrain_only_advances_the_tick() {
+    for wait in [sim::TerrainWait::Missing, sim::TerrainWait::Resuming] {
+        let mut state = PlayerState::new(Vec3::new(1.5, 17.25, -3.5));
+        state.velocity = Vec3::new(0.4, 0.4, 0.0);
+        state.collisions.y = true;
+        let before = state.clone();
+        let input = MovementInput {
+            terrain_wait: Some(wait),
+            immobile: false,
+            ..moving_frozen_input()
+        };
+        let output = Simulator::default()
+            .tick_with_controls(&mut state, input, &Unqueried)
+            .unwrap();
+        assert_eq!(state.tick, before.tick + 1);
+        assert_eq!(state.position, before.position);
+        assert_eq!(state.velocity, before.velocity);
+        assert_eq!(output.tick_result.velocity, before.velocity);
+        assert!(output.tick_result.collisions.y && !output.jump_initiated);
+    }
+}

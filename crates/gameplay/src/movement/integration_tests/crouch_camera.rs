@@ -114,22 +114,24 @@ fn unavailable_collision_does_not_repeat_an_airborne_crouch_eye_transition() {
         physics
             .advance(Duration::from_millis(50), crouch, &MissingTerrain)
             .completed_ticks,
-        0
+        1
     );
     let held_eye = physics.render_eye_position().unwrap();
     let held_feet = physics.render_feet_position().unwrap();
+    let mut ticks = 1;
     for _ in 0..12 {
         for _ in 0..5 {
             let frame = physics.advance(Duration::from_millis(10), crouch, &MissingTerrain);
-            assert_eq!(frame.completed_ticks, 0);
-            assert_eq!(physics.state(), Some(&before));
+            ticks += frame.completed_ticks;
+            assert_eq!(physics.state().unwrap().position, before.position);
+            assert_eq!(physics.state().unwrap().velocity, before.velocity);
             assert_eq!(physics.render_feet_position(), Some(held_feet));
             assert_eq!(physics.render_eye_position(), Some(held_eye));
         }
     }
     let resumed = physics.advance(Duration::from_millis(50), crouch, &Floor);
-    assert_eq!(resumed.completed_ticks, 1);
-    assert_eq!(physics.state().unwrap().tick, before.tick + 1);
+    assert_eq!((ticks, resumed.completed_ticks), (13, 1));
+    assert_eq!(physics.state().unwrap().tick, before.tick + 14);
     assert_eq!(physics.render_eye_position(), Some(held_eye));
 }
 

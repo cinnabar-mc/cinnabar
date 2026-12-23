@@ -2,6 +2,16 @@ use serde::{Deserialize, Serialize};
 
 use super::{MovementEffects, MovementMode, SimulationError, SneakProfile, VerticalPhysics};
 
+/// How a tick waits for terrain. Either way the body holds its place, keeps its velocity for
+/// the first tick that travels again, and keeps reporting its last collisions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TerrainWait {
+    /// The terrain is missing, so the controls also stay as the last simulated tick left them.
+    Missing,
+    /// The terrain is back: this tick reads the controls again, and the next one travels.
+    Resuming,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MovementInput {
@@ -40,6 +50,9 @@ pub struct MovementInput {
     /// Tick-captured authority that disables travel without discarding device input.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub immobile: bool,
+    /// Set while the terrain around the player is not loaded, when no block can be sampled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrain_wait: Option<TerrainWait>,
     /// Suppresses this tick's travel while jump state and block contacts still update.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip_travel: bool,
