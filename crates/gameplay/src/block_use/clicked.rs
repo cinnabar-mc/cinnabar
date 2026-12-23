@@ -4,7 +4,7 @@ use super::{LocalUse, UseSurroundings, toggle_bit};
 use crate::{movement::PhysicsCollisionRegistries, placement_state};
 use assets::{
     NetworkIdMode,
-    facts::{BlockProperty as P, BlockStateIdentity},
+    facts::{BlockProperty as P, BlockStateIdentity, block::AIR_IDENTIFIER},
 };
 use serde_json::{Map, Value};
 
@@ -92,7 +92,7 @@ pub fn eaten_cake(
     let mut states = states(collisions, mode, clicked)?;
     let bites = placement_state::value(&states, P::BiteCounter.name())?.as_u64()?;
     if bites >= last {
-        return collisions.block_default_runtime_id(mode, "minecraft:air");
+        return collisions.block_default_runtime_id(mode, AIR_IDENTIFIER);
     }
     placement_state::set_value(&mut states, P::BiteCounter.name(), (bites + 1).into())?;
     with_states(collisions, mode, clicked, &states)

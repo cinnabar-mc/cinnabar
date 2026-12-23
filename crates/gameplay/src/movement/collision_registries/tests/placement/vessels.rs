@@ -1,7 +1,8 @@
 //! Bucket and bottle uses against the pinned palette.
 
 use super::*;
-use crate::block_use::{Vessel, VesselUse, VesselWorld};
+use crate::block_use::{VesselUse, VesselWorld};
+use assets::facts::VesselKind;
 
 const AT: [i32; 3] = [8, 8, 8];
 const ABOVE: [i32; 3] = [8, 9, 8];
@@ -43,16 +44,13 @@ fn use_at(
 ) -> Option<VesselUse> {
     let collisions = &fixtures().1;
     let world = sim::PaletteWorld::new(store, collisions.registry(mode), 0, Default::default());
-    Vessel::for_item(item, 0).unwrap().use_on(
-        &VesselWorld {
-            collisions,
-            mode,
-            world: &world,
-            evaporates,
-        },
-        clicked,
-        face,
-    )
+    VesselWorld {
+        collisions,
+        mode,
+        world: &world,
+        evaporates,
+    }
+    .use_on(VesselKind::from_identifier(item, 0).unwrap(), clicked, face)
 }
 
 #[test]
@@ -67,7 +65,7 @@ fn a_poured_bucket_fills_the_cell_across_the_face_and_leaves_an_empty_one() {
             let used = use_at(item, &store, mode, (AT, 1), false).expect(item);
             assert_eq!(used.cells, [(ABOVE, 0, source(liquid, mode))], "{item}");
             assert_eq!(used.cell, ABOVE);
-            assert_eq!(used.result.item(), Some("minecraft:bucket"));
+            assert_eq!(used.result.identifier(), Some("minecraft:bucket"));
         }
     }
 }
@@ -107,7 +105,7 @@ fn water_poured_in_the_nether_changes_no_block() {
     let store = world_of(mode, &[(AT, 0, block("minecraft:stone", mode))]);
     let used = use_at("minecraft:water_bucket", &store, mode, (AT, 1), true).unwrap();
     assert!(used.cells.is_empty());
-    assert_eq!(used.result, Vessel::Empty);
+    assert_eq!(used.result, VesselKind::Empty);
     let lava = use_at("minecraft:lava_bucket", &store, mode, (AT, 1), true).unwrap();
     assert_eq!(lava.cells.len(), 1);
 }
@@ -123,7 +121,7 @@ fn an_empty_bucket_takes_only_a_source() {
             let store = world_of(mode, &[(AT, 0, source(liquid, mode))]);
             let used = use_at("minecraft:bucket", &store, mode, (AT, 1), false).unwrap();
             assert_eq!(used.cells, [(AT, 0, air)], "{liquid}");
-            assert_eq!(used.result.item(), Some(item));
+            assert_eq!(used.result.identifier(), Some(item));
             let flowing = id(record(liquid, &[("liquid_depth", 1.into())]), mode);
             let store = world_of(mode, &[(AT, 0, flowing)]);
             assert_eq!(
@@ -170,7 +168,7 @@ fn water_boxed_in_by_sources_and_solid_blocks_stays_after_filling_a_bucket() {
     };
     let used = fill(&cells);
     assert!(used.cells.is_empty());
-    assert_eq!(used.result, Vessel::Water);
+    assert_eq!(used.result, VesselKind::Water);
     for open in ["minecraft:air", "minecraft:glass"] {
         let mut leaking = cells.clone();
         leaking.push((NEIGHBORS[4], 0, block(open, mode)));
@@ -184,7 +182,7 @@ fn a_water_bottle_turns_dirt_into_mud() {
     let store = world_of(mode, &[(AT, 0, block("minecraft:dirt", mode))]);
     let used = use_at("minecraft:potion", &store, mode, (AT, 1), false).unwrap();
     assert_eq!(used.cells, [(AT, 0, block("minecraft:mud", mode))]);
-    assert_eq!(used.result.item(), Some("minecraft:glass_bottle"));
+    assert_eq!(used.result.identifier(), Some("minecraft:glass_bottle"));
     let grass = world_of(mode, &[(AT, 0, block("minecraft:grass_block", mode))]);
     assert_eq!(
         use_at("minecraft:potion", &grass, mode, (AT, 1), false),

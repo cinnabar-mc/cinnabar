@@ -12,6 +12,8 @@ pub use block::{
 mod placement;
 pub use placement::{BLOCK_PLACEMENT_SOURCE_PATH, PlacementRule, SupportKind, placement_catalog};
 pub mod shape;
+mod vessel;
+pub use vessel::VesselKind;
 
 pub(crate) mod family_routing;
 mod properties;

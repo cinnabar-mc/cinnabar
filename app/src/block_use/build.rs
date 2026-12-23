@@ -231,7 +231,10 @@ fn prepare(
         if planted.is_some() {
             local_use = LocalUse::Place;
         }
-        let poured = (ready && caps.can_build && local_use == LocalUse::Nothing)
+        // A block that takes the press, such as a cauldron, decides what the vessel does.
+        let takes_press =
+            gameplay::block_use::block_takes_use_press(surroundings.clicked, state.sneaking);
+        let poured = (ready && caps.can_build && local_use == LocalUse::Nothing && !takes_press)
             .then(|| predicted_vessel(&context.collisions, stream, world, &observed))
             .flatten();
         if poured.is_some() {
@@ -307,7 +310,7 @@ fn prepare(
         );
         Some((
             local_use,
-            gameplay::block_use::block_takes_use_press(surroundings.clicked, state.sneaking),
+            takes_press,
             destination,
             predicted,
             repeats_while_held,
@@ -335,7 +338,7 @@ fn prepare(
                     .prepare_change(&observed.selection, legacy_request_id),
             ),
             Some(vessel) => {
-                let result = stream.authority().item_network_id(vessel.item()?)?;
+                let result = stream.authority().item_network_id(vessel.identifier()?)?;
                 Some(
                     runtime
                         .inventory

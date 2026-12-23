@@ -2,31 +2,11 @@
 
 use super::placement_cell;
 use crate::movement::PhysicsCollisionRegistries;
-use assets::{NetworkIdMode, facts::BlockFact, registry::BlockTraits as T};
-
-const WATER: &str = "minecraft:water";
-const LAVA: &str = "minecraft:lava";
-const POWDER_SNOW: &str = "minecraft:powder_snow";
-const BUBBLE_COLUMN: &str = "minecraft:bubble_column";
-/// The blocks a water bottle turns into mud.
-const MUDDIED: [&str; 3] = [
-    "minecraft:dirt",
-    "minecraft:coarse_dirt",
-    "minecraft:dirt_with_roots",
-];
-
-/// What a bucket or bottle holds, as far as its use on a block is concerned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Vessel {
-    Empty,
-    Water,
-    /// Water carrying a creature, which only the server spawns.
-    Creature,
-    Lava,
-    PowderSnow,
-    WaterBottle,
-    EmptyBottle,
-}
+use assets::{
+    NetworkIdMode,
+    facts::{BlockFact, VesselKind, block},
+    registry::BlockTraits as T,
+};
 
 /// The cells a bucket use changes, as `(position, layer, runtime id)`, and the item left over.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +14,7 @@ pub struct VesselUse {
     /// Empty when the use succeeds without changing a block.
     pub cells: Vec<([i32; 3], u32, u32)>,
     pub cell: [i32; 3],
-    pub result: Vessel,
+    pub result: VesselKind,
 }
 
 /// World reads a vessel's use depends on. An unreadable cell leaves the use to the server.
@@ -64,54 +44,18 @@ impl Cell {
     }
 }
 
-impl Vessel {
-    /// Classifies an item whose use on a block the client predicts.
-    pub fn for_item(identifier: &str, metadata: u32) -> Option<Self> {
-        match identifier {
-            assets::facts::EMPTY_BUCKET_IDENTIFIER => (metadata == 0).then_some(Self::Empty),
-            "minecraft:water_bucket" => Some(Self::Water),
-            "minecraft:lava_bucket" => Some(Self::Lava),
-            "minecraft:powder_snow_bucket" => Some(Self::PowderSnow),
-            "minecraft:cod_bucket"
-            | "minecraft:salmon_bucket"
-            | "minecraft:tropical_fish_bucket"
-            | "minecraft:pufferfish_bucket"
-            | "minecraft:axolotl_bucket"
-            | "minecraft:tadpole_bucket" => Some(Self::Creature),
-            "minecraft:potion" => (metadata == 0).then_some(Self::WaterBottle),
-            _ => None,
-        }
-    }
-
-    /// The item a use leaves in the hand.
-    pub const fn item(self) -> Option<&'static str> {
-        match self {
-            Self::Empty => Some(assets::facts::EMPTY_BUCKET_IDENTIFIER),
-            Self::Water => Some("minecraft:water_bucket"),
-            Self::Lava => Some("minecraft:lava_bucket"),
-            Self::PowderSnow => Some("minecraft:powder_snow_bucket"),
-            Self::EmptyBottle => Some(assets::facts::GLASS_BOTTLE_IDENTIFIER),
-            Self::Creature | Self::WaterBottle => None,
-        }
-    }
-
-    /// Resolves a use on `clicked`'s `face`, or `None` when it fails or needs an unreadable cell.
-    pub fn use_on(
-        self,
-        world: &VesselWorld<'_, '_>,
-        clicked: [i32; 3],
-        face: u8,
-    ) -> Option<VesselUse> {
-        match self {
-            Self::Empty => world.fill(clicked),
-            Self::WaterBottle => world.wet(clicked),
-            Self::EmptyBottle => None,
-            _ => world.pour(self, clicked, face),
-        }
-    }
-}
-
 impl VesselWorld<'_, '_> {
+    /// Resolves `vessel`'s use on `clicked`'s `face`, or `None` when it fails or needs an
+    /// unreadable cell.
+    pub fn use_on(&self, vessel: VesselKind, clicked: [i32; 3], face: u8) -> Option<VesselUse> {
+        match vessel {
+            VesselKind::Empty => self.fill(clicked),
+            VesselKind::WaterBottle => self.wet(clicked),
+            VesselKind::EmptyBottle => None,
+            _ => self.pour(vessel, clicked, face),
+        }
+    }
+
     fn cell(&self, position: [i32; 3]) -> Option<Cell> {
         let main_id = self.world.primary_runtime_id(position).ok()?;
         let extra_id = self.world.extra_runtime_id(position).ok()?;
@@ -139,11 +83,11 @@ impl VesselWorld<'_, '_> {
         self.registry().liquid_depth(runtime_id) == Some(0)
     }
 
-    fn pour(&self, vessel: Vessel, clicked: [i32; 3], face: u8) -> Option<VesselUse> {
+    fn pour(&self, vessel: VesselKind, clicked: [i32; 3], face: u8) -> Option<VesselUse> {
         let target = self.cell(clicked)?.main;
         let into_clicked = match vessel {
-            Vessel::Water => target.traits.contains(T::CAN_CONTAIN_LIQUID_SOURCE),
-            Vessel::Creature => target.traits.contains(T::WATER),
+            VesselKind::Water => target.traits.contains(T::CAN_CONTAIN_LIQUID_SOURCE),
+            VesselKind::Creature => target.traits.contains(T::WATER),
             _ => false,
         };
         let mut position = if into_clicked {
@@ -165,14 +109,14 @@ impl VesselWorld<'_, '_> {
         } = self.cell(position)?;
         let air = main.traits.contains(T::AIR);
         let solid = !air && self.registry().material_is_solid(main_id)?;
-        let water = matches!(vessel, Vessel::Water | Vessel::Creature);
+        let water = matches!(vessel, VesselKind::Water | VesselKind::Creature);
         let holds_liquid = main.traits.contains(T::CAN_CONTAIN_LIQUID_SOURCE);
-        if vessel == Vessel::PowderSnow {
+        if vessel == VesselKind::PowderSnow {
             if !main.traits.contains(T::REPLACEABLE) {
                 return None;
             }
         } else if !extra.traits.intersects(T::WATER | T::LAVA)
-            && (solid && !(vessel == Vessel::Water && holds_liquid)
+            && (solid && !(vessel == VesselKind::Water && holds_liquid)
                 || main.traits.contains(T::PORTAL)
                 || !extra.traits.contains(T::AIR))
         {
@@ -181,15 +125,15 @@ impl VesselWorld<'_, '_> {
         let poured = |cells| VesselUse {
             cells,
             cell: position,
-            result: Vessel::Empty,
+            result: VesselKind::Empty,
         };
         if water && self.evaporates {
             return Some(poured(Vec::new()));
         }
         let block = self.block(match vessel {
-            Vessel::Lava => LAVA,
-            Vessel::PowderSnow => POWDER_SNOW,
-            _ => WATER,
+            VesselKind::Lava => block::LAVA_IDENTIFIER,
+            VesselKind::PowderSnow => block::POWDER_SNOW_IDENTIFIER,
+            _ => block::WATER_IDENTIFIER,
         })?;
         let layer = if water && !air && holds_liquid {
             1
@@ -204,19 +148,18 @@ impl VesselWorld<'_, '_> {
     /// Turns dirt into mud, whose collision box is lower.
     fn wet(&self, position: [i32; 3]) -> Option<VesselUse> {
         let clicked = self.world.primary_runtime_id(position).ok()?;
-        MUDDIED
-            .iter()
-            .any(|block| self.is(clicked, block))
-            .then_some(VesselUse {
-                cells: vec![(position, 0, self.block("minecraft:mud")?)],
+        block::becomes_mud(self.collisions.block_identifier(self.mode, clicked)?).then_some(
+            VesselUse {
+                cells: vec![(position, 0, self.block(block::MUD_IDENTIFIER)?)],
                 cell: position,
-                result: Vessel::EmptyBottle,
-            })
+                result: VesselKind::EmptyBottle,
+            },
+        )
     }
 
     fn fill(&self, position: [i32; 3]) -> Option<VesselUse> {
         let cell = self.cell(position)?;
-        let air = self.block(assets::facts::block::AIR_IDENTIFIER)?;
+        let air = self.block(block::AIR_IDENTIFIER)?;
         let filled = |cells, result| {
             Some(VesselUse {
                 cells,
@@ -227,25 +170,25 @@ impl VesselWorld<'_, '_> {
         let (liquid, liquid_id) = cell.liquid();
         if !liquid.traits.intersects(T::WATER | T::LAVA) || !self.is_source(liquid_id) {
             return self
-                .is(cell.main_id, POWDER_SNOW)
-                .then(|| filled(vec![(position, 0, air)], Vessel::PowderSnow))
+                .is(cell.main_id, block::POWDER_SNOW_IDENTIFIER)
+                .then(|| filled(vec![(position, 0, air)], VesselKind::PowderSnow))
                 .flatten();
         }
         if liquid.traits.contains(T::LAVA) {
-            return filled(vec![(position, 0, air)], Vessel::Lava);
+            return filled(vec![(position, 0, air)], VesselKind::Lava);
         }
         // Water boxed in by sources and solid blocks refills itself, so vanilla never removes it.
         if self.refills(position)? {
-            return filled(Vec::new(), Vessel::Water);
+            return filled(Vec::new(), VesselKind::Water);
         }
         if cell.extra.traits.contains(T::AIR) {
-            return filled(vec![(position, 0, air)], Vessel::Water);
+            return filled(vec![(position, 0, air)], VesselKind::Water);
         }
         let mut cells = vec![(position, 1, air)];
-        if self.is(cell.main_id, BUBBLE_COLUMN) {
+        if self.is(cell.main_id, block::BUBBLE_COLUMN_IDENTIFIER) {
             cells.push((position, 0, air));
         }
-        filled(cells, Vessel::Water)
+        filled(cells, VesselKind::Water)
     }
 
     fn refills(&self, position: [i32; 3]) -> Option<bool> {

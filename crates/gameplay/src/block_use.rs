@@ -788,7 +788,7 @@ pub use pick::{BlockPick, PickResult};
 mod clicked;
 mod vessel;
 pub use clicked::{candle_cake, eaten_cake};
-pub use vessel::{Vessel, VesselUse, VesselWorld};
+pub use vessel::{VesselUse, VesselWorld};
 
 mod seed;
 pub use seed::seed_planting_cell;

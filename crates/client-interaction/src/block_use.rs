@@ -1,10 +1,11 @@
 //! Retained block-use picks and placement observations.
 use crate::{mining::verified_selection, movement::PhysicsCollisionRegistries};
+use assets::facts::VesselKind;
 use bevy::prelude::Resource;
 use client_presentation::local_player::{InteractionOriginSnapshot, LocalViewPose};
 use client_ui::ui_runtime::UiRuntime;
 use gameplay::{
-    block_use::{UseSurroundings, Vessel, VesselUse, VesselWorld},
+    block_use::{UseSurroundings, VesselUse, VesselWorld},
     interaction_authority::FrozenBlockObservation,
     mining::FrozenMiningSelection,
 };
@@ -198,16 +199,14 @@ pub fn predicted_vessel(
 ) -> Option<VesselUse> {
     let item = &observed.selection.item;
     let identifier = stream.authority().item_identifier(item.network_id())?;
-    Vessel::for_item(&identifier, item.metadata())?.use_on(
-        &VesselWorld {
-            collisions,
-            mode: stream.network_id_mode(),
-            world,
-            evaporates: stream.current_dimension() == protocol::NETHER_DIMENSION_ID,
-        },
-        observed.target.position,
-        observed.target.face,
-    )
+    let vessel = VesselKind::from_identifier(&identifier, item.metadata())?;
+    VesselWorld {
+        collisions,
+        mode: stream.network_id_mode(),
+        world,
+        evaporates: stream.current_dimension() == protocol::NETHER_DIMENSION_ID,
+    }
+    .use_on(vessel, observed.target.position, observed.target.face)
 }
 
 /// The block a selected door or bed item places, which vanilla items name without carrying
