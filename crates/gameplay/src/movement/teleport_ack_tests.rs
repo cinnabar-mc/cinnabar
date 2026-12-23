@@ -427,7 +427,7 @@ fn replay_rewrite_preserves_the_flag_bit_on_a_flagged_pending_sample() {
     .unwrap();
     assert!(matches!(outcome, PhysicsCorrectionOutcome::Replayed { .. }));
 
-    let still_pending = &ticker.pending_sends;
+    let still_pending = &ticker.queues.pending_sends;
     let flagged_tick = still_pending
         .iter()
         .find(|pending| pending.identity.tick.get() == 102)
