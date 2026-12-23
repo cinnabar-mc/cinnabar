@@ -74,8 +74,11 @@ pub(super) fn maintain_block_use(
     // it ignores does nothing at all: it stops no held action and is never kept for later.
     let vetoed = item_use.vetoes_build_action(
         &player_runtime,
-        &context.ui,
-        context.client_world.stream.as_ref(),
+        context
+            .client_world
+            .stream
+            .as_ref()
+            .map(|stream| stream.authority()),
     );
     if vetoed {
         use_phase.pressed = false;

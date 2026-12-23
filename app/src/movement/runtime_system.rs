@@ -98,7 +98,7 @@ pub(crate) fn advance_local_physics(
     let yaw = sim::wrap_degrees(180.0 - bevy_yaw.to_degrees());
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
-        &client_interaction::movement::world_view::GameplayWorldView(stream),
+        stream.authority(),
         interaction
             .item_use
             .as_deref()

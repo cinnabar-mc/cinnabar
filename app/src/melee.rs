@@ -25,13 +25,12 @@ use crate::interaction_override::ModInteraction;
 use client_shell::ui_resources::UiRuntimeResource;
 use {
     crate::runtime::world::ClientWorld,
-    client_interaction::{
-        mining::hand_interaction_selection,
-        movement::{LocalMovementEffectTimeline, MovementTicker, PhysicsCollisionRegistries},
+    client_interaction::movement::{
+        LocalMovementEffectTimeline, MovementTicker, PhysicsCollisionRegistries,
     },
     client_presentation::local_player::InteractionOriginSnapshot,
     client_state::SemanticInputSnapshot,
-    gameplay::mining::protocol_input_mode,
+    gameplay::mining::{hand_interaction_selection, protocol_input_mode},
 };
 
 use gameplay::melee::{PressContext, press_admission, swing_duration};
@@ -193,8 +192,11 @@ pub(crate) fn prepare_melee(
         player_runtime.facts.player_game_mode(),
         item_use.vetoes_build_action(
             &player_runtime,
-            &context.ui,
-            context.client_world.stream.as_ref(),
+            context
+                .client_world
+                .stream
+                .as_ref()
+                .map(|stream| stream.authority()),
         ),
     ) {
         drop(reason);
@@ -362,13 +364,15 @@ fn maintain_attacks(
         None
     };
     let destroy = match observation {
-        Some(crate::survival_mining::DestroyObservation::Refused(refused)) => {
+        Some(gameplay::survival_mining::target::DestroyObservation::Refused(refused)) => {
             if let Some((_, press)) = attack.as_mut() {
                 press.refused_destroy = Some(refused);
             }
             None
         }
-        Some(crate::survival_mining::DestroyObservation::Target(target)) if wants_target => {
+        Some(gameplay::survival_mining::target::DestroyObservation::Target(target))
+            if wants_target =>
+        {
             held.accepts(&target).then_some(target)
         }
         _ => None,

@@ -159,8 +159,8 @@ pub(crate) fn advance_actor_frame(
         input
             .as_deref()
             .is_some_and(|input| input.phase(semantic_input::Action::Use).held),
-        || match stream.zip(ui.as_deref()).zip(item_use.as_deref()) {
-            Some(((stream, ui), item_use)) => item_use.local_item_use(&player, stream, ui),
+        || match stream.zip(item_use.as_deref()).filter(|_| ui.is_some()) {
+            Some((stream, item_use)) => item_use.local_item_use(&player, stream),
             None => client_world::LocalItemUse::Unpredicted,
         },
         &mut java_blocking,
@@ -279,7 +279,7 @@ pub(crate) fn advance_actor_frame(
         },
         |stream, _partial_tick| {
             let consume = ui.as_deref().and_then(|_| {
-                client_interaction::item_use::selection::consume_ticks(&player, stream)
+                gameplay::item_use::selection::consume_ticks(&player, stream.authority())
             });
             // The use is timed in local physics ticks, so its frame fraction is that clock's too.
             let animation = ui

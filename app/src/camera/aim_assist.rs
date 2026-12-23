@@ -205,8 +205,8 @@ fn aim_world<'a>(
         stream.collision_store(),
         collisions.registry(stream.network_id_mode()),
         stream.current_dimension(),
-        crate::interaction_authority::pick_context(
-            stream,
+        gameplay::interaction_authority::pick_context(
+            stream.authority(),
             collisions,
             player.facts.player_game_mode(),
             player.selected_stack().map(|item| item.block_runtime_id),

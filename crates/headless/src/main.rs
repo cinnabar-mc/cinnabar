@@ -1,11 +1,16 @@
 mod client;
 mod controls;
 mod core_process;
+mod facts;
+mod interact;
 mod items;
 mod lifecycle;
+mod messages;
 mod motion;
 mod session;
+mod state;
 mod terrain;
+mod waits;
 
 use anyhow::{Context, Result};
 use client::Client;
@@ -21,6 +26,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use waits::Waits;
 
 /// An inventory-open reply held until the session it was sent to accepts clicks.
 struct Opening {
@@ -38,6 +44,7 @@ fn main() -> Result<()> {
     let mut client = Client::new(root, core_process::sibling)?;
     let server = ControlServer::start(&endpoint)?;
     let mut opening: Option<Opening> = None;
+    let mut waits = Waits::default();
     loop {
         for pending in server.drain() {
             if matches!(pending.command, Command::Quit) {
@@ -50,6 +57,15 @@ fn main() -> Result<()> {
             ) && let Some(opening) = opening.take()
             {
                 opening.reply.send(Err("inventory open cancelled".into()));
+            }
+            if let Command::WaitFor {
+                condition,
+                timeout_ms,
+                max_ticks,
+            } = pending.command
+            {
+                waits.push(&client, condition, timeout_ms, max_ticks, pending.reply);
+                continue;
             }
             let open = matches!(pending.command, Command::InventoryOpen);
             if open && opening.is_some() {
@@ -70,13 +86,14 @@ fn main() -> Result<()> {
             }
         }
         client.advance();
+        waits.poll(&client);
         if let Some(waiting) = opening.take() {
             match client.session() {
                 Some(_) if client.generation() != waiting.generation => {
                     waiting.reply.send(Err("inventory open cancelled".into()));
                 }
                 Some(session) if session.inventory_ready() => {
-                    waiting.reply.send(Ok(session.state()));
+                    waiting.reply.send(Ok(client.state()));
                 }
                 Some(_) if Instant::now() < waiting.deadline => opening = Some(waiting),
                 _ => {

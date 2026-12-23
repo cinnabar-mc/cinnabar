@@ -23,6 +23,8 @@ pub struct Client {
     core: CoreSlot,
     generation: u64,
     transfers_left: u32,
+    /// Ticks run by every session so far, so a wait can span a transfer.
+    ticks: u64,
     failure: Option<String>,
 }
 
@@ -51,8 +53,27 @@ impl Client {
             session: None,
             generation: 0,
             transfers_left: 0,
+            ticks: 0,
             failure: None,
         })
+    }
+
+    /// Client ticks run so far, across sessions.
+    pub fn ticks(&self) -> u64 {
+        self.ticks
+    }
+
+    /// Why the last session ended, until the next join or disconnect.
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
+
+    /// The snapshot of the current session, if there is one.
+    pub fn state(&self) -> Value {
+        match &self.session {
+            Some(session) => session.state(&self.physics),
+            None => json!({"in_world":false, "session_active":false, "driven":false}),
+        }
     }
 
     pub fn session(&self) -> Option<&Session> {
@@ -93,17 +114,14 @@ impl Client {
                 if let Some(error) = &self.failure {
                     bail!("{error}")
                 }
-                return Ok(match &self.session {
-                    Some(session) => session.state(),
-                    None => json!({"in_world":false, "session_active":false, "driven":false}),
-                });
+                return Ok(self.state());
             }
             command => {
                 return self
                     .session
                     .as_mut()
                     .context("no active session")?
-                    .command(command);
+                    .command(command, &self.physics);
             }
         }
         Ok(json!({}))
@@ -114,7 +132,10 @@ impl Client {
         let Some(session) = &mut self.session else {
             return;
         };
-        let outcome = match session.pump(&mut self.physics) {
+        let before = session.ticks();
+        let pumped = session.pump(&mut self.physics);
+        self.ticks += session.ticks() - before;
+        let outcome = match pumped {
             Ok(None) => return,
             Ok(Some(target)) => self.follow(&target),
             Err(error) => Err(error),

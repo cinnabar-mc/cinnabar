@@ -12,12 +12,12 @@ use protocol::PlayerGameMode;
 use client_shell::ui_resources::UiRuntimeResource;
 use {
     crate::{interaction_authority::observe_block_ray_using, runtime::world::ClientWorld},
-    client_interaction::{
-        mining::hand_interaction_selection, movement::PhysicsCollisionRegistries,
-    },
+    client_interaction::movement::PhysicsCollisionRegistries,
     client_presentation::local_player::InteractionOriginSnapshot,
     client_state::SemanticInputSnapshot,
-    gameplay::mining::{creative_reach, protocol_input_mode, survival_reach},
+    gameplay::mining::{
+        creative_reach, hand_interaction_selection, protocol_input_mode, survival_reach,
+    },
 };
 
 #[derive(SystemParam)]

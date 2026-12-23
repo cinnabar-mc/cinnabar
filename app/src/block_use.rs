@@ -31,19 +31,14 @@ use {
     },
     client_presentation::local_player::{InteractionOriginSnapshot, LocalViewPose},
     client_state::SemanticInputSnapshot,
-    gameplay::{
-        interaction_authority::FrozenBlockObservation, melee::obstructs_placement,
-        mining::protocol_input_mode,
-    },
+    gameplay::{interaction_authority::FrozenBlockObservation, mining::protocol_input_mode},
 };
 
 mod actor_use;
 mod build;
-mod world_observation;
-use world_observation::use_surroundings;
 pub(crate) mod ordered;
 
-use gameplay::block_use::{LocalUse, RepeatClock, UseSurroundings, placement_cell, use_packets};
+use gameplay::block_use::{LocalUse, RepeatClock, UsePose, UseSurroundings, use_packets};
 
 #[derive(SystemParam)]
 pub(crate) struct BlockUseContext<'w, 's> {

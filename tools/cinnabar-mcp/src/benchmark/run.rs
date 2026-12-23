@@ -204,6 +204,7 @@ pub(super) fn run_once(
                     radius: resident_square_radius(plan.render_distance),
                 },
                 timeout_ms: Some(TIMEOUT.as_millis() as u64),
+                max_ticks: None,
             },
             TIMEOUT + Duration::from_secs(5),
         )?;
@@ -212,6 +213,7 @@ pub(super) fn run_once(
             &Command::WaitFor {
                 condition: developer_control::protocol::Condition::CameraFinished,
                 timeout_ms: Some(timeout_ms),
+                max_ticks: None,
             },
             timeout
                 .checked_add(Duration::from_secs(5))

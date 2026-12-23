@@ -782,6 +782,9 @@ pub use packets::HeldPlacementInventory;
 
 mod stopping;
 
+mod surroundings;
+pub use surroundings::UsePose;
+
 mod pick;
 pub use pick::{BlockPick, PickResult};
 

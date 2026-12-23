@@ -1,4 +1,9 @@
-use crate::{lifecycle::Lifecycle, motion::Motion};
+use crate::{
+    interact::{AimScene, Interactions, Scene, destroy::PackDestroy},
+    items::Items,
+    lifecycle::Lifecycle,
+    motion::Motion,
+};
 use anyhow::{Result, bail, ensure};
 use client_session::{BatchSendError, NetworkHandle, PacketSendError};
 use client_world::WorldAuthority;
@@ -77,18 +82,35 @@ pub struct Terrain {
     /// Received events this client does not simulate, counted by variant name.
     pub ignored: BTreeMap<String, u64>,
     pub motion: Motion,
+    pub items: Items,
+    pub interactions: Interactions,
     pub packs: usize,
 }
 
+/// What a joined server's bootstrap starts the world from.
+pub struct WorldStart<'a> {
+    pub world: protocol::WorldBootstrap,
+    pub motion: Motion,
+    pub items: Items,
+    pub item_registry: Option<protocol::ItemRegistryEvent>,
+    pub overworld: DimensionRange,
+    pub packs: usize,
+    pub blocks: SessionBlockRegistration,
+    pub custom_blocks: &'a protocol::CustomBlocks,
+}
+
 impl Terrain {
-    pub fn new(
-        world: protocol::WorldBootstrap,
-        motion: Motion,
-        range: DimensionRange,
-        packs: usize,
-        blocks: SessionBlockRegistration,
-        custom: &protocol::CustomBlocks,
-    ) -> Result<Self> {
+    pub fn new(start: WorldStart<'_>) -> Result<Self> {
+        let WorldStart {
+            world,
+            motion,
+            mut items,
+            item_registry,
+            overworld,
+            packs,
+            blocks,
+            custom_blocks,
+        } = start;
         let position = world.player_position;
         let mut authority = WorldAuthority::new(
             world,
@@ -97,10 +119,20 @@ impl Terrain {
             position,
             None,
         );
-        authority.set_start_game_overworld_range(range);
+        authority.set_start_game_overworld_range(overworld);
         authority.set_custom_block_ids(blocks.custom_ids.unwrap_or_default());
         authority.set_sequential_id_remap(blocks.remap);
-        authority.set_custom_block_identities(custom);
+        authority.set_custom_block_identities(custom_blocks);
+        items.player.facts.bind_local_abilities(
+            motion.ticker.session_generation(),
+            authority.biome_tint_stream_id(),
+            authority.local_player_unique_id(),
+            true,
+        );
+        let destroy = PackDestroy::new(custom_blocks, item_registry.as_ref());
+        if let Some(registry) = item_registry {
+            authority.seed_item_registry(registry);
+        }
         Ok(Self {
             authority,
             lifecycle: Default::default(),
@@ -112,7 +144,71 @@ impl Terrain {
             latency_probe: None,
             ignored: Default::default(),
             motion,
+            items,
+            interactions: Interactions::new(destroy),
             packs,
+        })
+    }
+
+    /// Session time in milliseconds, which counts ticks.
+    pub fn now_millis(&self) -> u64 {
+        u64::try_from(self.elapsed.as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Follows an item registry the server sent after the bootstrap one.
+    pub fn replace_items(&mut self, registry: protocol::ItemRegistryEvent) {
+        self.interactions.destroy.replace_items(&registry);
+        self.authority.seed_item_registry(registry);
+    }
+
+    /// The player's feet after the latest tick.
+    pub fn feet(&self) -> Option<[f64; 3]> {
+        let position = self.motion.physics.state()?.position;
+        Some([position.x, position.y, position.z])
+    }
+
+    /// The facts a pick reads outside a tick.
+    pub fn view<'a>(&'a self, physics: &'a PhysicsCollisionRegistries) -> AimScene<'a> {
+        AimScene {
+            world: &self.authority,
+            collisions: physics,
+            items: &self.items,
+        }
+    }
+
+    /// Whether every requested section of a received column has arrived.
+    fn column_loaded(&self, key: &ChunkKey) -> bool {
+        self.columns.contains(key)
+            && !self.requests.contains_key(key)
+            && !self.replies.contains_key(key)
+    }
+
+    pub fn loaded_columns(&self) -> usize {
+        self.columns
+            .iter()
+            .filter(|key| self.column_loaded(key))
+            .count()
+    }
+
+    /// Loaded columns in the square `radius` columns around the player, and the square's size.
+    pub fn loaded_columns_around(&self, radius: u16) -> (usize, usize) {
+        let Some([x, _, z]) = self.feet() else {
+            return (0, 1);
+        };
+        let column = |axis: f64| (axis.floor() as i32) >> 4;
+        let (center, radius) = ([column(x), column(z)], i32::from(radius));
+        let dimension = self.authority.current_dimension();
+        let square = (-radius..=radius)
+            .flat_map(|x| (-radius..=radius).map(move |z| (x, z)))
+            .map(|(x, z)| {
+                ChunkKey::new(
+                    dimension,
+                    center[0].saturating_add(x),
+                    center[1].saturating_add(z),
+                )
+            });
+        square.fold((0, 0), |(loaded, total), key| {
+            (loaded + usize::from(self.column_loaded(&key)), total + 1)
         })
     }
 
@@ -135,7 +231,8 @@ impl Terrain {
         self.replies.clear();
         self.authority
             .commit_dimension_change(self.motion.sequence, change);
-        self.discard_presentation();
+        self.interactions.item_use.cancel_for_respawn();
+        self.settle_committed();
     }
 
     /// Answers the pending probe once every earlier input is queued. Until then it returns
@@ -371,8 +468,20 @@ impl Terrain {
             | WorldEvent::ActorEffect(_)
             | WorldEvent::DimensionHeights(_)
             | WorldEvent::DimensionChangeAck { .. }
-            | WorldEvent::Ui(UiEvent::Hud(HudEvent::Health { .. }))
+            | WorldEvent::Abilities(_)
+            | WorldEvent::Camera(protocol::CameraEvent::InputLocks(_))
+            | WorldEvent::Ui(
+                UiEvent::Hud(HudEvent::Health { .. })
+                | UiEvent::GameMode(_)
+                | UiEvent::PlayerGameMode { .. }
+                | UiEvent::DefaultGameMode(_),
+            )
             | WorldEvent::Actor(_)) => self.apply_ordered(event),
+            WorldEvent::ItemCooldown(event) => self.interactions.start_cooldown(
+                &self.authority,
+                event,
+                self.motion.ticker.completed_tick(),
+            ),
             // Links keep mounts and riders out of the actor colliders; riding is not simulated.
             event @ WorldEvent::ActorLink(_) => {
                 self.ignore(&event);
@@ -382,11 +491,10 @@ impl Terrain {
             WorldEvent::ChangeDimension(change) => self.change_dimension(change),
             WorldEvent::Respawn(respawn) => {
                 self.authority.commit_respawn(self.motion.sequence, respawn);
-                self.discard_presentation();
+                self.settle_committed();
             }
             event @ (WorldEvent::Experience(_)
             | WorldEvent::ServerPolicy(_)
-            | WorldEvent::Abilities(_)
             | WorldEvent::BiomeDefinitions(_)
             | WorldEvent::ChunkResync(_)
             | WorldEvent::SubChunkReplyAdmission(_)
@@ -406,27 +514,30 @@ impl Terrain {
             | WorldEvent::Audio(_)
             | WorldEvent::Camera(_)
             | WorldEvent::ActorPropertySync(_)
-            | WorldEvent::Ui(_)
             | WorldEvent::BlockCrack(_)
             | WorldEvent::Equipment(_)
             | WorldEvent::ArmorEquipment(_)
             | WorldEvent::Inventory(_)
             | WorldEvent::ItemActor(_)
-            | WorldEvent::ItemCooldown(_)
             | WorldEvent::Particle(_)
             | WorldEvent::PrimitiveShapes(_)) => self.ignore(&event),
+            WorldEvent::Ui(event) => self.ignore(&event),
         }
         let actor = self.authority.local_player_runtime_id();
         for control in self.authority.take_committed_controls() {
-            if self
-                .lifecycle
-                .consume(&control, actor, self.elapsed, &mut self.motion)
-            {
+            if self.lifecycle.consume(
+                &control,
+                actor,
+                self.elapsed,
+                &mut self.motion,
+                &mut self.interactions.item_use,
+            ) {
                 continue;
             }
             self.motion.apply(
                 control,
                 &collision_world(&self.authority, physics),
+                &mut self.items.player.facts,
                 self.authority.current_dimension(),
                 self.lifecycle.transferring(),
             );
@@ -439,12 +550,16 @@ impl Terrain {
         self.authority
             .apply_ordered_event(event, Some(self.motion.sequence))
             .expect("ordered control event");
-        self.discard_presentation();
+        self.settle_committed();
     }
 
-    /// Drops committed output that only a renderer or mixer would consume.
-    fn discard_presentation(&mut self) {
-        self.authority.take_committed_ui();
+    /// Keeps the player facts in committed output and drops what a renderer or mixer would
+    /// consume.
+    fn settle_committed(&mut self) {
+        let session = self.motion.ticker.session_generation();
+        for event in self.authority.take_committed_ui() {
+            self.items.commit(session, event);
+        }
         self.authority.take_committed_particles();
         self.authority.take_committed_audio();
         self.authority.take_committed_camera();
@@ -473,12 +588,77 @@ impl Terrain {
                 .identity(),
             withhold_input,
         });
-        let world = collision_world(&self.authority, physics);
-        self.motion.step(&world, &self.authority, net, hold)?;
+        ensure!(
+            self.motion.ticker.physics_is_authorized(),
+            "lost physics authority"
+        );
+        if self.motion.ticker.can_advance_physics_frame() {
+            self.simulate(physics, net, hold)?;
+        } else {
+            self.motion.flush(
+                net,
+                &self.authority,
+                &self.items.player,
+                &mut self.interactions.item_use,
+            )?;
+        }
         // Actor colliders follow the interpolated pose, one tick behind local movement.
         self.authority.advance_actor_interpolation_ticks(1);
-        self.discard_presentation();
+        self.settle_committed();
         self.dispatch(|packet| net.send_movement_packet(packet))
+    }
+
+    /// Runs one tick's input, movement and interactions; `hold` freezes the player instead.
+    fn simulate(
+        &mut self,
+        physics: &PhysicsCollisionRegistries,
+        net: &NetworkHandle<usize>,
+        hold: Option<PhysicsFrameHold>,
+    ) -> Result<()> {
+        let interactions = &mut self.interactions;
+        let actions = self.motion.controls.frame(&mut self.motion.rotation)?;
+        let frozen = hold.is_some();
+        if frozen {
+            interactions.suspend();
+            self.motion.controls.take_drops();
+        }
+        let mut scene = Scene {
+            world: &mut self.authority,
+            collisions: physics,
+            items: &mut self.items,
+            motion: &mut self.motion,
+            net,
+            actions: &actions,
+            now: self.elapsed,
+        };
+        if !frozen {
+            interactions.before_movement(&mut scene)?;
+        }
+        scene.motion.advance(
+            &actions,
+            &collision_world(scene.world, physics),
+            scene.world,
+            &scene.items.player,
+            &interactions.item_use,
+            hold,
+        )?;
+        if !frozen {
+            interactions.attack(&mut scene)?;
+        }
+        scene.motion.flush(
+            net,
+            scene.world,
+            &scene.items.player,
+            &mut interactions.item_use,
+        )?;
+        if !frozen {
+            interactions.use_item(&mut scene);
+        }
+        interactions.finish(scene.motion);
+        scene
+            .motion
+            .sync_prediction(scene.world, &scene.items.player, net);
+        Ok(())
     }
 }
 

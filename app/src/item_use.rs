@@ -4,11 +4,9 @@
 //! Follows vanilla's build action, air use, release and use completion; projectiles,
 //! food effects and ammunition stay server-owned.
 
-use client_interaction::item_use::{
-    ItemUseRuntime,
-    selection::{
-        loading_projectile, needs_met, selected_air_use_with_projectile, selected_riptide_use,
-    },
+use client_interaction::item_use::ItemUseRuntime;
+use gameplay::item_use::selection::{
+    loading_projectile, needs_met, selected_air_use_with_projectile, selected_riptide_use,
 };
 
 use crate::runtime::network::resource_packs::PackApplication;

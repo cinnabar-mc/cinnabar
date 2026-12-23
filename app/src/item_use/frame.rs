@@ -41,8 +41,8 @@ pub(super) fn observe(
     let now_millis = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let air_use = selected_air_use_with_projectile(
         player_runtime,
-        stream,
-        runtime.selected_projectile(player_runtime, &context.ui),
+        stream.authority(),
+        runtime.selected_projectile(player_runtime),
     );
     let creative = player_runtime.facts.player_game_mode() == Some(PlayerGameMode::Creative);
     let inventory_revision = player_runtime.selected_hotbar_slot().and_then(|slot| {
@@ -96,7 +96,7 @@ pub(super) fn observe(
     let riptide_at = |position| {
         selected_riptide_use(
             player_runtime,
-            stream,
+            stream.authority(),
             context
                 .physics
                 .as_deref()
@@ -159,7 +159,7 @@ pub(super) fn observe(
         air_use,
         ready: match air_use {
             Some(AirUse::Hold { needs, .. }) => {
-                creative || needs_met(player_runtime, stream, &context.ui, needs)
+                creative || needs_met(player_runtime, stream.authority(), needs)
             }
             Some(AirUse::GlideRocket) => context.physics.as_deref().is_some_and(|physics| {
                 physics.is_active() && physics.mode() == sim::MovementMode::Gliding
@@ -168,7 +168,7 @@ pub(super) fn observe(
         },
         creative,
         inventory_revision,
-        charge_projectile: loading_projectile(player_runtime, stream, &context.ui, creative),
+        charge_projectile: loading_projectile(player_runtime, stream.authority(), creative),
         press_consumed: before_flush
             || press_pending
             || attack_holds_off(&context.melee, now_millis, runtime.pulse_pending())

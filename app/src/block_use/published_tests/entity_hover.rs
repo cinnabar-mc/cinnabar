@@ -156,7 +156,7 @@ fn entity_hover_transport_resume_preserves_block_occlusion() {
                     player.inventory.queue_local_hotbar_selection(1, game_mode);
                     assert_eq!(player.inventory.pending_hotbar_selection(), Some(1));
                 }
-                assert!(client_interaction::mining::hand_interaction_selection(&player).is_none());
+                assert!(gameplay::mining::hand_interaction_selection(&player).is_none());
             }
             let mut app = interaction_app(world);
             ticks(app.world_mut(), 102, 103);
@@ -172,7 +172,7 @@ fn entity_hover_transport_resume_preserves_block_occlusion() {
                 .run_system_cached(crate::hotbar::flush_hotbar_selection)
                 .unwrap();
             assert!(
-                client_interaction::mining::hand_interaction_selection(
+                gameplay::mining::hand_interaction_selection(
                     app.world().resource::<client_state::PlayerRuntime>()
                 )
                 .is_some()

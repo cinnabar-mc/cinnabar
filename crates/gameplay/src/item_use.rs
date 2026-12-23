@@ -10,6 +10,7 @@ mod admission;
 pub mod classify;
 mod crossbow;
 mod progress;
+pub mod selection;
 mod server_flag;
 mod use_on;
 pub use admission::step_and_send;

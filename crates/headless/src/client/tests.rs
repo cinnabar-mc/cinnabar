@@ -1,6 +1,12 @@
 use super::*;
 use crate::core_process::tests::{LEAVING, requests, stand_in};
+use crate::interact::tests::Rig;
+use crate::items::tests::holding;
+use crate::messages::tests::text;
+use crate::waits::Waits;
 use client_session::{NetworkControlEvent, NetworkHandle};
+use developer_control::{protocol::Condition, server::Reply};
+use protocol::TextKind;
 
 /// A session in a loaded world that the server has just sent to `host`.
 fn transferring_to(host: &str) -> Result<Session> {
@@ -88,5 +94,87 @@ fn refused_transfers_end_the_session_without_a_join() -> Result<()> {
         assert!(client.session().is_none());
         assert_eq!(client.core.id(), None);
     }
+    Ok(())
+}
+
+/// A wait gives up on client ticks, never on elapsed time, and ends with its session.
+#[test]
+fn waits_are_bounded_by_ticks_and_end_with_the_session() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut client = Client::new(root.path().to_owned(), stand_in)?;
+    client.session = Some(transferring_to("localhost")?);
+    let mut waits = Waits::default();
+    let wait = |client: &Client, waits: &mut Waits, max_ticks| {
+        let (reply, outcome) = Reply::channel();
+        let condition = Condition::Dimension { id: 9 };
+        waits.push(client, condition, None, Some(max_ticks), reply);
+        outcome
+    };
+    let short = wait(&client, &mut waits, 3);
+    let long = wait(&client, &mut waits, 100);
+    client.ticks += 2;
+    waits.poll(&client);
+    assert!(short.try_recv().is_err(), "still waiting");
+    client.ticks += 1;
+    waits.poll(&client);
+    let error = short.try_recv()?.unwrap_err();
+    assert!(error.contains("after 3 ticks"), "{error}");
+    client.fail("server closed".into());
+    waits.poll(&client);
+    assert_eq!(long.try_recv()?.unwrap_err(), "server closed");
+    Ok(())
+}
+
+/// Places the player of a playing session at `x`.
+fn place(session: &mut Session, x: f32) {
+    assert!(session.playing().is_some(), "waits ignore a loading world");
+    let motion = &mut session.terrain.as_mut().unwrap().motion;
+    motion
+        .physics
+        .apply_server_actor_position([x, 1.62, 0.5], None);
+}
+
+/// A wait that outlives a transfer must not measure from the old server's place or chat number.
+#[test]
+fn moved_and_chat_waits_restart_on_the_server_they_transfer_to() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut client = Client::new(root.path().to_owned(), stand_in)?;
+    client.transfers_left = MAX_TRANSFER_CHAIN_HOPS;
+    let hello = text(TextKind::System, "hello");
+    let playing = || anyhow::Ok(Rig::new(holding(1))?.terrain);
+    let mut old = transferring_to("localhost")?;
+    old.terrain = Some(playing()?);
+    place(&mut old, 100.5);
+    for _ in 0..3 {
+        old.messages.receive(&hello);
+    }
+    client.session = Some(old);
+    let mut waits = Waits::default();
+    let mut wait = |condition| {
+        let (reply, outcome) = Reply::channel();
+        waits.push(&client, condition, None, None, reply);
+        outcome
+    };
+    let moved = wait(Condition::Moved { distance: 8. });
+    let chat = wait(Condition::Chat {
+        matches: "hello".into(),
+        after: 3,
+    });
+    waits.poll(&client);
+
+    client.advance();
+    assert_eq!(client.generation(), 1);
+    let mut joined = Session::fixture(NetworkHandle::disconnected(), playing()?);
+    // Both places share one height, so the distance below is exact.
+    place(&mut joined, 0.5);
+    joined.messages.receive(&hello);
+    client.session = Some(joined);
+    waits.poll(&client);
+    assert_eq!(chat.try_recv()?.unwrap()["detail"]["message"], "hello");
+    assert!(moved.try_recv().is_err(), "only the server changed");
+
+    place(client.session.as_mut().unwrap(), 10.5);
+    waits.poll(&client);
+    assert_eq!(moved.try_recv()?.unwrap()["detail"]["moved"], 10.);
     Ok(())
 }

@@ -169,7 +169,12 @@ fn pick_player(
         stream,
         collisions.registry(stream.network_id_mode()),
         collisions.last_changed(),
-        crate::interaction_authority::pick_context(stream, collisions, Some(Spectator), None),
+        gameplay::interaction_authority::pick_context(
+            stream.authority(),
+            collisions,
+            Some(Spectator),
+            None,
+        ),
         &overlay_ids,
     );
     let vector = |v: Vec3| sim::Vec3::new(f64::from(v.x), f64::from(v.y), f64::from(v.z));

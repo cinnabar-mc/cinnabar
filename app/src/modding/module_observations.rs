@@ -86,7 +86,7 @@ pub(super) fn current_target(
         ),
         interaction,
     );
-    let selection = client_interaction::mining::hand_interaction_selection(player)?;
+    let selection = gameplay::mining::hand_interaction_selection(player)?;
     let observed = crate::interaction_authority::observe_block_ray(
         origin,
         ui,

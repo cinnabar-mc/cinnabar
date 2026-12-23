@@ -22,7 +22,7 @@ fn hide_selection(world: &mut World) {
         .as_ref()
         .unwrap();
     assert!(
-        client_interaction::item_use::selection::selected_riptide_use(player, stream, true)
+        gameplay::item_use::selection::selected_riptide_use(player, stream.authority(), true)
             .is_none()
     );
 }

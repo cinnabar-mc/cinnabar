@@ -198,7 +198,14 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
             Command::WaitFor {
                 condition,
                 timeout_ms,
+                max_ticks,
             } => {
+                if max_ticks.is_some() || condition.renderer_free_only() {
+                    reply.send(Err(
+                        "only the renderer-free client evaluates this wait".into()
+                    ));
+                    continue;
+                }
                 state::wait(world, condition, timeout_ms, reply);
                 continue;
             }

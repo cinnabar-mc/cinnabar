@@ -19,15 +19,103 @@ replaced only if it stops answering. It inherits `GOMAXPROCS` and `GOMEMLIMIT`.
 Connect with a numeric loopback address and port. Wait for `state` to report
 `in_world`, a positive `tick` and a server position before sending input.
 
-The client runs terrain and movement simulation in any dimension, accepts look and
-movement bindings, sends chat, selects hotbar slots and supports personal
-inventory open, click and close. The inventory snapshot reports a zero-based
-`selected_hotbar_slot`. State separates the last authoritative `server_position`
-from predicted feet and eye positions. Its `chat` list holds up to 16 recent
-messages or command message IDs, truncated to 1,024 characters each.
-`ignored_events` counts, by event name, everything received that the client does
-not simulate, such as `Abilities`, `ActorLink` or `ServerPolicy`. Check it before
-trusting a scenario that depends on one of them.
+## Commands
+
+These are developer-control commands, named as for the graphical client. Any other command fails.
+
+| Command | What it does here |
+| --- | --- |
+| `input` | Holds, releases or taps controls, turns the view and selects a hotbar slot |
+| `chat` | Sends a chat line, or a command with a leading `/` |
+| `inventory_open`, `inventory_close` | Opens the personal inventory; closes it or the open container |
+| `inventory_click` | Clicks a cell; `shift` quick-moves, or crafts everything from `crafting_output` |
+| `inventory`, `state` | Report snapshots |
+| `wait_for` | Answers once a condition holds, checked after every tick |
+| `connect`, `disconnect`, `quit` | Manage the session and process |
+
+`input` takes `key.forward`, `key.back`, `key.left`, `key.right`, `key.jump`, `key.sneak`,
+`key.sprint`, `key.attack` (or `MouseLeft`), `key.use` (or `MouseRight`), and `key.drop` in `press`
+only. Press `ControlLeft` with `key.drop` to throw the whole stack. `move`, `jump`, `sneak`,
+`sprint` and `look` work as they do in the graphical client. Send `hotbar` on its own.
+
+There are no commands for flying, gliding or swimming. The player starts them as a real one does,
+using the same movement rules, game mode, abilities, hunger and equipment as the graphical client:
+
+- **Fly:** tap `key.jump` twice within a few ticks, where the server or game mode allows flight.
+- **Glide:** tap `key.jump` while falling with a usable elytra.
+- **Swim:** hold `key.sprint` and `key.forward` under water.
+
+### Attack and use
+
+Presses aim along the view of the tick before, so turn first and press at least one tick later.
+`state.target` shows what the next press would hit. Holding `key.attack` mines. A use press
+interacts with an actor or block, places a block, or uses the held item in the air. Hold it to eat
+or draw, and release it to let go.
+
+Buckets, bottles, seeds, brushes, doors and beds used on a block are not sent, because their result
+is not predicted here. Each attempt is counted in `state.unsupported_uses`. Also not covered:
+
+- Repeating a placement while use is held.
+- Piercing weapons' own attack, and attack timers from item components.
+- Riptide in rain. Water works.
+- Knowing which mobs offer an interaction, so a press on any mob never also uses the held item.
+- Riding. Mounts stay out of movement.
+- Answering forms, and stations beyond moving items in and out of their cells.
+
+### Waiting
+
+`wait_for` counts client ticks, never elapsed time. `max_ticks` sets the limit; `timeout_ms` is
+converted to the ticks it spans, and the default is 2,400. A wait survives a server transfer and
+fails when the session ends. The reply holds `met`, `ticks` and a `detail` value.
+
+The graphical client accepts only `in_world`, `chunks_loaded`, `screen`, `entity` and the two
+`inventory_` conditions, and refuses `max_ticks`.
+
+| Condition | Holds when |
+| --- | --- |
+| `in_world` | The first input was sent |
+| `{"ticks":{"count":20}}` | That many ticks have run |
+| `{"grounded":{"value":true}}` | The last tick ended on the ground, or off it for `false` |
+| `{"moved":{"distance":3}}` | The feet are that far from where the wait began |
+| `{"chunks_loaded":{"radius":2}}` | Every column in that square has arrived |
+| `{"dimension":{"id":1}}` | The player is there with no transfer in progress |
+| `{"health":{"min":1,"max":20}}` | Health is known and within either bound |
+| `{"item":{"matches":"stone","count":3}}` | The player's own slots hold that many |
+| `{"chat":{"matches":"hi","after":4}}` | A retained message numbered above `after` matches |
+| `{"form":{"matches":"Kits"}}` | The latest form's title or JSON matches |
+| `{"entity":{"matches":"cow","radius":8}}` | Such an actor is near |
+| `{"screen":{"name":"Inventory"}}` | That screen is on top |
+| `inventory_ready`, `inventory_settled` | Clicks are accepted; no request is unanswered |
+
+Read `state.chat_received` before an action and pass it as `after` to match only its reply.
+
+### State
+
+Fields share the graphical client's names where both report them.
+
+- **Player:** `feet`, `eye`, `rotation`, `server_position`, `grounded`, `health`, `hunger`,
+  `game_mode`, `immobile`, and `player_motion` with `mode`, `velocity`, `on_ground`, `in_water`,
+  `fall_distance`, `sneaking`, `sprinting`, `flying`, `item_use` and `mining`. `server_position` is
+  the last authoritative one; `feet` and `eye` are predicted.
+- **World:** `dimension`, `dimension_transfer`, `respawn_input_held`, `chunks.loaded_columns`,
+  `actor_count`, the 32 nearest `actors`, and `target`.
+- **Items:** `held_item`, and `inventory` with `open`, `screen`, `window`, `ready`,
+  `selected_hotbar_slot` (zero-based), `cursor`, `inventory`, `armor`, `offhand`, `crafting`,
+  `container` and `pending_requests`.
+- **Text:** `chat` holds 16 messages or command message IDs of up to 1,024 characters, and
+  `chat_received` counts them all. `hud` holds the last `title`, `subtitle`, `action_bar`, `popup`
+  and `tip`, which stay until replaced or cleared. `form` is the last form received.
+- **Coverage:** `ignored_events` counts, by event name, everything received that the client does
+  not simulate, such as `ActorLink` or `ServerPolicy`. `unsupported_uses` counts uses it did not
+  send. `protocol` counts inputs sent, pending and dropped. Check these before trusting a scenario
+  that depends on one of them.
+
+### Verification status
+
+Unit tests cover the packets each action queues. Attack, mining, use and container handling have not
+been run against a live Dragonfly, BDS, Geyser or Lunar server, or compared with retail Bedrock.
+
+## Behavior
 
 Movement uses the graphical client's collision rules: columns that have not
 arrived are solid barriers and solid actors collide. Block IDs outside the pinned

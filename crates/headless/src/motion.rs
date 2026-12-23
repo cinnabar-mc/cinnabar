@@ -1,13 +1,18 @@
 use crate::controls::Controls;
 use anyhow::{Result, ensure};
 use client_session::{NetworkHandle, PacketSendError};
-use gameplay::movement::{
-    LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
-    LocomotionState, MovementSendError, MovementTicker, PhysicsAuthorityGate, PhysicsFrameHold,
-    PhysicsFrameInput, PhysicsTickEvidenceContext, bootstrap::StartGamePhysics,
-    flush_player_auth_inputs_guarded, send_movement_prediction_sync_for_actor,
+use client_world::{CommittedControlEvent, LocalPlayerFacts, WorldAuthority};
+use gameplay::{
+    item_use::{ItemUseRuntime, selection::progress_animation},
+    movement::{
+        LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
+        LocomotionState, MovementSendError, MovementTicker, PhysicsAuthorityGate, PhysicsFrameHold,
+        PhysicsFrameInput, PhysicsTickEvidenceContext, bootstrap::StartGamePhysics,
+        flush_player_auth_inputs_guarded, local_facts, send_movement_prediction_sync_for_actor,
+    },
 };
-use semantic_input::Action;
+use player_state::PlayerState;
+use semantic_input::{Action, ActionSnapshot};
 use simulation_clock::TICK_DURATION;
 use std::time::Duration;
 
@@ -21,7 +26,6 @@ pub struct Motion {
     pub controls: Controls,
     speed: LocalMovementSpeedAuthority,
     time: Duration,
-    modifiers: client_world::MovementModifiers,
 }
 
 impl Motion {
@@ -54,31 +58,43 @@ impl Motion {
             controls: Default::default(),
             speed,
             time: Duration::ZERO,
-            modifiers: Default::default(),
         })
     }
+
+    /// Applies one committed control to the player's facts and movement.
     pub fn apply(
         &mut self,
-        control: client_world::CommittedControlEvent,
+        control: CommittedControlEvent,
         world: &sim::PaletteWorld<'_>,
+        facts: &mut LocalPlayerFacts,
         dimension: i32,
         dimension_transfer_active: bool,
     ) {
-        use client_world::CommittedControlEvent;
+        let session = self.ticker.session_generation();
         match control {
             CommittedControlEvent::MovePlayer { movement, .. } => {
                 self.rotation = [movement.pitch, movement.yaw]
             }
             CommittedControlEvent::LocalMovementFlags {
-                replacement: true, ..
-            } => self.modifiers = Default::default(),
+                flags, replacement, ..
+            } => {
+                if replacement {
+                    facts.clear_actor_movement_authority(session);
+                }
+                facts.apply_local_movement_flags(session, flags);
+            }
             CommittedControlEvent::LocalMovementSpeed { modifiers, .. } => {
-                self.modifiers.merge(modifiers);
+                facts.apply_movement_modifiers(session, modifiers);
+            }
+            CommittedControlEvent::ClientInputLocks { locks, .. } => {
+                facts.apply_input_locks(session, locks);
+                self.physics.revoke_input_requests(locks);
+                self.locomotion.revoke_input_requests(locks);
             }
             _ => {}
         }
         gameplay::committed_control::CommittedGameplayState {
-            session_generation: self.ticker.session_generation(),
+            session_generation: session,
             movement: &mut self.ticker,
             physics: &mut self.physics,
             effects: &mut self.effects,
@@ -89,23 +105,16 @@ impl Motion {
         .apply(control, world, |_| {});
     }
 
-    /// Runs and sends one movement tick; `hold` freezes the player instead of simulating.
-    pub fn step(
+    /// Simulates one tick of `actions`; `hold` freezes the player instead.
+    pub fn advance(
         &mut self,
+        actions: &ActionSnapshot,
         world: &sim::PaletteWorld<'_>,
-        authority: &client_world::WorldAuthority,
-        net: &NetworkHandle<usize>,
+        authority: &WorldAuthority,
+        player: &PlayerState,
+        item_use: &ItemUseRuntime,
         hold: Option<PhysicsFrameHold>,
     ) -> Result<()> {
-        let dimension = authority.current_dimension();
-        ensure!(
-            self.ticker.physics_is_authorized(),
-            "lost physics authority"
-        );
-        if !self.ticker.can_advance_physics_frame() {
-            return self.flush(net, dimension);
-        }
-        let actions = self.controls.frame(&mut self.rotation)?;
         let [pitch, yaw] = self.rotation;
         let v = sim::view_direction(pitch, yaw);
         self.time += TICK_DURATION;
@@ -133,16 +142,8 @@ impl Motion {
             toggle_sprint: false,
             always_sprint: false,
             toggle_sneak: false,
-            facts: gameplay::movement::local_facts::LocalMovementFacts {
-                vertical_physics: sim::VerticalPhysics {
-                    air_drag_modifier: self.modifiers.air_drag.map(f64::from),
-                    friction_modifier: self.modifiers.friction.map(f64::from),
-                    bounciness: self.modifiers.bounciness.map(f64::from),
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            item_use_modifier: None,
+            facts: local_facts::read(Some(player), authority, item_use.is_using()),
+            item_use_modifier: item_use.movement_modifier(),
             hold,
         };
         ensure!(
@@ -156,23 +157,39 @@ impl Motion {
             ),
             "lost physics authority"
         );
-        self.flush(net, dimension)?;
+        Ok(())
+    }
+
+    /// Sends the prediction sync due after a simulated tick.
+    pub fn sync_prediction(
+        &mut self,
+        authority: &WorldAuthority,
+        player: &PlayerState,
+        net: &NetworkHandle<usize>,
+    ) {
         let using_item = self.physics.live_using_item();
         send_movement_prediction_sync_for_actor(
             &mut self.physics,
             || Some((authority.local_actor()?, authority.local_player_unique_id())),
-            self.modifiers.air_drag,
+            player.facts.movement_modifiers().air_drag,
             self.speed.reported_current(),
             Some(using_item),
             |packet| net.send_movement_packet(packet).is_ok(),
         );
-        Ok(())
     }
-    fn flush(&mut self, net: &NetworkHandle<usize>, dimension: i32) -> Result<()> {
+
+    /// Sends the oldest unsent input, after any eating progress due on its tick.
+    pub fn flush(
+        &mut self,
+        net: &NetworkHandle<usize>,
+        authority: &WorldAuthority,
+        player: &PlayerState,
+        item_use: &mut ItemUseRuntime,
+    ) -> Result<()> {
         let context = PhysicsTickEvidenceContext {
             fifo_sequence: self.sequence,
             pose_generation: self.ticker.session_generation(),
-            dimension,
+            dimension: authority.current_dimension(),
             perspective: Default::default(),
             camera_blocked: false,
             camera_fallback: false,
@@ -183,11 +200,24 @@ impl Motion {
             outbox_drops: self.ticker.dropped_tick_count(),
             free_camera_packet_count: self.ticker.sent_free_camera_packet_count(),
         };
+        let using = gameplay::mining::verified_selection(player);
+        let animation = using
+            .as_ref()
+            .and_then(|using| progress_animation(player, authority, using));
         match flush_player_auth_inputs_guarded(
             &mut self.ticker,
             1,
             Some(context),
-            |identity, packet, guard, _| net.send_physics_packet(identity, packet, guard),
+            |identity, packet, guard, _| {
+                item_use.send_progress_tick(
+                    identity.tick.get(),
+                    authority.local_player_runtime_id(),
+                    using.as_ref(),
+                    animation,
+                    |packet| net.send_inventory_packet(packet),
+                )?;
+                net.send_physics_packet(identity, packet, guard)
+            },
         ) {
             Ok(_) | Err(MovementSendError::Transport(PacketSendError::Full(_))) => {}
             Err(error) => anyhow::bail!("{error:?}"),

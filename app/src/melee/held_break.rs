@@ -1,7 +1,7 @@
 //! Held mining that finishes its block before the frame's movement tick.
 
 use super::{MeleeContext, MeleeTarget, selected_attack_timing};
-use crate::survival_mining::{DestroyObservation, DestroyPick, observe_destroy_target};
+use crate::survival_mining::{DestroyPick, observe_destroy_target};
 use bevy::prelude::{Res, ResMut, Vec3};
 use client_interaction::{
     item_use::ItemUseRuntime,
@@ -9,7 +9,9 @@ use client_interaction::{
     movement::{LocomotionState, MovementTicker},
     survival_mining::SurvivalMiningRuntime,
 };
-use gameplay::survival_mining::{BlockBreakingAuthority, DestroyTarget};
+use gameplay::survival_mining::{
+    BlockBreakingAuthority, DestroyTarget, target::DestroyObservation,
+};
 use semantic_input::Action;
 
 /// The held Attack and what a mod directs it at.
@@ -45,8 +47,11 @@ impl HeldMining {
         let attack = active
             && !item_use.vetoes_build_action(
                 player,
-                &context.ui,
-                context.client_world.stream.as_ref(),
+                context
+                    .client_world
+                    .stream
+                    .as_ref()
+                    .map(|stream| stream.authority()),
             )
             && (button || request.is_some_and(|request| request.block_mining));
         let requested = request

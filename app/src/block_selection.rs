@@ -115,8 +115,8 @@ fn target(
         stream,
         context.collisions.registry(stream.network_id_mode()),
         context.collisions.last_changed(),
-        crate::interaction_authority::pick_context(
-            stream,
+        gameplay::interaction_authority::pick_context(
+            stream.authority(),
             &context.collisions,
             player_runtime.facts.player_game_mode(),
             player_runtime

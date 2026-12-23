@@ -72,9 +72,9 @@ pub(crate) fn retain_block_use_pick(
     } else {
         survival_reach(mode)
     };
-    let selection = client_interaction::mining::verified_selection(&player);
-    let mut pick_context = crate::interaction_authority::pick_context(
-        stream,
+    let selection = gameplay::mining::verified_selection(&player);
+    let mut pick_context = gameplay::interaction_authority::pick_context(
+        stream.authority(),
         &context.collisions,
         game_mode,
         selection

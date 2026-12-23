@@ -411,7 +411,7 @@ mod tests {
 
         assert_eq!(sends, 1);
         assert_eq!(player_runtime.inventory.pending_hotbar_selection(), None);
-        let hand = client_interaction::mining::hand_interaction_selection(&player_runtime)
+        let hand = gameplay::mining::hand_interaction_selection(&player_runtime)
             .expect("the admitted selection releases bare-hand actions");
         assert_eq!(hand.slot, 2);
         assert_eq!(hand.item.network_id(), 0);

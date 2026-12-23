@@ -316,14 +316,14 @@ pub(crate) fn send_player_auth_inputs(
         return;
     }
     let session = movement.interaction_authority_identity().0;
-    let use_selection = client_interaction::mining::verified_selection(&player_runtime);
+    let use_selection = gameplay::mining::verified_selection(&player_runtime);
     let use_animation = use_selection
         .as_ref()
         .zip(client_world.stream.as_ref())
         .and_then(|(selected, stream)| {
-            client_interaction::item_use::selection::progress_animation(
+            gameplay::item_use::selection::progress_animation(
                 &player_runtime,
-                stream,
+                stream.authority(),
                 selected,
             )
         });

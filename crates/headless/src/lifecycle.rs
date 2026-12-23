@@ -4,7 +4,7 @@ use crate::motion::Motion;
 use anyhow::Result;
 use client_session::{NetworkHandle, PacketSendError};
 use client_world::{CommittedControlEvent, DimensionTransfer};
-use gameplay::respawn::RespawnLifecycle;
+use gameplay::{item_use::ItemUseRuntime, respawn::RespawnLifecycle};
 use protocol::ChangeDimensionEvent;
 use std::time::Duration;
 
@@ -43,6 +43,7 @@ impl Lifecycle {
         actor: u64,
         now: Duration,
         motion: &mut Motion,
+        item_use: &mut ItemUseRuntime,
     ) -> bool {
         let session = motion.ticker.session_generation();
         if let CommittedControlEvent::DimensionChangeAck {
@@ -58,7 +59,7 @@ impl Lifecycle {
             actor,
             &mut motion.ticker,
             &mut motion.physics,
-            None,
+            Some(item_use),
         );
         match control {
             // There is no death screen to click, so the request follows at once.
