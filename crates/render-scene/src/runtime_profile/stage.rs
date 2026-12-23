@@ -76,6 +76,10 @@ pub enum RuntimeStage {
     /// First-person hand and item readiness, inside `ActorPublication`.
     ActorHandReadiness,
     UiPublication,
+    /// Building the UI frame or repeating the last one, inside `UiPublication`.
+    UiFrameBuild,
+    /// Placing name tags and rasterizing new ones, inside `UiPublication`.
+    UiNametags,
     UiPreparation,
     Particles,
     Audio,
@@ -223,6 +227,8 @@ impl RuntimeStage {
         Self::ActorInputs,
         Self::ActorHandReadiness,
         Self::UiPublication,
+        Self::UiFrameBuild,
+        Self::UiNametags,
         Self::UiPreparation,
         Self::Particles,
         Self::Audio,
@@ -426,6 +432,8 @@ impl RuntimeStage {
             Self::ActorInputs => "actor_inputs",
             Self::ActorHandReadiness => "actor_hand_readiness",
             Self::UiPublication => "ui_publication",
+            Self::UiFrameBuild => "ui_frame_build",
+            Self::UiNametags => "ui_nametags",
             Self::UiPreparation => "ui_preparation",
             Self::Particles => "particles",
             Self::Audio => "audio",

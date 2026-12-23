@@ -653,7 +653,7 @@ enum Redrawn {
 }
 
 /// Draws `nodes` by emitting only nodes that differ from the last frame's, when the frame keeps
-/// the last frame's tree shape and viewport; `None` asks for a full build.
+/// the last frame's viewport and lists its nodes in draw order; `None` asks for a full build.
 fn redraw_changed(
     last: Option<&mut BuiltFrame>,
     (previous, buffers): (

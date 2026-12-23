@@ -141,6 +141,7 @@ impl RuntimeStage {
             | Self::ActorLayers
             | Self::ActorEffects => (Main, NestedUnder(Self::ActorPreparation)),
             Self::ActorPoseSampling => (Main, NestedUnder(Self::ActorBodySampling)),
+            Self::UiFrameBuild | Self::UiNametags => (Main, NestedUnder(Self::UiPublication)),
             Self::ActorGeometrySetup | Self::ActorArtworkSetup | Self::ActorEquipmentSetup => {
                 (Main, NestedUnder(Self::ActorSessionSetup))
             }

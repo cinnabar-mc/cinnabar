@@ -17,6 +17,19 @@ pub(super) const MILLIS_PER_SERVER_TICK: u64 = simulation_clock::TICK_DURATION.a
 /// approximation pending the native comparison gallery.
 const MOUNT_JUMP_CHARGE_FULL_MILLIS: u64 = 500;
 
+/// The local player's displayed values: see [`UiRuntime::local_display`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalDisplay {
+    stats: [Option<BoundedStat>; 4],
+    experience: Option<ui::HudExperience>,
+    gameplay: super::gameplay_hud::LocalValues,
+    alive: Option<bool>,
+    health_available: bool,
+    respawn_ready: bool,
+    hurt_pending: bool,
+    tick_anchor: Option<(u64, u64)>,
+}
+
 impl UiRuntime {
     pub fn set_hardcore(&mut self, hardcore: bool) {
         self.session.gameplay_hud.set_hardcore(hardcore);
@@ -164,23 +177,31 @@ impl UiRuntime {
     }
 
     /// Projects actor health and damage; life transitions stay in committed packet order.
-    /// Returns whether anything changed.
+    /// Returns whether anything the heart row draws changed. The damage countdown moves on every
+    /// tick after a hit, but only its flash and the health before it draw.
     pub fn publish_local_actor_health(
         &mut self,
         actor: Option<&client_world::ActorSnapshot>,
     ) -> bool {
-        let before = (
-            self.session.local_actor_damage,
+        let before = self.drawn_health();
+        self.project_local_actor_health(actor);
+        before != self.drawn_health()
+    }
+
+    /// The health before the flashing damage, whether health is known, and the health.
+    fn drawn_health(&self) -> (Option<f32>, bool, Option<BoundedStat>) {
+        (
+            self.flashing_damage().map(|damage| damage.previous_health),
             self.session.local_player_health_available,
             self.session.hud.health(),
-        );
-        self.project_local_actor_health(actor);
-        before
-            != (
-                self.session.local_actor_damage,
-                self.session.local_player_health_available,
-                self.session.hud.health(),
-            )
+        )
+    }
+
+    /// The local actor's damage while the heart row flashes it.
+    pub(super) fn flashing_damage(&self) -> Option<client_world::ActorDamageState> {
+        self.session
+            .local_actor_damage
+            .filter(|damage| damage.flash_active())
     }
 
     /// Writes the projection [`Self::publish_local_actor_health`] compares.
@@ -297,6 +318,28 @@ impl UiRuntime {
             );
         }
         applied
+    }
+
+    /// What applying local attributes and metadata can change that a UI frame may draw. Servers
+    /// resend both with only movement values or actor flags in them, and a caller that finds this
+    /// unchanged leaves the UI unmarked.
+    pub fn local_display(&self) -> LocalDisplay {
+        let session = &self.session;
+        LocalDisplay {
+            stats: [
+                session.hud.health(),
+                session.hud.hunger(),
+                session.hud.air(),
+                session.hud.absorption(),
+            ],
+            experience: session.hud.experience(),
+            gameplay: session.gameplay_hud.local_values(),
+            alive: session.last_known_local_player_alive,
+            health_available: session.local_player_health_available,
+            respawn_ready: session.local_player_respawn_ready,
+            hurt_pending: session.hurt_pending,
+            tick_anchor: session.presentation_tick_anchor,
+        }
     }
 
     pub fn apply_local_attributes(

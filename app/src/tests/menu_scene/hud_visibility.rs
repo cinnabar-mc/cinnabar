@@ -162,6 +162,57 @@ fn assert_published(world: &mut World, hands: bool, names: bool) {
     );
 }
 
+/// Applies the world rule that shows the position line, as the server's game rules do.
+fn show_coordinates(world: &mut World, shown: bool) {
+    world
+        .resource_mut::<UiRuntimeResource>()
+        .apply_hud_rules(protocol::HudRules {
+            show_coordinates: Some(shown),
+            ..Default::default()
+        });
+}
+
+/// Every block walked moves the position line, which must not rebuild a HUD that hides it.
+#[test]
+fn walking_rebuilds_the_hud_only_while_it_shows_coordinates() {
+    use crate::ui_runtime::presentation::publish_ui_runtime;
+    let mut world = fixture_world();
+    super::fight_input::enter_fight(&mut world);
+    let perspective = world.resource::<CameraSettingsAuthority>().perspective();
+    let walk = |world: &mut World, block: u8| {
+        let feet = Vec3::new(f32::from(block) + 0.5, 64.0, 0.5);
+        let eye = feet + Vec3::Y * protocol::PLAYER_NETWORK_OFFSET;
+        world
+            .resource_mut::<LocalPlayerFrameCarrier>()
+            .publish(LocalPlayerFrameSample {
+                session_generation: SessionGeneration::new(1),
+                actor_session_id: 1,
+                fifo_sequence: FifoSequence::new(1),
+                physics_tick: PhysicsTick::new(1),
+                perspective,
+                world_collision_identity: sim::CollisionQuery::synthetic(()).identity,
+                pose: Transform::from_translation(eye),
+                eye,
+                feet,
+                rotation: Quat::IDENTITY,
+            })
+            .unwrap();
+        let built = world.resource::<UiPresentationResource>().frames_built();
+        world.run_system_cached(prepare_ui_runtime).unwrap();
+        world.run_system_cached(publish_ui_runtime).unwrap();
+        world.increment_change_tick();
+        world.resource::<UiPresentationResource>().frames_built() != built
+    };
+    test_time::eventually("a standing player's HUD repeats", || !walk(&mut world, 0));
+    for block in 1..5 {
+        assert!(!walk(&mut world, block), "block {block}");
+    }
+    show_coordinates(&mut world, true);
+    for block in 5..8 {
+        assert!(walk(&mut world, block), "block {block} with coordinates");
+    }
+}
+
 #[test]
 fn hud_coordinates_floor_player_feet_independently_of_camera_pose() {
     let mut world = fixture_world();
@@ -198,15 +249,18 @@ fn hud_coordinates_floor_player_feet_independently_of_camera_pose() {
                 rotation,
             })
             .unwrap();
-        world.run_system_cached(prepare_ui_runtime).unwrap();
-        assert_eq!(
-            world
-                .resource::<UiPresentationResource>()
-                .hud_frame()
-                .player_block,
-            Some([-17, 47, 2]),
-            "HUD coordinates must follow floored feet in {perspective:?}"
-        );
+        for (shown, block) in [(false, None), (true, Some([-17, 47, 2]))] {
+            show_coordinates(&mut world, shown);
+            world.run_system_cached(prepare_ui_runtime).unwrap();
+            assert_eq!(
+                world
+                    .resource::<UiPresentationResource>()
+                    .hud_frame()
+                    .player_block,
+                block,
+                "HUD coordinates must follow floored feet in {perspective:?} while shown"
+            );
+        }
         world
             .resource_mut::<CameraSettingsAuthority>()
             .cycle_perspective();

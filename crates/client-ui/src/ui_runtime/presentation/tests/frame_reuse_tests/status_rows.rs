@@ -80,9 +80,10 @@ fn a_timed_effect_builds_through_its_blink_then_repeats() {
     assert_eq!(built(&mut harness, expires + 10), expected);
 }
 
-/// Hunger shakes on renderer updates rather than game ticks, so every frame builds.
+/// Hunger shakes on renderer updates rather than game ticks: at full food one update in 61 moves
+/// the row and the next settles it, and repeated frames must keep the count going between them.
 #[test]
-fn an_empty_saturation_builds_every_frame_until_restored() {
+fn an_empty_saturation_builds_only_the_frames_its_row_moves_on() {
     let mut harness = settled(PlayerGameMode::Survival, 20);
     let saturate = |harness: &mut Harness, saturation: f32| {
         harness.change(|_, runtime| {
@@ -92,10 +93,43 @@ fn an_empty_saturation_builds_every_frame_until_restored() {
         assert!(harness.frame());
     };
     saturate(&mut harness, 0.0);
-    for _ in 0..20 {
-        harness.now += 5;
-        assert!(harness.frame(), "at {} ms", harness.now);
-    }
+    let shakes = 3;
+    let built = (0..shakes * 61)
+        .filter(|_| {
+            harness.now += 5;
+            harness.frame()
+        })
+        .count();
+    assert_eq!(built, 2 * shakes, "each shake and each settling builds");
     saturate(&mut harness, 5.0);
     assert_eq!(built(&mut harness, 20), [false; 20]);
+}
+
+/// The app writes the ambient brightness without marking anything changed. Light too bright for
+/// the vignette to draw repeats the HUD; a drawn vignette follows each step of its smoothing.
+#[test]
+fn ambient_brightness_builds_only_while_the_vignette_draws_differently() {
+    let mut harness = settled(PlayerGameMode::Survival, 20);
+    let builds_at = |harness: &mut Harness, brightness: f32| {
+        for presentation in [&mut harness.repeating, &mut harness.building] {
+            presentation.hud_frame_mut().ambient_brightness = Some(brightness);
+        }
+        (0..12)
+            .filter(|_| {
+                harness.now += 5;
+                harness.frame()
+            })
+            .count()
+    };
+    assert_ne!(builds_at(&mut harness, 1.0), 0, "the light starts dark");
+    for brightness in [0.99, 1.0, 0.985, 1.0] {
+        assert_eq!(builds_at(&mut harness, brightness), 0, "at {brightness}");
+    }
+    for brightness in [0.35, 0.6, 1.0] {
+        let built = builds_at(&mut harness, brightness);
+        assert!(
+            (1..=4).contains(&built),
+            "{built} builds settling at {brightness}"
+        );
+    }
 }

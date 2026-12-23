@@ -94,6 +94,8 @@ fn fixture_presentation_with(
             bottom("armor", "armor_renderer", [-50, -50]),
             bottom("hunger", "hunger_renderer", [50, -40]),
             bottom("bubbles", "bubbles_renderer", [50, -50]),
+            {"vignette": {"type": "custom", "renderer": "vignette_renderer",
+                "size": ["100%", "100%"]}},
             {"hotbar": {"type": "custom", "renderer": "hotbar_slots_renderer", "size": [182, 22],
                 "anchor_from": "bottom_middle", "anchor_to": "bottom_middle",
                 "bindings": [{"binding_name": "#hotbar_visible",

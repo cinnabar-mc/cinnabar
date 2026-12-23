@@ -244,7 +244,9 @@ impl CraftingAuthority {
         })
     }
 
-    /// Follows the stream's committed frontier; whether anything changed.
+    /// Follows the stream's committed frontier; whether anything shown changed. The frontier
+    /// moves with every world packet and only admits queued observations, which
+    /// [`Self::advance`] applies and reports.
     pub(super) fn synchronize(&mut self, identity: Option<(u64, u64, Option<u64>)>) -> bool {
         observation::synchronize(self.session, identity);
         let Some((stream, epoch, Some(through))) = identity else {
@@ -264,7 +266,7 @@ impl CraftingAuthority {
             return true;
         }
         let mut changed = self.stream.replace(stream) != Some(stream);
-        changed |= self.through.replace(through) != Some(through);
+        self.through = Some(through);
         if epoch != self.epoch {
             self.epoch = epoch;
             self.clear_cells();

@@ -172,6 +172,15 @@ impl HudPaint {
     }
 }
 
+/// The side of a hotbar cell's cooldown overlay, in GUI px.
+const COOLDOWN_SIDE: f32 = 16.0;
+
+/// The least cooldown progress that draws as `progress` does: the overlay covers whole GUI px
+/// rows, so progress between two rows changes nothing.
+pub fn drawn_cooldown(progress: f32) -> f32 {
+    (COOLDOWN_SIDE * progress.clamp(0.0, 1.0)).ceil() / COOLDOWN_SIDE
+}
+
 /// Advance an admitted hunger control and return its render-update count.
 pub type HungerUpdate<'a> = &'a dyn Fn(&str, Option<u64>) -> u64;
 
@@ -343,10 +352,10 @@ fn paint(
                 && *progress > 0.0
             {
                 let px = canvas.px();
-                let side = 16.0;
+                let side = COOLDOWN_SIDE;
                 let left = (dest[0] + dest[2] - side * px) * 0.5;
                 let top = (dest[1] + dest[3] - side * px) * 0.5;
-                let progress = progress.min(1.0);
+                let progress = drawn_cooldown(*progress);
                 let start = (side * (1.0 - progress)).floor();
                 let height = (side * progress).ceil();
                 let _ = canvas.solid(
@@ -564,4 +573,24 @@ fn crosshair(canvas: &mut Canvas<'_>, sprite: SheetSprite, dest: [f32; 4], blend
     };
     let bounds = canvas.snap_sprite_bounds([x, y, x + side, y + side]);
     let _ = canvas.push(visual, bounds);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drawn_cooldown;
+
+    /// A cooldown running down must publish one value for each row it uncovers, not each tick.
+    #[test]
+    fn cooldowns_change_only_with_the_rows_they_cover() {
+        let ticks = 400_u16;
+        let mut drawn: Vec<f32> = (0..=ticks)
+            .map(|tick| drawn_cooldown(f32::from(tick) / f32::from(ticks)))
+            .collect();
+        for (tick, drawn) in drawn.iter().enumerate() {
+            let rows = (tick as f32 / f32::from(ticks) * 16.0).ceil();
+            assert_eq!(drawn * 16.0, rows, "tick {tick}");
+        }
+        drawn.dedup();
+        assert_eq!(drawn.len(), 17);
+    }
 }
