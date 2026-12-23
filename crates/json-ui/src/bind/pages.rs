@@ -43,7 +43,7 @@ impl Binder<'_> {
         let mut links: HashMap<String, Link> = HashMap::new();
         for name in names {
             let mut link = find(root, &name).map(link_of);
-            while link.is_none() && self.expand_named(root, &name, &|| true) {
+            while link.is_none() && self.expand_named(root, &name, &|| true, false) {
                 changed = true;
                 link = find(root, &name).map(link_of);
             }

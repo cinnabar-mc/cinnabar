@@ -19,6 +19,8 @@ use crate::revision::{AtlasRevision, Revision};
 use crate::sources::{ImageWork, LocalPack, RemoteSource, is_remote};
 use ui::IconRef;
 
+mod resolved;
+
 /// The start screen's title texture, which Cinnabar's own logo replaces.
 pub const TITLE_KEY: &str = "textures/ui/title";
 /// Prepared local branding has its own original-art key; base/server title ownership stays distinct.
@@ -50,6 +52,8 @@ pub struct TextureSet {
     custom_pack_hotbar: bool,
     /// Changes whenever the icons or installed atlas change.
     revision: Revision,
+    /// What recent paints resolved, kept while [`Self::revision`] holds.
+    resolved: Mutex<resolved::Resolutions>,
 }
 
 /// Identifies everything a paint resolves textures from; any change yields a new value.
@@ -85,6 +89,7 @@ impl TextureSet {
             confined: false,
             custom_pack_hotbar: true,
             revision: Default::default(),
+            resolved: Default::default(),
         }
     }
 
@@ -140,6 +145,7 @@ impl TextureSet {
             confined: true,
             custom_pack_hotbar: true,
             revision: Default::default(),
+            resolved: Default::default(),
         }
     }
 
@@ -256,12 +262,12 @@ impl<'a> Textures<'a> {
     }
 
     fn image(&self, path: &str) -> Option<IconRef> {
+        let images = self.images?;
         // Cinnabar's shipped logo is a base-pack replacement. Actual server
         // titles still win, including while their pixels decode asynchronously.
         if texture_key(path) == TITLE_KEY && self.atlas.has_image(texture_key(path)) {
             return None;
         }
-        let images = self.images?;
         images
             .get(path)
             .or_else(|| images.get(texture_key(path)))
@@ -284,19 +290,34 @@ impl<'a> Textures<'a> {
     /// Whether no source has `path`; a URL still loading, or a local file the artwork atlas has not
     /// packed, is not missing, so it draws nothing instead of white.
     pub fn missing(&self, path: &str) -> bool {
+        if self.known_missing(path) {
+            return true;
+        }
         let key = texture_key(path);
-        !self.admits(path)
+        let missing = !self.admits(path)
             || !is_remote(key)
                 && !std::path::Path::new(path).is_absolute()
                 && self.images.is_none_or(|images| !images.contains_key(path))
                 && !self.atlas.has_image(key)
                 && self.assets.texture(key).is_none()
                 && self.icon(key).is_none()
-                && self.atlas.fallback_size(key).is_none()
+                && self.atlas.fallback_size(key).is_none();
+        if missing {
+            self.remember_missing(path);
+        }
+        missing
     }
 
     /// The texture page and pixel rect `path` draws from.
     pub fn sprite(&self, path: &str) -> Option<(u16, [f32; 4])> {
+        match self.resolved(path) {
+            Some(found) => found.sprite,
+            None => self.find_sprite(path, self.find_native_sheet(path)),
+        }
+    }
+
+    /// Looks up [`Self::sprite`], given whether `path` draws from a native sheet.
+    fn find_sprite(&self, path: &str, native: bool) -> Option<(u16, [f32; 4])> {
         if !self.admits(path) {
             return None;
         }
@@ -305,9 +326,7 @@ impl<'a> Textures<'a> {
             return Some((image.page, [u0, v0, u1 - u0, v1 - v0]));
         }
         let key = self.canonical(path);
-        if self.native_sheet(path)
-            && let Some((offset, rect)) = self.atlas.native_sprite(&key)
-        {
+        if native && let Some((offset, rect)) = self.atlas.native_sprite(&key) {
             let page = self.native_first_page()?.checked_add(offset)?;
             return Some((u16::try_from(page).ok()?, rect));
         }
@@ -348,6 +367,14 @@ impl<'a> Textures<'a> {
 
     /// Original images bypass fitted previews while their worker prepares exact texels.
     pub fn native_sheet(&self, path: &str) -> bool {
+        match self.resolved(path) {
+            Some(found) => found.native,
+            None => self.find_native_sheet(path),
+        }
+    }
+
+    /// Looks up [`Self::native_sheet`] in every source.
+    fn find_native_sheet(&self, path: &str) -> bool {
         let key = self.canonical(path);
         !self.set.confined
             && self.image(path).is_none()
