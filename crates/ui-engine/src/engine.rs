@@ -8,10 +8,7 @@ pub mod tooltip;
 
 pub(crate) mod masks;
 
-use std::{
-    borrow::{Borrow, Cow},
-    sync::Arc,
-};
+use std::{borrow::Borrow, sync::Arc};
 
 use assets::{RuntimeFontCatalog, RuntimeUiAssets};
 use json_ui::{
@@ -771,11 +768,7 @@ impl Canvas<'_> {
             ..
         } = &node.draw
         {
-            let text = if *localize {
-                text_paint::localized(text_key, self.translate)
-            } else {
-                Cow::Borrowed(text_key.as_str())
-            };
+            let text = text_paint::drawn_text(text_key, *localize, options, self.translate);
             let sizing = options
                 .caret
                 .then(|| text_paint::sizing_text(text_key, *localize, options, self.translate));

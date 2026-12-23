@@ -225,6 +225,8 @@ fn a_blinking_caret_keeps_the_edit_label_face() {
         let shown = blink(text, localize, true);
         assert_eq!((hidden.1, hidden.2.as_deref()), (pack, Some("pack")));
         assert_eq!((shown.1, shown.2.as_deref()), (pack, Some("pack")));
+        // The caret follows the translation rather than joining its key.
+        assert_eq!(shown.0, hidden.0 + 1);
     }
     assert_eq!(blink("00", false, true).0, 3);
     // A typed underscore is text, and a caret alone draws in a face that has it.

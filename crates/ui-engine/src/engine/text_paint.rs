@@ -38,15 +38,36 @@ pub(super) fn sizing_text<'a>(
     options: &TextOptions,
     translate: &dyn Fn(&str) -> Option<Arc<str>>,
 ) -> Cow<'a, str> {
-    let text = text
-        .strip_suffix(CARET_GLYPH)
-        .filter(|entered| options.caret && !entered.is_empty())
-        .unwrap_or(text);
+    let text = before_caret(text, options).unwrap_or(text);
     if localize {
         localized(text, translate)
     } else {
         Cow::Borrowed(text)
     }
+}
+
+/// The text a label draws: its [`sizing_text`], followed by the edit box's caret when shown.
+/// Localizing first keeps the caret out of the translation key.
+pub(super) fn drawn_text<'a>(
+    text: &'a str,
+    localize: bool,
+    options: &TextOptions,
+    translate: &dyn Fn(&str) -> Option<Arc<str>>,
+) -> Cow<'a, str> {
+    if !localize {
+        return Cow::Borrowed(text);
+    }
+    let mut drawn = sizing_text(text, localize, options, translate);
+    if before_caret(text, options).is_some() {
+        drawn.to_mut().push(CARET_GLYPH);
+    }
+    drawn
+}
+
+/// The entered text before a shown caret; `None` without a caret or entered text.
+fn before_caret<'a>(text: &'a str, options: &TextOptions) -> Option<&'a str> {
+    text.strip_suffix(CARET_GLYPH)
+        .filter(|entered| options.caret && !entered.is_empty())
 }
 
 /// The name behind [`label_font`].
@@ -424,11 +445,7 @@ impl Canvas<'_> {
     ) -> Result<(), PaintError> {
         let sizing = sizing_text(text, style.localize, style.options, self.translate);
         let selected = label_font(self.font, &sizing, style.options);
-        let text = if style.localize {
-            localized(text, self.translate)
-        } else {
-            Cow::Borrowed(text)
-        };
+        let text = drawn_text(text, style.localize, style.options, self.translate);
         self.text_in(&text, selected, dest, clip, style)
     }
 
