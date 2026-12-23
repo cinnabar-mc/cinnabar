@@ -526,7 +526,7 @@ fn controller_artwork_and_full_server_sheets_publish_together() {
             ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
         }
         assert!(super::super::test_support::native_sheets_published(&ui));
-        assert!(!ui.gui_models.player_layers.layers.is_empty());
+        assert!(!ui.gui_models.player_layers.pages.is_empty());
         let before = Arc::clone(&ui.images.textures);
         ui.set_player_preview_skin(Some(&[90; 64 * 64 * 4]), Default::default());
         ui.rebuild_dynamic_textures();
