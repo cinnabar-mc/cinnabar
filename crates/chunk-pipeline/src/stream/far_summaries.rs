@@ -26,8 +26,8 @@ use producer::{Event, Producer, Progress};
 #[must_use]
 pub const fn far_terrain_form(dimension: i32) -> Option<TerrainForm> {
     match dimension {
-        protocol::OVERWORLD_DIMENSION_ID => Some(TerrainForm::Ground),
-        protocol::END_DIMENSION_ID => Some(TerrainForm::Islands),
+        world::OVERWORLD_DIMENSION_ID => Some(TerrainForm::Ground),
+        world::END_DIMENSION_ID => Some(TerrainForm::Islands),
         _ => None,
     }
 }
