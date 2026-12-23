@@ -395,6 +395,11 @@ impl UiPresentationRuntime {
         drop(retired);
     }
 
+    /// Starts the HUD and crosshair bindings afresh, so no server's titles outlive its session.
+    pub(super) fn reset_hud_bindings(&mut self) {
+        self.screens.hud.restart_bindings();
+    }
+
     /// Draws oversized server textures from their server-page downscale again.
     #[cfg(test)]
     pub fn drop_full_res_art(&mut self) {

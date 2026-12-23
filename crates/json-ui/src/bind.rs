@@ -30,6 +30,7 @@ mod native;
 mod output;
 mod pages;
 pub(crate) mod radio;
+mod reload;
 mod reuse;
 mod source;
 mod spec;
@@ -430,18 +431,7 @@ impl<'a> Binder<'a> {
             Some(previous) if self.reusable(&previous, &src, scope) => {
                 return self.reuse(previous);
             }
-            Some(previous) => {
-                let same_instance = previous.scope.incarnation == scope.incarnation;
-                let (retained, prior) = self.replace(previous);
-                (retained.filter(|_| same_instance), prior)
-            }
-            None => (
-                self.state
-                    .controls
-                    .remove(&key)
-                    .filter(|memory| memory.incarnation == scope.incarnation),
-                None,
-            ),
+            previous => self.resume(previous, key, &src, scope),
         };
         self.created += 1;
         self.state.built.push(key);

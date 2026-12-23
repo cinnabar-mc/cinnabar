@@ -1490,6 +1490,8 @@ Each action-bar request starts fresh factory bindings, including when text and c
 Tip-text controller inputs likewise remain until explicit clear/reset, so server controls
 whose pack removes the native fade keep their text. Authored tip fade animations remain in
 control of visibility.
+Reloading packs mid-session keeps what HUD bindings latched in controls the new packs declare
+as before; a new session starts them fresh. The matched retail comparison remains unverified.
 Matched native controller timing and rendered server HUD qualification remain incomplete.
 Gameplay mouse capture resumes after focus or occlusion returns when it was active
 before switching away. Screen ownership and focus-loss input clearing remain in effect;

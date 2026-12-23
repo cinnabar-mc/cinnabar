@@ -17,8 +17,9 @@ pub struct CachedScreen {
     library: ResolveCache,
     /// The screen's live bindings across data refreshes.
     binding: BindState,
-    /// Keeps the live bindings, and what they latched, when only the context changes. For contexts
-    /// that place controls without changing their property bags or bindings.
+    /// Keeps the live bindings, and what they latched, when only the context or catalog changes.
+    /// For contexts that place controls without changing their property bags or bindings; a new
+    /// catalog keeps only the controls it declares as before.
     pub keeps_bindings: bool,
     /// Fixed native grids retain their admission settings when the catalog changes.
     virtual_grids: std::collections::BTreeMap<String, usize>,
@@ -83,6 +84,15 @@ impl CachedScreen {
             }),
             ..Self::default()
         }
+    }
+
+    /// Starts the live bindings afresh, as creating the screen again would.
+    pub fn restart_bindings(&mut self) {
+        self.binding = BindState::new().with_node_limit(self.binding.node_limit());
+        for (name, initial) in &self.virtual_grids {
+            self.binding.virtualize_clipped_grid(name, *initial);
+        }
+        self.laid = None;
     }
 
     /// Texture metadata participates in layout, including tiled sprite sizes.
@@ -196,14 +206,15 @@ impl CachedScreen {
                     .control
                     .map(Arc::new)
                 });
-                let moved = self.resolved.as_ref().is_some_and(|resolved| {
-                    resolved.reference == reference && Arc::ptr_eq(&resolved.catalog, catalog)
-                });
-                if !(self.keeps_bindings && moved) {
-                    self.binding = BindState::new().with_node_limit(self.binding.node_limit());
-                    for (name, initial) in &self.virtual_grids {
-                        self.binding.virtualize_clipped_grid(name, *initial);
-                    }
+                let kept_catalog = self
+                    .resolved
+                    .as_ref()
+                    .filter(|resolved| self.keeps_bindings && resolved.reference == reference)
+                    .map(|resolved| Arc::ptr_eq(&resolved.catalog, catalog));
+                match kept_catalog {
+                    Some(true) => {}
+                    Some(false) => self.binding.reload(),
+                    None => self.restart_bindings(),
                 }
                 self.resolved = Some(ResolvedScreen {
                     reference: reference.to_owned(),
