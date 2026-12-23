@@ -38,8 +38,8 @@ pub(super) fn lightweight() -> ! {
     assert_ne!(base, libc::MAP_FAILED);
     // SAFETY: The middle three pages belong to this mapping.
     let middle = unsafe { base.byte_add(page) };
-    // SAFETY: The range is page-aligned and lies inside our mapping.
     assert_eq!(
+        // SAFETY: The range is page-aligned and lies inside our mapping.
         unsafe { libc::mprotect(middle, 3 * page, libc::PROT_READ | libc::PROT_WRITE) },
         0
     );
@@ -72,8 +72,8 @@ pub(super) fn crash(below_guard: bool) -> ! {
     assert_ne!(base, libc::MAP_FAILED);
     // SAFETY: This page belongs to the mapping above and starts at a page boundary.
     let readable = unsafe { base.byte_add(guard_len) };
-    // SAFETY: mprotect changes only the final page of our new mapping.
     assert_eq!(
+        // SAFETY: mprotect changes only the final page of our new mapping.
         unsafe { libc::mprotect(readable, page, libc::PROT_READ | libc::PROT_WRITE) },
         0
     );

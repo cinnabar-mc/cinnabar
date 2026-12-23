@@ -3,10 +3,6 @@
 mod culling;
 #[cfg(target_arch = "wasm32")]
 pub mod jobs;
-#[expect(
-    clippy::undocumented_unsafe_blocks,
-    reason = "the worker priority calls predate this lint"
-)]
 mod stream;
 
 pub use culling::{

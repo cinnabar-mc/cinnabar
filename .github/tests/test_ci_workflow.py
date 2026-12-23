@@ -6,6 +6,7 @@ import unittest
 
 
 WORKFLOW = Path(__file__).resolve().parents[1] / "workflows/ci.yml"
+CACHE_WORKFLOW = WORKFLOW.with_name("ci-cache.yml")
 
 
 def jobs():
@@ -45,6 +46,12 @@ class GuardrailTests(unittest.TestCase):
         self.assertEqual(flags, "${{ matrix.os == 'ubuntu-latest' && '-race' || '' }}")
         for tests in ("go test ./core/...", "working-directory: tools/localserver"):
             self.assertIn("GOFLAGS: ${{ env.RACE_TEST_FLAGS }}", step("go", tests))
+
+    def test_cache_warms_the_staticcheck_version_ci_runs(self):
+        """A different pin would warm a build that CI never uses."""
+        [used], [warmed] = (re.findall(r"go install (\S+/staticcheck@\S+)", path.read_text())
+                            for path in (WORKFLOW, CACHE_WORKFLOW))
+        self.assertEqual(warmed, used)
 
     def test_fixtures_are_required_only_where_they_are_built(self):
         """Requiring fixtures a job lacks would fail tests that should skip."""
