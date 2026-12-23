@@ -127,9 +127,8 @@ fn model() -> HudModel {
         sidebar: Some(Sidebar {
             title: "Kills".into(),
             rows: vec![("Steve".into(), "3".into()), ("Alex".into(), "1".into())],
-            background_opacity: 0.3,
-            title_background_opacity: 0.4,
         }),
+        text_background_alpha: 0.5,
         boss_bars: vec![BossBar {
             name: "Wither".into(),
             progress: 0.75,

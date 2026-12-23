@@ -205,7 +205,7 @@ mod tests {
                 .sum()
         };
         let mut covered = 0.0;
-        for triangle in mesh.indices().chunks_exact(3) {
+        for triangle in mesh.indices().as_chunks::<3>().0 {
             let points =
                 [0, 1, 2].map(|corner| mesh.vertices()[triangle[corner] as usize].position);
             let area = doubled_area(&points);

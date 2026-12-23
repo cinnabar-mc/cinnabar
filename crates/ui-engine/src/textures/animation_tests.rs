@@ -99,3 +99,63 @@ fn animation_larger_than_an_art_page_still_draws_its_settled_artwork() {
         Some((7, [0.0, 0.0, 1022.0, 3.0]))
     );
 }
+
+/// A download whose state the test sets.
+struct Download(Mutex<crate::sources::RemoteImage>);
+
+impl RemoteSource for Download {
+    fn state(&self, _: &str) -> crate::sources::RemoteImage {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+#[test]
+fn image_loads_until_its_decode_settles() {
+    let path = "textures/ui/test_strip";
+    let whole = strip([32, 8]);
+    let data = whole.windows(4).position(|tag| tag == b"IDAT").unwrap();
+    let truncated = whole[..data + 6].to_vec();
+    let assets = test_carrier();
+    let set = TextureSet::new(0, Arc::new(NoDownloads), ImageWork::inline());
+    // No page has room for an image in an atlas without pages.
+    for (bytes, pages, drawn) in [
+        (whole.clone(), 1, true),
+        (truncated, 1, false),
+        (whole, 0, false),
+    ] {
+        let mut atlas = ServerAtlas::new(&[(format!("{path}.png"), bytes)], None, pages)
+            .with_image_work(ImageWork::inline());
+        let loading = |atlas: &ServerAtlas| {
+            let textures = Textures {
+                assets: &assets,
+                set: &set,
+                atlas,
+                images: None,
+            };
+            (textures.loading(path), textures.sprite(path).is_some())
+        };
+        assert_eq!(loading(&atlas), (true, false), "nothing decoded it yet");
+        atlas.require([path]);
+        assert_eq!(loading(&atlas), (false, drawn));
+    }
+}
+
+#[test]
+fn absent_images_and_failed_downloads_are_not_loading() {
+    use crate::sources::RemoteImage;
+    let url = "https://example.invalid/art.png";
+    let assets = test_carrier();
+    let set = TextureSet::new(0, Arc::new(NoDownloads), ImageWork::inline());
+    let download = Arc::new(Download(Mutex::new(RemoteImage::Loading)));
+    let atlas = ServerAtlas::new(&[], None, 1).with_fallbacks(None, Some(download.clone()));
+    let textures = Textures {
+        assets: &assets,
+        set: &set,
+        atlas: &atlas,
+        images: None,
+    };
+    assert!(!textures.loading("textures/ui/absent"));
+    assert!(textures.loading(url));
+    *download.0.lock().unwrap() = RemoteImage::Failed;
+    assert!(!textures.loading(url));
+}

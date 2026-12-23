@@ -32,12 +32,8 @@ impl MenuRuntime {
         self.settings.dropdown = None;
     }
 
-    /// Applies a section reset only after its matching confirmation remains open.
-    pub(in crate::menu) fn confirm_settings_reset(&mut self, group: SettingsGroup) {
-        if self.dialog != Some(MenuDialog::SettingsResetGroup(group)) {
-            return;
-        }
-        self.dialog = None;
+    /// Clears a group's saved choices and session overrides, saving when either changed.
+    pub(super) fn clear_settings_group(&mut self, group: SettingsGroup) {
         let overrides = self.session_overrides.len();
         self.session_overrides.retain(|preference| {
             !SETTINGS_OPTIONS[preference.index()]
@@ -49,6 +45,15 @@ impl MenuRuntime {
             self.settings_dirty = true;
             self.settings_apply = true;
         }
+    }
+
+    /// Applies a section reset only after its matching confirmation remains open.
+    pub(in crate::menu) fn confirm_settings_reset(&mut self, group: SettingsGroup) {
+        if self.dialog != Some(MenuDialog::SettingsResetGroup(group)) {
+            return;
+        }
+        self.dialog = None;
+        self.clear_settings_group(group);
         if SettingId::GuiScale
             .definition()
             .reset_group
@@ -114,6 +119,21 @@ mod tests {
             SettingsOptions::default().value(SettingId::FieldOfView)
         );
         assert!(menu.settings_dirty && menu.settings_apply);
+    }
+
+    /// The chat popup's reset must not save today's defaults as player choices.
+    #[test]
+    fn chat_popup_reset_clears_saved_choices() {
+        let mut menu = MenuRuntime::new(true, 2, "Steve".into());
+        let id = SettingId::ChatFontSize;
+        menu.set_named_option(id, id.definition().max);
+        menu.settings_dirty = false;
+        menu.activate(MenuAction::SettingsResetChat);
+        assert!(menu.settings_dirty);
+        assert_eq!(
+            menu.settings_options.option_preference(id.index()),
+            SettingsOptions::default().option_preference(id.index())
+        );
     }
 
     #[test]

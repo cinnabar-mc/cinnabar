@@ -214,11 +214,7 @@ impl SettingsOptions {
         let Some(definition) = SETTINGS_OPTIONS.get(index) else {
             return 0;
         };
-        let value = self
-            .values
-            .get(definition.name)
-            .copied()
-            .unwrap_or_else(|| self.option_default(definition));
+        let value = self.saved_or_default(definition);
         if definition.id == SettingId::GraphicsApi
             && !graphics_api::visible(value as usize, crate::graphics_backend::Platform::current())
         {
@@ -231,6 +227,14 @@ impl SettingsOptions {
         }
     }
 
+    /// Returns the saved choice before device limits, or the live default without one.
+    fn saved_or_default(&self, definition: &SettingDefinition) -> i32 {
+        self.values
+            .get(definition.name)
+            .copied()
+            .unwrap_or_else(|| self.option_default(definition))
+    }
+
     /// Reads a registered runtime setting without a fallible name lookup.
     ///
     /// ```compile_fail
@@ -241,7 +245,8 @@ impl SettingsOptions {
         self.get(id.index())
     }
 
-    /// Validates and snaps a UI or persisted value to its declared range.
+    /// Saves a choice snapped to its declared range and returns whether the saved choice changed.
+    /// A choice equal to the current default is saved too, so it outlives a change of default.
     pub fn set(&mut self, index: usize, value: i32) -> bool {
         let Some(definition) = SETTINGS_OPTIONS.get(index) else {
             return false;
@@ -259,27 +264,12 @@ impl SettingsOptions {
         } else {
             value
         };
+        let changed = self.values.insert(definition.name.to_owned(), value) != Some(value);
         if definition.id == SettingId::GraphicsApi {
             self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
-            self.values.insert(definition.name.to_owned(), value);
             return true;
         }
-        if self
-            .values
-            .get(definition.name)
-            .copied()
-            .unwrap_or_else(|| self.option_default(definition))
-            == value
-            && (self.values.contains_key(definition.name)
-                || !matches!(
-                    definition.id,
-                    SettingId::RenderDistance | SettingId::RenderResolution
-                ))
-        {
-            return false;
-        }
-        self.values.insert(definition.name.to_owned(), value);
-        true
+        changed
     }
 }
 

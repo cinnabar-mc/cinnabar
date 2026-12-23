@@ -235,7 +235,7 @@ fn bind_with(
     };
     let mut node = binder.build(Src::root(Arc::clone(root)), &scope, 0);
     binder.settle_views(&mut node);
-    reuse::finish(&mut node, &binder);
+    reuse::finish(&mut node, &binder, true);
     binder.retain(node);
     binder.diagnostics
 }
@@ -266,6 +266,8 @@ struct Scope {
     expansions: Arc<Vec<ControlRef>>,
     /// The named-factory creation this subtree belongs to.
     incarnation: Option<u64>,
+    /// Whether every ancestor is visible.
+    shown: bool,
 }
 
 impl Default for Scope {
@@ -281,6 +283,7 @@ impl Default for Scope {
             layout_key: String::new(),
             expansions: Arc::default(),
             incarnation: None,
+            shown: true,
         }
     }
 }
@@ -325,6 +328,8 @@ struct Node {
     children: Vec<Node>,
     /// A hidden control's scope, kept to build its subtree once shown.
     deferred: Option<Scope>,
+    /// The scope its children were built under while it was hidden, kept to rebuild them once shown.
+    built_hidden: Option<Box<Scope>>,
     /// Whether its state outlives the refresh.
     retained: bool,
     /// The scope it was built under, which a reuse must match.
@@ -408,7 +413,7 @@ impl<'a> Binder<'a> {
             Some(previous) => {
                 let same_instance = previous.scope.incarnation == scope.incarnation;
                 let (retained, prior) = self.replace(previous);
-                (retained.filter(|_| same_instance), Some(prior))
+                (retained.filter(|_| same_instance), prior)
             }
             None => (
                 self.state
@@ -521,6 +526,7 @@ impl<'a> Binder<'a> {
         let mut child_scope = scope;
         child_scope.parent_key = key;
         let visible = native.visible(control);
+        child_scope.shown &= visible;
         let awaits_views =
             grid_awaits_views(control, &bindings) || factory_awaits_views(control, &bindings);
         memory.keep_bag =
@@ -548,6 +554,7 @@ impl<'a> Binder<'a> {
             bindings,
             children: Vec::new(),
             deferred: None,
+            built_hidden: None,
             retained,
             scope: built_under,
             track,
@@ -566,11 +573,7 @@ impl<'a> Binder<'a> {
 
     /// A stable key for retained state and unchanged bound properties.
     fn control_key(&mut self, src: &Src, parent: u64) -> u64 {
-        let mut key = state::key_hash(parent, b"/");
-        key = state::key_hash(key, src.name().as_bytes());
-        if let Some(index) = src.prop("collection_index").and_then(Value::as_u64) {
-            key = state::key_hash(key, format!("[{index}]").as_bytes());
-        }
+        let mut key = sibling_key(src, parent);
         // Same-named siblings share a layout key; their binding state must not.
         let repeats = self.keys.entry(key).or_insert(0);
         *repeats += 1;
@@ -756,7 +759,7 @@ impl<'a> Binder<'a> {
             && (grid_awaits_views(node.src.get(), &node.bindings)
                 || factory_awaits_views(node.src.get(), &node.bindings));
         if !waits && let Some(scope) = node.deferred.take() {
-            self.build_deferred(node, &scope);
+            self.build_deferred(node, scope, true);
             expanded = true;
         }
         let fresh = fresh || expanded;
@@ -767,13 +770,19 @@ impl<'a> Binder<'a> {
         expanded
     }
 
-    /// Builds a deferred subtree under the values its views have since settled.
-    fn build_deferred(&mut self, node: &mut Node, scope: &Scope) {
+    /// Builds a deferred subtree, or rebuilds one, under the values its views have since settled;
+    /// `shown` is whether `node` and its ancestors are visible by now.
+    fn build_deferred(&mut self, node: &mut Node, mut scope: Scope, shown: bool) {
+        scope.shown = shown;
         if !node.track.fresh && node.track.touched_children.is_none() {
             node.track.touched_children = Some(node.children.iter().map(|c| c.key).collect());
         }
         node.track.touched = true;
-        node.children = self.children_of(node, scope);
+        for child in std::mem::take(&mut node.children) {
+            self.recycle(child);
+        }
+        node.children = self.children_of(node, &scope);
+        node.built_hidden = (!shown).then(|| Box::new(scope));
         node.update_collection_size();
         if let Some(capacity) = grid_capacity(&native_grid(node.src.clone(), &node.native)) {
             node.own
@@ -847,6 +856,15 @@ impl<'a> Binder<'a> {
             }
         }
         self.state.tree = Some(Box::new(node));
+    }
+}
+
+/// The key same-named siblings under `parent` share.
+fn sibling_key(src: &Src, parent: u64) -> u64 {
+    let key = state::key_hash(state::key_hash(parent, b"/"), src.name().as_bytes());
+    match src.prop("collection_index").and_then(Value::as_u64) {
+        Some(index) => state::key_hash(key, format!("[{index}]").as_bytes()),
+        None => key,
     }
 }
 

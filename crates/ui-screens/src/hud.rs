@@ -35,6 +35,9 @@ mod placement_tests;
 pub mod prepared;
 #[cfg(test)]
 mod retention_tests;
+mod scoreboard;
+#[cfg(test)]
+mod scoreboard_tests;
 mod titles;
 #[cfg(test)]
 mod vignette_tests;
@@ -97,6 +100,11 @@ pub fn register(registry: &mut ScreenRegistry) {
         authored: effects::authored,
         restore: effects::restore,
     });
+    catalog.restore_before(CarrierRestore {
+        authored: scoreboard::authored,
+        restore: scoreboard::restore,
+    });
+    catalog.after_layers(scoreboard::follow_score_color);
     catalog.after_layers(chat::prefer_builtin);
 }
 

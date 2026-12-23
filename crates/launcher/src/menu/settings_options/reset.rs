@@ -30,15 +30,15 @@ impl SettingsOptions {
         changed
     }
 
+    /// Removes the saved choice so the option follows its live default again.
     pub fn reset_one(&mut self, id: SettingId) -> bool {
-        if matches!(
-            id,
-            SettingId::RenderDistance | SettingId::RenderResolution | SettingId::Msaa
-        ) {
-            self.values.remove(id.name()).is_some()
-        } else {
-            self.set(id.index(), id.definition().default)
+        let cleared = self.values.remove(id.name()).is_some();
+        if id == SettingId::GraphicsApi {
+            // Returning to Auto also restarts crash recovery.
+            self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
+            return true;
         }
+        cleared
     }
 
     pub fn modified(&self, id: SettingId) -> bool {
@@ -54,6 +54,7 @@ impl SettingsOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::menu::settings_options::{SettingDefinition, SettingKind};
 
     /// Changes a registry option without introducing another copy of its default.
     fn change(options: &mut SettingsOptions, id: SettingId) -> i32 {
@@ -69,6 +70,81 @@ mod tests {
         };
         assert!(options.set(index, value));
         value
+    }
+
+    /// Saves and reloads the options as a restart would.
+    fn reload(options: &SettingsOptions) -> SettingsOptions {
+        SettingsOptions::decode(&serde_json::to_vec(options).unwrap()).unwrap()
+    }
+
+    /// Render distance takes its default from the device and has its own coverage.
+    #[test]
+    fn explicit_defaults_outlive_a_default_change_until_reset() {
+        for option in SettingsGroup::Video.options().filter(|option| {
+            !matches!(option.kind, SettingKind::Host) && option.id != SettingId::RenderDistance
+        }) {
+            let mut options = SettingsOptions::default();
+            assert!(options.set(option.id.index(), option.default));
+            let mut loaded = reload(&options);
+            let shifted = SettingDefinition {
+                default: if option.default == option.min {
+                    option.max
+                } else {
+                    option.min
+                },
+                ..*option
+            };
+            assert_eq!(
+                loaded.saved_or_default(&shifted),
+                option.default,
+                "{:?}",
+                option.id
+            );
+            assert!(loaded.reset_one(option.id));
+            assert_eq!(
+                reload(&loaded).saved_or_default(&shifted),
+                shifted.default,
+                "{:?}",
+                option.id
+            );
+        }
+    }
+
+    #[test]
+    fn every_group_reset_removes_its_saved_keys() {
+        for group in [
+            SettingsGroup::Video,
+            SettingsGroup::Accessibility,
+            SettingsGroup::Audio,
+            SettingsGroup::Chat,
+            SettingsGroup::Discord,
+        ] {
+            let mut options = SettingsOptions::default();
+            for option in SETTINGS_OPTIONS {
+                options.set(option.id.index(), option.max);
+            }
+            assert!(options.reset_group(group));
+            for option in group.options() {
+                assert!(!options.values.contains_key(option.name), "{:?}", option.id);
+            }
+        }
+    }
+
+    /// Older files hold a mix of player choices and defaults written by a reset; both stay.
+    #[test]
+    fn existing_files_keep_exactly_their_saved_values() {
+        let saved = serde_json::json!({
+            "gamma": SettingId::Gamma.definition().default,
+            "render_resolution": SettingId::RenderResolution.definition().default,
+            "msaa": SettingId::Msaa.definition().max,
+            "field_of_view": SettingId::FieldOfView.definition().max,
+            "main_volume": SettingId::MainVolume.definition().default,
+        });
+        for schema in [1, crate::menu::settings_options::SETTINGS_SCHEMA] {
+            let file = serde_json::json!({"schema": schema, "values": saved});
+            let loaded = SettingsOptions::decode(&serde_json::to_vec(&file).unwrap()).unwrap();
+            assert_eq!(serde_json::to_value(&loaded).unwrap()["values"], saved);
+        }
     }
 
     #[test]

@@ -151,7 +151,7 @@ filtering covers pending or failed FSR pipelines, which compile on first use.
 Menus, HUD and inventory previews retain native output pixels; the hand, world-space
 nametags, shader-pack targets and Enhanced world effects use the reduced world size. Screenshots retain native output dimensions.
 If native UI composition is unavailable, screen UI draws into the reduced view.
-The default is 100% on every device. Launcher, partial and shared-output views stay native.
+The default is 75% on Android and 100% elsewhere. Launcher, partial and shared-output views stay native.
 Lost surfaces are recreated on the existing device after retained outputs are released.
 Repeated acquisition validation failures escalate from configuration to recreation.
 Zero-size and oversized windows suspend window rendering and resume at a valid size.
@@ -1515,6 +1515,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   full menu visual and hardware frame-work acceptance remains open.
   Aseprite flip-books rescale `uv_size` by the sheet's real size over its `meta.size`;
   the retail comparison with a resized sheet remains open.
+  Render-gated animations on textured controls hold at their start until the image loads or
+  fails; the retail comparison with slow-loading artwork remains unverified.
   Profile banners and the Create World preview use prepared perspective views of the
   fetched panorama, with featured screenshots and saved-world thumbnails taking priority.
   Optional panorama views use the capacity left after other UI textures; budget fallback
@@ -1664,6 +1666,10 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   not drawn.
 - [ ] `P5.4-SCOREBOARD` — Close objective/score and boss-bar create/update/remove,
   ordering, display positions, styles and stacking alongside titles/actionbar.
+  A server pack that authors any `scoreboard` control patches vanilla's sidebar, whose
+  backgrounds follow the text-background opacity setting; other packs keep the Java sidebar.
+  A pack HUD that reuses the row templates without authoring that namespace still gets Java
+  rows, and a side-by-side retail comparison of pack-restyled sidebars remains unverified.
 - [ ] `P5.5-INTERACTION-COMBAT-INVENTORY` — Close targeting, mining/cracks, placement/use,
   combat, hotbar selection, stack/network-ID reconciliation and container/crafting
   prediction, acknowledgements, rollback and stale-session behavior.
@@ -1874,6 +1880,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   Inventory preparation retains unchanged bindings and measurements across late display inputs.
   The first visible frame starts animations and defers scroll feedback to the following frame.
   Binding refreshes reuse paths and named sources while template identity and order stay fixed.
+  Visibility-scheduled bindings follow the control's visibility under its ancestors, so a reopened
+  panel takes current values. A retail comparison of reopened panels remains open.
   Unchanged bound output keeps its laid-out draw nodes. Draw updates retain replacement buffers,
   and immutable vertex arrays reuse storage only after every reader releases them.
   First-open and repeated-open hardware timing and combined-screen acceptance remain open.
