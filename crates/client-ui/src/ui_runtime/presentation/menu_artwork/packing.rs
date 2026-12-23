@@ -27,6 +27,7 @@ fn title() -> Option<&'static Artwork> {
 }
 
 /// Shelf-packs ordinary art; full-width sources retain a dedicated page without edge gutters.
+/// Art that no longer fits is left out, and smaller art after it still fills the open shelf.
 pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: bool) -> Packed {
     let side = render_model::UI_ART_PAGE_SIDE;
     let (ranked, mut left_out) = ranked_sources(set);
@@ -51,8 +52,8 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
     let page_bytes = side as usize * side as usize * 4;
     let mut buffers: Vec<Vec<u8>> = Vec::new();
     let mut refs = HashMap::with_capacity(decoded.len());
-    let (mut page, mut x, mut y, mut shelf) = (None, GUTTER, GUTTER, 0u32);
-    let mut full_at = None;
+    let mut cursor = (None, GUTTER, GUTTER, 0u32);
+    let mut omitted = Vec::new();
     for (index, (path, art, clamp_edges)) in decoded.iter().enumerate() {
         if art.width == 0
             || art.height == 0
@@ -66,14 +67,16 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
             let dedicated = buffers.len();
             if dedicated >= render_model::MAX_UI_ART_PAGES {
                 left_out = true;
-                full_at = Some(index);
-                break;
+                omitted.push(index);
+                continue;
             }
             buffers.push(vec![0; page_bytes]);
             copy_image(&mut buffers[dedicated], side, [0, 0], art, *clamp_edges);
             refs.insert(path.clone(), icon(dedicated, [0, 0], art));
             continue;
         }
+        // Committed only once the art is placed, so a misfit keeps the open shelf.
+        let (mut page, mut x, mut y, mut shelf) = cursor;
         if x + art.width + GUTTER > side {
             x = GUTTER;
             y += shelf + GUTTER;
@@ -89,33 +92,37 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
                 let next = buffers.len();
                 if next >= render_model::MAX_UI_ART_PAGES {
                     left_out = true;
-                    full_at = Some(index);
-                    break;
+                    omitted.push(index);
+                    continue;
                 }
                 buffers.push(vec![0; page_bytes]);
-                page = Some(next);
                 next
             }
         };
         copy_image(&mut buffers[target_page], side, [x, y], art, *clamp_edges);
         refs.insert(path.clone(), icon(target_page, [x, y], art));
-        x += art.width + GUTTER;
-        shelf = shelf.max(art.height);
+        cursor = (
+            Some(target_page),
+            x + art.width + GUTTER,
+            y,
+            shelf.max(art.height),
+        );
     }
     // Partial packs are transient; report only a request's final omissions.
     if complete
         && tracing::enabled!(target: "server_form", tracing::Level::DEBUG)
-        && let Some(index) = full_at
+        && !omitted.is_empty()
     {
-        let omitted: Vec<_> = decoded[index..]
+        let omitted: Vec<_> = omitted
             .iter()
+            .map(|index| &decoded[*index])
             .map(|(path, art, _)| (path.as_str(), [art.width, art.height]))
             .collect();
         tracing::debug!(
             target: "server_form",
             dropped = omitted.len(),
             ?omitted,
-            "art pages full; lower-priority artwork left out"
+            "art pages full; artwork that did not fit left out"
         );
     }
     let pages = buffers

@@ -4,8 +4,13 @@ use crate::sources::ImageWork;
 
 /// Encodes an oversized image that fills its fitted server page.
 fn png(color: u8) -> Arc<[u8]> {
+    sized_png(512, color)
+}
+
+/// Encodes a square image of one color.
+fn sized_png(side: u32, color: u8) -> Arc<[u8]> {
     let mut bytes = std::io::Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(512, 512, image::Rgba([color, 2, 3, 255]))
+    image::RgbaImage::from_pixel(side, side, image::Rgba([color, 2, 3, 255]))
         .write_to(&mut bytes, image::ImageFormat::Png)
         .unwrap();
     bytes.into_inner().into()
@@ -249,4 +254,83 @@ fn art_draws_count_as_drawn() {
         atlas.end_oversized_frame(&drawn, |_| true),
         OversizedFrame::default()
     );
+}
+
+/// An atlas over `pages` server pages holding square images of the given sides.
+fn sized_atlas(pages: usize, images: &[(String, u32)]) -> ServerAtlas {
+    let files: Vec<_> = images
+        .iter()
+        .map(|(key, side)| (format!("{key}.png"), sized_png(*side, 1).to_vec()))
+        .collect();
+    ServerAtlas::new(&files, None, pages).with_image_work(ImageWork::inline())
+}
+
+/// Icons that fit the server pages stay there; the first one past them is offered instead of lost.
+#[test]
+fn only_icons_without_a_server_page_are_offered() {
+    let pages = crate::pages::SERVER_UI_PAGES;
+    let icons: Vec<_> = (0..=pages)
+        .map(|index| (format!("textures/icon{index:03}"), 128))
+        .collect();
+    let mut atlas = sized_atlas(pages, &icons);
+    let keys: Vec<&str> = icons.iter().map(|(key, _)| key.as_str()).collect();
+    atlas.require(keys[..pages].iter().copied());
+    assert!(atlas.oversized().is_empty(), "every icon fits a page");
+    atlas.require(keys.iter().copied());
+    for key in &keys[..pages] {
+        assert_eq!(atlas.placement(key).unwrap().rect[2..], [128, 128]);
+    }
+    assert!(atlas.placement(keys[pages]).is_none());
+    assert_eq!(offered(&atlas), [keys[pages]]);
+}
+
+/// Overflowing icons never take a large texture's place in a full registry, though they pack
+/// onto the server pages first.
+#[test]
+fn overflow_yields_registry_places_to_large_textures() {
+    let mut images: Vec<_> = (0..=MAX_OVERSIZED)
+        .map(|index| (format!("textures/icon{index:03}"), 128))
+        .collect();
+    images.push(("textures/large".to_owned(), 512));
+    let mut atlas = sized_atlas(1, &images);
+    for _ in 0..3 {
+        atlas.require(images.iter().map(|(key, _)| key.as_str()));
+        atlas.end_oversized_frame(&BTreeSet::new(), |_| true);
+        let now = offered(&atlas);
+        assert_eq!(now.len(), MAX_OVERSIZED);
+        assert!(now.iter().any(|key| key == "textures/large"));
+    }
+}
+
+/// An overflowed icon that later gets a server page draws from it and leaves the drawn set.
+#[test]
+fn overflow_that_finds_a_page_stops_counting_as_drawn() {
+    let icons: Vec<_> = (0..2)
+        .map(|index| (format!("textures/icon{index}"), 128))
+        .collect();
+    let mut atlas = sized_atlas(1, &icons);
+    atlas.require(icons.iter().map(|(key, _)| key.as_str()));
+    let drawn = atlas
+        .end_oversized_frame(&BTreeSet::new(), |_| false)
+        .changed
+        .expect("the overflow was drawn");
+    assert_eq!(drawn, BTreeSet::from([icons[1].0.clone()]));
+    atlas.require([icons[1].0.as_str()]);
+    assert!(atlas.placement(&icons[1].0).is_some());
+    assert_eq!(
+        atlas.end_oversized_frame(&drawn, |_| false),
+        OversizedFrame {
+            changed: Some(BTreeSet::new()),
+            uncovered: false,
+        }
+    );
+}
+
+/// Only an image larger than a server page counts as exceeding it.
+#[test]
+fn page_sized_images_do_not_exceed_a_page() {
+    use crate::atlas::PAGE_SIDE;
+    assert!(!exceeds_page(&sized_png(PAGE_SIDE, 1)));
+    assert!(exceeds_page(&sized_png(PAGE_SIDE + 1, 1)));
+    assert!(!exceeds_page(b"not an image"));
 }
