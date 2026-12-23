@@ -330,12 +330,9 @@ impl<'a> Textures<'a> {
         None
     }
 
-    /// Frame strips draw from their own texture, never from a small copy that merges frames.
+    /// Frame strips draw only at their source size, never from a shrunk copy that merges frames.
     pub fn animation_sprite(&self, path: &str) -> Option<(u16, [f32; 4])> {
         let sprite = self.sprite(path)?;
-        if self.atlas.in_slot(texture_key(path)) {
-            return Some(sprite);
-        }
         let pixels = self.texture(path)?.pixels;
         ([f64::from(sprite.1[2]), f64::from(sprite.1[3])] == pixels).then_some(sprite)
     }

@@ -36,6 +36,39 @@ fn animation_strip_draws_from_original_texels_never_a_resized_copy() {
     }
 }
 
+/// A strip shrunk into a smaller slot would blend neighbouring frames, so it does not animate.
+#[test]
+fn animation_strip_never_draws_from_a_shrunk_slot() {
+    let assets = test_carrier();
+    let set = TextureSet::new(0, Arc::new(NoDownloads), ImageWork::inline());
+    let largest = render_model::UI_SERVER_IMAGE_GROUPS.last().unwrap();
+    let side = largest.image_side;
+    let paths: Vec<_> = (0..=largest.slots().len())
+        .map(|index| format!("textures/ui/test_strip{index}"))
+        .collect();
+    let files: Vec<_> = paths
+        .iter()
+        .map(|path| (format!("{path}.png"), strip([side, 8])))
+        .collect();
+    let mut atlas = ServerAtlas::new(&files, None, 1)
+        .with_native_sheets(true)
+        .with_image_work(ImageWork::inline());
+    atlas.require(paths.iter().map(String::as_str));
+    let textures = Textures {
+        assets: &assets,
+        set: &set,
+        atlas: &atlas,
+        images: None,
+    };
+    let (shrunk, full) = paths.split_last().unwrap();
+    for path in full {
+        assert!(textures.animation_sprite(path).is_some(), "{path}");
+    }
+    let sprite = textures.sprite(shrunk).expect("static images always draw");
+    assert!(sprite.1[2] < side as f32);
+    assert_eq!(textures.animation_sprite(shrunk), None);
+}
+
 #[test]
 fn animation_with_native_atlas_pixels_does_not_wait_for_artwork() {
     let path = "textures/ui/test_strip";

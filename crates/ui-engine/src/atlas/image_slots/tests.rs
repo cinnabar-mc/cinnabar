@@ -197,6 +197,129 @@ fn images_past_their_slots_shrink_instead_of_vanishing() {
     assert_eq!(full.slots.unplaced, 0);
 }
 
+/// The slots `image` holds, landed or not.
+fn held(atlas: &ServerAtlas, image: &Image) -> usize {
+    let key = Some(image.key.as_str());
+    let slots = atlas.slots.slots.iter();
+    slots.filter(|slot| slot.key.as_deref() == key).count()
+}
+
+/// A shrunk image drawn alone moves to a full-size slot once the others sat out a whole frame,
+/// and the frame that had to wait asks for the next one.
+#[test]
+fn a_shrunk_image_moves_to_a_full_slot_once_one_is_idle() {
+    for (side, shrunk) in [(512, [256, 4]), (1024, [512, 4])] {
+        let all = images("banner", slot_count(side) + 1, [side, 8]);
+        let last = &all[all.len() - 1..];
+        let mut atlas = atlas(&all);
+        atlas.begin_frame();
+        draw(&mut atlas, &all);
+        assert_eq!(drawn_size(&atlas, &last[0]), Some(shrunk));
+        assert!(!atlas.completions_waiting(), "every slot is on screen");
+
+        atlas.begin_frame();
+        draw(&mut atlas, last);
+        assert_eq!(drawn_size(&atlas, &last[0]), Some(shrunk));
+        assert!(atlas.completions_waiting(), "the next frame can promote it");
+
+        atlas.begin_frame();
+        draw(&mut atlas, last);
+        assert_eq!(drawn_size(&atlas, &last[0]), Some([side as u16, 8]));
+        assert_eq!(held(&atlas, &last[0]), 1, "its smaller slot is free");
+        assert!(!atlas.completions_waiting());
+        let evicted = all.iter().filter(|image| held(&atlas, image) == 0);
+        assert_eq!(evicted.count(), 1);
+    }
+}
+
+/// The shrunk copy draws every frame until the worker's full-size decode lands.
+#[test]
+fn a_promoted_image_draws_its_shrunk_copy_until_the_decode_lands() {
+    for (side, shrunk) in [(512, [256, 4]), (1024, [512, 4])] {
+        let all = images("banner", slot_count(side) + 1, [side, 8]);
+        let last = &all[all.len() - 1..];
+        let mut atlas = atlas(&all);
+        atlas.begin_frame();
+        draw(&mut atlas, &all);
+        let mut atlas = atlas.with_image_work(ImageWork::default());
+        test_time::eventually("the full-size copy lands", || {
+            atlas.begin_frame();
+            draw(&mut atlas, last);
+            let size = drawn_size(&atlas, &last[0]).expect("a copy always draws");
+            assert!([shrunk, [side as u16, 8]].contains(&size));
+            size != shrunk
+        });
+        assert_eq!(held(&atlas, &last[0]), 1);
+    }
+}
+
+/// Losing the slot a promotion waits for leaves the shrunk copy drawing.
+#[test]
+fn a_promotion_that_loses_its_slot_keeps_the_shrunk_copy() {
+    let all = images("banner", slot_count(1024) + 1, [1024, 8]);
+    let last = all.last().unwrap();
+    let mut atlas = atlas(&all);
+    draw(&mut atlas, &all);
+    let (clock, small) = (atlas.clock, atlas.placement(&last.key).unwrap());
+    let (slot, lost) = atlas
+        .slots
+        .claim_larger(&last.key, last.size, 512, clock + 2, clock + 1)
+        .unwrap();
+    assert!(atlas.vacated(slot, &lost.unwrap()));
+    assert!(!atlas.vacated(slot, &last.key));
+    assert_eq!(atlas.placement(&last.key).unwrap().page, small.page);
+}
+
+/// Screens drawn on alternate frames, or together, keep the slots they have.
+#[test]
+fn images_drawn_on_adjacent_frames_never_take_each_others_slots() {
+    for side in [512, 1024] {
+        let all = images("banner", slot_count(side) + 1, [side, 8]);
+        let (last, first) = all.split_last().unwrap();
+        let mut atlas = atlas(&all);
+        atlas.begin_frame();
+        draw(&mut atlas, &all);
+        let pages = |atlas: &ServerAtlas| -> Vec<_> {
+            all.iter()
+                .map(|image| atlas.placement(&image.key).map(|placed| placed.page))
+                .collect()
+        };
+        let before = pages(&atlas);
+        for frame in 0..6 {
+            atlas.begin_frame();
+            if frame % 2 == 0 {
+                draw(&mut atlas, std::slice::from_ref(last));
+            } else {
+                draw(&mut atlas, first);
+            }
+            assert_eq!(pages(&atlas), before, "alternate frame {frame}");
+        }
+        for _ in 0..3 {
+            atlas.begin_frame();
+            draw(&mut atlas, std::slice::from_ref(last));
+            draw(&mut atlas, first);
+            assert_eq!(pages(&atlas), before, "both screens in one frame");
+            assert!(!atlas.completions_waiting(), "a settled frame repeats");
+        }
+    }
+}
+
+/// An image too wide for one sheet tile draws from its sheet, so its preview never opens the
+/// largest slots.
+#[test]
+fn a_wide_original_sheet_keeps_its_preview_on_a_shared_page() {
+    let image = images("watermark", 1, [5142, 706]);
+    let mut atlas = atlas(&image);
+    for _ in 0..3 {
+        atlas.begin_frame();
+        draw(&mut atlas, &image);
+        assert!(atlas.native_sheet_ready(&image[0].key));
+        assert_eq!(drawn_size(&atlas, &image[0]), Some([256, 35]));
+        assert!(!atlas.slots.claimed(&image[0].key));
+        assert!(atlas.slot_pages().is_empty(), "no slot group opened");
+    }
+}
+
 /// Icons the shared pages have no room for take slots, but never one a larger image in the same
 /// request needs; what is left over is counted each time it is drawn.
 #[test]
@@ -245,7 +368,8 @@ fn an_overflowing_tga_image_draws() {
     let mut atlas = over_files(&files);
     let all = [icons, vec![tga.clone()]].concat();
     draw(&mut atlas, &all);
-    assert!(atlas.in_slot(&tga.key));
+    let page = atlas.placement(&tga.key).unwrap().page;
+    assert!(usize::from(page) >= FIRST_PAGE);
     assert_eq!(drawn_size(&atlas, &tga), Some([130, 130]));
 }
 

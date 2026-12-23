@@ -6,7 +6,7 @@ use render_model::{
     UI_SERVER_IMAGE_SIDE, UiServerImageGroup, UiTexturePage, ui_server_image_group,
 };
 
-use super::{ServerAtlas, ServerTexture, Source, fitted};
+use super::{PAGE_SIDE, ServerAtlas, ServerTexture, Source, fitted};
 
 /// The first slot's page, relative to the first server page.
 const FIRST_PAGE: usize = UI_SERVER_IMAGE_PAGE_OFFSET - crate::pages::SERVER_UI_PAGE;
@@ -17,6 +17,8 @@ const GROUPS: &[UiServerImageGroup] = &UI_SERVER_IMAGE_GROUPS;
 struct Slot {
     /// The image the slot is for, whether or not its pixels have landed.
     key: Option<String>,
+    /// Whether the pixels of `key` have landed.
+    landed: bool,
     /// The image's size in the slot.
     size: [u32; 2],
     /// The request that last drew it.
@@ -29,20 +31,49 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct ImageSlots {
     slots: Vec<Slot>,
+    /// Slot sizes a shrunk image drawn this frame wanted while every such slot was in use.
+    wanted: Vec<u32>,
     /// Draws of images that neither a slot nor a page had room for.
     pub(super) unplaced: u64,
 }
 
+/// A reserved slot and the image that lost it.
+type Claim = (usize, Option<String>);
+
+/// The smallest slot size that holds an image of `size` unshrunk, else the largest.
+fn full_side(size: [u32; 2]) -> u32 {
+    GROUPS
+        .iter()
+        .map(|group| group.image_side)
+        .find(|side| size[0].max(size[1]) <= *side)
+        .unwrap_or(UI_SERVER_IMAGE_SIDE)
+}
+
 impl ImageSlots {
-    /// Whether `key` has a slot, even while its pixels are still decoding.
-    pub(super) fn claimed(&self, key: &str) -> bool {
-        self.find(key).is_some()
+    /// Forgets the slots the last frame's shrunk images wanted.
+    pub(super) fn begin_frame(&mut self) {
+        self.wanted.clear();
     }
 
-    fn find(&self, key: &str) -> Option<usize> {
+    /// Whether a slot a shrunk image wanted was last drawn before `protected`.
+    pub(super) fn promotion_waiting(&self, protected: u64) -> bool {
+        self.wanted
+            .iter()
+            .any(|&side| self.vacate(side, protected).is_some())
+    }
+
+    /// Whether `key` has a slot, even while its pixels are still decoding.
+    pub(super) fn claimed(&self, key: &str) -> bool {
         self.slots
             .iter()
-            .position(|slot| slot.key.as_deref() == Some(key))
+            .any(|slot| slot.key.as_deref() == Some(key))
+    }
+
+    /// The slot waiting for `key`'s pixels; a promoted image also keeps the one it draws from.
+    fn decoding(&self, key: &str) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|slot| !slot.landed && slot.key.as_deref() == Some(key))
     }
 
     /// Records that request `now` draws the image resident at `page`.
@@ -55,38 +86,75 @@ impl ImageSlots {
         }
     }
 
-    /// Reserves a slot for `key`, an image of `size`: the one it has, else a free one, else the
-    /// least recently drawn one last used before `protected`. An image too large for the smallest
-    /// slots shrinks into one when its own size has none. Returns the slot and the key it lost.
-    fn claim(
+    /// Reserves a slot for `key`, an image of `size` drawn from nowhere yet: the one it waits
+    /// for, else a free one, else the least recently drawn one last used before `protected`. An
+    /// image too large for the smallest slots shrinks into one when its own size has none.
+    fn claim(&mut self, key: &str, size: [u32; 2], now: u64, protected: u64) -> Option<Claim> {
+        self.claim_among(
+            key,
+            size,
+            now,
+            protected,
+            [full_side(size), GROUPS[0].image_side],
+        )
+    }
+
+    /// Reserves a slot larger than `drawn`, the size `key`'s shrunk copy was fitted to, that was
+    /// last used before `recent`; remembers the sizes it wanted when there is none.
+    fn claim_larger(
+        &mut self,
+        key: &str,
+        size: [u32; 2],
+        drawn: u32,
+        now: u64,
+        recent: u64,
+    ) -> Option<Claim> {
+        let sides = GROUPS
+            .iter()
+            .rev()
+            .map(|group| group.image_side)
+            .filter(|side| (drawn + 1..=full_side(size)).contains(side));
+        let claim = self.claim_among(key, size, now, recent, sides.clone());
+        if claim.is_none() {
+            for side in sides {
+                if !self.wanted.contains(&side) {
+                    self.wanted.push(side);
+                }
+            }
+        }
+        claim
+    }
+
+    /// Reserves the slot `key` waits for, else the first of `sides` with one last used before
+    /// `before`.
+    fn claim_among(
         &mut self,
         key: &str,
         size: [u32; 2],
         now: u64,
-        protected: u64,
-    ) -> Option<(usize, Option<String>)> {
+        before: u64,
+        sides: impl IntoIterator<Item = u32>,
+    ) -> Option<Claim> {
         self.slots.resize_with(UI_SERVER_IMAGE_PAGES, Slot::default);
-        if let Some(index) = self.find(key) {
+        if let Some(index) = self.decoding(key) {
             self.slots[index].used = now;
             return Some((index, None));
         }
-        let side = GROUPS
-            .iter()
-            .map(|group| group.image_side)
-            .find(|side| size[0].max(size[1]) <= *side)
-            .unwrap_or(UI_SERVER_IMAGE_SIDE);
-        let index = self
-            .vacate(side, protected)
-            .or_else(|| self.vacate(GROUPS[0].image_side, protected))?;
+        let index = sides
+            .into_iter()
+            .find_map(|side| self.vacate(side, before))?;
         let side = ui_server_image_group(index)?.image_side;
         let slot = &mut self.slots[index];
         slot.size = fitted::fitted(size, side);
         slot.used = now;
+        slot.landed = false;
         Some((index, slot.key.replace(key.to_owned())))
     }
 
-    /// A slot for images up to `side` that is free, or idle since before `protected`.
-    fn vacate(&self, side: u32, protected: u64) -> Option<usize> {
+    /// A slot for images up to `side` last drawn before `before`, a free one first. One a
+    /// promotion freed waits too, since a paint this frame may still sample it.
+    fn vacate(&self, side: u32, before: u64) -> Option<usize> {
+        let idle = |slot: &usize| self.slots.get(*slot).is_some_and(|slot| slot.used < before);
         let groups = || GROUPS.iter().filter(move |group| group.image_side == side);
         // Groups fill in order, so another one opens only when it must.
         groups()
@@ -94,19 +162,20 @@ impl ImageSlots {
                 group
                     .slots()
                     .rev()
-                    .find(|&slot| self.slots[slot].key.is_none())
+                    .find(|slot| idle(slot) && self.slots[*slot].key.is_none())
             })
             .or_else(|| {
                 groups()
                     .flat_map(UiServerImageGroup::slots)
-                    .filter(|&slot| self.slots[slot].used < protected)
+                    .filter(idle)
                     .min_by_key(|&slot| self.slots[slot].used)
             })
     }
 
-    /// Stores the finished `page` of `key`, unless its slot has gone to another image.
+    /// Stores the finished `page` of `key`, unless its slot has gone to another image, and frees
+    /// the smaller slot a promoted image drew from.
     fn fill(&mut self, key: &str, page: UiTexturePage) -> Option<ServerTexture> {
-        let mut index = self.find(key)?;
+        let mut index = self.decoding(key)?;
         let group = ui_server_image_group(index)?;
         if page.dimensions() != [group.page_side; 2] {
             return None;
@@ -122,8 +191,14 @@ impl ImageSlots {
             self.slots.swap(index, last);
             index = last;
         }
+        for slot in &mut self.slots {
+            if slot.landed && slot.key.as_deref() == Some(key) {
+                slot.key = None;
+            }
+        }
         let slot = &mut self.slots[index];
         slot.page = Some(page);
+        slot.landed = true;
         let [width, height] = slot.size.map(|side| side as u16);
         Some(ServerTexture {
             page: (FIRST_PAGE + index) as u16,
@@ -131,10 +206,11 @@ impl ImageSlots {
         })
     }
 
-    /// Frees the slot of an image that cannot be decoded.
+    /// Frees the slot waiting for an image that cannot be decoded.
     fn release(&mut self, key: &str) {
-        if let Some(index) = self.find(key) {
+        if let Some(index) = self.decoding(key) {
             self.slots[index].key = None;
+            self.slots[index].used = 0;
         }
     }
 
@@ -183,6 +259,18 @@ impl SlotImage {
     }
 }
 
+/// The largest image side `texture`'s shared page or slot holds.
+fn drawn_side(texture: ServerTexture) -> Option<u32> {
+    match usize::from(texture.page).checked_sub(FIRST_PAGE) {
+        Some(slot) => ui_server_image_group(slot).map(|group| group.image_side),
+        None => Some(PAGE_SIDE),
+    }
+}
+
+fn largest_side(texture: ServerTexture) -> u32 {
+    u32::from(texture.rect[2].max(texture.rect[3]))
+}
+
 impl ServerAtlas {
     /// Draws `source` from a slot of its own, starting its decode when the slot is new; `false`
     /// when every slot holds an image this frame draws.
@@ -193,10 +281,55 @@ impl ServerAtlas {
         within_budget: bool,
     ) -> bool {
         let protected = self.protected();
-        let Some((slot, lost)) = self.slots.claim(key, source.size, self.clock, protected) else {
-            return false;
+        let claim = self.slots.claim(key, source.size, self.clock, protected);
+        claim.is_some_and(|claim| self.decode_into(claim, key, source, within_budget))
+    }
+
+    /// Marks `key`'s resident `texture` drawn by the current request; whether it is a shrunk copy.
+    pub(super) fn draw_resident(&mut self, key: &str, texture: ServerTexture) -> bool {
+        let page = usize::from(texture.page);
+        match self.pages.get_mut(page) {
+            Some(page) => page.used = self.clock,
+            None => self.slots.draw(page, self.clock),
+        }
+        // Every shrunk copy fills its page or slot size, so most images need no source lookup.
+        self.native_enabled
+            && drawn_side(texture) == Some(largest_side(texture))
+            && !self.client_rasters.contains_key(key)
+            && self
+                .native_source(key)
+                .is_some_and(|source| source.size[0].max(source.size[1]) > largest_side(texture))
+    }
+
+    /// Starts moving `key`, whose resident copy is shrunk, to a larger slot idle since before the
+    /// previous frame. The copy draws until the larger one lands.
+    pub(super) fn promote(&mut self, key: &str, within_budget: bool) {
+        if self.decodes.failed(key) {
+            return;
+        }
+        let (Some(texture), Some(source)) = (self.placement(key), self.native_source(key)) else {
+            return;
         };
-        if lost.is_some_and(|lost| self.resident.remove(&lost).is_some()) {
+        let (drawn, recent) = (largest_side(texture), self.recent());
+        let claim = self
+            .slots
+            .claim_larger(key, source.size, drawn, self.clock, recent);
+        if let Some(claim) = claim {
+            self.decode_into(claim, key, &source, within_budget);
+        }
+    }
+
+    /// Stops the image that lost the claimed slot drawing from it, then decodes `key` for it.
+    fn decode_into(
+        &mut self,
+        (slot, lost): Claim,
+        key: &str,
+        source: &Source,
+        within_budget: bool,
+    ) -> bool {
+        if let Some(lost) = lost
+            && self.vacated(slot, &lost)
+        {
             self.revision.bump();
         }
         let Some(group) = ui_server_image_group(slot) else {
@@ -215,6 +348,16 @@ impl ServerAtlas {
             self.decodes.deferred = true;
         }
         true
+    }
+
+    /// Drops `key`'s placement if it draws from `slot`, not from a smaller copy it keeps while
+    /// the slot decodes; whether it did.
+    fn vacated(&mut self, slot: usize, key: &str) -> bool {
+        let drawn = self
+            .resident
+            .get(key)
+            .is_some_and(|texture| usize::from(texture.page) == FIRST_PAGE + slot);
+        drawn && self.resident.remove(key).is_some()
     }
 
     /// Publishes a finished slot decode, or frees the slot of an image that has none.
@@ -249,16 +392,12 @@ impl ServerAtlas {
         self.slots.pages()
     }
 
-    /// Whether `key` draws from a slot of its own rather than a small shared-page copy.
-    pub(crate) fn in_slot(&self, key: &str) -> bool {
-        self.slots.claimed(key) && self.resident.contains_key(key)
-    }
-
     /// Drops every slot image and its memory, as when the session that drew them ends.
     pub fn release_slots(&mut self) {
-        for slot in std::mem::take(&mut self.slots).slots {
+        let slots = std::mem::take(&mut self.slots).slots;
+        for (index, slot) in slots.into_iter().enumerate() {
             if let Some(key) = slot.key {
-                self.resident.remove(&key);
+                self.vacated(index, &key);
             }
             self.dirty |= slot.page.is_some();
         }

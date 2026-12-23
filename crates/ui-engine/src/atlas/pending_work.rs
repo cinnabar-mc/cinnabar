@@ -10,7 +10,8 @@ impl ServerAtlas {
     /// waiting: this frame's paints request them again if they still draw them, so a download
     /// no screen draws any more is neither polled nor kept alive by repeated frames.
     pub fn begin_frame(&mut self) {
-        self.frame_start = Some(self.clock + 1);
+        self.frame_starts = Some([self.protected(), self.clock + 1]);
+        self.slots.begin_frame();
         self.decodes.deferred = false;
         self.untracked_remote.set(false);
         self.loading_remote.get_mut().clear();
@@ -19,15 +20,23 @@ impl ServerAtlas {
     /// Carries on the frame `replaced` was in, so a pack installed while a frame builds protects
     /// what the rest of it draws.
     pub(crate) fn continue_frame(&mut self, replaced: &Self) {
-        if replaced.frame_start.is_some() {
-            self.frame_start = Some(self.clock + 1);
+        if replaced.frame_starts.is_some() {
+            self.frame_starts = Some([self.clock + 1; 2]);
         }
     }
 
     /// The first request whose draws eviction must spare: the frame's, or this one's alone where
     /// the host does not mark frames.
     pub(super) fn protected(&self) -> u64 {
-        self.frame_start.unwrap_or(self.clock)
+        self.frame_starts.map_or(self.clock, |[_, current]| current)
+    }
+
+    /// The first request of the previous frame: what was last drawn before it has been idle for
+    /// a whole frame, so screens drawn on alternate frames never take each other's slots.
+    pub(super) fn recent(&self) -> u64 {
+        self.frame_starts
+            .map_or(self.clock.saturating_sub(1), |[previous, _]| previous)
+            .max(1)
     }
 
     /// Files finished worker decodes; whether any finished. Each changes what a paint resolves,
@@ -50,10 +59,14 @@ impl ServerAtlas {
     /// is waiting: a frame drawn without it may draw differently once it lands.
     /// A download a paint found still loading counts once it settles, ready or failed; one the
     /// paint could not track counts at once, so each frame asks again until it can be tracked.
+    /// A slot a shrunk image wants counts once a frame leaves it undrawn, as the next may take it.
     pub fn completions_waiting(&self) -> bool {
         self.decodes.deferred
             || self.untracked_remote.get()
             || self.decodes.jobs.completion_waiting()
+            || self
+                .frame_starts
+                .is_some_and(|[_, current]| self.slots.promotion_waiting(current))
             || self.remote.as_ref().is_some_and(|remote| {
                 self.loading_remote
                     .borrow()

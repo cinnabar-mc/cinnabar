@@ -314,8 +314,8 @@ pub struct ServerAtlas {
     max_pages: usize,
     /// Counts requests; a page or slot is stamped with the last one that drew it.
     clock: u64,
-    /// The first request of the current frame, once a host marks frames.
-    frame_start: Option<u64>,
+    /// The first requests of the previous and current frames, once a host marks frames.
+    frame_starts: Option<[u64; 2]>,
     dirty: bool,
     metadata_revision: u64,
     metadata_dirty: bool,
@@ -741,9 +741,10 @@ impl ServerAtlas {
         self.poll_native_images();
         // Mark what is already resident first, so a miss never evicts a page
         // this frame still draws.
-        let mut missing = Vec::new();
+        let (mut missing, mut shrunk) = (Vec::new(), Vec::new());
         for key in keys {
-            if self.is_native_sheet(key) {
+            let native = self.is_native_sheet(key);
+            if native {
                 let Some(source) = self.native_source(key) else {
                     continue;
                 };
@@ -755,11 +756,9 @@ impl ServerAtlas {
                 }
             }
             match self.resident.get(key) {
-                Some(texture) => {
-                    let page = usize::from(texture.page);
-                    match self.pages.get_mut(page) {
-                        Some(page) => page.used = self.clock,
-                        None => self.slots.draw(page, self.clock),
+                Some(&texture) => {
+                    if self.draw_resident(key, texture) && !native {
+                        shrunk.push(key);
                     }
                 }
                 None => missing.push(key),
@@ -797,6 +796,9 @@ impl ServerAtlas {
             if !slotted {
                 self.count_unplaced(key);
             }
+        }
+        for key in shrunk {
+            self.promote(key, self.work.before(deadline));
         }
         changed.sort_unstable();
         changed.dedup();
@@ -839,6 +841,7 @@ impl ServerAtlas {
             if self.decodes.failed(key)
                 || self.native_enabled
                     && (source.is_fitted() || self.slots.claimed(key))
+                    && !self.is_native_sheet(key)
                     && self.place_in_slot(key, &source, within_budget)
             {
                 return None;

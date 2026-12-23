@@ -1595,7 +1595,8 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   slot: 32 slots for images up to 512 pixels and 4 up to 1,024, allocated in groups when first
   needed. Larger images draw from the original-image sheets. Nothing drawn earlier in a frame is
   evicted by a later screen; idle images leave least recently drawn first, and slots empty on a
-  pack reload or session change. Vanilla loads each image as its own texture, so the bounds that
+  pack reload or session change. A shrunk image moves to a full-size slot once one goes undrawn
+  for a whole frame. Vanilla loads each image as its own texture, so the bounds that
   remain are incomplete parity work: a fifth 1,024-pixel image shrinks to 512 pixels, large
   images past the 36 slots shrink to a 256-pixel copy, images with no slot or page left are
   counted, logged and not drawn, and original-image sheets stay resident until the pack changes.
