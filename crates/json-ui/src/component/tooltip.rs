@@ -1,0 +1,165 @@
+//! Tooltip triggers: hovering or focusing one shows the popup above it, or the one below
+//! when the first would cross the top of its `tooltip_area`.
+
+use super::{Components, descendant, text_of};
+use crate::input::HitRegion;
+use crate::layout::LaidOut;
+use crate::tree::ResolvedControl;
+use crate::widgets::prop_str;
+
+/// The bag value naming the popup a trigger shows, absent while it shows none.
+const POPUP_PROPERTY: &str = "#tooltip_popup";
+
+/// A trigger's popups, with the property naming each.
+const POPUPS: [(TooltipPopup, &str); 2] = [
+    (TooltipPopup::Top, "tooltip_top_content_control"),
+    (TooltipPopup::Bottom, "tooltip_bottom_content_control"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TooltipPopup {
+    Top,
+    Bottom,
+}
+
+impl TooltipPopup {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+        }
+    }
+}
+
+/// What a tooltip trigger's component reads at creation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TooltipMeta {
+    top: Option<String>,
+    area: Option<String>,
+    /// The popup a hover starting on this layout shows; `None` without a top popup or an area.
+    pub popup: Option<TooltipPopup>,
+}
+
+impl TooltipMeta {
+    /// The trigger `control` is, if any; [`place_popups`] fills in its popup.
+    pub(crate) fn read(control: &ResolvedControl) -> Option<Self> {
+        is_trigger(control).then(|| Self {
+            top: text_of(control, "tooltip_top_content_control"),
+            area: text_of(control, "tooltip_area"),
+            popup: None,
+        })
+    }
+}
+
+fn is_trigger(control: &ResolvedControl) -> bool {
+    control.control_type.as_deref() == Some("tooltip_trigger")
+}
+
+/// The triggers directly under `control`, whose popups resolve within it.
+fn triggers(control: &ResolvedControl) -> impl Iterator<Item = &ResolvedControl> {
+    control.children.iter().filter(|child| is_trigger(child))
+}
+
+pub(crate) fn holds_trigger(control: &ResolvedControl) -> bool {
+    triggers(control).next().is_some()
+}
+
+/// The names of the popups the triggers directly under `control` show.
+pub(super) fn popup_names(control: &ResolvedControl) -> impl Iterator<Item = &str> {
+    triggers(control)
+        .flat_map(|trigger| POPUPS.map(|(_, property)| prop_str(trigger, property)))
+        .flatten()
+}
+
+/// Whether each popup under `control` shows. One that several triggers share shows while
+/// any of them shows it.
+pub(crate) fn popup_visibility(control: &ResolvedControl) -> Vec<(&ResolvedControl, bool)> {
+    let mut popups: Vec<(&ResolvedControl, bool)> = Vec::new();
+    for trigger in triggers(control) {
+        let showing = prop_str(trigger, POPUP_PROPERTY);
+        for (popup, property) in POPUPS {
+            let Some(target) = prop_str(trigger, property)
+                .and_then(|name| crate::widgets::descendant(control, name))
+            else {
+                continue;
+            };
+            let shown = showing == Some(popup.as_str());
+            match popups
+                .iter_mut()
+                .find(|(known, _)| std::ptr::eq(*known, target))
+            {
+                Some((_, known)) => *known |= shown,
+                None => popups.push((target, shown)),
+            }
+        }
+    }
+    popups
+}
+
+/// Decide which popup each trigger among `regions` would show. `root` must place hidden
+/// controls and every control outside its viewport.
+pub(crate) fn place_popups(root: &LaidOut, regions: &mut [HitRegion]) {
+    for region in regions {
+        if let Some(meta) = &mut region.widget.tooltip {
+            meta.popup = placed_popup(root, &region.key, meta);
+        }
+    }
+}
+
+fn placed_popup(root: &LaidOut, key: &str, meta: &TooltipMeta) -> Option<TooltipPopup> {
+    let area = named(root, meta.area.as_deref()?)?;
+    let top = named(parent_of(root, key)?, meta.top.as_deref()?)?;
+    Some(if top.rect.y < area.rect.y {
+        TooltipPopup::Bottom
+    } else {
+        TooltipPopup::Top
+    })
+}
+
+/// `node` or its first descendant named `name`, breadth first.
+fn named<'n, 'a>(node: &'n LaidOut<'a>, name: &str) -> Option<&'n LaidOut<'a>> {
+    if node.control.name == name {
+        return Some(node);
+    }
+    descendant(node, name)
+}
+
+/// The parent of the control at layout key `key`.
+fn parent_of<'n, 'a>(node: &'n LaidOut<'a>, key: &str) -> Option<&'n LaidOut<'a>> {
+    if node.children.iter().any(|child| child.key == key) {
+        return Some(node);
+    }
+    node.children
+        .iter()
+        .filter(|child| {
+            key.strip_prefix(child.key.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .find_map(|child| parent_of(child, key))
+}
+
+/// Show a popup for each trigger newly in `hovered` or `focused`, and hide those left. The
+/// popup chosen on entry stays until the trigger is left.
+pub(super) fn follow_hover(
+    regions: &[HitRegion],
+    hovered: &[String],
+    focused: Option<&str>,
+    components: &mut Components,
+) {
+    for region in regions {
+        let Some(meta) = &region.widget.tooltip else {
+            continue;
+        };
+        let over = hovered.contains(&region.key) || focused == Some(region.key.as_str());
+        let showing = components
+            .bag(&region.key)
+            .is_some_and(|bag| bag.contains_key(POPUP_PROPERTY));
+        if over && !showing {
+            if let Some(popup) = meta.popup {
+                components.write(&region.key, POPUP_PROPERTY, popup.as_str().into());
+            }
+        } else if !over && showing {
+            components.unwrite(&region.key, POPUP_PROPERTY);
+        }
+    }
+}

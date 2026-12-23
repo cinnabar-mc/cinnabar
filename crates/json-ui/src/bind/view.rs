@@ -236,7 +236,7 @@ impl Binder<'_> {
         let mut settled = false;
         for _ in 0..EXPANSION_ROUNDS {
             let (missed, converged) = self.settle_round(root, &mut work);
-            let mut expanded = false;
+            let mut expanded = self.link_pages(root);
             for name in missed {
                 if tried.insert(name.clone()) {
                     expanded |= self.expand_named(root, &name);
@@ -254,7 +254,7 @@ impl Binder<'_> {
 
     /// Build the hidden subtrees whose templates hold a control named `name`,
     /// as the client resolves names through hidden controls.
-    fn expand_named(&mut self, node: &mut Node, name: &str) -> bool {
+    pub(super) fn expand_named(&mut self, node: &mut Node, name: &str) -> bool {
         let mut expanded = false;
         if node.deferred.is_some() && holds(node.src.get(), name) {
             let scope = node.deferred.take().unwrap_or_default();

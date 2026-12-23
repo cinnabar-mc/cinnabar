@@ -28,6 +28,7 @@ pub(crate) mod feed;
 mod grid;
 mod native;
 mod output;
+mod pages;
 pub(crate) mod radio;
 mod reuse;
 mod source;
@@ -228,6 +229,7 @@ fn bind_with(
         pool,
         changes,
         published_dirty,
+        pages: pages::Pages::default(),
     };
     let scope = Scope {
         values: Arc::clone(&data.creation_values),
@@ -262,6 +264,8 @@ struct Scope {
     retained_incarnation: Option<u64>,
     /// The control's layout key, tracked only while components write bags.
     layout_key: String,
+    /// Names enclosing components may show, built even while hidden.
+    shown_names: Arc<Vec<String>>,
     /// Active factory/template references, carried through deferred children.
     expansions: Arc<Vec<ControlRef>>,
     /// The named-factory creation this subtree belongs to.
@@ -279,6 +283,7 @@ impl Default for Scope {
             retained_parent: state::KEY_ROOT,
             retained_incarnation: None,
             layout_key: String::new(),
+            shown_names: Arc::default(),
             expansions: Arc::default(),
             incarnation: None,
         }
@@ -307,6 +312,19 @@ impl Scope {
         cursor.keys.insert(name.to_owned(), key.clone());
         cursor.path.push((key, index));
         inner
+    }
+
+    /// Whether an enclosing component may show the control named `name`.
+    fn may_show(&self, name: &str) -> bool {
+        self.shown_names.iter().any(|shown| shown == name)
+    }
+
+    /// Adds the names `control`'s own components may show.
+    fn extend_shown(&mut self, control: &ResolvedControl) {
+        let mut names = crate::component::shown_names(control).peekable();
+        if names.peek().is_some() {
+            Arc::make_mut(&mut self.shown_names).extend(names.map(str::to_owned));
+        }
     }
 }
 
@@ -364,6 +382,7 @@ struct Binder<'a> {
     changes: Option<reuse::Changes>,
     /// Controls with queued bag writes and their ancestors, which cannot stand unchanged.
     published_dirty: state::KeyMap<()>,
+    pages: pages::Pages,
 }
 
 impl<'a> Binder<'a> {
@@ -521,8 +540,11 @@ impl<'a> Binder<'a> {
         let mut child_scope = scope;
         child_scope.parent_key = key;
         let visible = native.visible(control);
-        let awaits_views =
-            grid_awaits_views(control, &bindings) || factory_awaits_views(control, &bindings);
+        let paged = crate::component::page_target(control).is_some();
+        self.pages.built |= paged;
+        let awaits_views = paged
+            || grid_awaits_views(control, &bindings)
+            || factory_awaits_views(control, &bindings);
         memory.keep_bag =
             !bindings.is_empty() || !native.props.is_empty() || !visible || had_published;
         // A renderer lifetime survives refreshes without freezing literal bags.
@@ -532,12 +554,10 @@ impl<'a> Binder<'a> {
             child_scope.retained_incarnation = child_scope.incarnation;
         }
         child_scope.for_children = for_children;
-        child_scope.parent_collection = collection_name(control).map(|name| {
-            (
-                name.to_owned(),
-                control.control_type.as_deref() == Some("grid"),
-            )
-        });
+        child_scope.parent_collection =
+            collection_name(control).map(|name| (name.to_owned(), control.is_grid()));
+        let builds = visible || child_scope.may_show(src.name());
+        child_scope.extend_shown(control);
         let mut node = Node {
             src,
             key,
@@ -555,7 +575,7 @@ impl<'a> Binder<'a> {
         // A hidden control's subtree builds only once shown or named, so a
         // pack's many title-selected layouts cost only the one on screen.
         // View-selected collection roles and grid counts wait for settled views.
-        if !visible || awaits_views {
+        if !builds || awaits_views {
             node.deferred = Some(child_scope);
         } else {
             node.children = self.children_of(&node, &child_scope);
@@ -747,14 +767,15 @@ impl<'a> Binder<'a> {
         if node.track.quiet() && !node.track.deferred_below {
             return false;
         }
-        if !node.native.visible(node.src.get()) {
+        if !node.native.visible(node.src.get()) && !node.scope.may_show(node.src.name()) {
             return false;
         }
         let mut expanded = false;
         // Newly created collections have yet to run the views selecting their children.
-        let waits = fresh
-            && (grid_awaits_views(node.src.get(), &node.bindings)
-                || factory_awaits_views(node.src.get(), &node.bindings));
+        let unsettled = crate::component::page_target(node.src.get()).is_some()
+            || grid_awaits_views(node.src.get(), &node.bindings)
+            || factory_awaits_views(node.src.get(), &node.bindings);
+        let waits = (fresh && unsettled) || self.pages.awaits(node);
         if !waits && let Some(scope) = node.deferred.take() {
             self.build_deferred(node, &scope);
             expanded = true;

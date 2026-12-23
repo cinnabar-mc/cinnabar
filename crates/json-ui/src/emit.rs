@@ -344,12 +344,8 @@ fn draws_for(node: &LaidOut, env: &LayoutEnv) -> Vec<(Rect, Draw)> {
             Some(path) => sprite_draws(control, rect, path, clip_ratio, env),
             None => solid_or_empty(control, rect),
         },
-        // An `image_cycler` shows its first `images` entry until it cycles.
-        Some("image_cycler") => control
-            .properties
-            .get("images")
-            .and_then(Value::as_array)
-            .and_then(|images| images.first()?.get("texture_path")?.as_str())
+        Some("image_cycler") => crate::component::current_entry(control)
+            .and_then(|image| image.get("texture_path")?.as_str())
             .filter(|path| !path.is_empty())
             .map(|path| sprite_draws(control, rect, path, clip_ratio, env))
             .unwrap_or_default(),

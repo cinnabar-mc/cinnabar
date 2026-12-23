@@ -323,6 +323,8 @@ impl Scope {
             && self.retained_parent == other.retained_parent
             && self.retained_incarnation == other.retained_incarnation
             && self.layout_key == other.layout_key
+            && (Arc::ptr_eq(&self.shown_names, &other.shown_names)
+                || self.shown_names == other.shown_names)
             && self.incarnation == other.incarnation
             && (Arc::ptr_eq(&self.expansions, &other.expansions)
                 || self.expansions == other.expansions)
@@ -561,9 +563,11 @@ pub(super) fn finish(node: &mut Node, binder: &Binder<'_>) -> bool {
     track.count = 1;
     let mut below = track.reads.0.clone();
     track.scroll = track.observes_scroll;
-    // A grid whose cell count a view sets expands only after views settle, so
-    // it rebuilds every bind rather than keep cells for a stale count.
-    track.stable = track.settled && !super::grid::grid_awaits_views(node.src.get(), &node.bindings);
+    // A grid whose cell count a view or a cycler sets expands only after views settle,
+    // so it rebuilds every bind rather than keep cells for a stale count.
+    track.stable = track.settled
+        && !super::grid::grid_awaits_views(node.src.get(), &node.bindings)
+        && crate::component::page_target(node.src.get()).is_none();
     let visible = node.native.visible(node.src.get());
     track.visibility_pending = node.memory.seen.values().any(|seen| *seen != visible);
     track.stable &= !track.visibility_pending;

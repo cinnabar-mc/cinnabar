@@ -57,6 +57,7 @@ impl FocusMeta {
                 | "input_panel"
                 | "scroll_view"
                 | "selection_wheel"
+                | "tooltip_trigger"
                 | "custom"
         );
         if !has_component {

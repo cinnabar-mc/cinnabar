@@ -11,15 +11,19 @@ use serde_json::Value;
 use crate::layout::LaidOut;
 use crate::tree::ResolvedControl;
 
+mod cycler;
 mod dispatch;
 mod edit;
 mod selection_wheel;
 mod slider;
 mod sound;
 mod toggle;
+mod tooltip;
 
-pub(crate) use dispatch::CARET_PROPERTY;
+pub use cycler::CyclerMeta;
+pub(crate) use cycler::{PAGE_PROPERTY, current_entry, page_count, page_target, page_visibility};
 pub use dispatch::{ButtonInput, Dispatch, Dispatcher, PointerInput};
+pub(crate) use edit::CARET_PROPERTY;
 pub use edit::{CARET_BLINK_SECONDS, CARET_GLYPH, EditMeta, TextEdit, TextType};
 pub use selection_wheel::SelectionWheelMeta;
 pub(crate) use selection_wheel::visibility as wheel_visibility;
@@ -28,6 +32,8 @@ pub(crate) use slider::step_marks as slider_step_marks;
 pub use slider::{SliderManager, SliderMeta};
 pub use sound::SoundMeta;
 pub use toggle::{ToggleManager, ToggleMeta};
+pub use tooltip::{TooltipMeta, TooltipPopup};
+pub(crate) use tooltip::{holds_trigger, place_popups, popup_visibility};
 
 /// What a control's components write into property bags, keyed by layout key.
 /// Binding reads these over the screen's data, as vanilla's bag writes persist
@@ -230,6 +236,8 @@ pub struct Widget {
     pub slider: Option<SliderMeta>,
     pub edit: Option<EditMeta>,
     pub selection_wheel: Option<SelectionWheelMeta>,
+    pub cycler: Option<CyclerMeta>,
+    pub tooltip: Option<TooltipMeta>,
     pub toggle_manager: Option<ToggleManager>,
     pub slider_manager: Option<SliderManager>,
     pub sounds: Option<SoundMeta>,
@@ -248,6 +256,8 @@ impl Widget {
             slider: (kind == "slider").then(|| SliderMeta::read(control)),
             edit: (kind == "edit_box").then(|| EditMeta::read(node)),
             selection_wheel: (kind == "selection_wheel").then(|| SelectionWheelMeta::read(control)),
+            cycler: CyclerMeta::read(control),
+            tooltip: TooltipMeta::read(control),
             toggle_manager: ToggleManager::read(control),
             slider_manager: SliderManager::read(control),
             sounds: SoundMeta::read(control, matches!(kind, "button" | "toggle" | "dropdown")),
@@ -255,6 +265,15 @@ impl Widget {
             gesture: text_of(control, "gesture_tracking_button"),
         }
     }
+}
+
+/// The descendants `control`'s components show whatever their own `visible` says, which
+/// binding therefore builds even while they are hidden.
+pub(crate) fn shown_names(control: &ResolvedControl) -> impl Iterator<Item = &str> {
+    cycler::marker_names(control)
+        .into_iter()
+        .flatten()
+        .chain(tooltip::popup_names(control))
 }
 
 /// The first descendant of `node` named `name`, breadth first.

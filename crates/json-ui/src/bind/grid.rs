@@ -288,7 +288,7 @@ fn binds_size(control: &ResolvedControl) -> bool {
 /// for layout: `maximum_grid_items` (a bound value already patched in, only an
 /// integer counting) when rescaling, else columns × rows.
 pub(super) fn grid_capacity(src: &Src) -> Option<usize> {
-    if src.get().control_type.as_deref() != Some("grid") {
+    if !src.get().is_grid() {
         return None;
     }
     let direction = |key: &str| {
@@ -326,9 +326,7 @@ pub(super) fn grid_awaits_views(control: &ResolvedControl, bindings: &[Binding])
 /// The column count of a collection grid that lists its cells as children.
 pub(super) fn static_grid_columns(src: &Src) -> Option<u64> {
     let control = src.get();
-    if control.control_type.as_deref() != Some("grid")
-        || !control.properties.contains_key("collection_name")
-    {
+    if !control.is_grid() || !control.properties.contains_key("collection_name") {
         return None;
     }
     src.prop("grid_dimensions")?
@@ -353,7 +351,7 @@ pub(super) fn grid_cell_index(control: &ResolvedControl, columns: u64) -> Option
 
 /// The `grid_item_template` of a `grid`.
 pub(crate) fn grid_template(control: &ResolvedControl) -> Option<ControlRef> {
-    if control.control_type.as_deref() != Some("grid") {
+    if !control.is_grid() {
         return None;
     }
     let template = control

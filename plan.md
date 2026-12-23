@@ -1818,6 +1818,10 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   data updates, and a dialogue for an unknown or non-NPC actor still opens instead
   of being ignored. Actor portraits, matched acceptance for larger action lists
   and touch/console behavior remain incomplete.
+  JSON-UI image and label cyclers turn on their page buttons, page indicators follow the
+  cycler they name, and tooltip triggers show the popup above them or the one below at the
+  top of their area. None has a matched retail capture yet. An on-screen button's
+  `global`-scope press reaches only cyclers; vanilla feeds it back to every control.
   A command block opens vanilla's JSON-UI editor from the server's `ContainerOpen`, loaded from
   its block and actor, and reports a `CommandBlockUpdate` when a changed screen closes. The
   minecart command block editor, command autocomplete (`IntellisenseHandler`), the paste
