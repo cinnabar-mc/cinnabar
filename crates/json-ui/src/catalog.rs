@@ -92,12 +92,17 @@ impl RawControl {
 }
 
 impl RawControl {
-    /// The authored `{ "name@base": body }` entry this control was read from.
-    pub(crate) fn to_entry(&self) -> Value {
-        let key = match &self.base {
+    /// The authored `name@base` key this control was read from.
+    pub(crate) fn key(&self) -> String {
+        match &self.base {
             Some(base) => format!("{}@{base}", self.name),
             None => self.name.clone(),
-        };
+        }
+    }
+
+    /// The authored `{ "name@base": body }` entry this control was read from.
+    pub(crate) fn to_entry(&self) -> Value {
+        let key = self.key();
         let mut body = self.props.clone();
         if self.has_controls && !body.contains_key("controls") {
             let children = self.children.iter().map(Self::to_entry).collect();

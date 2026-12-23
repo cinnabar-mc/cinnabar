@@ -464,3 +464,87 @@ fn screen_settings_read_ignored_before_own_variables() {
     );
     assert!(json_ui::screen_settings("a.root", &catalog, &context).is_some());
 }
+
+/// The names and texts of `a.root`'s children, with `vars` declared on the root.
+fn keyed_children(vars: &str, controls: &str) -> Vec<(String, Value)> {
+    let root = root(&format!(
+        r#""root":{{"type":"panel",{vars}"controls":[{controls}]}},
+           "row":{{"type":"label","text":"row"}},"true":{{"type":"label","text":"flag"}}"#
+    ));
+    root.children
+        .iter()
+        .map(|child| (child.name.clone(), text(child)))
+        .collect()
+}
+
+// Every variable in a child key expands before the name, namespace and base split.
+#[test]
+fn child_keys_expand_variables_in_any_part() {
+    for (vars, key, name) in [
+        (r#""$v":"row","#, "x@a.$v", "x"),
+        (r#""$v":"row","#, "@a.$v", ""),
+        (r#""$ns":"a.","$v":"row","#, "x@$ns$v", "x"),
+        (r#""$ns":"a.","$v":"row","#, "@$ns$v", ""),
+        (r#""$v":"row","#, "$v@a.$v", "row"),
+        (r#""$i":"3","#, "row_$i@a.row", "row_3"),
+        (r#""$i|default":"3","#, "row_$i@a.row", "row_3"),
+        (r#""$tail":"x@a.row","#, "pre$tail", "prex"),
+        (r#""$v":"a.row","#, "x@$v", "x"),
+        (r#""$v":"@a.row","#, "$v", "row"),
+        (r#""$v":"x@a.row","#, "$v", "x"),
+        (r#""$v|default":true,"#, "x@a.$v", "x"),
+    ] {
+        let expected = if vars.contains("true") { "flag" } else { "row" };
+        assert_eq!(
+            keyed_children(vars, &format!(r#"{{"{key}":{{}}}}"#)),
+            [(name.to_owned(), json!(expected))],
+            "{key} with {vars}"
+        );
+    }
+}
+
+// Without a base, the expanded name still drops its namespace.
+#[test]
+fn baseless_child_keys_expand_their_name() {
+    let controls = r#"{"prefix$v":{"type":"panel"}},{"$q":{"type":"panel"}}"#;
+    let names: Vec<_> = keyed_children(r#""$v":"_one","$q":"ns.two","#, controls)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["prefix_one", "two"]);
+}
+
+// Unset and concrete non-string variables leave the key as written.
+#[test]
+fn unusable_key_variables_stay_literal() {
+    let root = root(
+        r#""root":{"type":"panel","$number":3,"$flag":true,"controls":[
+            {"row_$number@a.row":{}},{"row_$flag@a.row":{}},{"row_$unset@a.row":{}},
+            {"whole@$unset":{}},{"part@a.$number":{}}]},
+           "row":{"type":"label","text":"row"}"#,
+    );
+    let children: Vec<_> = root
+        .children
+        .iter()
+        .map(|child| (child.name.as_str(), child.unresolved_base.as_deref()))
+        .collect();
+    assert_eq!(
+        children,
+        [
+            ("row_$number", None),
+            ("row_$flag", None),
+            ("row_$unset", None),
+            ("whole", Some("$unset")),
+            ("part", Some("a.$number")),
+        ]
+    );
+}
+
+// A key reads the enclosing scope, not the control's own declarations.
+#[test]
+fn child_keys_ignore_their_own_declarations() {
+    assert_eq!(
+        keyed_children(r#""$v":"outer","#, r#"{"$v@a.row":{"$v":"own"}}"#),
+        [("outer".to_owned(), json!("row"))]
+    );
+}
