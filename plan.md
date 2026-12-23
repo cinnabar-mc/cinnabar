@@ -589,7 +589,8 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   Cached columns hold up to eight solid or water spans per cell, each with a stable block
   identity, biome and light, so pack switches recolour them in place. Only the top is drawn:
   meshing lower spans, drawing stored light and omitting unknown edges remain open. Caves
-  buried over 32 blocks under a column's lowest surface are not stored, and light is an
+  buried over 32 blocks under a column's lowest surface are not stored, snow building up on
+  seasonal leaves in a storm does not reach far tiles until the next reload, and light is an
   estimate until a lit column is summarised again on leaving full detail or the loaded area.
   Tier ceilings are chosen from tile counts, not hardware captures. Owner-approved
   transition captures and on/off hardware profiling at 32+ chunks remain incomplete.

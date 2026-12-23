@@ -284,6 +284,8 @@ impl FarSummaryInbox {
 pub(super) struct FarTerrainFeed {
     enabled: bool,
     prepared: Option<Arc<PreparedAssets>>,
+    /// Tints far terrain draws with, kept until their identity changes or resources reload.
+    tints: Option<(ChunkBiomeTintIdentity, Arc<ResolvedBiomeTints>)>,
     pub(super) pending: VecDeque<ChunkKey>,
     queued: HashSet<ChunkKey>,
     /// Columns that left residency, with the blocks they held, awaiting a summary job.
@@ -298,6 +300,7 @@ impl Default for FarTerrainFeed {
         Self {
             enabled: false,
             prepared: None,
+            tints: None,
             pending: VecDeque::new(),
             queued: HashSet::new(),
             retiring: VecDeque::new(),
@@ -322,6 +325,7 @@ impl WorldStream {
     pub fn reload_far_terrain_resources(&mut self) {
         let feed = &mut self.far_terrain;
         feed.prepared = None;
+        feed.tints = None;
         feed.inbox.cancel_pending();
         feed.queued.clear();
         feed.pending.clear();
@@ -332,7 +336,8 @@ impl WorldStream {
     }
 
     /// Colours stored summaries have under the current assets and biomes, or `None` while the
-    /// assets' colours are being prepared.
+    /// assets' colours are being prepared. Seasonal snow does not change it, as every far tile
+    /// would rebuild at each palette refresh of a storm.
     pub fn far_surface_palette(&mut self) -> Option<SurfacePalette> {
         let assets = Arc::clone(self.authority.runtime_assets());
         let prepared = self.prepared_far_assets(&assets);
@@ -340,7 +345,15 @@ impl WorldStream {
             self.far_terrain.inbox.producer.prepare(&prepared);
             return None;
         };
-        let tints = Arc::clone(self.authority.resolved_biome_tints());
+        let identity = self.biome_tint_identity();
+        let tints = match &self.far_terrain.tints {
+            Some((known, tints)) if *known == identity => Arc::clone(tints),
+            _ => {
+                let tints = Arc::clone(self.authority.resolved_biome_tints());
+                self.far_terrain.tints = Some((identity, Arc::clone(&tints)));
+                tints
+            }
+        };
         Some(SurfacePalette::new(colours, tints))
     }
 
@@ -368,6 +381,7 @@ impl WorldStream {
             feed.unloaded.clear();
             feed.inbox.cancel_pending();
             feed.prepared = None;
+            feed.tints = None;
             self.clear_near_drawn();
         } else if !was_enabled {
             // Columns already resident were never summarised or tracked as drawn while off.

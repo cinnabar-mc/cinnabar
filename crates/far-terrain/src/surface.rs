@@ -227,10 +227,19 @@ impl<'a> Surface<'a> {
         })
     }
 
-    /// True when both show the same blocks in the same biomes.
+    /// True when both show the same blocks in the same biomes. Unknown blocks match nothing,
+    /// each other included, as they may be different blocks.
     fn same_blocks(&self, other: &Self) -> bool {
         let look = |span: &ColumnSpan| (span.kind, span.material, span.biome);
-        look(self.top) == look(other.top) && self.floor.map(look) == other.floor.map(look)
+        let same = |a: &ColumnSpan, b: &ColumnSpan| {
+            a.material != MaterialId::UNKNOWN && look(a) == look(b)
+        };
+        same(self.top, other.top)
+            && match (self.floor, other.floor) {
+                (Some(a), Some(b)) => same(a, b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 

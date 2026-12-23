@@ -1,6 +1,6 @@
 //! Cache namespaces: a hashed server identity, a dimension and a world identity.
 
-use std::fmt::{self, Write};
+use std::fmt;
 
 use sha2::{Digest, Sha256};
 

@@ -4,9 +4,10 @@ use std::{
 };
 
 use far_terrain::{
-    ColumnPos, ColumnSpan, ColumnSummary, FarTerrainCache, FarTerrainConfig, MaterialId,
+    ColumnPos, ColumnSpan, ColumnSummary, FarTerrainCache, FarTerrainConfig, MaterialId, SpanKind,
     SummaryStore, SurfacePalette,
     config::{REGION_FLUSH_AFTER, WORLD_PROBE_COLUMNS, WORLD_PROBE_TIMEOUT},
+    surface_similarity,
 };
 
 const SERVER: &str = "remote:play.example.net:19132";
@@ -231,6 +232,37 @@ fn equal_height_maps_with_different_surfaces_take_separate_epochs() {
         leave(&mut cache);
         join_surface(&mut cache, &lobby(SANDSTONE), now);
         assert_eq!(cache.namespace(), Some(sandstone));
+    }
+}
+
+/// Blocks without an identity may differ, so neither ground nor a water floor made of them
+/// shows that two maps are the same.
+#[test]
+fn unknown_blocks_never_match() {
+    let palette = pack(60);
+    let under_water = |floor| {
+        ColumnSummary::from_fn(|_, _| {
+            [
+                ColumnSpan {
+                    min_y: 60,
+                    max_y: 63,
+                    material: GRASS,
+                    kind: SpanKind::Water,
+                    ..ColumnSpan::default()
+                },
+                ColumnSpan {
+                    min_y: 32,
+                    max_y: 59,
+                    material: floor,
+                    ..ColumnSpan::default()
+                },
+            ]
+        })
+    };
+    for (material, similarity) in [(SANDSTONE, 1.0), (MaterialId::UNKNOWN, 0.0)] {
+        for summary in [ColumnSummary::flat(64, material), under_water(material)] {
+            assert_eq!(surface_similarity(&summary, &summary, &palette), similarity);
+        }
     }
 }
 
