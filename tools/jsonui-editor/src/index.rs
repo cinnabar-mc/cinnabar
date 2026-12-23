@@ -60,12 +60,14 @@ impl Index {
                         continue;
                     }
                 };
-                let namespace = match root.get("namespace").and_then(Spanned::as_str) {
-                    Some(namespace) => namespace.to_owned(),
-                    None => match namespaces.get(path) {
-                        Some(namespace) => namespace.clone(),
-                        None => continue,
-                    },
+                // The lowest file at a path names the namespace, as in the merged catalog.
+                let authored = root.get("namespace").and_then(Spanned::as_str);
+                let Some(namespace) = namespaces
+                    .get(path)
+                    .cloned()
+                    .or_else(|| authored.map(str::to_owned))
+                else {
+                    continue;
                 };
                 namespaces.insert(path.to_owned(), namespace.clone());
                 index

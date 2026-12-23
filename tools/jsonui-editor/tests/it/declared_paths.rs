@@ -224,3 +224,27 @@ fn editing_a_missing_declared_file_makes_it_available() {
             .any(|path| path == "@behub/new.json")
     );
 }
+
+// The index files an overlay's controls under the namespace the merged catalog uses.
+#[test]
+fn overlay_namespaces_follow_the_lowest_file() {
+    let mut session = Session::default();
+    let base = session.workspace.add_layer("base");
+    session.workspace.add_files(base, files(), vec![]);
+    let overlay = session.workspace.add_layer("overlay");
+    session.workspace.add_files(
+        overlay,
+        vec![(
+            "@behub/common.uidx".into(),
+            br#"{"namespace":"other","label":{"text":"Overlay"}}"#.to_vec(),
+        )],
+        vec![],
+    );
+    let index = session.index();
+    assert_eq!(
+        index.file_namespace(overlay, "@behub/common.uidx"),
+        Some("custom")
+    );
+    assert_eq!(index.defs("custom.label").len(), 2);
+    assert!(!index.has_site("other.label"));
+}

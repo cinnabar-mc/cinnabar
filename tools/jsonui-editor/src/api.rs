@@ -80,16 +80,14 @@ pub fn pick_screen(session: &mut Session, layer: usize, path: &str) -> Option<St
     let catalog = session.catalog();
     let text = session.workspace.layer(layer)?.text(path)?;
     let root = crate::outline::parse(&text).ok()?;
-    let namespace = match root
-        .get("namespace")
-        .and_then(crate::outline::Spanned::as_str)
-    {
-        Some(namespace) => namespace.to_owned(),
-        None => session
-            .index()
-            .file_namespace(layer, path)
-            .map(str::to_owned)?,
-    };
+    let index = session.index();
+    let namespace = index
+        .file_namespace(layer, path)
+        .or_else(|| {
+            root.get("namespace")
+                .and_then(crate::outline::Spanned::as_str)
+        })?
+        .to_owned();
     let candidates: Vec<String> = root
         .members()
         .iter()

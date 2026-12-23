@@ -1497,6 +1497,9 @@ OS Alt-Tab acceptance on macOS, Windows and Linux remains incomplete.
   serve a fixed allowance of texture metadata queries, and opening finishes pending work
   before painting. Revision checks retain prepared results until their sources change.
   Browser preparation and hardware warmup and first-open qualification remain incomplete.
+  Resource-pack UI documents keep the lowest file's namespace, ignore `null` members, run
+  `modifications` deepest control first after the file merges, and rank UV-mapped textures by
+  pack layer. A retail comparison of the same multi-pack stack remains unverified.
   Rounded JSON-UI chrome supports bounded analytic box shadows with cached geometry;
   full menu visual and hardware frame-work acceptance remains open.
   Profile banners and the Create World preview use prepared perspective views of the
