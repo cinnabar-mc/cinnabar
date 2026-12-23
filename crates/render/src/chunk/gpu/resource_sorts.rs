@@ -175,16 +175,7 @@ fn prepare_generation(
         );
         liquids.state.acknowledge_upload();
     }
-    let snapshot = liquids.state.committed()?;
-    queue.profiled_write_buffer(
-        &arena.transparent_indirect_buffer,
-        0,
-        bytemuck::bytes_of(&transparent_indirect_args(
-            snapshot,
-            arena.transparent_slot_refs,
-        )?),
-    );
-    liquids.last_indirect_identity = Some((snapshot.buffer_slot(), snapshot.refs().len()));
+    transparent_indirect_args(liquids.state.committed()?, arena.transparent_slot_refs)?;
     model_manifest.sort_by_key(|entry| (entry.key, entry.draw_range.start));
     let model_address = TransparentModelAddressIdentity {
         revision: 0,

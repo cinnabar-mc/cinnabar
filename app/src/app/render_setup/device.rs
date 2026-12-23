@@ -116,8 +116,7 @@ pub(super) fn instance(
 ) -> wgpu::Instance {
     let mut descriptor = wgpu::InstanceDescriptor {
         backends: flags(backend),
-        flags: backend_instance_flags(backend, settings.instance_flags, cfg!(debug_assertions))
-            .with_env(),
+        flags: instance_flags(settings.instance_flags, cfg!(debug_assertions)),
         memory_budget_thresholds: settings.instance_memory_budget_thresholds,
         backend_options: Default::default(),
         display,
@@ -137,14 +136,15 @@ pub(super) fn instance(
     wgpu::Instance::new(descriptor)
 }
 
-/// Applies Bevy's release validation policy to the selected backend. The caller reapplies
-/// wgpu's environment overrides after this default, including explicit indirect validation.
-fn backend_instance_flags(
-    backend: Backend,
-    mut flags: wgpu::InstanceFlags,
-    debug: bool,
-) -> wgpu::InstanceFlags {
-    if !debug && backend != Backend::Dx12 {
+/// The build's default flags with wgpu's environment overrides applied last.
+fn instance_flags(flags: wgpu::InstanceFlags, debug: bool) -> wgpu::InstanceFlags {
+    default_instance_flags(flags, debug).with_env()
+}
+
+/// Drops indirect validation from release builds. On DX12 it also patches the base vertex and first
+/// instance of indirect draws into the index builtins, so no indirect draw may rely on those.
+fn default_instance_flags(mut flags: wgpu::InstanceFlags, debug: bool) -> wgpu::InstanceFlags {
+    if !debug {
         flags.remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
     }
     flags

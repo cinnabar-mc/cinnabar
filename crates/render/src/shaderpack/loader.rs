@@ -618,6 +618,9 @@ fn build_translation(
                         }
                     }
                 }
+                let reads_draw_indices = stages.iter().any(|(stage, module)| {
+                    *stage == StageKind::Vertex && super::geometry::reads_draw_indices(module)
+                });
                 let vertex = modules
                     .into_iter()
                     .find(|(s, _)| *s == StageKind::Vertex)
@@ -636,6 +639,7 @@ fn build_translation(
                     program: programs.len(),
                     layout: pipeline_layout,
                     vertex,
+                    reads_draw_indices,
                     fragment,
                     emulation: program.geometry.as_ref().map(|contract| {
                         let stage = |kind| {

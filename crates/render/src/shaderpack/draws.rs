@@ -454,6 +454,8 @@ pub(crate) struct GeometryDraw {
     /// Index of its program in `PackGpu::programs`.
     pub program: usize,
     pub pipeline: wgpu::RenderPipeline,
+    /// Its vertex stage reads the vertex or instance index.
+    pub reads_draw_indices: bool,
     pub emulation: Option<super::geometry_shader::Pipelines>,
     /// Per fragment output location: the `colortex` (shadow pass: `shadowcolor`) index it
     /// writes, when the pipeline has a target there.
@@ -475,6 +477,8 @@ pub(crate) struct GeometryStage {
     pub program: usize,
     pub layout: wgpu::PipelineLayout,
     pub vertex: wgpu::ShaderModule,
+    /// `vertex` reads the vertex or instance index.
+    pub reads_draw_indices: bool,
     pub fragment: naga::Module,
     pub emulation: Option<(
         shaderpack::CompiledStage,
@@ -579,6 +583,7 @@ pub(crate) fn geometry_draws(
                 kind,
                 program: stage.program,
                 pipeline: built.pipeline,
+                reads_draw_indices: stage.reads_draw_indices,
                 emulation,
                 outputs: built.outputs,
                 layout: kind.category().is_some().then_some(terrain_layout),

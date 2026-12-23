@@ -427,8 +427,12 @@ impl ViewDraws {
     }
 
     /// Records `category` into `pass`, which must already have the program's pipeline and bind
-    /// groups set; `origins` is the draw-origin table packed layouts read. Returns the draws
-    /// issued.
+    /// groups set; `origins` is the draw-origin table packed layouts read. Without `indirect`
+    /// every command draws directly. Returns the draws issued.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the retained buffers one draw list reads"
+    )]
     pub(crate) fn record<'w>(
         &'w self,
         pass: &mut TrackedRenderPass<'w>,
@@ -437,6 +441,7 @@ impl ViewDraws {
         index_buffer: &'w Buffer,
         constants: &'w Buffer,
         origins: Option<&'w Buffer>,
+        indirect: bool,
     ) -> u32 {
         let runs = &self.runs[category.index()];
         if runs.is_empty() {
@@ -458,7 +463,7 @@ impl ViewDraws {
         let stride = std::mem::size_of::<DrawIndexedIndirectArgs>() as u64;
         for run in runs {
             pass.set_vertex_buffer(GEOMETRY_VERTEX_BUFFER as usize, pages[run.page].slice(..));
-            match &self.indirect {
+            match self.indirect.as_ref().filter(|_| indirect) {
                 Some(indirect) => pass.multi_draw_indexed_indirect(
                     indirect,
                     u64::from(run.commands.start) * stride,
@@ -481,6 +486,34 @@ impl ViewDraws {
             .map(|run| run.commands.end - run.commands.start)
             .sum()
     }
+}
+
+/// Whether `vertex` reads its vertex or instance index.
+pub(crate) fn reads_draw_indices(vertex: &naga::Module) -> bool {
+    let read = |binding: &Option<naga::Binding>| {
+        matches!(
+            binding,
+            Some(naga::Binding::BuiltIn(
+                naga::BuiltIn::VertexIndex | naga::BuiltIn::InstanceIndex
+            ))
+        )
+    };
+    vertex
+        .entry_points
+        .iter()
+        .flat_map(|entry| &entry.function.arguments)
+        .any(|argument| match &vertex.types[argument.ty].inner {
+            naga::TypeInner::Struct { members, .. } if argument.binding.is_none() => {
+                members.iter().any(|member| read(&member.binding))
+            }
+            _ => read(&argument.binding),
+        })
+}
+
+/// Whether indirect commands draw exactly as direct ones would. DX12 leaves the base vertex and
+/// first instance out of the index builtins of indirect draws; vertex fetch applies both.
+pub(crate) fn indirect_matches_direct(backend: wgpu::Backend, reads_draw_indices: bool) -> bool {
+    backend != wgpu::Backend::Dx12 || !reads_draw_indices
 }
 
 /// Index buffer words for `faces` consecutive faces.
@@ -524,6 +557,47 @@ mod tests {
             stamp: 0,
             slot: origin[0] as u32,
         }
+    }
+
+    /// A program reading either index builtin draws directly on DX12 and nowhere else.
+    #[test]
+    fn dx12_programs_reading_draw_indices_leave_indirect_draws() {
+        let reads = |body: &str| {
+            let source = format!(
+                "#version 450\nlayout(location = 0) in vec4 position;\nvoid main() {{ {body} }}\n"
+            );
+            let module = naga::front::glsl::Frontend::default()
+                .parse(
+                    &naga::front::glsl::Options::from(naga::ShaderStage::Vertex),
+                    &source,
+                )
+                .expect("vertex fixture parses");
+            reads_draw_indices(&module)
+        };
+        assert!(!reads("gl_Position = position;"));
+        for index in ["gl_VertexIndex", "gl_InstanceIndex"] {
+            assert!(
+                reads(&format!("gl_Position = position + float({index});")),
+                "{index}"
+            );
+        }
+        let structured = naga::front::wgsl::parse_str(
+            "struct Input { @location(0) position: vec4<f32>, @builtin(vertex_index) index: u32 }
+            @vertex fn main(in: Input) -> @builtin(position) vec4<f32> {
+                return in.position + f32(in.index);
+            }",
+        )
+        .unwrap();
+        assert!(reads_draw_indices(&structured));
+        for backend in [
+            wgpu::Backend::Vulkan,
+            wgpu::Backend::Metal,
+            wgpu::Backend::Gl,
+        ] {
+            assert!(indirect_matches_direct(backend, true));
+        }
+        assert!(indirect_matches_direct(wgpu::Backend::Dx12, false));
+        assert!(!indirect_matches_direct(wgpu::Backend::Dx12, true));
     }
 
     #[test]

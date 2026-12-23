@@ -110,6 +110,14 @@ fn published(app: &mut App) -> Published {
         0,
         arena.uploaded_indirect_bytes.len() as u64,
     ));
+    buffers.push(crate::render_test_support::read_buffer(
+        device,
+        queue,
+        &arena.indirect_offset_buffer,
+        0,
+        arena.uploaded_indirect_bytes.len() as u64 / INDEXED_INDIRECT_BYTES
+            * crate::chunk::gpu::arena::buffers::INDIRECT_OFFSET_BYTES,
+    ));
     if let Some(cull) = world.get_resource::<GpuCull>() {
         buffers.extend(cull.publication_snapshot(device, queue));
     }

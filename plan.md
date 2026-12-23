@@ -430,6 +430,10 @@ acceptance remain incomplete; see the [backend contract](crates/render/src/frame
   before sampling and retain the CPU command caches between paths. Compute kernels
   fit device limits; bounded, recoverable cull storage falls back to CPU drawing
   when a complete table cannot be prepared.
+  CPU-planned commands carry their base vertex and first instance in vertex offsets, as
+  GPU-culled ones do, so release DX12 builds skip wgpu's indirect validation pass. Shader-pack
+  terrain programs that read index builtins draw directly there. DX12 hardware frame-time and
+  visual acceptance remain open.
   An invalid cave proof is replaced by an inline full search in the same update. A due
   rebuild of a still-safe superset runs on an immutable connectivity snapshot off the frame
   thread while the superset stays drawn and openings apply inline, unless its retained
