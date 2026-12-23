@@ -116,7 +116,11 @@ fn art_native_and_selected_pages_share_the_catalog_layer_limit() {
         catalog.pages().len(),
         render_model::UI_NATIVE_SHEET_PAGE_OFFSET + render_model::MAX_UI_NATIVE_SHEET_PAGES
     );
-    // Pages after the native sheets are selected model sources, up to the layer limit.
+    // Server image slots follow the native sheets; selected model sources follow those.
+    pages.extend(std::iter::repeat_n(
+        UiTexturePage::empty_server_image(),
+        render_model::UI_SERVER_IMAGE_PAGES,
+    ));
     pages.push(small.clone());
     let selected = UiTextureCatalog::new(pages.clone(), 0).unwrap();
     assert_eq!(

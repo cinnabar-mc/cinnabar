@@ -47,7 +47,7 @@ fn step_sending(
 }
 
 fn is_input(packet: &Packet) -> bool {
-    format!("{:?}", packet.kind()) == "PlayerAuthInputPacket"
+    format!("{:?}", packet.kind()) == "PlayerAuthInput"
 }
 
 fn feet_height(terrain: &Terrain) -> f64 {

@@ -165,16 +165,23 @@ fn a_geometry_bound_load_restores_the_level_and_backs_off() {
     let mut simulation = Simulation::new(LIMITS);
     simulation.run(Load::gpu(1.5, 0.02), 600);
     assert_eq!(simulation.percent, 100);
-    let (drops, restores): (Vec<_>, Vec<_>) = simulation
+    let drops: Vec<Duration> = simulation
         .changes
         .iter()
-        .partition(|(_, percent)| *percent < 100);
+        .filter(|(_, percent)| *percent < 100)
+        .map(|(at, _)| *at)
+        .collect();
+    let restores: Vec<Duration> = simulation
+        .changes
+        .iter()
+        .filter(|(_, percent)| *percent == 100)
+        .map(|(at, _)| *at)
+        .collect();
     assert!((2..=6).contains(&drops.len()), "{drops:?}");
     assert_eq!(drops.len(), restores.len());
     for (drop, restore) in drops.iter().zip(&restores) {
-        assert!(restore.0 - drop.0 <= Duration::from_secs(1));
+        assert!(*restore - *drop <= Duration::from_secs(1));
     }
-    let drops: Vec<_> = drops.into_iter().map(|(at, _)| *at).collect();
     assert_backs_off(&drops, "geometry-bound");
 }
 
