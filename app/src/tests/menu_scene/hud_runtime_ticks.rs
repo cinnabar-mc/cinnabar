@@ -1,4 +1,4 @@
-//! Runtime changes made while preparation returns early still reach the HUD.
+//! What each UI preparation hands on: runtime changes to the HUD and the upload allowance.
 
 use super::hud_visibility::fixture_world;
 use crate::ui_runtime::presentation::prepare_ui_runtime;
@@ -92,4 +92,36 @@ fn a_held_item_keeps_reaching_the_hud_after_publication_prepares_the_inventory()
         world.increment_change_tick();
     }
     assert_eq!(hotbar_count(&world), Some(2));
+}
+
+/// Uploads get the loading allowance only until the frame that shows the world.
+#[test]
+fn upload_preparation_time_follows_the_loading_screen() {
+    use client_runtime::publication::PublicationController;
+    let config = render_api::PublicationServiceConfig::DEFAULT;
+    let mut world = fixture_world();
+    let controller = PublicationController::new(config);
+    world.insert_resource(controller.budget());
+    world.insert_resource(controller);
+    let prepare = |world: &mut World| {
+        world.run_system_cached(prepare_ui_runtime).unwrap();
+        let covered = world
+            .resource::<UiPresentationResource>()
+            .loading_stage()
+            .is_some();
+        let budget = world.resource::<render_scene::ChunkUploadBudget>();
+        (covered, budget.max_preparation_time)
+    };
+    assert_eq!(
+        prepare(&mut world),
+        (true, config.covered_frame_preparation_time)
+    );
+    world
+        .resource_mut::<UiPresentationResource>()
+        .startup_mut()
+        .release(1);
+    assert_eq!(
+        prepare(&mut world),
+        (false, config.maximum_frame_preparation_time)
+    );
 }

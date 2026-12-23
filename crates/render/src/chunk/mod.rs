@@ -136,6 +136,8 @@ use constants::{
     TRANSPARENT_REFS_BINDING, TRANSPARENT_SHADER_HANDLE,
 };
 use gpu::arena::buffers::create_indirect_buffer;
+#[cfg(test)]
+use gpu::arena::release_origin;
 use gpu::arena::{
     ArenaLimits, ChunkGpuArena, ChunkGpuUploadStats, FreeRanges, GpuUpdateCandidate,
     GpuUpdateFairness, ResidentAllocations, allocate_origin, allocate_quad_range,
@@ -144,8 +146,6 @@ use gpu::arena::{
     plan_fresh_chunk_ranges, plan_gpu_chunk_updates, plan_origin_allocation,
     release_completed_transparent_retirements, release_quad_range,
 };
-#[cfg(test)]
-use gpu::arena::{GPU_UPDATE_OVERDUE_FRAMES, GPU_UPDATE_STARVED_FRAMES, release_origin};
 pub use gpu::bind_groups::ChunkTextureUploadStats;
 #[cfg(test)]
 use gpu::bind_groups::{
