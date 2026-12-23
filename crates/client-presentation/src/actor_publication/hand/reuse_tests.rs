@@ -459,3 +459,36 @@ fn artwork_edited_in_place_is_republished() {
         "republishing restores the map background"
     );
 }
+
+/// The physics fraction arrives after readiness sampled the hand. While the swing is still, the
+/// ready source is drawn unchanged, so the frame poses the body once and an item placed by the
+/// camera not at all.
+#[test]
+fn a_late_physics_fraction_does_not_sample_a_second_pose() {
+    for (main, poses) in [("minecraft:shield", 1), ("minecraft:diamond_sword", 0)] {
+        let mut frames = Frames::new(Some(main));
+        let still = |fraction| {
+            Some(actor_animation::LocalSwingProgress {
+                bedrock: [0.0; 2],
+                java: [0.0; 2],
+                frame_alpha: Some(fraction),
+            })
+        };
+        let sampled = |frames: &Frames| {
+            frames
+                .world
+                .resource::<super::super::ActorFrameState>()
+                .java_hand
+                .native_pose
+                .pose_samples
+        };
+        frames.frame(7, still(0.1));
+        frames.frame(3, still(0.2));
+        for fraction in [0.4, 0.6, 0.8] {
+            let before = sampled(&frames);
+            frames.frame(3, still(fraction));
+            assert_eq!(sampled(&frames) - before, poses, "{main} at {fraction}");
+            assert!(frames.drawn(), "{main} at {fraction}");
+        }
+    }
+}

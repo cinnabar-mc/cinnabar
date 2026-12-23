@@ -22,6 +22,14 @@ impl Value {
     }
 }
 
+/// Posture queries whose answers `Inputs` captures; stock wings pick their pose by them.
+const POSTURES: [assets::MolangQuery; 4] = [
+    assets::MolangQuery::IsGliding,
+    assets::MolangQuery::IsSneaking,
+    assets::MolangQuery::IsSleeping,
+    assets::MolangQuery::IsSwimming,
+];
+
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Inputs {
     first_person: bool,
@@ -30,6 +38,8 @@ pub(super) struct Inputs {
     worn: bool,
     blocking: bool,
     target: bool,
+    /// Answers to `POSTURES`, in order.
+    postures: [bool; POSTURES.len()],
     hurt: bool,
     elapsed: Option<u32>,
     duration: u32,
@@ -70,6 +80,11 @@ impl Inputs {
             worn: input.worn,
             blocking: query::actor_flag(owner, ActorFlag::Blocking.wire_value()),
             target: query::has_target(owner),
+            postures: POSTURES.map(|posture| match posture.descriptor().handler {
+                assets::MolangQueryHandler::Flag(bit) => query::actor_flag(owner, bit),
+                // Sleeping is the one posture the evaluator answers without a flag.
+                _ => owner.is_sleeping(),
+            }),
             hurt: owner.shows_damage(),
             elapsed: input.use_elapsed_ticks,
             duration: input.max_use_ticks,
@@ -166,6 +181,7 @@ pub(crate) fn expression_is_static(
                         | assets::MolangQuery::ItemRemainingUseDuration
                         | assets::MolangQuery::MainHandItemMaxDuration
                         | assets::MolangQuery::GetAnimationFrame => true,
+                        query if POSTURES.contains(&query) => true,
                         // Stock armour offsets read it; it is constant only while unimplemented.
                         assets::MolangQuery::GetRootLocatorOffset => matches!(
                             query.descriptor().handler,

@@ -621,6 +621,7 @@ pub(super) fn evaluate_state(
             journal: &mut journal,
             replay: false,
             record: retain_selection,
+            expected: 0,
         },
         budget,
     )?;
