@@ -8,10 +8,10 @@ use std::{
 
 use crate::{
     ArchitectureError,
-    paths::{crate_roots, owning_crate, relative_slash},
+    parallel::Parsed,
+    paths::{crate_roots, owning_crate},
     policy::Policy,
-    read,
-    rust_scope::inherited_test_files,
+    rust_scope::{inherited_test_files, test_support_features},
 };
 
 mod base;
@@ -25,13 +25,37 @@ use scan::{FileScan, Site};
 /// Repository-relative Rust sources of one tree.
 type Sources = BTreeMap<String, String>;
 
+/// One source's text and debt, which is `None` when it does not parse.
+pub(super) struct DebtScan {
+    text: String,
+    scan: Option<FileScan>,
+}
+
+impl DebtScan {
+    pub(super) fn of(source: &Parsed, policy: &Policy, test_features: &BTreeSet<String>) -> Self {
+        let scan = source.file.as_ref().ok().map(|file| {
+            FileScan::of(
+                source.relative,
+                file,
+                test_features,
+                &policy.event_discards.enums,
+                declares_lifetimes(policy, source.relative),
+            )
+        });
+        Self {
+            text: source.source.to_owned(),
+            scan,
+        }
+    }
+}
+
 /// Rejects new or growing God types, discarded-event arms, unexplained `#[ignore]`s, mutable
 /// statics and resources of unstated lifetime since `base`'s merge base with `HEAD`. Without a
 /// base it checks that the policy names real items and that session resources are used safely.
 pub(super) fn check_debt(
     root: &Path,
     policy: &Policy,
-    files: &[PathBuf],
+    files: impl Iterator<Item = (String, DebtScan)>,
     base: Option<&str>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), ArchitectureError> {
@@ -54,14 +78,11 @@ pub(super) fn check_debt(
             ));
         }
     }
-    let mut sources = Sources::new();
-    for path in files {
-        let relative = relative_slash(root, path);
-        if relative.ends_with(".rs") {
-            sources.insert(relative, read(path)?);
-        }
+    let (mut sources, mut scans) = (Sources::new(), Scans::new());
+    for (relative, DebtScan { text, scan }) in files {
+        scans.extend(scan.map(|scan| (relative.clone(), Rc::new(scan))));
+        sources.insert(relative, text);
     }
-    let scans = scan_tree(policy, &sources, None);
     for event in &policy.event_discards.enums {
         if !scans.values().any(|scan| scan.enums.contains(event)) {
             diagnostics.push(format!(
@@ -89,20 +110,18 @@ pub(super) fn check_debt(
 
 type Scans = BTreeMap<String, Rc<FileScan>>;
 
+/// Whether the resource rules cover the crate that owns `path`.
+fn declares_lifetimes(policy: &Policy, path: &str) -> bool {
+    policy.resource_lifetimes.as_ref().is_some_and(|rules| {
+        owning_crate(&crate_roots(policy), path)
+            .is_some_and(|(_, name)| lifetimes::covers(rules, name))
+    })
+}
+
 /// Scans every parseable file, reusing `known` scans of unchanged sources. Other checks report
 /// the files that do not parse.
 fn scan_tree(policy: &Policy, sources: &Sources, known: Option<(&Sources, &Scans)>) -> Scans {
-    let features = policy
-        .crate_rules
-        .iter()
-        .flat_map(|rule| rule.test_support_features.iter().cloned())
-        .collect();
-    let roots = crate_roots(policy);
-    let declares_lifetimes = |path: &str| {
-        policy.resource_lifetimes.as_ref().is_some_and(|rules| {
-            owning_crate(&roots, path).is_some_and(|(_, name)| lifetimes::covers(rules, name))
-        })
-    };
+    let features = test_support_features(policy);
     sources
         .iter()
         .filter_map(|(path, source)| {
@@ -111,8 +130,8 @@ fn scan_tree(policy: &Policy, sources: &Sources, known: Option<(&Sources, &Scans
                 .and_then(|(_, scans)| scans.get(path).cloned());
             let scan = reused.or_else(|| {
                 let events = &policy.event_discards.enums;
-                FileScan::parse(path, source, &features, events, declares_lifetimes(path))
-                    .map(Rc::new)
+                let resources = declares_lifetimes(policy, path);
+                FileScan::parse(path, source, &features, events, resources).map(Rc::new)
             })?;
             Some((path.clone(), scan))
         })

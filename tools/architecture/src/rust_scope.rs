@@ -5,7 +5,7 @@ use std::{
 
 use syn::punctuated::Punctuated;
 
-use crate::paths::normal_path;
+use crate::{paths::normal_path, policy::Policy};
 
 /// Test files and test-only directories, including `foo_tests/` helper modules, by repository-relative path.
 pub(super) fn is_rust_test(relative: &str) -> bool {
@@ -17,6 +17,15 @@ pub(super) fn is_rust_test(relative: &str) -> bool {
             .rev()
             .skip(1)
             .any(|dir| dir == "tests" || dir.ends_with("_tests"))
+}
+
+/// Every feature a crate registers as compiling test support only.
+pub(super) fn test_support_features(policy: &Policy) -> BTreeSet<String> {
+    policy
+        .crate_rules
+        .iter()
+        .flat_map(|rule| rule.test_support_features.iter().cloned())
+        .collect()
 }
 
 /// Recognizes test entry attributes and cfg predicates that require `test` or a registered test-support feature.

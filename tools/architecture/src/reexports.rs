@@ -8,8 +8,9 @@ use syn::{Item, UseTree, Visibility, ext::IdentExt};
 use crate::{
     ArchitectureError,
     conditions::{Condition, Configuration, any_enabled, path_attributes},
+    parallel,
     paths::relative_slash,
-    policy::Policy,
+    policy::{CrateRule, Policy},
     read,
 };
 
@@ -64,70 +65,87 @@ pub(super) fn check_reexports(
         .iter()
         .map(|path| normalized_path(path))
         .collect::<Vec<_>>();
-    for rule in &policy.crate_rules {
-        let directory = normalized_path(&root.join(&rule.path));
-        let manifest_path = directory.join("Cargo.toml");
-        let manifest = toml::from_str::<toml::Value>(&read(&manifest_path)?).map_err(|source| {
-            ArchitectureError::Policy {
-                path: manifest_path,
-                source,
-            }
-        })?;
-        let mut dependencies = BTreeSet::new();
-        dependency_names(&manifest, &mut dependencies);
-        dependencies.extend(["std".into(), "core".into(), "alloc".into()]);
-        let mut parsed_files = BTreeMap::new();
-        for path in files.iter().filter(|path| {
-            path.starts_with(&directory) && path.extension().is_some_and(|ext| ext == "rs")
-        }) {
-            let source = read(path)?;
-            // Rust compilation diagnoses invalid source; fixtures may deliberately contain it.
-            let Ok(parsed) = syn::parse_file(&source) else {
-                continue;
-            };
-            parsed_files.insert(path.clone(), parsed);
+    // Crates are independent, and a syntax tree cannot leave the thread that parsed it.
+    let found = parallel::map(&policy.crate_rules, |rule| {
+        let mut diagnostics = Vec::new();
+        check_crate(&root, policy, &files, rule, &mut diagnostics).map(|()| diagnostics)
+    });
+    for crate_diagnostics in found {
+        diagnostics.extend(crate_diagnostics?);
+    }
+    Ok(())
+}
+
+/// Checks the module trees of one crate's targets.
+fn check_crate(
+    root: &Path,
+    policy: &Policy,
+    files: &[PathBuf],
+    rule: &CrateRule,
+    diagnostics: &mut Vec<String>,
+) -> Result<(), ArchitectureError> {
+    let directory = normalized_path(&root.join(&rule.path));
+    let manifest_path = directory.join("Cargo.toml");
+    let manifest = toml::from_str::<toml::Value>(&read(&manifest_path)?).map_err(|source| {
+        ArchitectureError::Policy {
+            path: manifest_path,
+            source,
         }
-        let library = library_target(&directory, &manifest, &parsed_files);
-        for tree in module_trees(&directory, &manifest, &parsed_files) {
-            let mut symbols = Symbols {
-                dependencies: dependencies.clone(),
-                ..Symbols::default()
-            };
-            if let Some((path, name)) = &library
-                && tree.first().is_some_and(|(root, _, _)| root != path)
-            {
-                symbols.dependencies.insert(name.clone());
+    })?;
+    let mut dependencies = BTreeSet::new();
+    dependency_names(&manifest, &mut dependencies);
+    dependencies.extend(["std".into(), "core".into(), "alloc".into()]);
+    let mut parsed_files = BTreeMap::new();
+    for path in files.iter().filter(|path| {
+        path.starts_with(&directory) && path.extension().is_some_and(|ext| ext == "rs")
+    }) {
+        let source = read(path)?;
+        // Rust compilation diagnoses invalid source; fixtures may deliberately contain it.
+        let Ok(parsed) = syn::parse_file(&source) else {
+            continue;
+        };
+        parsed_files.insert(path.clone(), parsed);
+    }
+    let library = library_target(&directory, &manifest, &parsed_files);
+    for tree in module_trees(&directory, &manifest, &parsed_files) {
+        let mut symbols = Symbols {
+            dependencies: dependencies.clone(),
+            ..Symbols::default()
+        };
+        if let Some((path, name)) = &library
+            && tree.first().is_some_and(|(root, _, _)| root != path)
+        {
+            symbols.dependencies.insert(name.clone());
+        }
+        for (path, module, condition) in tree {
+            let condition = condition.with_attrs(&parsed_files[&path].attrs);
+            if module.len() > 1 {
+                symbols
+                    .modules
+                    .entry(module.clone())
+                    .or_default()
+                    .push(condition.clone());
             }
-            for (path, module, condition) in tree {
-                let condition = condition.with_attrs(&parsed_files[&path].attrs);
-                if module.len() > 1 {
-                    symbols
-                        .modules
-                        .entry(module.clone())
-                        .or_default()
-                        .push(condition.clone());
-                }
-                collect(
-                    &parsed_files[&path].items,
-                    &module,
-                    &relative_slash(&root, &path),
-                    &condition,
-                    &mut symbols,
-                    diagnostics,
-                );
-            }
-            for export in &symbols.exports {
-                let allowed = policy.reexport_allowances.iter().any(|allowance| {
-                    allowance.path == export.file && allowance.exports.contains(&export.name)
-                });
-                if !allowed && let Some(target) = external_target(export, &symbols) {
-                    diagnostics.push(format!(
+            collect(
+                &parsed_files[&path].items,
+                &module,
+                &relative_slash(root, &path),
+                &condition,
+                &mut symbols,
+                diagnostics,
+            );
+        }
+        for export in &symbols.exports {
+            let allowed = policy.reexport_allowances.iter().any(|allowance| {
+                allowance.path == export.file && allowance.exports.contains(&export.name)
+            });
+            if !allowed && let Some(target) = external_target(export, &symbols) {
+                diagnostics.push(format!(
                         "{}: cross-crate or unresolved glob re-export `{}` is forbidden (candidate owner `{}`); use explicit imports",
                         export.file,
                         export.name,
                         target.join("::")
                     ));
-                }
             }
         }
     }
