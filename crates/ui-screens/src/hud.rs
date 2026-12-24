@@ -107,11 +107,11 @@ pub fn register(registry: &mut ScreenRegistry) {
     });
     catalog.after_layers(scoreboard::follow_score_color);
     catalog.after_layers(chat::prefer_builtin);
+    registry.tree_hook(pack_cursor::drop_fixed);
 }
 
 /// Installs the original HUD artwork below server layers.
 fn install_java_hud(catalog: &mut Catalog) {
-    registry.tree_hook(pack_cursor::drop_fixed);
     catalog.apply_pack(JAVA_HUD_PACK.iter().map(|(path, _, bytes)| (*path, *bytes)));
 }
 
