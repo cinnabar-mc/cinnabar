@@ -6,7 +6,7 @@ use assets::{
     BLOCK_ITEM_FACE_SIDE, BLOCK_ITEM_SHEET_GRID, BLOCK_ITEM_SHEET_SIZE, BlockVisualId,
     IconBlockModel, IconBlockSheet, IconEntry, IconSprite, MAX_ICON_ENTRIES, MAX_ICON_SIDE,
     RuntimeIconCatalog, compose_block_item_sheet, encode_icon_catalog,
-    encode_icon_catalog_with_block_sheets, encode_icon_catalog_with_blocks,
+    encode_icon_catalog_with_gui_cube_sheets,
 };
 
 fn sprite(width: u16, height: u16, fill: u8) -> IconSprite {
@@ -23,6 +23,16 @@ fn entry(identifier: &str, metadata: u32, sprite: u32) -> IconEntry {
         metadata,
         sprite,
     }
+}
+
+/// Encodes held bindings alone, without raw sources or GUI sheets.
+fn encode_held(
+    sprites: &[IconSprite],
+    entries: &[IconEntry],
+    sheets: &[IconBlockSheet],
+    models: &[IconBlockModel],
+) -> Result<Vec<u8>, assets::AssetError> {
+    encode_icon_catalog_with_gui_cube_sheets([7; 32], sprites, entries, sheets, models, &[], &[])
 }
 
 #[test]
@@ -141,11 +151,11 @@ fn carried_block_faces_round_trip_without_occupying_an_inventory_icon_key() {
         visual: BlockVisualId(7),
         sprite: 1,
     }];
-    let bytes = encode_icon_catalog_with_block_sheets(
-        [7; 32],
+    let bytes = encode_held(
         &[sprite(16, 16, 99), sheet],
         &[entry("test:carried_block", 0, 0)],
         &sheets,
+        &[],
     )
     .unwrap();
     let decoded = RuntimeIconCatalog::decode(&bytes).unwrap();
@@ -183,17 +193,9 @@ fn carried_block_sheet_order_references_and_dimensions_fail_closed() {
         vec![binding(7, 0), binding(7, 0)],
         vec![binding(8, 0), binding(7, 0)],
     ] {
-        assert!(encode_icon_catalog_with_block_sheets([7; 32], &sprites, &[], &invalid).is_err());
+        assert!(encode_held(&sprites, &[], &invalid, &[]).is_err());
     }
-    assert!(
-        encode_icon_catalog_with_block_sheets(
-            [7; 32],
-            &[sprite(16, 16, 1)],
-            &[],
-            &[binding(7, 0)],
-        )
-        .is_err()
-    );
+    assert!(encode_held(&[sprite(16, 16, 1)], &[], &[binding(7, 0)], &[]).is_err());
     let mut tiles = std::array::from_fn(|_| sprite(BLOCK_ITEM_FACE_SIDE, BLOCK_ITEM_FACE_SIDE, 1));
     tiles[3].rgba8 = Arc::from([1; 4]);
     assert!(compose_block_item_sheet(&tiles).is_none());
@@ -215,18 +217,12 @@ fn block_model_thumbnails_round_trip_beside_carried_sheets() {
     let models = [model(0, 40), model(2, 9)];
     let entries = [entry("test:stairs", 0, 0), entry("test:wall", 0, 2)];
     for sheets in [&sheets[..], &[]] {
-        let bytes =
-            encode_icon_catalog_with_blocks([7; 32], &sprites, &entries, sheets, &models).unwrap();
+        let bytes = encode_held(&sprites, &entries, sheets, &models).unwrap();
         let decoded = RuntimeIconCatalog::decode(&bytes).unwrap();
         assert_eq!(decoded.block_models(), models);
         assert_eq!(decoded.block_sheets(), sheets);
         assert_eq!(decoded.lookup("test:wall", 0).unwrap().rgba8[0], 2);
     }
-    // Without models the earlier layouts are unchanged.
-    assert_eq!(
-        encode_icon_catalog_with_blocks([7; 32], &sprites, &entries, &sheets, &[]).unwrap(),
-        encode_icon_catalog_with_block_sheets([7; 32], &sprites, &entries, &sheets).unwrap()
-    );
     let decoded =
         RuntimeIconCatalog::decode(&encode_icon_catalog([7; 32], &sprites, &entries).unwrap())
             .unwrap();
@@ -236,9 +232,7 @@ fn block_model_thumbnails_round_trip_beside_carried_sheets() {
         vec![model(2, 1), model(0, 1)],
         vec![model(0, 1), model(0, 2)],
     ] {
-        assert!(
-            encode_icon_catalog_with_blocks([7; 32], &sprites, &entries, &[], &invalid).is_err()
-        );
+        assert!(encode_held(&sprites, &entries, &[], &invalid).is_err());
     }
 }
 
@@ -255,18 +249,16 @@ fn carried_artwork_round_trips_independently_of_gui_thumbnails() {
         path: "textures/blocks/pane.png".into(),
         sprite: 1,
     }];
-    for sources in [None, Some(sources.as_slice())] {
-        let bytes = match sources {
-            Some(sources) => assets::icon::encode_icon_catalog_with_sources(
-                [7; 32],
-                &sprites,
-                &entries,
-                &[],
-                &models,
-                sources,
-            ),
-            None => encode_icon_catalog_with_blocks([7; 32], &sprites, &entries, &[], &models),
-        }
+    for sources in [sources.as_slice(), &[]] {
+        let bytes = encode_icon_catalog_with_gui_cube_sheets(
+            [7; 32],
+            &sprites,
+            &entries,
+            &[],
+            &models,
+            sources,
+            &[],
+        )
         .unwrap();
         let catalog = RuntimeIconCatalog::decode(&bytes).unwrap();
         assert_eq!(catalog.block_models(), models);
@@ -278,15 +270,14 @@ fn carried_artwork_round_trips_independently_of_gui_thumbnails() {
         );
     }
     models[0].held_sprite = Some(2);
-    assert!(encode_icon_catalog_with_blocks([7; 32], &sprites, &entries, &[], &models).is_err());
+    assert!(encode_held(&sprites, &entries, &[], &models).is_err());
     models[0].held_sprite = None;
-    let legacy = RuntimeIconCatalog::decode(
-        &encode_icon_catalog_with_blocks([7; 32], &sprites, &entries, &[], &models).unwrap(),
-    )
-    .unwrap();
+    let shared =
+        RuntimeIconCatalog::decode(&encode_held(&sprites, &entries, &[], &models).unwrap())
+            .unwrap();
     assert_eq!(
-        legacy.lookup_held_index("test:pane", 0),
-        legacy.lookup_index("test:pane", 0)
+        shared.lookup_held_index("test:pane", 0),
+        shared.lookup_index("test:pane", 0)
     );
 }
 
@@ -307,7 +298,7 @@ fn gui_cube_sheets_round_trip_independently_of_held_cube_sheets() {
         visual: BlockVisualId(7),
         sprite: 2,
     }];
-    let bytes = assets::encode_icon_catalog_with_gui_cube_sheets(
+    let bytes = encode_icon_catalog_with_gui_cube_sheets(
         [9; 32],
         &sprites,
         &entries,
@@ -328,10 +319,10 @@ fn gui_cube_sheets_round_trip_independently_of_held_cube_sheets() {
         catalog.sprites()[catalog.gui_block_sheets()[0].sprite as usize].rgba8[0],
         81
     );
-    let legacy = encode_icon_catalog_with_block_sheets([9; 32], &sprites, &entries, &held).unwrap();
-    let legacy = RuntimeIconCatalog::decode(&legacy).unwrap();
-    assert_eq!(legacy.block_sheets(), &held);
-    assert!(legacy.gui_block_sheets().is_empty());
+    let held_only =
+        RuntimeIconCatalog::decode(&encode_held(&sprites, &entries, &held, &[]).unwrap()).unwrap();
+    assert_eq!(held_only.block_sheets(), &held);
+    assert!(held_only.gui_block_sheets().is_empty());
 }
 
 #[test]
@@ -340,7 +331,7 @@ fn gui_cube_sheets_reject_bad_references_dimensions_order_and_framing() {
     let [width, height] = BLOCK_ITEM_SHEET_SIZE;
     let sprites = [sprite(16, 16, 7), sprite(width, height, 23)];
     let encode = |gui: &[IconBlockSheet]| {
-        assets::encode_icon_catalog_with_gui_cube_sheets([9; 32], &sprites, &[], &[], &[], &[], gui)
+        encode_icon_catalog_with_gui_cube_sheets([9; 32], &sprites, &[], &[], &[], &[], gui)
     };
     for bad in [
         vec![IconBlockSheet {
