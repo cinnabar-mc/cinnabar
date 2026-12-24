@@ -347,7 +347,7 @@
     "anchor_to": "top_left",
     "font_type": "$chat_font_type",
     "font_scale_factor": "$chat_font_scale_factor",
-    "line_padding": "($chat_line_spacing - 1)",
+    "line_padding": "(($chat_line_spacing - 1) - .001)",
     "shadow": true,
     "layer": 1
   }

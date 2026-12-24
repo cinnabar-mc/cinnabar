@@ -293,7 +293,7 @@ fn range_boxes_cover_advances_by_unparsed_bytes_on_padded_lines() {
             scale: UiScale::new(1.0).unwrap(),
             font: &font,
             wrap: TextWrap {
-                line_padding_64: 32,
+                line_padding_65536: 32 * 1_024,
                 ..Default::default()
             },
         })
