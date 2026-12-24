@@ -269,12 +269,16 @@ impl HeldLayer {
         let Some(previous) = self.publication.as_ref() else {
             return super::damage::UiDamage::Full;
         };
+        // A segment may gain or lose exactly the batches its publication did; any other change
+        // moved batches across a segment boundary.
+        let growth = |new: usize, old: usize| new as i64 - old as i64;
+        let resized = growth(content.segment.len(), self.content.segment.len());
         if !self.encoded
+            || (resized != 0 && resized != growth(input.batches.len(), previous.batches.len()))
             || self.content.skip.is_some()
             || content.skip.is_some()
             || self.content.viewport.is_some()
             || content.viewport.is_some()
-            || self.content.segment != content.segment
             || self.content.inverted != content.inverted
             || self.content.model_depth != content.model_depth
             || self.content.texture_generation != content.texture_generation
@@ -284,7 +288,10 @@ impl HeldLayer {
         {
             return super::damage::UiDamage::Full;
         }
-        super::damage::plan_segment(previous, input, content.segment.clone())
+        super::damage::plan_layer(
+            (previous, self.content.segment.clone()),
+            (input, content.segment.clone()),
+        )
     }
 }
 

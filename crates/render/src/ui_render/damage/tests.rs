@@ -489,6 +489,198 @@ fn long_layers_find_late_changes_and_late_unsupported_vertices() {
     assert_eq!(plan(&previous, &broken), UiDamage::Full);
 }
 
+/// Text labels as a HUD draws them, over `template`'s textures: a quad per glyph, 5 px wide on a
+/// 6 px pitch and 8 px tall, in one batch per label or, when `merged`, one batch for all.
+fn labels(template: &UiRenderInput, texts: &[(&str, [f32; 2])], merged: bool) -> UiRenderInput {
+    let (mut vertices, mut indices, mut batches) = (Vec::new(), Vec::<u32>::new(), Vec::new());
+    for (text, [x, y]) in texts {
+        let first = if merged { 0 } else { indices.len() as u32 };
+        for (column, glyph) in text.bytes().enumerate() {
+            let base = vertices.len() as u32;
+            let left = x + column as f32 * 6.0;
+            vertices.extend(
+                [
+                    [left, *y],
+                    [left + 5.0, *y],
+                    [left + 5.0, y + 8.0],
+                    [left, y + 8.0],
+                ]
+                .map(|position| UiRenderVertex {
+                    position,
+                    uv: [f32::from(glyph) / 128.0; 2],
+                    ..template.vertices[0]
+                }),
+            );
+            indices.extend([0, 1, 2, 0, 2, 3].map(|corner| base + corner));
+        }
+        if merged {
+            batches.clear();
+        }
+        batches.push(UiRenderBatch::new(
+            0,
+            UiScissor::new(0, 0, 100, 80),
+            first,
+            indices.len() as u32 - first,
+            UI_BLEND_ALPHA,
+        ));
+    }
+    UiRenderInput {
+        vertices: vertices.into(),
+        indices: indices.into(),
+        batches: batches.into(),
+        ..template.clone()
+    }
+}
+
+/// A growing or shrinking label used to clear and redraw the whole layer.
+#[test]
+fn a_label_changing_length_damages_only_its_old_and_new_glyphs() {
+    let template = quad();
+    let hud = |ping, merged| {
+        let texts = [
+            ("Score", [10.0, 10.0]),
+            (ping, [10.0, 30.0]),
+            ("Lobby", [10.0, 60.0]),
+        ];
+        labels(&template, &texts, merged)
+    };
+    for merged in [false, true] {
+        let (short, long) = (hud("Ping: 9", merged), hud("Ping: 10", merged));
+        assert_ne!(short.vertices.len(), long.vertices.len());
+        assert_ne!(short.indices.len(), long.indices.len());
+        // The 9 or 1 starts at x 46 and the 0 ends at 57, each padded by a pixel.
+        let digits = UiDamage::Rect(UiScissor::new(45, 29, 13, 10));
+        assert_eq!(plan(&short, &long), digits, "merged {merged}");
+        assert_eq!(plan(&long, &short), digits, "merged {merged}");
+        // A label that also moves damages where it was and where it is.
+        let mut moved = long.clone();
+        for vertex in &mut Arc::make_mut(&mut moved.vertices)[20..52] {
+            vertex.position[0] += 20.0;
+        }
+        assert_eq!(
+            plan(&short, &moved),
+            UiDamage::Rect(UiScissor::new(9, 29, 69, 10)),
+            "merged {merged}"
+        );
+    }
+}
+
+/// Batches after an inserted one keep their pixels though every index of theirs moves.
+#[test]
+fn a_label_appearing_or_leaving_damages_only_its_own_bounds() {
+    let template = quad();
+    let (first, second, last) = (
+        ("Score", [10.0, 10.0]),
+        ("Ping", [10.0, 30.0]),
+        ("Lobby", [10.0, 60.0]),
+    );
+    let without = labels(&template, &[first, last], false);
+    for texts in [
+        [first, second, last],
+        [second, first, last],
+        [first, last, second],
+    ] {
+        let with = labels(&template, &texts, false);
+        assert_ne!(without.batches.len(), with.batches.len());
+        let label = UiDamage::Rect(UiScissor::new(9, 29, 25, 10));
+        assert_eq!(plan(&without, &with), label);
+        assert_eq!(plan(&with, &without), label);
+    }
+    let empty = labels(&template, &[], false);
+    assert_eq!(
+        plan(&empty, &labels(&template, &[second], false)),
+        UiDamage::Rect(UiScissor::new(9, 29, 25, 10))
+    );
+}
+
+/// Blending the same quad once more changes its pixels, so equal draws match at most once.
+#[test]
+fn another_copy_of_a_repeated_draw_still_damages_it() {
+    let template = quad();
+    let copies = |count| labels(&template, &vec![("A", [10.0, 10.0]); count], false);
+    let glyph = UiDamage::Rect(UiScissor::new(9, 9, 7, 10));
+    assert_eq!(plan(&copies(2), &copies(3)), glyph);
+    assert_eq!(plan(&copies(3), &copies(1)), glyph);
+}
+
+/// Geometry before a segment moves its batches along without damaging it.
+#[test]
+fn a_segment_after_a_longer_one_keeps_its_pixels() {
+    let template = quad();
+    let last = ("Lobby", [10.0, 60.0]);
+    let previous = labels(&template, &[("Ping", [10.0, 10.0]), last], false);
+    let texts = [("Score", [10.0, 10.0]), ("Ping: 10", [10.0, 30.0]), last];
+    let current = labels(&template, &texts, false);
+    assert_eq!(
+        plan_layer((&previous, 1..2), (&current, 2..3)),
+        UiDamage::Unchanged
+    );
+    assert!(matches!(
+        plan_layer((&previous, 0..1), (&current, 0..2)),
+        UiDamage::Rect(_)
+    ));
+}
+
+#[test]
+fn a_longer_label_still_redraws_everything_under_other_layer_state() {
+    let template = quad();
+    let previous = labels(&template, &[("Ping: 9", [10.0, 30.0])], false);
+    let longer = labels(&template, &[("Ping: 10", [10.0, 30.0])], false);
+    for change in 0..9 {
+        let mut next = longer.clone();
+        match change {
+            0 => next.viewport_size[0] += 1,
+            1 => next.safe_area[0] += 1,
+            2 => next.textures = Arc::new((*previous.textures).clone()),
+            3 => Arc::make_mut(&mut next.batches)[0].blend_mode = render_model::UI_BLEND_FILTER,
+            4 => Arc::make_mut(&mut next.batches)[0].blend_mode = UI_BLEND_INVERT,
+            5 => Arc::make_mut(&mut next.batches)[0].depth_write = 1,
+            6 => Arc::make_mut(&mut next.indices)[47] = u32::MAX,
+            7 => Arc::make_mut(&mut next.vertices)[0].clip_w = f32::NAN,
+            8 => {
+                Arc::make_mut(&mut next.vertices)[0].style_flags = render_api::UI_STYLE_MODEL_VERTEX
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(plan(&previous, &next), UiDamage::Full, "change {change}");
+    }
+}
+
+/// A clip change beside the growth is bounded by both clips.
+#[test]
+fn a_longer_label_under_a_new_clip_damages_both_clipped_bounds() {
+    let template = quad();
+    let mut previous = labels(&template, &[("Ping: 9", [10.0, 30.0])], false);
+    let mut current = labels(&template, &[("Ping: 10", [10.0, 30.0])], false);
+    Arc::make_mut(&mut previous.batches)[0].scissor = UiScissor::new(0, 0, 20, 80);
+    Arc::make_mut(&mut current.batches)[0].scissor = UiScissor::new(40, 32, 60, 48);
+    assert_eq!(
+        plan(&previous, &current),
+        UiDamage::Rect(UiScissor::new(9, 29, 49, 10))
+    );
+}
+
+/// A model that leaves with its palette damages the bounds it had.
+#[test]
+fn a_removed_model_damages_its_retired_bounds() {
+    let template = quad();
+    let label = ("Lobby", [10.0, 60.0]);
+    let without = labels(&template, &[label], false);
+    let mut with = labels(&template, &[label, ("M", [40.0, 10.0])], false);
+    for vertex in &mut Arc::make_mut(&mut with.vertices)[20..] {
+        vertex.style_flags = render_api::UI_STYLE_MODEL_VERTEX;
+    }
+    Arc::make_mut(&mut with.batches)[1].isolated_depth_scope = Some(3);
+    let bounds = UiScissor::new(38, 8, 20, 22);
+    with.models = Arc::from([render_model::UiModelPose {
+        scope: 3,
+        bones: Arc::from([]),
+        bounds,
+    }]);
+    assert_eq!(plan(&with, &without), UiDamage::Rect(bounds));
+    assert_eq!(plan(&without, &with), UiDamage::Rect(bounds));
+}
+
 /// Places compact model vertices at binary16 ties on a wide framebuffer.
 fn compact_quad(clip_w: f32) -> UiRenderInput {
     let mut input = quad();

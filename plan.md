@@ -563,8 +563,9 @@ Equipment and attachables:
   - Local leg cycles: Linux captures cover third-person running jumps in both modes, before held
     jump and hurt scaled the Bedrock stride. Open: captures of those scales, other platforms,
     matched native qualification, and whether a standing mob's turn moves its legs.
-  - Held-item dip: Bedrock 1.12 dips on durability loss and latest Bedrock does not. Open: rendered
-    comparison, 1.12's dip on a count change, and map and firework-star tags, compared whole here.
+  - Held-item dip: Bedrock 1.12 dips on durability loss; latest Bedrock does so only for shields.
+    Open: rendered comparison, 1.12's dip on a count change, and map and firework-star tags, compared
+    whole here.
   - Missing animation roots and unsupported root weights no longer disable other clips. Native
     error-handling parity and confirmation against the reported server pack are incomplete; no live
     replay was performed.
@@ -716,7 +717,8 @@ Remaining qualification includes attachables and custom item models, action/use 
 interpolation and shake, sleep/mount poses, name tags (including over oversized server cosmetics),
 capes, shadows, particles and equipment materials. Preserve the accepted deviations in
 [AGENTS.md](AGENTS.md). The Latest Bedrock animation option still needs a same-scenario retail
-comparison of its swings, hurt overlay, worn materials, glint, bob and tilt.
+comparison of its swings, hurt overlay, worn materials, glint, bob and tilt. Both Bedrock options'
+hand sway and airborne hand tilt also lack one.
 
 See [actor animation clocks](docs/reference/actor-animation-clocks.md), [projectile
 rendering](docs/projectile-rendering.md), [spawn-egg

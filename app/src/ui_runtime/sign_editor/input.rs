@@ -58,7 +58,9 @@ pub(crate) fn drive_sign_editor(
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     if menu.as_ref().is_some_and(|menu| menu.is_visible()) {
-        runtime.sign_editor_mut().close();
+        if runtime.sign_editor().is_open() {
+            runtime.sign_editor_mut().close();
+        }
         keyboard.clear();
         *owned_last_frame = false;
         return;

@@ -159,7 +159,7 @@ pub struct Animator {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AnimationRecord {
     /// Components whose values the paint drew, and their finished animations when it did.
-    sampled: Vec<(String, u32)>,
+    sampled: Vec<(Arc<ControlAnims>, u32)>,
     /// Components the paint only ticked, for draws their settled alphas hid.
     ticked: Vec<String>,
     met: Vec<String>,
@@ -183,6 +183,16 @@ impl AnimationRecord {
         *self = Self {
             playing: true,
             holds_fades: self.holds_fades,
+            ..Self::default()
+        };
+    }
+
+    /// Empties the record but keeps the buffer a settled layout fills again on every build.
+    fn clear(&mut self) {
+        let mut sampled = std::mem::take(&mut self.sampled);
+        sampled.clear();
+        *self = Self {
+            sampled,
             ..Self::default()
         };
     }
@@ -248,10 +258,10 @@ impl Animator {
     /// Runs `sample` for one screen's layout and keeps what it touches for the paint that
     /// follows: no paint samples a control that draws nothing, yet the screen moves with it.
     pub(crate) fn record_layout(&mut self, sample: impl FnOnce(&mut Self)) {
-        let paint = self.recording.replace(AnimationRecord {
-            holds_fades: std::mem::take(&mut self.holds_next),
-            ..AnimationRecord::default()
-        });
+        let mut record = std::mem::take(&mut self.laid_out);
+        record.clear();
+        record.holds_fades = std::mem::take(&mut self.holds_next);
+        let paint = self.recording.replace(record);
         sample(self);
         self.laid_out = std::mem::replace(&mut self.recording, paint).unwrap_or_default();
     }
@@ -417,6 +427,7 @@ impl Animator {
                 hidden = true;
                 if let Some(record) = &mut self.recording
                     && !record.playing
+                    && record.met.last() != Some(root)
                 {
                     record.met.push(root.clone());
                 }
@@ -445,7 +456,7 @@ impl Animator {
         self.destroyed
             .retain(|_, removed| std::mem::replace(&mut removed.met, false));
         self.fired.clear();
-        self.laid_out = AnimationRecord::default();
+        self.laid_out.clear();
         self.holds_next = false;
         self.fade_moved = false;
     }
@@ -496,8 +507,12 @@ impl Animator {
         let mut record = self.recording.take().unwrap_or_default();
         // The sample that removed a control came after its draw was found visible.
         record.playing |= self.destroyed.len() > self.destroyed_before;
-        record.sampled.sort_unstable();
-        record.sampled.dedup();
+        record
+            .sampled
+            .sort_unstable_by(|a, b| (&a.0.key, a.1).cmp(&(&b.0.key, b.1)));
+        record
+            .sampled
+            .dedup_by(|a, b| a.0.key == b.0.key && a.1 == b.1);
         for keys in [&mut record.ticked, &mut record.met] {
             keys.sort_unstable();
             keys.dedup();
@@ -530,8 +545,8 @@ impl Animator {
             return None;
         }
         let mut until = f64::INFINITY;
-        for (key, turns) in &record.sampled {
-            let component = self.components.get(key)?;
+        for (anims, turns) in &record.sampled {
+            let component = self.components.get(&anims.key)?;
             if component.turns != *turns || component.changing(record.holds_fades) {
                 return None;
             }
@@ -549,8 +564,8 @@ impl Animator {
     pub fn replay(&mut self, record: &AnimationRecord, now: f64) -> bool {
         let destroyed = self.destroyed.len();
         let mut holds = true;
-        for (key, turns) in &record.sampled {
-            if let Some(component) = self.components.get_mut(key) {
+        for (anims, turns) in &record.sampled {
+            if let Some(component) = self.components.get_mut(&anims.key) {
                 component.sample(now, &mut self.events, &mut self.destroyed);
                 holds &= component.turns == *turns;
             }
@@ -571,7 +586,13 @@ impl Animator {
                 .fades
                 .iter()
                 .all(|fade| fade.holds(|key| Some(self.components.get(key)?.written.alpha)));
-        holds && !self.fade_moved
+        let repeats = holds && !self.fade_moved;
+        if repeats {
+            // No paint takes what this screen's layout recorded, and the next screen's must not.
+            self.laid_out.clear();
+            self.holds_next = false;
+        }
+        repeats
     }
 
     /// Whether this frame's last [`Self::replay`] failed only because a held fade moved.
@@ -613,13 +634,13 @@ fn note_sample(recording: &mut Option<AnimationRecord>, component: &Component, q
     let Some(record) = recording.as_mut().filter(|record| !record.playing) else {
         return;
     };
-    let key = &component.anims.key;
     if quiet {
-        record.ticked.push(key.clone());
+        record.ticked.push(component.anims.key.clone());
     } else if component.changing(record.holds_fades) {
         record.stop();
     } else {
-        record.sampled.push((key.clone(), component.turns));
+        let anims = Arc::clone(&component.anims);
+        record.sampled.push((anims, component.turns));
     }
 }
 

@@ -1,5 +1,7 @@
 //! Account feed requests and replies shared by host workers and menu adapters.
 
+use std::sync::Arc;
+
 use launcher::menu::{
     auth::AuthState,
     view::{
@@ -58,8 +60,8 @@ pub trait AccountControl {
     }
     /// Reports an inbox interaction through the core messaging session.
     fn report_message(&mut self, _event: bridge::MessageEvent) {}
-    /// The server rows `ping.v1` keeps fresh while the launcher shows them.
-    fn set_ping_targets(&mut self, _targets: Vec<String>) {}
+    /// The server rows `ping.v1` keeps fresh while the launcher shows them, sent every frame.
+    fn set_ping_targets(&mut self, _targets: Arc<[String]>) {}
     /// Pongs from the latest ping round, keyed by address.
     fn pings(&mut self) -> Option<Vec<(String, PingInfo)>> {
         None

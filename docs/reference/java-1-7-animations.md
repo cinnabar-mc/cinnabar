@@ -4,14 +4,15 @@ Video › Animations selects Java 1.7, Bedrock 1.12 or Latest Bedrock. New insta
 old files without a saved animation preference use Bedrock 1.12. Saved toggle values
 migrate: on selects Java 1.7; off selects Bedrock 1.12.
 
-The combat profile takes precedence for view bobbing, hurt/death camera motion and
-glint. Java 1.7 and Bedrock 1.12 both use the 1.12 profile, the deliberate default.
-Latest Bedrock uses the modern one: pack-driven attack swings, a lighter hurt overlay
-that leaves armor untinted, armor drawn with its controller's own material, modern glint,
-bob and tilt, and a held item that stays raised when it loses durability. Java keeps
-its poses, item animation and arm sway. The first-person camera keeps the Bedrock eye
-in both modes, including while crouching, because it must stay on the eye ray that
-picks blocks and actors.
+The combat profile selects the hurt overlay, armor tint and glint. Java 1.7 and Bedrock
+1.12 both use the 1.12 profile, the deliberate default. Latest Bedrock uses the modern
+one: pack-driven attack swings, a lighter hurt overlay that leaves armor untinted, armor
+drawn with its controller's own material, modern glint, bob and tilt, and held items other
+than shields that stay raised when they lose durability. Java keeps its own poses, item
+animation, view bob, hurt roll and arm sway; both Bedrock options use
+[Bedrock hand motion](view-bobbing.md#bedrock-hand-motion) instead. The first-person
+camera keeps the Bedrock eye in both modes, including while crouching, because it
+must stay on the eye ray that picks blocks and actors.
 
 Code: `render-model::java_animation` (pose, cape and matrix stacks), `actor-animation` `java.rs` (tick motion, retargeting), `client-presentation` `actor_publication/java.rs`, `camera/java.rs` and `equipment/runtime/java.rs`.
 
@@ -51,7 +52,7 @@ Trig uses Java's 65536-entry sine table (angle × 10430.378, truncated, masked).
 | Empty hand | `T(-0.3·sin(√s·π), 0.4·sin(2√s·π), -0.4·sin(s·π))`, `T(0.64, -0.6 - 0.6(1 - e), -0.72)`, `Ry(45)`, `Ry(70·sin(√s·π))`, `Rz(-20·sin(s²π))`, `T(-1, 3.6, 3.5)`, `Rz(120)`, `Rx(200)`, `Ry(-135)`, `T(5.6, 0, 0)`. Ordinary held items hide the arm; maps are the two-arm exception. |
 | First-person lighting | Ambient 0.4 plus two diffuse 0.6 lights along normalized `(0.2, 1, -0.7)` and `(-0.2, 1, 0.7)`. Camera hurt/bob and look rotate the lights before hand sway. Normals use inverse transpose and legacy rescaling by the inverse native Z-row length, including bow stretch. Texture, directional shade and byte-quantized world light multiply in gamma space. |
 | Hand motion | Hurt roll, then view bob, then sway `Rx(0.1·(pitch - armPitch))`, `Ry(0.1·(yaw - armYaw))`; the arm angles move halfway to the look each tick and sway is always on. Yaw keeps complete input turns; neither the lag nor its interpolation wraps to a half turn. |
-| View bob | Walk phase `w = -(d + (d - d_prev)·frame)` (one tick ahead); `T(0.5·sin(wπ)·b, -|cos(wπ)·b|, 0)`, `Rz(3·sin(wπ)·b)`, `Rx(5·|cos(wπ - 0.2)·b|)`, `Rx(fall)`. `d += 0.6` per block walked (not flying, riding or sneaking on the ground); `b` eases 40% a tick to the capped 0.1 horizontal speed on the ground; `fall` eases 80% to `15·atan(-0.2·vy)` in the air. Death sets both targets to zero. |
+| View bob | Walk phase `w = -(d + (d - d_prev)·frame)` (one tick ahead); `T(0.5·sin(wπ)·b, -|cos(wπ)·b|, 0)`, `Rz(3·sin(wπ)·b)`, `Rx(5·|cos(wπ - 0.2)·b|)`, `Rx(fall)`. `d += 0.6` per block walked (not flying, riding or sneaking on the ground); `b` eases 40% a tick to the capped 0.1 horizontal speed on the ground; `fall` eases 80% to `15·atan(-0.2·vy)` in the air. Death sets both targets to zero. Cinnabar turns only the hand by `fall`, keeping the world view level in every mode. |
 | Death roll | `Rz(40 - 8000/(deathTicks + frame + 200))` before hurt roll. The body tips by `min(sqrt((deathTicks + frame - 1)/20 · 1.6), 1) · 90°`. |
 | Hurt roll | `Rz(-14·sin(h⁴π))`, `h` the hurt time left over 10 ticks; never a direction. |
 | Limbs | Amount eases 40% a tick to `min(4·step, 1)` and the swing accumulates it; each hurt event immediately sets the amount to 1.5, including consecutive hits. Death alone does not apply the boost. The frame reads `swing - amount·(1 - frame)` and the clamped interpolated amount. |

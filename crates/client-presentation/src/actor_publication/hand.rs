@@ -664,11 +664,17 @@ pub(super) fn item_atlas(
     })
 }
 
-/// Vanilla's hand stack order: hurt tilt, walk bob, then sway about X and Y.
-pub(super) fn hand_motion_matrix(motion: &crate::camera::FirstPersonHandMotion) -> Mat4 {
+/// The hand stack before its sway: hurt tilt, walk bob, then the airborne tilt.
+fn hand_effects(motion: &crate::camera::FirstPersonHandMotion) -> Mat4 {
     motion
         .legacy_effect
         .unwrap_or_else(|| motion.hurt * motion.bob.matrix())
+        * Mat4::from_rotation_x(motion.fall_pitch_radians)
+}
+
+/// Vanilla's hand stack order: the hand effects, then sway about X and Y.
+pub(super) fn hand_motion_matrix(motion: &crate::camera::FirstPersonHandMotion) -> Mat4 {
+    hand_effects(motion)
         * Mat4::from_rotation_x(motion.sway_pitch_radians)
         * Mat4::from_rotation_y(motion.sway_yaw_radians)
 }
@@ -679,11 +685,7 @@ pub(super) fn java_light_matrix(
     look: bevy::math::Quat,
 ) -> Mat4 {
     let (yaw, pitch, _) = look.to_euler(bevy::math::EulerRot::YXZ);
-    let effects = motion.map_or(Mat4::IDENTITY, |motion| {
-        motion
-            .legacy_effect
-            .unwrap_or_else(|| motion.hurt * motion.bob.matrix())
-    });
+    let effects = motion.map_or(Mat4::IDENTITY, hand_effects);
     effects * Mat4::from_rotation_x(-pitch) * Mat4::from_rotation_y(std::f32::consts::PI - yaw)
 }
 

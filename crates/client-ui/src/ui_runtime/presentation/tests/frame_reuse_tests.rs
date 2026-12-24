@@ -16,6 +16,7 @@ use crate::ui_runtime::presentation::{
 
 mod layout_animation;
 mod outcomes;
+mod server_forms;
 mod status_rows;
 mod surfaces;
 mod timed;
