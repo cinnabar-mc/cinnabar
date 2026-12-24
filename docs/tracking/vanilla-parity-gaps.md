@@ -49,9 +49,10 @@ views and scrollbar box, slider travel and progress clipping), relative layers, 
 labels, grids, hit regions/modal blocking/global mappings, `dropdown_area` re-parenting,
 focus auto-scroll, server-pack ui json (with `modifications`) and textures. The optional
 `.mcbeui` carrier loads at startup (absent: fallback dialog); action/element/modal/custom
-forms always draw through the engine with vanilla input. Container screens draw through
-the engine by default (owner decision; the Java-styled screens remain only for a failed
-render): survival inventory (paper doll, 2x2 grid, recipe book toggle and panel), crafting
+forms always draw through the engine with vanilla input. Container screens always draw through
+the engine; one a resource pack breaks is logged and drawn from the base catalog (vanilla plus the
+built-in packs) until that pack changes, and if the base catalog fails too, an error is logged and
+nothing draws: survival inventory (paper doll, 2x2 grid, recipe book toggle and panel), crafting
 table, chest/large chest/barrel/shulker/ender chest by block entity, every station
 (furnace family and brewing progress, anvil name, enchanting options, grindstone, loom
 patterns, smithing, cartography, stonecutter recipes, beacon powers, hopper, dispenser,
@@ -181,20 +182,17 @@ animated rig remotes use. All three below flow from that.
   horse, crafter, anvil, enchanting, grindstone, loom, smithing, cartography, stonecutter, beacon and the
   chest family (barrel/shulker names too); named cells address requests by vanilla container name, screen
   inputs by UI slot; `ContainerSetData` drives furnace flame/arrow and brewing bubbles/fuel; enchant options
-  (`PlayerEnchantOptions`) select via CraftRecipe. Java-styled screens for each (`presentation/screens`,
-  `hud_layout/windows.rs`), creative catalog screen (tabs, search, scroll, take/delete), hover highlight,
-  tooltips (name, enchantments, lore), durability bars, server block-entity titles, whole-stack shift-click,
-  drag-distribute, double-click gather, craft-all, number-key craft into hotbar, in-world Q drop.
-- Provisional *(measure)*: every screen offset, widget shape/colour, shift-click destination order and item
-  role tables (`item_roles.rs`), horse/crafter/cartography/smithing-template wire slots, cook totals (200/100)
-  and brew total (400), anvil/grindstone/loom/smithing consume amounts and craft-action mix (`screen_actions.rs`).
+  (`PlayerEnchantOptions`) select via CraftRecipe. Creative catalog (tabs, search, scroll, take/delete),
+  hover highlight, tooltips (name, enchantments, lore), durability bars, server block-entity titles,
+  whole-stack shift-click, drag-distribute, double-click gather, craft-all, number-key craft into hotbar,
+  in-world Q drop.
+- Provisional *(measure)*: shift-click destination order and item role tables (`item_roles.rs`),
+  horse/crafter/cartography/smithing-template wire slots, cook totals (200/100) and brew total (400),
+  anvil/grindstone/loom/smithing consume amounts and craft-action mix (`screen_actions.rs`).
 - Round 2 landed uncompiled: CraftingData screen recipes (stonecutter, cartography, smithing transform and
   trim, multi-recipe ids) feed stonecutter/smithing/cartography result takes; anvil rename field and repair
   multi-recipe id; loom pattern picker (blind take, provisional pattern list); beacon level gating and effect
-  icons; ghost slot icons (need item-atlas art named `empty_armor_slot_*`, `empty_armor_slot_shield`,
-  `empty_slot_smithing_template`; absent art draws nothing); 26px result cells; Java-styled recipe book
-  (craftable recipes, vanilla auto-craft into the cursor, drawn beside the panel instead of shifting it);
-  bundle contents (dynamic container 63 keyed by the item's `bundle_id`), tooltip lines, insert/extract;
+  icons; bundle contents (dynamic container 63 keyed by the item's `bundle_id`), tooltip lines, insert/extract;
   writable-book editor, written-book reader and lectern page screens (`BookEdit`, `LecternUpdate`); middle-click
   block pick for survival and creative; right-click with a book in hand opens it.
 - Still missing: smithing-trim results (unpredicted), grindstone repair cost and recipe id (no server data

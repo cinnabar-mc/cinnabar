@@ -1737,26 +1737,6 @@ literal = "rotation"
 reason = "JSON-UI renderer property key, not an actor identity."
 
 [[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "helmet"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "chestplate"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "leggings"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "boots"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
 path = "crates/client-ui/src/ui_runtime/use_on_identity_evidence.rs"
 literal = "minecraft:stone"
 reason = "Opt-in acceptance fixture names the pinned stone target and its explicit diagnostic selector."
