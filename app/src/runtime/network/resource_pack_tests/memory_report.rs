@@ -172,10 +172,6 @@ fn pack_compile_memory_report() {
 }
 
 /// Compiles the selected stages once, printing each one's peak and retained growth.
-#[expect(
-    clippy::print_stderr,
-    reason = "the memory report prints PACK_COMPILE_MEMORY lines on stderr"
-)]
 fn report_stages(
     stack: &Arc<resource_pack::ValidatedPackStack>,
     inputs: &Arc<pack_runtime::PackInputs>,

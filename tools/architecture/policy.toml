@@ -78,8 +78,9 @@ enums = ["WorldEvent", "CommittedControlEvent", "NetworkControlEvent"]
 reasons = ["benchmark:", "manual:"]
 
 # Process entry points and platform glue. Elsewhere state has an owner that teardown drops.
-# `client-packs` holds the carrier tables startup installs once for every pack worker, and
-# `client-runtime` holds the browser event loop's job queues.
+# `client-packs` holds the startup carrier tables and the pack caches later sessions reuse, such as
+# `OVERLAY_CACHE` and the kept stacks. `client-runtime` holds the browser job queues,
+# `item_diagnostics::STATE` and `SHUTDOWN_STARTED`.
 [global_state]
 edge_crates = [
     "app",
