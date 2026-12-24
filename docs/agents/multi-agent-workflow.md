@@ -78,6 +78,9 @@ script warns and builds without sccache.
 
 ## Checks
 
+Format with `scripts/fmt-changed.py`, which touches only the Rust and Go files that differ from
+`origin/main` and takes about a second; `cargo fmt --all` takes over ten. `--check` only reports.
+
 For PR work, run `cargo check --tests -p <touched-crate>`, push, and open the PR.
 CI and code review are the merge gate and run in parallel. Do not repeat clippy,
 nextest, or `verify-affected` locally on top of PR CI.

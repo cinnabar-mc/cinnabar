@@ -9,6 +9,7 @@ trap 'rm -rf "$temp_root"' EXIT
 python3 "$project_root/scripts/tests/test_gophertunnel_provenance.py"
 python3 "$project_root/scripts/tests/test_copy_workspace.py"
 python3 "$project_root/scripts/tests/test_cargo_env.py"
+python3 "$project_root/scripts/tests/test_fmt_changed.py"
 
 bds_dir="$temp_root/bds source"
 metrics_out="$temp_root/metrics output/metrics.json"
