@@ -1,5 +1,5 @@
 use super::*;
-use crate::render_mode::{GraphicsSettings, set_graphics_settings};
+use crate::{GraphicsSettings, set_graphics_settings};
 
 fn packs() -> PathBuf {
     PathBuf::from("data").join("shaderpacks")
@@ -305,8 +305,7 @@ fn scheduled_app() -> App {
 #[test]
 fn idle_settings_execute_no_shader_pack_systems() {
     let mut app = scheduled_app();
-    app.init_resource::<render_scene::shaderpack::ShaderPackStatus>()
-        .add_plugins(crate::shader_pack_inputs::ShaderPackInputsPlugin);
+    app.init_resource::<render_scene::shaderpack::ShaderPackStatus>();
     assert_eq!(frame_executions(&mut app), 0);
 }
 

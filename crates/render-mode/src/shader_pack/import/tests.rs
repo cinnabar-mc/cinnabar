@@ -1,5 +1,5 @@
 use super::*;
-use crate::render_mode::shader_pack::ShaderPackDirs;
+use crate::shader_pack::ShaderPackDirs;
 use launcher::menu::{MenuAction, MenuScreen, settings_sections::SettingSection};
 use std::path::Path;
 

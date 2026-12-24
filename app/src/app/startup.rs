@@ -74,8 +74,7 @@ pub(super) struct CoreCarriers {
     pub(super) assets: LoadedAssets,
     pub(super) actor: Result<RuntimeActorCatalog, AssetStartupError>,
     pub(super) equipment: Option<Arc<RuntimeEquipmentCatalog>>,
-    pub(super) authored_texture_loading:
-        crate::render_mode::authored_textures::AuthoredTextureLoading,
+    pub(super) authored_texture_loading: render_mode::authored_textures::AuthoredTextureLoading,
 }
 
 impl CoreCarriers {
@@ -255,11 +254,10 @@ fn load_core(
 
 /// Binds actor and equipment artwork to one admitted entity catalog.
 fn finish_core(assets: LoadedAssets, times: &LoadTimes) -> Result<CoreCarriers, AssetStartupError> {
-    let authored_texture_loading =
-        crate::render_mode::authored_textures::AuthoredTextureLoading::new(
-            Arc::clone(&assets.runtime),
-            assets.material_keys.clone(),
-        );
+    let authored_texture_loading = render_mode::authored_textures::AuthoredTextureLoading::new(
+        Arc::clone(&assets.runtime),
+        assets.material_keys.clone(),
+    );
     let (world, entities) = (assets.selected_path.as_path(), &assets.entities);
     let (actor, equipment) = std::thread::scope(|scope| {
         let equipment = scope.spawn(|| {
