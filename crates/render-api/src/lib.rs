@@ -1,6 +1,6 @@
 //! Engine-independent contracts shared by world publication and rendering.
 //!
-//! This crate owns publication authority, pacing bounds, UI paint and shared skin
+//! This crate owns publication authority, pacing bounds, change stamps, UI paint and shared skin
 //! layout rules. It has no dependencies and must not acquire game state or GPU types.
 
 mod actor_lighting;
@@ -9,6 +9,7 @@ pub mod far_terrain;
 mod frame_rate_limit;
 mod hardware_tier;
 mod held_item;
+mod invalidation;
 mod legacy_combat;
 mod pose_generation;
 pub mod primitive_shapes;
@@ -42,6 +43,7 @@ pub use actor_lighting::{
 pub use entity_distance::EntityDistance;
 pub use frame_rate_limit::FrameRateLimit;
 pub use hardware_tier::{DevicePlatform, GpuKind, HardwareFacts, HardwareTier, apple_gpu_identity};
+pub use invalidation::{Memo, MemoMode, MemoStats, Stamp};
 pub use legacy_combat::{BEDROCK_112, Bedrock112Rules, CombatVisuals, DEFAULT_COMBAT_VISUALS};
 pub use publication::{
     PublicationAllowance, PublicationPermit, PublicationPermitStage, PublicationServiceConfig,

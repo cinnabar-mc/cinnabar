@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use bevy::prelude::{Res, ResMut};
 use bevy::render::render_resource::{BindGroupEntry, BindingResource, PipelineCache};
+use render_api::Stamp;
 use render_model::UiRenderRejectReason;
 
 use super::{UiGpu, pipeline::UiPipeline};
@@ -160,25 +161,10 @@ pub(super) struct UiGpuTextures {
     retry: Option<(Duration, u64)>,
     pub(super) residency_generation: u64,
     /// Changes whenever anything [`Self::resident`] reads may have changed.
-    residency_epoch: ResidencyEpoch,
+    residency_epoch: Stamp,
     /// The catalog last found resident, at [`Self::residency_epoch`]; held weakly so a later
     /// catalog never reuses its address.
-    resident_memo: Option<(std::sync::Weak<UiTextureCatalog>, u64)>,
-}
-
-/// A process-wide stamp, so a replaced texture store never repeats one its predecessor held.
-struct ResidencyEpoch(u64);
-
-impl Default for ResidencyEpoch {
-    fn default() -> Self {
-        Self(next_residency_epoch())
-    }
-}
-
-/// A stamp no texture store has held before.
-fn next_residency_epoch() -> u64 {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    resident_memo: Option<(std::sync::Weak<UiTextureCatalog>, Stamp)>,
 }
 
 impl UiGpuTextures {
@@ -187,13 +173,13 @@ impl UiGpuTextures {
     pub(super) fn shared_resident(&mut self, catalog: &std::sync::Arc<UiTextureCatalog>) -> bool {
         if let Some((memo, epoch)) = &self.resident_memo
             && std::ptr::eq(memo.as_ptr(), std::sync::Arc::as_ptr(catalog))
-            && *epoch == self.residency_epoch.0
+            && *epoch == self.residency_epoch
         {
             return true;
         }
         let resident = self.resident(catalog);
         self.resident_memo =
-            resident.then(|| (std::sync::Arc::downgrade(catalog), self.residency_epoch.0));
+            resident.then(|| (std::sync::Arc::downgrade(catalog), self.residency_epoch));
         resident
     }
 
@@ -209,7 +195,7 @@ impl UiGpuTextures {
 
     /// Invalidates failed glyph writes and delays another attempt on the same plan.
     pub(super) fn failed_font_uploads(&mut self, pages: &[usize], bytes: u64, now: Duration) {
-        self.residency_epoch.0 = next_residency_epoch();
+        self.residency_epoch.bump();
         self.state.forget(pages);
         self.fonts.clear();
         self.retry = Some((now.saturating_add(TEXTURE_RETRY_DELAY), bytes));
@@ -257,7 +243,7 @@ impl UiGpuTextures {
         now: Duration,
     ) -> Result<(), UiRenderRejectReason> {
         // Preparing may upload, forget, rebind or reallocate pages.
-        self.residency_epoch.0 = next_residency_epoch();
+        self.residency_epoch.bump();
         let limits = device.limits();
         catalog.plan().validate_device(
             limits.max_texture_dimension_2d,
