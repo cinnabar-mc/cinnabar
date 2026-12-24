@@ -408,6 +408,9 @@ pub(super) fn custom_block_icons_with_tint(
 mod tests;
 
 #[cfg(test)]
+mod hd_page_tests;
+
+#[cfg(test)]
 mod capture_tests;
 
 #[cfg(test)]
