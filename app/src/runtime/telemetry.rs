@@ -39,6 +39,7 @@ use render_scene::{
 };
 #[cfg(feature = "acceptance")]
 use render_scene::{ModelWitnessEvidence, RenderViewCohort, TransparentWitnessEvidence};
+#[cfg(feature = "acceptance")]
 use world::SubChunkKey;
 
 mod movement_trace;
