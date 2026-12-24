@@ -28,7 +28,10 @@ impl Builder<'_> {
         let mut flags = assets::compiled::block_render_method_flags(chosen.render_method);
         let alpha_flags = flags;
         let tint = tint_flags(chosen.tint_method.as_deref());
-        flags |= uv_flags | tint | MATERIAL_FLAG_NORMAL_DIMMING;
+        flags |= uv_flags | tint;
+        if !self.legacy_faces {
+            flags |= MATERIAL_FLAG_NORMAL_DIMMING;
+        }
         // Alpha-masked tint weights the tint by texture alpha on an opaque face.
         if chosen.alpha_masked_tint() && tint != 0 {
             flags |= assets::MATERIAL_FLAG_OVERLAY_MASK;

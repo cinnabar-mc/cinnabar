@@ -184,6 +184,7 @@ pub fn compile_block_overlay_with_textures(
         slots: TextureSlots::default(),
         materials: HashMap::new(),
         state_masks: bindings::StateMasks::default(),
+        legacy_faces: false,
         unresolved_masks: Default::default(),
         pbr: Default::default(),
         visuals: HashMap::new(),
@@ -221,7 +222,7 @@ pub fn compile_block_overlay_with_textures(
                 );
                 let physics = block.physics_for_state(index as u32);
                 visual.components.random_offset = physics.random_offset;
-                legacy.apply(&block.name, &mut visual.components);
+                builder.legacy_faces = legacy.apply(&block.name, &mut visual.components);
                 builder.state_masks =
                     bindings.apply(block, Some(&state.values), &mut visual.components);
                 builder.push_state(
@@ -242,7 +243,7 @@ pub fn compile_block_overlay_with_textures(
                 condition::state_visual(block, &expressions, values.as_deref(), &mut builder.gaps);
             let physics = block.physics_for_state(state);
             visual.components.random_offset = physics.random_offset;
-            legacy.apply(&block.name, &mut visual.components);
+            builder.legacy_faces = legacy.apply(&block.name, &mut visual.components);
             builder.state_masks = bindings.apply(block, values.as_deref(), &mut visual.components);
             builder.push_state(
                 &visual,
@@ -344,6 +345,9 @@ struct Builder<'a> {
     materials: HashMap<(String, u32, u32, [u32; 3]), u32>,
     /// Mask textures bindings assign to the state being pushed.
     state_masks: bindings::StateMasks,
+    /// Whether the current state draws its `blocks.json` faces as an ordinary cube, with the
+    /// ordinary face shades.
+    legacy_faces: bool,
     /// Binding mask keys that resolved to no texture, counted once each.
     unresolved_masks: std::collections::HashSet<Box<str>>,
     /// Textures whose colour came from a server texture set, for their surface layers.
@@ -404,8 +408,8 @@ impl Builder<'_> {
     ) -> BlockVisual {
         let components = &state.components;
         let key = format!(
-            "{components:?}{:?}{:?}",
-            state.hidden_bones, self.state_masks
+            "{components:?}{:?}{:?}{}",
+            state.hidden_bones, self.state_masks, self.legacy_faces
         );
         if let Some(visual) = self.visuals.get(&key) {
             return *visual;
