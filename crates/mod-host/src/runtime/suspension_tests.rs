@@ -230,27 +230,31 @@ fn world_session_and_revocation_cancel_without_an_overrun() {
     }
 }
 
-/// A suspended callback holds the list it started with, so a pack or language change restarts it.
+/// A font or pack change never restarts a mod: its suspended callback finishes in the same guest,
+/// and the next one reads the new list.
 #[test]
-fn changed_invisible_effects_cancel_a_callback_that_may_read_them() {
-    for (player_state, effects, cancelled) in [
-        (true, vec![16], false),
-        (true, vec![16, 23], true),
-        (false, vec![16, 23], false),
-    ] {
-        let (mut instance, _ticker, _) = scheduled(&resumable_source(), 2_000_000);
-        instance.store.data_mut().pressed = true;
-        instance.store.data_mut().grants.player_state = player_state;
-        instance.set_invisible_effects(&[16]);
-        assert_eq!(
-            instance.run_frame_slice().unwrap(),
-            CallbackOutcome::Suspended
-        );
-        instance.set_invisible_effects(&effects);
-        assert_eq!(instance.continuation.is_none(), cancelled);
-        assert_eq!(instance.consecutive_frame_overruns, 0);
-        assert_ne!(instance.status, InstanceStatus::Quarantined);
-    }
+fn changed_invisible_effects_keep_a_suspended_guest() {
+    let (mut instance, _ticker, budget) = scheduled(&resumable_source(), 2_000_000);
+    instance.store.data_mut().pressed = true;
+    instance.store.data_mut().grants.player_state = true;
+    instance.set_invisible_effects(&[16]);
+    assert_eq!(
+        instance.run_frame_slice().unwrap(),
+        CallbackOutcome::Suspended
+    );
+    instance.set_invisible_effects(&[16, 23]);
+    assert!(instance.continuation.is_some());
+    assert_eq!(instance.status, InstanceStatus::Running);
+    next_frame(&mut instance, &budget);
+    finish(&mut instance, &budget).unwrap();
+    assert_eq!(instance.label(), Some("ello"));
+    let state = instance.store.data_mut();
+    assert_eq!(
+        crate::runtime::cinnabar::extension::facts::Host::read_invisible_effects(state)
+            .unwrap()
+            .unwrap(),
+        [16, 23]
+    );
 }
 
 #[test]

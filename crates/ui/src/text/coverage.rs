@@ -32,19 +32,18 @@ pub fn face_draws_text(
     true
 }
 
-/// Whether `text` draws any glyph once formatting codes, spaces and invisible characters are
-/// set aside. A trailing `§` formats nothing and counts as text.
-/// `draws` says whether the font has artwork for a Unicode space, as a pack's glyph sheet may.
+/// Whether `text` has a character `draws` shows, leaving out what no layout asks its font for:
+/// formatting codes, line feeds and invisible characters.
+/// A trailing `§` formats nothing and counts as text.
 pub fn has_visible_text(text: &str, draws: impl Fn(char) -> bool) -> bool {
     let mut characters = NormalizedChars::new(text).map(|(_, character)| character);
     while let Some(character) = characters.next() {
-        let blank = match character {
-            '§' if characters.next().is_some() => true,
-            ' ' | '\n' => true,
-            _ if is_invisible(character) => true,
-            _ => character.is_whitespace() && !draws(character),
+        let drawn = match character {
+            '§' if characters.next().is_some() => false,
+            '\n' => false,
+            _ => !is_invisible(character) && draws(character),
         };
-        if !blank {
+        if drawn {
             return true;
         }
     }
@@ -58,18 +57,28 @@ mod tests {
     #[test]
     fn formatting_and_blank_characters_are_not_visible_text() {
         for blank in ["", " ", "§r", "§l§a \u{a0}", "\u{200b}\n§r"] {
-            assert!(!has_visible_text(blank, |_| false), "{blank:?}");
+            assert!(
+                !has_visible_text(blank, |c| !c.is_whitespace()),
+                "{blank:?}"
+            );
         }
         for visible in ["Night Vision", "§rx", "§", "\u{e100}"] {
-            assert!(has_visible_text(visible, |_| false), "{visible:?}");
+            assert!(
+                has_visible_text(visible, |c| !c.is_whitespace()),
+                "{visible:?}"
+            );
         }
     }
 
-    /// Font artwork shows a Unicode space, but never the plain one, a line feed or a format code.
+    /// The font decides for spaces and symbols alike, but is never asked for a line feed, a format
+    /// code or a zero-width character.
     #[test]
-    fn spaces_with_artwork_are_visible_text() {
-        assert!(has_visible_text("§r\u{2002}", |character| character == '\u{2002}'));
-        assert!(!has_visible_text("§r\u{2002}", |character| character == '\u{2003}'));
-        assert!(!has_visible_text("§r \n\u{200b}", |_| true));
+    fn the_font_decides_which_characters_are_visible() {
+        for character in [' ', '\u{2002}', '\u{2800}', 'A'] {
+            let text = format!("§r{character}");
+            assert!(has_visible_text(&text, |drawn| drawn == character));
+            assert!(!has_visible_text(&text, |drawn| drawn != character));
+        }
+        assert!(!has_visible_text("§r\n\u{200b}", |_| true));
     }
 }

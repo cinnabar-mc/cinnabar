@@ -2,8 +2,8 @@
 use super::{UiRuntime, presentation::UiPresentationRuntime};
 
 impl UiRuntime {
-    /// Effects with no visible name in the current language tables and the server fonts
-    /// `presentation` draws, and no visible icon in the session's packs, by ID.
+    /// Effects with no visible name in the current language tables and the fonts `presentation`
+    /// draws, and no visible icon in the session's packs, by ID.
     pub fn invisible_effects<'a>(
         &'a self,
         presentation: &'a UiPresentationRuntime,
@@ -18,7 +18,9 @@ impl UiRuntime {
             })
             .filter(|effect| {
                 self.translation(effect.name_key).is_some_and(|name| {
-                    !ui::has_visible_text(&name, |space| presentation.server_font_draws(space))
+                    !ui::has_visible_text(&name, |character| {
+                        presentation.installed_font_draws(character)
+                    })
                 })
             })
             .map(|effect| effect.id)
@@ -63,9 +65,14 @@ mod tests {
 
     /// An en space drawn `side` texels wide, or blank at zero.
     fn en_space(side: u32) -> assets::CellGlyph {
+        cell('\u{2002}', side)
+    }
+
+    /// A bitmap cell drawn `side` texels wide, or blank at zero.
+    fn cell(codepoint: char, side: u32) -> assets::CellGlyph {
         assets::CellGlyph {
             authored: false,
-            codepoint: '\u{2002}',
+            codepoint,
             size: [side; 2],
             rgba8: vec![255; (side * side * 4) as usize].into(),
             bearing: [0, 0],
@@ -100,6 +107,37 @@ mod tests {
             runtime.set_session_glyphs(Some(Arc::new(sheets)));
             assert_eq!(invisible(&runtime).is_empty(), !hidden);
         }
+    }
+
+    /// A pack font can give any character no ink, as a blank sheet cell or an outline font's empty
+    /// glyph, and can draw the plain space.
+    #[test]
+    fn effect_names_are_judged_by_the_ink_of_the_installed_font() {
+        for (character, side, hidden) in [
+            ('\u{2800}', 0, true),
+            ('\u{2800}', 4, false),
+            ('\u{e100}', 0, true),
+            (' ', 0, true),
+            (' ', 4, false),
+        ] {
+            let name = format!("potion.nightVision=§r{character}§r\n");
+            for authored in [false, true] {
+                let mut runtime = runtime(&name, &[NIGHT_VISION]);
+                let glyph = assets::CellGlyph {
+                    authored,
+                    ..cell(character, side)
+                };
+                let sheets = SessionGlyphSheets::new(vec![glyph]);
+                runtime.set_session_glyphs(Some(Arc::new(sheets)));
+                assert_eq!(
+                    !invisible(&runtime).is_empty(),
+                    hidden,
+                    "{character:?} {side} {authored}"
+                );
+            }
+        }
+        let undeclared = runtime("potion.nightVision=\u{2800}\n", &[NIGHT_VISION]);
+        assert!(invisible(&undeclared).is_empty());
     }
 
     /// A reload keeps drawing the installed font until its own is decoded.

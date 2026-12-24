@@ -78,19 +78,17 @@ impl SessionGlyphSheets {
             .map_or(&[][..], |prepared| prepared.glyphs.as_slice())
     }
 
-    /// Whether the default font or a named one has artwork for `character`; none has while pending.
-    fn draws(&self, character: char) -> bool {
+    /// Whether a named font has artwork for `character`; none has while pending.
+    fn named_draws(&self, character: char) -> bool {
         let packed_order = |character| (!assets::is_private_use_glyph(character), character);
         self.prepared.get().is_some_and(|prepared| {
-            std::iter::once(&prepared.glyphs)
-                .chain(prepared.named.values())
-                .any(|glyphs| {
-                    glyphs
-                        .binary_search_by_key(&packed_order(character), |glyph| {
-                            packed_order(glyph.metrics.codepoint)
-                        })
-                        .is_ok_and(|index| !glyphs[index].draw_size_64.contains(&0))
-                })
+            prepared.named.values().any(|glyphs| {
+                glyphs
+                    .binary_search_by_key(&packed_order(character), |glyph| {
+                        packed_order(glyph.metrics.codepoint)
+                    })
+                    .is_ok_and(|index| !glyphs[index].draw_size_64.contains(&0))
+            })
         })
     }
 
@@ -202,11 +200,18 @@ pub(super) struct SessionGlyphPages {
 }
 
 impl UiPresentationRuntime {
-    /// Whether an installed server font, any of which a label may select, has artwork for
-    /// `character`.
-    pub(in crate::ui_runtime) fn server_font_draws(&self, character: char) -> bool {
+    /// Whether `character` shows in the installed default font, or in a server's named font that
+    /// a label may select instead. Only server glyphs record a drawn size, empty for a blank one;
+    /// the shipped font draws everything but spaces, if only as the replacement box.
+    pub(in crate::ui_runtime) fn installed_font_draws(&self, character: char) -> bool {
+        let server_size = self
+            .text
+            .font
+            .glyph_source(character)
+            .and_then(|(face, _)| face.draw_size_64(character));
         let source = self.images.session_glyphs.source.as_ref();
-        source.is_some_and(|sheets| sheets.draws(character))
+        server_size.map_or(!character.is_whitespace(), |size| !size.contains(&0))
+            || source.is_some_and(|sheets| sheets.named_draws(character))
     }
 }
 

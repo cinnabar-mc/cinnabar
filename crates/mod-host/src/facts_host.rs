@@ -64,14 +64,11 @@ impl FactsState {
         self.food.clone()
     }
 
-    /// Replaces the effects `read-invisible-effects` reports, keeping an equal list; whether they
-    /// differed.
-    pub fn set_invisible_effects(&mut self, effects: &[i32]) -> bool {
-        let changed = self.invisible_effects.as_deref() != Some(effects);
-        if changed {
+    /// Replaces the effects `read-invisible-effects` reports, keeping an equal list.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        if self.invisible_effects.as_deref() != Some(effects) {
             self.invisible_effects = Some(effects.into());
         }
-        changed
     }
 
     /// The installed foods `read-foods` reports, listed once per food table.

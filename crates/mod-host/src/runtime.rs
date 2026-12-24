@@ -970,13 +970,10 @@ impl Instance {
         self.store.data_mut().facts.set_food(food);
     }
 
-    /// Installs the effects `facts.read-invisible-effects` reports. A suspended callback that may
-    /// read the replaced list is cancelled, so it cannot publish output built from it.
+    /// Installs the effects `facts.read-invisible-effects` reports. A suspended callback keeps the
+    /// list it started with, and the next one reads the new list.
     pub(super) fn set_invisible_effects(&mut self, effects: &[i32]) {
-        let state = self.store.data_mut();
-        if state.facts.set_invisible_effects(effects) && state.grants.player_state {
-            self.cancel_continuation();
-        }
+        self.store.data_mut().facts.set_invisible_effects(effects);
     }
 
     /// The installation's food table, which a replacement instance inherits.
