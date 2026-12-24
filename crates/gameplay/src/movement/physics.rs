@@ -187,6 +187,14 @@ pub struct PhysicsMovementSample {
     pub world_identity: WorldCollisionIdentity,
 }
 
+impl PhysicsMovementSample {
+    /// Vanilla's jumping state: jump is held, whether or not grounded, and flight does not own it.
+    #[must_use]
+    pub fn jumping_state(&self) -> bool {
+        self.jumping && self.processed.mode != sim::MovementMode::Flying
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PhysicsCorrectionConfirmation {
     pub position: [f32; 3],

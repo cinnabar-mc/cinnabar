@@ -8,7 +8,16 @@ pub struct LocalSwingMotionSample {
     pub tick: u64,
     pub delta: [f32; 3],
     pub yaw: f32,
+    /// Jump is held outside flight, which shortens the Bedrock stride.
+    pub jumping: bool,
     pub progress: LocalSwingProgress,
+}
+
+impl LocalSwingMotionSample {
+    /// Whether `other` takes the same step, so replaying its tick would leave the gait unchanged.
+    fn same_step(&self, other: &Self) -> bool {
+        self.delta == other.delta && self.jumping == other.jumping
+    }
 }
 
 /// Local body and leg motion retain the latest physics tick's reversible step.
@@ -21,7 +30,7 @@ pub(super) struct State {
     previous_walk: Option<WalkState>,
     hurt_after_walk: bool,
     riding: bool,
-    on_fire: bool,
+    hurt_or_burning: bool,
 }
 
 impl State {
@@ -59,7 +68,7 @@ impl State {
             && self.last.is_none_or(|last| {
                 sample.tick > last.tick
                     || (sample.tick == last.tick
-                        && (sample.delta != last.delta
+                        && (!sample.same_step(&last)
                             || sample.yaw != last.yaw
                             || sample.progress.java[1] != last.progress.java[1]))
             })
@@ -75,10 +84,10 @@ impl State {
         self.hurt_after_walk = self.last.is_some();
     }
 
-    /// Retains tick-owned posture and fire state for the local movement observations.
-    pub(super) fn observe_walk(&mut self, riding: bool, on_fire: bool) {
+    /// Retains tick-owned posture and damage state for the local movement observations.
+    pub(super) fn observe_walk(&mut self, riding: bool, hurt_or_burning: bool) {
         self.riding = riding;
-        self.on_fire = on_fire;
+        self.hurt_or_burning = hurt_or_burning;
     }
 
     /// Interpolates local walking on the physics fraction while other pose inputs retain their clock.
@@ -131,10 +140,10 @@ impl State {
         let previous_walk = walk.walk_state();
         let advance_walk = self
             .last
-            .is_none_or(|last| sample.tick != last.tick || sample.delta != last.delta);
+            .is_none_or(|last| sample.tick != last.tick || !sample.same_step(&last));
         if let Some(last) = self.last.filter(|last| sample.tick == last.tick) {
             motion.body_frame_alpha = sample.progress.frame_alpha;
-            if sample.delta == last.delta
+            if sample.same_step(&last)
                 && sample.yaw == last.yaw
                 && sample.progress.java[1] == last.progress.java[1]
             {
@@ -159,7 +168,8 @@ impl State {
                 player: true,
                 yaw: sample.yaw,
                 head_yaw: sample.yaw,
-                on_fire: self.on_fire,
+                hurt_or_burning: self.hurt_or_burning,
+                jumping: sample.jumping,
                 actor_walk: false,
             });
             motion.advance_limbs(sample.delta);
