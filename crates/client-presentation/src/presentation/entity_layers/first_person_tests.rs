@@ -39,7 +39,7 @@ fn layer(runtime_skin: bool, source: u32, geometry: Option<u32>) -> RenderTextur
 }
 
 fn body() -> ActorRigSubmission {
-    super::super::actors::local_diagnostic_presentation(
+    crate::presentation::actors::local_diagnostic_presentation(
         1,
         0,
         1,
