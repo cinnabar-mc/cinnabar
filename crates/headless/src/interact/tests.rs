@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::terrain::{
-    Terrain, registries,
-    tests::{fixture_with, load_air_column},
+    Terrain,
+    tests::{fixture_with, load_air_column, registries},
 };
 use client_session::CapturedPackets;
 use developer_control::protocol::{InputCommand, Look};

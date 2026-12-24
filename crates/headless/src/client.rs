@@ -4,7 +4,6 @@ use crate::{
     core_process::{CoreCommand, CoreSlot},
     local_address,
     session::Session,
-    terrain,
 };
 use anyhow::{Context, Result, bail, ensure};
 use client_session::{MAX_TRANSFER_CHAIN_HOPS, SessionTransferTarget};
@@ -14,7 +13,8 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 pub struct Client {
-    physics: PhysicsCollisionRegistries,
+    /// Tables of the last joined server's block ID mode; none before the first world.
+    physics: Option<PhysicsCollisionRegistries>,
     root: PathBuf,
     // Dropped before the core, so the server hears the player leave.
     session: Option<Session>,
@@ -27,9 +27,9 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(root: PathBuf, core: CoreCommand) -> Result<Self> {
-        Ok(Self {
-            physics: terrain::registries()?,
+    pub fn new(root: PathBuf, core: CoreCommand) -> Self {
+        Self {
+            physics: None,
             root,
             core: CoreSlot::new(core),
             session: None,
@@ -37,7 +37,7 @@ impl Client {
             transfers_left: 0,
             ticks: 0,
             failure: None,
-        })
+        }
     }
 
     /// Client ticks run so far, across sessions.
@@ -53,7 +53,7 @@ impl Client {
     /// The snapshot of the current session, if there is one.
     pub fn state(&self) -> Value {
         match &self.session {
-            Some(session) => session.state(&self.physics),
+            Some(session) => session.state(self.physics.as_ref()),
             None => json!({"in_world":false, "session_active":false, "driven":false}),
         }
     }
@@ -102,7 +102,7 @@ impl Client {
                     .session
                     .as_mut()
                     .context("no active session")?
-                    .command(command, &self.physics);
+                    .command(command, self.physics.as_ref());
             }
         }
         Ok(json!({}))

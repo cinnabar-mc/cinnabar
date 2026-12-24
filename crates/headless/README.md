@@ -178,9 +178,10 @@ the session.
 
 Disconnect before reuse. The session, input and world are dropped; the core stays.
 Check for `session_active=false`, `in_world=false`, `driven=false` and no
-server position. A new session can reuse the registry and downloaded pack
-archives. Send `quit` to stop the process and its core. A core that has not exited
-two seconds after its input closes is killed.
+server position. A new session reuses downloaded pack archives, and the block
+tables when its server uses the same kind of block ID. Otherwise it replaces
+them, so only one kind is in memory. Send `quit` to stop the process and its
+core. A core that has not exited two seconds after its input closes is killed.
 
 ## Reconnect check and timing
 

@@ -8,6 +8,11 @@ use sim::CollisionWorld;
 
 mod transitions;
 
+/// The tables of the server [`fixture`] joins.
+pub(crate) fn registries() -> Result<PhysicsCollisionRegistries> {
+    build_registries(NetworkIdMode::Sequential)
+}
+
 /// A session at the origin of an empty overworld with no terrain.
 pub(crate) fn fixture() -> Result<Terrain> {
     fixture_with(Items::new(player_state::PlayerState::new(1)))

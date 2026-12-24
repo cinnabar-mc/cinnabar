@@ -32,6 +32,10 @@ use std::{
 };
 use waits::Waits;
 
+// One host runs many clients, so resident memory matters more here than in the graphical client.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// An inventory-open reply held until the session it was sent to accepts clicks.
 struct Opening {
     reply: Reply,
@@ -45,7 +49,7 @@ fn main() -> Result<()> {
     );
     let root =
         PathBuf::from(env::var_os("CINNABAR_USER_ROOT").context("isolated user root required")?);
-    let mut client = Client::new(root, core_process::sibling)?;
+    let mut client = Client::new(root, core_process::sibling);
     let server = ControlServer::start(&endpoint)?;
     let mut opening: Option<Opening> = None;
     let mut waits = Waits::default();
