@@ -1,10 +1,14 @@
 //! Worker preparation of the initial server UI catalog against its exact carrier.
 
 use client_ui::ui_runtime::presentation::ServerUiPack;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 #[derive(bevy::prelude::Resource, Clone)]
 pub struct PackUiCatalog(pub Arc<json_ui::Catalog>);
+
+/// Pairs remembered at once: the stacks a session can return to and the player's own packs, which
+/// compile between a transfer's two servers.
+const REMEMBERED: usize = 4;
 
 /// Weak, so leaving a server releases its archive stack instead of the cache pinning it.
 struct Cached {
@@ -13,8 +17,9 @@ struct Cached {
     prepared: Weak<ServerUiPack>,
 }
 
+/// Remembered pairs, oldest first.
 #[derive(Default)]
-struct CatalogCache(Mutex<Option<Cached>>);
+struct CatalogCache(Mutex<Vec<Cached>>);
 
 impl CatalogCache {
     /// Reuses a live catalog for identical source and base allocations, preparing a changed pair.
@@ -23,42 +28,43 @@ impl CatalogCache {
         source: &Arc<ServerUiPack>,
         base: &Arc<json_ui::Catalog>,
     ) -> Arc<ServerUiPack> {
-        {
-            let cached = self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(cached) = cached.as_ref()
-                && cached
-                    .source
-                    .upgrade()
-                    .is_some_and(|cached| Arc::ptr_eq(&cached, source))
-                && cached
-                    .base
-                    .upgrade()
-                    .is_some_and(|cached| Arc::ptr_eq(&cached, base))
-                && let Some(prepared) = cached.prepared.upgrade()
-            {
-                return prepared;
-            }
+        // A remembered `Weak` keeps its allocation's address from being reused.
+        let reused = self
+            .lock()
+            .iter()
+            .filter(|cached| {
+                std::ptr::eq(cached.source.as_ptr(), Arc::as_ptr(source))
+                    && std::ptr::eq(cached.base.as_ptr(), Arc::as_ptr(base))
+            })
+            .find_map(|cached| cached.prepared.upgrade());
+        if let Some(prepared) = reused {
+            return prepared;
         }
         let prepared = source.prepare_catalog(base);
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Cached {
+        let mut cached = self.lock();
+        cached.retain(|cached| cached.prepared.strong_count() > 0);
+        if cached.len() == REMEMBERED {
+            cached.remove(0);
+        }
+        cached.push(Cached {
             source: Arc::downgrade(source),
             base: Arc::downgrade(base),
             prepared: Arc::downgrade(&prepared),
         });
         prepared
     }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Cached>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
-/// `source` resolved against `base`, shared with the last caller that prepared the same pair
-/// while that result is still alive.
+/// `source` resolved against `base`, shared with recent callers that prepared the same pair while
+/// that result is still alive.
 pub fn prepare(source: &Arc<ServerUiPack>, base: &Arc<json_ui::Catalog>) -> Arc<ServerUiPack> {
-    static CACHE: CatalogCache = CatalogCache(Mutex::new(None));
+    static CACHE: CatalogCache = CatalogCache(Mutex::new(Vec::new()));
     CACHE.prepare(source, base)
 }
 
@@ -129,6 +135,25 @@ mod tests {
         let catalog = changed.catalog.as_ref().unwrap();
         assert!(catalog.lookup("server", "new").is_some());
         assert!(catalog.lookup("server", "old").is_none());
+    }
+
+    /// A transfer recompiles the player's own packs before the next server is prepared.
+    #[test]
+    fn another_stack_compiled_between_two_joins_keeps_the_first_catalog() {
+        let cache = CatalogCache::default();
+        let base = base("carrier");
+        let (server, own) = (pack("server"), pack("own"));
+        let joined = cache.prepare(&server, &base);
+        let menu = cache.prepare(&own, &base);
+        assert!(Arc::ptr_eq(&joined, &cache.prepare(&server, &base)));
+        assert!(Arc::ptr_eq(&menu, &cache.prepare(&own, &base)));
+
+        let kept: Vec<_> = (0..REMEMBERED)
+            .map(|index| cache.prepare(&pack(&format!("other{index}")), &base))
+            .collect();
+        assert_eq!(cache.lock().len(), REMEMBERED);
+        assert!(!Arc::ptr_eq(&joined, &cache.prepare(&server, &base)));
+        drop(kept);
     }
 
     #[test]
