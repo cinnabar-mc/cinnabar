@@ -483,12 +483,6 @@ built = "Creation and import use BDS only. Legacy Dragonfly saves are listed and
 open = ["Android export and conversion", "settings, offline-play and platform acceptance"]
 
 [[area]]
-title = "Frame interpolation backend"
-built = "Optional `render/frame-generation` optical flow and camera/depth interpolation for native-sized SDR colour; production rendering and Video settings do not use it."
-tests = "Synthetic GPU fixtures: block and camera motion, cut detection, explicit history resets, invalid inputs and depth at 10% resolution."
-open = ["composition, presented-frame pacing, measured latency, hardware performance and in-world visuals"]
-
-[[area]]
 title = "Browser host composition"
 built = "Verified memory carriers, shared game frame and HUD, session I/O, canvas input and Web Audio."
 tests = "Native owner checks and a wasm artifact pass."
