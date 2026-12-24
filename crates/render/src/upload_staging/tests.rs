@@ -156,6 +156,31 @@ fn destroyed_slots_fall_back_in_write_order() {
     assert!(bytes[24..96].iter().all(|byte| *byte == 1));
 }
 
+/// An ordering flush drops other destroyed slots instead of unmapping them, which is an error.
+#[test]
+fn destroyed_active_slots_do_not_fail_the_ordering_flush() {
+    let (device, queue, staging, target) = setup();
+    staging.write_batch(
+        &device,
+        &queue,
+        &[(&target, 0, &[1; 64]), (&target, 128, &[2; 16])],
+    );
+    staging.lock().destroy_slot(0);
+    staging.lock().destroy_slot(1);
+    // The first write extends the second slot; the next overlaps the first slot's copy.
+    staging.write_batch(
+        &device,
+        &queue,
+        &[(&target, 144, &[3; 16]), (&target, 8, &[4; 8])],
+    );
+    assert_eq!(staging.stats().overflow_submissions, 1);
+    assert_eq!(staging.stats().encoded_copies, 0);
+    assert_eq!(staging.lock().diagnostic_counts().0[3], 2);
+    let bytes = finish(&device, &queue, &staging, &target);
+    assert_eq!(&bytes[144..160], &[3; 16]);
+    assert_eq!(&bytes[8..16], &[4; 8]);
+}
+
 #[test]
 fn empty_overlaps_do_not_flush_disjoint_fallback_work() {
     let (device, queue, staging, target) = setup();

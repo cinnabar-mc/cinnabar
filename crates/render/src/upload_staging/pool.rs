@@ -419,11 +419,19 @@ impl Pool {
             total_fallback_bytes = self.stats.fallback_bytes,
         )
         .entered();
-        for slot in self.slots.iter() {
-            if slot.state.load(Ordering::Acquire) == ACTIVE {
-                slot.buffer.unmap();
-                slot.state.store(PENDING, Ordering::Release);
+        for index in 0..self.slots.len() {
+            let slot = &self.slots[index];
+            if slot.state.load(Ordering::Acquire) != ACTIVE {
+                continue;
             }
+            // Unmapping a destroyed buffer raises a validation error, so check it first.
+            let mapped = slot.buffer.slice(..wgpu::MAP_ALIGNMENT).get_mapped_range();
+            if let Some(error) = mapped.err() {
+                self.retire(index, &error);
+                continue;
+            }
+            slot.buffer.unmap();
+            slot.state.store(PENDING, Ordering::Release);
         }
         self.stats.encoded_copies += self.copies.len() as u64;
         for copy in self.copies.drain(..) {
