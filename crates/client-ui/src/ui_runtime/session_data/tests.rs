@@ -220,6 +220,25 @@ fn items_follow_creative_order_then_the_rest_of_the_registry() {
     assert_eq!(data.items[3].max_stack, 64);
 }
 
+/// Such a group lists flat, and its name can be one the server made up.
+#[test]
+fn a_group_without_a_registered_icon_publishes_no_name() {
+    for icon in [None, Some(stack(99, 0))] {
+        let mut creative = creative();
+        let mut groups = creative.groups.to_vec();
+        groups[0].name = "anon24".into();
+        groups[0].icon = icon;
+        creative.groups = groups.into();
+        let data = build(&creative, &catalog());
+        let wool = &data.items[0];
+        assert_eq!(wool.key, key("minecraft:wool", 14));
+        assert_eq!(
+            (wool.group.as_deref(), wool.category),
+            (None, Some(Category::Construction))
+        );
+    }
+}
+
 #[test]
 fn registry_only_custom_items_keep_their_declared_creative_categories() {
     let registry = Arc::new(

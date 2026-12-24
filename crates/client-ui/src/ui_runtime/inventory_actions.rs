@@ -94,16 +94,11 @@ pub fn recipe_book_entries<'a>(
         for item in items.iter() {
             groups.entry(item.group).or_default().push(item);
         }
-        // An icon the registry lacks has no art to show, so it heads no group.
-        let known = |icon: &NetworkItemStack| {
-            ledger
-                .item_registry_snapshot()
-                .is_none_or(|registry| registry.contains_key(&icon.network_id))
-        };
+        let registry = ledger.item_registry_snapshot();
         let mut entries = Vec::with_capacity(items.len());
         for (index, members) in groups {
             let head = catalog.groups.get(index as usize).filter(|group| {
-                members.len() > 1 && !group.is_anonymous() && group.icon.as_ref().is_some_and(known)
+                members.len() > 1 && registry.is_some_and(|registry| group.has_head(registry))
             });
             let expanded = state.creative_expanded.contains(&index);
             if let Some(group) = head {

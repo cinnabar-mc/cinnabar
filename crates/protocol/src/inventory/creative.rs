@@ -1,12 +1,15 @@
 //! The server's creative inventory catalog.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use bedrock_protocol_1_26_70::enums::CreativeItemCategory as Category;
 use bedrock_protocol_1_26_70::packets::CreativeContent;
 
 use super::{InventoryEvent, InventoryPacketError, make_stack, validate_item_user_data};
-use crate::item::NetworkItemStack;
+use crate::item::{ItemRegistryEntry, NetworkItemStack};
 
 /// Client policy bound on retained creative entries.
 pub const MAX_CREATIVE_ITEMS: usize = 16_384;
@@ -39,7 +42,7 @@ impl CreativeCategory {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CreativeGroup {
     pub category: CreativeCategory,
     pub name: Arc<str>,
@@ -52,6 +55,16 @@ impl CreativeGroup {
     #[must_use]
     pub fn is_anonymous(&self) -> bool {
         self.name.is_empty() || self.icon.as_ref().is_none_or(NetworkItemStack::is_empty)
+    }
+
+    /// Whether the group can fold behind a head: it has a name and an icon item in `registry`.
+    #[must_use]
+    pub fn has_head(&self, registry: &BTreeMap<i32, ItemRegistryEntry>) -> bool {
+        !self.is_anonymous()
+            && self
+                .icon
+                .as_ref()
+                .is_some_and(|icon| registry.contains_key(&icon.network_id))
     }
 }
 
@@ -126,13 +139,12 @@ pub fn normalize_creative_content(
             // Anonymous groups delimit catalog order and may intentionally recur.
             groups.push(group);
             groups.len() - 1
-        } else if let Some(index) = named_groups.get(&(group.category, group.name.clone())) {
-            *index
         } else {
-            let index = groups.len();
-            named_groups.insert((group.category, group.name.clone()), index);
-            groups.push(group);
-            index
+            // A repeat with another icon is a separate group.
+            *named_groups.entry(group).or_insert_with_key(|group| {
+                groups.push(group.clone());
+                groups.len() - 1
+            })
         };
         group_indices.push(u32::try_from(index).expect("creative group index fits in u32"));
     }
@@ -314,26 +326,31 @@ mod tests {
         assert_eq!(catalog.item(6).unwrap().group, 4);
     }
 
-    /// An iconless group must not swallow the icon of a later group that shares its name.
+    /// Merging groups with other icons would drop one icon and fold the wrong items behind it.
     #[test]
-    fn iconless_groups_stay_separate_from_groups_sharing_their_name() {
-        let packet = CreativeContent {
-            groups: vec![
-                group(Category::Construction, "itemGroup.name.stairs", 0),
-                group(Category::Construction, "itemGroup.name.stairs", 1),
-            ],
-            entries: vec![entry_in_group(1, 1, 0), entry_in_group(2, 2, 1)],
-        };
-        let Some(InventoryEvent::Creative(catalog)) = normalize_creative_content(packet).unwrap()
-        else {
-            panic!("creative catalog")
-        };
+    fn groups_sharing_a_name_merge_only_with_the_same_icon() {
+        for icons in [[0, 1], [1, 0], [1, 2], [2, 1]] {
+            let packet = CreativeContent {
+                groups: icons
+                    .map(|icon| group(Category::Construction, "itemGroup.name.stairs", icon))
+                    .into(),
+                entries: vec![entry_in_group(1, 1, 0), entry_in_group(2, 2, 1)],
+            };
+            let Some(InventoryEvent::Creative(catalog)) =
+                normalize_creative_content(packet).unwrap()
+            else {
+                panic!("creative catalog")
+            };
 
-        assert_eq!(catalog.groups.len(), 2);
-        assert!(catalog.groups[0].is_anonymous());
-        assert!(!catalog.groups[1].is_anonymous());
-        assert_eq!(catalog.item(1).unwrap().group, 0);
-        assert_eq!(catalog.item(2).unwrap().group, 1);
+            let kept: Vec<_> = catalog
+                .groups
+                .iter()
+                .map(|group| group.icon.as_ref().map_or(0, |icon| icon.network_id))
+                .collect();
+            assert_eq!(kept, icons);
+            assert_eq!(catalog.item(1).unwrap().group, 0);
+            assert_eq!(catalog.item(2).unwrap().group, 1);
+        }
     }
 
     #[test]

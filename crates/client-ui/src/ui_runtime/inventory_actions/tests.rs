@@ -286,9 +286,10 @@ fn survival_empty_recipe_book_hit_keeps_the_cursor_selection() {
     assert_eq!(player.inventory.ledger().pending_request_count(), 0);
 }
 
-/// Creative on the Construction tab, whose groups are `(name, icon network id)`. Each entry of
-/// `items` is an item's group; creative and item network ids count up from 1.
-fn construction_tab(
+/// Creative on the Construction tab before the item registry arrives. Its groups are `(name, icon
+/// network id)`. Each entry of `items` is an item's group; creative and item network ids count up
+/// from 1.
+fn unregistered_construction_tab(
     groups: &[(&str, Option<i32>)],
     items: &[u32],
 ) -> (UiRuntime, player_state::PlayerState) {
@@ -324,6 +325,37 @@ fn construction_tab(
             skipped: 0,
         }));
     runtime.screen_state_mut().select_tab(0);
+    (runtime, player)
+}
+
+/// Installs an item registry of network ids 1 to `last`.
+fn register_items(runtime: &mut UiRuntime, player: &mut player_state::PlayerState, last: i32) {
+    runtime
+        .inventory_ledger_mut(player)
+        .apply_registry(&ItemRegistryEvent {
+            entries: (1..=last)
+                .map(|id| ItemRegistryEntry {
+                    identifier: format!("fixture:item_{id}").into(),
+                    network_id: id,
+                    component_based: false,
+                    version: ItemRegistryVersion::None,
+                    components: None,
+                    component_digest: [0; 32],
+                    negotiated_max_stack_size: None,
+                    canonical_empty_component_data: true,
+                    item_tags: Arc::from([]),
+                })
+                .collect(),
+        });
+}
+
+/// [`unregistered_construction_tab`] with every listed item registered.
+fn construction_tab(
+    groups: &[(&str, Option<i32>)],
+    items: &[u32],
+) -> (UiRuntime, player_state::PlayerState) {
+    let (mut runtime, mut player) = unregistered_construction_tab(groups, items);
+    register_items(&mut runtime, &mut player, items.len() as i32);
     (runtime, player)
 }
 
@@ -418,37 +450,22 @@ fn a_named_group_of_one_item_lists_it_without_a_head() {
     assert_eq!(creative_rows(&runtime, &player), [Row::Item(1)]);
 }
 
-/// A group icon outside the item registry draws nothing, so its group must not fold behind it.
+/// An icon outside the item registry draws nothing, so its group must not fold behind it. Before
+/// the registry arrives that is every icon.
 #[test]
-fn a_group_whose_icon_is_unregistered_lists_flat() {
-    if assets::facts::ItemFacts::builtin().is_err() {
-        eprintln!("missing-fixture: builtin item facts carrier");
-        return;
-    }
-    let (mut runtime, mut player) = construction_tab(
+fn a_group_lists_flat_until_the_registry_has_its_icon() {
+    let (mut runtime, mut player) = unregistered_construction_tab(
         &[
             ("itemGroup.name.wool", Some(1)),
-            ("itemGroup.name.slab", Some(99)),
+            ("itemGroup.name.slab", Some(32_767)),
         ],
         &[0, 0, 1, 1],
     );
-    runtime
-        .inventory_ledger_mut(&mut player)
-        .apply_registry(&ItemRegistryEvent {
-            entries: (1..=4)
-                .map(|id| ItemRegistryEntry {
-                    identifier: format!("fixture:item_{id}").into(),
-                    network_id: id,
-                    component_based: false,
-                    version: ItemRegistryVersion::None,
-                    components: None,
-                    component_digest: [0; 32],
-                    negotiated_max_stack_size: None,
-                    canonical_empty_component_data: true,
-                    item_tags: Arc::from([]),
-                })
-                .collect(),
-        });
+    assert_eq!(
+        creative_rows(&runtime, &player),
+        [Row::Item(1), Row::Item(2), Row::Item(3), Row::Item(4)]
+    );
+    register_items(&mut runtime, &mut player, 4);
     assert_eq!(
         creative_rows(&runtime, &player),
         [Row::Head(0), Row::Item(3), Row::Item(4)]

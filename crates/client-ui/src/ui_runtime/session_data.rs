@@ -211,7 +211,7 @@ fn build_items(
         listed.insert(stack.network_id);
         let mut item = item(entry, aux);
         item.group = group
-            .filter(|group| !group.is_anonymous())
+            .filter(|group| group.has_head(registry))
             .map(|group| group.name.to_string());
         item.category = group
             .and_then(|group| category(group.category))
