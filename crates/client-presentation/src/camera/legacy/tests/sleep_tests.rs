@@ -78,14 +78,7 @@ pub(super) fn resolve(
     published: ResMut<CameraPose>,
     physics: Res<TestPhysics>,
     receipt: ResMut<CameraPublicationAttempt>,
-    camera: Single<
-        (
-            Entity,
-            &mut Transform,
-            &mut render_scene::CameraPositionRemainder,
-        ),
-        With<FlyCamera>,
-    >,
+    camera: Single<crate::camera::PlacedCamera, With<FlyCamera>>,
 ) {
     crate::local_player::resolve_camera_pose(
         WorldObservation {

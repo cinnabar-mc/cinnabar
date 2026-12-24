@@ -15,29 +15,44 @@ use super::{CameraRig, THIRD_PERSON_COLLISION_RADIUS_BLOCKS, THIRD_PERSON_RADIUS
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CameraBoom {
     pub offset: Vec3,
+    /// The look back from the rounded camera position, which touch aims along.
     pub rotation: Quat,
+    /// The look before that rounding, for drawing only.
+    pub drawn_rotation: Quat,
 }
 
 impl CameraBoom {
     /// Computes preset placement before the collision stage shortens the boom.
     #[must_use]
-    pub fn perspective(subject_rotation: Quat, perspective: PerspectiveMode) -> Self {
+    pub fn perspective(
+        subject_translation: Vec3,
+        subject_rotation: Quat,
+        perspective: PerspectiveMode,
+    ) -> Self {
         let forward = subject_rotation * Vec3::NEG_Z;
         match perspective {
             PerspectiveMode::FirstPerson => Self {
                 offset: Vec3::ZERO,
                 rotation: subject_rotation,
+                drawn_rotation: subject_rotation,
             },
             PerspectiveMode::ThirdPersonBack => Self {
                 offset: -forward * THIRD_PERSON_RADIUS_BLOCKS,
                 rotation: subject_rotation,
+                drawn_rotation: subject_rotation,
             },
             // Vanilla reverse orbit retains the full player look vector;
             // looking at the player keeps global Y as up.
-            PerspectiveMode::ThirdPersonFront => Self {
-                offset: forward * THIRD_PERSON_RADIUS_BLOCKS,
-                rotation: Transform::IDENTITY.looking_to(-forward, Vec3::Y).rotation,
-            },
+            PerspectiveMode::ThirdPersonFront => {
+                let offset = forward * THIRD_PERSON_RADIUS_BLOCKS;
+                Self {
+                    offset,
+                    rotation: Transform::from_translation(subject_translation + offset)
+                        .looking_at(subject_translation, Vec3::Y)
+                        .rotation,
+                    drawn_rotation: Transform::IDENTITY.looking_to(-forward, Vec3::Y).rotation,
+                }
+            }
         }
     }
 
@@ -47,6 +62,7 @@ impl CameraBoom {
         Self {
             offset: subject_rotation * rig.offset,
             rotation: subject_rotation,
+            drawn_rotation: subject_rotation,
         }
     }
 
@@ -78,7 +94,8 @@ pub fn perspective_pose(
     subject_rotation: Quat,
     perspective: PerspectiveMode,
 ) -> Transform {
-    CameraBoom::perspective(subject_rotation, perspective).pose(subject_translation)
+    CameraBoom::perspective(subject_translation, subject_rotation, perspective)
+        .pose(subject_translation)
 }
 
 /// Traces eight corner rays along the third-person boom, skipping unreadable cells.
@@ -90,7 +107,7 @@ pub fn collision_safe_perspective_pose(
     perspective: PerspectiveMode,
     world: &impl CollisionWorld,
 ) -> Transform {
-    CameraBoom::perspective(subject_rotation, perspective)
+    CameraBoom::perspective(subject_translation, subject_rotation, perspective)
         .clipped(subject_translation, world)
         .pose(subject_translation)
 }

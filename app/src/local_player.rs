@@ -1,19 +1,18 @@
 use bevy::{
     ecs::system::SystemParam,
-    prelude::{Entity, Local, Res, ResMut, Single, Transform, Vec3, With},
+    prelude::{Local, Res, ResMut, Single, Vec3, With},
 };
 use simulation_clock::identity::SessionGeneration;
 
 use {
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
-    client_presentation::camera::{CameraSettingsAuthority, FlyCamera},
+    client_presentation::camera::{CameraSettingsAuthority, FlyCamera, PlacedCamera},
     client_presentation::environment::WorldClock,
     session_world::ClientWorld,
 };
 
 use client_presentation::actor_publication::ActorFramePartialTick;
 use client_presentation::local_player::{CameraPose, LocalPlayerFrameCarrier, LocalViewPose};
-use render_scene::CameraPositionRemainder;
 
 const LOCAL_PLAYER_POINT_LIGHT_HEIGHT_ABOVE_FEET: f32 = 1.0;
 const MAX_ADDITIONAL_ITEM_POINT_LIGHTS: usize = 7;
@@ -51,7 +50,7 @@ pub(crate) fn resolve_camera_pose(
     view: Res<LocalViewPose>,
     published: ResMut<CameraPose>,
     publication: CameraPublicationContext,
-    camera: Single<(Entity, &mut Transform, &mut CameraPositionRemainder), With<FlyCamera>>,
+    camera: Single<PlacedCamera, With<FlyCamera>>,
 ) {
     let CameraPublicationContext {
         clock,

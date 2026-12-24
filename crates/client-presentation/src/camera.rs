@@ -37,6 +37,7 @@ pub mod look;
 pub mod motion_blur;
 mod overlay;
 pub mod overlay_publish;
+mod placement;
 pub mod portal_diagnostics;
 mod portal_projection;
 pub mod presentation;
@@ -62,6 +63,7 @@ pub use overlay::{
     HeadMedium, HeadMediumCache, OverlayKind, OverlayLayer, PortalProgress, ScreenEffectInputs,
     ScreenOverlays, VisionEffects, compute_overlays,
 };
+pub use placement::{CameraAim, PlacedCamera};
 pub use portal_projection::{
     first_person_hand_fov, perspective_ref, set_camera_projection_fov, update_camera_fov,
 };
@@ -93,7 +95,7 @@ pub const AUTO_FLY_MAX_HORIZONTAL_BLOCKS: f32 = 128.0;
 
 /// Marks and configures the app's player-attached camera rig.
 #[derive(Component, Debug, Clone, Copy)]
-#[require(render_scene::CameraPositionRemainder)]
+#[require(render_scene::CameraPositionRemainder, CameraAim)]
 pub struct FlyCamera {
     pub speed: f32,
 }

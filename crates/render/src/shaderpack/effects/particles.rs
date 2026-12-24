@@ -2,6 +2,9 @@
 //! `particles.wesl` does: corners `centre ± axis_x ± axis_y`, texture coordinates into the
 //! particle atlas with `v` running down the quad, the instance's gamma tint, and its packed
 //! block/sky light (full-bright when the particle is unlit).
+//!
+//! A pack's camera is rounded to 32 bits, but the terrain it draws lies exactly where it belongs.
+//! Quads therefore keep their centre's remainder: they lie in the cell their light was taken from.
 
 use super::vertices::{FULL_BRIGHT, Mesh, Vertex};
 use bevy::math::{Vec3, Vec4Swizzles};
@@ -80,7 +83,8 @@ pub(super) fn particle_quads(
         {
             continue;
         }
-        let centre = bevy::math::Vec4::from_array(instance.center_light).xyz() - camera;
+        let centre = bevy::math::Vec4::from_array(instance.center_light).xyz() - camera
+            + Vec3::from_array(instance.center_remainder());
         let x = Vec3::from_slice(&instance.axis_x[..3]);
         let y = Vec3::from_slice(&instance.axis_y[..3]);
         let light = instance_light(instance);

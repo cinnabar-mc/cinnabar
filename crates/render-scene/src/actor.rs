@@ -6,11 +6,7 @@ use render_model::{
 };
 use std::sync::Arc;
 
-use bevy::{
-    math::{Vec3, Vec4},
-    prelude::Resource,
-    render::extract_resource::ExtractResource,
-};
+use bevy::{math::Vec3, prelude::Resource, render::extract_resource::ExtractResource};
 use render_api::SkinRgba8;
 use render_model::{
     ActorRigGeometry, ActorRigGeometryError, ActorSkinPixels, EntityRigId, MAX_RENDERED_PLAYERS,
@@ -714,29 +710,10 @@ fn actor_is_visible(pose: &Pose, view: Option<ActorCullView>) -> bool {
 
     const HALF_WIDTH: f32 = 0.5;
     const HEIGHT: f32 = 2.0;
-    let corners = [
-        Vec3::new(-HALF_WIDTH, 0.0, -HALF_WIDTH),
-        Vec3::new(HALF_WIDTH, 0.0, -HALF_WIDTH),
-        Vec3::new(-HALF_WIDTH, HEIGHT, -HALF_WIDTH),
-        Vec3::new(HALF_WIDTH, HEIGHT, -HALF_WIDTH),
-        Vec3::new(-HALF_WIDTH, 0.0, HALF_WIDTH),
-        Vec3::new(HALF_WIDTH, 0.0, HALF_WIDTH),
-        Vec3::new(-HALF_WIDTH, HEIGHT, HALF_WIDTH),
-        Vec3::new(HALF_WIDTH, HEIGHT, HALF_WIDTH),
-    ]
-    .map(|offset| view.clip_from_world * (feet + offset).extend(1.0));
-
-    !outside_clip_plane(&corners, |clip| clip.x < -clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.x > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.y < -clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.y > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.z < 0.0)
-        && !outside_clip_plane(&corners, |clip| clip.z > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.w <= 0.0)
-}
-
-fn outside_clip_plane(corners: &[Vec4; 8], outside: impl Fn(&Vec4) -> bool) -> bool {
-    corners.iter().all(outside)
+    view.may_see_box(
+        feet - Vec3::new(HALF_WIDTH, 0.0, HALF_WIDTH),
+        feet + Vec3::new(HALF_WIDTH, HEIGHT, HALF_WIDTH),
+    )
 }
 
 fn lerp_degrees(start: f32, end: f32, alpha: f32) -> f32 {

@@ -1,6 +1,7 @@
 //! The drawn camera far from the origin, through every stage that moves it.
 use super::sleep_tests::{TestCollisions, resolve};
 use super::*;
+use crate::camera::{CameraAim, server_view::ViewContext};
 use crate::local_player::CameraPose;
 use crate::local_player_camera_receipt::CameraPublicationAttempt;
 use bevy::math::DVec3;
@@ -9,9 +10,8 @@ use semantic_input::PerspectiveMode;
 
 const FRAMES_PER_TICK: u32 = 8;
 
-/// Where each frame of a bobbing walk from `origin` draws the camera, relative to `origin`:
-/// once from the exact position and once from the transform alone.
-fn walk(origin: DVec3, perspective: PerspectiveMode) -> Vec<[DVec3; 2]> {
+/// A player camera in `perspective`, resolved from its view by the real systems.
+fn viewing_app(perspective: PerspectiveMode) -> (App, Entity) {
     let mut app = camera_app();
     let mut user = ui::UserSettings::default();
     user.gameplay.default_perspective = perspective;
@@ -30,6 +30,13 @@ fn walk(origin: DVec3, perspective: PerspectiveMode) -> Vec<[DVec3; 2]> {
             Transform::IDENTITY,
         ))
         .id();
+    (app, camera)
+}
+
+/// Where each frame of a bobbing walk from `origin` draws the camera, relative to `origin`:
+/// once from the exact position and once from the transform alone.
+fn walk(origin: DVec3, perspective: PerspectiveMode) -> Vec<[DVec3; 2]> {
+    let (mut app, camera) = viewing_app(perspective);
     let mut drawn = Vec::new();
     for index in 1..8 {
         tick(&mut app, index);
@@ -78,5 +85,69 @@ fn a_bobbing_camera_far_from_the_origin_moves_as_it_does_beside_it() {
             rounded_error > 0.005,
             "the transform alone must be visibly off, {rounded_error}"
         );
+    }
+}
+
+/// The server receives touch aim, so far out it follows the look back from the rounded camera
+/// position bit for bit, also while the camera shakes. The camera is drawn along the exact look.
+#[test]
+fn the_front_view_aims_along_its_rounded_look_and_is_drawn_along_the_exact_one() {
+    for shakes in [false, true] {
+        let (mut app, camera) = viewing_app(PerspectiveMode::ThirdPersonFront);
+        if shakes {
+            let shake = protocol::CameraEvent::Shake(protocol::CameraShakeEvent {
+                intensity: 1.0,
+                duration_seconds: 1_000.0,
+                shake_type: protocol::CameraShakeType::Rotational,
+                action: protocol::CameraShakeAction::Add,
+            });
+            let context = ViewContext {
+                base: Transform::IDENTITY,
+                subject: Transform::IDENTITY,
+                base_fov: 70.0,
+                actors: &|_| None,
+            };
+            app.world_mut()
+                .resource_mut::<ServerCameraView>()
+                .apply(1, &shake, &context);
+        }
+        let eye = Vec3::new(150_000.3, 65.62, -150_000.7);
+        let (mut bend, mut shaken): (f32, f32) = (0.0, 0.0);
+        for step in 0..64 {
+            let look = Quat::from_euler(EulerRot::YXZ, step as f32 * 0.1, -0.4, 0.0);
+            let forward = look * Vec3::NEG_Z;
+            let world = app.world_mut();
+            world
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(16));
+            let mut view = world.resource_mut::<LocalViewPose>();
+            view.set_subject_position(eye, eye - Vec3::Y * protocol::PLAYER_NETWORK_OFFSET);
+            view.set_rotation(look);
+            world.run_system_cached(resolve).unwrap();
+            world.run_system_cached(present).unwrap();
+
+            let shake = world.resource::<ServerCameraView>().shake_offset();
+            let settings = world.resource::<CameraSettingsAuthority>();
+            let placed = eye + forward * crate::camera::THIRD_PERSON_RADIUS_BLOCKS;
+            let mut rounded = Transform::from_translation(placed).looking_at(eye, Vec3::Y);
+            rounded.rotation = settings.offset_view_rotation(rounded.rotation);
+            let mut exact = Transform::IDENTITY.looking_to(-forward, Vec3::Y);
+            bend = bend.max(rounded.rotation.angle_between(exact.rotation));
+            shake.apply(&mut rounded);
+            shake.apply(&mut exact);
+            let drawn = world.get::<Transform>(camera).unwrap().rotation;
+            let aimed = world.get::<CameraAim>(camera).unwrap().along(drawn);
+            assert_eq!(
+                aimed.to_array().map(f32::to_bits),
+                rounded.rotation.to_array().map(f32::to_bits),
+            );
+            assert!(
+                (drawn * Vec3::NEG_Z).distance(exact.rotation * Vec3::NEG_Z) < 5.0e-5,
+                "step {step}, shakes: {shakes}"
+            );
+            shaken = shaken.max((drawn * Vec3::NEG_Z).distance(-forward));
+        }
+        assert!(bend > 1.0e-3, "rounding must bend the look, {bend}");
+        assert_eq!(shaken > 1.0e-3, shakes, "{shaken}");
     }
 }

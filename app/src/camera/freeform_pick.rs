@@ -1,7 +1,10 @@
 //! Touch and classic modes aim interactions along the ray through the finger, not the crosshair.
 
 use bevy::prelude::*;
-use client_presentation::{camera::FlyCamera, local_player::InteractionOriginSnapshot};
+use client_presentation::{
+    camera::{CameraAim, FlyCamera},
+    local_player::InteractionOriginSnapshot,
+};
 use client_shell::ui_resources::UiPresentationResource;
 use semantic_input::TouchControlMode;
 
@@ -29,7 +32,7 @@ fn ray_through(rotation: Quat, fov: f32, aspect: f32, point: [f32; 2]) -> Option
 pub(crate) fn publish(
     point: Option<Res<FreeformPickPoint>>,
     presentation: Option<Res<UiPresentationResource>>,
-    cameras: Query<(&Transform, &Projection), With<FlyCamera>>,
+    cameras: Query<(&Transform, &CameraAim, &Projection), With<FlyCamera>>,
     mut interaction: ResMut<InteractionOriginSnapshot>,
     mut movement: ResMut<client_interaction::movement::MovementTicker>,
     mut last_tick: Local<u64>,
@@ -51,11 +54,11 @@ pub(crate) fn publish(
         }
         return;
     };
-    let Ok((transform, Projection::Perspective(projection))) = cameras.single() else {
+    let Ok((transform, aim, Projection::Perspective(projection))) = cameras.single() else {
         return;
     };
     let Some(direction) = ray_through(
-        transform.rotation,
+        aim.along(transform.rotation),
         projection.fov,
         projection.aspect_ratio,
         point,

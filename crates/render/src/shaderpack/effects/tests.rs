@@ -456,6 +456,26 @@ fn particles_expand_like_the_vanilla_shader() {
     assert!((uv[2][0] - 0.625).abs() < 1e-4 && (uv[2][1] - 0.25).abs() < 1e-4);
 }
 
+/// Light comes from the cell of the exact centre. Far from the origin that centre can round across a
+/// block's face, and the quad must not follow it to the other side.
+#[test]
+fn a_particle_is_drawn_in_the_cell_that_lights_it() {
+    let mut particle = instance(true);
+    particle.center_light[0] = 150_000.0;
+    particle.center_light[2] = -150_000.0;
+    particle.axis_x[3] = -0.006;
+    particle.axis_y[3] = 0.005;
+    let mut mesh = Mesh::default();
+    let camera = Vec3::new(149_998.0, 70.0, -149_998.0);
+    particle_quads(&mut mesh, &[particle], camera, 256);
+    let corners = positions(&mesh);
+    let centre = (corners[0] + corners[2]) * 0.5;
+    assert!(
+        centre.abs_diff_eq(Vec3::new(2.0 - 0.006, 0.0, -2.0 + 0.005), 1e-5),
+        "{centre}"
+    );
+}
+
 #[test]
 fn snow_streaks_stop_at_the_column_surface() {
     let layer = PrecipitationLayerRecord {

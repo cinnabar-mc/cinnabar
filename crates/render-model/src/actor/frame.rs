@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use assets::RuntimeEntityAssets;
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec3, Vec4};
+use glam::Vec3;
 
 #[path = "frame/admission.rs"]
 mod admission;
@@ -816,27 +816,7 @@ pub fn actor_bounds_are_visible(
     }) {
         return true;
     }
-    let corners: [Vec4; 8] = std::array::from_fn(|index| {
-        let point = Vec3::from_array(std::array::from_fn(|axis| {
-            if index & (1 << axis) == 0 {
-                low[axis]
-            } else {
-                high[axis]
-            }
-        }));
-        view.clip_from_world * point.extend(1.0)
-    });
-    !outside_clip_plane(&corners, |clip| clip.x < -clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.x > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.y < -clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.y > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.z < 0.0)
-        && !outside_clip_plane(&corners, |clip| clip.z > clip.w)
-        && !outside_clip_plane(&corners, |clip| clip.w <= 0.0)
-}
-
-fn outside_clip_plane(corners: &[Vec4; 8], outside: impl Fn(&Vec4) -> bool) -> bool {
-    corners.iter().all(outside)
+    view.may_see_box(low.into(), high.into())
 }
 
 /// Builds finite affine rows, rejecting invalid inputs and overflow during composition.

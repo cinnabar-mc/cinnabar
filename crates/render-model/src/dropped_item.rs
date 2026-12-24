@@ -15,6 +15,7 @@ pub(crate) mod native;
 mod rope;
 pub use atlas::atlas_layer_limit;
 pub use block::block_mesh;
+pub(crate) use bounds::ROUNDING_ALLOWANCE;
 pub use bounds::{DroppedItemBounds, DroppedItemCullView, DroppedItemFrustum};
 pub use budget::ItemModelBudget;
 pub use carried::{enderman_carried_block_transform, snow_golem_pumpkin_transform};

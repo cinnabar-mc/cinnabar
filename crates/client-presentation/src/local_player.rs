@@ -4,9 +4,8 @@ use simulation_clock::PhysicsTick;
 use simulation_clock::identity::SessionGeneration;
 
 use bevy::prelude::{
-    Entity, EulerRot, Quat, Res, ResMut, Resource, Single, SystemSet, Transform, Vec3, With,
+    EulerRot, Quat, Res, ResMut, Resource, Single, SystemSet, Transform, Vec3, With,
 };
-use render_scene::CameraPositionRemainder;
 use semantic_input::PerspectiveMode;
 use sim::WorldCollisionIdentity;
 
@@ -16,7 +15,7 @@ mod sleeping;
 use rounded_position::RoundedPosition;
 
 use crate::camera::{
-    CameraBoom, CameraSettingsAuthority, FlyCamera, perspective_pose,
+    CameraBoom, CameraSettingsAuthority, FlyCamera, PlacedCamera, perspective_pose,
     unavailable_world_perspective_pose,
 };
 
@@ -816,9 +815,8 @@ pub fn resolve_camera_pose(
     view: Res<LocalViewPose>,
     mut published: ResMut<CameraPose>,
     publication: CameraPublicationContext,
-    camera: Single<(Entity, &mut Transform, &mut CameraPositionRemainder), With<FlyCamera>>,
+    mut camera: Single<PlacedCamera, With<FlyCamera>>,
 ) {
-    let (camera, mut camera_transform, mut camera_remainder) = camera.into_inner();
     let CameraPublicationContext {
         clock,
         physics,
@@ -829,7 +827,7 @@ pub fn resolve_camera_pose(
         .death_rotation()
         .unwrap_or_else(|| view.player_camera_rotation());
     let eye = view.eye_translation();
-    let mut exact = view.exact_eye_translation();
+    let (mut exact, mut drawn_rotation) = (view.exact_eye_translation(), None);
     let mut transform = if let Some(presented) = settings.presented_view() {
         exact = presented.position.as_dvec3();
         Transform::from_translation(presented.position).with_rotation(presented.rotation)
@@ -842,17 +840,19 @@ pub fn resolve_camera_pose(
         );
         let boom = match settings.rig() {
             Some(rig) => CameraBoom::rig(view.player_camera_rotation(), rig),
-            None => CameraBoom::perspective(rotation, perspective),
+            None => CameraBoom::perspective(eye, rotation, perspective),
         }
         .clipped(eye, &collision_world);
         exact += boom.offset.as_dvec3();
+        drawn_rotation = Some(boom.drawn_rotation);
         boom.pose(eye)
     } else {
         unavailable_world_perspective_pose(eye, rotation, perspective)
     };
+    let drawn_rotation = drawn_rotation.unwrap_or(transform.rotation);
     transform.rotation = settings.offset_view_rotation(transform.rotation);
-    *camera_transform = transform;
-    *camera_remainder = CameraPositionRemainder::new(exact, transform.translation);
+    let drawn_rotation = settings.offset_view_rotation(drawn_rotation);
+    camera.place(transform, exact, drawn_rotation);
     *published = CameraPose::new(transform);
     if let Some(stream) = client_world.stream.as_ref()
         && let (Some(state), Some(world)) = (physics.state(), physics.last_world_identity())
@@ -862,7 +862,7 @@ pub fn resolve_camera_pose(
                 stream,
                 clock.session_generation(),
             ),
-            camera,
+            camera.entity,
             transform,
             perspective,
             PhysicsTick::new(state.tick),
