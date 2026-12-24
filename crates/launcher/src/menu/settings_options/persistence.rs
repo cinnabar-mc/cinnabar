@@ -233,7 +233,8 @@ fn favorites_from_names(names: BTreeSet<String>, value: Favorite) -> Favorites {
     choices.into()
 }
 
-fn profile_bytes(profile: &impl serde::Serialize) -> io::Result<Vec<u8>> {
+/// Encodes a profile within the size the reader accepts, compactly only when it must.
+pub(super) fn profile_bytes(profile: &impl serde::Serialize) -> io::Result<Vec<u8>> {
     let mut bytes = serde_json::to_vec_pretty(profile).map_err(io::Error::other)?;
     if bytes.len() as u64 > MAX_SETTINGS_BYTES {
         bytes = serde_json::to_vec(profile).map_err(io::Error::other)?;
