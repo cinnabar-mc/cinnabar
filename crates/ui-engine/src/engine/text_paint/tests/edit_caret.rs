@@ -64,7 +64,9 @@ fn extent(font: &RuntimeFontCatalog, metrics: TextMetrics, glyphs: usize) -> [f6
 
 #[test]
 fn a_shown_caret_keeps_its_line_after_a_last_break() {
-    for text in ["0\n", "0\n\n", "\n", "0000 ", "0000\n"] {
+    for text in [
+        "0\n", "0\n\n", "\n", "0000 ", "0000\n", "0000 \n", "00 0 \n",
+    ] {
         let shown = painted(text, 4, Some(true));
         let caret = shown.glyphs().last().unwrap();
         assert!(!shown.ellipsized(), "{text:?}");

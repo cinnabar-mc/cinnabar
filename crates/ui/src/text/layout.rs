@@ -68,27 +68,35 @@ pub(super) fn build_layout(
         let glyph = lines.glyph(codepoint, style)?;
         let mut candidate = lines.candidate(&glyph)?;
         if lines.glyphs.len() > lines.line_start && lines.overflows(&candidate)? {
-            if let Some(point) = space.take().filter(|point| point.glyphs > lines.line_start) {
+            let point = space.take().filter(|point| point.glyphs > lines.line_start);
+            if label && codepoint == ' ' {
+                let next = characters.get(index).map(|next| next.0);
+                let doubled = point.as_ref().filter(|point| point.resume == source);
+                if point.is_none() || doubled.is_some() || matches!(next, Some(' ' | '\n')) {
+                    // The space goes with the line it overflows, as do a space it doubles and a
+                    // newline right behind it.
+                    if let Some(point) = doubled {
+                        lines.truncate(point.glyphs);
+                    }
+                    index += usize::from(next == Some('\n'));
+                    if ends_label(index) || !lines.break_line()? {
+                        break;
+                    }
+                    continue;
+                }
+            }
+            if let Some(point) = point {
                 // Drop the space and the partial word; the word restarts the next line.
                 lines.truncate(point.glyphs);
                 index = point.resume;
-                if label && codepoint == ' ' && index == source {
-                    // A space after a space goes with the line it overflows, as does a newline
-                    // right behind it.
-                    index = source + 1;
-                    index += usize::from(characters.get(index).is_some_and(|next| next.0 == '\n'));
-                }
-                if ends_label(index) || !lines.break_line()? {
+                if !lines.break_line()? {
                     break;
                 }
                 continue;
             }
             if label {
-                // A space that overflows ends the line and is consumed.
-                if codepoint != ' ' {
-                    index = lines.chop(source)?;
-                }
-                if ends_label(index) || !lines.break_line()? {
+                index = lines.chop(source)?;
+                if !lines.break_line()? {
                     break;
                 }
                 continue;
