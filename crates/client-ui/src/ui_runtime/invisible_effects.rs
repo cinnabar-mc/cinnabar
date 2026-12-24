@@ -97,11 +97,12 @@ mod tests {
         assert!(invisible(&runtime("other=text\n", &[NIGHT_VISION])).is_empty());
     }
 
-    /// A pack font can draw a Unicode space, whichever of its fonts the label selects.
+    /// A pack font can draw a Unicode space, whichever of its fonts the label selects, and the
+    /// default font draws the replacement box for one no font has.
     #[test]
     fn effects_named_with_a_drawn_space_are_visible() {
         let mut runtime = named_by_a_space();
-        assert_eq!(invisible(&runtime), [NIGHT_VISION]);
+        assert!(invisible(&runtime).is_empty());
         for (default, caption, hidden) in [(4, 0, false), (0, 4, false), (0, 0, true)] {
             let named = [("caption".to_owned(), vec![en_space(caption)])].into();
             let sheets = SessionGlyphSheets::with_named(vec![en_space(default)], named);
@@ -139,6 +140,21 @@ mod tests {
         }
         let undeclared = runtime("potion.nightVision=\u{2800}\n", &[NIGHT_VISION]);
         assert!(invisible(&undeclared).is_empty());
+    }
+
+    /// The client draws its own font in place of a pack font of the same name.
+    #[test]
+    fn effects_ignore_a_pack_font_the_client_replaces() {
+        let mut runtime = named_by_a_space();
+        let named = [("caption".to_owned(), vec![en_space(4)])].into();
+        let sheets = SessionGlyphSheets::with_named(vec![en_space(0)], named);
+        runtime.set_session_glyphs(Some(Arc::new(sheets)));
+        assert!(invisible(&runtime).is_empty());
+        let font = ui_engine::test_support::fixture_font();
+        let installed = [("caption".to_owned(), (*font).clone())].into();
+        let font = (*font).clone().with_named_fonts(installed);
+        let mut presentation = UiPresentationRuntime::new(Arc::new(font)).unwrap();
+        assert_eq!(read(&mut presentation, &runtime), [NIGHT_VISION]);
     }
 
     /// A reload keeps drawing the installed font until its own is decoded.

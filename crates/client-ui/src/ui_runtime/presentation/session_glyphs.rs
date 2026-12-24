@@ -78,16 +78,22 @@ impl SessionGlyphSheets {
             .map_or(&[][..], |prepared| prepared.glyphs.as_slice())
     }
 
-    /// Whether a named font has artwork for `character`; none has while pending.
-    fn named_draws(&self, character: char) -> bool {
+    /// Whether a named font has artwork for `character`, other than those `installed` fonts of the
+    /// same name replace; none has while pending.
+    fn named_draws(
+        &self,
+        character: char,
+        installed: &BTreeMap<String, assets::RuntimeFontCatalog>,
+    ) -> bool {
         let packed_order = |character| (!assets::is_private_use_glyph(character), character);
         self.prepared.get().is_some_and(|prepared| {
-            prepared.named.values().any(|glyphs| {
-                glyphs
-                    .binary_search_by_key(&packed_order(character), |glyph| {
-                        packed_order(glyph.metrics.codepoint)
-                    })
-                    .is_ok_and(|index| !glyphs[index].draw_size_64.contains(&0))
+            prepared.named.iter().any(|(name, glyphs)| {
+                !installed.contains_key(name)
+                    && glyphs
+                        .binary_search_by_key(&packed_order(character), |glyph| {
+                            packed_order(glyph.metrics.codepoint)
+                        })
+                        .is_ok_and(|index| !glyphs[index].draw_size_64.contains(&0))
             })
         })
     }
@@ -201,17 +207,12 @@ pub(super) struct SessionGlyphPages {
 
 impl UiPresentationRuntime {
     /// Whether `character` shows in the installed default font, or in a server's named font that
-    /// a label may select instead. Only server glyphs record a drawn size, empty for a blank one;
-    /// the shipped font draws everything but spaces, if only as the replacement box.
+    /// a label may select instead.
     pub(in crate::ui_runtime) fn installed_font_draws(&self, character: char) -> bool {
-        let server_size = self
-            .text
-            .font
-            .glyph_source(character)
-            .and_then(|(face, _)| face.draw_size_64(character));
+        let installed = self.text.base_font.named_fonts();
         let source = self.images.session_glyphs.source.as_ref();
-        server_size.map_or(!character.is_whitespace(), |size| !size.contains(&0))
-            || source.is_some_and(|sheets| sheets.named_draws(character))
+        self.text.font.draws(character)
+            || source.is_some_and(|sheets| sheets.named_draws(character, installed))
     }
 }
 

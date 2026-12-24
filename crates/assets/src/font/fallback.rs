@@ -15,6 +15,21 @@ impl CompiledFontCatalog {
         }
     }
 
+    /// Whether text in this face shows ink for `ch`, from its own glyph, a fallback's or, when all
+    /// lack it, the replacement box. A blank server glyph is drawn at no size, and a compiled
+    /// outline without ink keeps a single transparent texel.
+    pub fn draws(&self, ch: char) -> bool {
+        let sized = |size: [u32; 2]| !size.contains(&0);
+        let Some((face, glyph)) = self.glyph_source(ch) else {
+            return self
+                .draw_size_64(char::REPLACEMENT_CHARACTER)
+                .is_none_or(sized);
+        };
+        let [left, top, right, bottom] = glyph.uv;
+        let texels = [right.saturating_sub(left), bottom.saturating_sub(top)];
+        face.draw_size_64(ch).map_or(texels != [1, 1], sized)
+    }
+
     /// Whether this face, or with `fallback` its chain, counts `ch` as its own character rather
     /// than only holding a glyph for it.
     pub fn covers(&self, ch: char, fallback: bool) -> bool {
