@@ -2440,6 +2440,7 @@ dependencies = [
  "developer-control",
  "gameplay",
  "inventory 0.3.6",
+ "mimalloc",
  "pack-runtime",
  "player-state",
  "protocol",

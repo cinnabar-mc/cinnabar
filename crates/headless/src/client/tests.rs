@@ -3,7 +3,9 @@ use crate::core_process::tests::{LEAVING, asking, requests, stand_in};
 use crate::interact::tests::Rig;
 use crate::items::tests::holding;
 use crate::messages::tests::text;
+use crate::terrain;
 use crate::waits::Waits;
+use assets::NetworkIdMode;
 use client_session::{NetworkControlEvent, NetworkHandle};
 use developer_control::{protocol::Condition, server::Reply};
 use protocol::TextKind;
@@ -33,7 +35,7 @@ fn connect(address: &str) -> Command {
 #[test]
 fn reconnecting_keeps_the_core_and_drops_the_session() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let mut client = Client::new(root.path().to_owned(), stand_in)?;
+    let mut client = Client::new(root.path().to_owned(), stand_in);
     let mut cores = Vec::new();
     for address in ["127.0.0.1:19132", "127.0.0.1:19133"] {
         client.command(connect(address))?;
@@ -52,7 +54,7 @@ fn reconnecting_keeps_the_core_and_drops_the_session() -> Result<()> {
 #[test]
 fn connect_accepts_any_spelling_of_this_machine_and_nothing_else() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let mut client = Client::new(root.path().to_owned(), stand_in)?;
+    let mut client = Client::new(root.path().to_owned(), stand_in);
     for address in ["192.0.2.1:19132", "fixture.example:19132", "0.0.0.0:19132"] {
         let error = client.command(connect(address)).unwrap_err();
         assert!(format!("{error:#}").contains("local fixtures only"));
@@ -84,7 +86,7 @@ fn unknown_servers_are_trusted_only_on_this_machine() -> Result<()> {
                 std::fs::create_dir_all(trust.parent().unwrap())?;
                 std::fs::write(&trust, contents)?;
             }
-            let mut client = Client::new(root.path().to_owned(), core)?;
+            let mut client = Client::new(root.path().to_owned(), core);
             client.command(connect("127.0.0.1:19132"))?;
             test_time::eventually("the trust answer", || {
                 client.advance();
@@ -116,7 +118,7 @@ fn unknown_servers_are_trusted_only_on_this_machine() -> Result<()> {
 #[test]
 fn a_server_transfer_starts_a_clean_session_on_the_same_core() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let mut client = Client::new(root.path().to_owned(), stand_in)?;
+    let mut client = Client::new(root.path().to_owned(), stand_in);
     client.command(connect("127.0.0.1:19132"))?;
     let core = client.core.id();
     client.session = Some(transferring_to("localhost")?);
@@ -136,6 +138,87 @@ fn a_server_transfer_starts_a_clean_session_on_the_same_core() -> Result<()> {
     Ok(())
 }
 
+/// A session whose server has just sent StartGame with `mode`'s block IDs. The guard keeps its
+/// network open.
+fn joining(mode: NetworkIdMode) -> Result<(Session, impl Sized)> {
+    let (network, sent) = NetworkHandle::stub_capturing_packets();
+    let (network, controls) = network.for_session(1).with_control_sender();
+    let hashed = mode == NetworkIdMode::Hashed;
+    let survival = protocol::PlayerGameMode::Survival;
+    controls
+        .try_send(NetworkControlEvent::Bootstrap {
+            session_generation: simulation_clock::identity::SessionGeneration::new(1),
+            identity: Default::default(),
+            world: protocol::WorldBootstrap {
+                dimension: 0,
+                local_player_runtime_id: 1,
+                local_player_unique_id: 1,
+                player_position: [0.5, 1.62, 0.5],
+                world_spawn_position: [0; 3],
+                air_network_id: protocol::air_network_id(hashed),
+                block_network_ids_are_hashes: hashed,
+            },
+            player_rotation: [0.; 2],
+            environment: protocol::WorldEnvironmentBootstrap {
+                initial_time: 0,
+                day_cycle_lock_time: -1,
+                daylight_cycle_enabled: true,
+                weather_cycle_enabled: true,
+                rain_level: 0.,
+                lightning_level: 0.,
+            },
+            custom_blocks: Default::default(),
+            inventory: protocol::InventoryEvent::Authority(protocol::InventoryAuthority::Server),
+            item_registry: None,
+            player_game_mode: survival,
+            world_default_game_mode: protocol::GameModeUpdate::Explicit(survival),
+            player_game_mode_uses_world_default: false,
+            server_authoritative_block_breaking: true,
+            rewind_history_size: 20,
+            base_game_version: Default::default(),
+            overworld_range: protocol::MODERN_OVERWORLD_RANGE,
+            hardcore: false,
+            hud_rules: Default::default(),
+            death_rules: Default::default(),
+            crafting_rules: Default::default(),
+            packs: 0,
+            terrain_before_spawn: true,
+            level_identity: None,
+            level_name: Default::default(),
+        })
+        .unwrap();
+    let session = Session::fixture(network, terrain::tests::fixture()?);
+    Ok((session, (controls, sent)))
+}
+
+/// A second mode's tables would double what every client holds, and a rebuild for the same mode
+/// would slow every reconnect.
+#[test]
+fn a_join_holds_only_the_block_id_mode_its_server_uses() -> Result<()> {
+    use NetworkIdMode::{Hashed, Sequential};
+    let root = tempfile::tempdir()?;
+    let mut client = Client::new(root.path().to_owned(), stand_in);
+    assert!(client.physics.is_none(), "no server has picked a mode");
+    for (mode, other, reused) in [
+        (Hashed, Sequential, false),
+        (Hashed, Sequential, true),
+        (Sequential, Hashed, false),
+        (Hashed, Sequential, false),
+    ] {
+        let before = client.physics.clone();
+        let (session, _network) = joining(mode)?;
+        client.session = Some(session);
+        client.advance();
+        assert_eq!(client.failure(), None);
+        let tables = client.physics.as_ref().unwrap();
+        assert!(tables.has_mode(mode), "{mode:?}");
+        assert!(!tables.has_mode(other), "{other:?} kept or built");
+        let kept = before.is_some_and(|before| before.shares_carrier_with(tables));
+        assert_eq!(kept, reused, "{mode:?}");
+    }
+    Ok(())
+}
+
 /// Neither a server elsewhere nor a transfer loop may be followed.
 #[test]
 fn refused_transfers_end_the_session_without_a_join() -> Result<()> {
@@ -149,7 +232,7 @@ fn refused_transfers_end_the_session_without_a_join() -> Result<()> {
         ),
         ("[::1]", 0, "server transfer limit reached"),
     ] {
-        let mut client = Client::new(root.path().to_owned(), stand_in)?;
+        let mut client = Client::new(root.path().to_owned(), stand_in);
         client.transfers_left = transfers_left;
         client.session = Some(transferring_to(host)?);
         client.advance();
@@ -165,7 +248,7 @@ fn refused_transfers_end_the_session_without_a_join() -> Result<()> {
 #[test]
 fn waits_are_bounded_by_ticks_and_end_with_the_session() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let mut client = Client::new(root.path().to_owned(), stand_in)?;
+    let mut client = Client::new(root.path().to_owned(), stand_in);
     client.session = Some(transferring_to("localhost")?);
     let mut waits = Waits::default();
     let wait = |client: &Client, waits: &mut Waits, max_ticks| {
@@ -202,7 +285,7 @@ fn place(session: &mut Session, x: f32) {
 #[test]
 fn moved_and_chat_waits_restart_on_the_server_they_transfer_to() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let mut client = Client::new(root.path().to_owned(), stand_in)?;
+    let mut client = Client::new(root.path().to_owned(), stand_in);
     client.transfers_left = MAX_TRANSFER_CHAIN_HOPS;
     let hello = text(TextKind::System, "hello");
     let playing = || anyhow::Ok(Rig::new(holding(1))?.terrain);

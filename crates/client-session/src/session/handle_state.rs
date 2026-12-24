@@ -81,6 +81,13 @@ impl<P> NetworkHandle<P> {
         self
     }
 
+    /// Gives a stub control events from the returned sender; dropping it closes the session.
+    pub fn with_control_sender(mut self) -> (Self, mpsc::Sender<NetworkControlEvent<P>>) {
+        let (sender, control_events) = mpsc::channel(CONTROL_EVENT_CAPACITY);
+        self.control_events = control_events;
+        (self, sender)
+    }
+
     /// Captures packets from the normal bounded command FIFO.
     pub fn stub_capturing_packets() -> (Self, CapturedPackets) {
         Self::stub_capturing_packets_with_capacity(COMMAND_CAPACITY)
