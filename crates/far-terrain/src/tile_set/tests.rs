@@ -378,7 +378,7 @@ fn partial_coarsening_keeps_all_children_drawn() {
                 ..Default::default()
             },
         );
-        tiles.accept_mesh(Built {
+        tiles.accept_mesh(BuiltTile {
             key: parent,
             token: 1,
             mesh: mesh_tile(&TileGrid::build(parent, &columns)),
@@ -404,7 +404,7 @@ fn partial_coarsening_keeps_all_children_drawn() {
             .map(|pos| (pos, replacement.clone()))
             .collect();
         tiles.selected.get_mut(&parent).unwrap().building = Some(2);
-        tiles.accept_mesh(Built {
+        tiles.accept_mesh(BuiltTile {
             key: parent,
             token: 2,
             mesh: mesh_tile(&TileGrid::build(parent, &columns)),

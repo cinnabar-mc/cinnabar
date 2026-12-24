@@ -166,6 +166,8 @@ pub struct FarTerrainCache {
     requested: HashSet<RegionPos>,
     /// Regions read again after memory dropped some of their columns, once per focus.
     reread: HashSet<RegionPos>,
+    /// Memory could not hold the focus, so entering another region reads all of it again.
+    short: bool,
     focus: Option<(ColumnPos, i32)>,
     /// Bumped on every world change, so a resolution for an earlier visit is ignored.
     entry: u64,
@@ -211,6 +213,7 @@ impl FarTerrainCache {
             pending_event: None,
             requested: HashSet::new(),
             reread: HashSet::new(),
+            short: false,
             focus: None,
             entry: 0,
             next_version: version_base,
@@ -441,7 +444,8 @@ impl FarTerrainCache {
         }
     }
 
-    /// Loads cached regions within `radius` chunks of `center` once each.
+    /// Loads cached regions within `radius` chunks of `center` once each, and again from the
+    /// nearest when `center` enters another region after memory ran short.
     pub fn set_focus(&mut self, center: ColumnPos, radius: i32) {
         if self.focus == Some((center, radius)) {
             return;
@@ -451,6 +455,9 @@ impl FarTerrainCache {
             .is_none_or(|(old, _)| RegionPos::of(old) != RegionPos::of(center))
         {
             self.store.begin_cached();
+            if std::mem::take(&mut self.short) {
+                self.requested.clear();
+            }
         }
         self.focus = Some((center, radius));
         self.reread.clear();
@@ -800,18 +807,18 @@ impl FarTerrainCache {
         if self.disk.is_none() || self.try_queue_write(namespace, pos, &column, Some(now)) {
             return;
         }
-        let (active, version) = (self.namespace == Some(namespace), column.version);
+        let active = self.namespace == Some(namespace);
+        self.refused
+            .record(namespace.world(), pos, column.version, active);
         if !active
             && let Some(Retired {
                 identity: RetiredIdentity::Resolved(retired),
                 columns,
             }) = &mut self.retired
             && *retired == namespace
-            && retain_unresolved(columns, pos, column)
         {
-            return;
+            retain_unresolved(columns, pos, column);
         }
-        self.refused.record(namespace.world(), pos, version, active);
     }
 
     /// True when a write to `region` has a writeback slot, its own or a free one.
@@ -878,20 +885,25 @@ impl FarTerrainCache {
         }
     }
 
-    /// Reads regions again whose columns memory dropped while still in focus, once per
-    /// focus, so a budget shortfall cannot turn into a read loop.
-    fn reread_evicted(&mut self, evicted: &[ColumnPos]) {
+    /// Reads regions again, once per focus, where a live write displaced a column nearer than
+    /// itself. Anything else dropped stays out, as reading it now would displace nearer terrain.
+    fn reread_evicted(&mut self, evicted: &[(ColumnPos, Option<ColumnPos>)]) {
         let Some((center, radius)) = self.focus else {
             return;
         };
+        let reach = |pos: ColumnPos| (pos.x - center.x).abs().max((pos.z - center.z).abs());
         let mut forgot = false;
-        for pos in evicted {
-            let region = RegionPos::of(*pos);
-            if (pos.x - center.x).abs() <= radius
-                && (pos.z - center.z).abs() <= radius
+        for &(pos, written) in evicted {
+            if reach(pos) > radius {
+                continue;
+            }
+            let region = RegionPos::of(pos);
+            if written.is_some_and(|written| reach(pos) < reach(written))
                 && self.reread.insert(region)
             {
                 forgot |= self.requested.remove(&region);
+            } else {
+                self.short = true;
             }
         }
         if forgot {

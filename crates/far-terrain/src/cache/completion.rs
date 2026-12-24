@@ -16,6 +16,7 @@ pub(super) enum PendingEvent {
         namespace: NamespaceKey,
         region: RegionPos,
         columns: std::vec::IntoIter<(ColumnPos, u64)>,
+        saved: bool,
     },
 }
 
@@ -77,11 +78,13 @@ impl FarTerrainCache {
                 namespace,
                 region,
                 columns,
+                saved,
             } => {
                 self.pending_event = Some(PendingEvent::Written {
                     namespace,
                     region,
                     columns: columns.into_iter(),
+                    saved,
                 });
             }
         }
@@ -150,6 +153,7 @@ impl FarTerrainCache {
                 namespace,
                 region,
                 columns,
+                saved,
             } => {
                 let key = (*namespace, *region);
                 while let Some((pos, _)) = columns.as_slice().first() {
@@ -162,6 +166,10 @@ impl FarTerrainCache {
                         return false;
                     }
                     let (pos, version) = columns.next().expect("checked above");
+                    if !*saved {
+                        // The file still holds an older copy, which must stay hidden.
+                        self.refused.record(namespace.world(), pos, version, false);
+                    }
                     if let Some(pending) = self.pending.get_mut(&key) {
                         let writing = &mut pending.columns;
                         if writing

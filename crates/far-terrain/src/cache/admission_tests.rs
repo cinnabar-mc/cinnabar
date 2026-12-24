@@ -347,6 +347,70 @@ fn refused_writes_do_not_restore_older_terrain_after_eviction() {
     assert_eq!(cache.store.encoded(pos).unwrap().hash, surface(100).hash);
 }
 
+/// A column waiting with a retired visit hides older copies from the next visit to its world.
+#[test]
+fn columns_held_for_a_retired_visit_outrank_older_copies() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let (mut cache, namespace) = resolved_cache(root.path(), 42);
+    let pos = ColumnPos::new(0, 0);
+    let retirement = cache.retire_session().unwrap();
+    for region in 1..=MAX_PENDING_WRITE_REGIONS {
+        cache.admit(
+            0,
+            ColumnPos::new(region as i32 * REGION_SIDE, 0),
+            surface(64),
+            now,
+        );
+    }
+    cache.begin_visit("remote:cache.example:1", 42, 0);
+    cache.persist(retirement, [(pos, surface(90))], now);
+    assert_eq!(cache.retired.as_ref().unwrap().columns.len(), 1);
+    cache.namespace = Some(namespace);
+    cache.pending_event = Some(PendingEvent::Loaded {
+        namespace,
+        region: RegionPos::of(pos),
+        columns: vec![(
+            pos,
+            Versioned {
+                version: 1,
+                summary: surface(64),
+            },
+        )]
+        .into_iter(),
+        after: None,
+    });
+    cache.poll(now);
+    assert_eq!(cache.store.version(pos), None);
+}
+
+/// A write the disk could not take hides the older file once memory drops the newer column.
+#[test]
+fn failed_writes_do_not_restore_older_terrain() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let (mut cache, namespace) = resolved_cache(root.path(), 42);
+    let pos = ColumnPos::new(0, 0);
+    let file = root
+        .path()
+        .join(namespace.server.to_string())
+        .join(namespace.directory())
+        .join(RegionPos::of(pos).file_name());
+    // A directory in place of the temporary file fails the write and keeps the older region.
+    std::fs::create_dir(file.with_extension("lod.tmp")).unwrap();
+    cache.admit(0, pos, surface(90), now);
+    cache.flush_all();
+    cache.sync();
+    cache.poll(now);
+    assert!(cache.queued(namespace, pos).is_none());
+    cache.set_memory_budget(0);
+    cache.set_memory_budget(FarTerrainConfig::default().memory_budget_bytes);
+    cache.set_focus(pos, 1);
+    cache.sync();
+    cache.poll(now);
+    assert_eq!(cache.store.version(pos), None);
+}
+
 /// Takes every writeback region, then has the column's write refused.
 fn refuse(cache: &mut FarTerrainCache, namespace: NamespaceKey, pos: ColumnPos, now: Instant) {
     for region in 1..=MAX_PENDING_WRITE_REGIONS {
@@ -537,6 +601,94 @@ fn cached_reads_never_displace_nearer_terrain() {
         assert_eq!(store.len(), 2);
         assert!((start..start + 2).all(|x| store.contains(ColumnPos::new(x, 0))));
     }
+}
+
+/// Columns on disk in each region of [`crowded_cache`]; the rest are free for live writes.
+const CROWDED_COLUMNS: u16 = 512;
+
+/// A cache that has read the 5×5 regions around `center` with memory for half their columns.
+/// One more row of regions lies on disk to the east.
+fn crowded_cache(root: &std::path::Path, center: ColumnPos, now: Instant) -> FarTerrainCache {
+    let (mut cache, namespace) = resolved_cache(root, 42);
+    let column = Versioned {
+        version: 1,
+        summary: surface(64),
+    };
+    let mut probe = SummaryStore::new(usize::MAX);
+    probe.admit_versioned(center, column.clone());
+    cache.set_memory_budget(probe.bytes() * usize::from(CROWDED_COLUMNS) * 25 / 2);
+    let columns: Vec<_> = (0..CROWDED_COLUMNS)
+        .map(|slot| (slot, column.clone()))
+        .collect();
+    let disk = cache.disk.as_ref().unwrap();
+    let middle = RegionPos::of(center);
+    for x in middle.x - 2..=middle.x + 3 {
+        for z in middle.z - 2..=middle.z + 2 {
+            assert!(disk.write(namespace, RegionPos { x, z }, columns.clone()));
+        }
+    }
+    cache.sync();
+    cache.disk.as_ref().unwrap().events().for_each(drop);
+    cache.set_focus(center, 2 * REGION_SIDE);
+    settle(&mut cache, now);
+    cache
+}
+
+/// Polls long enough to read every region of a [`crowded_cache`] focus twice.
+fn settle(cache: &mut FarTerrainCache, now: Instant) {
+    let columns = 2 * 25 * usize::from(CROWDED_COLUMNS);
+    for _ in 0..columns.div_ceil(crate::config::SUMMARY_COLUMNS_PER_UPDATE) {
+        cache.sync();
+        cache.poll(now);
+    }
+}
+
+/// How many columns of the 3×3 regions around `center` memory lacks.
+fn missing_nearby(cache: &FarTerrainCache, center: ColumnPos) -> usize {
+    let middle = RegionPos::of(center);
+    (middle.x - 1..=middle.x + 1)
+        .flat_map(|x| (middle.z - 1..=middle.z + 1).map(move |z| RegionPos { x, z }))
+        .flat_map(|region| (0..CROWDED_COLUMNS).map(move |slot| region.column(slot)))
+        .filter(|pos| !cache.store.contains(*pos))
+        .count()
+}
+
+/// Distant terrain that did not fit is not read again in place of the nearest, neither while
+/// the cache loads nor once live columns take more of its memory.
+#[test]
+fn full_memory_keeps_the_nearest_cached_terrain() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let center = ColumnPos::new(0, 16);
+    let mut cache = crowded_cache(root.path(), center, now);
+    assert_eq!(missing_nearby(&cache, center), 0);
+    let farthest = RegionPos { x: 2, z: 2 }.column(CROWDED_COLUMNS - 1);
+    assert!(!cache.store.contains(farthest), "memory holds about half");
+    for x in 0..REGION_SIDE {
+        cache.set_focus(ColumnPos::new(x, 16), 2 * REGION_SIDE);
+        for z in 16..REGION_SIDE {
+            cache.admit(0, ColumnPos::new(x, z), surface(90), now);
+        }
+        for _ in 0..4 {
+            cache.sync();
+            cache.poll(now);
+        }
+    }
+    assert_eq!(missing_nearby(&cache, center), 0);
+}
+
+/// Terrain dropped while it was distant is read again once the player comes nearer.
+#[test]
+fn entering_a_region_reads_dropped_terrain_again() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let center = ColumnPos::new(16, 16);
+    let mut cache = crowded_cache(root.path(), center, now);
+    let next = ColumnPos::new(center.x + REGION_SIDE, center.z);
+    assert_ne!(missing_nearby(&cache, next), 0, "some were too far to keep");
+    cache.set_focus(next, 2 * REGION_SIDE);
+    settle(&mut cache, now);
+    assert_eq!(missing_nearby(&cache, next), 0);
 }
 
 /// Replacing a visit that could not flush must not restore its older persisted terrain.

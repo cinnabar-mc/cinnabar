@@ -66,8 +66,8 @@ pub struct SummaryStore {
     pinned_bytes: usize,
     /// Bounded by the entries: an evicted position leaves the set.
     changed: BTreeSet<ColumnPos>,
-    /// Positions dropped for the budget since the last [`SummaryStore::take_evicted`].
-    evicted: Vec<ColumnPos>,
+    /// What was dropped for the budget since the last [`SummaryStore::take_evicted`].
+    evicted: Vec<(ColumnPos, Option<ColumnPos>)>,
 }
 
 impl SummaryStore {
@@ -102,7 +102,9 @@ impl SummaryStore {
     /// Stores `summary` unless the stored one is at least as new.
     pub fn admit_versioned(&mut self, pos: ColumnPos, summary: Versioned) -> Admission {
         let stamp = self.stamp();
-        self.admit_stamped(pos, summary, stamp)
+        let admission = self.admit_stamped(pos, summary, stamp);
+        self.evict_to_budget(Some(pos));
+        admission
     }
 
     /// Starts a batch of cached columns, more recent than anything stored.
@@ -113,17 +115,23 @@ impl SummaryStore {
     }
 
     /// Like [`Self::admit_versioned`] for columns read from disk nearest first: later ones of
-    /// a batch are evicted first, so distant terrain never displaces nearer.
+    /// a batch are evicted first, so distant terrain never displaces nearer. A column already
+    /// stored joins the batch too.
     pub(crate) fn admit_cached(&mut self, pos: ColumnPos, summary: Versioned) -> Admission {
         if self.cached_stamps.is_empty() {
             self.begin_cached();
         }
         let stamp = self.cached_stamps.end - 1;
         self.cached_stamps.end = stamp;
-        self.admit_stamped(pos, summary, stamp)
+        let admission = self.admit_stamped(pos, summary, stamp);
+        if admission == Admission::Stale {
+            self.raise(pos, stamp);
+        }
+        self.evict_to_budget(None);
+        admission
     }
 
-    /// Stores `summary` with recency `stamp`, which no other entry may have.
+    /// Stores `summary` with recency `stamp`, which no other entry may have, evicting nothing.
     fn admit_stamped(&mut self, pos: ColumnPos, summary: Versioned, stamp: u64) -> Admission {
         if self
             .version(pos)
@@ -155,7 +163,6 @@ impl SummaryStore {
         if admission != Admission::Unchanged {
             self.changed.insert(pos);
         }
-        self.evict_to_budget();
         admission
     }
 
@@ -231,12 +238,13 @@ impl SummaryStore {
             self.recency.insert(stamp, pos);
             self.pinned_bytes -= bytes;
             self.bytes += bytes;
-            self.evict_to_budget();
+            self.evict_to_budget(None);
         }
     }
 
-    /// Positions dropped to fit the budget since the last call.
-    pub fn take_evicted(&mut self) -> Vec<ColumnPos> {
+    /// Positions dropped to fit the budget since the last call, each with the position whose
+    /// live write displaced it, if one did.
+    pub fn take_evicted(&mut self) -> Vec<(ColumnPos, Option<ColumnPos>)> {
         std::mem::take(&mut self.evicted)
     }
 
@@ -248,7 +256,7 @@ impl SummaryStore {
     /// Changes the byte budget, evicting the least recently used at once if it shrank.
     pub fn set_budget(&mut self, budget_bytes: usize) {
         self.budget_bytes = budget_bytes;
-        self.evict_to_budget();
+        self.evict_to_budget(None);
     }
 
     /// Drops every summary older than `version`, reporting each as changed so its tiles are
@@ -281,12 +289,19 @@ impl SummaryStore {
 
     fn touch(&mut self, pos: ColumnPos) -> Option<()> {
         let stamp = self.stamp();
+        self.raise(pos, stamp)
+    }
+
+    /// Gives a stored summary recency `stamp` unless it is already more recent.
+    fn raise(&mut self, pos: ColumnPos, stamp: u64) -> Option<()> {
         let entry = self.entries.get_mut(&pos)?;
-        if !self.pinned.contains(&pos) {
-            self.recency.remove(&entry.stamp);
-            self.recency.insert(stamp, pos);
+        if stamp > entry.stamp {
+            if !self.pinned.contains(&pos) {
+                self.recency.remove(&entry.stamp);
+                self.recency.insert(stamp, pos);
+            }
+            entry.stamp = stamp;
         }
-        entry.stamp = stamp;
         Some(())
     }
 
@@ -304,14 +319,15 @@ impl SummaryStore {
         self.next_stamp
     }
 
-    fn evict_to_budget(&mut self) {
+    /// Drops the least recently used until the rest fit; `written` is the live write needing room.
+    fn evict_to_budget(&mut self, written: Option<ColumnPos>) {
         while self.bytes > self.budget_bytes {
             let Some((_, pos)) = self.recency.pop_first() else {
                 break;
             };
             if let Some(entry) = self.entries.remove(&pos) {
                 self.bytes -= entry_bytes(&entry.summary);
-                self.evicted.push(pos);
+                self.evicted.push((pos, written));
             }
             self.changed.remove(&pos);
         }
