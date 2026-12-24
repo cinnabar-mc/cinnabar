@@ -447,7 +447,12 @@ fn heads_match_by_pixels_and_model() {
         geometry: Some(model("b")),
         ..skin.clone()
     };
+    let resent = render_api::StandardSkin {
+        geometry: Some(model("a")),
+        ..skin.clone()
+    };
     assert!(same_head(Some(&skin), Some(&caped)));
+    assert!(same_head(Some(&skin), Some(&resent)));
     assert!(!same_head(Some(&skin), Some(&remodelled)));
     assert!(!same_head(Some(&skin), None));
     assert!(same_head(None, None));
