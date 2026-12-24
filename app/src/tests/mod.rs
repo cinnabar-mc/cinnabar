@@ -10,8 +10,8 @@ use bevy::window::WindowCloseRequested;
 use bridge::{bridge_endpoint_exists, session_endpoint_path as bridge_endpoint_path};
 use client_state::PlayerRuntime;
 use meshing::{
-    ChunkBiomeTintIdentity, ChunkMesh, DiagnosticGeometryCount, DiagnosticGeometrySummary,
-    FaceConnectivity, PackedBiomeRecord, PackedModelDrawRef, PackedModelRef, PackedQuadLighting,
+    ChunkMesh, DiagnosticGeometryCount, DiagnosticGeometrySummary, FaceConnectivity,
+    PackedModelDrawRef, PackedModelRef, PackedQuadLighting,
 };
 use protocol::{
     ActorKind, BiomeDefinitionEvent, BiomeDefinitionsEvent, BlockUpdateEvent, LevelChunkEvent,
@@ -77,11 +77,7 @@ use {
     crate::runtime::{
         network::{actor_render_source, update_actor_render_scene},
         shutdown::{exit_on_window_close_requested, fatal_runtime_exit, window_close_exit},
-        telemetry::{
-            CommittedBiomeBlendSnapshot, biome_blend_diagnostic_marker_if_changed,
-            biome_blend_diagnostics_enabled, refresh_diagnostic_attribution,
-            update_visibility_diagnostics,
-        },
+        telemetry::{refresh_diagnostic_attribution, update_visibility_diagnostics},
         world::{apply_committed_control, flush_sub_chunk_requests, startup_biome_tints},
     },
     client_runtime::{

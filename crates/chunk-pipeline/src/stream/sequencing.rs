@@ -37,7 +37,6 @@ impl WorldStream {
         prepared: Vec<PreparedSubChunkMutation>,
         relight: &BTreeSet<SubChunkKey>,
     ) -> bool {
-        self.diagnose_light_mutations(&prepared, relight);
         let mesh_neutral = self.mesh_neutral_mutations(&prepared, relight);
         let mut reach = BTreeMap::<SubChunkKey, (NeighbourReach, Vec<BlockPos>)>::new();
         for mutation in &prepared {

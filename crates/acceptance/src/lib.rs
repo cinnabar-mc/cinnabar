@@ -36,7 +36,6 @@ pub struct AcceptanceRun {
     pub finished: bool,
 }
 
-pub mod audio_wire;
 pub mod committed_control;
 
 mod plugin;

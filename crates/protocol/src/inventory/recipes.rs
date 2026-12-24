@@ -8,7 +8,6 @@ mod grammar;
 mod identity;
 mod item_tags;
 pub(super) mod model;
-mod observation;
 mod reader;
 mod screen;
 mod unlocks;
@@ -24,9 +23,6 @@ pub use model::{
     MAX_INGREDIENTS as MAX_RECIPE_INGREDIENTS, Recipe as RecipeDefinition, RecipeHandle,
     RecipeUpdate,
 };
-pub use observation::{
-    IngredientObservation, MAX_RECIPE_OBSERVATIONS, RecipeObservation, RecipeObservations,
-};
 pub use screen::{
     BrewingItem, BrewingRecipe, MultiRecipe, ScreenIngredient, ScreenRecipe, ScreenRecipeKind,
     ScreenRecipes,
@@ -40,7 +36,7 @@ pub fn decode_recipe_update(body: &[u8]) -> Result<RecipeUpdate, super::Inventor
     decode::decode(body)
 }
 
-/// Whether a registry entry has the plain descriptor admitted by recipe wire observations.
+/// Whether a registry entry has the plain descriptor that recipe matching supports.
 pub fn recipe_binding_supported(entry: &crate::ItemRegistryEntry) -> bool {
     (!entry.component_based || entry.canonical_empty_component_data)
         && entry.identifier.len() <= budget::MAX_STRING_BYTES

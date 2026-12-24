@@ -1,9 +1,9 @@
 //! Optional acceptance resources installed by app composition.
-use crate::{AcceptanceRun, audio_wire::WireEvidence};
+use crate::AcceptanceRun;
 use bevy::prelude::{App, Plugin};
 use std::path::PathBuf;
 
-/// Configures the evidence adapters. Runtime composition supplies their explicit ordering.
+/// Configures a timed run. Runtime composition supplies its explicit ordering.
 pub struct AcceptancePlugin {
     pub seconds: Option<u64>,
     pub metrics_out: Option<PathBuf>,
@@ -17,7 +17,6 @@ impl Plugin for AcceptancePlugin {
             self.seconds,
             self.metrics_out.clone(),
             self.require_transparent_presentation,
-        ))
-        .init_resource::<WireEvidence>();
+        ));
     }
 }

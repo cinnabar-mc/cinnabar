@@ -51,7 +51,6 @@ pub use actor::presentation::{
     ActorDrawFrame, ActorPresentationGate, ActorPresentedFrameAck,
     MAX_ACTOR_PRESENTED_ACKNOWLEDGEMENTS,
 };
-pub use actor::witness::{ActorMainWitness, ActorRuntimeWitness};
 pub use actor::{ActorRenderFrame, ActorRenderInstance, ActorRenderScene, ActorRenderSource};
 pub use aim_assist::{AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture};
 pub use atmosphere::{
@@ -98,10 +97,7 @@ pub use chunk::transparent_witness::{
     TransparentWitnessStageRecord,
 };
 pub use cloud_config::{
-    CloudCalibrationError, CloudCalibrationHarness, CloudCalibrationRecord, CloudCalibrationReport,
-    CloudCoverageSemantics, CloudGeometryDiagnostic, CloudGeometryDiagnosticError,
-    CloudMatchingView, CloudRenderConfig, adjusted_cloud_distance_blocks,
-    adjusted_player_render_distance_blocks,
+    CloudRenderConfig, adjusted_cloud_distance_blocks, adjusted_player_render_distance_blocks,
 };
 pub use cloud_visibility::{CloudDistanceChunks, CloudVisibility};
 pub use dropped_item::{DroppedItemRepublish, DroppedItemScene};

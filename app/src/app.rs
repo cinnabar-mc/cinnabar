@@ -311,8 +311,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     launcher_host::lifecycle::children::install_exit_hooks(|| {
         diagnostics::console::flush_before_exit();
     });
-    UiRuntime::configure_crafting_observation(args.address.as_deref());
-    render_scene::ViewmodelCompletionGate::configure_observation(args.address.as_deref());
     let layout = InstallLayout::discover().context("resolve install and user runtime layout")?;
     let replay_directory = layout.user_data_root.join(crate::replay::DIRECTORY);
     let global_pack_root = layout.global_resource_packs_dir();

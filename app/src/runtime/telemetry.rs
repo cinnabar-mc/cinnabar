@@ -9,10 +9,6 @@ use attribution::DiagnosticAttributionLogState;
 pub(crate) use attribution::refresh_diagnostic_attribution;
 use held_equipment::HeldEquipmentSchedule;
 
-#[cfg(feature = "acceptance")]
-use bevy::prelude::{Transform, With};
-#[cfg(feature = "acceptance")]
-use meshing::biome_lattice::{BIOME_BLEND_RADIUS, BLEND_SAMPLE_COUNT};
 use std::{fmt::Write as _, time::Duration};
 
 use bevy::{
@@ -22,21 +18,15 @@ use bevy::{
     prelude::{Local, Query, Res, ResMut, Time, Vec3},
     time::Real,
 };
-#[cfg(feature = "acceptance")]
-use meshing::{BiomeBlendSample, ChunkBiomeTintIdentity, PackedBiomeRecord};
 use render_scene::{
     ChunkRenderInstance, ChunkRenderQueue, ModelWorkloadMetrics, RuntimeStage,
     RuntimeStageProfiler, TransparentSortMetrics, VisibilityDiagnostics,
     VisibilityDiagnosticsInput,
 };
-#[cfg(feature = "acceptance")]
-use world::SubChunkKey;
 
 mod movement_trace;
 mod visibility_snapshot;
 
-#[cfg(feature = "acceptance")]
-use client_presentation::camera::FlyCamera;
 use diagnostics::metrics::{
     GpuPassMeasurement, ModelWorkloadMetricsSnapshot, PipelineMetricsSnapshot,
     TransparentSortMetricsSnapshot, pair_gpu_pass_sample,
@@ -104,8 +94,6 @@ pub(crate) struct MetricsSamplingState {
     /// Network and stream decode errors already added to the metrics, kept here so the
     /// sampler reads the world without borrowing it mutably.
     reported_decode_errors: u64,
-    #[cfg(feature = "acceptance")]
-    pub(crate) last_biome_blend_identity: Option<CommittedBiomeBlendIdentity>,
 }
 
 /// Build identity recorded alongside runtime measurements.
@@ -115,104 +103,8 @@ pub(crate) struct AcceptanceRuntimeConfig {
 }
 
 #[cfg(feature = "acceptance")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CommittedBiomeBlendIdentity {
-    key: SubChunkKey,
-    generation: u64,
-    tint_identity: ChunkBiomeTintIdentity,
-    record_hash: u64,
-    local: [i32; 3],
-}
-
-#[cfg(feature = "acceptance")]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct CommittedBiomeBlendSnapshot {
-    identity: CommittedBiomeBlendIdentity,
-    samples: [BiomeBlendSample; BLEND_SAMPLE_COUNT],
-}
-
-#[cfg(feature = "acceptance")]
-impl CommittedBiomeBlendSnapshot {
-    pub(crate) fn from_record(
-        key: SubChunkKey,
-        generation: u64,
-        tint_identity: ChunkBiomeTintIdentity,
-        local: [i32; 3],
-        record: &PackedBiomeRecord,
-    ) -> Option<Self> {
-        if local
-            .into_iter()
-            .any(|coordinate| !(0..16).contains(&coordinate))
-        {
-            return None;
-        }
-        Some(Self {
-            identity: CommittedBiomeBlendIdentity {
-                key,
-                generation,
-                tint_identity,
-                record_hash: packed_biome_record_hash(record),
-                local,
-            },
-            samples: record.blend_samples(local)?,
-        })
-    }
-}
-
-#[cfg(feature = "acceptance")]
-pub(crate) fn biome_blend_diagnostics_enabled(acceptance: &AcceptanceRun) -> bool {
-    acceptance.enabled()
-}
-
-#[cfg(feature = "acceptance")]
 pub(crate) fn publication_diagnostics_enabled(acceptance: &AcceptanceRun) -> bool {
     acceptance.enabled() || acceptance.metrics_out.is_some()
-}
-
-#[cfg(feature = "acceptance")]
-pub(crate) fn biome_blend_diagnostic_marker_if_changed(
-    last_emitted: &mut Option<CommittedBiomeBlendIdentity>,
-    snapshot: CommittedBiomeBlendSnapshot,
-) -> Option<String> {
-    if last_emitted.as_ref() == Some(&snapshot.identity) {
-        return None;
-    }
-    *last_emitted = Some(snapshot.identity);
-    let identity = snapshot.identity;
-    let mut marker = format!(
-        "BIOME_BLEND_COMMITTED stage=app_committed key={},{},{},{} generation={} tint_stream={} tint_revision={} record_hash={:016x} local={},{},{} radius={} samples=",
-        identity.key.dimension,
-        identity.key.x,
-        identity.key.y,
-        identity.key.z,
-        identity.generation,
-        identity.tint_identity.stream(),
-        identity.tint_identity.revision(),
-        identity.record_hash,
-        identity.local[0],
-        identity.local[1],
-        identity.local[2],
-        BIOME_BLEND_RADIUS,
-    );
-    for (index, sample) in snapshot.samples.into_iter().enumerate() {
-        if index != 0 {
-            marker.push(';');
-        }
-        write!(marker, "{}:{:.8}", sample.tint_index, sample.weight,)
-            .expect("writing to String cannot fail");
-    }
-    Some(marker)
-}
-
-#[cfg(feature = "acceptance")]
-fn packed_biome_record_hash(record: &PackedBiomeRecord) -> u64 {
-    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    record.words().iter().fold(FNV_OFFSET, |hash, word| {
-        word.to_le_bytes().into_iter().fold(hash, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
-        })
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -459,8 +351,6 @@ pub(crate) fn record_metrics(
     mut render_metrics: TelemetryRenderMetrics,
     visibility_diagnostics: Res<VisibilityDiagnostics>,
     runtime_config: Res<AcceptanceRuntimeConfig>,
-    #[cfg(feature = "acceptance")] chunks: Query<&ChunkRenderInstance>,
-    #[cfg(feature = "acceptance")] camera: Query<&Transform, With<FlyCamera>>,
     mut sampling: Local<MetricsSamplingState>,
 ) {
     let _timer = render_metrics
@@ -536,35 +426,6 @@ pub(crate) fn record_metrics(
     if sampling.visibility_elapsed >= VISIBILITY_DIAGNOSTIC_INTERVAL {
         sampling.visibility_elapsed = Duration::ZERO;
         let snapshot = visibility_snapshot;
-        #[cfg(feature = "acceptance")]
-        if biome_blend_diagnostics_enabled(&acceptance)
-            && let (Some(stream), Ok(camera)) = (client_world.stream(), camera.single())
-            && camera.translation.is_finite()
-        {
-            let key = camera_sub_chunk_key(stream.current_dimension(), camera.translation);
-            let block = camera.translation.floor().as_ivec3();
-            let local = [
-                block.x.rem_euclid(16),
-                block.y.rem_euclid(16),
-                block.z.rem_euclid(16),
-            ];
-            if let Some(instance) = chunks.iter().find(|instance| instance.key() == key)
-                && let Some(snapshot) = CommittedBiomeBlendSnapshot::from_record(
-                    key,
-                    instance.generation(),
-                    instance.tint_identity(),
-                    local,
-                    instance.biome_record(),
-                )
-                && let Some(marker) = biome_blend_diagnostic_marker_if_changed(
-                    &mut sampling.last_biome_blend_identity,
-                    snapshot,
-                )
-            {
-                let mut stdout = diagnostics::console::stdout();
-                write_stdout_marker(&mut stdout, &marker);
-            }
-        }
         if snapshot.frame_generation != 0 {
             let marker = format!(
                 "{VISIBILITY_SNAPSHOT} frame_generation={} camera={} pose_hash={:016x} camera_frustum_hash={:016x} pose_generation={} view_generation={} draw_mode={:?} {} {} {} {} {} {} {} {} {} {} resident_overflowed={} cave_overflowed={} frustum_overflowed={} submitted_overflowed={}",

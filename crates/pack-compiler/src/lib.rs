@@ -22,8 +22,6 @@ pub mod pbr;
 mod ui;
 mod weather_textures;
 
-pub use animation::AnimationInventory;
-
 pub use atmosphere::{
     AtmosphereCompileOptions, compile_atmosphere_assets, compile_atmosphere_assets_with_options,
 };
@@ -39,10 +37,7 @@ pub use audio_pcm::{
     AudioPcmCompileError, AudioPcmCompileReport, CompiledAudioPcmCarrier, compile_audio_pcm_assets,
 };
 pub use biome::compile_biome_assets;
-pub use compiler::{
-    compile_pack, compile_pack_with_biomes, compile_pack_with_material_keys,
-    inspect_animation_inventory,
-};
+pub use compiler::{compile_pack, compile_pack_with_biomes, compile_pack_with_material_keys};
 pub use fadpcm::{DecodedFadpcm, FadpcmDecodeError, decode_fsb5_fadpcm};
 pub use hud::{CompiledHudCarrier, HudCompileError, HudCompileReport, compile_hud_assets};
 pub use hud_extras::compile_hud_extras_to_file;

@@ -270,26 +270,9 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
                   player_runtime: Res<PlayerRuntime>,
                   runtime: Res<UiRuntimeResource>,
                   world: Res<ClientWorld>| {
+                assert!(world.stream().unwrap().authority().actor(1).is_none());
                 assert!(!hand.observe(&player_runtime, &runtime, &world, true, false, [640, 480]));
                 hand.bind_cpu_fallback(&observed_input, empty, None);
-                let (reason, values) = hand.diagnostic_snapshot(
-                    &player_runtime,
-                    &runtime,
-                    &world,
-                    true,
-                    false,
-                    [640, 480],
-                    false,
-                );
-                assert_eq!(reason, 0);
-                assert_eq!(values[4], 0);
-                assert_eq!(values[6], 2);
-                assert_eq!(values[8], i128::from(item));
-                assert_eq!(values[9], 1);
-                assert_eq!(values[14], 2);
-                assert_eq!(values[21], 1);
-                assert_eq!(values[23], 0);
-                assert_eq!(values[24], 0);
             },
         )
         .unwrap();
@@ -298,6 +281,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         app.world().resource::<HandAdapter>().stats.mode,
         Some(render_scene::ViewmodelMode::OpaqueCubeNeutralStaticFallback)
     );
+    assert_eq!(app.world().resource::<HandAdapter>().stats.fallback, None);
     // Exercise the real committed-control reconciliation, not a fabricated
     // actor spawn counter. The free-camera correction branch anchors without
     // requiring loaded collision chunks; cube admission resumes only afterward.
@@ -616,18 +600,6 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
              world: Res<ClientWorld>| {
                 assert!(world.stream().unwrap().authority().actor(1).is_none());
                 assert!(!hand.observe(&player_runtime, &runtime, &world, true, false, [640, 480]));
-                let (reason, values) = hand.diagnostic_snapshot(
-                    &player_runtime,
-                    &runtime,
-                    &world,
-                    true,
-                    false,
-                    [640, 480],
-                    false,
-                );
-                assert_eq!(reason, 3);
-                assert_eq!(values[4], 0);
-                assert_eq!(values[21], 0);
             },
         )
         .unwrap();

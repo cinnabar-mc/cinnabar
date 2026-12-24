@@ -5,11 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
-[features]
-test-support = []
-
 [dependencies]
-client-audio = { path = "../client-audio" }
 bevy.workspace = true
 chunk-pipeline = { path = "../chunk-pipeline" }
 client-world = { path = "../client-world" }
@@ -17,8 +13,6 @@ client-presentation = { path = "../client-presentation" }
 diagnostics = { path = "../diagnostics" }
 protocol = { path = "../protocol" }
 render-scene = { path = "../render-scene" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 world = { path = "../world" }
 
 [lints]

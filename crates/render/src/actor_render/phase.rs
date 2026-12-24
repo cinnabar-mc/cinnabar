@@ -1,5 +1,5 @@
 use super::*;
-use render_scene::{ActorDrawFrame, ActorRuntimeWitness};
+use render_scene::ActorDrawFrame;
 
 /// Camera identity and settings used to select actor render phases.
 type ActorQueueView = (
@@ -22,7 +22,6 @@ pub(super) struct QueueActorParams<'w, 's> {
     transparent_functions: Res<'w, DrawFunctions<Transparent3d>>,
     views: Query<'w, 's, ActorQueueView>,
     draw_tracker: Res<'w, ActorDrawTracker>,
-    witness: Res<'w, ActorRuntimeWitness>,
 }
 
 /// Phase distance of closing masks: before every drawn distance, so water and other transparency
@@ -52,14 +51,7 @@ pub(super) fn queue_actors(
         .gpu
         .executed_instances
         .store(0, std::sync::atomic::Ordering::Relaxed);
-    let view_count = params.views.iter().count();
     if params.gpu.instance_count == 0 {
-        params.witness.observe_queue(ActorQueueWitness {
-            prepared_instances: params.gpu.instance_count,
-            bind_group: params.gpu.bind_group.is_some(),
-            view_count,
-            queued: false,
-        });
         return;
     }
     let draw_function = params.draw_functions.read().id::<DrawActorCommands>();
@@ -179,12 +171,6 @@ pub(super) fn queue_actors(
             &params.gpu.spans,
         );
     }
-    params.witness.observe_queue(ActorQueueWitness {
-        prepared_instances: params.gpu.instance_count,
-        bind_group: params.gpu.bind_group.is_some(),
-        view_count,
-        queued,
-    });
 }
 
 pub(super) type DrawActorCommands = crate::gpu_timing::GpuDrawSpan<
@@ -317,7 +303,6 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
     type Param = (
         SRes<ActorGpu>,
         SRes<ActorDrawTracker>,
-        SRes<ActorRuntimeWitness>,
         SRes<ActorPipeline>,
         SRes<PipelineCache>,
         crate::shaderpack::native_actors::NativeActorCoverage<'static>,
@@ -339,7 +324,7 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
         params: SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let (gpu, tracker, witness, pipeline, cache, coverage) = params;
+        let (gpu, tracker, pipeline, cache, coverage) = params;
         let gpu = gpu.into_inner();
         if gpu.instance_count == 0 {
             return RenderCommandResult::Skip;
@@ -425,14 +410,8 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             tracker.record_batch(&batch, view.0.to_bits(), &spans);
             spans.record_usage();
         }
-        witness.into_inner().observe_draw(ActorDrawWitness {
-            executed: executed_instances != 0,
-            instances: gpu
-                .executed_instances
-                .fetch_add(executed_instances, std::sync::atomic::Ordering::Relaxed)
-                + executed_instances,
-            maximum_vertices: gpu.maximum_vertex_count,
-        });
+        gpu.executed_instances
+            .fetch_add(executed_instances, std::sync::atomic::Ordering::Relaxed);
         RenderCommandResult::Success
     }
 }

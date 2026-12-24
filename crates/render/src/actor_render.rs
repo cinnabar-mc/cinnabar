@@ -72,7 +72,7 @@ use render_model::ActorRigVertex;
 use {
     crate::actor::gpu::{ActorDrawBatch, ActorDrawTracker},
     render_model::ActorGpuInstance,
-    render_scene::{ActorPresentationGate, ActorRenderFrame, ActorRuntimeWitness},
+    render_scene::{ActorPresentationGate, ActorRenderFrame},
 };
 
 const ACTOR_SHADER_HANDLE: Handle<Shader> = uuid_handle!("09d34708-6fd4-4c65-b27e-ce22f172cc73");
@@ -119,8 +119,7 @@ struct ActorRenderInstalled;
 fn install_actor_render(app: &mut App) {
     app.init_resource::<ActorRenderFrame>()
         .init_resource::<ActorPresentationGate>()
-        .init_resource::<render_scene::ActorPipelineReadiness>()
-        .init_resource::<ActorRuntimeWitness>();
+        .init_resource::<render_scene::ActorPipelineReadiness>();
     crate::lighting::install(app);
     crate::upload_staging::install(app);
     let Some(render_app) = app.get_sub_app(RenderApp) else {
@@ -133,7 +132,6 @@ fn install_actor_render(app: &mut App) {
         return;
     }
     let presentation_gate = app.world().resource::<ActorPresentationGate>().clone();
-    let runtime_witness = app.world().resource::<ActorRuntimeWitness>().clone();
     let pipeline_readiness = app
         .world()
         .resource::<render_scene::ActorPipelineReadiness>()
@@ -157,7 +155,6 @@ fn install_actor_render(app: &mut App) {
     app.sub_app_mut(RenderApp)
         .insert_resource(ActorRenderInstalled)
         .insert_resource(presentation_gate)
-        .insert_resource(runtime_witness)
         .insert_resource(pipeline_readiness)
         .init_gpu_resource::<ActorPipeline>()
         .init_resource::<ActorDrawTracker>()
@@ -216,7 +213,6 @@ pub(crate) struct ActorGpu {
     geometry_vertices: crate::actor::gpu::SegmentedVertexBuffer,
     geometry_spans: crate::actor::gpu::SpanBuffer,
     instance_count: u32,
-    maximum_vertex_count: u32,
     skins: GpuSkinArrays,
     sampler: Sampler,
     glint_sampler: Sampler,
@@ -323,7 +319,6 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         geometry_vertices: default(),
         geometry_spans: default(),
         instance_count: 0,
-        maximum_vertex_count: 0,
         skins: GpuSkinArrays::new(render_device)?,
         glint_sampler: gpu_allocation::checked(render_device, "actor glint sampler", 0, || {
             render_device.create_sampler(&SamplerDescriptor {
@@ -351,7 +346,6 @@ fn prepare_actor_resources(
     frame: Res<ActorRenderFrame>,
     uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<ActorGpu>,
-    witness: Res<ActorRuntimeWitness>,
     gate: Res<ActorPresentationGate>,
     tracker: Res<ActorDrawTracker>,
     raw_views: Option<Res<crate::actor::gpu::ArtworkRawViews>>,
@@ -456,7 +450,6 @@ fn prepare_actor_resources(
                 })
             })
             .flatten();
-        structurally_valid &= prepared.is_some();
         if let Some(prepared) = prepared {
             #[cfg(feature = "tracy")]
             let _span = bevy::log::info_span!(
@@ -514,7 +507,6 @@ fn prepare_actor_resources(
             #[cfg(feature = "tracy")]
             drop(_span);
             gpu.instance_count = rig.instances.len() as u32;
-            gpu.maximum_vertex_count = rig.maximum_vertex_count;
             draw_spans(
                 &mut gpu.spans,
                 &frame.instance_pages,
@@ -562,7 +554,6 @@ fn prepare_actor_resources(
         } else {
             gpu.bones.clear();
             gpu.instance_count = 0;
-            gpu.maximum_vertex_count = 0;
             gpu.manifest = std::sync::Arc::from([]);
             gpu.spans.clear();
             gpu.mask_spans.clear();
@@ -584,15 +575,6 @@ fn prepare_actor_resources(
             gpu.instance_count = 0;
             gpu.skin_revision = frame.skin_revision;
             gpu.artwork.player_bind_group = None;
-            witness.observe_prepare(ActorPrepareWitness {
-                input_instances: rig.instances.len(),
-                input_manifest: rig.manifest.len(),
-                skin_bytes: frame.skin_bytes(),
-                skin_plan: false,
-                valid: structurally_valid,
-                prepared_instances: gpu.instance_count,
-                maximum_vertices: gpu.maximum_vertex_count,
-            });
             return;
         }
         let views_changed = gpu
@@ -609,62 +591,25 @@ fn prepare_actor_resources(
         }
         gpu.skin_revision = frame.skin_revision;
     }
-    witness.observe_prepare(ActorPrepareWitness {
-        input_instances: rig.instances.len(),
-        input_manifest: rig.manifest.len(),
-        skin_bytes: frame.skin_bytes(),
-        skin_plan: skins_resident,
-        valid: structurally_valid,
-        prepared_instances: gpu.instance_count,
-        maximum_vertices: gpu.maximum_vertex_count,
-    });
 }
 
 fn submit_actor_presented_frame(
     completion: crate::device_poll::FrameCompletion,
     tracker: Res<ActorDrawTracker>,
     gate: Res<ActorPresentationGate>,
-    witness: Res<ActorRuntimeWitness>,
 ) {
-    let Some(draw) = tracker.take_drawn() else {
-        witness.observe_submit(ActorSubmitWitness {
-            drawn_frame: false,
-            exact: false,
-            reserved: false,
-            acknowledged: false,
-        });
+    let Some(token) = tracker
+        .take_drawn()
+        .and_then(|draw| gate.try_reserve_callback(draw))
+    else {
         return;
     };
-    let exact = draw.is_exact();
-    let Some(token) = gate.try_reserve_callback(draw) else {
-        witness.observe_submit(ActorSubmitWitness {
-            drawn_frame: true,
-            exact,
-            reserved: false,
-            acknowledged: false,
-        });
-        return;
-    };
-    witness.observe_submit(ActorSubmitWitness {
-        drawn_frame: true,
-        exact,
-        reserved: true,
-        acknowledged: false,
-    });
     let present_returned_at = web_time::Instant::now();
     let callback_gate = gate.clone();
-    let callback_witness = witness.clone();
     completion.on_frame_complete(move || {
         #[cfg(feature = "tracy")]
         let _span = bevy::log::info_span!("actor.completion_callback").entered();
-        let acknowledged =
-            callback_gate.publish_reserved(token, present_returned_at, web_time::Instant::now());
-        callback_witness.observe_submit(ActorSubmitWitness {
-            drawn_frame: true,
-            exact: true,
-            reserved: true,
-            acknowledged,
-        });
+        callback_gate.publish_reserved(token, present_returned_at, web_time::Instant::now());
     });
 }
 

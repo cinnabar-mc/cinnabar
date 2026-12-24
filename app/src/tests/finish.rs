@@ -474,43 +474,6 @@ fn camera_sub_chunk_key_uses_floor_and_euclidean_chunks() {
     );
 }
 
-#[test]
-fn biome_blend_marker_is_acceptance_only_render_committed_and_deduplicated() {
-    let disabled = AcceptanceRun::new(None, None, false);
-    let enabled = AcceptanceRun::new(Some(60), None, false);
-    assert!(!biome_blend_diagnostics_enabled(&disabled));
-    assert!(biome_blend_diagnostics_enabled(&enabled));
-
-    let key = SubChunkKey::new(0, 4, -4, 9);
-    let tint_identity = ChunkBiomeTintIdentity::new(7, 11);
-    let record = PackedBiomeRecord::fallback();
-    let snapshot =
-        CommittedBiomeBlendSnapshot::from_record(key, 17, tint_identity, [15, 0, 15], &record)
-            .unwrap();
-    let mut last_emitted = None;
-    let marker = biome_blend_diagnostic_marker_if_changed(&mut last_emitted, snapshot)
-        .expect("first committed identity emits");
-    assert!(marker.starts_with(
-        "BIOME_BLEND_COMMITTED stage=app_committed key=0,4,-4,9 generation=17 tint_stream=7 tint_revision=11 record_hash="
-    ));
-    assert!(marker.contains(&format!(
-        " local=15,0,15 radius={} samples=",
-        meshing::biome_lattice::BIOME_BLEND_RADIUS
-    )));
-    assert!(marker.contains("samples=0:1.00000000;0:0.00000000"));
-    assert!(biome_blend_diagnostic_marker_if_changed(&mut last_emitted, snapshot).is_none());
-
-    let moved =
-        CommittedBiomeBlendSnapshot::from_record(key, 17, tint_identity, [14, 0, 15], &record)
-            .unwrap();
-    assert!(biome_blend_diagnostic_marker_if_changed(&mut last_emitted, moved).is_some());
-
-    let replaced =
-        CommittedBiomeBlendSnapshot::from_record(key, 18, tint_identity, [14, 0, 15], &record)
-            .unwrap();
-    assert!(biome_blend_diagnostic_marker_if_changed(&mut last_emitted, replaced).is_some());
-}
-
 include!("finish/camera_mapping.rs");
 include!("finish/completion.rs");
 mod sub_chunk_batching;

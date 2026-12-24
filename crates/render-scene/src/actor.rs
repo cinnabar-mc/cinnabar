@@ -20,12 +20,6 @@ use render_model::{
 pub mod pipeline_readiness;
 pub use pipeline_readiness::ActorPipelineReadiness;
 
-#[path = "actor/witness.rs"]
-pub mod witness;
-
-pub use witness::{ActorDrawWitness, ActorPrepareWitness, ActorQueueWitness, ActorSubmitWitness};
-pub use witness::{ActorMainWitness, ActorRuntimeWitness};
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActorRenderSource {
     pub runtime_id: u64,
