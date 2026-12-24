@@ -62,7 +62,7 @@ coordinates work that crosses these owners.
 | `crates/client-audio` | `client-audio` | Sound admission, playback and local audio cues; install its audio plugin. | `assets` supplies sound data; interaction and session adapters publish observations. |
 | `crates/client-packs` | `client-packs` | One session's compiled resource packs: icons, glyphs, UI, environment, block registries and kept stacks, for joins and live reloads; use `prepare_join`, `prepare_diffed_application` and the carrier installers. | `block-overlay` and `pack-runtime` compile blocks and entities; `cinnabar` schedules reloads and publishes the result; `client-runtime` queues the browser's pack jobs. |
 | `crates/client-extensions` | `client-extensions` | Local mod and server Experience adapters, including consent input; install its extension plugin. | `mod-host` executes guests; `server-experience` negotiates them; `mod-ui` draws their surfaces. |
-| `crates/render-mode` | `render-mode` | Native render-mode setting, per-camera opt-ins, shader-pack library and options host, and authored Enhanced map loading; install `RenderModePlugin` and supply `AuthoredTextureLoading`. | `render` draws the modes; `shaderpack` loads packs; `client-shell` owns the menu requests; `cinnabar` publishes shader-pack frame inputs. |
+| `crates/render-mode` | `render-mode` | Native render-mode setting, the per-camera shader-pack opt-in, and the shader-pack library and options host; install `RenderModePlugin`. | `render` draws the modes; `shaderpack` loads packs; `client-shell` owns the menu requests; `cinnabar` publishes shader-pack frame inputs. |
 
 ### Game state and input
 

@@ -8,7 +8,7 @@ use launcher::install_layout::InstallLayout;
 use render_scene::shaderpack::ShaderPackRequest;
 use ui::RenderMode;
 
-use super::{MenuRuntime, RenderModeConfig, RuntimeSettings, compiled_render_mode};
+use super::{MenuRuntime, RenderModeConfig, RuntimeSettings};
 
 pub(super) mod import;
 pub(super) mod reload;
@@ -44,7 +44,7 @@ pub(super) fn configure(app: &mut App) {
                 )
                     .chain()
                     .after(super::apply_menu_render_mode)
-                    .before(super::authored_textures::update_authored_textures),
+                    .before(super::cameras::apply_render_mode_to_cameras),
                 super::shader_options::drive_shader_options.after(super::apply_menu_render_mode),
             )
                 .in_set(ShaderPackUiSystems),
@@ -146,7 +146,7 @@ pub(super) fn selected_pack(
     config: &RenderModeConfig,
     video: &ui::VideoSettings,
 ) -> Option<SelectedPack> {
-    if compiled_render_mode(video.render_mode) != RenderMode::ShaderPack {
+    if video.render_mode != RenderMode::ShaderPack {
         return None;
     }
     if let Some(path) = &config.cli_shader_pack {

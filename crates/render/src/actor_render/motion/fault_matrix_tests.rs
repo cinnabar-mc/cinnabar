@@ -51,7 +51,7 @@ fn draw_motion(
     };
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         pipeline
-            .prewarm(world.resource::<PipelineCache>(), msaa, false, false)
+            .prewarm(world.resource::<PipelineCache>(), msaa, false)
             .unwrap();
     });
     let pipeline = world.resource::<ActorPipeline>();
@@ -61,7 +61,6 @@ fn draw_motion(
             .draw_variant(
                 msaa,
                 false,
-                false,
                 material,
                 assets::entity::material::UNAUTHORED_RENDER_STATE,
             )
@@ -70,7 +69,6 @@ fn draw_motion(
             .motion_variant(ActorPipelineKey {
                 msaa,
                 hdr: false,
-                enhanced: false,
                 material,
                 raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
             })

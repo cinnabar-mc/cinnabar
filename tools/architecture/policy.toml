@@ -588,11 +588,11 @@ forbidden_dependencies = ["asset-compiler"]
 # Also reject game-state edges hidden behind another local crate or test dependency.
 forbidden_transitive_dependencies = ["client-world", "chunk-pipeline", "protocol"]
 
-# The native render-mode setting, shader-pack host and authored Enhanced maps; only the client composes it.
+# The native render-mode setting and shader-pack host; only the client composes it.
 [[crates]]
 name = "render-mode"
 path = "crates/render-mode"
-allowed_dependencies = ["assets", "client-presentation", "client-shell", "client-state", "client-ui", "launcher", "launcher-host", "pack-compiler", "player-state", "render", "render-model", "render-scene", "shaderpack", "test-alloc", "test-time", "ui"]
+allowed_dependencies = ["client-presentation", "client-shell", "client-state", "client-ui", "launcher", "launcher-host", "player-state", "render", "render-scene", "shaderpack", "test-alloc", "test-time", "ui"]
 forbidden_dependencies = ["asset-compiler"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "client-runtime", "client-interaction", "client-extensions", "client-audio"]
 

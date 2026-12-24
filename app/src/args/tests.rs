@@ -177,11 +177,11 @@ fn render_mode_is_an_optional_validated_session_override() {
     };
     assert_eq!(args.render_mode, None);
     let ParseOutcome::Run(args) =
-        ClientArgs::parse_from(["client", "--render-mode", "Enhanced"]).unwrap()
+        ClientArgs::parse_from(["client", "--render-mode", "Vanilla"]).unwrap()
     else {
         panic!("expected run");
     };
-    assert_eq!(args.render_mode, Some(ui::RenderMode::Enhanced));
+    assert_eq!(args.render_mode, Some(ui::RenderMode::Vanilla));
     assert_eq!(
         ClientArgs::parse_from(["client", "--render-mode", "ultra"]),
         Err(ArgsError::InvalidRenderMode("ultra".to_owned()))
@@ -219,9 +219,9 @@ fn shader_pack_is_a_validated_session_override_of_the_shaderpack_mode() {
             "--shader-pack",
             "Dusk",
             "--render-mode",
-            "enhanced"
+            "vanilla"
         ]),
-        Err(ArgsError::ConflictingShaderPackRenderMode("enhanced"))
+        Err(ArgsError::ConflictingShaderPackRenderMode("vanilla"))
     );
     assert_eq!(
         ClientArgs::parse_from(["client", "--shader-pack", ""]),
