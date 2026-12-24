@@ -53,6 +53,14 @@ class GuardrailTests(unittest.TestCase):
                             for path in (WORKFLOW, CACHE_WORKFLOW))
         self.assertEqual(warmed, used)
 
+    def test_pull_requests_restore_the_counts_main_saves(self):
+        """A different key or path would silently measure the merge base again."""
+        restore, save = (step("perf-budgets", f"actions/cache/{phase}@") for phase in ("restore", "save"))
+        path, key = (re.compile(rf"^          {name}: (.+)$", re.MULTILINE) for name in ("path", "key"))
+        self.assertEqual(path.findall(restore), path.findall(save))
+        self.assertEqual(key.findall(restore), ["perf-counts-v1-${{ steps.base.outputs.sha }}"])
+        self.assertEqual(key.findall(save), ["perf-counts-v1-${{ github.sha }}"])
+
     def test_fixtures_are_required_only_where_they_are_built(self):
         """Requiring fixtures a job lacks would fail tests that should skip."""
         self.assertEqual(WORKFLOW.read_text().count("CINNABAR_REQUIRE_FIXTURES:"), 1)

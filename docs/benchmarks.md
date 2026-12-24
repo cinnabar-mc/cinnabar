@@ -13,8 +13,8 @@ Wall-clock time never gates a pull request: shared runners vary too much.
 A test whose name starts with `instruction_budget_` warms its scenario, then wraps the steady work
 in `test_instructions::count`. It can also report exact work, such as allocations or HUD builds,
 with `test_instructions::record`. CI's `Performance budgets` job builds only the budgeted crates in
-the release-like `perf` profile, measures the pull request and its merge base on the same runner,
-and applies these limits:
+the release-like `perf` profile, measures the pull request, takes its merge base's counts from
+`main`'s own run or else measures them too, and applies these limits:
 
 - Instructions may not grow more than 1% over the merge base.
 - Instructions may not grow more than 3% over the recorded budget, which bounds drift across merges.

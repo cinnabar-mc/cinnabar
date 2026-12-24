@@ -557,10 +557,24 @@ jobs:
         run: |
           cargo build -p devtool --locked
           cp target/debug/devtool "$RUNNER_TEMP/devtool"
-      # The same runner and tools count both sides. Without base counts, only the committed
-      # budgets apply, so a base that fails to build cannot block the change.
-      - name: Measure the merge base
+      # Counts don't depend on the runner's CPU, and devtool refuses ones from other tools, so
+      # those main's own run saved for the base spare building it here.
+      - name: Find the merge base
+        id: base
         if: github.event_name == 'pull_request'
+        run: echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+      - name: Restore the merge base's counts
+        id: base-counts
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/cache/restore@v5
+        with:
+          key: perf-counts-v1-${{ steps.base.outputs.sha }}
+          path: ${{ runner.temp }}/perf-base/counts.json
+      # Without base counts, only the committed budgets apply, so a base that fails to build cannot
+      # block the change.
+      - name: Measure the merge base
+        if: github.event_name == 'pull_request' && steps.base-counts.outputs.cache-hit != 'true'
         continue-on-error: true
         timeout-minutes: 10
         run: |
@@ -585,6 +599,20 @@ jobs:
             args+=(--accepted-in "$RUNNER_TEMP/description.md")
           fi
           "$RUNNER_TEMP/devtool" instruction-budgets "${args[@]}"
+      # The counts are written before the check, so a run over budget still has them.
+      - name: Collect main's counts for pull requests
+        id: main-counts
+        if: ${{ !cancelled() && steps.budgets.outcome != 'skipped' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/perf-base"
+          cp "$RUNNER_TEMP/perf-budgets/counts.json" "$RUNNER_TEMP/perf-base/counts.json"
+      - name: Save main's counts for pull requests
+        if: ${{ !cancelled() && steps.main-counts.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          key: perf-counts-v1-${{ github.sha }}
+          path: ${{ runner.temp }}/perf-base/counts.json
       - name: Upload counts and Callgrind profiles
         if: ${{ !cancelled() && steps.budgets.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
