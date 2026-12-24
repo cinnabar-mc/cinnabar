@@ -90,12 +90,11 @@ pub(super) fn queue_actor_particles(
                 entered_tick: state.entered_tick,
                 effect_index: index as u16,
             };
-            if system.actor_emitters.admit(key) {
-                if let Some(request) =
+            if system.actor_emitters.admit(key)
+                && let Some(request) =
                     spawn_request(frame, system, actor, &effect, state.entered_tick)
-                {
-                    queue.push(ActorParticleCommand::Start(key, Box::new(request)));
-                }
+            {
+                queue.push(ActorParticleCommand::Start(key, Box::new(request)));
             }
         }
     }
