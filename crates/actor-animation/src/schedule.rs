@@ -15,7 +15,6 @@ enum Step {
     /// Motion only; no pose this tick.
     Hold,
     GeometryOnly,
-    Culled,
     Evaluate {
         pack: bool,
     },
@@ -40,6 +39,27 @@ struct Evaluation {
     used: usize,
 }
 
+/// Buffers a tick fills, kept empty between ticks so a steady crowd does not regrow them.
+#[derive(Default)]
+struct TickScratch {
+    ordered: Vec<(ActorLifetimeId, &'static mut ActorRigState)>,
+    jobs: Vec<TickJob<'static>>,
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<TickScratch> = std::cell::RefCell::default();
+}
+
+/// Empties `buffer` for another tick's borrows. Collecting into the same layout reuses its
+/// allocation.
+fn recycle<S, T>(mut buffer: Vec<S>) -> Vec<T> {
+    buffer.clear();
+    buffer
+        .into_iter()
+        .map(|_| -> T { unreachable!("the buffer was cleared") })
+        .collect()
+}
+
 /// Catalogs a tick evaluates against.
 #[derive(Clone, Copy)]
 struct Catalogs<'a> {
@@ -58,21 +78,58 @@ impl ActorAnimationStore {
         exempt: Option<u64>,
         admit: impl Fn(&A) -> bool,
     ) -> bool {
-        self.rigs.iter().any(|(lifetime, state)| {
-            actors.get(&lifetime.runtime_id).is_some_and(|actor| {
-                admit(actor)
-                    && initially_admitted(
-                        state,
-                        actor,
-                        view,
-                        exempt,
-                        self.assets.as_deref(),
-                        self.pack.as_ref(),
-                    )
+        // Almost every rig is initialized, so that is settled before looking up its actor.
+        self.rigs
+            .iter()
+            .filter(|(_, state)| !state.initialized)
+            .any(|(lifetime, state)| {
+                actors.get(&lifetime.runtime_id).is_some_and(|actor| {
+                    admit(actor)
+                        && initially_admitted(
+                            state,
+                            actor,
+                            view,
+                            exempt,
+                            self.assets.as_deref(),
+                            self.pack.as_ref(),
+                        )
+                })
             })
-        })
     }
 
+    /// [`Self::advance_tick`] with each context built in two parts, so a rig outside the view
+    /// pays only for the first. `motion` returns a context holding the facts motion, seeding and
+    /// culling read, the skin model inputs, and lookups `complete` reuses to fill in the rest.
+    pub fn advance_tick_in_parts<'a, A: AnimatedActor, S>(
+        &mut self,
+        actors: &HashMap<u64, A>,
+        view: Option<&ActorAnimationView>,
+        exempt: Option<u64>,
+        evaluate: bool,
+        reset_motion_history: bool,
+        motion: impl Fn(
+            &A,
+        ) -> (
+            ActorTickContext,
+            Option<&'a Arc<render_api::SkinGeometrySource>>,
+            S,
+        ),
+        complete: impl Fn(&A, ActorTickContext, S) -> ActorTickContext,
+    ) {
+        self.evaluate_in_parts(
+            actors,
+            view,
+            exempt,
+            PoseStep::Tick {
+                evaluate,
+                reset_motion_history,
+            },
+            motion,
+            complete,
+        );
+    }
+
+    /// Evaluates a step whose contexts are built whole.
     pub(super) fn evaluate_tick<A: AnimatedActor>(
         &mut self,
         actors: &HashMap<u64, A>,
@@ -80,6 +137,31 @@ impl ActorAnimationStore {
         exempt: Option<u64>,
         step: PoseStep,
         context: impl Fn(&A) -> ActorTickContext,
+    ) {
+        self.evaluate_in_parts(
+            actors,
+            view,
+            exempt,
+            step,
+            |actor| (context(actor), None, ()),
+            |_, context, ()| context,
+        );
+    }
+
+    fn evaluate_in_parts<'a, A: AnimatedActor, S>(
+        &mut self,
+        actors: &HashMap<u64, A>,
+        view: Option<&ActorAnimationView>,
+        exempt: Option<u64>,
+        step: PoseStep,
+        motion: impl Fn(
+            &A,
+        ) -> (
+            ActorTickContext,
+            Option<&'a Arc<render_api::SkinGeometrySource>>,
+            S,
+        ),
+        complete: impl Fn(&A, ActorTickContext, S) -> ActorTickContext,
     ) {
         let (evaluate, reset_motion_history, refresh_view, initialize_new, refresh_local) =
             match step {
@@ -114,10 +196,13 @@ impl ActorAnimationStore {
             ..
         } = self;
         let completed_tick = *completed_tick;
-        let mut ordered: Vec<(ActorLifetimeId, &mut ActorRigState)> = if refresh_view {
+        let scratch = SCRATCH.take();
+        let mut ordered: Vec<(ActorLifetimeId, &mut ActorRigState)> = scratch.ordered;
+        let mut jobs: Vec<TickJob<'_>> = scratch.jobs;
+        if refresh_view {
             let local = refresh_local.and_then(|id| runtime_to_lifetime.get(&id).copied());
             // Only the admitted rigs change, so only they take a new presentation revision.
-            rigs.iter_mut_where(|lifetime, state| {
+            let admitted = rigs.iter_mut_where(|lifetime, state| {
                 Some(*lifetime) == local
                     || (initialize_new
                         && actors.get(&lifetime.runtime_id).is_some_and(|actor| {
@@ -130,14 +215,11 @@ impl ActorAnimationStore {
                                 pack.as_ref(),
                             )
                         }))
-            })
-            .map(|(lifetime, state)| (*lifetime, state))
-            .collect()
+            });
+            ordered.extend(admitted.map(|(lifetime, state)| (*lifetime, state)));
         } else {
-            rigs.iter_mut()
-                .map(|(lifetime, state)| (*lifetime, state))
-                .collect()
-        };
+            ordered.extend(rigs.iter_mut().map(|(lifetime, state)| (*lifetime, state)));
+        }
         // A requested local draw refresh keeps its budget priority over new rigs.
         if refresh_view
             && let Some(index) = ordered
@@ -151,8 +233,7 @@ impl ActorAnimationStore {
             let first = ordered.partition_point(|(lifetime, _)| *lifetime < start);
             ordered.rotate_left(first);
         }
-        let mut jobs = Vec::with_capacity(ordered.len());
-        for (lifetime, state) in ordered {
+        for (lifetime, state) in ordered.drain(..) {
             let Some(owned) = actors.get(&lifetime.runtime_id) else {
                 continue;
             };
@@ -183,10 +264,14 @@ impl ActorAnimationStore {
                     state.rest_completed_tick = 0;
                 }
             }
-            let context = context(owned);
+            let (context, skin_geometry, found) = motion(owned);
             let initial = !state.initialized;
             if (reset_motion_history || initial)
-                && skin::sync_skin(state, context.skin_geometry.as_ref(), skin_preparation)
+                && skin::sync_skin(
+                    state,
+                    skin_geometry.or(context.skin_geometry.as_ref()),
+                    skin_preparation,
+                )
             {
                 stats.invalid_skin_geometries = stats.invalid_skin_geometries.saturating_add(1);
             }
@@ -214,7 +299,11 @@ impl ActorAnimationStore {
                 };
                 match catalog {
                     None => Step::Hold,
-                    Some(catalog) if culled(view, exempt, state, actor, catalog) => Step::Culled,
+                    // Nothing below reads a culled rig, so it settles without a full context.
+                    Some(catalog) if culled(view, exempt, state, actor, catalog) => {
+                        hold_culled(state, &context, !refresh_view, completed_tick);
+                        continue;
+                    }
                     Some(_) => Step::Evaluate { pack: state.pack },
                 }
             };
@@ -222,7 +311,7 @@ impl ActorAnimationStore {
                 lifetime,
                 state,
                 actor,
-                context,
+                context: complete(owned, context, found),
                 view_changed,
                 refresh_view: refresh_view && !initial,
                 step,
@@ -296,6 +385,10 @@ impl ActorAnimationStore {
         if evaluate && !refresh_view {
             *first_starved = starved;
         }
+        SCRATCH.set(TickScratch {
+            ordered: recycle(ordered),
+            jobs: recycle(jobs),
+        });
     }
 
     #[cfg(not(any(test, feature = "test-support")))]
@@ -725,6 +818,24 @@ fn hold_pose_history(state: &mut ActorRigState) {
     }
 }
 
+/// Holds the pose of a rig outside the view. View facts its draws may still read stay live;
+/// the actor's own item facts hold with the pose until the rig animates again.
+fn hold_culled(
+    state: &mut ActorRigState,
+    context: &ActorTickContext,
+    advance_history: bool,
+    tick: u64,
+) {
+    state.query_context.combat_visuals = context.combat_visuals;
+    state.query_context.camera_rotation = context.camera_rotation;
+    state.query_context.camera_position = context.camera_position;
+    state.culled = true;
+    if advance_history {
+        hold_pose_history(state);
+    }
+    state.completed_tick = tick;
+}
+
 impl Ledger<'_> {
     fn take_reset_generation(&mut self) -> u64 {
         let generation = *self.next_reset_generation;
@@ -755,13 +866,6 @@ impl Ledger<'_> {
                     state.reset_pending = false;
                     state.reset_generation = self.take_reset_generation();
                     state.animation_epoch = self.tick;
-                }
-                state.completed_tick = self.tick;
-            }
-            Step::Culled => {
-                state.culled = true;
-                if self.advance_history {
-                    hold_pose_history(state);
                 }
                 state.completed_tick = self.tick;
             }
