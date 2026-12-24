@@ -25,7 +25,7 @@ def api(path):
 
 
 def warmed(jobs):
-    """Whether a run finished its build and saved both caches, whatever its tests did afterwards."""
+    """Whether a run finished its build and saved both caches, whatever else failed."""
     done = {step["name"] for job in jobs for step in job.get("steps") or []
             if step["conclusion"] == "success"}
     return WARM_STEPS <= done
