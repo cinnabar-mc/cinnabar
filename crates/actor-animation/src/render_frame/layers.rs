@@ -179,7 +179,7 @@ impl ActorAnimationStore {
             life_tick: self.completed_tick.saturating_sub(state.lifetime_epoch),
             finished: (false, false),
             state_time: 0.0,
-            rest_pivots: Some(&state.rest_pivots),
+            rest_pivots: Some(&state.layer_models.rest_pivots),
             bones: state.posed_bones(),
             bone_names: state.posed_bone_names(),
             camera_read: Some(&camera_read),
@@ -514,7 +514,7 @@ impl ActorAnimationStore {
             binding: state.rig_binding,
             geometry,
             bone_names: state.posed_bone_names(),
-            skeletons: &state.layer_skeletons,
+            skeletons: &state.layer_models.skeletons,
         };
         let Ok(rendered) = render::evaluate_render_cached(
             &evaluator,
@@ -619,14 +619,15 @@ impl ActorAnimationStore {
                         let Ok(mut local) = render::sample_layer_local(
                             layer_evaluator,
                             layer_variables,
-                            &state.layer_skeletons,
+                            &state.layer_models.skeletons,
                             clips,
                             geometry,
                             &mut budget,
                         ) else {
                             return Some(fallback());
                         };
-                        let Some(Some(skeleton)) = state.layer_skeletons.get(&geometry) else {
+                        let Some(Some(skeleton)) = state.layer_models.skeletons.get(&geometry)
+                        else {
                             return Some(fallback());
                         };
                         let sampled_mask = (sampled_clips.is_some() || layer_endpoints.is_some())
@@ -648,7 +649,7 @@ impl ActorAnimationStore {
                             let Ok(sampled_previous) = render::sample_layer_local(
                                 previous.0,
                                 &mut *previous.1,
-                                &state.layer_skeletons,
+                                &state.layer_models.skeletons,
                                 previous_clips,
                                 geometry,
                                 &mut budget,

@@ -97,6 +97,9 @@ fn a_controllers_own_model_sets_the_players_rest_pivots() {
     store.insert(1, 0, &actor);
     let state = store.rigs.values().next().unwrap();
     let name = state.posed_bone_names()[0].clone();
-    assert_eq!(state.rest_pivots.pivot(&name).unwrap()[1], 13.0);
+    assert_eq!(
+        state.layer_models.rest_pivots.pivot(&name).unwrap()[1],
+        13.0
+    );
     assert_ne!(state.posed_bones()[0].pivot[1], 13.0);
 }

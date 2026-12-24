@@ -13,6 +13,14 @@ pub(super) struct RestPivots {
     pivots: Box<[[f32; 3]]>,
 }
 
+/// The models a rig's render controllers draw instead of its own.
+#[derive(Debug)]
+pub(super) struct LayerModels {
+    /// By geometry.
+    pub(super) skeletons: BTreeMap<u32, Option<Arc<LayerSkeleton>>>,
+    pub(super) rest_pivots: Arc<RestPivots>,
+}
+
 type Skeleton<'a> = (&'a [RuntimeBone], &'a [Box<str>]);
 
 impl RestPivots {

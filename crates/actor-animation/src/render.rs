@@ -114,7 +114,7 @@ pub(super) fn bind_attachable_roots(
     owner: crate::attachment::OwnerSkeleton<'_>,
 ) {
     attachable::bind_roots(&mut state.bones, &state.bone_names, owner);
-    for skeleton in state.layer_skeletons.values_mut().flatten() {
+    for skeleton in state.layer_models.skeletons.values_mut().flatten() {
         let skeleton = Arc::make_mut(skeleton);
         attachable::bind_roots(&mut skeleton.bones, &skeleton.names, owner);
     }

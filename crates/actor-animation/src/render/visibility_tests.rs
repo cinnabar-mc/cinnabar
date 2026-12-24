@@ -371,7 +371,8 @@ fn visibility_active_controller_with_unavailable_geometry_keeps_body_fallback() 
         .values_mut()
         .next()
         .unwrap()
-        .layer_skeletons
+        .layer_models
+        .skeletons
         .insert(1, None);
     mark(&mut actor, 41);
     advance(&mut store, &actor, true);

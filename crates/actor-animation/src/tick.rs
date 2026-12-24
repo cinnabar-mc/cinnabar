@@ -450,7 +450,7 @@ pub(super) fn evaluate_state(
         life_tick,
         finished: (false, false),
         state_time: 0.0,
-        rest_pivots: Some(&state.rest_pivots),
+        rest_pivots: Some(&state.layer_models.rest_pivots),
         bones: state.posed_bones(),
         bone_names: state.posed_bone_names(),
         camera_read: None,
@@ -719,7 +719,7 @@ pub(super) fn evaluate_state(
                 .ok_or(EvalError::Invalid)?
                 .geometry,
             bone_names: state.posed_bone_names(),
-            skeletons: &state.layer_skeletons,
+            skeletons: &state.layer_models.skeletons,
         },
         &weighted_clips,
         samples_motion.then_some(&mut motion_layers),
@@ -767,7 +767,10 @@ pub(super) fn evaluate_state(
                         current: local,
                         mask: state.motion_sampling.as_ref().unwrap().mask(
                             assets,
-                            &state.layer_skeletons[&geometry].as_ref().unwrap().names,
+                            &state.layer_models.skeletons[&geometry]
+                                .as_ref()
+                                .unwrap()
+                                .names,
                             None,
                             weighted_clips.iter().copied(),
                             Some(geometry),

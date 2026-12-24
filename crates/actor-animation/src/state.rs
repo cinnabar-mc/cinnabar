@@ -42,9 +42,7 @@ pub(super) struct ActorRigState {
     pub(super) scale: Option<[f32; 4]>,
     /// Completed main-hand scale, absent when the owner did not author one.
     pub(super) held_item_scale: Option<f32>,
-    /// Skeletons of the geometries render controllers draw instead of the rig's, by geometry.
-    pub(super) layer_skeletons: BTreeMap<u32, Option<Arc<render::LayerSkeleton>>>,
-    pub(super) rest_pivots: Arc<rest_pivots::RestPivots>,
+    pub(super) layer_models: rest_pivots::LayerModels,
     pub(super) controllers: Vec<ControllerState>,
     pub(super) server_animations: Vec<server_animation::Controller>,
     pub(super) clip_clocks: clock::ClipClocks,

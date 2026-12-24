@@ -131,8 +131,8 @@ fn alternate_geometry_bindings_are_shared_after_owner_root_binding() {
         );
     }
     let states: Vec<_> = store.rigs.values().collect();
-    let first = states[0].layer_skeletons[&0].as_ref().unwrap();
-    let second = states[1].layer_skeletons[&0].as_ref().unwrap();
+    let first = states[0].layer_models.skeletons[&0].as_ref().unwrap();
+    let second = states[1].layer_models.skeletons[&0].as_ref().unwrap();
     assert!(first.channels.shares_data(&second.channels));
 }
 
