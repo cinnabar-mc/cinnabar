@@ -23,8 +23,9 @@ use super::runner::Cancelled;
 mod cache_tests;
 
 const REPORT_INTERVAL: Duration = Duration::from_millis(100);
-/// Binds an extracted cache to the verified archive, independently of the client build.
-const PACK_STAMP: &str = "archive-sha256";
+/// Binds an extracted pack, or images kept from it, to the verified archive, independently of the
+/// client build.
+pub(super) const PACK_STAMP: &str = "archive-sha256";
 
 /// The kit's pinned pack, unpacked below `workspace`.
 fn pack_paths(kit: &Path, workspace: &Path) -> Result<(VanillaSource, PackPaths)> {
@@ -34,12 +35,20 @@ fn pack_paths(kit: &Path, workspace: &Path) -> Result<(VanillaSource, PackPaths)
     Ok((source, paths))
 }
 
+/// What [`PACK_STAMP`] holds for the archive this kit pins.
+pub(super) fn pinned_stamp(kit: &Path, workspace: &Path) -> Result<String> {
+    Ok(pack_paths(kit, workspace)?.0.sha256.to_ascii_lowercase())
+}
+
+/// Whether `directory` was stamped from the archive `stamp` names.
+pub(super) fn is_stamped(directory: &Path, stamp: &str) -> bool {
+    fs::read_to_string(directory.join(PACK_STAMP)).is_ok_and(|held| held == stamp)
+}
+
 /// Whether the current resource version has already been extracted from its verified archive.
 pub(super) fn pack_cached(kit: &Path, workspace: &Path) -> Result<bool> {
     let (source, paths) = pack_paths(kit, workspace)?;
-    Ok(paths.is_unpacked()
-        && fs::read_to_string(paths.cache.join(PACK_STAMP))
-            .is_ok_and(|stamp| stamp == source.sha256.to_ascii_lowercase()))
+    Ok(paths.is_unpacked() && is_stamped(&paths.cache, &source.sha256.to_ascii_lowercase()))
 }
 
 /// Leaves the verified archive where [`unpack`] reads it; `progress` receives (bytes received,

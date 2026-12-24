@@ -170,6 +170,7 @@ fn run(
         keep_vanilla_textures(
             &workspace.join(".local").join(vanilla_pack_relative()),
             &layout.vanilla_pack_dir(),
+            &download::pinned_stamp(kit, workspace)?,
         )?;
     }
     // Retain extracted resource versions across compiler updates and version switches.
@@ -185,13 +186,18 @@ pub(super) fn vanilla_textures_kept(layout: &InstallLayout) -> bool {
     layout.vanilla_pack_dir().join(TEXTURES_DIR).is_dir()
 }
 
-/// Copies the unpacked pack's `.png` and `.tga` textures to `kept`, replacing what it held.
-fn keep_vanilla_textures(unpacked: &Path, kept: &Path) -> Result<()> {
+/// Copies the unpacked pack's `.png` and `.tga` textures to `kept`, replacing what it held unless
+/// that already came from the archive `stamp` names.
+fn keep_vanilla_textures(unpacked: &Path, kept: &Path, stamp: &str) -> Result<()> {
+    if kept.join(TEXTURES_DIR).is_dir() && download::is_stamped(kept, stamp) {
+        return Ok(());
+    }
     let source = unpacked.join(TEXTURES_DIR);
     let staged = kept.with_extension("partial");
     let _ = fs::remove_dir_all(&staged);
     copy_images(&source, &staged.join(TEXTURES_DIR))
         .with_context(|| format!("keep vanilla textures from {}", source.display()))?;
+    fs::write(staged.join(download::PACK_STAMP), stamp)?;
     if kept.exists() {
         fs::remove_dir_all(kept).with_context(|| format!("replace {}", kept.display()))?;
     }
@@ -236,7 +242,7 @@ mod kept_texture_tests {
         fs::create_dir_all(kept.join(TEXTURES_DIR)).unwrap();
         fs::write(kept.join(TEXTURES_DIR).join("stale.png"), b"old").unwrap();
 
-        keep_vanilla_textures(&unpacked, &kept).unwrap();
+        keep_vanilla_textures(&unpacked, &kept, "first").unwrap();
 
         let kept_blocks = kept.join(TEXTURES_DIR).join("blocks");
         assert_eq!(
@@ -251,5 +257,32 @@ mod kept_texture_tests {
         );
         assert!(!kept.join(TEXTURES_DIR).join("stale.png").exists());
         assert!(!kept.with_extension("partial").exists());
+    }
+
+    /// Most updates keep the pinned pack, so they must not copy thousands of unchanged images.
+    #[test]
+    fn copies_again_only_for_another_archive_or_missing_textures() {
+        let dir = Dir::new("keep-vanilla-textures-once");
+        let unpacked = dir.path().join("unpacked");
+        fs::create_dir_all(unpacked.join(TEXTURES_DIR)).unwrap();
+        fs::write(unpacked.join(TEXTURES_DIR).join("dirt.png"), b"new").unwrap();
+        let kept = dir.path().join("kept/resource_pack");
+        let image = kept.join(TEXTURES_DIR).join("dirt.png");
+        fs::create_dir_all(kept.join(TEXTURES_DIR)).unwrap();
+        fs::write(&image, b"from an install without a stamp").unwrap();
+
+        keep_vanilla_textures(&unpacked, &kept, "first").unwrap();
+        assert_eq!(fs::read(&image).unwrap(), b"new");
+
+        fs::write(&image, b"kept").unwrap();
+        keep_vanilla_textures(&unpacked, &kept, "first").unwrap();
+        assert_eq!(fs::read(&image).unwrap(), b"kept");
+
+        keep_vanilla_textures(&unpacked, &kept, "second").unwrap();
+        assert_eq!(fs::read(&image).unwrap(), b"new");
+
+        fs::remove_dir_all(kept.join(TEXTURES_DIR)).unwrap();
+        keep_vanilla_textures(&unpacked, &kept, "second").unwrap();
+        assert_eq!(fs::read(&image).unwrap(), b"new");
     }
 }
