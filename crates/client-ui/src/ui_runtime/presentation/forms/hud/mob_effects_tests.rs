@@ -1,5 +1,7 @@
-use crate::test_support::mini_carrier;
-use crate::ui_runtime::presentation::forms::screen_registry::registry;
+use crate::test_support::{mini_carrier, mini_carrier_with_textures};
+use crate::ui_runtime::presentation::{
+    ServerUiPack, UiPresentationRuntime, forms::screen_registry::registry,
+};
 use json_ui::{Catalog, Context, DataSource, ViewState};
 use ui::{DpiScale, SafeArea, TextLayoutCache, UiNode, UiVisual};
 use ui_engine::atlas::ServerAtlas;
@@ -193,4 +195,42 @@ fn full_columns_wrap_left_and_short_controls_draw_nothing() {
         size,
     );
     assert!(drawn.is_empty(), "{drawn:?}");
+}
+
+/// A pack's transparent icon never shows the carrier's under it, however late it decodes.
+#[test]
+fn a_blank_pack_icon_hides_the_carriers_before_it_decodes() {
+    let icon = ICONS[0];
+    let carrier = mini_carrier_with_textures(&[assets::UiTexturePlacement {
+        path: icon.into(),
+        page: 0,
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+    }]);
+    let mut clear = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(2048, 18)
+        .write_to(&mut clear, image::ImageFormat::Png)
+        .unwrap();
+    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+    presentation.enable_json_ui_inline(carrier).unwrap();
+    let mut shows = |pack: &ServerUiPack| {
+        presentation.set_server_ui_pack(pack);
+        let engine = presentation.engine.as_deref().unwrap();
+        let atlas = engine.textures.lock();
+        assert!(atlas.placement(icon).is_none(), "nothing decoded it yet");
+        let textures = ui_engine::textures::Textures {
+            assets: engine.assets(),
+            set: &engine.textures,
+            atlas: &atlas,
+            images: None,
+        };
+        textures.sprite(icon).is_some() || textures.missing(icon)
+    };
+    let mut pack = ServerUiPack::default();
+    assert!(shows(&pack));
+    pack.textures = vec![(format!("{icon}.png"), clear.into_inner())];
+    pack.blank_effect_icons = [1].into();
+    assert!(!shows(&pack));
 }

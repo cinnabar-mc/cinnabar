@@ -83,6 +83,18 @@ pub fn draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
 }
 
 impl ServerAtlas {
+    /// Names images a worker found to have no visible pixel. One draws nothing until it is
+    /// resident, where another shows the carrier's image.
+    pub fn with_blank_images(mut self, keys: impl IntoIterator<Item = String>) -> Self {
+        self.blank = keys.into_iter().collect();
+        self
+    }
+
+    /// Whether `key` is known to have no visible pixel.
+    pub(crate) fn is_blank(&self, key: &str) -> bool {
+        self.blank.contains(key)
+    }
+
     /// Starts from the reads a worker already made over this atlas's pack stack.
     pub fn with_preread(mut self, preread: Option<&PrereadTextures>) -> Self {
         let Some(preread) = preread else {
