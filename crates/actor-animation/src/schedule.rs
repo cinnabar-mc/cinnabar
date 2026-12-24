@@ -898,8 +898,8 @@ impl Ledger<'_> {
         // A rig back in view starts from its new pose, not the one it held.
         let resumed = std::mem::take(&mut state.culled);
         clip_events::commit(
-            state,
-            job.lifetime,
+            &mut state.clips,
+            (job.lifetime, state.pack, state.rig_binding),
             std::mem::take(&mut evaluated.clip_effects),
             !self.advance_history,
             &mut self.clip_effects,

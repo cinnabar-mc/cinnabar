@@ -595,10 +595,10 @@ pub(super) fn evaluate_state(
     // Lifetime clocks survive a reset; only a resetting rig copies them out.
     let reset_clocks: super::clock::ClipClocks;
     let previous_clocks = if reset {
-        reset_clocks = state.clip_clocks.lifetime();
+        reset_clocks = state.clips.clocks.lifetime();
         &reset_clocks
     } else {
-        replay.map_or(&state.clip_clocks, |replay| &replay.clocks)
+        replay.map_or(&state.clips.clocks, |replay| &replay.clocks)
     };
     let retain_selection = render_frame.is_some();
     let mut journal = controller::ControllerJournal::new(retain_selection);
