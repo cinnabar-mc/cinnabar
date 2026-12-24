@@ -104,6 +104,7 @@ fn select_with(
                     started_tick: 0,
                     clock: super::super::clock::Basis::Direct,
                     time: 0.0,
+                    loop_ends: 0.0,
                     blend: None,
                 });
             }

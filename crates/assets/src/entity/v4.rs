@@ -59,6 +59,9 @@ pub use render::{
 #[path = "v4/rig.rs"]
 mod rig;
 use rig::{validate_controller_nesting, validate_rig_payload};
+#[path = "v4/schedule.rs"]
+mod schedule;
+pub use schedule::{EntityClipEvent, EntityClipSchedule};
 #[path = "v4/molang.rs"]
 mod molang;
 #[path = "v4/molang_math.rs"]
@@ -275,6 +278,9 @@ pub struct EntityRigBinding {
     /// Optional held-item visibility expression, evaluated in the actor render context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hide_held_items: Option<u32>,
+    /// The description keeps its animations and effects updating while it is out of view.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updates_offscreen: bool,
 }
 
 impl EntityRigBinding {
@@ -288,6 +294,7 @@ impl EntityRigBinding {
             geometry_count: _,
             fallback: _,
             scale: _,
+            updates_offscreen: _,
             initialize,
             pre_animation,
             item_condition,
@@ -472,6 +479,11 @@ impl RuntimeEntityAssets {
     }
 
     #[must_use]
+    pub fn clip_schedules(&self) -> &[EntityClipSchedule] {
+        &self.clip_schedules
+    }
+
+    #[must_use]
     pub fn rig_controllers(&self) -> &[EntityRigControllerBinding] {
         &self.rig_controllers
     }
@@ -555,6 +567,7 @@ pub(super) fn validate_extended_payload(compiled: &CompiledEntityAssets) -> Resu
     crate::item::fuel::validate(&compiled.item_visuals, &compiled.sources)?;
     super::seats::validate(compiled)?;
     validate_animation_payload(compiled)?;
+    schedule::validate(compiled)?;
     validate_molang_payload(compiled)?;
     validate_controller_payload(compiled)?;
     validate_rig_payload(compiled)?;

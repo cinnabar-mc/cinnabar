@@ -66,6 +66,8 @@ mod attachable;
 mod boat;
 mod cape;
 pub use cape::CapePreparationQueue;
+mod clip_events;
+pub use clip_events::ActorClipEffects;
 mod clock;
 pub mod custom_emotes;
 pub use custom_emotes::{CustomEmotePose, sample_custom_emote};

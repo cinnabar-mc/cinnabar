@@ -505,6 +505,9 @@ impl ActorAnimationStore {
         if sampled_local.is_none() && frame.retained_pose_effects.apply(&mut variables).is_err() {
             return Some(fallback());
         }
+        if frame.clip_event_effects.apply(&mut variables).is_err() {
+            return Some(fallback());
+        }
         if let Some((_, current)) = &endpoints {
             current.variables.publish_writes(&mut variables);
         }

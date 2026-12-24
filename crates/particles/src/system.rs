@@ -408,6 +408,13 @@ impl ParticleSystem {
         std::mem::take(&mut self.sounds)
     }
 
+    /// Queues a sound beside the ones particle events raise, dropping the oldest past the bound.
+    pub fn push_sound(&mut self, sound: ParticleSound) {
+        let excess = (self.sounds.len() + 1).saturating_sub(MAX_QUEUED_SOUNDS);
+        self.sounds.drain(..excess);
+        self.sounds.push(sound);
+    }
+
     /// Advances every emitter by `dt` seconds against `world`.
     pub fn tick(&mut self, dt: f32, world: &dyn ParticleWorld) {
         if !dt.is_finite() || dt <= 0.0 {

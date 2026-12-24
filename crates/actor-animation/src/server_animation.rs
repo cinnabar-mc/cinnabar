@@ -339,6 +339,7 @@ fn append(
             started_tick: playing.started,
             clock: clock::Basis::Lifetime,
             time: 0.0,
+            loop_ends: 0.0,
             blend: None,
         });
     }

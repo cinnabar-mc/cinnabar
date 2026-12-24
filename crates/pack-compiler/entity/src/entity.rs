@@ -593,6 +593,7 @@ fn assemble(
         rig_bindings: animation.rig_bindings,
         rig_geometries: animation.rig_geometries,
         rig_animations: animation.rig_animations,
+        clip_schedules: animation.clip_schedules,
         rig_controllers: animation.rig_controllers,
         item_use_profiles: if include_items {
             assets::item_use::compile(&items.visuals)

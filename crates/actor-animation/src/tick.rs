@@ -8,6 +8,8 @@ pub(super) mod scale;
 pub(super) mod selection;
 use controller::ControllerWalk;
 pub use equip::StackVariant;
+mod weighted;
+pub(super) use weighted::{ControllerBlend, WeightedClip};
 
 #[cfg(test)]
 #[path = "tick_cape_tests.rs"]
@@ -515,6 +517,7 @@ pub(super) fn evaluate_state(
         samples_swing_poses: false,
         selection_effects: evaluation::MolangEffects::default(),
         retained_pose_effects: evaluation::MolangEffects::default(),
+        clip_event_effects: evaluation::MolangEffects::default(),
         motion: super::render_frame::motion_endpoint::MotionEndpointState {
             variables: variables.clone(),
             sampling: state.motion_sampling.clone(),
@@ -534,7 +537,7 @@ pub(super) fn evaluate_state(
             anim_tick,
             life_tick,
             clips: Vec::new(),
-            clocks: BTreeMap::new(),
+            clocks: Default::default(),
             controllers: Vec::new(),
             journal: controller::ControllerJournal::default(),
             server_effects: evaluation::MolangEffects::default(),
@@ -592,12 +595,7 @@ pub(super) fn evaluate_state(
     // Lifetime clocks survive a reset; only a resetting rig copies them out.
     let reset_clocks: super::clock::ClipClocks;
     let previous_clocks = if reset {
-        reset_clocks = state
-            .clip_clocks
-            .iter()
-            .filter(|((_, _, basis), _)| *basis == super::clock::Basis::Lifetime)
-            .map(|(key, value)| (*key, *value))
-            .collect();
+        reset_clocks = state.clip_clocks.lifetime();
         &reset_clocks
     } else {
         replay.map_or(&state.clip_clocks, |replay| &replay.clocks)
@@ -639,7 +637,7 @@ pub(super) fn evaluate_state(
     let server_effects = server_capture
         .map(|capture| variables.finish_effects(capture))
         .unwrap_or_default();
-    let clip_clocks = if advance_clocks || replay.is_some() {
+    let mut clip_clocks = if advance_clocks || replay.is_some() {
         super::clock::prepare(
             &evaluator,
             &mut variables,
@@ -697,6 +695,21 @@ pub(super) fn evaluate_state(
     .into_vec();
     if let Some(capture) = pose_capture {
         render_frame.as_mut().unwrap().retained_pose_effects = variables.finish_effects(capture);
+    }
+    let mut clip_effects = Vec::new();
+    if advance_clocks || replay.is_some() {
+        let capture = render_frame.as_ref().map(|_| variables.begin_effects());
+        clip_effects = super::clip_events::play(
+            &evaluator,
+            &mut variables,
+            &mut clip_clocks,
+            &weighted_clips,
+            state.culled,
+            budget,
+        )?;
+        if let Some(capture) = capture {
+            render_frame.as_mut().unwrap().clip_event_effects = variables.finish_effects(capture);
+        }
     }
     let mut pose = vec![BoneTransform::default(); state.posed_bones().len()];
     state
@@ -787,6 +800,7 @@ pub(super) fn evaluate_state(
         controllers,
         server_animations,
         clip_clocks,
+        clip_effects,
         variables,
         render_frame,
     })
@@ -934,28 +948,6 @@ pub(super) fn set_item_rotation_factor(
 /// Reads the native fish posture flag admitted with the actor's base class.
 fn is_native_fish(actor: &dyn AnimatedActor) -> bool {
     actor.entity_fact().fish_animation
-}
-
-/// A clip to sample, its blend weight, and the animation tick its controller state began.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct WeightedClip {
-    pub(super) clip: usize,
-    pub(super) weight: f32,
-    pub(super) started_tick: u64,
-    pub(super) clock: super::clock::Basis,
-    /// Assigned once before posing, shared by every geometry this clip animates.
-    pub(super) time: f32,
-    pub(super) blend: Option<ControllerBlend>,
-}
-
-/// A clip on one side of a shortest-path controller blend, sampled at full weight.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ControllerBlend {
-    /// The blending controller's slot; each controller's sides compose on their own.
-    pub(super) controller: usize,
-    pub(super) incoming: bool,
-    /// Progress from the outgoing to the incoming state.
-    pub(super) amount: f32,
 }
 
 fn blend_weight(

@@ -1,0 +1,81 @@
+use serde::{Deserialize, Serialize};
+
+use super::{
+    CompiledEntityAssets, EntityAssetKind, EntityGeometryScalar, MAX_ENTITY_ANIMATION_ENTRIES,
+    index_has_kind, invalid, validate_geometry_scalar,
+};
+use crate::{AssetError, RuntimeEntityAssets};
+
+/// What one animation schedules along its own time, shared by the clips of every geometry.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntityClipSchedule {
+    /// Animation symbol; schedules are strictly ordered by it.
+    pub animation: u32,
+    /// Seconds the animation waits after it starts.
+    #[serde(default, skip_serializing_if = "no_delay")]
+    pub start_delay: EntityGeometryScalar,
+    /// Events in time order.
+    #[serde(default, skip_serializing_if = "<[EntityClipEvent]>::is_empty")]
+    pub events: Box<[EntityClipEvent]>,
+}
+
+/// One scheduled time of an animation.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntityClipEvent {
+    pub time_seconds: EntityGeometryScalar,
+    /// The script to run; `None` marks sounds or particles the session's effect bindings resolve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<u32>,
+}
+
+fn no_delay(delay: &EntityGeometryScalar) -> bool {
+    *delay == EntityGeometryScalar::ZERO
+}
+
+impl RuntimeEntityAssets {
+    /// The schedule of animation `symbol`, when it authored one.
+    #[must_use]
+    pub fn clip_schedule(&self, symbol: u32) -> Option<&EntityClipSchedule> {
+        let index = self
+            .clip_schedules
+            .binary_search_by_key(&symbol, |schedule| schedule.animation)
+            .ok()?;
+        self.clip_schedules.get(index)
+    }
+}
+
+/// Requires ordered animations, ordered nonnegative event times and existing expressions.
+pub(super) fn validate(compiled: &CompiledEntityAssets) -> Result<(), AssetError> {
+    let expression = |index: u32| (index as usize) < compiled.molang_expressions.len();
+    let mut events = 0_usize;
+    let mut previous = None;
+    for schedule in &compiled.clip_schedules {
+        validate_geometry_scalar(schedule.start_delay)?;
+        if previous.is_some_and(|previous| previous >= schedule.animation)
+            || !index_has_kind(
+                &compiled.symbols,
+                schedule.animation,
+                EntityAssetKind::Animation,
+            )
+            || schedule.start_delay.get() < 0.0
+        {
+            return Err(invalid("invalid entity animation schedule"));
+        }
+        previous = Some(schedule.animation);
+        let mut time = 0.0;
+        for event in &schedule.events {
+            validate_geometry_scalar(event.time_seconds)?;
+            if event.time_seconds.get() < time || !event.script.is_none_or(expression) {
+                return Err(invalid("invalid entity animation event"));
+            }
+            time = event.time_seconds.get();
+        }
+        events = events.saturating_add(schedule.events.len());
+    }
+    if events > MAX_ENTITY_ANIMATION_ENTRIES {
+        return Err(invalid("entity animation event count exceeds bound"));
+    }
+    Ok(())
+}

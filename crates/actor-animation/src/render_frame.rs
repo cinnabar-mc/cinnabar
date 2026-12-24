@@ -321,6 +321,8 @@ pub(super) struct FrameState {
     pub selection_effects: evaluation::MolangEffects,
     /// Completed channel writes survive frames that retain ordinary pose endpoints.
     pub retained_pose_effects: evaluation::MolangEffects,
+    /// Writes of the scripts this tick's animations scheduled, which only the tick runs.
+    pub clip_event_effects: evaluation::MolangEffects,
     pub previous_motion: Option<MotionEndpointState>,
     pub motion_poses: Option<MotionPoses>,
     pub motion_layers: BTreeMap<u32, MotionPoses>,

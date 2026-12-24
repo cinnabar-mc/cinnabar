@@ -236,6 +236,7 @@ fn block_fixture_with_visuals(
             rig_bindings: Box::new([]),
             rig_geometries: Box::new([]),
             rig_animations: Box::new([]),
+            clip_schedules: Box::new([]),
             rig_controllers: Box::new([]),
             item_visuals: item_visuals.into(),
             item_visual_aliases: Box::new([]),

@@ -2,6 +2,8 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+mod clips;
+pub use clips::ClipEffect;
 mod initialization;
 pub use initialization::ActorInitialization;
 
@@ -18,11 +20,19 @@ struct EffectReference {
     initialization: Option<Arc<ActorInitialization>>,
 }
 
+/// The effects a client entity names for its controllers and animations.
+#[derive(Default)]
+struct EntityAliases {
+    particles: BTreeMap<Box<str>, Box<str>>,
+    sounds: BTreeMap<Box<str>, Box<str>>,
+}
+
 /// Particle bindings accompany the optional pack effect catalog without changing its carrier.
 #[derive(Default)]
 pub struct ActorEffectBindings {
-    entities: BTreeMap<Box<str>, BTreeMap<Box<str>, Box<str>>>,
+    entities: BTreeMap<Box<str>, EntityAliases>,
     controllers: BTreeMap<Box<str>, BTreeMap<Box<str>, Vec<EffectReference>>>,
+    animations: BTreeMap<Box<str>, Vec<clips::ScheduledEffect>>,
     /// Authored fragments whose locator or initialization expression is not supported.
     pub unsupported: u64,
 }
@@ -40,14 +50,22 @@ impl ActorEffectBindings {
             self.unsupported += 1;
             return;
         }
-        let aliases = description["particle_effects"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(alias, value)| Some((name_str(alias)?.into(), name(value)?.into())))
-            .take(assets::MAX_ENTITY_DEPENDENCIES)
-            .collect();
-        self.entities.insert(identifier.into(), aliases);
+        let aliases = |key: &str| {
+            description[key]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(alias, value)| Some((name_str(alias)?.into(), name(value)?.into())))
+                .take(assets::MAX_ENTITY_DEPENDENCIES)
+                .collect()
+        };
+        self.entities.insert(
+            identifier.into(),
+            EntityAliases {
+                particles: aliases("particle_effects"),
+                sounds: aliases("sound_effects"),
+            },
+        );
     }
 
     /// Replaces each controller definition's state effects in pack priority order.
@@ -83,47 +101,52 @@ impl ActorEffectBindings {
                     .flatten()
                     .take(assets::MAX_ENTITY_DEPENDENCIES)
                 {
-                    let Some(alias) = name(&effect["effect"]) else {
-                        self.unsupported += 1;
-                        continue;
-                    };
-                    let locator = match &effect["locator"] {
-                        Value::Null => None,
-                        Value::String(text) if text.is_empty() => None,
-                        value => match name(value) {
-                            Some(name) => Some(name.into()),
-                            None => {
-                                self.unsupported += 1;
-                                continue;
-                            }
-                        },
-                    };
-                    let initialization = match &effect["pre_effect_script"] {
-                        Value::Null => None,
-                        Value::String(text) if text.is_empty() => None,
-                        Value::String(text) => match ActorInitialization::compile(text) {
-                            Some(script) => Some(Arc::new(script)),
-                            None => {
-                                self.unsupported += 1;
-                                continue;
-                            }
-                        },
-                        _ => {
-                            self.unsupported += 1;
-                            continue;
-                        }
-                    };
-                    effects.push(EffectReference {
-                        alias: alias.into(),
-                        locator,
-                        initialization,
-                        bound: effect["bind_to_actor"].as_bool().unwrap_or(true),
-                    });
+                    match EffectReference::parse(effect) {
+                        Some(reference) => effects.push(reference),
+                        None => self.unsupported += 1,
+                    }
                 }
                 states.insert(state.into(), effects);
             }
             self.controllers.insert(identifier.into(), states);
         }
+    }
+}
+
+impl EffectReference {
+    /// Reads one authored particle reference; `None` when any part of it is unsupported.
+    fn parse(effect: &Value) -> Option<Self> {
+        Some(Self {
+            alias: name(&effect["effect"])?.into(),
+            locator: locator(&effect["locator"])?,
+            initialization: match &effect["pre_effect_script"] {
+                Value::Null => None,
+                Value::String(text) if text.is_empty() => None,
+                Value::String(text) => Some(Arc::new(ActorInitialization::compile(text)?)),
+                _ => return None,
+            },
+            bound: effect["bind_to_actor"].as_bool().unwrap_or(true),
+        })
+    }
+
+    /// Resolves the alias against the entity that plays the effect.
+    fn resolve<'a>(&'a self, aliases: &'a EntityAliases) -> Option<ActorEffect<'a>> {
+        Some(ActorEffect {
+            identifier: aliases.particles.get(&self.alias)?,
+            bound: self.bound,
+            locator: self.locator.as_deref(),
+            initialization: self.initialization.as_ref(),
+        })
+    }
+}
+
+/// Reads an optional locator name; the outer `None` marks an unsupported value.
+#[allow(clippy::option_option)]
+fn locator(value: &Value) -> Option<Option<Box<str>>> {
+    match value {
+        Value::Null => Some(None),
+        Value::String(text) if text.is_empty() => Some(None),
+        value => name(value).map(|name| Some(name.into())),
     }
 }
 
@@ -159,14 +182,7 @@ impl ActorEffectBindings {
             .and_then(|states| states.get(state))
             .into_iter()
             .flatten()
-            .filter_map(move |effect| {
-                Some(ActorEffect {
-                    identifier: aliases?.get(effect.alias.as_ref())?.as_ref(),
-                    bound: effect.bound,
-                    locator: effect.locator.as_deref(),
-                    initialization: effect.initialization.as_ref(),
-                })
-            })
+            .filter_map(move |effect| effect.resolve(aliases?))
     }
 }
 

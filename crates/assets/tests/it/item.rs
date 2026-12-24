@@ -246,6 +246,7 @@ fn item_carrier_fixture() -> CompiledEntityAssetsV4 {
         rig_bindings: Box::new([]),
         rig_geometries: Box::new([]),
         rig_animations: Box::new([]),
+        clip_schedules: Box::new([]),
         rig_controllers: Box::new([]),
         item_visuals: vec![ItemVisualDefinition {
             grip: assets::item::grip::ItemGrip::Unresolved,

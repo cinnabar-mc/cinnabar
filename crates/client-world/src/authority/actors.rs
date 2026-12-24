@@ -193,6 +193,10 @@ impl WorldAuthority {
     pub fn take_actor_status_notices(&mut self) -> Vec<crate::ActorStatusNotice> {
         self.actors.take_status_notices()
     }
+    /// Drains the sounds and particles actor animations scheduled and passed.
+    pub fn take_actor_clip_effects(&mut self) -> Vec<actor_animation::ActorClipEffects> {
+        self.actors.take_clip_effects()
+    }
     /// The newest sequence the actor store applied; it rejects any older sequence, so every
     /// event that advances it must keep wire order with the others.
     #[must_use]

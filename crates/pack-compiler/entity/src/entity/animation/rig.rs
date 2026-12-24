@@ -44,6 +44,7 @@ struct PendingRig {
     scale_expressions: Option<[u32; 4]>,
     held_item_scale: Option<u32>,
     hide_held_items: Option<u32>,
+    updates_offscreen: bool,
 }
 
 /// `(alias, target, weight, authored order)` of one root binding.
@@ -120,6 +121,7 @@ impl PendingRigPayload {
                 scale_expressions: rig.scale_expressions,
                 held_item_scale: rig.held_item_scale,
                 hide_held_items: rig.hide_held_items,
+                updates_offscreen: rig.updates_offscreen,
             });
         }
         Ok(FinalRigPayload {
@@ -225,6 +227,7 @@ pub(super) fn compile_rigs(
                 scale_expressions: None,
                 held_item_scale: None,
                 hide_held_items: None,
+                updates_offscreen: false,
             });
             index
         });
@@ -417,6 +420,7 @@ pub(super) fn compile_rigs(
             scale_expressions: scripts.scale_expressions,
             held_item_scale: scripts.held_item_scale,
             hide_held_items: scripts.hide_held_items,
+            updates_offscreen: scripts.updates_offscreen,
         };
         let rig_index = match selection_rig {
             Some(index) => {
@@ -440,6 +444,7 @@ struct RigScripts {
     scale_expressions: Option<[u32; 4]>,
     held_item_scale: Option<u32>,
     hide_held_items: Option<u32>,
+    updates_offscreen: bool,
     dropped: usize,
 }
 
@@ -523,6 +528,20 @@ impl RigScripts {
                 compiled
             }
         };
+        let updates_offscreen = [
+            "should_update_bones_and_effects_offscreen",
+            "should_update_effects_offscreen",
+        ]
+        .iter()
+        .any(|flag| {
+            scripts
+                .and_then(|scripts| scripts.get(*flag))
+                .and_then(|value| match value {
+                    Value::String(text) => text.parse().ok(),
+                    value => value.as_bool(),
+                })
+                .unwrap_or(false)
+        });
         let hide_held_items = match description.get("hide_held_items") {
             None => None,
             Some(value) => {
@@ -544,6 +563,7 @@ impl RigScripts {
             scale_expressions,
             held_item_scale,
             hide_held_items,
+            updates_offscreen,
             dropped,
         })
     }

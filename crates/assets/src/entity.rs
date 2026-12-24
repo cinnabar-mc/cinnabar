@@ -54,12 +54,12 @@ pub use v4::{
     CompiledMolangExpression, ENTITY_ALPHA_TEST_THRESHOLD, EntityAnimationChannel,
     EntityAnimationClip, EntityAnimationController, EntityAnimationInterpolation,
     EntityAnimationKeyframe, EntityAnimationLoop, EntityAnimationProperty, EntityAssetSummary,
-    EntityControllerAnimation, EntityControllerAnimationTarget, EntityControllerState,
-    EntityControllerTransition, EntityMaterialMasks, EntityRenderCandidate, EntityRenderData,
-    EntityRenderExpressions, EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial,
-    EntityRenderMaterialSelection, EntityRenderMaterialState, EntityRenderSlot,
-    EntityRenderVisibility, EntityRigAnimationBinding, EntityRigBinding,
-    EntityRigControllerBinding, EntityRigFallback, EntityRigGeometryBinding,
+    EntityClipEvent, EntityClipSchedule, EntityControllerAnimation,
+    EntityControllerAnimationTarget, EntityControllerState, EntityControllerTransition,
+    EntityMaterialMasks, EntityRenderCandidate, EntityRenderData, EntityRenderExpressions,
+    EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial, EntityRenderMaterialSelection,
+    EntityRenderMaterialState, EntityRenderSlot, EntityRenderVisibility, EntityRigAnimationBinding,
+    EntityRigBinding, EntityRigControllerBinding, EntityRigFallback, EntityRigGeometryBinding,
     MAX_ENTITY_ANIMATION_ENTRIES, MAX_ENTITY_CONTROLLER_ANIMATIONS, MAX_ENTITY_CONTROLLER_NESTING,
     MAX_ENTITY_CONTROLLER_STATES, MAX_ENTITY_CONTROLLER_TRANSITIONS, MAX_ENTITY_CONTROLLERS,
     MAX_ENTITY_RENDER_CANDIDATES, MAX_ENTITY_RENDER_LAYERS, MAX_ENTITY_RENDER_PATTERN_BYTES,
@@ -77,7 +77,7 @@ pub const ENTITY_BLOB_MAGIC: [u8; 8] = *b"MCBEENT3";
 /// Includes item-use, seat, interaction, rig-frame, intrinsic shine, geometry-locator facts,
 /// authored held-item visibility, resolved entity material definitions and Cinnabar material
 /// masks; stale carriers need `make assets`.
-pub const ENTITY_BLOB_VERSION: u32 = 27;
+pub const ENTITY_BLOB_VERSION: u32 = 28;
 /// Actor rig id ranges (a rig id is a `u32`):
 /// - `0..PACK_RIG_ID_BASE`: vanilla catalog rig-geometry bindings, and from `0x2000_0000`
 ///   the catalog geometries render controllers draw beside the rig (`0x2000_0000 + index`).
@@ -315,6 +315,7 @@ pub struct CompiledEntityAssets {
     pub rig_bindings: Box<[EntityRigBinding]>,
     pub rig_geometries: Box<[EntityRigGeometryBinding]>,
     pub rig_animations: Box<[EntityRigAnimationBinding]>,
+    pub clip_schedules: Box<[EntityClipSchedule]>,
     pub rig_controllers: Box<[EntityRigControllerBinding]>,
     pub item_visuals: Box<[ItemVisualDefinition]>,
     pub item_visual_aliases: Box<[ItemVisualAlias]>,
@@ -346,6 +347,7 @@ struct EntityCatalogPayload {
     rig_bindings: Box<[EntityRigBinding]>,
     rig_geometries: Box<[EntityRigGeometryBinding]>,
     rig_animations: Box<[EntityRigAnimationBinding]>,
+    clip_schedules: Box<[EntityClipSchedule]>,
     rig_controllers: Box<[EntityRigControllerBinding]>,
     item_visuals: Box<[ItemVisualDefinition]>,
     item_visual_aliases: Box<[ItemVisualAlias]>,

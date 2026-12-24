@@ -172,6 +172,7 @@ impl ActorAnimationStore {
             next_reset_generation,
             next_rest_reset_generation,
             stats,
+            clip_effects,
             ..
         } = self;
         let completed_tick = *completed_tick;
@@ -313,6 +314,7 @@ impl ActorAnimationStore {
             next_reset_generation,
             stats,
             starved: None,
+            clip_effects: Vec::new(),
         };
         // A rig back in view first evaluates its previous tick, so its first frame blends. These
         // warm-ups share a capped slice of the world budget, and one that fails is not retried.
@@ -362,6 +364,12 @@ impl ActorAnimationStore {
             jobs[index].state.culled = false;
         }
         let starved = ledger.starved;
+        clip_events::publish(
+            &assets,
+            pack.as_ref().map(|pack| &*pack.assets),
+            ledger.clip_effects,
+            clip_effects,
+        );
         if evaluate && !refresh_view {
             *first_starved = starved;
         }
@@ -462,6 +470,13 @@ fn culled(
     let Some(view) = view.filter(|_| exempt != Some(actor.runtime_id())) else {
         return false;
     };
+    if assets
+        .rig_bindings()
+        .get(state.rig_binding)
+        .is_some_and(|binding| binding.updates_offscreen)
+    {
+        return false;
+    }
     let scale = model_scale(state, assets) * actor.render_scale();
     let player = matches!(actor.kind(), ActorKind::Player { .. });
     let base = assets.rig_geometries().get(state.geometry_binding);
@@ -781,6 +796,7 @@ struct Ledger<'a> {
     next_reset_generation: &'a mut u64,
     stats: &'a mut ActorAnimationStats,
     starved: Option<ActorLifetimeId>,
+    clip_effects: Vec<clip_events::PendingSpan>,
 }
 
 fn hold_pose_history(state: &mut ActorRigState) {
@@ -881,6 +897,13 @@ impl Ledger<'_> {
         let view_changed = job.view_changed;
         // A rig back in view starts from its new pose, not the one it held.
         let resumed = std::mem::take(&mut state.culled);
+        clip_events::commit(
+            state,
+            job.lifetime,
+            std::mem::take(&mut evaluated.clip_effects),
+            !self.advance_history,
+            &mut self.clip_effects,
+        );
         replay::Replay::commit(
             state,
             &mut evaluated,

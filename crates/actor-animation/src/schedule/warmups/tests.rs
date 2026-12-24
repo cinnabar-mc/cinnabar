@@ -140,6 +140,7 @@ fn warm_snapshot_with(
             next_reset_generation: &mut generation,
             stats: &mut stats,
             starved: None,
+            clip_effects: Vec::new(),
         };
         let mut left = world;
         let failed = if let Some(order) = order {

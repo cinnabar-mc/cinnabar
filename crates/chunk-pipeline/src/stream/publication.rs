@@ -227,6 +227,10 @@ impl WorldStream {
     pub fn take_actor_status_notices(&mut self) -> Vec<client_world::ActorStatusNotice> {
         self.authority.take_actor_status_notices()
     }
+    /// Drains the sounds and particles actor animations scheduled and passed.
+    pub fn take_actor_clip_effects(&mut self) -> Vec<actor_animation::ActorClipEffects> {
+        self.authority.take_actor_clip_effects()
+    }
     /// Drains where MobEquipment and MobArmorEquipment events landed, for diagnostics.
     pub fn take_equipment_notices(&mut self) -> Vec<client_world::EquipmentNotice> {
         self.authority.take_equipment_notices()

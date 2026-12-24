@@ -59,6 +59,8 @@ pub(super) struct ActorRigState {
     pub(super) controllers: Vec<ControllerState>,
     pub(super) server_animations: Vec<server_animation::Controller>,
     pub(super) clip_clocks: clock::ClipClocks,
+    /// Scheduled effects this tick already queued, so a replacing evaluation adds only new ones.
+    pub(super) clip_effects: Vec<clip_events::ClipSpan>,
     pub(super) previous: Vec<BoneTransform>,
     pub(super) current: Vec<BoneTransform>,
     /// Absent unless the actor's renderer reads its head's own angles.
@@ -181,6 +183,8 @@ pub(super) struct EvaluatedState {
     pub(super) controllers: Vec<ControllerState>,
     pub(super) server_animations: Vec<server_animation::Controller>,
     pub(super) clip_clocks: clock::ClipClocks,
+    /// Animations that passed scheduled sounds or particles this tick.
+    pub(super) clip_effects: Vec<clip_events::ClipSpan>,
     pub(super) variables: MolangVariables,
     pub(super) render_frame: Option<render_frame::FrameState>,
 }

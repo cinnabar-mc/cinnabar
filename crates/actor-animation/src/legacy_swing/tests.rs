@@ -97,6 +97,7 @@ fn sample(
         started_tick: 0,
         clock: crate::clock::Basis::Lifetime,
         time: 0.0,
+        loop_ends: 0.0,
         blend: None,
     };
     let clips = blend.map_or_else(

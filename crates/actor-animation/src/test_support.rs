@@ -174,6 +174,7 @@ pub fn compiled_fixture() -> CompiledEntityAssets {
             scale_expressions: None,
             held_item_scale: None,
             hide_held_items: None,
+            updates_offscreen: false,
         }]
         .into_boxed_slice(),
         rig_geometries: vec![EntityRigGeometryBinding {
@@ -192,6 +193,7 @@ pub fn compiled_fixture() -> CompiledEntityAssets {
             order: 0,
         }]
         .into_boxed_slice(),
+        clip_schedules: Box::new([]),
         rig_controllers: Box::new([]),
         item_visuals: Box::new([]),
         item_visual_aliases: Box::new([]),
