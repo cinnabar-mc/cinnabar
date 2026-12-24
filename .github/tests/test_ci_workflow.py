@@ -47,6 +47,18 @@ class GuardrailTests(unittest.TestCase):
         for tests in ("go test ./core/...", "working-directory: tools/localserver"):
             self.assertIn("GOFLAGS: ${{ env.RACE_TEST_FLAGS }}", step("go", tests))
 
+    def test_release_caches_leave_superseded_units_out(self):
+        """Cargo keeps every old unit, so an unpruned cache outgrows its budget and stops saving."""
+        steps = re.split(r"^      - ", WORKFLOW.with_name("package.yml").read_text(), flags=re.MULTILINE)
+        saves = [lines for lines in steps if lines.startswith("name: Save Rust release build cache\n")]
+        builds = [lines for lines in steps if "make package-binaries" in lines]
+        self.assertEqual(len(saves), len(builds))
+        for lines in saves:
+            self.assertIn("cargo-messages: ${{ runner.temp }}/cargo-units.jsonl\n", lines)
+        for lines in builds:
+            self.assertRegex(lines, r'make package-binaries [^>]*--message-format json-render-diagnostics"[^>]*'
+                                    r'> "\$RUNNER_TEMP/cargo-units\.jsonl"\n')
+
     def test_cache_warms_the_staticcheck_version_ci_runs(self):
         """A different pin would warm a build that CI never uses."""
         [used], [warmed] = (re.findall(r"go install (\S+/staticcheck@\S+)", path.read_text())
