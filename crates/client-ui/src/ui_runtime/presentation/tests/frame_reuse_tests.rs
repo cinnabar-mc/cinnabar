@@ -250,9 +250,7 @@ impl Harness {
         // Background artwork packing and image decodes land at the same frame on both
         // presentations, so neither draws work the other has not received.
         for presentation in [&mut self.repeating, &mut self.building] {
-            if !presentation.menu.menu_artwork_loader.settled() {
-                presentation.menu.menu_artwork_loader.wait();
-            }
+            presentation.menu.menu_artwork_loader.wait();
             if let Some(engine) = presentation.engine.as_deref() {
                 test_time::eventually("background image work", || !engine.image_work_in_flight());
             }
