@@ -1,6 +1,9 @@
 //! Compressed in-memory summaries with least-recently-used eviction under a byte budget.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    ops::Range,
+};
 
 use crate::{ColumnSummary, EncodedSummary, SummaryDecodeError};
 
@@ -43,6 +46,9 @@ struct Entry {
     stamp: u64,
 }
 
+/// Recency stamps reserved for one batch of cached columns, more than any horizon holds.
+const CACHED_BATCH_STAMPS: u64 = 1 << 20;
+
 /// Compressed summaries of one namespace; content changes are queued for consumers.
 #[derive(Debug)]
 pub struct SummaryStore {
@@ -50,6 +56,8 @@ pub struct SummaryStore {
     /// Unpinned entries only, least recently used first.
     recency: BTreeMap<u64, ColumnPos>,
     next_stamp: u64,
+    /// Stamps left to the current batch of cached columns, handed out from the highest.
+    cached_stamps: Range<u64>,
     /// Bytes of unpinned entries, which alone count against the budget.
     bytes: usize,
     budget_bytes: usize,
@@ -69,6 +77,7 @@ impl SummaryStore {
             entries: HashMap::new(),
             recency: BTreeMap::new(),
             next_stamp: 0,
+            cached_stamps: 0..0,
             bytes: 0,
             budget_bytes,
             pinned: HashSet::new(),
@@ -92,6 +101,30 @@ impl SummaryStore {
 
     /// Stores `summary` unless the stored one is at least as new.
     pub fn admit_versioned(&mut self, pos: ColumnPos, summary: Versioned) -> Admission {
+        let stamp = self.stamp();
+        self.admit_stamped(pos, summary, stamp)
+    }
+
+    /// Starts a batch of cached columns, more recent than anything stored.
+    pub(crate) fn begin_cached(&mut self) {
+        let first = self.next_stamp + 1;
+        self.next_stamp += CACHED_BATCH_STAMPS;
+        self.cached_stamps = first..self.next_stamp + 1;
+    }
+
+    /// Like [`Self::admit_versioned`] for columns read from disk nearest first: later ones of
+    /// a batch are evicted first, so distant terrain never displaces nearer.
+    pub(crate) fn admit_cached(&mut self, pos: ColumnPos, summary: Versioned) -> Admission {
+        if self.cached_stamps.is_empty() {
+            self.begin_cached();
+        }
+        let stamp = self.cached_stamps.end - 1;
+        self.cached_stamps.end = stamp;
+        self.admit_stamped(pos, summary, stamp)
+    }
+
+    /// Stores `summary` with recency `stamp`, which no other entry may have.
+    fn admit_stamped(&mut self, pos: ColumnPos, summary: Versioned, stamp: u64) -> Admission {
         if self
             .version(pos)
             .is_some_and(|stored| stored >= summary.version)
@@ -99,7 +132,6 @@ impl SummaryStore {
             return Admission::Stale;
         }
         let Versioned { version, summary } = summary;
-        let stamp = self.stamp();
         let bytes = entry_bytes(&summary);
         let admission = match self.entries.get(&pos) {
             Some(old) if old.summary == summary => Admission::Unchanged,
@@ -143,6 +175,14 @@ impl SummaryStore {
     #[must_use]
     pub fn encoded(&self, pos: ColumnPos) -> Option<&EncodedSummary> {
         self.entries.get(&pos).map(|entry| &entry.summary)
+    }
+
+    /// The stored summary with its version, without changing recency.
+    pub(crate) fn versioned(&self, pos: ColumnPos) -> Option<Versioned> {
+        self.entries.get(&pos).map(|entry| Versioned {
+            version: entry.version,
+            summary: entry.summary.clone(),
+        })
     }
 
     #[must_use]

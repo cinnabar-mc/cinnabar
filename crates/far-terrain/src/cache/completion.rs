@@ -112,9 +112,12 @@ impl FarTerrainCache {
                     }
                     let newest = newest.clone();
                     let (pos, _) = columns.next().expect("checked above");
-                    if self.namespace == Some(*namespace) && newest.version > self.discarded_through
+                    if self.namespace == Some(*namespace)
+                        && !self
+                            .refused
+                            .outranks(namespace.world(), pos, newest.version)
                     {
-                        self.store.admit_versioned(pos, newest);
+                        self.store.admit_cached(pos, newest);
                     }
                 }
                 if self.namespace != Some(*namespace) {
@@ -134,8 +137,11 @@ impl FarTerrainCache {
                         return false;
                     }
                     let newest = newest.clone();
-                    if newest.version > self.discarded_through {
-                        self.store.admit_versioned(pos, newest);
+                    if !self
+                        .refused
+                        .outranks(namespace.world(), pos, newest.version)
+                    {
+                        self.store.admit_cached(pos, newest);
                     }
                     *after = Some(pos);
                 }

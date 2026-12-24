@@ -25,7 +25,9 @@ use crate::{
 };
 
 mod completion;
+mod refused;
 use completion::PendingEvent;
+use refused::RefusedWrites;
 
 #[cfg(test)]
 mod admission_tests;
@@ -66,6 +68,14 @@ enum RetiredIdentity {
 }
 
 impl Retired {
+    /// The world left, whether or not its namespace was resolved.
+    const fn world(&self) -> WorldKey {
+        match &self.identity {
+            RetiredIdentity::Resolved(namespace) => namespace.world(),
+            RetiredIdentity::Unresolved { world, .. } => *world,
+        }
+    }
+
     /// Accepts unkeyed late columns only while this is the most recently ended visit.
     fn accepts_late(&self, dimension: i32, current_entry: u64) -> bool {
         match &self.identity {
@@ -160,9 +170,8 @@ pub struct FarTerrainCache {
     /// Bumped on every world change, so a resolution for an earlier visit is ignored.
     entry: u64,
     next_version: u64,
-    /// Older cached versions are unsafe once pressure discards a newer pending payload.
-    /// One conservative watermark avoids retaining an unbounded set of lost columns.
-    discarded_through: u64,
+    /// Versions writeback had no room for, queued again from memory and outranking older copies.
+    refused: RefusedWrites,
     /// First version stamped this visit; anything older in memory came from disk.
     visit_start: u64,
     /// Cached columns compared with live ones this visit, and how many differed.
@@ -205,7 +214,7 @@ impl FarTerrainCache {
             focus: None,
             entry: 0,
             next_version: version_base,
-            discarded_through: 0,
+            refused: RefusedWrites::default(),
             visit_start: version_base,
             compared: 0,
             mismatched: 0,
@@ -236,11 +245,15 @@ impl FarTerrainCache {
                 disk.set_palette(&self.palette);
             }
         }
-        self.world = Some(WorldKey {
+        let world = WorldKey {
             server: ServerKey::from_destination(destination),
             dimension,
             level,
-        });
+        };
+        // Late summaries still reach the world just left; refusals elsewhere no longer matter.
+        self.refused
+            .retain_worlds([Some(world), self.retired.as_ref().map(Retired::world)]);
+        self.world = Some(world);
     }
 
     /// Starts a visit without a stable world identity. It always reserves a new epoch,
@@ -282,10 +295,9 @@ impl FarTerrainCache {
             }),
             (None, None) => None,
         };
-        let retired = identity.map(|identity| Retired {
-            identity,
-            columns: std::mem::take(&mut self.unresolved),
-        });
+        let mut columns = std::mem::take(&mut self.unresolved);
+        self.retire_refused(&mut columns);
+        let retired = identity.map(|identity| Retired { identity, columns });
         self.replace_retired(retired);
         self.flush_retired();
         self.entry += 1;
@@ -293,7 +305,6 @@ impl FarTerrainCache {
         self.compared = 0;
         self.mismatched = 0;
         self.store.clear();
-        self.unresolved.clear();
         self.probes.clear();
         self.resolving = false;
         self.intent = ResolutionIntent::Probed;
@@ -302,7 +313,7 @@ impl FarTerrainCache {
         self.reread.clear();
     }
 
-    /// Preserves a deferred migration and invalidates every payload a visit change discards.
+    /// Preserves a deferred migration and outdates older copies of every discarded payload.
     fn replace_retired(&mut self, next: Option<Retired>) {
         let discarded = if self
             .retired
@@ -314,12 +325,10 @@ impl FarTerrainCache {
             std::mem::replace(&mut self.retired, next)
         };
         if let Some(retired) = discarded {
-            self.discarded_through = retired
-                .columns
-                .iter()
-                .fold(self.discarded_through, |version, (_, column)| {
-                    version.max(column.version)
-                });
+            let world = retired.world();
+            for (pos, column) in &retired.columns {
+                self.refused.record(world, *pos, column.version, false);
+            }
         }
     }
 
@@ -387,8 +396,13 @@ impl FarTerrainCache {
                     let namespace = *namespace;
                     self.queue_write(namespace, pos, column, now);
                 }
-                Some((RetiredIdentity::Unresolved { .. }, columns)) if self.disk.is_some() => {
-                    retain_unresolved(columns, &mut self.discarded_through, pos, column);
+                Some((RetiredIdentity::Unresolved { world, .. }, columns))
+                    if self.disk.is_some() =>
+                {
+                    let (world, version) = (*world, column.version);
+                    if !retain_unresolved(columns, pos, column) {
+                        self.refused.record(world, pos, version, false);
+                    }
                 }
                 Some((RetiredIdentity::Unresolved { .. }, _)) | None => {}
             }
@@ -415,13 +429,11 @@ impl FarTerrainCache {
         {
             self.probes.push((pos, decoded));
         }
-        if self.disk.is_some() {
-            retain_unresolved(
-                &mut self.unresolved,
-                &mut self.discarded_through,
-                pos,
-                column.clone(),
-            );
+        if self.disk.is_some()
+            && !retain_unresolved(&mut self.unresolved, pos, column.clone())
+            && let Some(world) = self.world
+        {
+            self.refused.record(world, pos, column.version, true);
         }
         self.store.admit_versioned(pos, column);
         if !self.resolving && self.probes.len() == WORLD_PROBE_COLUMNS {
@@ -433,6 +445,12 @@ impl FarTerrainCache {
     pub fn set_focus(&mut self, center: ColumnPos, radius: i32) {
         if self.focus == Some((center, radius)) {
             return;
+        }
+        if self
+            .focus
+            .is_none_or(|(old, _)| RegionPos::of(old) != RegionPos::of(center))
+        {
+            self.store.begin_cached();
         }
         self.focus = Some((center, radius));
         self.reread.clear();
@@ -460,6 +478,8 @@ impl FarTerrainCache {
             self.start_resolving();
         }
         self.flush_retired();
+        // Its own budget, so a long run of disk reads cannot starve writes that were refused.
+        self.retry_refused(&mut SummaryBudget::default());
         self.request_focus();
         let evicted = self.store.take_evicted();
         self.reread_evicted(&evicted);
@@ -528,7 +548,7 @@ impl FarTerrainCache {
         let mut unresolved = Vec::new();
         for (pos, summary) in columns {
             let column = Versioned { version, summary };
-            if version <= self.discarded_through
+            if self.refused.outranks(world, pos, version)
                 || namespace.is_some_and(|namespace| self.newer_queued(namespace, pos, version))
             {
                 continue;
@@ -539,7 +559,9 @@ impl FarTerrainCache {
             match namespace {
                 Some(namespace) => self.queue_write(namespace, pos, column, now),
                 None if self.disk.is_some() => {
-                    retain_unresolved(&mut unresolved, &mut self.discarded_through, pos, column);
+                    if !retain_unresolved(&mut unresolved, pos, column) {
+                        self.refused.record(world, pos, version, false);
+                    }
                 }
                 None => {}
             }
@@ -548,8 +570,11 @@ impl FarTerrainCache {
             && !unresolved.is_empty()
         {
             add_probes(&mut probes, &unresolved);
+            let positions: Vec<ColumnPos> = unresolved.iter().map(|(pos, _)| *pos).collect();
             if !disk.resolve_and_write(world, entry, intent, probes, unresolved) {
-                self.discarded_through = self.discarded_through.max(version);
+                for pos in positions {
+                    self.refused.record(world, pos, version, false);
+                }
             }
         }
     }
@@ -574,6 +599,7 @@ impl FarTerrainCache {
                 self.start_resolving();
             }
             self.flush_retired();
+            self.retry_refused(&mut SummaryBudget::new(usize::MAX, usize::MAX));
             self.flush_all();
             if !self.disk.as_ref().expect("checked above").sync() {
                 break;
@@ -581,6 +607,7 @@ impl FarTerrainCache {
             self.apply_completions(None, &mut SummaryBudget::new(usize::MAX, usize::MAX));
             if self.pending.is_empty()
                 && self.unresolved.is_empty()
+                && !self.refused.has_retries()
                 && self.pending_event.is_none()
                 && self
                     .retired
@@ -674,12 +701,10 @@ impl FarTerrainCache {
                 self.pending.remove(&key);
             }
             for (pos, column) in live {
-                retain_unresolved(
-                    &mut self.unresolved,
-                    &mut self.discarded_through,
-                    pos,
-                    column,
-                );
+                let version = column.version;
+                if !retain_unresolved(&mut self.unresolved, pos, column) {
+                    self.refused.record(namespace.world(), pos, version, true);
+                }
             }
         }
         self.entry += 1;
@@ -717,7 +742,7 @@ impl FarTerrainCache {
             self.requested.clear();
             self.reread.clear();
             self.next_version = 0;
-            self.discarded_through = 0;
+            self.refused = RefusedWrites::default();
             self.visit_start = 1;
         }
         self.next_version += 1;
@@ -763,7 +788,8 @@ impl FarTerrainCache {
         self.request_focus();
     }
 
-    /// Queues `column` for writing unless a newer version of it already waits.
+    /// Queues `column` for writing unless a newer version of it already waits. Without room it
+    /// is queued again later from the store or its retired visit, whichever holds it.
     fn queue_write(
         &mut self,
         namespace: NamespaceKey,
@@ -771,9 +797,28 @@ impl FarTerrainCache {
         column: Versioned,
         now: Instant,
     ) {
-        if self.disk.is_some() && !self.try_queue_write(namespace, pos, &column, Some(now)) {
-            self.discarded_through = self.discarded_through.max(column.version);
+        if self.disk.is_none() || self.try_queue_write(namespace, pos, &column, Some(now)) {
+            return;
         }
+        let (active, version) = (self.namespace == Some(namespace), column.version);
+        if !active
+            && let Some(Retired {
+                identity: RetiredIdentity::Resolved(retired),
+                columns,
+            }) = &mut self.retired
+            && *retired == namespace
+            && retain_unresolved(columns, pos, column)
+        {
+            return;
+        }
+        self.refused.record(namespace.world(), pos, version, active);
+    }
+
+    /// True when a write to `region` has a writeback slot, its own or a free one.
+    fn has_write_room(&self, namespace: NamespaceKey, region: RegionPos) -> bool {
+        self.disk.is_some()
+            && (self.pending.len() < MAX_PENDING_WRITE_REGIONS
+                || self.pending.contains_key(&(namespace, region)))
     }
 
     /// Reserves one canonical writeback region, leaving refused retained payloads with callers.
@@ -784,18 +829,16 @@ impl FarTerrainCache {
         column: &Versioned,
         since: Option<Instant>,
     ) -> bool {
-        if self.disk.is_none() {
-            return false;
-        }
-        let key = (namespace, RegionPos::of(pos));
+        let region = RegionPos::of(pos);
         if column.summary.bytes.len() > crate::summary::MAX_ENCODED_BYTES
-            || (!self.pending.contains_key(&key) && self.pending.len() >= MAX_PENDING_WRITE_REGIONS)
+            || !self.has_write_room(namespace, region)
         {
             return false;
         }
+        self.refused.settle(namespace.world(), pos, column.version);
         let pending = self
             .pending
-            .entry((namespace, RegionPos::of(pos)))
+            .entry((namespace, region))
             .or_insert_with(|| PendingRegion {
                 age: None,
                 columns: BTreeMap::new(),
@@ -852,10 +895,12 @@ impl FarTerrainCache {
             }
         }
         if forgot {
+            self.store.begin_cached();
             self.request_focus();
         }
     }
 
+    /// Reads regions of the focus not read yet, nearest first, as far as IO admission allows.
     fn request_focus(&mut self) {
         let (Some(disk), Some(namespace), Some((center, radius))) =
             (&self.disk, self.namespace, self.focus)
@@ -870,16 +915,16 @@ impl FarTerrainCache {
         self.requested.retain(|region| {
             (region.x - centre.x).abs() <= keep && (region.z - centre.z).abs() <= keep
         });
-        for x in low.x..=high.x {
-            for z in low.z..=high.z {
-                let region = RegionPos { x, z };
-                if !self.requested.contains(&region) {
-                    if !disk.load(namespace, region) {
-                        return;
-                    }
-                    self.requested.insert(region);
-                }
+        let mut missing: Vec<RegionPos> = (low.x..=high.x)
+            .flat_map(|x| (low.z..=high.z).map(move |z| RegionPos { x, z }))
+            .filter(|region| !self.requested.contains(region))
+            .collect();
+        missing.sort_unstable_by_key(|region| (region.distance_squared(center), *region));
+        for region in missing {
+            if !disk.load(namespace, region) {
+                return;
             }
+            self.requested.insert(region);
         }
     }
 }
@@ -890,20 +935,18 @@ impl Drop for FarTerrainCache {
     }
 }
 
-/// Retains a bounded unresolved payload, remembering which older versions become unsafe.
+/// Holds a payload until it can be queued, or returns false when `columns` has no room for it.
 fn retain_unresolved(
     columns: &mut Vec<(ColumnPos, Versioned)>,
-    discarded_through: &mut u64,
     pos: ColumnPos,
     column: Versioned,
-) {
-    if columns.len() < MAX_UNRESOLVED_COLUMNS
-        && column.summary.bytes.len() <= crate::summary::MAX_ENCODED_BYTES
-    {
+) -> bool {
+    let fits = columns.len() < MAX_UNRESOLVED_COLUMNS
+        && column.summary.bytes.len() <= crate::summary::MAX_ENCODED_BYTES;
+    if fits {
         columns.push((pos, column));
-    } else {
-        *discarded_through = (*discarded_through).max(column.version);
     }
+    fits
 }
 
 /// Tops `probes` up to [`WORLD_PROBE_COLUMNS`] with the non-empty ones among `columns`.
