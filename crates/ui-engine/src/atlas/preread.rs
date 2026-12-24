@@ -79,7 +79,7 @@ pub fn draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
             )
         })
         .and_then(|source| super::decode(&source.bytes, source.size))
-        .is_some_and(|pixels| pixels.chunks_exact(4).all(|pixel| pixel[3] == 0))
+        .is_some_and(|pixels| pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0))
 }
 
 impl ServerAtlas {

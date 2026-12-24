@@ -1,10 +1,13 @@
 //! Status effects a server's packs hide by blanking both what names and what pictures them.
-use super::UiRuntime;
+use super::{UiRuntime, presentation::UiPresentationRuntime};
 
 impl UiRuntime {
-    /// Effects with no visible name in the current language tables and session font, and no
-    /// visible icon in the session's packs, by ID.
-    pub fn invisible_effects(&self) -> impl Iterator<Item = i32> + '_ {
+    /// Effects with no visible name in the current language tables and the server fonts
+    /// `presentation` draws, and no visible icon in the session's packs, by ID.
+    pub fn invisible_effects<'a>(
+        &'a self,
+        presentation: &'a UiPresentationRuntime,
+    ) -> impl Iterator<Item = i32> + 'a {
         assets::EFFECT_DESCRIPTORS
             .iter()
             .filter(|effect| {
@@ -15,7 +18,7 @@ impl UiRuntime {
             })
             .filter(|effect| {
                 self.translation(effect.name_key).is_some_and(|name| {
-                    !ui::has_visible_text(&name, |space| self.session_glyphs().draws(space))
+                    !ui::has_visible_text(&name, |space| presentation.server_font_draws(space))
                 })
             })
             .map(|effect| effect.id)
@@ -24,6 +27,7 @@ impl UiRuntime {
 
 #[cfg(test)]
 mod tests {
+    use super::super::presentation::SessionGlyphSheets;
     use super::*;
     use std::sync::Arc;
 
@@ -43,8 +47,36 @@ mod tests {
         runtime
     }
 
+    fn presentation() -> UiPresentationRuntime {
+        UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap()
+    }
+
+    /// The list once a UI frame has installed the fonts that are ready.
+    fn read(presentation: &mut UiPresentationRuntime, runtime: &UiRuntime) -> Vec<i32> {
+        presentation.prepare_nametag_layout(runtime);
+        runtime.invisible_effects(presentation).collect()
+    }
+
     fn invisible(runtime: &UiRuntime) -> Vec<i32> {
-        runtime.invisible_effects().collect()
+        read(&mut presentation(), runtime)
+    }
+
+    /// An en space drawn `side` texels wide, or blank at zero.
+    fn en_space(side: u32) -> assets::CellGlyph {
+        assets::CellGlyph {
+            authored: false,
+            codepoint: '\u{2002}',
+            size: [side; 2],
+            rgba8: vec![255; (side * side * 4) as usize].into(),
+            bearing: [0, 0],
+            advance_64: 64,
+            draw_size_64: [side * 64; 2],
+        }
+    }
+
+    /// Night Vision without an icon, named by an en space.
+    fn named_by_a_space() -> UiRuntime {
+        runtime("potion.nightVision=§r\u{2002}\n", &[NIGHT_VISION])
     }
 
     /// A server hides an effect by blanking its name and its icon; either one still shows it.
@@ -57,28 +89,37 @@ mod tests {
         assert!(invisible(&runtime("other=text\n", &[NIGHT_VISION])).is_empty());
     }
 
-    /// A pack font can draw a Unicode space, so it hides nothing until its glyphs are known blank.
+    /// A pack font can draw a Unicode space, whichever of its fonts the label selects.
     #[test]
     fn effects_named_with_a_drawn_space_are_visible() {
-        use super::super::presentation::SessionGlyphSheets;
-        let glyphs = |side: u32| assets::CellGlyph {
-            authored: false,
-            codepoint: '\u{2002}',
-            size: [side; 2],
-            rgba8: vec![255; (side * side * 4) as usize].into(),
-            bearing: [0, 0],
-            advance_64: 64,
-            draw_size_64: [side * 64; 2],
-        };
-        let mut runtime = runtime("potion.nightVision=§r\u{2002}\n", &[NIGHT_VISION]);
+        let mut runtime = named_by_a_space();
         assert_eq!(invisible(&runtime), [NIGHT_VISION]);
-        let (pending, publication) = SessionGlyphSheets::pending();
-        runtime.set_session_glyphs(Some(pending));
-        assert!(invisible(&runtime).is_empty());
-        publication.publish(vec![glyphs(4)], Default::default());
-        assert!(invisible(&runtime).is_empty());
-        runtime.set_session_glyphs(Some(Arc::new(SessionGlyphSheets::new(vec![glyphs(0)]))));
-        assert_eq!(invisible(&runtime), [NIGHT_VISION]);
+        for (default, caption, hidden) in [(4, 0, false), (0, 4, false), (0, 0, true)] {
+            let named = [("caption".to_owned(), vec![en_space(caption)])].into();
+            let sheets = SessionGlyphSheets::with_named(vec![en_space(default)], named);
+            runtime.set_session_glyphs(Some(Arc::new(sheets)));
+            assert_eq!(invisible(&runtime).is_empty(), !hidden);
+        }
+    }
+
+    /// A reload keeps drawing the installed font until its own is decoded.
+    #[test]
+    fn effects_follow_the_installed_font_until_its_replacement_draws() {
+        for (old, new, before, after) in [
+            (0, 4, vec![NIGHT_VISION], vec![]),
+            (4, 0, vec![], vec![NIGHT_VISION]),
+        ] {
+            let mut runtime = named_by_a_space();
+            let mut presentation = presentation();
+            let installed = SessionGlyphSheets::new(vec![en_space(old)]);
+            runtime.set_session_glyphs(Some(Arc::new(installed)));
+            assert_eq!(read(&mut presentation, &runtime), before);
+            let (pending, publication) = SessionGlyphSheets::pending();
+            runtime.set_session_glyphs(Some(pending));
+            assert_eq!(read(&mut presentation, &runtime), before);
+            publication.publish(vec![en_space(new)], Default::default());
+            assert_eq!(read(&mut presentation, &runtime), after);
+        }
     }
 
     /// Dropping the server's packs shows the effect again.

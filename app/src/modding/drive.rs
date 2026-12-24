@@ -258,7 +258,7 @@ pub(super) fn drive_mod(
     for host in extension.hosts.iter_mut() {
         host.observe_container_screen(container, pointer_available);
     }
-    let invisible_effects: Vec<_> = ui.invisible_effects().collect();
+    let invisible_effects: Vec<_> = ui.invisible_effects(&presentation).collect();
     extension.hosts.set_invisible_effects(&invisible_effects);
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         screens::drive(

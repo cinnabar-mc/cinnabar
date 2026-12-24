@@ -78,19 +78,20 @@ impl SessionGlyphSheets {
             .map_or(&[][..], |prepared| prepared.glyphs.as_slice())
     }
 
-    /// Whether the default font has artwork for `character`. Pending glyphs count as artwork, since
-    /// what they draw is not known.
-    pub fn draws(&self, character: char) -> bool {
+    /// Whether the default font or a named one has artwork for `character`; none has while pending.
+    fn draws(&self, character: char) -> bool {
         let packed_order = |character| (!assets::is_private_use_glyph(character), character);
-        self.prepared
-            .get()
-            .is_none_or(|PreparedGlyphs { glyphs, .. }| {
-                glyphs
-                    .binary_search_by_key(&packed_order(character), |glyph| {
-                        packed_order(glyph.metrics.codepoint)
-                    })
-                    .is_ok_and(|index| !glyphs[index].draw_size_64.contains(&0))
-            })
+        self.prepared.get().is_some_and(|prepared| {
+            std::iter::once(&prepared.glyphs)
+                .chain(prepared.named.values())
+                .any(|glyphs| {
+                    glyphs
+                        .binary_search_by_key(&packed_order(character), |glyph| {
+                            packed_order(glyph.metrics.codepoint)
+                        })
+                        .is_ok_and(|index| !glyphs[index].draw_size_64.contains(&0))
+                })
+        })
     }
 
     /// Packs the default and named fonts together, ready at once.
@@ -198,6 +199,15 @@ pub(super) struct SessionGlyphPages {
     /// The session whose text `source` draws.
     session: Option<u64>,
     pub(super) pages: Vec<UiTexturePage>,
+}
+
+impl UiPresentationRuntime {
+    /// Whether an installed server font, any of which a label may select, has artwork for
+    /// `character`.
+    pub(in crate::ui_runtime) fn server_font_draws(&self, character: char) -> bool {
+        let source = self.images.session_glyphs.source.as_ref();
+        source.is_some_and(|sheets| sheets.draws(character))
+    }
 }
 
 /// Installs the packed pages and swaps the layout font in one step when the runtime's sheet set
