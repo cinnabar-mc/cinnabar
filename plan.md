@@ -121,9 +121,6 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
 - Entity Distance hides far non-player entities and dropped items without affecting picks, hitboxes
   or ticks; while a mod may outline actors, only dropped items follow it. Frame-time captures in a
   mob farm are outstanding.
-- The optional `render/frame-generation` build feature has no production caller or Video control. It
-  lacks runtime composition, scheduling/bypass policy, and latency, hardware-cost and platform
-  visual acceptance; see the [backend contract](crates/render/src/frame_generation/README.md).
 
 ### Terrain, materials and biome acceptance
 
