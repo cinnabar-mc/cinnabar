@@ -48,7 +48,10 @@ jobs:
           build=true
           if [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "${BEFORE//0/}" != "" ] \
             && git fetch --no-tags --depth=1 origin "$BEFORE"; then
-            names="$(cargo run -p devtool --locked -- ci-plan --base "$BEFORE" | sed -n 's/^names=//p')"
+            # Nothing is cached here and the plan takes under a second, so don't optimize the build.
+            names="$(cargo run --config 'profile.dev.opt-level=0' \
+              --config 'profile.dev.package."*".opt-level=0' \
+              -p devtool --locked -- ci-plan --base "$BEFORE" | sed -n 's/^names=//p')"
             build=false
             for name in jsonui-editor asset-compiler; do
               if [[ " $names " == *" $name "* ]]; then build=true; fi
