@@ -248,7 +248,7 @@ fn view(stream: Option<WorldStream>) -> App {
             1,
         )))
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, (capture, publish_ui_runtime).chain());
     app.world_mut().spawn((
         Window {

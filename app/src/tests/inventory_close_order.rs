@@ -110,7 +110,7 @@ fn app_with(open: bool) -> (App, Entity) {
         .init_resource::<bevy::ecs::message::Messages<WindowEvent>>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .add_systems(
             Update,

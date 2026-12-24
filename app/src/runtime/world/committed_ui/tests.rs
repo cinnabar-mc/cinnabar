@@ -114,9 +114,9 @@ pub(crate) fn fixture_app() -> (App, Entity) {
         .insert_resource(collisions)
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime)
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(menu)
         .insert_resource(network)
         .insert_resource(AcceptanceRun::new(Some(900), None, false, false))

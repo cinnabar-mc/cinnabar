@@ -153,9 +153,9 @@ fn supported_open_suppresses_gameplay_before_content_and_escape_closes_before_me
         .add_message::<KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .insert_resource(SameFrameIngress(Some(InventoryEvent::Open(
             ContainerOpenEvent {
@@ -269,7 +269,7 @@ fn keyboard_open_does_not_replay_its_click_and_next_fresh_click_is_inventory_own
         .add_message::<KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .add_systems(Update, collect_raw_input.in_set(ClientFrameSet::RawInput))
         .add_systems(
@@ -493,9 +493,9 @@ fn closing_inventory_with_a_click_cannot_publish_attack_after_semantic_finalizat
             .add_message::<KeyboardInput>()
             .insert_resource(UiRuntimeResource(runtime))
             .insert_resource(player_runtime.clone())
-            .insert_resource(UiPresentationResource(
+            .insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(fixture_font()).unwrap(),
-            ))
+            )))
             .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
             .add_systems(Update, collect_raw_input.in_set(ClientFrameSet::RawInput))
             .add_systems(
@@ -600,9 +600,9 @@ fn focus_loss_preserves_inventory_without_routing_pointer_actions() {
             .add_message::<KeyboardInput>()
             .insert_resource(UiRuntimeResource(runtime))
             .insert_resource(player_runtime.clone())
-            .insert_resource(UiPresentationResource(
+            .insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(fixture_font()).unwrap(),
-            ))
+            )))
             .insert_resource(MenuRuntime::new(menu_visible, 2, "Tester".to_owned()))
             .add_systems(
                 Update,
@@ -682,9 +682,9 @@ fn pause_opening_escape_is_not_replayed_as_back_on_the_next_frame() {
         .init_resource::<Touches>()
         .init_resource::<MenuClipboard>()
         .add_message::<KeyboardInput>()
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .add_systems(Update, drive_menu_input);
     let window = app
@@ -778,7 +778,7 @@ fn same_frame_storage_open_and_content_drive_real_button_input_before_network_se
         .add_message::<bevy::input::keyboard::KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .insert_resource(SameFrameStorageIngress(ingress))
         .init_resource::<AdmissionObserved>()
@@ -886,7 +886,7 @@ fn same_frame_registry_and_inventory_authority_precede_occupied_merge_input() {
         .add_message::<bevy::input::keyboard::KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .insert_resource(ingress)
         .init_resource::<AdmissionObserved>()
@@ -962,7 +962,7 @@ fn run_scheduled_ingress_click(player_runtime: &mut PlayerRuntime, complete: boo
         .add_message::<bevy::input::keyboard::KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .insert_resource(SameFrameIngress(Some(if complete {
             content(current.clone())

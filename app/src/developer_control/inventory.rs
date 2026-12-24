@@ -192,7 +192,7 @@ fn foreground(world: &World, player: &player_state::PlayerState, ui: &UiRuntime)
 fn presentation(world: &World) -> Option<&UiPresentationRuntime> {
     world
         .get_resource::<UiPresentationResource>()
-        .map(|view| &view.0)
+        .map(|view| &*view.0)
 }
 
 /// The cells the open screen lets a pointer press, with a press point on an engine-drawn

@@ -97,7 +97,7 @@ pub(crate) fn drive_world_inventory_keys(
             &player_runtime,
             Some(&runtime),
             menu.as_deref(),
-            presentation.as_deref().map(|presentation| &presentation.0),
+            presentation.as_deref().map(|presentation| &*presentation.0),
         )
         || !(drop || use_book)
         || player_runtime

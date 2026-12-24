@@ -56,7 +56,7 @@ fn fixture_with(presentation: UiPresentationRuntime) -> (App, Entity) {
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_menu_input);
     let window = app
         .world_mut()

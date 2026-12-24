@@ -58,7 +58,7 @@ fn mouse_back_closes_inventory_with_or_without_ordered_pointer_events() {
             .init_resource::<AccumulatedMouseMotion>()
             .insert_resource(player)
             .insert_resource(UiRuntimeResource(runtime))
-            .insert_resource(UiPresentationResource(presentation))
+            .insert_resource(UiPresentationResource(Box::new(presentation)))
             .add_systems(
                 Update,
                 (drive_chat_keyboard_input, drive_inventory_ui_actions).chain(),
@@ -570,7 +570,7 @@ fn ordered_close_press_survives_keyboard_dispatch_until_frame_release() {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(
             Update,
             (drive_chat_keyboard_input, drive_inventory_ui_actions).chain(),
