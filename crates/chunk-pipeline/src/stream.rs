@@ -39,9 +39,6 @@ use world::{
     SubChunk, SubChunkKey, SubChunkLight, chunk_in_view,
 };
 
-#[cfg(test)]
-use world::solve_light;
-
 use client_world::LocalPlayerFeed;
 use client_world::ResolvedServerPosition;
 use client_world::{

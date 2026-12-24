@@ -58,6 +58,26 @@ const RAW_IDS: RawBlockIds = RawBlockIds {
 };
 const RAW_BIOMES: RawBiomeIds = RawBiomeIds { default_biome: 0 };
 
+/// Solves `bounds` whole with fresh worker buffers.
+fn solve_light(
+    blocks: &impl LightBlockAccess,
+    prior: &impl LightReadAccess,
+    bounds: LightBounds,
+    generation: u64,
+    profile: DimensionLightProfile,
+    limits: SolverLimits,
+) -> Result<LightSolveOutput, LightSolveError> {
+    world::solve_light_full_with_scratch(
+        blocks,
+        prior,
+        bounds,
+        generation,
+        profile,
+        limits,
+        &mut world::LightSolverScratch::default(),
+    )
+}
+
 fn test_decode_ids() -> super::DecodeIds {
     WorldStream::new(WorldBootstrap {
         dimension: 0,

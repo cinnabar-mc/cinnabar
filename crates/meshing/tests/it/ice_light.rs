@@ -1,7 +1,8 @@
 //! Use shipped ice properties, not an invented transparent-block fixture.
 use world::{
     BlockPos, DimensionLightProfile, EmptyLight, LightBlockAccess, LightBlockSample, LightBounds,
-    LightChannel, LightProperties, LightReadAccess, SolverLimits, solve_light,
+    LightChannel, LightProperties, LightReadAccess, LightSolverScratch, SolverLimits,
+    solve_light_full_with_scratch,
 };
 
 struct Shoreline {
@@ -55,7 +56,7 @@ fn shipped_ice_lights_its_interior_and_background_under_a_sand_ledge() {
         let access = Shoreline {
             ice: LightProperties::new(properties.emission(), properties.filter()).unwrap(),
         };
-        let output = solve_light(
+        let output = solve_light_full_with_scratch(
             &access,
             &EmptyLight,
             LightBounds::new(0, [0, 0, 0].into(), [1, 2, 0].into()).unwrap(),
@@ -64,6 +65,7 @@ fn shipped_ice_lights_its_interior_and_background_under_a_sand_ledge() {
                 direct_sky_down: true,
             },
             SolverLimits::new(32, 128),
+            &mut LightSolverScratch::default(),
         )
         .unwrap();
         let transparent = matches!(
