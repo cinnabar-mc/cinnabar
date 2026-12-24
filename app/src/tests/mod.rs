@@ -333,6 +333,7 @@ mod player_animation;
 mod publication;
 mod publication_evidence;
 mod runtime_metrics;
+mod shader_pack_inputs;
 
 mod teleport;
 mod viewmodel_presentation;

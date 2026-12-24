@@ -47,7 +47,7 @@ pack's explicit UI descriptions establish the current user-visible stack order.
 
 | Subscriber | Existing path and behavior | Replacement dependencies |
 | --- | --- | --- |
-| Block atlas/materials/models | `app/src/runtime/network/block_overlay.rs`; `resource_packs.rs::session_runtime_assets`; base is the required/diagnostic carrier | Stack textures, terrain catalog, block and model definitions; preserve network IDs; change `ChunkTextureAssets` revision and dirty resident meshes |
+| Block atlas/materials/models | `crates/block-overlay/src/compiler.rs`; `resource_packs.rs::session_runtime_assets`; base is the required/diagnostic carrier | Stack textures, terrain catalog, block and model definitions; preserve network IDs; change `ChunkTextureAssets` revision and dirty resident meshes |
 | Item icons | `network/item_icons.rs::compile_session_icons` | Item texture catalog/raster, StartGame icon keys, custom block thumbnails; replace `UiRuntime` session icons and held-item snapshot |
 | Entity/attachable/animation/controllers | `network/entity_pack.rs`, `entity_pack/collect.rs` | Actor definitions, referenced textures/models/controllers/animations; vanilla reference sidecar only includes geometry/controllers/animations, not vanilla client entity declarations |
 | Entity renderer | `network/actor_publication.rs::configure_session_artwork` | Scene pack geometry plus pack textures; its original session-only refresh condition must also recognize live pack identity changes |

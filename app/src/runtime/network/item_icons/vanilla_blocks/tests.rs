@@ -1,8 +1,8 @@
 use super::*;
-use crate::runtime::network::block_overlay::{CarriedBlock, OverlayGaps};
 use assets::{
     BlockOverlay, BlockVisual, Material, ModelQuad, ModelTemplate, NO_ANIMATION, TextureRef,
 };
+use block_overlay::{CarriedBlock, OverlayGaps};
 
 /// Original cube and half-height model fixtures share the same texture contract.
 fn block(model: bool) -> RuntimeAssets {

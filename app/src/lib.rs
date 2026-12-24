@@ -50,8 +50,6 @@ pub mod platform_display;
 mod present_mode;
 mod primitive_shapes;
 #[cfg(not(target_arch = "wasm32"))]
-mod render_mode;
-#[cfg(not(target_arch = "wasm32"))]
 mod replay;
 pub mod semantic_controls;
 #[cfg(not(target_arch = "wasm32"))]

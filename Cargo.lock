@@ -1824,6 +1824,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "block-overlay"
+version = "0.3.6"
+dependencies = [
+ "assets",
+ "block-transform",
+ "image",
+ "meshing",
+ "pack-compile-input",
+ "pack-compiler",
+ "pack-entity-compiler",
+ "pack-json",
+ "pack-runtime",
+ "protocol",
+ "protocol-ids",
+ "render-model",
+ "resource-pack",
+ "serde",
+ "serde_json",
+ "tracing",
+ "world",
+ "zip",
+]
+
+[[package]]
 name = "block-transform"
 version = "0.3.6"
 
@@ -2266,6 +2290,7 @@ dependencies = [
  "assets",
  "base64",
  "bevy",
+ "block-overlay",
  "block-transform",
  "bootstrap-ui",
  "bridge",
@@ -2324,6 +2349,7 @@ dependencies = [
  "rayon",
  "render",
  "render-api",
+ "render-mode",
  "render-model",
  "render-scene",
  "resource-pack",
@@ -7913,6 +7939,38 @@ dependencies = [
 [[package]]
 name = "render-api"
 version = "0.3.6"
+
+[[package]]
+name = "render-mode"
+version = "0.3.6"
+dependencies = [
+ "anyhow",
+ "assets",
+ "bevy",
+ "client-presentation",
+ "client-shell",
+ "client-state",
+ "client-ui",
+ "crossbeam-channel",
+ "image",
+ "launcher",
+ "launcher-host",
+ "pack-compiler",
+ "player-state",
+ "render",
+ "render-model",
+ "render-scene",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shaderpack",
+ "tempfile",
+ "test-alloc",
+ "test-time",
+ "ui",
+ "wgpu",
+ "zip",
+]
 
 [[package]]
 name = "render-model"

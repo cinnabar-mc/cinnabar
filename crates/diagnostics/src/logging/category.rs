@@ -107,6 +107,7 @@ impl Category {
             ],
             Self::Packs => &[
                 "assets",
+                "block_overlay",
                 "client_extensions",
                 "mod_host",
                 "pack_runtime",
