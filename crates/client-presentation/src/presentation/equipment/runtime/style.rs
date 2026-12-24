@@ -3,6 +3,14 @@
 use actor_animation::RenderTextureLayer;
 use render_model::ActorRigSubmission;
 
+/// Whether a controller draws one of a dissolve's two passes.
+pub(super) fn dissolves(material: assets::EntityRenderMaterial) -> bool {
+    matches!(
+        material,
+        assets::EntityRenderMaterial::DissolveDepth | assets::EntityRenderMaterial::DissolveColor
+    )
+}
+
 /// Copies only draw style, leaving the evaluated layer's pose and artwork borrowed.
 #[derive(Clone, Copy)]
 pub(super) struct LayerStyle {
@@ -35,11 +43,7 @@ impl LayerStyle {
     /// Apply their overlay policy before selecting the drawable ordinary-material fallback.
     pub(super) fn apply_held(self, submission: &mut ActorRigSubmission) {
         self.apply(submission);
-        if matches!(
-            self.material,
-            assets::EntityRenderMaterial::DissolveDepth
-                | assets::EntityRenderMaterial::DissolveColor
-        ) {
+        if dissolves(self.material) {
             submission.material.kind = assets::EntityRenderMaterial::Default;
         }
     }

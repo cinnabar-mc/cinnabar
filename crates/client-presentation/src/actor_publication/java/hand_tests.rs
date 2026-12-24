@@ -501,7 +501,9 @@ fn java_bow_hand_follows_the_owner_admitted_definition() {
             }
             let (baseline_item, baseline_atlas) = baseline.items[0].as_ref().unwrap();
             let (rejected_item, rejected_atlas) = rejected.items[0].as_ref().unwrap();
-            let admitted_item = &admitted.items[0].as_ref().unwrap().0;
+            let [(_, admitted_location)] = admitted.held_models[..] else {
+                panic!("one controller draws the admitted bow");
+            };
             assert!(baseline_item.java_camera.is_some());
             assert_eq!(
                 rejected_item.java_camera, baseline_item.java_camera,
@@ -517,15 +519,13 @@ fn java_bow_hand_follows_the_owner_admitted_definition() {
                 rejected_item.presentation.submission.input.current_bones,
                 baseline_item.presentation.submission.input.current_bones
             );
-            assert!(admitted_item.java_camera.is_none());
-            assert!(!admitted_item.camera_space);
-            assert_ne!(
-                admitted_item.presentation.location,
-                baseline_item.presentation.location
-            );
+            assert_ne!(admitted_location, baseline_item.presentation.location);
             for source in [&baseline, &rejected, &admitted] {
                 assert!(source.body.is_none());
-                assert_eq!(source.items.iter().flatten().count(), 1);
+                assert_eq!(
+                    source.items.iter().flatten().count() + source.held_models.len(),
+                    1
+                );
                 assert_resolved_textures(source);
             }
         }
@@ -534,6 +534,8 @@ fn java_bow_hand_follows_the_owner_admitted_definition() {
 
 #[test]
 fn authored_pack_bow_keeps_native_frame_inputs_in_java_mode() {
+    let fixture = equipment_fixture_with_bow_override(true, Some("1"));
+    let pages = fixture.1.clone();
     let (source, _) = source_with_equipment(
         Some(BOW),
         true,
@@ -545,16 +547,17 @@ fn authored_pack_bow_keeps_native_frame_inputs_in_java_mode() {
             animation_frame: 2,
             ..Default::default()
         }),
-        equipment_fixture_with_bow_override(true, Some("1")),
+        fixture,
     );
-    let (item, atlas) = source.items[0].as_ref().unwrap();
-    assert!(item.java_camera.is_none());
-    let layer_start = item.presentation.location.layer() as usize
-        * usize::from(atlas.width)
-        * usize::from(atlas.height)
-        * 4;
+    assert!(source.items[0].is_none());
+    let [(_, location)] = source.held_models[..] else {
+        panic!("one controller draws the pack bow");
+    };
+    let page = &pages.pages()[usize::from(location.page() - 1)];
+    let (width, height) = page.dimensions();
+    let layer_start = location.layer() as usize * usize::from(width) * usize::from(height) * 4;
     assert_eq!(
-        atlas.rgba8[layer_start + 2],
+        page.pixels()[layer_start + 2],
         170,
         "the pack controller must receive native frame 2 at elapsed use tick 9"
     );

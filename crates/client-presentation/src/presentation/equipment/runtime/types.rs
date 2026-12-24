@@ -153,6 +153,10 @@ pub struct FirstPersonItem {
     pub emitted_light: u8,
     /// Camera from item space under Java's hand stack; the item's bones then sit at rest.
     pub java_camera: Option<bevy::math::Mat4>,
+    /// What a pack model's other controllers draw, in their order.
+    pub overlays: Vec<EquipmentPresentation>,
+    /// Whether the item is a pack's model, whose materials only the actor shader draws.
+    pub pack_model: bool,
     /// Java's sprite-depth normal in this rig frame, used for legacy normal rescaling.
     pub java_normal_axis: bevy::math::Vec3,
 }

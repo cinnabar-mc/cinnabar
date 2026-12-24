@@ -272,10 +272,6 @@ pub(super) fn prepare(
         deactivate(&mut gpu);
         return;
     }
-    let Some(frame) = scene.frame() else {
-        deactivate(&mut gpu);
-        return;
-    };
     // The near-camera pass targets the widest 3d view (the main camera).
     let Some((viewport, samples, hdr)) = views
         .iter()
@@ -287,6 +283,13 @@ pub(super) fn prepare(
         return;
     };
     let size = [viewport.z, viewport.w];
+    if scene.is_active() {
+        ensure_depth(&mut gpu, &uploads.device, size, samples);
+    }
+    let Some(frame) = scene.frame() else {
+        deactivate(&mut gpu);
+        return;
+    };
     if !upload_geometry(&mut gpu, &uploads.device, &uploads.queue, frame) {
         deactivate(&mut gpu);
         return;
@@ -299,7 +302,6 @@ pub(super) fn prepare(
     upload_skin(&mut gpu, &uploads.device, &uploads.queue, frame);
     upload_atlas(&mut gpu, &uploads.device, &uploads.queue, frame);
     upload_glint(&mut gpu, &uploads.device, &uploads.queue, frame);
-    ensure_depth(&mut gpu, &uploads.device, size, samples);
     let aspect = viewport.z as f32 / viewport.w as f32;
     let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
         frame.fov_radians,

@@ -159,6 +159,7 @@ impl ReuseKey {
             && !self.java_mode
             && source.items.iter().all(Option::is_none)
             && source.maps.paper.iter().all(Option::is_none)
+            && !source.draws_models()
             && source.body_camera.is_some()
             && stream
                 .authority()
@@ -245,6 +246,8 @@ pub(super) fn same_output(reused: &HandSource, fresh: &HandSource) -> bool {
         && reused.body == fresh.body
         && reused.items.iter().chain(&fresh.items).all(Option::is_none)
         && reused.maps.paper == fresh.maps.paper
+        && reused.models == fresh.models
+        && reused.held_models == fresh.held_models
         && reused.motion == fresh.motion
         && reused.body_camera == fresh.body_camera
         && reused.item_glint.as_ref().map(|glint| &glint.rgba8)

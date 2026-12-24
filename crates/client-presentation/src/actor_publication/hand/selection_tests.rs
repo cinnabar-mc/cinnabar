@@ -61,10 +61,19 @@ fn java_hand_reuses_its_cold_selection_when_drawing_the_bow() {
             1.0,
             true,
         );
-        let atlas = &source.items[0].as_ref().unwrap().1;
+        let drawn = match (&source.items[0], &source.held_models[..]) {
+            (Some((_, atlas)), []) => atlas.rgba8.range(0, 4).to_vec(),
+            (None, [(_, location), ..]) => {
+                let page = &pages.pages()[usize::from(location.page() - 1)];
+                let (width, height) = page.dimensions();
+                let start =
+                    location.layer() as usize * usize::from(width) * usize::from(height) * 4;
+                page.pixels()[start..start + 4].to_vec()
+            }
+            _ => panic!("one representation draws the bow"),
+        };
         assert_eq!(
-            &atlas.rgba8.range(0, 4)[..],
-            color,
+            drawn, color,
             "the hand must draw the artwork admitted before its placement was chosen"
         );
     }

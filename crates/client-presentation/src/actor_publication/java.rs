@@ -737,11 +737,15 @@ pub(super) fn hand_source(
         }
         None => (None, None),
     };
+    let mut items = [main_layer, off_layer];
+    let held_models = super::hand::take_held(&mut items);
     Some(HandSource {
+        models: Vec::new(),
+        held_models,
         visibility: Default::default(),
         presentation: inputs.presentation,
         body,
-        items: [main_layer, off_layer],
+        items,
         maps: Default::default(),
         item_glint: inputs.artwork.item_glint.clone(),
         motion,

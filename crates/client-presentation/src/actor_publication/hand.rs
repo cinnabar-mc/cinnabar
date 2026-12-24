@@ -18,6 +18,8 @@ mod lighting_tests;
 mod maps;
 #[cfg(test)]
 mod maps_tests;
+mod models;
+pub(super) use models::take_held;
 mod native_pose;
 #[cfg(test)]
 mod native_tests;
@@ -257,6 +259,10 @@ pub(super) struct HandSource {
     pub(super) body: Option<ActorRigSubmission>,
     pub(super) items: [Option<(FirstPersonItem, HandItemAtlas)>; 2],
     pub(super) maps: maps::MapLayers,
+    /// Models and textures a pack's controllers draw on the player besides its skin.
+    pub(super) models: Vec<(ActorRigSubmission, render_model::ActorArtworkLocation)>,
+    /// Every controller layer of the pack models the hands hold.
+    pub(super) held_models: Vec<(ActorRigSubmission, render_model::ActorArtworkLocation)>,
     /// The held-item glint raster, bound whenever an item draws with the glint material.
     pub(super) item_glint: Option<render_model::EquipmentRaster>,
     /// View-space hurt tilt, walk bob and sway applied before the rig placement.
@@ -271,9 +277,11 @@ impl HandSource {
         self.visibility = visibility;
         if visibility.hides_body() {
             self.body = None;
+            self.models.clear();
         }
         if visibility.hides_held_items() {
             self.items = [None, None];
+            self.held_models.clear();
             self.maps = Default::default();
             self.item_glint = None;
         }
@@ -339,7 +347,8 @@ pub(super) fn is_ready(
         return false;
     };
     HandRigScene::accepts_skin_and_fov(skin, fov)
-        && (source.visibility.hides_body()
+        && (source.draws_models()
+            || source.visibility.hides_body()
             || source.visibility.hides_held_items()
             || source
                 .all_submissions()
@@ -570,6 +579,7 @@ pub(super) fn vanilla_hand_source(
             .map(|item| item.identifier.as_ref()),
     )
     .with_undrawn_main(items[0].is_some());
+    let held_models = models::take_held(&mut items);
     let presentation = if unposed && (arms.right || arms.left) {
         // The main item has no artwork, so the posed arm shows in its place.
         native_pose.apply(&mut map_inputs);
@@ -587,17 +597,22 @@ pub(super) fn vanilla_hand_source(
     } else {
         equipment.mask_first_person(&presentation.submission, arms)
     };
-    (body.is_some() || items.iter().any(Option::is_some) || maps.paper.iter().any(Option::is_some))
-        .then_some(HandSource {
-            visibility: Default::default(),
-            presentation,
-            body,
-            items,
-            maps,
-            item_glint: artwork.item_glint.clone(),
-            motion,
-            body_camera,
-        })
+    (body.is_some()
+        || !held_models.is_empty()
+        || items.iter().any(Option::is_some)
+        || maps.paper.iter().any(Option::is_some))
+    .then_some(HandSource {
+        visibility: Default::default(),
+        presentation,
+        body,
+        items,
+        maps,
+        models: Vec::new(),
+        held_models,
+        item_glint: artwork.item_glint.clone(),
+        motion,
+        body_camera,
+    })
 }
 
 /// An outgoing main draw stays idle in its retained item frame; the offhand reads the actual
@@ -701,22 +716,32 @@ pub(super) fn source(
     let combat_visuals = rig.animation_variables.combat_visuals();
     let unposed = java_mode || draws_in_camera_space(&rig, inputs.equipment_input, equipment);
     let visibility = cache.native_pose.visibility(&inputs, unposed)?;
+    let pack = cache.native_pose.pack_layers(&inputs);
     let mut source =
         unmasked_source(inputs.clone(), java_mode, equipment, cache).or_else(|| {
-            (visibility.hides_body() || visibility.hides_held_items()).then_some(HandSource {
+            let empty = pack.is_some() || visibility.hides_body() || visibility.hides_held_items();
+            empty.then_some(HandSource {
                 presentation: inputs.presentation,
                 visibility,
                 body: None,
                 items: [None, None],
                 maps: Default::default(),
+                models: Vec::new(),
+                held_models: Vec::new(),
                 item_glint: None,
                 motion: inputs.motion,
                 body_camera: None,
             })
         })?;
+    if let Some(pack) = pack {
+        source.apply_pack(pack);
+    }
     for (layer, _) in source.items.iter_mut().flatten() {
         let material = &mut layer.presentation.submission.material;
         material.glint.select_profile(combat_visuals);
+    }
+    for (model, _) in &mut source.held_models {
+        model.material.glint.select_profile(combat_visuals);
     }
     source.apply_visibility(visibility);
     Some(source)

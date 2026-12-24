@@ -54,6 +54,7 @@ impl EquipmentRuntime {
                 )
             {
                 layers.push(animated.presentation);
+                layers.extend(animated.overlays);
                 return;
             }
             let hand = if layer == LAYER_OFF_HAND {

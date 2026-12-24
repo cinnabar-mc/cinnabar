@@ -530,3 +530,81 @@ fn held_dissolve_passes_keep_a_drawable_packet_in_both_views_and_hands() {
         }
     }
 }
+
+/// The held pack with a second controller, whose material the first one does not share.
+fn layered_pack() -> Vec<(Box<str>, Vec<u8>)> {
+    let mut files = held_pack();
+    for (path, bytes) in &mut files {
+        let mut value: serde_json::Value = match serde_json::from_slice(bytes) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        if path.as_ref() == "attachables/held.json" {
+            let description = &mut value["minecraft:attachable"]["description"];
+            description["materials"]["glow"] = "spider".into();
+            description["render_controllers"] =
+                serde_json::json!(["controller.render.held", "controller.render.held.glow"]);
+        } else if path.as_ref() == "render_controllers/held.json" {
+            let mut glow = value["render_controllers"]["controller.render.held"].clone();
+            glow["materials"] = serde_json::json!([{"*": "Material.glow"}]);
+            value["render_controllers"]["controller.render.held.glow"] = glow;
+        }
+        *bytes = serde_json::to_vec(&value).unwrap();
+    }
+    files
+}
+
+/// Every controller of a held pack model draws with its own material, in both perspectives.
+#[test]
+fn every_controller_of_a_held_pack_model_draws() {
+    let (mut runtime, _) = pack_runtime(layered_pack());
+    let body = player_body(&mut runtime);
+    let owner = owner();
+    let names = ["rightItem"].map(Box::from);
+    let rig = owner_rig(&owner, &names);
+    let input = held("test:held");
+    let layers = runtime.layers_for(
+        &body,
+        &input,
+        Some(EquipmentAnimation {
+            owner: &owner,
+            rig: &rig,
+            frame_alpha: 1.0,
+            delta_seconds: 0.05,
+        }),
+    );
+    let emissive = |submission: &ActorRigSubmission| {
+        submission
+            .material
+            .state
+            .is_some_and(|state| state.emissive)
+    };
+    let drawn: Vec<_> = layers
+        .iter()
+        .map(|layer| emissive(&layer.submission))
+        .collect();
+    assert_eq!(drawn, [false, true]);
+    assert_ne!(
+        layers[0].submission.input.identity.layer, layers[1].submission.input.identity.layer,
+        "layers sharing an identity would replace each other"
+    );
+
+    let item = input.main.as_ref().unwrap();
+    let first = runtime
+        .first_person_attachable(
+            &body,
+            item,
+            &owner,
+            &rig,
+            actor_animation::AttachableAnimationInput {
+                first_person: true,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert!(first.pack_model);
+    assert!(!emissive(&first.presentation.submission));
+    assert_eq!(first.overlays.len(), 1);
+    assert!(emissive(&first.overlays[0].submission));
+}
