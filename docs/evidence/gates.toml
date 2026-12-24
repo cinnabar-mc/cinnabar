@@ -43,7 +43,7 @@ review = "Skybox tranche: https://github.com/cinnabar-mc/cinnabar/pull/632"
 witness = "Retained-pack offline GPU views and both Video setting states inspected."
 performance = "Raster byte, dimension and allocation bounds remain; texture-cache regressions cover stable frames."
 open = [
-    "HDR/KTX skyboxes, enhanced rendering and broader atmosphere acceptance",
+    "HDR/KTX skyboxes and broader atmosphere acceptance",
     "full phase review",
     "current-server full-client acceptance",
     "live frame and join budgets",
@@ -396,11 +396,11 @@ phase = 5
 title = "Combined parity and performance"
 status = "open"
 built = "Bamboo geometry, column transforms, sampling and overlay consumers."
-tests = "All twelve bamboo states, offset admission in both ID spaces, source-pixel mip selection, opaque/cutout consumers and populated Metal rendering graph."
-witness = "Fresh Vanilla and bounded Enhanced bamboo gallery, selection and timed breaking captures, attached to the change."
+tests = "All twelve bamboo states, offset admission in both ID spaces, source-pixel mip selection and opaque/cutout consumers."
+witness = "Fresh Vanilla bamboo gallery, selection and timed breaking captures, attached to the change."
 open = [
     "wider parity and performance work",
-    "displayed-frame performance: hidden debug captures are not acceptance, and ordinary Enhanced stays disabled",
+    "displayed-frame performance: hidden debug captures are not acceptance",
 ]
 
 [[gate.area]]

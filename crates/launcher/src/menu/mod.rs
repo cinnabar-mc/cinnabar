@@ -124,7 +124,6 @@ pub enum MenuField {
 pub enum RendererChoice {
     /// The vanilla renderer ("Off").
     Vanilla,
-    Enhanced,
     ShaderPack(u16, u64),
 }
 
@@ -211,8 +210,6 @@ pub enum MenuAction {
     SettingsConfirmResetGroup(settings_options::SettingsGroup),
     SettingsResetChat,
     SettingsAdvancedGraphics,
-    /// The JSON-UI Enhanced switch: Vanilla and Enhanced flip; a shader pack turns into Enhanced.
-    ToggleRenderMode,
     /// The OreUI renderer and shader-pack pickers.
     SelectRenderer(RendererChoice),
     /// Opens the Shaders settings tab from Video.

@@ -379,9 +379,6 @@ fn render_fragment_interfaces_fit_fifteen_slots_including_builtins() {
         &["ALPHA_TO_COVERAGE"][..],
         &["PACKED_TERRAIN"][..],
         &["PACKED_TERRAIN", "ALPHA_TO_COVERAGE"][..],
-        &["ENHANCED"][..],
-        &["ENHANCED", "ALPHA_TO_COVERAGE"][..],
-        &["ENHANCED_SHADOW"][..],
     ] {
         for (name, source) in [
             ("cube", include_str!("../../src/chunk.wesl")),
@@ -498,9 +495,6 @@ fn indirect_terrain_vertices_fetch_their_draw_offsets_in_every_variant() {
             &["TERRAIN_TINT_CACHE"][..],
             &["PACKED_TERRAIN"][..],
             &["PACKED_TERRAIN", "ALPHA_TO_COVERAGE"][..],
-            &["ENHANCED"][..],
-            &["ENHANCED", "ALPHA_TO_COVERAGE"][..],
-            &["ENHANCED_SHADOW"][..],
         ] {
             let source = shader_source::composed(raw, definitions);
             let module = naga::front::wgsl::parse_str(&source)

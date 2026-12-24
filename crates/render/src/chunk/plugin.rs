@@ -287,7 +287,6 @@ pub(crate) fn load_shaders(app: &mut App) {
             path
         )
     );
-    crate::enhanced::load_shader_imports(app);
     load_internal_asset!(
         app,
         CHUNK_BINDINGS_SHADER_HANDLE,

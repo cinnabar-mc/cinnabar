@@ -35,7 +35,7 @@ Render Resolution of 55% or less there is no lower step, so nothing changes.
   CPU misses the frame rate, or as a trial after 30 seconds without a miss. Failed trials wait
   longer each time, up to 4 minutes.
 - **Holding:** menus, loading screens and background windows keep the current size.
-- **Not used:** with shader packs or Enhanced, without GPU timing, in the browser client, in
+- **Not used:** with shader packs, without GPU timing, in the browser client, in
   hidden or fixed-clock developer runs, and when `CINNABAR_RENDER_SCALE` is set.
 
 At 100% it keeps two output-sized UI textures ready (about 17 MB at 1080p, 66 MB at 4K) so
@@ -51,7 +51,7 @@ and camera projection. Screenshots and recordings keep native output dimensions
 and include the upscaled world and HUD. If native UI composition is unavailable,
 the UI draws with the scaled world so Settings remains reachable.
 
-Shader packs and Enhanced world effects receive the scaled view dimensions.
+Shader packs receive the scaled view dimensions.
 Scaling applies to a single full-window game camera, including HDR views. The
 launcher, partial viewports and multiple cameras sharing one output retain their
 native rendering size.

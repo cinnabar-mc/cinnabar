@@ -293,29 +293,24 @@ fn cube_tints_take_vertex_tint_without_fragment_lattice_blend() {
 }
 
 #[test]
-fn enhanced_and_shadow_cube_vertices_do_not_resolve_biome_tint() {
-    for definitions in [
-        &["ENHANCED"][..],
-        &["ENHANCED_SHADOW"][..],
-        &["OPAQUE_OVERDRAW"][..],
-    ] {
-        let source = shader_source::standalone(include_str!("../../src/chunk.wesl"), definitions);
-        let module = naga::front::wgsl::parse_str(&source).unwrap();
-        let vertex = module
-            .entry_points
-            .iter()
-            .find(|entry| entry.stage == naga::ShaderStage::Vertex)
-            .unwrap();
-        for name in ["uniform_biome_tint_gamma", "blended_biome_tint"] {
-            assert!(
-                !vertex
-                    .function
-                    .body
-                    .iter()
-                    .any(|statement| calls(&module, statement, name)),
-                "{definitions:?} vertex reaches {name}"
-            );
-        }
+fn overdraw_cube_vertices_do_not_resolve_biome_tint() {
+    let source =
+        shader_source::standalone(include_str!("../../src/chunk.wesl"), &["OPAQUE_OVERDRAW"]);
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    let vertex = module
+        .entry_points
+        .iter()
+        .find(|entry| entry.stage == naga::ShaderStage::Vertex)
+        .unwrap();
+    for name in ["uniform_biome_tint_gamma", "blended_biome_tint"] {
+        assert!(
+            !vertex
+                .function
+                .body
+                .iter()
+                .any(|statement| calls(&module, statement, name)),
+            "vertex reaches {name}"
+        );
     }
 }
 

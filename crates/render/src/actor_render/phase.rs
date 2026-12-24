@@ -8,7 +8,6 @@ type ActorQueueView = (
     &'static ExtractedView,
     &'static bevy::render::camera::ExtractedCamera,
     &'static Msaa,
-    Option<&'static render_scene::EnhancedRendering>,
     bevy::ecs::query::Has<render_scene::shaderpack::ShaderPackRendering>,
 );
 
@@ -61,16 +60,13 @@ pub(super) fn queue_actors(
         .id::<DrawTransparentActorCommands>();
     let mut queued = false;
     let mut intended_view = None;
-    for (view_entity, main_entity, view, extracted_camera, msaa, enhanced, _pack_view) in
-        &params.views
-    {
+    for (view_entity, main_entity, view, extracted_camera, msaa, _pack_view) in &params.views {
         let Some(phase) = params.phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
         let Some(pipeline_id) = params.pipeline.draw_variant(
             *msaa,
             extracted_camera.hdr,
-            enhanced.is_some(),
             assets::EntityRenderMaterial::Default as u32,
             assets::entity::material::UNAUTHORED_RENDER_STATE,
         ) else {
@@ -114,7 +110,6 @@ pub(super) fn queue_actors(
                 let Some(pipeline) = params.pipeline.draw_variant(
                     *msaa,
                     extracted_camera.hdr,
-                    enhanced.is_some(),
                     span.material,
                     span.raster,
                 ) else {
@@ -251,10 +246,9 @@ pub(crate) fn opaque_draws_replace_samples(
     ) else {
         return false;
     };
-    let enhanced = world.get::<render_scene::EnhancedRendering>(view).is_some();
     opaque_spans_replace_samples(
         &gpu.spans,
-        |span| pipeline.draw_variant(*msaa, camera.hdr, enhanced, span.material, span.raster),
+        |span| pipeline.draw_variant(*msaa, camera.hdr, span.material, span.raster),
         replaces,
     )
 }
@@ -312,7 +306,6 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
         Read<ViewUniformOffset>,
         Read<Msaa>,
         Read<ExtractedView>,
-        Option<Read<render_scene::EnhancedRendering>>,
         Read<bevy::render::camera::ExtractedCamera>,
     );
     type ItemQuery = ();
@@ -379,13 +372,8 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             if span.page != 0 && !gpu.artwork_current {
                 continue;
             }
-            let Some(id) = pipeline.draw_variant(
-                *view.2,
-                view.5.hdr,
-                view.4.is_some(),
-                span.material,
-                span.raster,
-            ) else {
+            let Some(id) = pipeline.draw_variant(*view.2, view.4.hdr, span.material, span.raster)
+            else {
                 continue;
             };
             let Some(variant) = cache.get_render_pipeline(id) else {
@@ -452,7 +440,7 @@ mod replaces_samples_tests {
             let cache = world.resource::<PipelineCache>();
             for span in &spans {
                 pipeline
-                    .prewarm_rasters(cache, (msaa, false, false), [(span.material, span.raster)])
+                    .prewarm_rasters(cache, (msaa, false), [(span.material, span.raster)])
                     .unwrap();
             }
         });
@@ -463,7 +451,7 @@ mod replaces_samples_tests {
         let replaces = |spans: &[ActorDrawSpan]| {
             opaque_spans_replace_samples(
                 spans,
-                |span| pipeline.draw_variant(msaa, false, false, span.material, span.raster),
+                |span| pipeline.draw_variant(msaa, false, span.material, span.raster),
                 |id| crate::scene_target::clear::replaces_samples(cache, id),
             )
         };

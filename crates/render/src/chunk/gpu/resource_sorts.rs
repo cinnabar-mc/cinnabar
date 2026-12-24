@@ -7,8 +7,6 @@ use render_scene::{ChunkBiomeTints, ChunkRenderInstance, ChunkTextureAssets};
 pub(in crate::chunk) struct ResourceView {
     pub(super) entity: Entity,
     pub(super) transform: GlobalTransform,
-    /// Whether the view displaces water, so flat water must be sorted too.
-    pub(super) sort_order_independent: bool,
 }
 
 /// Sorts every resident that needs order, as the live sort does, so camera movement cannot
@@ -44,7 +42,6 @@ fn prepare_generation(
     let translation = view.transform.translation();
     let selection = select_sorted_residents(
         &world.resource::<ChunkGpuArena>().transparent_liquids,
-        view.sort_order_independent,
         world.resource::<ChunkBiomeTints>().table_identity(),
         TransparentFaceMetric::new(translation).camera_chunk(),
         MAX_TRANSPARENT_DRAW_REFS,
@@ -146,7 +143,6 @@ fn prepare_generation(
     liquids.seed_manifest(
         Arc::clone(&key.sorted_allocations),
         groups.clone().into(),
-        view.sort_order_independent,
         tints.table_identity(),
     );
     let generation = liquids.state.request(&key);

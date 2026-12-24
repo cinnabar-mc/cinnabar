@@ -296,8 +296,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     }
     let feedback = crate::startup_feedback::Feedback::start();
     let app = render_scene::startup_timing::measure("application_create", App::new);
-    #[cfg(feature = "enhanced-diagnostics")]
-    let diagnostic_budget = crate::enhanced_diagnostics::configure(&args)?;
     #[cfg(feature = "developer-control")]
     crate::developer_control::prepare_native_application(
         args.address.is_some() || args.socket_dir_explicit,
@@ -806,8 +804,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     crate::shell_adapters::configure_observations(&mut app);
     session::configure_finish_system(&mut app);
 
-    #[cfg(feature = "enhanced-diagnostics")]
-    crate::enhanced_diagnostics::install(&mut app, diagnostic_budget);
     executor::configure_frame_schedule_executors(&mut app);
     app.add_plugins(render::startup_presentation::StartupPresentationPlugin)
         .add_systems(

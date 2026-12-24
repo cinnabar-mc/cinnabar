@@ -36,9 +36,9 @@ use bevy::{
     mesh::Mesh,
     prelude::{
         App, BevyError, Camera3d, Changed, Color, Commands, Component, Entity, ExtractSchedule,
-        FromWorld, GlobalTransform, Has, InheritedVisibility, Last, Local, Mat4, Msaa, ParamSet,
-        Plugin, Query, RemovedComponents, Res, ResMut, Resource, Result, Schedule, SubApp,
-        SystemSet, Time, Update, Vec3, Visibility, With, World, default,
+        FromWorld, GlobalTransform, InheritedVisibility, Last, Local, Mat4, Msaa, ParamSet, Plugin,
+        Query, RemovedComponents, Res, ResMut, Resource, Result, Schedule, SubApp, SystemSet, Time,
+        Update, Vec3, Visibility, With, World, default,
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
@@ -98,8 +98,6 @@ pub(crate) mod blocks;
 mod bounds;
 mod constants;
 mod draw;
-#[cfg(feature = "enhanced")]
-pub(crate) mod enhanced;
 mod extract;
 mod gpu;
 mod gpu_cull;
@@ -166,7 +164,7 @@ use gpu::layout::{
 };
 #[cfg(test)]
 use gpu::layout::{ArenaGrowthError, plan_arena_growth};
-#[cfg(any(test, feature = "enhanced"))]
+#[cfg(test)]
 use gpu::types::direct_stream_addresses;
 use gpu::types::{
     ArenaAllocation, ChunkDepthLiquidIndirectBatches, ChunkDrawMode, ChunkIndirectBatch,
@@ -181,8 +179,6 @@ use gpu::types::{
 };
 #[cfg(test)]
 use gpu::types::{StreamAddresses, cube_lighting_record_address, mdi_stream_addresses};
-#[cfg(feature = "enhanced")]
-use gpu::types::{cube_stream_addresses_valid, shared_stream_ranges_disjoint};
 #[cfg(test)]
 use gpu::upload::model_validation::validate_partitioned_model_streams;
 #[cfg(test)]
@@ -277,7 +273,7 @@ use transparent::sort::{
     build_transparent_group, changed_ref_spans, ensure_transparent_ref_capacity,
     plan_transparent_slot, prepare_transparent_sorts, transparent_draw_range_args,
     transparent_indirect_args, transparent_ref_buffer, transparent_ref_offset,
-    transparent_snapshot_addresses_are_resident, view_displaces_water,
+    transparent_snapshot_addresses_are_resident,
 };
 #[cfg(test)]
 use transparent::sort::{
