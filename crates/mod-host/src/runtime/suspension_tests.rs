@@ -230,6 +230,29 @@ fn world_session_and_revocation_cancel_without_an_overrun() {
     }
 }
 
+/// A suspended callback holds the list it started with, so a pack or language change restarts it.
+#[test]
+fn changed_invisible_effects_cancel_a_callback_that_may_read_them() {
+    for (player_state, effects, cancelled) in [
+        (true, vec![16], false),
+        (true, vec![16, 23], true),
+        (false, vec![16, 23], false),
+    ] {
+        let (mut instance, _ticker, _) = scheduled(&resumable_source(), 2_000_000);
+        instance.store.data_mut().pressed = true;
+        instance.store.data_mut().grants.player_state = player_state;
+        instance.set_invisible_effects(&[16]);
+        assert_eq!(
+            instance.run_frame_slice().unwrap(),
+            CallbackOutcome::Suspended
+        );
+        instance.set_invisible_effects(&effects);
+        assert_eq!(instance.continuation.is_none(), cancelled);
+        assert_eq!(instance.consecutive_frame_overruns, 0);
+        assert_ne!(instance.status, InstanceStatus::Quarantined);
+    }
+}
+
 #[test]
 fn real_fuel_exhaustion_is_identical_across_schedules_and_three_overruns_quarantine() {
     let source = crate::tests::fixture("(loop $forever br $forever)", "Hello");

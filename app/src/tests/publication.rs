@@ -42,6 +42,7 @@ use {
 use {
     crate::runtime::network::{
         advance_actor_frame, prepare_actor_render_frame, receive_network_events,
+        reload_resource_packs,
     },
     client_presentation::actor_publication::publish_actor_render_frame,
 };
@@ -86,6 +87,20 @@ fn production_client_systems_are_members_of_the_behavioral_sets() {
             .system_sets
             .get_key(client_presentation::camera::FlyCameraUpdateSet.intern())
             .unwrap(),
+    );
+    let mods = NodeId::Set(
+        graph
+            .system_sets
+            .get_key(client_state::ModCameraInputSet.intern())
+            .unwrap(),
+    );
+    assert!(
+        schedule_precedes(
+            graph,
+            system_node(graph, reload_resource_packs, "reload_resource_packs"),
+            mods,
+        ),
+        "mods must read the packs this frame draws"
     );
     let medium = system_node(graph, update_camera_medium, "update_camera_medium");
     let atmosphere = system_node(
