@@ -2,10 +2,6 @@ use super::{
     equipment::{EquipmentIngress, route_equipment_ingress},
     resource_packs::PackApplication,
 };
-use crate::runtime::{
-    shutdown::record_fatal_error,
-    world::{ClientWorld, WorldSession},
-};
 use bevy::log::info;
 use bevy::prelude::{DetectChangesMut, ResMut};
 use chunk_pipeline::WorldStream;
@@ -19,10 +15,12 @@ use client_runtime::{
 use client_shell::ui_resources::UiRuntimeResource;
 use client_state::PlayerRuntime;
 use protocol::WorldEvent;
+use session_world::{
+    ClientWorld, WorldSession, digger_registry::PendingRegistry, record_fatal_error,
+};
 use web_time::Instant;
 #[cfg(feature = "acceptance")]
 use {
-    crate::runtime::visibility::AppMetrics,
     acceptance::{
         AcceptanceRun,
         model_witness::ModelWitnessFileSource,
@@ -32,6 +30,7 @@ use {
         },
     },
     diagnostics::write_stdout_marker,
+    session_world::visibility::AppMetrics,
 };
 
 /// Records a world event's commit in the latency trace; installed only while tracing.
@@ -42,6 +41,14 @@ pub(super) fn trace_committed(fifo: u64) {
             &[fifo as i64, trace.now()],
         );
     }
+}
+
+/// Runs an item registry's compile off the frame.
+fn spawn_registry_compile(work: Box<dyn FnOnce() + Send>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(work);
+    #[cfg(target_arch = "wasm32")]
+    crate::browser::jobs::item_registry(work);
 }
 
 /// Drains available lanes while the stream preserves dependencies and transfer barriers.
@@ -228,9 +235,10 @@ pub(super) fn drain(
                 WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(_))
             )
         {
-            *pending_digger_registry = Some(super::digger_registry::PendingRegistry::start(
+            *pending_digger_registry = Some(PendingRegistry::start(
                 sequenced,
                 std::sync::Arc::clone(digger_filters),
+                spawn_registry_compile,
             ));
             break;
         }
@@ -497,5 +505,18 @@ mod equipment_marks_tests {
                 "actor {actor_runtime_id}"
             );
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod registry_worker_tests {
+    #[test]
+    fn registry_compiler_runs_on_a_worker() {
+        let (compiled, thread) = std::sync::mpsc::channel();
+        super::spawn_registry_compile(Box::new(move || {
+            compiled.send(std::thread::current().id()).unwrap();
+        }));
+        let worker = thread.recv_timeout(test_time::DEFAULT_TIMEOUT).unwrap();
+        assert_ne!(worker, std::thread::current().id());
     }
 }

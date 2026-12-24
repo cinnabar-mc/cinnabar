@@ -671,7 +671,7 @@ fn the_post_join_reload_publishes_the_join_outputs() {
         &joined.glyph_sheets
     ));
     assert!(same(&ui.server_ui().cloned(), &joined.server_ui));
-    let world = app.world().resource::<crate::runtime::world::ClientWorld>();
+    let world = app.world().resource::<session_world::ClientWorld>();
     assert!(same(&world.connection.pack_entities, &joined.entities));
 }
 

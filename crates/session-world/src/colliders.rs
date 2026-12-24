@@ -12,11 +12,11 @@ struct ConvertedSnapshot {
 
 /// Holds one conversion; source ownership prevents pointer reuse across actor-store resets.
 #[derive(Debug, Default)]
-pub(crate) struct MovementColliderCache(Mutex<Option<ConvertedSnapshot>>);
+pub struct MovementColliderCache(Mutex<Option<ConvertedSnapshot>>);
 
 impl MovementColliderCache {
     /// Reuses converted storage until the actor owner publishes a different immutable source.
-    pub(crate) fn snapshot(&self, source: Arc<[ActorCollider]>) -> Arc<[sim::ActorCollider]> {
+    pub fn snapshot(&self, source: Arc<[ActorCollider]>) -> Arc<[sim::ActorCollider]> {
         let mut cached = self.0.lock().expect("movement collider cache lock");
         if let Some(snapshot) = cached.as_ref()
             && Arc::ptr_eq(&snapshot.source, &source)
@@ -43,6 +43,23 @@ impl MovementColliderCache {
                 .expect("installed collider conversion")
                 .colliders,
         )
+    }
+}
+
+/// Borrows terrain and retains solid actor bounds and the floor under the current dimension
+/// for prediction and correction replay.
+pub fn collision_world<'a>(
+    stream: &'a chunk_pipeline::WorldStream,
+    registry: &'a sim::CollisionRegistry,
+    cache: &MovementColliderCache,
+) -> sim::PaletteWorld<'a> {
+    let colliders = cache.snapshot(stream.authority().movement_actor_colliders());
+    let dimension = stream.current_dimension();
+    let world = sim::PaletteWorld::for_movement(stream.collision_store(), registry, dimension)
+        .with_actor_colliders(colliders);
+    match stream.dimension_range(dimension) {
+        Some(range) => world.with_dimension_floor(range.base_sub_chunk_y.saturating_mul(16)),
+        None => world,
     }
 }
 

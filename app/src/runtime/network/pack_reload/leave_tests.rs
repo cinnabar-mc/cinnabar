@@ -1,12 +1,13 @@
 use super::*;
 use crate::{
     game_session::{EndCause, SessionWorld},
-    runtime::{network::CompiledStacks, shutdown::FatalError},
+    runtime::network::CompiledStacks,
     session::{SessionController, drive_session},
 };
 use bevy::prelude::{App, AppExit, IntoScheduleConfigs, Update};
 use client_shell::menu::MenuRuntime;
 use launcher::menu::MenuAction;
+use session_world::FatalError;
 
 /// The reload and everything a leaving session retires, with a world showing.
 fn app() -> App {

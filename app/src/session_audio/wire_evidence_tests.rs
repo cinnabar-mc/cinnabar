@@ -51,7 +51,7 @@ fn app(stream: chunk_pipeline::WorldStream, enabled: bool) -> bevy::prelude::App
     let mut app = bevy::prelude::App::new();
     app.add_message::<SequencedAudioEvent>()
         .init_resource::<client_presentation::environment::WorldClock>()
-        .insert_resource(crate::runtime::world::ClientWorld::with_stream(stream))
+        .insert_resource(session_world::ClientWorld::with_stream(stream))
         .insert_resource(client_audio::session_audio::SessionAudioCatalog(None))
         .init_session_resource::<SessionAudio>()
         .insert_resource(WireEvidence::new(enabled))
@@ -88,9 +88,7 @@ fn production_forwarding_rejects_old_buffered_stream_after_fifo_restart() {
         1
     );
     let old_buffered = {
-        let mut world = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
         forwarded(world.stream_mut().unwrap(), 2)
     };
     let mut replacement = stream();
@@ -98,7 +96,7 @@ fn production_forwarding_rejects_old_buffered_stream_after_fifo_restart() {
     assert_ne!(old_id, new_id);
     let new_events = forwarded(&mut replacement, 1);
     app.world_mut()
-        .resource_mut::<crate::runtime::world::ClientWorld>()
+        .resource_mut::<session_world::ClientWorld>()
         .set_stream(replacement);
     write(&mut app, old_buffered.into_iter().chain(new_events));
     app.update();
@@ -114,9 +112,7 @@ fn production_forwarding_rejects_old_buffered_stream_after_fifo_restart() {
     );
     let mut events = Vec::new();
     {
-        let mut world = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
         for sequence in 2..=4 {
             events.extend(forwarded(world.stream_mut().unwrap(), sequence));
         }
@@ -131,7 +127,7 @@ fn production_forwarding_rejects_old_buffered_stream_after_fifo_restart() {
         4
     );
     app.world_mut()
-        .resource_mut::<crate::runtime::world::ClientWorld>()
+        .resource_mut::<session_world::ClientWorld>()
         .session = None;
     drop(session_scope::end_session(app.world_mut()));
     write(&mut app, [event(new_id, 5)]);

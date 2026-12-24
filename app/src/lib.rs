@@ -4,7 +4,6 @@ pub mod asset_bindings;
 mod audio;
 mod audio_observations;
 mod block_entities;
-mod block_ray_cache;
 mod block_selection;
 mod block_use;
 pub mod camera;
@@ -28,7 +27,6 @@ mod hotbar;
 mod hud_tools;
 #[cfg(not(target_arch = "wasm32"))]
 mod install_layout;
-mod interaction_authority;
 mod interaction_override;
 mod item_use;
 #[cfg(not(target_arch = "wasm32"))]

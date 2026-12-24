@@ -11,7 +11,7 @@ use world::SubChunkKey;
 
 use diagnostics::metrics::{DiagnosticQuadTracker, MetricsCollector};
 use {
-    crate::runtime::{telemetry::camera_sub_chunk_key, world::ClientWorld},
+    crate::{ClientWorld, camera_sub_chunk_key},
     client_presentation::camera::FlyCamera,
 };
 
@@ -19,18 +19,18 @@ use {
 mod telemetry;
 
 #[derive(Resource, Default)]
-pub(crate) struct CaveVisibilityCache {
-    pub(crate) camera: Option<SubChunkKey>,
-    pub(crate) graph_generation: Option<u64>,
-    pub(crate) visible: CaveVisibleSet,
+pub struct CaveVisibilityCache {
+    pub camera: Option<SubChunkKey>,
+    pub graph_generation: Option<u64>,
+    pub visible: CaveVisibleSet,
     next_visible: CaveVisibleSet,
     scratch: chunk_pipeline::CaveVisibilityScratch,
     rebuild: CaveVisibilityRebuild,
     /// Rendered entity per sub-chunk; trusted keys use Bevy's fixed fast hasher, since every
     /// chunk spawn, despawn and visibility flip looks one up.
-    pub(crate) rendered: HashMap<SubChunkKey, Entity>,
-    pub(crate) visible_rendered: usize,
-    pub(crate) initialized: bool,
+    pub rendered: HashMap<SubChunkKey, Entity>,
+    pub visible_rendered: usize,
+    pub initialized: bool,
     #[cfg(feature = "developer-control")]
     telemetry: telemetry::CaveFrameTrace,
 }
@@ -53,7 +53,7 @@ impl CaveVisibilityCache {
         self.scratch = Default::default();
     }
 
-    pub(crate) fn is_visible(&self, key: SubChunkKey) -> bool {
+    pub fn is_visible(&self, key: SubChunkKey) -> bool {
         !self.initialized || self.visible.contains(&key)
     }
 
@@ -107,7 +107,7 @@ impl CaveVisibilityCache {
 
     /// Hides a box only with a current camera and graph result, when every
     /// sub-chunk it touches is known and invisible.
-    pub(crate) fn hides_box(
+    pub fn hides_box(
         &self,
         camera: SubChunkKey,
         generation: u64,
@@ -129,7 +129,7 @@ impl CaveVisibilityCache {
     }
 
     /// [`Self::hides_box`] over the sub-chunk coordinates `low..=high` on each axis.
-    pub(crate) fn hides_sections(
+    pub fn hides_sections(
         &self,
         camera: SubChunkKey,
         generation: u64,
@@ -158,14 +158,14 @@ impl CaveVisibilityCache {
 }
 
 #[derive(Resource)]
-pub(crate) struct AppMetrics(pub(crate) MetricsCollector);
+pub struct AppMetrics(pub MetricsCollector);
 
 #[derive(Resource, Default)]
-pub(crate) struct DiagnosticQuads(pub(crate) DiagnosticQuadTracker);
+pub struct DiagnosticQuads(pub DiagnosticQuadTracker);
 
 /// Shader-pack cameras cull by Sodium's rule, as Java Iris draws; see
 /// [`chunk_pipeline::CaveVisibilityScratch::set_outward_only`].
-pub(crate) fn refresh_cave_visibility(
+pub fn refresh_cave_visibility(
     client_world: Res<ClientWorld>,
     settings: Res<client_state::RuntimeSettings>,
     preference: Option<ResMut<render_scene::ChunkOcclusionCulling>>,
@@ -272,7 +272,7 @@ fn refresh_visible(
     cache.scratch.work()
 }
 
-pub(crate) fn apply_added_chunk_visibility(
+pub fn apply_added_chunk_visibility(
     add: On<Add<ChunkRenderInstance>>,
     mut cache: ResMut<CaveVisibilityCache>,
     mut chunks: Query<(&ChunkRenderInstance, &mut Visibility)>,
@@ -292,7 +292,7 @@ pub(crate) fn apply_added_chunk_visibility(
     }
 }
 
-pub(crate) fn remove_chunk_visibility(
+pub fn remove_chunk_visibility(
     remove: On<Remove<ChunkRenderInstance>>,
     mut cache: ResMut<CaveVisibilityCache>,
     chunks: Query<&ChunkRenderInstance>,

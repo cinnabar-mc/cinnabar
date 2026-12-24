@@ -1,9 +1,5 @@
 //! The one teardown every session end runs, shared by the desktop and browser hosts.
-use crate::runtime::{
-    network::PackReload,
-    shutdown::{FatalError, record_fatal_error},
-    world::{ClientWorld, TransferNotice},
-};
+use crate::runtime::network::PackReload;
 use bevy::{
     ecs::system::SystemParam,
     log::{error, info},
@@ -21,6 +17,7 @@ use client_runtime::{
 use client_shell::ui_resources::UiRuntimeResource;
 use client_state::PlayerRuntime;
 use client_ui::ui_runtime::UiRuntime;
+use session_world::{ClientWorld, FatalError, TransferNotice, record_fatal_error};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

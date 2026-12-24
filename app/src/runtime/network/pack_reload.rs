@@ -9,11 +9,11 @@ use super::reload_environment::{
     prepare_environment,
 };
 use super::resource_packs::{self, PackApplication};
-use crate::runtime::world::ClientWorld;
 use bevy::prelude::{Res, ResMut, Resource};
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::item_facts::SessionItemComponents;
 use resource_pack::{PackAdmission, ValidatedPackStack};
+use session_world::ClientWorld;
 use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
@@ -779,7 +779,7 @@ pub(crate) fn reload_resource_packs(
                     stream.reload_resource_assets(prepared.assets.clone());
                 }
                 if let Some(tints) = biome_tints.as_mut() {
-                    crate::runtime::world::synchronize_biome_tints(stream, tints);
+                    session_world::synchronize_biome_tints(stream, tints);
                 }
                 if entities_changed {
                     stream.set_pack_entities(packs.entities.as_ref().map(|pack| {

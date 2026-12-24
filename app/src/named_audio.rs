@@ -8,12 +8,12 @@ use launcher::menu::audio_output::{
 };
 use std::sync::Arc;
 use {
-    crate::runtime::world::ClientWorld,
     client_presentation::environment::WorldClock,
     client_presentation::{
         camera::FlyCamera,
         local_player::{CameraPose, LocalPlayerFrameCarrier},
     },
+    session_world::ClientWorld,
 };
 
 /// Borrows current owner facts and forwards them at the existing system boundary.

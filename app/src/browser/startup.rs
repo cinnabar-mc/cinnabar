@@ -25,10 +25,8 @@ use session_scope::SessionScopeExt;
 
 use super::session::{Host, HostCommands};
 use crate::browser_input::BrowserOptions;
-use crate::{
-    environment,
-    runtime::{network, world::ClientWorld},
-};
+use crate::{environment, runtime::network};
+use session_world::ClientWorld;
 
 /// An unavailable optional remote image is an explicit failed source, never a filesystem path.
 struct UnavailableImages;
@@ -144,7 +142,7 @@ pub(super) fn install(
             Arc::clone(&startup.world),
             entities,
         ))
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             0,
@@ -180,12 +178,12 @@ pub(super) fn install(
         .insert_resource(atmosphere)
         .insert_resource(crate::runtime::world::startup_biome_tints(&startup.world))
         .insert_resource(ChunkTextureAssets::new(startup.world))
-        .init_resource::<crate::runtime::visibility::CaveVisibilityCache>()
+        .init_resource::<session_world::visibility::CaveVisibilityCache>()
         .insert_resource(render_scene::VisibilityDiagnosticsInput::new(false))
-        .insert_resource(crate::runtime::visibility::AppMetrics(
+        .insert_resource(session_world::visibility::AppMetrics(
             diagnostics::metrics::MetricsCollector::default(),
         ))
-        .init_resource::<crate::runtime::visibility::DiagnosticQuads>()
+        .init_resource::<session_world::visibility::DiagnosticQuads>()
         .insert_resource(render_scene::BlockEntitySceneResource(block_entities))
         .insert_resource(PublicationController::new(
             render_api::PublicationServiceConfig::DEFAULT,

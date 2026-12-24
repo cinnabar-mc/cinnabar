@@ -31,9 +31,9 @@ const DISPLAY_RECHECK: Duration = Duration::from_secs(1);
 #[derive(SystemParam)]
 pub(crate) struct FramePacingEnvironment<'w> {
     display: Res<'w, DisplayRefresh>,
-    world: Option<Res<'w, crate::runtime::world::ClientWorld>>,
+    world: Option<Res<'w, session_world::ClientWorld>>,
     ui: Option<Res<'w, client_shell::ui_resources::UiPresentationResource>>,
-    failure: Option<Res<'w, crate::runtime::shutdown::FatalError>>,
+    failure: Option<Res<'w, session_world::FatalError>>,
 }
 
 impl FramePacingEnvironment<'_> {

@@ -1,6 +1,5 @@
 //! Reads the picked block and pack-owned destroy facts for ordered attack admission.
 
-use crate::{interaction_authority::observe_block, runtime::world::WorldSession};
 use assets::compiled::block_destroy::BlockDestroyFacts;
 use client_world::game_mode_capabilities::GameModeCapabilities;
 use gameplay::{
@@ -8,6 +7,7 @@ use gameplay::{
     survival_mining::target::{DestroyCatalog, DestroyContext, DestroyObservation, DiggerQuery},
 };
 use semantic_input::identity::{InputAuthorityGeneration, InputSequence};
+use session_world::{WorldSession, interaction_authority::observe_block};
 use simulation_clock::identity::PositionAuthorityGeneration;
 
 /// The camera ray a destroy target is picked with, and what trims it.
@@ -59,18 +59,22 @@ pub(crate) fn observe_destroy_target(
         world: session.stream.authority(),
         collisions: &context.collisions,
         player: player_runtime,
-        catalog: session,
+        catalog: &SessionCatalog(session),
         effects: context.effects.mining_effects(),
         mode: context.physics.as_ref().map(|physics| physics.mode()),
     }
     .observe(observed)
 }
 
-impl DestroyCatalog for WorldSession {
+/// Destroy facts of the session's blocks and compiled pack filters.
+struct SessionCatalog<'a>(&'a WorldSession);
+
+impl DestroyCatalog for SessionCatalog<'_> {
     fn native(&self, runtime_id: u32) -> BlockDestroyFacts {
-        self.stream
+        let stream = &self.0.stream;
+        stream
             .runtime_assets()
-            .resolve(self.stream.network_id_mode(), runtime_id)
+            .resolve(stream.network_id_mode(), runtime_id)
             .destroy()
     }
 
@@ -81,11 +85,11 @@ impl DestroyCatalog for WorldSession {
         metadata: u32,
         has_tag: &dyn Fn(&str) -> bool,
     ) -> f32 {
-        pack_runtime::custom_mining_seconds(mining, &self.mining_filters, item, metadata, has_tag)
+        pack_runtime::custom_mining_seconds(mining, &self.0.mining_filters, item, metadata, has_tag)
     }
 
     fn digger_speed(&self, query: DiggerQuery<'_>) -> Option<i32> {
-        digger_speed(&self.digger_filters, &query)
+        digger_speed(&self.0.digger_filters, &query)
     }
 }
 

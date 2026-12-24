@@ -65,10 +65,10 @@ struct Entry {
 
 /// Recent block-ray results, oldest first.
 #[derive(Default)]
-pub(crate) struct BlockRayCache(Mutex<Vec<Entry>>);
+pub struct BlockRayCache(Mutex<Vec<Entry>>);
 
 /// The interaction ray's palette view, with its ray queries answered through a [`BlockRayCache`].
-pub(crate) struct CachedPickWorld<'a> {
+pub struct CachedPickWorld<'a> {
     cache: &'a BlockRayCache,
     store: &'a ChunkStore,
     registry: &'a CollisionRegistry,
@@ -81,7 +81,7 @@ pub(crate) struct CachedPickWorld<'a> {
 impl<'a> CachedPickWorld<'a> {
     /// `registry_changed` is the last change tick of the resource owning `registry`, so an
     /// in-place registry edit retires every result read through it.
-    pub(crate) fn new(
+    pub fn new(
         cache: &'a BlockRayCache,
         stream: &'a chunk_pipeline::WorldStream,
         registry: &'a CollisionRegistry,
@@ -101,13 +101,13 @@ impl<'a> CachedPickWorld<'a> {
     }
 
     /// The uncached palette view every cached query is computed on.
-    pub(crate) fn world(&self) -> PaletteWorld<'a> {
+    pub fn world(&self) -> PaletteWorld<'a> {
         PaletteWorld::new(self.store, self.registry, self.dimension, self.context)
             .with_cell_overlays(self.overlays)
     }
 
     /// [`PaletteWorld::block_interaction_ray_current`].
-    pub(crate) fn ray(&self, origin: Vec3, direction: Vec3, reach: f64) -> Hit {
+    pub fn ray(&self, origin: Vec3, direction: Vec3, reach: f64) -> Hit {
         let query = Query::Ray {
             reach: reach.to_bits(),
             prefix: None,
@@ -120,7 +120,7 @@ impl<'a> CachedPickWorld<'a> {
 
     /// [`PaletteWorld::block_interaction_ray_prefix_current`]. A finite prefix at least as long
     /// as the ray searches the whole ray, so it shares [`Self::ray`]'s result.
-    pub(crate) fn ray_prefix(&self, origin: Vec3, direction: Vec3, reach: f64, prefix: f64) -> Hit {
+    pub fn ray_prefix(&self, origin: Vec3, direction: Vec3, reach: f64, prefix: f64) -> Hit {
         if prefix.is_finite() && prefix >= reach {
             return self.ray(origin, direction, reach);
         }
@@ -135,7 +135,7 @@ impl<'a> CachedPickWorld<'a> {
     }
 
     /// [`PaletteWorld::block_use_miss_support_current`].
-    pub(crate) fn miss_support(&self, origin: Vec3, direction: Vec3) -> Hit {
+    pub fn miss_support(&self, origin: Vec3, direction: Vec3) -> Hit {
         self.hit(origin, direction, Query::MissSupport, || {
             self.world()
                 .block_use_miss_support_current(origin, direction)
@@ -143,7 +143,7 @@ impl<'a> CachedPickWorld<'a> {
     }
 
     /// [`PaletteWorld::block_interaction_ray_current`] with every column it read.
-    pub(crate) fn observed_ray(&self, origin: Vec3, direction: Vec3, reach: f64) -> Observed {
+    pub fn observed_ray(&self, origin: Vec3, direction: Vec3, reach: f64) -> Observed {
         let query = Query::Observed {
             reach: reach.to_bits(),
         };
@@ -219,5 +219,4 @@ impl<'a> CachedPickWorld<'a> {
 }
 
 #[cfg(test)]
-#[path = "block_ray_cache/tests.rs"]
 mod tests;

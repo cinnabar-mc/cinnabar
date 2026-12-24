@@ -143,7 +143,7 @@ pub(super) fn publish(
 /// Rebuilds availability once from every current contributor, even without personal publishers.
 pub(crate) fn publish_frame(
     scene: Res<render_scene::ModRenderScene>,
-    world: Res<crate::runtime::world::ClientWorld>,
+    world: Res<session_world::ClientWorld>,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut published: ResMut<DrawingFrame>,
     cameras: Query<&Transform, With<client_presentation::camera::FlyCamera>>,
@@ -160,7 +160,7 @@ pub(crate) fn publish_frame(
 /// Rebuilds this frame's drawing availability into `drawing`, reusing its allocations.
 fn rebuild_drawing_frame(
     scene: &render_scene::ModRenderScene,
-    world: &crate::runtime::world::ClientWorld,
+    world: &session_world::ClientWorld,
     actors: Option<&render_scene::ActorRenderFrame>,
     drawing: &mut DrawingFrame,
     cameras: &Query<&Transform, With<client_presentation::camera::FlyCamera>>,
@@ -227,7 +227,7 @@ mod tests {
         struct Seen(Vec<bool>);
         let mut app = App::new();
         app.init_resource::<render_scene::ModRenderScene>()
-            .init_resource::<crate::runtime::world::ClientWorld>()
+            .init_resource::<session_world::ClientWorld>()
             .init_resource::<DrawingFrame>()
             .init_resource::<Seen>()
             .add_systems(

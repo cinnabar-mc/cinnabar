@@ -1,7 +1,7 @@
 //! Tick-time hover reports and their held item identity.
-use crate::runtime::world::ClientWorld;
 use gameplay::entity_hover::{EntityHover, HoverSnapshot, HoveredActor};
 use protocol::PhysicsSendIdentity;
+use session_world::ClientWorld;
 
 #[derive(Clone, Copy)]
 pub(super) struct HoverReport {

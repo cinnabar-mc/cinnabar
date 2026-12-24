@@ -4,10 +4,10 @@ use bevy::{ecs::system::SystemParam, prelude::Res};
 
 use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::movement::PhysicsCollisionRegistries,
     client_presentation::local_player::{InteractionOriginSnapshot, LocalPlayerFrameCarrier},
     client_state::SemanticInputSnapshot,
+    session_world::ClientWorld,
 };
 
 #[derive(SystemParam)]
@@ -50,7 +50,7 @@ impl ChatCoordinateContext<'_> {
         } else {
             gameplay::mining::survival_reach(mode)
         };
-        crate::interaction_authority::observe_block(
+        session_world::interaction_authority::observe_block(
             &self.origin,
             runtime,
             &self.world,

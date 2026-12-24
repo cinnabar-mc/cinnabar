@@ -1,7 +1,6 @@
 //! Lists saved clips in the menu and opens each in its own offline viewer process.
 
 use super::{EXTENSION, clip::Clip, record::SaveRequest};
-use crate::runtime::world::ClientWorld;
 use bevy::prelude::{App, Res, ResMut, Resource, Update};
 use client_shell::menu::MenuRuntime;
 use launcher::{
@@ -10,6 +9,7 @@ use launcher::{
 };
 use launcher_host::lifecycle::children::{self, Spawned};
 use render_scene::shaderpack::ShaderPackRequest;
+use session_world::ClientWorld;
 use std::{
     io,
     path::{Path, PathBuf},

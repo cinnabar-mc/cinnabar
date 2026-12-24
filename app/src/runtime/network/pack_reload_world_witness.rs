@@ -4,9 +4,9 @@ use super::{
     pack_reload::PackReload,
     pack_reload_tests::{app_with_assets, settle, stack},
 };
-use crate::runtime::world::ClientWorld;
 use assets::{BlockFace, NetworkIdMode, RuntimeAssets};
 use meshing::{Face, PackedQuad};
+use session_world::ClientWorld;
 use std::{io::Cursor, path::Path, sync::Arc};
 
 const WIDTH: u32 = 640;

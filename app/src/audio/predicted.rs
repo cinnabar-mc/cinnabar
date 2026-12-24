@@ -4,11 +4,12 @@ use client_audio::audio::AudioEngine;
 use client_audio::audio::predicted::{ConsumeAudio, LocalBlockCue, MiningAudio};
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::{particles::ParticleInbox, runtime::world::ClientWorld},
+    crate::particles::ParticleInbox,
     client_interaction::{
         movement::PhysicsCollisionRegistries, survival_mining::SurvivalMiningRuntime,
     },
     client_presentation::local_player::LocalViewPose,
+    session_world::ClientWorld,
 };
 
 /// Borrows current owner facts and forwards them at the existing system boundary.

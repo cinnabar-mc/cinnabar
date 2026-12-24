@@ -3,8 +3,7 @@ use protocol::identity::FifoSequence;
 use simulation_clock::PhysicsTick;
 use simulation_clock::identity::SessionGeneration;
 use {
-    super::*, crate::runtime::shutdown::FatalError,
-    client_presentation::local_player::LocalPlayerFrameCarrier,
+    super::*, client_presentation::local_player::LocalPlayerFrameCarrier, session_world::FatalError,
 };
 
 #[test]

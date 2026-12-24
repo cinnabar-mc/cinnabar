@@ -15,11 +15,7 @@ use bevy::{
 use client_ui::ui_runtime::UiRuntime;
 use {
     crate::{
-        runtime::{
-            network::CompiledStacks,
-            shutdown::FatalError,
-            world::{ClientWorld, TransferNotice},
-        },
+        runtime::network::CompiledStacks,
         session::{
             SessionController, drive_session, follow_server_transfer, recover_session_failure,
         },
@@ -28,6 +24,7 @@ use {
         blob_cache::ClientBlobCacheOwner, pack_admission::ResourcePackAdmissionState,
     },
     launcher::install_layout::{InstallEnvironment, InstallLayout, Platform},
+    session_world::{ClientWorld, FatalError, TransferNotice},
 };
 use {client_shell::menu::MenuRuntime, launcher::menu::MenuAction};
 

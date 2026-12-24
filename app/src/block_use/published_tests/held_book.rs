@@ -23,7 +23,7 @@ fn aim_at(world: &mut World, name: &str) {
         .find(|record| record.name.as_ref() == name)
         .unwrap()
         .sequential_id;
-    let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
+    let mut client_world = world.resource_mut::<session_world::ClientWorld>();
     let stream = client_world.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream

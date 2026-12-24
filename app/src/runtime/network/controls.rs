@@ -1,8 +1,5 @@
 use super::session::NetworkControlEvent;
-use crate::{
-    game_session::EndCause,
-    runtime::world::{ClientWorld, TransferNotice},
-};
+use crate::game_session::EndCause;
 use bevy::{
     log::{error, warn},
     prelude::ResMut,
@@ -10,6 +7,7 @@ use bevy::{
 use client_interaction::movement::MovementTicker;
 use client_session::{NetworkFailureOrigin, SessionTransferTarget, session_failure_display};
 use client_shell::ui_resources::UiRuntimeResource;
+use session_world::{ClientWorld, TransferNotice};
 
 /// Applies acknowledgements and telemetry, or returns a terminal event for retirement.
 pub(super) fn apply(

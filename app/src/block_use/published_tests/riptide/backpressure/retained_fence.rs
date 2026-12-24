@@ -17,7 +17,7 @@ fn hide_selection(world: &mut World) {
     let ui = world.resource::<UiRuntimeResource>();
     assert!(client_interaction::block_use::verified_use_selection(player, ui).is_none());
     let stream = world
-        .resource::<crate::runtime::world::ClientWorld>()
+        .resource::<session_world::ClientWorld>()
         .stream()
         .unwrap();
     assert!(

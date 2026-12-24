@@ -9,7 +9,7 @@ use client_presentation::{
 };
 use launcher::menu::settings_options::SettingId;
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 /// Samples rain on the same completed weather ticks that update the atmosphere.
 #[allow(clippy::too_many_arguments)]

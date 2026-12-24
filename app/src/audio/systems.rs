@@ -16,9 +16,10 @@ use {
     client_audio::audio::AudioEngine,
 };
 use {
-    crate::{particles::ParticleInbox, runtime::world::ClientWorld},
+    crate::particles::ParticleInbox,
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     client_presentation::local_player::LocalViewPose,
+    session_world::ClientWorld,
 };
 
 /// Installs presentation audio in its existing order. Each system times only its own work, so

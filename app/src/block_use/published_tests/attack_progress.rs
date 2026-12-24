@@ -35,7 +35,7 @@ pub(super) fn interaction_app(mut world: World) -> App {
     world.init_resource::<crate::melee::MeleeTarget>();
     world.init_resource::<client_interaction::survival_mining::SurvivalMiningRuntime>();
     world.init_resource::<client_state::GameplayScreenControls>();
-    world.insert_resource(crate::runtime::visibility::AppMetrics(
+    world.insert_resource(session_world::visibility::AppMetrics(
         diagnostics::metrics::MetricsCollector::new(),
     ));
     let ray = world
@@ -288,7 +288,7 @@ fn attack_progress_earlier_predicted_break_reaches_its_tick_while_a_new_press_wa
         .facts
         .publish_player_game_mode(PlayerGameMode::Creative);
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
         let stream = client.stream_mut().unwrap();
         let block = stream
             .collision_store()
@@ -481,7 +481,7 @@ fn assisted_attack_with_published_aim(piercing: bool) {
     if piercing {
         item_use_tests::hold_air_item(&mut world, "fixture:piercing", 1, [].into());
         world
-            .resource_mut::<crate::runtime::world::ClientWorld>()
+            .resource_mut::<session_world::ClientWorld>()
             .stream_mut()
             .unwrap()
             .set_item_attack_timings(std::sync::Arc::new(
@@ -498,7 +498,7 @@ fn assisted_attack_with_published_aim(piercing: bool) {
         assert!(
             crate::melee::selected_attack_timing(
                 world.resource::<client_state::PlayerRuntime>(),
-                world.resource::<crate::runtime::world::ClientWorld>()
+                world.resource::<session_world::ClientWorld>()
             )
             .unwrap()
             .piercing_weapon
@@ -556,7 +556,7 @@ fn assisted_attack_with_published_aim(piercing: bool) {
     );
     let mut frame = AimAssistFrame::default();
     {
-        let client = world.resource::<crate::runtime::world::ClientWorld>();
+        let client = world.resource::<session_world::ClientWorld>();
         let stream = client.stream().unwrap();
         let registries = world.resource::<PhysicsCollisionRegistries>();
         let blocks = sim::PaletteWorld::new(
@@ -602,7 +602,7 @@ fn assisted_attack_with_published_aim(piercing: bool) {
         .run_system_cached(crate::melee::prepare_melee)
         .unwrap();
     let lifetime = world
-        .resource::<crate::runtime::world::ClientWorld>()
+        .resource::<session_world::ClientWorld>()
         .stream()
         .unwrap()
         .authority()
@@ -684,7 +684,7 @@ fn attack_progress_held_sweep_preserves_the_post_break_delay() {
             .facts
             .publish_player_game_mode(PlayerGameMode::Creative);
         let block = world
-            .resource::<crate::runtime::world::ClientWorld>()
+            .resource::<session_world::ClientWorld>()
             .stream()
             .unwrap()
             .collision_store()
@@ -727,9 +727,7 @@ fn attack_progress_held_sweep_preserves_the_post_break_delay() {
             actor_use_tests::spawn(app.world_mut(), -30.0);
         }
         {
-            let mut world = app
-                .world_mut()
-                .resource_mut::<crate::runtime::world::ClientWorld>();
+            let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
             world
                 .stream_mut()
                 .unwrap()

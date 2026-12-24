@@ -137,7 +137,7 @@ fn chat_settings_retains_the_editor_and_completion_when_returning() {
             .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
             .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
             .init_resource::<client_state::SemanticInputSnapshot>()
-            .init_resource::<crate::runtime::world::ClientWorld>()
+            .init_resource::<session_world::ClientWorld>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
@@ -281,7 +281,7 @@ fn wheel_input_system_scrolls_the_open_chat() {
         .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
         .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
         .init_resource::<client_state::SemanticInputSnapshot>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<Touches>()
         .insert_resource(AccumulatedMouseScroll {

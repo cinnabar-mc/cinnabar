@@ -13,7 +13,6 @@ use super::selection::{
     Candidate, FlaggedDrivers, VideoFallback, matches_request, probe_backend, rank, summary,
     try_apis, try_candidates, with_recovery, with_video_fallback,
 };
-use crate::runtime::shutdown::FatalError;
 use anyhow::{Context, Result};
 use bevy::{
     app::OnAppExitSystems,
@@ -30,6 +29,7 @@ use bevy::{
 };
 use launcher::graphics_backend::{Backend, Platform, candidates};
 use launcher_host::renderer_startup::StartupGuard;
+use session_world::FatalError;
 
 /// The startup guard and the worker, if any, that is saving the working renderer with it.
 #[derive(Resource)]

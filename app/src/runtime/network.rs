@@ -27,8 +27,9 @@ use session::NetworkControlEvent;
 use std::time::Duration;
 #[cfg(feature = "acceptance")]
 use {
-    crate::runtime::{movement_evidence::MovementEvidenceEmitter, visibility::AppMetrics},
+    crate::runtime::movement_evidence::MovementEvidenceEmitter,
     acceptance::{AcceptanceRun, model_witness::ModelWitnessFileSource},
+    session_world::visibility::AppMetrics,
 };
 
 pub(crate) use pack_reload::{PackReload, reload_resource_packs};
@@ -172,7 +173,6 @@ mod bootstrap;
 mod bootstrap_presentation;
 mod bootstrap_world;
 mod controls;
-pub(crate) mod digger_registry;
 pub(crate) mod equipment;
 mod world_ingress;
 #[cfg(test)]

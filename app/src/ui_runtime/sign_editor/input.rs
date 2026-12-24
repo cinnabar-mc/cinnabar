@@ -18,11 +18,9 @@ use crate::ui_runtime::{
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::{scene_stack::Scene, sign_editor::SignEdit};
 use {
-    crate::{
-        block_entities::{BlockEntityFont, BlockEntityRuntime},
-        runtime::world::ClientWorld,
-    },
+    crate::block_entities::{BlockEntityFont, BlockEntityRuntime},
     client_shell::menu::MenuRuntime,
+    session_world::ClientWorld,
 };
 
 /// Design pixels each visible character is assumed to take when no font is loaded.

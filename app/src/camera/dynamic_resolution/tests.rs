@@ -148,7 +148,7 @@ fn loading_menus_and_background_windows_hold_the_level() {
     type Change = fn(&mut World);
     let cases: [(&str, Change); 4] = [
         ("loading", |world| {
-            world.insert_resource(crate::runtime::world::ClientWorld::default())
+            world.insert_resource(session_world::ClientWorld::default())
         }),
         ("menu", |world| {
             world.resource_mut::<ScreenFocus>().menu_visible = true

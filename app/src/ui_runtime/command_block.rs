@@ -26,12 +26,12 @@ use client_ui::ui_runtime::command_block::{CommandBlockEdit, conditional_bit, mo
 use client_ui::ui_runtime::forms::engine_input;
 use client_ui::ui_runtime::scene_stack::Scene;
 
-use crate::runtime::world::ClientWorld;
 use crate::ui_runtime::forms::{engine_frame_input, read_pointer_edges};
 use crate::ui_runtime::input_owner::InputOwner;
 use crate::ui_runtime::interaction::{
     chat_modifiers, input_capture::restore_gameplay_input_after_chat,
 };
+use session_world::ClientWorld;
 
 /// The frame's owner, and the input the editor reads as owner.
 #[derive(bevy::ecs::system::SystemParam)]
