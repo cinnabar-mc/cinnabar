@@ -99,8 +99,7 @@ pub use chunk::transparent_witness::{
 };
 pub use cloud_config::{
     CloudCalibrationError, CloudCalibrationHarness, CloudCalibrationRecord, CloudCalibrationReport,
-    CloudCoverageSemantics, CloudGeometryDiagnostic, CloudGeometryDiagnosticError,
-    CloudMatchingView, CloudRenderConfig, adjusted_cloud_distance_blocks,
+    CloudCoverageSemantics, CloudMatchingView, CloudRenderConfig, adjusted_cloud_distance_blocks,
     adjusted_player_render_distance_blocks,
 };
 pub use cloud_visibility::{CloudDistanceChunks, CloudVisibility};
