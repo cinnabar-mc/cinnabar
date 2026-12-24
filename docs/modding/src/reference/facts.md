@@ -165,4 +165,5 @@ read-invisible-effects: func() -> result<list<s32>, string>;
 
 The effects that show nothing, sorted by id: their name has no visible character in the
 current language and server text, and they have no HUD icon or the server's packs make
-it fully transparent. Packs and languages can change during a session.
+it fully transparent. Packs and languages can change during a session. An error before
+the component's first frame, as in `init`, when they are not known yet.
