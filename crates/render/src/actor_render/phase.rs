@@ -14,7 +14,7 @@ type ActorQueueView = (
 #[derive(SystemParam)]
 pub(super) struct QueueActorParams<'w, 's> {
     pipeline: Res<'w, ActorPipeline>,
-    gpu: ResMut<'w, ActorGpu>,
+    gpu: Res<'w, ActorGpu>,
     phases: ResMut<'w, ViewBinnedRenderPhases<Opaque3d>>,
     draw_functions: Res<'w, DrawFunctions<Opaque3d>>,
     transparent_phases: ResMut<'w, ViewSortedRenderPhases<Transparent3d>>,
@@ -40,12 +40,6 @@ fn distance(span: &crate::actor::gpu::ActorDrawSpan, distance: f32) -> f32 {
 }
 
 pub(super) fn queue_actors(mut params: QueueActorParams<'_, '_>) {
-    #[cfg(test)]
-    params.gpu.drawn_spans.get_mut().unwrap().clear();
-    params
-        .gpu
-        .executed_instances
-        .store(0, std::sync::atomic::Ordering::Relaxed);
     let view_count = params.views.iter().count();
     if params.gpu.instance_count == 0 {
         params.witness.observe_queue(ActorQueueWitness {

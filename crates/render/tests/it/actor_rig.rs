@@ -88,7 +88,9 @@ fn evaluated_zero_tick_pose_is_admitted_and_has_an_exact_draw_manifest() {
     actor.input.completed_tick = 0;
     actor.input.previous_bones = Arc::clone(&actor.input.current_bones);
     let frame = builder.build(0.0, None, [actor]);
+    assert_ne!(frame.frame_generation, 0);
     assert_eq!(frame.instances.len(), 1);
+    assert_eq!(frame.manifest.len(), 1);
     assert_eq!(frame.manifest[0].completed_tick, 0);
     assert!(frame.manifest[0].identity.is_exact());
     assert_eq!(frame.manifest[0].route, ActorRigRoute::Compiled);

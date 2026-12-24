@@ -345,6 +345,10 @@ fn prepare_actor_resources(
     witness: Res<ActorRuntimeWitness>,
     raw_views: Option<Res<crate::actor::gpu::ArtworkRawViews>>,
 ) {
+    // Queueing is skipped while the world is hidden, so it cannot reset these.
+    *gpu.executed_instances.get_mut() = 0;
+    #[cfg(test)]
+    gpu.drawn_spans.get_mut().unwrap().clear();
     gpu.bones.begin_frame();
     let raw_views = crate::actor::gpu::ArtworkRawViews::current(raw_views);
     gpu.artwork.set_raw_views(raw_views);
