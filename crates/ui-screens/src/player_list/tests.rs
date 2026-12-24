@@ -390,3 +390,30 @@ fn header_count_and_rows_have_separate_readable_lines() {
         }
     }
 }
+
+/// One join shifts every later row, which must not read their skins again.
+#[test]
+fn moved_rows_keep_their_portraits() {
+    let mut list = PlayerList::new();
+    let skinned = |name: &str, shade: u8| RosterRow {
+        skin: Some(render_api::StandardSkin {
+            width: 64,
+            height: 64,
+            rgba8: [shade, 100, 200, 255].repeat(64 * 64).into(),
+            cape: None,
+            geometry: None,
+        }),
+        ..row(name, false)
+    };
+    let mut rows = vec![skinned("Beth", 10), skinned("Carl", 20)];
+    list.refresh(&rows, MAX_ROWS);
+    let portrait = |list: &PlayerList, index: usize| list.portraits[&list.heads[index]].clone();
+    let before = [portrait(&list, 0), portrait(&list, 1)];
+    rows.insert(0, skinned("Alex", 30));
+    list.refresh(&rows, MAX_ROWS);
+    for (index, kept) in before.iter().enumerate() {
+        let moved = portrait(&list, index + 1);
+        assert!(std::ptr::eq(moved.pixels(), kept.pixels()));
+    }
+    assert_ne!(portrait(&list, 0).identity(), before[0].identity());
+}

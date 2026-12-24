@@ -141,13 +141,11 @@ impl PlayerList {
             let mut portraits = BTreeMap::new();
             self.heads = shown
                 .iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    let previous = self
-                        .rows
-                        .get(index)
-                        .filter(|old| old.skin == row.skin)
-                        .and_then(|_| self.heads.get(index))
+                .map(|row| {
+                    // Joins and leaves move rows, so a head is found by skin, not position.
+                    let previous = (self.rows.iter())
+                        .position(|old| old.skin == row.skin)
+                        .and_then(|index| self.heads.get(index))
                         .and_then(|key| self.portraits.get(key))
                         .cloned();
                     let image = previous.unwrap_or_else(|| {
