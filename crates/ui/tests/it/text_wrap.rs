@@ -434,6 +434,19 @@ fn single_spaces_between_words_keep_their_line_breaks() {
 }
 
 #[test]
+fn a_formatting_code_after_the_last_break_keeps_its_line() {
+    for (text, expected) in [("a\n§r", 2), ("abcd §r", 2), ("a§r\n", 1), ("a\n§r\n", 2)] {
+        assert_eq!(
+            layout(text, 8, label(WordChop::Hyphen))
+                .unwrap()
+                .line_count(),
+            expected,
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
 fn a_caret_line_follows_a_last_break() {
     let wrap = TextWrap {
         chop: WordChop::Hyphen,
