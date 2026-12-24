@@ -38,7 +38,7 @@ fn row(name: &str, depth: usize, mean: Duration) -> StageRow {
     }
 }
 
-/// Twelve builds, two of them for two causes at once, with more causes than the report lists.
+/// Thirteen builds, two of them for two causes at once, with more causes than the report lists.
 fn ui_publications() -> UiPublicationCounts {
     let mut counts = UiPublicationCounts::default();
     let mut both = UiRebuildCauses::from(UiRebuildCause::UiRuntime);
@@ -46,7 +46,8 @@ fn ui_publications() -> UiPublicationCounts {
     for (publication, frames) in [
         (UiPublication::Built(both), 2),
         (UiPublication::Built(UiRebuildCause::PlayerState.into()), 7),
-        (UiPublication::Built(UiRebuildCause::Animation.into()), 2),
+        (UiPublication::Built(UiRebuildCause::AnimClock.into()), 1),
+        (UiPublication::Built(UiRebuildCause::AnimFade.into()), 2),
         (UiPublication::Built(UiRebuildCause::Viewport.into()), 1),
         (UiPublication::Repeated, 40),
         (UiPublication::PoseOnly, 3),
@@ -189,8 +190,9 @@ fn every_section_reaches_the_text() {
         "GPU: 6.00 ms median | 12.00 ms p99\n",
         "Slowest stages (mean per frame): world_stream 2.50 ms\n",
         "GPU passes (last timed frame): opaque 1.25 ms\n",
-        "HUD publication: 12 built / 40 repeated / 3 pose-only \
-         (top rebuild causes: player_state 9, ui_runtime 2, animation 2)\n\
+        "HUD publication: 13 built / 40 repeated / 3 pose-only \
+         (top rebuild causes: player_state 9, animation 3, ui_runtime 2; \
+         animation by: anim_fade 2, anim_clock 1)\n\
          Slow frames: 31 | hitches 7 | hard hitches 2\n\
          Hard hitch time (mean per hard hitch): main 48.00 ms | between updates 6.50 ms | surface wait 4.25 ms\n\
          Slowest stages before main ended (mean per hard hitch): ui_publication 31.00 ms, world_stream 9.25 ms\n",

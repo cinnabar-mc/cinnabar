@@ -158,7 +158,11 @@ impl UiPresentationRuntime {
             .as_ref()
             .map_or(first, |built| {
                 if !built.clock.holds_at(now_millis) {
-                    return build(UiRebuildCause::Animation);
+                    return build(if self.hud_paints_kept() {
+                        UiRebuildCause::AnimClock
+                    } else {
+                        UiRebuildCause::AnimReplay
+                    });
                 }
                 if let Some(cause) = built.inputs.change_besides_pose(inputs) {
                     return build(cause);
@@ -187,7 +191,7 @@ impl UiPresentationRuntime {
             return build(UiRebuildCause::AsyncWork);
         }
         if !self.native_hud_holds(now_millis) {
-            return build(UiRebuildCause::Animation);
+            return build(UiRebuildCause::AnimNative);
         }
         reuse
     }
@@ -239,6 +243,16 @@ impl UiPresentationRuntime {
     /// audit/verify checks so frames whose fades changed build normally instead of failing a check.
     pub(super) fn animations_hold_for_repeat(&self, now_millis: u64) -> bool {
         self.hud_animations_hold(now_millis)
+    }
+
+    /// Why [`Self::animations_hold_for_repeat`] just failed.
+    pub(super) fn moved_animation(&self) -> UiRebuildCause {
+        let engine = self.engine.as_deref();
+        if engine.is_some_and(|engine| engine.animator().fade_moved()) {
+            UiRebuildCause::AnimFade
+        } else {
+            UiRebuildCause::AnimReplay
+        }
     }
 
     /// Finishes the bookkeeping a repeated frame at `now_millis` would have done besides drawing.

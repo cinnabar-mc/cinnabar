@@ -383,10 +383,9 @@ impl HudScreens {
                 |env, root| {
                     screen.render(reference, catalog, context, data, (root, px, language), env)?;
                     let mut animator = engine.animator();
-                    let render = screen.animate(env, &mut animator, now, Some(clocks));
                     // `art` scales no opacity, so a fade's painted alpha is all it changes.
                     animator.hold_fades();
-                    render
+                    screen.animate(env, &mut animator, now, Some(clocks))
                 },
             )
         };
