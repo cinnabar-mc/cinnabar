@@ -69,6 +69,7 @@ use {
             cumulative_counter_delta, visibility_delta_marker_fields,
             visibility_digest_marker_fields, world_publication_snapshot_marker,
         },
+        rate::ChangedLine,
         write_stdout_marker,
     },
     gameplay::movement::{
@@ -122,6 +123,7 @@ pub(crate) struct MetricsSamplingState {
     pub(crate) runtime_metadata_emitted: bool,
     pub(crate) diagnostic_attribution_revision: u64,
     diagnostic_attribution_log: DiagnosticAttributionLogState,
+    world_publication_log: ChangedLine,
     /// Network and stream decode errors already added to the metrics, kept here so the
     /// sampler reads the world without borrowing it mutably.
     reported_decode_errors: u64,
@@ -783,8 +785,10 @@ pub(crate) fn record_metrics(
                 runtime_config.build_profile,
                 &graphics,
             );
-            let mut stdout = diagnostics::console::stdout();
-            write_stdout_marker(&mut stdout, &marker);
+            if sampling.world_publication_log.admit(&marker, now) {
+                let mut stdout = diagnostics::console::stdout();
+                write_stdout_marker(&mut stdout, &marker);
+            }
         }
     }
     let transparent_sort_snapshot =

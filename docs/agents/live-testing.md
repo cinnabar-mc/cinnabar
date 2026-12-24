@@ -371,8 +371,8 @@ Backends without an allocator report (Metal, GL) log nothing.
 After the startup visibility probe stops, ordinary world-publication logs keep
 current stream and upload counters but mark the inactive visibility witness as
 `visibility_snapshot_valid=false`, with null frame, pose, view and draw-mode
-identities. Frozen startup visibility markers are no longer printed as current
-gameplay evidence. Explicit acceptance and metrics probes retain their existing
+identities. They are written when a value changes, and once a minute otherwise.
+Frozen startup visibility markers are no longer printed as current gameplay evidence. Explicit acceptance and metrics probes retain their existing
 snapshot schema.
 
 For frame-level attribution, also set `CINNABAR_STAGE_PROFILE_FRAMES` to a
