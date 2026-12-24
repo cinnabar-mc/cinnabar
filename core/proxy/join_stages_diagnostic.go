@@ -79,10 +79,10 @@ func withDiagnosticJoinStages(d minecraft.Dialer, logger *slog.Logger) minecraft
 	}})
 }
 
-// withDiagnosticDialStages marks a dial attempt's start and the steps of any NetherNet negotiation
-// it runs. It observes through the dialer's logger, credentials and signaling only: replacing the
-// WebRTC API could change what a join gathers.
-func withDiagnosticDialStages(ctx context.Context, network minecraft.Network) minecraft.Network {
+// withDiagnosticDialStages marks the start of dialer's attempt on network and the steps of any
+// NetherNet negotiation it runs. It observes through the network's logger, credentials and signaling
+// only: replacing the WebRTC API could change what a join gathers.
+func withDiagnosticDialStages(ctx context.Context, network minecraft.Network, dialer minecraft.Dialer) minecraft.Network {
 	if !slog.Default().Enabled(ctx, slog.LevelDebug) {
 		return network
 	}
@@ -90,12 +90,18 @@ func withDiagnosticDialStages(ctx context.Context, network minecraft.Network) mi
 	switch network := network.(type) {
 	case addressedServerNetwork:
 		network.NetherNet.Dialer = withDiagnosticNegotiation(ctx, network.NetherNet.Dialer)
+		if dialer.TokenSource == nil {
+			return diagnosticSelection{withLoginClient(network, dialer)}
+		}
 		return network
 	case minecraft.NetherNetHTTP:
 		network.NetherNet.Dialer = withDiagnosticNegotiation(ctx, network.NetherNet.Dialer)
 		return network
 	case localNetherNetNetwork:
 		network.Dialer = withDiagnosticNegotiation(ctx, network.Dialer)
+		return network
+	case minecraft.NetherNet: // LAN discovery, which offers no way to see its offer or gathering start
+		network.Dialer.Log = joinprofile.StageLogger(ctx, network.Dialer.Log, netherNetStages)
 		return network
 	case scopedNetherNetNetwork:
 		network.logger = joinprofile.StageLogger(ctx, network.logger, netherNetStages)
@@ -114,20 +120,29 @@ func withDiagnosticDialStages(ctx context.Context, network minecraft.Network) mi
 	return network
 }
 
-// withDiagnosticNegotiation marks the negotiation steps of a dialer whose signaling bundles
+// diagnosticSelection makes a signed-out Dialer select through addressedServerNetwork.Select, which
+// marks the probe. The Dialer otherwise finds the embedded network's own selection first.
+type diagnosticSelection struct{ minecraft.Network }
+
+func (s diagnosticSelection) Select(ctx context.Context, address string) (minecraft.Network, error) {
+	return s.Network.(addressedServerNetwork).Select(ctx, address)
+}
+
+// withDiagnosticNegotiation marks the negotiation steps of an HTTP-signaled dialer, which bundles its
 // candidates in the offer, so gathering starts once credentials arrive.
 func withDiagnosticNegotiation(ctx context.Context, dialer nethernet.Dialer) nethernet.Dialer {
 	dialer.Log = joinprofile.StageLogger(ctx, dialer.Log, netherNetStages)
-	if credentials := dialer.Credentials; credentials != nil {
-		dialer.Credentials = func(ctx context.Context) (*nethernet.Credentials, error) {
+	credentials := dialer.Credentials
+	dialer.Credentials = func(ctx context.Context) (servers *nethernet.Credentials, err error) {
+		if credentials != nil { // HTTP signaling has none of its own
 			credentialsDone := joinprofile.Stage(ctx, "nethernet_credentials")
-			servers, err := credentials(ctx)
+			servers, err = credentials(ctx)
 			credentialsDone()
-			if err == nil {
-				joinprofile.Mark(ctx, "nethernet_gathering_started")
-			}
-			return servers, err
 		}
+		if err == nil {
+			joinprofile.Mark(ctx, "nethernet_gathering_started")
+		}
+		return servers, err
 	}
 	return dialer
 }

@@ -126,11 +126,21 @@ func withLoginClient(network minecraft.Network, dialer minecraft.Dialer) minecra
 // Select chooses the transport and, when it is NetherNet, starts fetching the relay config so the
 // request overlaps authentication.
 func (n addressedServerNetwork) Select(ctx context.Context, address string) (minecraft.Network, error) {
+	selectionDone := joinprofile.Stage(ctx, "transport_selection")
 	selected, err := n.AddressNetwork.Select(ctx, address)
-	if err == nil && n.relay != nil && !minecraft.IsRakNet(selected) {
+	selectionDone()
+	if err != nil {
+		return nil, err
+	}
+	if minecraft.IsRakNet(selected) {
+		joinprofile.Mark(ctx, "raknet_selected")
+		return selected, nil
+	}
+	joinprofile.Mark(ctx, "nethernet_selected")
+	if n.relay != nil {
 		n.relay.start(ctx)
 	}
-	return selected, err
+	return selected, nil
 }
 
 // DialContext is the signed-out dial.

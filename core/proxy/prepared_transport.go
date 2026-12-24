@@ -45,16 +45,8 @@ func newPreparedTransport(ctx context.Context, network minecraft.Network, addres
 			if addressed.ServerTrust != nil {
 				prepared.trust.ServerTrust, addressed.ServerTrust = addressed.ServerTrust, &prepared.trust
 			}
-			selectionDone := joinprofile.Stage(ctx, "transport_selection")
 			if prepared.selected, prepared.err = addressed.Select(ctx, address); prepared.err != nil {
-				selectionDone()
 				return
-			}
-			selectionDone()
-			if minecraft.IsRakNet(prepared.selected) {
-				joinprofile.Mark(ctx, "raknet_selected")
-			} else {
-				joinprofile.Mark(ctx, "nethernet_selected")
 			}
 		}
 		if _, ok := prepared.selected.(identityProviderDialer); ok {

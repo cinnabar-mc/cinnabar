@@ -18,6 +18,7 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"golang.org/x/oauth2"
 )
 
 // TestDiagnosticJoinStages distinguishes login success from spawn and logs each stage once.
@@ -76,7 +77,8 @@ func TestDiagnosticDialStagesFollowAddressedNetherNetJoin(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(joinprofile.Start(t.Context(), 42), testwait.DefaultTimeout)
 	defer cancel()
-	network := withDiagnosticDialStages(ctx, remoteServerNetwork(slog.New(slog.DiscardHandler), nil, relay.joinRelay))
+	signedIn := minecraft.Dialer{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{})}
+	network := withDiagnosticDialStages(ctx, remoteServerNetwork(slog.New(slog.DiscardHandler), nil, relay.joinRelay), signedIn)
 	prepared := newPreparedTransport(ctx, network, address)
 	defer prepared.finish(false)
 	conn, err := prepared.DialContext(ctx, address)
@@ -90,26 +92,59 @@ func TestDiagnosticDialStagesFollowAddressedNetherNetJoin(t *testing.T) {
 	requireNoPrivateData(t, output.String(), address, "relay-user", "relay-secret", "relay.example")
 }
 
+// A signed-out Dialer selects its own transport, which must be timed like a prepared one.
+func TestDiagnosticDialStagesFollowSignedOutJoin(t *testing.T) {
+	output := captureJoinProfile(t)
+	address := trustedListenerAddress(t)
+	ctx, cancel := context.WithTimeout(joinprofile.Start(t.Context(), 42), testwait.DefaultTimeout)
+	target := &resolvedUpstreamTarget{address: address, network: remoteServerNetwork(slog.New(slog.DiscardHandler), nil, nil)}
+	dialed := make(chan error, 1)
+	go func() {
+		// The fixture never answers the login, so the dial ends when the test cancels it.
+		_, err := newPreparedConnections("", nil, slog.Default()).dialTarget(ctx, target, minecraft.Dialer{})
+		dialed <- err
+	}()
+	recorded := output.waitFor(ctx, "stage=network_settings_request ")
+	cancel()
+	if err := <-dialed; !recorded {
+		t.Fatalf("join never reached login: %v\n%s", err, output.String())
+	}
+	requireStages(t, output.String(), "upstream_dial_started", "transport_selection", "nethernet_selected",
+		"nethernet_gathering_started", "nethernet_gathering_done", "nethernet_answer_accepted", "nethernet_ice_connected",
+		"nethernet_dtls_connected", "network_settings_request")
+	requireNoPrivateData(t, output.String(), address)
+}
+
+// A LAN world's network keeps its signaling, so only the steps after its offer are visible.
+func TestDiagnosticDialStagesFollowLANJoin(t *testing.T) {
+	output := captureJoinProfile(t)
+	ctx, cancel := context.WithTimeout(joinprofile.Start(t.Context(), 42), testwait.DefaultTimeout)
+	signaling := serveDiagnosticJoin(t, ctx, cancel)
+	conn, err := withDiagnosticDialStages(ctx, minecraft.NetherNet{Signaling: signaling, Dialer: nethernet.Dialer{
+		Log: slog.New(slog.DiscardHandler), AllowIdentitylessServer: true,
+	}}, minecraft.Dialer{}).DialContext(ctx, oneServerNetworkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if !output.waitFor(ctx, "stage=nethernet_gathering_done ") {
+		t.Fatalf("gathering end was not recorded:\n%s", output.String())
+	}
+	requireStages(t, output.String(), "upstream_dial_started", "nethernet_answer_accepted", "nethernet_ice_connected", "nethernet_dtls_connected")
+	requireNoPrivateData(t, output.String())
+}
+
 // Signaled joins trickle candidates, so their gathering starts after the offer.
 func TestDiagnosticDialStagesFollowSignaledNetherNetJoin(t *testing.T) {
 	output := captureJoinProfile(t)
 	ctx, cancel := context.WithTimeout(joinprofile.Start(t.Context(), 42), testwait.DefaultTimeout)
-	signaling := newOneServerSignaling(ctx)
-	served := make(chan error, 1)
-	// The message's size also caps the server's channel acknowledgements, so it must not be empty.
-	go func() { served <- serveOneMessage(ctx, signaling, []byte("welcome")) }()
-	defer func() {
-		cancel()
-		if err := <-served; t.Failed() {
-			t.Logf("server: %v", err)
-		}
-	}()
+	signaling := serveDiagnosticJoin(t, ctx, cancel)
 	conn, err := withDiagnosticDialStages(ctx, scopedNetherNetNetwork{
 		logger: slog.New(slog.DiscardHandler),
 		signal: func(context.Context, string) (minecraft.SignalingConn, error) {
 			return stunOnlySignaling{closableSignaling{signaling}}, nil
 		},
-	}).DialContext(ctx, oneServerNetworkID)
+	}, minecraft.Dialer{}).DialContext(ctx, oneServerNetworkID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +209,21 @@ func TestDiagnosticStagesFollowSessionTransfer(t *testing.T) {
 	}
 	requireStages(t, output.String(), "upstream_dial_started", "network_settings_request", "player_initialized", "server_transfer", "transfer_written")
 	requireNoPrivateData(t, output.String(), "play.example.net", "Steve")
+}
+
+// serveDiagnosticJoin answers one dial over the returned signaling until the test ends, then cancels.
+func serveDiagnosticJoin(t *testing.T, ctx context.Context, cancel context.CancelFunc) *oneServerSignaling {
+	t.Helper()
+	signaling, served := newOneServerSignaling(ctx), make(chan error, 1)
+	// The message's size also caps the server's channel acknowledgements, so it must not be empty.
+	go func() { served <- serveOneMessage(ctx, signaling, []byte("welcome")) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-served; t.Failed() {
+			t.Logf("server: %v", err)
+		}
+	})
+	return signaling
 }
 
 // closableSignaling gives test signaling the lifetime a dial owns.

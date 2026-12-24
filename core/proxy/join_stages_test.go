@@ -87,10 +87,10 @@ func TestDiagnosticStagesOffCostNothing(t *testing.T) {
 	var network minecraft.Network = remoteServerNetwork(logger, nil, nil)
 	ctx := t.Context()
 	var staged minecraft.Network
-	var dialer minecraft.Dialer
+	var dialer, plain minecraft.Dialer
 	if allocs := testing.AllocsPerRun(100, func() {
-		staged = withDiagnosticDialStages(ctx, network)
-		dialer = withDiagnosticJoinStages(minecraft.Dialer{}, logger)
+		staged = withDiagnosticDialStages(ctx, network, plain)
+		dialer = withDiagnosticJoinStages(plain, logger)
 	}); allocs != 0 {
 		t.Errorf("disabled diagnostics allocated %v times per dial", allocs)
 	}
