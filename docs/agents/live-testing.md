@@ -368,12 +368,8 @@ totals at that interval (target `cinnabar::gpu_memory`), its largest allocations
 label, and the memory blocks with the most reserved-but-unused room with what holds each.
 Backends without an allocator report (Metal, GL) log nothing.
 
-After the startup visibility probe stops, ordinary world-publication logs keep
-current stream and upload counters but mark the inactive visibility witness as
-`visibility_snapshot_valid=false`, with null frame, pose, view and draw-mode
-identities. Frozen startup visibility markers are no longer printed as current
-gameplay evidence. Explicit acceptance and metrics probes retain their existing
-snapshot schema.
+The once-a-second `CINNABAR_VISIBILITY_SNAPSHOT` line stops with the startup visibility
+probe. Runs with `--acceptance-seconds` or `--metrics-out` keep it for the whole session.
 
 For frame-level attribution, also set `CINNABAR_STAGE_PROFILE_FRAMES` to a
 scratch JSON path. The profiler keeps a bounded, preallocated trace in memory

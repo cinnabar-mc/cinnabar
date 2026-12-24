@@ -59,12 +59,12 @@ paths = [
     "docs/evidence/phase-3-movement-controls-camera.md",
 ]
 built = "Plan tasks 8-14; deterministic integration advanced."
-tests = "282/282 cinnabar library tests, strict all-target/all-feature Clippy and 5/5 Phase 3 evidence validator tests green. Frame-clock tests cover 20 Hz tick flush at 60/120 Hz FIFO and uncapped, and manual recording clock preservation."
+tests = "282/282 cinnabar library tests, strict all-target/all-feature Clippy green. Frame-clock tests cover 20 Hz tick flush at 60/120 Hz FIFO and uncapped, and manual recording clock preservation."
 open = [
     "independent review of the final integration commit",
     "local BDS, Lunar, Zeqa, LBSG and matching native runs, including live movement cadence",
-    "bounded live JSON performance records",
-    "normal Physics enable and binding live evidence",
+    "live performance captures",
+    "normal Physics enable and live evidence",
 ]
 
 [[gate.area]]

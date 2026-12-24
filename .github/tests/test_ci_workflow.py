@@ -34,10 +34,11 @@ class AggregatorTests(unittest.TestCase):
 
 
 class GuardrailTests(unittest.TestCase):
-    def test_paired_performance_script_is_tested_on_every_run(self):
-        """A path-filtered or Rust-only job would miss a change to the script."""
+    def test_scripts_are_tested_on_every_run(self):
+        """A path-filtered or Rust-only job would miss a change to a script."""
         self.assertIn("if: needs.changes.outputs.run == 'true'\n", jobs()["preflight"])
-        self.assertIn("if: ${{ !cancelled() }}\n", step("preflight", "scripts/test_perf_paired.py"))
+        for tests in ("scripts/test_perf_paired.py", "discover -s scripts/tests"):
+            self.assertIn("if: ${{ !cancelled() }}\n", step("preflight", tests))
 
     def test_linux_go_tests_always_use_the_race_detector(self):
         """A race found only after a merge would reach main first."""

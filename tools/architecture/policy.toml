@@ -491,7 +491,7 @@ forbidden_transitive_dependencies = ["reqwest", "tokio", "hyper*"]
 [[crates]]
 name = "diagnostics"
 path = "crates/diagnostics"
-allowed_dependencies = ["assets", "chunk-pipeline", "crash-report", "libc", "meshing", "render-model", "rustix", "test-time", "windows-sys", "world"]
+allowed_dependencies = ["assets", "crash-report", "libc", "meshing", "render-model", "rustix", "test-time", "windows-sys", "world"]
 forbidden_dependencies = ["protocol"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "gameplay", "client-session", "acceptance", "client-presentation", "asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler", "render"]
 
@@ -499,7 +499,7 @@ forbidden_transitive_dependencies = ["app", "cinnabar", "gameplay", "client-sess
 name = "acceptance"
 path = "crates/acceptance"
 test_support_features = ["test-support"]
-allowed_dependencies = ["client-audio", "chunk-pipeline", "client-presentation", "client-world", "diagnostics", "protocol", "render-scene", "render-model", "semantic-input", "world"]
+allowed_dependencies = ["client-audio", "chunk-pipeline", "client-presentation", "client-world", "diagnostics", "protocol", "render-scene", "world"]
 forbidden_transitive_dependencies = ["render", "app", "cinnabar", "gameplay", "client-session", "asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler"]
 
 [[crates]]
@@ -850,135 +850,33 @@ forbidden_dependencies = ["asset-compiler"]
 
 [[markers]]
 literal = "CINNABAR_ACCEPTANCE_RUNTIME_METADATA"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_CAMERA_COMMITTED"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_FORCED_FULL_VIEW_REMESH_SETTLED"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Proofs.ps1"
 
 [[markers]]
 literal = "CINNABAR_FAST_TRANSFER_ACTION"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/client-ui/src/diagnostic_markers.rs"
-consumer = "scripts/acceptance/FastTransferWitnessValidation.ps1"
-
-[[markers]]
-literal = "CINNABAR_GALLERY_ANCHOR_READY"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_MODEL_WITNESS_COMPLETE"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVE_PLAYER_INGRESS"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Proofs.ps1"
 
 [[markers]]
 literal = "CINNABAR_MUTATION_COORDINATE"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Orchestration/Execute.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVEMENT_EVENT"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
-
-[[markers]]
-literal = "CINNABAR_CHUNK_PUBLICATION"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Load.ps1"
-
-[[markers]]
-literal = "CINNABAR_CHUNK_PUBLICATION_TIMING"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/FastTransferWitnessValidation.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVEMENT_FRAME"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVEMENT_IDENTITY"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
 
 [[markers]]
 literal = "CINNABAR_NETWORK_PUMP_TERMINAL"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/client-session/src/session.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVEMENT_TERMINAL"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVEMENT_VIOLATION"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
-
-[[markers]]
-literal = "CINNABAR_TARGET_MUTATION_ARMED"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Proofs.ps1"
-
-[[markers]]
-literal = "CINNABAR_TELEPORT_SETTLED"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Proofs.ps1"
 
 [[markers]]
 literal = "CINNABAR_TRANSPARENT_SORT_COMMITTED"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_TRANSPARENT_WITNESS_COMPLETE"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_WORLD_PUBLICATION_SNAPSHOT"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
 
 [[markers]]
 literal = "CINNABAR_WORLD_READY"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Resources.ps1"
 
 [[markers]]
 literal = "CINNABAR_ASSETS"
@@ -1056,43 +954,7 @@ consumer = "crates/client-interaction/src/movement.rs"
 literal = "CINNABAR_BUILD_COMMIT"
 kind = "environment_variable"
 producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_SOURCE_DIRTY"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_RUN_ID"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_ENDPOINT"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_CORE_SHA256"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_CORE_PROCESS_ID"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_BRIDGE_ENDPOINT"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
+consumer = "crates/diagnostics/src/session.rs"
 
 [[markers]]
 literal = "CINNABAR_ERROR_COUNTERS"
@@ -1130,34 +992,9 @@ kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
 
 [[markers]]
-literal = "CINNABAR_TELEPORT_COHORT"
-kind = "log_only"
-producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
-literal = "CINNABAR_TELEPORT_GLOBAL_STAGE_DIAGNOSTIC"
-kind = "log_only"
-producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
-literal = "CINNABAR_TRANSPARENT_WITNESS_INCOMPLETE"
-kind = "log_only"
-producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
-literal = "CINNABAR_TRANSPARENT_WITNESS_STAGE"
-kind = "log_only"
-producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
 literal = "CINNABAR_VISIBILITY_SNAPSHOT"
 kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_TEST_LIBRARY_ONLY"
-kind = "harness_only"
-producer = "scripts/acceptance.ps1"
 
 [[markers]]
 literal = "CINNABAR_PACKET_CAPTURE"
