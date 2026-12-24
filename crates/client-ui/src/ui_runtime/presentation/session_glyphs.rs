@@ -78,6 +78,21 @@ impl SessionGlyphSheets {
             .map_or(&[][..], |prepared| prepared.glyphs.as_slice())
     }
 
+    /// Whether the default font has artwork for `character`. Pending glyphs count as artwork, since
+    /// what they draw is not known.
+    pub fn draws(&self, character: char) -> bool {
+        let packed_order = |character| (!assets::is_private_use_glyph(character), character);
+        self.prepared
+            .get()
+            .is_none_or(|PreparedGlyphs { glyphs, .. }| {
+                glyphs
+                    .binary_search_by_key(&packed_order(character), |glyph| {
+                        packed_order(glyph.metrics.codepoint)
+                    })
+                    .is_ok_and(|index| !glyphs[index].draw_size_64.contains(&0))
+            })
+    }
+
     /// Packs the default and named fonts together, ready at once.
     pub fn with_named(cells: Vec<CellGlyph>, named: BTreeMap<String, Vec<CellGlyph>>) -> Self {
         Self {

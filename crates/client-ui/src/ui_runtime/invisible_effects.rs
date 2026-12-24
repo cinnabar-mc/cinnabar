@@ -2,8 +2,8 @@
 use super::UiRuntime;
 
 impl UiRuntime {
-    /// Effects with no visible name in the current language tables and no visible icon in the
-    /// session's packs, by ID.
+    /// Effects with no visible name in the current language tables and session font, and no
+    /// visible icon in the session's packs, by ID.
     pub fn invisible_effects(&self) -> impl Iterator<Item = i32> + '_ {
         assets::EFFECT_DESCRIPTORS
             .iter()
@@ -14,8 +14,9 @@ impl UiRuntime {
                         .is_some_and(|pack| pack.blank_effect_icons.contains(&effect.id))
             })
             .filter(|effect| {
-                self.translation(effect.name_key)
-                    .is_some_and(|name| !ui::has_visible_text(&name))
+                self.translation(effect.name_key).is_some_and(|name| {
+                    !ui::has_visible_text(&name, |space| self.session_glyphs().draws(space))
+                })
             })
             .map(|effect| effect.id)
     }
@@ -54,6 +55,30 @@ mod tests {
         assert!(invisible(&runtime("potion.nightVision=§r\n", &[])).is_empty());
         assert!(invisible(&runtime("potion.nightVision=Sight\n", &[NIGHT_VISION])).is_empty());
         assert!(invisible(&runtime("other=text\n", &[NIGHT_VISION])).is_empty());
+    }
+
+    /// A pack font can draw a Unicode space, so it hides nothing until its glyphs are known blank.
+    #[test]
+    fn effects_named_with_a_drawn_space_are_visible() {
+        use super::super::presentation::SessionGlyphSheets;
+        let glyphs = |side: u32| assets::CellGlyph {
+            authored: false,
+            codepoint: '\u{2002}',
+            size: [side; 2],
+            rgba8: vec![255; (side * side * 4) as usize].into(),
+            bearing: [0, 0],
+            advance_64: 64,
+            draw_size_64: [side * 64; 2],
+        };
+        let mut runtime = runtime("potion.nightVision=§r\u{2002}\n", &[NIGHT_VISION]);
+        assert_eq!(invisible(&runtime), [NIGHT_VISION]);
+        let (pending, publication) = SessionGlyphSheets::pending();
+        runtime.set_session_glyphs(Some(pending));
+        assert!(invisible(&runtime).is_empty());
+        publication.publish(vec![glyphs(4)], Default::default());
+        assert!(invisible(&runtime).is_empty());
+        runtime.set_session_glyphs(Some(Arc::new(SessionGlyphSheets::new(vec![glyphs(0)]))));
+        assert_eq!(invisible(&runtime), [NIGHT_VISION]);
     }
 
     /// Dropping the server's packs shows the effect again.
