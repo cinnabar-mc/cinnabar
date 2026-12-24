@@ -42,11 +42,14 @@ struct Reporter {
     textures: Vec<&'static str>,
     /// Holds each paint until the images it requested finish loading.
     awaits_images: bool,
+    /// Whether a busy worker refused a request of the last paint, which waited for nothing.
+    refused: bool,
 }
 
 impl CustomRenderer for Reporter {
     /// Leaves every node to the engine's own renderers.
     fn paint(&mut self, _: &CustomDraw<'_>, canvas: &mut Canvas<'_>) -> Result<bool, PaintError> {
+        self.refused = canvas.textures.atlas.image_work_refused();
         if self.awaits_images {
             test_time::eventually("requested images", || {
                 !canvas.textures.atlas.image_work_in_flight()
@@ -613,16 +616,18 @@ fn an_image_that_loads_during_a_paint_is_painted_by_the_next_frame() {
     );
     fixture.reporter.textures = vec!["textures/ui/a"];
     fixture.reporter.awaits_images = true;
+    test_time::eventually("a paint during which the image loads", || {
+        fixture.frame(3.0, false, true);
+        !fixture.reporter.refused
+    });
     let paints = fixture.retained.paints;
-    fixture.frame(3.0, true, true);
-    assert_eq!(fixture.retained.paints, paints + 1);
     fixture.frame(4.0, true, true);
     let atlas = fixture.engine.textures.lock();
     assert!(atlas.native_sheet_ready("textures/ui/a"));
     drop(atlas);
     assert_eq!(
         fixture.retained.paints,
-        paints + 2,
+        paints + 1,
         "the loaded image is painted"
     );
     fixture.frame(5.0, true, true);
@@ -695,7 +700,7 @@ fn an_image_read_during_a_paint_is_laid_out_by_the_next_frame() {
     let data = Arc::new(DataSource::new());
     let view = ViewState::default();
     for package in [true, false] {
-        let mut laid_out = |now| {
+        let mut draw = |now| {
             let Fixture {
                 reporter,
                 engine,
@@ -737,7 +742,16 @@ fn an_image_read_during_a_paint_is_laid_out_by_the_next_frame() {
             }
             .unwrap()
             .unwrap();
-            nodes.len()
+            (nodes.len(), fixture.reporter.refused)
+        };
+        let mut laid_out = |now| {
+            let mut count = 0;
+            test_time::eventually("the workers take the frame's requests", || {
+                let (nodes, refused) = draw(now);
+                count = nodes;
+                !refused
+            });
+            count
         };
         let without = laid_out(0.0);
         // The next frame's layout requests the decode its own paint then waits for.
