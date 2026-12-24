@@ -12,7 +12,7 @@ use bevy::{
         mouse::AccumulatedMouseMotion,
         touch::Touches,
     },
-    prelude::{App, IntoScheduleConfigs, MouseButton, ResMut, Resource, Update},
+    prelude::{App, IntoScheduleConfigs, MouseButton, Mut, ResMut, Resource, Update},
     time::{Real, Time},
     window::{CursorGrabMode, CursorOptions, PrimaryWindow, Window},
 };
@@ -42,7 +42,7 @@ use {
 };
 use {
     client_ui::{
-        test_support::{container_cell_point, drawn_container},
+        test_support::{container_cell_point, drawn_container, undrawn_container},
         ui_runtime::{UiRuntime, flush_inventory_send, presentation::UiPresentationRuntime},
     },
     inventory::inventory_ledger::InventoryPendingState,
@@ -707,30 +707,28 @@ fn pause_opening_escape_is_not_replayed_as_back_on_the_next_frame() {
     assert!(app.world().resource::<MenuRuntime>().is_visible());
 }
 
+/// A chest opened from gameplay takes no press until its first draw. The next press then acts on
+/// content that arrived in its own frame.
 #[test]
-fn same_frame_storage_open_and_content_drive_real_button_input_before_network_send() {
+fn an_opened_chest_takes_presses_from_its_first_draw_with_same_frame_content() {
+    const SIZE: [u32; 2] = [1280, 720];
+    const CELL: InventoryCellHit = InventoryCellHit::Storage(2);
     let mut player_runtime = PlayerRuntime(player_state::PlayerState::new(1));
 
-    let current = stack(6, 3, 91);
+    let current = stack(6, 5, 92);
     let mut runtime = UiRuntime::new(1);
     runtime.publish_inventory_authority(&mut player_runtime, InventoryAuthority::Server);
-    let presentation = drawn_container(Some(27), [1280, 720]);
-    let pointer = container_cell_point(&presentation, InventoryCellHit::Storage(2)).into();
+    // Where the cell will be; the app's own presentation has drawn nothing yet.
+    let point = container_cell_point(&drawn_container(Some(27), SIZE), CELL);
     let mut window = Window {
         focused: true,
         resolution: bevy::window::WindowResolution::new(1280, 720),
         ..Default::default()
     };
-    window.set_cursor_position(Some(pointer));
-    let mut slots = vec![NetworkItemStack::default(); 27];
-    slots[2] = current.clone();
-    let ingress = vec![
-        InventoryEvent::Open(ContainerOpenEvent {
-            container: ContainerIdentity::window(1),
-            window_type: 0,
-            position: [0, 64, 0],
-            runtime_entity_id: -1,
-        }),
+    window.set_cursor_position(Some(point.into()));
+    let chest_content = |item: NetworkItemStack| {
+        let mut slots = vec![NetworkItemStack::default(); 27];
+        slots[2] = item;
         InventoryEvent::Content(InventoryContentEvent {
             container: ContainerIdentity {
                 window_id: Some(1),
@@ -739,7 +737,16 @@ fn same_frame_storage_open_and_content_drive_real_button_input_before_network_se
             },
             slots: Arc::from(slots),
             storage_item: NetworkItemStack::default(),
+        })
+    };
+    let ingress = vec![
+        InventoryEvent::Open(ContainerOpenEvent {
+            container: ContainerIdentity::window(1),
+            window_type: 0,
+            position: [0, 64, 0],
+            runtime_entity_id: -1,
         }),
+        chest_content(stack(6, 3, 91)),
     ];
 
     let mut app = App::new();
@@ -753,9 +760,12 @@ fn same_frame_storage_open_and_content_drive_real_button_input_before_network_se
         .add_message::<bevy::input::keyboard::KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(Box::new(presentation)))
+        .insert_resource(UiPresentationResource(Box::new(undrawn_container())))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
-        .insert_resource(SameFrameStorageIngress(ingress))
+        .insert_resource(SameFrameStorageIngress {
+            sequence: 0,
+            events: ingress,
+        })
         .init_resource::<AdmissionObserved>()
         .add_systems(
             Update,
@@ -780,9 +790,41 @@ fn same_frame_storage_open_and_content_drive_real_button_input_before_network_se
         .press(MouseButton::Left);
     app.update();
 
+    assert!(app.world().resource::<UiRuntimeResource>().inventory_open());
+    assert!(!app.world().resource::<AdmissionObserved>().0);
+    let ledger = app.world().resource::<PlayerRuntime>().inventory.ledger();
+    assert_eq!(ledger.pending_state(), None);
+    assert_eq!(ledger.cursor_stack(), None);
+    assert!(
+        !app.world()
+            .resource::<ButtonInput<MouseButton>>()
+            .just_pressed(MouseButton::Left),
+        "a press on an undrawn chest cannot leak past UI authority"
+    );
+
+    app.world_mut()
+        .resource_scope(|world, mut presentation: Mut<UiPresentationResource>| {
+            presentation
+                .build(
+                    world.resource::<PlayerRuntime>(),
+                    world.resource::<UiRuntimeResource>(),
+                    0,
+                    SIZE,
+                    ui::DpiScale::new(1.0).unwrap(),
+                )
+                .unwrap();
+            assert_eq!(container_cell_point(&presentation, CELL), point);
+        });
+    app.world_mut()
+        .resource_mut::<SameFrameStorageIngress>()
+        .events
+        .push(chest_content(current.clone()));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+
     assert!(app.world().resource::<AdmissionObserved>().0);
-    let runtime = app.world().resource::<UiRuntimeResource>();
-    assert!(runtime.inventory_open());
     let mut predicted = current.clone();
     predicted.stack_network_id = app
         .world()
@@ -986,7 +1028,10 @@ fn run_scheduled_ingress_click(player_runtime: &mut PlayerRuntime, complete: boo
 struct SameFrameIngress(Option<InventoryEvent>);
 
 #[derive(Resource)]
-struct SameFrameStorageIngress(Vec<InventoryEvent>);
+struct SameFrameStorageIngress {
+    sequence: u64,
+    events: Vec<InventoryEvent>,
+}
 
 #[derive(Resource)]
 struct SameFrameMergeIngress {
@@ -1025,9 +1070,10 @@ fn route_same_frame_storage_ingress(
     mut ingress: ResMut<SameFrameStorageIngress>,
     mut runtime: ResMut<UiRuntimeResource>,
 ) {
-    for (index, event) in ingress.0.drain(..).enumerate() {
+    for event in std::mem::take(&mut ingress.events) {
+        ingress.sequence += 1;
         runtime
-            .enqueue_inventory_event(&mut player_runtime, 1, index as u64 + 1, event)
+            .enqueue_inventory_event(&mut player_runtime, 1, ingress.sequence, event)
             .unwrap();
     }
 }

@@ -24,11 +24,11 @@ const INDEX: (&str, &str) = ("ui/_ui_defs.json", r#"{"ui_defs":["ui/loom.json"]}
 /// The loom as the carrier defines it, with one button to recognise it by.
 const VANILLA: &str =
     r#"{"type":"screen","controls":[{"vanilla":{"type":"button","size":[20,20]}}]}"#;
-/// Pack definitions that fail to resolve and fail to paint.
-const BROKEN: [&str; 2] = [
-    r#"{"ignored":true}"#,
-    r#"{"controls":[{"broken":{"type":"custom","renderer":"broken_renderer","size":[20,20]}}]}"#,
-];
+/// A pack definition that does not resolve.
+const UNRESOLVED: &str = r#"{"ignored":true}"#;
+/// A pack definition that resolves and fails to paint.
+const UNPAINTABLE: &str =
+    r#"{"controls":[{"broken":{"type":"custom","renderer":"broken_renderer","size":[20,20]}}]}"#;
 const WORKING: &str = r#"{"controls":[{"server":{"type":"button","size":[30,30]}}]}"#;
 
 fn loom(definition: &str) -> String {
@@ -153,7 +153,7 @@ fn paint(
 
 #[test]
 fn a_broken_pack_screen_draws_vanilla_until_the_pack_changes() {
-    for definition in BROKEN {
+    for (definition, paints) in [(UNRESOLVED, 0), (UNPAINTABLE, 1)] {
         let mut engine = engine();
         let mut screen = ContainerScreen::default();
         let mut renderer = BrokenRenderer::default();
@@ -165,13 +165,34 @@ fn a_broken_pack_screen_draws_vanilla_until_the_pack_changes() {
                 "{definition}"
             );
         }
-        assert!(renderer.0 <= 1, "a failed screen was painted again");
+        assert_eq!(renderer.0, paints, "paints of {definition}");
 
         install(&mut engine, WORKING);
+        screen.pack_changed();
         let shown = paint(&mut screen, &engine, &mut renderer).expect("the next pack draws");
         assert!(
             shown.iter().any(|name| name == "server"),
             "the next pack's own screen must draw after {definition}: {shown:?}"
         );
+    }
+}
+
+/// A prepared pack keeps its catalog, so only the pack change tells a reinstall from a repeat.
+#[test]
+fn reinstalling_the_same_pack_tries_its_screen_again() {
+    let (mut engine, mut screen) = (engine(), ContainerScreen::default());
+    let mut renderer = BrokenRenderer::default();
+    install(&mut engine, UNPAINTABLE);
+    let (pack, base) = (engine.catalog().clone(), engine.base_catalog().clone());
+    for (catalog, paints) in [(pack.clone(), 1), (base, 1), (pack, 2)] {
+        engine.install_pack_catalog(catalog, None);
+        screen.pack_changed();
+        for _ in 0..2 {
+            assert_eq!(
+                paint(&mut screen, &engine, &mut renderer),
+                Some(vec!["vanilla".to_owned()])
+            );
+            assert_eq!(renderer.0, paints);
+        }
     }
 }

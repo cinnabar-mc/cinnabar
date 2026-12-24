@@ -203,30 +203,38 @@ fn assert_cell_backgrounds(
         &mut Vec::new(),
         (&mut None, &mut None),
     );
+    let panel = |name: &str, properties: serde_json::Value, children| ResolvedControl {
+        name: name.into(),
+        control_type: Some("panel".into()),
+        base: None,
+        unresolved_base: None,
+        factory: None,
+        children,
+        properties: properties
+            .as_object()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .collect(),
+    };
+    // Only a child of a collection panel reads the item at its `collection_index`.
     let background = |collection: &str, index: usize| {
-        let control = Arc::new(ResolvedControl {
-            name: "cell".into(),
-            control_type: Some("panel".into()),
-            base: None,
-            unresolved_base: None,
-            factory: None,
-            children: Vec::new(),
-            properties: [
-                ("collection_name".into(), json!(collection)),
-                ("collection_index".into(), json!(index)),
-                (
-                    "bindings".into(),
-                    json!([{
-                        "binding_type": "collection", "binding_collection_name": collection,
-                        "binding_name": "#container_item_background"
-                    }]),
-                ),
-            ]
-            .into(),
-        });
-        let (bound, notes) = bind_stateful(&control, &data, &EmptyLibrary, &mut BindState::new());
+        let cell = panel(
+            "cell",
+            json!({"collection_index": index, "bindings": [{
+                "binding_type": "collection", "binding_collection_name": collection,
+                "binding_name": "#container_item_background"
+            }]}),
+            Vec::new(),
+        );
+        let items = Arc::new(panel(
+            "items",
+            json!({"collection_name": collection}),
+            vec![cell],
+        ));
+        let (bound, notes) = bind_stateful(&items, &data, &EmptyLibrary, &mut BindState::new());
         assert!(notes.is_empty(), "{notes:?}");
-        bound.properties["#container_item_background"].clone()
+        bound.child("cell").unwrap().properties["#container_item_background"].clone()
     };
     assert_eq!(background("crafting_input_items", 0), json!(0));
     assert_eq!(background("crafting_input_items", 1), json!(3));

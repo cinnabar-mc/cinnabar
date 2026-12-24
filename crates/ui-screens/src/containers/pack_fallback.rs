@@ -12,7 +12,8 @@ use ui_engine::frame::EngineFrame;
 use super::{ContainerInput, ContainerScreen, ScreenLayout};
 use crate::container_source::{ContainerFrame, ContainerSource};
 
-/// The screens each live catalog failed to draw. Holding the catalogs keeps their identities unique.
+/// The screens each catalog failed to draw since the pack last changed. Holding the catalogs keeps
+/// their identities unique.
 #[derive(Default)]
 pub(super) struct FailedScreens(Vec<(Arc<Catalog>, &'static str)>);
 
@@ -58,15 +59,19 @@ impl FailedScreens {
         } else {
             tracing::error!(screen = reference, %reason, "container screen failed to draw");
         }
-        self.0.retain(|(failed, _)| {
-            Arc::ptr_eq(failed, engine.catalog()) || Arc::ptr_eq(failed, engine.base_catalog())
-        });
         self.0.push((catalog, reference));
         retry
     }
 }
 
 impl ContainerScreen {
+    /// Follows an installed, replaced or cleared resource pack, even one installed before: every
+    /// screen gets a fresh attempt and texture-dependent layout is released.
+    pub fn pack_changed(&mut self) {
+        self.failed = FailedScreens::default();
+        self.invalidate_textures();
+    }
+
     /// Draws the open inventory or container through `engine`, painting nothing on `None`. A screen
     /// the installed pack cannot draw comes from the base catalog until the pack changes. `frame`'s
     /// renderers draw after the item renderer.

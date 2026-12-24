@@ -186,6 +186,15 @@ pub fn container_carrier() -> Arc<RuntimeUiAssets> {
     )
 }
 
+/// A presentation over [`container_carrier`] that has drawn nothing, as in gameplay.
+pub fn undrawn_container() -> UiPresentationRuntime {
+    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+    presentation
+        .enable_json_ui_inline(container_carrier())
+        .unwrap();
+    presentation
+}
+
 /// A presentation that last drew a throwaway session's container at `size`: a chest with
 /// `storage` slots, else the personal inventory. Input tests press its cells.
 pub fn drawn_container(storage: Option<usize>, size: [u32; 2]) -> UiPresentationRuntime {
@@ -220,10 +229,7 @@ pub fn drawn_container(storage: Option<usize>, size: [u32; 2]) -> UiPresentation
     } else {
         runtime.toggle_inventory(&mut player, None);
     }
-    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    presentation
-        .enable_json_ui_inline(container_carrier())
-        .unwrap();
+    let mut presentation = undrawn_container();
     presentation
         .build(&player, &runtime, 0, size, ui::DpiScale::new(1.0).unwrap())
         .unwrap();
