@@ -484,7 +484,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 	}
 	connections.connectPrepared = connections.connect
 	connections.resolveTarget = func(ctx context.Context) (*resolvedUpstreamTarget, error) {
-		return resolveUpstreamTarget(ctx, upstreamAddress, account, logger, nil)
+		return resolveUpstreamTarget(ctx, upstreamAddress, account, logger, nil, nil)
 	}
 	connections.dialTarget = func(ctx context.Context, target *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
 		logger := joinprofile.Logger(ctx, logger)
