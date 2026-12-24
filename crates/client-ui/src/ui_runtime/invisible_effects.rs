@@ -1,6 +1,9 @@
 //! Status effects a server's packs hide by blanking both what names and what pictures them.
 use super::{UiRuntime, presentation::UiPresentationRuntime};
 
+/// Longer names count as visible, which bounds the characters looked up each frame.
+const MAX_BLANK_NAME_BYTES: usize = 1024;
+
 impl UiRuntime {
     /// Effects with no visible name in the current language tables and no visible icon in the
     /// session's packs, by ID. A name shows if the default font `presentation` has installed, or
@@ -19,9 +22,10 @@ impl UiRuntime {
             })
             .filter(|effect| {
                 self.translation(effect.name_key).is_some_and(|name| {
-                    !ui::has_visible_text(&name, |character| {
-                        presentation.installed_font_draws(character)
-                    })
+                    name.len() <= MAX_BLANK_NAME_BYTES
+                        && !ui::has_visible_text(&name, |character| {
+                            presentation.installed_font_draws(character)
+                        })
                 })
             })
             .map(|effect| effect.id)
@@ -174,6 +178,21 @@ mod tests {
             assert_eq!(read(&mut presentation, &runtime), before);
             publication.publish(vec![en_space(new)], Default::default());
             assert_eq!(read(&mut presentation, &runtime), after);
+        }
+    }
+
+    /// No server names an effect at this length, and scanning it every frame would be slow.
+    #[test]
+    fn effects_with_an_overlong_blank_name_are_visible() {
+        for (spaces, hidden) in [
+            (MAX_BLANK_NAME_BYTES - 3, true),
+            (MAX_BLANK_NAME_BYTES, false),
+        ] {
+            let name = format!("potion.nightVision=§r{}\n", " ".repeat(spaces));
+            assert_eq!(
+                !invisible(&runtime(&name, &[NIGHT_VISION])).is_empty(),
+                hidden
+            );
         }
     }
 
