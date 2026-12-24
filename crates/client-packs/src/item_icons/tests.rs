@@ -938,3 +938,32 @@ fn an_atlas_outranks_a_java_named_strip() {
     let frames = carried_frames(&icons, "minecraft:compass_atlas");
     assert!(frames.iter().all(|&(frame, _, red)| red == frame as u8));
 }
+
+// Only flat item sprites are cut out in the inventory; a leather sprite's alpha masks its dye.
+#[test]
+fn flat_item_sprites_are_cut_out_with_their_authored_alpha_kept() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([9, 9, 9, 1]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let png = png.into_inner();
+    let icons = compile_session_icons(
+        &view_with(vec![
+            ("textures/items/faint.png", png.clone()),
+            ("textures/items/leather_boots.png", png),
+        ]),
+        &[
+            ("test:faint".into(), "faint".into()),
+            ("minecraft:leather_boots".into(), "leather_boots".into()),
+        ],
+        BlockIcons::default(),
+    )
+    .expect("icons");
+    assert!(icons.cut_out.iter().map(|id| &**id).eq(["test:faint"]));
+    let faint = icons
+        .icons
+        .iter()
+        .find(|icon| &*icon.identifier == "test:faint")
+        .expect("icon");
+    assert_eq!(*faint.rgba8, [9, 9, 9, 1]);
+}

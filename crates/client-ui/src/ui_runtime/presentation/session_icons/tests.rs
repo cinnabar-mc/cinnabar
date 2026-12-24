@@ -37,6 +37,51 @@ fn metadata_variants_get_distinct_uvs_and_large_catalogs_grow_the_page() {
     assert_eq!(variants[&599].page, 7);
 }
 
+// Packs hide a held item with alpha 1 art and draw a model instead; its inventory icon stays whole.
+#[test]
+fn faint_icons_draw_in_full_in_the_inventory_but_not_in_the_hand() {
+    let mut presentation =
+        UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    let faint = |identifier: &str| {
+        let mut icon = SessionIcon {
+            identifier: Arc::from(identifier),
+            ..sprite(0)
+        };
+        for (index, texel) in icon.rgba8.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *texel = [200, 100, 50, u8::from(index % 2 == 0)];
+        }
+        icon
+    };
+    let icons = Arc::new(SessionIcons {
+        icons: vec![faint("test:gun"), faint("test:glass")],
+        cut_out: BTreeSet::from([Arc::from("test:gun")]),
+        ..Default::default()
+    });
+    let packed = pack(&icons, 7).unwrap();
+    let texel = |identifier: &str| {
+        let [left, top, _, _] = packed.refs[identifier][&0].uv.map(usize::from);
+        let offset = (top * packed.page.dimensions()[0] as usize + left) * 4;
+        packed.page.pixels()[offset..offset + 8].to_vec()
+    };
+    assert_eq!(texel("test:gun"), [200, 100, 50, 255, 200, 100, 50, 0]);
+    assert_eq!(texel("test:glass"), [200, 100, 50, 1, 200, 100, 50, 0]);
+    install_landed(&mut presentation, &icons);
+    assert!(
+        presentation
+            .images
+            .session_icons
+            .icon("test:gun", 0)
+            .is_some()
+    );
+    assert!(
+        presentation
+            .images
+            .session_icons
+            .held_sprite("test:gun", 0)
+            .is_none()
+    );
+}
+
 // A custom block item with a cube sheet draws as the GUI cube vanilla block items draw, sampling
 // the sheet rather than scaling its flat thumbnail; an item without one stays a flat sprite.
 #[test]

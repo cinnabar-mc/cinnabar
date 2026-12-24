@@ -83,7 +83,7 @@ pub use frame_pacing::{
     effective_frame_rate,
 };
 pub use item_geometry::{
-    HELD_SPRITE_BOUNDS, extruded_sprite_vertices, held_sprite_vertices,
+    HELD_SPRITE_BOUNDS, HELD_SPRITE_MINIMUM_ALPHA, extruded_sprite_vertices, held_sprite_vertices,
     sampled_sprite_vertex_count, textured_cube_vertices,
 };
 pub use nametag::{

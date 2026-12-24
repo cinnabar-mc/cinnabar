@@ -1,7 +1,7 @@
 //! Icons for server-defined items, packed onto the last dynamic UI page.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, Mutex, OnceLock},
 };
 
@@ -60,6 +60,9 @@ pub struct SessionIcon {
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionIcons {
     pub icons: Vec<SessionIcon>,
+    /// Items whose inventory icon is cut out, never blended: any coverage at all draws the full
+    /// texel. Their held and dropped sprites keep the authored alpha.
+    pub cut_out: BTreeSet<Arc<str>>,
     /// Material sheets (`assets::BLOCK_ITEM_SHEET_SIZE`) for custom block items.
     pub block_sheets: Vec<SessionIcon>,
     /// Exact held models with UVs relative to the item's matching material sheet.
@@ -121,13 +124,23 @@ impl SessionIconPage {
             return Some((source, vertices));
         }
         let sprite = self.source.as_ref()?.icons.get(held.index)?;
-        let vertices = render_model::held_sprite_vertices(
-            sprite.width as usize,
-            sprite.height as usize,
-            &sprite.rgba8,
-            [0.0, 0.0, 1.0, 1.0],
-        )
-        .filter(|vertices| UiMesh::check_size(vertices.len(), vertices.len(), 1).is_ok());
+        let drawn = |texel: &[u8; 4]| texel[3] >= render_model::HELD_SPRITE_MINIMUM_ALPHA;
+        let vertices = sprite
+            .rgba8
+            .as_chunks()
+            .0
+            .iter()
+            .any(drawn)
+            .then(|| {
+                render_model::held_sprite_vertices(
+                    sprite.width as usize,
+                    sprite.height as usize,
+                    &sprite.rgba8,
+                    [0.0, 0.0, 1.0, 1.0],
+                )
+            })
+            .flatten()
+            .filter(|vertices| UiMesh::check_size(vertices.len(), vertices.len(), 1).is_ok());
         let Some(vertices) = vertices else {
             let _ = held.rejected.set(());
             return None;
@@ -572,6 +585,7 @@ fn pack(icons: &SessionIcons, page_index: u16) -> Option<PackedIcons> {
         let pixels = shrunk
             .as_ref()
             .map_or(&*icon.rgba8, |(_, pixels)| pixels.as_slice());
+        let cut_out = !sheet && icons.cut_out.contains(&icon.identifier);
         for y in 0..padded[1] {
             let source_y = y.saturating_sub(GUTTER).min(height - 1);
             for x in 0..padded[0] {
@@ -579,6 +593,9 @@ fn pack(icons: &SessionIcons, page_index: u16) -> Option<PackedIcons> {
                 let source = ((source_y * width + source_x) * 4) as usize;
                 let target = (((cursor[1] + y) * side + cursor[0] + x) * 4) as usize;
                 rgba8[target..target + 4].copy_from_slice(&pixels[source..source + 4]);
+                if cut_out && rgba8[target + 3] > 0 {
+                    rgba8[target + 3] = u8::MAX;
+                }
             }
         }
         let [left, top] = [cursor[0] + GUTTER, cursor[1] + GUTTER];
