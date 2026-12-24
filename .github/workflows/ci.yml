@@ -80,6 +80,7 @@ jobs:
               - .github/workflows/ci.yml
               - .github/workflows/package.yml
               - .github/workflows/ci-cache.yml
+              - .github/workflows/ci-cancel.yml
               - .github/actions/**
               - .github/scripts/**
               - .github/tests/**

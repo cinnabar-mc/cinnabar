@@ -37,9 +37,11 @@ class AggregatorTests(unittest.TestCase):
 class CancelTests(unittest.TestCase):
     def test_closing_a_pull_request_joins_its_ci_group(self):
         """A different group would leave the closed pull request's run going."""
-        group = r"^  group: (ci-\$\{\{ github\.event\.pull_request\.number)\b"
-        [ci] = re.findall(group, WORKFLOW.read_text(), re.MULTILINE)
-        self.assertEqual(re.findall(group, CANCEL_WORKFLOW.read_text(), re.MULTILINE), [ci])
+        number = "github.event.pull_request.number"
+        [ci] = re.findall(r"^  group: ci-\$\{\{ (.+) \}\}$", WORKFLOW.read_text(), re.MULTILINE)
+        self.assertEqual(ci.split(" || ")[0], number)
+        [cancel] = re.findall(r"^  group: (.+)$", CANCEL_WORKFLOW.read_text(), re.MULTILINE)
+        self.assertEqual(cancel, f"ci-${{{{ {number} }}}}")
 
 
 class GuardrailTests(unittest.TestCase):
