@@ -7,7 +7,7 @@ pub(super) mod equip;
 pub(super) mod scale;
 pub(super) mod selection;
 use controller::ControllerWalk;
-pub use equip::StackVariant;
+pub use equip::{SlotItems, StackVariant};
 
 #[cfg(test)]
 #[path = "tick_cape_tests.rs"]
@@ -105,15 +105,6 @@ pub struct ActorTickContext {
     /// The session's wire runtime id for air, which an empty-handed enderman syncs as its
     /// carried block.
     pub air_block_network_id: Option<u32>,
-}
-
-/// Items in the slots only their owner's client knows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SlotItems {
-    /// Helmet, chestplate, leggings, boots, body.
-    pub armor: [Option<Arc<str>>; 5],
-    pub hotbar: [Option<Arc<str>>; 9],
-    pub inventory: [Option<Arc<str>>; 27],
 }
 
 /// One worn armor stack as the armor queries read it.

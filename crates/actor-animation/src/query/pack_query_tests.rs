@@ -273,3 +273,58 @@ fn equipment_count_reads_worn_slots_independently_of_hands_and_models() {
     context.off_hand = None;
     assert_eq!(read(&context, "query.equipment_count", &[]), 5.0);
 }
+
+#[test]
+fn item_name_lists_hold_dozens_of_names() {
+    let context = ActorTickContext {
+        main_hand: Some("minecraft:crossbow".into()),
+        ..ActorTickContext::default()
+    };
+    let text = |value: &str| MolangValue::String(value.into());
+    let any = |names: &[MolangValue]| read(&context, "query.is_item_name_any", names);
+    let mut many = vec![text("slot.weapon.mainhand"), MolangValue::Number(0.0)];
+    many.extend((0..77).map(|index| text(&format!("pack:item_{index}"))));
+    assert_eq!(any(&many), 0.0);
+    many.push(text("minecraft:crossbow"));
+    assert_eq!(any(&many), 1.0);
+}
+
+#[test]
+fn item_names_match_in_every_slot_an_actor_shows() {
+    let text = |value: &str| MolangValue::String(value.into());
+    let worn = |item: &str| crate::WornArmor {
+        item: item.into(),
+        fact: Default::default(),
+        dye_rgb: None,
+    };
+    let mut slots = crate::SlotItems::default();
+    slots.armor[0] = Some("pack:goggles".into());
+    slots.hotbar[8] = Some("pack:scope".into());
+    slots.inventory[2] = Some("pack:ammo".into());
+    let remote = ActorTickContext {
+        armor: [None, Some(worn("pack:vest")), None, None, None],
+        ..ActorTickContext::default()
+    };
+    let local = ActorTickContext {
+        slot_items: Some(slots.into()),
+        ..remote.clone()
+    };
+    for (slot, index, item, by_local, by_remote) in [
+        ("slot.armor.head", 0.0, "pack:goggles", 1.0, 0.0),
+        ("slot.armor.chest", 0.0, "pack:vest", 0.0, 1.0),
+        ("slot.hotbar", 8.0, "pack:scope", 1.0, 0.0),
+        ("slot.hotbar", 0.0, "pack:scope", 0.0, 0.0),
+        ("slot.hotbar", -1.0, "pack:scope", 0.0, 0.0),
+        ("slot.hotbar", 9.0, "pack:scope", 0.0, 0.0),
+        ("slot.inventory", 2.0, "pack:ammo", 1.0, 0.0),
+    ] {
+        for (context, expected) in [(&local, by_local), (&remote, by_remote)] {
+            let arguments = [text(slot), MolangValue::Number(index), text(item)];
+            assert_eq!(
+                read(context, "query.is_item_name_any", &arguments),
+                expected,
+                "{slot} {index}"
+            );
+        }
+    }
+}
