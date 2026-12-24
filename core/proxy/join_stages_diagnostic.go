@@ -18,7 +18,8 @@ import (
 )
 
 // withDiagnosticJoinStages observes each additional milestone once without retaining packet bodies.
-// Once the player is initialized only a server transfer is still recorded.
+// Once the player is initialized it records only server transfers, and each one: an unusable transfer
+// may precede the one that reaches the client.
 func withDiagnosticJoinStages(d minecraft.Dialer, logger *slog.Logger) minecraft.Dialer {
 	if !logger.Enabled(context.Background(), slog.LevelDebug) {
 		return d
@@ -69,7 +70,7 @@ func withDiagnosticJoinStages(d minecraft.Dialer, logger *slog.Logger) minecraft
 		if done.Load() && h.PacketID != packet.IDTransfer {
 			return
 		}
-		if !seen[stage] {
+		if !seen[stage] || done.Load() {
 			seen[stage] = true
 			if h.PacketID == packet.IDSetLocalPlayerAsInitialised {
 				done.Store(true)
@@ -83,7 +84,7 @@ func withDiagnosticJoinStages(d minecraft.Dialer, logger *slog.Logger) minecraft
 // NetherNet negotiation it runs. It observes through the network's logger, credentials and signaling
 // only: replacing the WebRTC API could change what a join gathers.
 func withDiagnosticDialStages(ctx context.Context, network minecraft.Network, dialer minecraft.Dialer) minecraft.Network {
-	if !slog.Default().Enabled(ctx, slog.LevelDebug) {
+	if !joinprofile.Active(ctx) {
 		return network
 	}
 	joinprofile.Mark(ctx, "upstream_dial_started")

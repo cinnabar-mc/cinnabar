@@ -17,7 +17,7 @@ func TestProfilerOffAllocatesNothing(t *testing.T) {
 		joined := Start(ctx, id)
 		Mark(joined, "stage")
 		Stage(joined, "stage")()
-		if joined != ctx || Logger(joined, logger) != logger || HTTPClient(joined, client) != client {
+		if Active(joined) || joined != ctx || Logger(joined, logger) != logger || HTTPClient(joined, client) != client {
 			t.Error("profiler changed an unprofiled join")
 		}
 	}); allocs != 0 {

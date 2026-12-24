@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"log"
 	"log/slog"
 	"strings"
 	"testing"
@@ -81,8 +82,9 @@ func TestNetherNetStagesNameNegotiationMessages(t *testing.T) {
 	}
 }
 
-// Shipping builds, and developer builds without debug logs, dial the network they were given.
+// Shipping builds, and developer joins without a correlation ID, dial the network they were given.
 func TestDiagnosticStagesOffCostNothing(t *testing.T) {
+	captureJoinProfile(t) // debug logs alone must not enable the hooks
 	logger := slog.New(slog.DiscardHandler)
 	var network minecraft.Network = remoteServerNetwork(logger, nil, nil)
 	ctx := t.Context()
@@ -97,4 +99,17 @@ func TestDiagnosticStagesOffCostNothing(t *testing.T) {
 	if staged.(addressedServerNetwork).NetherNet.Dialer.Log != logger || dialer.PacketObserver.Func != nil {
 		t.Error("disabled diagnostics changed the dial")
 	}
+}
+
+// captureJoinProfile collects the default logger's debug output until the test ends. SetDefault also
+// redirects package log, where dials left over from other tests still write.
+func captureJoinProfile(t *testing.T) *lockedBuffer {
+	t.Helper()
+	output, previous := new(lockedBuffer), slog.Default()
+	writer, flags := log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(output, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	log.SetOutput(writer)
+	log.SetFlags(flags)
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return output
 }

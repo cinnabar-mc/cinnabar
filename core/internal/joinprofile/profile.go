@@ -28,6 +28,12 @@ func Start(ctx context.Context, id uint64) context.Context {
 	return ctx
 }
 
+// Active reports whether milestones for this join would be recorded.
+func Active(ctx context.Context) bool {
+	_, ok := ctx.Value(contextKey{}).(attempt)
+	return ok && slog.Default().Enabled(ctx, slog.LevelDebug)
+}
+
 // Mark records one milestone relative to the core receiving the request.
 func Mark(ctx context.Context, stage string) {
 	if p, ok := ctx.Value(contextKey{}).(attempt); ok {

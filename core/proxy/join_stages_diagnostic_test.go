@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"log"
 	"log/slog"
 	"net"
 	"strings"
@@ -59,8 +58,8 @@ func TestDiagnosticJoinStagesRecordTransferAfterInitialization(t *testing.T) {
 	emit(packet.IDTransfer, []byte("private-target"))
 	emit(packet.IDTransfer, []byte("private-target"))
 	requireStages(t, output.String(), "player_initialized", "server_transfer")
-	if strings.Count(output.String(), "stage=server_transfer ") != 1 || strings.Contains(output.String(), "first_level_chunk") {
-		t.Fatalf("after initialization only one transfer may be recorded:\n%s", output.String())
+	if strings.Count(output.String(), "stage=server_transfer ") != 2 || strings.Contains(output.String(), "first_level_chunk") {
+		t.Fatalf("after initialization every transfer and nothing else must be recorded:\n%s", output.String())
 	}
 	requireNoPrivateData(t, output.String(), "203.0.113.7", "secret-payload", "private-target")
 }
@@ -189,6 +188,9 @@ func TestDiagnosticStagesFollowSessionTransfer(t *testing.T) {
 		t.Fatal("upstream accept failed")
 	}
 	defer upstream.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), testwait.DefaultTimeout)
+	defer cancel()
+	defer context.AfterFunc(ctx, func() { _ = upstream.Close() })()
 	initialized := encodeTestPacket(&packet.SetLocalPlayerAsInitialised{EntityRuntimeID: 9})
 	if _, err := client.Write(append([]byte{bridgecontract.SessionKindBatch}, appendSessionBatchPacket(nil, initialized)...)); err != nil {
 		t.Fatal(err)
@@ -202,8 +204,6 @@ func TestDiagnosticStagesFollowSessionTransfer(t *testing.T) {
 	if frame := <-frames; len(frame) == 0 || frame[0] != bridgecontract.SessionKindTransfer {
 		t.Fatalf("transfer frame = %.8x", frame)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), testwait.DefaultTimeout)
-	defer cancel()
 	if !output.waitFor(ctx, "stage=transfer_written ") {
 		t.Fatalf("transfer write was not recorded:\n%s", output.String())
 	}
@@ -230,19 +230,6 @@ func serveDiagnosticJoin(t *testing.T, ctx context.Context, cancel context.Cance
 type closableSignaling struct{ nethernet.Signaling }
 
 func (closableSignaling) Close() error { return nil }
-
-// captureJoinProfile collects the default logger's debug output until the test ends. SetDefault also
-// redirects package log, where dials left over from other tests still write.
-func captureJoinProfile(t *testing.T) *lockedBuffer {
-	t.Helper()
-	output, previous := new(lockedBuffer), slog.Default()
-	writer, flags := log.Writer(), log.Flags()
-	slog.SetDefault(slog.New(slog.NewTextHandler(output, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	log.SetOutput(writer)
-	log.SetFlags(flags)
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	return output
-}
 
 // requireStages fails unless output records every stage in order.
 func requireStages(t *testing.T, output string, stages ...string) {
