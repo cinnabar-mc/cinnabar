@@ -610,13 +610,12 @@ fn an_image_that_loads_during_a_paint_is_painted_by_the_next_frame() {
     for now in [0.0, 1.5, 2.0] {
         fixture.frame(now, true, true);
     }
-    fixture.engine.textures.set_atlas(
-        ServerAtlas::new(&[("textures/ui/a.png".into(), png)], None, 2).with_native_sheets(true),
-        8,
-    );
+    let files = [("textures/ui/a.png".into(), png)];
     fixture.reporter.textures = vec!["textures/ui/a"];
     fixture.reporter.awaits_images = true;
     test_time::eventually("a paint during which the image loads", || {
+        let atlas = ServerAtlas::new(&files, None, 2).with_native_sheets(true);
+        fixture.engine.textures.set_atlas(atlas, 8);
         fixture.frame(3.0, false, true);
         !fixture.reporter.refused
     });
