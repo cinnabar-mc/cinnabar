@@ -4,6 +4,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"encoding/binary"
 	"log/slog"
 	"net"
@@ -17,11 +18,11 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// withDiagnosticJoinStages observes each additional milestone once without retaining packet bodies.
-// Once the player is initialized it records only server transfers, and each one: an unusable transfer
-// may precede the one that reaches the client.
-func withDiagnosticJoinStages(d minecraft.Dialer, logger *slog.Logger) minecraft.Dialer {
-	if !logger.Enabled(context.Background(), slog.LevelDebug) {
+// withDiagnosticJoinStages observes each additional milestone once, for a join with a correlation ID,
+// without retaining packet bodies. Once the player is initialized it records only server transfers, and
+// each one: an unusable transfer may precede the one that reaches the client.
+func withDiagnosticJoinStages(ctx context.Context, d minecraft.Dialer, logger *slog.Logger) minecraft.Dialer {
+	if !joinprofile.Active(ctx) || !logger.Enabled(ctx, slog.LevelDebug) {
 		return d
 	}
 	stages := map[uint32]string{
@@ -95,6 +96,11 @@ func withDiagnosticDialStages(ctx context.Context, network minecraft.Network, di
 			return diagnosticSelection{withLoginClient(network, dialer)}
 		}
 		return network
+	case minecraft.RakNet:
+		if dialer.TokenSource == nil { // a signed-in dial is timed by its prepared transport
+			return diagnosticRakNet{RakNet: network, selected: network}
+		}
+		return network
 	case minecraft.NetherNetHTTP:
 		network.NetherNet.Dialer = withDiagnosticNegotiation(ctx, network.NetherNet.Dialer)
 		return network
@@ -122,11 +128,41 @@ func withDiagnosticDialStages(ctx context.Context, network minecraft.Network, di
 }
 
 // diagnosticSelection makes a signed-out Dialer select through addressedServerNetwork.Select, which
-// marks the probe. The Dialer otherwise finds the embedded network's own selection first.
+// marks the probe, and times the dial that follows. The Dialer otherwise finds the embedded network's
+// own selection first.
 type diagnosticSelection struct{ minecraft.Network }
 
 func (s diagnosticSelection) Select(ctx context.Context, address string) (minecraft.Network, error) {
-	return s.Network.(addressedServerNetwork).Select(ctx, address)
+	addressed := s.Network.(addressedServerNetwork)
+	selected, err := addressed.Select(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	if netherNet, ok := selected.(minecraft.NetherNetHTTP); ok {
+		return diagnosticNetherNet{netherNet}, nil
+	}
+	return diagnosticRakNet{RakNet: addressed.RakNet, selected: selected}, nil
+}
+
+// diagnosticNetherNet times a signed-out Dialer's NetherNet dial. It embeds the concrete network, whose
+// unexported methods tell the Dialer which server address to log in with.
+type diagnosticNetherNet struct{ minecraft.NetherNetHTTP }
+
+func (n diagnosticNetherNet) DialContextIdentity(ctx context.Context, address, token string, key *ecdsa.PrivateKey) (net.Conn, error) {
+	defer joinprofile.Stage(ctx, "transport_dial")()
+	return n.NetherNetHTTP.DialContextIdentity(ctx, address, token, key)
+}
+
+// diagnosticRakNet times a signed-out Dialer's dial on selected. The embedded RakNet keeps it
+// recognizable to minecraft.IsRakNet.
+type diagnosticRakNet struct {
+	minecraft.RakNet
+	selected minecraft.Network
+}
+
+func (n diagnosticRakNet) DialContext(ctx context.Context, address string) (net.Conn, error) {
+	defer joinprofile.Stage(ctx, "transport_dial")()
+	return n.selected.DialContext(ctx, address)
 }
 
 // withDiagnosticNegotiation marks the negotiation steps of an HTTP-signaled dialer, which bundles its

@@ -489,7 +489,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 	connections.dialTarget = func(ctx context.Context, target *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
 		logger := joinprofile.Logger(ctx, logger)
 		return connectUpstream(ctx, target.address, authenticationMode(dialer.TokenSource), logger, func(ctx context.Context, address string) (upstreamSession, error) {
-			attempt := withJoinStages(localHopDialer(target, address, dialer, accountTokenSource(connections.account)), logger)
+			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.account)), logger)
 			dial := attempt.DialContextNetwork
 			if attempt.TokenSource != nil {
 				dial = func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {

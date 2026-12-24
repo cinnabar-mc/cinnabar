@@ -3,11 +3,13 @@
 package proxy
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"log/slog"
 	"net"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 	"github.com/hashimthearab/rust-mcbe/core/internal/joinprofile"
 	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
+	"github.com/sandertv/go-raknet"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"golang.org/x/oauth2"
@@ -22,9 +25,8 @@ import (
 
 // TestDiagnosticJoinStages distinguishes login success from spawn and logs each stage once.
 func TestDiagnosticJoinStages(t *testing.T) {
-	var output bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	d := withDiagnosticJoinStages(minecraft.Dialer{}, logger)
+	output := captureJoinProfile(t)
+	d := withDiagnosticJoinStages(joinprofile.Start(t.Context(), 42), minecraft.Dialer{}, slog.Default())
 	emit := func(id uint32, body []byte) { d.PacketObserver.Func(packet.Header{PacketID: id}, body, nil, nil) }
 	emit(packet.IDPlayStatus, []byte{0})
 	var status [4]byte
@@ -48,9 +50,8 @@ func TestDiagnosticJoinStages(t *testing.T) {
 
 // A server transfers players long after they initialize, which is the receipt a slow transfer needs.
 func TestDiagnosticJoinStagesRecordTransferAfterInitialization(t *testing.T) {
-	var output bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	d := withDiagnosticJoinStages(minecraft.Dialer{}, logger)
+	output := captureJoinProfile(t)
+	d := withDiagnosticJoinStages(joinprofile.Start(t.Context(), 42), minecraft.Dialer{}, slog.Default())
 	server := &net.UDPAddr{IP: net.IPv4(203, 0, 113, 7), Port: 19132}
 	emit := func(id uint32, body []byte) { d.PacketObserver.Func(packet.Header{PacketID: id}, body, server, server) }
 	emit(packet.IDSetLocalPlayerAsInitialised, nil)
@@ -77,7 +78,7 @@ func TestDiagnosticDialStagesFollowAddressedNetherNetJoin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(joinprofile.Start(t.Context(), 42), testwait.DefaultTimeout)
 	defer cancel()
 	signedIn := minecraft.Dialer{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{})}
-	network := withDiagnosticDialStages(ctx, remoteServerNetwork(slog.New(slog.DiscardHandler), nil, relay.joinRelay), signedIn)
+	network := withDiagnosticDialStages(ctx, remoteServerNetwork(slog.Default(), nil, relay.joinRelay), signedIn)
 	prepared := newPreparedTransport(ctx, network, address)
 	defer prepared.finish(false)
 	conn, err := prepared.DialContext(ctx, address)
@@ -91,12 +92,63 @@ func TestDiagnosticDialStagesFollowAddressedNetherNetJoin(t *testing.T) {
 	requireNoPrivateData(t, output.String(), address, "relay-user", "relay-secret", "relay.example")
 }
 
-// A signed-out Dialer selects its own transport, which must be timed like a prepared one.
+// A signed-out Dialer selects and dials its own transport, which must be timed like a prepared one.
 func TestDiagnosticDialStagesFollowSignedOutJoin(t *testing.T) {
-	output := captureJoinProfile(t)
 	address := trustedListenerAddress(t)
+	output := signedOutJoinProfile(t, address, remoteServerNetwork(slog.Default(), nil, nil))
+	requireStages(t, output, "upstream_dial_started", "transport_selection", "nethernet_selected", "transport_dial",
+		"nethernet_gathering_started", "nethernet_gathering_done", "nethernet_answer_accepted", "nethernet_ice_connected",
+		"nethernet_dtls_connected", "network_settings_request")
+	requireNoPrivateData(t, output, address)
+}
+
+// RakNet joins are timed whether a probe chose RakNet or the target asked for it.
+func TestDiagnosticDialStagesFollowSignedOutRakNetJoin(t *testing.T) {
+	listener, err := raknet.ListenConfig{ErrorLog: slog.New(slog.DiscardHandler)}.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			if _, err := listener.Accept(); err != nil {
+				return
+			}
+		}
+	}()
+	probed := remoteServerNetwork(slog.Default(), nil, nil)
+	probed.HTTPClient = &http.Client{Transport: authTransport(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("no HTTP signaling")
+	})}
+	for _, test := range []struct {
+		name     string
+		network  minecraft.Network
+		selected []string
+	}{
+		{"probed", probed, []string{"transport_selection", "raknet_selected"}},
+		{"requested", remoteRakNet(), nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			output := signedOutJoinProfile(t, listener.Addr().String(), test.network)
+			requireStages(t, output, slices.Concat([]string{"upstream_dial_started"}, test.selected,
+				[]string{"transport_dial", "network_settings_request"})...)
+			requireNoPrivateData(t, output, listener.Addr().String())
+		})
+	}
+	captureJoinProfile(t)
+	staged := withDiagnosticDialStages(joinprofile.Start(t.Context(), 42), probed, minecraft.Dialer{})
+	selected, err := staged.(diagnosticSelection).Select(t.Context(), listener.Addr().String())
+	if err != nil || !minecraft.IsRakNet(selected) {
+		t.Fatalf("selection = %T, %v; want one still recognized as RakNet", selected, err)
+	}
+}
+
+// signedOutJoinProfile returns what a signed-out join to address over network records until its login.
+func signedOutJoinProfile(t *testing.T, address string, network minecraft.Network) string {
+	t.Helper()
+	output := captureJoinProfile(t)
 	ctx, cancel := context.WithTimeout(joinprofile.Start(t.Context(), 42), testwait.DefaultTimeout)
-	target := &resolvedUpstreamTarget{address: address, network: remoteServerNetwork(slog.New(slog.DiscardHandler), nil, nil)}
+	target := &resolvedUpstreamTarget{address: address, network: network}
 	dialed := make(chan error, 1)
 	go func() {
 		// The fixture never answers the login, so the dial ends when the test cancels it.
@@ -108,10 +160,10 @@ func TestDiagnosticDialStagesFollowSignedOutJoin(t *testing.T) {
 	if err := <-dialed; !recorded {
 		t.Fatalf("join never reached login: %v\n%s", err, output.String())
 	}
-	requireStages(t, output.String(), "upstream_dial_started", "transport_selection", "nethernet_selected",
-		"nethernet_gathering_started", "nethernet_gathering_done", "nethernet_answer_accepted", "nethernet_ice_connected",
-		"nethernet_dtls_connected", "network_settings_request")
-	requireNoPrivateData(t, output.String(), address)
+	if !strings.Contains(output.String(), "stage=transport_dial duration_ms=") {
+		t.Fatalf("the dial's duration was not recorded:\n%s", output.String())
+	}
+	return output.String()
 }
 
 // A LAN world's network keeps its signaling, so only the steps after its offer are visible.
@@ -120,7 +172,7 @@ func TestDiagnosticDialStagesFollowLANJoin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(joinprofile.Start(t.Context(), 42), testwait.DefaultTimeout)
 	signaling := serveDiagnosticJoin(t, ctx, cancel)
 	conn, err := withDiagnosticDialStages(ctx, minecraft.NetherNet{Signaling: signaling, Dialer: nethernet.Dialer{
-		Log: slog.New(slog.DiscardHandler), AllowIdentitylessServer: true,
+		Log: slog.Default(), AllowIdentitylessServer: true,
 	}}, minecraft.Dialer{}).DialContext(ctx, oneServerNetworkID)
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +191,7 @@ func TestDiagnosticDialStagesFollowSignaledNetherNetJoin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(joinprofile.Start(t.Context(), 42), testwait.DefaultTimeout)
 	signaling := serveDiagnosticJoin(t, ctx, cancel)
 	conn, err := withDiagnosticDialStages(ctx, scopedNetherNetNetwork{
-		logger: slog.New(slog.DiscardHandler),
+		logger: slog.Default(),
 		signal: func(context.Context, string) (minecraft.SignalingConn, error) {
 			return stunOnlySignaling{closableSignaling{signaling}}, nil
 		},

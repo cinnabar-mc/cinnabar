@@ -10,7 +10,9 @@ import (
 )
 
 // withDiagnosticJoinStages leaves shipping packet observers unchanged.
-func withDiagnosticJoinStages(d minecraft.Dialer, _ *slog.Logger) minecraft.Dialer { return d }
+func withDiagnosticJoinStages(_ context.Context, d minecraft.Dialer, _ *slog.Logger) minecraft.Dialer {
+	return d
+}
 
 // withDiagnosticDialStages leaves shipping networks unchanged.
 func withDiagnosticDialStages(_ context.Context, network minecraft.Network, _ minecraft.Dialer) minecraft.Network {

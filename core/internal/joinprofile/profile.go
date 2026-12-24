@@ -66,44 +66,32 @@ func Logger(ctx context.Context, logger *slog.Logger) *slog.Logger {
 	return logger
 }
 
-// StageLogger returns logger, or the default for nil, also marking a milestone for each record whose
-// message is a key of stages, even one logger drops. It never reads a record's attributes.
+// StageLogger returns a logger that marks a milestone for each record whose message is a key of stages
+// and writes nothing else. A join without a correlation ID keeps logger.
 func StageLogger(ctx context.Context, logger *slog.Logger, stages map[string]string) *slog.Logger {
-	p, ok := ctx.Value(contextKey{}).(attempt)
-	if !ok {
-		return logger
+	if p, ok := ctx.Value(contextKey{}).(attempt); ok {
+		return slog.New(stageHandler{owner: p, stages: stages})
 	}
-	if logger == nil {
-		logger = slog.Default()
-	}
-	return slog.New(stageHandler{Handler: logger.Handler(), owner: p, stages: stages})
+	return logger
 }
 
+// stageHandler drops every record and attribute it is given: a transport's own logs carry endpoint
+// URLs, candidates and whole session descriptions.
 type stageHandler struct {
-	slog.Handler
 	owner  attempt
 	stages map[string]string
 }
 
-// Enabled accepts every record, as a stage may be logged below the wrapped handler's level.
+// Enabled accepts every level, as a stage may be logged at any.
 func (stageHandler) Enabled(context.Context, slog.Level) bool { return true }
 
-func (h stageHandler) Handle(ctx context.Context, record slog.Record) error {
+func (h stageHandler) Handle(_ context.Context, record slog.Record) error {
 	if stage, ok := h.stages[record.Message]; ok {
 		h.owner.mark(stage)
 	}
-	if !h.Handler.Enabled(ctx, record.Level) {
-		return nil
-	}
-	return h.Handler.Handle(ctx, record)
+	return nil
 }
 
-func (h stageHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	h.Handler = h.Handler.WithAttrs(attrs)
-	return h
-}
+func (h stageHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 
-func (h stageHandler) WithGroup(name string) slog.Handler {
-	h.Handler = h.Handler.WithGroup(name)
-	return h
-}
+func (h stageHandler) WithGroup(string) slog.Handler { return h }

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/binary"
 	"log/slog"
 	"net"
@@ -35,8 +36,8 @@ var netherNetStages = map[string]string{
 }
 
 // withJoinStages preserves packet observers and logs each login milestone once per dial attempt.
-func withJoinStages(dialer minecraft.Dialer, logger *slog.Logger) minecraft.Dialer {
-	dialer = withDiagnosticJoinStages(dialer, logger)
+func withJoinStages(ctx context.Context, dialer minecraft.Dialer, logger *slog.Logger) minecraft.Dialer {
+	dialer = withDiagnosticJoinStages(ctx, dialer, logger)
 	started, id := time.Now(), nextJoinID.Add(1)
 	var mu sync.Mutex
 	seen := make(map[string]bool)
