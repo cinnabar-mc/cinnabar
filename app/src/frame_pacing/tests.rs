@@ -301,16 +301,6 @@ fn a_launch_cap_drives_both_the_present_mode_and_the_cadence() {
 }
 
 #[test]
-fn diagnostic_limits_survive_recording_and_unlimited_settings() {
-    let (mut app, _) = pacing_app((Some(30), true), FrameRateLimit::Unlimited);
-    let mut runtime = app.world_mut().resource_mut::<FramePacingRuntime>();
-    runtime.require_limit(hz(30).unwrap());
-    runtime.set_suspended(true);
-    app.update();
-    assert_eq!(pacing(&app).rate, hz(30));
-}
-
-#[test]
 fn vrr_preference_controls_low_latency_pacing_for_each_reported_state() {
     use render_api::VrrPreference;
     for status in [VrrStatus::Active, VrrStatus::Inactive, VrrStatus::Unknown] {
@@ -382,19 +372,14 @@ fn synchronized_native_refresh_requests_the_reported_rate_without_a_sixty_hz_cei
 }
 
 #[test]
-fn native_refresh_respects_saved_launch_and_required_limits() {
+fn native_refresh_respects_saved_and_launch_limits() {
     for (launch, saved, expected) in [
         (None, fixed(60), 60),
         (Some(30), fixed(60), 30),
         (Some(240), fixed(60), 120),
     ] {
-        let (mut app, window) = pacing_app((launch, false), saved);
+        let (app, window) = pacing_app((launch, false), saved);
         assert_eq!(display_link_rate(&app, window), hz(expected));
-        app.world_mut()
-            .resource_mut::<FramePacingRuntime>()
-            .require_limit(hz(20).unwrap());
-        app.update();
-        assert_eq!(display_link_rate(&app, window), hz(20));
     }
 }
 

@@ -226,13 +226,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           affected() { [ "$FULL" = true ] || [[ " $AFFECTED " == *" $1 "* ]]; }
-          if affected render; then
-            cargo clippy -p render --features enhanced --all-targets --locked -- -D warnings
-          fi
           if affected cinnabar; then
             # Packaging ships the client without its default features.
             cargo clippy -p cinnabar --no-default-features --locked -- -D warnings
-            cargo clippy -p cinnabar --features enhanced,developer-control,tracy --locked -- -D warnings
+            cargo clippy -p cinnabar --features developer-control,tracy --locked -- -D warnings
             cargo clippy -p cinnabar --features reports --tests --locked -- -D warnings
           fi
           if affected ui-snapshot; then

@@ -1,5 +1,5 @@
 use super::groups::spawn_transparent_sort;
-use super::manifest::{build_resident_group, sorted_addresses_are_resident, view_displaces_water};
+use super::manifest::{build_resident_group, sorted_addresses_are_resident};
 use super::state::{
     TransparentOrderedSnapshot, TransparentSortError, TransparentSortResult,
     TransparentSortRuntime, TransparentSortState, TransparentSortWork, ViewSortKey,
@@ -134,15 +134,7 @@ fn write_transparent_refs(
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::chunk) fn prepare_transparent_sorts(
-    views: Query<
-        (
-            Entity,
-            &ExtractedView,
-            &RenderVisibleEntities,
-            Has<render_scene::EnhancedRendering>,
-        ),
-        With<ExtractedCamera>,
-    >,
+    views: Query<(Entity, &ExtractedView, &RenderVisibleEntities), With<ExtractedCamera>>,
     instances: Query<&ChunkRenderInstance>,
     diagnostic_instances: Query<(Entity, &ChunkRenderInstance)>,
     allocations: Query<&GpuChunkAllocation>,
@@ -306,8 +298,7 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
         );
         visible_views.truncate(MAX_TRANSPARENT_VIEWS);
     }
-    let Some((view_entity, view, visible_entities, enhanced)) = visible_views.into_iter().next()
-    else {
+    let Some((view_entity, view, visible_entities)) = visible_views.into_iter().next() else {
         if runtime.view_entity.is_some() {
             runtime.reset_for_view(None);
             clear_active_transparent_metrics(&metrics);
@@ -330,14 +321,10 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
     }
     let texture_identity = texture_assets.identity();
     let tint_identity = biome_tints.table_identity();
-    // Displaced water can overlap itself even when flat, so such views sort all of it.
-    let sort_order_independent = view_displaces_water(enhanced);
-    runtime.direct_order_independent = !sort_order_independent;
     let metric = TransparentFaceMetric::new(camera);
     let arena_view: &ChunkGpuArena = &arena;
     let manifest = runtime.resident_manifest(
         arena_view,
-        sort_order_independent,
         tint_identity,
         metric.camera_chunk(),
         |resident| build_resident_group(resident, &instances, arena_view, &biome_tints),
@@ -366,11 +353,10 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
             .collect::<BTreeSet<_>>();
         let committed = runtime.state.committed();
         let drawn_directly = |key: SubChunkKey| {
-            runtime.direct_order_independent
-                && arena
-                    .transparent_liquids
-                    .get(key)
-                    .is_some_and(|resident| resident.order_independent)
+            arena
+                .transparent_liquids
+                .get(key)
+                .is_some_and(|resident| resident.order_independent)
         };
         let records = witness_request
             .keys()

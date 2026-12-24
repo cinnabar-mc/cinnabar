@@ -1,10 +1,10 @@
 //! Native GPU replay of captured lobby actors; no socket or live server is used.
 use bevy::{
     asset::AssetPlugin,
-    camera::{Camera3dDepthTextureUsage, CameraPlugin, Hdr, RenderTarget},
+    camera::{Camera3dDepthTextureUsage, CameraPlugin, RenderTarget},
     core_pipeline::{CorePipelinePlugin, tonemapping::Tonemapping},
     mesh::MeshPlugin,
-    post_process::{PostProcessPlugin, bloom::Bloom},
+    post_process::PostProcessPlugin,
     prelude::*,
     render::{RenderApp, RenderPlugin, render_resource::*, renderer::RenderDevice},
     window::WindowPlugin,
@@ -43,7 +43,6 @@ fn gpu_app(camera: Transform) -> App {
             render::ParticleRenderPlugin,
             render::DroppedItemRenderPlugin,
             render::ScreenOverlayRenderPlugin,
-            render::EnhancedRenderPlugin,
         ));
     app.finish();
     app.cleanup();
@@ -71,10 +70,7 @@ fn gpu_app(camera: Transform) -> App {
         Camera::default(),
         RenderTarget::Image(image.into()),
         support.msaa(ui::DEFAULT_ANTI_ALIASING_SAMPLES),
-        Hdr,
         Tonemapping::Linear,
-        Bloom::default(),
-        render_scene::EnhancedRendering::default(),
         camera,
     ));
     app
@@ -126,8 +122,8 @@ fn publish_ui(
 }
 
 #[test]
-#[ignore = "requires the local captured lobby and its resource pack"]
-fn enhanced_lobby_replay_on_native_gpu() {
+#[ignore = "manual: requires the local captured lobby and its resource pack"]
+fn lobby_replay_on_native_gpu() {
     let player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(1));
 
     let capture = std::env::var_os("CINNABAR_LOBBY_CAPTURE").expect("offline capture path");

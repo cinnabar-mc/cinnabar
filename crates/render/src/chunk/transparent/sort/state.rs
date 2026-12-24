@@ -825,7 +825,4 @@ pub(in crate::chunk) struct TransparentSortRuntime {
     /// Refs one snapshot may sort; nearer water is preferred beyond it.
     pub(in crate::chunk) ref_ceiling: usize,
     pub(in crate::chunk) last_ceiling_log: Option<Instant>,
-    /// Whether the active view draws order-independent water from its records instead of
-    /// sorting it.
-    pub(in crate::chunk) direct_order_independent: bool,
 }

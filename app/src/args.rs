@@ -34,7 +34,7 @@ Options:
   --vsync                      Force FIFO presentation and disable driver workarounds
   --no-vsync                   Allow tearing and disable display-rate synchronization
   --frame-cap <FPS>            Cap acceptance updates to 1-1000 FPS
-  --render-mode <MODE>         vanilla, enhanced or shaderpack; CINNABAR_RENDER_MODE is the fallback
+  --render-mode <MODE>         vanilla or shaderpack; CINNABAR_RENDER_MODE is the fallback
   --shader-pack <PATH>         Draw this Java shader pack (zip or folder) for the session only
   --hide-toasts                Developer builds: never draw toasts (join requests, achievements) in captures
   --fixed-time <TICKS>         Developer builds: draw at this time of day (0 = sunrise), ignoring the server clock
@@ -178,7 +178,7 @@ pub enum ArgsError {
     #[error("--gui-scale must be an integer from 1 through 4, got {0:?}")]
     InvalidGuiScale(String),
 
-    #[error("--render-mode must be vanilla, enhanced or shaderpack, got {0:?}")]
+    #[error("--render-mode must be vanilla or shaderpack, got {0:?}")]
     InvalidRenderMode(String),
 
     #[error("--shader-pack requires a non-empty path")]
