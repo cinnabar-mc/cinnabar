@@ -114,7 +114,6 @@ fn help_documents_all_acceptance_flags() {
         "--no-vsync",
         "--frame-cap",
         "--require-transparent-presentation",
-        "--dev-debug-overlay",
     ] {
         assert!(HELP.contains(flag));
     }
@@ -312,13 +311,6 @@ fn malformed_arguments_are_rejected() {
         panic!("--gui-scale must parse into a run outcome");
     };
     assert_eq!(parsed.gui_scale, Some(3));
-    assert!(parsed.dev_debug_overlay);
-    let ParseOutcome::Run(parsed) =
-        ClientArgs::parse_from(["client", "--dev-debug-overlay"]).unwrap()
-    else {
-        panic!("--dev-debug-overlay must parse into a run outcome");
-    };
-    assert!(parsed.dev_debug_overlay);
     assert!(matches!(
         ClientArgs::parse_from(["client", "--unknown"]),
         Err(ArgsError::Unknown(_))

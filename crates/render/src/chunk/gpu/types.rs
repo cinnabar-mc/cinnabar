@@ -477,8 +477,6 @@ pub(in crate::chunk) fn model_ref_count_for_witness(allocation: &GpuChunkAllocat
     })
 }
 
-pub(in crate::chunk) const LEGACY_FIXED_MODEL_QUADS_PER_REF: usize = 32;
-
 pub(in crate::chunk) fn summarize_model_workload<'a>(
     allocations: impl IntoIterator<Item = &'a GpuChunkAllocation>,
 ) -> ModelWorkloadCount {
@@ -508,13 +506,6 @@ pub(in crate::chunk) fn summarize_model_workload<'a>(
             total.model_draw_ref_count = total
                 .model_draw_ref_count
                 .saturating_add(model_draw_ref_count);
-            total.legacy_fixed_slot_quad_invocations_avoided = total
-                .legacy_fixed_slot_quad_invocations_avoided
-                .saturating_add(
-                    model_ref_count
-                        .saturating_mul(LEGACY_FIXED_MODEL_QUADS_PER_REF)
-                        .saturating_sub(model_draw_ref_count),
-                );
             total
         })
 }

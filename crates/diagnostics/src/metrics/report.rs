@@ -89,10 +89,8 @@ pub struct MetricsReport {
     pub transparent_water_distinct_tint_count: usize,
     pub resident_model_ref_count: usize,
     pub resident_model_draw_ref_count: usize,
-    pub resident_legacy_fixed_slot_quad_invocations_avoided: usize,
     pub visible_model_ref_count: usize,
     pub visible_model_draw_ref_count: usize,
-    pub visible_legacy_fixed_slot_quad_invocations_avoided: usize,
     pub assets: AssetMetrics,
 }
 
