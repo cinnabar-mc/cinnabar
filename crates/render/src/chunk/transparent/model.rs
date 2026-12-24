@@ -241,7 +241,6 @@ impl Default for TransparentSortRuntime {
             manifest: None,
             ref_ceiling: MAX_TRANSPARENT_DRAW_REFS,
             last_ceiling_log: None,
-            direct_order_independent: false,
         }
     }
 }

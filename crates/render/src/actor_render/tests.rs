@@ -83,7 +83,6 @@ fn dragon_dissolve_depth_and_color_passes_keep_their_distinct_depth_contracts() 
                 ActorPipelineKey {
                     msaa: Msaa::Off,
                     hdr: false,
-                    enhanced: false,
                     material: material as u32,
                     raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                 },
@@ -127,7 +126,6 @@ fn actor_material_states_specialize_culling_blending_and_depth_write_independent
                 ActorPipelineKey {
                     msaa: Msaa::Off,
                     hdr: false,
-                    enhanced: false,
                     material: material.gpu_word(),
                     raster: material.raster(),
                 },
@@ -476,7 +474,6 @@ fn initial_actor_allocation_failure_still_prepares_actor_pipelines() {
             .draw_variant(
                 Msaa::Off,
                 false,
-                false,
                 assets::EntityRenderMaterial::Default as u32,
                 assets::entity::material::UNAUTHORED_RENDER_STATE
             )
@@ -564,7 +561,6 @@ fn pipeline_descriptor_specializes_and_noop_backend_accepts_the_binding_layout()
                     raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                     msaa,
                     hdr: true,
-                    enhanced: false,
                 },
                 &mut descriptor,
             )

@@ -11,9 +11,6 @@ pub mod camera;
 #[cfg(feature = "developer-control")]
 #[cfg(not(target_arch = "wasm32"))]
 mod developer_control;
-#[cfg(feature = "enhanced-diagnostics")]
-#[cfg(not(target_arch = "wasm32"))]
-mod enhanced_diagnostics;
 mod environment;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]

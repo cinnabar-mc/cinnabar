@@ -10,7 +10,6 @@ rules; this document does not close the cross-platform visual parity gate.
 | Default sample count | The inspected Windows raster settings request `2` samples and retain that value when supported; otherwise they select the nearest supported count. The shared default uses `1` for platform class `1` and an Education-specific operating-system branch. | These are physical sample counts, not slider exponents. Class `1` has not been mapped to Android, iOS or a handheld console; their current defaults remain unverified. |
 | World AA | Gameplay color has an explicit MSAA resolve before post-processing. The inspected raster path provides no evidence for a full-screen FXAA pass. | Matching captures are still required for every platform and for exact terrain/entity/hand/UI coverage boundaries. |
 | UI AA | UI composition has its own rendering stage. World sample count alone does not establish the sample count of every UI material. | Exact version-matched UI geometry coverage remains open; see [inventory rendering](inventory-gui-geometry.md). |
-| Enhanced graphics | A gameplay color resolve precedes post-processing. | Cinnabar's Enhanced mode is a custom path; it does not claim Vibrant Visuals or ray-tracing parity. Their temporal/upscaling AA policies remain unverified. |
 | Terrain filtering | The raster terrain atlas uses nearest magnification, nearest minification, linear interpolation between mip levels, and clamp addressing. Terrain atlas anisotropy is disabled. The anisotropic sampler used for the lightmap is a separate binding. | Atlas tile repetition is represented by repeated per-layer UVs in Cinnabar's texture arrays. |
 | Terrain mips | `textures/terrain_texture.json` declares four mip levels. Atlas mips average source channel bytes over the original texel footprint, with truncation and no alpha-coverage rescaling. | Texture-pack mip declarations and texture size determine the available levels. |
 | Terrain mip bias | No additional bias is established by the inspected terrain sampler. | Platform shader bias and deferred/upscaling bias are unverified; adding a negative bias is not a proven vanilla correction. |
@@ -49,12 +48,8 @@ resolved image. Single sampling uses one final raw transfer into the post-proces
 
 Shadows read the original depth samples and use an overlap stencil to multiply each covered
 sample once. Hi-Z directly reduces the original depth samples to their conservative reverse-Z
-minimum. Single-sample depth is created only for a post effect that requests it. Enhanced water
-needs an opaque snapshot before transparency; its later post effects need the completed depth.
-Enhanced keeps the hand outside grading by reusing the discarded scene attachment as a clear
-transparent layer, then resolving and compositing that layer over the graded scene.
+minimum. Single-sample depth is created only for a post effect that requests it.
 
 The Mac capture validates Cinnabar's Metal path, not a native macOS retail Bedrock release.
-Enhanced remains hard-disabled; its attachment changes are not live-rendering acceptance.
 No matching vanilla comparison or console/mobile hardware capture is implied by those results.
 See `plan.md` for remaining platform, image and performance gates.

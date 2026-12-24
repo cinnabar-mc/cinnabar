@@ -62,7 +62,6 @@ impl Fixture {
             continuous,
             depth,
             false,
-            false,
             &self.device,
             &self.queue,
             &self.cache,

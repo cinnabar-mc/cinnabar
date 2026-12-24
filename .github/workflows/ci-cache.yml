@@ -153,9 +153,8 @@ jobs:
       - continue-on-error: true
         run: |
           {
-            cargo clippy -p render --features enhanced --all-targets --locked --message-format json-render-diagnostics -- -D warnings
             cargo clippy -p cinnabar --no-default-features --locked --message-format json-render-diagnostics -- -D warnings
-            cargo clippy -p cinnabar --features enhanced,developer-control,tracy --locked --message-format json-render-diagnostics -- -D warnings
+            cargo clippy -p cinnabar --features developer-control,tracy --locked --message-format json-render-diagnostics -- -D warnings
             cargo clippy -p cinnabar --features reports --tests --locked --message-format json-render-diagnostics -- -D warnings
           } >> "$RUNNER_TEMP/cargo-units.jsonl"
       - continue-on-error: true

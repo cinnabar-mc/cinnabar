@@ -21,10 +21,6 @@ reads = [
 alloc-stats = ["render-scene/alloc-stats"]
 tracy = ["bevy/trace", "dep:tracy-client", "render-scene/tracy"]
 publication-test-support = []
-# Compiles the hard-disabled Enhanced renderer.
-enhanced = []
-# Enables bounded development captures while the production switch stays disabled.
-enhanced-diagnostics = ["enhanced", "render-model/enhanced-diagnostics", "render-scene/enhanced-diagnostics"]
 
 [dependencies]
 web-time.workspace = true

@@ -1036,18 +1036,3 @@ fn video_render_resolution_slider_edits_every_integer_percentage() {
         }
     }
 }
-
-#[test]
-fn enhanced_video_keeps_render_resolution_editable() {
-    use launcher::menu::settings_options::SettingId;
-    let size = [1280.0, 720.0];
-    let mut view = settings_view("video_forced_index");
-    view.settings.video_tab = VideoTab::Performance;
-    let index = SettingId::RenderResolution.index();
-    view.render_mode = ui::RenderMode::Enhanced;
-    let offsets = centered_option(&view, index, size);
-    let frame = paint(&view, size, offsets);
-    assert!(frame.hits.iter().any(|(action, _)| matches!(action,
-        MenuAction::SettingsOption(at, _) if usize::from(*at) == index
-    )));
-}

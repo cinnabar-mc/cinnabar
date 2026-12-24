@@ -159,7 +159,6 @@ fn execute_draws(world: &mut World) {
         .draw_variant(
             Msaa::Off,
             false,
-            false,
             assets::EntityRenderMaterial::Default as u32,
             assets::entity::material::UNAUTHORED_RENDER_STATE,
         )

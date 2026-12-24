@@ -131,8 +131,8 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
   application, not to loaded packs.
 - [ ] Defer or stream server block texture-set surface layers that exceed the overlay's remaining
   terrain byte budget or page capacity (incomplete). They are dropped and their set draws colour
-  only; that budget is an implementation limit, not a verified native one. Only the disabled
-  Enhanced renderer reads these layers.
+  only; that budget is an implementation limit, not a verified native one. No renderer reads
+  these layers yet.
 - [ ] Render stencil state. Entity materials carry the complete stencil fields, but scene depth has
   no stencil aspect, so tests and writes are not drawn. The stencil rows close only with a
   stencil-capable scene depth target.
@@ -305,8 +305,8 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
   - Vanilla dynamic light (default off, on in Quality and Ultra) is a lightmap-based prototype. Its
     strength/radius curve (2-8 blocks) is an incomplete approximation pending a version-matched
     behavior reference. Source color is fixed, nothing occludes or shadows it, the first-person hand
-    keeps vanilla lighting, and shader-pack and Enhanced renderers lack it. Open: rendered texture
-    contrast, source blending and performance acceptance.
+    keeps vanilla lighting, and the shader-pack renderer lacks it. Open: rendered texture contrast,
+    source blending and performance acceptance.
 - [ ] Classify and remove moving bands/static under camera motion using coherent resident, frustum,
   submitted and GPU-completed identities, and identical-scene release FIFO/Immediate presentation
   comparisons. Change culling only when evidence proves a missing draw.
@@ -1388,11 +1388,6 @@ Mod presentation:
   fresh live acceptance of dimension transfers retaining guest memory and HUD surfaces; and executed
   checks and populated-world acceptance of server-day HUD rows.
 
-Enhanced rendering stays restricted until its GPU faults and freezes are resolved; diagnostics or
-bounded fixtures do not establish safe general gameplay use. Its MSAA nametag composite blends
-against resolved scene colour, so labels partly occluded by world silhouettes get a dark edge
-fringe; per-sample composition is incomplete.
-
 Experimental Java shader packs (Iris/OptiFine format) are built into every client channel and start
 Off. `shaderpack` translates packs and the render host runs Iris's frame.
 
@@ -1491,8 +1486,8 @@ hardware. In-world screens with a free cursor still receive every raw report, an
 are handled one message at a time without the menus' bound.
 
 - [ ] GPU device loss is an app-wide gap: the renderer has no device-loss path or test seam, so no
-  subsystem recovers a lost device or the pipelines, bind groups and uploaded textures, materials
-  and Enhanced maps lost with it.
+  subsystem recovers a lost device or the pipelines, bind groups and uploaded textures and
+  materials lost with it.
 
 Release qualification starts from a clean install and covers sign-in, a server, a Realm and a
 friend's world, survival movement/building/mining/containers/crafting, chat/forms, resource packs,

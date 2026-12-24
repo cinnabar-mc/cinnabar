@@ -38,7 +38,6 @@ Values marked *(measure)* may now be taken directly from the client references (
 
 ## In progress (branches)
 - `task/resource-packs` — server pack download/decrypt/apply (review fixes).
-- `task/enhanced-shaders` — opt-in Enhanced render mode (non-parity, off by default).
 
 ## JSON-UI engine (Bedrock target; Java HUD stays an override)
 Owner decision: a faithful 1:1 Bedrock JSON-UI interpreter drives forms, container
