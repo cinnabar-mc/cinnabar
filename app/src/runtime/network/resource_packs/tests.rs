@@ -257,6 +257,23 @@ fn transparent_effect_icons_are_blank() {
     assert!(blank(&[(tga, &faint_tga), (set, clear_set)]).is_empty());
     assert!(blank(&[(png, b"invalid image"), (tga, &clear_tga)]).is_empty());
     assert!(blank(&[("textures/ui/other.png", &clear)]).is_empty());
+    for unindexed in [
+        "textures/ui/night_vision_effect.PNG",
+        "textures/ui/Night_Vision_Effect.png",
+    ] {
+        assert!(blank(&[(unindexed, &clear)]).is_empty(), "{unindexed}");
+    }
+    // A visible image stays the winner when its file is large.
+    let mut large = faint.clone();
+    large.resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+    let stack =
+        resource_pack::validate_handoff(protocol::ResourcePackHandoff::from_archives(vec![
+            archive(2, &[(png, &large)]),
+            archive(1, &[(png, &clear)]),
+        ]));
+    let view = resource_pack::LayeredPackView::new(stack);
+    let pack = super::collect_server_ui(&view).unwrap();
+    assert!(pack.blank_effect_icons.is_empty());
 }
 
 #[test]
