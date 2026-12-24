@@ -105,6 +105,7 @@ pub(super) fn body_and_shadow_bounds(
     low: [f32; 3],
     high: [f32; 3],
     reach: f32,
+    envelopes: &mut BoneEnvelopes,
 ) -> ([f32; 3], [f32; 3]) {
     let runtime_id = rig.actor.runtime_id;
     let authored = match rig.skin_geometry {
@@ -137,7 +138,7 @@ pub(super) fn body_and_shadow_bounds(
         std::array::from_fn(|a| (low[a] - feet[a]).abs().max((high[a] - feet[a]).abs()));
     let mut radius = extent.iter().map(|v| v * v).sum::<f32>().sqrt();
     if reach > 0.0 {
-        let (farthest_bone, bone_scale) = bone_envelope(rig);
+        let (farthest_bone, bone_scale) = envelopes.of(rig);
         let largest_axis = rig.axis_scale.iter().fold(1.0_f32, |a, s| a.max(s.abs()));
         let scale = assets::SkinGeometryBounds::culling_scale(
             rig.scale * actor.render_scale() * largest_axis,
@@ -161,6 +162,72 @@ pub(super) fn body_and_shadow_bounds(
                 std::array::from_fn(|a| high[a].max(shadow_high[a])),
             )
         })
+}
+
+/// Frames a rig's envelope outlives its last use, so departed actors release theirs.
+const ENVELOPE_RETENTION_FRAMES: u64 = 4;
+
+/// Each measured rig's [`bone_envelope`] by runtime id, kept while its tick poses are unchanged.
+/// It holds only the pose's own extent; whether terrain hides the body is still proven per frame.
+#[derive(Default)]
+pub(super) struct BoneEnvelopes {
+    entries: bevy::platform::collections::HashMap<u64, Envelope>,
+    frame: u64,
+    /// Envelopes reused since the cache was created.
+    #[cfg(test)]
+    pub(super) hits: u64,
+}
+
+struct Envelope {
+    /// The rig state whose previous and current poses were measured.
+    poses: actor_animation::PresentationRevision,
+    extent: (f32, f32),
+    frame: u64,
+}
+
+impl BoneEnvelopes {
+    /// Starts a frame, releasing rigs no recent frame measured.
+    pub(super) fn begin_frame(&mut self) {
+        self.frame += 1;
+        let oldest = self.frame.saturating_sub(ENVELOPE_RETENTION_FRAMES);
+        self.entries.retain(|_, entry| entry.frame >= oldest);
+    }
+
+    /// `rig`'s [`bone_envelope`]. `rig` must carry its stored tick poses, not a sampled overlay.
+    pub(super) fn of(&mut self, rig: &actor_animation::ActorRigSnapshot<'_>) -> (f32, f32) {
+        let poses = rig.presentation_revision;
+        // The default revision names no stored rig, so nothing says when its poses change.
+        if poses == actor_animation::PresentationRevision::default() {
+            return bone_envelope(rig);
+        }
+        let known = self
+            .entries
+            .get_mut(&rig.actor.runtime_id)
+            .filter(|entry| entry.poses == poses);
+        if let Some(entry) = known {
+            entry.frame = self.frame;
+            #[cfg(test)]
+            {
+                self.hits += 1;
+            }
+            debug_assert_eq!(
+                entry.extent,
+                bone_envelope(rig),
+                "a reused envelope went stale"
+            );
+            return entry.extent;
+        }
+        let extent = bone_envelope(rig);
+        self.entries.insert(
+            rig.actor.runtime_id,
+            Envelope {
+                poses,
+                extent,
+                frame: self.frame,
+            },
+        );
+        extent
+    }
 }
 
 /// The farthest bone from the feet, in unscaled blocks, and the largest bone scale of either tick.

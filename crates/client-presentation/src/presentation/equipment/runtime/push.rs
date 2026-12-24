@@ -448,8 +448,15 @@ impl EquipmentRuntime {
             return;
         }
         let selected = match animation.map(|animation| {
-            self.worn_render(
-                item, slot, equipment, animation, from_pack, binding, body, bones,
+            self.worn_render_on(
+                item,
+                slot,
+                equipment,
+                animation,
+                from_pack,
+                binding,
+                body,
+                (body_geometry, bones),
             )
         }) {
             Some(Ok(None)) => return,
@@ -631,7 +638,7 @@ impl EquipmentRuntime {
         layers.push(presentation);
     }
 
-    /// Returns selected worn artwork and shading; the binding supplies missing state.
+    /// [`Self::worn_render_on`] for callers that hold only the body's bones.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn worn_render(
         &mut self,
@@ -643,6 +650,33 @@ impl EquipmentRuntime {
         binding: &assets::EquipmentBinding,
         body: &ActorRigSubmission,
         bones: &Arc<BodyBones>,
+    ) -> Result<Option<types::WornRender>, ()> {
+        let (body_geometry, _) = self.body_bones_for(body.input.rig).ok_or(())?;
+        self.worn_render_on(
+            item,
+            slot,
+            equipment,
+            animation,
+            from_pack,
+            binding,
+            body,
+            (body_geometry, bones),
+        )
+    }
+
+    /// Returns selected worn artwork and shading; the binding supplies missing state.
+    /// `body_geometry` keys the armor maps of the body that owns `bones`.
+    #[allow(clippy::too_many_arguments)]
+    fn worn_render_on(
+        &mut self,
+        item: &WornItem,
+        slot: ArmorSlot,
+        equipment: &ActorEquipmentInput,
+        animation: EquipmentAnimation<'_>,
+        from_pack: bool,
+        binding: &assets::EquipmentBinding,
+        body: &ActorRigSubmission,
+        (body_geometry, bones): (u32, &Arc<BodyBones>),
     ) -> Result<Option<types::WornRender>, ()> {
         let variables = [
             (
@@ -682,6 +716,25 @@ impl EquipmentRuntime {
         } else {
             &layer.pose
         };
+        let skeleton = if from_pack {
+            render_model::pack_equipment_rig_id(evaluated.geometry)
+        } else {
+            equipment_rig_id(evaluated.geometry)
+        };
+        let armor_maps = &mut self.worn.armor_maps;
+        // Which of the attachable's own bones the body also has, read once a placement changes.
+        let mut shared_bones: Option<ArmorBoneMap> = None;
+        let mut body_has = |index: usize| {
+            let map = shared_bones.get_or_insert_with(|| {
+                Arc::clone(
+                    armor_maps
+                        .entry((body_geometry, skeleton))
+                        .or_insert_with(|| bone_map(evaluated.bone_names, &bones.names).into()),
+                )
+            });
+            debug_assert_eq!(map.len(), evaluated.bone_names.len());
+            map.get(index).is_some_and(Option::is_some)
+        };
         let pose = self
             .poses
             .attachments
@@ -712,13 +765,7 @@ impl EquipmentRuntime {
                 |_, index| {
                     let local = &local[index];
                     if layer.hidden_bones.contains(&(index as u32))
-                        || (geometry_index == evaluated.geometry
-                            && evaluated.bone_names.get(index).is_some_and(|name| {
-                                bones
-                                    .names
-                                    .iter()
-                                    .any(|owner| owner.eq_ignore_ascii_case(name))
-                            }))
+                        || (geometry_index == evaluated.geometry && body_has(index))
                     {
                         return Some(Placed::Fixed(hidden_bone()));
                     }
