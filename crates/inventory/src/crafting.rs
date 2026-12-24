@@ -172,7 +172,7 @@ pub(crate) fn match_crafting_grid_where(
 }
 
 /// Match a shaped recipe's full extent, empty edges included, at any offset on a 3x3 bench.
-/// Cells beyond a smaller grid are empty.
+/// Cells beyond a smaller grid are empty, but a recipe larger than the grid never matches.
 fn shaped_matches(
     recipe: &Recipe,
     width: u8,
@@ -183,6 +183,9 @@ fn shaped_matches(
     let width = usize::from(width);
     let (columns, rows) = recipe.dimensions();
     let (columns, rows) = (usize::from(columns), usize::from(rows));
+    if columns > width || rows > width {
+        return false;
+    }
     if grid.iter().flatten().count() != recipe.ingredients().iter().flatten().count() {
         return false;
     }
