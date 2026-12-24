@@ -38,6 +38,8 @@ mod retention_tests;
 mod scoreboard;
 #[cfg(test)]
 mod scoreboard_tests;
+#[cfg(test)]
+mod text_background_tests;
 mod titles;
 #[cfg(test)]
 mod vignette_tests;
@@ -95,10 +97,6 @@ pub fn register(registry: &mut ScreenRegistry) {
     catalog.restore_before(CarrierRestore {
         authored: titles::authored,
         restore: titles::restore,
-    });
-    catalog.restore_before(CarrierRestore {
-        authored: titles::actionbar_authored,
-        restore: titles::restore_actionbar,
     });
     catalog.restore_before(CarrierRestore {
         authored: effects::authored,

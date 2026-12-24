@@ -451,7 +451,8 @@
 
   // Titles: a centred vertical stack as in Bedrock, so a subtitle's extra lines lift the block
   // instead of hanging below it. A one-line title is 4x at 40 GUI px above the middle with
-  // its 2x subtitle 10 below it; no background, the subtitle sharing the title's fade.
+  // its 2x subtitle 10 below it. Vanilla's boxes sit behind both without moving them, the subtitle
+  // sharing the title's fade.
   "root_panel/hud_title_text_area": {
     "size": [ "100%", "100%" ],
     "factory": {
@@ -475,6 +476,17 @@
           "type": "panel",
           "size": [ "100%", 50 ],
           "controls": [ {
+            "title_background": {
+              "type": "image",
+              "size": [ "100%sm + 30px", "100%sm + 6px" ],
+              "anchor_from": "top_middle",
+              "anchor_to": "top_middle",
+              "offset": [ 0, -6 ],
+              "texture": "textures/ui/hud_tip_text_background",
+              "alpha": "@hud.anim_title_background_alpha_in"
+            }
+          },
+          {
             "title": {
               "type": "label",
               "anchor_from": "top_middle",
@@ -502,6 +514,33 @@
           "type": "panel",
           "size": [ "100%", "100%cm" ],
           "controls": [ {
+            "subtitle_area": {
+              "type": "panel",
+              "size": [ "100%sm", "100%sm" ],
+              "anchor_from": "top_middle",
+              "anchor_to": "top_middle",
+              "controls": [ {
+                "subtitle_background": {
+                  "type": "image",
+                  "size": [ "100% + 20px", "100% + 5px" ],
+                  "anchor_from": "top_middle",
+                  "anchor_to": "top_middle",
+                  "offset": [ 0, -3 ],
+                  "texture": "textures/ui/hud_tip_text_background",
+                  "alpha": "@hud.anim_title_background_alpha_in",
+                  "bindings": [
+                    { "binding_name": "#hud_subtitle_text_string", "binding_type": "global" },
+                    {
+                      "binding_type": "view",
+                      "source_property_name": "(not (#hud_subtitle_text_string = ''))",
+                      "target_property_name": "#visible"
+                    }
+                  ]
+                }
+              } ]
+            }
+          },
+          {
             "subtitle": {
               "type": "label",
               "anchor_from": "top_middle",
@@ -525,48 +564,6 @@
         }
       }
     ]
-  },
-
-  // Action bar: centred, its top 72 GUI px above the bottom, fading over its
-  // final second.
-  "root_panel/hud_actionbar_text_area": {
-    "size": [ "100%", "100%" ],
-    "factory": {
-      "name": "hud_actionbar_text_factory",
-      "control_ids": {
-        "hud_actionbar_text": "hud_actionbar_text@hud.hud_actionbar_text"
-      }
-    }
-  },
-
-  "hud_actionbar_text": {
-    "type": "label",
-    "size": [ "default", "default" ],
-    "controls": [],
-    "anchor_from": "bottom_middle",
-    "anchor_to": "top_middle",
-    "offset": [ 0, -72 ],
-    "text": "$actionbar_text",
-    "color": "$tool_tip_text",
-    "shadow": true,
-    "localize": false,
-    "layer": 31,
-    "alpha": "@hud.java_anim_actionbar_wait"
-  },
-
-  "java_anim_actionbar_wait": {
-    "anim_type": "wait",
-    "duration": 2,
-    "next": "@hud.java_anim_actionbar_out"
-  },
-
-  "java_anim_actionbar_out": {
-    "anim_type": "alpha",
-    "easing": "linear",
-    "duration": 1,
-    "from": 1.0,
-    "to": 0,
-    "destroy_at_end": "hud_actionbar_text"
   },
 
   // The tip text: centred, anchored so its last line keeps the tip position.
