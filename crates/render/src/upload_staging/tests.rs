@@ -7,7 +7,7 @@ use std::sync::{
 /// Every byte the 64-byte test slots hold.
 const CAPACITY: usize = FRAME.slots * 64;
 /// Larger than the whole test pool, so its tail always takes the queue path.
-const OVERSIZED: usize = 600;
+const OVERSIZED: usize = CAPACITY + 88;
 
 /// Uses NOOP's real buffer copies to check final bytes without driver scheduling assumptions.
 fn setup() -> (RenderDevice, RenderQueue, Staging, wgpu::Buffer) {
@@ -25,7 +25,7 @@ fn setup_shape(shape: Shape) -> (RenderDevice, RenderQueue, Staging, wgpu::Buffe
     let staging = Staging::new(&device, shape);
     let target = device.wgpu_device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("upload ordering destination"),
-        size: (shape.slots as u64 * shape.slot_bytes).max(1024),
+        size: (shape.slots as u64 * shape.slot_bytes).max(2 * OVERSIZED as u64),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });

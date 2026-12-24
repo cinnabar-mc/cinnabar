@@ -212,7 +212,7 @@ fn enhanced_lobby_replay_on_native_gpu() {
                 })
                 .collect();
             app.world_mut()
-                .insert_resource(render_scene::NametagSceneResource(
+                .insert_resource(render_scene::NametagSceneResource::from(
                     nametags::build_nametag_scene(
                         &anchors,
                         None,

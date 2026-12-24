@@ -261,14 +261,7 @@ impl RuntimeStageProfiler {
                 trace.slow_frame(event);
             }
         }
-        if frame.iter().any(|(stage, _)| {
-            !matches!(
-                stage,
-                RuntimeStage::GpuFrame
-                    | RuntimeStage::GpuIdle
-                    | RuntimeStage::GpuFrameCompletionLatency
-            )
-        }) {
+        if frame.iter().any(|(stage, _)| stage.is_gpu_pass()) {
             *self
                 .state
                 .latest_gpu

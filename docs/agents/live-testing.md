@@ -261,9 +261,11 @@ interval. `main_stages` lists spans completed during that update, and
 milliseconds. `main_first`, `main_pre_update`, `main_fixed_update`, `main_update`,
 `main_post_update` and `main_last` split `main_frame` by schedule phase, so work no named stage
 covers still shows which phase spent it. The `update_*` stages divide the part of `main_update`
-outside every named stage between the frame's sections. `render_handoff` is the main-thread wait
-for the render world plus extraction. Except for `update_*`, these are overlapping wall-time spans,
-not additive CPU or GPU time. A worker span can begin in an earlier frame; its full duration appears in
+outside every named stage between the frame's sections, and `render_setup`, `render_prepare` and
+`render_finish` divide that part of `render_frame`: up to view preparation, then terrain publication,
+queues and resource preparation, then the work around submission and cleanup. `render_handoff` is the
+main-thread wait for the render world plus extraction. Except for these section stages, they are
+overlapping wall-time spans, not additive CPU or GPU time. A worker span can begin in an earlier frame; its full duration appears in
 the window where it completes. `surface_preparation` includes drawable
 acquisition, normally between preparing and rendering the frame, and schedule overhead;
 `render_submission` is Bevy's `render_system`, which runs the render graph. With a render thread, `render_tail` is the work deferred until the render
@@ -272,7 +274,7 @@ device poll with its wait for the GPU when too many frames are in flight. It ove
 extraction, but the next render frame waits for it. Frames that must submit immediately, such as
 ones with a screenshot or GPU readback, submit in `render_submission` instead. Without a render
 thread, as in browsers, `render_submission` also covers submission and presentation, the poll is
-unattributed `render_frame` time and `render_tail` is absent. A large interval with
+`render_finish` time and `render_tail` is absent. A large interval with
 small main work warrants checking the render stages and OS scheduling before
 changing gameplay. `render_frame` is render-world time excluding drawable acquisition and
 `render_tail`; the frame map's render lane adds the tail, while its render median and the render CPU
@@ -281,8 +283,8 @@ budget do not.
 extraction. `input_pacing_wait` is the deliberate main-thread delay before the next input sample, until the
 latest of its frame-rate cadence slot, the predicted render-thread completion and, on Metal and
 DX12 without display sync, the predicted GPU queue drain; `frame_pacing_lateness` is how far past
-that deadline the wait woke. `CINNABAR_INPUT_PACING=0` stops both predicted delays; a frame-rate cap
-still applies.
+that deadline the wait woke. `CINNABAR_INPUT_PACING=0` stops both predicted delays and
+the DX12 clock readings they need; a frame-rate cap still applies.
 `world_service` is the world-stream service thread's polling time between frames, recorded
 at reclaim; it overlaps extraction and pacing and is not main-thread time. Trace exports
 show it as a background-work counter at receipt, not a continuous execution span.
@@ -300,14 +302,14 @@ window they appear in. `gpu_frame` spans the first to last timestamp only when t
 Without the stage profiler, frames record only `gpu_frame`, from the first timed node to the end of
 the frame's graph, where the frame's own submission resolves its spans; a shown F3 overlay times every
 pass in one frame per refresh.
-On Metal, queries attach to existing owned render passes and the stock opaque pass:
+On Metal, those per-pass frames attach queries to existing owned render passes and the stock opaque pass:
 other stock Bevy passes and shared draw categories remain unmeasured. Empty
 compute marker passes do not produce usable timestamps on Apple GPUs, so `gpu_frame` instead
 spans the GPU host times of empty marker command buffers that open and close the graph's
 submission: from the later of submission and the end of earlier queued work to the end of the
 frame's work. Pass categories
-sum elapsed latencies, including gaps and overlapping GPU work; they are not GPU
-active time and must not be added. Invalid timestamp pairs are skipped, so a
+measure the time at least one of their passes was running, so overlapping passes of one category count
+once; categories can overlap each other, are not GPU active time and must not be added. Invalid timestamp pairs are skipped, so a
 category may cover only some of its passes. Check coverage against native traces;
 `CINNABAR_GPU_QUERY_HEALTH=1` logs per-stage invalid-pair and readback counters once a second.
 Node stages
