@@ -61,13 +61,9 @@ fn java_hand_reuses_its_cold_selection_when_drawing_the_bow() {
             1.0,
             true,
         );
-        let drawn = &source.items[0].as_ref().unwrap().0;
-        let location = drawn.presentation.location;
-        let page = &pages.pages()[usize::from(location.page() - 1)];
-        let (width, height) = page.dimensions();
-        let start = location.layer() as usize * usize::from(width) * usize::from(height) * 4;
+        let atlas = &source.items[0].as_ref().unwrap().1;
         assert_eq!(
-            &page.pixels()[start..start + 4],
+            &atlas.rgba8.range(0, 4)[..],
             color,
             "the hand must draw the artwork admitted before its placement was chosen"
         );
