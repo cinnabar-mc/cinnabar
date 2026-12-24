@@ -1006,13 +1006,14 @@ fn obfuscated_overlay_text_keeps_its_style_and_resamples_frame_geometry() {
     }));
 }
 
-/// Descenders such as the tails of `y` and `g` stay inside the row strip that clips them.
+/// Whole glyphs, descenders such as the tails of `y` and `g` included, stay on their row's strip,
+/// even when a long row is cut to the column.
 #[test]
-fn row_clips_keep_whole_glyphs_including_descenders() {
+fn row_strips_back_whole_glyphs_including_descenders() {
     for (size, dpi) in [([800, 600], 1.0), ([1920, 1080], 2.0)] {
         let mut presentation = mini_engine_presentation();
         presentation.set_debug_lines(Some(DebugLines {
-            left: vec!["daylight: cycling".into(), "gjpqy".into()],
+            left: vec!["daylight: cycling".into(), "gjpqy".repeat(100)],
             right: vec!["Display: 1920x1129".into()],
         }));
         let metrics = TextMetrics::for_viewport(size, DpiScale::new(dpi).unwrap(), None);
@@ -1023,41 +1024,110 @@ fn row_clips_keep_whole_glyphs_including_descenders() {
             .unwrap();
         let by_id: std::collections::BTreeMap<_, _> =
             nodes.iter().map(|node| (node.id(), node)).collect();
-        // Node bounds are relative to the parent; this is a node's top edge on screen.
-        let top = |id: ui::UiNodeId| {
-            let mut y = 0.0;
+        // Node bounds are relative to the parent; this is a node's top-left corner on screen.
+        let origin = |id: ui::UiNodeId| {
+            let mut corner = [0.0; 2];
             let mut current = by_id.get(&id);
             while let Some(node) = current {
-                y += node.bounds().min().y();
+                corner[0] += node.bounds().min().x();
+                corner[1] += node.bounds().min().y();
                 current = node.parent().and_then(|parent| by_id.get(&parent));
             }
-            y
+            corner
         };
-        let mut checked = 0;
-        for node in &nodes {
-            let UiVisual::Text { layout, .. } = node.visual() else {
-                continue;
-            };
-            let text_top = top(node.id());
-            let mut parent = node.parent().and_then(|id| by_id.get(&id));
-            while let Some(ancestor) = parent {
-                if ancestor.clips_children() {
-                    let clip_top = top(ancestor.id());
-                    let clip_bottom = clip_top + ancestor.bounds().height();
-                    for glyph in layout.glyphs() {
-                        let y0 = text_top + glyph.bounds_64[1] as f32 / 64.0;
-                        let y1 = text_top + glyph.bounds_64[3] as f32 / 64.0;
-                        assert!(
-                            y0 >= clip_top - 1e-3 && y1 <= clip_bottom + 1e-3,
-                            "{:?} glyph rows {y0}..{y1} leave clip rows {clip_top}..{clip_bottom} at {size:?}",
-                            glyph.codepoint,
-                        );
-                        checked += 1;
-                    }
-                }
-                parent = ancestor.parent().and_then(|id| by_id.get(&id));
+        let strips: Vec<_> = nodes
+            .iter()
+            .filter(|node| matches!(node.visual(), UiVisual::Solid { .. }))
+            .collect();
+        let texts: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                UiVisual::Text { layout, .. } => Some((node, layout)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!([strips.len(), texts.len()], [3; 2]);
+        assert!(texts[1].1.ellipsized());
+        for (strip, (text, layout)) in strips.iter().zip(&texts) {
+            let [left, top] = origin(strip.id());
+            let [right, bottom] = [left + strip.bounds().width(), top + strip.bounds().height()];
+            let [x, y] = origin(text.id());
+            assert!(!layout.glyphs().is_empty());
+            for glyph in layout.glyphs() {
+                let [x0, y0, x1, y1] = glyph.bounds_64.map(|edge| edge as f32 / 64.0);
+                // Glyph edges round to 1/64 pixel.
+                let slack = 1.0 / 64.0 + 1e-3;
+                assert!(
+                    x + x0 >= left - slack
+                        && y + y0 >= top - slack
+                        && x + x1 <= right + slack
+                        && y + y1 <= bottom + slack,
+                    "{:?} at {size:?} leaves its strip {left}..{right}, {top}..{bottom}",
+                    glyph.codepoint,
+                );
             }
         }
-        assert!(checked > 0, "rows clip their glyphs at {size:?}");
+    }
+}
+
+/// However many rows show, their strips are one draw and their text another. Both span the
+/// screen's centre, yet short rows cover none of the crosshair there.
+#[test]
+fn full_columns_draw_in_two_batches_and_leave_the_crosshair_clear() {
+    const ROWS: usize = 35;
+    let mut presentation = mini_engine_presentation();
+    let rows =
+        |side: &str| -> Vec<String> { (0..ROWS).map(|row| format!("{side} {row}: 0")).collect() };
+    presentation.set_debug_lines(Some(DebugLines {
+        left: rows("left"),
+        right: rows("right"),
+    }));
+    let mut nodes = Vec::new();
+    presentation
+        .append_debug_overlay(
+            &mut nodes,
+            &mut 1,
+            TextMetrics::for_viewport([1920, 1080], DpiScale::new(1.0).unwrap(), None),
+            [1920.0, 1080.0],
+        )
+        .unwrap();
+    let mut tree = ui::UiTree::new(nodes).unwrap();
+    tree.layout(
+        super::super::rect(0.0, 0.0, 1920.0, 1080.0).unwrap(),
+        ui::UiScale::default(),
+        ui::SafeArea::ZERO,
+    )
+    .unwrap();
+    let draw = tree.build_draw_list().unwrap();
+    assert_eq!(draw.batches.len(), 2, "all strips, then all text");
+    assert_eq!(
+        draw.batches[0].texture_page,
+        presentation.images.solid_texture_page
+    );
+    assert_eq!(draw.batches[0].index_range, 0..(ROWS * 2 * 6) as u32);
+    // Whether the box around these vertices stays off the 64-pixel square at the centre.
+    let misses = |indices: &[u32]| {
+        let mut bounds = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for &index in indices {
+            let [x, y] = draw.vertices[index as usize].position;
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+        bounds[0] > 992.0 || bounds[2] < 928.0 || bounds[1] > 572.0 || bounds[3] < 508.0
+    };
+    for batch in &draw.batches {
+        let indices =
+            &draw.indices[batch.index_range.start as usize..batch.index_range.end as usize];
+        assert!(!misses(indices), "the batch reaches past the centre");
+        assert!(indices.chunks(3).all(misses), "a row covers the crosshair");
     }
 }
