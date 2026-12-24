@@ -15,6 +15,7 @@ mod frame_buffers;
 mod frame_latency;
 pub use frame_buffers::{CapacityRetention, FrameBuffers, FrameScratch};
 mod frame_pacing;
+pub mod hand_sway;
 pub mod hats;
 pub use font_atlas::{
     FONT_ATLAS_GUTTER, FONT_ATLAS_SIDE, FontAtlas, FontAtlasFrame, FontAtlasVertex, FontRect,
@@ -36,8 +37,7 @@ mod ui_model;
 mod ui_publication;
 mod ui_publication_pool;
 pub use ui_model::{
-    UI_MODEL_LAYER_BITS, UiModelBone, UiModelPose, UiModelProjection, project_ui_model_vertex,
-    ui_model_instance,
+    UiModelBone, UiModelPose, UiModelProjection, project_ui_model_vertex, ui_model_palette_base,
 };
 pub use ui_publication::{UiPublication, UiPublicationCounts, UiRebuildCause, UiRebuildCauses};
 pub mod ui_page_uniform;

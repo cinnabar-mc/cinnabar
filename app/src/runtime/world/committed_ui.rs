@@ -1,5 +1,5 @@
 //! The sole FIFO committed-UI drain, before frame input authority.
-use super::{ClientWorld, FatalError, WorldClock, record_fatal_error};
+use super::WorldClock;
 use bevy::prelude::DetectChangesMut;
 use bevy::{
     prelude::{Res, ResMut, Time},
@@ -10,6 +10,7 @@ use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::block_cracks::consume_committed_block_crack;
 use client_ui::ui_runtime::{SequencedLocalAttributes, SequencedUiEvent, UiRuntime};
 use client_world::{CommittedControlEvent, CommittedUiEvent};
+use session_world::{ClientWorld, FatalError, record_fatal_error};
 
 pub(crate) fn drain_committed_ui_before_authority(
     mut player_runtime: bevy::prelude::ResMut<client_state::PlayerRuntime>,

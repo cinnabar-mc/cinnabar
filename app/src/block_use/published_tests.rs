@@ -282,8 +282,8 @@ fn fixture_with_entity_assets(
         2,
         "block fixture".into(),
     ));
-    world.insert_resource(crate::runtime::world::ClientWorld::with_stream(stream));
-    world.init_resource::<crate::runtime::shutdown::FatalError>();
+    world.insert_resource(session_world::ClientWorld::with_stream(stream));
+    world.init_resource::<session_world::FatalError>();
     world.insert_resource(collisions);
     world.init_resource::<LocalMovementEffectTimeline>();
     world.init_resource::<MeleeRuntime>();
@@ -390,7 +390,7 @@ fn a_block_press_reports_the_last_completed_position() {
 
 /// Publishes one frame's eye ray for the fixture session.
 fn frame_origin(world: &World, eye: Vec3, rotation: Quat) -> InteractionOriginSnapshot {
-    let stream = world.resource::<crate::runtime::world::ClientWorld>();
+    let stream = world.resource::<session_world::ClientWorld>();
     let stream = stream.stream().unwrap();
     let mut carrier = client_presentation::local_player::LocalPlayerFrameCarrier::default();
     carrier
@@ -511,7 +511,7 @@ fn a_press_after_a_correction_does_not_reuse_the_earlier_pick() {
 fn a_press_waiting_for_a_pick_is_not_resolved_as_item_use() {
     let (mut world, mut captured) = fixture();
     let snowball = 300;
-    let mut stream = world.resource_mut::<crate::runtime::world::ClientWorld>();
+    let mut stream = world.resource_mut::<session_world::ClientWorld>();
     assert!(
         stream
             .stream_mut()
@@ -600,7 +600,7 @@ pub(crate) fn floor_fixture(
         .unwrap()
         .sequential_id;
     {
-        let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut client_world = world.resource_mut::<session_world::ClientWorld>();
         let stream = client_world.stream_mut().unwrap();
         let floor = (3..=5)
             .flat_map(|x| (6..=9).map(move |z| [x, 0, z]))
@@ -687,7 +687,7 @@ fn set_blocks(world: &mut World, eye: [f32; 3], blocks: &[([i32; 3], &str)]) {
                 .unwrap(),
         })
         .collect();
-    let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
+    let mut client_world = world.resource_mut::<session_world::ClientWorld>();
     let stream = client_world.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream

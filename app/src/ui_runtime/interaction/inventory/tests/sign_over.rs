@@ -14,7 +14,7 @@ fn sign_over_inventory() -> (App, Entity) {
     // Its packets are unread, and the capture stays alive so the sign's answer can be sent.
     Box::leak(Box::new(packets));
     app.insert_resource(network)
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .init_resource::<client_shell::ui_resources::FrameInputOwner>()
         .add_systems(
             Update,

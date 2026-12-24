@@ -1,6 +1,7 @@
 //! Samples the viewmodel's world, screen and movement observations in the current frame.
 use bevy::{ecs::system::SystemParam, prelude::*};
-use {crate::runtime::world::ClientWorld, client_state::PlayerRuntime};
+use client_state::PlayerRuntime;
+use session_world::ClientWorld;
 
 use client_presentation::presentation::viewmodel::{ViewmodelAuthority, ViewmodelWorld};
 use client_ui::ui_runtime::UiRuntime;

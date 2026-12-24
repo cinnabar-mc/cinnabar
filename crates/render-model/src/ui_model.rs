@@ -7,10 +7,6 @@ use glam::{Mat4, Vec3, Vec4};
 
 use crate::{UiRenderVertex, UiScissor};
 
-/// Low instance-index bits hold the UI texture-array layer; upper bits select a bone palette.
-pub const UI_MODEL_LAYER_BITS: u32 = crate::MAX_UI_TEXTURE_LAYERS.ilog2();
-const _: () = assert!(crate::MAX_UI_TEXTURE_LAYERS.is_power_of_two());
-
 /// One model-space bone maps points to physical UI coordinates and normals to the light frame.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -110,16 +106,17 @@ pub struct UiModelPose {
     pub bounds: UiScissor,
 }
 
-/// Selects a model palette and texture layer through the ordinary UI draw's instance index.
-pub fn ui_model_instance(models: &[UiModelPose], scope: Option<u32>, layer: u32) -> u32 {
+/// The first bone of `scope`'s palette among the bones of all `models`, which a UI draw passes as
+/// its instance index; zero without a palette.
+pub fn ui_model_palette_base(models: &[UiModelPose], scope: Option<u32>) -> u32 {
     let mut offset = 0;
     for model in models {
         if Some(model.scope) == scope {
-            return ((offset + 1) << UI_MODEL_LAYER_BITS) | layer;
+            return offset;
         }
         offset += model.bones.len() as u32;
     }
-    layer
+    0
 }
 
 /// Resolves shading and source bounds through the same palette lookup as a GPU model draw.

@@ -1,5 +1,4 @@
 //! Ordered app adapter for UI scene retirement.
-use crate::runtime::world::ClientWorld;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Local, Real, Res, ResMut, Time},
@@ -8,6 +7,7 @@ use client_interaction::block_use::BlockUseRuntime;
 use client_interaction::movement::LocalPhysicsController;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::ui_runtime::presentation::forms::scene_policy::MenuScene;
+use session_world::ClientWorld;
 use {client_shell::menu::MenuRuntime, client_state::PlayerRuntime};
 
 /// World and interaction facts used to retire distant entity storage.

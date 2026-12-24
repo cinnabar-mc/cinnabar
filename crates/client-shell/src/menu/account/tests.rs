@@ -220,10 +220,19 @@ fn launch_layout_with_spaces() -> InstallLayout {
 #[test]
 fn cached_validation_runs_once_but_cancel_is_sticky() {
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
-    assert!(menu.should_auto_start_sign_in(true));
+    assert!(menu.should_auto_start_sign_in(|| true));
     menu.stop_sign_in();
-    assert!(!menu.should_auto_start_sign_in(true));
-    assert!(!menu.should_auto_start_sign_in(false));
+    assert!(!menu.should_auto_start_sign_in(|| true));
+    assert!(!menu.should_auto_start_sign_in(|| false));
+}
+
+/// Menu frames after the first attempt decide without looking the token cache up on disk.
+#[test]
+fn an_attempted_sign_in_never_looks_up_the_cache() {
+    let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
+    assert!(!menu.should_auto_start_sign_in(|| false));
+    menu.account.auth_attempted = true;
+    assert!(!menu.should_auto_start_sign_in(|| panic!("looked the token cache up")));
 }
 
 #[test]
@@ -234,7 +243,7 @@ fn failed_spawn_is_not_retried_by_frame_polling() {
     menu.message = Some("Could not start sign-in helper.".to_owned());
 
     for _ in 0..100 {
-        assert!(!menu.should_auto_start_sign_in(true));
+        assert!(!menu.should_auto_start_sign_in(|| true));
         assert!(menu.account.auth_attempted && menu.account.auth_process.is_none());
     }
     assert_eq!(
@@ -262,7 +271,7 @@ fn active_cancel_is_sticky_and_does_not_block_the_menu_frame() {
     menu.stop_sign_in();
     assert!(started.elapsed() < Duration::from_millis(100));
     assert!(!menu.account.auth_restart_requested);
-    assert!(!menu.should_auto_start_sign_in(true));
+    assert!(!menu.should_auto_start_sign_in(|| true));
     assert!(matches!(
         menu.account
             .auth_process
@@ -273,7 +282,7 @@ fn active_cancel_is_sticky_and_does_not_block_the_menu_frame() {
 
     for _ in 0..8 {
         assert!(!menu.account.auth_restart_requested);
-        assert!(!menu.should_auto_start_sign_in(true));
+        assert!(!menu.should_auto_start_sign_in(|| true));
     }
 
     menu.start_sign_in();

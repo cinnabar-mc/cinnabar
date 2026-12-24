@@ -13,6 +13,8 @@ pub const FULL_SLEEP_TICKS: u64 = 60;
 const SLEEP_LIGHT: f32 = 0.7;
 /// Share of the remaining difference the light covers on each HUD paint.
 const LIGHT_SMOOTHING: f32 = 0.95;
+/// Difference from its target the light no longer smooths: a quarter step of the 8-bit edge alpha.
+const SETTLED_LIGHT: f32 = 1.0 / (4.0 * 255.0);
 /// Edge alpha in complete darkness.
 const DARK_EDGE_ALPHA: f32 = 0.9;
 /// Edge alpha up to which nothing draws.
@@ -66,7 +68,7 @@ impl VignetteLight {
     /// Steps the light toward `target` for one HUD paint; a held target is soon met exactly.
     pub fn advance(&mut self, target: f32) -> f32 {
         self.0 += (target - self.0) * LIGHT_SMOOTHING;
-        if (target - self.0).abs() < f32::EPSILON {
+        if (target - self.0).abs() < SETTLED_LIGHT {
             self.0 = target;
         }
         self.0
@@ -173,6 +175,17 @@ mod tests {
                 light.advance(target);
             }
             assert_eq!(light.advance(target), target);
+        }
+    }
+
+    /// A light still closing in on its target could move the edge alpha long after it looks still.
+    #[test]
+    fn a_held_target_is_met_exactly_within_three_paints() {
+        let targets = [0.0, 1.0, 0.0, 0.35, 0.349, 0.7, 0.695, 1.0];
+        let mut light = VignetteLight::default();
+        for target in targets {
+            let paints: [f32; 4] = std::array::from_fn(|_| light.advance(target));
+            assert_eq!(paints[2..], [target; 2], "{paints:?}");
         }
     }
 

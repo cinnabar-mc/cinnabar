@@ -10,7 +10,7 @@ pub(crate) fn flush_server_form_network(
     player: Res<client_state::PlayerRuntime>,
     network: Res<NetworkHandle<PackApplication>>,
     menu: Option<Res<client_shell::menu::MenuRuntime>>,
-    world: Option<Res<crate::runtime::world::ClientWorld>>,
+    world: Option<Res<session_world::ClientWorld>>,
 ) {
     let session = runtime.session_id();
     // Terminal controls retire the session before another enqueue attempt.

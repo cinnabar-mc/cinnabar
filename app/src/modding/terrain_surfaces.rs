@@ -1,7 +1,7 @@
 //! Publishes retained mod surface policies into the world's mesh generation.
-use crate::runtime::{shutdown::FatalError, world::ClientWorld};
 use bevy::prelude::*;
 use client_state::ClientFrameSet;
+use session_world::{ClientWorld, FatalError};
 use std::sync::Arc;
 
 const _: () = assert!(mod_api::terrain_surface::ALL_TILES == meshing::surface::ALL_TILES);

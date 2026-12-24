@@ -32,7 +32,7 @@ pub(super) fn hold_air_item(
         .into(),
     };
     {
-        let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut client_world = world.resource_mut::<session_world::ClientWorld>();
         assert!(
             client_world
                 .stream_mut()
@@ -56,7 +56,7 @@ pub(super) fn hold_air_stack(
     extra_data: std::sync::Arc<[u8]>,
 ) -> (u64, i32) {
     let scope = {
-        let client = world.resource::<crate::runtime::world::ClientWorld>();
+        let client = world.resource::<session_world::ClientWorld>();
         let authority = client.stream().unwrap().authority();
         (authority.actor_session_id(), authority.current_dimension())
     };

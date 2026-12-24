@@ -97,3 +97,66 @@ fn a_shared_wait_holds_only_until_its_heads_end_it() {
     assert!(animator.replay(&record, 0.499));
     assert!(!animator.replay(&record, 0.5));
 }
+
+/// A form drawn after a reused HUD paint must not inherit the HUD's samples or stepped fades.
+#[test]
+fn a_replayed_screen_leaves_nothing_for_the_next_paint_to_record() {
+    let anim = control(vec![node("alpha", 1.0, 0.0)], vec![0]);
+    let lay_out = |animator: &mut Animator| {
+        animator.hold_fades();
+        animator.record_layout(|animator| {
+            animator.sample_layout(&anim, 0.0, None, &Ready);
+        });
+    };
+    let mut animator = Animator::new();
+    lay_out(&mut animator);
+    animator.record();
+    let painted = animator.finish_record();
+    assert!(painted.holds_fades && !painted.sampled.is_empty());
+    for lays_out in [true, false] {
+        if lays_out {
+            lay_out(&mut animator);
+        } else {
+            animator.hold_fades();
+        }
+        assert!(animator.replay(&painted, 0.0));
+        animator.record();
+        let next = animator.finish_record();
+        assert!(!next.holds_fades && next.sampled.is_empty(), "{lays_out}");
+    }
+}
+
+/// Layout samples a control that may also move before its paint does, on the same clock value, so
+/// it must already step the fade.
+#[test]
+fn a_held_fade_steps_when_layout_samples_it_first() {
+    let anim = control(vec![node("alpha", 1.0, 0.0)], vec![0]);
+    let mut animator = Animator::new();
+    for (now, expected) in [(0.0, 1.0), (0.1, 0.904), (0.111, 0.904), (0.112, 0.888)] {
+        animator.hold_fades();
+        animator.record_layout(|animator| {
+            animator.sample_layout(&anim, now, None, &Ready);
+        });
+        animator.record();
+        let alpha = animator.sample(&anim, now, None).alpha.unwrap();
+        assert!((alpha - expected).abs() < 1e-5, "{alpha} at {now}");
+        assert!(!animator.finish_record().playing(), "at {now}");
+        animator.end_frame();
+    }
+}
+
+/// Holding one screen's fades must not reach a screen drawn after it.
+#[test]
+fn only_the_screen_that_asked_holds_its_fades() {
+    let anim = control(vec![node("alpha", 1.0, 0.0)], vec![0]);
+    let mut animator = Animator::new();
+    animator.sample(&anim, 0.0, None);
+    animator.hold_fades();
+    animator.record_layout(|_| {});
+    // The first screen repeats without recording a paint.
+    animator.record_layout(|_| {});
+    animator.record();
+    let alpha = animator.sample(&anim, 0.111, None).alpha.unwrap();
+    assert!((alpha - 0.889).abs() < 1e-5, "{alpha}");
+    assert!(animator.finish_record().playing());
+}

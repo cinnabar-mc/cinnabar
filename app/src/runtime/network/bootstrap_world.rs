@@ -1,11 +1,11 @@
 use super::{bootstrap_timing, server_animation};
-use crate::runtime::world::{ClientWorld, WorldSession};
 use bevy::{log::warn, prelude::Mut};
 use chunk_pipeline::WorldStream;
 use client_packs::resource_packs::{self, PackApplication};
 use client_runtime::publication::PublicationController;
 use gameplay::movement::PhysicsCollisionRegistries;
 use render_scene::{BlockEntitySceneResource, ChunkTextureAssets};
+use session_world::{ClientWorld, WorldSession};
 use std::{sync::Arc, time::Duration};
 
 /// Server facts needed by the new stream, independent of UI and player authority.

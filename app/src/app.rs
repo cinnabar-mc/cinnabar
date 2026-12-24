@@ -76,13 +76,9 @@ use {
             telemetry::{
                 publish_runtime_stage_profile, record_metrics, update_visibility_diagnostics,
             },
-            visibility::{
-                AppMetrics, CaveVisibilityCache, DiagnosticQuads, apply_added_chunk_visibility,
-                refresh_cave_visibility, remove_chunk_visibility,
-            },
             world::{
-                ClientWorld, WorldStreamFramePoll, camera_environment::update_camera_medium,
-                publication::drive_world_stream, reconcile_world_stream_before_physics,
+                camera_environment::update_camera_medium, publication::drive_world_stream,
+                reconcile_world_stream_before_physics,
             },
         },
         semantic_controls::{
@@ -118,6 +114,13 @@ use {
         },
     },
     client_shell::menu::MenuRuntime,
+    session_world::{
+        ClientWorld, WorldStreamFramePoll,
+        visibility::{
+            AppMetrics, CaveVisibilityCache, DiagnosticQuads, apply_added_chunk_visibility,
+            refresh_cave_visibility, remove_chunk_visibility,
+        },
+    },
 };
 
 mod render_setup;
@@ -653,7 +656,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .insert_resource(ResourcePackAdmissionState::default())
     .insert_resource(render_scene::ActorArtworkResource(Default::default()))
     .init_resource::<ClientWorld>()
-    .init_resource::<crate::runtime::shutdown::FatalError>()
+    .init_resource::<session_world::FatalError>()
     .insert_resource(UiRuntimeResource({
         let mut ui_runtime = UiRuntime::new(0);
         if let Some(address) = &args.address {
@@ -823,7 +826,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
             ),
     );
     if let Some(service) = client_runtime::world_service::WorldServiceSlot::<
-        crate::runtime::world::WorldSession,
+        session_world::WorldSession,
     >::from_environment()?
     {
         app.insert_resource(service);

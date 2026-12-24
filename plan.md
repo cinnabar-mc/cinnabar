@@ -560,8 +560,12 @@ Equipment and attachables:
     animation definitions keep drawable geometry in a rest-pose fallback, which is not established
     native behavior. Turtle animation (its two `move` controllers differ) and duplicate-definition
     precedence are incomplete, because native file load order is unverified.
-  - Local leg cycles: Linux captures cover third-person running jumps in both modes. Open: other
-    platforms and matched native qualification.
+  - Local leg cycles: Linux captures cover third-person running jumps in both modes, before held
+    jump and hurt scaled the Bedrock stride. Open: captures of those scales, other platforms,
+    matched native qualification, and whether a standing mob's turn moves its legs.
+  - Held-item dip: Bedrock 1.12 dips on durability loss; latest Bedrock does so only for shields.
+    Open: rendered comparison, 1.12's dip on a count change, and map and firework-star tags, compared
+    whole here.
   - Missing animation roots and unsupported root weights no longer disable other clips. Native
     error-handling parity and confirmation against the reported server pack are incomplete; no live
     replay was performed.
@@ -713,7 +717,8 @@ Remaining qualification includes attachables and custom item models, action/use 
 interpolation and shake, sleep/mount poses, name tags (including over oversized server cosmetics),
 capes, shadows, particles and equipment materials. Preserve the accepted deviations in
 [AGENTS.md](AGENTS.md). The Latest Bedrock animation option still needs a same-scenario retail
-comparison of its swings, hurt overlay, worn materials, glint, bob and tilt.
+comparison of its swings, hurt overlay, worn materials, glint, bob and tilt. Both Bedrock options'
+hand sway and airborne hand tilt also lack one.
 
 See [actor animation clocks](docs/reference/actor-animation-clocks.md), [projectile
 rendering](docs/projectile-rendering.md), [spawn-egg
@@ -743,8 +748,9 @@ Chat and HUD text:
   signing outbound chat on a managed session, and dropping legacy Text chat there as vanilla does.
   Sending still uses authored Text packets.
 - Version-matched native scroll acceptance for open chat remains unverified.
-- Popups, incomplete: the `ItemText` HUD element gate, the native popup background, matched native
-  popup lifetime, selected-item precedence and simultaneous HUD-frame qualification.
+- Popups, incomplete: the `ItemText` HUD element gate, the native popup and item-name background
+  for server HUDs, matched native popup lifetime, selected-item precedence and simultaneous
+  HUD-frame qualification.
 - Action-bar and tip-text inputs stay until an explicit clear so server controls without fade
   animations keep their text. HUD binding state across a mid-session pack reload has no matched
   retail comparison. Open: matched native controller timing and rendered server HUD qualification.

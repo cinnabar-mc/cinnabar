@@ -9,7 +9,7 @@ use protocol::{ActorEvent, PlayerListEntry, PlayerSkin};
 use serde_json::{Value, json};
 
 use super::super::scene_report::{Frame, HEIGHT, WIDTH};
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 use {super::*, client_presentation::actor_publication::publish_actor_render_frame};
 
 /// Gives players stable anonymous labels in first PlayerList appearance order.

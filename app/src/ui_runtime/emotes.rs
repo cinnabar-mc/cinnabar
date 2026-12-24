@@ -24,7 +24,6 @@ use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::{UiRuntime, scene_stack::Scene};
 use launcher::menu::settings_options::BindingId;
 use {
-    crate::runtime::world::ClientWorld,
     client_shell::menu::{
         MenuRuntime,
         settings_options::control_bindings::{
@@ -32,6 +31,7 @@ use {
         },
     },
     client_state::{PlayerRuntime, SemanticInputSnapshot},
+    session_world::ClientWorld,
 };
 
 use controls::{should_stop_emote, slot_key, wheel_key};

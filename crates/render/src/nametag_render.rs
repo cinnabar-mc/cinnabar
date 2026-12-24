@@ -650,10 +650,13 @@ mod tests {
         world.insert_resource(RenderQueue::new(queue));
         let plate = NametagRecord::default();
         let glyph = NametagRecord { text: 1, ..plate };
-        world.insert_resource(NametagSceneResource(render_model::NametagScene {
-            records: vec![plate, glyph],
-            ..default()
-        }));
+        let scene = |records| {
+            NametagSceneResource::from(render_model::NametagScene {
+                records,
+                ..default()
+            })
+        };
+        world.insert_resource(scene(vec![plate, glyph]));
         world.run_system_once(init_nametag_gpu).unwrap();
         let mut system = IntoSystem::into_system(prepare_nametags);
         system.initialize(&mut world);
@@ -666,7 +669,7 @@ mod tests {
         system.run((), &mut world).unwrap();
         assert_eq!(world.resource::<NametagGpu>().total, 0);
 
-        world.resource_mut::<NametagSceneResource>().records = vec![glyph];
+        world.insert_resource(scene(vec![glyph]));
         system.run((), &mut world).unwrap();
         let gpu = world.resource::<NametagGpu>();
         assert_eq!(gpu.total, 1);

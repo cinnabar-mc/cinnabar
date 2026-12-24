@@ -27,7 +27,11 @@ fn view_bob_matches_fixed_native_java_gl_states() {
             tilt: [number(&input[4]), number(&input[5])],
             ..Default::default()
         };
-        compare(camera.bob(number(&input[6])).matrix(), state);
+        let alpha = number(&input[6]);
+        compare(
+            camera.bob(alpha).matrix() * Mat4::from_rotation_x(camera.fall_pitch(alpha)),
+            state,
+        );
     }
 }
 

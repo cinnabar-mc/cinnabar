@@ -54,7 +54,7 @@ pub(super) fn snapshot(world: &mut World) -> Result<Value, String> {
                 * 1000.
         });
     let distance = world
-        .get_resource::<crate::runtime::world::ClientWorld>()
+        .get_resource::<session_world::ClientWorld>()
         .and_then(|client| client.stream())
         .map(|stream| stream.render_distance_blocks());
     Ok(json!({

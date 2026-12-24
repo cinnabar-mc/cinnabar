@@ -34,11 +34,11 @@ use super::{
     world_adapter::{ParticleShapes, StreamParticleWorld},
 };
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::{
         movement::PhysicsCollisionRegistries, survival_mining::SurvivalMiningRuntime,
     },
     client_presentation::camera::FlyCamera,
+    session_world::ClientWorld,
 };
 
 mod brush_dust;
@@ -643,7 +643,7 @@ type ParticleCues<'w, 's> = (
 /// Cave culling, profiling, the cosmetic emitters placed by this frame's actor finalization and
 /// the collision boxes kept from the last one.
 type ParticleFrameContext<'w, 's> = (
-    Res<'w, crate::runtime::visibility::CaveVisibilityCache>,
+    Res<'w, session_world::visibility::CaveVisibilityCache>,
     Option<Res<'w, render_scene::RuntimeStageProfiler>>,
     Option<Res<'w, client_presentation::actor_publication::CosmeticEmitterPlacements>>,
     Local<'s, CosmeticEmitters>,
@@ -841,7 +841,7 @@ fn drive_particles(
         time.delta_secs(),
         actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0),
     );
-    let camera = crate::runtime::telemetry::camera_sub_chunk_key(
+    let camera = session_world::camera_sub_chunk_key(
         stream.current_dimension(),
         bevy::math::Vec3::from_array(view.position),
     );

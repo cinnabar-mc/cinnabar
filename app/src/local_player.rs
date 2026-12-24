@@ -5,10 +5,10 @@ use bevy::{
 use simulation_clock::identity::SessionGeneration;
 
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     client_presentation::camera::{CameraSettingsAuthority, FlyCamera},
     client_presentation::environment::WorldClock,
+    session_world::ClientWorld,
 };
 
 use client_presentation::actor_publication::ActorFramePartialTick;

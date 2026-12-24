@@ -4,7 +4,7 @@
 use bevy::prelude::World;
 use serde_json::{Value, json};
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 /// Most entity or block materials one inspection lists.
 const MAX_LISTED_MATERIALS: usize = 256;

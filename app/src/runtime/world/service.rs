@@ -11,9 +11,9 @@ use bevy::{
 };
 use render_scene::{ChunkUploadBudget, RuntimeStage, RuntimeStageProfiler};
 
-use super::{ClientWorld, WorldSession, WorldStreamFramePoll};
 use client_presentation::local_player::LocalViewPose;
 use client_runtime::world_service::{WorldServiceLaunch, WorldServiceReclaim, WorldServiceSlot};
+use session_world::{ClientWorld, WorldSession, WorldStreamFramePoll};
 
 /// Registers the adapters that lend app-owned world and camera state to the service.
 pub(crate) fn configure_world_service(app: &mut App) {

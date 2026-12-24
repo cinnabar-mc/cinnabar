@@ -18,8 +18,9 @@ use {
     },
 };
 
+use client_presentation::camera::FlyCamera;
 use client_presentation::environment::weather::LightningFlashState;
-use {crate::runtime::world::ClientWorld, client_presentation::camera::FlyCamera};
+use session_world::ClientWorld;
 
 const MAX_QUEUED_SPLASHES: usize = 256;
 /// Ticks a bolt stays drawn after it spawns; needs native measurement.

@@ -5,7 +5,8 @@ use bevy::prelude::*;
 use gameplay::movement::MovementEffectSource;
 use protocol::{ContainerIdentity, InventoryEvent, InventorySlotEvent, SlotIdentity};
 
-use super::{ClientWorld, custom_emotes, prepare_actor_render_frame};
+use super::{custom_emotes, prepare_actor_render_frame};
+use session_world::ClientWorld;
 
 /// Installs an original component-defined item through the registry and inventory owners.
 fn select_authored_swing(world: &mut World, ticks: u32) {

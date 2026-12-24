@@ -3,6 +3,7 @@
 
 use super::super::{
     ModRuntime, begin_mod_frame,
+    gameplay::GameplayContext,
     input::{focus_tests, prepare_mod_input},
     interaction, packet_render, pointer,
     registration::HostMetadata,
@@ -10,6 +11,7 @@ use super::super::{
 use super::drive_mod;
 use crate::ui_runtime::presentation::{publish::PreparedUiPublication, publish_ui_runtime};
 use bevy::{
+    ecs::system::RunSystemOnce,
     input::{
         keyboard::KeyboardInput,
         mouse::{MouseButtonInput, MouseWheel},
@@ -17,7 +19,12 @@ use bevy::{
     prelude::*,
     window::{CursorOptions, PrimaryWindow},
 };
+use chunk_pipeline::WorldStream;
 use client_extensions::modding::drawing_policy::session_permissions;
+use client_presentation::{
+    environment::{WeatherState, WorldClock, bind_session_generation},
+    local_player::LocalViewPose,
+};
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::{
     UiRuntime,
@@ -71,16 +78,17 @@ fn label_guest(frame: &str) -> String {
         .replace("$FRAME", frame)
 }
 
-/// Loads a guest under the drawing session the frame driver binds without a world; any other
-/// session would revoke it.
-fn load(guest: &str, grants: ModGrants) -> ModHost {
+/// Loads a guest under the drawing session the frame driver binds for `connection`, zero without
+/// a world; any other session would revoke it.
+fn load(guest: &str, grants: ModGrants, connection: u64) -> ModHost {
     let host = ModHost::prepare_snapshot_in_session(
         std::path::Path::new("idle-presentation.wasm"),
         &wat::parse_str(guest).unwrap(),
         grants,
         None,
         Some(mod_api::drawing::DrawingSession {
-            permissions: session_permissions(0),
+            connection,
+            permissions: session_permissions(connection),
             ..Default::default()
         }),
     )
@@ -89,8 +97,26 @@ fn load(guest: &str, grants: ModGrants) -> ModHost {
     host
 }
 
+/// Puts the UI's session in the live world `stream` serves, as mods observe one.
+fn enter_world(app: &mut App, stream: WorldStream) {
+    let session = app.world().resource::<UiRuntimeResource>().session_id();
+    let mut clock = WorldClock::default();
+    bind_session_generation(&mut clock, &mut WeatherState::default(), session);
+    app.insert_resource(session_world::ClientWorld::with_stream(stream))
+        .insert_resource(clock)
+        .insert_resource(LocalViewPose::new(Vec3::ZERO, Quat::IDENTITY))
+        .insert_resource(
+            crate::session::SessionController::default().with_address(Some("play.example.test")),
+        );
+}
+
 /// A loaded guest's frame systems before UI publication, over a view that repeats without them.
 fn app(guest: &str, grants: ModGrants) -> App {
+    app_in(guest, grants, None)
+}
+
+/// [`app`] in the live world `stream` serves, when given.
+fn app_in(guest: &str, grants: ModGrants, stream: Option<WorldStream>) -> App {
     let mut presentation = client_ui::test_support::mini_hud_presentation();
     presentation.startup_mut().release(1);
     presentation.set_frame_reuse(FrameReuse::Skip);
@@ -107,8 +133,8 @@ fn app(guest: &str, grants: ModGrants) -> App {
         .init_resource::<render_scene::UiRenderSceneResource>()
         .init_resource::<render_scene::UiRenderStatsResource>()
         .init_resource::<render_scene::HandRigScene>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::ClientWorld>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(crate::environment::VisualTimeOverride(None))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
@@ -124,10 +150,19 @@ fn app(guest: &str, grants: ModGrants) -> App {
         CursorOptions::default(),
         PrimaryWindow,
     ));
+    let connection = stream
+        .as_ref()
+        .map_or(0, |stream| stream.authority().actor_session_id());
+    if let Some(stream) = stream {
+        enter_world(&mut app, stream);
+    }
     test_time::eventually("the UI repeats without a mod", || {
         frame(&mut app) == (false, false)
     });
-    let mut runtime = ModRuntime::new(load(guest, grants), HostMetadata::environment(0));
+    let mut runtime = ModRuntime::new(
+        load(guest, grants, connection),
+        HostMetadata::environment(0),
+    );
     // A wall-clock budget could suspend the guest's callback on a slow runner.
     runtime
         .hosts
@@ -193,6 +228,30 @@ fn hud() -> ModGrants {
 #[test]
 fn an_idle_mod_leaves_the_presentation_unchanged() {
     let mut app = app(&label_guest(""), hud());
+    assert_eq!(changing_frames(&mut app), [0; 0]);
+    assert_eq!(label(&mut app).as_deref(), Some("Hello"));
+}
+
+/// Reading a live world's sidebar for the mod leaves the presentation unchanged too.
+#[test]
+fn an_idle_mod_in_a_live_world_leaves_the_presentation_unchanged() {
+    let stream = WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    });
+    let mut app = app_in(&label_guest(""), hud(), Some(stream));
+    let observed = |gameplay: GameplayContext, ui: Res<UiRuntimeResource>| {
+        gameplay.world_observation(&ui).is_some()
+    };
+    assert!(
+        app.world_mut().run_system_once(observed).unwrap(),
+        "the driver reads the sidebar only in an observed world"
+    );
     assert_eq!(changing_frames(&mut app), [0; 0]);
     assert_eq!(label(&mut app).as_deref(), Some("Hello"));
 }

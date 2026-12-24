@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    particles::{ParticleInbox, drain_committed_particles},
-    runtime::world::ConnectionFacts,
-};
+use crate::particles::{ParticleInbox, drain_committed_particles};
 use bevy::{
     ecs::{
         schedule::ScheduleConfigs,
@@ -20,6 +17,7 @@ use gameplay::movement::{MovementOutboxReconciliation, MovementSource};
 use protocol::BlobCacheStats;
 use resource_pack::PackAdmission;
 use session_scope::{SessionScopeExt, SessionScoped};
+use session_world::{ConnectionFacts, digger_registry::PendingRegistry};
 use std::{
     sync::{Arc, LazyLock, Weak, mpsc},
     thread::{self, ThreadId},
@@ -571,4 +569,39 @@ fn an_end_drops_the_servers_camera_before_another_session_starts() {
         assert_eq!(instructions.admitted_total(), 2, "{name}");
         assert_eq!(instructions.resets(), 1, "{name}");
     }
+}
+
+/// A registry still compiling belongs to the session that received it.
+#[test]
+fn ending_a_session_discards_its_pending_registry_preparation() {
+    let (release, wait) = mpsc::channel::<()>();
+    let registry = client_session::SequencedWorldEvent {
+        session_generation: simulation_clock::identity::SessionGeneration::new(SESSION),
+        sequence: protocol::identity::FifoSequence::new(19),
+        event: protocol::WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(
+            protocol::ItemRegistryEvent {
+                entries: Arc::new([]),
+            },
+        )),
+    };
+    let pending = PendingRegistry::start(registry, Arc::default(), |compile| {
+        thread::spawn(move || {
+            let _ = wait.recv();
+            compile();
+        });
+    });
+    let mut app = live_session();
+    let world = app.world_mut();
+    let mut client_world = world.resource_mut::<ClientWorld>();
+    client_world.session_mut().pending_digger_registry = Some(pending);
+
+    end(world, EndCause::Replaced, SESSION + 1);
+
+    release.send(()).unwrap();
+    assert!(world.resource::<ClientWorld>().session.is_none());
+    assert_eq!(
+        world.resource::<UiRuntimeResource>().session_id(),
+        SESSION + 1
+    );
+    assert!(world.resource::<FatalError>().0.is_none());
 }

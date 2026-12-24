@@ -339,6 +339,43 @@ fn worn_pack_armour_follows_the_owner_driven_render_controller_texture() {
     assert_eq!(selected_pixel(&pages, &painted[0]), PAINTED);
 }
 
+/// A moving wearer reuses its worn model's bone map, and draws shared and extra bones as a runtime
+/// that maps them for the first time does.
+#[test]
+fn a_moving_wearer_reuses_its_bone_map_without_changing_the_draw() {
+    let mut files = coat_pack("v.coat=0;");
+    let mut geometry: serde_json::Value = serde_json::from_slice(&files[1].1).unwrap();
+    let bones = &mut geometry["minecraft:geometry"][0]["bones"];
+    // The body names this bone in lower case and has no plume.
+    bones[0]["name"] = "BODY".into();
+    let mut plume = bones[0].clone();
+    plume["name"] = "plume".into();
+    plume["parent"] = "BODY".into();
+    bones.as_array_mut().unwrap().push(plume);
+    files[1].1 = serde_json::to_vec(&geometry).unwrap();
+    let (mut warm, _) = pack_runtime(files.clone());
+    let mut body = player_body(&mut warm);
+    let owner = owner();
+    let input = helmet();
+    for tick in 1..4 {
+        let mut moved = body.input.current_bones.to_vec();
+        for bone in &mut moved {
+            bone.translation_scale[1] += 2.0;
+        }
+        body.input.previous_bones = std::mem::replace(&mut body.input.current_bones, moved.into());
+        let (mut fresh, _) = pack_runtime(files.clone());
+        player_body(&mut fresh);
+        let [drawn, expected] =
+            [&mut warm, &mut fresh].map(|runtime| layers(runtime, &body, &owner, &input, tick));
+        assert_eq!((drawn.len(), expected.len()), (1, 1), "tick {tick}");
+        assert_eq!(drawn[0].submission, expected[0].submission, "tick {tick}");
+        assert_eq!(
+            drawn[0].submission.input.current_bones[0], body.input.current_bones[1],
+            "a shared bone follows the body's, whatever its case"
+        );
+    }
+}
+
 #[test]
 fn armour_uses_a_controller_alternative_before_startup_fallback() {
     let (mut runtime, base_pages) = startup_runtime(coat_pack("v.coat=0;"));

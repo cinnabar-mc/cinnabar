@@ -23,11 +23,7 @@ use {
     crate::{
         runtime::{
             movement_evidence::MovementEvidenceEmitter,
-            shutdown::FatalError,
-            world::{
-                ClientWorld, WorldStreamFramePoll, drain_committed_ui_before_authority,
-                reconcile_world_stream_before_physics,
-            },
+            world::{drain_committed_ui_before_authority, reconcile_world_stream_before_physics},
         },
         ui_runtime::drain_inventory_authority,
     },
@@ -44,6 +40,7 @@ use {
         publish_bootstrap_inventory, route_inventory_ingress, route_item_registry_ingress,
     },
     client_session::SequencedWorldEvent,
+    session_world::{ClientWorld, FatalError, WorldStreamFramePoll},
 };
 use {
     client_ui::ui_runtime::UiRuntime,

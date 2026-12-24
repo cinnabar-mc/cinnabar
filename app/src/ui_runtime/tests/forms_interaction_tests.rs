@@ -19,6 +19,7 @@ use {
     ui_engine::test_support::fixture_font,
 };
 
+mod idle_tests;
 mod modifier_tests;
 mod mouse_back_tests;
 mod npc_dismissal_tests;

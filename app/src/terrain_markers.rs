@@ -10,7 +10,7 @@ use client_state::{ClientFrameSet, PlayerRuntime};
 use protocol::PlayerGameMode;
 use render_scene::TerrainMarkerLayers;
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 pub(crate) fn configure(app: &mut App) {
     app.init_resource::<TerrainMarkerLayers>()

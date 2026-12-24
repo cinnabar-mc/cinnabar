@@ -449,7 +449,8 @@ pub fn prepare_actor_render_frame(
             remote_emotes: Some(&bodies.remote_emote_poses),
         },
     );
-    layers::apply_style_and_visibility(&mut batch, stream, params.actor_style.as_deref());
+    let needs =
+        layers::apply_style_and_visibility(&mut batch, stream, params.actor_style.as_deref());
     if let Some(wearers) = params.ground_effects.as_deref_mut() {
         wearers.capture(&input, stream, &batch, local_visible);
     }
@@ -463,7 +464,9 @@ pub fn prepare_actor_render_frame(
         bodies.remote_skin_layers,
         bodies.remote_equipment,
     );
-    if let Some(flames) = params.flames.as_deref_mut()
+    // Flame playback only advances on burning actors, and resets with the stream.
+    if (needs.burning || stream.is_none())
+        && let Some(flames) = params.flames.as_deref_mut()
         && let Ok((camera, _)) = params.presentation.camera.single()
     {
         let (yaw, _, _) = camera.rotation.to_euler(bevy::math::EulerRot::YXZ);
@@ -509,7 +512,7 @@ pub fn prepare_actor_render_frame(
         fishing_line_anchors.push(anchor);
     }
     let carried_blocks = match (stream, bodies.render_frame.as_mut()) {
-        (Some(stream), Some(frame)) => {
+        (Some(stream), Some(frame)) if needs.carried_blocks => {
             carried_blocks::carried_blocks_for(&batch, stream, frame, step.partial_tick)
         }
         _ => Vec::new(),

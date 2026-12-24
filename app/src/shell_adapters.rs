@@ -1,5 +1,4 @@
 //! Drives account, world and settings services from the menu.
-use crate::runtime::world::ClientWorld;
 use bevy::prelude::*;
 use client_packs::resource_packs::PackApplication;
 use client_runtime::{blob_cache::ClientBlobCacheOwner, network::NetworkHandle};
@@ -8,6 +7,7 @@ use client_shell::{
     menu::{LauncherCoreSlot, MenuRuntime, launcher_account},
     player_skin::LocalPlayerSkin,
 };
+use session_world::ClientWorld;
 /// Drives the launcher's own services: catalog, saves, settings, the account core and local worlds.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drive_menu_services(
@@ -110,7 +110,7 @@ pub(crate) fn configure_observations(app: &mut App) {
 /// Samples session presence at the same end-of-frame boundary as the Discord driver.
 pub(crate) fn publish_presence_observation(
     world: Res<ClientWorld>,
-    fatal_error: Res<crate::runtime::shutdown::FatalError>,
+    fatal_error: Res<session_world::FatalError>,
     session: Res<crate::session::SessionController>,
     mut observation: ResMut<client_state::PresenceObservation>,
 ) {

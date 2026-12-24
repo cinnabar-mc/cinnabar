@@ -64,6 +64,7 @@ members = [
     "crates/resource-pack",
     "crates/server-experience",
     "crates/session-scope",
+    "crates/session-world",
     "crates/shaderpack",
     "crates/shaderpack-worker",
     "crates/zip-footer",

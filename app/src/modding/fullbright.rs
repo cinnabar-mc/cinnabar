@@ -1,9 +1,7 @@
 use bevy::prelude::*;
+use client_state::ClientFrameSet;
 use render_scene::WorldFullbright;
-use {
-    crate::runtime::{shutdown::FatalError, world::ClientWorld},
-    client_state::ClientFrameSet,
-};
+use session_world::{ClientWorld, FatalError};
 
 pub(super) fn configure(app: &mut App) {
     app.add_systems(

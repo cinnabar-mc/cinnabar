@@ -26,12 +26,12 @@ use client_ui::ui_runtime::command_block::{CommandBlockEdit, conditional_bit, mo
 use client_ui::ui_runtime::forms::engine_input;
 use client_ui::ui_runtime::scene_stack::Scene;
 
-use crate::runtime::world::ClientWorld;
 use crate::ui_runtime::forms::{engine_frame_input, read_pointer_edges};
 use crate::ui_runtime::input_owner::InputOwner;
 use crate::ui_runtime::interaction::{
     chat_modifiers, input_capture::restore_gameplay_input_after_chat,
 };
+use session_world::ClientWorld;
 
 /// The frame's owner, and the input the editor reads as owner.
 #[derive(bevy::ecs::system::SystemParam)]
@@ -88,7 +88,9 @@ pub(crate) fn drive_command_block(
     let input_available = driven.is_some()
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
     if menu.as_ref().is_some_and(|menu| menu.is_visible()) {
-        runtime.command_block_mut().close();
+        if runtime.command_block().is_open() {
+            runtime.command_block_mut().close();
+        }
         sources.clear();
         *owned_last_frame = false;
         return;
@@ -99,7 +101,9 @@ pub(crate) fn drive_command_block(
     // A screen above the editor owns the keys: an editor under it waits, and a request made
     // meanwhile opens once that screen closes.
     if owned.covers(Scene::CommandBlock) {
-        runtime.command_block_mut().cancel_pointer_input();
+        client_shell::ui_resources::update(&mut runtime, |runtime| {
+            runtime.command_block_mut().cancel_pointer_input()
+        });
         sources.clear();
         *owned_last_frame = false;
         return;

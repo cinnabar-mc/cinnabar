@@ -15,11 +15,11 @@ use client_presentation::actor_publication::{ActorFrameInput, ActorWorld, LocalS
 use client_presentation::prepared_actor_artwork::PreparedActorArtwork;
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use {
-    crate::runtime::{shutdown::FatalError, world::ClientWorld},
     client_interaction::movement::{
         LocalPhysicsController, MovementTicker, PhysicsCollisionRegistries,
     },
     client_state::PlayerRuntime,
+    session_world::{ClientWorld, FatalError},
 };
 
 use launcher::menu::settings_options::SettingId;
@@ -146,6 +146,7 @@ fn local_swing_motion(
                 tick,
                 delta: sample.movement,
                 yaw: sample.yaw,
+                jumping: sample.jumping_state(),
                 progress: actor_animation::LocalSwingProgress {
                     frame_alpha,
                     ..progress
@@ -405,7 +406,7 @@ pub(crate) struct ActorFinalObservations<'w> {
     swings: Option<ResMut<'w, client_interaction::melee::SwingTracker>>,
     movement: Option<Res<'w, MovementTicker>>,
     collisions: Option<Res<'w, PhysicsCollisionRegistries>>,
-    cave: Option<Res<'w, crate::runtime::visibility::CaveVisibilityCache>>,
+    cave: Option<Res<'w, session_world::visibility::CaveVisibilityCache>>,
     icons: Option<Res<'w, UiPresentationResource>>,
 }
 
@@ -460,7 +461,7 @@ pub(crate) fn prepare_actor_render_frame(
             let camera = view.camera_position.to_array();
             cave.as_deref().is_some_and(|cave| {
                 cave.hides_box(
-                    crate::runtime::telemetry::camera_sub_chunk_key(
+                    session_world::camera_sub_chunk_key(
                         stream.current_dimension(),
                         view.camera_position,
                     ),

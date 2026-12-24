@@ -1,9 +1,9 @@
 use bevy::log::info;
 use client_world::CommittedControlEvent;
 
-use crate::runtime::telemetry::bedrock_camera_rotation;
 use client_presentation::camera::CameraSettingsAuthority;
 use client_presentation::local_player::LocalViewPose;
+use session_world::bedrock_camera_rotation;
 
 /// A local-player MovePlayer rotation offered to granted mods, in Bedrock degrees.
 pub(crate) struct MovePlayerRotation {

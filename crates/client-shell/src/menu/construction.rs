@@ -171,6 +171,7 @@ impl MenuRuntime {
                 servers: loaded.servers.into(),
                 saves: ServerWriter::new(config_path.clone(), loaded.allow_writes),
                 featured: initial.featured,
+                ping_targets: Default::default(),
                 realms: initial.realms,
                 friends: initial.friends,
                 catalog_message: initial.catalog_message,

@@ -177,7 +177,7 @@ pub(crate) fn advance(
     ) else {
         return false;
     };
-    if !crate::interaction_authority::world_identity_current(
+    if !session_world::interaction_authority::world_identity_current(
         &context.client_world,
         &context.collisions,
         &plan.identity,

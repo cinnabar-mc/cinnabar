@@ -1,7 +1,7 @@
-//! Nonblocking GPU timing sums elapsed pass latencies, including overlap and gaps, not active work.
+//! Nonblocking GPU timing measures how long each stage had passes running, not active work.
 //! Metal times whole frames with marker command buffers and owned passes with queries; shared
 //! draws stay absent.
-//! Elsewhere, frames that nothing inspects pass by pass record only the whole-frame span. Marks
+//! Frames that nothing inspects pass by pass record only the whole-frame span. Outside Metal, marks
 //! go straight into the encoder where the device allows it; otherwise each is its own pass, and
 //! two per frame cost far less than two per timed node.
 

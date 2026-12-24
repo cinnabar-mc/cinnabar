@@ -4,12 +4,12 @@ use client_presentation::camera::facts::ItemUseClock;
 use client_presentation::camera::{CameraFovInputs, ScreenEffectFacts};
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::{
         item_use::ItemUseRuntime,
         movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     },
     client_presentation::local_player::LocalViewPose,
+    session_world::ClientWorld,
 };
 
 /// Borrows current owner facts and forwards them at the existing system boundary.

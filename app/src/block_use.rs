@@ -22,7 +22,6 @@ use sim::PaletteWorld;
 
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::{
         melee::{MeleeRuntime, SwingTracker},
         movement::{LocalMovementEffectTimeline, MovementTicker, PhysicsCollisionRegistries},
@@ -30,6 +29,7 @@ use {
     client_presentation::local_player::{InteractionOriginSnapshot, LocalViewPose},
     client_state::SemanticInputSnapshot,
     gameplay::{interaction_authority::FrozenBlockObservation, mining::protocol_input_mode},
+    session_world::ClientWorld,
 };
 
 mod actor_use;

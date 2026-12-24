@@ -15,8 +15,8 @@ use client_runtime::session::{format_transfer_address, transfer_handoff_address}
 use launcher_host::{core_process::CoreProcessGuard, session_cleanup::SessionDirectoryGuard};
 
 use {
-    crate::runtime::{shutdown::record_fatal_error, world::TransferNotice},
     client_shell::menu::{LauncherCoreSlot, MenuRuntime},
+    session_world::{TransferNotice, record_fatal_error},
 };
 
 mod address;

@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
-use crate::runtime::world::ClientWorld;
 use client_audio::audio_ingress::SequencedAudioEvent;
+use session_world::ClientWorld;
 
 pub(super) fn configure(app: &mut App) {
     app.add_systems(

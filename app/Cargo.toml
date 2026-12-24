@@ -46,7 +46,7 @@ acceptance = ["dep:acceptance", "bridge/join-profile", "client-interaction/devel
 enhanced = ["render/enhanced"]
 enhanced-diagnostics = ["enhanced", "developer-control", "acceptance", "render/enhanced-diagnostics", "render-mode/enhanced-diagnostics"]
 # Loopback control endpoint for scripted driving and recording; never in release builds.
-developer-control = ["dep:developer-control", "dep:sadness-generator", "client-packs/developer-control", "client-shell/developer-control", "client-interaction/developer-control"]
+developer-control = ["dep:developer-control", "dep:sadness-generator", "client-packs/developer-control", "client-shell/developer-control", "client-interaction/developer-control", "session-world/developer-control"]
 # Records Bevy schedules, systems, render graph, submission and presentation spans as a
 # Chrome trace through the app's own subscriber layer.
 frame-trace = ["bevy/trace", "bevy/debug", "dep:tracing-chrome"]
@@ -68,6 +68,7 @@ bytes.workspace = true
 glam.workspace = true
 bevy.workspace = true
 session-scope = { path = "../crates/session-scope" }
+session-world = { path = "../crates/session-world" }
 simulation-clock = { path = "../crates/simulation-clock" }
 render-scene = { path = "../crates/render-scene" }
 bridge = { path = "../crates/bridge" }
@@ -213,6 +214,7 @@ acceptance = { path = "../crates/acceptance", features = ["test-support"] }
 client-presentation = { path = "../crates/client-presentation", features = ["test-support"] }
 gameplay = { path = "../crates/gameplay", features = ["test-support"] }
 client-session = { path = "../crates/client-session", features = ["test-support"] }
+session-world = { path = "../crates/session-world", features = ["test-support"] }
 client-ui = { path = "../crates/client-ui", features = ["test-support"] }
 ui-engine = { path = "../crates/ui-engine", features = ["test-support"] }
 protocol = { path = "../crates/protocol", features = ["test-support"] }

@@ -7,8 +7,8 @@ use render_scene::ActorRenderFrame;
 use serde_json::{Value, json};
 
 use {
-    crate::{block_entities::SpawnerDisplayPublisher, runtime::world::ClientWorld},
-    client_presentation::camera::FlyCamera,
+    crate::block_entities::SpawnerDisplayPublisher, client_presentation::camera::FlyCamera,
+    session_world::ClientWorld,
 };
 
 const MAX_INSTANCES: usize = 512;

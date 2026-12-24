@@ -12,8 +12,9 @@ use protocol::{ActorEvent, ActorKind, ActorSpawnEvent, WorldBootstrap, WorldEven
 use semantic_input::PerspectiveMode;
 
 use {
-    crate::runtime::{network::actor_publication::*, world::ClientWorld},
+    crate::runtime::network::actor_publication::*,
     client_presentation::actor_publication::{ActorFramePartialTick, HandRigBuilder},
+    session_world::ClientWorld,
 };
 
 /// Supplies the detached production actor schedule with its required resources.
@@ -154,7 +155,7 @@ fn fixture_with_skin(with_skin: bool) -> World {
     );
     world.init_resource::<crate::block_entities::SpawnerDisplayPublisher>();
     world.insert_resource(client);
-    world.init_resource::<crate::runtime::shutdown::FatalError>();
+    world.init_resource::<session_world::FatalError>();
     world.insert_resource(Time::<Real>::default());
     world.insert_resource(
         render_scene::ActorRenderScene::with_runtime_entity_assets(&entities).unwrap(),

@@ -22,6 +22,7 @@ engine_crates = [
     "client-shell",
     "client-state",
     "session-scope",
+    "session-world",
     "client-runtime",
     "client-packs",
     "client-extensions",
@@ -98,7 +99,7 @@ edge_crates = [
 # A resource that is new or gains a field since the merge base must be `SessionScoped`,
 # `ProcessScoped` or cleared by the parameter that ends a session.
 [resource_lifetimes]
-crates = ["app", "client-*", "render-mode"]
+crates = ["app", "client-*", "render-mode", "session-world"]
 ending_param = "SessionWorld"
 
 # Data named `*-v<protocol>.*` or `*-<game version>.*` must match the pinned target.
@@ -417,6 +418,17 @@ name = "session-scope"
 path = "crates/session-scope"
 allowed_dependencies = []
 
+# The live world and the facts every adapter reads from it. Everything above rebuilds with it, so
+# it stays small, and it must build for the browser client.
+[[crates]]
+name = "session-world"
+path = "crates/session-world"
+max_rust_lines = 4000
+allowed_dependencies = ["assets", "chunk-pipeline", "client-interaction", "client-presentation", "client-session", "client-state", "client-ui", "client-world", "diagnostics", "gameplay", "pack-runtime", "particles", "protocol", "protocol-ids", "render-model", "render-scene", "semantic-input", "sim", "simulation-clock", "test-alloc", "test-time", "world"]
+forbidden_dependencies = ["asset-compiler"]
+forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "acceptance"]
+test_support_features = ["test-support"]
+
 # Runtime owns transport and worker schedules, never a sibling plugin.
 [[crates]]
 name = "client-runtime"
@@ -596,7 +608,7 @@ test_support_features = ["test-support"]
 [[crates]]
 name = "app"
 path = "app"
-allowed_dependencies = ["session-scope", "cosmetics", "test-alloc", "simulation-clock", "actor-animation", "render-scene", "render-mode", "client-shell", "client-interaction", "client-runtime", "client-extensions", "client-packs", "client-state", "first-run", "bootstrap-ui", "crash-monitor", "launcher-host", "bridge", "crash-report", "experience-sdk", "mod-api", "mod-render", "acceptance", "assets", "block-overlay", "chunk-pipeline", "far-terrain", "client-presentation", "client-session", "client-ui", "client-world", "developer-control", "diagnostics", "gameplay", "gilrs", "inventory", "json-ui", "launcher", "libc", "meshing", "mimalloc", "mod-host", "objc2", "objc2-app-kit", "objc2-foundation", "objc2-quartz-core", "oreui", "pack-compiler", "pack-entity-compiler", "particles", "player-state", "protocol", "raw-window-handle", "render", "render-api", "render-model", "shaderpack", "resource-pack", "rich-presence", "semantic-input", "server-experience", "sim", "tracing-chrome", "tracing-tracy", "ui", "ui-engine", "ui-screens", "mod-ui", "update-manifest", "world", "test-time", "pack-runtime", "client-audio", "protocol-ids", "video-encode"]
+allowed_dependencies = ["session-scope", "session-world", "cosmetics", "test-alloc", "simulation-clock", "actor-animation", "render-scene", "render-mode", "client-shell", "client-interaction", "client-runtime", "client-extensions", "client-packs", "client-state", "first-run", "bootstrap-ui", "crash-monitor", "launcher-host", "bridge", "crash-report", "experience-sdk", "mod-api", "mod-render", "acceptance", "assets", "block-overlay", "chunk-pipeline", "far-terrain", "client-presentation", "client-session", "client-ui", "client-world", "developer-control", "diagnostics", "gameplay", "gilrs", "inventory", "json-ui", "launcher", "libc", "meshing", "mimalloc", "mod-host", "objc2", "objc2-app-kit", "objc2-foundation", "objc2-quartz-core", "oreui", "pack-compiler", "pack-entity-compiler", "particles", "player-state", "protocol", "raw-window-handle", "render", "render-api", "render-model", "shaderpack", "resource-pack", "rich-presence", "semantic-input", "server-experience", "sim", "tracing-chrome", "tracing-tracy", "ui", "ui-engine", "ui-screens", "mod-ui", "update-manifest", "world", "test-time", "pack-runtime", "client-audio", "protocol-ids", "video-encode"]
 forbidden_dependencies = ["asset-compiler"]
 forbidden_transitive_dependencies = ["asset-compiler"]
 

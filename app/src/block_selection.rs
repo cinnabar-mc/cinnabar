@@ -9,15 +9,14 @@ use simulation_clock::identity::SessionGeneration;
 
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::{
-        block_ray_cache::CachedPickWorld,
-        interaction_authority::ray_is_current,
-        runtime::{shutdown::FatalError, world::ClientWorld},
-    },
     client_interaction::movement::PhysicsCollisionRegistries,
     client_presentation::local_player::InteractionOriginSnapshot,
     client_state::{ClientFrameSet, RuntimeSettings, SemanticInputSnapshot},
     gameplay::mining::{creative_reach, protocol_input_mode, survival_reach},
+    session_world::{
+        ClientWorld, FatalError, block_ray_cache::CachedPickWorld,
+        interaction_authority::ray_is_current,
+    },
 };
 
 /// Actor selected by this frame's eye-origin gameplay ray after block occlusion.

@@ -21,7 +21,6 @@ use semantic_input::Action;
 
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::{
         block_use::{BlockUseRuntime, verified_use_selection},
         melee::{MeleeRuntime, SwingTracker},
@@ -29,6 +28,7 @@ use {
     },
     client_state::SemanticInputSnapshot,
     gameplay::melee::swing_duration,
+    session_world::ClientWorld,
 };
 
 use gameplay::item_use::UseFrame;

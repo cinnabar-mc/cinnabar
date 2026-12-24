@@ -167,7 +167,7 @@ fn prepare_ability_control_fixture(app: &mut App) {
         .init_resource::<render_scene::ChunkUploadAcknowledgements>()
         .init_resource::<client_presentation::local_player::LocalAvatarPresentation>()
         .init_resource::<client_interaction::movement::PhysicsAuthorityGate>()
-        .insert_resource(crate::runtime::visibility::AppMetrics(
+        .insert_resource(session_world::visibility::AppMetrics(
             diagnostics::metrics::MetricsCollector::new(),
         ))
         .insert_resource(client_presentation::camera::AutoFly::new(false));
@@ -279,7 +279,7 @@ fn actual_drain_cannot_repopulate_after_fatal_transfer_or_missing_stream() {
                 app.world_mut()
                     .resource_mut::<ClientWorld>()
                     .connection
-                    .transfer_notice = Some(crate::runtime::world::TransferNotice {
+                    .transfer_notice = Some(session_world::TransferNotice {
                     host: "127.0.0.1".into(),
                     port: 19132,
                 })

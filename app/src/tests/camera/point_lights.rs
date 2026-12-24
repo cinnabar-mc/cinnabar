@@ -1,7 +1,7 @@
 use super::*;
-use crate::runtime::world::ClientWorld;
 use bevy::ecs::{change_detection::DetectChanges, system::RunSystemOnce};
 use render_scene::{WorldPointLight, WorldPointLightSource};
+use session_world::ClientWorld;
 use std::sync::Arc;
 
 /// Builds a world with one original emissive block for held and dropped item tests.

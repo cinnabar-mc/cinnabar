@@ -4,7 +4,7 @@
 //! The final composite writes the layer over the scene. Wherever the layer is empty it writes
 //! the scene unchanged, so an invert whose pixels the layer never covers blends against the same
 //! values in either order. Deferral therefore requires the invert's rasterized bounds to miss
-//! every layered batch's bounds, measured from the accepted publication's own vertices.
+//! every layered triangle's bounds, measured once from the accepted publication's own vertices.
 
 use super::*;
 use bevy::render::render_resource::{
@@ -81,7 +81,6 @@ pub(super) fn plan(
     batches: &[(usize, &UiRenderBatch, render_model::UiTextureLocation)],
     inputs: &PlanInputs<'_>,
 ) -> Option<(usize, DeferredInvert)> {
-    let position = leading_invert(plan, batches)?;
     if !inputs.full_viewport || inputs.target.is_native() {
         return None;
     }
@@ -91,14 +90,14 @@ pub(super) fn plan(
     {
         return None;
     }
+    let position = separated_invert(
+        plan,
+        batches,
+        input,
+        inputs.gpu.textures.residency_generation,
+        &inputs.layer.deferred_invert,
+    )?;
     let (index, batch, location) = batches[position];
-    let last = plan.segments.last()?;
-    let layered = batches[last.layered.clone()]
-        .iter()
-        .map(|(_, batch, _)| *batch);
-    if !disjoint(input, batch, layered) {
-        return None;
-    }
     // The composite clamps the scene where the layer is empty; only a normalized main target
     // stores those values unchanged, so a float target keeps the ordered invert.
     let main_format = inputs.view_target.main_texture_format();
@@ -138,15 +137,52 @@ pub(super) fn plan(
     Some((position, invert))
 }
 
+/// The plan position of a [`leading_invert`] whose pixels the layer after it never covers. `slot`
+/// keeps the answer while `input`'s revision and the page `residency` stay the same.
+fn separated_invert<T: std::borrow::Borrow<UiRenderBatch>, L>(
+    plan: &segments::UiPassPlan,
+    batches: &[(usize, T, L)],
+    input: &UiRenderInput,
+    residency: u64,
+    slot: &DeferredInvertSlot,
+) -> Option<usize> {
+    let position = leading_invert(plan, batches)?;
+    let layered = &batches[plan.segments.last()?.layered.clone()];
+    let key = Separation {
+        revision: input.revision,
+        residency,
+        invert: batches[position].0,
+        layered: layered.len(),
+    };
+    slot.separated(key, || {
+        disjoint(
+            input,
+            batches[position].1.borrow(),
+            layered.iter().map(|(_, batch, _)| batch.borrow()),
+        )
+    })
+    .then_some(position)
+}
+
 /// Inclusive pixel bounds `[min_x, min_y, max_x, max_y]` that a batch's triangles can touch in
 /// the publication's physical viewport, clipped by its scissor; `None` when it covers nothing.
 /// Vertices the shader rounds to binary16 before projection, or that cannot be projected, may
 /// land anywhere, so they give the whole target.
 pub(super) fn batch_bounds(input: &UiRenderInput, batch: &UiRenderBatch) -> Option<[f32; 4]> {
+    covered(input, batch_indices(input, batch)?, batch.scissor)
+}
+
+fn batch_indices<'a>(input: &'a UiRenderInput, batch: &UiRenderBatch) -> Option<&'a [u32]> {
     let first = batch.first_index as usize;
-    let indices = input
-        .indices
-        .get(first..first + batch.index_count as usize)?;
+    input.indices.get(first..first + batch.index_count as usize)
+}
+
+/// [`batch_bounds`] for only the triangles in `indices`.
+fn covered(
+    input: &UiRenderInput,
+    indices: &[u32],
+    scissor: render_model::UiScissor,
+) -> Option<[f32; 4]> {
     let mut bounds = [
         f32::INFINITY,
         f32::INFINITY,
@@ -174,7 +210,6 @@ pub(super) fn batch_bounds(input: &UiRenderInput, batch: &UiRenderBatch) -> Opti
             bounds[3].max(y),
         ];
     }
-    let scissor = batch.scissor;
     let clipped = [
         bounds[0].max(scissor.x as f32),
         bounds[1].max(scissor.y as f32),
@@ -184,7 +219,8 @@ pub(super) fn batch_bounds(input: &UiRenderInput, batch: &UiRenderBatch) -> Opti
     (clipped[0] <= clipped[2] && clipped[1] <= clipped[3]).then_some(clipped)
 }
 
-/// Whether `invert` provably touches no pixel any of `layered` touches. Bounds grow by a pixel
+/// Whether `invert` provably touches no pixel any of `layered` touches. Each triangle is tested
+/// alone, since one batch can hold columns on both sides of the crosshair. Bounds grow by a pixel
 /// each way so that edge and sample coverage cannot meet.
 pub(super) fn disjoint<'a>(
     input: &UiRenderInput,
@@ -195,12 +231,16 @@ pub(super) fn disjoint<'a>(
         return true;
     };
     layered.into_iter().all(|batch| {
-        batch_bounds(input, batch).is_none_or(|bounds| {
-            bounds[0] > invert[2] + 1.0
-                || bounds[2] < invert[0] - 1.0
-                || bounds[1] > invert[3] + 1.0
-                || bounds[3] < invert[1] - 1.0
-        })
+        batch_indices(input, batch)
+            .unwrap_or_default()
+            .chunks(3)
+            .filter_map(|triangle| covered(input, triangle, batch.scissor))
+            .all(|bounds| {
+                bounds[0] > invert[2] + 1.0
+                    || bounds[2] < invert[0] - 1.0
+                    || bounds[1] > invert[3] + 1.0
+                    || bounds[3] < invert[1] - 1.0
+            })
     })
 }
 
@@ -265,20 +305,51 @@ impl OutputInvertPipelines {
     }
 }
 
+/// What decides [`disjoint`]'s answer: the publication's geometry, and which of its batches draw.
+#[derive(Clone, Copy, PartialEq)]
+struct Separation {
+    revision: u64,
+    residency: u64,
+    /// The invert's index in the publication.
+    invert: usize,
+    /// How many layered batches have resident pages.
+    layered: usize,
+}
+
 /// Holds at most one deferred invert for the view's final composite.
 #[derive(Default)]
-pub(crate) struct DeferredInvertSlot(Mutex<Option<DeferredInvert>>);
+pub(crate) struct DeferredInvertSlot {
+    invert: Mutex<Option<DeferredInvert>>,
+    /// The last [`disjoint`] answer, so unchanged frames read no vertices.
+    separated: Mutex<Option<(Separation, bool)>>,
+}
 
 impl DeferredInvertSlot {
+    /// The answer held for `key`, or what `measure` finds.
+    fn separated(&self, key: Separation, measure: impl FnOnce() -> bool) -> bool {
+        let mut held = self
+            .separated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((last, separated)) = *held
+            && last == key
+        {
+            return separated;
+        }
+        let separated = measure();
+        *held = Some((key, separated));
+        separated
+    }
+
     pub(super) fn set(&self, invert: Option<DeferredInvert>) {
         *self
-            .0
+            .invert
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = invert;
     }
 
     pub(super) fn take(&self) -> Option<DeferredInvert> {
-        self.0
+        self.invert
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()

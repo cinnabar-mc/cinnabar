@@ -6,8 +6,8 @@ use client_presentation::{
 };
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use {
-    crate::runtime::world::ClientWorld, client_presentation::local_player::LocalViewPose,
-    client_state::ClientFrameSet,
+    client_presentation::local_player::LocalViewPose, client_state::ClientFrameSet,
+    session_world::ClientWorld,
 };
 use {render::PrimitiveShapesRenderPlugin, render_scene::PrimitiveShapesScene};
 

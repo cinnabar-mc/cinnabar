@@ -32,7 +32,7 @@ pub(super) fn prepare(
 ) -> Option<ActorUse> {
     let stream = context.client_world.stream()?;
     let ray = origin.outbound_ray()?;
-    if !crate::interaction_authority::ray_is_current(
+    if !session_world::interaction_authority::ray_is_current(
         ray,
         SessionGeneration::new(context.ui.session_id()),
         stream,

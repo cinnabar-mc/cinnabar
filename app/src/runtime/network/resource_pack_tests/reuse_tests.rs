@@ -1,11 +1,8 @@
 use std::sync::Arc;
 
-use crate::runtime::{
-    network::{
-        pack_reload::PackReload,
-        pack_reload_tests::{app_with_assets, settle},
-    },
-    world::ClientWorld,
+use crate::runtime::network::{
+    pack_reload::PackReload,
+    pack_reload_tests::{app_with_assets, settle},
 };
 use client_packs::{
     resource_packs::{
@@ -16,6 +13,7 @@ use client_packs::{
 };
 use client_shell::ui_resources::UiRuntimeResource;
 use pack_runtime::entity_pack::CompileContext;
+use session_world::ClientWorld;
 
 /// Whether both hold the very same compiled output.
 fn same<T>(left: &Option<Arc<T>>, right: &Option<Arc<T>>) -> bool {

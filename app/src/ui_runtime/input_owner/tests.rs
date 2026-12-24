@@ -107,7 +107,7 @@ fn app_with(screens: &[Screen]) -> (App, Entity) {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<AccumulatedMouseMotion>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .init_resource::<FrameInputOwner>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))

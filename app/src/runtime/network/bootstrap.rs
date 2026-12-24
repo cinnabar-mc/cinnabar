@@ -1,5 +1,5 @@
 use super::{NetworkLocalPlayerState, PackReload, bootstrap_timing, session::NetworkControlEvent};
-use crate::runtime::{shutdown::record_fatal_error, world::AppWorldState};
+use crate::runtime::world::AppWorldState;
 #[cfg(feature = "acceptance")]
 use acceptance::{
     AcceptanceRun, committed_control::acceptance_surface_anchor,
@@ -19,6 +19,7 @@ use client_state::PlayerRuntime;
 use client_world::SAFE_SERVER_HEIGHT;
 use pack_runtime::{BootstrapGenerationDisposition, classify_bootstrap_generation};
 use render_scene::{BlockEntitySceneResource, ChunkTextureAssets, ChunkUploadAcknowledgements};
+use session_world::record_fatal_error;
 use simulation_clock::identity::SessionGeneration;
 use std::time::Duration;
 
@@ -262,7 +263,7 @@ pub(super) fn apply(
         view,
         avatar,
     );
-    view.set_rotation(crate::runtime::telemetry::bedrock_camera_rotation(
+    view.set_rotation(session_world::bedrock_camera_rotation(
         player_rotation[1],
         player_rotation[0],
     ));

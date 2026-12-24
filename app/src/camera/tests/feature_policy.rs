@@ -1,6 +1,7 @@
 use super::*;
-use crate::{camera::publish_server_camera_facts, runtime::world::ClientWorld};
+use crate::camera::publish_server_camera_facts;
 use client_presentation::camera::FREELOOK_FEATURE;
+use session_world::ClientWorld;
 
 #[test]
 fn the_connected_server_denies_freelook_until_it_allows_it_or_the_connection_ends() {

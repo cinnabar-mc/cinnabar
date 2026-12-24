@@ -11,11 +11,12 @@ use protocol::{
 };
 use render_api::StandardSkin;
 use {
-    crate::runtime::{network::prepare_actor_render_frame, world::ClientWorld},
+    crate::runtime::network::prepare_actor_render_frame,
     client_presentation::actor_publication::HandRigBuilder,
     client_shell::menu::MenuRuntime,
     client_ui::test_support::mini_engine_presentation,
     launcher::menu::{MenuAction, MenuScreen},
+    session_world::ClientWorld,
 };
 
 pub(super) mod fight_hud;

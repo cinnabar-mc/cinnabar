@@ -4,20 +4,18 @@ use ::acceptance::AcceptanceRun;
 use ::acceptance::world_observation::{WorldReadyCommands, WorldReadyObservation};
 use ::acceptance::world_ready::observe_world_ready;
 use ::acceptance::world_ready::{SubChunkTimeoutProgress, WorldReadyWork};
+use acceptance::model_witness::ModelWitnessFileSource;
 use bevy::prelude::*;
 use chunk_pipeline::{ForcedRemeshManifest, ForcedRemeshManifestState, WorldStream};
 use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use render_scene::{ChunkRenderQueue, ChunkUploadAcknowledgements, PresentedFrameGate};
+use session_world::{
+    ClientWorld, WorldStreamFramePoll,
+    visibility::{AppMetrics, CaveVisibilityCache, DiagnosticQuads},
+};
 use web_time::Instant;
 use world::SubChunkKey;
-use {
-    crate::runtime::{
-        visibility::{AppMetrics, CaveVisibilityCache, DiagnosticQuads},
-        world::{ClientWorld, WorldStreamFramePoll},
-    },
-    acceptance::model_witness::ModelWitnessFileSource,
-};
 
 /// Translates explicit evidence commands into the existing world API.
 struct Commands<'a>(&'a mut WorldStream);

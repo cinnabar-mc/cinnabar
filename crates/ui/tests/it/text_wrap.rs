@@ -85,7 +85,7 @@ fn line_capacity_uses_layout_rounding_and_padding_only_between_lines() {
                         scale: UiScale::new_display(scale).unwrap(),
                         font: &font,
                         wrap: TextWrap {
-                            line_padding_64: padding,
+                            line_padding_65536: padding * 1_024,
                             device_scale_65536: device,
                             ..Default::default()
                         },
@@ -239,7 +239,7 @@ abc", 9, wrap,
 #[test]
 fn line_padding_spaces_lines() {
     let wrap = TextWrap {
-        line_padding_64: 4 * 64,
+        line_padding_65536: 4 * 65_536,
         ..TextWrap::default()
     };
     let padded = layout("a\nb", 64, wrap).unwrap();

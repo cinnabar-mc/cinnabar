@@ -13,7 +13,6 @@ use protocol::CameraAimAssistPresetSettings;
 use semantic_input::PerspectiveMode;
 
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     client_presentation::environment::WorldClock,
     client_presentation::{
@@ -21,6 +20,7 @@ use {
         local_player::InteractionOriginSnapshot,
     },
     client_state::PlayerRuntime,
+    session_world::ClientWorld,
 };
 
 /// Retains only activation identity; steady frames create no outbound packets.

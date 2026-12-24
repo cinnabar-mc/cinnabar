@@ -11,8 +11,8 @@ use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration}
 use client_ui::ui_runtime::UiRuntime;
 use {
     crate::{
+        ClientWorld,
         block_ray_cache::{BlockRayCache, CachedPickWorld},
-        runtime::world::ClientWorld,
     },
     client_interaction::movement::PhysicsCollisionRegistries,
     client_presentation::local_player::InteractionOriginSnapshot,
@@ -27,7 +27,7 @@ use gameplay::interaction_authority::{FrozenBlockObservation, pick_context};
 /// against the current world, whose inspected revisions the observation records. The stream's
 /// actor-session id is a separate process-wide counter, not the network session generation;
 /// each is checked against the matching authority captured by the ray.
-pub(crate) fn ray_is_current(
+pub fn ray_is_current(
     ray: &client_presentation::local_player::FrozenInteractionOrigin,
     ui_session: SessionGeneration,
     stream: &chunk_pipeline::WorldStream,
@@ -38,7 +38,7 @@ pub(crate) fn ray_is_current(
 }
 
 /// Verifies inspected collision columns without recasting a frozen proposal at a new target.
-pub(crate) fn world_identity_current(
+pub fn world_identity_current(
     client_world: &ClientWorld,
     collisions: &PhysicsCollisionRegistries,
     identity: &sim::WorldCollisionIdentity,
@@ -53,10 +53,10 @@ pub(crate) fn world_identity_current(
 
 /// The ray or world evidence behind a block observation is stale or unreadable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BlockRayUnavailable;
+pub struct BlockRayUnavailable;
 
 /// Observes the nearest selectable block using the caller's authoritative game mode.
-pub(crate) fn observe_block(
+pub fn observe_block(
     origin: &InteractionOriginSnapshot,
     ui: &UiRuntime,
     client_world: &ClientWorld,
@@ -84,7 +84,7 @@ pub(crate) fn observe_block(
 }
 
 /// The nearest block on the current ray; `Ok(None)` only for a verified clear ray.
-pub(crate) fn observe_block_ray(
+pub fn observe_block_ray(
     origin: &InteractionOriginSnapshot,
     ui: &UiRuntime,
     client_world: &ClientWorld,
@@ -116,7 +116,7 @@ pub(crate) fn observe_block_ray(
 
 /// Retains query evidence even when the owning interaction finds a clear ray.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn observe_block_ray_using(
+pub fn observe_block_ray_using(
     origin: &InteractionOriginSnapshot,
     ui: &UiRuntime,
     client_world: &ClientWorld,
@@ -157,7 +157,7 @@ pub(crate) fn observe_block_ray_using(
 
 /// [`observe_block_ray`]'s nearest-block observation, reused from
 /// [`crate::block_ray_cache::BlockRayCache`] while its inputs are unchanged.
-pub(crate) fn observe_nearest_block_ray(
+pub fn observe_nearest_block_ray(
     origin: &InteractionOriginSnapshot,
     ui: &UiRuntime,
     client_world: &ClientWorld,

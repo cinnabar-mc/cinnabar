@@ -167,10 +167,10 @@ open = ["full parity review", "complete native parity", "hardware frame budgets"
 
 [[gate.area]]
 title = "Local leg cycles"
-built = "Cycles consume completed physics movement in both animation modes."
+built = "Cycles consume completed physics movement in both animation modes; held jump and hurt scale only the Bedrock stride."
 tests = "Independent actor cadence, movement retries and frame interpolation."
-witness = "Linux running-jump captures in both modes."
-open = ["matched native qualification"]
+witness = "Linux running-jump captures in both modes, before the stride scales."
+open = ["captures of the stride scales", "matched native qualification"]
 
 [[gate.area]]
 title = "Body-slot equipment"

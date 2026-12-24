@@ -68,7 +68,7 @@ fn assert_waits_until(harness: &mut Harness, end: u64, repeats: bool) {
     assert_eq!(
         harness.repeating.last_publication(),
         Some(render_model::UiPublication::Built(
-            render_model::UiRebuildCause::Animation.into()
+            render_model::UiRebuildCause::AnimClock.into()
         ))
     );
     assert_eq!(paints(harness), before + 1, "the wait's end paints");
@@ -158,8 +158,8 @@ fn a_hud_holds_for_the_earliest_of_its_waits_once_nothing_else_animates() {
     });
 }
 
-/// Chat lines leave on this ease, whose painted alpha rests on many of its frames: those repeat,
-/// and each frame still draws what a fresh build does.
+/// Chat lines leave on this ease, whose painted alpha rests on many of its steps: frames between
+/// alphas repeat, and each still draws what a fresh build does.
 #[test]
 fn a_slowly_easing_fade_repeats_frames_its_alpha_does_not_move_on() {
     let animations = json!({
@@ -171,7 +171,39 @@ fn a_slowly_easing_fade_repeats_frames_its_alpha_does_not_move_on() {
     let (before, repeated) = (paints(&harness), harness.repeats);
     harness.run(1_000, 5);
     let (painted, repeats) = (paints(&harness) - before, harness.repeats - repeated);
-    assert!(repeats > 40, "{repeats} of 200 frames repeat");
-    assert!(painted > 60, "{painted} of 200 frames fade");
+    assert!(repeats > 130, "{repeats} of 200 frames repeat");
+    assert!((35..=60).contains(&painted), "{painted} of 200 frames fade");
     assert_settled(&mut harness);
+}
+
+/// An item name, action bar and chat line fading at once build no more often than one of them.
+#[test]
+fn overlapping_fades_build_together() {
+    let animations = json!({
+        "leave":{"anim_type":"alpha","from":1,"to":0,"duration":0.5},
+        "late":{"anim_type":"wait","duration":0.103,"next":"@hud.leave"},
+        "later":{"anim_type":"wait","duration":0.209,"next":"@hud.leave"}});
+    let controls: [(&str, &[&str]); 4] = [
+        ("spacer", &[]),
+        ("first", &["@hud.leave"]),
+        ("second", &["@hud.late"]),
+        ("third", &["@hud.later"]),
+    ];
+    let modes = [
+        FrameReuse::Skip,
+        #[cfg(debug_assertions)]
+        FrameReuse::Verify,
+    ];
+    for reuse in modes {
+        let mut harness = Harness::new(|| waiting_hud(&animations, &controls), reuse).unwrap();
+        assert!(harness.frame());
+        let before = paints(&harness);
+        harness.run(720, 3);
+        let painted = paints(&harness) - before;
+        assert!(
+            (40..=55).contains(&painted),
+            "{painted} of 240 frames painted"
+        );
+        assert_settled(&mut harness);
+    }
 }

@@ -77,8 +77,8 @@ restart is deferred, so a system that ends a session may not write one of these 
 run before the next session's first ingress: the browser host puts a sync point between the two, and
 the desktop host reads a new network only on a later frame.
 
-The architecture gate checks this in `app` and the `client-*` crates. A resource that is new or gains
-a direct field since the merge base must implement `SessionScoped` or `ProcessScoped`, unless
+The architecture gate checks this in `app`, `session-world` and the `client-*` crates. A resource
+that is new or gains a direct field since the merge base must implement `SessionScoped` or `ProcessScoped`, unless
 `SessionWorld`, or a parameter holding it, borrows it with `ResMut` and so clears it at once. The
 gate also rejects plain installs of session resources, ones never installed for restart, ending
 systems that write them and resources declared inside macros. It cannot tell whether a marker is

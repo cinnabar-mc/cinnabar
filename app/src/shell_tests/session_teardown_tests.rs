@@ -21,13 +21,7 @@ use diagnostics::metrics::MetricsCollector;
 use {
     crate::{
         game_frame::configure_client_frame_schedule,
-        runtime::{
-            network::session::NetworkControlEvent,
-            shutdown::{FatalError, record_fatal_error},
-            telemetry::send_player_auth_inputs,
-            visibility::AppMetrics,
-            world::ClientWorld,
-        },
+        runtime::{network::session::NetworkControlEvent, telemetry::send_player_auth_inputs},
         session::{SessionController, drive_session, recover_session_failure},
     },
     client_interaction::movement::{LocalPhysicsController, MovementTicker},
@@ -41,6 +35,7 @@ use {
     client_session::NetworkFailureOrigin,
     client_state::{ClientFrameSet, SemanticInputSnapshot},
     gameplay::movement::{MovementSource, PhysicsMovementSample, ProcessedMovementState},
+    session_world::{ClientWorld, FatalError, record_fatal_error, visibility::AppMetrics},
 };
 use {
     client_shell::menu::MenuRuntime,

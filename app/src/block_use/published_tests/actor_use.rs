@@ -27,7 +27,7 @@ fn spawn_kind(world: &mut World, z: f32, kind: protocol::ActorKind) {
 /// Commits new actor geometry without changing the already retained frame observation.
 pub(super) fn spawn_without_pick(world: &mut World, z: f32, kind: protocol::ActorKind) {
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
         let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
@@ -254,7 +254,7 @@ fn throw_at_entity_in_session(
         };
         let live = protocol::ItemRegistryEvent { entries: [].into() };
         {
-            let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+            let mut client = world.resource_mut::<session_world::ClientWorld>();
             let stream = client.stream_mut().unwrap();
             assert!(stream.seed_item_registry(startup.clone()));
             let sequence = stream.committed_sequence() + 1;
@@ -437,7 +437,7 @@ fn native_startup_then_empty_live_registry_still_throws_after_actor_interact() {
 /// Removes the fixture chest so the eye ray reaches actors beyond it.
 pub(super) fn clear_line(world: &mut World) {
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
         let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
@@ -449,7 +449,7 @@ pub(super) fn clear_line(world: &mut World) {
 
 /// The fixture actor's intercept and its distance from the eye along the full mouse pick ray.
 pub(super) fn ray_hit(world: &World) -> ([f32; 3], f64) {
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
+    let client = world.resource::<session_world::ClientWorld>();
     let authority = client.stream().unwrap().authority();
     let hit = gameplay::melee::pick_actor(
         authority.remote_actors(),
@@ -511,7 +511,7 @@ fn a_retained_actor_hit_keeps_the_strict_radius_adjusted_reach_cap() {
 
 /// Commits the removal of the fixture actor.
 pub(super) fn remove(world: &mut World) {
-    let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
     let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream

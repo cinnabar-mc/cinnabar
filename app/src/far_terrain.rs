@@ -30,7 +30,8 @@ use render_scene::{
     shaderpack::{ShaderPackFarTerrain, ShaderPackStatus},
 };
 
-use crate::{runtime::world::ClientWorld, session::SessionController};
+use crate::session::SessionController;
+use session_world::ClientWorld;
 
 #[cfg(test)]
 #[path = "far_terrain/publication_tests.rs"]

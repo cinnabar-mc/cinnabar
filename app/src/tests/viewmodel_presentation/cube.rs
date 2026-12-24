@@ -84,11 +84,12 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
     use std::sync::Arc;
     use ui_engine::test_support::fixture_font;
     use {
-        crate::{presentation::viewmodel::ViewmodelPublish, runtime::world::ClientWorld},
+        crate::presentation::viewmodel::ViewmodelPublish,
         client_presentation::{
             camera::FlyCamera,
             presentation::viewmodel::{HandAdapter, HandFallback},
         },
+        session_world::ClientWorld,
     };
     let (pack, _geometry, _) = hand_fixture();
     // Match the decoded carrier's unsupported player-controller route: retain
@@ -237,7 +238,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
     app.insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
         .insert_resource(world)
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(movement)
         .insert_resource(visibility)
         .init_resource::<HandAdapter>()
@@ -331,7 +332,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
         .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
         .init_resource::<crate::runtime::movement_evidence::MovementEvidenceEmitter>()
-        .init_resource::<crate::runtime::world::WorldStreamFramePoll>()
+        .init_resource::<session_world::WorldStreamFramePoll>()
         .init_resource::<client_presentation::server_camera::ServerCameraInstructions>()
         .add_message::<client_audio::audio_ingress::SequencedAudioEvent>();
     let controls = [
@@ -430,7 +431,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         assert_cube_scene(&app, true);
         assert!(
             app.world()
-                .resource::<crate::runtime::shutdown::FatalError>()
+                .resource::<session_world::FatalError>()
                 .0
                 .is_none()
         );

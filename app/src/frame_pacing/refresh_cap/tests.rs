@@ -64,9 +64,7 @@ fn the_menu_keeps_a_detection_until_vsync_turns_on() {
     app.update();
     assert!(published(&app));
 
-    app.insert_resource(crate::runtime::shutdown::FatalError(Some(
-        "disconnected".into(),
-    )));
+    app.insert_resource(session_world::FatalError(Some("disconnected".into())));
     app.update();
     assert_eq!(
         app.world().resource::<FramePacing>().rate,

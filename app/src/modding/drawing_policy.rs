@@ -4,7 +4,7 @@ use client_extensions::modding::{drawing_policy::session_permissions, multi::Mod
 use mod_api::drawing::DrawingSession;
 
 /// A connection may remain live while a dimension transfer has no usable world.
-pub(super) fn world_active(world: Option<&crate::runtime::world::ClientWorld>) -> bool {
+pub(super) fn world_active(world: Option<&session_world::ClientWorld>) -> bool {
     world.is_some_and(|world| world.session.is_some() && !world.dimension_transfer_active())
 }
 

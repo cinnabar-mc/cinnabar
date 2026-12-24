@@ -55,26 +55,38 @@ impl FormEngine {
         frame: &mut PaintFrame<'_>,
         draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
     ) -> Result<Option<EngineFrame>, PaintError> {
-        let textures = self.art();
-        let required = reusable(&art).then_some(&mut retained.required);
-        let Some(render) = prepare_with(textures, frame, art, draw, required) else {
-            retained.forget();
-            return Ok(None);
-        };
-        let render = render.borrow();
-        if reuse
-            && reusable(&art)
-            && let Some(painted) = retained.replay(textures, frame, art, render)
-        {
-            return Ok(Some(painted));
-        }
-        retained.paints += 1;
-        if !reusable(&art) {
-            retained.forget();
-            return paint(textures, frame, art, render, None);
-        }
-        paint(textures, frame, art, render, Some(retained))
+        draw_reusing(self.art(), retained, reuse, art, frame, draw)
     }
+}
+
+/// [`FormEngine::draw_retained`] over borrowed `textures`, for a caller that also borrows the
+/// engine's layout caches.
+pub(super) fn draw_reusing<R: Borrow<FormRender>>(
+    textures: Art<'_>,
+    retained: &mut RetainedPaint,
+    reuse: bool,
+    art: ScreenArt<'_>,
+    frame: &mut PaintFrame<'_>,
+    draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
+) -> Result<Option<EngineFrame>, PaintError> {
+    let required = reusable(&art).then_some(&mut retained.required);
+    let Some(render) = prepare_with(textures, frame, art, draw, required) else {
+        retained.forget();
+        return Ok(None);
+    };
+    let render = render.borrow();
+    if reuse
+        && reusable(&art)
+        && let Some(painted) = retained.replay(textures, frame, art, render)
+    {
+        return Ok(Some(painted));
+    }
+    retained.paints += 1;
+    if !reusable(&art) {
+        retained.forget();
+        return paint(textures, frame, art, render, None);
+    }
+    paint(textures, frame, art, render, Some(retained))
 }
 
 /// Measures a screen and requests all textures its laid-out nodes and renderers use. A retained

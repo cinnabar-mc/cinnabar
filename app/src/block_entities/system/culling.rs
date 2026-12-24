@@ -8,7 +8,7 @@ use render_model::{
 use world::SubChunkKey;
 
 use super::super::describe::Template;
-use crate::runtime::visibility::CaveVisibilityCache;
+use session_world::visibility::CaveVisibilityCache;
 
 /// One frame's block-entity preparation work.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

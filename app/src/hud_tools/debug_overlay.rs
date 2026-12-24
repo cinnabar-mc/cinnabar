@@ -33,7 +33,6 @@ use render_scene::{
 use client_shell::{physical_input::keyboard_usage, ui_resources::UiPresentationResource};
 use client_ui::ui_runtime::presentation::DebugLines;
 use {
-    crate::runtime::{shutdown::FatalError, visibility::CaveVisibilityCache, world::ClientWorld},
     client_interaction::movement::{
         LocalPhysicsController, MovementTicker, PhysicsCollisionRegistries,
     },
@@ -42,6 +41,7 @@ use {
         local_player::{LocalPlayerFrameCarrier, LocalViewPose},
     },
     client_state::{ClientFrameSet, PlayerRuntime},
+    session_world::{ClientWorld, FatalError, visibility::CaveVisibilityCache},
 };
 
 /// Publish frame statistics once per second, independently of render frequency.
@@ -235,7 +235,7 @@ pub(super) fn top_gpu_passes(
     passes: impl Iterator<Item = (RuntimeStage, Duration)>,
 ) -> [Option<(RuntimeStage, Duration)>; 3] {
     let mut top = [None; 3];
-    for (stage, elapsed) in passes.filter(|(stage, _)| *stage != RuntimeStage::GpuFrame) {
+    for (stage, elapsed) in passes.filter(|(stage, _)| stage.is_gpu_pass()) {
         if let Some(index) = top
             .iter()
             .position(|kept: &Option<(RuntimeStage, Duration)>| {

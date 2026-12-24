@@ -6,24 +6,32 @@ use pack_runtime::DiggerFilters;
 use std::sync::Arc;
 
 /// One bounded preparation, owned by the session that received the registry.
-pub(crate) struct PendingRegistry {
+pub struct PendingRegistry {
     event: Option<SequencedWorldEvent>,
     result: Receiver<Arc<DiggerFilters>>,
     ready: Option<Arc<DiggerFilters>>,
 }
 
 impl PendingRegistry {
-    /// Starts compilation without copying the registry or compiling on the frame thread.
-    pub(super) fn start(event: SequencedWorldEvent, previous: Arc<DiggerFilters>) -> Self {
-        Self::prepare(event, move |registry| {
-            Arc::new(previous.replaced(registry.entries.iter()))
-        })
+    /// Starts compilation without copying the registry. `spawn` hands the work to the platform's
+    /// workers and must not run it on the frame.
+    pub fn start(
+        event: SequencedWorldEvent,
+        previous: Arc<DiggerFilters>,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>),
+    ) -> Self {
+        Self::prepare(
+            event,
+            move |registry| Arc::new(previous.replaced(registry.entries.iter())),
+            spawn,
+        )
     }
 
-    /// Runs the registry compiler off the frame and retains its exact FIFO identity.
+    /// Hands the registry compiler to `spawn` and retains the event's exact FIFO identity.
     fn prepare(
         event: SequencedWorldEvent,
         compile: impl FnOnce(&protocol::ItemRegistryEvent) -> Arc<DiggerFilters> + Send + 'static,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>),
     ) -> Self {
         let protocol::WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(registry)) =
             &event.event
@@ -32,13 +40,9 @@ impl PendingRegistry {
         };
         let registry = registry.clone();
         let (sender, result) = crossbeam_channel::bounded(1);
-        let work = move || {
+        spawn(Box::new(move || {
             let _ = sender.send(compile(&registry));
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        std::thread::spawn(work);
-        #[cfg(target_arch = "wasm32")]
-        client_runtime::pack_jobs::item_registry(work);
+        }));
         Self {
             event: Some(event),
             result,
@@ -48,7 +52,7 @@ impl PendingRegistry {
 
     /// Returns a complete registry and filter pair once its ingress lane admits it.
     /// Neither compiler completion nor admission ever waits on the frame thread.
-    pub(super) fn poll(
+    pub fn poll(
         &mut self,
         admits: impl FnOnce(&SequencedWorldEvent) -> bool,
     ) -> Result<Option<(SequencedWorldEvent, Arc<DiggerFilters>)>, &'static str> {
@@ -91,18 +95,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn registry_compiler_runs_on_a_worker() {
-        let (compiled, thread) = crossbeam_channel::bounded(1);
-        let mut pending = PendingRegistry::prepare(event(), move |_| {
-            compiled.send(std::thread::current().id()).unwrap();
-            Arc::default()
-        });
-        let worker = thread.recv_timeout(test_time::DEFAULT_TIMEOUT).unwrap();
-        assert_ne!(worker, std::thread::current().id());
-        test_time::eventually("registry compiler finished", || {
-            pending.poll(|_| true).unwrap().is_some()
-        });
+    fn spawn(work: Box<dyn FnOnce() + Send>) {
+        std::thread::spawn(work);
     }
 
     #[test]
@@ -112,11 +106,12 @@ mod tests {
         let (release, wait) = crossbeam_channel::bounded(1);
         let expected = Arc::new(DiggerFilters::default());
         let prepared = Arc::clone(&expected);
-        let mut pending = PendingRegistry::prepare(event(), move |_| {
+        let compile = move |_: &protocol::ItemRegistryEvent| {
             started.send(std::thread::current().id()).unwrap();
             wait.recv().unwrap();
             prepared
-        });
+        };
+        let mut pending = PendingRegistry::prepare(event(), compile, spawn);
         let worker = running.recv_timeout(test_time::DEFAULT_TIMEOUT).unwrap();
         assert_ne!(worker, frame);
         assert!(pending.poll(|_| true).unwrap().is_none());
@@ -134,7 +129,7 @@ mod tests {
 
     #[test]
     fn completed_registry_waits_for_ingress_capacity() {
-        let mut pending = PendingRegistry::start(event(), Arc::default());
+        let mut pending = PendingRegistry::start(event(), Arc::default(), spawn);
         test_time::eventually("registry ready behind full ingress", || {
             assert!(pending.poll(|_| false).unwrap().is_none());
             pending.ready.is_some()
@@ -149,72 +144,15 @@ mod tests {
         let (release, wait) = crossbeam_channel::bounded(1);
         let filters = Arc::new(DiggerFilters::default());
         let weak = Arc::downgrade(&filters);
-        let pending = PendingRegistry::prepare(event(), move |_| {
+        let compile = move |_: &protocol::ItemRegistryEvent| {
             wait.recv().unwrap();
             filters
-        });
+        };
+        let pending = PendingRegistry::prepare(event(), compile, spawn);
         drop(pending);
         release.send(()).unwrap();
         test_time::eventually("abandoned digger filters released", || {
             weak.upgrade().is_none()
         });
-    }
-
-    #[test]
-    fn session_retirement_discards_pending_registry_preparation() {
-        use crate::{
-            game_session::{EndCause, SessionWorld},
-            runtime::world::ClientWorld,
-        };
-        use bevy::prelude::*;
-
-        let (release, wait) = crossbeam_channel::bounded(1);
-        let mut client_world =
-            ClientWorld::with_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
-                dimension: 0,
-                local_player_runtime_id: 1,
-                local_player_unique_id: 1,
-                player_position: [0.0; 3],
-                world_spawn_position: [0; 3],
-                air_network_id: 0,
-                block_network_ids_are_hashes: false,
-            }));
-        client_world.session_mut().pending_digger_registry =
-            Some(PendingRegistry::prepare(event(), move |_| {
-                let _ = wait.recv();
-                Arc::default()
-            }));
-        let mut app = App::new();
-        app.insert_resource(client_world)
-            .init_resource::<client_runtime::pack_admission::ResourcePackAdmissionState>()
-            .insert_resource(client_shell::ui_resources::UiRuntimeResource(
-                client_ui::ui_runtime::UiRuntime::new(7),
-            ))
-            .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
-                7,
-            )))
-            .init_resource::<crate::runtime::shutdown::FatalError>()
-            .init_resource::<client_interaction::movement::MovementTicker>()
-            .init_resource::<client_interaction::movement::LocalPhysicsController>()
-            .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
-            .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
-            .add_systems(Update, |mut session: SessionWorld| {
-                session.end(&EndCause::Replaced, 8)
-            });
-        app.update();
-        release.send(()).unwrap();
-        assert!(app.world().resource::<ClientWorld>().session.is_none());
-        assert_eq!(
-            app.world()
-                .resource::<client_shell::ui_resources::UiRuntimeResource>()
-                .session_id(),
-            8
-        );
-        assert!(
-            app.world()
-                .resource::<crate::runtime::shutdown::FatalError>()
-                .0
-                .is_none()
-        );
     }
 }
