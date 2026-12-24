@@ -56,6 +56,22 @@ impl SettingsOptions {
         self.detected_hardware.clone_from(detected_hardware);
     }
 
+    /// Readies checked preferences to replace `current`, this install's stored ones, or explains why
+    /// the result could not be saved. Installing updates on quit stays this install's choice, because
+    /// a file must not grant it.
+    pub fn prepare_import(&mut self, current: &Self) -> Result<(), TransferError> {
+        self.adopt_runtime_state(current);
+        let install_on_quit = current
+            .option_preference(SettingId::InstallUpdatesOnQuit.index())
+            .expect("registered option");
+        self.restore_option_preference(install_on_quit);
+        // Pins are saved apart from the profile and do not count towards its size.
+        let mut profile = self.clone();
+        profile.favorites = Default::default();
+        profile_bytes(&profile).map_err(|_| TransferError::TooLarge)?;
+        Ok(())
+    }
+
     /// Serializes the preferences another install can use, leaving out navigation pins.
     pub fn encode_transfer(&self) -> serde_json::Result<Value> {
         let mut value = serde_json::to_value(self)?;
@@ -66,19 +82,24 @@ impl SettingsOptions {
     }
 
     /// Validates transferred preferences, rejecting whatever a stored profile would replace with
-    /// defaults. Single option values are still clamped or skipped as in a stored profile.
+    /// defaults. Single option values are still clamped or skipped as in a stored profile. Only the
+    /// option values and, in the current format, the key bindings must be present; another missing
+    /// field takes its default, because an earlier build of the same format may not have written it.
     pub fn decode_transfer(value: &Value) -> Result<Self, TransferError> {
         let mut fields = value.as_object().ok_or(TransferError::Malformed)?.clone();
         fields.remove(FAVORITES_FIELD);
         if !fields.get("values").is_some_and(Value::is_object) {
             return Err(TransferError::Malformed);
         }
-        if fields
-            .get("schema")
-            .and_then(Value::as_u64)
-            .is_some_and(|schema| schema > u64::from(SETTINGS_SCHEMA))
-        {
-            return Err(TransferError::Newer);
+        let current = u64::from(SETTINGS_SCHEMA);
+        match fields.get("schema").and_then(Value::as_u64) {
+            Some(schema) if schema > current => return Err(TransferError::Newer),
+            Some(schema)
+                if schema == current && !fields.get("keys").is_some_and(Value::is_object) =>
+            {
+                return Err(TransferError::Malformed);
+            }
+            _ => {}
         }
         let value = Value::Object(fields);
         let raw = Self::deserialize(&value).map_err(|_| TransferError::Malformed)?;
@@ -99,6 +120,7 @@ mod tests {
     use super::*;
     use crate::menu::settings_options::{
         BindingId, SETTINGS_OPTIONS, control_bindings::UNBOUND_CONTROL,
+        persistence::MAX_SETTINGS_BYTES,
     };
     use serde_json::json;
 
@@ -158,6 +180,7 @@ mod tests {
             json!({ "values": { "gamma": "bright" } }),
             json!({ "values": {}, "schema": "3" }),
             json!({ "values": {}, "keys": 4 }),
+            json!({ "values": {}, "schema": SETTINGS_SCHEMA }),
         ] {
             assert_eq!(
                 SettingsOptions::decode_transfer(&value),
@@ -193,6 +216,47 @@ mod tests {
             SettingsOptions::decode_transfer(&options.encode_transfer().unwrap()),
             Err(TransferError::TooLarge)
         );
+    }
+
+    #[test]
+    fn an_import_that_outgrows_the_save_limit_with_local_state_is_rejected() {
+        let limit = MAX_SETTINGS_BYTES as usize;
+        let mut imported = SettingsOptions::default();
+        imported.toggle_catalog_pin("x");
+        let size = serde_json::to_vec(&imported).unwrap().len();
+        let mut imported = SettingsOptions::default();
+        imported.toggle_catalog_pin(&"x".repeat(limit - size + 1));
+        assert_eq!(serde_json::to_vec(&imported).unwrap().len(), limit);
+        let checked =
+            SettingsOptions::decode_transfer(&imported.encode_transfer().unwrap()).unwrap();
+
+        let mut current = SettingsOptions::default();
+        current.toggle_favorite(SettingId::Gamma);
+        assert_eq!(checked.clone().prepare_import(&current), Ok(()));
+        current.graphics_api_revision = 10;
+        assert_eq!(
+            checked.clone().prepare_import(&current),
+            Err(TransferError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn a_file_cannot_change_whether_updates_install_on_quit() {
+        let option = SettingId::InstallUpdatesOnQuit;
+        for (local, foreign) in [(None, 1), (Some(0), 1), (Some(1), 0)] {
+            let mut current = SettingsOptions::default();
+            if let Some(local) = local {
+                current.values.insert(option.name().into(), local);
+            }
+            let mut imported = customized();
+            imported.values.insert(option.name().into(), foreign);
+            imported.prepare_import(&current).unwrap();
+            assert_eq!(
+                imported.option_preference(option.index()),
+                current.option_preference(option.index())
+            );
+            assert_eq!(imported.value(SettingId::Gamma), 70);
+        }
     }
 
     #[test]

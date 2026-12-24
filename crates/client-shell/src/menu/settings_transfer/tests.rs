@@ -56,8 +56,8 @@ fn export(menu: &mut MenuRuntime) -> PathBuf {
     let file = std::fs::read_dir(&directory)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .find(|path| message.contains(path.file_name().unwrap().to_str().unwrap()))
-        .expect("the notice names the exported file");
+        .find(|path| message.contains(path.to_str().unwrap()))
+        .expect("the notice locates the exported file");
     menu.activate(MenuAction::DismissDialog);
     file
 }
@@ -237,6 +237,38 @@ fn a_result_waits_for_an_open_dialog_and_is_dropped_after_leaving_settings() {
         finish(&mut menu);
         assert_eq!(menu.nav.dialog, None);
         assert!(menu.preferences.transfer.checked.is_none());
+    }
+}
+
+#[test]
+fn returning_to_settings_does_not_revive_an_import_left_pending() {
+    let file = other_install();
+    type Leave = fn(&mut MenuRuntime);
+    let leaves: [Leave; 2] = [
+        |menu| {
+            menu.enter(MenuScreen::Home);
+            menu.enter(MenuScreen::Settings);
+        },
+        |menu| {
+            menu.show_world();
+            menu.open_pause();
+            menu.activate(MenuAction::PauseSettings);
+        },
+    ];
+    for leave_and_return in leaves {
+        for answer in [Ok(Some(file.clone())), Err("No picker.".to_owned())] {
+            let (mut menu, fixture) = fixture();
+            menu.activate(IMPORT);
+            leave_and_return(&mut menu);
+            assert_eq!(menu.scene(), Some(MenuScreen::Settings));
+            fixture.picks.send(answer).unwrap();
+            finish(&mut menu);
+            assert_eq!(menu.nav.dialog, None);
+            assert!(menu.preferences.transfer.checked.is_none());
+
+            import(&mut menu, &fixture, &file);
+            assert_eq!(menu.nav.dialog, Some(MenuDialog::SettingsImport));
+        }
     }
 }
 

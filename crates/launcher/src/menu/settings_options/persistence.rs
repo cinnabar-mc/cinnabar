@@ -15,7 +15,7 @@ use std::{
 
 use super::{ANIMATIONS_OPTION, SETTINGS_OPTIONS, SettingsOptions};
 
-const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
+pub(super) const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 pub const SETTINGS_FILE: &str = "settings.json";
 /// Version written with the current settings format.
 pub const SETTINGS_SCHEMA: u32 = 3;

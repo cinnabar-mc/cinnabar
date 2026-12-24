@@ -18,9 +18,16 @@ use std::sync::Arc;
 pub(super) struct SettingsTransfer {
     worker: Transfer,
     checked: Option<Checked>,
+    /// The player left Settings while the running operation was pending.
+    abandoned: bool,
 }
 
 impl SettingsTransfer {
+    /// Keeps a pending import from asking anything once its visit to Settings has ended.
+    pub(super) fn abandon(&mut self) {
+        self.abandoned = self.worker.busy();
+    }
+
     /// Presents the running operation and the file awaiting an answer.
     pub(super) fn view(&self) -> SettingsTransferView {
         SettingsTransferView {
@@ -55,8 +62,17 @@ impl MenuRuntime {
                 if self.settings_import_open()
                     && let Some(checked) = self.preferences.transfer.checked.take()
                 {
-                    self.replace_preferences(checked.profile.settings, checked.profile.video);
-                    self.show_notice("Settings imported.");
+                    let Profile {
+                        mut settings,
+                        video,
+                    } = checked.profile;
+                    match settings.prepare_import(&self.persistent_settings()) {
+                        Ok(()) => {
+                            self.replace_preferences(settings, video);
+                            self.show_notice("Settings imported.");
+                        }
+                        Err(error) => self.show_notice(&error.to_string()),
+                    }
                 }
                 return;
             }
@@ -89,7 +105,9 @@ impl MenuRuntime {
         let Some(outcome) = self.preferences.transfer.worker.poll() else {
             return;
         };
-        if !in_settings {
+        let abandoned = std::mem::take(&mut self.preferences.transfer.abandoned)
+            && matches!(outcome, Outcome::Checked(_));
+        if !in_settings || abandoned {
             if let Outcome::Exported(Err(error)) | Outcome::Checked(Err(error)) = outcome {
                 bevy::log::warn!("settings file operation failed after leaving Settings: {error}");
             }
@@ -97,7 +115,9 @@ impl MenuRuntime {
         }
         match outcome {
             Outcome::Exported(Ok(name)) => {
-                self.show_notice(&format!("Settings exported to {name}."));
+                // The full path, because the file manager may not have opened.
+                let path = self.layout.settings_exports_dir().join(name);
+                self.show_notice(&format!("Settings exported to {}.", path.display()));
             }
             Outcome::Checked(Ok(Some(checked))) => {
                 self.preferences.transfer.checked = Some(checked);
