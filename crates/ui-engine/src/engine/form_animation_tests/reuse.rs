@@ -139,3 +139,119 @@ fn a_form_is_reused_through_a_wait_and_painted_through_its_fade() {
     assert_eq!(draw(&mut form, &view, 9.0).1, last);
     assert_eq!(form.form_paints(), 6);
 }
+
+/// Repeats the last paint for two frames that are not built.
+fn repeat_twice(form: &FormEngine) {
+    for now in [2.0, 3.0] {
+        assert!(form.repeat_form(now), "a settled form repeats at {now}");
+        form.animator().end_frame();
+    }
+}
+
+/// The view with `frame`'s first input target hovered.
+fn hovering(frame: &EngineFrame) -> ViewState {
+    ViewState {
+        hovered: Some(frame.hits[0].key.clone()),
+        ..ViewState::default()
+    }
+}
+
+/// No paint samples a panel that draws nothing, so only its layout says the form still moves.
+#[test]
+fn a_form_paints_while_an_empty_panel_moves_and_a_hover_does_not_replay_it() {
+    for (property, animation) in [
+        (
+            "offset",
+            json!({"anim_type":"offset","from":[0,40],"to":[0,10],"duration":1}),
+        ),
+        (
+            "size",
+            json!({"anim_type":"size","from":[40,10],"to":[40,30],"duration":1}),
+        ),
+    ] {
+        let fill = |color: [i32; 3]| json!({"type":"image","color":color});
+        let mut page = json!({
+            "type":"panel","size":[40,20],"anchor_from":"top_left","anchor_to":"top_left",
+            "controls":[{"press":{
+                "type":"button","default_control":"idle","hover_control":"over",
+                "controls":[{"idle":fill([1,0,0])},{"over":fill([0,1,0])}]
+            }}]
+        });
+        page[property] = json!("@fixture.enter");
+        let mut form = engine(catalog(
+            json!({"type":"panel","size":[200,100],"controls":[{"page":page}]}),
+            json!({"enter":animation}),
+        ));
+        let idle = ViewState::default();
+        let mut last = Vec::new();
+        for (paints, now) in (1..).zip([0.0, 0.25, 0.5, 0.75]) {
+            let nodes = draw(&mut form, &idle, now).1;
+            assert_ne!(nodes, last, "the {property} froze at {now}");
+            assert_eq!(form.form_paints(), paints);
+            assert_eq!(form.form_holds_until(), None, "{property} at {now}");
+            assert!(!form.repeat_form(now), "{property} at {now}");
+            last = nodes;
+        }
+        let (settled, nodes) = draw(&mut form, &idle, 1.0);
+        assert_ne!(nodes, last, "the {property} reaches its end");
+        assert_eq!(form.form_holds_until(), Some(f64::INFINITY));
+        repeat_twice(&form);
+        assert_eq!(form.form_paints(), 5);
+
+        let (hovered, hovered_nodes) = draw(&mut form, &hovering(&settled), 4.0);
+        assert_ne!(hovered_nodes, nodes, "hover restyles");
+        assert_eq!(
+            hovered.hits[0].rect, settled.hits[0].rect,
+            "hover replayed the {property}"
+        );
+        assert_eq!(form.form_holds_until(), Some(f64::INFINITY));
+        assert_eq!(draw(&mut form, &idle, 5.0).1, nodes);
+        assert_eq!(form.form_paints(), 7);
+    }
+}
+
+/// A panel whose content shows only on hover is removed without any paint meeting it.
+#[test]
+fn a_removed_form_panel_stays_removed_through_repeats_and_a_hover() {
+    let shows = |nodes: &[UiNode]| {
+        nodes.iter().any(|node| {
+            matches!(
+                node.visual(),
+                UiVisual::Solid {
+                    color: [0, 0, 255, 255],
+                    ..
+                }
+            )
+        })
+    };
+    for hover_only in [false, true] {
+        let mut root = json!({"type":"button","size":[200,100],"controls":[
+            {"notice":{"type":"panel","size":[40,20],"offset":"@fixture.leave","controls":[
+                {"content":{"type":"image","color":[0,0,1]}}
+            ]}}
+        ]});
+        if hover_only {
+            root["hover_control"] = json!("content");
+        }
+        let mut form = engine(catalog(
+            root,
+            json!({"leave":{"anim_type":"offset","from":[0,0],"to":[20,0],"duration":1,
+                "destroy_at_end":"notice"}}),
+        ));
+        let idle = ViewState::default();
+        let hovered = hovering(&draw(&mut form, &idle, 0.0).0);
+        for (view, now, shown) in [(&hovered, 0.25, true), (&idle, 0.5, !hover_only)] {
+            assert_eq!(shows(&draw(&mut form, view, now).1), shown, "at {now}");
+            assert_eq!(form.form_holds_until(), None, "still leaving at {now}");
+        }
+        assert!(!shows(&draw(&mut form, &idle, 1.0).1), "removed at its end");
+        assert_eq!(form.form_holds_until(), Some(f64::INFINITY));
+        repeat_twice(&form);
+        for (view, now) in [(&hovered, 4.0), (&idle, 5.0)] {
+            let nodes = draw(&mut form, view, now).1;
+            assert!(!shows(&nodes), "revived at {now}, hover only {hover_only}");
+            assert_eq!(form.form_holds_until(), Some(f64::INFINITY));
+        }
+        assert_eq!(form.animator().take_events().len(), 1, "removed once");
+    }
+}
