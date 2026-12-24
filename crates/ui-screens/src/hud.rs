@@ -30,6 +30,7 @@ mod crisp_tests;
 mod effects;
 #[cfg(test)]
 mod image_tests;
+pub mod pack_cursor;
 #[cfg(test)]
 mod placement_tests;
 pub mod prepared;
@@ -110,6 +111,7 @@ pub fn register(registry: &mut ScreenRegistry) {
 
 /// Installs the original HUD artwork below server layers.
 fn install_java_hud(catalog: &mut Catalog) {
+    registry.tree_hook(pack_cursor::drop_fixed);
     catalog.apply_pack(JAVA_HUD_PACK.iter().map(|(path, _, bytes)| (*path, *bytes)));
 }
 

@@ -528,7 +528,9 @@ fn crosshair(canvas: &mut Canvas<'_>, sprite: SheetSprite, dest: [f32; 4], blend
     let (sprite, gui_side) = standalone
         .or_else(|| {
             let (page, [x, y, width, height]) = canvas.textures().sprite(role.source_path())?;
-            let [crop_x, crop_y, crop_width, crop_height] = role.source_crop()?;
+            // A pack's sheet keeps the crosshair in a whole 16-pixel cell.
+            let [crop_x, crop_y, ..] = role.source_crop()?;
+            let cell = CROSSHAIR_SIDE as u32;
             let [native_width, native_height] = assets::HUD_ICONS_SHEET_SIZE;
             let scale_x = width / native_width as f32;
             let scale_y = height / native_height as f32;
@@ -538,12 +540,12 @@ fn crosshair(canvas: &mut Canvas<'_>, sprite: SheetSprite, dest: [f32; 4], blend
                     uv: [
                         x + crop_x as f32 * scale_x,
                         y + crop_y as f32 * scale_y,
-                        x + (crop_x + crop_width) as f32 * scale_x,
-                        y + (crop_y + crop_height) as f32 * scale_y,
+                        x + (crop_x + cell) as f32 * scale_x,
+                        y + (crop_y + cell) as f32 * scale_y,
                     ]
                     .map(|value| value.round() as u16),
                 },
-                role.expected_size()[0] as f32,
+                CROSSHAIR_SIDE,
             ))
         })
         .unwrap_or((sprite, role.expected_size()[0] as f32));

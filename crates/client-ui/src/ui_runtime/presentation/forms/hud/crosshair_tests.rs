@@ -161,12 +161,9 @@ fn resource_pack_icons_sheet_replaces_the_crosshair() {
             3 + placed.expect("the sheet is resident").page,
             "pack icons sheet replaces the carrier crop"
         );
-        let [_, _, width, height] = role.source_crop().unwrap();
-        assert_eq!(
-            [uv[2] - uv[0], uv[3] - uv[1]],
-            [(width * scale) as u16, (height * scale) as u16]
-        );
-        assert_eq!(node.bounds().width(), width as f32 * px);
+        let cell = CROSSHAIR_SIDE as u16 * scale as u16;
+        assert_eq!([uv[2] - uv[0], uv[3] - uv[1]], [cell; 2]);
+        assert_eq!(node.bounds().width(), CROSSHAIR_SIDE * px);
         let (normal, _) = draw(&engine, true, ui::UiBlendMode::Alpha);
         assert!(normal.iter().any(|node| matches!(node.visual(),
             UiVisual::RgbCoverageSprite { texture_page: page, uv: region, .. }

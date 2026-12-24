@@ -204,3 +204,77 @@ fn legacy_hud_cursor_does_not_invert_the_crosshair_twice() {
         );
     }
 }
+
+/// Whether the crosshair is on screen after each server title, with a pack cursor in the HUD
+/// that shows unless the title holds `pack.show`.
+fn crosshair_after_titles(titles: &[&str]) -> Option<Vec<bool>> {
+    let mut presentation = engine_presentation()?;
+    let mut player = player_state::PlayerState::new(1);
+    player
+        .facts
+        .publish_player_game_mode(PlayerGameMode::Survival);
+    presentation.hud_frame_mut().first_person = true;
+    let mut runtime = UiRuntime::new(1);
+    let overlay = serde_json::json!({
+        "namespace": "hud",
+        "pack_cursor": {
+            "type": "panel", "size": [16, 16],
+            "bindings": [
+                {"binding_type": "global", "binding_name": "#hud_title_text_string",
+                    "binding_name_override": "#text"},
+                {"binding_type": "view",
+                    "source_property_name": "((#text - 'pack.show') = #text)",
+                    "target_property_name": "#visible"},
+                {"binding_type": "view", "source_property_name": "(#undefined and not #text)",
+                    "target_property_name": "#visible"}
+            ],
+            "controls": [{"cursor": {
+                "type": "custom", "renderer": "cursor_renderer", "size": [16, 16]
+            }}]
+        },
+        "root_panel": {"modifications": [{
+            "array_name": "controls", "operation": "insert_front",
+            "value": [{"pack_cursor@hud.pack_cursor": {}}]
+        }]}
+    });
+    runtime.set_server_ui(Some(Arc::new(super::super::super::forms::ServerUiPack {
+        ui_layers: vec![vec![(
+            "ui/hud_screen.json".into(),
+            overlay.to_string().into_bytes(),
+        )]],
+        ..Default::default()
+    })));
+    let shown = titles
+        .iter()
+        .zip(1..)
+        .map(|(title, sequence)| {
+            match *title {
+                "clear" => runtime.session.hud.clear_titles(),
+                title => runtime.session.hud.set_title(Arc::from(title), sequence, 0),
+            }
+            build(&player, &mut presentation, &runtime, 0);
+            presentation
+                .publication
+                .last_frame
+                .as_ref()
+                .unwrap()
+                .nodes
+                .iter()
+                .any(|node| matches!(node.visual(), ui::UiVisual::InvertedSprite { .. }))
+        })
+        .collect();
+    Some(shown)
+}
+
+#[test]
+fn a_pack_cursor_switched_by_the_title_hides_the_crosshair() {
+    let Some(shown) =
+        crosshair_after_titles(&["pack.show", "pack.hide", "clear", "pack.show", "clear"])
+    else {
+        eprintln!(
+            "skipping a_pack_cursor_switched_by_the_title_hides_the_crosshair: missing local carriers (make assets)"
+        );
+        return;
+    };
+    assert_eq!(shown, [true, false, false, true, true]);
+}
