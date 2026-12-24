@@ -162,6 +162,10 @@ impl Emitter {
                     0.0
                 }
         });
+        let mut actor_attachment = request.actor_attachment.clone();
+        if let Some(attachment) = &mut actor_attachment {
+            attachment.require(def.interner.actor_queries());
+        }
         Self {
             id,
             def,
@@ -179,7 +183,7 @@ impl Emitter {
             depth: request.depth,
             done: false,
             bound: request.bound,
-            actor_attachment: request.actor_attachment.clone(),
+            actor_attachment,
             active_time: active_time.max(0.0),
             sleep_time: sleep_time.max(0.0),
             cycle: u64::MAX,

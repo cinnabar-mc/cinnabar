@@ -1,11 +1,12 @@
 //! Dense, bounded variable slots shared by effect and controller expressions.
-use super::BUILTINS;
-use std::collections::HashMap;
+use super::{ActorQuery, BUILTINS};
+use std::collections::{BTreeSet, HashMap};
 /// Interned variable names; the builtin slots below are fixed for every effect.
 #[derive(Clone, Debug, Default)]
 pub struct Interner {
     names: Vec<Box<str>>,
     index: HashMap<Box<str>, u16>,
+    queries: BTreeSet<ActorQuery>,
 }
 
 /// Bound on interned names so a hostile definition cannot grow per-particle state.
@@ -35,6 +36,18 @@ impl Interner {
         self.names.push(boxed.clone());
         self.index.insert(boxed, slot);
         Some(slot)
+    }
+
+    /// Records a query the scripts sharing these names read from the emitter's actor.
+    pub(super) fn require(&mut self, query: &ActorQuery) {
+        if self.queries.len() < MAX_VARIABLES && !self.queries.contains(query) {
+            self.queries.insert(query.clone());
+        }
+    }
+
+    /// The actor queries the scripts sharing these names read.
+    pub fn actor_queries(&self) -> &BTreeSet<ActorQuery> {
+        &self.queries
     }
 
     /// Looks up a compiled variable without allocating a new slot.

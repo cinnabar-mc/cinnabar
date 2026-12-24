@@ -105,6 +105,13 @@ impl ParticleSystem {
         self.resolve(name).is_some()
     }
 
+    /// Queries the effect's own scripts read from the actor it plays on.
+    pub fn actor_queries(&self, name: &str) -> impl Iterator<Item = &crate::ActorQuery> {
+        self.resolve(name)
+            .into_iter()
+            .flat_map(|def| def.interner.actor_queries())
+    }
+
     #[must_use]
     pub fn effect_count(&self) -> usize {
         self.library.len()

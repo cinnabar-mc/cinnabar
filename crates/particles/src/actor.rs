@@ -194,10 +194,24 @@ pub struct ActorAttachment {
     pub runtime_id: u64,
     pub spawn_revision: u64,
     pub locator: Option<Box<str>>,
-    pub queries: Box<[Box<str>]>,
+    pub queries: Box<[crate::molang::ActorQuery]>,
     pub entered_tick: u64,
     /// Additional world offset for bound child emitter events.
     pub world_offset: [f32; 3],
+}
+
+impl ActorAttachment {
+    /// Adds the queries an effect's own scripts read to those its host already answers.
+    pub(crate) fn require(&mut self, queries: &std::collections::BTreeSet<crate::ActorQuery>) {
+        let missing: Vec<_> = queries
+            .iter()
+            .filter(|query| !self.queries.contains(query))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            self.queries = self.queries.iter().cloned().chain(missing).collect();
+        }
+    }
 }
 
 #[cfg(test)]
