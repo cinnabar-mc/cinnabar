@@ -227,7 +227,7 @@ pub(super) struct LayerDrawn {
     pub(super) complete: bool,
 }
 
-/// Draw `batches` into `pass`, each under its own scissor and page bind group.
+/// Draw `batches` into `pass` in order, sharing a draw between those of equal state.
 ///
 /// `profile` counts draws only; the caller that began `pass` counts it.
 #[allow(clippy::too_many_arguments)] // Optional diagnostics accompany the existing draw state.
@@ -253,30 +253,47 @@ pub(super) fn draw_batches<'w>(
     }
     pass.set_vertex_buffer(0, vertices.slice(..));
     pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-    for (_, batch, location) in batches {
-        let Some((scissor, ranges)) =
-            batch_commands(batch, extent, output_extent, skip, damage, viewport)
-        else {
-            continue;
-        };
-        let binding = gpu
-            .textures
-            .page_binding(batch.texture_page as usize)
-            .unwrap();
+    let draws = merged_draws(
+        batches,
+        |batch| batch_commands(batch, extent, output_extent, skip, damage, viewport),
+        |batch| gpu.models.palette_base(batch),
+    );
+    for (state, range) in draws {
+        let binding = gpu.textures.bucket_binding(state.bucket).unwrap();
         pass.set_bind_group(0, binding, &[]);
+        let scissor = state.scissor;
         pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
-        for range in ranges.into_iter().flatten() {
-            if let Some((profile, stage)) = profile {
-                profile.record_draw(stage, range.end - range.start);
-            }
-            if !range.is_empty() {
-                let instance = gpu.models.instance(batch, location.layer);
-                pass.draw_indexed(range, 0, instance..instance + 1);
-                nonempty = true;
-            }
+        if let Some((profile, stage)) = profile {
+            profile.record_draw(stage, range.end - range.start);
         }
+        pass.draw_indexed(range, 0, state.palette_base..state.palette_base + 1);
+        nonempty = true;
     }
     nonempty
+}
+
+/// The draws `batches` need after `commands` clips each and removes hidden ranges. Pages of one
+/// texture array share a draw, so text spread over several font pages costs one.
+fn merged_draws(
+    batches: &[(usize, &UiRenderBatch, render_model::UiTextureLocation)],
+    commands: impl Fn(&UiRenderBatch) -> Option<(UiScissor, [Option<Range<u32>>; 2])>,
+    palette_base: impl Fn(&UiRenderBatch) -> u32,
+) -> impl Iterator<Item = (UiDrawState, Range<u32>)> {
+    let draws = batches.iter().filter_map(move |(_, batch, location)| {
+        let (scissor, ranges) = commands(batch)?;
+        let state = UiDrawState {
+            bucket: location.bucket,
+            scissor,
+            palette_base: palette_base(batch),
+        };
+        let ranges = ranges.into_iter().flatten();
+        Some(
+            ranges
+                .filter(|range| !range.is_empty())
+                .map(move |range| (state, range)),
+        )
+    });
+    merge_draws(draws.flatten())
 }
 
 /// Whether any batch of `group` still has something to draw after clipping and range removal.

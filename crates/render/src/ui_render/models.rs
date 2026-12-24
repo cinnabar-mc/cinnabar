@@ -106,8 +106,8 @@ impl UiModels {
         Ok(fresh)
     }
 
-    /// Packs the palette base above the texture-array layer in the draw's instance index.
-    pub(super) fn instance(&self, batch: &UiRenderBatch, layer: u32) -> u32 {
-        render_model::ui_model_instance(&self.poses, batch.isolated_depth_scope, layer)
+    /// The batch's first palette bone, which its draw passes as the instance index.
+    pub(super) fn palette_base(&self, batch: &UiRenderBatch) -> u32 {
+        render_model::ui_model_palette_base(&self.poses, batch.isolated_depth_scope)
     }
 }

@@ -83,6 +83,15 @@ fn world_projection_specializes_native_test_and_write_modes_at_each_msaa_sample_
         descriptor.vertex.buffers[0].attributes[2].offset,
         std::mem::offset_of!(UiRenderVertex, color) as u64
     );
+    let layer = descriptor.vertex.buffers[0].attributes.last().unwrap();
+    assert_eq!(
+        (layer.format, layer.offset, layer.shader_location),
+        (
+            VertexFormat::Uint32,
+            std::mem::offset_of!(FontAtlasVertex, texture_layer) as u64,
+            8
+        )
+    );
     assert_eq!(
         std::mem::offset_of!(UiRenderVertex, clip_z),
         std::mem::size_of::<[f32; 2]>()

@@ -203,3 +203,92 @@ fn scaled_clipping_rejects_empty_targets_and_clamps_before_integer_mapping() {
         Some(full)
     );
 }
+
+const TEXT_CLIP: UiScissor = UiScissor::new(0, 0, 64, 64);
+
+/// A white sprite page, then three pages of one font.
+fn font_plan() -> render_model::UiTexturePlan {
+    use render_model::UiTextureFormat::{Coverage, Rgba8};
+    let font = ([1024; 2], Coverage);
+    render_model::UiTexturePlan::with_formats(&[([1; 2], Rgba8), font, font, font]).unwrap()
+}
+
+/// One quad per page in `rows`, clipped to its row's scissor.
+fn quads(rows: &[(UiScissor, &[u32])]) -> Vec<UiRenderBatch> {
+    rows.iter()
+        .flat_map(|(scissor, pages)| pages.iter().map(move |&page| (*scissor, page)))
+        .zip(0..)
+        .map(|((scissor, page), quad)| {
+            UiRenderBatch::new(page, scissor, quad * 6, 6, render_model::UI_BLEND_ALPHA)
+        })
+        .collect()
+}
+
+/// The bucket, scissor and indices of every draw `batches` become.
+fn draws(
+    batches: &[UiRenderBatch],
+    skip: Option<Range<u32>>,
+) -> Vec<(usize, UiScissor, Range<u32>)> {
+    let plan = font_plan();
+    let resolved: Vec<_> = resolved_batches(Some(1), batches, plan.locations(), plan.buckets())
+        .unwrap()
+        .collect();
+    merged_draws(
+        &resolved,
+        |batch| content_commands(batch, [64; 2], skip.as_ref(), None, None),
+        |_| 0,
+    )
+    .map(|(state, range)| (state.bucket, state.scissor, range))
+    .collect()
+}
+
+/// Letters of one word, and the rows of a chat or debug screen, alternate between font pages.
+#[test]
+fn text_spread_over_font_pages_is_one_draw() {
+    let word: &[u32] = &[1, 2, 2, 3, 1, 2];
+    let label = quads(&[(TEXT_CLIP, word)]);
+    assert_eq!(draws(&label, None), [(1, TEXT_CLIP, 0..36)]);
+    let screen = quads(&[(TEXT_CLIP, word); 40]);
+    assert_eq!(draws(&screen, None), [(1, TEXT_CLIP, 0..40 * 36)]);
+    assert_eq!(draw_count(&screen, font_plan().locations()), 1);
+}
+
+/// Another texture array, clip or hidden range between quads still separates their draws.
+#[test]
+fn draws_split_where_bindings_clips_or_indices_change() {
+    let other = UiScissor::new(8, 8, 16, 16);
+    let batches = quads(&[(TEXT_CLIP, &[0, 1, 2]), (other, &[3, 1]), (TEXT_CLIP, &[2])]);
+    assert_eq!(
+        draws(&batches, None),
+        [
+            (0, TEXT_CLIP, 0..6),
+            (1, TEXT_CLIP, 6..18),
+            (1, other, 18..30),
+            (1, TEXT_CLIP, 30..36),
+        ]
+    );
+    let word = quads(&[(TEXT_CLIP, &[1, 2, 3, 1])]);
+    assert_eq!(
+        draws(&word, Some(6..12)),
+        [(1, TEXT_CLIP, 0..6), (1, TEXT_CLIP, 12..24)]
+    );
+}
+
+/// Skinned draws index their own bones, so palettes never share one.
+#[test]
+fn draws_split_between_model_palettes() {
+    let plan = font_plan();
+    let mut batches = quads(&[(TEXT_CLIP, &[1, 2, 3])]);
+    batches[2].isolated_depth_scope = Some(9);
+    let resolved: Vec<_> = resolved_batches(Some(1), &batches, plan.locations(), plan.buckets())
+        .unwrap()
+        .collect();
+    let draws: Vec<_> = merged_draws(
+        &resolved,
+        |batch| content_commands(batch, [64; 2], None, None, None),
+        |batch| batch.isolated_depth_scope.unwrap_or(0),
+    )
+    .map(|(state, range)| (state.palette_base, range))
+    .collect();
+    assert_eq!(draws, [(0, 0..12), (9, 12..18)]);
+}

@@ -5,6 +5,7 @@ mod color_mask_tests;
 mod fixture;
 mod repeat_tests;
 mod shadow_tests;
+mod shared_draw_tests;
 
 use super::*;
 use fixture::{Raster, SIDE, buffer, target};
@@ -26,14 +27,22 @@ impl Raster {
                 .queue
                 .write_buffer(&self.models, 0, bytemuck::cast_slice(&bones));
         }
-        let resident: Vec<_> = input
+        let mut resident: Vec<_> = input
             .vertices
             .iter()
             .map(|&source| render_model::FontAtlasVertex {
                 source,
                 atlas_offset: [0.; 2],
+                texture_layer: 0,
             })
             .collect();
+        for batch in input.batches.iter() {
+            let indices =
+                batch.first_index as usize..(batch.first_index + batch.index_count) as usize;
+            for &index in &input.indices[indices] {
+                resident[index as usize].texture_layer = batch.texture_page;
+            }
+        }
         let vertices = buffer(
             &self.gpu,
             bytemuck::cast_slice(&resident),
@@ -129,31 +138,24 @@ impl Raster {
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.set_bind_group(0, &self.binding, &[]);
-            for batch in batches {
-                pass.set_pipeline(if batch.blend_mode == render_model::UI_BLEND_INVERT {
+            let palette_base = render_model::ui_model_palette_base(&input.models, mode.0);
+            let draws = batches.iter().filter_map(|batch| {
+                let rect = super::super::layer::clipped_scissor(batch.scissor, damage)?;
+                let rect = crate::render_bounds::scissor(rect, [output.width(), output.height()])?;
+                Some((
+                    (batch.blend_mode, rect),
+                    batch.first_index..batch.first_index + batch.index_count,
+                ))
+            });
+            for ((blend_mode, rect), range) in super::super::merge_draws(draws) {
+                pass.set_pipeline(if blend_mode == render_model::UI_BLEND_INVERT {
                     assert!(!needs_depth, "inverse fixture uses depth-free HUD masks");
                     &self.invert
                 } else {
                     &self.materials[usize::from(mode.1 != 0) * 2 + usize::from(mode.2 != 0)]
                 });
-                let Some(rect) = super::super::layer::clipped_scissor(batch.scissor, damage)
-                    .and_then(|rect| {
-                        crate::render_bounds::scissor(rect, [output.width(), output.height()])
-                    })
-                else {
-                    continue;
-                };
                 pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
-                let instance = render_model::ui_model_instance(
-                    &input.models,
-                    batch.isolated_depth_scope,
-                    batch.texture_page,
-                );
-                pass.draw_indexed(
-                    batch.first_index..batch.first_index + batch.index_count,
-                    0,
-                    instance..instance + 1,
-                );
+                pass.draw_indexed(range, 0, palette_base..palette_base + 1);
             }
             if needs_depth {
                 lifetime.encoded();
