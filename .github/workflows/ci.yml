@@ -135,9 +135,8 @@ jobs:
               print(f"runtime={str(not docs_only).lower()}", file=output)
           PY
 
+  # Starts beside Plan: waiting for it would queue for a second runner before any test can start.
   preflight:
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Pull requests only; full runs ignore these and check the whole workspace.
