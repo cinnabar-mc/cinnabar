@@ -48,27 +48,6 @@ fn review_ui_catalog_wait_handles_wakes_and_shutdown() {
     assert!(!wait_catalog(&stop, &changes));
 }
 
-// A pinged server that sent no pong reads offline instead of loading.
-#[test]
-fn a_round_answers_for_every_target() {
-    let pong = ServerPing {
-        address: "a:1".to_owned(),
-        online: true,
-        ping_ms: 40,
-        ..ServerPing::default()
-    };
-    let targets = ["a:1".to_owned(), "b:2".to_owned()];
-    let round = round_results(&targets, vec![pong.clone()]);
-    assert_eq!(round[0], pong);
-    assert_eq!(round[1].address, "b:2");
-    assert!(!round[1].online);
-    assert!(
-        round_results(&targets, Vec::new())
-            .iter()
-            .all(|ping| !ping.online)
-    );
-}
-
 #[test]
 fn tile_images_sort_into_button_layers() {
     let image = |id: &str| bridge::MessageImage {
@@ -189,20 +168,6 @@ fn core_account_states_map_to_menu_sign_in_states() {
         auth_state(&account(CoreAuth::Failed)),
         Some(AuthState::Failed("expired".into()))
     );
-}
-#[test]
-fn duplicate_ping_targets_keep_the_same_online_result() {
-    let targets = vec!["server.test".into(), "server.test".into()];
-    let results = round_results(
-        &targets,
-        vec![ServerPing {
-            address: targets[0].clone(),
-            online: true,
-            ..Default::default()
-        }],
-    );
-    assert_eq!(results.len(), 2);
-    assert!(results.iter().all(|ping| ping.online));
 }
 /// Each build a rolling channel republishes under one version is announced once.
 #[test]

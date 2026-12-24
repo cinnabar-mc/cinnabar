@@ -1,6 +1,7 @@
 //! Coalesced nearby player exchange on the account API, independent of slow launcher services.
 use super::*;
 use bridge::contract::{CinnabarPlayerState, CinnabarPlayerUpdates};
+use std::time::Instant;
 
 const STALE_EXCHANGE_MS: u64 = 5_000;
 
