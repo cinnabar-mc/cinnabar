@@ -102,6 +102,37 @@ fn suffixed_recipe_tags_are_not_admitted() {
     assert_eq!(catalog.crafting_recipes().count(), 0);
 }
 
+/// A cell without an item is empty whatever count the server writes beside it.
+#[test]
+fn shaped_recipes_keep_empty_cells_that_carry_a_count() {
+    for count in [0, 1, 64] {
+        let mut input = recipe(3, 3, false, &[Some("minecraft:oak_planks"); 9]);
+        input.ingredients[4] = IngredientFixture {
+            count,
+            ..IngredientFixture::empty()
+        };
+        let catalog = catalog(vec![input]);
+        let mut grid = [item("minecraft:oak_planks"); 9];
+        assert_eq!(unique_id(match_crafting_grid(&catalog, 3, &grid)), None);
+        grid[4] = None;
+        assert_eq!(
+            unique_id(match_crafting_grid(&catalog, 3, &grid)),
+            Some(1),
+            "empty cell with count {count}"
+        );
+    }
+}
+
+/// Shapeless recipes have no cells to leave empty, so one stays unsupported.
+#[test]
+fn shapeless_recipes_with_an_empty_ingredient_are_not_admitted() {
+    for count in [0, 1] {
+        let mut input = recipe(0, 0, true, &[Some("minecraft:oak_planks"), None]);
+        input.ingredients[1].count = count;
+        assert_eq!(catalog(vec![input]).crafting_recipes().count(), 0);
+    }
+}
+
 /// Encode an ingredient through the same descriptor grammar used on the wire.
 fn named(name: Option<&str>) -> IngredientFixture {
     name.map_or_else(IngredientFixture::empty, |name| {
