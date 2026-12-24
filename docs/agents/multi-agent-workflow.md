@@ -6,7 +6,7 @@ Bound concurrent Cargo builds to the machine's available CPU, memory, and disk.
 Use the build limiter your setup provides, if any, and never hold one build lock while
 waiting for another. Set `CARGO_BUILD_JOBS` explicitly when several worktrees are active. Prefer
 `cargo check -p <crate>` and avoid release builds unless the task requires performance
-measurements. Local builds do not use sccache.
+measurements.
 
 `.cargo/config.toml` gives each worktree its own Cargo `build-dir` under
 `$CARGO_HOME/build/cinnabar`, keyed by workspace path; `target` keeps only final artifacts. Never
@@ -14,6 +14,67 @@ share a `build-dir` or `CARGO_TARGET_DIR` between worktrees: workspace crates ha
 same in every checkout and freshness is mtime-based, so Cargo would reuse another
 worktree's stale crates. Remove a worktree's `target` after its work is integrated. Build test carriers into an isolated scratch directory so concurrent
 runs cannot overwrite each other's inputs. Stop only processes you started, by PID.
+
+## Compiler cache and linker
+
+`make` and `scripts/cargo-env.sh <command>` turn on sccache and a fast linker after checking that
+each one works, and otherwise leave Cargo's defaults alone. Plain `cargo` is unaffected. Never put
+`rustc-wrapper` or `linker` in the tracked `.cargo/config.toml`: it breaks every machine without
+that tool.
+
+```sh
+scripts/cargo-env.sh                          # print what this machine would use
+scripts/cargo-env.sh cargo check -p <crate>   # run one command with it
+```
+
+| Host | Setup | Linker chosen by `auto` |
+| --- | --- | --- |
+| macOS | `brew install sccache` | Apple's; `brew install lld` and `CINNABAR_LINKER=lld` to try LLD |
+| Linux x86_64 | `cargo install sccache --locked`; `mold` from the distribution, with GCC 12.1+ or Clang | mold, else the LLD bundled with Rust |
+| Linux arm64 | as above, or `lld` | mold, then LLD, else the system linker |
+| Windows | `winget install Mozilla.sccache` | MSVC's; install LLVM and set `CINNABAR_LINKER=lld` to try `lld-link` |
+
+On Windows run the script from Git Bash. In PowerShell set `$env:RUSTC_WRAPPER = "sccache"` and,
+for LLD, `$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = "lld-link"`.
+
+- `RUSTC_WRAPPER=` turns sccache off and `CINNABAR_LINKER=off` keeps the default linker. An existing
+  wrapper or `RUSTFLAGS`, or a `rustc-wrapper`, linker or rustflags in `$CARGO_HOME/config.toml`,
+  also wins.
+- `auto` never changes the linker when `CI` is set, and `make package-*` never changes it.
+- Changing linker flags makes Cargo rebuild, so use the same entry point throughout a worktree.
+
+### Sharing sccache between worktrees
+
+Every worktree of one user shares the local cache with no setup, while each keeps its own
+`build-dir`. Set its size with `SCCACHE_CACHE_SIZE`, for example `30G`. Registry and Git
+dependencies are shared. Workspace crates are not, because the checkout path is part of their key,
+and neither are binaries or proc macros.
+
+Leave `CARGO_INCREMENTAL` unset when editing: dependencies come from sccache and workspace crates
+stay incremental. Set it to `0` for one-off or rebuilt-in-place checkouts, so workspace crates are
+cached too. sccache rejects `1`, so the script then builds without sccache. Do not export
+`CARGO_*` values that differ between worktrees, such as `CARGO_TARGET_DIR`; they are part of the key.
+
+To share a cache between machines, point sccache at an S3 or R2 bucket in its own
+[configuration file](https://github.com/mozilla/sccache/blob/main/docs/Configuration.md), whose
+path `SCCACHE_CONF` can set:
+
+```toml
+[cache.s3]
+bucket = "<bucket>"
+endpoint = "https://<account>.r2.cloudflarestorage.com" # leave out for AWS S3
+region = "auto"                                         # the bucket's region for AWS S3
+use_ssl = true
+key_prefix = "cinnabar"
+no_credentials = false
+```
+
+Keep the credentials in `~/.aws/credentials`, not in the environment, where sccache errors can print
+them. Give untrusted machines read-only keys: anyone who can write to the cache can supply compiled
+code. Machines share entries only with the same OS, toolchain, flags and `CARGO_HOME` path. Restart the
+server after changing its configuration (`sccache --stop-server`) while nothing is compiling, and
+check hits with `sccache --show-stats`. If the bucket is unreachable when the server starts, the
+script warns and builds without sccache.
 
 ## Checks
 
@@ -48,36 +109,23 @@ gate rejects missing and stale declarations. A Windows or macOS job runs when a 
 crate declares that platform, a shader or workflow changes, or every test runs. It tests
 the affected crates that declare the platform, with only the client's library tests. Full
 runs catch platform-only breakage reached through another crate's API. Packaging,
-physics-bootstrap, and PowerShell-harness jobs run when their inputs change.
+physics-bootstrap, and PowerShell-harness jobs run when their inputs change. The report-only
+[performance budgets](../benchmarks.md#performance-budgets) job runs when a budgeted crate is affected.
 
 The architecture gate takes `--base <rev>` to compare structural debt with the merge base:
-existing God types and discarded wire events pass, but new or growing ones fail. Pull requests
+existing God types and discarded wire events pass, but new or growing ones fail, as do new or
+growing ECS resources without a [stated lifetime](../architecture/gameplay-session.md). Pull requests
 run it with their base; elsewhere, pass `--base origin/main`. Only crates in `engine_crates`
 in `tools/architecture/policy.toml` may reach Bevy or wgpu.
 
 Every push to `main` runs the full checks on Linux, so a failure names its merge. The full
 three-platform matrix runs on `main` every six hours and can be requested
-with `gh workflow run ci.yml --ref <branch>`. `ci-cache.yml` checks
+with `gh workflow run ci.yml --ref <branch>`. It builds the Windows tests once and runs them in
+parallel shards from a nextest archive. `ci-cache.yml` checks
 hourly for commits on `main` whose Linux caches aren't saved yet, saves them right after the
 build, then tests them on Linux. It requests the full matrix only when inputs to the Windows and
 macOS caches changed since the last full run, even a failed one. Fix failing scheduled checks
 promptly.
-
-### Offloaded checks
-
-When local build hosts are full, a maintainer can run one command from a pushed branch on a
-hosted runner:
-
-```sh
-gh workflow run offload.yml --ref <branch> -f command='cargo nextest run --workspace -E "package(render-scene)" --locked'
-```
-
-`offload.yml` restores `main`'s CI caches, never saves one, and prints the command's output and
-exit status between `=== offload begin ===` and `=== offload exit N ===` in the job log. `-f os=`
-selects `windows-latest` or `macos-latest`. A run takes a few minutes to start and builds on a
-small runner, so quick rechecks stay local; `--workspace` forms reuse the cache best. The
-command gets a read-only token and no secrets. Offloaded jobs share the hosted-runner limit with
-pull request CI, so keep only a few running.
 
 ### Build caches
 

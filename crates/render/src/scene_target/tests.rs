@@ -389,8 +389,15 @@ fn an_unprepared_view_submits_no_scene_work_after_repeated_installation() {
     crate::render_test_support::assert_empty_render(&mut world);
 }
 
-/// A noop-device MSAA camera with Bevy's view targets and the scene attachment systems.
+/// As [`view_fixture`] in a world without a render adapter.
 fn msaa_view_fixture() -> (World, Entity, Schedule) {
+    let (world, view, schedule, _) = view_fixture();
+    (world, view, schedule)
+}
+
+/// A noop-device MSAA camera with Bevy's view targets and the scene attachment systems, and the
+/// adapter for tests that need its capabilities.
+pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
     use bevy::{
         camera::{
             CameraOutputMode, ClearColorConfig, MsaaWriteback, NormalizedRenderTarget, RenderTarget,
@@ -415,11 +422,13 @@ fn msaa_view_fixture() -> (World, Entity, Schedule) {
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
     let adapter = bevy::tasks::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, _) = bevy::tasks::block_on(adapter.request_device(&Default::default())).unwrap();
+    let (device, queue) =
+        bevy::tasks::block_on(adapter.request_device(&Default::default())).unwrap();
     let device = RenderDevice::from(device);
     let mut owned = World::new();
     let world = &mut owned;
     world.insert_resource(device.clone());
+    world.insert_resource(bevy::render::renderer::RenderQueue::new(queue));
     let output = device.create_texture(&TextureDescriptor {
         label: Some("scene sample ownership output"),
         size: size(),
@@ -484,7 +493,7 @@ fn msaa_view_fixture() -> (World, Entity, Schedule) {
         prepare_view_targets.in_set(RenderSystems::PrepareViews),
         render_systems(),
     ));
-    (owned, view, schedule)
+    (owned, view, schedule, RenderAdapter::new(adapter))
 }
 
 /// An MSAA view keeps exactly one multisampled colour texture: the shared scene attachment.
@@ -772,6 +781,16 @@ fn only_plain_sdr_views_with_a_resolve_table_and_ui_output_resolve_lazily() {
     );
     world.insert_resource(crate::ui_render::composite::output::UiPresentInstalled);
     assert!(super::nodes::resolves_lazily(&world, plain));
+    let reserved = world
+        .spawn((
+            crate::render_test_support::camera(false),
+            crate::render_scale::RenderScaleReserve(bevy::math::UVec2::ONE),
+        ))
+        .id();
+    assert!(
+        super::nodes::resolves_lazily(&world, reserved),
+        "a warm UI target must not cost a full-size view its lazy resolve"
+    );
     let hdr = world.spawn(crate::render_test_support::camera(true)).id();
     let fxaa = world
         .spawn((

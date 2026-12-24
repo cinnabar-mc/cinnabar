@@ -8,10 +8,10 @@ use {
 impl UiPresentationRuntime {
     /// Counts and rate-limits rejected UI frames without changing session authority.
     pub fn record_frame_failure(&mut self, error: &UiPresentationError) {
-        self.rejected_frames = self.rejected_frames.saturating_add(1);
-        if self.rejected_frames.is_power_of_two() {
+        self.publication.rejected_frames = self.publication.rejected_frames.saturating_add(1);
+        if self.publication.rejected_frames.is_power_of_two() {
             tracing::warn!(
-                rejected_frames = self.rejected_frames,
+                rejected_frames = self.publication.rejected_frames,
                 ?error,
                 "skipped invalid UI frame"
             );
@@ -20,7 +20,7 @@ impl UiPresentationRuntime {
 
     /// Returns the number of rejected UI frames in this presentation runtime.
     pub const fn rejected_frame_count(&self) -> u64 {
-        self.rejected_frames
+        self.publication.rejected_frames
     }
 
     pub fn set_loading_stage(&mut self, stage: Option<LoadingStage>) {
@@ -37,9 +37,9 @@ impl UiPresentationRuntime {
             changed = self.close_touch_editor();
         }
         let Some(mut incoming) = view else {
-            return self.menu_view.take().is_some() || changed;
+            return self.menu.menu_view.take().is_some() || changed;
         };
-        if let Some(current) = &self.menu_view {
+        if let Some(current) = &self.menu.menu_view {
             let before = current.settings.pointer;
             let after = incoming.settings.pointer;
             incoming.settings.pointer = before;
@@ -50,21 +50,22 @@ impl UiPresentationRuntime {
             }
             if same && self.favorite_at(before) == self.favorite_at(after) {
                 let updated = Arc::new(incoming);
-                if let Some(saved) = &mut self.retained_menu
+                if let Some(saved) = &mut self.menu.retained_menu
                     && Arc::ptr_eq(&saved.view, current)
                 {
                     saved.view = Arc::clone(&updated);
                 }
-                self.menu_view = Some(updated);
+                self.menu.menu_view = Some(updated);
                 return changed;
             }
         }
-        self.menu_view = Some(Arc::new(incoming));
+        self.menu.menu_view = Some(Arc::new(incoming));
         true
     }
 
     pub fn hit_test_menu(&self, position: UiPoint) -> Option<MenuAction> {
-        self.menu_hit_targets
+        self.menu
+            .menu_hit_targets
             .iter()
             .rev()
             .find_map(|(action, bounds)| bounds.contains(position).then_some(*action))
@@ -93,11 +94,11 @@ impl UiPresentationRuntime {
 
     /// Borrows the captured HUD values for the app's publication adapters.
     pub fn hud_frame(&self) -> &HudFrame {
-        &self.hud_frame
+        &self.hud.hud_frame
     }
 
     pub fn hud_frame_mut(&mut self) -> &mut HudFrame {
-        &mut self.hud_frame
+        &mut self.hud.hud_frame
     }
 
     /// Installs this frame's anchors and returns the retired buffer for reuse.
@@ -105,15 +106,16 @@ impl UiPresentationRuntime {
         &mut self,
         anchors: Vec<nametags::NametagAnchor>,
     ) -> Vec<nametags::NametagAnchor> {
-        self.nametag_bounds.finish_frame();
+        self.nametags.nametag_bounds.finish_frame();
         if tracing::enabled!(tracing::Level::DEBUG) {
             let badges = anchors.iter().filter(|tag| tag.cinnabar_badge).count();
             let previous = self
+                .nametags
                 .nametag_anchors
                 .iter()
                 .filter(|tag| tag.cinnabar_badge)
                 .count();
-            if (anchors.len(), badges) != (self.nametag_anchors.len(), previous) {
+            if (anchors.len(), badges) != (self.nametags.nametag_anchors.len(), previous) {
                 tracing::debug!(
                     tags = anchors.len(),
                     badges,
@@ -121,28 +123,28 @@ impl UiPresentationRuntime {
                 );
             }
         }
-        std::mem::replace(&mut self.nametag_anchors, anchors)
+        std::mem::replace(&mut self.nametags.nametag_anchors, anchors)
     }
 
     /// Selects the local actor identity for a separate own-tag cosmetic colour.
     /// Name tags only, which the UI frame never draws.
     pub fn set_nametag_local_actor(&mut self, runtime_id: Option<u64>) {
-        self.nametag_local_actor = runtime_id;
+        self.nametags.nametag_local_actor = runtime_id;
     }
 
     /// The world-space tag quads for this frame's anchors.
     pub fn nametag_scene(&mut self) -> render_model::NametagScene {
         let palette = self.formatting_palette().copied().unwrap_or_default();
-        self.nametag_atlas.set_palette(palette);
-        let (font, glyphs) = (&self.font, &self.session_glyphs);
-        let dynamic_start = self.textures.dynamic_start();
+        self.nametags.nametag_atlas.set_palette(palette);
+        let (font, glyphs) = (&self.text.font, &self.images.session_glyphs);
+        let dynamic_start = self.images.textures.dynamic_start();
         let style = self.screens.mod_ui.mod_nametag_style();
         let mut scene = nametags::build_nametag_scene(
-            &self.nametag_anchors,
+            &self.nametags.nametag_anchors,
             style,
             font,
-            &mut self.layouts,
-            &mut self.nametag_atlas,
+            &mut self.text.layouts,
+            &mut self.nametags.nametag_atlas,
             &|page| {
                 nametag_atlas::font_page(font, page).or_else(|| glyphs.page(dynamic_start, page))
             },
@@ -154,7 +156,7 @@ impl UiPresentationRuntime {
             / 100.0;
         nametags::style::background_opacity(&mut scene, opacity);
         if let Some(style) = style {
-            nametags::style::style_scene(&mut scene, style, self.nametag_local_actor);
+            nametags::style::style_scene(&mut scene, style, self.nametags.nametag_local_actor);
         }
         scene
     }
@@ -164,7 +166,7 @@ impl UiPresentationRuntime {
     pub fn prepare_nametag_layout(&mut self, runtime: &UiRuntime) -> bool {
         let changed = dynamic_textures::observe_session(self, runtime.session_id())
             | session_glyphs::observe(self, Some(runtime.session_glyphs()));
-        self.nametag_bounds.begin_frame();
+        self.nametags.nametag_bounds.begin_frame();
         changed
     }
 
@@ -176,12 +178,12 @@ impl UiPresentationRuntime {
         rotation: glam::Quat,
     ) -> bool {
         let style = self.screens.mod_ui.mod_nametag_style();
-        self.nametag_bounds.intersects_view(
+        self.nametags.nametag_bounds.intersects_view(
             anchor,
             clip_from_world,
             rotation,
-            &self.font,
-            &mut self.layouts,
+            &self.text.font,
+            &mut self.text.layouts,
             style,
         )
     }
@@ -190,7 +192,7 @@ impl UiPresentationRuntime {
     /// steady-state witnesses.
     #[cfg(test)]
     pub fn layout_cache_len(&self) -> usize {
-        self.layouts.len()
+        self.text.layouts.len()
     }
 
     /// Borrows loading readiness for the app's existing ordered preparation stage.
@@ -208,8 +210,8 @@ impl UiPresentationRuntime {
     /// Advances paper-doll presentation from the app's synchronous movement observation.
     /// Whether the doll's visibility changed; only it reaches a frame.
     pub fn observe_paper_doll(&mut self, now: u64, state: Option<paper_doll::State>) -> bool {
-        let visible = self.paper_doll.update(now, state);
-        std::mem::replace(&mut self.hud_frame.paper_doll_visible, visible) != visible
+        let visible = self.preview.paper_doll.update(now, state);
+        std::mem::replace(&mut self.hud.hud_frame.paper_doll_visible, visible) != visible
     }
 
     /// The effective GUI preference consumed by the app scale adapter.

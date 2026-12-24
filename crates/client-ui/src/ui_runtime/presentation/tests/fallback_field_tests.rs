@@ -40,7 +40,12 @@ fn drawn(
         .build(player, runtime, 0, [1280, 720], DpiScale::new(1.0).unwrap())
         .unwrap();
     assert!(presentation.engine_container_frame().is_none());
-    let nodes = &presentation.last_frame.as_ref().expect("a frame").nodes;
+    let nodes = &presentation
+        .publication
+        .last_frame
+        .as_ref()
+        .expect("a frame")
+        .nodes;
     let solids = nodes
         .iter()
         .filter(|node| matches!(node.visual(), UiVisual::Solid { .. }))

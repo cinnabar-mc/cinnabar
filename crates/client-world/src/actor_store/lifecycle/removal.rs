@@ -5,7 +5,7 @@ use super::*;
 impl ActorStore {
     /// Removes one actor and all its bindings, advancing a retired local actor's lifetime.
     pub(in crate::actor_store) fn retire_actor(&mut self, sequence: u64, runtime_id: u64) -> bool {
-        self.seat_bindings.remove(&runtime_id);
+        self.riding.seat_bindings.remove(&runtime_id);
         self.animation.remove_runtime(runtime_id);
         let Some(actor) = self.actors.remove(&runtime_id) else {
             return false;
@@ -14,7 +14,7 @@ impl ActorStore {
             self.replace_local_actor_lifetime(sequence);
         }
         self.effect_members.remove(runtime_id);
-        self.synchronized_audio.remove_runtime(runtime_id);
+        self.notices.synchronized_audio.remove_runtime(runtime_id);
         self.unique_to_runtime.remove(&actor.unique_id);
         let lifetime = self.lifetime_for(&actor);
         self.items.remove(lifetime);

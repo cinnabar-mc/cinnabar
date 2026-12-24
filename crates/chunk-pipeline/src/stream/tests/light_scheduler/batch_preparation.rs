@@ -93,7 +93,7 @@ fn independent_jobs(stream: &WorldStream, keys: &[SubChunkKey]) -> Vec<PreparedL
                 key,
                 identity: LightJobIdentity {
                     revision: pending.revision,
-                    block_generation: stream.lighting.block_generations[&key],
+                    block_generation: stream.lighting.sections.block_generation(key).unwrap(),
                     previous_light_generation: stream
                         .lighting
                         .store
@@ -253,6 +253,7 @@ fn batch_preparation_keeps_waiters_for_stale_side_light() {
                     stream
                         .lighting
                         .waiters
+                        .inputs()
                         .get(&side)
                         .is_some_and(|waiters| waiters.contains(&key)),
                     expected,
@@ -311,7 +312,7 @@ fn batch_preparation_keeps_member_identity_checks_after_dispatch() {
                 stream.mark_light_dirty_exact(target).unwrap();
             }
             1 => {
-                *stream.lighting.block_generations.get_mut(&target).unwrap() += 1;
+                stream.lighting.sections.bump_block_generation(target);
             }
             _ => {
                 let generation = stream.lighting.store.light(target).unwrap().generation() + 1;

@@ -252,7 +252,14 @@ fn focused_recipe_search_draws_its_caret_at_the_edit_point() {
         presentation
             .build(&player, runtime, now, [1280, 720], dpi)
             .unwrap();
-        drawn_texts(&presentation.last_frame.as_ref().expect("a frame").nodes)
+        drawn_texts(
+            &presentation
+                .publication
+                .last_frame
+                .as_ref()
+                .expect("a frame")
+                .nodes,
+        )
     };
     let caret = json_ui::CARET_GLYPH;
     let texts = drawn(&runtime, 1_000);

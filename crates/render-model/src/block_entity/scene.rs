@@ -6,9 +6,13 @@ use assets::block_entity_geometry::heads::HeadModel;
 
 #[path = "scene/animated.rs"]
 mod animated;
+#[path = "scene/bounds.rs"]
+mod bounds;
 #[path = "scene/cache.rs"]
 mod cache;
 use animated::RebuiltLayout;
+use bounds::GeometryBoxes;
+pub use bounds::{WorldBox, beacon_beam_box, block_reach_box};
 use cache::{CachedSubmission, PreviousFragments};
 
 /// Retired arrays cover multiple draw layers and overlapping render frames.
@@ -109,33 +113,6 @@ impl BlockEntityKind {
             | Self::Beacon(_)
             | Self::EndPortal
             | Self::EndGateway => false,
-        }
-    }
-
-    /// Whether the authored model has a fixed block reach independent of installed geometry.
-    pub const fn has_fixed_cull_reach(&self) -> bool {
-        match self {
-            Self::Skull(_)
-            | Self::Bed(_)
-            | Self::Chalkboard(_)
-            | Self::Statue(_)
-            | Self::Beacon(_)
-            | Self::CrystalBeam(_)
-            | Self::LoyaltyRope(_)
-            | Self::DragonDeath(_) => false,
-            Self::Chest(_)
-            | Self::Shulker(_)
-            | Self::PistonArm(_)
-            | Self::Banner(_)
-            | Self::Sign(_)
-            | Self::EnchantTable { .. }
-            | Self::Lectern { .. }
-            | Self::Bell(_)
-            | Self::ItemFrame(_)
-            | Self::Conduit(_)
-            | Self::DecoratedPot(_)
-            | Self::EndPortal
-            | Self::EndGateway => true,
         }
     }
 
@@ -244,6 +221,8 @@ pub struct BlockEntityScene {
     heads: HeadModels,
     bed: Option<HeadModel>,
     chalkboards: Arc<ChalkboardModels>,
+    /// Boxes of `heads`, `bed` and `chalkboards`, which decide what may be culled.
+    boxes: GeometryBoxes,
     rejected_quads: u64,
     /// Layout of the current frame's last full rebuild, reused while only clock-driven kinds move.
     reusable: Option<RebuiltLayout>,
@@ -324,6 +303,7 @@ impl BlockEntityScene {
         atlas.set_layout(text.layout());
         self.prepared = Some(artwork.clone());
         self.chalkboards = artwork.chalkboards.clone();
+        self.measure_geometry();
         self.image = Some(Arc::new(BlockEntityAtlasImage::of(&atlas)));
         self.atlas = Some(Arc::new(atlas));
         self.frame = BlockEntityFrame {
@@ -349,6 +329,7 @@ impl BlockEntityScene {
             .iter()
             .find(|geometry| geometry.identifier.as_ref() == assets::BED_GEOMETRY_IDENTIFIER)
             .and_then(|geometry| HeadModel::build_tree(geometry, None, 1.0, false));
+        self.measure_geometry();
         self.reusable = None;
         self.cached_submissions.clear();
     }

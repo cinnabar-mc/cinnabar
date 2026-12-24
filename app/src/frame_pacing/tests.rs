@@ -19,9 +19,9 @@ fn fixed(fps: u16) -> FrameRateLimit {
 type Session = (Option<u32>, bool);
 
 /// Supplies an empty diagnostic world without carriers, networking or server fixtures.
-fn playing_world() -> crate::runtime::world::ClientWorld {
-    crate::runtime::world::ClientWorld {
-        stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+pub(crate) fn playing_world() -> session_world::ClientWorld {
+    session_world::ClientWorld::with_stream(chunk_pipeline::WorldStream::new(
+        protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
             local_player_unique_id: 1,
@@ -29,16 +29,16 @@ fn playing_world() -> crate::runtime::world::ClientWorld {
             world_spawn_position: [0; 3],
             air_network_id: 0,
             block_network_ids_are_hashes: false,
-        })),
-        ..Default::default()
-    }
+        },
+    ))
 }
 
 fn pacing_app(session: Session, limit: FrameRateLimit) -> (App, Entity) {
     pacing_app_with(session, limit, |_| {})
 }
 
-fn pacing_app_with(
+/// A focused 120 Hz session after one update, with `video` applied over the saved settings.
+pub(super) fn pacing_app_with(
     (launch_cap, ignore_window_state): Session,
     limit: FrameRateLimit,
     video: impl FnOnce(&mut ui::VideoSettings),
@@ -191,7 +191,7 @@ fn unlimited_limits_leave_pacing_to_the_display_or_rendering() {
 fn leaving_a_world_caps_menus_and_hidden_runs_keep_the_requested_limit() {
     for hidden in [false, true] {
         let (mut app, _) = pacing_app((None, hidden), FrameRateLimit::Unlimited);
-        app.insert_resource(crate::runtime::world::ClientWorld::default());
+        app.insert_resource(session_world::ClientWorld::default());
         app.update();
         let expected = if hidden {
             None
@@ -200,7 +200,7 @@ fn leaving_a_world_caps_menus_and_hidden_runs_keep_the_requested_limit() {
         };
         assert_eq!(pacing(&app).rate, expected);
         app.world_mut()
-            .remove_resource::<crate::runtime::world::ClientWorld>();
+            .remove_resource::<session_world::ClientWorld>();
         app.update();
         assert_eq!(pacing(&app).rate, expected);
     }
@@ -222,9 +222,7 @@ fn unsaved_frame_rate_settings_leave_gameplay_unlimited() {
 #[test]
 fn a_disconnected_session_returns_to_the_menu_ceiling() {
     let (mut app, _) = pacing_app((None, false), FrameRateLimit::Unlimited);
-    app.insert_resource(crate::runtime::shutdown::FatalError(Some(
-        "disconnected".into(),
-    )));
+    app.insert_resource(session_world::FatalError(Some("disconnected".into())));
     app.update();
     assert_eq!(
         pacing(&app).rate,

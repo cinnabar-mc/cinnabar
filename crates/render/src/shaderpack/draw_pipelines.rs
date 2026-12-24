@@ -32,6 +32,28 @@ pub(crate) struct DrawPipelineInputs<'a> {
     pub terrain_layout: TerrainLayout,
 }
 
+/// Whether `vertex` reads its vertex or instance index.
+pub(crate) fn reads_draw_indices(vertex: &naga::Module) -> bool {
+    let read = |binding: &Option<naga::Binding>| {
+        matches!(
+            binding,
+            Some(naga::Binding::BuiltIn(
+                naga::BuiltIn::VertexIndex | naga::BuiltIn::InstanceIndex
+            ))
+        )
+    };
+    vertex
+        .entry_points
+        .iter()
+        .flat_map(|entry| &entry.function.arguments)
+        .any(|argument| match &vertex.types[argument.ty].inner {
+            naga::TypeInner::Struct { members, .. } if argument.binding.is_none() => {
+                members.iter().any(|member| read(&member.binding))
+            }
+            _ => read(&argument.binding),
+        })
+}
+
 /// The draw buffer a `blend.<program>.<buffer>` rule names, in the draw's buffer space.
 fn rule_buffer(name: &str, shadow: bool) -> Option<u32> {
     match (BufferId::parse(name)?, shadow) {

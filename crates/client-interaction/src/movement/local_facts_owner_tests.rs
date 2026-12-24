@@ -1,5 +1,4 @@
 //! The physics phase reads the same player owner that earlier commands mutate.
-use crate::movement::world_view::GameplayWorldView;
 use bevy::prelude::*;
 use client_state::PlayerRuntime;
 use gameplay::movement::control_modes::SPRINT_HUNGER_FLOOR;
@@ -129,7 +128,7 @@ fn command(mut player: ResMut<PlayerRuntime>) {
 
 /// Samples the production movement view in the physics phase.
 fn sample(player: Res<PlayerRuntime>, stream: Res<Stream>, mut observed: ResMut<Observed>) {
-    observed.0 = Some(read(Some(&player), &GameplayWorldView(&stream.0), false));
+    observed.0 = Some(read(Some(&player), stream.0.authority(), false));
 }
 
 #[test]
@@ -145,7 +144,7 @@ fn physics_reads_predicted_equipment_and_hunger_in_the_same_frame() {
         air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
         block_network_ids_are_hashes: false,
     });
-    let before = read(Some(&player), &GameplayWorldView(&stream), false);
+    let before = read(Some(&player), stream.authority(), false);
     assert_eq!(before.depth_strider, 3);
     assert!(!before.sprint_blocked);
     assert!(!before.immobile);
@@ -195,7 +194,7 @@ fn movement_food_gates_use_the_sprint_floor_and_flight_permission() {
         air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
         block_network_ids_are_hashes: false,
     });
-    let missing_food = read(Some(&player), &GameplayWorldView(&stream), false);
+    let missing_food = read(Some(&player), stream.authority(), false);
     assert!(missing_food.sprint_blocked);
     assert!(missing_food.swim_hunger_blocked);
     assert!(!missing_food.sprint_start_blocked);
@@ -204,7 +203,7 @@ fn movement_food_gates_use_the_sprint_floor_and_flight_permission() {
         (SPRINT_HUNGER_FLOOR + 1, false),
     ] {
         set_food(&mut player, food);
-        let observed = read(Some(&player), &GameplayWorldView(&stream), true);
+        let observed = read(Some(&player), stream.authority(), true);
         assert_eq!(observed.sprint_blocked, blocked);
         assert_eq!(observed.swim_hunger_blocked, blocked);
         assert!(observed.sprint_start_blocked);
@@ -213,7 +212,7 @@ fn movement_food_gates_use_the_sprint_floor_and_flight_permission() {
         .facts
         .publish_player_game_mode(protocol::PlayerGameMode::Creative);
     set_food(&mut player, 0);
-    let flying = read(Some(&player), &GameplayWorldView(&stream), false);
+    let flying = read(Some(&player), stream.authority(), false);
     assert!(!flying.sprint_blocked);
     assert!(!flying.swim_hunger_blocked);
 }

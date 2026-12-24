@@ -6,7 +6,7 @@ use super::state::{
 };
 use super::{
     MAX_TRANSPARENT_VIEWS, PackedTransparentDrawRef, ensure_transparent_ref_capacity,
-    transparent_indirect_args, transparent_ref_offset,
+    transparent_ref_offset,
 };
 use crate::chunk::transparent::face_metric::TransparentFaceMetric;
 use crate::chunk::*;
@@ -188,15 +188,13 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
                 let ref_bytes = output.refs.len() as u64
                     * std::mem::size_of::<PackedTransparentDrawRef>() as u64;
                 // A patch may extend the committed slot, so the slot grows before it commits.
-                if ensure_transparent_ref_capacity(
+                ensure_transparent_ref_capacity(
                     &mut arena,
                     &render_device,
                     &render_queue,
                     output.refs.len(),
                     &runtime.state,
-                ) {
-                    runtime.last_indirect_identity = None;
-                }
+                );
                 if output.refs.len() > arena.transparent_slot_refs {
                     return;
                 }
@@ -488,15 +486,13 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
     }
 
     let staged_refs = runtime.state.staged_ref_count();
-    if ensure_transparent_ref_capacity(
+    ensure_transparent_ref_capacity(
         &mut arena,
         &render_device,
         &render_queue,
         staged_refs,
         &runtime.state,
-    ) {
-        runtime.last_indirect_identity = None;
-    }
+    );
     if staged_refs > arena.transparent_slot_refs {
         return;
     }
@@ -570,56 +566,4 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
             snapshot.active_slot_age_frames = snapshot.active_slot_age_frames.saturating_add(1);
         }
     });
-    let runtime = &mut *runtime;
-    let state = &runtime.state;
-    let identity = state
-        .committed()
-        .map(|snapshot| (snapshot.buffer_slot(), snapshot.refs().len()));
-    let command = identity.and_then(|identity| {
-        indirect_upload(&mut runtime.last_indirect_identity, identity, || {
-            transparent_indirect_args(state.committed()?, arena.transparent_slot_refs)
-        })
-    });
-    if let Some(command) = command {
-        #[cfg(feature = "tracy")]
-        let _span = bevy::log::info_span!(
-            "terrain.transparent_indirect_write",
-            buffer_slot = identity.expect("command has an identity").0,
-            refs = identity.expect("command has an identity").1
-        )
-        .entered();
-        if crate::gpu_allocation::terrain_write(
-            &render_device,
-            "terrain transparent indirect upload",
-            std::mem::size_of_val(&command) as u64,
-            || {
-                render_queue.profiled_write_buffer(
-                    &arena.transparent_indirect_buffer,
-                    0,
-                    bytemuck::bytes_of(&command),
-                )
-            },
-        )
-        .is_err()
-        {
-            runtime.last_indirect_identity = None;
-        }
-    }
 }
-
-/// Reuses a valid uploaded command until its slot or reference count changes.
-fn indirect_upload(
-    last: &mut Option<(u8, usize)>,
-    identity: (u8, usize),
-    build: impl FnOnce() -> Option<DrawIndexedIndirectArgs>,
-) -> Option<DrawIndexedIndirectArgs> {
-    if *last == Some(identity) {
-        return None;
-    }
-    let command = build()?;
-    *last = Some(identity);
-    Some(command)
-}
-
-#[cfg(test)]
-mod indirect_tests;

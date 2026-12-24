@@ -41,6 +41,7 @@ pub fn paint(
     let catalog = Arc::clone(engine.catalog());
     let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     let language = frame.language;
+    let now = frame.now;
     engine.draw(
         ScreenArt {
             ..ScreenArt::default()
@@ -55,7 +56,8 @@ pub fn paint(
                 (root, px, language),
                 env,
                 &json_ui::ViewState::default(),
-            )
+            )?;
+            screen.animate(env, &mut engine.animator(), now, None)
         },
     )
 }

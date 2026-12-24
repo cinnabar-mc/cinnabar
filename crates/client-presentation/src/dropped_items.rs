@@ -24,17 +24,6 @@ use {
 
 use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 
-/// Sampled frame inputs shared by dropped-item and rope publication.
-#[derive(Default)]
-pub(crate) struct DroppedItemFrame<'a> {
-    pub(crate) partial_tick: f32,
-    pub(crate) fishing_line_anchors:
-        &'a [crate::actor_publication::fishing_line::FishingLineAnchor],
-    /// Blocks actors carry this frame, drawn with the world's block models.
-    pub(crate) carried_blocks: &'a [crate::actor_publication::carried_blocks::CarriedBlock],
-    pub(crate) prepared_blocks: Option<&'a Arc<crate::presentation::equipment::PreparedBlockItems>>,
-}
-
 mod dials;
 mod lighting;
 mod preparation;
@@ -44,6 +33,7 @@ use crate::session_artwork::ItemArtwork;
 mod special;
 mod trims;
 use preparation::DropPreparation;
+pub(crate) use preparation::DroppedItemFrame;
 use trims::{placed_trim_model, trimmed_model};
 
 // Provisional world sizes and colours; each needs independent measurement.
@@ -82,6 +72,7 @@ pub(super) struct DroppedItemPublisher<'w, 's> {
     textures: Option<Res<'w, ChunkTextureAssets>>,
     block_entities: Option<Res<'w, render_scene::BlockEntitySceneResource>>,
     placements: Option<Res<'w, render_scene::StaticItemPlacementsResource>>,
+    culled: preparation::HolderCulling<'w, 's>,
     cache: Local<'s, ModelCache>,
     scratch: Local<'s, PublishScratch>,
     device: Option<Res<'w, bevy::render::renderer::RenderDevice>>,
@@ -610,6 +601,7 @@ impl DroppedItemPublisher<'_, '_> {
     ) {
         let DroppedItemFrame {
             partial_tick,
+            entity_distance,
             fishing_line_anchors,
             carried_blocks,
             prepared_blocks,
@@ -708,6 +700,7 @@ impl DroppedItemPublisher<'_, '_> {
         let frustum = Self::frustum_for(&self.cameras, cull_view);
         let start_revision = cache.revision;
         preparation::retain_lifetimes(cache, dropped);
+        preparation::retain_near(dropped, cull_view, entity_distance);
         cache.prepare(|cache| {
             instances.clear();
             terrain_instances.clear();
@@ -738,12 +731,15 @@ impl DroppedItemPublisher<'_, '_> {
 
             // Static items share carried models and icon fallbacks with dropped items.
             if let Some(placements) = self.placements.as_ref() {
-                for (placement, &icon) in placements.0.0.iter().zip(placement_icons.iter()) {
+                let placed = placements.0.0.iter().zip(placement_icons.iter());
+                for (index, (placement, &icon)) in placed.enumerate() {
                     let model = Self::placement_model(cache, icons, assets, placement, icon);
                     let Some(model) = model else {
                         continue;
                     };
-                    if cache.is_planning() {
+                    if cache.is_planning()
+                        || (self.culled.hides(index, cull_view) && cache.stays_in_holder(model))
+                    {
                         continue;
                     }
                     let rows = match &cache.models[model as usize] {

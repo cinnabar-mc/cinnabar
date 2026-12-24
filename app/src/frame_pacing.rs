@@ -5,6 +5,7 @@ mod display;
 pub(crate) mod display_link;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_presentation;
+pub(crate) mod refresh_cap;
 
 use std::time::{Duration, Instant};
 
@@ -30,19 +31,19 @@ const DISPLAY_RECHECK: Duration = Duration::from_secs(1);
 #[derive(SystemParam)]
 pub(crate) struct FramePacingEnvironment<'w> {
     display: Res<'w, DisplayRefresh>,
-    world: Option<Res<'w, crate::runtime::world::ClientWorld>>,
+    world: Option<Res<'w, session_world::ClientWorld>>,
     ui: Option<Res<'w, client_shell::ui_resources::UiPresentationResource>>,
-    failure: Option<Res<'w, crate::runtime::shutdown::FatalError>>,
+    failure: Option<Res<'w, session_world::FatalError>>,
 }
 
 impl FramePacingEnvironment<'_> {
     /// Uses the menu ceiling outside a ready world, while diagnostic runs keep their cadence.
-    fn context(&self, ignore_window_state: bool) -> FrameRateContext {
+    pub(crate) fn context(&self, ignore_window_state: bool) -> FrameRateContext {
         if ignore_window_state
             || (self
                 .world
                 .as_ref()
-                .is_some_and(|world| world.stream.is_some())
+                .is_some_and(|world| world.session.is_some())
                 && self
                     .ui
                     .as_ref()
@@ -94,6 +95,15 @@ impl FramePacingRuntime {
     #[cfg(any(test, feature = "developer-control"))]
     pub(crate) fn set_suspended(&mut self, suspended: bool) {
         self.suspended = suspended;
+    }
+
+    /// Whether hidden, acceptance or fixed-clock work needs a fixed amount of rendering.
+    pub(crate) fn measuring(&self) -> bool {
+        self.ignore_window_state || self.suspended
+    }
+
+    pub(crate) fn occluded(&self) -> bool {
+        self.occluded
     }
 
     fn pacing(
@@ -217,4 +227,4 @@ pub(crate) fn track_display_refresh(
 
 #[cfg(test)]
 #[path = "frame_pacing/tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -2,13 +2,7 @@ use super::*;
 
 /// A non-empty terrain probe that can match a persisted map.
 fn surface(height: i16) -> EncodedSummary {
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(crate::SurfaceCell {
-        height,
-        rgb: [90, 140, 60],
-        water_depth: 0,
-    });
-    summary.encode()
+    ColumnSummary::flat(height, crate::MaterialId::from_network_hash(1)).encode()
 }
 
 /// Starts a resolved visit above a persisted older column's version.

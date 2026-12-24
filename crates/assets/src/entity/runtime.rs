@@ -47,7 +47,7 @@ pub struct RuntimeEntityAssets {
     pub(super) controller_animations: Arc<[EntityControllerAnimation]>,
     pub(super) controller_transitions: Arc<[EntityControllerTransition]>,
     pub(super) rig_bindings: Arc<[EntityRigBinding]>,
-    pub(super) attachable_rigs: Arc<[usize]>,
+    pub(super) attachable_rigs: attachable::AttachableRigs,
     pub(super) rig_geometries: Arc<[EntityRigGeometryBinding]>,
     pub(super) rig_animations: Arc<[EntityRigAnimationBinding]>,
     pub(super) rig_controllers: Arc<[EntityRigControllerBinding]>,

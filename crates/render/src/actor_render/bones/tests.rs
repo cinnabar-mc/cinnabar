@@ -139,7 +139,7 @@ pub(super) fn apply_and_compare(
     assert!(cache.slots.len() <= MAX_ACTOR_RENDER_INSTANCES);
     let mut ranges = cache
         .slots
-        .values()
+        .iter()
         .map(|slot| slot.range.clone())
         .collect::<Vec<_>>();
     ranges.sort_by_key(|range| range.start);
@@ -267,12 +267,12 @@ fn reordering_and_skipped_publications_preserve_dense_sources_and_stable_slots()
 }
 
 #[test]
-fn layers_lifetimes_resets_geometry_and_resource_replacement_refresh_bones() {
+fn layers_lifetimes_resets_and_resource_replacement_refresh_bones() {
     let first = frame(&[(1, 2)]);
     let bytes = 2 * 2 * ACTOR_BONE_MATRIX_BYTES;
     let mut cache = BoneResidency::default();
     prepare(&mut cache, &first);
-    for change in 0..8 {
+    for change in 0..7 {
         let mut next = first.clone();
         let entry = &mut Arc::make_mut(&mut next.manifest)[0];
         match change {
@@ -285,7 +285,6 @@ fn layers_lifetimes_resets_geometry_and_resource_replacement_refresh_bones() {
             3 => entry.identity.layer += 1,
             4 => entry.rig.0 += 1,
             5 => entry.reset_generation += 1,
-            6 => next.geometry_revision += 1,
             _ => entry.route = ActorRigRoute::StaticFallback,
         }
         assert_eq!(prepare(&mut cache, &next).uploaded_bytes(), bytes);
@@ -302,6 +301,58 @@ fn layers_lifetimes_resets_geometry_and_resource_replacement_refresh_bones() {
         prepared.instances[0].current_bone_base,
         prepared.instances[1].current_bone_base
     );
+}
+
+/// A new skin model or item mesh changes geometry, not the bones already on the GPU.
+#[test]
+fn geometry_appends_retain_slots_and_upload_only_newcomers() {
+    let mut cache = BoneResidency::default();
+    let mut gpu = [Vec::new(), Vec::new()];
+    let first = frame(&[(1, 3), (2, 5), (3, 2)]);
+    let prepared = prepare(&mut cache, &first);
+    apply_and_compare(&cache, &prepared, &first, &mut gpu);
+    cache.recycle(prepared.previous, prepared.current);
+
+    let mut appended = first.clone();
+    appended.geometry_revision += 1;
+    let prepared = prepare(&mut cache, &appended);
+    assert_eq!(prepared.uploaded_bytes(), 0);
+    apply_and_compare(&cache, &prepared, &appended, &mut gpu);
+    cache.recycle(prepared.previous, prepared.current);
+
+    // The newcomer draws first, so every survivor also changes its place in the draw order.
+    let mut newcomer = frame(&[(4, 4), (1, 3), (2, 5), (3, 2)]);
+    newcomer.geometry_revision += 2;
+    let prepared = prepare(&mut cache, &newcomer);
+    for dirty in [&prepared.previous, &prepared.current] {
+        assert_eq!(dirty.as_slice(), std::slice::from_ref(&(10..14)));
+    }
+    let bases = prepared
+        .instances
+        .iter()
+        .map(|instance| instance.current_bone_base)
+        .collect::<Vec<_>>();
+    assert_eq!(bases, [10, 0, 3, 8]);
+    apply_and_compare(&cache, &prepared, &newcomer, &mut gpu);
+}
+
+/// Upload order follows arena offsets, never draw or lookup order.
+#[test]
+fn dirty_ranges_are_ordered_and_coalesced_after_reordering() {
+    let mut cache = BoneResidency::default();
+    let mut gpu = [Vec::new(), Vec::new()];
+    let first = frame(&[(1, 2), (2, 3), (3, 4), (4, 1)]);
+    let prepared = prepare(&mut cache, &first);
+    apply_and_compare(&cache, &prepared, &first, &mut gpu);
+    let mut moved = frame(&[(4, 1), (3, 4), (2, 3), (1, 2)]);
+    // Dense bases 0, 5 and 8 belong to actors 4, 2 and 1, resident at 9, 2 and 0.
+    for bone in [0, 5, 8] {
+        Arc::make_mut(&mut moved.current_bones)[bone][0][1] = 9.0;
+    }
+    let prepared = prepare(&mut cache, &moved);
+    assert!(prepared.previous.is_empty());
+    assert_eq!(prepared.current.as_slice(), [0..5, 9..10]);
+    apply_and_compare(&cache, &prepared, &moved, &mut gpu);
 }
 
 #[test]

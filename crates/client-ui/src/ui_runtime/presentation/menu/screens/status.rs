@@ -62,9 +62,7 @@ pub(super) fn status_extent(
     match layouts.layout(metrics.request(value, (width * 64.0) as u32, font)) {
         Ok(layout) => Ok((layout.size_64()[0] as f32 / 64.0 <= width)
             .then(|| text_visual_extent(&layout, metrics.shadow()))),
-        Err(TextError::VisualWidthExceeded { .. } | TextError::WrapLineLimitExceeded { .. }) => {
-            Ok(None)
-        }
+        Err(TextError::VisualWidthExceeded { .. }) => Ok(None),
         Err(error) => Err(UiPresentationError::Text(error)),
     }
 }
@@ -97,19 +95,16 @@ pub(super) fn status_text(
         } else {
             format!("{row} {word}")
         };
-        let fits_row = |layouts: &mut TextLayoutCache,
-                        value: &str|
-         -> Result<bool, UiPresentationError> {
-            match layouts.layout(metrics.request(value, (width * 64.0) as u32, font)) {
-                Ok(layout) => {
-                    Ok(layout.line_count() == 1 && layout.size_64()[0] as f32 / 64.0 <= width)
+        let fits_row =
+            |layouts: &mut TextLayoutCache, value: &str| -> Result<bool, UiPresentationError> {
+                match layouts.layout(metrics.request(value, (width * 64.0) as u32, font)) {
+                    Ok(layout) => {
+                        Ok(layout.line_count() == 1 && layout.size_64()[0] as f32 / 64.0 <= width)
+                    }
+                    Err(TextError::VisualWidthExceeded { .. }) => Ok(false),
+                    Err(error) => Err(UiPresentationError::Text(error)),
                 }
-                Err(
-                    TextError::VisualWidthExceeded { .. } | TextError::WrapLineLimitExceeded { .. },
-                ) => Ok(false),
-                Err(error) => Err(UiPresentationError::Text(error)),
-            }
-        };
+            };
         if fits_row(layouts, &candidate)? {
             row = candidate;
         } else {

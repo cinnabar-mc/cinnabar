@@ -6,22 +6,25 @@ use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     sync::Arc,
+    time::Duration,
 };
 
 use bevy::{
     camera::primitives::{Aabb, Frustum},
     math::{Affine3A, Vec3},
-    prelude::{Camera3d, Commands, Component, Entity, Query, Res, ResMut, Resource, With},
+    prelude::{
+        Camera3d, Commands, Component, Entity, Has, Query, Res, ResMut, Resource, Time, With,
+    },
     render::{
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
-            BindingResource, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferId,
-            BufferUsages, CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
-            DepthStencilState, Extent3d, Face, FragmentState, MultisampleState, Origin3d,
-            PipelineCache, PrimitiveState, RenderPipelineDescriptor, ShaderStages, ShaderType,
-            TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureAspect, TextureDescriptor,
-            TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
-            TextureViewDescriptor, TextureViewDimension, TextureViewId, VertexState,
+            BindingResource, BindingType, BlendState, Buffer, BufferBindingType, BufferDescriptor,
+            BufferId, BufferUsages, CachedRenderPipelineId, ColorTargetState, ColorWrites,
+            CompareFunction, DepthStencilState, Extent3d, Face, FragmentState, MultisampleState,
+            Origin3d, PipelineCache, PrimitiveState, RenderPipelineDescriptor, ShaderStages,
+            ShaderType, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureAspect,
+            TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+            TextureView, TextureViewDescriptor, TextureViewDimension, TextureViewId, VertexState,
         },
         renderer::{RenderDevice, RenderQueue},
         view::{ExtractedView, Msaa, ViewUniform, ViewUniforms},
@@ -31,12 +34,17 @@ use far_terrain::{
     ColumnPos, NearMask, TileKey, TileMesh,
     config::{LEVEL_COUNT, TILE_CELLS},
 };
-use render_scene::{FarTerrainResidency, FarTerrainScene};
+use render_scene::{
+    FarTerrainCapacity, FarTerrainResidency, FarTerrainScene,
+    far_terrain::{QUAD_BYTES, TILE_LAYER_BYTES, TILE_RECORD_BYTES},
+};
 
 use super::SHADER;
 
 #[path = "gpu_coverage.rs"]
 mod coverage;
+#[path = "gpu_handoff.rs"]
+mod handoff;
 #[path = "gpu_upload.rs"]
 mod upload;
 #[path = "gpu_views.rs"]
@@ -44,12 +52,8 @@ mod views;
 
 #[cfg(test)]
 use views::BindGroupKey;
-pub(super) use views::{FarTerrainView, prepare_far_terrain_views};
+pub(super) use views::{FarBatch, FarTerrainView, prepare_far_terrain_views};
 
-const QUAD_BYTES: u64 = 8;
-const TILE_RECORD_BYTES: u64 = 16;
-/// One RGBA8 colour layer of a tile.
-const TILE_LAYER_BYTES: u64 = (TILE_CELLS * TILE_CELLS * 4) as u64;
 const MASK_HEADER_WORDS: usize = 4;
 const UPLOAD_TILES_PER_FRAME: usize = 8;
 const UPLOAD_BYTES_PER_FRAME: u64 = 1024 * 1024;
@@ -59,14 +63,43 @@ struct Resident {
     slot: u32,
     quads: Range<u32>,
     visible: bool,
+    /// Ordered opacity and depth rank of each column, in `TileKey::columns` order.
+    presentation: Vec<u8>,
+    /// Whether any column has a depth rank, which only the handoff pipeline applies.
+    ranked: bool,
 }
 
 /// One tile drawn this frame: its slot is the instance index the shader reads its record by.
 #[derive(Clone)]
 pub(super) struct FarDraw {
+    key: TileKey,
     pub(super) slot: u32,
+    /// Its solid quads.
     pub(super) quads: Range<u32>,
+    pub(super) translucent: Range<u32>,
     pub(super) bounds: Aabb,
+}
+
+/// How a far-terrain pipeline draws its quads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FarPass {
+    /// Solid tiles at their own depth, which settled tiles keep testing early.
+    Steady,
+    /// Solid tiles whose fragment depth ranks coplanar handoff surfaces.
+    Fading,
+    /// Water, ice and glass from both sides, tested against solid depth and writing none.
+    Translucent {
+        /// Blends encoded colour through the attachment's UNORM view.
+        gamma: bool,
+    },
+}
+
+impl FarPass {
+    /// Whether translucent surfaces of a scene in `format` blend encoded colour, as near ones do.
+    fn blends_gamma(format: TextureFormat, msaa: Msaa, enhanced: bool) -> bool {
+        let hdr = format == render_scene::SCENE_HDR_FORMAT;
+        crate::chunk::transparent::gamma_pass::admitted(hdr, msaa, enhanced)
+    }
 }
 
 #[derive(Default)]
@@ -74,6 +107,7 @@ struct FarTerrainScratch {
     wanted: HashSet<TileKey>,
     keys: Vec<TileKey>,
     fallbacks: Vec<TileKey>,
+    blocked: Vec<TileKey>,
     order: Vec<(usize, (u8, usize))>,
     priority: HashMap<TileKey, (u8, usize)>,
     candidates: Vec<TileKey>,
@@ -87,6 +121,7 @@ impl FarTerrainScratch {
         self.wanted.clear();
         self.keys.clear();
         self.fallbacks.clear();
+        self.blocked.clear();
         self.order.clear();
         self.priority.clear();
         self.candidates.clear();
@@ -98,6 +133,8 @@ impl FarTerrainScratch {
 
 #[derive(Resource)]
 pub(crate) struct FarTerrainGpu {
+    /// The device tier's ceiling on slots and quads.
+    capacity: FarTerrainCapacity,
     quads: Buffer,
     quad_capacity: u32,
     ranges: super::ranges::QuadRanges,
@@ -116,11 +153,15 @@ pub(crate) struct FarTerrainGpu {
     applied_world: Option<FarTerrainResidency>,
     protected: HashSet<ColumnPos>,
     empty_far: HashSet<ColumnPos>,
+    tile_goal: HashSet<TileKey>,
+    tile_handoffs: HashMap<TileKey, far_terrain::Handoff>,
+    column_handoffs: HashMap<ColumnPos, u32>,
+    presentation_steps: HashMap<TileKey, u32>,
     publication_revision: u64,
     pub(super) draws: Vec<FarDraw>,
     scratch: FarTerrainScratch,
     layout: BindGroupLayoutDescriptor,
-    pipelines: Vec<((TextureFormat, u32), CachedRenderPipelineId)>,
+    pipelines: Vec<((TextureFormat, u32, FarPass), CachedRenderPipelineId)>,
 }
 
 impl FarTerrainGpu {
@@ -168,6 +209,7 @@ impl FarTerrainGpu {
         );
         let (colours, colours_view) = colour_texture(device, 1);
         Self {
+            capacity: FarTerrainCapacity::default(),
             quads: storage_buffer(device, "far terrain quads", QUAD_BYTES),
             quad_capacity: 1,
             ranges: Default::default(),
@@ -189,6 +231,10 @@ impl FarTerrainGpu {
             applied_world: None,
             protected: HashSet::new(),
             empty_far: HashSet::new(),
+            tile_goal: HashSet::new(),
+            tile_handoffs: HashMap::new(),
+            column_handoffs: HashMap::new(),
+            presentation_steps: HashMap::new(),
             publication_revision: 0,
             draws: Vec::new(),
             scratch: FarTerrainScratch::default(),
@@ -203,48 +249,71 @@ impl FarTerrainGpu {
         cache: &PipelineCache,
         format: TextureFormat,
         samples: u32,
+        pass: FarPass,
     ) -> CachedRenderPipelineId {
-        let key = (format, samples);
+        let key = (format, samples, pass);
         if let Some((_, id)) = self.pipelines.iter().find(|(known, _)| *known == key) {
             return *id;
         }
-        let id =
-            cache.queue_render_pipeline(pipeline_descriptor(self.layout.clone(), format, samples));
+        let id = cache.queue_render_pipeline(pipeline_descriptor(
+            self.layout.clone(),
+            format,
+            samples,
+            pass,
+        ));
         self.pipelines.push((key, id));
         id
     }
 
-    /// Uploads one bounded batch, retaining covering draws until their replacements are admitted.
-    /// Returns false for deferred uploads; only required allocation failures invalidate terrain.
-    pub(crate) fn apply_tiles(
+    /// Clockless batches, whose covered predecessors retire without a fade.
+    #[cfg(test)]
+    fn apply_tiles(
         &mut self,
         device: &RenderDevice,
         queue: &RenderQueue,
         tiles: &[Arc<TileMesh>],
+    ) -> bool {
+        self.apply_tiles_at(device, queue, tiles, None)
+    }
+
+    /// Uploads one bounded batch, retaining covering draws until their replacements are admitted
+    /// and, with a presentation clock, have faded in. Returns false for deferred uploads; only
+    /// required allocation failures invalidate terrain.
+    fn apply_tiles_at(
+        &mut self,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        tiles: &[Arc<TileMesh>],
+        now: Option<Duration>,
     ) -> bool {
         self.publication_revision = self.publication_revision.wrapping_add(1);
         self.scratch.wanted.clear();
         self.scratch
             .wanted
             .extend(tiles.iter().map(|mesh| mesh.key));
-        self.scratch.keys.clear();
-        self.scratch.keys.extend(
+        if self.tile_goal != self.scratch.wanted {
+            // A retarget commits the proven transitions whose proofs it changes, and no others.
+            self.finish_retargeted_handoffs();
+            self.tile_goal.clone_from(&self.scratch.wanted);
+        }
+        let mut stale = std::mem::take(&mut self.scratch.keys);
+        stale.clear();
+        stale.extend(
             self.resident
                 .iter()
                 .filter(|(key, resident)| {
                     !self.scratch.wanted.contains(key)
                         && (!resident.visible
                             || (!coverage::protects_columns(&self.protected, **key)
-                                && !tiles.iter().any(|mesh| mesh.key.overlaps(**key))))
+                                && !tiles.iter().any(|mesh| mesh.key.overlaps(**key))
+                                && !coverage::protects_columns(&self.empty_far, **key)))
                 })
                 .map(|(key, _)| *key),
         );
-        for key in self.scratch.keys.drain(..) {
-            let resident = self.resident.remove(&key).expect("listed above");
-            self.ranges.release(resident.quads);
-            self.free_slots.push(resident.slot);
-            self.growth_blocked = false;
+        for key in stale.drain(..) {
+            self.retire(key);
         }
+        self.scratch.keys = stale;
         let fallbacks = self
             .resident
             .keys()
@@ -336,7 +405,8 @@ impl FarTerrainGpu {
             uploaded_tiles += 1;
             uploaded_bytes += bytes;
         }
-        self.update_coverage(tiles);
+        self.update_coverage(tiles, now);
+        self.refresh_presentation(device, queue, now.unwrap_or_default());
         complete
     }
 
@@ -387,7 +457,7 @@ impl FarTerrainGpu {
                     None => {
                         // A completed fallback can free space anywhere in the batch,
                         // including when this upload does not overlap its replacements.
-                        self.replaced(*key, tiles, Some(mesh.key))
+                        self.reclaimable(*key, tiles, mesh.key)
                     }
                 }
         }));
@@ -401,11 +471,12 @@ impl FarTerrainGpu {
         let mut ranges = std::mem::take(&mut self.scratch.ranges);
         ranges.clone_from(&self.ranges);
         let mut allocated = None;
+        let max_quads = self.ceiling(device).quads;
         for (index, key) in candidates.iter().enumerate() {
             ranges.release(self.resident[key].quads.clone());
             let quads = ranges.allocate(count);
             // Grow before retiring anything, so a failed growth leaves every resident drawn.
-            if quads.end > max_quads(device)
+            if quads.end > max_quads
                 || !self.grow_quads(device, queue, quads.end, self.quad_requirement(count))
             {
                 ranges.release(quads);
@@ -413,6 +484,7 @@ impl FarTerrainGpu {
             }
             for key in &candidates[..=index] {
                 let old = self.resident.remove(key).expect("planned resident");
+                self.tile_handoffs.remove(key);
                 self.free_slots.push(old.slot);
             }
             std::mem::swap(&mut self.ranges, &mut ranges);
@@ -431,55 +503,6 @@ impl FarTerrainGpu {
             .is_some_and(|resident| resident.mesh.revision == mesh.revision)
     }
 
-    /// Keeps each fallback visible until every replacement over its area is uploaded.
-    fn update_coverage(&mut self, tiles: &[Arc<TileMesh>]) {
-        let mut keys = std::mem::take(&mut self.scratch.keys);
-        keys.clear();
-        keys.extend(
-            self.resident.keys().copied().filter(|key| {
-                !self.scratch.wanted.contains(key) && self.replaced(*key, tiles, None)
-            }),
-        );
-        for key in keys.drain(..) {
-            let old = self.resident.remove(&key).expect("covered fallback");
-            self.ranges.release(old.quads);
-            self.free_slots.push(old.slot);
-            self.growth_blocked = false;
-        }
-        self.scratch.keys = keys;
-        self.scratch.fallbacks.clear();
-        self.scratch.fallbacks.extend(
-            self.resident
-                .keys()
-                .copied()
-                .filter(|key| !self.scratch.wanted.contains(key)),
-        );
-        self.draws.clear();
-        for resident in self.resident.values_mut() {
-            resident.visible = false;
-        }
-        for (is_wanted, key) in tiles
-            .iter()
-            .map(|mesh| (true, mesh.key))
-            .chain(self.scratch.fallbacks.iter().map(|&key| (false, key)))
-        {
-            if is_wanted && self.scratch.fallbacks.iter().any(|old| old.overlaps(key)) {
-                continue;
-            }
-            let Some(resident) = self.resident.get_mut(&key) else {
-                continue;
-            };
-            resident.visible = true;
-            if !resident.mesh.quads.is_empty() {
-                self.draws.push(FarDraw {
-                    slot: resident.slot,
-                    quads: resident.quads.clone(),
-                    bounds: tile_bounds(&resident.mesh),
-                });
-            }
-        }
-    }
-
     /// Discards the old world's coverage and acknowledgements before preparing another world.
     pub(crate) fn invalidate_publication(&mut self) {
         if !self.resident.is_empty() {
@@ -495,6 +518,30 @@ impl FarTerrainGpu {
         self.applied_mask = None;
         self.protected.clear();
         self.empty_far.clear();
+        self.tile_goal.clear();
+        self.tile_handoffs.clear();
+        self.column_handoffs.clear();
+        self.presentation_steps.clear();
+    }
+
+    /// The tier's ceiling within what this device's bindings allow.
+    fn ceiling(&self, device: &RenderDevice) -> FarTerrainCapacity {
+        self.capacity.within(&device.limits())
+    }
+
+    /// Adopts a tier's ceiling. Storage already past a lower one is dropped and refilled
+    /// within it.
+    fn set_capacity(&mut self, device: &RenderDevice, capacity: FarTerrainCapacity) {
+        if self.capacity == capacity {
+            return;
+        }
+        self.capacity = capacity;
+        self.growth_blocked = false;
+        self.applied_tiles = None;
+        if self.slots > capacity.slots || self.quad_capacity > capacity.quads {
+            self.invalidate_publication();
+            self.release_storage(device);
+        }
     }
 
     /// Returns grown storage to its initial size once nothing is resident, as when far
@@ -516,7 +563,14 @@ impl FarTerrainGpu {
     }
 
     /// Writes only one admitted tile's geometry, record and colour layer.
-    fn upload(&mut self, queue: &RenderQueue, mesh: &TileMesh, slot: u32, quads: &Range<u32>) {
+    fn upload(
+        &mut self,
+        queue: &RenderQueue,
+        mesh: &TileMesh,
+        slot: u32,
+        quads: &Range<u32>,
+        presentation: &[u8],
+    ) {
         if !mesh.quads.is_empty() {
             let bytes: &[u8] = bytemuck::cast_slice(&mesh.quads);
             queue.profiled_write_buffer(&self.quads, u64::from(quads.start) * QUAD_BYTES, bytes);
@@ -528,32 +582,10 @@ impl FarTerrainGpu {
             u64::from(slot) * TILE_RECORD_BYTES,
             bytemuck::cast_slice(&record),
         );
-        queue.profiled_write_texture(
-            TexelCopyTextureInfo {
-                texture: &self.colours,
-                mip_level: 0,
-                origin: Origin3d {
-                    x: 0,
-                    y: 0,
-                    z: slot,
-                },
-                aspect: TextureAspect::All,
-            },
-            &mesh.colours,
-            TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(TILE_CELLS as u32 * 4),
-                rows_per_image: Some(TILE_CELLS as u32),
-            },
-            Extent3d {
-                width: TILE_CELLS as u32,
-                height: TILE_CELLS as u32,
-                depth_or_array_layers: 1,
-            },
-        );
+        handoff::write_colours(queue, &self.colours, mesh, slot, presentation);
     }
 
-    /// Takes a free layer and record slot, growing their resources within device limits.
+    /// Takes a free layer and record slot, growing their resources within the ceiling.
     fn allocate_slot(&mut self, device: &RenderDevice, queue: &RenderQueue) -> Option<u32> {
         if self.free_slots.is_empty() {
             self.grow_slots(device, queue, self.slots.saturating_add(1));
@@ -563,13 +595,7 @@ impl FarTerrainGpu {
 
     /// Copies existing layers and records before publishing larger replacements.
     fn grow_slots(&mut self, device: &RenderDevice, queue: &RenderQueue, required: u32) {
-        let limits = device.limits();
-        let limit = limits.max_texture_array_layers.min(
-            (limits
-                .max_storage_buffer_binding_size
-                .min(limits.max_buffer_size)
-                / TILE_RECORD_BYTES) as u32,
-        );
+        let limit = self.ceiling(device).slots;
         let slots = required.min(limit).max(1).next_power_of_two().min(limit);
         if slots <= self.slots || self.growth_blocked {
             return;
@@ -615,9 +641,8 @@ impl FarTerrainGpu {
         queue: &RenderQueue,
         count: u32,
     ) -> Option<Range<u32>> {
-        let max_quads = max_quads(device);
         let range = self.ranges.allocate(count);
-        if range.end > max_quads
+        if range.end > self.ceiling(device).quads
             || !self.grow_quads(device, queue, range.end, self.quad_requirement(count))
         {
             self.ranges.release(range);
@@ -644,11 +669,8 @@ impl FarTerrainGpu {
         required: u32,
         requirement: Requirement,
     ) -> bool {
-        let capacity = required
-            .min(max_quads(device))
-            .max(1)
-            .next_power_of_two()
-            .min(max_quads(device));
+        let limit = self.ceiling(device).quads;
+        let capacity = required.min(limit).max(1).next_power_of_two().min(limit);
         if capacity <= self.quad_capacity {
             return true;
         }
@@ -685,7 +707,14 @@ impl crate::pipeline_warmup::PrewarmPipelines for FarTerrainGpu {
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
-        ids.push(self.pipeline(cache, format, view.msaa.samples()));
+        let gamma = FarPass::blends_gamma(format, view.msaa, view.enhanced);
+        for pass in [
+            FarPass::Steady,
+            FarPass::Fading,
+            FarPass::Translucent { gamma },
+        ] {
+            ids.push(self.pipeline(cache, format, view.msaa.samples(), pass));
+        }
         Ok(())
     }
 }
@@ -706,16 +735,6 @@ fn upload_order(keys: impl Iterator<Item = TileKey>) -> Vec<(usize, (u8, usize))
     let mut order = Vec::new();
     upload_order_into(keys, &mut order);
     order
-}
-
-/// Maximum number of packed quads that one storage binding can hold.
-fn max_quads(device: &RenderDevice) -> u32 {
-    let limits = device.limits();
-    (limits
-        .max_storage_buffer_binding_size
-        .min(limits.max_buffer_size)
-        / QUAD_BYTES)
-        .min(u64::from(u32::MAX)) as u32
 }
 
 /// Creates storage that can be migrated without replaying its CPU payload.
@@ -761,7 +780,7 @@ fn colour_texture(device: &RenderDevice, layers: u32) -> (Texture, TextureView) 
     (texture, view)
 }
 
-/// Bounds the uploaded revision, including its vertical skirts.
+/// Bounds the uploaded revision.
 fn tile_bounds(mesh: &TileMesh) -> Aabb {
     let [x, z] = mesh.key.origin().map(|block| block as f32);
     let width = mesh.key.width_blocks() as f32;
@@ -771,14 +790,35 @@ fn tile_bounds(mesh: &TileMesh) -> Aabb {
     )
 }
 
-/// Opaque, depth-tested and depth-written blocky geometry over the scene's colour samples.
+/// Depth-tested blocky geometry over the scene's colour samples, of which only the solid kinds
+/// write depth. `format` is the scene's own.
 fn pipeline_descriptor(
     layout: BindGroupLayoutDescriptor,
     format: TextureFormat,
     samples: u32,
+    pass: FarPass,
 ) -> RenderPipelineDescriptor {
+    let (label, entry_point, format) = match pass {
+        FarPass::Steady => ("far terrain pipeline", "far_fragment", format),
+        FarPass::Fading => (
+            "far terrain handoff pipeline",
+            "far_fragment_handoff",
+            format,
+        ),
+        FarPass::Translucent { gamma: true } => (
+            "far terrain translucent pipeline",
+            "far_fragment_translucent_gamma",
+            format.remove_srgb_suffix(),
+        ),
+        FarPass::Translucent { gamma: false } => (
+            "far terrain translucent pipeline",
+            "far_fragment_translucent",
+            format,
+        ),
+    };
+    let solid = !matches!(pass, FarPass::Translucent { .. });
     RenderPipelineDescriptor {
-        label: Some("far terrain pipeline".into()),
+        label: Some(label.into()),
         layout: vec![layout, crate::lighting::layout()],
         vertex: VertexState {
             shader: SHADER,
@@ -787,21 +827,21 @@ fn pipeline_descriptor(
         },
         fragment: Some(FragmentState {
             shader: SHADER,
-            entry_point: Some("far_fragment".into()),
+            entry_point: Some(entry_point.into()),
             targets: vec![Some(ColorTargetState {
                 format,
-                blend: None,
+                blend: (!solid).then_some(BlendState::ALPHA_BLENDING),
                 write_mask: ColorWrites::ALL,
             })],
             ..Default::default()
         }),
         primitive: PrimitiveState {
-            cull_mode: Some(Face::Back),
+            cull_mode: solid.then_some(Face::Back),
             ..Default::default()
         },
         depth_stencil: Some(DepthStencilState {
             format: bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT,
-            depth_write_enabled: Some(true),
+            depth_write_enabled: Some(solid),
             depth_compare: Some(CompareFunction::GreaterEqual),
             stencil: Default::default(),
             bias: Default::default(),
@@ -815,10 +855,11 @@ fn pipeline_descriptor(
 }
 
 /// Uploads changed tiles and the near mask; an unchanged scene does nothing.
-pub(super) fn prepare_far_terrain(
+pub(crate) fn prepare_far_terrain(
     scene: Res<FarTerrainScene>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    time: Option<Res<Time>>,
     mut gpu: ResMut<FarTerrainGpu>,
 ) {
     if !gpu
@@ -829,20 +870,28 @@ pub(super) fn prepare_far_terrain(
         gpu.invalidate_publication();
         gpu.applied_world = Some(scene.residency.clone());
     }
+    gpu.set_capacity(&device, scene.capacity);
+    // The extracted frame clock, shared with near admission, so both read one instant.
+    let now = time.map(|time| time.elapsed());
     gpu.set_empty_coverage(
         scene
             .target
             .as_ref()
             .map(|target| target.empty_far.as_ref()),
     );
-    if !gpu
+    let mut coverage_changed = !gpu
         .applied_tiles
         .as_ref()
-        .is_some_and(|applied| Arc::ptr_eq(applied, &scene.tiles))
-    {
+        .is_some_and(|applied| Arc::ptr_eq(applied, &scene.tiles));
+    if coverage_changed {
         gpu.applied_tiles = gpu
-            .apply_tiles(&device, &queue, &scene.tiles)
+            .apply_tiles_at(&device, &queue, &scene.tiles, now)
             .then(|| Arc::clone(&scene.tiles));
+    }
+    if let Some(now) = now {
+        coverage_changed |= gpu.advance_handoffs(&device, &queue, now);
+    }
+    if coverage_changed {
         scene.residency.publish(
             gpu.resident
                 .values()
@@ -871,3 +920,7 @@ mod tests;
 #[cfg(test)]
 #[path = "coverage_tests.rs"]
 mod coverage_tests;
+
+#[cfg(test)]
+#[path = "handoff_tests.rs"]
+mod handoff_tests;

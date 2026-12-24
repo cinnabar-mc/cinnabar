@@ -53,9 +53,7 @@ pub use actor::presentation::{
 };
 pub use actor::witness::{ActorMainWitness, ActorRuntimeWitness};
 pub use actor::{ActorRenderFrame, ActorRenderInstance, ActorRenderScene, ActorRenderSource};
-pub use aim_assist::{
-    AIM_ASSIST_TEXTURES, AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture,
-};
+pub use aim_assist::{AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture};
 pub use atmosphere::{
     AtmosphereFrame, AtmosphereTextureAssets, CLOUD_ALPHA, CLOUD_SCROLL_BLOCKS_PER_TICK,
     CLOUD_TEXTURE_WORLD_PERIOD, MoonPhaseTile, PROVISIONAL_BOSS_DARKEN_SKY_STRENGTH,
@@ -65,7 +63,7 @@ pub use atmosphere::{
 };
 pub use block_entity::{
     BlockEntityFrameResource, BlockEntitySceneResource, BlockSelectionFrameResource,
-    StaticItemPlacementsResource,
+    CulledItemPlacementsResource, StaticItemPlacementsResource,
 };
 pub use chunk::api::{
     ChunkUploadAcknowledgement, ChunkUploadAcknowledgements, ChunkUploadBudget,
@@ -109,7 +107,7 @@ pub use cloud_visibility::{CloudDistanceChunks, CloudVisibility};
 pub use dropped_item::{DroppedItemRepublish, DroppedItemScene};
 pub use enhanced::EnhancedRendering;
 pub use entity_shadow::EntityShadowScene;
-pub use far_terrain::{FarTerrainResidency, FarTerrainScene};
+pub use far_terrain::{FarTerrainCapacity, FarTerrainResidency, FarTerrainScene};
 pub use gpu_times::GpuFrameTimes;
 pub use hand_rig::HandRigScene;
 pub use lighting::{WorldFullbright, WorldLighting, WorldPointLight, WorldPointLightSource};
@@ -128,9 +126,16 @@ pub use panorama::PanoramaScene;
 pub use particles::{ParticleGpuFrame, ParticleSimulation, particle_view, update_particle_frame};
 pub use primitive_shapes::PrimitiveShapesScene;
 pub use readiness::{PipelineWarmupReadiness, SampleCountPreflight, SampleCountRequest};
+pub use runtime_profile::budget_map::{FrameLane, StageMeans, StageRow, StageScope};
+pub use runtime_profile::history::{
+    FrameIntervals, FrameMeans, FrameTimes, HISTORY_WINDOW, HardHitchMeans, Percentiles,
+    RecentPerformance,
+};
+pub use runtime_profile::sections::{RenderSections, UpdateSections};
+pub use runtime_profile::stage::RuntimeStage;
 pub use runtime_profile::{
-    RuntimeStage, RuntimeStageProfileSnapshot, RuntimeStageProfiler, RuntimeStageSample,
-    RuntimeStageSpans, begin_stage_span, end_stage_span,
+    RuntimeStageProfileSnapshot, RuntimeStageProfiler, RuntimeStageSample, RuntimeStageSpans,
+    begin_stage_span, end_stage_span,
 };
 pub use runtime_profile_slow::{FrameBudgets, SlowFrameCounts};
 pub use screen_fire::ScreenFireTexture;
@@ -139,7 +144,7 @@ pub use screen_overlay::{
     ScreenOverlayScene, ScreenOverlayTextures,
 };
 pub use skybox::SkyboxSettings;
-pub use terrain_culling::ChunkOcclusionCulling;
+pub use terrain_culling::{ChunkOcclusionCulling, TerrainCulling, TerrainDrawPath};
 pub use terrain_markers::TerrainMarkerLayers;
 pub use ui::{UiRenderSceneResource, UiRenderStatsResource};
 pub use ui_glint::{UiGlintSettings, UiItemGlintTexture};

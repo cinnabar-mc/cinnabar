@@ -202,9 +202,7 @@ fn culling_precedes_actor_and_bone_arena_reservation() {
 fn shared_geometry_is_not_duplicated_per_actor_and_overflow_is_deterministic() {
     let mut builder = ActorRigFrameBuilder::new([geometry()]).unwrap();
     let geometry_vertex_count = builder.geometry_vertices().len();
-    let actors = (0..MAX_ACTOR_RENDER_INSTANCES + 2)
-        .rev()
-        .map(|index| submission(index as u64 + 1, 1));
+    let actors = (0..MAX_ACTOR_RENDER_INSTANCES + 2).map(|index| submission(index as u64 + 1, 1));
 
     let frame = builder.build(0.25, None, actors);
 
@@ -225,36 +223,62 @@ fn equipment_submission(runtime_id: u64, layer: u8) -> ActorRigSubmission {
     equipment
 }
 
+/// Body, held items, four armour pieces, a cape and an animated skin layer.
+const GEARED_LAYERS: [u8; 9] = [0, 1, 2, 3, 4, 5, 6, 24, 26];
+
+/// Each player's body, then every worn layer, in the order presentation submits them.
+fn geared_crowd(runtime_ids: impl Iterator<Item = u64> + Clone) -> Vec<ActorRigSubmission> {
+    GEARED_LAYERS
+        .into_iter()
+        .flat_map(|layer| {
+            runtime_ids
+                .clone()
+                .map(move |runtime_id| equipment_submission(runtime_id, layer))
+        })
+        .collect()
+}
+
 #[test]
-fn equipment_layers_share_the_actor_and_never_crowd_out_bodies() {
+fn a_fully_geared_pvp_crowd_keeps_every_worn_layer() {
+    let players = 170;
     let mut builder = ActorRigFrameBuilder::new([geometry()]).unwrap();
-    let mut submissions = Vec::new();
-    // One more layer per player than the instance budget holds, so some must be rejected.
-    let layers_per_player = MAX_ACTOR_RENDER_INSTANCES / MAX_RENDERED_PLAYERS;
-    for runtime_id in 1..=MAX_RENDERED_PLAYERS as u64 {
-        for layer in (0..=layers_per_player as u8).rev() {
-            submissions.push(equipment_submission(runtime_id, layer));
-        }
-    }
+    let mut submissions = geared_crowd(1..=players);
     // A repeat of one layer is a superseded duplicate, not a second instance.
     submissions.push(equipment_submission(1, 3));
 
     let frame = builder.build(0.5, None, submissions);
 
-    assert_eq!(frame.instances.len(), MAX_ACTOR_RENDER_INSTANCES);
-    let bodies = frame
-        .manifest
-        .iter()
-        .filter(|entry| entry.identity.layer == 0)
-        .count();
-    assert_eq!(bodies, MAX_RENDERED_PLAYERS);
-    assert!(
-        frame.manifest[..MAX_RENDERED_PLAYERS]
-            .iter()
-            .all(|entry| entry.identity.layer == 0)
+    assert_eq!(
+        frame.instances.len(),
+        players as usize * GEARED_LAYERS.len()
     );
-    assert_eq!(frame.instances[MAX_RENDERED_PLAYERS].tint, 0x00ff_8040);
-    assert!(frame.rejects.actor_capacity > 0);
+    assert_eq!(frame.rejects, Default::default());
+    assert!(
+        frame.manifest[..players as usize]
+            .iter()
+            .all(|entry| entry.identity.layer == 0),
+        "bodies draw before the layers over them"
+    );
+}
+
+/// A nearer player never loses a layer to make room for a farther one.
+#[test]
+fn instance_overflow_drops_whole_actors_from_the_end_of_the_submission_order() {
+    let mut builder = ActorRigFrameBuilder::new([geometry()]).unwrap();
+    let fitting = MAX_ACTOR_RENDER_INSTANCES / GEARED_LAYERS.len();
+    let players = fitting as u64 + 5;
+    // Descending ids: priority comes from submission order, not the runtime id.
+    let frame = builder.build(0.5, None, geared_crowd((1..=players).rev()));
+
+    assert_eq!(frame.instances.len(), fitting * GEARED_LAYERS.len());
+    assert_eq!(frame.rejects.actor_capacity, 5 * GEARED_LAYERS.len() as u64);
+    for id in 6..=players {
+        let layers = frame
+            .manifest
+            .iter()
+            .filter(|entry| entry.identity.runtime_id == id);
+        assert_eq!(layers.count(), GEARED_LAYERS.len(), "player {id}");
+    }
 }
 
 #[test]

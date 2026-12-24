@@ -308,6 +308,17 @@ impl MovementButtons {
         }
     }
 
+    /// Presses a D-pad diagonal's two plain sides in place of its own cell.
+    pub(crate) fn split_diagonals(&mut self) {
+        let (left, right) = (
+            std::mem::take(&mut self.forward_left),
+            std::mem::take(&mut self.forward_right),
+        );
+        self.forward |= left || right;
+        self.left |= left;
+        self.right |= right;
+    }
+
     pub(crate) fn from_dpad([right, forward]: [f32; 2]) -> Self {
         let (ahead, left, right) = (forward > 0.0, right < 0.0, right > 0.0);
         Self {

@@ -3,13 +3,14 @@
 //! Vanilla item use handles build actions, rearms after air use, and sends use
 //! and release transactions.
 //! Extraction retains the accepted-use timing and transport rollback rules unchanged.
-use crate::{BatchSendError, melee::SwingTracker, mining::FrozenMiningSelection};
-use protocol::{HeldItemRequest, PredictedSlotChange, VerifiedNetworkItemStack};
+use crate::{melee::SwingTracker, mining::FrozenMiningSelection};
+use protocol::{BatchSendError, HeldItemRequest, PredictedSlotChange, VerifiedNetworkItemStack};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 mod admission;
 pub mod classify;
 mod crossbow;
 mod progress;
+pub mod selection;
 mod server_flag;
 mod use_on;
 pub use admission::step_and_send;
@@ -655,7 +656,7 @@ impl ItemUseRuntime {
             || (!pressed
                 && (frame.target_takes_use
                     || !self.repeat_armed
-                    || air_use.is_some_and(|air_use| !air_use.repeats_while_held())))
+                    || !air_use.is_some_and(AirUse::repeats_while_held)))
         {
             return;
         }

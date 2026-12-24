@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
-use crate::runtime::world::ClientWorld;
 use client_audio::audio_ingress::SequencedAudioEvent;
+use session_world::ClientWorld;
 
 pub(super) fn configure(app: &mut App) {
     app.add_systems(
@@ -20,7 +20,7 @@ fn drain_actor_audio(
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Audio));
-    if let Some(stream) = world.stream.as_mut() {
+    if let Some(stream) = world.stream_mut() {
         client_audio::audio_ingress::drain_committed_audio(stream, |event| {
             messages.write(event);
         });

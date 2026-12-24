@@ -99,7 +99,9 @@ pub use primitive_shapes::PrimitiveShapesRenderPlugin;
 mod render_bounds;
 mod render_scale;
 mod strict_webgpu;
-pub use render_scale::{RenderScaleOutput, RenderScaleSharpen, RenderScaleSystems};
+pub use render_scale::{
+    RenderScaleOutput, RenderScaleReserve, RenderScaleSharpen, RenderScaleSystems,
+};
 
 mod runtime_profile_phases;
 
@@ -128,6 +130,7 @@ mod shaderpack;
 pub use self::shaderpack::ShaderPackRenderPlugin;
 mod surface_capabilities;
 mod surface_lifecycle;
+mod swap_chain;
 mod transparent_phase;
 mod ui_render;
 pub use ui_render::presentation::UiFrameContent;

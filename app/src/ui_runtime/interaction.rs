@@ -52,7 +52,7 @@ use client_ui::ui_runtime::interaction::{
 };
 use input_capture::{
     discard_keyboard, ordered_pointer_presses, restore_gameplay_input_after_chat,
-    suppress_gameplay_input_for_chat, suppress_gameplay_input_for_inventory,
+    suppress_gameplay_input_for_chat, suppress_gameplay_input_for_inventory, track_modifier,
 };
 
 /// Dispatches inventory hotbar shortcuts bound to one physical press.
@@ -161,17 +161,18 @@ pub(crate) fn drive_inventory_ui_actions(
 }
 
 /// Routes one press against the screen in force now. A press bound to a screen toggle triggers
-/// that binding and is consumed by it; the flag reports an inventory toggle.
+/// that binding and is consumed by it; the flag reports an inventory toggle. A gameplay press
+/// marks no resource changed, so a fight's clicks leave the UI frame repeating.
 fn route_press(
     button: MouseButton,
     router: &mut PointerRouter<MouseButton>,
     menu: Option<&client_shell::menu::MenuRuntime>,
     player: (
-        &mut client_state::PlayerRuntime,
+        &mut ResMut<client_state::PlayerRuntime>,
         Option<&client_world::WorldAuthority>,
     ),
-    runtime: &mut UiRuntime,
-    mut presentation: Option<&mut UiPresentationRuntime>,
+    runtime: &mut ResMut<UiRuntimeResource>,
+    mut presentation: Option<&mut ResMut<UiPresentationResource>>,
     pointer: (Option<[f32; 2]>, f64),
 ) -> (PressRoute, bool) {
     let (player_runtime, authority) = player;
@@ -191,10 +192,11 @@ fn route_press(
     // Menu Cancel outranks a hotbar slot if a saved layout binds both to one button; remapping
     // either in Controls leaves the button on one of them.
     let cancel = menu_cancel_button(menu, button);
-    if cancel && inventory::handle_menu_cancel(player_runtime, runtime, presentation.as_deref()) {
+    let view = presentation.as_deref().map(|view| &view.0);
+    if cancel && inventory::handle_menu_cancel(player_runtime, runtime, view) {
         return (PressRoute::Binding, true);
     }
-    if cancel && chat::handle_menu_cancel(runtime, presentation) {
+    if cancel && chat::handle_menu_cancel(runtime, presentation.map(|view| &mut view.0)) {
         return (PressRoute::Binding, false);
     }
     if !runtime.chat_focused() && (!runtime.screen_state().text_focused() || mod_view) && !mod_text
@@ -266,7 +268,7 @@ pub(crate) fn drive_chat_keyboard_input(
     (owner, driven, world): (
         InputOwner,
         Option<Res<client_state::DrivenInput>>,
-        Option<Res<crate::runtime::world::ClientWorld>>,
+        Option<Res<session_world::ClientWorld>>,
     ),
     mut focus: Option<ResMut<client_state::CursorFocus>>,
     (window_events, mut window_cursor, mut semantic): (
@@ -287,7 +289,7 @@ pub(crate) fn drive_chat_keyboard_input(
     let (window, mut cursor) = window.into_inner();
     let authority = world
         .as_deref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| stream.authority());
     let input_available = driven.is_some()
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
@@ -527,7 +529,7 @@ pub(crate) fn drive_chat_keyboard_input(
                 menu.as_deref(),
                 (&mut player_runtime, authority),
                 &mut runtime,
-                presentation.as_deref_mut().map(|view| &mut view.0),
+                presentation.as_mut(),
                 pointer,
             );
             match route {
@@ -559,10 +561,7 @@ pub(crate) fn drive_chat_keyboard_input(
             }
         }
         chat_modifiers::track(&mut modifiers, input);
-        runtime.inventory_keys_mut().track_modifier(
-            keyboard_key(input.key_code),
-            input.state == ButtonState::Pressed,
-        );
+        track_modifier(&mut runtime, input);
         if input.state != ButtonState::Pressed {
             continue;
         }
@@ -588,8 +587,10 @@ pub(crate) fn drive_chat_keyboard_input(
             }
             continue;
         }
-        if let Some(presentation) = presentation.as_deref_mut()
-            && presentation.chat_link_confirmation_open()
+        // A key pressed in a fight must not borrow the presentation mutably, which marks it.
+        if let Some(presentation) = presentation
+            .as_mut()
+            .filter(|view| view.chat_link_confirmation_open())
         {
             consumed_gameplay = true;
             // The popup has no text field, so a key-bound Menu Cancel dismisses it like Escape.
@@ -601,8 +602,9 @@ pub(crate) fn drive_chat_keyboard_input(
             }
             continue;
         }
-        if let Some(presentation) = presentation.as_deref_mut()
-            && presentation.chat_settings_open()
+        if let Some(presentation) = presentation
+            .as_mut()
+            .filter(|view| view.chat_settings_open())
         {
             consumed_gameplay = true;
             if !input.repeat
@@ -759,7 +761,7 @@ pub(crate) fn drive_chat_keyboard_input(
                     if let Some(selection) = runtime.chat_editor().selection() {
                         let text = runtime.chat_editor().as_str()[selection].to_owned();
                         if let Some(clipboard) = clipboard.as_deref_mut() {
-                            clipboard.write_text(text);
+                            let _ = clipboard.write_text(text);
                         } else {
                             let _ = PlatformClipboard.write_text(text);
                         }
@@ -897,7 +899,7 @@ pub(crate) fn drive_chat_keyboard_input(
                 menu.as_deref(),
                 (&mut player_runtime, authority),
                 &mut runtime,
-                presentation.as_deref_mut().map(|view| &mut view.0),
+                presentation.as_mut(),
                 pointer,
             );
             match route {

@@ -7,8 +7,8 @@ use render_scene::ActorRenderFrame;
 use serde_json::{Value, json};
 
 use {
-    crate::{block_entities::SpawnerDisplayPublisher, runtime::world::ClientWorld},
-    client_presentation::camera::FlyCamera,
+    crate::block_entities::SpawnerDisplayPublisher, client_presentation::camera::FlyCamera,
+    session_world::ClientWorld,
 };
 
 const MAX_INSTANCES: usize = 512;
@@ -76,7 +76,7 @@ pub(crate) fn manifest_actor(
 ) -> Option<(&client_world::ActorSnapshot, bool)> {
     let network = world
         .get_resource::<ClientWorld>()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| stream.authority())
         .filter(|authority| authority.actor_session_id() == session_id);
     if let Some(authority) = network {
@@ -93,7 +93,7 @@ pub(crate) fn manifest_actor(
 fn material_report(world: &World) -> Value {
     let pack = world
         .get_resource::<ClientWorld>()
-        .and_then(|client| client.pack_entities.as_ref());
+        .and_then(|client| client.connection.pack_entities.as_ref());
     json!({
         "server_pack": pack.is_some(),
         "entity_materials": pack.and_then(|pack| pack.material_report.as_ref()).map(|report| report.diagnostics),

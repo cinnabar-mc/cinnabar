@@ -15,10 +15,10 @@ pub use session::experience::ExperienceIngress;
 #[cfg(any(test, feature = "test-support"))]
 pub use session::handle_state::CapturedPackets;
 pub use session::{
-    BatchSendError, CONTROL_EVENT_CAPACITY, NetworkControlEvent, NetworkExecutor,
-    NetworkFailureOrigin, NetworkHandle, PacketSendError, PreparedLogin, PreparedSession,
-    SequencedWorldEvent, SessionRead, SessionTransferTarget, WORLD_EVENT_CAPACITY, WorldIngress,
-    prepare_network, session_failure_display,
+    CONTROL_EVENT_CAPACITY, NetworkControlEvent, NetworkExecutor, NetworkFailureOrigin,
+    NetworkHandle, PacketSendError, PreparedLogin, PreparedSession, SequencedWorldEvent,
+    SessionRead, SessionTransferTarget, WORLD_EVENT_CAPACITY, WorldIngress, prepare_network,
+    session_failure_display,
 };
 
 /// Maximum automatic redirects before the player must request a fresh join.

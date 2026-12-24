@@ -19,7 +19,7 @@ use protocol::NetworkItemStack;
 use serde_json::{Value, json};
 use ui_screens::container_actions::InventoryCellHit;
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 /// How long `inventory_open` waits for the screen to accept clicks.
 const OPEN_WAIT_MS: u64 = 5_000;
@@ -30,7 +30,7 @@ pub(super) fn open(world: &mut World, reply: Reply) {
     let opened = with_inventory(world, |player, ui, world| {
         let stream = world
             .get_resource::<ClientWorld>()
-            .and_then(|world| world.stream.as_ref())
+            .and_then(|world| world.stream())
             .ok_or("the player is not in a world")?;
         if !ui.inventory_open()
             && (foreground(world, player, ui) != Scene::Gameplay || presentation_holds_input(world))

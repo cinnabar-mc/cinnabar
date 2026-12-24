@@ -183,12 +183,15 @@ impl PreviewView {
 impl UiPresentationRuntime {
     /// The interactive character's window-logical input rectangle in the current frame.
     pub fn menu_player_preview_bounds(&self) -> Option<UiRect> {
-        self.menu_preview.control.map(|control| control.bounds)
+        self.preview
+            .menu_preview
+            .control
+            .map(|control| control.bounds)
     }
 
     /// Body yaw, head yaw, head pitch and camera tilt drawn by the current preview.
     pub fn menu_player_preview_angles(&self) -> [f32; 4] {
-        self.player_preview_view.angles()
+        self.preview.player_preview_view.angles()
     }
 
     /// Captures a press on the character until release, retaining its final body rotation.
@@ -199,10 +202,18 @@ impl UiPresentationRuntime {
         held: bool,
         press: bool,
     ) -> bool {
-        let previous = (self.menu_preview.pointer, self.menu_preview.rotation());
-        let owns = self.menu_preview.update(screen, point, held, press);
-        if previous != (self.menu_preview.pointer, self.menu_preview.rotation()) {
-            self.last_frame = None;
+        let previous = (
+            self.preview.menu_preview.pointer,
+            self.preview.menu_preview.rotation(),
+        );
+        let owns = self.preview.menu_preview.update(screen, point, held, press);
+        if previous
+            != (
+                self.preview.menu_preview.pointer,
+                self.preview.menu_preview.rotation(),
+            )
+        {
+            self.publication.last_frame = None;
         }
         owns
     }
@@ -210,10 +221,10 @@ impl UiPresentationRuntime {
     /// Revokes pointer capture when another screen owns input or the window loses focus.
     /// Whether a gesture was in progress.
     pub fn cancel_menu_player_preview_input(&mut self) -> bool {
-        if self.menu_preview.pointer.is_some() {
-            self.last_frame = None;
+        if self.preview.menu_preview.pointer.is_some() {
+            self.publication.last_frame = None;
         }
-        self.menu_preview.cancel()
+        self.preview.menu_preview.cancel()
     }
 
     /// Registers and draws the shared interactive character under the caller's clip.
@@ -227,7 +238,7 @@ impl UiPresentationRuntime {
         clip: [f32; 4],
         config: MenuPreviewConfig,
     ) -> Result<(), UiPresentationError> {
-        let Some(icon) = self.player_preview_icon else {
+        let Some(icon) = self.preview.player_preview_icon else {
             return Ok(());
         };
         let visible = [
@@ -237,17 +248,18 @@ impl UiPresentationRuntime {
             control[3].min(clip[3]),
         ];
         if visible[0] >= visible[2] || visible[1] >= visible[3] {
-            self.menu_preview.control = None;
+            self.preview.menu_preview.control = None;
             return Ok(());
         }
         let gui_pixel = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let origin = [self.safe_area.left(), self.safe_area.top()];
         let frame = if config.fit_to_control {
             let mut bounds = self
+                .preview
                 .menu_preview_model
                 .bounds
                 .unwrap_or_else(super::fitting::standard);
-            for &item in &self.menu_preview_model.cosmetics {
+            for &item in &self.preview.menu_preview_model.cosmetics {
                 if render_model::hats::rig(item).is_ground_effect() {
                     continue;
                 }
@@ -268,20 +280,20 @@ impl UiPresentationRuntime {
                 (control[1] + control[3]) * 0.5,
             ]
         };
-        let offset = self.menu_preview.pointer.map_or([0.0; 2], |point| {
+        let offset = self.preview.menu_preview.pointer.map_or([0.0; 2], |point| {
             [
                 (centre[0] + origin[0] - point.x()) / gui_pixel,
                 (centre[1] + origin[1] - point.y()) / gui_pixel,
             ]
         });
-        self.player_preview_view = config
+        self.preview.player_preview_view = config
             .view(offset)
-            .with_menu_rotation(self.menu_preview.rotation());
+            .with_menu_rotation(self.preview.menu_preview.rotation());
         if config.idle_animation {
-            self.player_preview_bob = super::bob_degrees(self.clock.seconds());
+            self.preview.player_preview_bob = super::bob_degrees(self.time.clock.seconds());
         }
         if config.gesture_rotation {
-            self.menu_preview.control = Some(PreviewControl {
+            self.preview.menu_preview.control = Some(PreviewControl {
                 bounds: rect(
                     visible[0] + origin[0],
                     visible[1] + origin[1],

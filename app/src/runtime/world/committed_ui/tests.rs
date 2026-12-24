@@ -5,7 +5,6 @@ use super::*;
 use crate::acceptance::AcceptanceRun;
 use crate::app::authority::configure_client_authority_systems;
 use crate::game_frame::configure_client_frame_schedule;
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use bevy::{
@@ -17,6 +16,7 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, bind_session_generation};
 use client_presentation::server_camera::ServerCameraInstructions;
 use client_runtime::network::NetworkHandle;
@@ -61,6 +61,7 @@ mod credits_identity;
 mod item_use;
 mod npc_identity;
 mod player_authority;
+mod quiet_updates;
 mod respawn;
 
 #[derive(Clone, Copy, Debug)]
@@ -106,10 +107,7 @@ pub(crate) fn fixture_app() -> (App, Entity) {
     app.insert_non_send(command_receiver);
     app.add_message::<KeyboardInput>()
         .add_message::<AppExit>()
-        .insert_resource(ClientWorld {
-            stream: Some(stream),
-            ..ClientWorld::default()
-        })
+        .insert_resource(ClientWorld::with_stream(stream))
         .init_resource::<FatalError>()
         .insert_resource(clock)
         .insert_resource(weather)
@@ -176,8 +174,7 @@ fn submit_form(app: &mut App, sequence: u64) {
 fn submit_form_id(app: &mut App, sequence: u64, form_id: u32) {
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             sequence,
@@ -201,8 +198,7 @@ fn submit_form_id(app: &mut App, sequence: u64, form_id: u32) {
 fn submit_transition(app: &mut App, sequence: u64, dimension: i32) {
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             sequence,
@@ -223,8 +219,7 @@ fn rapid_dimension_return_skips_old_form_but_preserves_new_form_and_non_form_ui(
     submit_transition(&mut app, 3, 0);
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             4,
@@ -555,8 +550,7 @@ fn committed_hunger_waits_for_fifo_and_rejected_updates_preserve_domain_facts() 
     };
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             2,
@@ -580,8 +574,7 @@ fn committed_hunger_waits_for_fifo_and_rejected_updates_preserve_domain_facts() 
     );
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .commit(1)
         .unwrap();
@@ -632,8 +625,7 @@ fn committed_block_cracks_reach_frame_authority_once_in_fifo_order() {
     };
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(2, WorldEvent::BlockCrack(event))
         .unwrap();
@@ -641,8 +633,7 @@ fn committed_block_cracks_reach_frame_authority_once_in_fifo_order() {
     assert!(
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .take_committed_ui()
             .is_empty()
@@ -650,8 +641,7 @@ fn committed_block_cracks_reach_frame_authority_once_in_fifo_order() {
 
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(1, WorldEvent::BlockCrack(event))
         .unwrap();
@@ -677,12 +667,5 @@ fn committed_block_cracks_reach_frame_authority_once_in_fifo_order() {
     app.update();
     assert!(app.world().resource::<FatalError>().0.is_none());
     let mut world = app.world_mut().resource_mut::<ClientWorld>();
-    assert!(
-        world
-            .stream
-            .as_mut()
-            .unwrap()
-            .take_committed_ui()
-            .is_empty()
-    );
+    assert!(world.stream_mut().unwrap().take_committed_ui().is_empty());
 }

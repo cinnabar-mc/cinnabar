@@ -489,7 +489,7 @@ fn protect_windows(path: &Path) -> io::Result<()> {
         .collect();
     let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut descriptor = std::ptr::null_mut();
-    // Windows allocates the descriptor; every successful allocation is freed below.
+    // SAFETY: Both strings are terminated. Windows allocates the descriptor; every successful allocation is freed below.
     unsafe {
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(
             policy.as_ptr(),

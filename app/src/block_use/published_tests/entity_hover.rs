@@ -87,10 +87,8 @@ fn entity_hover_actor_data_update_reports_the_same_actor_again() {
     let (mut app, mut captured) = hover_app();
     assert_eq!(hover_tick(&mut app, &mut captured, 102).len(), 1);
     {
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
             .submit(
@@ -156,7 +154,7 @@ fn entity_hover_transport_resume_preserves_block_occlusion() {
                     player.inventory.queue_local_hotbar_selection(1, game_mode);
                     assert_eq!(player.inventory.pending_hotbar_selection(), Some(1));
                 }
-                assert!(client_interaction::mining::hand_interaction_selection(&player).is_none());
+                assert!(gameplay::mining::hand_interaction_selection(&player).is_none());
             }
             let mut app = interaction_app(world);
             ticks(app.world_mut(), 102, 103);
@@ -172,7 +170,7 @@ fn entity_hover_transport_resume_preserves_block_occlusion() {
                 .run_system_cached(crate::hotbar::flush_hotbar_selection)
                 .unwrap();
             assert!(
-                client_interaction::mining::hand_interaction_selection(
+                gameplay::mining::hand_interaction_selection(
                     app.world().resource::<client_state::PlayerRuntime>()
                 )
                 .is_some()

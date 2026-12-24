@@ -2,13 +2,17 @@
 
 use super::*;
 use bevy::prelude::MessageReader;
-use launcher::menu::MenuAction;
+use launcher::menu::{
+    MenuAction,
+    settings_options::{EXTRA_GAMEPAD, GAMEPAD_BINDINGS, GAMEPAD_OFFSET, SettingsOptions},
+};
+use semantic_input::PhysicalControl;
 
 impl MenuRuntime {
     /// Opens pause on a fresh Escape or controller Start, draining the frame's keyboard messages.
     ///
     /// Screens that own input consume their Escape before the menu runs. Nothing consumes Start,
-    /// so it opens pause only while `world_owns_input`.
+    /// so it opens pause only while `world_owns_input` and no gameplay action is bound to it.
     pub(super) fn open_pause_from_input(
         &mut self,
         keys: &ButtonInput<KeyCode>,
@@ -17,9 +21,12 @@ impl MenuRuntime {
         world_owns_input: bool,
     ) -> bool {
         let escape = escape_pressed(keys, keyboard_messages);
-        let start = world_owns_input && !self.is_connecting() && start_pressed(gamepads);
+        let start = world_owns_input
+            && !self.is_connecting()
+            && start_pressed(gamepads)
+            && !bound_to_action(&self.preferences.settings_options);
         if start {
-            self.input_mode = MenuInputMode::Gamepad;
+            self.nav.input_mode = MenuInputMode::Gamepad;
         }
         if escape || start {
             self.open_pause();
@@ -57,12 +64,29 @@ fn start_pressed(gamepads: &Query<&Gamepad>) -> bool {
         .any(|gamepad| gamepad.just_pressed(GamepadButton::Start))
 }
 
+/// The binding code Start produces.
+fn start_code() -> Option<u8> {
+    crate::physical_input::TRANSLATED_GAMEPAD_BUTTONS
+        .iter()
+        .find_map(|(code, button)| (*button == GamepadButton::Start).then_some(*code))
+}
+
+/// Whether the player bound a controller row to Start.
+fn bound_to_action(settings: &SettingsOptions) -> bool {
+    start_code().is_some_and(|code| {
+        let start = Some(PhysicalControl::GamepadButton(code));
+        (0..GAMEPAD_BINDINGS.len() + EXTRA_GAMEPAD.len())
+            .any(|row| settings.key_control(GAMEPAD_OFFSET + row) == start)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy::prelude::*;
-    use client_ui::ui_runtime::UiRuntime;
-    use launcher::menu::MenuScreen;
+    use client_ui::ui_runtime::{SequencedUiEvent, UiRuntime};
+    use launcher::menu::{MenuDialog, MenuScreen, settings_options::BindingId};
+    use semantic_input::{Action, ControllerFrame, DeviceFrame, SemanticInputRouter};
 
     /// A world with no screen over it, driven by one controller.
     struct Fixture {
@@ -118,6 +142,53 @@ mod tests {
         }
     }
 
+    /// Shows a one-button server form.
+    fn open_server_form(ui: &mut UiRuntime, player: &mut client_state::PlayerRuntime) {
+        ui.apply(
+            player,
+            SequencedUiEvent {
+                session_id: 1,
+                fifo_sequence: 1,
+                local_millis: 0,
+                server_tick: None,
+                event: protocol::UiEvent::Form(protocol::FormRequestEvent {
+                    form_id: 7,
+                    kind: protocol::FormKind::Menu,
+                    title: None,
+                    json: "{}".into(),
+                    model: protocol::ServerFormModel::TextMenu(protocol::TextMenuForm {
+                        title: "Test".into(),
+                        content: String::new().into(),
+                        buttons: vec!["Choose".into()].into(),
+                        button_images: [].into(),
+                        omitted_images: 0,
+                    }),
+                }),
+            },
+        )
+        .unwrap();
+        assert!(ui.server_forms().owns_input());
+    }
+
+    /// The UI frame repeats only while the presentation keeps its change tick.
+    #[test]
+    fn a_hidden_menu_leaves_the_presentation_unchanged() {
+        let mut fixture = Fixture::new();
+        fixture.app.update();
+        let changed = |fixture: &Fixture| {
+            fixture
+                .app
+                .world()
+                .resource_ref::<UiPresentationResource>()
+                .last_changed()
+        };
+        let settled = changed(&fixture);
+        for _ in 0..3 {
+            fixture.app.update();
+            assert_eq!(changed(&fixture), settled);
+        }
+    }
+
     #[test]
     fn start_opens_pause_and_resumes_from_it() {
         let mut fixture = Fixture::new();
@@ -144,7 +215,7 @@ mod tests {
 
     #[test]
     fn start_does_not_pause_over_a_screen_that_owns_input() {
-        let open: [fn(&mut UiRuntime, &mut client_state::PlayerRuntime); 3] = [
+        let open: [fn(&mut UiRuntime, &mut client_state::PlayerRuntime); 4] = [
             |ui, player| {
                 ui.open_chat(player);
             },
@@ -153,6 +224,7 @@ mod tests {
                 ui.toggle_inventory(player, None);
             },
             |ui, _| ui.emotes_mut().open(),
+            open_server_form,
         ];
         for open in open {
             let mut fixture = Fixture::new();
@@ -191,7 +263,10 @@ mod tests {
         });
         fixture.tap(GamepadButton::Start);
         assert_eq!(fixture.menu().scene(), None);
-        assert!(!matches!(fixture.menu().input_mode, MenuInputMode::Gamepad));
+        assert!(!matches!(
+            fixture.menu().nav.input_mode,
+            MenuInputMode::Gamepad
+        ));
     }
 
     #[test]
@@ -201,5 +276,88 @@ mod tests {
         fixture.menu().activate(MenuAction::PauseSettings);
         fixture.tap(GamepadButton::Start);
         assert_eq!(fixture.menu().scene(), Some(MenuScreen::Settings));
+    }
+
+    #[test]
+    fn start_leaves_a_popup_over_pause_alone() {
+        let mut fixture = Fixture::new();
+        fixture.menu().open_pause();
+        fixture.menu().nav.dialog = Some(MenuDialog::Exit);
+        fixture.tap(GamepadButton::Start);
+        assert_eq!(fixture.menu().scene(), Some(MenuScreen::Pause));
+        assert_eq!(fixture.menu().nav.dialog, Some(MenuDialog::Exit));
+    }
+
+    #[test]
+    fn start_returns_from_the_death_game_menu_to_the_death_screen() {
+        let mut fixture = Fixture::new();
+        // The first frame adopts the session's life, which would clear a death shown before it.
+        fixture.app.update();
+        let mut menu = fixture.menu();
+        assert!(menu.open_death());
+        menu.advance_death_controls(crate::menu::death::DEATH_CONTROLS_DELAY_SECONDS);
+        menu.activate(MenuAction::OpenDeathGameMenu);
+        assert_eq!(menu.scene(), Some(MenuScreen::Pause));
+        for _ in 0..2 {
+            fixture.tap(GamepadButton::Start);
+            assert_eq!(fixture.menu().scene(), Some(MenuScreen::Death));
+        }
+    }
+
+    /// One press never both runs a gameplay action and pauses, but Start still resumes.
+    #[test]
+    fn start_bound_to_an_action_runs_it_instead_of_pausing() {
+        let start = start_code().unwrap();
+        let mut fixture = Fixture::new();
+        assert!(crate::menu::test_support::remap_control(
+            &mut fixture.menu(),
+            BindingId::Jump.row(true).unwrap(),
+            PhysicalControl::GamepadButton(start),
+        ));
+        let mut router = SemanticInputRouter::default();
+        router
+            .replace_bindings(
+                fixture
+                    .menu()
+                    .preferences
+                    .settings_options
+                    .controls()
+                    .unwrap(),
+            )
+            .unwrap();
+        router
+            .route(DeviceFrame {
+                controllers: vec![ControllerFrame {
+                    activity_sequence: 1,
+                    buttons: vec![start],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(router.finalize().unwrap().phases[Action::Jump as usize].pressed);
+
+        fixture.tap(GamepadButton::Start);
+        assert_eq!(fixture.menu().scene(), None);
+        fixture.menu().open_pause();
+        fixture.tap(GamepadButton::Start);
+        assert_eq!(fixture.menu().scene(), None);
+    }
+
+    #[test]
+    fn start_is_captured_while_rebinding_a_controller_control() {
+        let row = BindingId::Jump.row(true).unwrap();
+        let mut fixture = Fixture::new();
+        fixture.menu().open_pause();
+        fixture.menu().activate(MenuAction::PauseSettings);
+        fixture.menu().preferences.settings.key_remap = Some(row as u16);
+        fixture.tap(GamepadButton::Start);
+        let menu = fixture.menu();
+        assert_eq!(menu.scene(), Some(MenuScreen::Settings));
+        assert_eq!(menu.preferences.settings.key_remap, None);
+        assert_eq!(
+            menu.preferences.settings_options.key_control(row),
+            start_code().map(PhysicalControl::GamepadButton)
+        );
     }
 }

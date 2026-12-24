@@ -58,9 +58,6 @@ const MAX_ARTWORKS: usize = 64;
 /// Longest side kept for a list thumbnail (server logos, gamerpics, badges), so
 /// a whole featured list fits the art pages beside banners.
 pub const THUMBNAIL_SIDE: u32 = 128;
-/// Prefix of a server-pack texture's full-resolution copy on the art pages, so
-/// a pack's `textures/ui/title` never collides with Cinnabar's logo.
-pub(super) const SERVER_ART_PREFIX: &str = "server-pack:";
 
 #[derive(Default)]
 pub(super) struct MenuArtworkAtlas {
@@ -74,24 +71,21 @@ pub(super) struct Artwork {
     pub(super) pixels: Vec<u8>,
 }
 
-/// What an atlas is packed from: the service art at its sides, images held in memory, and the
-/// engine's oversized textures by key.
+/// What an atlas is packed from: the service art at its sides, images held in memory, and
+/// Dressing Room art. Server textures never join it: they have slots of their own.
 #[derive(Clone, Default)]
 pub(super) struct ArtworkSet {
     pub(super) logo: Option<Arc<Artwork>>,
     pub(super) paths: Vec<(String, u32)>,
     /// Encoded images held in memory, by the key they draw under, such as world thumbnails.
     pub(super) images: Vec<(String, Arc<[u8]>)>,
-    pub(super) oversized: ui_engine::atlas::OversizedTextures,
-    /// Oversized keys the last frame drew when the atlas was requested; they pack first.
-    pub(super) drawn_oversized: BTreeSet<String>,
     pub(super) skins: Vec<SkinArtwork>,
     pub(super) capes: Vec<CapeArtwork>,
     pub(super) cosmetics: Vec<CosmeticArtwork>,
 }
 
 impl ArtworkSet {
-    /// Equality without comparing texture bytes: engine textures by key and payload.
+    /// Equality without comparing image bytes: images in memory by key and payload.
     pub(super) fn same(&self, other: &Self) -> bool {
         (match (&self.logo, &other.logo) {
             (None, None) => true,
@@ -109,8 +103,6 @@ impl ArtworkSet {
             && self.capes.iter().zip(&other.capes).all(|(a, b)| a.same(b))
             && self.skins.len() == other.skins.len()
             && self.skins.iter().zip(&other.skins).all(|(a, b)| a.same(b))
-            && self.oversized.same(&other.oversized)
-            && self.drawn_oversized == other.drawn_oversized
     }
 }
 
@@ -123,9 +115,8 @@ struct Request {
 pub(super) struct Packed {
     id: u64,
     /// Every decodable source is in; a partial atlas precedes it.
+    #[cfg(any(test, feature = "test-support"))]
     complete: bool,
-    /// Sources were left out because the pages or the source cap ran out.
-    left_out: bool,
     pub(super) pages: Vec<render_model::UiTexturePage>,
     pub(super) refs: HashMap<String, IconRef>,
 }
@@ -140,9 +131,8 @@ pub(super) struct ArtworkLoader {
     requested: u64,
     ready: Option<Packed>,
     /// The latest request's complete atlas is installed.
+    #[cfg(test)]
     settled: bool,
-    /// The installed atlas left sources out because the pages or the source cap ran out.
-    left_out: bool,
     gallery: Option<request_cache::GalleryRequest>,
     /// The installed atlas's refs, page-relative, for rebasing.
     pub(super) relative: HashMap<String, IconRef>,
@@ -164,8 +154,8 @@ impl Default for ArtworkLoader {
             requested: 0,
             relative: HashMap::new(),
             ready: Some(title),
+            #[cfg(test)]
             settled: false,
-            left_out: false,
             gallery: None,
         }
     }
@@ -182,7 +172,10 @@ impl ArtworkLoader {
         self.gallery = None;
         self.requested += 1;
         self.ready = None;
-        self.settled = false;
+        #[cfg(test)]
+        {
+            self.settled = false;
+        }
         let request = Request {
             id: self.requested,
             set,
@@ -208,14 +201,9 @@ impl ArtworkLoader {
     }
 
     /// Whether no request is in flight: the latest one's complete atlas is installed.
+    #[cfg(test)]
     pub(super) fn settled(&self) -> bool {
         self.settled
-    }
-
-    /// Whether the installed atlas left sources out because the pages or the source cap ran
-    /// out.
-    pub(super) fn left_out(&self) -> bool {
-        self.left_out
     }
 
     /// Inspects pending pixels without retiring them before texture admission succeeds.
@@ -226,8 +214,10 @@ impl ArtworkLoader {
     /// The admitted atlas, which becomes the installed one.
     pub(super) fn take(&mut self) -> Option<Packed> {
         let packed = self.ready.take()?;
-        self.settled = packed.complete;
-        self.left_out = packed.left_out;
+        #[cfg(test)]
+        {
+            self.settled = packed.complete;
+        }
         self.relative.clone_from(&packed.refs);
         Some(packed)
     }
@@ -241,7 +231,6 @@ impl ArtworkLoader {
         self.ready = Some(Packed {
             id: self.requested,
             complete: true,
-            left_out: false,
             pages,
             refs,
         });
@@ -280,7 +269,7 @@ pub(super) fn rebase(refs: &HashMap<String, IconRef>, first_page: u16) -> HashMa
         .collect()
 }
 
-/// Source identity, requested size, and optional pack payload hash.
+/// Source identity, requested size, and an in-memory image's payload hash.
 type DecodeKey = (String, u32, Option<[u8; 32]>);
 
 /// Decoded art by source and side, plus sources that failed (both bounded).
@@ -348,7 +337,7 @@ fn serve(jobs: &Receiver<Request>, done: &Sender<Packed>) {
     }
 }
 
-/// A source to decode: a file path, or an engine texture's bytes, at a side.
+/// A source to decode: a file path or bytes held in memory, at a side.
 #[derive(Clone)]
 enum Source {
     File(String, u32),
@@ -359,7 +348,7 @@ enum Source {
 }
 
 impl Source {
-    /// Includes replacement pack bytes so a reload cannot reuse an older image.
+    /// Includes in-memory bytes so replaced ones cannot reuse an older image.
     fn key(&self) -> DecodeKey {
         match self {
             Self::Item(hat, thumbnail) => (
@@ -506,14 +495,6 @@ impl DecodeCache {
 
 /// `set`'s distinct sources in draw priority, capped like the atlas.
 fn sources(set: &ArtworkSet) -> Vec<Source> {
-    ranked_sources(set).0
-}
-
-/// `set`'s distinct sources in draw priority, capped like the atlas, and whether the cap left
-/// any out.
-fn ranked_sources(set: &ArtworkSet) -> (Vec<Source>, bool) {
-    // One past the cap, so a source the cap leaves out is seen.
-    const CAP: usize = MAX_ARTWORKS + 1;
     let mut unique = BTreeSet::new();
     let images: Vec<_> = set
         .images
@@ -525,67 +506,22 @@ fn ranked_sources(set: &ArtworkSet) -> (Vec<Source>, bool) {
         .paths
         .iter()
         .filter(|(path, _)| !path.is_empty() && unique.insert(path.clone()))
-        .map(|(path, side)| Source::File(path.clone(), (*side).min(SERVER_BANNER_SIDE)))
-        .collect::<Vec<_>>();
-    // Server textures a frame drew outrank launcher artwork, which a session keeps from the
-    // last menu; the rest follow it.
-    let (drawn, idle): (Vec<_>, Vec<_>) = set
-        .oversized
-        .iter()
-        .partition(|(key, _)| set.drawn_oversized.contains(key));
-    let mut all: Vec<_> = set
-        .cosmetics
-        .iter()
-        .filter(|source| source.kind == CosmeticArtworkKind::EquippedTexture)
-        .take(CAP)
-        .map(|source| Source::Item(source.item, false))
-        .collect();
-    let remaining = CAP - all.len();
-    all.extend(set.capes.iter().take(remaining).cloned().map(Source::Cape));
-    let remaining = CAP - all.len();
-    all.extend(set.skins.iter().take(remaining).cloned().map(Source::Skin));
-    let remaining = CAP - all.len();
-    all.extend(
-        server_art(drawn)
-            .filter(|source| unique.insert(source.key().0))
-            .take(remaining),
-    );
-    let remaining = CAP - all.len();
-    all.extend(images.into_iter().take(remaining));
-    let remaining = CAP - all.len();
-    all.extend(files.into_iter().take(remaining));
-    let remaining = CAP - all.len();
-    all.extend(
-        server_art(idle)
-            .filter(|source| unique.insert(source.key().0))
-            .take(remaining),
-    );
-    let remaining = CAP - all.len();
-    all.extend(
+        .map(|(path, side)| Source::File(path.clone(), (*side).min(SERVER_BANNER_SIDE)));
+    let cosmetics = |kind, thumbnail| {
         set.cosmetics
             .iter()
-            .filter(|source| source.kind == CosmeticArtworkKind::Thumbnail)
-            .take(remaining)
-            .map(|source| Source::Item(source.item, true)),
-    );
-    let remaining = CAP - all.len();
-    all.extend(
-        set.cosmetics
-            .iter()
-            .filter(|source| source.kind == CosmeticArtworkKind::GalleryTexture)
-            .take(remaining)
-            .map(|source| Source::Item(source.item, false)),
-    );
-    let left_out = all.len() > MAX_ARTWORKS;
-    all.truncate(MAX_ARTWORKS);
-    (all, left_out)
-}
-
-/// Art-page sources for server UI textures, keyed apart from launcher artwork.
-fn server_art(entries: Vec<&(String, Arc<[u8]>)>) -> impl Iterator<Item = Source> + '_ {
-    entries
-        .into_iter()
-        .map(|(key, bytes)| Source::Bytes(format!("{SERVER_ART_PREFIX}{key}"), Arc::clone(bytes)))
+            .filter(move |source| source.kind == kind)
+            .map(move |source| Source::Item(source.item, thumbnail))
+    };
+    cosmetics(CosmeticArtworkKind::EquippedTexture, false)
+        .chain(set.capes.iter().cloned().map(Source::Cape))
+        .chain(set.skins.iter().cloned().map(Source::Skin))
+        .chain(images)
+        .chain(files)
+        .chain(cosmetics(CosmeticArtworkKind::Thumbnail, true))
+        .chain(cosmetics(CosmeticArtworkKind::GalleryTexture, false))
+        .take(MAX_ARTWORKS)
+        .collect()
 }
 
 fn decode(path: &Path, max_side: u32) -> Option<(Vec<u8>, u32, u32)> {

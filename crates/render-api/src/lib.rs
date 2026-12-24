@@ -1,12 +1,15 @@
 //! Engine-independent contracts shared by world publication and rendering.
 //!
-//! This crate owns publication authority, pacing bounds, UI paint and shared skin
+//! This crate owns publication authority, pacing bounds, change stamps, UI paint and shared skin
 //! layout rules. It has no dependencies and must not acquire game state or GPU types.
 
 mod actor_lighting;
+mod entity_distance;
 pub mod far_terrain;
 mod frame_rate_limit;
+mod hardware_tier;
 mod held_item;
+mod invalidation;
 mod legacy_combat;
 mod pose_generation;
 pub mod primitive_shapes;
@@ -37,7 +40,10 @@ pub use ui_coverage_paint::{UI_STYLE_COVERAGE_PAINT, UiCoveragePaint};
 pub use actor_lighting::{
     ACTOR_LIGHT_DIRECTIONAL, ACTOR_LIGHT_WORLD, ACTOR_SHADE_COEFFICIENTS, fancy_actor_shade,
 };
+pub use entity_distance::EntityDistance;
 pub use frame_rate_limit::FrameRateLimit;
+pub use hardware_tier::{DevicePlatform, GpuKind, HardwareFacts, HardwareTier, apple_gpu_identity};
+pub use invalidation::{Memo, MemoMode, MemoStats, Stamp};
 pub use legacy_combat::{BEDROCK_112, Bedrock112Rules, CombatVisuals, DEFAULT_COMBAT_VISUALS};
 pub use publication::{
     PublicationAllowance, PublicationPermit, PublicationPermitStage, PublicationServiceConfig,
@@ -73,6 +79,12 @@ pub const STARTUP_TIMING_MARKER: &str = "CINNABAR_STARTUP";
 
 /// Requests an acceptance client to exit after reporting its first completed menu frame.
 pub const STARTUP_BENCHMARK_ENV: &str = "CINNABAR_STARTUP_BENCHMARK";
+
+/// Forces CPU terrain culling for A/B measurement when set to anything but `0`.
+pub const CPU_CULLING_ENV: &str = "CINNABAR_CPU_CULLING";
+
+/// Startup log text before `dxc` or `fxc`, the compiler of a DX12 device about to be created.
+pub const DX12_COMPILER_LOG: &str = "Renderer DX12 device shader compiler:";
 
 /// Absolute directory that replaces the platform's user config and data roots.
 pub const USER_ROOT_ENV: &str = "CINNABAR_USER_ROOT";

@@ -28,7 +28,8 @@ mod reader;
 mod recipe_book;
 mod sleep;
 mod status_rows;
-pub(super) use status_rows::capture as capture_hud_paint;
+pub(in crate::ui_runtime) use status_rows::low_hearts_move;
+pub(super) use status_rows::{capture as capture_hud_paint, vignette_target};
 mod windows;
 
 pub use pinned::{BOSS_TINTS, effect_icon_role};
@@ -100,7 +101,7 @@ pub struct HudFrame {
     /// ready); the reference hides the indicator at full charge, so it
     /// draws only for sub-full values.
     pub attack_indicator_charge: Option<f32>,
-    /// The local player's floored feet position.
+    /// The local player's floored feet position, sampled only while the position line may show.
     pub player_block: Option<[i32; 3]>,
     /// Rendered camera state used only to project server-supplied locator positions.
     pub locator_view: Option<ui_screens::hud_renderers::LocatorView>,
@@ -115,11 +116,20 @@ pub struct HudFrame {
     /// The stream's current dimension, which picks the loading backdrop.
     pub dimension: i32,
     pub sleep: SleepTimeline,
+    /// Ambient brightness in `0.0..=1.0` around the camera; `None` without a lit world. Only the
+    /// vignette reads it, and every published frame checks whether that still draws alike, so
+    /// writing it marks nothing changed.
+    pub ambient_brightness: Option<f32>,
     pub engine_containers: bool, // container screens draw through JSON-UI instead
     pub item_names: std::collections::HashMap<(i32, u32), std::sync::Arc<str>>, // tooltip names
 }
 
 impl HudFrame {
+    /// Whether the HUD, not the hand rig, draws the first-person hand and item sprites.
+    pub(super) fn owns_viewmodel(&self) -> bool {
+        self.first_person && !self.hand_rig_active
+    }
+
     /// Shares the HUD binding's model visibility with capture, so hidden modes do no model work.
     pub fn paper_doll_requested(
         &self,

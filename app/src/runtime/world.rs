@@ -1,6 +1,6 @@
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, WorldClock, apply_environment_control};
 use client_runtime::network::NetworkHandle;
 #[cfg(feature = "acceptance")]
@@ -17,7 +17,6 @@ mod dimension;
 mod input_locks;
 mod local_retention;
 pub(crate) mod publication;
-mod respawn;
 pub(crate) use committed_ui::drain_committed_ui_before_authority;
 use committed_ui::refresh_player_list_cache_for_controls;
 pub(crate) use dimension::advance_dimension_transfer;
@@ -39,23 +38,20 @@ use acceptance::committed_control::{
 };
 pub(crate) use control_apply::{MovePlayerRotation, apply_committed_aim, apply_committed_control};
 
-use std::sync::Arc;
-
-use assets::{RuntimeAssets, RuntimeEntityAssets};
+use assets::RuntimeAssets;
 #[cfg(feature = "acceptance")]
 use bevy::prelude::Vec3;
 use bevy::{
     ecs::system::SystemParam,
     log::info,
-    prelude::{Local, MessageWriter, Res, ResMut, Resource, Time},
+    prelude::{DetectChangesMut, Local, MessageWriter, Res, ResMut, Time},
     time::Real,
 };
-use chunk_pipeline::{CohortProgress, ViewCohortStatus, WorldStream, WorldStreamPoll};
+use chunk_pipeline::{CohortProgress, ViewCohortStatus, WorldStream};
 use client_world::CommittedControlEvent;
 
 use client_audio::audio_ingress::{SequencedAudioEvent, drain_committed_audio};
 use client_presentation::server_camera::{ServerCameraInstructions, drain_committed_camera};
-use protocol::BlobCacheStats;
 use render_scene::{
     ChunkBiomeTints, ChunkRenderQueue, ChunkUploadBudget, RuntimeStage, RuntimeStageProfiler,
     VisibilityDiagnosticsInput,
@@ -63,7 +59,6 @@ use render_scene::{
 
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::shutdown::{FatalError, record_fatal_error},
     client_interaction::movement::{
         LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
         MovementTicker, PhysicsCollisionRegistries,
@@ -75,114 +70,16 @@ use {
             LocalViewPose,
         },
     },
+    session_world::{
+        ClientWorld, FatalError, WorldSession, WorldStreamFramePoll, record_fatal_error,
+        world_stream_fatal_message,
+    },
 };
 
 #[cfg(feature = "acceptance")]
 fn position_distance(from: [f32; 3], to: [f32; 3]) -> f32 {
     let delta = Vec3::from_array(to) - Vec3::from_array(from);
     delta.length()
-}
-
-#[derive(Resource, Debug, Default)]
-pub(crate) struct WorldStreamFramePoll {
-    pub(crate) report: WorldStreamPoll,
-    /// Committed-view readiness while startup or diagnostics watch it.
-    pub(crate) cohort_progress: Option<CohortProgress>,
-    /// The full committed-view witness, only while acceptance or metrics consume it.
-    pub(crate) cohort: Option<ViewCohortStatus>,
-}
-
-/// A latched, bounded server-directed transfer target awaiting the launcher's
-/// replacement handoff. `None` once consumed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TransferNotice {
-    pub(crate) host: String,
-    pub(crate) port: u16,
-}
-
-#[derive(Resource)]
-pub(crate) struct ClientWorld {
-    pub(crate) stream: Option<WorldStream>,
-    pub(crate) movement_colliders: crate::movement::MovementColliderCache,
-    pub(crate) block_rays: crate::block_ray_cache::BlockRayCache,
-    pub(crate) runtime_assets: Arc<RuntimeAssets>,
-    pub(crate) entity_assets: Option<Arc<RuntimeEntityAssets>>,
-    /// The session's server-pack entities, layered over `entity_assets`.
-    pub(crate) pack_entities: Option<Arc<assets::SessionEntityPack>>,
-    /// Worker-computed terrain inputs used to select the far-terrain cache namespace.
-    pub(crate) terrain_resource_identity: [u8; 32],
-    /// Worker-built pack pages, reused only while their base artwork and pack remain current.
-    pub(crate) prepared_actor_artwork:
-        Option<Arc<client_presentation::prepared_actor_artwork::PreparedActorArtwork>>,
-    /// The session's custom item facts and pack icons for held and worn items.
-    pub(crate) session_items: Option<Arc<client_presentation::session_assets::SessionItems>>,
-    /// Item tag programs compiled with this session's block registries.
-    pub(crate) mining_filters: Arc<pack_runtime::CustomMiningFilters>,
-    /// Block tag programs compiled from the session item registry's digger components.
-    pub(crate) digger_filters: Arc<pack_runtime::DiggerFilters>,
-    /// One registry held at its ingress position until its digger queries are ready.
-    pub(crate) pending_digger_registry: Option<super::network::digger_registry::PendingRegistry>,
-    pub(crate) pending_surface_spawn: Option<[i32; 2]>,
-    pub(crate) dimension_transfer: dimension::DimensionTransfer,
-    pub(crate) respawn: respawn::RespawnLifecycle,
-    pub(crate) transfer_notice: Option<TransferNotice>,
-    pub(crate) network_decode_errors: u64,
-    pub(crate) client_blob_cache_enabled: bool,
-    pub(crate) client_blob_cache: BlobCacheStats,
-    /// StartGame's hashed world identity, absent when no level ID was supplied.
-    pub(crate) level_identity: Option<u64>,
-}
-
-impl Default for ClientWorld {
-    fn default() -> Self {
-        Self::new(Arc::new(RuntimeAssets::diagnostic()))
-    }
-}
-
-impl ClientWorld {
-    pub(crate) fn new(runtime_assets: Arc<RuntimeAssets>) -> Self {
-        Self {
-            stream: None,
-            movement_colliders: Default::default(),
-            block_rays: Default::default(),
-            runtime_assets,
-            entity_assets: None,
-            pack_entities: None,
-            terrain_resource_identity: [0; 32],
-            prepared_actor_artwork: None,
-            session_items: None,
-            mining_filters: Arc::default(),
-            digger_filters: Arc::default(),
-            pending_digger_registry: None,
-            pending_surface_spawn: None,
-            dimension_transfer: dimension::DimensionTransfer::default(),
-            respawn: respawn::RespawnLifecycle::default(),
-            transfer_notice: None,
-            network_decode_errors: 0,
-            client_blob_cache_enabled: false,
-            client_blob_cache: BlobCacheStats::default(),
-            level_identity: None,
-        }
-    }
-
-    pub(crate) fn new_with_entity_assets(
-        runtime_assets: Arc<RuntimeAssets>,
-        entity_assets: Arc<RuntimeEntityAssets>,
-    ) -> Self {
-        Self {
-            entity_assets: Some(entity_assets),
-            ..Self::new(runtime_assets)
-        }
-    }
-
-    /// Unmapped block lookups on the assets the current session meshes with,
-    /// which carry any server block overlay.
-    pub(crate) fn missing_asset_count(&self) -> u64 {
-        self.stream
-            .as_ref()
-            .map_or(&self.runtime_assets, |stream| stream.runtime_assets())
-            .missing_count()
-    }
 }
 
 #[derive(SystemParam)]
@@ -206,16 +103,6 @@ pub(crate) fn startup_biome_tints(runtime_assets: &RuntimeAssets) -> ChunkBiomeT
         .resolve_live(&[])
         .expect("validated startup biome assets resolve without live definitions");
     ChunkBiomeTints::from_resolved(&resolved, 0)
-}
-
-pub(crate) fn synchronize_biome_tints(stream: &WorldStream, active: &mut ChunkBiomeTints) -> bool {
-    let identity = stream.biome_tint_identity();
-    if active.table_identity() == identity {
-        return false;
-    }
-    let resolved = stream.resolved_biome_tints_snapshot();
-    *active = ChunkBiomeTints::from_resolved_with_identity(&resolved, identity);
-    true
 }
 
 /// Computes startup readiness from required columns and full diagnostics only when enabled.
@@ -246,10 +133,6 @@ pub(crate) fn frame_cohort_status(
     } else {
         (None, None)
     }
-}
-
-pub(crate) fn world_stream_fatal_message(error: chunk_pipeline::WorldStreamFatalError) -> String {
-    format!("world stream fatal: {error}")
 }
 
 /// Diagnostics, player authority and per-system correction history used while polling the world.
@@ -335,15 +218,15 @@ pub(crate) fn reconcile_world_stream_before_physics(
         time,
         ..
     } = state;
-    let ClientWorld {
+    let Some(WorldSession {
         stream,
         movement_colliders,
         pending_surface_spawn,
         dimension_transfer,
         respawn,
         ..
-    } = &mut *client_world;
-    let Some(stream) = stream.as_mut() else {
+    }) = client_world.session.as_mut()
+    else {
         *frame_poll = WorldStreamFramePoll::default();
         local_frame.reset(LocalPlayerFrameReset::Session);
         interaction.invalidate();
@@ -353,7 +236,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
     #[cfg(not(target_arch = "wasm32"))]
     let options = menu.as_ref().map(|menu| menu.settings_snapshot().0);
     #[cfg(target_arch = "wasm32")]
-    let options = Some(Arc::clone(&options.0));
+    let options = Some(std::sync::Arc::clone(&options.0));
     let rendering = options
         .as_ref()
         .map_or_else(meshing::MeshRenderSettings::default, |options| {
@@ -438,9 +321,9 @@ pub(crate) fn reconcile_world_stream_before_physics(
         return;
     }
     movement.set_control_fence_pending(false);
-    if committed_ui::player_list_changed(&controls) {
-        refresh_player_list_cache_for_controls(stream, &mut ui_runtime, &controls);
-    }
+    client_shell::ui_resources::update(&mut ui_runtime, |ui| {
+        refresh_player_list_cache_for_controls(stream, ui, &controls)
+    });
 
     let mut controls = controls.into_iter();
     while let Some(control) = controls.next() {
@@ -459,7 +342,8 @@ pub(crate) fn reconcile_world_stream_before_physics(
             input_locks::apply_committed_input_locks(
                 clock.session_generation(),
                 locks,
-                &mut player_runtime.facts,
+                // Input locks drive movement, not the HUD; skip marking PlayerRuntime changed.
+                &mut player_runtime.bypass_change_detection().facts,
                 &mut local_physics,
                 &mut locomotion,
                 &mut look_smoother,
@@ -490,12 +374,12 @@ pub(crate) fn reconcile_world_stream_before_physics(
                     movement.set_control_fence_pending(network.has_pending_latency_reply());
                     gameplay::movement::trace_server_control(&movement, &local_physics, &control)
                 }
-                Err(client_session::BatchSendError::Full) => {
+                Err(protocol::BatchSendError::Full) => {
                     movement.set_control_fence_pending(true);
                     stream.restore_committed_controls(std::iter::once(control).chain(controls));
                     return;
                 }
-                Err(client_session::BatchSendError::Closed) => return,
+                Err(protocol::BatchSendError::Closed) => return,
             }
             continue;
         }
@@ -521,24 +405,24 @@ pub(crate) fn reconcile_world_stream_before_physics(
             ..
         } = control
         {
+            // Movement flags drive physics, not the HUD; skip marking PlayerRuntime changed.
+            let facts = &mut player_runtime.bypass_change_detection().facts;
             if replacement {
-                player_runtime
-                    .facts
-                    .clear_actor_movement_authority(clock.session_generation());
+                facts.clear_actor_movement_authority(clock.session_generation());
             }
-            let previous = player_runtime.facts.is_immobile();
-            player_runtime
-                .facts
-                .apply_local_movement_flags(clock.session_generation(), flags);
-            if previous != player_runtime.facts.is_immobile() {
+            let previous = facts.is_immobile();
+            facts.apply_local_movement_flags(clock.session_generation(), flags);
+            if previous != facts.is_immobile() {
                 info!(
-                    immobile = player_runtime.facts.is_immobile(),
+                    immobile = facts.is_immobile(),
                     tick, "server changed local player immobility"
                 );
             }
         }
         if let CommittedControlEvent::LocalMovementSpeed { modifiers, .. } = control {
+            // Movement modifiers drive physics, not the HUD; skip marking PlayerRuntime changed.
             player_runtime
+                .bypass_change_detection()
                 .facts
                 .apply_movement_modifiers(clock.session_generation(), modifiers);
         }
@@ -548,7 +432,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
             stream.local_player_runtime_id(),
             &mut movement,
             &mut local_physics,
-            item_use.as_deref_mut(),
+            item_use.as_deref_mut().map(|item_use| &mut **item_use),
         ) {
             continue;
         }
@@ -570,7 +454,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 time.elapsed(),
             );
         }
-        let world = crate::movement::collision_world(
+        let world = session_world::colliders::collision_world(
             stream,
             collisions.registry(stream.network_id_mode()),
             movement_colliders,

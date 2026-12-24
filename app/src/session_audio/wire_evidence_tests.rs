@@ -1,6 +1,7 @@
 use acceptance::audio_wire::WireEvidence;
 use client_audio::audio_ingress::SequencedAudioEvent;
 use client_audio::session_audio::{AudioOutcome, SessionAudio};
+use session_scope::SessionScopeExt;
 use std::sync::Arc;
 
 fn event(session: u64, sequence: u64) -> SequencedAudioEvent {
@@ -50,12 +51,9 @@ fn app(stream: chunk_pipeline::WorldStream, enabled: bool) -> bevy::prelude::App
     let mut app = bevy::prelude::App::new();
     app.add_message::<SequencedAudioEvent>()
         .init_resource::<client_presentation::environment::WorldClock>()
-        .insert_resource(crate::runtime::world::ClientWorld {
-            stream: Some(stream),
-            ..crate::runtime::world::ClientWorld::default()
-        })
+        .insert_resource(session_world::ClientWorld::with_stream(stream))
         .insert_resource(client_audio::session_audio::SessionAudioCatalog(None))
-        .insert_resource(SessionAudio::default())
+        .init_session_resource::<SessionAudio>()
         .insert_resource(WireEvidence::new(enabled))
         .add_systems(
             bevy::prelude::Update,
@@ -90,18 +88,16 @@ fn production_forwarding_rejects_old_buffered_stream_after_fifo_restart() {
         1
     );
     let old_buffered = {
-        let mut world = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        forwarded(world.stream.as_mut().unwrap(), 2)
+        let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        forwarded(world.stream_mut().unwrap(), 2)
     };
     let mut replacement = stream();
     let new_id = replacement.authority().actor_session_id();
     assert_ne!(old_id, new_id);
     let new_events = forwarded(&mut replacement, 1);
     app.world_mut()
-        .resource_mut::<crate::runtime::world::ClientWorld>()
-        .stream = Some(replacement);
+        .resource_mut::<session_world::ClientWorld>()
+        .set_stream(replacement);
     write(&mut app, old_buffered.into_iter().chain(new_events));
     app.update();
     let audio = app.world().resource::<SessionAudio>();
@@ -116,11 +112,9 @@ fn production_forwarding_rejects_old_buffered_stream_after_fifo_restart() {
     );
     let mut events = Vec::new();
     {
-        let mut world = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
         for sequence in 2..=4 {
-            events.extend(forwarded(world.stream.as_mut().unwrap(), sequence));
+            events.extend(forwarded(world.stream_mut().unwrap(), sequence));
         }
     }
     write(&mut app, events);
@@ -133,8 +127,9 @@ fn production_forwarding_rejects_old_buffered_stream_after_fifo_restart() {
         4
     );
     app.world_mut()
-        .resource_mut::<crate::runtime::world::ClientWorld>()
-        .stream = None;
+        .resource_mut::<session_world::ClientWorld>()
+        .session = None;
+    drop(session_scope::end_session(app.world_mut()));
     write(&mut app, [event(new_id, 5)]);
     app.update();
     assert!(

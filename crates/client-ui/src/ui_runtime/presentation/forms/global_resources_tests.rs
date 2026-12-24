@@ -96,7 +96,7 @@ fn global_resources_screen_renders_actions_and_pack_settings() {
         labels.iter().any(|text| text.contains("Copper Test Pack")),
         "pack name must be visible: {labels:?}"
     );
-    let actions = &presentation.menu_hit_targets;
+    let actions = &presentation.menu.menu_hit_targets;
     assert!(
         actions
             .iter()
@@ -176,12 +176,12 @@ fn global_resources_screen_renders_actions_and_pack_settings() {
         )),
         "background settings controls must not enter keyboard or controller focus"
     );
-    let offsets = presentation.menu_scrolls.offsets().clone();
+    let offsets = presentation.menu.menu_scrolls.offsets().clone();
     presentation.scroll_menu(sidebar_point, -1.0, false);
     assert!(
         offsets
             .iter()
-            .all(|(key, offset)| presentation.menu_scrolls.offsets().get(key) == Some(offset)),
+            .all(|(key, offset)| presentation.menu.menu_scrolls.offsets().get(key) == Some(offset)),
         "scroll input over the overlay must not move the settings panels beneath it"
     );
     state.settings = None;

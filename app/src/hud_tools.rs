@@ -1,7 +1,8 @@
-//! Function-key client tools: screenshot capture (F2) and the F3 debug overlay, plus the local
-//! worlds' menu thumbnails, which share the screenshot's frame capture.
+//! Function-key client tools: screenshot capture (F2), the F3 debug overlay and the performance
+//! report, plus the local worlds' menu thumbnails, which share the screenshot's frame capture.
 
 mod debug_overlay;
+mod performance_report;
 mod screenshot;
 mod world_thumbnail;
 
@@ -29,6 +30,7 @@ impl Plugin for HudToolsPlugin {
     fn build(&self, app: &mut App) {
         screenshot::configure(app, self.screenshots_dir.clone());
         world_thumbnail::configure(app);
+        performance_report::configure(app);
         if self.debug_overlay {
             debug_overlay::configure(app);
         }

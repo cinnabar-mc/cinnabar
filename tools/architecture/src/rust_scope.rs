@@ -35,7 +35,7 @@ pub(super) fn marks_test_scope(attributes: &[syn::Attribute], features: &BTreeSe
 }
 
 /// Recognizes `test` or a test-support feature, conjunctions containing one, and disjunctions of only those.
-fn requires_test(meta: &syn::Meta, features: &BTreeSet<String>) -> bool {
+pub(super) fn requires_test(meta: &syn::Meta, features: &BTreeSet<String>) -> bool {
     match meta {
         syn::Meta::Path(path) => path.is_ident("test"),
         syn::Meta::NameValue(pair) => {

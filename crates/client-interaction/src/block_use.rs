@@ -1,15 +1,8 @@
 //! Retained block-use picks and placement observations.
-use crate::{mining::verified_selection, movement::PhysicsCollisionRegistries};
-use assets::facts::VesselKind;
 use bevy::prelude::Resource;
 use client_presentation::local_player::{InteractionOriginSnapshot, LocalViewPose};
 use client_ui::ui_runtime::UiRuntime;
-use gameplay::{
-    block_use::{UseSurroundings, VesselUse, VesselWorld},
-    interaction_authority::FrozenBlockObservation,
-    mining::FrozenMiningSelection,
-};
-use sim::PaletteWorld;
+use gameplay::mining::{FrozenMiningSelection, verified_selection};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
 mod prediction_frames;
@@ -156,186 +149,16 @@ mod pick_tests;
 #[cfg(test)]
 mod tests;
 
-/// The cell a held seed item plants into from this click and its crop's default state,
-/// resolved through the session's item components and the caller's palette view.
-pub fn predicted_seed_planting(
-    collisions: &PhysicsCollisionRegistries,
-    stream: &chunk_pipeline::WorldStream,
-    world: &PaletteWorld<'_>,
-    ui: &UiRuntime,
-    observed: &FrozenBlockObservation,
-) -> Option<([i32; 3], u32)> {
-    let mode = stream.network_id_mode();
-    let identifier = stream
-        .authority()
-        .item_identifier(observed.selection.item.network_id())?;
-    let seed = ui.item_components(&identifier)?.seed.as_deref()?;
-    let crop = collisions.block_default_runtime_id(mode, &seed.crop_result)?;
-    let clicked = world.primary_runtime_id(observed.target.position).ok()?;
-    let cell = gameplay::block_use::seed_planting_cell(
-        seed,
-        observed.target.position,
-        observed.target.face,
-        collisions.block_identifier(mode, clicked)?,
-        |cell| {
-            world.primary_runtime_id(cell).is_ok_and(|block| {
-                collisions
-                    .block_facts(mode, block)
-                    .traits
-                    .contains(assets::registry::BlockTraits::AIR)
-            })
-        },
-    )?;
-    Some((cell, crop))
+/// The player's pitch and yaw in vanilla's convention: degrees, yaw clockwise from south.
+pub fn player_rotation(view: LocalViewPose) -> [f32; 2] {
+    let (yaw, pitch, _) = view.rotation().to_euler(bevy::math::EulerRot::YXZ);
+    [
+        -pitch.to_degrees(),
+        sim::wrap_degrees(180.0 - yaw.to_degrees()),
+    ]
 }
 
-/// The world change a held bucket or bottle's use on the observed block makes, read through the caller's
-/// palette view.
-pub fn predicted_vessel(
-    collisions: &PhysicsCollisionRegistries,
-    stream: &chunk_pipeline::WorldStream,
-    world: &PaletteWorld<'_>,
-    observed: &FrozenBlockObservation,
-) -> Option<VesselUse> {
-    let item = &observed.selection.item;
-    let identifier = stream.authority().item_identifier(item.network_id())?;
-    let vessel = VesselKind::from_identifier(&identifier, item.metadata())?;
-    VesselWorld {
-        collisions,
-        mode: stream.network_id_mode(),
-        world,
-        evaporates: stream.current_dimension() == protocol::NETHER_DIMENSION_ID,
-    }
-    .use_on(vessel, observed.target.position, observed.target.face)
-}
-
-/// The block a selected door or bed item places, which vanilla items name without carrying
-/// a block of their own. Block items resolve through [`held_block_store_id`] instead.
-pub fn paired_item_block(
-    collisions: &PhysicsCollisionRegistries,
-    stream: &chunk_pipeline::WorldStream,
-    item: &protocol::VerifiedNetworkItemStack,
-) -> Option<u32> {
-    if item.block_runtime_id() != 0 {
-        return None;
-    }
-    let identifier = stream.authority().item_identifier(item.network_id())?;
-    gameplay::block_use::paired_item_block(collisions, stream.network_id_mode(), &identifier)
-}
-
-/// Whether the observed click has room for the door or bed `block`, read through the caller's
-/// palette view and the same yaw placement prediction uses.
-pub fn paired_item_fits(
-    collisions: &PhysicsCollisionRegistries,
-    stream: &chunk_pipeline::WorldStream,
-    world: &PaletteWorld<'_>,
-    block: u32,
-    observed: &FrozenBlockObservation,
-    surroundings: &UseSurroundings,
-    view: LocalViewPose,
-) -> bool {
-    let mode = stream.network_id_mode();
-    let Some(build_height) = build_height(stream) else {
-        return false;
-    };
-    gameplay::block_use::paired_item_fits(
-        collisions.block_facts(mode, block),
-        observed.target.position,
-        observed.target.face,
-        player_yaw(view),
-        surroundings,
-        build_height,
-        |cell| {
-            let block = world.primary_runtime_id(cell).ok()?;
-            Some(collisions.block_facts(mode, block))
-        },
-    )
-}
-
-/// The player's yaw in vanilla's convention, in degrees clockwise from south.
-fn player_yaw(view: LocalViewPose) -> f32 {
-    let (yaw, _, _) = view.rotation().to_euler(bevy::math::EulerRot::YXZ);
-    sim::wrap_degrees(180.0 - yaw.to_degrees())
-}
-
-/// The cake left by a use, which adds a held candle or eats a slice when `can_eat`.
-pub fn predicted_cake(
-    collisions: &PhysicsCollisionRegistries,
-    stream: &chunk_pipeline::WorldStream,
-    clicked: u32,
-    held: Option<u32>,
-    can_eat: bool,
-) -> Option<u32> {
-    let mode = stream.network_id_mode();
-    held.and_then(|held| gameplay::block_use::candle_cake(collisions, mode, clicked, held))
-        .or_else(|| {
-            can_eat
-                .then(|| gameplay::block_use::eaten_cake(collisions, mode, clicked))
-                .flatten()
-        })
-}
-
-/// Resolves switch prediction through the caller's observed palette view.
-pub fn predicted_toggle(
-    collisions: &PhysicsCollisionRegistries,
-    stream: &chunk_pipeline::WorldStream,
-    world: &PaletteWorld<'_>,
-    position: [i32; 3],
-    clicked: u32,
-    view: LocalViewPose,
-) -> Option<([i32; 3], u32)> {
-    gameplay::block_use::predicted_toggle(
-        collisions,
-        stream.network_id_mode(),
-        world,
-        position,
-        clicked,
-        player_yaw(view),
-    )
-}
-/// Resolves placement through the caller's palette view, preserving its query observation.
-pub fn predicted_placement(
-    collisions: &PhysicsCollisionRegistries,
-    stream: &chunk_pipeline::WorldStream,
-    world: &PaletteWorld<'_>,
-    held: u32,
-    observed: &FrozenBlockObservation,
-    surroundings: &UseSurroundings,
-    view: LocalViewPose,
-) -> Option<gameplay::block_use::PredictedPlacement> {
-    let mode = stream.network_id_mode();
-    let build_height = build_height(stream)?;
-    let (_, pitch, _) = view.rotation().to_euler(bevy::math::EulerRot::YXZ);
-    gameplay::block_use::predicted_placement(
-        collisions,
-        mode,
-        held,
-        world,
-        &gameplay::block_use::PlacementContext {
-            clicked: observed.target.position,
-            input: gameplay::placement_state::PlacementInput {
-                face: observed.target.face,
-                click_position: observed.target.relative_hit,
-                yaw: player_yaw(view),
-                pitch: -pitch.to_degrees(),
-            },
-            surroundings,
-            build_height,
-        },
-    )
-}
-
-/// The block heights of the current dimension, or `None` before its range is known.
-fn build_height(stream: &chunk_pipeline::WorldStream) -> Option<std::ops::Range<i32>> {
-    let range = stream
-        .authority()
-        .dimension_range(stream.current_dimension())?;
-    Some(range.base_sub_chunk_y * 16..(range.base_sub_chunk_y + range.sub_chunk_count as i32) * 16)
-}
 /// Resolves an item block through the production gameplay boundary.
 pub fn held_block_store_id(stream: &chunk_pipeline::WorldStream, item_block: i32) -> Option<u32> {
-    gameplay::block_use::held_block_store_id(
-        &crate::movement::world_view::GameplayWorldView(stream),
-        item_block,
-    )
+    gameplay::block_use::held_block_store_id(stream.authority(), item_block)
 }

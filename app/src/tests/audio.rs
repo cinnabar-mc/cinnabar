@@ -1,5 +1,5 @@
 use crate::game_frame::configure_client_frame_schedule;
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_state::PlayerRuntime;
@@ -11,6 +11,7 @@ use bevy::prelude::{
     Update,
 };
 use protocol::{AudioEvent, PlayAudioEvent, StopAudioEvent};
+use session_scope::SessionScopeExt;
 
 use super::*;
 use client_audio::audio_ingress::SequencedAudioEvent;
@@ -19,7 +20,7 @@ use client_ui::ui_runtime::UiRuntime;
 use {
     crate::{
         app::{configure_client_production_frame_systems, session::configure_finish_system},
-        runtime::world::{ClientWorld, TransferNotice, reconcile_world_stream_before_physics},
+        runtime::world::reconcile_world_stream_before_physics,
         session::{drive_session, follow_server_transfer, recover_session_failure},
         session_audio::drain_sequenced_audio_into_session,
     },
@@ -29,6 +30,7 @@ use {
     },
     client_shell::menu::MenuRuntime,
     launcher::menu::MenuAction,
+    session_world::{ClientWorld, TransferNotice},
 };
 
 fn audio_event(name: &str) -> WorldEvent {
@@ -78,7 +80,7 @@ fn app_audio_seam_drains_each_committed_event_once_in_the_same_call() {
 #[test]
 fn live_playback_reader_consumes_commit_epoch_fences_without_diagnostic_ring() {
     let mut world = connected_client_world();
-    let stream = world.stream.as_mut().unwrap();
+    let stream = world.stream_mut().unwrap();
     stream.submit(1, audio_event("first")).unwrap();
     stream
         .submit(
@@ -209,18 +211,15 @@ fn sequenced_stop(origin_stream_session_id: u64, sequence: u64) -> SequencedAudi
 }
 
 fn connected_client_world() -> ClientWorld {
-    ClientWorld {
-        stream: Some(WorldStream::new(WorldBootstrap {
-            dimension: 0,
-            local_player_runtime_id: 1,
-            local_player_unique_id: 1,
-            player_position: [0.0, 64.0, 0.0],
-            world_spawn_position: [0, 64, 0],
-            air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
-            block_network_ids_are_hashes: false,
-        })),
-        ..ClientWorld::default()
-    }
+    ClientWorld::with_stream(WorldStream::new(WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0, 64.0, 0.0],
+        world_spawn_position: [0, 64, 0],
+        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+        block_network_ids_are_hashes: false,
+    }))
 }
 
 #[derive(Resource)]
@@ -240,18 +239,12 @@ fn session_audio_reader_consumes_each_sequenced_event_exactly_once() {
     // Create an earlier session even when this test runs alone in nextest.
     let previous_world = connected_client_world();
     let previous_session = previous_world
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor_session_id();
     let world = connected_client_world();
-    let stream_session = world
-        .stream
-        .as_ref()
-        .unwrap()
-        .authority()
-        .actor_session_id();
+    let stream_session = world.stream().unwrap().authority().actor_session_id();
     assert_ne!(stream_session, previous_session);
     let mut app = App::new();
     app.add_message::<SequencedAudioEvent>()
@@ -286,16 +279,11 @@ fn session_audio_reader_consumes_each_sequenced_event_exactly_once() {
 #[test]
 fn production_audio_reader_clears_disconnect_state_and_drops_stale_messages() {
     let world = connected_client_world();
-    let stream_session = world
-        .stream
-        .as_ref()
-        .unwrap()
-        .authority()
-        .actor_session_id();
+    let stream_session = world.stream().unwrap().authority().actor_session_id();
     let mut app = App::new();
     app.add_message::<SequencedAudioEvent>()
         .init_resource::<client_presentation::environment::WorldClock>()
-        .init_resource::<SessionAudio>()
+        .init_session_resource::<SessionAudio>()
         .insert_resource(SessionAudioCatalog(Some(Arc::new(fixture_catalog()))))
         .insert_resource(world)
         .insert_resource(PendingAudio(vec![sequenced_play(
@@ -311,7 +299,8 @@ fn production_audio_reader_clears_disconnect_state_and_drops_stale_messages() {
     app.update();
     assert_eq!(app.world().resource::<SessionAudio>().len(), 1);
 
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
+    drop(session_scope::end_session(app.world_mut()));
     app.world_mut()
         .resource_mut::<PendingAudio>()
         .0
@@ -332,7 +321,7 @@ fn production_audio_reader_clears_disconnect_state_and_drops_stale_messages() {
         "repeated disconnected frames must remain idempotent"
     );
 
-    app.world_mut().resource_mut::<ClientWorld>().stream = connected_client_world().stream;
+    app.world_mut().resource_mut::<ClientWorld>().session = connected_client_world().session;
     app.update();
 
     let replacement = app.world().resource::<SessionAudio>();
@@ -358,14 +347,14 @@ fn add_audio_teardown_resources(app: &mut App, client_world: ClientWorld, menu: 
     app.add_message::<SequencedAudioEvent>()
         .init_resource::<client_presentation::environment::WorldClock>()
         .insert_resource(SessionAudioCatalog(None))
-        .insert_resource(retained_session_audio())
+        .insert_session_resource::<SessionAudio>(retained_session_audio())
         .insert_resource(client_world)
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(menu)
         .insert_resource(crate::session::SessionController::default())
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .insert_resource(ResourcePackAdmissionState::default())
-        .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
+        .insert_resource(crate::runtime::network::registry_test_support::collision_resource())
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
         .insert_resource(PlayerRuntime(player_state::PlayerState::new(1)))
         .insert_resource(client_interaction::movement::MovementTicker::default())
@@ -392,7 +381,7 @@ fn menu_disconnect_clears_audio_in_its_production_frame() {
 
     app.update();
 
-    assert!(app.world().resource::<ClientWorld>().stream.is_none());
+    assert!(app.world().resource::<ClientWorld>().session.is_none());
     assert!(app.world().resource::<SessionAudio>().is_empty());
     assert_eq!(app.world().resource::<SessionAudio>().resets(), 1);
 }
@@ -406,7 +395,7 @@ fn failure_recovery_clears_audio_in_its_production_frame() {
         MenuRuntime::new(true, 2, "Player".to_owned()),
     );
     app.world_mut()
-        .resource_mut::<crate::runtime::shutdown::FatalError>()
+        .resource_mut::<session_world::FatalError>()
         .0 = Some("session failed".to_owned());
     app.add_systems(
         Update,
@@ -418,7 +407,7 @@ fn failure_recovery_clears_audio_in_its_production_frame() {
 
     app.update();
 
-    assert!(app.world().resource::<ClientWorld>().stream.is_none());
+    assert!(app.world().resource::<ClientWorld>().session.is_none());
     assert!(app.world().resource::<SessionAudio>().is_empty());
     assert_eq!(app.world().resource::<SessionAudio>().resets(), 1);
 }
@@ -427,7 +416,7 @@ fn failure_recovery_clears_audio_in_its_production_frame() {
 fn rejected_transfer_clears_audio_in_its_production_frame() {
     let mut app = App::new();
     let mut client_world = connected_client_world();
-    client_world.transfer_notice = Some(TransferNotice {
+    client_world.connection.transfer_notice = Some(TransferNotice {
         host: " ".to_owned(),
         port: 19132,
     });
@@ -447,7 +436,7 @@ fn rejected_transfer_clears_audio_in_its_production_frame() {
 
     app.update();
 
-    assert!(app.world().resource::<ClientWorld>().stream.is_none());
+    assert!(app.world().resource::<ClientWorld>().session.is_none());
     assert!(app.world().resource::<SessionAudio>().is_empty());
     assert_eq!(app.world().resource::<SessionAudio>().resets(), 1);
 }

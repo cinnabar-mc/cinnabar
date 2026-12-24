@@ -96,7 +96,7 @@ impl WorldStream {
         };
         if !(-STARTUP_RADIUS..=STARTUP_RADIUS).all(|x| {
             (-STARTUP_RADIUS..=STARTUP_RADIUS).all(|z| {
-                self.loaded_columns.contains(&ChunkKey::new(
+                self.residency.loaded_columns.contains(&ChunkKey::new(
                     center.dimension,
                     center.x.saturating_add(x),
                     center.z.saturating_add(z),
@@ -105,7 +105,8 @@ impl WorldStream {
         }) {
             return false;
         }
-        self.resident
+        self.residency
+            .resident
             .iter()
             .filter(|key| nearby(key.chunk()))
             .all(|key| self.light_is_current(*key) && self.is_mesh_clean(*key))
@@ -120,7 +121,7 @@ impl WorldStream {
     }
 
     pub fn loaded_column_count(&self) -> usize {
-        self.loaded_columns.len()
+        self.residency.loaded_columns.len()
     }
 
     fn player_column(&self) -> ChunkKey {
@@ -144,7 +145,7 @@ impl WorldStream {
         let loaded = (-radius..=radius)
             .flat_map(|x| (-radius..=radius).map(move |z| (x, z)))
             .filter(|&(x, z)| {
-                self.loaded_columns.contains(&ChunkKey::new(
+                self.residency.loaded_columns.contains(&ChunkKey::new(
                     center.dimension,
                     center.x.saturating_add(x),
                     center.z.saturating_add(z),
@@ -163,7 +164,7 @@ impl WorldStream {
     /// Records whether the server sent terrain before spawn (see
     /// [`Self::startup_view_complete`]).
     pub fn set_startup_terrain_announced(&mut self, announced: bool) {
-        self.startup_terrain_announced = announced;
+        self.priority.startup_terrain_announced = announced;
     }
 
     /// Whether startup has its committed view's columns, or decoded terrain when
@@ -174,7 +175,10 @@ impl WorldStream {
     pub fn startup_view_complete(&self) -> bool {
         match self.publisher.cohort {
             Some(target) => self.cohort_progress(target).target_is_complete(),
-            None => !self.startup_terrain_announced || !self.loaded_columns.is_empty(),
+            None => {
+                !self.priority.startup_terrain_announced
+                    || !self.residency.loaded_columns.is_empty()
+            }
         }
     }
 
@@ -199,7 +203,7 @@ impl WorldStream {
             loaded_target: expected.map_or(0, |expected| {
                 expected
                     .iter()
-                    .filter(|column| self.loaded_columns.contains(column))
+                    .filter(|column| self.residency.loaded_columns.contains(column))
                     .count()
             }),
         }
@@ -216,9 +220,16 @@ impl WorldStream {
         } else {
             BTreeSet::new()
         };
-        let loaded_target = self.loaded_columns.intersection(&expected_columns).count();
-        let missing_target = expected_columns.difference(&self.loaded_columns).count();
+        let loaded_target = self
+            .residency
+            .loaded_columns
+            .intersection(&expected_columns)
+            .count();
+        let missing_target = expected_columns
+            .difference(&self.residency.loaded_columns)
+            .count();
         let foreign_loaded = self
+            .residency
             .loaded_columns
             .iter()
             .filter(|column| {
@@ -242,9 +253,10 @@ impl WorldStream {
             })
             .count();
         let foreign_resident = self
+            .residency
             .resident
             .iter()
-            .chain(self.known_air.iter())
+            .chain(self.residency.known_air.iter())
             .copied()
             .filter(|key| {
                 let chunk = key.chunk();
@@ -273,17 +285,18 @@ impl WorldStream {
             foreign_requested,
             foreign_resident,
             source_leftover,
-            resident_count: self.resident.len(),
-            resident_hash: self.resident.deterministic_hash(),
-            known_air_count: self.known_air.len(),
-            known_air_hash: self.known_air.deterministic_hash(),
+            resident_count: self.residency.resident.len(),
+            resident_hash: self.residency.resident.deterministic_hash(),
+            known_air_count: self.residency.known_air.len(),
+            known_air_hash: self.residency.known_air.deterministic_hash(),
         }
     }
     pub fn remesh_all_resident(&mut self, now: Instant) -> ForcedRemeshManifest {
         let keys = self
+            .residency
             .resident
             .iter()
-            .chain(self.known_air.iter())
+            .chain(self.residency.known_air.iter())
             .copied()
             .collect::<BTreeSet<_>>();
         let entries = keys
@@ -307,10 +320,10 @@ impl WorldStream {
         if published.is_empty()
             || keys.len() != published.len()
             || published.iter().any(|(key, generation)| {
-                !self.resident.contains(key)
-                    || self.known_air.contains(key)
+                !self.residency.resident.contains(key)
+                    || self.residency.known_air.contains(key)
                     || self.authority.terrain().sub_chunk(*key).is_none()
-                    || self.applied_mesh_generations.get(key) != Some(generation)
+                    || self.mesh.sections.applied_generation(*key) != Some(*generation)
             })
         {
             return None;
@@ -330,9 +343,10 @@ impl WorldStream {
         manifest: &ForcedRemeshManifest,
     ) -> ForcedRemeshManifestState {
         let current_keys = self
+            .residency
             .resident
             .iter()
-            .chain(self.known_air.iter())
+            .chain(self.residency.known_air.iter())
             .copied()
             .collect::<BTreeSet<_>>();
         let manifest_keys = manifest
@@ -349,14 +363,14 @@ impl WorldStream {
 
         let mut pending = false;
         for &(key, generation) in manifest.entries.iter() {
-            match self.revisions.dirty(key) {
+            match self.mesh.revisions.dirty(key) {
                 Some(dirty)
                     if dirty.revision == generation && dirty.since == manifest.started_at =>
                 {
                     pending = true;
                 }
                 Some(_) => return ForcedRemeshManifestState::Invalid,
-                None if self.applied_mesh_generations.get(&key) == Some(&generation) => {}
+                None if self.mesh.sections.applied_generation(key) == Some(generation) => {}
                 None => return ForcedRemeshManifestState::Invalid,
             }
         }

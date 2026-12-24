@@ -11,11 +11,11 @@ use ui_engine::{
     engine::screen::{CustomRenderer, PaintFrame},
     text_metrics::TextMetrics,
 };
-use ui_screens::hud::HudInput;
+use ui_screens::{hud::HudInput, hud_renderers::vignette::VignetteLight};
 
 use super::super::{UiPresentationError, UiPresentationRuntime, hud_layout};
 use super::preview_renderer::PreviewRenderer;
-use crate::ui_runtime::UiRuntime;
+use crate::ui_runtime::{UiRuntime, presentation::frame_clock::FrameClock};
 
 mod elements;
 mod geometry;
@@ -45,9 +45,6 @@ mod mob_effects_tests;
 const CHAT_BACKGROUND_OPACITY: f64 = 0.5;
 /// Newest chat lines the controller keeps alive.
 const MAX_CHAT_LINES: usize = 50;
-/// Java sidebar background opacities: 0.3 for rows, 0.4 for the title.
-const SIDEBAR_OPACITY: f64 = 0.3;
-const SIDEBAR_TITLE_OPACITY: f64 = 0.4;
 /// The selected-item label shows for two seconds after the selection changes.
 const ITEM_NAME_MILLIS: u64 = 2_000;
 /// Display cap for stacked boss bars; the retained store holds more.
@@ -93,11 +90,11 @@ impl UiPresentationRuntime {
             .options()
             .value(SettingId::HideHud)
             != 0
-            || self.hud_frame.death_screen
+            || self.hud.hud_frame.death_screen
             || self.screens.mod_ui.mod_panel_open()
                 && (crosshair || !self.screens.mod_ui.mod_panel_shows_gameplay_hud())
         {
-            self.hud_elements.hide_all();
+            self.hud.hud_elements.hide_all();
             return Ok(true);
         }
         let hidden = self.screens.mod_ui.hidden_hud_elements();
@@ -119,9 +116,9 @@ impl UiPresentationRuntime {
         {
             return Ok(true);
         }
-        let frame = &self.hud_frame;
-        let clock = &self.clock;
-        let catalog = self.mod_hud_bindings.catalog(renderer.catalog());
+        let frame = &self.hud.hud_frame;
+        let clock = &self.time.clock;
+        let catalog = self.hud.mod_hud_bindings.catalog(renderer.catalog());
         let options = self.screens.chat.settings.options();
         let mut sidebar_shown = false;
         let mut position_shown = false;
@@ -130,15 +127,16 @@ impl UiPresentationRuntime {
         } else {
             let sidebar_key = (
                 runtime.scoreboards().revision(),
-                self.scoreboard_owner_names.revision(),
+                self.hud.scoreboard_owner_names.revision(),
                 hidden.contains(VanillaElement::Sidebar),
             );
             let sidebar = self
+                .hud
                 .scoreboard
-                .refresh(runtime.scoreboards(), &self.scoreboard_owner_names);
+                .refresh(runtime.scoreboards(), &self.hud.scoreboard_owner_names);
             sidebar_shown = sidebar.is_some();
             let sidebar = sidebar.filter(|_| !sidebar_key.2);
-            let mut changes = self.hud_cache.refresh(
+            let mut changes = self.hud.hud_cache.refresh(
                 player_runtime,
                 runtime,
                 frame,
@@ -150,36 +148,40 @@ impl UiPresentationRuntime {
                 hidden.contains(VanillaElement::Position),
                 renderer.catalog(),
             );
-            position_shown = self.hud_cache.position_shown();
+            position_shown = self.hud.hud_cache.position_shown();
             let touch_inventory = self.screens.touch.enabled();
-            if self.hud_cache.model.touch_inventory != touch_inventory {
-                self.hud_cache.model.touch_inventory = touch_inventory;
+            if self.hud.hud_cache.model.touch_inventory != touch_inventory {
+                self.hud.hud_cache.model.touch_inventory = touch_inventory;
                 changes.status = true;
             }
             Some((
-                &self.hud_cache.model,
+                &self.hud.hud_cache.model,
                 changes,
                 options.value(SettingId::InterfaceOpacity),
             ))
         };
-        let data = self
-            .screens
-            .hud
-            .begin(model, &self.scene_clock, runtime.session_id(), &catalog);
-        let data = self.mod_hud_bindings.merge(data, crosshair);
+        let data = self.screens.hud.begin(
+            model,
+            &self.time.scene_clock,
+            runtime.session_id(),
+            &catalog,
+        );
+        let data = self.hud.mod_hud_bindings.merge(data, crosshair);
         let mut paint = hud_layout::capture_hud_paint(
             player_runtime,
             runtime,
             frame,
             clock,
-            self.hud_textures.as_ref(),
+            self.hud.hud_textures.as_ref(),
             self.screens.chat.settings.options(),
         );
         let player_preview = frame.player_preview;
         // Packs may replace the native cursor renderer with ordinary image controls.
         // Gate the whole overlay so these controls obey the same camera and HUD settings.
         if crosshair && paint.crosshair.is_none() {
-            self.hud_elements.observe_crosshair(&[], false, [0., 0.]);
+            self.hud
+                .hud_elements
+                .observe_crosshair(&[], false, [0., 0.]);
             return Ok(true);
         }
         let drawn_elements = Drawn::of(&paint, sidebar_shown, position_shown);
@@ -188,6 +190,9 @@ impl UiPresentationRuntime {
             // Inverting the same pixels twice restores the world behind the cursor.
             paint.crosshair = None;
         }
+        // The HUD screen owns the vignette, so only its paint steps the light.
+        let light_target = paint.vignette.filter(|_| !crosshair);
+        paint.vignette = light_target.map(|target| self.hud.hud_vignette.advance(target));
         if hidden.contains(VanillaElement::StatusEffects) {
             paint.effects.clear();
             paint.java_effects.clear();
@@ -198,11 +203,11 @@ impl UiPresentationRuntime {
         // A hidden crosshair still lays out, for its bounds, but none of its draws are kept.
         let hide_crosshair = crosshair && hidden.contains(VanillaElement::Crosshair);
         let rollback = (nodes.len(), *next);
-        let drew = &self.hud_renderers[usize::from(crosshair)];
+        let drew = &self.hud.hud_renderers[usize::from(crosshair)];
         let renderers_unchanged = drew.preview == player_preview;
         let translate = |key: &str| runtime.translation(key);
         let preview_view = std::cell::Cell::new(None);
-        let time = self.clock.engine();
+        let time = self.time.clock.engine();
         let mut preview = PreviewRenderer {
             preview: player_preview,
             view: Some(&preview_view),
@@ -210,10 +215,10 @@ impl UiPresentationRuntime {
         };
         let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut preview];
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &translate,
@@ -235,13 +240,14 @@ impl UiPresentationRuntime {
                 icons: if crosshair {
                     &[]
                 } else {
-                    &self.hud_cache.icons
+                    &self.hud.hud_cache.icons
                 },
             },
             &mut paint_frame,
         )?;
-        time.settled(self.screens.hud.settled(renderer, crosshair));
-        self.hud_painted[usize::from(crosshair)] = true;
+        let holds_until = self.screens.hud.holds_until(renderer, crosshair);
+        time.holds_until(holds_until);
+        self.hud.hud_painted[usize::from(crosshair)] = true;
         if hide_crosshair {
             nodes.truncate(rollback.0);
             *next = rollback.1;
@@ -249,14 +255,14 @@ impl UiPresentationRuntime {
         let px = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
         if crosshair {
             let hud_origin = [self.safe_area.left(), self.safe_area.top()].map(|inset| inset / px);
-            self.hud_elements.observe_crosshair(
+            self.hud.hud_elements.observe_crosshair(
                 self.screens.hud.crosshair.nodes(),
                 true,
                 hud_origin,
             );
         } else {
             let effects = self.screens.hud.effect_bounds();
-            self.hud_elements.observe_hud(
+            self.hud.hud_elements.observe_hud(
                 self.screens.hud.hud.nodes(),
                 &drawn_elements,
                 effects.map(|bounds| bounds.map(|edge| edge / px)),
@@ -267,33 +273,63 @@ impl UiPresentationRuntime {
         }
         // A reused paint ran no player renderer; the pose it asked for still holds.
         let reused = self.screens.hud.reused(crosshair);
-        let drew = &mut self.hud_renderers[usize::from(crosshair)];
+        let drew = &mut self.hud.hud_renderers[usize::from(crosshair)];
         if !reused {
             drew.view = preview_view.get();
         }
         drew.preview = player_preview;
         if let Some(view) = drew.view {
-            self.hud_preview_view = view;
-            self.player_preview_view = view;
+            self.preview.hud_preview_view = view;
+            self.preview.player_preview_view = view;
         }
         Ok(true)
     }
 }
 
 impl UiPresentationRuntime {
-    /// Repeats, for a frame at `now_millis` that is not built, what reusing the last build's
-    /// settled HUD paints does besides drawing; `false` when a paint would draw differently.
-    pub(in super::super) fn repeat_hud_paints(&mut self, now_millis: u64) -> bool {
+    /// The vignette's light after one more HUD paint at `now_millis`, or none while it draws none.
+    fn next_vignette(&self, now_millis: u64) -> Option<(VignetteLight, f32)> {
+        let clock = FrameClock::new(now_millis);
+        let options = self.screens.chat.settings.options();
+        let target = hud_layout::vignette_target(&self.hud.hud_frame, &clock, options)?;
+        let mut light = self.hud.hud_vignette;
+        let next = light.advance(target);
+        Some((light, next))
+    }
+
+    /// Whether the last build's HUD paints, painted again at `now_millis`, would step their
+    /// hunger rows and vignette without drawing them differently.
+    pub(in super::super) fn native_hud_holds(&self, now_millis: u64) -> bool {
+        let [hud, crosshair] = self.hud.hud_painted;
+        let hud_holds = || {
+            let light = self.next_vignette(now_millis).map(|(_, light)| light);
+            self.screens.hud.native_paint_holds(false, light)
+        };
+        (!hud || hud_holds()) && (!crosshair || self.screens.hud.native_paint_holds(true, None))
+    }
+
+    /// Whether the last build kept each HUD paint to repeat; one drawing an animation that changes
+    /// every frame is not kept.
+    pub(in super::super) fn hud_paints_kept(&self) -> bool {
+        self.engine.as_deref().is_none_or(|engine| {
+            [false, true].into_iter().all(|crosshair| {
+                !self.hud.hud_painted[usize::from(crosshair)]
+                    || self.screens.hud.holds_until(engine, crosshair).is_some()
+            })
+        })
+    }
+
+    /// Ticks held HUD animations at `now_millis` without drawing; `false` when a paint would now
+    /// draw differently. Idempotent at the same `now_millis`, so a check build or animation
+    /// rebuild may follow immediately.
+    pub(in super::super) fn hud_animations_hold(&self, now_millis: u64) -> bool {
         let Some(engine) = self.engine.as_deref() else {
-            return !self.hud_painted.contains(&true);
+            return !self.hud.hud_painted.contains(&true);
         };
         // The time the paints would have read, as `EngineTime` gives it.
         let seconds = now_millis as f64 / 1_000.0;
-        let painted = [false, true].map(|crosshair| self.hud_painted[usize::from(crosshair)]);
-        // Every paint ticks before any hunger control advances, so a frame that must be built
-        // after all advances them once, in its build.
         for crosshair in [false, true] {
-            if painted[usize::from(crosshair)]
+            if self.hud.hud_painted[usize::from(crosshair)]
                 && !self
                     .screens
                     .hud
@@ -302,12 +338,24 @@ impl UiPresentationRuntime {
                 return false;
             }
         }
+        true
+    }
+
+    /// Advances per-frame HUD renderers (hunger and vignette) for a frame at `now_millis` that is
+    /// repeated rather than built; call only once [`Self::hud_animations_hold`] succeeded and no
+    /// build will follow.
+    pub(in super::super) fn finish_repeated_hud_paints(&mut self, now_millis: u64) {
+        let painted = [false, true].map(|crosshair| self.hud.hud_painted[usize::from(crosshair)]);
         for crosshair in [false, true] {
             if painted[usize::from(crosshair)] {
                 self.screens.hud.repeat_settled_hunger(crosshair);
             }
         }
-        true
+        if painted[0]
+            && let Some((light, _)) = self.next_vignette(now_millis)
+        {
+            self.hud.hud_vignette = light;
+        }
     }
 }
 
@@ -402,6 +450,6 @@ impl UiPresentationRuntime {
     pub(in crate::ui_runtime::presentation) fn hud_component_constructions(
         &self,
     ) -> [usize; json_ui::HudChanges::COUNT] {
-        self.hud_cache.constructions
+        self.hud.hud_cache.constructions
     }
 }

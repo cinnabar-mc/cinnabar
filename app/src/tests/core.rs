@@ -1,4 +1,4 @@
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use {
     super::*,
@@ -274,7 +274,7 @@ fn visibility_capture_observes_post_deferred_upload_and_removal_generation() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .insert_resource(client_presentation::local_player::LocalPlayerFrameCarrier::default())
-        .insert_resource(crate::runtime::world::ClientWorld::default())
+        .insert_resource(session_world::ClientWorld::default())
         .insert_resource(CaveVisibilityCache::default())
         .insert_resource(VisibilityDiagnosticsInput::new(true))
         .add_plugins(ChunkRenderPlugin::new(1))

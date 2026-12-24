@@ -373,9 +373,15 @@ impl Layer {
         self.root
     }
 
-    /// Advances transitions and follows a changed root size.
-    pub fn advance(&mut self, now: f64, animate: bool, root: [f64; 2]) {
-        if self.root != root {
+    /// Whether a transition is still easing a binding.
+    pub fn transitioning(&self) -> bool {
+        self.transitions.active()
+    }
+
+    /// Advances transitions and follows a changed root size. Whether either changed the layer.
+    pub fn advance(&mut self, now: f64, animate: bool, root: [f64; 2]) -> bool {
+        let resized = self.root != root;
+        if resized {
             self.root = root;
             let center = json!([root[0] * 0.5, root[1] * 0.5]);
             for part in self.parts_mut() {
@@ -387,7 +393,8 @@ impl Layer {
             }
             self.projected.clear();
         }
-        if self.transitions.advance(&self.surface, now, animate) {
+        let eased = self.transitions.advance(&self.surface, now, animate);
+        if eased {
             let displayed: Vec<(String, Scalar)> = self.transitions.displayed().collect();
             for part in self.parts_mut() {
                 for (name, value) in &displayed {
@@ -397,16 +404,18 @@ impl Layer {
                 }
             }
         }
+        resized | eased
     }
 
     /// Projects every projected binding, writing changed offsets and companions into the
-    /// parts that read them and moving floating parts.
+    /// parts that read them and moving floating parts. Whether any offset changed.
     pub fn project(
         &mut self,
         root: RootPlacement,
         camera: Option<&glam::Mat4>,
         actor: &dyn Fn(u64) -> Option<ProjectedActor>,
-    ) {
+    ) -> bool {
+        let mut moved = false;
         let surface = Arc::clone(&self.surface);
         for (name, value) in &surface.bindings {
             if value.projection().is_none() {
@@ -419,6 +428,7 @@ impl Layer {
                 continue;
             }
             self.projected.insert(name.clone(), offset);
+            moved = true;
             let visible = projected_visible_name(name);
             for (index, part) in self.parts.iter_mut().enumerate() {
                 if part
@@ -440,6 +450,7 @@ impl Layer {
                 write_projection(part, name, &visible, offset);
             }
         }
+        moved
     }
 
     /// Starts a panel frame of embedded control draws, which [`Self::embedded`] stamps.

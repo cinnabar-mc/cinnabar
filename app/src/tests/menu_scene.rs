@@ -11,16 +11,21 @@ use protocol::{
 };
 use render_api::StandardSkin;
 use {
-    crate::runtime::{network::prepare_actor_render_frame, world::ClientWorld},
+    crate::runtime::network::prepare_actor_render_frame,
     client_presentation::actor_publication::HandRigBuilder,
     client_shell::menu::MenuRuntime,
     client_ui::test_support::mini_engine_presentation,
     launcher::menu::{MenuAction, MenuScreen},
+    session_world::ClientWorld,
 };
 
+pub(super) mod fight_hud;
+mod fight_input;
 mod hud_runtime_ticks;
 mod hud_visibility;
+mod live_player_capture;
 mod nametag_motion;
+mod touch_contacts;
 
 /// Gives the local player a known rig and skin without any server connection.
 fn player_world(entities: Arc<assets::RuntimeEntityAssets>) -> ClientWorld {
@@ -93,7 +98,7 @@ fn player_world(entities: Arc<assets::RuntimeEntityAssets>) -> ClientWorld {
         "fixture has a player rig"
     );
     let mut world = ClientWorld::new_with_entity_assets(assets, entities);
-    world.stream = Some(stream);
+    world.set_stream(stream);
     world
 }
 

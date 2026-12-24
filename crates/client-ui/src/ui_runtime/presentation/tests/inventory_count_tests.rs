@@ -462,9 +462,9 @@ fn review_carried_item_draws_after_the_recipe_panel() {
     let mut layout = HudLayout::new(
         &mut nodes,
         &mut next,
-        presentation.hud_textures.as_ref().unwrap(),
+        presentation.hud.hud_textures.as_ref().unwrap(),
         &mut layouts,
-        &presentation.font,
+        &presentation.text.font,
         0,
         HudGeometry::new([1280, 720], 1.0, ui::SafeArea::ZERO, Some(2)).unwrap(),
     )

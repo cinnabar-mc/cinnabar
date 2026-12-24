@@ -1,8 +1,8 @@
 //! HUD visibility through both first-person hand publishers and retained name tags.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use crate::ui_runtime::presentation::publish::PreparedUiPublication;
 use bevy::window::{PrimaryWindow, Window};
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, WorldClock};
 use client_runtime::network::NetworkHandle;
 use protocol::identity::FifoSequence;
@@ -13,15 +13,13 @@ use {
     client_ui::test_support::mini_engine_presentation,
 };
 use {
-    crate::{
-        runtime::{visibility::CaveVisibilityCache, world::WorldStreamFramePoll},
-        ui_runtime::presentation::prepare_ui_runtime,
-    },
+    crate::ui_runtime::presentation::prepare_ui_runtime,
     client_interaction::{item_use::ItemUseRuntime, movement::MovementTicker},
     client_presentation::{
         camera::{CameraSettingsAuthority, FlyCamera, perspective_pose},
         local_player::{LocalPlayerFrameCarrier, LocalPlayerFrameSample},
     },
+    session_world::{WorldStreamFramePoll, visibility::CaveVisibilityCache},
 };
 
 use launcher::menu::settings_options::SettingId;
@@ -47,7 +45,7 @@ pub(super) fn fixture_world() -> World {
             render_model::ActorArtworkPages::default(),
         );
     let mut client = player_world(entities.clone());
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     stream
         .submit(
             3,
@@ -85,6 +83,13 @@ pub(super) fn fixture_world() -> World {
         (Vec3::new(0., 66., -2.), Vec3::new(0., 66., 0.)),
     );
     world.insert_resource(equipment);
+    insert_ui(&mut world);
+    world
+}
+
+/// Adds what UI preparation reads to an actor world: a UI session with no HUD layout, a window
+/// and a drawing camera.
+pub(super) fn insert_ui(world: &mut World) {
     world.insert_resource(UiRuntimeResource(UiRuntime::new(1)));
     world.insert_resource(UiPresentationResource(mini_engine_presentation()));
     world.insert_resource(MenuRuntime::new(false, 2, "Tester".into()));
@@ -105,12 +110,11 @@ pub(super) fn fixture_world() -> World {
     world.spawn((Window::default(), PrimaryWindow));
     let camera = world
         .query_filtered::<Entity, With<FlyCamera>>()
-        .single(&world)
+        .single(world)
         .unwrap();
     world
         .entity_mut(camera)
         .insert((Camera::default(), Camera3d::default()));
-    world
 }
 
 /// Checks the published hand and label state after one visibility update.
@@ -156,6 +160,57 @@ fn assert_published(world: &mut World, hands: bool, names: bool) {
     );
 }
 
+/// Applies the world rule that shows the position line, as the server's game rules do.
+fn show_coordinates(world: &mut World, shown: bool) {
+    world
+        .resource_mut::<UiRuntimeResource>()
+        .apply_hud_rules(protocol::HudRules {
+            show_coordinates: Some(shown),
+            ..Default::default()
+        });
+}
+
+/// Every block walked moves the position line, which must not rebuild a HUD that hides it.
+#[test]
+fn walking_rebuilds_the_hud_only_while_it_shows_coordinates() {
+    use crate::ui_runtime::presentation::publish_ui_runtime;
+    let mut world = fixture_world();
+    super::fight_input::enter_fight(&mut world);
+    let perspective = world.resource::<CameraSettingsAuthority>().perspective();
+    let walk = |world: &mut World, block: u8| {
+        let feet = Vec3::new(f32::from(block) + 0.5, 64.0, 0.5);
+        let eye = feet + Vec3::Y * protocol::PLAYER_NETWORK_OFFSET;
+        world
+            .resource_mut::<LocalPlayerFrameCarrier>()
+            .publish(LocalPlayerFrameSample {
+                session_generation: SessionGeneration::new(1),
+                actor_session_id: 1,
+                fifo_sequence: FifoSequence::new(1),
+                physics_tick: PhysicsTick::new(1),
+                perspective,
+                world_collision_identity: sim::CollisionQuery::synthetic(()).identity,
+                pose: Transform::from_translation(eye),
+                eye,
+                feet,
+                rotation: Quat::IDENTITY,
+            })
+            .unwrap();
+        let built = world.resource::<UiPresentationResource>().frames_built();
+        world.run_system_cached(prepare_ui_runtime).unwrap();
+        world.run_system_cached(publish_ui_runtime).unwrap();
+        world.increment_change_tick();
+        world.resource::<UiPresentationResource>().frames_built() != built
+    };
+    test_time::eventually("a standing player's HUD repeats", || !walk(&mut world, 0));
+    for block in 1..5 {
+        assert!(!walk(&mut world, block), "block {block}");
+    }
+    show_coordinates(&mut world, true);
+    for block in 5..8 {
+        assert!(walk(&mut world, block), "block {block} with coordinates");
+    }
+}
+
 #[test]
 fn hud_coordinates_floor_player_feet_independently_of_camera_pose() {
     let mut world = fixture_world();
@@ -192,15 +247,18 @@ fn hud_coordinates_floor_player_feet_independently_of_camera_pose() {
                 rotation,
             })
             .unwrap();
-        world.run_system_cached(prepare_ui_runtime).unwrap();
-        assert_eq!(
-            world
-                .resource::<UiPresentationResource>()
-                .hud_frame()
-                .player_block,
-            Some([-17, 47, 2]),
-            "HUD coordinates must follow floored feet in {perspective:?}"
-        );
+        for (shown, block) in [(false, None), (true, Some([-17, 47, 2]))] {
+            show_coordinates(&mut world, shown);
+            world.run_system_cached(prepare_ui_runtime).unwrap();
+            assert_eq!(
+                world
+                    .resource::<UiPresentationResource>()
+                    .hud_frame()
+                    .player_block,
+                block,
+                "HUD coordinates must follow floored feet in {perspective:?} while shown"
+            );
+        }
         world
             .resource_mut::<CameraSettingsAuthority>()
             .cycle_perspective();
@@ -253,6 +311,54 @@ fn idle_frames_repeat_and_a_hud_setting_change_rebuilds() {
         .resource_mut::<UiPresentationResource>()
         .startup_mut()
         .release(1);
+    // A shown paper doll sways with the time, so its frames never repeat.
+    world
+        .resource_mut::<MenuRuntime>()
+        .set_session_option(SettingId::HidePaperdoll, Some(1));
+    world
+        .resource_mut::<UiPresentationResource>()
+        .set_frame_reuse(client_ui::ui_runtime::presentation::FrameReuse::Skip);
+    let profiler = render_scene::RuntimeStageProfiler::for_gameplay(false, None);
+    world.insert_resource(profiler.clone());
+    let already_built = world.resource::<UiPresentationResource>().frames_built();
+    let frame = |world: &mut World| {
+        let built = world.resource::<UiPresentationResource>().frames_built();
+        profiler.begin_frame(true, false);
+        world.run_system_cached(prepare_ui_runtime).unwrap();
+        world.run_system_cached(publish_ui_runtime).unwrap();
+        world.increment_change_tick();
+        world.resource::<UiPresentationResource>().frames_built() != built
+    };
+    assert!(frame(&mut world), "the first frame builds");
+    test_time::eventually("an idle frame repeats", || !frame(&mut world));
+    assert!(!frame(&mut world), "idle frames keep repeating");
+    world
+        .resource_mut::<MenuRuntime>()
+        .set_session_option(SettingId::HideHud, Some(1));
+    assert!(frame(&mut world), "hiding the HUD rebuilds the frame");
+    test_time::eventually("the hidden HUD repeats", || !frame(&mut world));
+    profiler.begin_frame(true, false);
+    let counts = profiler.recent_performance().unwrap().ui_publications;
+    let built = world.resource::<UiPresentationResource>().frames_built() - already_built;
+    assert_eq!(counts.built, built, "the report counts every build");
+    assert!(
+        counts.repeated >= 3,
+        "the report counts repeats: {counts:?}"
+    );
+}
+
+/// Camera motion rebuilds the HUD only while the dimension has a locator marker; the vignette's
+/// brightness still follows the camera without one.
+#[test]
+fn camera_motion_rebuilds_the_hud_only_for_locator_markers() {
+    use crate::ui_runtime::presentation::publish_ui_runtime;
+    let mut world = fixture_world();
+    world.init_resource::<render_scene::UiRenderSceneResource>();
+    world.init_resource::<render_scene::UiRenderStatsResource>();
+    world
+        .resource_mut::<UiPresentationResource>()
+        .startup_mut()
+        .release(1);
     // A shown paper doll sways with the time and builds every frame.
     world
         .resource_mut::<MenuRuntime>()
@@ -267,14 +373,59 @@ fn idle_frames_repeat_and_a_hud_setting_change_rebuilds() {
         world.increment_change_tick();
         world.resource::<UiPresentationResource>().frames_built() != built
     };
-    assert!(frame(&mut world), "the first frame builds");
+    let look = |world: &mut World, position: Vec3, yaw: f32| {
+        let mut cameras = world.query_filtered::<&mut Transform, With<FlyCamera>>();
+        *cameras.single_mut(world).unwrap() =
+            Transform::from_translation(position).with_rotation(Quat::from_rotation_y(yaw));
+    };
+    let mark = |world: &mut World, fifo_sequence: u64, position: Option<[f32; 3]>| {
+        world.resource_scope(|world, mut player: Mut<PlayerRuntime>| {
+            world
+                .resource_mut::<UiRuntimeResource>()
+                .apply(
+                    &mut player,
+                    client_ui::ui_runtime::SequencedUiEvent {
+                        session_id: 1,
+                        fifo_sequence,
+                        local_millis: 0,
+                        server_tick: None,
+                        event: protocol::UiEvent::Locator(vec![protocol::LocatorEvent::Player {
+                            actor_unique_id: 7,
+                            position,
+                            dimension: 0,
+                        }]),
+                    },
+                )
+                .unwrap();
+        });
+    };
+    let view = |world: &World| {
+        let presentation = world.resource::<UiPresentationResource>();
+        presentation.hud_frame().locator_view
+    };
     test_time::eventually("an idle frame repeats", || !frame(&mut world));
-    assert!(!frame(&mut world), "idle frames keep repeating");
-    world
-        .resource_mut::<MenuRuntime>()
-        .set_session_option(SettingId::HideHud, Some(1));
-    assert!(frame(&mut world), "hiding the HUD rebuilds the frame");
-    test_time::eventually("the hidden HUD repeats", || !frame(&mut world));
+    look(&mut world, Vec3::new(1.0, 66.0, 0.0), 0.5);
+    assert!(!frame(&mut world), "motion without markers repeats");
+    assert_eq!(view(&world), None);
+
+    mark(&mut world, 1, Some([0.0, 64.0, 10.0]));
+    assert!(frame(&mut world), "a marker rebuilds the frame");
+    assert_eq!(view(&world).unwrap().position, [1.0, 66.0, 0.0]);
+    test_time::eventually("a still camera repeats", || !frame(&mut world));
+    look(&mut world, Vec3::new(2.0, 66.0, 0.0), 1.0);
+    assert!(frame(&mut world), "motion with a marker rebuilds");
+    assert_eq!(view(&world).unwrap().position, [2.0, 66.0, 0.0]);
+
+    mark(&mut world, 2, None);
+    assert!(frame(&mut world), "removing the marker rebuilds");
+    assert_eq!(view(&world), None);
+    test_time::eventually("the cleared HUD repeats", || !frame(&mut world));
+    // Above the world, where the sky light needs no chunk.
+    look(&mut world, Vec3::new(2.0, 1_000.0, 0.0), 1.5);
+    world.run_system_cached(prepare_ui_runtime).unwrap();
+    let presentation = world.resource::<UiPresentationResource>();
+    assert_eq!(presentation.hud_frame().ambient_brightness, Some(1.0));
+    assert_eq!(view(&world), None);
 }
 
 /// Publication marks neither the UI runtime nor the presentation changed, whether it builds or

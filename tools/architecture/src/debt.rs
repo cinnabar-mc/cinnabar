@@ -15,17 +15,19 @@ use crate::{
 };
 
 mod base;
+mod lifetimes;
 mod scan;
 #[cfg(test)]
 mod tests;
 
-use scan::FileScan;
+use scan::{FileScan, Site};
 
 /// Repository-relative Rust sources of one tree.
 type Sources = BTreeMap<String, String>;
 
-/// Rejects new or growing God types and new discarded-event arms since `base`'s merge base with
-/// `HEAD`. Without a base it only checks that the policy names real enums.
+/// Rejects new or growing God types, discarded-event arms, unexplained `#[ignore]`s, mutable
+/// statics and resources of unstated lifetime since `base`'s merge base with `HEAD`. Without a
+/// base it checks that the policy names real items and that session resources are used safely.
 pub(super) fn check_debt(
     root: &Path,
     policy: &Policy,
@@ -33,8 +35,24 @@ pub(super) fn check_debt(
     base: Option<&str>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), ArchitectureError> {
-    if policy.god_types.is_none() && policy.event_discards.enums.is_empty() {
+    if policy.god_types.is_none()
+        && policy.event_discards.enums.is_empty()
+        && policy.ignored_tests.reasons.is_empty()
+        && policy.global_state.is_none()
+        && policy.resource_lifetimes.is_none()
+    {
         return Ok(());
+    }
+    for edge in policy
+        .global_state
+        .iter()
+        .flat_map(|rules| &rules.edge_crates)
+    {
+        if !policy.crate_rules.iter().any(|rule| rule.name == *edge) {
+            diagnostics.push(format!(
+                "global_state: edge crate `{edge}` is not a registered crate"
+            ));
+        }
     }
     let mut sources = Sources::new();
     for path in files {
@@ -51,15 +69,21 @@ pub(super) fn check_debt(
             ));
         }
     }
-    if let Some(base) = base {
-        let before = base::sources(root, policy, base)?;
-        let before = scan_tree(policy, &before, Some((&sources, &scans)));
+    let before = match base {
+        Some(base) => {
+            let before = base::sources(root, policy, base)?;
+            Some(scan_tree(policy, &before, Some((&sources, &scans))))
+        }
+        None => None,
+    };
+    if let Some(before) = &before {
         Debt::measure(policy, &scans).report_growth(
-            &Debt::measure(policy, &before),
+            &Debt::measure(policy, before),
             policy,
             diagnostics,
         );
     }
+    lifetimes::check(policy, &scans, before.as_ref(), diagnostics);
     Ok(())
 }
 
@@ -73,6 +97,12 @@ fn scan_tree(policy: &Policy, sources: &Sources, known: Option<(&Sources, &Scans
         .iter()
         .flat_map(|rule| rule.test_support_features.iter().cloned())
         .collect();
+    let roots = crate_roots(policy);
+    let declares_lifetimes = |path: &str| {
+        policy.resource_lifetimes.as_ref().is_some_and(|rules| {
+            owning_crate(&roots, path).is_some_and(|(_, name)| lifetimes::covers(rules, name))
+        })
+    };
     sources
         .iter()
         .filter_map(|(path, source)| {
@@ -80,10 +110,29 @@ fn scan_tree(policy: &Policy, sources: &Sources, known: Option<(&Sources, &Scans
                 .filter(|(sources, _)| sources.get(path) == Some(source))
                 .and_then(|(_, scans)| scans.get(path).cloned());
             let scan = reused.or_else(|| {
-                FileScan::parse(path, source, &features, &policy.event_discards.enums).map(Rc::new)
+                let events = &policy.event_discards.enums;
+                FileScan::parse(path, source, &features, events, declares_lifetimes(path))
+                    .map(Rc::new)
             })?;
             Some((path.clone(), scan))
         })
+        .collect()
+}
+
+/// The scans of files outside inherited test scope.
+fn production_files(scans: &Scans) -> Vec<(&String, &Rc<FileScan>)> {
+    let modules: BTreeMap<PathBuf, &Rc<FileScan>> = scans
+        .iter()
+        .map(|(path, scan)| (PathBuf::from(path), scan))
+        .collect();
+    let test_files = inherited_test_files(
+        modules
+            .iter()
+            .map(|(path, scan)| (path, scan.test, scan.modules.as_slice())),
+    );
+    scans
+        .iter()
+        .filter(|(path, scan)| !scan.test && !test_files.contains(Path::new(path)))
         .collect()
 }
 
@@ -104,41 +153,38 @@ struct Definition<'a> {
     mutates_itself: bool,
 }
 
+/// The path and line of every finding by its key.
+type Sites = BTreeMap<(String, String), Vec<(String, usize)>>;
+
 /// Debt keyed by item name, so moving a file or crate is not new debt.
 struct Debt {
     god_types: BTreeMap<String, GodType>,
-    /// Locations of discarding arms by enum and enclosing function.
-    discards: BTreeMap<(String, String), Vec<String>>,
+    discards: Sites,
+    /// Ignored tests whose reason has no listed prefix.
+    ignores: Sites,
+    /// Mutable statics outside the edge crates.
+    globals: Sites,
 }
 
 impl Debt {
     fn measure(policy: &Policy, scans: &Scans) -> Self {
-        let modules: BTreeMap<PathBuf, &Rc<FileScan>> = scans
-            .iter()
-            .map(|(path, scan)| (PathBuf::from(path), scan))
-            .collect();
-        let test_files = inherited_test_files(
-            modules
-                .iter()
-                .map(|(path, scan)| (path, scan.test, scan.modules.as_slice())),
-        );
-        let production: Vec<_> = scans
-            .iter()
-            .filter(|(path, scan)| !scan.test && !test_files.contains(Path::new(path)))
-            .collect();
-
-        let mut discards = BTreeMap::<_, Vec<_>>::new();
-        for (path, scan) in &production {
-            for discard in &scan.discards {
-                discards
-                    .entry((discard.event.clone(), discard.function.clone()))
-                    .or_default()
-                    .push(format!("{path}:{}", discard.line));
-            }
-        }
+        let production = production_files(scans);
+        let reasons = &policy.ignored_tests.reasons;
+        let mut ignores = collect_sites(scans.iter(), |scan| &scan.ignores);
+        ignores.retain(|(_, reason), _| !reasons.is_empty() && !explains(reason, reasons));
+        let roots = crate_roots(policy);
+        let globals = policy.global_state.as_ref().map(|rules| {
+            let inner = production.iter().copied().filter(|(path, _)| {
+                owning_crate(&roots, path)
+                    .is_none_or(|(_, name)| !rules.edge_crates.iter().any(|edge| edge == name))
+            });
+            collect_sites(inner, |scan| &scan.globals)
+        });
         Self {
             god_types: god_types(policy, &production),
-            discards,
+            discards: collect_sites(production.iter().copied(), |scan| &scan.discards),
+            ignores,
+            globals: globals.unwrap_or_default(),
         }
     }
 
@@ -161,21 +207,91 @@ impl Debt {
                 }
             }
         }
-        for ((event, function), locations) in &self.discards {
-            let old = before
-                .discards
-                .get(&(event.clone(), function.clone()))
-                .map_or(0, Vec::len);
-            if locations.len() > old {
-                for location in locations {
-                    diagnostics.push(format!(
-                        "{location}: catch-all arm in `{function}` silently discards `{event}` ({} here, {old} at the merge base); name the ignored variants or handle the event",
-                        locations.len(),
-                    ));
-                }
+        for added in added_sites(&self.discards, &before.discards) {
+            let (event, function) = added.key;
+            diagnostics.push(format!(
+                "{}: catch-all arm in `{function}` silently discards `{event}` ({} here, {} at the merge base); name the ignored variants or handle the event",
+                added.location, added.now, added.before,
+            ));
+        }
+        for added in added_sites(&self.ignores, &before.ignores) {
+            let (function, reason) = added.key;
+            let given = if reason.is_empty() {
+                "without a reason".to_owned()
+            } else {
+                format!("as {reason:?}")
+            };
+            diagnostics.push(format!(
+                "{}: `{function}` is ignored {given}; start the reason with one of {:?} and say why, or let the test run",
+                added.location, policy.ignored_tests.reasons,
+            ));
+        }
+        for added in added_sites(&self.globals, &before.globals) {
+            diagnostics.push(format!(
+                "{}: static `{}` is new global mutable state; give it an owner that is passed in, use `LazyLock` for a fixed table, or move it to an edge crate",
+                added.location, added.key.1,
+            ));
+        }
+    }
+}
+
+/// Groups the chosen findings of `files` by key.
+fn collect_sites<'a>(
+    files: impl Iterator<Item = (&'a String, &'a Rc<FileScan>)>,
+    sites: impl Fn(&FileScan) -> &[Site],
+) -> Sites {
+    let mut found = Sites::new();
+    for (path, scan) in files {
+        for site in sites(scan) {
+            found
+                .entry(site.key.clone())
+                .or_default()
+                .push((path.clone(), site.line));
+        }
+    }
+    found
+}
+
+/// A finding in a file that gained some of its key.
+struct AddedSite<'a> {
+    key: &'a (String, String),
+    location: String,
+    now: usize,
+    before: usize,
+}
+
+/// Findings whose key occurs more often than in `before`, only in the files that gained them.
+fn added_sites<'a>(now: &'a Sites, before: &Sites) -> Vec<AddedSite<'a>> {
+    fn count(sites: &[(String, usize)], path: &str) -> usize {
+        sites.iter().filter(|(other, _)| other == path).count()
+    }
+    let mut added = Vec::new();
+    for (key, sites) in now {
+        let old = before.get(key).map(Vec::as_slice).unwrap_or_default();
+        if sites.len() <= old.len() {
+            continue;
+        }
+        for (path, line) in sites {
+            if count(sites, path) > count(old, path) {
+                added.push(AddedSite {
+                    key,
+                    location: format!("{path}:{line}"),
+                    now: sites.len(),
+                    before: old.len(),
+                });
             }
         }
     }
+    added
+}
+
+/// Whether an `#[ignore]` reason has a listed prefix followed by an explanation.
+fn explains(reason: &str, prefixes: &[String]) -> bool {
+    prefixes.iter().any(|prefix| {
+        reason
+            .strip_prefix(prefix.as_str())
+            .is_some_and(|rest| !rest.trim().is_empty())
+    })
 }
 
 /// Finds types with `&mut self` methods that reach both policy limits.

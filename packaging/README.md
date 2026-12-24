@@ -48,6 +48,10 @@ The prep kit at `<resources>/prep-kit/` holds `bin/assetc` and each file
 list; an asset-compiler test fails when it is stale, and `check-payload.sh` plans a first run with
 the shipped compiler against the shipped kit.
 
+`.github/workflows/dev-build.yml` publishes a Linux client with the developer-control endpoint each
+day under the `dev-builds` prerelease, for tools and test suites that drive it. Files are named by
+commit and the 20 newest stay. `packaging/linux/build-dev.sh` builds the same archive.
+
 CI: `.github/workflows/package.yml`. The daily schedule and manual `nightly` runs replace
 its rolling prerelease from the default branch. To publish a tagged Beta release as the latest
 GitHub release, run **Package** in GitHub Actions and choose
@@ -106,7 +110,9 @@ release that `packaging/windows/dxc.json` pins, caches it under `.local/download
 library only when both the archive and the library match their pinned SHA-256; `make play` runs it
 for development builds. The client uses only that copy and falls back to FXC, logging why, when it
 is missing or fails to load. Intel drivers older than the `24.x` branch, which lose the device on
-DXC's output, and `WGPU_DX12_COMPILER=fxc` also select FXC.
+DXC's output, and `WGPU_DX12_COMPILER=fxc` also select FXC. Compiled shaders are kept in
+`cache/dx12-shader-cache` under the user data directory. Set `WGPU_DX12_SHADER_CACHE_DIR` to
+another absolute path to move them, or to a value that is not one, such as `off`, to disable the cache.
 
 The game, core, crash monitor and update helper do not request administrator rights or reject
 an elevated launch. All packaged executables embed an `asInvoker` manifest before signing,
@@ -128,7 +134,7 @@ Android must recognize the same signing key to install later APKs over an existi
 | `CINNABAR_ANDROID_KEY_ALIAS`, `CINNABAR_ANDROID_STORE_PASSWORD`, `CINNABAR_ANDROID_KEY_PASSWORD` (`release` environment secrets) | Alias and passwords for the Android release keystore; all required |
 | `UPDATE_TRUSTED_KEYS` (variable) | Keys the client trusts for update manifests |
 | `CINNABAR_MSA_CLIENT_ID` (variable) | Cinnabar's Microsoft app (client) ID, compiled in for the account ownership check; unset leaves that source out |
-| `DISCORD_CHANGELOG_WEBHOOK` | Posts each new `v*` release's changelog to Discord, grouped by PR label (`packaging/changelog.py`) |
+| `DISCORD_CHANGELOG_WEBHOOK` | Posts each new `v*` release's changelog to Discord, grouped by PR label. To repost one after correcting its notes, set the variable and run `packaging/changelog.py discord <tag>` |
 
 Without `CODESIGN_IDENTITY` the macOS app is ad-hoc signed and not notarized. Gatekeeper then blocks
 it on other Macs until the recipient runs `xattr -dr com.apple.quarantine /Applications/Cinnabar.app`

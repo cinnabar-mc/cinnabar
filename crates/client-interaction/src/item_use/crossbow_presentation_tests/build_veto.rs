@@ -23,5 +23,5 @@ fn recharging_after_a_predicted_shot_vetoes_build_actions() {
     runtime.observe_press(true);
     let charging = runtime.step(&use_frame(&player_runtime, &stream, &ui, 40));
     assert!(charging.started, "the predicted-empty crossbow charges");
-    assert!(runtime.vetoes_build_action(&player_runtime, &ui, Some(&stream)));
+    assert!(runtime.vetoes_build_action(&player_runtime, Some(stream.authority())));
 }

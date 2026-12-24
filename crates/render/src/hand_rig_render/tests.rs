@@ -675,6 +675,54 @@ fn pose_updates_reuse_their_buffers() {
     assert!(gpu.atlases[1].is_some());
 }
 
+/// Switching between hotbar items, or to an empty hand and back, uploads each item once.
+#[test]
+fn switching_back_to_a_held_item_reuses_its_texture() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let device = RenderDevice::from(device);
+    let queue = RenderQueue::new(queue);
+    let mut world = World::new();
+    world.insert_resource(device.clone());
+    world.run_system_once(init_gpu).unwrap();
+    let mut gpu = world.remove_resource::<HandRigGpu>().unwrap();
+    let mut scene = HandRigScene::default();
+    assert!(scene.publish(single_instance_frame(), skin(), light(), 1.2, 1));
+    let mut hold = |gpu: &mut HandRigGpu, pixels: Option<&Arc<[u8]>>, width: u16| {
+        let atlas = pixels.map(|pixels| HandItemAtlas {
+            width,
+            height: (pixels.len() / 4 / usize::from(width)) as u16,
+            layers: 1,
+            rgba8: Arc::clone(pixels).into(),
+        });
+        scene.set_item_atlases([atlas, None]);
+        upload_atlas(gpu, &device, &queue, scene.frame().unwrap());
+        gpu.atlases[0].as_ref().map(|atlas| atlas._texture.id())
+    };
+    let layer = |value: u8| Arc::<[u8]>::from(vec![value; 16]);
+    let (sword, bow) = (layer(1), layer(2));
+    let first = hold(&mut gpu, Some(&sword), 2);
+    let second = hold(&mut gpu, Some(&bow), 2);
+    assert!(first.is_some() && second.is_some());
+    assert_ne!(first, second);
+    assert_eq!(hold(&mut gpu, Some(&sword), 2), first);
+    assert_eq!(hold(&mut gpu, None, 2), None);
+    assert_eq!(hold(&mut gpu, Some(&bow), 2), second);
+    // Equal pixels in new storage are the same artwork; the same storage reshaped is not.
+    assert_eq!(hold(&mut gpu, Some(&layer(2)), 2), second);
+    assert_ne!(hold(&mut gpu, Some(&bow), 4), second);
+
+    // Retired textures stay bounded by count and by size.
+    for value in 10..40 {
+        hold(&mut gpu, Some(&layer(value)), 2);
+        assert!(gpu.idle_atlases.len() <= MAX_IDLE_ATLASES);
+    }
+    let large = Arc::<[u8]>::from(vec![5; MAX_IDLE_ATLAS_BYTES + 4096 * 4]);
+    hold(&mut gpu, Some(&large), 4096);
+    hold(&mut gpu, None, 2);
+    assert!(gpu.idle_atlases.is_empty());
+}
+
 #[test]
 fn review_render_hand_atlas_rejects_device_dimension_and_layer_limits() {
     use bevy::ecs::system::RunSystemOnce;

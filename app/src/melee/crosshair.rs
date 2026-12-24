@@ -7,17 +7,19 @@ use client_presentation::{
     aim_assist::{AimAssistTarget, TargetKind},
     local_player::InteractionOriginSnapshot,
 };
+use client_world::Observed;
 use gameplay::melee::{ActorHit, Crosshair, TargetRange, classify, pick_actor_by, pick_distance};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 use std::{ops::Range, sync::Arc};
 
 use super::MeleeContext;
-use crate::{
-    interaction_authority::{BlockRayUnavailable, observe_nearest_block_ray, ray_is_current},
-    interaction_override::{block_pick_reach, effective_reach},
+use crate::interaction_override::{block_pick_reach, effective_reach};
+use gameplay::mining::{
+    creative_reach, hand_interaction_selection, protocol_input_mode, survival_reach,
 };
-use client_interaction::mining::hand_interaction_selection;
-use gameplay::mining::{creative_reach, protocol_input_mode, survival_reach};
+use session_world::interaction_authority::{
+    BlockRayUnavailable, observe_nearest_block_ray, ray_is_current,
+};
 
 /// Attaches a frozen pick only to actor attacks built from that pick.
 pub(crate) fn capture_packets(
@@ -61,7 +63,7 @@ struct Frame {
     position_authority: PositionAuthorityGeneration,
     actors: Vec<FrameActor>,
     index: HashMap<u64, usize, RandomState>,
-    boxes: Vec<([f32; 3], [f32; 3])>,
+    boxes: Vec<Observed<([f32; 3], [f32; 3])>>,
     assisted: Option<AimAssistTarget>,
     capture: Option<protocol::capture::PickState>,
 }
@@ -83,7 +85,7 @@ impl Frame {
             pick_frame: capture_identity(context),
             ..Default::default()
         });
-        if let Some(stream) = context.client_world.stream.as_ref() {
+        if let Some(stream) = context.client_world.stream() {
             self.publish_actors(stream, trace);
         } else {
             self.actors.clear();
@@ -139,7 +141,7 @@ impl Frame {
     }
 
     /// Borrows the actor's ordered published boxes through the index derived from this frame.
-    fn hit_boxes(&self, runtime_id: u64) -> impl Iterator<Item = ([f32; 3], [f32; 3])> {
+    fn hit_boxes(&self, runtime_id: u64) -> impl Iterator<Item = Observed<([f32; 3], [f32; 3])>> {
         let actor = &self.actors[self.index[&runtime_id]];
         self.boxes[actor.boxes.clone()].iter().copied()
     }
@@ -326,7 +328,7 @@ fn resolve_frame(
     ),
 ) -> Option<(ResolvedTarget, Option<sim::WorldCollisionIdentity>)> {
     let ray = frame.origin.outbound_ray()?;
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     if !ray_is_current(ray, SessionGeneration::new(context.ui.session_id()), stream) {
         return None;
     }
@@ -367,13 +369,17 @@ fn resolve_frame(
                     world.camera_aim_assist_eligible(actor) == Some(true)
                         && frame.actors.iter().any(|actor| actor.identity == identity)
                         && target.within_pick_range(ray.origin(), actor_reach as f32)
-                        && frame.hit_boxes(actor.runtime_id).any(|(minimum, maximum)| {
-                            (0..3).all(|axis| {
-                                target.point[axis] >= minimum[axis] - actor.entity_fact.pick_radius
-                                    && target.point[axis]
-                                        <= maximum[axis] + actor.entity_fact.pick_radius
+                        && frame
+                            .hit_boxes(actor.runtime_id)
+                            .map(Observed::into_inner)
+                            .any(|(minimum, maximum)| {
+                                (0..3).all(|axis| {
+                                    target.point[axis]
+                                        >= minimum[axis] - actor.entity_fact.pick_radius
+                                        && target.point[axis]
+                                            <= maximum[axis] + actor.entity_fact.pick_radius
+                                })
                             })
-                        })
                 })
                 .map(|_| {
                     assisted_actor = true;

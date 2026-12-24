@@ -31,7 +31,7 @@ fn actor_damage_publication_advances_before_ui_and_clears_with_the_stream() {
     world.init_resource::<render_scene::ActorRuntimeWitness>();
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream
             .submit(
                 3,
@@ -58,7 +58,7 @@ fn actor_damage_publication_advances_before_ui_and_clears_with_the_stream() {
     let next = world.resource::<DamageAtUiPreparation>().0.unwrap();
     assert_eq!(next.remaining_ticks, initial.remaining_ticks - 1);
     assert!(!next.flash_active());
-    world.resource_mut::<ClientWorld>().stream = None;
+    world.resource_mut::<ClientWorld>().session = None;
     schedule.run(&mut world);
     assert_eq!(world.resource::<DamageAtUiPreparation>().0, None);
 }
@@ -68,8 +68,7 @@ fn hud_health_uses_the_actors_attribute_range_after_a_health_packet() {
     let mut world = custom_emotes::fixture();
     world
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             3,
@@ -93,8 +92,7 @@ fn hud_health_uses_the_actors_attribute_range_after_a_health_packet() {
     world.run_system_cached(publish_local_actor_damage).unwrap();
     let actor_health = &world
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor(1)
@@ -120,8 +118,7 @@ fn local_actor_life_state_preserves_health_below_hud_precision_and_retires_with_
     let mut world = custom_emotes::fixture();
     world
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             3,
@@ -157,7 +154,7 @@ fn local_actor_life_state_preserves_health_below_hud_precision_and_retires_with_
     let ui = world.resource::<UiRuntimeResource>();
     assert_eq!(ui.hud().health().unwrap().current(), 0);
     assert_eq!(ui.local_player_alive(), Some(true));
-    world.resource_mut::<ClientWorld>().stream = None;
+    world.resource_mut::<ClientWorld>().session = None;
     world.run_system_cached(publish_local_actor_damage).unwrap();
     assert_eq!(
         world.resource::<UiRuntimeResource>().local_player_alive(),

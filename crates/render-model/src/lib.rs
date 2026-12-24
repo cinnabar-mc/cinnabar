@@ -6,6 +6,7 @@ pub mod actor;
 pub mod cape;
 mod chunk_metrics;
 pub mod dropped_item;
+mod dynamic_resolution;
 mod entity_shadow;
 pub mod equipment;
 mod font_atlas;
@@ -14,6 +15,7 @@ mod frame_buffers;
 mod frame_latency;
 pub use frame_buffers::{CapacityRetention, FrameBuffers, FrameScratch};
 mod frame_pacing;
+pub mod hand_sway;
 pub mod hats;
 pub use font_atlas::{
     FONT_ATLAS_GUTTER, FONT_ATLAS_SIDE, FontAtlas, FontAtlasFrame, FontAtlasVertex, FontRect,
@@ -25,17 +27,19 @@ mod nametag;
 pub mod panorama;
 mod presentation;
 pub mod primitive_shapes;
+mod refresh_cap;
 pub mod terrain_units;
 
 /// Largest in-plane cube seam step in world units per unit of clip w.
 pub const CUBE_SEAM_MAX_STEP: f32 = 1.0 / 64.0;
 mod ui;
 mod ui_model;
+mod ui_publication;
 mod ui_publication_pool;
 pub use ui_model::{
-    UI_MODEL_LAYER_BITS, UiModelBone, UiModelPose, UiModelProjection, project_ui_model_vertex,
-    ui_model_instance,
+    UiModelBone, UiModelPose, UiModelProjection, project_ui_model_vertex, ui_model_palette_base,
 };
+pub use ui_publication::{UiPublication, UiPublicationCounts, UiRebuildCause, UiRebuildCauses};
 pub mod ui_page_uniform;
 mod ui_textures;
 mod visibility;
@@ -46,25 +50,27 @@ pub use actor::{
     ActorRigGeometryError, ActorRigSurface, ActorRigVertex, ActorSkinPixels, ActorVertex,
     DEFAULT_PLAYER_SKIN_PATH, DEFAULT_SKIN_PROVENANCE, DIAGNOSTIC_RIG_ID, EntityRigId,
     FrameSlotRecency, ITEM_MESH_RIG_ID_CAPACITY, MAX_ACTOR_CATALOG_VERTEX_BYTES,
-    MAX_ACTOR_CATALOG_VERTICES, MAX_ACTOR_RIG_VERTICES, MAX_RENDER_BONES_PER_ACTOR,
-    MAX_RENDERED_PLAYERS, MAX_SKIN_RIGS, ONE_SIDED_BACK_UV, PLAYER_SKIN_BUDGET_BYTES,
-    RenderBoneTransform, SKIN_CLASS_SIDES, STANDARD_BIPED_BONES, STANDARD_BIPED_VERTEX_COUNT,
-    STANDARD_SKIN_BYTES, STANDARD_SKIN_SIDE, UNIT_AXIS_SCALE, actor_catalog_budget_bytes,
-    actor_skin_side, append_entity_cube_vertices, attachable_geometry, attachable_raster_frame,
-    cosmetic_rig_id, default_actor_skin_rgba8, diagnostic_geometry, entity_geometry,
-    equipment_geometry, equipment_rig_id, find_geometry_index, fit_rgba_within, fitted_channel,
-    fitted_dimensions, geometry_bone_binding_expressions, geometry_bone_names,
+    MAX_ACTOR_CATALOG_VERTICES, MAX_ACTOR_RIG_VERTICES, MAX_PLAYER_SKIN_SLOTS,
+    MAX_RENDER_BONES_PER_ACTOR, MAX_RENDERED_PLAYERS, MAX_SKIN_RIGS, ONE_SIDED_BACK_UV,
+    PLAYER_SKIN_BUDGET_BYTES, RenderBoneTransform, SKIN_CLASS_SIDES, STANDARD_BIPED_BONES,
+    STANDARD_BIPED_VERTEX_COUNT, STANDARD_SKIN_BYTES, STANDARD_SKIN_SIDE, UNIT_AXIS_SCALE,
+    actor_catalog_budget_bytes, actor_skin_side, append_entity_cube_vertices, attachable_geometry,
+    attachable_raster_frame, cosmetic_rig_id, default_actor_skin_rgba8, diagnostic_geometry,
+    entity_geometry, equipment_geometry, equipment_rig_id, find_geometry_index, fit_rgba_within,
+    fitted_channel, fitted_dimensions, geometry_bone_binding_expressions, geometry_bone_names,
     geometry_bone_pivots, geometry_from_geometry_index, geometry_from_runtime_assets,
     install_default_player_skin, is_equipment_rig_id, is_layer_geometry_rig_id,
     is_pack_equipment_rig_id, is_pack_rig_id, is_skin_rig_id, item_mesh_rig_id, layer_geometries,
     layer_geometry_rig_id, normalize_actor_skin, pack_equipment_rig_id, pack_geometries,
-    pack_rig_id, prepare_actor_skin_cached, resolve_geometry_bones, sampled_locator_transform,
-    skin_geometry, skin_rig_id, standard_biped_overlay_vertices, standard_biped_vertices,
+    pack_rig_id, player_skins_fit, prepare_actor_skin_cached, resolve_geometry_bones,
+    sampled_locator_transform, skin_geometry, skin_rig_id, standard_biped_overlay_vertices,
+    standard_biped_vertices,
 };
 pub use chunk_metrics::{
     ModelWorkloadCount, ModelWorkloadMetricsSnapshot, TransparentSortMetricsSnapshot,
 };
 pub use dropped_item::{DroppedItemBlock, DroppedItemCube, DroppedItemSprite, OPAQUE_WHITE};
+pub use dynamic_resolution::{DynamicResolution, FrameEvidence, ResolutionLimits};
 pub use entity_shadow::{
     EntityShadow, EntityShadowFrame, EntityShadowParams, MAX_ENTITY_SHADOWS,
     SHADOW_VOLUME_BOTTOM_RADIUS, SHADOW_VOLUME_BOTTOM_Y, SHADOW_VOLUME_SIDES,
@@ -77,8 +83,8 @@ pub use frame_pacing::{
     effective_frame_rate,
 };
 pub use item_geometry::{
-    extruded_sprite_vertices, held_sprite_vertices, sampled_sprite_vertex_count,
-    textured_cube_vertices,
+    HELD_SPRITE_BOUNDS, extruded_sprite_vertices, held_sprite_vertices,
+    sampled_sprite_vertex_count, textured_cube_vertices,
 };
 pub use nametag::{
     MAX_NAMETAG_RECORDS, NAMETAG_ALPHA_CUTOFF, NAMETAG_ANNOTATION_TEXT, NAMETAG_ATLAS_SIDE,
@@ -92,14 +98,15 @@ pub use presentation::{
     VrrStatus, configured_present_mode, frame_rate_target, initial_present_mode,
     select_present_mode, vrr_ceiling,
 };
+pub use refresh_cap::{RefreshCapFrames, RefreshCapMonitor, RefreshCapRequest};
 pub use ui::{
     MAX_UI_BATCHES, MAX_UI_DRAW_BYTES, MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_INDICES,
-    MAX_UI_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, MAX_UI_TEXTURE_SIDE, MAX_UI_VERTICES,
-    UI_BLEND_ALPHA, UI_BLEND_BACKDROP, UI_BLEND_FILTER, UI_BLEND_INVERT, UI_STYLE_ADDITIVE,
-    UI_STYLE_COLOR_MASK, UI_STYLE_GLINT, UI_STYLE_PARTICLE, UI_STYLE_RADIAL_GRADIENT,
-    UiRenderBatch, UiRenderInput, UiRenderReject, UiRenderRejectReason, UiRenderScene,
-    UiRenderStats, UiRenderStatsSnapshot, UiRenderTextureArray, UiRenderVertex, UiScissor,
-    ui_particle_uv,
+    MAX_UI_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, MAX_UI_TEXTURE_PAGES, MAX_UI_TEXTURE_SIDE,
+    MAX_UI_VERTICES, UI_BLEND_ALPHA, UI_BLEND_BACKDROP, UI_BLEND_FILTER, UI_BLEND_INVERT,
+    UI_STYLE_ADDITIVE, UI_STYLE_COLOR_MASK, UI_STYLE_GLINT, UI_STYLE_PARTICLE,
+    UI_STYLE_RADIAL_GRADIENT, UiRenderBatch, UiRenderInput, UiRenderReject, UiRenderRejectReason,
+    UiRenderScene, UiRenderStats, UiRenderStatsSnapshot, UiRenderTextureArray, UiRenderVertex,
+    UiScissor, ui_particle_uv,
 };
 pub use ui_textures::{
     MAX_UI_ART_PAGES, MAX_UI_DYNAMIC_PAGES, MAX_UI_MODEL_ATLAS_PAGES, MAX_UI_NATIVE_SHEET_BYTES,
@@ -109,10 +116,12 @@ pub use ui_textures::{
     UI_LOCAL_ICON_FONT_PAGE_SIDE, UI_MOD_UI_PAGES, UI_MODAL_UI_PAGES, UI_MODEL_ATLAS_PAGE_OFFSET,
     UI_MODEL_ATLAS_SIDE, UI_NATIVE_SHEET_PAGE_OFFSET, UI_PACK_EQUIPMENT_PAGE_OFFSET,
     UI_PARTICLE_PAGE_OFFSET, UI_PLAYER_SKIN_PAGE_OFFSET, UI_SELECTED_MODEL_PAGE_OFFSET,
-    UI_SERVER_UI_PAGES, UI_SESSION_GLYPH_PAGE_OFFSET, UI_SESSION_GLYPH_PAGE_SIDE,
-    UI_SESSION_GLYPH_PAGES, UI_SESSION_ICON_PAGE_OFFSET, UI_SHIELD_PAGE_OFFSET,
-    UI_TRIM_PAGE_OFFSET, UiTextureBucket, UiTextureCatalog, UiTextureFormat, UiTextureLocation,
-    UiTexturePage, UiTexturePlan,
+    UI_SERVER_IMAGE_GROUPS, UI_SERVER_IMAGE_PAGE_OFFSET, UI_SERVER_IMAGE_PAGES,
+    UI_SERVER_IMAGE_SIDE, UI_SERVER_UI_PAGES, UI_SESSION_GLYPH_PAGE_OFFSET,
+    UI_SESSION_GLYPH_PAGE_SIDE, UI_SESSION_GLYPH_PAGES, UI_SESSION_ICON_PAGE_OFFSET,
+    UI_SHIELD_PAGE_OFFSET, UI_TRIM_PAGE_OFFSET, UiServerImageGroup, UiTextureBucket,
+    UiTextureCatalog, UiTextureFormat, UiTextureLocation, UiTexturePage, UiTexturePlan,
+    ui_native_sheet_growth, ui_server_image_group,
 };
 pub use visibility::{
     ExtractedCameraIdentity, GraphicsAdapterMetadata, OpaqueDrawMode, VisibilityDiagnosticSnapshot,
@@ -208,7 +217,8 @@ pub use block_entity::{
 };
 pub use block_entity::{
     BLOCK_ENTITY_REACH_BLOCKS, BlockEntityAtlasImage, BlockEntityFrame, BlockEntityKind,
-    BlockEntityLight, BlockEntityScene, BlockEntitySubmission, CrackInstance, SceneClock,
+    BlockEntityLight, BlockEntityScene, BlockEntitySubmission, CrackInstance, SceneClock, WorldBox,
+    beacon_beam_box, block_reach_box,
 };
 pub use block_entity::{
     BLOCK_ENTITY_VERTEX_WORDS, BlockEntityVertex, Facing, MAX_BLOCK_ENTITY_VERTICES,
@@ -230,12 +240,13 @@ pub use block_entity::{
     FramedMap, ITEM_FRAME_PANEL_FRONT_PIXELS, ITEM_FRAME_ROTATION_STEP_DEGREES, ItemFrameModel,
     item_frame_block_transform, item_frame_item_transform,
 };
+pub use block_entity::{
+    ITEM_HOLDER_REACH_BLOCKS, PLACED_ITEM_REACH, StaticItemPlacement, StaticItemPlacements,
+    matrix_rows, overlay_item_transform,
+};
 pub use block_entity::{Oxidation, StatueModel, StatuePose};
 pub use block_entity::{SignFace, SignModel, SignMount};
 pub use block_entity::{SkullKind, SkullModel, SkullMount, floor_yaw_degrees, skull_geometry};
-pub use block_entity::{
-    StaticItemPlacement, StaticItemPlacements, matrix_rows, overlay_item_transform,
-};
 pub use celestial::{
     NIGHT_SKY_TRANSFER, celestial_angle, day_plateau, daylight, lightmap_sky_darken,
     star_brightness, sun_direction, sunrise_band,

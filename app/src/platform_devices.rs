@@ -296,8 +296,7 @@ pub fn drain_platform_mouse_events(
 /// mouse forwarding can see them, or through the drained platform queue. Both write raw motion
 /// as `MouseMotion` and the rest to the window event stream. Touch-emulated UI presses write
 /// only `MouseButtonInput` messages, and releases also arrive when capture or focus is lost, so
-/// neither counts. winit also reports the unchanged cursor position with each uncaptured button
-/// change, so only a cursor that moved counts.
+/// neither counts.
 pub fn detect_physical_mouse_activity(
     mut window_events: MessageReader<WindowEvent>,
     mut motion: MessageReader<MouseMotion>,
@@ -307,15 +306,7 @@ pub fn detect_physical_mouse_activity(
         .read()
         .fold(false, |moved, event| moved | (event.delta != Vec2::ZERO));
     let window = window_events.read().fold(false, |active, event| {
-        active
-            | match event {
-                WindowEvent::CursorMoved(moved) => {
-                    moved.delta.is_none_or(|delta| delta != Vec2::ZERO)
-                }
-                WindowEvent::MouseWheel(_) => true,
-                WindowEvent::MouseButtonInput(input) => input.state == ButtonState::Pressed,
-                _ => false,
-            }
+        active | client_shell::input_activity::physical_mouse_used(event)
     });
     activity.0 = moved || window;
 }

@@ -28,17 +28,16 @@ pub(super) fn actor_boxes(world: &mut World, id: u64, boxes: &[([f32; 3], [f32; 
         ),
     );
     let kind = world
-        .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .resource::<session_world::ClientWorld>()
+        .stream()
         .unwrap()
         .authority()
         .actor(99)
         .unwrap()
         .kind
         .clone();
-    let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream
         .submit(
@@ -87,8 +86,8 @@ fn attack_frame_visible_box_is_not_rejected_by_an_off_ray_obstructed_box() {
             4.5
         );
         {
-            let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let mut client = world.resource_mut::<session_world::ClientWorld>();
+            let stream = client.stream_mut().unwrap();
             let block = stream
                 .collision_store()
                 .sub_chunk_ref(world::SubChunkKey::new(0, 0, 0, 0))
@@ -133,9 +132,8 @@ fn attack_frame_distinct_squared_distances_keep_the_nearer_actor_when_roots_tie(
         actor_boxes(&mut world, id, &[([2.1, 8193.0, -0.5], [2.1, 8195.0, 0.5])]);
     }
     let ids: Vec<_> = world
-        .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .resource::<session_world::ClientWorld>()
+        .stream()
         .unwrap()
         .authority()
         .remote_actors()
@@ -154,8 +152,8 @@ fn attack_frame_distinct_squared_distances_keep_the_nearer_actor_when_roots_tie(
     );
     world.insert_resource(ray);
     {
-        let client = world.resource::<crate::runtime::world::ClientWorld>();
-        let authority = client.stream.as_ref().unwrap().authority();
+        let client = world.resource::<session_world::ClientWorld>();
+        let authority = client.stream().unwrap().authority();
         let ray = world
             .resource::<InteractionOriginSnapshot>()
             .outbound_ray()

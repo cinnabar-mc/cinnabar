@@ -5,16 +5,14 @@ use client_presentation::local_player_camera_receipt::{
 };
 use std::{path::Path, sync::Arc, time::Duration};
 use {
-    crate::{
-        local_player::{publish_local_player_frame, resolve_camera_pose},
-        runtime::world::ClientWorld,
-    },
+    crate::local_player::{publish_local_player_frame, resolve_camera_pose},
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     client_presentation::environment::WorldClock,
     client_presentation::{
         camera::{CameraSettingsAuthority, FlyCamera},
         local_player::{CameraPose, LocalPlayerFrameCarrier, LocalViewPose},
     },
+    session_world::ClientWorld,
 };
 
 struct EmptyWorld;
@@ -28,7 +26,7 @@ impl sim::CollisionWorld for EmptyWorld {
 }
 fn camera_app() -> App {
     let mut world = ClientWorld::new(Arc::new(assets::RuntimeAssets::diagnostic()));
-    world.stream = Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+    world.set_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
         dimension: 0,
         local_player_runtime_id: 1,
         local_player_unique_id: 1,
@@ -188,7 +186,7 @@ fn session_removal_and_real_physics_reset_withhold_receipt_until_valid_observati
             .published()
             .is_some()
     );
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     app.update();
     assert!(
         app.world()
@@ -202,7 +200,7 @@ fn session_removal_and_real_physics_reset_withhold_receipt_until_valid_observati
 struct ReplaceAfterWriter(bool);
 fn replace_after_writer(mut flag: ResMut<ReplaceAfterWriter>, mut world: ResMut<ClientWorld>) {
     if std::mem::take(&mut flag.0) {
-        world.stream = Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+        world.set_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
             local_player_unique_id: 1,
@@ -332,7 +330,7 @@ fn sub_chunk_origin_uses_published_third_person_camera_without_a_new_physics_tic
         (position.z.floor() as i32).div_euclid(16),
     ];
     let owner = app.world().resource::<ClientWorld>();
-    let stream = owner.stream.as_ref().unwrap();
+    let stream = owner.stream().unwrap();
     let publication = app.world().resource::<CameraPublicationAttempt>();
     let session = app.world().resource::<WorldClock>().session_generation();
     assert_eq!(
@@ -348,11 +346,7 @@ fn sub_chunk_origin_uses_published_third_person_camera_without_a_new_physics_tic
     assert_eq!(publication.published().unwrap().tick, tick);
     assert_eq!(
         sub_chunk_request_center(
-            app.world()
-                .resource::<ClientWorld>()
-                .stream
-                .as_ref()
-                .unwrap(),
+            app.world().resource::<ClientWorld>().stream().unwrap(),
             Some(publication),
             session,
             [3_000.0; 3]
@@ -371,8 +365,7 @@ fn sub_chunk_origin_rejects_stale_camera_owners_and_falls_back_without_camera() 
     let session = app.world().resource::<WorldClock>().session_generation();
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             1,
@@ -384,7 +377,7 @@ fn sub_chunk_origin_rejects_stale_camera_owners_and_falls_back_without_camera() 
         )
         .unwrap();
     let world = app.world().resource::<ClientWorld>();
-    let stream = world.stream.as_ref().unwrap();
+    let stream = world.stream().unwrap();
     let publication = app.world().resource::<CameraPublicationAttempt>();
     let actor = [-0.1, f32::NAN, -16.1];
     assert_eq!(
@@ -405,8 +398,7 @@ fn sub_chunk_origin_rejects_stale_camera_owners_and_falls_back_without_camera() 
             replacement
                 .world()
                 .resource::<ClientWorld>()
-                .stream
-                .as_ref()
+                .stream()
                 .unwrap(),
             Some(publication),
             session,

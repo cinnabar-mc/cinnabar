@@ -46,6 +46,7 @@ pub(in crate::ui_runtime::presentation) fn prepare_shield_art(
     resolve: impl Fn(&NetworkItemStack) -> Option<client_world::CanonicalItemStack>,
 ) -> bool {
     let mut inventory_cache = presentation
+        .hud
         .inventory_cache
         .take()
         .expect("inventory cache retained");
@@ -96,7 +97,7 @@ pub(in crate::ui_runtime::presentation) fn prepare_shield_art(
     }
     presentation.prepare_shield_icons(requests.shields.iter().cloned());
     inventory_cache.shield_art = Some(ShieldArt { key, requests });
-    presentation.inventory_cache = Some(inventory_cache);
+    presentation.hud.inventory_cache = Some(inventory_cache);
     refreshed
         || presentation.gui_models.shield_icons.dirty()
         || presentation.gui_models.trim_icons.dirty()

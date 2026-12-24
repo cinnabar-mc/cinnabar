@@ -42,12 +42,12 @@ pub(super) fn auth_state(state: SignInFixtureState) -> AuthState {
 impl MenuRuntime {
     /// Fixture captures bypass authentication, account persistence, and browser actions.
     pub fn fixture_active(&self) -> bool {
-        self.sign_in_fixture.is_some()
+        self.account.sign_in_fixture.is_some()
     }
 
     /// Reports only the fixed capture state, without account or device-code data.
     pub fn sign_in_fixture_state(&self) -> Option<SignInFixtureState> {
-        self.sign_in_fixture
+        self.account.sign_in_fixture
     }
 
     /// A running account session cannot be switched into the placeholder fixture.
@@ -57,12 +57,12 @@ impl MenuRuntime {
                 "launch a hidden client with {SIGN_IN_FIXTURE_ENV} first"
             ));
         }
-        self.sign_in_fixture = Some(state);
-        self.dialog = Some(MenuDialog::Accounts);
-        self.feeds.account_adding = true;
-        self.sign_in_requested = true;
-        self.visible = true;
-        self.focused = 0;
+        self.account.sign_in_fixture = Some(state);
+        self.nav.dialog = Some(MenuDialog::Accounts);
+        self.catalog.feeds.account_adding = true;
+        self.account.sign_in_requested = true;
+        self.nav.visible = true;
+        self.nav.focused = 0;
         Ok(())
     }
 
@@ -70,11 +70,11 @@ impl MenuRuntime {
     pub(super) fn fixture_view(&self) -> Option<MenuView> {
         use launcher::menu::sign_in::BrowserState;
 
-        let state = self.sign_in_fixture?;
+        let state = self.account.sign_in_fixture?;
         let mut view = MenuView::new(true, "Offline Player".into());
         view.screen = MenuScreen::Home;
-        view.dialog = self.dialog;
-        let prompt = self.dialog == Some(MenuDialog::Accounts);
+        view.dialog = self.nav.dialog;
+        let prompt = self.nav.dialog == Some(MenuDialog::Accounts);
         view.feeds.account_adding = prompt;
         view.sign_in_requested = prompt;
         view.auth_state = if prompt {
@@ -87,11 +87,11 @@ impl MenuRuntime {
             SignInFixtureState::BrowserFailed => BrowserState::Failed,
             _ => BrowserState::Waiting,
         };
-        view.hovered = self.hovered;
-        view.pressed = self.pressed;
-        view.focused_action = self.focus_actions().get(self.focused).copied();
-        view.navigation_focus_visible = self.input_mode.navigation();
-        view.gamepad_input = self.input_mode.gamepad();
+        view.hovered = self.nav.hovered;
+        view.pressed = self.nav.pressed;
+        view.focused_action = self.focus_actions().get(self.nav.focused).copied();
+        view.navigation_focus_visible = self.nav.input_mode.navigation();
+        view.gamepad_input = self.nav.input_mode.gamepad();
         Some(view)
     }
 
@@ -108,9 +108,9 @@ impl MenuRuntime {
                 let _ = self.apply_sign_in_fixture(SignInFixtureState::Waiting);
             }
             MenuAction::CancelSignIn | MenuAction::CloseSignIn | MenuAction::DismissDialog => {
-                self.dialog = None;
-                self.feeds.account_adding = false;
-                self.sign_in_requested = false;
+                self.nav.dialog = None;
+                self.catalog.feeds.account_adding = false;
+                self.account.sign_in_requested = false;
             }
             _ => {}
         }
@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn a_normal_session_cannot_enable_fixture_commands() {
         let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-        menu.sign_in_fixture = None;
+        menu.account.sign_in_fixture = None;
         assert!(
             menu.apply_sign_in_fixture(SignInFixtureState::Opened)
                 .is_err()
@@ -136,10 +136,11 @@ mod tests {
     #[test]
     fn fixture_views_omit_account_content_and_actions_spawn_nothing() {
         let mut menu = MenuRuntime::new(true, 2, "Saved identity".into());
-        menu.sign_in_fixture = Some(SignInFixtureState::Opened);
+        menu.account.sign_in_fixture = Some(SignInFixtureState::Opened);
         menu.apply_sign_in_fixture(SignInFixtureState::Opened)
             .unwrap();
-        menu.feeds
+        menu.catalog
+            .feeds
             .accounts
             .push(launcher::accounts::AccountProfile {
                 id: "private-identity".into(),
@@ -153,15 +154,18 @@ mod tests {
             matches!(view.auth_state, AuthState::AwaitingCode { code, .. } if code == PLACEHOLDER_CODE)
         );
         assert!(menu.activate_sign_in_fixture(MenuAction::StartSignIn));
-        assert!(menu.auth_process.is_none());
-        assert!(menu.accounts.operation.is_none());
-        assert_eq!(menu.sign_in_fixture, Some(SignInFixtureState::Waiting));
+        assert!(menu.account.auth_process.is_none());
+        assert!(menu.account.accounts.operation.is_none());
+        assert_eq!(
+            menu.account.sign_in_fixture,
+            Some(SignInFixtureState::Waiting)
+        );
     }
 
     #[test]
     fn cancelling_a_fixture_dismisses_the_prompt_without_services() {
         let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-        menu.sign_in_fixture = Some(SignInFixtureState::Opened);
+        menu.account.sign_in_fixture = Some(SignInFixtureState::Opened);
         menu.apply_sign_in_fixture(SignInFixtureState::Opened)
             .unwrap();
         menu.activate_sign_in_fixture(MenuAction::CancelSignIn);
@@ -169,14 +173,14 @@ mod tests {
         assert!(!view.popup_open());
         assert_eq!(view.auth_state, AuthState::SignedOut);
         assert!(!menu.focus_actions().contains(&MenuAction::OpenSignInLink));
-        assert!(menu.auth_process.is_none());
-        assert!(menu.accounts.operation.is_none());
+        assert!(menu.account.auth_process.is_none());
+        assert!(menu.account.accounts.operation.is_none());
     }
 
     #[test]
     fn fixture_focus_and_retry_follow_the_live_sign_in_controls() {
         let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-        menu.sign_in_fixture = Some(SignInFixtureState::Opened);
+        menu.account.sign_in_fixture = Some(SignInFixtureState::Opened);
         menu.apply_sign_in_fixture(SignInFixtureState::Opened)
             .unwrap();
         assert_eq!(
@@ -190,7 +194,10 @@ mod tests {
         );
         menu.move_focus(-1);
         menu.activate_focused();
-        assert_eq!(menu.sign_in_fixture, Some(SignInFixtureState::Opened));
+        assert_eq!(
+            menu.account.sign_in_fixture,
+            Some(SignInFixtureState::Opened)
+        );
         menu.apply_sign_in_fixture(SignInFixtureState::Expired)
             .unwrap();
         assert_eq!(
@@ -198,8 +205,11 @@ mod tests {
             Some(MenuAction::StartSignIn)
         );
         menu.activate_focused();
-        assert_eq!(menu.sign_in_fixture, Some(SignInFixtureState::Waiting));
-        assert!(menu.auth_process.is_none());
-        assert!(menu.accounts.operation.is_none());
+        assert_eq!(
+            menu.account.sign_in_fixture,
+            Some(SignInFixtureState::Waiting)
+        );
+        assert!(menu.account.auth_process.is_none());
+        assert!(menu.account.accounts.operation.is_none());
     }
 }

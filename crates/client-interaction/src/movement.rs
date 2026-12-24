@@ -193,7 +193,6 @@ impl PhysicsCollisionRegistries {
 }
 
 pub mod fault_observation;
-pub mod world_view;
 
 #[cfg(test)]
 mod local_facts_owner_tests;

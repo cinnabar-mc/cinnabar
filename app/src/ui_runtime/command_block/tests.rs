@@ -43,7 +43,7 @@ fn editor_app(runtime: UiRuntime, presentation: UiPresentationRuntime) -> (App, 
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<AccumulatedMouseMotion>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
@@ -319,16 +319,16 @@ fn app_among_other_screens() -> (App, Entity) {
 fn a_replaced_editor_ignores_the_click_of_the_frame_that_replaced_it() {
     let (mut app, window) = app_pointing_at_the_command_box();
     app.world_mut()
-        .resource_mut::<crate::runtime::world::ClientWorld>()
-        .stream = Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
-        dimension: 0,
-        local_player_runtime_id: 1,
-        local_player_unique_id: 1,
-        player_position: [0.0, 64.0, 0.0],
-        world_spawn_position: [0, 64, 0],
-        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
-        block_network_ids_are_hashes: false,
-    }));
+        .resource_mut::<session_world::ClientWorld>()
+        .set_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.0, 64.0, 0.0],
+            world_spawn_position: [0, 64, 0],
+            air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+            block_network_ids_are_hashes: false,
+        }));
     app.update();
     app.world_mut()
         .resource_mut::<UiRuntimeResource>()

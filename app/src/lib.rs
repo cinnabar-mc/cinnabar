@@ -4,7 +4,6 @@ pub mod asset_bindings;
 mod audio;
 mod audio_observations;
 mod block_entities;
-mod block_ray_cache;
 mod block_selection;
 mod block_use;
 pub mod camera;
@@ -28,7 +27,6 @@ mod hotbar;
 mod hud_tools;
 #[cfg(not(target_arch = "wasm32"))]
 mod install_layout;
-mod interaction_authority;
 mod interaction_override;
 mod item_use;
 #[cfg(not(target_arch = "wasm32"))]
@@ -51,8 +49,6 @@ pub mod platform_display;
 #[cfg(not(target_arch = "wasm32"))]
 mod present_mode;
 mod primitive_shapes;
-#[cfg(not(target_arch = "wasm32"))]
-mod render_mode;
 #[cfg(not(target_arch = "wasm32"))]
 mod replay;
 pub mod semantic_controls;
@@ -108,8 +104,6 @@ mod shell_tests;
 pub mod browser;
 #[cfg(any(target_arch = "wasm32", test))]
 mod browser_input;
-
-mod host_memory;
 
 mod game_frame;
 

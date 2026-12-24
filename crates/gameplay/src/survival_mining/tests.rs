@@ -156,7 +156,7 @@ impl MiningAdmission {
             crate::melee::AttackEffects {
                 send: |packets| {
                     if full {
-                        Err(crate::BatchSendError::Full)
+                        Err(protocol::BatchSendError::Full)
                     } else {
                         self.packets.extend(packets);
                         Ok(())

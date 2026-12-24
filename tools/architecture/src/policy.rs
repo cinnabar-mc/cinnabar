@@ -40,11 +40,21 @@ pub(super) struct Policy {
     #[serde(default)]
     pub(super) completion_plan: Option<CompletionPlan>,
     #[serde(default)]
+    pub(super) doc_budgets: Vec<DocBudget>,
+    #[serde(default)]
     pub(super) material_evidence: Option<MaterialEvidence>,
     #[serde(default)]
     pub(super) god_types: Option<GodTypeLimits>,
     #[serde(default)]
     pub(super) event_discards: EventDiscardRules,
+    #[serde(default)]
+    pub(super) ignored_tests: IgnoredTestRules,
+    #[serde(default)]
+    pub(super) global_state: Option<GlobalStateRules>,
+    #[serde(default)]
+    pub(super) resource_lifetimes: Option<ResourceLifetimeRules>,
+    #[serde(default)]
+    pub(super) versioned_data: Option<VersionedDataRules>,
 }
 
 /// Documents that must each track the required completion IDs.
@@ -53,6 +63,18 @@ pub(super) struct Policy {
 pub(super) struct CompletionPlan {
     pub(super) roadmap: String,
     pub(super) ledger: String,
+}
+
+/// The most bytes a document may hold.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DocBudget {
+    pub(super) path: String,
+    pub(super) max_bytes: usize,
+    /// Text between `<!-- name:start -->` and `<!-- name:end -->` is synced from another
+    /// repository and not counted.
+    #[serde(default)]
+    pub(super) synced_block: Option<String>,
 }
 
 /// The material evidence matrix and the tokens it must cover.
@@ -77,6 +99,49 @@ pub(super) struct GodTypeLimits {
 #[serde(deny_unknown_fields)]
 pub(super) struct EventDiscardRules {
     pub(super) enums: Vec<String>,
+}
+
+/// Prefixes a new `#[ignore]` reason must start with; none turns the rule off.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct IgnoredTestRules {
+    pub(super) reasons: Vec<String>,
+}
+
+/// Crates at the process or platform edge, the only ones that may add mutable statics.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GlobalStateRules {
+    pub(super) edge_crates: Vec<String>,
+}
+
+/// Crates whose ECS resources must say how long their data lives.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ResourceLifetimeRules {
+    /// Crate names; a trailing `*` matches every name with that prefix.
+    pub(super) crates: Vec<String>,
+    /// The `SystemParam` a system takes to end a session.
+    pub(super) ending_param: String,
+}
+
+/// Data files named after a version must name the one `target` pins.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct VersionedDataRules {
+    /// The JSON manifest holding `wire_protocol` and `game_version`.
+    pub(super) target: String,
+    pub(super) directories: Vec<String>,
+    #[serde(default)]
+    pub(super) exceptions: Vec<VersionedDataException>,
+}
+
+/// A file that keeps another version in its name; the reason says why.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct VersionedDataException {
+    pub(super) path: String,
+    pub(super) reason: String,
 }
 
 /// Identifier sources, their owners, and the remaining per-file migration budgets.
@@ -194,7 +259,7 @@ pub(super) struct CrateRule {
     /// Limits all Rust source lines in a shared hub.
     #[serde(default)]
     pub(super) max_rust_lines: Option<usize>,
-    /// Allows only data declarations and module wiring, with no executable items.
+    /// Allows only data declarations, `ProcessScoped` markers and module wiring, with no executable items.
     #[serde(default)]
     pub(super) contract_only: bool,
     /// Reject these packages through local dependency paths, including this crate's tests.

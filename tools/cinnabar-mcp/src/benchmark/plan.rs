@@ -1,5 +1,6 @@
 //! Validated inputs for deterministic resident-render flights.
 
+use super::{matrix::Matrix, scene::Scene};
 use developer_control::camera::{CameraPath, Easing, Keyframe};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -22,7 +23,24 @@ pub(super) struct Plan {
     pub(super) window: [u32; 2],
     pub(super) render_distance: u32,
     pub(super) warmup_s: f32,
-    pub(super) routes: Vec<Route>,
+    #[serde(default)]
+    pub(super) routes: Vec<Route>, // taken from `scene` when the plan names one
+    pub(super) scene: Option<Scene>,
+    pub(super) matrix: Option<Matrix>, // absent for a single run with inherited renderer choices
+}
+
+impl Plan {
+    /// Takes the route from the scene, which stages the whole process and so cannot share a plan.
+    pub(super) fn resolve_scene(&mut self) -> Result<(), String> {
+        let Some(scene) = self.scene else {
+            return Ok(());
+        };
+        if !self.routes.is_empty() {
+            return Err("a plan takes either a scene or routes, not both".into());
+        }
+        self.routes.push(scene.stage()?.route);
+        Ok(())
+    }
 }
 
 /// One straight, constant-speed camera flight through a fully resident fixture.

@@ -65,7 +65,7 @@ pub(super) fn charging_world(charge_ticks: u64) -> (World, client_session::Captu
     world.init_resource::<client_interaction::movement::LocalMovementSpeedAuthority>();
     world.init_resource::<client_interaction::movement::LocomotionState>();
     world.init_resource::<client_presentation::camera::look::LookSmoother>();
-    world.init_resource::<crate::runtime::world::WorldStreamFramePoll>();
+    world.init_resource::<session_world::WorldStreamFramePoll>();
     world.init_resource::<render_scene::ChunkUploadBudget>();
     world.init_resource::<client_presentation::camera::CameraSettingsAuthority>();
     world.init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>();
@@ -90,9 +90,8 @@ pub(super) fn charging_world(charge_ticks: u64) -> (World, client_session::Captu
 fn respawn_phase(world: &mut World, sequence: u64, state: u8) {
     let position = [4.5, 2.620_01, 8.5];
     world
-        .resource_mut::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_mut()
+        .resource_mut::<session_world::ClientWorld>()
+        .stream_mut()
         .unwrap()
         .submit(
             sequence,
@@ -238,9 +237,8 @@ fn riptide_respawn_retires_the_modifier_before_physics_and_blocks_full_completio
         respawn_phase(&mut world, 3, state);
         assert!(
             world
-                .resource::<crate::runtime::world::ClientWorld>()
-                .respawn
-                .input_held()
+                .resource::<session_world::ClientWorld>()
+                .respawn_holds_input()
         );
         assert_eq!(world.resource::<ItemUseRuntime>().active_timing(), None);
         assert_eq!(world.resource::<ItemUseRuntime>().movement_modifier(), None);

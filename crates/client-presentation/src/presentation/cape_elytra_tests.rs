@@ -141,6 +141,29 @@ fn player_cape_replaces_the_wings_texture_and_suppresses_a_separate_cape_draw() 
     assert_eq!(&batch.skin_layers[1][..4], &[9, 8, 7, 255]);
 }
 
+/// Capes share the body skins' arrays, so a crowd's distinct skins must leave them room.
+#[test]
+fn a_crowd_of_distinct_skins_keeps_the_nearest_players_cape() {
+    let mut batch = batch();
+    let crowd = 150_u32;
+    batch.skin_layers = (0..crowd)
+        .map(|id| id.to_le_bytes().repeat(64 * 64).into())
+        .collect();
+    let profile = profile(true);
+    let mut preparation = prepared_cape(&profile);
+    apply_capes(
+        &mut batch,
+        &fixture_cape(),
+        &mut preparation,
+        |_| None,
+        |_| Some(&profile),
+        |_| None,
+        |_| true,
+    );
+    assert_eq!(batch.submissions[1].texture_layer, crowd);
+    assert_eq!(batch.skin_layers.len(), crowd as usize + 1);
+}
+
 #[test]
 fn capeless_player_keeps_the_pack_wings_texture_without_adding_a_skin_layer() {
     let mut batch = batch();

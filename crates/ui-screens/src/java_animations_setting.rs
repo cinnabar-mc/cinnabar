@@ -1,4 +1,4 @@
-//! Video selector between Java 1.7 and vanilla Bedrock player animations.
+//! Video selector between Java 1.7, Bedrock 1.12 and latest Bedrock animations.
 
 use json_ui::Catalog;
 use serde_json::json;
@@ -103,7 +103,8 @@ mod tests {
         .control
         .expect("animation choices");
         for choice in ANIMATION_CHOICES {
-            assert!(has_text(&choices, choice.label));
+            assert!(has_text(&choices, choice.label), "{}", choice.label);
         }
+        assert!(has_text(&choices, "Latest Bedrock"));
     }
 }

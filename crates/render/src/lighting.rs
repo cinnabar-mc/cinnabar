@@ -14,13 +14,15 @@ use bevy::{
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
             BindingType, Buffer, BufferBindingType, BufferInitDescriptor, BufferSize, BufferUsages,
-            PipelineCache, ShaderStages,
+            PipelineCache, ShaderStages, ShaderType,
         },
         renderer::{RenderDevice, RenderQueue},
     },
 };
 use render_model::{LightmapInputs, LightmapUniform};
 use render_scene::{WorldFullbright, WorldLighting, WorldPointLight, WorldPointLightSource};
+
+use crate::atmosphere_render::AtmosphereUniform;
 
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -126,9 +128,7 @@ pub(crate) fn layout() -> BindGroupLayoutDescriptor {
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: BufferSize::new(std::mem::size_of::<
-                        render_scene::AtmosphereFrame,
-                    >() as u64),
+                    min_binding_size: Some(AtmosphereUniform::min_size()),
                 },
                 count: None,
             },
@@ -258,7 +258,9 @@ fn prepare(
     let atmosphere = atmosphere.map(|gpu| gpu.buffer.clone()).unwrap_or_else(|| {
         device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("fallback world atmosphere"),
-            contents: bytemuck::bytes_of(&render_scene::AtmosphereFrame::default()),
+            contents: bytemuck::bytes_of(&AtmosphereUniform::from(
+                render_scene::AtmosphereFrame::default(),
+            )),
             usage: BufferUsages::UNIFORM,
         })
     });
@@ -337,6 +339,75 @@ impl<P: PhaseItem> RenderCommand<P> for SetWorldLightmap {
     ) -> RenderCommandResult {
         pass.set_bind_group(1, &gpu.into_inner().bind_group, &[]);
         RenderCommandResult::Success
+    }
+}
+
+#[cfg(test)]
+mod prepared_fog_tests {
+    use super::*;
+    use crate::shader_test_support::{loads_uniform_field, uniform_span};
+
+    /// The WESL source a checked shader constructor registers.
+    fn wesl(shader: Shader) -> String {
+        let bevy::shader::Source::Wesl(source) = shader.source else {
+            panic!("shader constructor produces WESL");
+        };
+        source.into_owned()
+    }
+
+    /// Fog is one colour per frame, so no lit world fragment may load the linear value to encode it.
+    #[test]
+    fn lit_world_shaders_read_the_prepared_encoded_fog() {
+        let uniform_size = AtmosphereUniform::min_size();
+        let BindingType::Buffer {
+            min_binding_size, ..
+        } = layout().entries[1].ty
+        else {
+            panic!("lighting binding 1 is the atmosphere buffer");
+        };
+        assert_eq!(min_binding_size, Some(uniform_size));
+
+        let actor = wesl(crate::shader_safety::from_actor_wesl(
+            include_str!("actor.wesl"),
+            "actor.wesl",
+            render_model::ACTOR_GPU_INSTANCE_WORDS,
+            render_model::ACTOR_RIG_VERTEX_WORDS,
+        ));
+        let block_entity = wesl(crate::shader_safety::from_block_entity_wesl(
+            include_str!("block_entity/block_entity.wesl"),
+            "block_entity.wesl",
+            render_model::BLOCK_ENTITY_VERTEX_WORDS,
+            render_model::BLOCK_SELECTION_VERTICES_PER_EDGE,
+        ));
+        for (name, source) in [
+            ("actor", actor.as_str()),
+            ("block entity", block_entity.as_str()),
+            ("dropped item", include_str!("dropped_item.wesl")),
+            ("far terrain", include_str!("far_terrain.wesl")),
+            ("terrain marker", include_str!("terrain_markers.wesl")),
+        ] {
+            for definitions in [
+                &[][..],
+                &["ALPHA_TO_COVERAGE"][..],
+                &["ACTOR_GAMMA_BLEND"][..],
+            ] {
+                let source = crate::shader_source::composed(source, definitions);
+                let module = naga::front::wgsl::parse_str(&source).unwrap();
+                assert_eq!(
+                    uniform_span(&module, 1, 1),
+                    uniform_size.get(),
+                    "{name} {definitions:?} declares the whole uploaded uniform"
+                );
+                assert!(
+                    loads_uniform_field(&module, 1, 1, "fog_gamma"),
+                    "{name} {definitions:?}"
+                );
+                assert!(
+                    !loads_uniform_field(&module, 1, 1, "fog_color_start"),
+                    "{name} {definitions:?}"
+                );
+            }
+        }
     }
 }
 

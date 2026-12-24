@@ -1,8 +1,8 @@
 #[cfg(feature = "acceptance")]
 use crate::runtime::movement_evidence::{MovementEvidenceEmitter, MovementEvidenceIdentitySource};
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 
 #[cfg(feature = "acceptance")]
@@ -13,6 +13,7 @@ use bevy::{
 };
 #[cfg(feature = "acceptance")]
 use render_scene::TransparentSortMetrics;
+use session_world::FatalError;
 use std::sync::{Arc, Mutex, PoisonError};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -20,19 +21,7 @@ use client_runtime::shutdown::{ShutdownWatchdog, begin_bounded_shutdown};
 #[cfg(feature = "acceptance")]
 use diagnostics::metrics::TransparentSortMetricsSnapshot;
 #[cfg(feature = "acceptance")]
-use {crate::runtime::visibility::AppMetrics, client_interaction::movement::MovementTicker};
-
-/// The error that ends the current session, kept apart from `ClientWorld` so systems that only
-/// report a failure do not borrow the whole world mutably. Session teardown clears it; shutdown,
-/// session recovery and gameplay gates read it.
-#[derive(Resource, Debug, Default)]
-pub(crate) struct FatalError(pub(crate) Option<String>);
-
-pub(crate) fn record_fatal_error(fatal_error: &mut Option<String>, error: String) {
-    if fatal_error.is_none() {
-        *fatal_error = Some(error);
-    }
-}
+use {client_interaction::movement::MovementTicker, session_world::visibility::AppMetrics};
 
 /// The first fatal error behind an error exit, readable after `App::run` consumes the world.
 #[derive(Resource, Clone, Default)]

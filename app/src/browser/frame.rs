@@ -5,6 +5,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use client_state::ClientFrameSet;
+use session_scope::SessionScopeExt;
 
 use crate::browser_input::{CanvasCapture, sample_input, screen_focus};
 
@@ -19,25 +20,25 @@ pub(super) fn configure(app: &mut App) {
     crate::melee::server_swings::configure(app);
     app.init_resource::<CanvasCapture>();
     app.add_plugins((
-        client_runtime::ClientRuntimePlugin::<network::resource_packs::PackApplication>::default(),
+        client_runtime::ClientRuntimePlugin::<client_packs::resource_packs::PackApplication>::default(),
         client_presentation::ClientPresentationPlugin,
         client_interaction::ClientInteractionPlugin,
     ))
     .init_resource::<crate::acceptance::AcceptanceRun>()
     .init_resource::<client_interaction::movement::LocomotionState>()
-    .init_resource::<world::WorldStreamFramePoll>()
+    .init_resource::<session_world::WorldStreamFramePoll>()
     .init_resource::<client_state::ScreenInputConsumed>()
     .init_resource::<crate::ui_runtime::presentation::publish::PreparedUiPublication>()
     .init_resource::<crate::melee::MeleeTarget>()
-    .init_resource::<client_presentation::server_camera::ServerCameraInstructions>()
+    .init_session_resource::<client_presentation::server_camera::ServerCameraInstructions>()
     .init_resource::<client_presentation::local_player_camera_receipt::CameraPublicationAttempt>()
     .add_message::<client_audio::audio_ingress::SequencedAudioEvent>()
-    .add_observer(crate::runtime::visibility::apply_added_chunk_visibility)
-    .add_observer(crate::runtime::visibility::remove_chunk_visibility)
+    .add_observer(session_world::visibility::apply_added_chunk_visibility)
+    .add_observer(session_world::visibility::remove_chunk_visibility)
     .add_systems(
         Startup,
         (
-            network::initialize_overlay_texture_limit,
+            client_packs::resource_packs::initialize_overlay_texture_limit,
             network::initialize_actor_geometry_budget,
         ),
     )
@@ -49,8 +50,11 @@ pub(super) fn configure(app: &mut App) {
     .add_systems(
         Update,
         (
-            super::session::apply_commands,
-            network::receive_network_events,
+            // The page can hand over a network that already holds StartGame.
+            crate::game_session::end_before_ingress(
+                super::session::apply_commands,
+                network::receive_network_events,
+            ),
             super::session::observe_terminal,
             world::reconcile_world_stream_before_physics,
             crate::ui_runtime::outbound::reconcile_mining_inventory,
@@ -119,7 +123,7 @@ pub(super) fn configure(app: &mut App) {
             crate::environment::update_seasonal_foliage,
             crate::environment::update_precipitation_scene,
             crate::environment::update_lightning,
-            crate::runtime::visibility::refresh_cave_visibility,
+            session_world::visibility::refresh_cave_visibility,
             crate::runtime::telemetry::update_visibility_diagnostics
                 .after(render_scene::ChunkRenderApplySet),
         )

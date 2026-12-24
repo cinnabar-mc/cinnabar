@@ -1,6 +1,7 @@
 //! Always-on attribution using bounded counters, with no formatting on fast frames.
 
 use crate::RuntimeStage;
+use crate::runtime_profile::history::{FrameHistory, FrameMeans, RecentPerformance};
 use std::fmt::Write;
 use std::{
     sync::{
@@ -12,6 +13,7 @@ use std::{
 use web_time::Instant;
 
 const STAGES: usize = RuntimeStage::ALL.len();
+const SURFACE: usize = RuntimeStage::SurfacePreparation as usize;
 const LOG_INTERVAL: Duration = Duration::from_secs(1);
 /// Display rate assumed until the window reports its monitor.
 const DEFAULT_REFRESH_HZ: f64 = 60.0;
@@ -107,6 +109,40 @@ impl SlowFrameCounts {
             *count += u64::from(reasons & bit != 0);
         }
     }
+
+    /// Adds the events in `later`.
+    pub(crate) const fn add(&mut self, later: Self) {
+        let Self {
+            slow,
+            interval,
+            main,
+            render,
+            gpu,
+            hitches,
+            hard_hitches,
+        } = later;
+        self.slow += slow;
+        self.interval += interval;
+        self.main += main;
+        self.render += render;
+        self.gpu += gpu;
+        self.hitches += hitches;
+        self.hard_hitches += hard_hitches;
+    }
+
+    /// Events counted after `earlier`.
+    #[must_use]
+    pub const fn since(self, earlier: Self) -> Self {
+        Self {
+            slow: self.slow - earlier.slow,
+            interval: self.interval - earlier.interval,
+            main: self.main - earlier.main,
+            render: self.render - earlier.render,
+            gpu: self.gpu - earlier.gpu,
+            hitches: self.hitches - earlier.hitches,
+            hard_hitches: self.hard_hitches - earlier.hard_hitches,
+        }
+    }
 }
 
 /// One slow frame, kept in the bounded trace even when its text is suppressed.
@@ -124,6 +160,35 @@ impl SlowFrameEvent {
     }
 }
 
+/// Where one or more hard-hitch frames spent their time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HardHitch {
+    pub(crate) main: Duration,
+    pub(crate) between_updates: Duration,
+    /// Drawable-acquisition waits that ended by the frame's close; they overlap the other times.
+    pub(crate) surface_wait: Duration,
+    /// Nanoseconds per stage recorded before the main frame ended.
+    pub(crate) stages: [u64; STAGES],
+}
+
+impl HardHitch {
+    pub(crate) const ZERO: Self = Self {
+        main: Duration::ZERO,
+        between_updates: Duration::ZERO,
+        surface_wait: Duration::ZERO,
+        stages: [0; STAGES],
+    };
+
+    pub(crate) fn add(&mut self, later: &Self) {
+        self.main += later.main;
+        self.between_updates += later.between_updates;
+        self.surface_wait += later.surface_wait;
+        for (total, nanos) in self.stages.iter_mut().zip(later.stages) {
+            *total += nanos;
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct SlowFrameRecorder {
     totals: [AtomicU64; STAGES],
@@ -132,6 +197,7 @@ pub struct SlowFrameRecorder {
     /// Render budget violations since the last frame boundary.
     violations: AtomicU8,
     frame: Mutex<FrameWindow>,
+    history: Mutex<FrameHistory>,
 }
 
 impl Default for SlowFrameRecorder {
@@ -142,6 +208,7 @@ impl Default for SlowFrameRecorder {
             interval_nanos: AtomicU64::new(0),
             violations: AtomicU8::new(0),
             frame: crate::runtime_profile::initialized_mutex(FrameWindow::default()),
+            history: crate::runtime_profile::initialized_mutex(FrameHistory::default()),
         }
     }
 }
@@ -157,6 +224,8 @@ struct FrameWindow {
     suppressed: u64,
     sequence: u64,
     counts: SlowFrameCounts,
+    /// The frame just closed, when it was a hard hitch.
+    hard_hitch: Option<HardHitch>,
     /// GPU overruns since the last line, counted on arrival.
     gpu_pending: bool,
 }
@@ -173,6 +242,7 @@ impl Default for FrameWindow {
             suppressed: 0,
             sequence: 0,
             counts: SlowFrameCounts::default(),
+            hard_hitch: None,
             gpu_pending: false,
         }
     }
@@ -184,6 +254,12 @@ impl SlowFrameRecorder {
     pub fn record(&self, stage: RuntimeStage, elapsed: Duration) -> Option<SlowFrameEvent> {
         let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
         self.totals[stage as usize].fetch_add(nanos, Ordering::Relaxed);
+        if matches!(
+            stage,
+            RuntimeStage::MainFrame | RuntimeStage::RenderFrame | RuntimeStage::GpuFrame
+        ) {
+            self.history().record(stage, elapsed);
+        }
         match stage {
             RuntimeStage::MainFrame => {
                 let totals = self.snapshot();
@@ -240,6 +316,26 @@ impl SlowFrameRecorder {
         std::array::from_fn(|index| self.totals[index].load(Ordering::Relaxed))
     }
 
+    /// Nanoseconds the stages marked in `named` have taken since launch.
+    pub(crate) fn named_nanos(&self, named: &[bool; STAGES]) -> u64 {
+        self.totals
+            .iter()
+            .zip(named)
+            .filter(|(_, named)| **named)
+            .map(|(total, _)| total.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    /// Marks the open frame as one that advanced the fixed-rate simulation.
+    pub(crate) fn mark_simulation_tick(&self) {
+        self.history().mark_simulation_tick();
+    }
+
+    /// Keeps how the open frame's UI was published.
+    pub(crate) fn record_ui_publication(&self, publication: render_model::UiPublication) {
+        self.history().record_ui_publication(publication);
+    }
+
     /// Attributes the preceding start-to-start interval before resetting its baseline.
     pub fn begin_frame(
         &self,
@@ -250,10 +346,43 @@ impl SlowFrameRecorder {
         let totals = self.snapshot();
         let budgets = self.budgets();
         let violations = self.violations.swap(0, Ordering::Relaxed);
-        self.frame
+        let mut frame = self
+            .frame
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let outcome = frame.advance(now, totals, focused, occluded, &budgets, violations);
+        let counts = frame.counts;
+        let hard_hitch = frame.hard_hitch.take();
+        drop(frame);
+        self.history().begin_frame(
+            now,
+            focused && !occluded,
+            &totals,
+            counts,
+            hard_hitch.as_ref(),
+        );
+        outcome
+    }
+
+    fn history(&self) -> std::sync::MutexGuard<'_, FrameHistory> {
+        self.history
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .advance(now, totals, focused, occluded, &budgets, violations)
+    }
+
+    /// Summarises the retained history, or `None` before the first frame.
+    pub fn recent_performance(&self) -> Option<RecentPerformance> {
+        self.history().summary()
+    }
+
+    /// Averages the focused frames since `since`, or `None` without any.
+    pub fn frame_means(&self, since: Instant) -> Option<FrameMeans> {
+        self.history().frame_means(since)
+    }
+
+    /// Typical focused frames since about `since`, or `None` without any.
+    pub fn refresh_cap_frames(&self, since: Instant) -> Option<render_model::RefreshCapFrames> {
+        self.history().refresh_cap_frames(since)
     }
 }
 
@@ -274,7 +403,18 @@ impl FrameWindow {
                 .map_or((None, None), |(started, (main, stages))| {
                     let interval = now.saturating_duration_since(started);
                     self.counts.hitches += u64::from(interval > budgets.hitch);
-                    self.counts.hard_hitches += u64::from(interval >= budgets.hard_hitch);
+                    let hard_hitch = interval >= budgets.hard_hitch;
+                    if hard_hitch {
+                        self.counts.hard_hitches += 1;
+                        self.hard_hitch = Some(HardHitch {
+                            main,
+                            between_updates: interval.saturating_sub(main),
+                            surface_wait: Duration::from_nanos(
+                                totals[SURFACE].wrapping_sub(self.baseline[SURFACE]),
+                            ),
+                            stages,
+                        });
+                    }
                     let mut reasons = violations;
                     if interval > budgets.slow {
                         reasons |= INTERVAL;
@@ -286,7 +426,7 @@ impl FrameWindow {
                         self.counts.record(reasons);
                         SlowFrameEvent {
                             frame_id: self.sequence,
-                            hard_hitch: interval >= budgets.hard_hitch,
+                            hard_hitch,
                             reasons,
                             frame: interval,
                         }
@@ -415,279 +555,4 @@ fn stage_fields(samples: [u64; STAGES]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Taking a slow-frame snapshot must not allocate while the recorder is locked.
-    #[test]
-    fn slow_frame_snapshot_does_not_allocate() {
-        let now = Instant::now();
-        let mut frame = FrameWindow {
-            started: Some(now),
-            main: Some((Duration::from_millis(30), [0; STAGES])),
-            ..FrameWindow::default()
-        };
-        let (_, allocations) = test_alloc::count(|| {
-            frame.advance(
-                now + Duration::from_millis(40),
-                [0; STAGES],
-                true,
-                false,
-                &at_hz(60.0),
-                0,
-            )
-        });
-        assert_eq!(allocations, 0);
-    }
-
-    /// Builds deterministic display budgets for the requested refresh rate.
-    fn at_hz(hz: f64) -> FrameBudgets {
-        FrameBudgets::for_interval(Duration::from_secs_f64(1.0 / hz))
-    }
-
-    /// Formats a duration for budget assertions.
-    fn ms(duration: Duration) -> String {
-        format!("{:.2}", duration.as_secs_f64() * 1e3)
-    }
-
-    #[test]
-    fn thresholds_scale_with_refresh_rate() {
-        let (high, low, fast) = (at_hz(120.0), at_hz(60.0), at_hz(240.0));
-        assert_eq!(ms(high.slow), "9.17");
-        assert_eq!(ms(low.slow), "18.33");
-        assert_eq!(ms(fast.slow), "4.58");
-        assert_eq!(
-            [high.main_cpu, high.render_cpu, high.gpu].map(ms),
-            ["4.00", "4.00", "6.00"]
-        );
-        assert_eq!(
-            [low.main_cpu, low.render_cpu, low.gpu].map(ms),
-            ["8.00", "8.00", "12.00"]
-        );
-        assert_eq!(
-            [fast.main_cpu, fast.render_cpu, fast.gpu].map(ms),
-            ["2.00", "2.00", "3.00"]
-        );
-        assert_eq!([ms(high.hitch), ms(high.hard_hitch)], ["12.50", "16.67"]);
-    }
-
-    #[test]
-    fn display_interval_uses_monitor_or_slower_cap() {
-        let interval = FrameBudgets::display_interval;
-        assert_eq!(ms(interval(Some(120_000), None)), "8.33");
-        assert_eq!(ms(interval(None, None)), "16.67");
-        assert_eq!(ms(interval(Some(0), None)), "16.67");
-        let cap = Duration::from_secs_f64(1.0 / 30.0);
-        assert_eq!(interval(Some(144_000), Some(cap)), cap);
-        assert_eq!(
-            ms(interval(Some(60_000), Some(Duration::from_millis(5)))),
-            "16.67"
-        );
-    }
-
-    #[test]
-    fn interval_trigger_follows_refresh_rate() {
-        let now = Instant::now();
-        for (budgets, interval, slow) in [
-            (at_hz(120.0), 9.0, false),
-            (at_hz(120.0), 9.3, true),
-            (at_hz(60.0), 18.0, false),
-            (at_hz(60.0), 18.5, true),
-        ] {
-            let mut frame = FrameWindow::default();
-            assert_eq!(
-                frame.advance(now, [0; STAGES], true, false, &budgets, 0),
-                (None, None)
-            );
-            frame.main = Some((Duration::from_millis(1), [0; STAGES]));
-            let (event, _) = frame.advance(
-                now + Duration::from_secs_f64(interval / 1e3),
-                [0; STAGES],
-                true,
-                false,
-                &budgets,
-                0,
-            );
-            assert_eq!(
-                event.is_some(),
-                slow,
-                "{interval} ms at {:?}",
-                budgets.interval
-            );
-            assert_eq!(frame.counts.interval, u64::from(slow));
-        }
-    }
-
-    #[test]
-    fn stage_budget_violations_trigger_within_the_interval() {
-        let recorder = SlowFrameRecorder::default();
-        recorder.set_interval(Duration::from_secs_f64(1.0 / 120.0));
-        let now = Instant::now();
-        assert!(recorder.begin_frame(now, true, false).0.is_none());
-        assert!(
-            recorder
-                .record(RuntimeStage::RenderFrame, Duration::from_millis(3))
-                .is_none()
-        );
-        let gpu = recorder.record(RuntimeStage::GpuFrame, Duration::from_millis(7));
-        assert_eq!(gpu.map(|event| event.reasons()).as_deref(), Some("gpu"));
-        recorder.record(RuntimeStage::MainFrame, Duration::from_millis(5));
-        let event = recorder
-            .begin_frame(now + Duration::from_millis(6), true, false)
-            .0
-            .unwrap();
-        assert_eq!(event.reasons(), "main");
-        recorder.record(RuntimeStage::RenderFrame, Duration::from_millis(5));
-        recorder.record(RuntimeStage::MainFrame, Duration::from_millis(1));
-        let event = recorder
-            .begin_frame(now + Duration::from_millis(12), true, false)
-            .0
-            .unwrap();
-        assert_eq!(event.reasons(), "render");
-        recorder.record(RuntimeStage::MainFrame, Duration::from_millis(1));
-        assert!(
-            recorder
-                .begin_frame(now + Duration::from_millis(18), true, false)
-                .0
-                .is_none()
-        );
-        let counts = recorder.counts();
-        assert_eq!(
-            [
-                counts.slow,
-                counts.main,
-                counts.render,
-                counts.gpu,
-                counts.interval
-            ],
-            [3, 1, 1, 1, 0]
-        );
-    }
-
-    #[test]
-    fn late_completion_callbacks_do_not_count_as_slow_frames() {
-        let recorder = SlowFrameRecorder::default();
-        let interval = Duration::from_secs_f64(1.0 / 120.0);
-        recorder.set_interval(interval);
-        let now = Instant::now();
-        assert!(recorder.begin_frame(now, true, false).0.is_none());
-        for latency in [interval, Duration::from_millis(100)] {
-            assert!(
-                recorder
-                    .record(RuntimeStage::GpuFrame, Duration::from_millis(2))
-                    .is_none()
-            );
-            assert!(
-                recorder
-                    .record(RuntimeStage::GpuFrameCompletionLatency, latency)
-                    .is_none()
-            );
-        }
-        recorder.record(RuntimeStage::MainFrame, Duration::from_millis(1));
-        assert!(
-            recorder
-                .begin_frame(now + interval, true, false)
-                .0
-                .is_none()
-        );
-        assert_eq!(recorder.counts(), SlowFrameCounts::default());
-    }
-
-    /// Several read-back GPU frames can land before one main-frame boundary.
-    #[test]
-    fn each_gpu_frame_over_budget_is_its_own_event() {
-        let recorder = SlowFrameRecorder::default();
-        recorder.set_interval(Duration::from_secs_f64(1.0 / 120.0));
-        let now = Instant::now();
-        recorder.begin_frame(now, true, false);
-        for _ in 0..2 {
-            assert!(
-                recorder
-                    .record(RuntimeStage::GpuFrame, Duration::from_millis(7))
-                    .is_some()
-            );
-        }
-        assert!(
-            recorder
-                .record(RuntimeStage::GpuFrame, Duration::from_millis(5))
-                .is_none()
-        );
-        recorder.record(RuntimeStage::MainFrame, Duration::from_millis(1));
-        assert!(
-            recorder
-                .begin_frame(now + Duration::from_millis(6), true, false)
-                .0
-                .is_none(),
-            "GPU overruns are not folded into the CPU interval's event"
-        );
-        let counts = recorder.counts();
-        assert_eq!([counts.slow, counts.gpu], [2, 2]);
-
-        let mut frame = FrameWindow {
-            started: Some(now),
-            main: Some((Duration::from_millis(1), [0; STAGES])),
-            gpu_pending: true,
-            ..FrameWindow::default()
-        };
-        let budgets = at_hz(120.0);
-        let advance = frame.advance(
-            now + Duration::from_millis(6),
-            [0; STAGES],
-            true,
-            false,
-            &budgets,
-            0,
-        );
-        assert!(advance.0.is_none());
-        assert!(advance.1.unwrap().to_string().contains("violations=gpu"));
-    }
-
-    #[test]
-    fn fast_frames_do_not_format_and_slow_frames_are_rate_limited() {
-        let budgets = at_hz(60.0);
-        let now = Instant::now();
-        let mut frame = FrameWindow::default();
-        let advance = |frame: &mut FrameWindow, at: u64, stages| {
-            frame.advance(
-                now + Duration::from_millis(at),
-                stages,
-                at.is_multiple_of(2),
-                false,
-                &budgets,
-                0,
-            )
-        };
-        assert_eq!(advance(&mut frame, 0, [0; STAGES]), (None, None));
-        frame.main = Some((Duration::from_millis(4), [0; STAGES]));
-        assert_eq!(advance(&mut frame, 8, [0; STAGES]), (None, None));
-        let mut stages = [0; STAGES];
-        stages[RuntimeStage::UiPublication as usize] = 23_000_000;
-        frame.main = Some((Duration::from_millis(25), stages));
-        let (_, line) = advance(&mut frame, 36, stages);
-        let line = line.unwrap().to_string();
-        assert!(line.contains("main_ms=25.000 between_updates_ms=3.000"));
-        assert!(line.contains("violations=interval+main"));
-        assert!(line.contains("ui_publication:23.000"));
-        frame.main = Some((Duration::from_millis(2), [0; STAGES]));
-        let (event, line) = advance(&mut frame, 66, stages);
-        assert_eq!(event.unwrap().reasons, INTERVAL);
-        assert!(line.is_none());
-        frame.main = Some((Duration::from_millis(2), [0; STAGES]));
-        let (_, line) = advance(&mut frame, 1100, stages);
-        let line = line.unwrap().to_string();
-        assert!(line.contains("suppressed=1"));
-        assert!(line.contains("slow_frames=3"));
-        assert!(line.contains("main_ms=2.000 between_updates_ms=1032.000"));
-        assert_eq!([frame.counts.hitches, frame.counts.hard_hitches], [3, 1]);
-    }
-
-    #[test]
-    fn gameplay_recording_does_not_enable_aggregate_or_file_exports() {
-        let profiler = crate::RuntimeStageProfiler::for_gameplay(false, None);
-        profiler.begin_frame(true, false);
-        drop(profiler.time(RuntimeStage::UiPublication));
-        drop(profiler.time(RuntimeStage::MainFrame));
-        assert!(!profiler.enabled());
-        assert!(profiler.take_snapshot_if_due(Duration::ZERO).is_none());
-    }
-}
+mod tests;

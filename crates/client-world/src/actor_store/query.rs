@@ -16,7 +16,7 @@ impl ActorStore {
     /// Seats, views, animation, picking, collision and movement all read this.
     pub(crate) fn ridden_unique_id(&self, rider_unique_id: i64) -> Option<i64> {
         self.linked_unique_id(rider_unique_id)
-            .filter(|_| self.local_vehicle.left_rider != Some(rider_unique_id))
+            .filter(|_| self.riding.local_vehicle.left_rider != Some(rider_unique_id))
     }
 
     /// Whether `rider_unique_id` is a direct passenger of `vehicle_unique_id` as the client shows
@@ -30,7 +30,8 @@ impl ActorStore {
         &self,
         vehicle_unique_id: i64,
     ) -> impl Iterator<Item = i64> + Clone + '_ {
-        self.rider_to_ridden
+        self.riding
+            .rider_to_ridden
             .keys()
             .copied()
             .filter(move |rider| self.rides(*rider, vehicle_unique_id))
@@ -38,7 +39,7 @@ impl ActorStore {
 
     /// The server's link for `rider_unique_id`, which mount changes are published from.
     pub(crate) fn linked_unique_id(&self, rider_unique_id: i64) -> Option<i64> {
-        self.rider_to_ridden.get(&rider_unique_id).copied()
+        self.riding.rider_to_ridden.get(&rider_unique_id).copied()
     }
 
     pub(crate) fn player_profile(&self, runtime_id: u64) -> Option<&PlayerProfile> {
@@ -47,11 +48,12 @@ impl ActorStore {
             return None;
         };
         let profile = if self.animation.has_skin_preparation() {
-            self.ready_appearances.profiles.get(uuid)
+            self.roster.ready_appearances.profiles.get(uuid)
         } else {
-            self.players
+            self.roster
+                .players
                 .get(uuid)
-                .or_else(|| self.unlisted_players.get(uuid))
+                .or_else(|| self.roster.unlisted_players.get(uuid))
         };
         profile.filter(|profile| profile.unique_id == actor.unique_id)
     }
@@ -62,7 +64,8 @@ impl ActorStore {
         let ActorKind::Player { uuid, .. } = &actor.kind else {
             return None;
         };
-        self.players
+        self.roster
+            .players
             .get(uuid)
             .filter(|profile| profile.unique_id == actor.unique_id)
             .map(|profile| (&*profile.xuid, uuid))
@@ -121,6 +124,7 @@ impl ActorStore {
     /// deterministic presentation (the `@a` selector's known answer).
     pub(crate) fn player_list_usernames(&self) -> Vec<std::sync::Arc<str>> {
         let mut names = self
+            .roster
             .players
             .values()
             .map(|profile| std::sync::Arc::clone(&profile.username))
@@ -135,6 +139,7 @@ impl ActorStore {
         &self,
     ) -> Vec<(std::sync::Arc<str>, std::sync::Arc<str>, [u8; 16])> {
         let mut roster = self
+            .roster
             .players
             .iter()
             .filter(|(_, profile)| !profile.username.is_empty())
@@ -152,12 +157,13 @@ impl ActorStore {
 
     /// Borrows the retained skin of a listed UUID, whether or not its actor has spawned.
     pub(crate) fn player_list_skin(&self, uuid: &[u8; 16]) -> Option<&PlayerSkin> {
-        self.players.get(uuid).map(|profile| &profile.skin)
+        self.roster.players.get(uuid).map(|profile| &profile.skin)
     }
 
     /// Counts named entries in the authoritative roster.
     pub(crate) fn player_list_count(&self) -> usize {
-        self.players
+        self.roster
+            .players
             .values()
             .filter(|profile| !profile.username.is_empty())
             .count()
@@ -326,7 +332,7 @@ impl ActorStore {
     }
     /// Advances whenever the camera rotation or position that frame samples read changes.
     pub(crate) fn view_revision(&self) -> u64 {
-        self.view_revision.0
+        self.view.view_revision.0
     }
     /// Whether the rig's sampled visibility may differ between frames with equal revisions.
     pub(crate) fn visibility_reads_frame(&self, runtime_id: u64) -> bool {
@@ -338,8 +344,8 @@ impl ActorStore {
         actor_animation::ActorRenderFrame::new(
             &self.animation,
             &self.actors,
-            self.camera_rotation,
-            self.camera_position,
+            self.view.camera_rotation,
+            self.view.camera_position,
             partial_tick,
         )
     }
@@ -461,6 +467,6 @@ impl ActorStore {
     }
     #[cfg(test)]
     pub(crate) fn player_count(&self) -> usize {
-        self.players.len()
+        self.roster.players.len()
     }
 }

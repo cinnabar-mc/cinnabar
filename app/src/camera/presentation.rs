@@ -8,9 +8,9 @@ use client_presentation::camera::{
 use client_presentation::server_camera::ServerCameraInstructions;
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     client_presentation::local_player::LocalViewPose,
+    session_world::ClientWorld,
 };
 
 /// Borrows the semantic frame, HUD effects and movement speed for this frame's FOV inputs.
@@ -41,7 +41,7 @@ pub(crate) fn collect_death_fov_inputs(
     inputs: ResMut<CameraFovInputs>,
 ) {
     client_presentation::camera::actor_effects::collect_death_fov_inputs(
-        world.as_deref().and_then(|world| world.stream.as_ref()),
+        world.as_deref().and_then(|world| world.stream()),
         partial_tick,
         inputs,
     );
@@ -54,6 +54,7 @@ pub(crate) fn apply_actor_damage_camera_rotation(
     hand: ResMut<FirstPersonHandMotion>,
     shake: ResMut<client_presentation::camera::actor_effects::PresentedDamageShake>,
     legacy: Option<Res<client_presentation::camera::legacy::LegacyCameraMotion>>,
+    java: Option<Res<client_presentation::camera::java::JavaCameraState>>,
     server: Res<ServerCameraView>,
     world: Option<Res<ClientWorld>>,
     partial_tick: Option<Res<client_presentation::actor_publication::ActorFramePartialTick>>,
@@ -65,10 +66,11 @@ pub(crate) fn apply_actor_damage_camera_rotation(
         hand,
         shake,
         legacy,
+        java,
         server,
         world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
-                stream: world.stream.as_ref(),
+                stream: world.stream(),
             },
         ),
         partial_tick.map_or(0.0, |tick| tick.0),
@@ -100,7 +102,7 @@ pub(crate) fn advance_presentation_state(
         view,
         client_world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
-                stream: world.stream.as_ref(),
+                stream: world.stream(),
             },
         ),
         physics
@@ -150,7 +152,7 @@ pub(crate) fn update_screen_overlays(
         ui.as_deref().map(|ui| &ui.0),
         client_world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
-                stream: world.stream.as_ref(),
+                stream: world.stream(),
             },
         ),
         collisions
@@ -187,7 +189,7 @@ pub(crate) fn apply_camera_presentation(
         clock.map_or(0, |clock| clock.session_generation()),
         client_world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
-                stream: world.stream.as_ref(),
+                stream: world.stream(),
             },
         ),
         collisions

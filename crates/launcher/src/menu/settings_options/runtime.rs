@@ -29,6 +29,15 @@ pub fn frame_rate_label(value: i32, translate: &dyn Fn(&str) -> String) -> Strin
     }
 }
 
+/// Formats the automatic full-detail radius or a localized chunk distance.
+pub fn full_detail_label(value: i32, chunks: &dyn Fn(i32) -> String) -> String {
+    if value == render_api::far_terrain::FULL_DETAIL_AUTO as i32 {
+        "Auto".to_owned()
+    } else {
+        chunks(value)
+    }
+}
+
 impl SettingsOptions {
     /// Builds the existing subsystem settings from the controller's saved values.
     pub fn user_settings(&self) -> ui::UserSettings {
@@ -54,14 +63,28 @@ impl SettingsOptions {
         settings.video.anti_aliasing_samples = self.value(SettingId::Msaa) as u32;
         settings.video.render_scale_percent = self.value(SettingId::RenderResolution) as u8;
         settings.video.render_scale_sharpen = self.value(SettingId::RenderScaleSharpen) != 0;
+        settings.video.dynamic_resolution = self.value(SettingId::DynamicResolution) != 0;
         settings.video.motion_blur =
             ui::MotionBlurQuality::from_index(self.value(MOTION_BLUR_OPTION.id));
         settings.video.smaa_mode = ui::SmaaMode::from_value(self.value(SMAA_OPTION.id));
         settings.video.render_distance_chunks = self.value(SettingId::RenderDistance) as u8;
+        settings.video.far_terrain =
+            render_api::far_terrain::FarTerrainMode::from_index(self.value(SettingId::FarTerrain));
+        settings.video.full_detail_distance_chunks =
+            self.value(SettingId::FullDetailDistance) as u32;
         settings.video.chunk_occlusion_culling = self.value(SettingId::ChunkOcclusionCulling) != 0;
+        settings.video.entity_distance =
+            render_api::EntityDistance::from_percent(self.value(SettingId::EntityDistance));
         settings.video.view_bobbing =
             ui::ViewBobbing::from_value(self.value(SettingId::ViewBobbing));
-        settings.video.java_animations = self.value(ANIMATIONS_OPTION.id) == 0;
+        // The Animations choices are Java 1.7, Bedrock 1.12, then Latest Bedrock.
+        let animations = self.value(ANIMATIONS_OPTION.id);
+        settings.video.java_animations = animations == 0;
+        settings.video.combat_visuals = if animations == 2 {
+            render_api::CombatVisuals::Modern
+        } else {
+            render_api::CombatVisuals::Legacy112
+        };
         // The Graphics Mode choices are Simple, then Fancy.
         settings.video.fancy_graphics = self.value(SettingId::GraphicsMode) != 0;
         settings.video.show_custom_item_models = self.value(SettingId::ShowCustomItemModels) != 0;
@@ -115,6 +138,39 @@ mod tests {
         assert!(!restored.user_settings().video.chunk_occlusion_culling);
         restored.reset_group(super::super::SettingsGroup::Video);
         assert!(restored.user_settings().video.chunk_occlusion_culling);
+    }
+
+    #[test]
+    fn dynamic_resolution_defaults_off_and_survives_save_presets_and_reset() {
+        let enabled = |options: &SettingsOptions| options.user_settings().video.dynamic_resolution;
+        let mut options = SettingsOptions::default();
+        assert!(!enabled(&options));
+        assert!(options.set(SettingId::DynamicResolution.index(), 1));
+        let mut restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
+        assert!(enabled(&restored));
+        for preset in super::super::video_presets::VideoPreset::ALL {
+            restored.apply_video_preset(preset);
+            assert!(enabled(&restored), "{preset:?}");
+        }
+        restored.reset_group(super::super::SettingsGroup::Video);
+        assert!(!enabled(&restored));
+    }
+
+    #[test]
+    fn entity_distance_defaults_full_and_survives_save_presets_and_reset() {
+        use render_api::EntityDistance;
+        let mut options = SettingsOptions::default();
+        let distance = |options: &SettingsOptions| options.user_settings().video.entity_distance;
+        assert_eq!(distance(&options), EntityDistance::FULL);
+        assert!(options.set(SettingId::EntityDistance.index(), 50));
+        let mut restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
+        assert_eq!(distance(&restored), EntityDistance::from_percent(50));
+        for preset in super::super::video_presets::VideoPreset::ALL {
+            restored.apply_video_preset(preset);
+            assert_eq!(distance(&restored), EntityDistance::from_percent(50));
+        }
+        restored.reset_group(super::super::SettingsGroup::Video);
+        assert_eq!(distance(&restored), EntityDistance::FULL);
     }
 
     #[test]

@@ -18,7 +18,6 @@ use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
 use {
     crate::{
         game_frame::configure_client_frame_schedule,
-        runtime::world::ClientWorld,
         semantic_controls::{
             collect_raw_input, finalize_semantic_input_after_ui_authority, route_semantic_input,
             synchronize_semantic_input_authority,
@@ -31,6 +30,7 @@ use {
     },
     client_shell::menu::{MenuClipboard, MenuRuntime, drive_menu_input},
     client_state::{ClientFrameSet, RuntimeSettings, SemanticInputSnapshot},
+    session_world::ClientWorld,
     ui_engine::test_support::fixture_font,
 };
 
@@ -95,8 +95,8 @@ pub(crate) fn gameplay_app(menu_visible: bool) -> App {
         .init_resource::<crate::semantic_controls::SemanticRouteState>()
         .init_resource::<crate::semantic_controls::SemanticTouchTargets>()
         .init_resource::<RuntimeSettings>()
-        .insert_resource(ClientWorld {
-            stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+        .insert_resource(ClientWorld::with_stream(chunk_pipeline::WorldStream::new(
+            protocol::WorldBootstrap {
                 dimension: 0,
                 local_player_runtime_id: local_runtime_id,
                 local_player_unique_id: 1,
@@ -104,9 +104,8 @@ pub(crate) fn gameplay_app(menu_visible: bool) -> App {
                 world_spawn_position: [0, 70, 0],
                 air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
                 block_network_ids_are_hashes: false,
-            })),
-            ..ClientWorld::default()
-        })
+            },
+        )))
         .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
         .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
         .add_message::<KeyboardInput>()

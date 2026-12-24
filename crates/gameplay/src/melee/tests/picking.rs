@@ -1,4 +1,5 @@
 use super::*;
+use crate::melee::target::pick_placed_actor;
 use protocol_ids::ActorDataKey;
 
 const SURVIVAL_MOUSE: TargetRange = TargetRange::new(5.7, 3.0, false);
@@ -12,7 +13,7 @@ fn ordered_hitboxes_use_the_first_intersection_within_reach() {
         ([-0.5, 0.0, -4.0], [0.5, 3.0, -3.0]),
         ([-0.5, 0.0, -2.0], [0.5, 3.0, -1.0]),
     ];
-    let hit = pick_actor_by([&actor].into_iter(), |_| boxes, EYE, NORTH, 5.0).unwrap();
+    let hit = pick_placed_actor([&actor].into_iter(), |_| boxes, EYE, NORTH, 5.0).unwrap();
     assert!((hit.distance - 2.9).abs() < 1e-6, "{}", hit.distance);
 }
 
@@ -327,7 +328,7 @@ fn pick_box_inflation_rounds_before_intersection() {
     let actor = actor(9, "minecraft:pig", [0.0; 3], None);
     let min = [3.2_f32, 0.0, -0.5];
     let max = [4.0, 3.0, 0.5];
-    let hit = pick_actor_by(
+    let hit = pick_placed_actor(
         [&actor].into_iter(),
         |_| [(min, max)],
         EYE,
@@ -372,10 +373,10 @@ fn distinct_squared_distances_keep_the_nearer_actor_when_roots_tie() {
         let x = f32::from_bits(2.1_f32.to_bits() + offset);
         [([x, 8193.0, -0.5], [3.0, 8195.0, 0.5])]
     };
-    let far = pick_actor_by(actors[..1].iter(), boxes, origin, [1.0, 1.0, 0.0], 5.0).unwrap();
-    let near = pick_actor_by(actors[1..].iter(), boxes, origin, [1.0, 1.0, 0.0], 5.0).unwrap();
+    let far = pick_placed_actor(actors[..1].iter(), boxes, origin, [1.0, 1.0, 0.0], 5.0).unwrap();
+    let near = pick_placed_actor(actors[1..].iter(), boxes, origin, [1.0, 1.0, 0.0], 5.0).unwrap();
     assert!(near.point[0] < far.point[0]);
     assert_eq!(near.distance, far.distance);
-    let hit = pick_actor_by(actors.iter(), boxes, origin, [1.0, 1.0, 0.0], 5.0).unwrap();
+    let hit = pick_placed_actor(actors.iter(), boxes, origin, [1.0, 1.0, 0.0], 5.0).unwrap();
     assert_eq!(hit.runtime_id, near.runtime_id);
 }

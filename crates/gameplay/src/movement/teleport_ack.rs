@@ -79,18 +79,21 @@ impl MovementTicker {
     /// reconciliation. Teleports between the same two inputs share one
     /// assertion, and the admitted-tick budget bounds how many stay armed.
     pub fn note_server_teleport(&mut self, kind: ServerTeleportKind) {
-        if (!self.teleport_ack_enabled && kind != ServerTeleportKind::MovePlayer)
+        if (!self.teleport.teleport_ack_enabled && kind != ServerTeleportKind::MovePlayer)
             || self
+                .teleport
                 .pending_teleport_acks
                 .back()
                 .is_some_and(|pending| pending.after_tick == self.completed_tick())
         {
             return;
         }
-        self.pending_teleport_acks.push_back(TeleportAckPending {
-            after_tick: self.completed_tick(),
-            remaining_admitted_ticks: TELEPORT_ACK_ADMITTED_TICK_BUDGET,
-        });
+        self.teleport
+            .pending_teleport_acks
+            .push_back(TeleportAckPending {
+                after_tick: self.completed_tick(),
+                remaining_admitted_ticks: TELEPORT_ACK_ADMITTED_TICK_BUDGET,
+            });
     }
 
     /// Classifies one committed correction outcome for the acknowledgement
@@ -109,20 +112,26 @@ impl MovementTicker {
     /// Counter-only observation of a Replay-shaped correction: replays are
     /// ordinary reconciliations and must never arm the assertion.
     pub fn note_replayed_correction(&mut self) {
-        if !self.teleport_ack_enabled {
+        if !self.teleport.teleport_ack_enabled {
             return;
         }
-        self.replayed_corrections_observed = self.replayed_corrections_observed.saturating_add(1);
+        self.teleport.replayed_corrections_observed = self
+            .teleport
+            .replayed_corrections_observed
+            .saturating_add(1);
     }
 
     /// Counter-only observation of a local MovePlayer without
     /// `teleported == true`; mode-only or rotation-only moves are not
     /// server teleports.
     pub fn note_unmarked_local_move_player(&mut self) {
-        if !self.teleport_ack_enabled {
+        if !self.teleport.teleport_ack_enabled {
             return;
         }
-        self.unmarked_move_players_observed = self.unmarked_move_players_observed.saturating_add(1);
+        self.teleport.unmarked_move_players_observed = self
+            .teleport
+            .unmarked_move_players_observed
+            .saturating_add(1);
     }
 
     /// Silently clears any armed assertion. Used by every queue-clearing
@@ -130,7 +139,7 @@ impl MovementTicker {
     /// source transitions, dimension changes); none of those may leak a stale
     /// assertion into a later transmission.
     pub fn clear_pending_teleport_ack(&mut self) {
-        self.pending_teleport_acks.clear();
+        self.teleport.pending_teleport_acks.clear();
     }
 
     /// Charges one admitted completed tick against each armed budget.
@@ -140,14 +149,16 @@ impl MovementTicker {
     /// reported through one bounded stdout marker.
     pub(super) fn observe_admitted_tick_for_teleport_ack(&mut self) {
         while self
+            .teleport
             .pending_teleport_acks
             .pop_front_if(|pending| pending.remaining_admitted_ticks == 0)
             .is_some()
         {
-            self.teleport_acks_expired = self.teleport_acks_expired.saturating_add(1);
+            self.teleport.teleport_acks_expired =
+                self.teleport.teleport_acks_expired.saturating_add(1);
             write_trace_line(&expired_marker());
         }
-        for pending in &mut self.pending_teleport_acks {
+        for pending in &mut self.teleport.pending_teleport_acks {
             pending.remaining_admitted_ticks -= 1;
         }
     }
@@ -165,6 +176,7 @@ impl MovementTicker {
             .flags
             .with_mask(PlayerInputFlags::HANDLED_TELEPORT, false);
         if self
+            .teleport
             .pending_teleport_acks
             .front()
             .is_none_or(|pending| sample.snapshot.tick <= pending.after_tick)
@@ -179,34 +191,36 @@ impl MovementTicker {
     /// flagged packet. Never called on pop or on send failure, so a failed write
     /// retries with the assertion still armed.
     pub(super) fn consume_pending_teleport_ack(&mut self, tick: u64) {
-        self.pending_teleport_acks
+        self.teleport
+            .pending_teleport_acks
             .retain(|pending| tick <= pending.after_tick);
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn testing_set_teleport_ack(&mut self, enabled: bool) {
-        self.teleport_ack_enabled = enabled;
+        self.teleport.teleport_ack_enabled = enabled;
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn pending_teleport_ack_admitted_ticks(&self) -> Option<u64> {
-        self.pending_teleport_acks
+        self.teleport
+            .pending_teleport_acks
             .front()
             .map(|pending| pending.remaining_admitted_ticks)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub const fn teleport_acks_expired(&self) -> u64 {
-        self.teleport_acks_expired
+        self.teleport.teleport_acks_expired
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub const fn replayed_corrections_observed(&self) -> u64 {
-        self.replayed_corrections_observed
+        self.teleport.replayed_corrections_observed
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub const fn unmarked_move_players_observed(&self) -> u64 {
-        self.unmarked_move_players_observed
+        self.teleport.unmarked_move_players_observed
     }
 }

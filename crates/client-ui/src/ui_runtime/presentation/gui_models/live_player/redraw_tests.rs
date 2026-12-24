@@ -5,6 +5,8 @@ use crate::ui_runtime::UiRuntime;
 use render_model::{UiRenderInput, UiRenderScene, UiRenderStats, hats};
 use std::sync::Arc;
 
+mod publication;
+
 /// A small original HUD exercises the production JSON-UI and model paths without game assets.
 fn presentation() -> UiPresentationRuntime {
     let mut files = [
@@ -56,11 +58,11 @@ fn fixture_with_sprinting(sprinting: bool) -> (UiPresentationRuntime, chunk_pipe
     let stream = tests::player_stream(Arc::clone(&catalog), catalog);
     presentation.gui_models.enabled = true;
     presentation.set_player_preview_skin(None, Default::default());
-    presentation.hud_frame.player_preview = presentation.player_preview_icon();
-    presentation.hud_frame.paper_doll_visible = true;
-    presentation.hud_frame.first_person = true;
+    presentation.hud.hud_frame.player_preview = presentation.player_preview_icon();
+    presentation.hud.hud_frame.paper_doll_visible = true;
+    presentation.hud.hud_frame.first_person = true;
     presentation.set_preview_cosmetics(&[hats::fixture::bunny(), hats::fixture::dragon_wings()]);
-    presentation.menu_artwork_loader.wait();
+    presentation.menu.menu_artwork_loader.wait();
     (presentation, stream)
 }
 
@@ -116,7 +118,7 @@ fn animated_hud_cosmetics_reuse_topology_and_match_full_frames() {
         );
         assert!(Arc::ptr_eq(&previous.batches, &next.batches));
         scene.publish(next.clone(), &stats).unwrap();
-        presentation.last_frame = None;
+        presentation.publication.last_frame = None;
         let full = frame(&mut presentation, &stream, &player, &runtime, seconds);
         assert_eq!(next.vertices, full.vertices);
         assert_eq!(next.models, full.models);
@@ -232,7 +234,7 @@ fn animated_paper_doll_matches_cpu_reference_pixels() {
         presentation.gui_models.hud_cpu_reference = true;
         presentation
             .capture_hud_player_reference(Some(stream.authority().local_player_ui()), false);
-        presentation.last_frame = None;
+        presentation.publication.last_frame = None;
         let cpu = presentation
             .build(
                 &player,
@@ -248,7 +250,7 @@ fn animated_paper_doll_matches_cpu_reference_pixels() {
             "model pixels changed at {seconds}"
         );
         presentation.gui_models.hud_cpu_reference = false;
-        presentation.last_frame = None;
+        presentation.publication.last_frame = None;
     }
 }
 
@@ -296,10 +298,10 @@ fn hud_cosmetic_publication_cost() {
         let mut feed = cape_tests::feed();
         feed.sprinting = true;
         feed.velocity[2] = 0.28;
-        presentation.hud_frame.paper_doll_visible = visible;
+        presentation.hud.hud_frame.paper_doll_visible = visible;
         let equipped = [hats::fixture::dragon_wings()];
         presentation.set_preview_cosmetics(if wings { &equipped } else { &[] });
-        presentation.menu_artwork_loader.wait();
+        presentation.menu.menu_artwork_loader.wait();
         let mut player = player_state::PlayerState::new(1);
         player
             .facts
@@ -383,7 +385,7 @@ fn hud_cosmetic_publication_cost() {
             allocations / 500,
             uploads / 500,
             draws,
-            presentation.tree_builds
+            presentation.publication.tree_builds
         );
         super::super::super::forms::snapshot::write(input, &format!("paper-doll-{name}"));
     }
@@ -474,9 +476,10 @@ fn hud_held_fallback_reuses_the_admitted_mesh() {
 #[test]
 fn hud_model_admission_counts_coalesced_surrounding_controls() {
     let (mut presentation, stream) = fixture();
-    presentation.player_preview_view = super::super::super::player_preview::PreviewView::Hud;
+    presentation.preview.player_preview_view =
+        super::super::super::player_preview::PreviewView::Hud;
     presentation.capture_hud_player(Some(stream.authority().local_player_ui()), false);
-    let preview = presentation.player_preview_icon.unwrap();
+    let preview = presentation.preview.player_preview_icon.unwrap();
     let bounds = super::super::super::rect(0., 0., 96., 112.).unwrap();
     let mut nodes = (0..ui::UiLimits::MAX_DRAW_BATCHES)
         .map(|index| {
@@ -533,7 +536,7 @@ fn hud_dyed_armor_preserves_the_color_mask_cutoff() {
             glint: false,
         },
     );
-    presentation.player_preview_gear.armor[0] = Some(texture);
+    presentation.preview.player_preview_gear.armor[0] = Some(texture);
     let mesh = presentation
         .hud_player_mesh([None, None], |_, _, _, _| true)
         .unwrap();
@@ -609,7 +612,7 @@ fn resident_player_renderers_resolve_trimmed_base_and_pack_armor() {
             .unwrap();
         presentation.finish_trim_art();
         let region = presentation.gui_models.trim_icons.region(&armor).unwrap();
-        presentation.player_preview_gear.armor[0] = Some(armor);
+        presentation.preview.player_preview_gear.armor[0] = Some(armor);
         for (view, in_hud) in [
             (PreviewView::Hud, true),
             (PreviewView::Live { offset: [0.; 2] }, false),
@@ -676,8 +679,8 @@ fn hud_and_emote_dolls_share_admission_near_the_frame_budget() {
     use super::super::super::player_preview::{PreviewHandItem, PreviewView};
     let (mut presentation, stream) = fixture();
     presentation.set_preview_cosmetics(&[]);
-    presentation.player_preview_view = PreviewView::Hud;
-    presentation.hud_preview_view = PreviewView::Hud;
+    presentation.preview.player_preview_view = PreviewView::Hud;
+    presentation.preview.hud_preview_view = PreviewView::Hud;
     presentation.capture_hud_player(Some(stream.authority().local_player_ui()), false);
     let mut held = held_sprite();
     let count = (ui::UiLimits::MAX_UI_VERTICES / 2 / 3 + 1) * 3;
@@ -700,7 +703,7 @@ fn hud_and_emote_dolls_share_admission_near_the_frame_budget() {
         .entry(key.identifier.clone())
         .or_default()
         .insert(key.metadata, super::super::held::HeldModel::ready(held));
-    presentation.player_preview_gear.hands[0] = Some(PreviewHandItem {
+    presentation.preview.player_preview_gear.hands[0] = Some(PreviewHandItem {
         shield_pattern: None,
         grip: None,
         glint: None,
@@ -710,10 +713,10 @@ fn hud_and_emote_dolls_share_admission_near_the_frame_budget() {
         charged_projectile: Default::default(),
     });
     let icons = assets::encode_icon_catalog([1; 32], &[], &[]).unwrap();
-    presentation.icon_catalog = Some(Arc::new(
+    presentation.images.icon_catalog = Some(Arc::new(
         assets::RuntimeIconCatalog::decode(&icons).unwrap(),
     ));
-    let icon = presentation.player_preview_icon.unwrap();
+    let icon = presentation.preview.player_preview_icon.unwrap();
     let bounds = super::super::super::rect(0., 0., 96., 112.).unwrap();
     let placeholders = [1, 2].map(|id| {
         ui::UiNode::new(ui::UiNodeId::new(id), None, bounds).with_visual(ui::UiVisual::Sprite {

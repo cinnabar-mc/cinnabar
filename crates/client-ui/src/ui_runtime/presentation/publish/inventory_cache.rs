@@ -66,7 +66,7 @@ impl InventoryCache {
             registry: items
                 .authority
                 .map(|authority| authority.item_presentation_generation()),
-            icons: presentation.icon_catalog.as_ref(),
+            icons: presentation.images.icon_catalog.as_ref(),
             session_icons: presentation.session_icon_generation(),
             name_generation: runtime.item_name_generation(),
             base_lang: runtime.lang_catalog.as_ref(),
@@ -85,6 +85,7 @@ impl InventoryCache {
         if refreshed {
             self.icon_epoch = self.icon_epoch.wrapping_add(1);
             presentation
+                .hud
                 .inventory_preparation_revision
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }

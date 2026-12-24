@@ -3,13 +3,13 @@
 //! One attack per press; a held button never re-attacks. Swings obey the
 //! half-swing guard shared with survival mining.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Query, Real, Res, ResMut, Resource, Time, Window, With},
     window::PrimaryWindow,
 };
 use client_interaction::melee::{MeleeRuntime, SwingTracker};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use semantic_input::Action;
 
@@ -24,14 +24,13 @@ use crosshair::resolve_crosshair;
 use crate::interaction_override::ModInteraction;
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
-    client_interaction::{
-        mining::hand_interaction_selection,
-        movement::{LocalMovementEffectTimeline, MovementTicker, PhysicsCollisionRegistries},
+    client_interaction::movement::{
+        LocalMovementEffectTimeline, MovementTicker, PhysicsCollisionRegistries,
     },
     client_presentation::local_player::InteractionOriginSnapshot,
     client_state::SemanticInputSnapshot,
-    gameplay::mining::protocol_input_mode,
+    gameplay::mining::{hand_interaction_selection, protocol_input_mode},
+    session_world::ClientWorld,
 };
 
 use gameplay::melee::{PressContext, press_admission, swing_duration};
@@ -70,7 +69,7 @@ pub(crate) fn complete_melee_actor_frame(
     mut target: ResMut<MeleeTarget>,
 ) {
     if target.has_published_inputs(movement.position_authority_identity().1)
-        && let Some(stream) = world.stream.as_ref()
+        && let Some(stream) = world.stream()
     {
         target
             .frames
@@ -193,8 +192,10 @@ pub(crate) fn prepare_melee(
         player_runtime.facts.player_game_mode(),
         item_use.vetoes_build_action(
             &player_runtime,
-            &context.ui,
-            context.client_world.stream.as_ref(),
+            context
+                .client_world
+                .stream()
+                .map(|stream| stream.authority()),
         ),
     ) {
         drop(reason);
@@ -290,7 +291,7 @@ fn maintain_attacks(
         }
         let picked = target.attack?;
         let input = context.input.snapshot()?;
-        let stream = context.client_world.stream.as_ref()?;
+        let stream = context.client_world.stream()?;
         if movement.has_held_release() {
             return None;
         }
@@ -362,21 +363,22 @@ fn maintain_attacks(
         None
     };
     let destroy = match observation {
-        Some(crate::survival_mining::DestroyObservation::Refused(refused)) => {
+        Some(gameplay::survival_mining::target::DestroyObservation::Refused(refused)) => {
             if let Some((_, press)) = attack.as_mut() {
                 press.refused_destroy = Some(refused);
             }
             None
         }
-        Some(crate::survival_mining::DestroyObservation::Target(target)) if wants_target => {
+        Some(gameplay::survival_mining::target::DestroyObservation::Target(target))
+            if wants_target =>
+        {
             held.accepts(&target).then_some(target)
         }
         _ => None,
     };
     let local_runtime_id = context
         .client_world
-        .stream
-        .as_ref()
+        .stream()
         .map_or(0, |stream| stream.local_player_runtime_id());
     let authority = held_break::authority(&player);
     let completed_tick = movement.completed_tick();
@@ -420,7 +422,7 @@ fn maintain_attacks(
                     .begin_mining_request(slot, damage)
             },
             predict_break: |position| {
-                if let Some(stream) = world.stream.as_mut() {
+                if let Some(stream) = world.stream_mut() {
                     stream.predict_block(position, 0, stream.air_block_id());
                 }
             },
@@ -481,8 +483,7 @@ pub(crate) fn attack_cue(
 ) -> client_audio::audio::predicted::LocalAttackCue {
     let target_is_mob = context
         .client_world
-        .stream
-        .as_ref()
+        .stream()
         .and_then(|stream| stream.authority().actor(target_runtime_id))
         .is_none_or(is_mob);
     let physics = context.physics.as_deref();
@@ -505,7 +506,7 @@ pub(crate) fn selected_attack_timing<'a>(
     player: &client_state::PlayerRuntime,
     world: &'a ClientWorld,
 ) -> Option<&'a protocol::ItemAttackTiming> {
-    let stream = world.stream.as_ref()?;
+    let stream = world.stream()?;
     let item = stream
         .authority()
         .canonical_item_stack(player.selected_backing_stack()?)?;

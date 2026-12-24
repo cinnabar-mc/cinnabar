@@ -53,8 +53,7 @@ fn committed_actor_names_preserve_login_chat_identity_and_credits_name() {
         feed.uuid[0] += 1;
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .sync_local_player_pose(&feed);
         schedule.run(app.world_mut());

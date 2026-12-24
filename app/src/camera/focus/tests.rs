@@ -403,7 +403,7 @@ fn leave_bed_retains_return_until_server_wakes_player() {
         .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
         .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
         .init_resource::<client_state::SemanticInputSnapshot>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .add_systems(
             Update,
             drive_chat_ui_actions.before(client_shell::menu::screen_focus::publish_screen_focus),
@@ -482,7 +482,7 @@ fn touch_resume_returns_capture_after_focus_loss() {
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(menu)
         .insert_resource(UiPresentationResource(presentation))
-        .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+        .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
         .add_systems(
             Update,
             drive_menu_input.before(client_shell::menu::screen_focus::publish_screen_focus),
@@ -577,7 +577,7 @@ fn sign_finish_retains_return_until_transport_accepts_edit() {
     use ui_engine::test_support::fixture_font;
     let (mut app, window) = focus_app();
     app.add_message::<KeyboardInput>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .insert_resource(UiPresentationResource(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
         ))
@@ -642,7 +642,7 @@ fn remapped_side_button_inventory_dismissal_returns_capture() {
         .init_resource::<Touches>()
         .add_message::<KeyboardInput>()
         .insert_resource(menu)
-        .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+        .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
         .insert_resource(UiPresentationResource(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
         ))
@@ -762,7 +762,7 @@ fn explicit_join_keeps_return_authorization_across_loading() {
             .add_message::<KeyboardInput>()
             .insert_resource(menu)
             .insert_resource(UiPresentationResource(presentation))
-            .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+            .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
             .add_systems(
                 Update,
                 drive_menu_input.before(client_shell::menu::screen_focus::publish_screen_focus),

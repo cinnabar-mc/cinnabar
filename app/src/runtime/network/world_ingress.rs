@@ -1,11 +1,8 @@
-use super::{
-    equipment::{EquipmentIngress, route_equipment_ingress},
-    resource_packs::PackApplication,
-};
-use crate::runtime::{shutdown::record_fatal_error, world::ClientWorld};
+use super::equipment::{EquipmentIngress, route_equipment_ingress};
 use bevy::log::info;
-use bevy::prelude::ResMut;
+use bevy::prelude::{DetectChangesMut, ResMut};
 use chunk_pipeline::WorldStream;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::{
     ingress::{WORLD_INGRESS_DRAIN_BUDGET, WorldIngressDrain},
     inventory::{
@@ -16,10 +13,12 @@ use client_runtime::{
 use client_shell::ui_resources::UiRuntimeResource;
 use client_state::PlayerRuntime;
 use protocol::WorldEvent;
+use session_world::{
+    ClientWorld, WorldSession, digger_registry::PendingRegistry, record_fatal_error,
+};
 use web_time::Instant;
 #[cfg(feature = "acceptance")]
 use {
-    crate::runtime::visibility::AppMetrics,
     acceptance::{
         AcceptanceRun,
         model_witness::ModelWitnessFileSource,
@@ -29,6 +28,7 @@ use {
         },
     },
     diagnostics::write_stdout_marker,
+    session_world::visibility::AppMetrics,
 };
 
 /// Records a world event's commit in the latency trace; installed only while tracing.
@@ -39,6 +39,14 @@ pub(super) fn trace_committed(fifo: u64) {
             &[fifo as i64, trace.now()],
         );
     }
+}
+
+/// Runs an item registry's compile off the frame.
+fn spawn_registry_compile(work: Box<dyn FnOnce() + Send>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(work);
+    #[cfg(target_arch = "wasm32")]
+    client_runtime::pack_jobs::item_registry(work);
 }
 
 /// Drains available lanes while the stream preserves dependencies and transfer barriers.
@@ -55,32 +63,28 @@ pub(super) fn drain(
 ) {
     let mut drain = WorldIngressDrain::new(Instant::now() + WORLD_INGRESS_DRAIN_BUDGET);
     loop {
-        let (ingress, prepared_filters) =
-            if let Some(pending) = client_world.pending_digger_registry.as_mut() {
-                match pending.poll(|event| {
-                    client_world
-                        .stream
-                        .as_ref()
-                        .is_none_or(|stream| stream.can_admit(&event.event))
-                }) {
-                    Ok(Some((event, filters))) => {
-                        client_world.pending_digger_registry = None;
-                        (client_session::WorldIngress::Event(event), Some(filters))
-                    }
-                    Ok(None) => break,
-                    Err(error) => {
-                        record_fatal_error(fatal_error, error.to_owned());
-                        break;
-                    }
+        let (ingress, prepared_filters) = if let Some(WorldSession {
+            stream,
+            pending_digger_registry: held,
+            ..
+        }) = client_world.session.as_mut()
+            && let Some(pending) = held.as_mut()
+        {
+            match pending.poll(|event| stream.can_admit(&event.event)) {
+                Ok(Some((event, filters))) => {
+                    *held = None;
+                    (client_session::WorldIngress::Event(event), Some(filters))
                 }
-            } else {
-                let (receiver, pending) = network.world_ingress_mut();
-                let ingress = match drain.next(
-                    receiver,
-                    pending,
-                    client_world.stream.as_mut(),
-                    Instant::now,
-                ) {
+                Ok(None) => break,
+                Err(error) => {
+                    record_fatal_error(fatal_error, error.to_owned());
+                    break;
+                }
+            }
+        } else {
+            let (receiver, pending) = network.world_ingress_mut();
+            let ingress =
+                match drain.next(receiver, pending, client_world.stream_mut(), Instant::now) {
                     Ok(Some(ingress)) => ingress,
                     Ok(None) => break,
                     Err(error) => {
@@ -91,8 +95,8 @@ pub(super) fn drain(
                         break;
                     }
                 };
-                (ingress, None)
-            };
+            (ingress, None)
+        };
         if prepared_filters.is_none()
             && let Some(trace) = bridge::latency_trace::active()
         {
@@ -128,7 +132,7 @@ pub(super) fn drain(
                     );
                     continue;
                 }
-                let Some(stream) = client_world.stream.as_mut() else {
+                let Some(stream) = client_world.stream_mut() else {
                     record_fatal_error(
                         fatal_error,
                         "received LevelChunk before StartGame bootstrap".to_owned(),
@@ -178,7 +182,7 @@ pub(super) fn drain(
                     );
                     continue;
                 }
-                let Some(stream) = client_world.stream.as_mut() else {
+                let Some(stream) = client_world.stream_mut() else {
                     record_fatal_error(
                         fatal_error,
                         "received fast-transfer barrier before StartGame bootstrap".to_owned(),
@@ -210,23 +214,32 @@ pub(super) fn drain(
             );
             continue;
         }
+        let Some(WorldSession {
+            stream,
+            digger_filters,
+            pending_digger_registry,
+            ..
+        }) = client_world.session.as_mut()
+        else {
+            record_fatal_error(
+                fatal_error,
+                "received world data before StartGame bootstrap".to_owned(),
+            );
+            continue;
+        };
         if prepared_filters.is_none()
             && matches!(
                 &sequenced.event,
                 WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(_))
             )
         {
-            client_world.pending_digger_registry =
-                Some(super::digger_registry::PendingRegistry::start(
-                    sequenced,
-                    std::sync::Arc::clone(&client_world.digger_filters),
-                ));
+            *pending_digger_registry = Some(PendingRegistry::start(
+                sequenced,
+                std::sync::Arc::clone(digger_filters),
+                spawn_registry_compile,
+            ));
             break;
         }
-        let Some(stream) = client_world.stream.as_mut() else {
-            *fatal_error = Some("received world data before StartGame bootstrap".to_owned());
-            continue;
-        };
         let sequenced = match route_player_ingress(player_runtime, ui_runtime, stream, sequenced) {
             Ok(Some(sequenced)) => sequenced,
             Ok(None) => continue,
@@ -236,7 +249,7 @@ pub(super) fn drain(
             }
         };
         if let Some(filters) = prepared_filters {
-            let old = std::mem::replace(&mut client_world.digger_filters, filters);
+            let old = std::mem::replace(digger_filters, filters);
             client_runtime::session::release_off_frame(old);
         }
         if matches!(&sequenced.event, WorldEvent::Actor(protocol::ActorEvent::Status(status))
@@ -260,10 +273,10 @@ pub(super) fn drain(
         let submitted = stream.submit(sequenced.sequence.get(), sequenced.event);
         stream.dispatch_ingress_decode();
         if let Err(error) = submitted {
-            *fatal_error = Some(format!("world FIFO rejected data: {error}"));
+            record_fatal_error(fatal_error, format!("world FIFO rejected data: {error}"));
         }
     }
-    if let Some(stream) = client_world.stream.as_mut() {
+    if let Some(stream) = client_world.stream_mut() {
         client_runtime::item_diagnostics::equipment(stream.take_equipment_notices());
     }
 }
@@ -276,7 +289,17 @@ fn route_player_ingress(
     sequenced: client_session::SequencedWorldEvent,
 ) -> Result<Option<client_session::SequencedWorldEvent>, String> {
     if matches!(&sequenced.event, WorldEvent::Equipment(_)) {
-        match route_equipment_ingress(player_runtime, ui_runtime, sequenced) {
+        let routed = route_equipment_ingress(
+            player_runtime.bypass_change_detection(),
+            ui_runtime.bypass_change_detection(),
+            sequenced,
+        );
+        // Another actor's equipment only advances the router's sequence, which nothing draws.
+        if !matches!(routed, Ok(EquipmentIngress::ActorPresentation(_))) {
+            player_runtime.set_changed();
+            ui_runtime.set_changed();
+        }
+        match routed {
             Ok(EquipmentIngress::ActorPresentation(sequenced)) => Ok(Some(*sequenced)),
             Ok(EquipmentIngress::CommitOnly { fifo_sequence }) => {
                 if let Err(error) = stream.commit(fifo_sequence) {
@@ -407,5 +430,91 @@ mod crafting_rule_tests {
                 .unwrap()
                 .requires_manual_unlock()
         );
+    }
+}
+
+#[cfg(test)]
+mod equipment_marks_tests {
+    use super::*;
+    use bevy::{
+        ecs::system::RunSystemOnce,
+        prelude::{DetectChanges, World},
+    };
+
+    /// Fighters around the player swap items all the time; only the player's own equipment may
+    /// mark what the UI frame is built from.
+    #[test]
+    fn only_local_equipment_marks_the_ui_and_player() {
+        let mut player = PlayerRuntime(player_state::PlayerState::new(1));
+        let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
+        ui.publish_local_runtime_id(&mut player, 1, 42).unwrap();
+        let mut world = World::new();
+        world.insert_resource(player);
+        world.insert_resource(UiRuntimeResource(ui));
+        for (sequence, actor_runtime_id, marks) in [(1, 99, false), (2, 42, true), (3, 99, false)] {
+            let ticks = |world: &World| {
+                [
+                    world.resource_ref::<UiRuntimeResource>().last_changed(),
+                    world.resource_ref::<PlayerRuntime>().last_changed(),
+                ]
+            };
+            world.increment_change_tick();
+            let before = ticks(&world);
+            let routed = world
+                .run_system_once(
+                    move |mut player: ResMut<PlayerRuntime>, mut ui: ResMut<UiRuntimeResource>| {
+                        let mut stream = WorldStream::new(protocol::WorldBootstrap {
+                            dimension: 0,
+                            local_player_runtime_id: 42,
+                            local_player_unique_id: 1,
+                            player_position: [0.0; 3],
+                            world_spawn_position: [0; 3],
+                            air_network_id: 0,
+                            block_network_ids_are_hashes: false,
+                        });
+                        for earlier in 1..sequence {
+                            stream.commit(earlier).unwrap();
+                        }
+                        let event = client_session::SequencedWorldEvent {
+                            session_generation: simulation_clock::identity::SessionGeneration::new(
+                                1,
+                            ),
+                            sequence: protocol::identity::FifoSequence::new(sequence),
+                            event: WorldEvent::Equipment(protocol::EquipmentEvent {
+                                actor_runtime_id,
+                                stack: protocol::NetworkItemStack::empty(),
+                                inventory_slot: 0,
+                                selected_slot: 0,
+                                window_id: 0,
+                                handedness: None,
+                            }),
+                        };
+                        route_player_ingress(&mut player, &mut ui, &mut stream, event)
+                            .unwrap()
+                            .is_some()
+                    },
+                )
+                .unwrap();
+            assert_eq!(routed, !marks, "only remote equipment goes on to the world");
+            let after = ticks(&world);
+            assert_eq!(
+                [0, 1].map(|resource| before[resource] != after[resource]),
+                [marks; 2],
+                "actor {actor_runtime_id}"
+            );
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod registry_worker_tests {
+    #[test]
+    fn registry_compiler_runs_on_a_worker() {
+        let (compiled, thread) = std::sync::mpsc::channel();
+        super::spawn_registry_compile(Box::new(move || {
+            compiled.send(std::thread::current().id()).unwrap();
+        }));
+        let worker = thread.recv_timeout(test_time::DEFAULT_TIMEOUT).unwrap();
+        assert_ne!(worker, std::thread::current().id());
     }
 }

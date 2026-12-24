@@ -3,12 +3,12 @@ use {super::*, diagnostics::markers::cumulative_counter_delta};
 /// The real telemetry system observes a long real frame even when virtual time is clamped.
 #[test]
 fn frame_metrics_observe_real_time_instead_of_the_virtual_delta() {
-    use crate::runtime::{
-        telemetry::{AcceptanceRuntimeConfig, record_metrics},
-        visibility::{AppMetrics, CaveVisibilityCache, DiagnosticQuads},
-        world::{ClientWorld, WorldStreamFramePoll},
-    };
+    use crate::runtime::telemetry::{AcceptanceRuntimeConfig, record_metrics};
     use bevy::{diagnostic::DiagnosticsStore, prelude::*};
+    use session_world::{
+        ClientWorld, WorldStreamFramePoll,
+        visibility::{AppMetrics, CaveVisibilityCache, DiagnosticQuads},
+    };
     let mut app = App::new();
     let mut real = Time::<bevy::time::Real>::default();
     real.advance_by(std::time::Duration::from_millis(400));

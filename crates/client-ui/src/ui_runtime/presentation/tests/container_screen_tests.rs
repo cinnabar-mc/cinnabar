@@ -969,7 +969,7 @@ fn inventory_player_model_wears_armor_and_holds_items() {
             ..Default::default()
         },
     ] {
-        presentation.player_preview_gear = gear;
+        presentation.preview.player_preview_gear = gear;
         for now in [0, 500] {
             presentation
                 .build(&player_runtime, &runtime, now, [1280, 720], dpi)

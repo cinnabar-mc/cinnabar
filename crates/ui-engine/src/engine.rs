@@ -8,15 +8,12 @@ pub mod tooltip;
 
 pub(crate) mod masks;
 
-use std::{
-    borrow::{Borrow, Cow},
-    sync::Arc,
-};
+use std::{borrow::Borrow, sync::Arc};
 
 use assets::{RuntimeFontCatalog, RuntimeUiAssets};
 use json_ui::{
     Catalog, Context, DataSource, Draw, DrawNode, FormModel, FormRender, LayoutEnv, RectOut,
-    ResolvedControl, ViewState,
+    ViewState,
 };
 use ui::{TextLayoutCache, TextShadow, UiNode, UiNodeId, UiPoint, UiRect, UiVisual};
 
@@ -82,11 +79,17 @@ pub struct FormEngine {
     /// The atlas page images last handed to the dynamic pages.
     pub server_pages: Vec<render_model::UiTexturePage>,
     pub server_sheet_pages: Vec<render_model::UiTexturePage>,
+    /// The server image slots' pages; empty while no image needs one.
+    pub server_slot_pages: Vec<render_model::UiTexturePage>,
     /// Whether a server pack's ui files are layered over the base catalog.
     pub server_ui: bool,
     /// The last form's bound tree and laid-out output, reused while unchanged.
     pub cache: Option<FormCache>,
-    /// What form binds resolved from `catalog`, reused by the next.
+    /// The last form's paint, reused while nothing it read changed.
+    form_paint: RetainedPaint,
+    /// What forms resolve in: the registry's context for the device the player is using.
+    form_context: Context,
+    /// What form binds resolved from `catalog` in `form_context`, reused by the next.
     form_templates: json_ui::FormTemplates,
     /// Base form bind and layout passes, excluding sampled geometry refreshes.
     pub passes: [usize; 2],
@@ -113,8 +116,9 @@ pub struct FormCache {
     components: json_ui::Components,
     catalog: Arc<Catalog>,
     /// A rejected bind retains its input key without publishing a partial tree.
-    bound: Option<ResolvedControl>,
-    laid: Option<server_form::LaidForm>,
+    tree: Option<server_form::FormTree>,
+    /// What `tree` was laid out under; none when it needs a layout.
+    laid: Option<server_form::LaidInputs>,
 }
 
 /// Borrowed texture sources a paint reads.
@@ -193,8 +197,11 @@ impl FormEngine {
             registry,
             server_pages: Vec::new(),
             server_sheet_pages: Vec::new(),
+            server_slot_pages: Vec::new(),
             server_ui: false,
             cache: None,
+            form_paint: RetainedPaint::default(),
+            form_context: registry.context().clone(),
             form_templates: json_ui::FormTemplates::default(),
             passes: [0; 2],
             animator: std::sync::Mutex::default(),
@@ -287,6 +294,7 @@ impl FormEngine {
         }
         self.server_pages = atlas.images().to_vec();
         self.server_sheet_pages = atlas.native_pages().to_vec();
+        self.server_slot_pages = atlas.slot_pages();
         Some(&self.server_pages)
     }
 
@@ -319,6 +327,7 @@ impl FormEngine {
         self.formatting_palette = formatting_colors::from_catalog(&catalog);
         self.catalog = catalog;
         self.cache = None;
+        self.form_paint.forget();
         self.form_templates = json_ui::FormTemplates::default();
         self.screens = screen_cache::ScreenCache::default();
         *self
@@ -439,7 +448,8 @@ pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Result<UiRect, Pain
     .map_err(PaintError::Geometry)
 }
 
-/// Optionally changes a label's presentation after binding and localization.
+/// Optionally changes a label's presentation after binding and localization. The label keeps the
+/// size, position and face chosen for its text before the change.
 pub type TextFormat<'a> = &'a dyn Fn(&DrawNode, &str) -> Option<String>;
 
 /// What the engine paints a screen against besides its layout: the interaction state, the
@@ -762,20 +772,28 @@ impl Canvas<'_> {
         } else {
             self.logical(&drawn.clip)
         };
-        let dest = if let Draw::Text { options, .. } = &node.draw {
+        let label = if let Draw::Text {
+            text: text_key,
+            localize,
+            options,
+            ..
+        } = &node.draw
+        {
+            let text = text_paint::drawn_text(text_key, *localize, options, self.translate);
+            let sizing = options
+                .caret
+                .then(|| text_paint::sizing_text(text_key, *localize, options, self.translate));
+            let face = text_paint::label_font(self.font, sizing.as_ref().unwrap_or(&text), options);
+            Some((text, face))
+        } else {
+            None
+        };
+        let dest = if let Some((_, face)) = &label {
             pixel_snap::translated(
                 [drawn.dest.x, drawn.dest.y, drawn.dest.w, drawn.dest.h],
                 self.art.pixel_snap_offset,
                 self.px,
-                |rect| {
-                    text_paint::label_positioned(
-                        rect,
-                        self.font,
-                        options,
-                        self.metrics.gui_scale,
-                        self.px,
-                    )
-                },
+                |rect| text_paint::label_positioned(rect, face, self.metrics.gui_scale, self.px),
             )
         } else if let Some(parent) = &drawn.slice {
             self.snapped_slice(&drawn.dest, parent)
@@ -813,30 +831,21 @@ impl Canvas<'_> {
             [color[0], color[1], color[2], a]
         };
         if let Draw::Text {
-            text,
             color,
             shadow,
             align,
             scale,
-            localize,
             options,
+            ..
         } = &node.draw
+            && let Some((text, face)) = label
         {
             let feedback = self
                 .edit
                 .filter(|edit| edit.text == node.key)
                 .map(|edit| edit.feedback);
-            let formatted = self.art.text_format.map(|format| {
-                let text = if *localize {
-                    text_paint::localized(text, self.translate)
-                } else {
-                    Cow::Borrowed(text.as_str())
-                };
-                format(node, &text).map(Cow::Owned).unwrap_or(text)
-            });
-            let (text, localize) = formatted
-                .as_deref()
-                .map_or((text.as_str(), *localize), |text| (text, false));
+            let formatted = self.art.text_format.and_then(|format| format(node, &text));
+            let text = formatted.as_deref().unwrap_or(&text);
             let style = TextPaint {
                 edit: feedback,
                 color: alpha(*color),
@@ -847,10 +856,10 @@ impl Canvas<'_> {
                 },
                 align: *align,
                 scale: *scale,
-                localize,
+                localize: false,
                 options,
             };
-            return self.text(text, dest, clip, style);
+            return self.text_in(text, face, dest, clip, style);
         }
         self.group(clip)?;
         let (visual, bounds) = match &node.draw {

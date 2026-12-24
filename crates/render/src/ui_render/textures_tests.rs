@@ -2,6 +2,11 @@
 
 use super::*;
 
+#[path = "textures_tests/glyph_sheets.rs"]
+mod glyph_sheets;
+#[path = "textures_tests/server_images.rs"]
+mod server_images;
+
 #[test]
 fn device_observation_handles_clamped_aging_wrap_and_unknown_gaps() {
     use bevy::ecs::change_detection::{MAX_CHANGE_AGE, Tick};
@@ -837,6 +842,7 @@ fn selected_model_pages_replan_without_replacing_the_fixed_catalog() {
     use render_model::{
         MAX_UI_DYNAMIC_PAGES, UI_ART_PAGE_SIDE, UI_DYNAMIC_PAGE_SIDE, UI_LOCAL_FONT_PAGE_OFFSET,
         UI_LOCAL_FONT_PAGE_SIDE, UI_NATIVE_SHEET_PAGE_OFFSET, UI_SELECTED_MODEL_PAGE_OFFSET,
+        UI_SERVER_IMAGE_PAGE_OFFSET,
     };
     let page = |side, value| {
         UiTexturePage::owned([side; 2], vec![value; (side * side * 4) as usize].into()).unwrap()
@@ -850,6 +856,8 @@ fn selected_model_pages_replan_without_replacing_the_fixed_catalog() {
             font.clone()
         } else if (MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET).contains(&offset) {
             art.clone()
+        } else if offset >= UI_SERVER_IMAGE_PAGE_OFFSET {
+            UiTexturePage::empty_server_image()
         } else {
             blank.clone()
         }

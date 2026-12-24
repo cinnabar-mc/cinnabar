@@ -14,6 +14,14 @@ use crate::ui_runtime::presentation::{
     FrameReuse, ItemIconFrames, PendingUiPublication, ServerUiPack,
 };
 
+mod layout_animation;
+mod outcomes;
+mod server_forms;
+mod status_rows;
+mod surfaces;
+mod timed;
+mod waits;
+
 /// A presentation over fixture artwork, the minimal UI carrier and a small HUD screen drawing
 /// the HUD's own renderers and bindings, which needs no local files.
 fn fixture_presentation() -> Option<UiPresentationRuntime> {
@@ -88,6 +96,8 @@ fn fixture_presentation_with(
             bottom("armor", "armor_renderer", [-50, -50]),
             bottom("hunger", "hunger_renderer", [50, -40]),
             bottom("bubbles", "bubbles_renderer", [50, -50]),
+            {"vignette": {"type": "custom", "renderer": "vignette_renderer",
+                "size": ["100%", "100%"]}},
             {"hotbar": {"type": "custom", "renderer": "hotbar_slots_renderer", "size": [182, 22],
                 "anchor_from": "bottom_middle", "anchor_to": "bottom_middle",
                 "bindings": [{"binding_name": "#hotbar_visible",
@@ -166,6 +176,7 @@ struct Harness {
     now: u64,
     size: [u32; 2],
     perspective: semantic_input::PerspectiveMode,
+    preview: PreviewCapture,
     /// How the repeating presentation repeats frames.
     reuse: FrameReuse,
     /// Whether the script changed the repeating presentation's inputs since the last frame, as
@@ -201,6 +212,13 @@ impl Harness {
             now: 1_000,
             size: [1280, 720],
             perspective: semantic_input::PerspectiveMode::FirstPerson,
+            preview: PreviewCapture {
+                skin: None,
+                ready: false,
+                pose: Default::default(),
+                shown: false,
+                hands: false,
+            },
             reuse,
             changed: true,
             published: None,
@@ -232,8 +250,8 @@ impl Harness {
         // Background artwork packing and image decodes land at the same frame on both
         // presentations, so neither draws work the other has not received.
         for presentation in [&mut self.repeating, &mut self.building] {
-            if !presentation.menu_artwork_loader.settled() {
-                presentation.menu_artwork_loader.wait();
+            if !presentation.menu.menu_artwork_loader.settled() {
+                presentation.menu.menu_artwork_loader.wait();
             }
             if let Some(engine) = presentation.engine.as_deref() {
                 test_time::eventually("background image work", || !engine.image_work_in_flight());
@@ -308,11 +326,8 @@ impl Harness {
             let prepared = PendingUiPublication {
                 inventory: self.runtime.capture_presentation_inventory(&self.player),
                 preview: PreviewCapture {
-                    skin: None,
-                    ready: false,
-                    pose: Default::default(),
-                    shown: false,
-                    hands: false,
+                    skin: self.preview.skin.clone(),
+                    ..self.preview
                 },
                 item_icons: icons,
                 now_millis: self.now,
@@ -324,7 +339,11 @@ impl Harness {
                 &mut self.runtime,
                 presentation,
                 prepared,
-                !changed,
+                if changed {
+                    render_model::UiRebuildCause::UiRuntime.into()
+                } else {
+                    Default::default()
+                },
             )
             .unwrap()
         };
@@ -499,6 +518,38 @@ fn hud_changes_and_fades_draw_as_fresh_builds_while_unchanged_frames_repeat() {
 fn repeated_frames_match_fresh_builds_without_local_carriers() {
     let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
     script(&mut harness, false);
+}
+
+/// Turning repeats frames while nothing shows the player, and the frame that shows the hands or
+/// the preview takes the current pose.
+#[test]
+fn turning_repeats_a_hidden_preview_and_reveals_the_current_pose() {
+    use player_preview::PlayerPreviewPose;
+    let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
+    harness.preview.ready = true;
+    harness.run(1_000, 16);
+    harness.assert_repeats("idle");
+    let turned = PlayerPreviewPose::new(15.0, 25.0, 30.0, false);
+    harness.preview.pose = turned;
+    harness.assert_repeats("turn while hidden");
+    harness.preview.hands = true;
+    assert!(harness.frame(), "showing the hands builds");
+    let drawn = harness
+        .repeating
+        .preview
+        .player_preview_raster_pose
+        .unwrap();
+    assert_eq!(drawn.pitch_degrees, turned.pitch_degrees);
+    harness.preview.pose.pitch_degrees = -10.0;
+    assert!(harness.frame(), "turning shown hands builds");
+    harness.preview.hands = false;
+    assert!(harness.frame(), "hiding the hands builds");
+    let turned = PlayerPreviewPose::new(45.0, 65.0, -5.0, true);
+    harness.preview.pose = turned;
+    harness.assert_repeats("turn after hiding the hands");
+    harness.preview.shown = true;
+    assert!(harness.frame(), "showing the preview builds");
+    assert_eq!(harness.repeating.preview.player_preview_pose, Some(turned));
 }
 
 /// A HUD image whose download finishes while frames repeat draws on the next frame.
@@ -857,7 +908,7 @@ fn script(harness: &mut Harness, carriers: bool) {
     // The uncovered HUD's controls play their entrance again.
     harness.run(700, 16);
 
-    // Low hunger shakes every game tick, and the frame builds each tick; restored, it holds.
+    // The hunger row refills.
     harness.change(|_, runtime| {
         let hud = &mut runtime.session.hud;
         hud.set_stats(hud.health(), stat(20, 20), hud.armor(), hud.air());
@@ -865,12 +916,12 @@ fn script(harness: &mut Harness, carriers: bool) {
     });
     harness.assert_changes("hunger restored", true);
 
-    // Idle again: survival rows read the game tick, so frames repeat between ticks.
+    // Idle again: frames repeat.
     let repeats = harness.repeats;
     harness.run(1_000, 5);
     assert!(
         harness.repeats >= repeats + 150,
-        "idle frames repeat between game ticks: {}",
+        "idle frames repeat: {}",
         harness.repeats - repeats
     );
     // Writers that change nothing report so, and the frame repeats.

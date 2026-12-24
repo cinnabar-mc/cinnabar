@@ -9,13 +9,14 @@ pub fn install(catalog: &mut Catalog) {
     super::settings_controls::install_video_dropdown(
         catalog,
         launcher::menu::settings_options::SettingId::Vsync,
+        "advanced_graphics_options_section",
         "max_framerate_slider",
     );
 }
 
 /// Shows a launch-flag override as the effective, locked dropdown state.
 pub(super) fn bind(view: &MenuView, data: &mut DataSource) {
-    if let Some(vsync) = view.vsync_override {
+    if let Some(vsync) = view.vsync.forced {
         let selected = render_api::VsyncMode::from(vsync);
         data.set_global("#vsync_dropdown_enabled", Scalar::Bool(false));
         data.set_global("#vsync_dropdown", Scalar::Bool(false));
@@ -88,7 +89,7 @@ mod tests {
     #[test]
     fn launch_override_shows_the_effective_state_locked() {
         let mut view = MenuView::new(true, "Steve".into());
-        view.vsync_override = Some(false);
+        view.vsync.forced = Some(false);
         let mut data = DataSource::default();
         bind(&view, &mut data);
         let mut locked = DataSource::default();

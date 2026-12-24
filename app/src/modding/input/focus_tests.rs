@@ -7,7 +7,8 @@ mod capture_tests;
 mod native_fields;
 mod touch_tests;
 
-fn fixture() -> String {
+/// Builds a controls component showing one slider in its panel, closed until the host opens it.
+pub(in crate::modding) fn fixture() -> String {
     fixture_with_capture(false)
 }
 
@@ -340,7 +341,10 @@ fn native_text_clipboard_shortcuts_do_not_insert_command_letters() {
         let writer = clipboard.clone();
         app.insert_resource(client_shell::menu::MenuClipboard::with_access(
             move |_| Some(reader.lock().unwrap().clone()),
-            move |text| *writer.lock().unwrap() = text,
+            move |text| {
+                *writer.lock().unwrap() = text;
+                true
+            },
         ));
         open_rendered_field(&mut app);
         for (key_code, text) in [

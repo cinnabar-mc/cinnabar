@@ -29,7 +29,7 @@ fn fixture() -> Option<(
 )> {
     let target: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../../assets/bedrock-target.json")).unwrap();
-    let path = env_compat::var_os(assets::carriers::startup::ASSET_PATH_ENVIRONMENT)
+    let path = std::env::var_os(assets::carriers::startup::ASSET_PATH_ENVIRONMENT)
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))

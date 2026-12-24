@@ -53,10 +53,10 @@ impl sim::CollisionWorld for EmptyAudioWorld {
     }
 }
 fn forward_live_audio(
-    mut world: bevy::prelude::ResMut<crate::runtime::world::ClientWorld>,
+    mut world: bevy::prelude::ResMut<session_world::ClientWorld>,
     mut messages: bevy::prelude::MessageWriter<SequencedAudioEvent>,
 ) {
-    if let Some(stream) = world.stream.as_mut() {
+    if let Some(stream) = world.stream_mut() {
         client_audio::audio_ingress::drain_committed_audio(stream, |event| {
             messages.write(event);
         });
@@ -68,18 +68,16 @@ fn composed_app() -> (bevy::prelude::App, rodio::dynamic_mixer::DynamicMixer<f32
         CameraPublicationAttempt, begin_camera_publication_attempt,
     };
     use {
-        crate::{
-            local_player::{publish_local_player_frame, resolve_camera_pose},
-            runtime::world::ClientWorld,
-        },
+        crate::local_player::{publish_local_player_frame, resolve_camera_pose},
         client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
         client_presentation::{
             camera::{CameraSettingsAuthority, FlyCamera},
             local_player::{CameraPose, LocalPlayerFrameCarrier, LocalViewPose},
         },
+        session_world::ClientWorld,
     };
     let mut world = ClientWorld::new(Arc::new(assets::RuntimeAssets::diagnostic()));
-    world.stream = Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+    world.set_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
         dimension: 0,
         local_player_runtime_id: 1,
         local_player_unique_id: 1,
@@ -138,9 +136,8 @@ fn composed_app() -> (bevy::prelude::App, rodio::dynamic_mixer::DynamicMixer<f32
 }
 fn commit(app: &mut bevy::prelude::App, sequence: u64, event: protocol::WorldEvent) {
     app.world_mut()
-        .resource_mut::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_mut()
+        .resource_mut::<session_world::ClientWorld>()
+        .stream_mut()
         .unwrap()
         .submit(sequence, event)
         .unwrap();
@@ -200,13 +197,10 @@ fn delayed_actual_old_epoch_stop_cannot_cancel_current_epoch_submitted_voice() {
     );
     let mut held = Vec::new();
     {
-        let mut world = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        client_audio::audio_ingress::drain_committed_audio(
-            world.stream.as_mut().unwrap(),
-            |event| held.push(event),
-        );
+        let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        client_audio::audio_ingress::drain_committed_audio(world.stream_mut().unwrap(), |event| {
+            held.push(event)
+        });
     }
     assert_eq!((held[0].dimension, held[0].dimension_epoch), (0, 0));
     commit(&mut app, 2, live_dimension(1));
@@ -303,9 +297,8 @@ fn every_committed_camera_family_cancels_live_voice_without_reminting_or_regrant
         }
         assert_eq!(app.world().resource::<NamedAudio>().occupied_permits(), 0);
         app.world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_mut()
+            .resource_mut::<session_world::ClientWorld>()
+            .stream_mut()
             .unwrap()
             .begin_timed_session();
         commit(&mut app, 3, live_play());

@@ -227,10 +227,6 @@ pub use raw_text::{
     MAX_RAW_TEXT_OUTPUT_BYTES, RawTextComponent, RawTextDocument, RawTextResolution,
     RawTextResolver, ResolvedRawText, format_translation, format_translation_chars, parse_raw_text,
 };
-pub use render_api::primitive_shapes::{
-    PrimitiveShapeChange, PrimitiveShapeData, PrimitiveShapeKind, PrimitiveShapeUpdate,
-    PrimitiveShapesEvent, PrimitiveText,
-};
 #[cfg(not(target_arch = "wasm32"))]
 pub use session_transport::report_pack_application;
 pub use settings::request_chunk_radius_packet;
@@ -254,7 +250,7 @@ pub use ui::{
     TextKind, TextMenuForm, TitleAction, TitleEvent, UiEvent, UiPacketError, UnsupportedForm,
     chat_input_packet, chat_text_packet, command_request_packet, custom_form_submit_response, ddui,
     modal_form_busy_response, modal_form_cancel_response, modal_form_submit_response,
-    npc_request_packet, quote_chat_player_name, server_settings_request_packet,
+    npc_request_packet, quote_chat_player_name, server_settings_request_packet, slider_grid_value,
 };
 pub use world::{
     ActorBlockSyncMessage, ActorMotionEvent, ActorPropertySyncEvent, BiomeDefinitionEvent,
@@ -265,16 +261,16 @@ pub use world::{
     CustomMiningSpeed, CustomPermutation, CustomPhysicalComponents, CustomPlacement,
     CustomSelection, CustomStateAxis, CustomStateValue, CustomTransformation,
     CustomVisualComponents, DaylightCycleUpdateEvent, DimensionHeightDiagnostic, DimensionRange,
-    GameRulesEvent, HeightmapDiagnostic, LEGACY_OVERWORLD_RANGE, LevelChunkEvent, LevelChunkMode,
-    MAP_IMAGE_SIDE, MAX_BIOME_DEFINITIONS, MAX_BIOME_NAME_BYTES, MAX_DIMENSION_DEFINITIONS,
-    MODERN_OVERWORLD_RANGE, MapDataEvent, MovePlayerEvent, MovePlayerMode,
-    MovementCorrectionSubject, MovementEffectEvent, MovementEffectKind, NETHER_DIMENSION_ID,
-    OVERWORLD_CLOCK_ID, OVERWORLD_CLOCK_NAME, OVERWORLD_DIMENSION_ID, OpenCommandBlockEvent,
-    OpenSignEvent, PLAYER_NETWORK_OFFSET, PlayerGameMode, PlayerMovementCorrectionEvent,
-    PublisherUpdateEvent, RespawnEvent, STANDING_PLAYER_EYE_HEIGHT, SetTimeEvent,
-    SubChunkBatchEvent, SubChunkDiagnostic, SubChunkEntryEvent, SubChunkReplyAdmissionEvent,
-    SubChunkResult, SubChunkUnavailable, SyncedBlockUpdateEvent, WeatherChannel,
-    WeatherUpdateEvent, WorldBootstrap, WorldClockDefinition, WorldClockState,
+    END_DIMENSION_ID, GameRulesEvent, HeightmapDiagnostic, LEGACY_OVERWORLD_RANGE, LevelChunkEvent,
+    LevelChunkMode, MAP_IMAGE_SIDE, MAX_BIOME_DEFINITIONS, MAX_BIOME_NAME_BYTES,
+    MAX_DIMENSION_DEFINITIONS, MODERN_OVERWORLD_RANGE, MapDataEvent, MovePlayerEvent,
+    MovePlayerMode, MovementCorrectionSubject, MovementEffectEvent, MovementEffectKind,
+    NETHER_DIMENSION_ID, OVERWORLD_CLOCK_ID, OVERWORLD_CLOCK_NAME, OVERWORLD_DIMENSION_ID,
+    OpenCommandBlockEvent, OpenSignEvent, PLAYER_NETWORK_OFFSET, PlayerGameMode,
+    PlayerMovementCorrectionEvent, PublisherUpdateEvent, RespawnEvent, STANDING_PLAYER_EYE_HEIGHT,
+    SetTimeEvent, SubChunkBatchEvent, SubChunkDiagnostic, SubChunkEntryEvent,
+    SubChunkReplyAdmissionEvent, SubChunkResult, SubChunkUnavailable, SyncedBlockUpdateEvent,
+    WeatherChannel, WeatherUpdateEvent, WorldBootstrap, WorldClockDefinition, WorldClockState,
     WorldClockUpdateEvent, WorldEnvironmentBootstrap, WorldEvent, WorldPacketError,
     WorldSpawnEvent, WorldWireError, air_network_id, block_name_sort_key, block_state_network_hash,
     into_world_event, request_sub_chunk_column, request_sub_chunks, vanilla_dimension_range,

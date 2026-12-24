@@ -21,7 +21,10 @@ engine_crates = [
     "web-client",
     "client-shell",
     "client-state",
+    "session-scope",
+    "session-world",
     "client-runtime",
+    "client-packs",
     "client-extensions",
     "client-interaction",
     "client-presentation",
@@ -29,6 +32,7 @@ engine_crates = [
     "acceptance",
     "render-scene",
     "render",
+    "render-mode",
     "app",
     "cinnabar-android",
     "cinnabar-ios",
@@ -39,11 +43,27 @@ engine_crates = [
 
 [completion_plan]
 roadmap = "plan.md"
-ledger = "docs/evidence/phases-2-5-completion-ledger.md"
+ledger = "docs/evidence/gates.toml"
 
 [material_evidence]
 matrix = "docs/evidence/material-behavior.tsv"
 inventory = "docs/evidence/material-source-inventory.tsv"
+
+# Byte caps only go down: shorten the document instead of raising one, and lower the cap when a
+# document shrinks. Leave a little room for ordinary edits.
+[[doc_budgets]]
+path = "AGENTS.md"
+max_bytes = 17408
+# Synced from agent-workflows without review, so its growth must not fail this gate.
+synced_block = "agents-block"
+
+[[doc_budgets]]
+path = "plan.md"
+max_bytes = 111616
+
+[[doc_budgets]]
+path = "docs/evidence/gates.toml"
+max_bytes = 43008
 
 # Checked only against a merge base (`--base`), so existing debt passes until it grows.
 [god_types]
@@ -53,6 +73,51 @@ files = 8
 # Wire and lifecycle enums: a catch-all arm that drops one hides unhandled variants.
 [event_discards]
 enums = ["WorldEvent", "CommittedControlEvent", "NetworkControlEvent"]
+
+# Tests skip with a named missing-fixture message; only benchmarks and manual checks are ignored.
+[ignored_tests]
+reasons = ["benchmark:", "manual:"]
+
+# Process entry points and platform glue. Elsewhere state has an owner that teardown drops.
+# `client-packs` holds the startup carrier tables and the pack caches later sessions reuse, such as
+# `OVERLAY_CACHE` and the kept stacks. `client-runtime` holds the browser job queues,
+# `item_diagnostics::STATE` and `SHUTDOWN_STARTED`.
+[global_state]
+edge_crates = [
+    "app",
+    "client-packs",
+    "client-runtime",
+    "cinnabar-android",
+    "cinnabar-ios",
+    "web-client",
+    "launcher-host",
+    "first-run",
+    "bootstrap-ui",
+    "crash-monitor",
+]
+
+# A resource that is new or gains a field since the merge base must be `SessionScoped`,
+# `ProcessScoped` or cleared by the parameter that ends a session.
+[resource_lifetimes]
+crates = ["app", "client-*", "render-mode", "session-world"]
+ending_param = "SessionWorld"
+
+# Data named `*-v<protocol>.*` or `*-<game version>.*` must match the pinned target.
+[versioned_data]
+target = "assets/bedrock-target.json"
+directories = ["assets", "crates/assets/data"]
+exceptions = [
+    { path = "assets/biome-coverage-v1001.json", reason = "registrygen's biome projection test reads the v1001 coverage" },
+    { path = "assets/block-entity-renderers-v1001.json", reason = "blockentitygen's reviewed renderer manifest, not yet migrated" },
+    { path = "assets/vanilla-fallback-source-v1001.json", reason = "provenance of the v1001 inventory the fallback rekey starts from" },
+    { path = "crates/assets/data/biome-registry-v1001.bin", reason = "legacy registry decode and biome projection fixture" },
+    { path = "crates/assets/data/block-entities-v1001.json", reason = "still backs the runtime block entity facts, not yet migrated" },
+    { path = "crates/assets/data/block-item-routes-v1001.json", reason = "registrygen's legacy route fixture" },
+    { path = "crates/assets/data/block-light-registry-v1001.bin", reason = "legacy light registry decode fixture" },
+    { path = "crates/assets/data/block-registry-v1001.bin", reason = "fallback rekey input and compiler test registry" },
+    { path = "crates/assets/data/gui-cube-lighting-v2193.json", reason = "GUI cube lighting not yet re-extracted for the current target" },
+    { path = "crates/assets/data/neutral-actor-materials-v1.json", reason = "the number is the file's schema version" },
+]
 
 # Original art, never Mojang content.
 [[owned_artifacts]]
@@ -192,7 +257,7 @@ forbidden_dependencies = ["asset-compiler", "assets"]
 [[crates]]
 name = "assets"
 path = "crates/assets"
-allowed_dependencies = ["env-compat", "block-transform", "protocol-ids", "render-api"]
+allowed_dependencies = ["block-transform", "protocol-ids", "render-api"]
 forbidden_dependencies = ["asset-compiler", "clap", "image", "diagnostics", "pack-runtime", "render", "render-model"]
 forbidden_transitive_dependencies = ["protocol", "tokio"]
 test_support_features = ["test-support"]
@@ -275,6 +340,15 @@ allowed_dependencies = ["bridge", "pack-json", "assets", "block-transform", "jso
 forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "client-session", "client-ui", "client-presentation", "render"]
 test_support_features = ["test-support"]
 
+# Compiles server block visuals; the client installs the overlay it returns.
+[[crates]]
+name = "block-overlay"
+path = "crates/block-overlay"
+allowed_dependencies = ["assets", "block-transform", "pack-compile-input", "pack-compiler", "pack-entity-compiler", "pack-json", "pack-runtime", "protocol", "protocol-ids", "render-model", "resource-pack"]
+forbidden_dependencies = ["asset-compiler", "bevy", "wgpu"]
+forbidden_transitive_dependencies = ["app", "cinnabar", "client-ui", "client-presentation", "client-world", "render", "bevy", "bevy_*", "wgpu*"]
+test_support_features = ["test-support"]
+
 [[crates]]
 name = "chunk-pipeline"
 path = "crates/chunk-pipeline"
@@ -301,7 +375,7 @@ forbidden_transitive_dependencies = ["app", "cinnabar", "launcher", "client-ui",
 [[crates]]
 name = "gameplay"
 path = "crates/gameplay"
-allowed_dependencies = ["env-compat", "simulation-clock", "actor-animation", "assets", "block-transform", "client-world", "inventory", "player-state", "protocol", "render-api", "semantic-input", "sim", "world", "protocol-ids"]
+allowed_dependencies = ["simulation-clock", "actor-animation", "assets", "block-transform", "client-world", "inventory", "player-state", "protocol", "render-api", "semantic-input", "sim", "world", "protocol-ids"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-session", "client-presentation", "acceptance", "launcher", "client-ui", "chunk-pipeline", "ui", "json-ui", "render", "asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler"]
 test_support_features = ["test-support"]
 
@@ -338,11 +412,28 @@ forbidden_transitive_dependencies = ["app", "cinnabar", "client-ui", "client-pre
 max_rust_lines = 4000
 contract_only = true
 
+# Plugins that own a session resource register its restart here, so it depends on none of them.
+[[crates]]
+name = "session-scope"
+path = "crates/session-scope"
+allowed_dependencies = []
+
+# The live world and the facts every adapter reads from it. Everything above rebuilds with it, so
+# it stays small, and it must build for the browser client.
+[[crates]]
+name = "session-world"
+path = "crates/session-world"
+max_rust_lines = 4000
+allowed_dependencies = ["assets", "chunk-pipeline", "client-interaction", "client-presentation", "client-session", "client-state", "client-ui", "client-world", "diagnostics", "gameplay", "pack-runtime", "particles", "protocol", "protocol-ids", "render-model", "render-scene", "semantic-input", "sim", "simulation-clock", "test-alloc", "test-time", "world"]
+forbidden_dependencies = ["asset-compiler"]
+forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "acceptance"]
+test_support_features = ["test-support"]
+
 # Runtime owns transport and worker schedules, never a sibling plugin.
 [[crates]]
 name = "client-runtime"
 path = "crates/client-runtime"
-allowed_dependencies = ["env-compat", "bridge", "chunk-pipeline", "client-session", "client-state", "client-ui", "client-world", "diagnostics", "launcher-host", "meshing", "pack-runtime", "protocol", "protocol-ids", "render", "render-api", "render-scene", "simulation-clock", "test-time"]
+allowed_dependencies = ["bridge", "chunk-pipeline", "client-session", "client-state", "client-ui", "client-world", "diagnostics", "launcher-host", "meshing", "pack-runtime", "protocol", "protocol-ids", "render", "render-api", "render-scene", "session-scope", "simulation-clock", "test-time"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-presentation", "client-audio", "client-interaction", "client-shell", "client-extensions", "acceptance", "asset-compiler"]
 test_support_features = ["test-support"]
 
@@ -357,7 +448,7 @@ forbidden_transitive_dependencies = ["app", "cinnabar", "client-runtime", "clien
 name = "client-ui"
 path = "crates/client-ui"
 # Extension edges support presentation adapters; render data comes from render-model, never render.
-allowed_dependencies = ["update-manifest", "particles", "cosmetics", "pack-json", "env-compat", "simulation-clock", "actor-animation", "launcher-host", "bridge", "assets", "chunk-pipeline", "client-world", "player-state", "launcher", "inventory", "json-ui", "oreui", "protocol", "render-api", "render-model", "resource-pack", "semantic-input", "ui", "ui-engine", "ui-screens", "mod-ui", "world", "mod-host", "mod-api", "server-experience", "test-time", "protocol-ids"]
+allowed_dependencies = ["update-manifest", "particles", "cosmetics", "pack-json", "simulation-clock", "actor-animation", "launcher-host", "bridge", "assets", "chunk-pipeline", "client-world", "player-state", "launcher", "inventory", "json-ui", "oreui", "protocol", "render-api", "render-model", "resource-pack", "semantic-input", "ui", "ui-engine", "ui-screens", "mod-ui", "world", "mod-host", "mod-api", "server-experience", "test-time", "protocol-ids"]
 forbidden_dependencies = ["asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "gameplay", "client-session", "render"]
 forbidden_production_transitive_dependencies = ["chunk-pipeline", "meshing", "far-terrain"]
@@ -375,7 +466,7 @@ test_support_features = ["test-support"]
 [[crates]]
 name = "client-presentation"
 path = "crates/client-presentation"
-allowed_dependencies = ["cosmetics", "simulation-clock", "actor-animation", "assets", "chunk-pipeline", "client-ui", "client-world", "diagnostics", "inventory", "launcher", "player-state", "protocol", "render-scene", "render-api", "render-model", "semantic-input", "sim", "ui", "world", "meshing", "test-time", "protocol-ids"]
+allowed_dependencies = ["session-scope", "cosmetics", "simulation-clock", "actor-animation", "assets", "chunk-pipeline", "client-ui", "client-world", "diagnostics", "inventory", "launcher", "player-state", "protocol", "render-scene", "render-api", "render-model", "semantic-input", "sim", "ui", "world", "meshing", "test-time", "protocol-ids"]
 forbidden_dependencies = ["asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler"]
 forbidden_transitive_dependencies = ["render", "app", "cinnabar", "gameplay", "client-session", "acceptance", "asset-compiler", "client-audio"]
 test_support_features = ["test-support"]
@@ -384,7 +475,7 @@ test_support_features = ["test-support"]
 [[crates]]
 name = "client-audio"
 path = "crates/client-audio"
-allowed_dependencies = ["pack-json", "simulation-clock", "actor-animation", "assets", "chunk-pipeline", "client-ui", "client-world", "inventory", "particles", "player-state", "protocol", "resource-pack", "server-experience", "sim", "world", "test-time", "protocol-ids"]
+allowed_dependencies = ["pack-json", "simulation-clock", "actor-animation", "assets", "chunk-pipeline", "client-ui", "client-world", "inventory", "particles", "player-state", "protocol", "resource-pack", "server-experience", "session-scope", "sim", "world", "test-time", "protocol-ids"]
 forbidden_dependencies = ["asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler", "client-presentation", "render"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "gameplay", "client-session", "acceptance", "client-presentation", "render", "asset-compiler"]
 test_support_features = ["test-support"]
@@ -400,7 +491,7 @@ forbidden_transitive_dependencies = ["reqwest", "tokio", "hyper*"]
 [[crates]]
 name = "diagnostics"
 path = "crates/diagnostics"
-allowed_dependencies = ["assets", "chunk-pipeline", "crash-report", "env-compat", "libc", "meshing", "render-model", "rustix", "test-time", "windows-sys", "world"]
+allowed_dependencies = ["assets", "chunk-pipeline", "crash-report", "libc", "meshing", "render-model", "rustix", "test-time", "windows-sys", "world"]
 forbidden_dependencies = ["protocol"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "gameplay", "client-session", "acceptance", "client-presentation", "asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler", "render"]
 
@@ -408,7 +499,7 @@ forbidden_transitive_dependencies = ["app", "cinnabar", "gameplay", "client-sess
 name = "acceptance"
 path = "crates/acceptance"
 test_support_features = ["test-support"]
-allowed_dependencies = ["env-compat", "client-audio", "chunk-pipeline", "client-presentation", "client-world", "diagnostics", "protocol", "render-scene", "render-model", "semantic-input", "world"]
+allowed_dependencies = ["client-audio", "chunk-pipeline", "client-presentation", "client-world", "diagnostics", "protocol", "render-scene", "render-model", "semantic-input", "world"]
 forbidden_transitive_dependencies = ["render", "app", "cinnabar", "gameplay", "client-session", "asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler"]
 
 [[crates]]
@@ -420,7 +511,7 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "cinnabar-headless"
 path = "crates/headless"
-allowed_dependencies = ["assets", "bridge", "client-session", "client-world", "developer-control", "gameplay", "inventory", "pack-runtime", "protocol", "resource-pack", "semantic-input", "sim", "simulation-clock", "test-time", "world"]
+allowed_dependencies = ["assets", "bridge", "client-session", "client-world", "developer-control", "gameplay", "inventory", "pack-runtime", "player-state", "protocol", "protocol-ids", "resource-pack", "semantic-input", "sim", "simulation-clock", "test-time", "world"]
 forbidden_transitive_dependencies = ["app", "winit", "render", "meshing", "client-audio", "client-ui"]
 
 # Control wire, auth and recording primitives shared by the client glue and controllers.
@@ -456,6 +547,13 @@ path = "crates/test-alloc"
 allowed_dependencies = []
 dependency_free = true
 
+# Callgrind-counted regions and work counters for performance budgets stay std-only.
+[[crates]]
+name = "test-instructions"
+path = "crates/test-instructions"
+allowed_dependencies = []
+dependency_free = true
+
 # Render data contracts and CPU geometry; presentation builds against it without the GPU renderer.
 [[crates]]
 name = "render-model"
@@ -477,7 +575,7 @@ forbidden_transitive_dependencies = ["app", "cinnabar", "render", "protocol", "c
 [[crates]]
 name = "render-scene"
 path = "crates/render-scene"
-allowed_dependencies = ["test-alloc", "env-compat", "simulation-clock", "assets", "far-terrain", "meshing", "mod-api", "mod-render", "particles", "render-api", "render-model", "world", "tracy-client", "test-time"]
+allowed_dependencies = ["test-alloc", "simulation-clock", "assets", "far-terrain", "meshing", "mod-api", "mod-render", "particles", "render-api", "render-model", "world", "tracy-client", "test-time"]
 forbidden_transitive_dependencies = ["render", "app", "cinnabar", "client-world", "chunk-pipeline", "client-presentation", "protocol"]
 test_support_features = ["publication-test-support"]
 
@@ -485,15 +583,32 @@ test_support_features = ["publication-test-support"]
 name = "render"
 path = "crates/render"
 test_support_features = ["publication-test-support"]
-allowed_dependencies = ["env-compat", "render-scene", "assets", "block-transform", "far-terrain", "meshing", "mod-api", "mod-render", "particles", "render-api", "render-model", "shaderpack", "tracy-client", "world", "test-time"]
+allowed_dependencies = ["render-scene", "assets", "block-transform", "far-terrain", "meshing", "mod-api", "mod-render", "particles", "render-api", "render-model", "shaderpack", "tracy-client", "world", "test-time"]
 forbidden_dependencies = ["asset-compiler"]
 # Also reject game-state edges hidden behind another local crate or test dependency.
 forbidden_transitive_dependencies = ["client-world", "chunk-pipeline", "protocol"]
 
+# The native render-mode setting, shader-pack host and authored Enhanced maps; only the client composes it.
+[[crates]]
+name = "render-mode"
+path = "crates/render-mode"
+allowed_dependencies = ["assets", "client-presentation", "client-shell", "client-state", "client-ui", "launcher", "launcher-host", "pack-compiler", "player-state", "render", "render-model", "render-scene", "shaderpack", "test-alloc", "test-time", "ui"]
+forbidden_dependencies = ["asset-compiler"]
+forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "client-runtime", "client-interaction", "client-extensions", "client-audio"]
+
+# Compiles and caches one session's packs over the startup carriers; it must build for the browser client.
+[[crates]]
+name = "client-packs"
+path = "crates/client-packs"
+allowed_dependencies = ["actor-animation", "assets", "block-overlay", "block-transform", "bridge", "chunk-pipeline", "client-audio", "client-presentation", "client-runtime", "client-session", "client-state", "client-ui", "client-world", "gameplay", "inventory", "json-ui", "launcher", "launcher-host", "meshing", "pack-compile-input", "pack-entity-compiler", "pack-runtime", "particles", "player-state", "protocol", "render-model", "render-scene", "resource-pack", "semantic-input", "server-experience", "simulation-clock", "test-time", "ui", "ui-engine", "ui-screens"]
+forbidden_dependencies = ["asset-compiler"]
+forbidden_transitive_dependencies = ["app", "cinnabar", "client-shell", "client-interaction", "client-extensions", "asset-compiler"]
+test_support_features = ["test-support"]
+
 [[crates]]
 name = "app"
 path = "app"
-allowed_dependencies = ["cosmetics", "test-alloc", "pack-json", "env-compat", "simulation-clock", "actor-animation", "render-scene", "client-shell", "client-interaction", "client-runtime", "client-extensions", "client-state", "first-run", "bootstrap-ui", "crash-monitor", "launcher-host", "bridge", "crash-report", "experience-sdk", "mod-api", "mod-render", "acceptance", "assets", "block-transform", "chunk-pipeline", "far-terrain", "client-presentation", "client-session", "client-ui", "client-world", "developer-control", "diagnostics", "gameplay", "gilrs", "inventory", "json-ui", "launcher", "libc", "meshing", "mimalloc", "mod-host", "objc2", "objc2-app-kit", "objc2-foundation", "objc2-quartz-core", "oreui", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "particles", "player-state", "protocol", "raw-window-handle", "render", "render-api", "render-model", "shaderpack", "resource-pack", "rich-presence", "semantic-input", "server-experience", "sim", "tracing-chrome", "tracing-tracy", "ui", "ui-engine", "ui-screens", "mod-ui", "update-manifest", "world", "test-time", "pack-runtime", "client-audio", "protocol-ids", "video-encode"]
+allowed_dependencies = ["session-scope", "session-world", "cosmetics", "test-alloc", "simulation-clock", "actor-animation", "render-scene", "render-mode", "client-shell", "client-interaction", "client-runtime", "client-extensions", "client-packs", "client-state", "first-run", "bootstrap-ui", "crash-monitor", "launcher-host", "bridge", "crash-report", "experience-sdk", "mod-api", "mod-render", "acceptance", "assets", "block-overlay", "chunk-pipeline", "far-terrain", "client-presentation", "client-session", "client-ui", "client-world", "developer-control", "diagnostics", "gameplay", "gilrs", "inventory", "json-ui", "launcher", "libc", "meshing", "mimalloc", "mod-host", "objc2", "objc2-app-kit", "objc2-foundation", "objc2-quartz-core", "oreui", "pack-compiler", "pack-entity-compiler", "particles", "player-state", "protocol", "raw-window-handle", "render", "render-api", "render-model", "shaderpack", "resource-pack", "rich-presence", "semantic-input", "server-experience", "sim", "tracing-chrome", "tracing-tracy", "ui", "ui-engine", "ui-screens", "mod-ui", "update-manifest", "world", "test-time", "pack-runtime", "client-audio", "protocol-ids", "video-encode"]
 forbidden_dependencies = ["asset-compiler"]
 forbidden_transitive_dependencies = ["asset-compiler"]
 
@@ -668,7 +783,7 @@ allowed_dependencies = ["assets", "workspace-declarations"]
 [[crates]]
 name = "devtool"
 path = "tools/devtool"
-allowed_dependencies = ["cinnabar-cxb", "render-api", "crash-report", "diagnostics", "test-time", "workspace-declarations"]
+allowed_dependencies = ["cinnabar-cxb", "render-api", "crash-report", "diagnostics", "test-instructions", "test-time", "workspace-declarations"]
 
 # The crate declarations the architecture gate enforces and devtool reads; std-only.
 [[crates]]
@@ -1050,6 +1165,12 @@ kind = "environment_variable"
 producer = "crates/client-session/src/markers.rs"
 consumer = "app/src/runtime/network/session.rs"
 
+[[markers]]
+literal = "CINNABAR_DISABLE_CHUNK_CACHE"
+kind = "environment_variable"
+producer = "crates/client-session/src/markers.rs"
+consumer = "app/src/modding/packets.rs"
+
 # Gameplay consumes shell observations instead of the menu owner.
 [[module_boundaries]]
 path = "app/src/block_selection"
@@ -1274,7 +1395,6 @@ sleep_exceptions = [
     { path = "crates/client-audio/src/audio/inventory.rs", reason = "keeps the opt-in audio device alive for an audible playback window" },
     { path = "app/src/tests/input_publication.rs", reason = "models expensive frame work while measuring system ordering" },
     { path = "crates/chunk-pipeline/src/stream/tests/light_scheduler/backlog.rs", reason = "paces frames in a backlog drain-timing test" },
-    { path = "crates/chunk-pipeline/src/stream/tests/neighbour_deadlines.rs", reason = "manual timing run past the real unsent-column grace" },
     { path = "crates/chunk-pipeline/src/stream/tests/streaming_harness.rs", reason = "paces frames for the streaming harness" },
     { path = "crates/launcher-host/src/remote_images/disk/tests.rs", reason = "a fixture image server that answers slowly or stalls" },
     { path = "crates/client-session/src/session/tests.rs", reason = "a worker still busy when the network handle drops" },
@@ -1298,32 +1418,6 @@ sleep_exceptions = [
     { path = "tools/localserver/experience/helpers_test.go", reason = "separate Go module without core's testwait; convert with its own helper" },
 ]
 
-# These named protocol, bridge and client-session shims are removed with #532.
-
-[[reexport_allowances]]
-path = "crates/client-session/src/lib.rs"
-exports = [
-    "session::BatchSendError",
-]
-
-[[reexport_allowances]]
-path = "crates/client-session/src/session.rs"
-exports = [
-    "protocol::BatchSendError",
-]
-
-[[reexport_allowances]]
-path = "crates/client-ui/src/ui_runtime.rs"
-exports = [
-    "interaction::FastTransferAction",
-]
-
-[[reexport_allowances]]
-path = "crates/client-ui/src/ui_runtime/interaction.rs"
-exports = [
-    "protocol::FastTransferAction",
-]
-
 # Macro support: `diagnostics::log_every!` and `log_once!` expand through `$crate`, so callers
 # need no direct `tracing` dependency.
 [[reexport_allowances]]
@@ -1332,25 +1426,20 @@ exports = [
     "tracing",
 ]
 
+# Admitted wire records for consumers that may not depend on `protocol`: `chunk-pipeline`
+# production and `player-state`. Remove an export when neither names it.
 [[reexport_allowances]]
 path = "crates/client-world/src/ingestion/mod.rs"
 exports = [
-    "protocol::ActorAttribute",
     "protocol::ActorBlockSyncMessage",
-    "protocol::ActorEvent",
-    "protocol::ActorHandedness",
-    "protocol::AudioEvent",
     "protocol::BiomeDefinitionEvent",
     "protocol::BiomeDefinitionsEvent",
     "protocol::BlockCrackAction",
     "protocol::BlockCrackEvent",
-    "protocol::BlockEntityUpdateEvent",
     "protocol::BlockEventEvent",
     "protocol::BlockUpdateEvent",
-    "protocol::ChangeDimensionEvent",
     "protocol::CustomBlocks",
     "protocol::CustomStateValue",
-    "protocol::DaylightCycleUpdateEvent",
     "protocol::DimensionHeightDiagnostic",
     "protocol::DimensionRange",
     "protocol::GameModeUpdate",
@@ -1359,71 +1448,26 @@ exports = [
     "protocol::ItemRegistryEvent",
     "protocol::LevelChunkEvent",
     "protocol::LevelChunkMode",
-    "protocol::MAP_IMAGE_SIDE",
     "protocol::MapDataEvent",
-    "protocol::MovePlayerEvent",
     "protocol::NetworkItemStack",
     "protocol::OpenSignEvent",
     "protocol::PLAYER_NETWORK_OFFSET",
-    "protocol::Packet",
     "protocol::ParticleEvent",
-    "protocol::PlayerMovementCorrectionEvent",
-    "protocol::RespawnEvent",
-    "protocol::SetTimeEvent",
     "protocol::SubChunkBatchEvent",
     "protocol::SubChunkDiagnostic",
     "protocol::SubChunkReplyAdmissionEvent",
-    "protocol::SubChunkResult",
     "protocol::SubChunkUnavailable",
     "protocol::SyncedBlockUpdateEvent",
-    "protocol::UiEvent",
-    "protocol::WeatherUpdateEvent",
     "protocol::WorldBootstrap",
     "protocol::WorldEvent",
-    "protocol::request_sub_chunk_column",
     "protocol::vanilla_dimension_range",
 ]
 
+# `chunk-pipeline` production names this timing but may not depend on `protocol`.
 [[reexport_allowances]]
 path = "crates/client-world/src/lib.rs"
 exports = [
     "protocol::ItemAttackTiming",
-]
-
-[[reexport_allowances]]
-path = "crates/gameplay/src/lib.rs"
-exports = [
-    "protocol::BatchSendError",
-]
-
-[[reexport_allowances]]
-path = "crates/gameplay/src/movement.rs"
-exports = [
-    "authority::PhysicsSendIdentity",
-    "outbox::InteractionPacketGuard",
-]
-
-[[reexport_allowances]]
-path = "crates/gameplay/src/movement/authority.rs"
-exports = [
-    "protocol::PhysicsSendIdentity",
-]
-
-[[reexport_allowances]]
-path = "crates/gameplay/src/movement/outbox.rs"
-exports = [
-    "protocol::InteractionPacketGuard",
-]
-
-[[reexport_allowances]]
-path = "crates/protocol/src/lib.rs"
-exports = [
-    "render_api::primitive_shapes::PrimitiveShapeChange",
-    "render_api::primitive_shapes::PrimitiveShapeData",
-    "render_api::primitive_shapes::PrimitiveShapeKind",
-    "render_api::primitive_shapes::PrimitiveShapeUpdate",
-    "render_api::primitive_shapes::PrimitiveShapesEvent",
-    "render_api::primitive_shapes::PrimitiveText",
 ]
 
 # Player local worlds use BDS. Dragonfly runs only in checkout developer tools.
@@ -1453,13 +1497,6 @@ name = "crash-monitor"
 path = "crates/crash-monitor"
 allowed_dependencies = ["bootstrap-ui", "crash-report", "diagnostics", "launcher", "launcher-host", "render-model", "test-time", "ui", "gilrs"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-ui", "render", "bevy", "bevy_*"]
-
-# Environment reads accepting the pre-rename `RUST_MCBE_` spellings for one release.
-[[crates]]
-name = "env-compat"
-path = "crates/env-compat"
-allowed_dependencies = []
-dependency_free = true
 
 [[crates]]
 name = "simulation-clock"
@@ -1840,12 +1877,12 @@ literal = "_sword"
 reason = "Java animation policy; registry-wide equivalence to compiled sword membership without maces is tested."
 
 [[identifier_literal_exceptions]]
-path = "app/src/runtime/network/block_overlay/materials.rs"
+path = "crates/block-overlay/src/compiler/materials.rs"
 literal = "water"
 reason = "Material tint_method schema value; this selects a tint channel, not a block identity."
 
 [[identifier_literal_exceptions]]
-path = "app/src/runtime/network/reload_environment/biomes.rs"
+path = "crates/client-packs/src/reload_environment/biomes.rs"
 literal = "color"
 reason = "Client-biome component field name in the authored JSON schema."
 
@@ -2392,7 +2429,7 @@ allowed_dependencies = []
 test_support_features = ["test-support"]
 
 [[identifier_literal_exceptions]]
-path = "app/src/runtime/network/item_icons/tints.rs"
+path = "crates/client-packs/src/item_icons/tints.rs"
 literal = "grass_carried"
 reason = "Terrain-atlas carried-grass colour source; this selects authored inventory tint metadata, not a block identity."
 
@@ -2406,7 +2443,7 @@ forbidden_dependencies = ["protocol", "world"]
 [[crates]]
 name = "mod-docs"
 path = "tools/mod-docs"
-allowed_dependencies = ["mod-api", "mod-host", "server-experience", "ui"]
+allowed_dependencies = ["mod-api", "mod-host", "semantic-input", "server-experience", "ui"]
 
 [[identifier_literal_exceptions]]
 path = "tools/mod-docs/src/types.rs"

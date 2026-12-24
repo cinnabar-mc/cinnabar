@@ -8,12 +8,12 @@ use launcher::menu::audio_output::{
 };
 use std::sync::Arc;
 use {
-    crate::runtime::world::ClientWorld,
     client_presentation::environment::WorldClock,
     client_presentation::{
         camera::FlyCamera,
         local_player::{CameraPose, LocalPlayerFrameCarrier},
     },
+    session_world::ClientWorld,
 };
 
 /// Borrows current owner facts and forwards them at the existing system boundary.
@@ -36,7 +36,7 @@ pub(crate) fn drain_live_named_audio(
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Audio));
     let camera = client_presentation::local_player_camera_receipt::published_default_camera(
         client_presentation::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         simulation_clock::identity::SessionGeneration::new(clock.session_generation()),
         &receipt,
@@ -48,7 +48,7 @@ pub(crate) fn drain_live_named_audio(
     client_audio::named_audio::drain_live_named_audio(
         messages,
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         client_audio::observations::SessionObservation(clock.session_generation()),
         camera,

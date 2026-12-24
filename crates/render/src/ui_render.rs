@@ -96,7 +96,7 @@ pub(crate) mod shader;
 mod uploads;
 #[path = "ui_render/viewport.rs"]
 mod viewport;
-use batches::resolved_batches;
+use batches::{UiDrawState, draw_count, merge_draws, resolved_batches};
 
 use overlay::queue_ui_overlay;
 pub(crate) use overlay::{UiHandCoverage, UiOverlayLabel, UiWorldLabel, install_overlay_graph};

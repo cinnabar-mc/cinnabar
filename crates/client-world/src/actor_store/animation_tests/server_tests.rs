@@ -567,6 +567,30 @@ fn remote_haste_shortens_the_java_swing_and_its_restart_guard_until_removed() {
     remote_swing_frames(&mut store, &[0, 3], 8, 6);
 }
 
+/// A live combat profile switch changes the next remote swing: Haste I shortens only the modern
+/// one.
+#[test]
+fn remote_swing_length_follows_the_selected_combat_profile() {
+    use render_api::CombatVisuals::{Legacy112, Modern};
+    let mut store = store();
+    swing_effect(&mut store, protocol::ActorEffectAction::Add, 0);
+    for (visuals, length) in [(Legacy112, 6), (Modern, 5), (Legacy112, 6)] {
+        store.set_combat_visuals(visuals);
+        let sequence = store.latest_sequence + 1;
+        swing_arm(&mut store, sequence);
+        let mut progress = Vec::new();
+        for _ in 0..length + 1 {
+            store.advance_interpolation_ticks(1);
+            progress.push(store.actor_rigs().next().unwrap().hand[1].attack_time);
+        }
+        let expected: Vec<f32> = (0..length)
+            .map(|tick| tick as f32 / length as f32)
+            .chain([0.0])
+            .collect();
+        assert_eq!(progress, expected, "{visuals:?}");
+    }
+}
+
 /// Remote Bedrock swings follow the actor's effects: six ticks under Haste I, four under Haste II.
 #[test]
 fn remote_bedrock_swing_length_follows_haste_levels() {

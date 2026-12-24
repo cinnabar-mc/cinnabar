@@ -11,31 +11,45 @@ use std::{
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use far_terrain::{
-    COLUMN_SIDE, ColumnPos, ColumnSummary, FarTiles, NearMask, SummaryStore, SurfaceCell, TileGrid,
-    TileKey, TileView, Versioned,
+    COLUMN_SIDE, ColumnPos, ColumnSpan, ColumnSummary, FarTiles, MaterialId, NearMask, SpanKind,
+    SummaryStore, SurfaceColumn, SurfacePalette, SurfaceResolver, TileGrid, TileKey, TileView,
+    Versioned,
     config::{LEVEL_COUNT, TILE_REBUILD_INTERVAL},
     mesh_tile, select_tiles,
 };
 
 /// Rolling hills with lakes, so tops rarely merge and walls are common.
 fn hills(pos: ColumnPos) -> ColumnSummary {
-    let mut summary = ColumnSummary::default();
-    for (index, cell) in summary.cells_mut().iter_mut().enumerate() {
-        let x = (pos.x * 16 + (index % 16) as i32) as f32;
-        let z = (pos.z * 16 + (index / 16) as i32) as f32;
+    ColumnSummary::from_fn(|x, z| {
+        let x = (pos.x * 16 + x as i32) as f32;
+        let z = (pos.z * 16 + z as i32) as f32;
         let height = 64.0 + 12.0 * (x / 37.0).sin() * (z / 53.0).cos() + 4.0 * (x / 7.0).sin();
-        let water = height < 60.0;
-        *cell = SurfaceCell {
-            height: if water { 60 } else { height as i16 },
-            rgb: [(x as u32 % 255) as u8, 140, (z as u32 % 255) as u8],
-            water_depth: if water { (60.0 - height) as u8 + 1 } else { 0 },
+        let ground = ColumnSpan {
+            min_y: 16,
+            max_y: height as i16 - 1,
+            material: MaterialId::from_network_hash(x as u32 % 5),
+            ..ColumnSpan::default()
         };
-    }
-    summary
+        let water = ColumnSpan {
+            min_y: height as i16,
+            max_y: 59,
+            kind: SpanKind::Water,
+            ..ColumnSpan::default()
+        };
+        if water.min_y <= water.max_y {
+            vec![water, ground]
+        } else {
+            vec![ground]
+        }
+    })
 }
 
-fn columns(key: TileKey) -> Vec<(ColumnPos, ColumnSummary)> {
-    key.columns().map(|pos| (pos, hills(pos))).collect()
+fn columns(key: TileKey) -> Vec<(ColumnPos, SurfaceColumn)> {
+    let palette = SurfacePalette::default();
+    let mut resolver = SurfaceResolver::new(&palette);
+    key.columns()
+        .map(|pos| (pos, resolver.column(&hills(pos))))
+        .collect()
 }
 
 /// Holds the measured update until its workers finish outside Criterion's timed section.
@@ -66,6 +80,7 @@ fn updating_tile() -> UpdatingTile {
     let view = TileView {
         centre: [8.0, 8.0],
         near_blocks: 0.0,
+        settled_blocks: 0.0,
         skip_blocks: 4.0 * width as f32,
         far_blocks: 5.0 * width as f32,
     };
@@ -156,6 +171,12 @@ fn update_costs(c: &mut Criterion) {
 }
 
 fn tile_costs(c: &mut Criterion) {
+    let summary = hills(ColumnPos::new(3, -2));
+    let palette = SurfacePalette::default();
+    c.bench_function("far_terrain/resolve_surface", |b| {
+        let mut resolver = SurfaceResolver::new(&palette);
+        b.iter(|| resolver.column(black_box(&summary)));
+    });
     for level in [0, 3] {
         let key = TileKey { level, x: 3, z: -2 };
         let columns = columns(key);
@@ -171,6 +192,7 @@ fn tile_costs(c: &mut Criterion) {
     let view = TileView {
         centre: [8.0, 8.0],
         near_blocks: 15.0 * 16.0,
+        settled_blocks: 15.0 * 16.0,
         skip_blocks: 15.0 * 16.0,
         far_blocks: 64.0 * 16.0,
     };

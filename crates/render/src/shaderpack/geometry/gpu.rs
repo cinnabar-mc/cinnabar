@@ -154,6 +154,7 @@ pub struct ShaderpackGeometry {
     /// Shadow-pass draw lists by the camera view they cast shadows for.
     shadows: HashMap<Entity, ViewDraws>,
     multi_draw: bool,
+    backend: wgpu::Backend,
     supported: bool,
     prepared: PreparedExpansion,
     /// The attribute table, jobs and parameters of each frame's expansion.
@@ -176,7 +177,10 @@ impl FromWorld for ShaderpackGeometry {
     fn from_world(world: &mut World) -> Self {
         let device = world.resource::<RenderDevice>();
         let adapter = world.resource::<RenderAdapter>();
-        Self::new(device, terrain_multi_draw_indirect(adapter, device))
+        Self {
+            backend: adapter.get_info().backend,
+            ..Self::new(device, terrain_multi_draw_indirect(adapter, device))
+        }
     }
 }
 
@@ -215,6 +219,7 @@ impl ShaderpackGeometry {
             views: HashMap::new(),
             shadows: HashMap::new(),
             multi_draw: draw_mode == Some(true),
+            backend: wgpu::Backend::Noop,
             supported,
             prepared: PreparedExpansion::default(),
             expansion: ExpansionBuffers::default(),

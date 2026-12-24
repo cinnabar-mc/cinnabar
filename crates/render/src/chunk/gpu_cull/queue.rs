@@ -109,7 +109,7 @@ impl GpuCullQueue<'_, '_> {
                 .get(entity)
                 .is_ok_and(|(frustum, layers, ..)| gpu_cull_view_eligible(frustum, layers))
         });
-        // Calibrations price the Hi-Z cull; raster decisions keep the count policy.
+        // Calibrations price the Hi-Z cull; raster decisions keep the hidden-share policy.
         let measurable = !self.raster_enabled();
         let Some(feedback) = self.feedback.as_deref_mut() else {
             return view;

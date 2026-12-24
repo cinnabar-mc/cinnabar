@@ -1,6 +1,7 @@
 use super::*;
 use crate::raw_packet::decode_packet_raw;
 use bytes::Buf;
+use render_api::primitive_shapes::{PrimitiveShapeChange, PrimitiveShapeData};
 
 #[test]
 fn primitive_shapes_raw_ingress_retains_valid_changes_and_counts_odd_entries() {
@@ -46,18 +47,18 @@ fn primitive_shapes_raw_ingress_retains_valid_changes_and_counts_odd_entries() {
     };
     assert_eq!(event.skipped_entries, 2);
     assert_eq!(event.changes.len(), 2);
-    let crate::PrimitiveShapeChange::Upsert(shape) = &event.changes[0] else {
+    let PrimitiveShapeChange::Upsert(shape) = &event.changes[0] else {
         panic!("missing shape creation");
     };
     assert_eq!(shape.network_id, 7);
     assert_eq!(
         shape.data,
-        crate::PrimitiveShapeData::Line {
+        PrimitiveShapeData::Line {
             end: [1.0, 2.0, 3.0]
         }
     );
     assert_eq!(
         event.changes[1],
-        crate::PrimitiveShapeChange::Remove { network_id: 7 }
+        PrimitiveShapeChange::Remove { network_id: 7 }
     );
 }

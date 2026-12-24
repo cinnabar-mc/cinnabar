@@ -7,6 +7,7 @@ use std::sync::Arc;
 use bevy::prelude::{Res, ResMut, Resource};
 use client_world::game_mode_capabilities::resolved_layer;
 use protocol::AbilitiesUpdate;
+use render_api::{Memo, MemoMode};
 
 use super::{
     fov::{CameraFovInputs, DEFAULT_WALK_SPEED_ABILITY},
@@ -129,32 +130,16 @@ struct PortalContactKey {
     lookup: u32,
 }
 
-/// The last portal contact result with the inputs it was read from.
-#[derive(Default)]
-pub struct PortalContactCache {
-    last: Option<(PortalContactKey, bool)>,
-}
+/// The last portal contact result; debug builds check a reused one against a fresh one.
+pub struct PortalContactCache(Memo<PortalContactKey, bool>);
 
-impl PortalContactCache {
-    /// The result for `key`, running `touches` only when the key differs from the last one.
-    /// Debug and test builds also run it for a reused result and compare.
-    fn read(&mut self, key: PortalContactKey, touches: impl FnOnce() -> bool) -> bool {
-        match self.last {
-            Some((last, touching)) if last == key => {
-                #[cfg(any(test, debug_assertions))]
-                assert_eq!(
-                    touches(),
-                    touching,
-                    "a reused portal contact must match a fresh one"
-                );
-                touching
-            }
-            _ => {
-                let touching = touches();
-                self.last = Some((key, touching));
-                touching
-            }
-        }
+impl Default for PortalContactCache {
+    fn default() -> Self {
+        Self(Memo::with_mode(if cfg!(debug_assertions) {
+            MemoMode::Verify
+        } else {
+            MemoMode::Enabled
+        }))
     }
 }
 
@@ -175,28 +160,32 @@ pub fn collect_portal_contact(
                 != Some(protocol::PlayerGameMode::Spectator)
                 && physics.is_none_or(|physics| physics.mode() != sim::MovementMode::Riding) =>
         {
-            let cells = portal::contact_cells(portal_body(physics, view));
             let key = PortalContactKey {
-                cells,
+                cells: portal::contact_cells(portal_body(physics, view)),
                 content: stream.collision_store().content_revision(),
                 mode: stream.network_id_mode(),
                 dimension: stream.current_dimension(),
                 lookup,
             };
-            cache.read(key, || {
-                let world = sim::PaletteWorld::new(
-                    stream.collision_store(),
-                    collisions.registry(stream.network_id_mode()),
-                    stream.current_dimension(),
-                    Default::default(),
-                );
-                portal::cells_touch_portal(cells, |block| {
+            let sources = (stream.collision_store(), collisions);
+            let PortalContactCache(memo) = cache;
+            let touching = *memo.get_with_verified(key, sources, |key, (store, collisions)| {
+                let registry = collisions.registry(key.mode);
+                let world =
+                    sim::PaletteWorld::new(store, registry, key.dimension, Default::default());
+                portal::cells_touch_portal(key.cells, |block| {
                     world.primary_runtime_id(block).is_ok_and(|runtime_id| {
-                        collisions.block_identifier(stream.network_id_mode(), runtime_id)
+                        collisions.block_identifier(key.mode, runtime_id)
                             == Some(assets::NETHER_PORTAL_IDENTIFIER)
                     })
                 })
-            })
+            });
+            debug_assert_eq!(
+                memo.stats().verify_mismatches,
+                0,
+                "a reused portal contact must match a fresh one"
+            );
+            touching
         }
         _ => false,
     }
@@ -204,49 +193,83 @@ pub fn collect_portal_contact(
 
 #[cfg(test)]
 mod tests {
+    /// Any contact lookup; tests change one input at a time.
+    const CONTACT_KEY: PortalContactKey = PortalContactKey {
+        cells: Some(([0, 64, 0], [0, 65, 0])),
+        content: 3,
+        mode: assets::NetworkIdMode::Sequential,
+        dimension: 0,
+        lookup: 1,
+    };
+
+    /// Stands in for a world read that finds `touching`, counting each read.
+    fn read_contact(_: &PortalContactKey, (reads, touching): (&Cell<u32>, bool)) -> bool {
+        reads.set(reads.get() + 1);
+        touching
+    }
+
     /// A portal contact result is reused only for the same cells, blocks, mode, dimension and
     /// lookup; any change reads the world again.
     #[test]
     fn portal_contact_reads_again_when_any_input_changes() {
-        let key = PortalContactKey {
-            cells: Some(([0, 64, 0], [0, 65, 0])),
-            content: 3,
-            mode: assets::NetworkIdMode::Sequential,
-            dimension: 0,
-            lookup: 1,
-        };
-        let mut cache = PortalContactCache::default();
-        let mut reads = 0;
-        let mut read = |cache: &mut PortalContactCache, key, touching| {
-            cache.read(key, || {
-                reads += 1;
-                touching
-            })
-        };
-        assert!(read(&mut cache, key, true));
-        assert!(read(&mut cache, key, true));
+        let reads = Cell::new(0);
+        let mut memo = Memo::<PortalContactKey, bool>::with_mode(MemoMode::Enabled);
+        let mut read =
+            |key, touching: bool| *memo.get_with_verified(key, (&reads, touching), read_contact);
+        assert!(read(CONTACT_KEY, true));
+        assert!(read(CONTACT_KEY, false), "an equal key keeps its result");
+        assert_eq!(reads.get(), 1);
         for changed in [
             PortalContactKey {
                 cells: Some(([1, 64, 0], [1, 65, 0])),
-                ..key
+                ..CONTACT_KEY
             },
-            PortalContactKey { content: 4, ..key },
+            PortalContactKey {
+                content: 4,
+                ..CONTACT_KEY
+            },
             PortalContactKey {
                 mode: assets::NetworkIdMode::Hashed,
-                ..key
+                ..CONTACT_KEY
             },
             PortalContactKey {
                 dimension: 1,
-                ..key
+                ..CONTACT_KEY
             },
-            PortalContactKey { lookup: 2, ..key },
+            PortalContactKey {
+                lookup: 2,
+                ..CONTACT_KEY
+            },
         ] {
-            assert!(!read(&mut cache, changed, false));
+            assert!(!read(changed, false));
         }
-        drop(read);
-        // The repeated key reads once more in a test build, to check the reused result.
-        assert_eq!(reads, 2 + 5);
+        assert_eq!(reads.get(), 1 + 5);
+        let stats = memo.stats();
+        assert_eq!((stats.hits, stats.misses), (1, 1 + 5));
     }
+
+    /// Debug builds read again to check a reused result and count a stale one; release builds
+    /// trust the key.
+    #[test]
+    fn portal_contact_checks_reused_results_in_debug_builds() {
+        let reads = Cell::new(0);
+        let PortalContactCache(mut memo) = PortalContactCache::default();
+        // The last read differs under an equal key, as if the key left out an input.
+        let seen = [true, true, false].map(|touching| {
+            let touching = *memo.get_with_verified(CONTACT_KEY, (&reads, touching), read_contact);
+            (touching, reads.get(), memo.stats().verify_mismatches)
+        });
+        let expected = if cfg!(debug_assertions) {
+            [(true, 1, 0), (true, 2, 0), (false, 3, 1)]
+        } else {
+            [(true, 1, 0); 3]
+        };
+        assert_eq!(seen, expected);
+        let stats = memo.stats();
+        assert_eq!((stats.hits, stats.misses), (2, 1));
+    }
+
+    use std::cell::Cell;
 
     use protocol::{AbilityLayerEvidence, AbilityLayersEvidence};
 

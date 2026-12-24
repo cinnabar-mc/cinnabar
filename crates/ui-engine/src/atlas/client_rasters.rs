@@ -108,14 +108,14 @@ impl ServerAtlas {
             if images.get(key).is_some_and(|image| same(old, image)) {
                 continue;
             }
-            let Some(slot) = self.resident.get(key).copied() else {
+            let Some(slot) = self.residency.resident.get(key).copied() else {
                 continue;
             };
             if let Some(image) = images
                 .get(key)
                 .filter(|image| image.dimensions() == old.dimensions())
             {
-                let page = &mut self.pages[usize::from(slot.page)];
+                let page = &mut self.residency.pages[usize::from(slot.page)];
                 let [x, y, width, height] = slot.rect.map(usize::from);
                 for row in 0..height {
                     let offset = ((y + row) * PAGE_SIDE as usize + x) * 4;
@@ -124,17 +124,16 @@ impl ServerAtlas {
                 }
                 changed.push(usize::from(slot.page));
             } else {
-                self.resident.remove(key);
-                self.oversized.evicted(key);
+                self.residency.resident.remove(key);
             }
         }
         changed.sort_unstable();
         changed.dedup();
         for index in changed {
-            let page = &mut self.pages[index];
+            let page = &mut self.residency.pages[index];
             page.image = UiTexturePage::owned([PAGE_SIDE; 2], page.pixels.clone().into())
                 .expect("validated atlas page");
-            self.images[index] = page.image.clone();
+            self.residency.images[index] = page.image.clone();
             self.dirty = true;
         }
         self.client_rasters
@@ -145,8 +144,8 @@ impl ServerAtlas {
                 .map(|(key, image)| (key.clone(), image.clone())),
         );
         if metadata_changed {
-            self.metadata_revision = self.metadata_revision.wrapping_add(1);
-            self.metadata_dirty = true;
+            self.metadata.revision = self.metadata.revision.wrapping_add(1);
+            self.metadata.dirty = true;
         }
     }
 }

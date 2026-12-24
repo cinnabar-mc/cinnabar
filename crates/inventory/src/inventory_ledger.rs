@@ -254,8 +254,8 @@ pub struct PlayerInventoryLedger {
     /// Admitted requests abandoned unanswered and the surfaces each put into
     /// recovery, oldest first: a late rejection lifts that recovery.
     abandoned: VecDeque<queue::AbandonedRequest>,
-    /// When the current unverified state first refused gestures.
-    recovery_since_millis: Option<u64>,
+    /// When each surface, indexed by discriminant, first refused gestures.
+    recovery_since_millis: [Option<u64>; CellSurface::ALL.len()],
     player_resync_required: bool,
     cursor_resync_required: bool,
     armor_resync_required: bool,
@@ -303,7 +303,7 @@ impl Default for PlayerInventoryLedger {
             recipe_placement: None,
             controls: control::WindowControls::default(),
             abandoned: VecDeque::new(),
-            recovery_since_millis: None,
+            recovery_since_millis: [None; CellSurface::ALL.len()],
             player_resync_required: false,
             cursor_resync_required: false,
             armor_resync_required: false,
@@ -319,6 +319,11 @@ impl PlayerInventoryLedger {
     /// Installs the accepted local actor's effective permissions before building a command.
     pub fn set_permissions(&mut self, permissions: InventoryPermissions) {
         self.permissions = permissions;
+    }
+
+    /// The permissions commands are checked against.
+    pub const fn permissions(&self) -> InventoryPermissions {
+        self.permissions
     }
 
     /// Returns only personal cells authoritatively written by the latest inventory event.
@@ -595,16 +600,9 @@ impl PlayerInventoryLedger {
 
     #[must_use]
     pub fn resync_required(&self) -> bool {
-        [
-            CellSurface::Player,
-            CellSurface::Cursor,
-            CellSurface::Storage,
-            CellSurface::Armor,
-            CellSurface::Offhand,
-            CellSurface::Crafting,
-        ]
-        .into_iter()
-        .any(|surface| self.surface_flagged(surface))
+        CellSurface::ALL
+            .into_iter()
+            .any(|surface| self.surface_flagged(surface))
     }
 
     /// Whether gestures touching `surface` must wait for authority.
@@ -963,17 +961,22 @@ impl PlayerInventoryLedger {
 
     /// Marks a cell unverified while retaining its confirmed metadata.
     fn require_cell_recovery(&mut self, cell: Cell) {
-        match cell.surface() {
-            CellSurface::Player => self.player_resync_required = true,
-            CellSurface::Cursor => self.cursor_resync_required = true,
+        self.set_surface_recovering(cell.surface(), true);
+    }
+
+    /// Sets a surface's own flag, leaving timed-out requests' gates alone.
+    fn set_surface_recovering(&mut self, surface: CellSurface, recovering: bool) {
+        match surface {
+            CellSurface::Player => self.player_resync_required = recovering,
+            CellSurface::Cursor => self.cursor_resync_required = recovering,
             CellSurface::Storage => {
                 if let Some(storage) = self.storage.as_mut() {
-                    storage.resync_required = true;
+                    storage.resync_required = recovering;
                 }
             }
-            CellSurface::Armor => self.armor_resync_required = true,
-            CellSurface::Offhand => self.offhand_resync_required = true,
-            CellSurface::Crafting => self.crafting_resync_required = true,
+            CellSurface::Armor => self.armor_resync_required = recovering,
+            CellSurface::Offhand => self.offhand_resync_required = recovering,
+            CellSurface::Crafting => self.crafting_resync_required = recovering,
         }
     }
 }

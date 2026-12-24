@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use workspace_declarations::{MACOS, PLATFORMS, WINDOWS, within};
 
 use crate::{
@@ -99,6 +101,18 @@ impl CiPlan {
             outputs.push_str(&format!("{platform}_tests={}\n", filterset(declared, true)));
         }
         outputs
+    }
+
+    /// Whether the change can move a performance budget: it affects a budgeted crate, or this
+    /// crate, which owns the runner and the budget files.
+    pub(crate) fn affects_budgets(&self, budgeted: &BTreeSet<String>) -> bool {
+        match &self.selection {
+            Selection::Workspace => true,
+            Selection::Packages(names) => names
+                .iter()
+                .any(|name| name == env!("CARGO_PKG_NAME") || budgeted.contains(name)),
+            Selection::NoPackages => false,
+        }
     }
 }
 
@@ -238,6 +252,22 @@ mod tests {
             ),
             "{leaf}"
         );
+    }
+
+    #[test]
+    fn performance_budgets_run_for_budgeted_crates_and_the_runner() {
+        let packages = workspace();
+        let budgeted = BTreeSet::from(["render".to_owned()]);
+        for (path, affected) in [
+            ("crates/world/src/lib.rs", true),
+            ("tools/devtool/instruction-budgets/render.json", true),
+            ("Cargo.toml", true),
+            ("crates/launcher/src/lib.rs", false),
+            ("docs/guide.md", false),
+        ] {
+            let plan = plan_ci(&[path], &packages);
+            assert_eq!(plan.affects_budgets(&budgeted), affected, "{path}");
+        }
     }
 
     /// The client's integration tests skip without carriers, so Linux still runs them.

@@ -2,7 +2,6 @@
 use crate::acceptance::AcceptanceRun;
 #[cfg(feature = "acceptance")]
 use crate::runtime::movement_evidence::{MovementEvidenceEmitter, MovementEvidenceIdentitySource};
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use crate::runtime::shutdown::finish_acceptance_run;
 use crate::ui_runtime::outbound::flush_chat_network;
@@ -20,6 +19,7 @@ use bevy::{
     render::diagnostic::RenderDiagnosticsPlugin,
     window::WindowPlugin,
 };
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{
     EnvironmentContext, EnvironmentProfileRoute, WeatherState, WorldClock,
 };
@@ -29,6 +29,7 @@ use client_state::ClientFrameSet;
 use launcher_host::core_process::{CoreProcessGuard, spawn_core_for_address, wait_for_core};
 use launcher_host::session_cleanup::reclaim_stale_session_directories;
 use render_api::PublicationServiceConfig;
+use session_scope::SessionScopeExt;
 use std::io::Write;
 use std::{ffi::OsStr, sync::Arc};
 #[cfg(feature = "acceptance")]
@@ -75,13 +76,9 @@ use {
             telemetry::{
                 publish_runtime_stage_profile, record_metrics, update_visibility_diagnostics,
             },
-            visibility::{
-                AppMetrics, CaveVisibilityCache, DiagnosticQuads, apply_added_chunk_visibility,
-                refresh_cave_visibility, remove_chunk_visibility,
-            },
             world::{
-                ClientWorld, WorldStreamFramePoll, camera_environment::update_camera_medium,
-                publication::drive_world_stream, reconcile_world_stream_before_physics,
+                camera_environment::update_camera_medium, publication::drive_world_stream,
+                reconcile_world_stream_before_physics,
             },
         },
         semantic_controls::{
@@ -117,10 +114,18 @@ use {
         },
     },
     client_shell::menu::MenuRuntime,
+    session_world::{
+        ClientWorld, WorldStreamFramePoll,
+        visibility::{
+            AppMetrics, CaveVisibilityCache, DiagnosticQuads, apply_added_chunk_visibility,
+            refresh_cave_visibility, remove_chunk_visibility,
+        },
+    },
 };
 
 mod render_setup;
 mod replay_startup;
+pub(crate) use render_setup::RendererSelection;
 use render_setup::RendererSetup;
 
 const PHYSICS_REGISTRY_SHA256: &str =
@@ -144,7 +149,7 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
     crate::audio::configure(app);
     app.add_plugins(client_interaction::ClientInteractionPlugin)
         .init_resource::<crate::melee::MeleeTarget>()
-        .init_resource::<client_presentation::server_camera::ServerCameraInstructions>()
+        .init_session_resource::<client_presentation::server_camera::ServerCameraInstructions>()
         .init_resource::<client_presentation::local_player_camera_receipt::CameraPublicationAttempt>()
         .add_systems(
             Update,
@@ -155,16 +160,17 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
                 .before(ClientFrameSet::Physics),
         )
         // The session-audio reader consumes exactly what the world-stream
-        // writer above produced. It also owns teardown of retained outcomes,
-        // so it must observe every system that can remove or replace the
-        // active stream in this frame.
+        // writer above produced. It drops messages left without a stream, so it
+        // must observe every system that can remove or replace the active
+        // stream in this frame. What follows a late teardown ignores its
+        // deferred restart, which the end of the frame applies.
         .add_systems(
             Update,
             crate::session_audio::drain_sequenced_audio_into_session
                 .after(reconcile_world_stream_before_physics)
                 .after(drive_session)
-                .after(follow_server_transfer)
-                .after(recover_session_failure),
+                .after_ignore_deferred(follow_server_transfer)
+                .after_ignore_deferred(recover_session_failure),
         )
 
         .add_systems(
@@ -181,8 +187,8 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
                 .after(drive_world_stream)
                 .after(reconcile_world_stream_before_physics)
                 .after(drive_session)
-                .after(follow_server_transfer)
-                .after(recover_session_failure),
+                .after_ignore_deferred(follow_server_transfer)
+                .after_ignore_deferred(recover_session_failure),
         )
         .add_systems(
             Update,
@@ -277,7 +283,8 @@ pub(crate) fn configure_client_runtime_frame_systems(app: &mut App) {
                 record_metrics,
                 publish_runtime_stage_profile,
             )
-                .chain()
+                // Nothing here defers; a sync point would only flush a late teardown early.
+                .chain_ignore_deferred()
                 .after(FlyCameraUpdateSet),
         );
 }
@@ -328,7 +335,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     let global_pack_root = layout.global_resource_packs_dir();
     let minecraft_import_config_root = layout.user_config_root.clone();
     pack_runtime::compile_cache::set_compile_cache_dir(layout.compiled_pack_cache_dir());
-    pack_runtime::entity_pack::set_vanilla_pack_dir(layout.vanilla_pack_dir());
     let far_terrain_dir = layout.far_terrain_cache_dir();
     // Reclaim leftovers of crashed earlier sessions before this process
     // binds anything new; failures are logged and never fatal.
@@ -499,14 +505,14 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         )
         .with_language_assets(carriers.path.clone(), args.language.as_deref())
     });
-    crate::runtime::network::await_overlay_texture_device();
+    client_packs::resource_packs::await_overlay_texture_device();
     let network = NetworkHandle::<PackApplication>::disconnected();
     let movement_ticker = client_interaction::movement::MovementTicker::with_epoch_publisher(
         network.physics_epoch_publisher(),
     );
     let diagnostics_enabled = args.acceptance_seconds.is_some() || args.metrics_out.is_some();
     let stage_profile_enabled =
-        env_compat::var_os(diagnostics::markers::STAGE_PROFILE).as_deref() == Some(OsStr::new("1"));
+        std::env::var_os(diagnostics::markers::STAGE_PROFILE).as_deref() == Some(OsStr::new("1"));
     #[cfg(feature = "developer-control")]
     let hidden_surface = crate::developer_control::hidden_window_requested();
     #[cfg(not(feature = "developer-control"))]
@@ -599,7 +605,9 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         .init_resource::<crate::present_mode::DisplayRefresh>()
         .add_systems(First, crate::frame_pacing::track_display_refresh)
         .add_systems(Last, crate::frame_pacing::update_frame_pacing);
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    crate::frame_pacing::refresh_cap::install(&mut app);
+    crate::camera::dynamic_resolution::install(&mut app);
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
     crate::thread_budget::ThreadBudget::configure_frame_threads(&mut app);
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     crate::frame_pacing::display_link::install(&mut app);
@@ -637,7 +645,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         SessionController::new(core_process)
             .with_blob_cache(startup_cache)
             .with_client_random_id(client_random_id)
-            .with_address(args.address.as_deref())
             .with_startup_endpoint(
                 connection_requested.then_some(socket_dir),
                 args.address.as_deref(),
@@ -649,7 +656,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .insert_resource(ResourcePackAdmissionState::default())
     .insert_resource(render_scene::ActorArtworkResource(Default::default()))
     .init_resource::<ClientWorld>()
-    .init_resource::<crate::runtime::shutdown::FatalError>()
+    .init_resource::<session_world::FatalError>()
     .insert_resource(UiRuntimeResource({
         let mut ui_runtime = UiRuntime::new(0);
         if let Some(address) = &args.address {
@@ -670,7 +677,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .insert_resource(environment::CameraMediumState::default())
     .insert_resource(client_presentation::environment::weather::LightningFlashState::default())
     .init_resource::<client_presentation::environment::fog::FogBindings>()
-    .insert_resource(EnvironmentContext::default())
+    .init_session_resource::<EnvironmentContext>()
     .insert_resource(EnvironmentProfileRoute::default())
     .insert_resource(movement_ticker)
     .insert_resource(if args.freecam || args.auto_fly {
@@ -694,13 +701,11 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .init_resource::<ActorRenderScene>()
     .insert_resource(AtmosphereFrame::default())
     .insert_resource(weather_textures.clone())
-    .insert_resource(
-        crate::runtime::network::reload_environment::EnvironmentBase::new(
-            atmosphere_assets.clone(),
-            None,
-            weather_textures,
-        ),
-    )
+    .insert_resource(client_packs::reload_environment::EnvironmentBase::new(
+        atmosphere_assets.clone(),
+        None,
+        weather_textures,
+    ))
     .insert_resource(atmosphere_assets)
     .insert_resource(CaveVisibilityCache::default())
     .insert_resource(VisibilityDiagnosticsInput::new(diagnostics_enabled))
@@ -743,35 +748,15 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         )?;
         app.insert_resource(identity);
     }
-    {
-        const MAIN_FRAME: usize = render_scene::RuntimeStage::MainFrame as usize;
-        app.insert_resource(crate::runtime::frame_profile::profiler(
+    crate::runtime::frame_profile::install(
+        &mut app,
+        crate::runtime::frame_profile::profiler(
             stage_profile_enabled,
-            env_compat::var_os(diagnostics::markers::STAGE_PROFILE_FRAMES)
+            std::env::var_os(diagnostics::markers::STAGE_PROFILE_FRAMES)
                 .map(std::path::PathBuf::from),
-        ))
-        .init_resource::<render_scene::RuntimeStageSpans>()
-        .add_plugins(render::GpuTimingPlugin)
-        .add_systems(
-            render::FrameStart,
-            (
-                crate::runtime::frame_profile::track_frame_interval,
-                crate::runtime::frame_profile::trace_frame_focus,
-                render_scene::begin_stage_span::<MAIN_FRAME>,
-            )
-                .chain(),
-        )
-        .add_systems(
-            Last,
-            (
-                render_scene::end_stage_span::<MAIN_FRAME>,
-                crate::runtime::frame_profile::flush_trace_on_exit,
-            )
-                .chain()
-                .after(arm_shutdown_watchdog),
-        );
-        render::install_main_phase_spans(&mut app);
-    }
+        ),
+    );
+    app.add_plugins(render::GpuTimingPlugin);
     app.add_plugins((
         ActorRenderPlugin,
         AtmospherePlugin,
@@ -798,7 +783,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         render::FarTerrainRenderPlugin,
     ));
     app.add_plugins(
-        crate::render_mode::RenderModePlugin::new(args.render_mode, diagnostics_enabled)
+        render_mode::RenderModePlugin::new(args.render_mode, diagnostics_enabled)
             .with_shader_pack(args.shader_pack.clone()),
     );
     app.insert_resource(crate::environment::FixedTime(args.fixed_time));
@@ -840,7 +825,10 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
                 >,
             ),
     );
-    if let Some(service) = client_runtime::world_service::WorldServiceSlot::from_environment()? {
+    if let Some(service) = client_runtime::world_service::WorldServiceSlot::<
+        session_world::WorldSession,
+    >::from_environment()?
+    {
         app.insert_resource(service);
     }
     app.insert_resource(crate::far_terrain::FarTerrain::new(Some(far_terrain_dir)))

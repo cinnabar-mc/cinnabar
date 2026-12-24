@@ -54,7 +54,7 @@ fn arbitrary_pack_texture_keeps_source_dimensions_sidecar_and_pixels() {
         let [x, y, _, _] = placement.rect;
         let offset = ((u32::from(y) * PAGE_SIDE + u32::from(x)) * 4) as usize;
         assert_eq!(
-            &atlas.pages[usize::from(placement.page)].pixels[offset..offset + 4],
+            &atlas.residency.pages[usize::from(placement.page)].pixels[offset..offset + 4],
             &[24, 48, 72, 255]
         );
     }
@@ -161,11 +161,8 @@ fn textures_pack_when_drawn_with_their_sidecars() {
     assert_eq!(
         atlas.placement("textures/ui/wide").unwrap().rect[2..],
         [256, 2],
-        "an oversized texture packs downscaled"
+        "a texture larger than a page packs downscaled where the atlas has no slots"
     );
-    let oversized = atlas.oversized();
-    assert_eq!(oversized.len(), 1, "and is offered to the art pages");
-    assert_eq!(oversized[0].0, "textures/ui/wide");
 }
 
 // A sidecar with no pack image still overrides; an image alone leaves no sidecar.
@@ -265,6 +262,28 @@ fn a_full_atlas_evicts_the_least_recently_drawn_page() {
         resident, 2,
         "two pages hold two of three; the rest is left out"
     );
+}
+
+// Small sprites fill the shared pages first, so the page-sized icons need the image slots.
+#[test]
+fn small_sprites_leave_room_for_a_menu_of_page_sized_icons() {
+    let mut files: Vec<_> = (0..32)
+        .map(|index| {
+            (
+                format!("textures/ui/icon{index}.png"),
+                png(PAGE_SIDE, PAGE_SIDE),
+            )
+        })
+        .collect();
+    files.extend((0..8).map(|index| (format!("textures/ui/arrow{index}.png"), png(200, 200))));
+    let mut atlas = ServerAtlas::new(&files, None, crate::pages::SERVER_UI_PAGES)
+        .with_native_sheets(true)
+        .with_image_work(ImageWork::inline());
+    let keys = files.iter().map(|(path, _)| path.trim_end_matches(".png"));
+    atlas.require(keys.clone());
+    for key in keys {
+        assert!(atlas.placement(key).is_some(), "missing {key}");
+    }
 }
 
 #[test]
@@ -678,7 +697,7 @@ fn a_loading_download_beyond_the_tracked_set_still_wakes_the_frame() {
     atlas.require(urls.iter().map(String::as_str));
     let untracked = urls
         .iter()
-        .find(|url| !atlas.loading_remote.borrow().contains(*url))
+        .find(|url| !atlas.downloads.loading.borrow().contains(*url))
         .expect("one download exceeds the tracked set")
         .clone();
     download

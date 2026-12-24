@@ -14,15 +14,18 @@ use protocol::{
     ActorAttribute, ActorEvent, ActorHandedness, AudioEvent, BiomeDefinitionEvent, BlockCrackEvent,
     ChangeDimensionEvent, CustomBlocks, DaylightCycleUpdateEvent, DimensionHeightDiagnostic,
     DimensionRange, MAX_DIMENSION_DEFINITIONS, MovePlayerEvent, OVERWORLD_DIMENSION_ID,
-    PlayerMovementCorrectionEvent, PrimitiveShapesEvent, RespawnEvent, ServerPolicy, SetTimeEvent,
-    UiEvent, WeatherUpdateEvent, WorldBootstrap, WorldEvent, vanilla_dimension_range,
+    PlayerMovementCorrectionEvent, RespawnEvent, ServerPolicy, SetTimeEvent, UiEvent,
+    WeatherUpdateEvent, WorldBootstrap, WorldEvent, vanilla_dimension_range,
 };
 #[cfg(test)]
 use protocol::{
     ActorAttributesUpdateEvent, ActorKind, ActorMetadata, ActorMetadataUpdateEvent,
     ActorMetadataValue, ActorSpawnEvent, CustomBlock, CustomBlockVisuals, CustomSelection,
-    CustomStateAxis, CustomStateValue, PrimitiveShapeChange,
+    CustomStateAxis, CustomStateValue,
 };
+#[cfg(test)]
+use render_api::primitive_shapes::PrimitiveShapeChange;
+use render_api::primitive_shapes::PrimitiveShapesEvent;
 use std::{
     collections::BTreeSet,
     collections::VecDeque,
@@ -104,46 +107,47 @@ pub const COMMITTED_AUDIO_CAPACITY: usize = MAX_ADMITTED_WORLD_EVENTS;
 pub const COMMITTED_CAMERA_CAPACITY: usize = MAX_ADMITTED_WORLD_EVENTS;
 pub const COMMITTED_PARTICLE_CAPACITY: usize = 512;
 
-/// The one session owner of packed terrain, actors, identities and committed consumer queues.
-/// Terrain scheduling borrows this owner synchronously; it keeps no shadow world or frontier.
-pub struct WorldAuthority {
-    /// The local player's game mode follows the world default.
-    local_mode_follows_default: bool,
-    terrain: ChunkStore,
-    actors: ActorStore,
-    combat_evidence: VecDeque<ActorCombatEvidence>,
-    combat_revision: u64,
-    block_events: block_events::BlockEvents,
-    map_images: map_data::MapImages,
-    pending_sign_edit: Option<SignEditRequest>,
-    audio_nondefault_camera_observed: bool,
+/// Block network ids, names and remaps for the session's palette.
+struct BlockIdentities {
     network_id_mode: NetworkIdMode,
     air_block_id: u32,
-    runtime_assets: Arc<RuntimeAssets>,
     custom_block_ids: std::ops::Range<u32>,
     custom_block_identities: Arc<std::collections::HashMap<u32, u32>>,
     block_names: block_identities::BlockNames,
     id_remap: Arc<assets::SequentialIdRemap>,
-    decode_diagnostics: Arc<crate::ingestion::DecodeDiagnostics>,
+}
+
+/// Live biome definitions and the tints resolved from them.
+struct BiomeTints {
     biome_definitions: Arc<[BiomeDefinitionEvent]>,
     resolved_biome_tints: Arc<ResolvedBiomeTints>,
     biome_tint_stream_id: u64,
     biome_tint_revision: u64,
-    current_dimension: i32,
-    /// The level's default spawn, which compasses point at.
-    world_spawn: [i32; 3],
+}
+
+/// Fog and mod policy the server applied to this connection.
+struct ServerRules {
     /// The server's fog stack, lowest first.
     server_fog: Arc<[Arc<str>]>,
     /// The newest policy snapshot this connection received.
     server_policy: ServerPolicy,
-    /// Mods disabled by any snapshot since [`Self::take_disabled_mods`].
+    /// Mods disabled by any snapshot since [`WorldAuthority::take_disabled_mods`].
     disabled_mods: BTreeSet<String>,
+}
+
+/// Dimension heights, the ones already in use and the definitions skipped.
+struct DimensionRanges {
     dimension_ranges: std::collections::BTreeMap<i32, (Arc<str>, DimensionRange)>,
     frozen_dimension_ranges: BTreeSet<i32>,
     /// StartGame's generator-selected overworld, used without a server overworld definition.
     start_game_overworld_range: DimensionRange,
     dimension_range_skips: u64,
-    form_dimension_epoch: u64,
+}
+
+/// The local player's identity, movement attributes and life state.
+struct LocalActor {
+    /// The local player's game mode follows the world default.
+    local_mode_follows_default: bool,
     local_player_runtime_id: u64,
     local_player_unique_id: i64,
     local_actor_position: Option<local_actor_move::LocalActorPosition>,
@@ -154,11 +158,13 @@ pub struct WorldAuthority {
     local_movement_default: f32,
     /// The bootstrap lifetime is zero; session setup already clears its consumers.
     published_local_actor_revision: u64,
-    resolved_server_position: ResolvedServerPosition,
     latest_movement_correction_tick: Option<u64>,
-    actor_session_id: u64,
     /// Logical life state starts unknown and survives synthetic actor replacement.
     local_player_dead: Option<bool>,
+}
+
+/// Committed events waiting for their consumers.
+struct CommittedQueues {
     committed_controls: VecDeque<CommittedControlEvent>,
     committed_ui: VecDeque<CommittedUiEvent>,
     committed_audio: VecDeque<CommittedAudioEvent>,
@@ -166,6 +172,33 @@ pub struct WorldAuthority {
     committed_primitive_shapes: VecDeque<PrimitiveShapesEvent>,
     committed_item_cooldowns: VecDeque<protocol::ItemCooldownEvent>,
     committed_particles: VecDeque<CommittedParticleEvent>,
+}
+
+/// The one session owner of packed terrain, actors, identities and committed consumer queues.
+/// Terrain scheduling borrows this owner synchronously; it keeps no shadow world or frontier.
+pub struct WorldAuthority {
+    terrain: ChunkStore,
+    actors: ActorStore,
+    combat_evidence: VecDeque<ActorCombatEvidence>,
+    combat_revision: u64,
+    block_events: block_events::BlockEvents,
+    map_images: map_data::MapImages,
+    pending_sign_edit: Option<SignEditRequest>,
+    audio_nondefault_camera_observed: bool,
+    blocks: BlockIdentities,
+    runtime_assets: Arc<RuntimeAssets>,
+    decode_diagnostics: Arc<crate::ingestion::DecodeDiagnostics>,
+    biomes: BiomeTints,
+    current_dimension: i32,
+    /// The level's default spawn, which compasses point at.
+    world_spawn: [i32; 3],
+    server: ServerRules,
+    dimensions: DimensionRanges,
+    form_dimension_epoch: u64,
+    local: LocalActor,
+    resolved_server_position: ResolvedServerPosition,
+    actor_session_id: u64,
+    committed: CommittedQueues,
 }
 
 impl WorldAuthority {
@@ -230,52 +263,64 @@ impl WorldAuthority {
             terrain: ChunkStore::new(),
             actors,
             combat_evidence: VecDeque::new(),
-            local_mode_follows_default: false,
             combat_revision: 0,
             block_events: block_events::BlockEvents::default(),
             map_images: map_data::MapImages::default(),
             pending_sign_edit: None,
             audio_nondefault_camera_observed: false,
-            network_id_mode,
-            air_block_id,
+            blocks: BlockIdentities {
+                network_id_mode,
+                air_block_id,
+                custom_block_ids: 0..0,
+                custom_block_identities: Arc::default(),
+                block_names: block_identities::BlockNames::new(network_id_mode),
+                id_remap: Arc::default(),
+            },
             runtime_assets,
-            custom_block_ids: 0..0,
-            custom_block_identities: Arc::default(),
-            block_names: block_identities::BlockNames::new(network_id_mode),
-            id_remap: Arc::default(),
             decode_diagnostics: Arc::default(),
-            biome_definitions: Arc::from([]),
-            resolved_biome_tints,
-            biome_tint_stream_id,
-            biome_tint_revision: 0,
+            biomes: BiomeTints {
+                biome_definitions: Arc::from([]),
+                resolved_biome_tints,
+                biome_tint_stream_id,
+                biome_tint_revision: 0,
+            },
             current_dimension: bootstrap.dimension,
             world_spawn: bootstrap.world_spawn_position,
-            server_fog: Arc::from([]),
-            server_policy: ServerPolicy::default(),
-            disabled_mods: BTreeSet::new(),
-            dimension_ranges: std::collections::BTreeMap::new(),
-            frozen_dimension_ranges: BTreeSet::new(),
-            start_game_overworld_range: protocol::MODERN_OVERWORLD_RANGE,
-            dimension_range_skips: 0,
+            server: ServerRules {
+                server_fog: Arc::from([]),
+                server_policy: ServerPolicy::default(),
+                disabled_mods: BTreeSet::new(),
+            },
+            dimensions: DimensionRanges {
+                dimension_ranges: std::collections::BTreeMap::new(),
+                frozen_dimension_ranges: BTreeSet::new(),
+                start_game_overworld_range: protocol::MODERN_OVERWORLD_RANGE,
+                dimension_range_skips: 0,
+            },
             form_dimension_epoch: 0,
-            local_player_runtime_id: bootstrap.local_player_runtime_id,
-            local_player_unique_id: bootstrap.local_player_unique_id,
-            local_actor_position: None,
-            local_actor_aim: [0.0; 2],
-            local_movement_speed: None,
-            local_movement_default: movement_attribute::REGISTERED_MOVEMENT_SPEED,
-            published_local_actor_revision: 0,
+            local: LocalActor {
+                local_mode_follows_default: false,
+                local_player_runtime_id: bootstrap.local_player_runtime_id,
+                local_player_unique_id: bootstrap.local_player_unique_id,
+                local_actor_position: None,
+                local_actor_aim: [0.0; 2],
+                local_movement_speed: None,
+                local_movement_default: movement_attribute::REGISTERED_MOVEMENT_SPEED,
+                published_local_actor_revision: 0,
+                latest_movement_correction_tick: None,
+                local_player_dead: None,
+            },
             resolved_server_position,
-            latest_movement_correction_tick: None,
             actor_session_id,
-            local_player_dead: None,
-            committed_controls: VecDeque::new(),
-            committed_ui: VecDeque::new(),
-            committed_audio: VecDeque::new(),
-            committed_camera: VecDeque::new(),
-            committed_primitive_shapes: VecDeque::new(),
-            committed_item_cooldowns: VecDeque::new(),
-            committed_particles: VecDeque::new(),
+            committed: CommittedQueues {
+                committed_controls: VecDeque::new(),
+                committed_ui: VecDeque::new(),
+                committed_audio: VecDeque::new(),
+                committed_camera: VecDeque::new(),
+                committed_primitive_shapes: VecDeque::new(),
+                committed_item_cooldowns: VecDeque::new(),
+                committed_particles: VecDeque::new(),
+            },
         }
     }
     /// Borrows the committed packed terrain for collision and mesh snapshots.
@@ -284,7 +329,8 @@ impl WorldAuthority {
     }
     /// Applies an actor move before any local-player retention work.
     pub fn apply_player_move(&mut self, sequence: u64, movement: MovePlayerEvent) {
-        if movement.runtime_id == self.local_player_runtime_id && !movement.mode.is_rotation_only()
+        if movement.runtime_id == self.local.local_player_runtime_id
+            && !movement.mode.is_rotation_only()
         {
             self.retain_local_actor_position(sequence, movement.position.map(Some));
         }
@@ -297,12 +343,14 @@ impl WorldAuthority {
     }
     /// Resets authoritative actor state at the committed dimension transition.
     pub fn reset_dimension(&mut self, sequence: u64, dimension: i32) {
-        let previous_mount = self.actors.linked_unique_id(self.local_player_unique_id);
+        let previous_mount = self
+            .actors
+            .linked_unique_id(self.local.local_player_unique_id);
         let _ = self
             .actors
             .reset_dimension(self.actor_session_id, sequence, dimension);
         self.current_dimension = dimension;
-        self.local_actor_position = None;
+        self.local.local_actor_position = None;
         self.form_dimension_epoch = sequence;
         // Its coordinates named a block in the dimension just left.
         self.publish_local_actor_replacement(sequence);

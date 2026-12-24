@@ -155,6 +155,7 @@ fn open_graphics_mode_rows_select_their_own_choice() {
     for choice in 0..2 {
         let action = launcher::menu::MenuAction::SettingsOption(index, choice);
         let row = presentation
+            .menu
             .menu_hit_targets
             .iter()
             .find_map(|(target, bounds)| (*target == action).then_some(*bounds))
@@ -333,7 +334,7 @@ fn video_controls_admit_pointer_and_keyboard_focus() {
     }
 }
 
-/// Both responsive selector forms accept pointer and keyboard/controller focus.
+/// Responsive motion and terrain selectors accept pointer and keyboard/controller focus.
 #[test]
 fn motion_selectors_and_choices_admit_pointer_and_navigation_focus() {
     use launcher::menu::{MenuAction, settings_options::SettingId};
@@ -343,7 +344,11 @@ fn motion_selectors_and_choices_admit_pointer_and_navigation_focus() {
         );
         return;
     };
-    for id in [SettingId::Animations, SettingId::ViewBobbing] {
+    for (tab, id) in [
+        (VideoTab::Camera, SettingId::Animations),
+        (VideoTab::Camera, SettingId::ViewBobbing),
+        (VideoTab::Performance, SettingId::FarTerrain),
+    ] {
         let option = id.definition();
         let index = id.index() as u16;
         let mut view = launcher::menu::MenuView::new(true, "Player".to_owned());
@@ -354,7 +359,7 @@ fn motion_selectors_and_choices_admit_pointer_and_navigation_focus() {
             .find_map(|(name, index)| (*name == "video_forced_index").then_some(*index))
             .unwrap();
         let player = player_state::PlayerState::new(1);
-        view.settings.video_tab = VideoTab::Camera;
+        view.settings.video_tab = tab;
         let runtime = crate::ui_runtime::UiRuntime::new(1);
         let draw = |presentation: &mut super::super::UiPresentationRuntime,
                     view: &launcher::menu::MenuView,
@@ -380,6 +385,7 @@ fn motion_selectors_and_choices_admit_pointer_and_navigation_focus() {
                 view.focused_action = Some(dropdown);
                 draw(&mut presentation, &view, size);
                 let bounds = presentation
+                    .menu
                     .menu_hit_targets
                     .iter()
                     .find_map(|(action, bounds)| (*action == dropdown).then_some(*bounds))
@@ -404,6 +410,7 @@ fn motion_selectors_and_choices_admit_pointer_and_navigation_focus() {
                 view.focused_action = Some(action);
                 draw(&mut presentation, &view, size);
                 let bounds = presentation
+                    .menu
                     .menu_hit_targets
                     .iter()
                     .find_map(|(candidate, bounds)| (*candidate == action).then_some(*bounds))

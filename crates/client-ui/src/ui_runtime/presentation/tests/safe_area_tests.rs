@@ -314,7 +314,7 @@ fn six_pixel_glyph_in_one_pixel_label_still_has_a_layout() {
     let presentation = UiPresentationRuntime::new(font.clone()).unwrap();
     let input = crate::ui_runtime::render_adapter::adapt_ui_draw_list(
         &draw,
-        presentation.textures.clone(),
+        presentation.images.textures.clone(),
         crate::ui_runtime::render_adapter::UiRenderViewport {
             physical_size: [254, 124],
             dpi_scale: ui::DpiScale::new(1.0).unwrap(),

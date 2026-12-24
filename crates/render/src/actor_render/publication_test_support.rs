@@ -109,7 +109,7 @@ pub fn prepare_actor_test_frame(frame: ActorRenderFrame) -> Vec<PreparedActorDra
         .iter()
         .flat_map(|span| {
             let artwork_bound = if span.page == 0 {
-                gpu.bind_group.is_some()
+                gpu.bind_groups(0).is_some()
             } else {
                 gpu.artwork_current
                     && frame

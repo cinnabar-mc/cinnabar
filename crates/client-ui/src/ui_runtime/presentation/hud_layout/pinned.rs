@@ -3,15 +3,13 @@
 
 use assets::HudTextureRole;
 
-use crate::ui_runtime::gameplay_hud::{HeartVariant, HudEffect};
+use crate::ui_runtime::gameplay_hud::{EFFECT_BLINK_TICKS, HeartVariant, HudEffect};
 
 /// Vanilla survival hotbar width in GUI px (start cap + nine slots + end cap).
 pub(super) const HOTBAR_WIDTH: f32 = 182.0;
 /// Fixed height of the bottom-anchored HUD stack in GUI px, measured from the
 /// selected-item label zone top down to the hotbar's bottom edge.
 pub(super) const BOTTOM_STACK_HEIGHT: f32 = 59.0;
-/// Effects blink through their final 10 s (200 ticks).
-pub(super) const EFFECT_BLINK_TICKS: u64 = 200;
 /// Row cap for pathological health maxima: six stacked rows (60 hearts).
 pub(super) const MAX_HEART_ROWS: u16 = 6;
 /// The reference caps mount hearts at 30.

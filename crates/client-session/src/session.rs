@@ -20,7 +20,7 @@ use protocol::{
 use tokio::sync::{mpsc, watch};
 
 use crate::SessionTrace;
-use protocol::{FastTransferAction, InteractionPacketGuard, PhysicsSendIdentity};
+use protocol::{BatchSendError, FastTransferAction, InteractionPacketGuard, PhysicsSendIdentity};
 
 /// Holds a frame's light burst; terrain admission, not this bound, paces chunk ingress.
 pub const WORLD_EVENT_CAPACITY: usize = 256;
@@ -357,8 +357,6 @@ impl PacketSendError {
         matches!(self, Self::Closed(_))
     }
 }
-
-pub use protocol::BatchSendError;
 
 pub struct NetworkHandle<P = ()> {
     session_generation: u64,

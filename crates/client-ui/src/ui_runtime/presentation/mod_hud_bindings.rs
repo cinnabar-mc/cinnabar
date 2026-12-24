@@ -29,7 +29,7 @@ impl UiPresentationRuntime {
         owner: PanelUiOwner,
         bindings: Option<HudBindings>,
     ) -> Result<(), String> {
-        self.mod_hud_bindings.set(owner, bindings)
+        self.hud.mod_hud_bindings.set(owner, bindings)
     }
 }
 

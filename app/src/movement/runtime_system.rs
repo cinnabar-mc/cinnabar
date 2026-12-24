@@ -4,22 +4,22 @@ use crate::acceptance::AcceptanceRun;
 use ::acceptance::AcceptanceRun;
 use web_time::Instant;
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{EulerRot, Res, ResMut, Time, Vec3},
     time::Real,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::PlayerInputMode;
 use semantic_input::Action;
 use {
-    crate::runtime::world::ClientWorld,
     client_presentation::{
         camera::{AutoFly, CameraSettingsAuthority, SpectatorCamera},
         local_player::LocalViewPose,
     },
     client_state::{PlayerRuntime, RuntimeSettings, SemanticInputSnapshot},
+    session_world::ClientWorld,
 };
 
 use client_interaction::movement::{
@@ -79,9 +79,10 @@ pub(crate) fn advance_local_physics(
         return;
     }
     settle_passed_through_vehicle(&mut client_world, &physics);
-    let Some(stream) = client_world.stream.as_ref() else {
+    let Some(session) = client_world.session.as_ref() else {
         return;
     };
+    let stream = &session.stream;
     let semantic = input.snapshot();
     let active = semantic.is_some();
     let input_mode = semantic.map_or(PlayerInputMode::Mouse, |snapshot| {
@@ -98,7 +99,7 @@ pub(crate) fn advance_local_physics(
     let yaw = sim::wrap_degrees(180.0 - bevy_yaw.to_degrees());
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
-        &client_interaction::movement::world_view::GameplayWorldView(stream),
+        stream.authority(),
         interaction
             .item_use
             .as_deref()
@@ -155,12 +156,12 @@ pub(crate) fn advance_local_physics(
             .item_use
             .as_deref()
             .and_then(|item_use| item_use.movement_modifier()),
-        hold: (client_world.dimension_transfer.active() || client_world.respawn.input_held()).then(
-            || gameplay::movement::PhysicsFrameHold {
+        hold: (session.dimension_transfer.active() || session.respawn.input_held()).then(|| {
+            gameplay::movement::PhysicsFrameHold {
                 registry: collisions.registry(stream.network_id_mode()).identity(),
-                withhold_input: client_world.respawn.input_held(),
-            },
-        ),
+                withhold_input: session.respawn.input_held(),
+            }
+        }),
     };
     let spectating = settings
         .spectator
@@ -196,10 +197,10 @@ pub(crate) fn advance_local_physics(
         publish_physics_view(&mut physics, &mut view);
         return;
     }
-    let world = super::collision_world(
+    let world = session_world::colliders::collision_world(
         stream,
         collisions.registry(stream.network_id_mode()),
-        &client_world.movement_colliders,
+        &session.movement_colliders,
     );
     // The client gets the player off a mount it places them beside before the frame's ticks;
     // the server moves riders off any other mount once it has the request.
@@ -285,14 +286,15 @@ pub(super) fn leave_local_mount<'a>(
     collisions: &'a PhysicsCollisionRegistries,
     physics: &LocalPhysicsController,
 ) -> Option<sim::PaletteWorld<'a>> {
-    client_world.stream.as_mut()?.leave_local_mount();
+    client_world.stream_mut()?.leave_local_mount();
     settle_passed_through_vehicle(client_world, physics);
     let client_world: &'a ClientWorld = client_world;
-    let stream = client_world.stream.as_ref()?;
-    Some(super::collision_world(
+    let session = client_world.session.as_ref()?;
+    let stream = &session.stream;
+    Some(session_world::colliders::collision_world(
         stream,
         collisions.registry(stream.network_id_mode()),
-        &client_world.movement_colliders,
+        &session.movement_colliders,
     ))
 }
 
@@ -303,7 +305,7 @@ pub(super) fn settle_passed_through_vehicle(
     client_world: &mut ClientWorld,
     physics: &LocalPhysicsController,
 ) {
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         return;
     };
     let Some((min, max)) = stream.authority().local_passed_through_vehicle_bounds() else {
@@ -322,9 +324,7 @@ pub(super) fn settle_passed_through_vehicle(
 /// Publishes retained physics while the shared presentation source resolves visual overrides.
 fn publish_physics_view(physics: &mut LocalPhysicsController, view: &mut LocalViewPose) {
     if let Some([yaw, pitch]) = physics.take_eased_rotation() {
-        view.set_rotation(crate::runtime::telemetry::bedrock_camera_rotation(
-            yaw, pitch,
-        ));
+        view.set_rotation(session_world::bedrock_camera_rotation(yaw, pitch));
     }
     if let (Some(eye), Some(feet)) = (
         physics.render_eye_position(),
@@ -367,11 +367,11 @@ mod tests {
         assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
         let mut view = super::LocalViewPose::default();
         super::publish_physics_view(&mut physics, &mut view);
-        assert!(view.rotation().abs_diff_eq(
-            crate::runtime::telemetry::bedrock_camera_rotation(30.0, 10.0),
-            0.0001
-        ));
-        let mouse_rotation = crate::runtime::telemetry::bedrock_camera_rotation(35.0, 12.0);
+        assert!(
+            view.rotation()
+                .abs_diff_eq(session_world::bedrock_camera_rotation(30.0, 10.0), 0.0001)
+        );
+        let mouse_rotation = session_world::bedrock_camera_rotation(35.0, 12.0);
         view.set_rotation(mouse_rotation);
         super::publish_physics_view(&mut physics, &mut view);
         assert_eq!(view.rotation(), mouse_rotation);

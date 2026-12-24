@@ -80,8 +80,8 @@ fn assist(world: &mut World) {
         }),
     );
     let mut frame = AimAssistFrame::default();
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_ref().unwrap();
+    let client = world.resource::<session_world::ClientWorld>();
+    let stream = client.stream().unwrap();
     let blocks = sim::PaletteWorld::new(
         stream.collision_store(),
         world

@@ -1,7 +1,7 @@
 use super::*;
 use crate::game_frame::configure_client_frame_schedule;
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::ecs::schedule::{IntoSystemSet, NodeId, ScheduleGraph, Schedules, SystemSet};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use server_experience::{
     manifest::{Offer, Scope},
@@ -12,8 +12,9 @@ use std::collections::BTreeSet;
 use {
     crate::{
         app::configure_client_production_frame_systems,
-        runtime::world::{ClientWorld, drain_committed_ui_before_authority},
+        runtime::world::drain_committed_ui_before_authority,
     },
+    session_world::ClientWorld,
     ui_engine::test_support::fixture_font,
 };
 
@@ -34,6 +35,22 @@ fn server_only_block_availability_expires_without_a_personal_publisher() {
             .resource::<DrawingFrame>()
             .loaded_blocks
             .is_empty()
+    );
+}
+
+/// The production frame must clear the actor limit's exemption once no mod can outline.
+#[test]
+fn actor_outlines_end_when_no_mod_may_draw_them() {
+    use client_presentation::camera::CameraSettingsAuthority;
+    let mut app = join_app(State::Disabled);
+    let mut camera = CameraSettingsAuthority::default();
+    camera.set_outlines_actors(true);
+    app.insert_resource(camera);
+    app.update();
+    assert!(
+        !app.world()
+            .resource::<CameraSettingsAuthority>()
+            .outlines_actors()
     );
 }
 
@@ -99,7 +116,7 @@ fn join_app(state: State) -> App {
         ))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .init_resource::<ClientWorld>()
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
@@ -350,11 +367,8 @@ fn committed_dimension_transition_revokes_live_runtime_in_the_same_frame() {
             UiPresentationRuntime::new(fixture_font()).unwrap(),
         ))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
-        .insert_resource(ClientWorld {
-            stream: Some(stream),
-            ..Default::default()
-        })
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .insert_resource(ClientWorld::with_stream(stream))
+        .init_resource::<session_world::FatalError>()
         .init_resource::<client_presentation::environment::WorldClock>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
@@ -429,7 +443,7 @@ fn unadvertised_experience_preserves_input_and_rendered_menu() {
         .insert_resource(UiPresentationResource(presentation))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .init_resource::<ClientWorld>()
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
@@ -631,4 +645,81 @@ fn changing_a_signed_bundle_set_drops_the_previous_runtime() {
     assert!(service.select_deployment(&grant));
     assert!(service.live.is_none());
     assert!(!service.attempted);
+}
+
+/// Guest code must stop with its session, not when the release thread frees the ended value.
+#[test]
+fn the_next_session_stops_the_runtime_in_place_and_keeps_only_settings() {
+    let grant = Grant {
+        offer: offer(),
+        session: "session".into(),
+        connection: "connection".into(),
+        subclient: 0,
+        wire: server_experience::negotiation::Wire::v1(),
+        expires_unix: u64::MAX,
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let mut service = ExperienceService::new("trust.json".into(), cache.path().into());
+    service.settings = Some(Settings::default());
+    service.generation = 7;
+    service.select_deployment(&grant);
+    service.attempted = true;
+    service.download = Some(
+        server_experience::download::Download::start(grant.clone(), cache.path().into()).unwrap(),
+    );
+    service.live = Some(
+        super::super::live::Live::start(
+            grant,
+            Vec::new(),
+            &mod_host::presentation::Context {
+                connection: 1,
+                epoch: 1,
+                ..Default::default()
+            },
+            0,
+            PathBuf::new().as_path(),
+            PathBuf::new().as_path(),
+        )
+        .unwrap(),
+    );
+    service.hotbar = Some((
+        ui_screens::container_actions::InventoryCellHit::Player(9),
+        vec![KeyCode::Digit3],
+    ));
+
+    let next = service.next_session();
+    assert!(service.live.is_none() && service.download.is_none());
+    assert!(next.live.is_none() && next.download.is_none());
+    assert_eq!(next.settings_path, PathBuf::from("trust.json"));
+    assert_eq!(next.cache_root, cache.path());
+    assert!(next.settings.is_some());
+    assert_eq!(
+        next.generation, 7,
+        "drive must still see the session change"
+    );
+    assert!(next.deployment.is_none() && !next.attempted);
+    assert!(next.hotbar.is_none());
+}
+
+/// The prompt lives in a resource the restart cannot reach, so `drive` must take it down.
+#[test]
+fn a_session_end_takes_down_the_ended_offers_prompt() {
+    let mut app = join_app(State::Offered(offer()));
+    app.update();
+    let surfaces = |app: &App| {
+        app.world()
+            .resource::<UiPresentationResource>()
+            .mod_ui()
+            .has_experience_surfaces()
+    };
+    assert!(surfaces(&app) && consent_owned(&app));
+
+    app.world_mut()
+        .resource_mut::<UiRuntimeResource>()
+        .begin_session(2);
+    drop(session_scope::end_session(app.world_mut()));
+    assert_eq!(app.world().resource::<ExperienceService>().generation, 1);
+    app.update();
+    assert_eq!(app.world().resource::<ExperienceService>().generation, 2);
+    assert!(!surfaces(&app) && !consent_owned(&app));
 }

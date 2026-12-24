@@ -120,8 +120,18 @@ impl WorldStream {
                     .difference(&stored_keys)
                     .copied()
                     .collect::<BTreeSet<_>>();
-                let old_keys = self.resident.column(key).copied().collect::<BTreeSet<_>>();
-                let old_air = self.known_air.column(key).copied().collect::<BTreeSet<_>>();
+                let old_keys = self
+                    .residency
+                    .resident
+                    .column(key)
+                    .copied()
+                    .collect::<BTreeSet<_>>();
+                let old_air = self
+                    .residency
+                    .known_air
+                    .column(key)
+                    .copied()
+                    .collect::<BTreeSet<_>>();
                 // A summary holds only while the section it compared is still the resident one.
                 let light_neutral = if light_neutral.is_empty() {
                     BTreeSet::new()
@@ -148,11 +158,13 @@ impl WorldStream {
                 };
                 self.diagnose_inline_column(&event, &stored_keys);
                 self.reconcile_block_crack_column(key);
-                self.loaded_columns.insert(key);
+                self.residency.loaded_columns.insert(key);
                 self.requests.purge_columns(&BTreeSet::from([key]));
-                self.resident.replace_column(key, new_keys.iter().copied());
+                self.residency
+                    .resident
+                    .replace_column(key, new_keys.iter().copied());
                 for old in &old_air {
-                    self.known_air.remove(old);
+                    self.residency.known_air.remove(old);
                 }
                 for stale in old_keys.difference(&new_keys) {
                     self.set_connectivity(*stale, None);
@@ -440,7 +452,7 @@ impl WorldStream {
         };
         if committed {
             self.diagnose_sub_chunk_commit(key, arrival_source);
-            self.record_sub_chunk_arrival(key, Instant::now());
+            self.record_column_arrival(key.chunk(), Instant::now());
             self.stats.publication_stages.subchunks_committed = self
                 .stats
                 .publication_stages
@@ -507,7 +519,7 @@ impl WorldStream {
                     self.record_normalization_error(NormalizationErrorReason::InvalidChunkRadius);
                     return;
                 }
-                self.chunk_radius = Some(radius.min(MAX_VIEW_RADIUS_CHUNKS));
+                self.retention.chunk_radius = Some(radius.min(MAX_VIEW_RADIUS_CHUNKS));
                 self.reserve_connectivity_for_view();
                 self.reevaluate_chunk_retention();
             }
@@ -556,27 +568,20 @@ impl WorldStream {
             }
             WorldEvent::ChangeDimension(change) => {
                 let sequence = sequence.expect("sequenced dimension changes commit through submit");
-                self.dimension_transfer_priority = None;
+                self.priority.dimension_transfer_priority = None;
                 self.actor_block_syncs = actor_block_sync::ActorBlockSyncs::default();
                 self.replace_block_crack_dimension(sequence);
                 self.clear_block_events();
                 self.evict_all_resident();
                 self.reset_far_terrain_dimension();
                 self.block_entity_visuals.clear();
-                self.biome_records = None;
-                self.authority.reset_dimension(sequence, change.dimension);
-                let resolved = self.authority.resolve_position(sequence, change.position);
-                self.local_player_chunk = None;
+                self.mesh_inputs.biome_records = None;
+                let resolved = self.authority.commit_dimension_change(sequence, change);
+                self.retention.local_player_chunk = None;
                 self.publisher
                     .reset_for_dimension(resolved.position.map(floor_to_i32));
-                self.last_retention_center = None;
-                self.last_retention_radius = None;
-                self.authority
-                    .push_committed_control(CommittedControlEvent::ChangeDimension {
-                        sequence,
-                        change,
-                        resolved,
-                    });
+                self.retention.last_retention_center = None;
+                self.retention.last_retention_radius = None;
             }
             WorldEvent::DimensionChangeAck { .. } => {
                 // Native selects the session's local player by subclient and
@@ -590,22 +595,12 @@ impl WorldStream {
             }
             WorldEvent::Respawn(respawn) => {
                 let sequence = sequence.expect("sequenced respawns commit through submit");
-                let resolved = if respawn.ready_to_spawn() {
-                    self.authority.commit_local_respawn_ready(sequence);
-                    let resolved = self.authority.resolve_position(sequence, respawn.position);
-                    self.local_player_chunk = None;
+                let resolved = self.authority.commit_respawn(sequence, respawn);
+                if respawn.ready_to_spawn() {
+                    self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
                     self.reevaluate_chunk_retention();
-                    resolved
-                } else {
-                    self.authority.resolved_server_position()
-                };
-                self.authority
-                    .push_committed_control(CommittedControlEvent::Respawn {
-                        sequence,
-                        respawn,
-                        resolved,
-                    });
+                }
             }
             WorldEvent::MovePlayer(movement) => {
                 let sequence = sequence.expect("sequenced MovePlayer commits through submit");
@@ -623,7 +618,7 @@ impl WorldStream {
                         .commit_local_player_move(sequence, movement, source_cohort);
                 // Unmarked moves reconcile like corrections against a past tick; only teleports recenter.
                 if movement.mode.is_teleport() {
-                    self.local_player_chunk = None;
+                    self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
                     self.reevaluate_chunk_retention();
                 }
@@ -689,7 +684,7 @@ impl WorldStream {
             #[cfg(feature = "tracy")]
             let _zone = tracing::info_span!("stream.request_column_replace").entered();
             if self.authority.terrain().biome_column_matches(key, &biomes) {
-                self.loaded_columns.remove(&key);
+                self.unload_column(key);
                 self.requests.collision_failures.remove(&key);
                 self.requests.purge_columns(&BTreeSet::from([key]));
             } else {
@@ -700,7 +695,8 @@ impl WorldStream {
         };
         let now = Instant::now();
         for dirty in biome_dirty {
-            if self.resident.contains(&dirty) && self.authority.terrain().sub_chunk(dirty).is_some()
+            if self.residency.resident.contains(&dirty)
+                && self.authority.terrain().sub_chunk(dirty).is_some()
             {
                 self.mark_dirty_exact(dirty, now);
             }

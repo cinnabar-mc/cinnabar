@@ -99,7 +99,8 @@ impl super::ActorStore {
         if self.snapshot_by_unique(vehicle_unique_id).is_none() {
             return Vec::new();
         }
-        self.vehicle_riders
+        self.riding
+            .vehicle_riders
             .get(&vehicle_unique_id)
             .into_iter()
             .flatten()
@@ -124,13 +125,14 @@ impl super::ActorStore {
     /// its actor appears.
     fn add_passenger(&mut self, rider: i64, vehicle: i64) {
         let front = self
+            .riding
             .vehicle_riders
             .get(&vehicle)
             .and_then(|riders| riders.first())
             .map(|front| self.known_player(*front));
         let to_front = self.known_player(rider) == Some(true)
             && front.is_some_and(|front| front != Some(true));
-        let riders = self.vehicle_riders.entry(vehicle).or_default();
+        let riders = self.riding.vehicle_riders.entry(vehicle).or_default();
         if to_front {
             riders.insert(0, rider);
         } else {
@@ -144,22 +146,22 @@ impl super::ActorStore {
     /// linked after it in the same tick boarding again behind it; one linked in an earlier
     /// tick joins as a new passenger. The local player was placed when linked.
     pub(super) fn add_appeared_passenger(&mut self, unique_id: i64) {
-        let Some(&vehicle) = self.rider_to_ridden.get(&unique_id) else {
+        let Some(&vehicle) = self.riding.rider_to_ridden.get(&unique_id) else {
             return;
         };
         if self.local_unique_id == Some(unique_id) {
             return;
         }
-        let Some(riders) = self.vehicle_riders.get_mut(&vehicle) else {
+        let Some(riders) = self.riding.vehicle_riders.get_mut(&vehicle) else {
             return;
         };
-        let replay = match self.tick_links.order.get(&unique_id) {
+        let replay = match self.riding.tick_links.order.get(&unique_id) {
             Some(&arrival) => {
                 // This rider and every rider linked after it this tick, in arrival order.
                 let mut later: Vec<(u64, i64)> = riders
                     .iter()
                     .filter_map(|rider| {
-                        let order = *self.tick_links.order.get(rider)?;
+                        let order = *self.riding.tick_links.order.get(rider)?;
                         (order >= arrival).then_some((order, *rider))
                     })
                     .collect();
@@ -177,14 +179,14 @@ impl super::ActorStore {
     /// Unlinks a rider from its vehicle, keeping both indexes in step.
     pub(super) fn unlink(&mut self, rider: i64) {
         self.forget_left_rider(rider);
-        let Some(vehicle) = self.rider_to_ridden.remove(&rider) else {
+        let Some(vehicle) = self.riding.rider_to_ridden.remove(&rider) else {
             return;
         };
-        self.tick_links.order.remove(&rider);
-        if let Some(riders) = self.vehicle_riders.get_mut(&vehicle) {
+        self.riding.tick_links.order.remove(&rider);
+        if let Some(riders) = self.riding.vehicle_riders.get_mut(&vehicle) {
             riders.retain(|&linked| linked != rider);
             if riders.is_empty() {
-                self.vehicle_riders.remove(&vehicle);
+                self.riding.vehicle_riders.remove(&vehicle);
             }
         }
     }
@@ -199,22 +201,24 @@ impl super::ActorStore {
         match event.link_type {
             ActorLinkType::Unknown(_) => ActorApplyResult::Updated,
             ActorLinkType::Remove => {
-                if self.rider_to_ridden.get(&rider) == Some(&vehicle) {
+                if self.riding.rider_to_ridden.get(&rider) == Some(&vehicle) {
                     self.unlink(rider);
                 }
                 ActorApplyResult::Updated
             }
             ActorLinkType::Rider | ActorLinkType::Passenger => {
-                let previous = self.rider_to_ridden.get(&rider).copied();
-                if previous.is_none() && self.rider_to_ridden.len() >= self.max_actor_links {
+                let previous = self.riding.rider_to_ridden.get(&rider).copied();
+                if previous.is_none()
+                    && self.riding.rider_to_ridden.len() >= self.riding.max_actor_links
+                {
                     return ActorApplyResult::CapacityRejected;
                 }
                 self.forget_left_rider(rider);
                 self.forget_passed_through(Some(rider), None);
                 if previous != Some(vehicle) {
                     self.unlink(rider);
-                    self.rider_to_ridden.insert(rider, vehicle);
-                    self.tick_links.note(rider);
+                    self.riding.rider_to_ridden.insert(rider, vehicle);
+                    self.riding.tick_links.note(rider);
                     self.add_passenger(rider, vehicle);
                 }
                 ActorApplyResult::Updated
@@ -226,18 +230,23 @@ impl super::ActorStore {
     pub(super) fn remove_links_for(&mut self, unique_id: i64) {
         self.forget_passed_through(Some(unique_id), Some(unique_id));
         self.unlink(unique_id);
-        for rider in self.vehicle_riders.remove(&unique_id).unwrap_or_default() {
+        for rider in self
+            .riding
+            .vehicle_riders
+            .remove(&unique_id)
+            .unwrap_or_default()
+        {
             self.forget_left_rider(rider);
-            self.rider_to_ridden.remove(&rider);
-            self.tick_links.order.remove(&rider);
+            self.riding.rider_to_ridden.remove(&rider);
+            self.riding.tick_links.order.remove(&rider);
         }
     }
 
     pub(super) fn clear_links(&mut self) {
-        self.local_vehicle.left_rider = None;
-        self.local_vehicle.passed_through = None;
-        self.rider_to_ridden.clear();
-        self.vehicle_riders.clear();
-        self.tick_links.clear();
+        self.riding.local_vehicle.left_rider = None;
+        self.riding.local_vehicle.passed_through = None;
+        self.riding.rider_to_ridden.clear();
+        self.riding.vehicle_riders.clear();
+        self.riding.tick_links.clear();
     }
 }

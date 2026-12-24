@@ -1,10 +1,10 @@
 //! Model evidence observes only the current committed cohort.
-use crate::runtime::world::ClientWorld;
 use acceptance::model_witness::{ModelWitnessExpectationState, ModelWitnessObservation};
 use bevy::prelude::*;
 use render_scene::{
     ChunkRenderQueue, ModelWitnessEvidence, ModelWitnessRequest, PresentedFrameGate,
 };
+use session_world::ClientWorld;
 /// Captures world identity and lets the plugin drive the renderer's existing witness gate.
 pub(crate) fn drive_model_witness(
     world: Res<ClientWorld>,
@@ -17,8 +17,7 @@ pub(crate) fn drive_model_witness(
     acceptance::model_witness::drive_model_witness(
         ModelWitnessObservation {
             committed_cohort: world
-                .stream
-                .as_ref()
+                .stream()
                 .and_then(chunk_pipeline::WorldStream::committed_view_cohort),
         },
         &queue,

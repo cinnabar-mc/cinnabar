@@ -63,7 +63,12 @@ A hover change never lays out again; scrolling lays out only visible scroll cont
 Layout solves the client's layout-variable rules (sizes and bounds, stack, grid and scroll
 components, clipping, locks, anchored and cursor/drag offsets; `crates/json-ui/tests/layout_parity.rs`).
 Incomplete: touch scroll dynamics infer the 0.05 s velocity-window blend and no host ticks them;
-clip-state events are reported but not dispatched; `size` animations need a host clock.
+clip-state events are reported but not dispatched; outside server forms, the HUD and toasts, and
+for widget-owned controls inside them, `size` animations scale the painted control without moving
+its siblings. The laid-out HUD and toast animations still need a retail comparison and captures.
+Unverified: retail behavior for extreme factory, grid and slider step counts. Items are no longer
+cut at 4,096; one bind stops at the shared node budget, a server form over it is refused,
+and a slider with more steps than the remaining budget draws no step marks.
 Incomplete: the enchanting book model, rune font, the live horse renderer, banner
 pattern previews, the anvil result preview and repair cost; the paper doll's held item is
 a flat quad and it draws no offhand or armor trims. Needs native measurement: the virtual UI scale (engine
@@ -115,7 +120,7 @@ T0 landed (attachable bindings, `.mcbeeqp` carrier). Uncompiled/unmeasured lane 
   reference: a zero-yaw actor in view space, feet one eye height below the camera, with the
   target/body/head rotation queries zeroed; `variable.player_arm_height` is the equip progress
   (its per-tick step and swap height are unresolved in the reference and need measurement).
-  The hand pass has its own fixed FOV and receives view bob, hurt tilt and arm sway.
+  The hand pass has its own fixed FOV and receives view bob, hurt tilt, airborne tilt and arm sway.
   Undrawable items keep the CPU icon viewmodel. Eat/drink/bow-draw
   poses are neutral: `query.main_hand_item_use_duration` now counts using-item flag ticks, but
   `max_duration` has no source (no item-use state; only food durations exist in pack data).
@@ -250,8 +255,8 @@ animated rig remotes use. All three below flow from that.
   presentation-only under `app/src/camera/`; their magnitudes, curves and signs are provisional *(measure)* (MED).
 - Screen overlays (pumpkin blur, spyglass scope, portal, freezing, suffocation, fire, server fade) draw in a dedicated
   pass (`ScreenOverlayRenderPlugin`); pumpkin and spyglass use the vanilla PNGs when found and procedural art
-  otherwise; portal, fire and freezing are procedural, suffocation is a flat tint, and the vignette stays with the
-  HUD renderer (MED).
+  otherwise; portal, fire and freezing are procedural, suffocation is a flat tint, and the HUD's native
+  `vignette_renderer` draws the vignette (MED).
 - Presets, target, attach and detach are applied; orbit presets ignore collision. Not applied: view/entity offsets,
   spline instructions, blindness/darkness/night-vision consumers (`VisionEffects`), first-person hand consumer of
   `FirstPersonHandMotion` (MED).

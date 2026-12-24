@@ -93,8 +93,9 @@ impl UiPresentationRuntime {
             |owner| !matches!(owner, ScoreOwner::None),
         )?;
         let presented = self
+            .hud
             .scoreboard
-            .refresh(runtime.scoreboards(), &self.scoreboard_owner_names)?;
+            .refresh(runtime.scoreboards(), &self.hud.scoreboard_owner_names)?;
         let rows = presented
             .rows
             .iter()
@@ -109,7 +110,7 @@ impl UiPresentationRuntime {
         &mut self,
         names: impl IntoIterator<Item = (i64, Arc<str>)>,
     ) -> bool {
-        self.scoreboard_owner_names.replace(names)
+        self.hud.scoreboard_owner_names.replace(names)
     }
 
     pub fn refresh_scoreboard_owner_names(

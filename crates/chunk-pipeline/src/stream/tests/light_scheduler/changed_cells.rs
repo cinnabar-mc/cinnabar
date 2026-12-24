@@ -48,7 +48,7 @@ fn relight_one(stream: &mut WorldStream, key: SubChunkKey, context: &str) -> boo
 
 /// Whether open sky reaches some but not all of the section.
 fn has_partial_direct_sky(stream: &WorldStream, key: SubChunkKey) -> bool {
-    let direct = &stream.lighting.direct_sky[&key];
+    let direct = stream.lighting.sections.sky(key);
     matches!(direct.mask.as_ref(), DirectSkyMask::Packed(_))
 }
 
@@ -58,7 +58,7 @@ fn set_block(stream: &mut WorldStream, key: SubChunkKey, [x, y, z]: [u8; 3], id:
         key,
         stream.authority.terrain().sub_chunk(key).as_deref(),
         &[BlockUpdate::new(x, y, z, 0, id)],
-        stream.classifier.air_network_id(),
+        stream.mesh_inputs.classifier.air_network_id(),
     )
     .unwrap();
     stream.commit_block_mutations(vec![mutation]);
@@ -75,7 +75,7 @@ fn an_edit_relights_the_whole_section_when_its_light_left_out_a_neighbour() {
             .authority
             .commit_sub_chunk(key, uniform_sub_chunk(3))
             .unwrap();
-        stream.resident.insert(key);
+        stream.residency.resident.insert(key);
     }
     stream.mark_light_changed_sources([edited, source]);
     set_block(&mut stream, source, [0, 7, 7], 1);
@@ -131,7 +131,7 @@ fn changed_cell_relights_match_whole_solves_while_neighbours_change() {
                         .authority
                         .commit_sub_chunk(key, uniform_sub_chunk(2))
                         .unwrap();
-                    stream.resident.insert(key);
+                    stream.residency.resident.insert(key);
                     keys.push(key);
                 }
                 stream.record_known_air(SubChunkKey::new(dimension, x, 3, z));

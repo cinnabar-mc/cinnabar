@@ -966,7 +966,8 @@ fn identical_indirect_commands_are_not_rewritten() {
         first_instance: 0,
     }; 4];
     let mut arena = app.world_mut().resource_mut::<ChunkGpuArena>();
-    let bytes = 4 * INDEXED_INDIRECT_BYTES;
+    let bytes =
+        4 * (INDEXED_INDIRECT_BYTES + crate::chunk::gpu::arena::buffers::INDIRECT_OFFSET_BYTES);
     assert_eq!(
         upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands).unwrap(),
         bytes
@@ -981,6 +982,62 @@ fn identical_indirect_commands_are_not_rewritten() {
         upload_indirect_commands_if_changed(&mut arena, &device, &queue, &changed).unwrap(),
         bytes
     );
+}
+
+/// Uploaded commands leave the builtin first instance zero and name their own offset entries,
+/// which carry the planned base vertex and first instance.
+#[test]
+fn uploaded_indirect_commands_carry_planned_draws_in_their_offsets() {
+    use crate::chunk::gpu_cull::model::resolve_culled_args;
+    use crate::render_test_support::read_buffer;
+
+    let app = noop_gpu_publication_app(
+        ChunkUploadAcknowledgements::default(),
+        ChunkGpuRemovalQueue::default(),
+    );
+    let device = app.world().resource::<RenderDevice>();
+    let queue = app.world().resource::<RenderQueue>();
+    let mut arena = ChunkGpuArena::new(device);
+    let planned = [
+        [6, 3, 0, 28, 70],
+        [6, 1, 0, 0, 0],
+        [6, 9, 0, 4096, 1_000_000],
+    ];
+    let commands: Vec<DrawIndexedIndirectArgs> =
+        planned.iter().map(|&words| bytemuck::cast(words)).collect();
+    let written =
+        upload_indirect_commands_if_changed(&mut arena, device, queue, &commands).unwrap();
+    let args = read_buffer(
+        device,
+        queue,
+        &arena.indirect_buffer,
+        0,
+        planned.len() as u64 * INDEXED_INDIRECT_BYTES,
+    );
+    let offsets = read_buffer(
+        device,
+        queue,
+        &arena.indirect_offset_buffer,
+        0,
+        written - args.len() as u64,
+    );
+    let args: &[[u32; 5]] = bytemuck::cast_slice(&args);
+    let offsets: &[[u32; 2]] = bytemuck::cast_slice(&offsets);
+    assert!(args.iter().all(|args| args[4] == 0));
+    assert_eq!(
+        args.iter()
+            .map(|&args| resolve_culled_args(args, offsets))
+            .collect::<Vec<_>>(),
+        planned
+    );
+    for (&[.., base_vertex, first_instance], entries) in
+        planned.iter().zip(offsets.as_chunks::<4>().0)
+    {
+        assert_eq!(
+            *entries,
+            std::array::from_fn(|corner| [base_vertex + corner as u32, first_instance])
+        );
+    }
 }
 
 /// Growth triggered after an earlier upload in the same frame still migrates and publishes.

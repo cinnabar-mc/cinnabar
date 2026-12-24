@@ -58,12 +58,12 @@ pub(super) fn current_target(
     let origin = context.origin.as_deref()?;
     let ray = origin.outbound_ray()?;
     let world = context.world.as_deref()?;
-    let stream = world.stream.as_ref()?;
+    let stream = world.stream()?;
     let movement = context.movement.as_deref()?;
     let input = context.input.as_deref()?.snapshot()?;
     let player = context.player.as_deref()?;
     if !movement.accepts_block_interactions()
-        || !crate::interaction_authority::ray_is_current(
+        || !session_world::interaction_authority::ray_is_current(
             ray,
             SessionGeneration::new(ui.session_id()),
             stream,
@@ -86,8 +86,8 @@ pub(super) fn current_target(
         ),
         interaction,
     );
-    let selection = client_interaction::mining::hand_interaction_selection(player)?;
-    let observed = crate::interaction_authority::observe_block_ray(
+    let selection = gameplay::mining::hand_interaction_selection(player)?;
+    let observed = session_world::interaction_authority::observe_block_ray(
         origin,
         ui,
         world,
@@ -360,9 +360,10 @@ fn observed_actor(
     partial: f32,
     target: Option<Option<u64>>,
 ) -> ObservedActor {
-    let position = actor
+    let presented = actor
         .interpolated_position(partial)
-        .unwrap_or(actor.position);
+        .unwrap_or(client_world::Presented::new(actor.position));
+    let position = presented.into_inner();
     let name = authority
         .actor_name_tag(actor.unique_id)
         .or_else(|| authority.actor_display_name(actor.unique_id));
@@ -403,7 +404,8 @@ fn observed_actor(
             player: matches!(actor.kind, protocol::ActorKind::Player { .. }),
             position: (position[0], position[1], position[2]),
             boxes: actor
-                .hit_boxes_at(position)
+                .hit_boxes_at(presented)
+                .into_inner()
                 .take(mod_api::MAX_OBSERVED_ACTOR_BOXES)
                 .map(|(min, max)| ActorObservationBounds {
                     min: (min[0], min[1], min[2]),
@@ -509,7 +511,7 @@ impl ModuleObserver {
         let Some(authority) = gameplay
             .world
             .as_ref()
-            .and_then(|world| world.stream.as_ref())
+            .and_then(|world| world.stream())
             .map(|stream| stream.authority())
         else {
             return ModuleObservations::default();

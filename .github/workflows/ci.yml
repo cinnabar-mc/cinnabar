@@ -146,6 +146,7 @@ jobs:
       macos: ${{ steps.affected.outputs.macos }}
       windows: ${{ steps.affected.outputs.windows }}
       names: ${{ steps.affected.outputs.names }}
+      perf: ${{ steps.affected.outputs.perf }}
       tests: ${{ steps.affected.outputs.tests }}
       macos_tests: ${{ steps.affected.outputs.macos_tests }}
       windows_tests: ${{ steps.affected.outputs.windows_tests }}
@@ -159,6 +160,9 @@ jobs:
           components: rustfmt
       - name: Check formatting
         run: cargo fmt --check
+      - name: Test the paired performance script
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest scripts/test_perf_paired.py
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
       - name: Plan affected checks
@@ -230,6 +234,7 @@ jobs:
             cargo clippy -p render --features enhanced --all-targets --locked -- -D warnings
           fi
           if affected cinnabar; then
+            # Packaging ships the client without its default features.
             cargo clippy -p cinnabar --no-default-features --locked -- -D warnings
             cargo clippy -p cinnabar --features enhanced,developer-control,tracy --locked -- -D warnings
             cargo clippy -p cinnabar --features reports --tests --locked -- -D warnings
@@ -281,15 +286,17 @@ jobs:
       && (needs.changes.outputs.full == 'true'
         || (needs.preflight.result == 'success' && needs.preflight.outputs.scope != 'none'))
     runs-on: ${{ matrix.os }}
-    # Cold macOS and Windows builds need time to finish the tests, documentation and lint checks.
-    # Slower Windows runners take about 70 minutes to build and lint, and over 65 to run the tests.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 90 || matrix.os == 'windows-latest' && 180 || 150 }}
+    # Cold macOS builds need time to finish the tests, documentation and lint checks.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 90 || 150 }}
     env:
       TESTS: ${{ needs.changes.outputs.full == 'true' && 'all()' || needs.preflight.outputs.tests }}
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
+        # `windows-build` and `windows-tests` cover Windows.
+        exclude:
+          - os: windows-latest
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@1.99.0
@@ -331,25 +338,36 @@ jobs:
         run: >-
           cargo clippy --workspace --all-targets --locked --message-format json-render-diagnostics
           -- -D warnings >> "$RUNNER_TEMP/cargo-units.jsonl"
-      # Windows archives to workflow artifacts, which keep the test binaries, so it saves before
-      # the tests and a slow or timed-out test run still leaves dev a warm cache.
-      - name: Save Windows Rust build cache
-        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && runner.os == 'Windows' }}
-        continue-on-error: true
-        uses: ./.github/actions/build-cache
-        with:
-          phase: save
-          key: ${{ steps.rust-cache.outputs.key }}
-          bucket: ${{ steps.rust-cache.outputs.bucket }}
-          paths: ${{ steps.rust-cache.outputs.paths }}
-          # A failed build reports only some of its units, so its save keeps them all.
-          cargo-messages: >-
-            ${{ steps.build-tests.outcome == 'success' && steps.lint.outcome == 'success'
-            && format('{0}/cargo-units.jsonl', runner.temp) || '' }}
       - name: Test affected Rust packages
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo nextest run --workspace -E "$TESTS" --locked --no-fail-fast --no-tests=warn
+      # The run above skips these tests because their fixtures are missing. This one builds both Go
+      # programs beside the client, so a missing fixture fails. Report-only until the tests have
+      # passed here; then remove `continue-on-error`.
+      - name: Test the headless client against local servers
+        if: >-
+          ${{ !cancelled() && runner.os == 'Linux' && steps.build-tests.outcome == 'success'
+          && (needs.changes.outputs.full == 'true'
+            || contains(format(' {0} ', needs.preflight.outputs.names), ' cinnabar-headless ')) }}
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        env:
+          CINNABAR_REQUIRE_FIXTURES: "1"
+          CINNABAR_HEADLESS_FIXTURE: 127.0.0.1:19142
+        run: |
+          go build -o target/debug/bedrock-core ./core/cmd/bedrock-core
+          GOWORK=off go -C tools/localserver build -o "$PWD/target/debug/bedrock-local-server" .
+          world=$(mktemp -d)
+          # The server prints `ready`, and stops when this script exits and closes its input.
+          coproc SERVER {
+            target/debug/bedrock-local-server -addr "$CINNABAR_HEADLESS_FIXTURE" -dir "$world" \
+              -game-mode survival -difficulty peaceful
+          }
+          read -r -t 60 line <&"${SERVER[0]}"
+          test "$line" = ready
+          cargo nextest run --workspace -E 'package(=cinnabar-headless) & binary(=loopback)' --locked --no-fail-fast
       - name: Upload Linux test build timings
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         uses: actions/upload-artifact@v7
@@ -375,6 +393,216 @@ jobs:
             ${{ steps.build-tests.outcome == 'success' && steps.lint.outcome == 'success'
             && format('{0}/cargo-units.jsonl', runner.temp) || '' }}
 
+  # Only for runs on every OS. Windows test runs are the slowest, so this job builds the tests once
+  # and `windows-tests` splits them across runners. Pull requests test Windows in `platform`.
+  windows-build:
+    permissions:
+      contents: read
+      actions: write
+    name: Build Rust tests (windows-latest)
+    needs: changes
+    # Pushes are full runs too, but on Linux only.
+    if: needs.changes.outputs.run == 'true' && contains(fromJSON(needs.changes.outputs.os), 'windows-latest')
+    runs-on: windows-latest
+    # Slower runners take about 70 minutes to build and lint, and longer without a cache.
+    timeout-minutes: 150
+    outputs:
+      archived: ${{ steps.upload-tests.outcome == 'success' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: clippy
+      - name: Restore Rust build cache
+        id: rust-cache
+        uses: ./.github/actions/build-cache
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      # Cargo's messages name every unit these builds use, fresh ones included; the save leaves out the rest.
+      - name: Build Rust tests
+        id: build-tests
+        run: >-
+          cargo nextest run --workspace --locked --no-run
+          --cargo-message-format json-render-diagnostics > "$RUNNER_TEMP/cargo-units.jsonl"
+      - name: Archive Rust tests
+        run: cargo nextest archive --workspace --locked --archive-file "$RUNNER_TEMP/rust-tests.tar.zst"
+      - name: Upload Rust tests
+        id: upload-tests
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-tests-windows
+          path: ${{ runner.temp }}/rust-tests.tar.zst
+          # The archive is already compressed.
+          compression-level: 0
+          retention-days: 1
+          # A rerun replaces the archive of the attempt before it.
+          overwrite: true
+          if-no-files-found: error
+      - name: Lint Rust workspace
+        id: lint
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo clippy --workspace --all-targets --locked --message-format json-render-diagnostics
+          -- -D warnings >> "$RUNNER_TEMP/cargo-units.jsonl"
+      # Doc tests write beside tracked sources, which makes the save refuse the build, so they run after it.
+      - name: Save Windows Rust build cache
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        continue-on-error: true
+        uses: ./.github/actions/build-cache
+        with:
+          phase: save
+          key: ${{ steps.rust-cache.outputs.key }}
+          bucket: ${{ steps.rust-cache.outputs.bucket }}
+          paths: ${{ steps.rust-cache.outputs.paths }}
+          # A failed build reports only some of its units, so its save keeps them all.
+          cargo-messages: >-
+            ${{ steps.build-tests.outcome == 'success' && steps.lint.outcome == 'success'
+            && format('{0}/cargo-units.jsonl', runner.temp) || '' }}
+      - name: Test Rust doc examples
+        if: ${{ !cancelled() }}
+        run: cargo test --doc --workspace --locked
+
+  # Runs even when the build job's later lint or doc tests fail, so one failure doesn't hide another.
+  windows-tests:
+    name: Rust tests (windows-latest, ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: windows-build
+    if: ${{ !cancelled() && needs.windows-build.outputs.archived == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      # Some tests build Rust guests and Go programs.
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Restore Go build cache
+        uses: ./.github/actions/build-cache
+        with:
+          language: go
+      # Some of those builds pass `--offline`.
+      - name: Fetch crate sources
+        run: cargo fetch --locked
+      - name: Download Rust tests
+        uses: actions/download-artifact@v8
+        with:
+          name: rust-tests-windows
+          path: ${{ runner.temp }}
+      # Tests embed the absolute paths of the binaries they launch, so the archive must unpack into
+      # the checkout, which every runner keeps at the same path.
+      - name: Test Rust workspace
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: >-
+          cargo nextest run --archive-file "$RUNNER_TEMP/rust-tests.tar.zst" --extract-to .
+          --partition "slice:$SHARD" --no-fail-fast
+
+  # Checks instruction and work-counter budgets of the hot paths a change affects, building only
+  # the budgeted crates in the `perf` profile. Report-only: `ci-ok` leaves it out until every budget
+  # is recorded and two weeks of runs show under 1% false failures. Promoting it means removing
+  # `continue-on-error` and adding the job to `ci-ok`.
+  perf-budgets:
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    name: Performance budgets
+    needs: [changes, preflight]
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && needs.changes.outputs.run == 'true' && needs.changes.outputs.runtime == 'true'
+      && (needs.changes.outputs.full == 'true'
+        || (needs.preflight.result == 'success' && needs.preflight.outputs.perf == 'true'))
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    # Full runs may start without a cache; on main they save the one pull requests restore.
+    timeout-minutes: ${{ needs.changes.outputs.full == 'true' && 90 || 25 }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The merge commit's first parent is the base it is compared against.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Restore Rust build cache
+        id: rust-cache
+        uses: ./.github/actions/build-cache
+        with:
+          lane: perf-ci
+          cargo-outputs: perf
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Install Valgrind and Linux desktop development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes valgrind libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
+      - name: Build the budget runner
+        run: |
+          cargo build -p devtool --locked
+          cp target/debug/devtool "$RUNNER_TEMP/devtool"
+      # The same runner and tools count both sides. Without base counts, only the committed
+      # budgets apply, so a base that fails to build cannot block the change.
+      - name: Measure the merge base
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          git checkout --quiet --detach HEAD^1
+          env -u GITHUB_STEP_SUMMARY "$RUNNER_TEMP/devtool" instruction-budgets \
+            --fail-on never --out "$RUNNER_TEMP/perf-base"
+      # Reads the description now, so a rerun sees a `perf-accepted:` line added after the push.
+      - name: Check performance budgets
+        id: budgets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          git checkout --quiet --detach "$GITHUB_SHA"
+          args=(--out "$RUNNER_TEMP/perf-budgets")
+          if [ -f "$RUNNER_TEMP/perf-base/counts.json" ]; then
+            args+=(--base-counts "$RUNNER_TEMP/perf-base/counts.json")
+          fi
+          if [ -n "$PULL_REQUEST" ]; then
+            gh api "repos/$REPO/pulls/$PULL_REQUEST" --jq '.body // ""' > "$RUNNER_TEMP/description.md"
+            args+=(--accepted-in "$RUNNER_TEMP/description.md")
+          fi
+          "$RUNNER_TEMP/devtool" instruction-budgets "${args[@]}"
+      - name: Upload counts and Callgrind profiles
+        if: ${{ !cancelled() && steps.budgets.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-budgets
+          path: ${{ runner.temp }}/perf-budgets
+          if-no-files-found: warn
+      - name: Save Rust build cache
+        if: ${{ !cancelled() && steps.budgets.outcome != 'skipped' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        continue-on-error: true
+        uses: ./.github/actions/build-cache
+        with:
+          phase: save
+          lane: perf-ci
+          key: ${{ steps.rust-cache.outputs.key }}
+          bucket: ${{ steps.rust-cache.outputs.bucket }}
+          paths: ${{ steps.rust-cache.outputs.paths }}
+
   go:
     permissions:
       contents: read
@@ -396,7 +624,7 @@ jobs:
         shell: bash
     env:
       # Only test steps expose race flags to Go; cache planning uses the shared configuration.
-      RACE_TEST_FLAGS: ${{ github.event_name != 'pull_request' && matrix.os == 'ubuntu-latest' && '-race' || '' }}
+      RACE_TEST_FLAGS: ${{ matrix.os == 'ubuntu-latest' && '-race' || '' }}
       # Fixture preparation and the test helper share isolated guest intermediates.
       EXPERIENCE_GUEST_BUILD_DIR: "{workspace-root}/target/experience-guests/build"
     steps:
@@ -458,7 +686,7 @@ jobs:
           GOWORK: "off"
           GOFLAGS: ${{ env.RACE_TEST_FLAGS }}
         run: |
-          go test ./... -count=1
+          go test -timeout 20m ./... -count=1
           unset GOFLAGS
           go vet ./...
       - name: Test and vet pinned chunk fixture generator
@@ -481,6 +709,19 @@ jobs:
           go test ./... -count=1
           unset GOFLAGS
           go vet ./...
+      # Bug checks only. SA1019 is off because tests still use APIs their dependencies deprecate.
+      - name: Check every Go module with staticcheck
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          GOWORK: "off"
+        run: |
+          GOBIN="$RUNNER_TEMP" go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          status=0
+          while read -r module; do
+            echo "$module"
+            (cd "$(dirname "$module")" && "$RUNNER_TEMP/staticcheck" -checks 'SA*,-SA1019' ./...) || status=1
+          done < <(git ls-files '*go.mod')
+          exit "$status"
 
       # ci-cache.yml saves main's Linux caches, so a run per push need not.
       - name: Save Go build cache
@@ -494,7 +735,9 @@ jobs:
           bucket: ${{ steps.go-cache.outputs.bucket }}
           paths: ${{ steps.go-cache.outputs.paths }}
 
-  # Pull requests only; full runs cover Windows and macOS through rust-tests and go.
+  # Pull requests only; full runs cover Windows and macOS through rust-tests, windows-tests and go.
+  # Windows isn't split here: most of its time is the build, and few of these runs have enough
+  # tests to repay the archive and extra runners.
   platform:
     name: Platform (${{ matrix.os }})
     needs: [changes, preflight]
@@ -627,6 +870,8 @@ jobs:
       - preflight
       - verify
       - rust-tests
+      - windows-build
+      - windows-tests
       - browser
       - go
       - platform

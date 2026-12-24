@@ -7,16 +7,16 @@ use sim::MovementInput;
 impl LocalPhysicsController {
     /// Drops unconsumed mod input when gameplay ownership or its world changes.
     pub fn set_jump_pulse_scope(&mut self, scope: Option<(u64, i32)>) {
-        if scope.is_none() || scope != self.jump_pulse_scope {
-            self.jump_pulse_pending = false;
+        if scope.is_none() || scope != self.jump.jump_pulse_scope {
+            self.jump.jump_pulse_pending = false;
         }
-        self.jump_pulse_scope = scope;
+        self.jump.jump_pulse_scope = scope;
     }
 
     /// Queues one ordinary jump input for the next successful fixed tick.
     pub fn request_jump_pulse(&mut self) {
-        if self.jump_pulse_scope.is_some() && self.is_active() {
-            self.jump_pulse_pending = true;
+        if self.jump.jump_pulse_scope.is_some() && self.is_active() {
+            self.jump.jump_pulse_pending = true;
         }
     }
 
@@ -34,7 +34,7 @@ impl LocalPhysicsController {
     /// Device buttons are kept: a lock only masks the ticks that run under it.
     pub fn revoke_input_requests(&mut self, locks: ClientInputLocks) {
         if locks.blocks(ClientInputLock::Jump) {
-            self.jump_pulse_pending = false;
+            self.jump.jump_pulse_pending = false;
         }
     }
 

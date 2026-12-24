@@ -18,6 +18,13 @@ impl<'a> ActorAnimationVariables<'a> {
             )
         })
     }
+
+    /// The attack profile the owner's last evaluated context used.
+    pub fn combat_visuals(self) -> render_api::CombatVisuals {
+        self.item_context
+            .map_or_else(Default::default, |context| context.combat_visuals)
+    }
+
     /// Borrows completed owner script values and retains its query clocks.
     pub(crate) fn new(
         assets: Option<&'a RuntimeEntityAssets>,

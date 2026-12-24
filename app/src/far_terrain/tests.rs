@@ -1,19 +1,13 @@
 use bevy::prelude::{App, Last};
-use far_terrain::{ColumnSummary, SurfaceCell, config::WORLD_PROBE_COLUMNS};
+use far_terrain::{ColumnSummary, MaterialId, config::WORLD_PROBE_COLUMNS};
 
 use super::*;
 
 const SERVER: &str = "remote:play.example.net:19132";
 
-/// Encodes a uniformly colored, original surface summary at the requested height.
+/// Encodes level ground of one block at the requested height.
 pub(super) fn flat(height: i16) -> EncodedSummary {
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(SurfaceCell {
-        height,
-        rgb: [90, 140, 60],
-        water_depth: 0,
-    });
-    summary.encode()
+    ColumnSummary::flat(height, MaterialId::from_network_hash(1)).encode()
 }
 
 fn join(cache: &mut FarTerrainCache, now: Instant) {
@@ -34,19 +28,16 @@ pub(super) fn far_terrain_app(render_distance: u8) -> App {
     user.video.render_distance_chunks = render_distance;
     user.video.full_detail_distance_chunks = render_api::far_terrain::MIN_FULL_DETAIL_CHUNKS;
     settings.replace_user_settings(user);
-    let world = ClientWorld {
-        level_identity: Some(42),
-        stream: Some(WorldStream::new(protocol::WorldBootstrap {
-            local_player_unique_id: 1,
-            local_player_runtime_id: 1,
-            dimension: 0,
-            player_position: [0.0; 3],
-            world_spawn_position: [0; 3],
-            air_network_id: 0,
-            block_network_ids_are_hashes: false,
-        })),
-        ..ClientWorld::default()
-    };
+    let mut world = ClientWorld::with_stream(WorldStream::new(protocol::WorldBootstrap {
+        local_player_unique_id: 1,
+        local_player_runtime_id: 1,
+        dimension: 0,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    }));
+    world.session_mut().level_identity = Some(42);
     let mut app = App::new();
     app.insert_resource(settings)
         .insert_resource(world)
@@ -55,6 +46,34 @@ pub(super) fn far_terrain_app(render_distance: u8) -> App {
         .init_resource::<FarTerrainScene>()
         .add_systems(bevy::prelude::Update, feed_far_terrain);
     app
+}
+
+/// Default settings start no summaries, IO thread, cache files or tiles; opting in does.
+#[test]
+fn default_off_runs_no_far_terrain_work_until_opted_in() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("far-terrain");
+    let mut app = far_terrain_app(64);
+    app.insert_resource(FarTerrain::new(Some(root.clone())));
+    let set_mode = |app: &mut App, mode| {
+        let mut settings = app.world_mut().resource_mut::<RuntimeSettings>();
+        let mut user = settings.user_settings_update().1.clone();
+        user.video.far_terrain = mode;
+        settings.replace_user_settings(user);
+        app.update();
+    };
+    let running = |app: &App| {
+        let world = app.world().resource::<ClientWorld>();
+        world.stream().unwrap().far_terrain_enabled()
+    };
+    set_mode(&mut app, ui::VideoSettings::default().far_terrain);
+    assert!(!running(&app));
+    assert!(!root.exists(), "Off must not open the disk cache");
+    let scene = app.world().resource::<FarTerrainScene>();
+    assert!(scene.tiles.is_empty() && scene.target.is_none());
+    set_mode(&mut app, render_api::far_terrain::FarTerrainMode::On);
+    assert!(running(&app));
+    assert!(root.exists());
 }
 
 /// A new world rebuilds coverage even when its position, radius and revision coincide.
@@ -73,7 +92,10 @@ fn world_switch_drops_the_previous_visibility_mask() {
         ));
         assert!(far.near.contains(previous));
     }
-    app.world_mut().resource_mut::<ClientWorld>().level_identity = Some(43);
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .session_mut()
+        .level_identity = Some(43);
     app.update();
     assert!(
         !app.world()
@@ -93,12 +115,7 @@ fn a_ready_shader_pack_turns_far_terrain_off_and_meshes_every_column() {
         .insert_resource(ShaderPackStatus::Loading(PathBuf::from("Photon.zip")));
     app.update();
     let stream = |app: &App| {
-        let stream = app
-            .world()
-            .resource::<ClientWorld>()
-            .stream
-            .as_ref()
-            .unwrap();
+        let stream = app.world().resource::<ClientWorld>().stream().unwrap();
         (stream.far_terrain_enabled(), stream.full_detail_radius())
     };
     assert_eq!(
@@ -118,6 +135,124 @@ fn a_ready_shader_pack_turns_far_terrain_off_and_meshes_every_column() {
     assert!(app.world().resource::<FarTerrainScene>().tiles.is_empty());
 }
 
+/// A pack that opts in keeps far terrain running; the setting still decides whether it does.
+#[test]
+fn an_opted_in_shader_pack_keeps_far_terrain() {
+    let mut app = far_terrain_app(64);
+    app.insert_resource(ShaderPackStatus::Ready("Dusk.zip".into()));
+    let running = |app: &mut App| {
+        app.update();
+        let world = app.world().resource::<ClientWorld>();
+        world.stream().unwrap().far_terrain_enabled()
+    };
+    for opted_in in [false, true, false, true] {
+        app.insert_resource(ShaderPackFarTerrain(opted_in));
+        assert_eq!(running(&mut app), opted_in);
+    }
+    let mut settings = app.world_mut().resource_mut::<RuntimeSettings>();
+    let mut user = settings.user_settings_update().1.clone();
+    user.video.far_terrain = render_api::far_terrain::FarTerrainMode::Off;
+    settings.replace_user_settings(user);
+    assert!(!running(&mut app));
+}
+
+/// The published hardware tier sets the far-terrain budget and horizon.
+#[test]
+fn published_hardware_tier_sets_capacity_and_horizon() {
+    for tier in [HardwareTier::Low, HardwareTier::Mid, HardwareTier::High] {
+        let mut app = far_terrain_app(12);
+        app.insert_resource(DeviceTier(tier));
+        app.world_mut()
+            .resource_mut::<ClientWorld>()
+            .stream_mut()
+            .unwrap()
+            .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(12))
+            .unwrap();
+        app.update();
+        let scene = app.world().resource::<FarTerrainScene>();
+        assert_eq!(scene.capacity, FarTerrainCapacity::for_tier(tier));
+        assert_eq!(
+            scene.target.as_ref().unwrap().horizon,
+            far_horizon_chunks(12, tier) as i32
+        );
+    }
+}
+
+/// The horizon follows the device tier past what the server loaded. Neither it nor its fog
+/// changes the radius the server is asked for, and a wider request does not move it.
+#[test]
+fn horizon_is_independent_of_the_requested_chunk_radius() {
+    const GRANTED: i32 = 12;
+    let expected = far_horizon_chunks(GRANTED as u32, HardwareTier::Mid) as i32;
+    assert!(expected > 64);
+    for requested in [GRANTED as u8, 64] {
+        let mut app = far_terrain_app(requested);
+        {
+            let mut world = app.world_mut().resource_mut::<ClientWorld>();
+            let stream = world.stream_mut().unwrap();
+            stream.set_requested_radius(i32::from(requested));
+            stream
+                .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(GRANTED))
+                .unwrap();
+        }
+        app.update();
+        let horizon = |app: &App| {
+            let scene = app.world().resource::<FarTerrainScene>();
+            assert_eq!(
+                scene.capacity,
+                FarTerrainCapacity::for_tier(HardwareTier::Mid)
+            );
+            scene.target.as_ref().unwrap().horizon
+        };
+        assert_eq!(horizon(&app), expected);
+        assert_eq!(
+            app.world().resource::<FarTerrain>().horizon_blocks(),
+            None,
+            "fog stays put until something is drawn past the render distance"
+        );
+        app.world_mut()
+            .resource_mut::<FarTerrain>()
+            .cache
+            .store()
+            .admit(
+                ColumnPos::new(100, 0),
+                &ColumnSummary::decode(&flat(64).bytes).unwrap(),
+            );
+        test_time::eventually("cached terrain is drawn past the render distance", || {
+            app.update();
+            app.world()
+                .resource::<FarTerrain>()
+                .horizon_blocks()
+                .is_some()
+        });
+        assert_eq!(
+            app.world().resource::<FarTerrain>().horizon_blocks(),
+            Some((expected * 16) as f32)
+        );
+        assert_eq!(horizon(&app), expected);
+        let stream = app.world().resource::<ClientWorld>().stream().unwrap();
+        assert_eq!(stream.requested_radius(), Some(i32::from(requested)));
+        assert_eq!(
+            app.world()
+                .resource::<RuntimeSettings>()
+                .user_settings_update()
+                .1
+                .video
+                .render_distance_chunks,
+            requested
+        );
+    }
+}
+
+/// One server's disk cap holds every column out to the farthest horizon.
+#[test]
+fn server_disk_cap_holds_the_farthest_horizon() {
+    use far_terrain::config::{DEFAULT_SERVER_DISK_CAP_BYTES, MAX_HORIZON_CHUNKS};
+    let farthest = summary_budget_bytes(MAX_HORIZON_CHUNKS as i32) as u64;
+    assert!(DEFAULT_SERVER_DISK_CAP_BYTES >= farthest);
+    assert!(DEFAULT_SERVER_DISK_CAP_BYTES < farthest * 2);
+}
+
 /// Distant air follows horizon changes without refining unrelated far tiles.
 #[test]
 fn distant_air_masks_follow_horizon_without_refining_far_ring() {
@@ -126,8 +261,7 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
     let mut app = far_terrain_app(horizon as u8);
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(horizon))
         .unwrap();
@@ -147,8 +281,7 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
     payload.push(0);
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             2,
@@ -163,7 +296,7 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
         .unwrap();
     test_time::eventually("distant air column committed", || {
         let mut world = app.world_mut().resource_mut::<ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream.poll([0.0; 3], 0);
         stream
             .near_drawn_columns()
@@ -182,7 +315,7 @@ fn distant_air_masks_follow_horizon_without_refining_far_ring() {
     app.world_mut()
         .resource_scope(|world, mut far: bevy::prelude::Mut<FarTerrain>| {
             let world = world.resource::<ClientWorld>();
-            let stream = world.stream.as_ref().unwrap();
+            let stream = world.stream().unwrap();
             let centre = stream.far_terrain_centre();
             assert!(far.update_near(stream, centre, near_radius, horizon / 2));
             assert!(
@@ -427,13 +560,8 @@ fn disabling_mid_join_keeps_far_terrain_out_of_the_old_radius() {
     let mut store = SummaryStore::new(usize::MAX);
     for x in -40..40 {
         for z in -40..40 {
-            let mut summary = ColumnSummary::default();
-            summary.cells_mut().fill(SurfaceCell {
-                height: 64,
-                rgb: [90, 140, 60],
-                water_depth: 0,
-            });
-            store.admit(ColumnPos::new(x, z), &summary);
+            let ground = ColumnSummary::flat(64, MaterialId::UNKNOWN);
+            store.admit(ColumnPos::new(x, z), &ground);
         }
     }
     let (centre, full_detail, loaded, horizon) = ([0, 0], 8, 16, 32);

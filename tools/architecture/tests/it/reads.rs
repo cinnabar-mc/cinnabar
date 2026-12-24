@@ -297,7 +297,7 @@ fn policy_selected_identifier_sources_require_architecture_read_declarations() {
     }
 }
 
-/// Changing a plan or evidence document must select the architecture crate that checks it.
+/// Changing a plan, evidence or budgeted document must select the architecture crate that checks it.
 #[test]
 fn policy_selected_documents_require_architecture_read_declarations() {
     let findings = |declared: &str| {
@@ -314,12 +314,18 @@ fn policy_selected_documents_require_architecture_read_declarations() {
             ),
         );
         write(&root.join("tools/architecture/src/lib.rs"), "");
-        for document in ["plan.md", "docs/ledger.md", "docs/a.tsv", "docs/b.tsv"] {
+        for document in [
+            "AGENTS.md",
+            "plan.md",
+            "docs/gates.toml",
+            "docs/a.tsv",
+            "docs/b.tsv",
+        ] {
             write(&root.join(document), "# Document\n");
         }
         write(
             &root.join("policy.toml"),
-            "production_rust_max=1000\nmodule_root_max=300\npowershell_max=800\ntest_max=1200\n[completion_plan]\nroadmap='plan.md'\nledger='docs/ledger.md'\n[material_evidence]\nmatrix='docs/a.tsv'\ninventory='docs/b.tsv'\n[[crates]]\nname='architecture'\npath='tools/architecture'\n",
+            "production_rust_max=1000\nmodule_root_max=300\npowershell_max=800\ntest_max=1200\n[completion_plan]\nroadmap='plan.md'\nledger='docs/gates.toml'\n[material_evidence]\nmatrix='docs/a.tsv'\ninventory='docs/b.tsv'\n[[doc_budgets]]\npath='AGENTS.md'\nmax_bytes=100\n[[crates]]\nname='architecture'\npath='tools/architecture'\n",
         );
         check_repository(root, &root.join("policy.toml"))
             .unwrap()
@@ -327,9 +333,10 @@ fn policy_selected_documents_require_architecture_read_declarations() {
             .filter(|line| line.contains("reads `") || line.contains("declared read"))
             .collect::<Vec<_>>()
     };
-    assert_eq!(findings("'plan.md','docs'"), [""; 0]);
+    assert_eq!(findings("'AGENTS.md','plan.md','docs'"), [""; 0]);
     let missing = findings("");
-    assert_eq!(missing.len(), 4, "{missing:?}");
-    assert!(missing[0].contains("policy.completion_plan reads `docs/ledger.md`"));
-    assert!(missing[2].contains("policy.material_evidence reads `docs/a.tsv`"));
+    assert_eq!(missing.len(), 5, "{missing:?}");
+    assert!(missing[0].contains("policy.completion_plan reads `docs/gates.toml`"));
+    assert!(missing[2].contains("policy.doc_budgets reads `AGENTS.md`"));
+    assert!(missing[3].contains("policy.material_evidence reads `docs/a.tsv`"));
 }

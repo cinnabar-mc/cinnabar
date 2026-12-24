@@ -1,5 +1,5 @@
 //! Draws far-terrain tiles beyond near terrain, after opaque terrain so it only fills what
-//! near terrain left uncovered.
+//! near terrain left uncovered. Its water, ice and glass blend over that in a second pass.
 
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
@@ -12,8 +12,8 @@ use bevy::{
 };
 use render_scene::FarTerrainScene;
 
-mod gpu;
-mod node;
+pub(crate) mod gpu;
+pub(crate) mod node;
 mod ranges;
 
 pub(crate) use gpu::FarTerrainGpu;
@@ -66,12 +66,13 @@ fn install_graph(world: &mut World) {
     }
     let installed = world
         .try_schedule_scope(Core3d, |_, schedule| {
-            let pass = crate::gpu_timing::profiled(node::far_terrain, None, "FarTerrainLabel")
-                .in_set(FarTerrainLabel)
-                .after(crate::scene_target::ScenePass::Opaque)
-                .after(crate::chunk::GpuCullLateLabel)
-                .before(crate::scene_target::ScenePass::Transparent)
-                .in_set(Core3dSystems::MainPass);
+            let pass =
+                crate::gpu_timing::profiled(node::far_terrain::<false>, None, "FarTerrainLabel")
+                    .in_set(FarTerrainLabel)
+                    .after(crate::scene_target::ScenePass::Opaque)
+                    .after(crate::chunk::GpuCullLateLabel)
+                    .before(crate::scene_target::ScenePass::Transparent)
+                    .in_set(Core3dSystems::MainPass);
             #[cfg(feature = "enhanced")]
             let pass = pass.before(crate::enhanced::snapshot::EnhancedSnapshotLabel);
             schedule.add_systems(pass);

@@ -6,6 +6,8 @@ pub mod console;
 pub mod logging;
 pub mod markers;
 pub mod metrics;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod performance_report;
 pub mod rate;
 pub mod secret;
 pub mod session;

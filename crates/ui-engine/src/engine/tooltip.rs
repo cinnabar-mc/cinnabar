@@ -23,7 +23,6 @@ const WIDTH_EXTRA: f32 = 1.0;
 pub const TEXT_OFFSET: f32 = 5.0;
 // Wrapped line pitch is the default font scale × 10.
 pub const TEXT_PITCH: u32 = 10;
-const MAX_TOOLTIP_LINES: u16 = ui::MAX_WRAP_LINES as u16;
 
 /// Current update takes a minimum first-line height, then adds wrap pitch for
 /// each newline. Keep that rule even though the default bitmap metrics choose
@@ -84,8 +83,6 @@ impl Canvas<'_> {
             .map_or(UNWRAPPED_LOGICAL, |width| width as f64 * f64::from(self.px));
         let mut request = self.metrics.request(text, width_64(max_width), self.font);
         request.line_height_64 = TEXT_PITCH * FONT_DESIGN_PIXEL_TEXELS * 64;
-        // Item text can hold more line breaks than layout accepts; ending it there keeps the tooltip.
-        request.wrap.max_lines = Some(MAX_TOOLTIP_LINES);
         let Ok(layout) = self.layouts.layout(request) else {
             return Ok(());
         };

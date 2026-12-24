@@ -129,7 +129,6 @@ pub use compiled::{
     MAX_MATERIALS, MAX_TEXTURE_LAYERS, Material, NO_MASK, TEXTURE_LAYER_MASK,
     material_position_random, positional_material_id,
 };
-pub use effects::{EFFECT_DESCRIPTORS, EffectDescriptor};
 pub use effects::{effect_descriptor, effect_descriptor_by_identifier, effect_registry_version};
 pub use entity::{
     ACTOR_GLINT_TEXTURE_IDENTIFIER, BED_GEOMETRY_IDENTIFIER, CAPE_GEOMETRY_IDENTIFIER,
@@ -191,8 +190,8 @@ pub use font::{
     encode_font_catalog, encode_font_face_bundle, rasterize_outline_font,
 };
 pub use fsb::{DecodedSound, FsbError, MAX_FSB_INPUT_BYTES, MAX_FSB_PCM_BYTES, decode_fsb5};
-pub use glyph_sheet::{CellGlyph, GlyphAtlas, GlyphSheet, SHEET_GRID, SheetGlyph};
-pub use glyph_sheet::{extract_cells, is_private_use_glyph, pack_cells, texel_size_64};
+pub use glyph_sheet::{CellGlyph, FaceAtlas, FacePage, GlyphAtlas, GlyphSheet, SHEET_GRID};
+pub use glyph_sheet::{SheetGlyph, extract_cells, is_private_use_glyph, pack_cells, pack_faces};
 pub use hud::{
     HUD_ICONS_SHEET_SIZE, HudCatalogError, HudTexture, HudTextureRole, MAX_HUD_TEXTURE_BYTES,
     RuntimeHudCatalog, encode_hud_catalog, hud_source_manifest_sha256,
@@ -295,6 +294,7 @@ pub use ui::{
     UiAtlasPage, UiFile, UiNineSlice, UiSidecar, UiTexturePlacement, encode_ui_catalog,
 };
 pub use vanilla_refs::{MAX_VANILLA_REFS_BYTES, VanillaEntityRefs, VanillaGeometryFile};
-pub use {beacon_tints::BeaconTintCatalog, error::AssetError, publication::rename_no_replace};
+pub use {beacon_tints::BeaconTintCatalog, effects::EffectDescriptor, glyph_sheet::texel_size_64};
+pub use {effects::EFFECT_DESCRIPTORS, error::AssetError, session_entities::SessionEntityPack};
 pub use {fog_layers::resolve_fog_layers, fog_transition::FogTransition, ogg::decode_ogg};
-pub use {ogg::decode_sound, server_lang::ServerLangOverlay, session_entities::SessionEntityPack};
+pub use {ogg::decode_sound, publication::rename_no_replace, server_lang::ServerLangOverlay};

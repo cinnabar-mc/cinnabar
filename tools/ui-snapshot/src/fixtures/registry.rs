@@ -874,6 +874,12 @@ pub(super) const STATES: &[State] = &[
         fixture: settings_screens::settings_general_diagnostics_on,
     },
     State {
+        name: "settings-general-performance-report",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: settings_screens::settings_general_performance_report,
+    },
+    State {
         name: "settings-keyboard-physical-label",
         size: KEYBOARD_SIZE,
         gui_scale: GUI_SCALE,

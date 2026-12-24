@@ -1,7 +1,7 @@
-//! Nonblocking GPU timing sums elapsed pass latencies, including overlap and gaps, not active work.
+//! Nonblocking GPU timing measures how long each stage had passes running, not active work.
 //! Metal times whole frames with marker command buffers and owned passes with queries; shared
 //! draws stay absent.
-//! Elsewhere, frames that nothing inspects pass by pass record only the whole-frame span. Marks
+//! Frames that nothing inspects pass by pass record only the whole-frame span. Outside Metal, marks
 //! go straight into the encoder where the device allows it; otherwise each is its own pass, and
 //! two per frame cost far less than two per timed node.
 
@@ -23,6 +23,8 @@ mod metal_tests;
 mod nodes;
 mod overdraw;
 mod pass;
+#[cfg(any(target_os = "windows", test))]
+mod queue_pacing;
 pub(crate) mod readback;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -151,6 +153,8 @@ impl Plugin for GpuTimingPlugin {
         memory::install(render_app);
         #[cfg(target_os = "macos")]
         metal_frame::install(render_app);
+        #[cfg(target_os = "windows")]
+        queue_pacing::install(render_app);
         if overdraw::requested() {
             overdraw::install(render_app);
         }
@@ -437,6 +441,9 @@ struct ReadbackSlot {
     frame: u64,
     /// Render schedule that recorded these queries, retained across asynchronous mapping.
     frame_id: u64,
+    /// Input pacing's number for the frame, when it paces this renderer.
+    #[cfg(any(target_os = "windows", test))]
+    paced_frame: Option<u64>,
     graph_coverage: bool,
 }
 
@@ -459,6 +466,9 @@ pub(crate) struct GpuTimestamps {
     frames: u64,
     /// The last decoded frame's number and final timestamp, for [`RuntimeStage::GpuIdle`].
     previous_end: Option<(u64, u64)>,
+    /// The newest decoded frame that input pacing has not consumed.
+    #[cfg(any(target_os = "windows", test))]
+    settled: Option<queue_pacing::SettledFrame>,
 }
 
 impl GpuTimestamps {
@@ -500,6 +510,8 @@ impl GpuTimestamps {
                 stages: [RuntimeStage::GpuFrame; SLOT_SPANS as usize],
                 frame: 0,
                 frame_id: 0,
+                #[cfg(any(target_os = "windows", test))]
+                paced_frame: None,
                 graph_coverage: false,
             }),
             ring: ReadbackRing::default(),
@@ -522,6 +534,8 @@ impl GpuTimestamps {
             health: health::QueryHealth::requested("pass_queries"),
             frames: 0,
             previous_end: None,
+            #[cfg(any(target_os = "windows", test))]
+            settled: None,
         })
     }
 
@@ -630,6 +644,10 @@ impl GpuTimestamps {
                         frame = frame.with_idle(ticks_to_duration(first - end, self.period_ns));
                     }
                     self.previous_end = bounds.map(|(_, last)| (slot.frame, last));
+                    #[cfg(any(target_os = "windows", test))]
+                    if let (Some(frame), Some((begin, end))) = (slot.paced_frame, bounds) {
+                        self.settled = Some(queue_pacing::SettledFrame { frame, begin, end });
+                    }
                     #[cfg(feature = "tracy")]
                     tracy::record(&frame);
                     let whole_frame = slot.graph_coverage
@@ -652,6 +670,10 @@ impl GpuTimestamps {
         if let Some(claimed) = self.slots.get_mut(slot as usize) {
             claimed.frame = self.frames;
             claimed.frame_id = frame_id;
+            #[cfg(any(target_os = "windows", test))]
+            {
+                claimed.paced_frame = None;
+            }
         }
         self.frames += 1;
         if let Some(health) = &mut self.health {

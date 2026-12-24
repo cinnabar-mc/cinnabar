@@ -25,23 +25,23 @@ impl ServerAtlas {
     /// Drops derived artwork and pending fallback work; declared pack sources stay indexed.
     pub(super) fn reset_fallback_artwork(&mut self) {
         self.frames.clear_loaded();
-        self.extra.get_mut().clear();
-        self.gui_sheet_crops.get_mut().clear();
-        self.gui_sheet_slices = Default::default();
-        self.extra_sidecars.get_mut().clear();
-        self.loading_remote.get_mut().clear();
-        self.untracked_remote.set(false);
-        self.local_reads = Default::default();
+        self.fallbacks.extra.get_mut().clear();
+        self.fallbacks.gui_sheet_crops.get_mut().clear();
+        self.fallbacks.gui_sheet_slices = Default::default();
+        self.fallbacks.extra_sidecars.get_mut().clear();
+        self.downloads.loading.get_mut().clear();
+        self.downloads.untracked.set(false);
+        self.fallbacks.local_reads = Default::default();
         self.decodes = Default::default();
         self.native = Default::default();
         self.outlines = Default::default();
-        self.resident.clear();
-        self.pages.clear();
-        self.images.clear();
-        self.oversized = Default::default();
+        self.residency.resident.clear();
+        self.residency.pages.clear();
+        self.residency.images.clear();
+        self.slots = Default::default();
         self.dirty = true;
-        self.metadata_revision = self.metadata_revision.wrapping_add(1);
-        self.metadata_dirty = true;
+        self.metadata.revision = self.metadata.revision.wrapping_add(1);
+        self.metadata.dirty = true;
         self.revision.bump();
     }
 }

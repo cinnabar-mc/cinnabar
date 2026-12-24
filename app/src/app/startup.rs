@@ -23,6 +23,7 @@ use client_ui::ui_runtime::json_ui_assets::LoadedUiAssets;
 use client_ui::ui_runtime::presentation::PreparedJsonUi;
 use launcher::install_layout::InstallLayout;
 use launcher_host::session_cleanup::ScopedSessionDirectory;
+use pack_runtime::entity_pack::CompileContext;
 use sha2::Digest;
 use sha2::Sha256;
 use std::{
@@ -73,17 +74,19 @@ pub(super) struct CoreCarriers {
     pub(super) assets: LoadedAssets,
     pub(super) actor: Result<RuntimeActorCatalog, AssetStartupError>,
     pub(super) equipment: Option<Arc<RuntimeEquipmentCatalog>>,
-    pub(super) authored_texture_loading:
-        crate::render_mode::authored_textures::AuthoredTextureLoading,
+    pub(super) authored_texture_loading: render_mode::authored_textures::AuthoredTextureLoading,
 }
 
 impl CoreCarriers {
-    /// Installs the world sidecars and base equipment catalog process-wide. Only the run that
-    /// uses these carriers does this, so an unused preload is released in full when dropped.
-    fn publish(&mut self) {
+    /// Installs the world sidecars process-wide and returns what entity compiles resolve against.
+    /// Only the run that uses these carriers does this, so an unused preload is released in full
+    /// when dropped.
+    fn publish(&mut self, vanilla_pack: PathBuf) -> CompileContext {
         crate::asset_bindings::install_world_sidecars(&mut self.assets);
-        if let Some(catalog) = &self.equipment {
-            pack_runtime::entity_pack::set_base_equipment_catalog(Arc::clone(catalog));
+        CompileContext {
+            vanilla_refs: self.assets.vanilla_entity_refs.take().map(Arc::new),
+            vanilla_pack_dir: Some(vanilla_pack),
+            base_equipment: self.equipment.clone(),
         }
     }
 }
@@ -251,11 +254,10 @@ fn load_core(
 
 /// Binds actor and equipment artwork to one admitted entity catalog.
 fn finish_core(assets: LoadedAssets, times: &LoadTimes) -> Result<CoreCarriers, AssetStartupError> {
-    let authored_texture_loading =
-        crate::render_mode::authored_textures::AuthoredTextureLoading::new(
-            Arc::clone(&assets.runtime),
-            assets.material_keys.clone(),
-        );
+    let authored_texture_loading = render_mode::authored_textures::AuthoredTextureLoading::new(
+        Arc::clone(&assets.runtime),
+        assets.material_keys.clone(),
+    );
     let (world, entities) = (assets.selected_path.as_path(), &assets.entities);
     let (actor, equipment) = std::thread::scope(|scope| {
         let equipment = scope.spawn(|| {

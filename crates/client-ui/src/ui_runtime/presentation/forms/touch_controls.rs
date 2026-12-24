@@ -153,8 +153,13 @@ impl UiPresentationRuntime {
         state.enabled && state.mode.interacts_by_touch()
     }
 
-    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) {
+    /// Replaces the held contacts. Whether any was added, lifted or moved.
+    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) -> bool {
+        if self.screens.touch.contacts == contacts {
+            return false;
+        }
         self.screens.touch.contacts = contacts;
+        true
     }
 
     /// The control under a normalized `position` in a `window` of logical pixels: a hotbar slot,
@@ -264,7 +269,7 @@ impl UiPresentationRuntime {
         );
         data.set_global(
             "#touch_debug_overlay_active",
-            Scalar::Bool(self.debug_lines.is_some()),
+            Scalar::Bool(self.debug.debug_lines.is_some()),
         );
         data.set_global(
             "#touch_player_list_active",
@@ -290,15 +295,16 @@ impl UiPresentationRuntime {
         let translate = |key: &str| runtime.translation(key);
         let language = runtime.text_generation();
         let mut paint = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &translate,
             language,
-            now: self.clock.seconds(),
+            // The layout has no animations, so it paints alike until an input changes.
+            now: 0.0,
             nodes,
             next,
             renderers: &mut [],

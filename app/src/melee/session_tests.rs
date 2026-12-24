@@ -1,6 +1,6 @@
 //! The session FIFO must admit attack packets before their associated movement tick.
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use gameplay::melee::{
     ActorHit, Crosshair, MeleeRuntime, PressContext, SwingTracker, resolve_and_send,
@@ -101,7 +101,7 @@ fn standalone_attack_packets_precede_their_tick_player_auth_input() {
 
 #[test]
 fn a_full_queue_rolls_back_the_press_and_the_swing_together() {
-    use client_session::BatchSendError;
+    use protocol::BatchSendError;
     let (network, _open) = NetworkHandle::<PackApplication>::with_command_capacity(1);
     let mut runtime = MeleeRuntime::default();
     let mut swings = SwingTracker::default();

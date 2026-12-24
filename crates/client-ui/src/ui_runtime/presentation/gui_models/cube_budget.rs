@@ -268,12 +268,12 @@ fn opaque_gui_only_pages_can_be_reclaimed_without_dropping_shared_held_artwork()
     })];
     presentation.apply_gui_models(&mut faded);
     assert!(matches!(faded[0].visual(), UiVisual::Mesh(_)));
-    let icons = presentation.icon_catalog.as_deref().unwrap();
+    let icons = presentation.images.icon_catalog.as_deref().unwrap();
     let sheet = &icons.sprites()[icons.block_sheets()[0].sprite as usize];
     let shared_key = atlas::key([sheet.width, sheet.height], &sheet.rgba8);
     let source = presentation.gui_models.sources.textures[&shared_key];
     let required = presentation.gui_models.sources.pages[0].pixels().to_vec();
-    let first = presentation.textures.dynamic_start() + MODEL_PAGE;
+    let first = presentation.images.textures.dynamic_start() + MODEL_PAGE;
     assert!(presentation.gui_models.discard_optional_models(first));
     assert_eq!(presentation.gui_models.sources.pages.len(), 1);
     assert_eq!(presentation.gui_models.sources.pages[0].pixels(), required);
@@ -284,7 +284,7 @@ fn opaque_gui_only_pages_can_be_reclaimed_without_dropping_shared_held_artwork()
     let held = &presentation.gui_models.sources.held["fixture:cube_00001"][&0];
     assert!(!held.is_sprite());
     assert_eq!(
-        held.model(presentation.icon_catalog.as_deref().unwrap())
+        held.model(presentation.images.icon_catalog.as_deref().unwrap())
             .unwrap()
             .source,
         shared
@@ -343,7 +343,7 @@ fn gui_cube_pages_follow_gui_coverage_independently_of_held_sheets() {
             .iter()
             .all(|node| matches!(node.visual(), UiVisual::Mesh(_)))
     );
-    let first = presentation.textures.dynamic_start() + MODEL_PAGE;
+    let first = presentation.images.textures.dynamic_start() + MODEL_PAGE;
     assert!(presentation.gui_models.discard_optional_models(first));
     assert_eq!(presentation.gui_models.sources.pages.len(), 1);
     assert_eq!(presentation.gui_models.sources.pages[0].pixels(), required);
@@ -354,7 +354,13 @@ fn gui_cube_pages_follow_gui_coverage_independently_of_held_sheets() {
             .textures
             .contains_key(&atlas::key(
                 assets::BLOCK_ITEM_SHEET_SIZE,
-                &presentation.icon_catalog.as_deref().unwrap().sprites()[0].rgba8,
+                &presentation
+                    .images
+                    .icon_catalog
+                    .as_deref()
+                    .unwrap()
+                    .sprites()[0]
+                    .rgba8,
             )),
         "reclaimed optional-page textures are no longer addressable"
     );

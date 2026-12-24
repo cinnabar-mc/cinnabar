@@ -8,9 +8,13 @@ CLIENT_MESSAGE_FORMAT ?= human
 # Cargo names the dev profile output directory debug.
 PROFILE_DIR = $(if $(filter dev,$(PROFILE)),debug,$(PROFILE))
 EXE = $(if $(filter Windows_NT,$(OS)),.exe)
-# Reuse compiled dependencies across worktrees when sccache is installed.
-ifneq ($(shell command -v sccache 2>/dev/null),)
-export RUSTC_WRAPPER ?= sccache
+# Use sccache and a fast linker where they work; packages always link with the default linker.
+# `make` passes command-line variables to $(shell) only from 4.4, so hand them over explicitly.
+CINNABAR_LINKER ?= auto
+shell_quote = '$(subst ','\'',$(1))'
+ifneq ($(filter-out help,$(MAKECMDGOALS)),)
+CARGO_ENV := $(shell CARGO_INCREMENTAL=$(call shell_quote,$(CARGO_INCREMENTAL)) CINNABAR_LINKER=$(call shell_quote,$(if $(filter package-%,$(MAKECMDGOALS)),off,$(CINNABAR_LINKER))) sh scripts/cargo-env.sh)
+$(foreach setting,$(CARGO_ENV),$(eval export $(setting)))
 endif
 GO ?= go
 POWERSHELL ?= powershell
@@ -19,13 +23,6 @@ NO_VSYNC ?= 0
 TRACY ?= 0
 CLIENT_FEATURES = $(if $(filter 1,$(TRACY)),--features tracy)
 # Identifies the client build in its session log and supplies runtime acceptance markers.
-# The pre-rename RUST_MCBE_BUILD_COMMIT is still honoured for one release.
-ifdef RUST_MCBE_BUILD_COMMIT
-ifndef CINNABAR_BUILD_COMMIT
-$(warning RUST_MCBE_BUILD_COMMIT is deprecated; set CINNABAR_BUILD_COMMIT instead)
-CINNABAR_BUILD_COMMIT := $(RUST_MCBE_BUILD_COMMIT)
-endif
-endif
 CINNABAR_BUILD_COMMIT ?= $(shell git rev-parse HEAD)
 DIST_PLATFORM ?= $(if $(filter Windows_NT,$(OS)),windows,$(if $(findstring Darwin,$(shell uname -s)),macos,linux))
 DIST_CLIENT ?= target/release/$(if $(filter windows,$(DIST_PLATFORM)),cinnabar.exe,cinnabar)
@@ -86,6 +83,7 @@ help:
 	@echo make jsonui-editor   - Build the static JSON-UI editor site into JSONUI_EDITOR_OUT
 	@echo make figma-plugin    - Build the Figma to JSON-UI plugin into tools/figma-plugin/dist
 	@echo Override optional settings with NO_VSYNC=1
+	@echo Choose the linker with CINNABAR_LINKER=auto, mold, lld or off
 	@echo Set CINNABAR_CLOUDS_PNG to the exact local-only Bedrock 1.26.33.1 clouds.png
 
 registry-foundation-check:

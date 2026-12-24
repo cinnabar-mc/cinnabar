@@ -8,9 +8,8 @@ use diagnostics::rate::LogBudget;
 use render_scene::{AtmosphereFrame, WorldLighting};
 
 use client_presentation::environment::{EnvironmentContext, EnvironmentProfileRoute, WorldClock};
-use {
-    crate::runtime::world::ClientWorld, client_presentation::local_player::LocalPlayerFrameCarrier,
-};
+use client_presentation::local_player::LocalPlayerFrameCarrier;
+use session_world::ClientWorld;
 
 const INTERVAL: Duration = Duration::from_secs(5);
 
@@ -76,7 +75,7 @@ pub(crate) fn log_world_lighting(
     time: Res<Time<Real>>,
     mut state: Local<LightingLogState>,
 ) {
-    let Some(stream) = world.stream.as_ref() else {
+    let Some(stream) = world.stream() else {
         return;
     };
     if !state.due(

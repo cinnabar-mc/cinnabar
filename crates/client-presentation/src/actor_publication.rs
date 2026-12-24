@@ -10,7 +10,7 @@ mod commit;
 mod companions;
 pub(crate) mod fishing_line;
 mod flames;
-mod geometry;
+pub(crate) mod geometry;
 mod ground_effects;
 mod hand_frame;
 mod hand_publication;
@@ -39,7 +39,7 @@ use std::sync::Arc;
 
 use bevy::{
     ecs::system::SystemParam,
-    prelude::{Projection, Res, ResMut, Resource, Time},
+    prelude::{Local, Projection, Res, ResMut, Resource, Time},
     time::Real,
 };
 use chunk_pipeline::WorldStream;
@@ -76,12 +76,26 @@ pub struct ActorFrameInput {
     pub predicted_eye: Option<[f32; 3]>,
     pub predicted_feet: Option<[f32; 3]>,
     pub local_equipment: std::sync::Arc<crate::presentation::equipment::ActorEquipmentInput>,
-    pub swing_progress: Option<actor_animation::LocalSwingProgress>,
+    /// Applied after the actor tick, so readiness poses the hand final preparation draws.
+    /// Supplied only while that hand shows; see [`ActorFramePublication::shows_local_hand`].
+    pub swing_progress: Option<LocalSwingFrame>,
     pub renders_game: bool,
     pub hide_hand: bool,
     pub custom_emote: Option<(cosmetics::emotes::Item, f64)>,
     /// API-authenticated playback already resolved to this session's actor lifetimes.
     pub remote_emotes: Vec<RemoteEmote>,
+}
+
+/// The local swing on the physics clock, with the body motion of its completed ticks.
+#[derive(Clone, Debug)]
+pub struct LocalSwingFrame {
+    pub authority: (
+        simulation_clock::identity::SessionGeneration,
+        simulation_clock::identity::PositionAuthorityGeneration,
+    ),
+    pub progress: actor_animation::LocalSwingProgress,
+    /// Empty unless local physics moves the player.
+    pub motion: Vec<actor_animation::LocalSwingMotionSample>,
 }
 
 impl ActorFrameInput {
@@ -153,6 +167,8 @@ pub struct ActorFramePublication<'w, 's> {
     time: Res<'w, Time<Real>>,
     actor_style: Option<Res<'w, ActorPresentationStyle>>,
     state: ResMut<'w, ActorFrameState>,
+    /// Paces remote pose samples; counts rendered frames, not time.
+    animation_lod: Local<'s, actor_animation::AnimationLod>,
     coverage: Option<Res<'w, render_scene::mod_scene::ActorCoverageRequests>>,
     scene: ResMut<'w, ActorRenderScene>,
     prepared: ResMut<'w, PreparedActorPublication>,
@@ -169,6 +185,19 @@ pub struct ActorFramePublication<'w, 's> {
     flames: Option<ResMut<'w, WorldActorFlames>>,
     cosmetic_emitters: Option<ResMut<'w, CosmeticEmitterPlacements>>,
     ground_effects: Option<ResMut<'w, GroundEffectWearers>>,
+}
+
+impl ActorFramePublication<'_, '_> {
+    /// Whether the camera shows the local player's own first-person hand. A spectating camera is
+    /// only final after the actor tick, so its hand waits for final preparation.
+    pub fn shows_local_hand(&self) -> bool {
+        let view = &self.presentation;
+        crate::camera::hand_first_person(Some(&*view.settings), view.server_camera.as_deref())
+            && view
+                .spectator
+                .as_deref()
+                .is_none_or(|spectator| spectator.target.is_none())
+    }
 }
 
 /// Builds final actor and hand poses after admission, without advancing remote actor ticks.
@@ -244,12 +273,14 @@ pub fn prepare_actor_render_frame(
         stream.map(|stream| stream.resolved_server_position().position),
     );
     let hand_camera_fov = params.presentation.hand_camera_fov();
-    let preparation = params
-        .profiler
-        .as_deref()
-        .map(|profiler| profiler.time(RuntimeStage::ActorPreparation));
+    let profiler = params.profiler.as_deref();
+    let time = |stage| profiler.map(|profiler| profiler.time(stage));
+    let preparation = time(RuntimeStage::ActorPreparation);
     let cull_view = params.presentation.cull_view();
+    let actor_distance = params.presentation.settings.actor_distance();
     let mut new_geometries = Vec::new();
+    // A pack's shadow map draws these bodies too, so a hidden player could still cast into view.
+    let pack_shadows = params.presentation.shader_pack_rendering();
     // The hand and body share controller sampling before local placement.
     let coverage = params
         .coverage
@@ -261,6 +292,8 @@ pub fn prepare_actor_render_frame(
             })
         })
         .map_or(&[][..], |requests| requests.runtime_ids.as_slice());
+    params.animation_lod.frame = params.animation_lod.frame.wrapping_add(1);
+    let sampling = time(RuntimeStage::ActorBodySampling);
     let mut bodies = bodies::sample(
         stream,
         &input,
@@ -269,16 +302,22 @@ pub fn prepare_actor_render_frame(
         bodies::BodyCaches {
             coverage,
             camera_subject,
+            entity_distance: actor_distance,
+            animation_lod: Some(*params.animation_lod),
             poses: &mut state.poses,
             java_poses: &mut state.java_poses,
             native_pose: &mut state.java_hand.native_pose,
             skin_rigs: &mut state.skin_rigs,
             equipment: params.equipment.as_deref_mut(),
+            cape_reach: state.cape_state.reach(client_world.entity_assets),
             scratch: &mut state.body_scratch,
+            profiler,
         },
-        hides_box,
+        |stream, view, low, high| !pack_shadows && hides_box(stream, view, low, high),
         &mut new_geometries,
     );
+    drop(sampling);
+    let placement = time(RuntimeStage::ActorBodyPlacement);
     state.paintings.refresh(
         client_world.entity_assets,
         client_world.pack_entities.as_deref(),
@@ -339,9 +378,13 @@ pub fn prepare_actor_render_frame(
         bodies.remotes,
     );
     if let Some(stream) = stream {
-        state
-            .paintings
-            .append(stream.authority(), step.partial_tick, cull_view, &mut batch);
+        state.paintings.append(
+            stream.authority(),
+            step.partial_tick,
+            cull_view,
+            actor_distance,
+            &mut batch,
+        );
     }
     if let Some(stream) = stream {
         crate::presentation::actors::light_bodies(&mut batch, stream);
@@ -349,6 +392,7 @@ pub fn prepare_actor_render_frame(
     let selected_count = bodies
         .occlusion
         .record_selection(&batch, bodies.local_runtime_id);
+    drop(placement);
     layers::attach(
         &mut batch,
         stream,
@@ -368,9 +412,11 @@ pub fn prepare_actor_render_frame(
         layers::LayerCaches {
             layer_poses: &mut state.layer_poses,
             equipment: params.equipment.as_deref_mut(),
+            remote_equipment: &mut bodies.remote_equipment,
             cape_state: &mut state.cape_state,
             skin_layers: &mut state.skin_layers,
             skin_rigs: &mut state.skin_rigs,
+            profiler,
         },
         artwork,
         client_world.entity_assets,
@@ -382,6 +428,7 @@ pub fn prepare_actor_render_frame(
         ),
         &mut new_geometries,
     );
+    let effects = time(RuntimeStage::ActorEffects);
     if let Some(equipment) = params.equipment.as_deref_mut() {
         equipment.finish_shield_frame();
         new_geometries.extend(equipment.take_pending_geometries());
@@ -402,7 +449,8 @@ pub fn prepare_actor_render_frame(
             remote_emotes: Some(&bodies.remote_emote_poses),
         },
     );
-    layers::apply_style_and_visibility(&mut batch, stream, params.actor_style.as_deref());
+    let needs =
+        layers::apply_style_and_visibility(&mut batch, stream, params.actor_style.as_deref());
     if let Some(wearers) = params.ground_effects.as_deref_mut() {
         wearers.capture(&input, stream, &batch, local_visible);
     }
@@ -411,10 +459,14 @@ pub fn prepare_actor_render_frame(
             .hat_state
             .place_emitters(&batch, step.partial_tick, &mut placements.0);
     }
-    state
-        .body_scratch
-        .recycle(bodies.java_posed, bodies.remote_skin_layers);
-    if let Some(flames) = params.flames.as_deref_mut()
+    state.body_scratch.recycle(
+        bodies.java_posed,
+        bodies.remote_skin_layers,
+        bodies.remote_equipment,
+    );
+    // Flame playback only advances on burning actors, and resets with the stream.
+    if (needs.burning || stream.is_none())
+        && let Some(flames) = params.flames.as_deref_mut()
         && let Ok((camera, _)) = params.presentation.camera.single()
     {
         let (yaw, _, _) = camera.rotation.to_euler(bevy::math::EulerRot::YXZ);
@@ -460,17 +512,23 @@ pub fn prepare_actor_render_frame(
         fishing_line_anchors.push(anchor);
     }
     let carried_blocks = match (stream, bodies.render_frame.as_mut()) {
-        (Some(stream), Some(frame)) => {
+        (Some(stream), Some(frame)) if needs.carried_blocks => {
             carried_blocks::carried_blocks_for(&batch, stream, frame, step.partial_tick)
         }
         _ => Vec::new(),
     };
+    if let Some(frame) = &bodies.render_frame {
+        let work = frame.animation_work();
+        params.animation_lod.crowd = work.crowd();
+        bevy::log::trace!(?work, "actor animation work");
+    }
+    drop(effects);
     drop(preparation);
     register_geometries(
         &mut params.hand_builder.0,
         &mut params.scene,
         new_geometries,
-        params.profiler.as_deref(),
+        profiler,
     );
     let independent_layers = state.hat_state.independent_layers(&batch);
     params.prepared.0 = Some(commit::PendingActorPublication::new(
@@ -519,6 +577,7 @@ pub fn prepare_actor_render_frame(
         ),
         crate::dropped_items::DroppedItemFrame {
             partial_tick: step.partial_tick,
+            entity_distance: params.presentation.settings.feel().entity_distance,
             fishing_line_anchors: &fishing_line_anchors,
             carried_blocks: &carried_blocks,
             prepared_blocks: params

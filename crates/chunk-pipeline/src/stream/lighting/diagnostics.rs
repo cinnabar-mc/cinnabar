@@ -23,7 +23,7 @@ impl WorldStream {
             let previous = self.authority.terrain().sub_chunk(key);
             let sample = |sub_chunk: Option<&SubChunk>, position| {
                 sub_chunk.map_or(LightBlockSample::KnownAir, |sub_chunk| {
-                    sample_resident_light(sub_chunk, position, self.classifier, |id| {
+                    sample_resident_light(sub_chunk, position, self.mesh_inputs.classifier, |id| {
                         let light = self
                             .authority
                             .runtime_assets()
@@ -67,16 +67,16 @@ impl WorldStream {
                 .revisions
                 .dirty(key)
                 .map(|dirty| dirty.revision),
-            self.lighting.block_generations.get(&key),
+            self.lighting.sections.block_generation(key),
             self.lighting
                 .store
                 .light(key)
                 .map(|light| light.generation()),
             self.lighting
-                .direct_sky
-                .get(&key)
+                .sections
+                .direct_sky(key)
                 .map(|direct| direct.light_revision),
-            self.resident.contains(&key),
+            self.residency.resident.contains(&key),
             self.lighting.jobs.pending.contains_key(&key),
         );
     }

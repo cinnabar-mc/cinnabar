@@ -299,15 +299,10 @@ impl ActorRenderScene {
         })
     }
 
-    /// Lets the geometry catalog grow to the budget of vanilla memory tier `memory_tier`,
-    /// within one storage binding of `binding_bytes` and never below the baseline.
+    /// Applies [`ActorRigFrameBuilder::set_geometry_budget`] to the scene's catalog.
     pub fn set_geometry_budget(&mut self, memory_tier: u32, binding_bytes: u64) {
-        let bytes = usize::try_from(binding_bytes)
-            .unwrap_or(usize::MAX)
-            .min(render_model::actor_catalog_budget_bytes(memory_tier))
-            .max(render_model::MAX_ACTOR_CATALOG_VERTEX_BYTES);
         self.rig_builder
-            .set_vertex_budget(bytes / std::mem::size_of::<render_model::ActorRigVertex>());
+            .set_geometry_budget(memory_tier, binding_bytes);
     }
 
     /// Registers or replaces one geometry, such as a generated item mesh.
@@ -326,6 +321,11 @@ impl ActorRenderScene {
         self.rig_builder.insert_geometries(geometries)
     }
 
+    /// Applies [`ActorRigFrameBuilder::replace_geometries`] to the scene's catalog.
+    pub fn replace_geometries(&mut self, geometries: Vec<ActorRigGeometry>) {
+        self.rig_builder.replace_geometries(geometries);
+    }
+
     #[must_use]
     pub fn contains_geometry(&self, id: EntityRigId) -> bool {
         self.rig_builder.contains_geometry(id)
@@ -334,20 +334,6 @@ impl ActorRenderScene {
     /// Borrows the geometry that this scene currently draws, including pack replacements.
     pub fn geometry(&self, id: EntityRigId) -> Option<&ActorRigGeometry> {
         self.rig_builder.geometry(id)
-    }
-
-    pub fn replace_runtime_entity_assets(
-        &mut self,
-        assets: &assets::RuntimeEntityAssets,
-    ) -> Result<(), ActorRigGeometryError> {
-        let replacement = ActorRigFrameBuilder::from_runtime_assets(assets)?;
-        self.rig_builder = replacement;
-        self.frame = ActorRenderFrame {
-            mask_only_runtime_ids: Arc::from([]),
-            artwork: Arc::clone(&self.frame.artwork),
-            ..ActorRenderFrame::default()
-        };
-        Ok(())
     }
 
     /// Registers pack equipment geometries under pack equipment rig ids, replacing the
@@ -590,10 +576,11 @@ impl ActorRenderScene {
         skins: &[SkinRgba8],
         assignments: &std::collections::HashMap<ActorRenderIdentity, ActorArtworkLocation>,
     ) -> &ActorRenderFrame {
-        let skins_are_valid = skins.len() <= MAX_RENDERED_PLAYERS
-            && skins
-                .iter()
-                .all(|skin| render_model::actor_skin_side(skin).is_some());
+        let skins_are_valid =
+            render_model::player_skins_fit(skins.len(), skins.iter().map(|skin| skin.len()).sum())
+                && skins
+                    .iter()
+                    .all(|skin| render_model::actor_skin_side(skin).is_some());
         let skin_layer_count = skins.len();
         if skins_are_valid {
             // Frame-local skin indices become stable slots, so a visible-set change uploads nothing.

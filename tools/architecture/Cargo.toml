@@ -7,6 +7,8 @@ publish = false
 
 [package.metadata.cinnabar]
 reads = [
+    "AGENTS.md",
+    "assets/bedrock-target.json",
     "crates/assets/data/block-registry-v2259.bin",
     "crates/assets/data/vanilla-pack-vocabulary-1.26.70.tsv",
     "crates/protocol/data/item_tags_native.tsv",

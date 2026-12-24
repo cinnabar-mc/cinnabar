@@ -6,14 +6,18 @@ mod block_cracks;
 mod block_entity_visuals;
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod browser_jobs;
+mod dimension_handshake;
 pub mod game_mode_capabilities;
 pub mod ingestion;
 mod item;
 mod local_player_facts;
 pub mod server_position;
+pub mod sub_chunk_requests;
+mod timing;
 pub mod ui_read;
 
 pub use block_cracks::{ActiveBlockCrack, BlockCrackSnapshot, BlockCrackStatus};
+pub use dimension_handshake::DimensionTransfer;
 
 pub use local_player_facts::{LocalPlayerFacts, LocalPlayerStat};
 
@@ -46,6 +50,7 @@ pub use item::{
     UseCooldownCategory, resolve_item_durability, resolve_item_use,
 };
 pub use server_position::{ResolvedServerPosition, SAFE_SERVER_HEIGHT};
+pub use timing::{Observed, Presented};
 
 mod authority;
 pub use authority::{

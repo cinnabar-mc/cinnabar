@@ -1,9 +1,9 @@
 //! What the HUD's native renderers draw each frame: health, armor, hunger,
-//! mount-health and air rows, status effects, the mount jump bar, and the
-//! crosshair, laid out relative to each JSON-UI renderer's control. Heart
+//! mount-health and air rows, status effects, the mount jump bar, the
+//! crosshair and the vignette, laid out relative to each JSON-UI renderer's control. Heart
 //! rows and absorption sprites follow the Bedrock HUD's display rules.
 
-use crate::ui_runtime::gameplay_hud::HeartVariant;
+use crate::ui_runtime::{gameplay_authority::MILLIS_PER_SERVER_TICK, gameplay_hud::HeartVariant};
 use assets::HudTextureRole;
 
 use super::{
@@ -16,7 +16,7 @@ use super::{
 };
 use ui_screens::hud_renderers::{
     Cell, EffectIcon, HEART_COLUMNS, HEART_ROW_PITCH, HeartPaint, HudPaint, HungerPaint,
-    MobEffects, SheetSprite,
+    MobEffects, SheetSprite, vignette,
 };
 
 /// The `textures/ui` path a HUD role was compiled from.
@@ -72,6 +72,18 @@ fn heart_rows(runtime: &UiRuntime) -> Option<HeartRows> {
     })
 }
 
+/// Whether health is low enough to move the hearts by the game tick, whatever the effects.
+pub(in crate::ui_runtime) fn low_hearts_move(runtime: &UiRuntime) -> bool {
+    heart_rows(runtime).is_some_and(|rows| {
+        HeartPaint {
+            current: rows.current,
+            absorption: rows.absorption,
+            ..HeartPaint::default()
+        }
+        .moves()
+    })
+}
+
 /// Capture the frame's native HUD art.
 pub(in super::super) fn capture(
     player_runtime: &player_state::PlayerState,
@@ -84,14 +96,8 @@ pub(in super::super) fn capture(
     use launcher::menu::settings_options::{
         INVERT_CROSSHAIR_OPTION, THIRD_PERSON_CROSSHAIR_OPTION,
     };
-    // Only effects and the survival rows read the tick; without them it draws nothing.
-    let now_tick = if player_runtime.facts.survival_stats_visible()
-        || !runtime.gameplay_hud().effects().is_empty()
-    {
-        runtime.estimated_server_tick_at(clock)
-    } else {
-        None
-    };
+    // Moving hearts read every tick themselves; the rest changes only with the effects.
+    let now_tick = runtime.effects_tick_at(clock);
     let mode_allows_hotbar = player_runtime
         .facts
         .player_game_mode()
@@ -120,6 +126,8 @@ pub(in super::super) fn capture(
         } else {
             ui::UiBlendMode::Alpha
         },
+        // Unsmoothed here; the HUD paint smooths it.
+        vignette: vignette_target(frame, clock, options),
         ..HudPaint::default()
     };
     if !player_runtime.facts.survival_stats_visible() {
@@ -154,6 +162,22 @@ pub(in super::super) fn capture(
     paint
 }
 
+/// The light the vignette settles at, or none while the graphics mode or an unlit world hides it.
+pub(in super::super) fn vignette_target(
+    frame: &HudFrame,
+    clock: &FrameClock,
+    options: &launcher::menu::settings_options::SettingsOptions,
+) -> Option<f32> {
+    use launcher::menu::settings_options::SettingId;
+    frame
+        .ambient_brightness
+        .filter(|_| options.value(SettingId::GraphicsMode) != 0)
+        .map(|brightness| {
+            let asleep = frame.sleep.ticks_asleep(clock, vignette::FULL_SLEEP_TICKS);
+            vignette::target_light(brightness, asleep)
+        })
+}
+
 /// Fill steps of the mount jump bar, one per GUI pixel of its 182-pixel artwork; the charge
 /// fills `floor(charge * 183)` of them.
 const JUMP_BAR_STEPS: f32 = 182.0;
@@ -173,10 +197,7 @@ fn hearts(
     now_tick: Option<u64>,
 ) -> HeartPaint {
     let variant = runtime.gameplay_hud().heart_variant(now_tick);
-    let damage = runtime
-        .session
-        .local_actor_damage
-        .filter(|damage| damage.flash_active());
+    let damage = runtime.flashing_damage();
     let hardcore = runtime.gameplay_hud().hardcore();
     let sprite = |role: HudTextureRole| {
         let mut cell = Cell::icon([0.0; 2], path(role));
@@ -194,7 +215,7 @@ fn hearts(
             HudTextureRole::AbsorptionHeartHalf,
         )
     };
-    HeartPaint {
+    let mut paint = HeartPaint {
         current: rows.current,
         previous: damage.map_or(0, |damage| {
             (damage.previous_health.max(0.0).ceil() as u32).min(rows.maximum)
@@ -202,7 +223,7 @@ fn hearts(
         absorption: rows.absorption,
         health_hearts: rows.health_hearts,
         total: rows.total,
-        tick: now_tick.unwrap_or_else(|| clock.steps_since(0, 50)),
+        tick: 0,
         regenerating: runtime.gameplay_hud().regeneration_active(now_tick),
         sprites: [
             Some(Cell::icon(
@@ -224,7 +245,14 @@ fn hearts(
                 .and_then(|_| heart_role(variant, Some(true), 1))
                 .and_then(sprite),
         ],
+    };
+    // Still hearts leave the tick unread, so it does not end the frame.
+    if paint.moves() {
+        paint.tick = runtime
+            .estimated_server_tick_at(clock)
+            .unwrap_or_else(|| clock.steps_since(0, MILLIS_PER_SERVER_TICK));
     }
+    paint
 }
 
 /// Armor sits one row above the highest heart row, only while armor is worn.
@@ -395,3 +423,5 @@ fn effects(runtime: &UiRuntime, now_tick: Option<u64>) -> MobEffects {
 
 #[cfg(test)]
 mod absorption_tests;
+#[cfg(test)]
+mod tick_tests;

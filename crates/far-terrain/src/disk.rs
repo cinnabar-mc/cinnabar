@@ -5,7 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, PoisonError, RwLock,
         atomic::{AtomicU64, Ordering},
     },
     thread::JoinHandle,
@@ -22,10 +22,10 @@ use admission::{Admission, Envelope};
 mod tests;
 
 use crate::{
-    ColumnPos, ColumnSummary, NamespaceKey, ServerKey, Versioned, WorldKey,
+    ColumnPos, ColumnSummary, NamespaceKey, ServerKey, SurfacePalette, Versioned, WorldKey,
     config::{WORLD_PROBE_EPOCHS, WORLD_PROBE_SIMILARITY},
-    identity::surface_similarity,
-    region::{RegionPos, decode_region, encode_region, region_index},
+    region::{RegionPos, decode_region, encode_region, is_stale_header, region_index},
+    surface_similarity,
 };
 
 /// Per-server and global byte caps for the files under one root.
@@ -107,6 +107,7 @@ pub struct DiskCache {
     rx: Receiver<Envelope<DiskEvent>>,
     thread: Option<JoinHandle<()>>,
     observed_version: Arc<AtomicU64>,
+    palette: Arc<RwLock<SurfacePalette>>,
 }
 
 impl DiskCache {
@@ -126,6 +127,8 @@ impl DiskCache {
         let (events, rx) = bounded(MAX_PENDING_OPERATIONS);
         let observed_version = Arc::new(AtomicU64::new(0));
         let worker_version = Arc::clone(&observed_version);
+        let palette = Arc::<RwLock<SurfacePalette>>::default();
+        let worker_palette = Arc::clone(&palette);
         let thread = std::thread::Builder::new()
             .name("far-terrain-io".into())
             .spawn(move || {
@@ -138,12 +141,16 @@ impl DiskCache {
                     claimed: HashSet::new(),
                     visits: HashMap::new(),
                     observed_version: worker_version,
+                    palette: worker_palette,
                 };
-                for command in commands {
-                    if let Some(event) = worker.run(command.value) {
+                for Envelope { value, mut permit } in commands {
+                    if let Some(event) = worker.run(value) {
+                        if let Some(permit) = &mut permit {
+                            permit.shrink_to(event.retained_bytes());
+                        }
                         let _ = events.send(Envelope {
                             value: event,
-                            permit: command.permit,
+                            permit,
                         });
                     }
                 }
@@ -155,7 +162,13 @@ impl DiskCache {
             rx,
             thread: Some(thread),
             observed_version,
+            palette,
         })
+    }
+
+    /// Compares later probes by how they look in `palette`, not only by their blocks.
+    pub fn set_palette(&self, palette: &SurfacePalette) {
+        *self.palette.write().unwrap_or_else(PoisonError::into_inner) = palette.clone();
     }
 
     /// Stores the given slots in one region, keeping whichever version of each is higher.
@@ -284,6 +297,7 @@ struct Worker {
     /// The epoch each world visit resolved to, so every later write of that visit lands in it.
     visits: HashMap<(WorldKey, u64), u32>,
     observed_version: Arc<AtomicU64>,
+    palette: Arc<RwLock<SurfacePalette>>,
 }
 
 impl Worker {
@@ -531,6 +545,11 @@ impl Worker {
         namespace: NamespaceKey,
         probes: &[(ColumnPos, ColumnSummary)],
     ) -> (usize, usize) {
+        let palette = self
+            .palette
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let mut regions = BTreeMap::<RegionPos, Vec<(u16, Versioned)>>::new();
         let (mut present, mut similar) = (0, 0);
         for (pos, probe) in probes {
@@ -548,7 +567,7 @@ impl Worker {
                 continue;
             };
             present += 1;
-            if surface_similarity(&cached, probe) >= WORLD_PROBE_SIMILARITY {
+            if surface_similarity(&cached, probe, &palette) >= WORLD_PROBE_SIMILARITY {
                 similar += 1;
             }
         }
@@ -610,7 +629,8 @@ impl Worker {
 }
 
 impl FileIndex {
-    /// Lists `root/<server>/<namespace>/<region>` files, oldest modification first.
+    /// Lists `root/<server>/<namespace>/<region>` files, oldest modification first, deleting
+    /// those of an older format, which nothing reads or replaces any more.
     fn scan(root: &Path) -> Self {
         let mut found = Vec::new();
         for server_dir in fs::read_dir(root).into_iter().flatten().flatten() {
@@ -626,6 +646,7 @@ impl FileIndex {
                 .flatten()
                 .flatten()
             {
+                let mut deleted = false;
                 for region in fs::read_dir(namespace.path())
                     .into_iter()
                     .flatten()
@@ -642,8 +663,15 @@ impl FileIndex {
                     if !is_region || !metadata.is_file() {
                         continue;
                     }
+                    if has_stale_header(&path) && remove_cached_file(&path) {
+                        deleted = true;
+                        continue;
+                    }
                     let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
                     found.push((modified, path, server, metadata.len()));
+                }
+                if deleted {
+                    let _ = fs::remove_dir(namespace.path());
                 }
             }
         }
@@ -686,6 +714,16 @@ fn read_region(path: &Path) -> Option<Vec<(u16, Versioned)>> {
         .read_to_end(&mut bytes)
         .ok()?;
     decode_region(&bytes).ok()
+}
+
+/// True when the file can be read and does not start as a current region does.
+fn has_stale_header(path: &Path) -> bool {
+    use std::io::Read;
+    let mut header = [0; 8];
+    fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .is_ok()
+        && is_stale_header(header)
 }
 
 /// Treats an already absent file as removed, retaining every other failure for retry.

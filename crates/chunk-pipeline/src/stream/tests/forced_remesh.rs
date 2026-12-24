@@ -25,7 +25,7 @@ fn forced_remesh_returns_exact_resident_generation_manifest() {
                 protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
             )
             .unwrap();
-        stream.resident.insert(key);
+        stream.residency.resident.insert(key);
     }
     let known_air = SubChunkKey::new(0, 2, -4, 3);
     stream.record_known_air(known_air);
@@ -58,7 +58,7 @@ fn forced_remesh_returns_exact_resident_generation_manifest() {
         "every forced remesh key must receive one unique generation"
     );
     for (key, generation) in manifest.entries.iter().copied() {
-        let dirty = stream.revisions.dirty(key).unwrap();
+        let dirty = stream.mesh.revisions.dirty(key).unwrap();
         assert_eq!(dirty.since, started);
         assert_eq!(dirty.revision, generation);
     }
@@ -98,14 +98,14 @@ fn forced_remesh_of_frozen_published_manifest_skips_unpublished_and_air_keys() {
                 protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
             )
             .unwrap();
-        stream.resident.insert(key);
+        stream.residency.resident.insert(key);
     }
     stream.record_known_air(known_air);
     let frozen = Arc::<[(SubChunkKey, u64)]>::from([(published[0], 40), (published[1], 41)]);
-    stream.applied_mesh_generations.insert(published[0], 40);
-    stream.applied_mesh_generations.insert(published[1], 41);
-    let resident_before = stream.resident.clone();
-    let known_air_before = stream.known_air.clone();
+    stream.mesh.sections.acknowledge(published[0], 40, false);
+    stream.mesh.sections.acknowledge(published[1], 41, false);
+    let resident_before = stream.residency.resident.clone();
+    let known_air_before = stream.residency.known_air.clone();
     let started = Instant::now();
 
     let manifest = stream
@@ -128,6 +128,7 @@ fn forced_remesh_of_frozen_published_manifest_skips_unpublished_and_air_keys() {
     }));
     assert_eq!(
         stream
+            .mesh
             .mesh_jobs
             .pending
             .keys()
@@ -136,8 +137,8 @@ fn forced_remesh_of_frozen_published_manifest_skips_unpublished_and_air_keys() {
         published.into_iter().collect(),
         "unpublished resident and known-air identities must not create no-mesh jobs"
     );
-    assert_eq!(stream.resident, resident_before);
-    assert_eq!(stream.known_air, known_air_before);
+    assert_eq!(stream.residency.resident, resident_before);
+    assert_eq!(stream.residency.known_air, known_air_before);
     assert_eq!(
         stream.forced_remesh_manifest_state(&manifest),
         super::ForcedRemeshManifestState::Pending
@@ -165,8 +166,8 @@ fn published_manifest_remesh_rejects_stale_duplicate_or_nonresident_allocations(
                 protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
             )
             .unwrap();
-        stream.resident.insert(key);
-        stream.applied_mesh_generations.insert(key, 7);
+        stream.residency.resident.insert(key);
+        stream.mesh.sections.acknowledge(key, 7, false);
         (stream, key)
     };
     let now = Instant::now();
@@ -177,7 +178,7 @@ fn published_manifest_remesh_rejects_stale_duplicate_or_nonresident_allocations(
             .remesh_published_manifest(&[(stale_key, 6)], now)
             .is_none()
     );
-    assert!(stale.mesh_jobs.pending.is_empty());
+    assert!(stale.mesh.mesh_jobs.pending.is_empty());
 
     let (mut duplicate, duplicate_key) = new_stream();
     assert!(
@@ -185,16 +186,16 @@ fn published_manifest_remesh_rejects_stale_duplicate_or_nonresident_allocations(
             .remesh_published_manifest(&[(duplicate_key, 7), (duplicate_key, 7)], now)
             .is_none()
     );
-    assert!(duplicate.mesh_jobs.pending.is_empty());
+    assert!(duplicate.mesh.mesh_jobs.pending.is_empty());
 
     let (mut nonresident, nonresident_key) = new_stream();
-    nonresident.resident.remove(&nonresident_key);
+    nonresident.residency.resident.remove(&nonresident_key);
     assert!(
         nonresident
             .remesh_published_manifest(&[(nonresident_key, 7)], now)
             .is_none()
     );
-    assert!(nonresident.mesh_jobs.pending.is_empty());
+    assert!(nonresident.mesh.mesh_jobs.pending.is_empty());
 
     let (mut known_air, known_air_key) = new_stream();
     known_air.record_known_air(known_air_key);
@@ -204,7 +205,7 @@ fn published_manifest_remesh_rejects_stale_duplicate_or_nonresident_allocations(
             .is_none(),
         "a key that became known air must not create a forced removal job"
     );
-    assert!(known_air.mesh_jobs.pending.is_empty());
+    assert!(known_air.mesh.mesh_jobs.pending.is_empty());
 }
 
 #[test]
@@ -237,7 +238,7 @@ fn eviction_or_superseding_revision_cannot_complete_forced_manifest() {
     let superseded_manifest = superseded.remesh_all_resident(started);
     let superseded_at = started + Duration::from_millis(1);
     superseded.mark_dirty_exact(superseded_key, superseded_at);
-    let replacement = superseded.revisions.dirty(superseded_key).unwrap();
+    let replacement = superseded.mesh.revisions.dirty(superseded_key).unwrap();
     superseded.acknowledge_mesh_upload(
         superseded_key,
         replacement.revision,
@@ -278,7 +279,7 @@ fn resource_remesh_in_parallel_matches_a_serial_rebuild() {
                 )
                 .unwrap();
         }
-        stream.resident.insert(*key);
+        stream.residency.resident.insert(*key);
     }
     stream.mark_light_changed_sources(keys.iter().copied());
     light_scheduler::settle_light(&mut stream, [0.0; 3]);

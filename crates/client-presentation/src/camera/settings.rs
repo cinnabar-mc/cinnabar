@@ -39,6 +39,7 @@ pub struct CameraSettingsAuthority {
     scripted_view: bool,
     view_scale: [f32; 2],
     view_tilt: Option<ViewTilt>,
+    outlines_actors: bool, // A mod may currently outline drawn actors.
 }
 
 /// A packet mod's detached camera pose, presented instead of the body's camera.
@@ -100,10 +101,15 @@ pub struct CameraFeelSettings {
     pub damage_bob: f32,
     /// Java Edition 1.7 player animations, hand motion and view bob.
     pub java_animations: bool,
+    /// Attack swing, hurt, glint and view-bob rules.
+    pub combat_visuals: render_api::CombatVisuals,
     /// Whether server-pack custom held-item models are drawn.
     pub show_custom_item_models: bool,
     /// Whether other players' catalog cosmetics and their effects are drawn.
     pub show_other_player_cosmetics: bool,
+    /// The player's chosen distance for everything but players. Actors use
+    /// [`CameraSettingsAuthority::actor_distance`] instead.
+    pub entity_distance: render_api::EntityDistance,
     pub touch_look_sensitivity: f32,
 }
 
@@ -125,8 +131,10 @@ impl CameraFeelSettings {
             camera_shake: settings.video.camera_shake,
             damage_bob: unit(settings.video.damage_bob),
             java_animations: settings.video.java_animations,
+            combat_visuals: settings.video.combat_visuals,
             show_custom_item_models: settings.video.show_custom_item_models,
             show_other_player_cosmetics: settings.video.show_other_player_cosmetics,
+            entity_distance: settings.video.entity_distance,
             touch_look_sensitivity: settings.controls.touch_look_sensitivity,
         }
     }
@@ -156,6 +164,19 @@ impl Default for CameraSettingsAuthority {
             scripted_view: false,
             view_scale: [1.0, 1.0],
             view_tilt: None,
+            outlines_actors: false,
+        }
+    }
+}
+
+impl session_scope::SessionScoped for CameraSettingsAuthority {
+    /// Preferences and local overrides stay; what the server or its client parts decided ends.
+    fn next_session(&mut self) -> Self {
+        Self {
+            freelook_denied: false,
+            death_rotation: None,
+            outlines_actors: false,
+            ..*self
         }
     }
 }
@@ -410,6 +431,29 @@ impl CameraSettingsAuthority {
         &self.feel
     }
 
+    /// Records whether any mod may outline actors, which keeps [`Self::actor_distance`] full.
+    pub const fn set_outlines_actors(&mut self, active: bool) {
+        self.outlines_actors = active;
+    }
+
+    /// Whether any mod may currently outline actors.
+    #[must_use]
+    pub const fn outlines_actors(&self) -> bool {
+        self.outlines_actors
+    }
+
+    /// How far non-player actors, paintings and effects drawn from them animate and draw.
+    /// Mods can only outline actors that are drawn, so this is full while any mod may do so.
+    /// Dropped items cannot be outlined and keep the player's choice in [`Self::feel`].
+    #[must_use]
+    pub const fn actor_distance(&self) -> render_api::EntityDistance {
+        if self.outlines_actors {
+            render_api::EntityDistance::FULL
+        } else {
+            self.feel.entity_distance
+        }
+    }
+
     #[must_use]
     /// Vanilla's mouse game sensitivity as left by every accepted sensitivity change.
     pub const fn game_sensitivity(&self) -> f32 {
@@ -502,6 +546,60 @@ mod tests {
         let mut camera = CameraSettingsAuthority::default();
         camera.replace(1, &settings).unwrap();
         assert!(!camera.feel().show_custom_item_models);
+    }
+
+    #[test]
+    fn camera_authority_publishes_the_entity_distance() {
+        let mut settings = UserSettings::default();
+        let mut camera = CameraSettingsAuthority::default();
+        assert!(camera.feel().entity_distance.is_full());
+        settings.video.entity_distance = render_api::EntityDistance::from_percent(50);
+        camera.replace(1, &settings).unwrap();
+        assert_eq!(
+            camera.feel().entity_distance,
+            settings.video.entity_distance
+        );
+        assert_eq!(camera.actor_distance(), settings.video.entity_distance);
+    }
+
+    /// Outlines lift the actor limit only while a mod may draw them, keeping the player's choice.
+    #[test]
+    fn mod_outlines_keep_actors_at_the_full_distance() {
+        let mut settings = UserSettings::default();
+        settings.video.entity_distance = render_api::EntityDistance::from_percent(50);
+        let mut camera = CameraSettingsAuthority::default();
+        camera.set_outlines_actors(true);
+        camera.replace(1, &settings).unwrap();
+        assert!(camera.actor_distance().is_full());
+        assert_eq!(
+            camera.feel().entity_distance,
+            settings.video.entity_distance
+        );
+        camera.set_outlines_actors(false);
+        assert_eq!(camera.actor_distance(), settings.video.entity_distance);
+    }
+
+    /// The server's restrictions end with its session; the player's settings do not.
+    #[test]
+    fn the_next_session_keeps_preferences_but_not_server_facts() {
+        use session_scope::SessionScoped;
+        let mut settings = UserSettings::default();
+        settings.video.entity_distance = render_api::EntityDistance::from_percent(50);
+        let mut camera = CameraSettingsAuthority::default();
+        camera.replace(3, &settings).unwrap();
+        camera.cycle_perspective();
+        let perspective = camera.player_perspective();
+        camera.set_freelook_denied(true);
+        camera.set_death_view(Some(Quat::IDENTITY));
+        camera.set_outlines_actors(true);
+
+        let next = camera.next_session();
+        assert!(!next.freelook_denied());
+        assert!(!next.death_view());
+        assert!(!next.outlines_actors());
+        assert_eq!(next.generation(), 3);
+        assert_eq!(next.player_perspective(), perspective);
+        assert_eq!(next.feel(), camera.feel());
     }
 
     #[test]

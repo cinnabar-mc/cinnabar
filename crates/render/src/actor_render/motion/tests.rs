@@ -110,6 +110,7 @@ fn production_motion_fragment_fits_fifteen_variable_device_interface_limits() {
     let layouts: Vec<_> = [
         actor_bind_group_layout(),
         crate::lighting::layout(),
+        actor_artwork_layout(),
         layout(),
     ]
     .into_iter()

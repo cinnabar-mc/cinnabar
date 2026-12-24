@@ -164,9 +164,9 @@ impl PositionEase {
 impl LocalPhysicsController {
     /// Discards an ease and its retained steps when a teleport supersedes them.
     pub(in crate::movement) fn discard_server_movement_lerp(&mut self) {
-        self.movement_lerp = None;
-        self.eased_rotation = None;
-        for frame in &mut self.controller_history {
+        self.easing.movement_lerp = None;
+        self.easing.eased_rotation = None;
+        for frame in &mut self.retained.controller_history {
             frame.movement_lerp = None;
         }
     }
@@ -174,7 +174,7 @@ impl LocalPhysicsController {
     /// Sets the filtered rotation target without turning the view at packet arrival.
     pub fn set_server_movement_lerp_rotation(&mut self, rotation: [f32; 2]) {
         if rotation.into_iter().all(f32::is_finite)
-            && let Some(lerp) = self.movement_lerp.as_mut()
+            && let Some(lerp) = self.easing.movement_lerp.as_mut()
         {
             if let Some(queued) = &mut lerp.queued {
                 queued.rotation = Some(rotation);
@@ -188,7 +188,7 @@ impl LocalPhysicsController {
 
     /// Takes the last successfully eased physical aim for publication to the view.
     pub fn take_eased_rotation(&mut self) -> Option<[f32; 2]> {
-        self.eased_rotation.take()
+        self.easing.eased_rotation.take()
     }
 
     /// Starts easing toward a server move instead of rewinding or snapping, adopting the
@@ -227,7 +227,7 @@ impl LocalPhysicsController {
                 .unwrap_or(u32::MAX)
                 .max(client_world::ACTOR_INTERPOLATION_TICKS),
         };
-        match &mut self.movement_lerp {
+        match &mut self.easing.movement_lerp {
             Some(active)
                 if active.must_complete
                     && active.position.remaining > 0

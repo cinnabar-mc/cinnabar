@@ -8,7 +8,7 @@ fn external_account_actions_never_start_native_helpers() {
     menu.activate(MenuAction::StartSignIn);
     assert_eq!(menu.take_account_intent(), Some(AccountIntent::SignIn));
     assert_eq!(menu.current_auth().as_ref(), &AuthState::Checking);
-    assert!(menu.auth_process.is_none());
+    assert!(menu.account.auth_process.is_none());
     menu.sync_external_account(
         AuthState::AwaitingCode {
             uri: "https://example.invalid".into(),
@@ -38,7 +38,7 @@ fn external_account_actions_never_start_native_helpers() {
     );
     menu.activate(MenuAction::SignOut);
     assert_eq!(menu.take_account_intent(), Some(AccountIntent::SignOut));
-    assert!(menu.accounts.operation.is_none());
+    assert!(menu.account.accounts.operation.is_none());
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn external_preferences_emit_only_edits_and_surface_storage_failures() {
     let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
     menu.use_external_services(vec![], 0);
     assert!(menu.take_external_preferences().is_none());
-    menu.servers.push(SavedServer {
+    menu.catalog.servers.push(SavedServer {
         name: "Fixture".into(),
         address: "example.invalid".into(),
         favorite: false,
@@ -79,11 +79,11 @@ fn external_preferences_emit_only_edits_and_surface_storage_failures() {
     assert_eq!(servers.len(), 1);
     assert_eq!(offset, 0);
     assert!(menu.take_external_preferences().is_none());
-    menu.gui_scale_offset = -1;
+    menu.display.gui_scale_offset = -1;
     assert_eq!(menu.take_external_preferences().unwrap().1, -1);
     assert!(menu.take_external_preferences().is_none());
     for screen in [MenuScreen::Home, MenuScreen::Settings, MenuScreen::Servers] {
-        menu.screen = screen;
+        menu.nav.screen = screen;
         let message = "Browser preferences could not be saved.";
         menu.show_notice(message);
         let view = menu.view();
@@ -122,13 +122,13 @@ fn external_retry_survives_transport_loss_but_not_an_account_change() {
         MenuProfile::default(),
         None,
     );
-    assert!(menu.retry_target.is_some());
+    assert!(menu.play.retry_target.is_some());
     menu.sync_external_account(AuthState::Authenticated, profile, None);
-    assert!(menu.retry_target.is_some());
+    assert!(menu.play.retry_target.is_some());
     menu.activate(MenuAction::SignOut);
-    assert!(menu.retry_target.is_some());
+    assert!(menu.play.retry_target.is_some());
     menu.sync_external_account(AuthState::SignedOut, MenuProfile::default(), None);
-    assert!(menu.retry_target.is_none());
+    assert!(menu.play.retry_target.is_none());
 }
 
 #[test]

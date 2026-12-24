@@ -27,7 +27,7 @@ pub(super) fn from_facing(pitch: f32, yaw: f32) -> [f32; 2] {
 impl MovementTicker {
     /// Sets the interaction model the touch control mode reports while input is touch.
     pub fn set_touch_control_mode(&mut self, mode: semantic_input::TouchControlMode) {
-        self.touch_interaction_model = match mode {
+        self.staged.touch_interaction_model = match mode {
             semantic_input::TouchControlMode::Touch => protocol::PlayerInteractionModel::Touch,
             semantic_input::TouchControlMode::Crosshair => {
                 protocol::PlayerInteractionModel::Crosshair
@@ -43,7 +43,7 @@ impl MovementTicker {
         input_mode: protocol::PlayerInputMode,
     ) -> protocol::PlayerInteractionModel {
         if input_mode == protocol::PlayerInputMode::Touch {
-            self.touch_interaction_model
+            self.staged.touch_interaction_model
         } else {
             protocol::PlayerInteractionModel::Crosshair
         }
@@ -68,6 +68,7 @@ impl MovementTicker {
             None => None,
         };
         let Some(sample) = self
+            .queues
             .outbox
             .iter_mut()
             .find(|sample| sample.snapshot.tick == tick)
@@ -100,6 +101,7 @@ mod tests {
             ticker.enqueue_completed_physics(sample).unwrap();
         }
         let models: Vec<_> = ticker
+            .queues
             .outbox
             .iter()
             .map(|sample| sample.snapshot.interaction_model)
@@ -132,7 +134,7 @@ mod tests {
             let mut sample = completed(101);
             sample.input_mode = input_mode;
             ticker.enqueue_completed_physics(sample).unwrap();
-            let bits = ticker.outbox[0].snapshot.flags.bits();
+            let bits = ticker.queues.outbox[0].snapshot.flags.bits();
             assert_eq!(
                 bits & PlayerInputFlags::BLOCK_BREAKING_DELAY_ENABLED.bits() != 0,
                 expected,

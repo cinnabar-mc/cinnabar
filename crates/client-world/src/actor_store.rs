@@ -34,6 +34,7 @@ use protocol::{
 use crate::{
     action::{ActorSourceTick, MAX_ACTION_EVENTS_PER_TICK, RemoteActionStore},
     item::ItemStateStore,
+    timing::Presented,
 };
 use actor_animation::{ActorAnimationStore, ActorLifetimeId, MAX_ANIMATED_ACTORS};
 
@@ -237,7 +238,7 @@ impl ActorSnapshot {
     /// The render position `alpha` of the way from the previous tick's pose to the current one,
     /// or `None` when a component is not finite.
     #[must_use]
-    pub fn interpolated_position(&self, alpha: f32) -> Option<[f32; 3]> {
+    pub fn interpolated_position(&self, alpha: f32) -> Option<Presented<[f32; 3]>> {
         let mut position = std::array::from_fn(|axis| {
             self.previous_pose.position[axis]
                 + (self.position[axis] - self.previous_pose.position[axis]) * alpha
@@ -258,7 +259,7 @@ impl ActorSnapshot {
         position
             .iter()
             .all(|value| value.is_finite())
-            .then_some(position)
+            .then_some(Presented::new(position))
     }
 
     fn current_pose(&self) -> ActorPose {
@@ -641,77 +642,9 @@ impl std::fmt::Debug for ActorPresentationRevision {
     }
 }
 
-/// Sparse session state, including immutable prepared appearances; GPU resources stay in presentation.
+/// Held items and swing state of the client-fed local player.
 #[derive(Debug)]
-pub(crate) struct ActorStore {
-    session_id: u64,
-    dimension: i32,
-    latest_sequence: u64,
-    max_actors: usize,
-    max_players: usize,
-    max_player_skin_bytes: usize,
-    retained_player_skin_bytes: usize,
-    ignored_movement_components: u64,
-    actor_identifier_skips: u64,
-    painting_motive_fallbacks: u64,
-    player_game_mode_skips: u64,
-    world_default_game_mode: Option<protocol::PlayerGameMode>,
-    entity_assets: Option<std::sync::Arc<assets::RuntimeEntityAssets>>,
-    custom_actor_facts: HashMap<std::sync::Arc<str>, EntityFact>,
-    actors: tracked_actors::TrackedActors,
-    hitbox_budget: hitbox::Budget,
-    effect_members: effect_members::EffectMembers,
-    unique_to_runtime: HashMap<i64, u64>,
-    rider_to_ridden: HashMap<i64, i64>,
-    max_actor_links: usize,
-    players: HashMap<[u8; 16], PlayerProfile>,
-    /// Appearances of spawned players removed from the roster, retained until despawn.
-    unlisted_players: HashMap<[u8; 16], PlayerProfile>,
-    animation: ActorAnimationStore,
-    ready_appearances: appearance_preparation::ReadyAppearances,
-    items: ItemStateStore,
-    actions: RemoteActionStore,
-    remote_state_excluded_runtime_id: Option<u64>,
-    /// The local player's persistent id, known from the session start before its actor exists.
-    local_unique_id: Option<i64>,
-    /// The session's wire runtime id for air, as synced block metadata encodes it.
-    air_block_network_id: Option<u32>,
-    /// The vehicle the local player steers, whose pose the client predicts.
-    local_vehicle: local_vehicle::LocalVehicle,
-    /// Health admitted before the client-fed local actor is created.
-    pending_local_health: Option<ActorAttribute>,
-    pending_local_actor: Option<ActorSnapshot>,
-    local_actor_revision: u64,
-    /// Last allocated render lifetime; authority arrivals use a separate sequence.
-    render_spawn_revision: u64,
-    /// Arm swings the server sent for the local player, waiting for its swing tracker.
-    local_server_swings: Vec<Option<std::sync::Arc<str>>>,
-    pending_local_damage: Option<local_health::PendingLocalDamage>,
-    local_health_skips: u64,
-    /// The local player's last-death data held while its actor is absent (a dimension change),
-    /// since servers need not resend it.
-    pending_local_death: Vec<protocol::ActorMetadata>,
-    /// Server PlayerSpawn has enabled local health-drop animations in this session.
-    local_player_spawned: bool,
-    /// Key of the synthetic local-player profile, present only while the player list carries no
-    /// self entry; cleared when a real echo takes over or the actor set is reset.
-    synthetic_local_uuid: Option<[u8; 16]>,
-    /// Last client-fed appearance, separate from server replacements of its profile.
-    synthetic_local_skin: Option<[u8; 32]>,
-    /// Avoids rehashing an unchanged client-fed skin on every pose feed.
-    local_skin_fingerprints: profiles::SkinFingerprintMemo,
-    /// A client skin that could not fit the profile budget is retried on later feeds.
-    synthetic_local_skin_pending: bool,
-    /// Monotonic spawn/movement revision for the client-fed local player actor.
-    synthetic_local_revision: u64,
-    /// Whether the local player's own rig should render first-person; set by each pose feed.
-    local_first_person: bool,
-    local_view_dirty: bool,
-    /// Staged vehicle and collision motion, sorted by runtime id and reused across frames.
-    pick_states: Vec<movement_interpolation::PickState>,
-    picks_ahead: bool,
-    local_view_bobbing: bool,
-    local_flying: bool,
+struct LocalHands {
     /// Held items of the client-fed local player, which the item store never tracks.
     local_hands: [Option<std::sync::Arc<str>>; 2],
     local_equipment_count: u8,
@@ -723,14 +656,75 @@ pub(crate) struct ActorStore {
     local_item_use: LocalItemUse,
     local_bedrock_swing_ticks: i32,
     local_java_swing_ticks: i32,
-    /// View `[pitch, yaw]` in degrees, sampled into each animation tick.
+}
+
+/// Client-fed profile standing in while the player list has no self entry.
+#[derive(Debug)]
+struct SyntheticLocalProfile {
+    /// Key of the synthetic local-player profile, present only while the player list carries no
+    /// self entry; cleared when a real echo takes over or the actor set is reset.
+    synthetic_local_uuid: Option<[u8; 16]>,
+    /// Last client-fed appearance, separate from server replacements of its profile.
+    synthetic_local_skin: Option<[u8; 32]>,
+    /// Avoids rehashing an unchanged client-fed skin on every pose feed.
+    local_skin_fingerprints: profiles::SkinFingerprintMemo,
+    /// A client skin that could not fit the profile budget is retried on later feeds.
+    synthetic_local_skin_pending: bool,
+    /// Monotonic spawn/movement revision for the client-fed local player actor.
+    synthetic_local_revision: u64,
+}
+
+/// Local health, damage and death facts, partly carried across dimension changes.
+#[derive(Debug)]
+struct LocalVitals {
+    /// Health admitted before the client-fed local actor is created.
+    pending_local_health: Option<ActorAttribute>,
+    pending_local_damage: Option<local_health::PendingLocalDamage>,
+    local_health_skips: u64,
+    /// The local player's last-death data held while its actor is absent (a dimension change),
+    /// since servers need not resend it.
+    pending_local_death: Vec<protocol::ActorMetadata>,
+    /// Server PlayerSpawn has enabled local health-drop animations in this session.
+    local_player_spawned: bool,
+    /// Latest local-player knockback `(sequence, [x, z])`, for hurt direction inference.
+    local_knockback: Option<(u64, [f32; 2])>,
+}
+
+/// Latest client-fed local actor state and what waits for that actor.
+#[derive(Debug)]
+struct LocalActorFeed {
+    pending_local_actor: Option<ActorSnapshot>,
+    local_actor_revision: u64,
+    /// Arm swings the server sent for the local player, waiting for its swing tracker.
+    local_server_swings: Vec<Option<std::sync::Arc<str>>>,
+    /// Whether the local player's own rig should render first-person; set by each pose feed.
+    local_first_person: bool,
+    local_view_dirty: bool,
+    local_view_bobbing: bool,
+    local_flying: bool,
+}
+
+/// Camera and presentation facts frame samples read.
+#[derive(Debug)]
+struct ActorView {
     /// Advances whenever the camera rotation or position frame samples read changes.
     view_revision: tracked_actors::ViewStamp,
+    /// View `[pitch, yaw]` in degrees, sampled into each animation tick.
     camera_rotation: [f32; 2],
     /// View world position, sampled into each animation tick.
     camera_position: [f32; 3],
     /// Rigs outside this view hold their pose instead of animating.
     animation_view: Option<actor_animation::ActorAnimationView>,
+    combat_visuals: render_api::CombatVisuals, // The player's selected attack rules.
+}
+
+/// Ride links, seats and the locally steered vehicle.
+#[derive(Debug)]
+struct Riding {
+    rider_to_ridden: HashMap<i64, i64>,
+    max_actor_links: usize,
+    /// The vehicle the local player steers, whose pose the client predicts.
+    local_vehicle: local_vehicle::LocalVehicle,
     /// Each vehicle's passenger list in vanilla's order, including linked riders whose actors
     /// do not exist yet; the inverse of `rider_to_ridden`.
     vehicle_riders: HashMap<i64, Vec<i64>>,
@@ -740,14 +734,92 @@ pub(crate) struct ActorStore {
     /// Seat descriptor per mount, for riders that stream no seat offset.
     seat_bindings: HashMap<u64, Option<u32>>,
     seat_bases: HashMap<std::sync::Arc<str>, Option<u32>>,
-    property_registry: properties::PropertyRegistry,
-    /// Latest local-player knockback `(sequence, [x, z])`, for hurt direction inference.
-    local_knockback: Option<(u64, [f32; 2])>,
+    scratch: RidingScratch,
+}
+
+/// Riding facts of one tick, by unique id, refilled in place so steady ticks do not allocate.
+#[derive(Debug, Default)]
+struct RidingScratch {
+    /// Whether each ridden actor carries a rider, and a player rider.
+    riders: HashMap<i64, (bool, bool)>,
+    /// The seat facing of each rider in a locked seat.
+    facings: HashMap<i64, f32>,
+}
+
+/// Listed and retained player profiles with their limits.
+#[derive(Debug)]
+struct PlayerRoster {
+    max_players: usize,
+    max_player_skin_bytes: usize,
+    retained_player_skin_bytes: usize,
+    players: HashMap<[u8; 16], PlayerProfile>,
+    /// Appearances of spawned players removed from the roster, retained until despawn.
+    unlisted_players: HashMap<[u8; 16], PlayerProfile>,
+    ready_appearances: appearance_preparation::ReadyAppearances,
+}
+
+/// Events awaiting a presentation consumer.
+#[derive(Debug)]
+struct ActorNotices {
     /// Status events awaiting a particle or sound consumer.
     status_notices: Vec<ActorStatusNotice>,
     pickup_visuals: Vec<dropped::PickupVisual>,
     particle_effects: std::collections::VecDeque<crate::CommittedParticleEvent>,
     synchronized_audio: synchronized_audio::SynchronizedAudio,
+}
+
+/// Counts of odd server data skipped or substituted.
+#[derive(Debug)]
+struct IngestSkips {
+    ignored_movement_components: u64,
+    actor_identifier_skips: u64,
+    painting_motive_fallbacks: u64,
+    player_game_mode_skips: u64,
+}
+
+/// Session and pack facts actors resolve against.
+#[derive(Debug)]
+struct ActorFacts {
+    world_default_game_mode: Option<protocol::PlayerGameMode>,
+    entity_assets: Option<std::sync::Arc<assets::RuntimeEntityAssets>>,
+    custom_actor_facts: HashMap<std::sync::Arc<str>, EntityFact>,
+    /// The session's wire runtime id for air, as synced block metadata encodes it.
+    air_block_network_id: Option<u32>,
+    property_registry: properties::PropertyRegistry,
+}
+
+/// Sparse session state, including immutable prepared appearances; GPU resources stay in presentation.
+#[derive(Debug)]
+pub(crate) struct ActorStore {
+    session_id: u64,
+    dimension: i32,
+    latest_sequence: u64,
+    max_actors: usize,
+    roster: PlayerRoster,
+    skips: IngestSkips,
+    facts: ActorFacts,
+    actors: tracked_actors::TrackedActors,
+    hitbox_budget: hitbox::Budget,
+    effect_members: effect_members::EffectMembers,
+    unique_to_runtime: HashMap<i64, u64>,
+    riding: Riding,
+    animation: ActorAnimationStore,
+    items: ItemStateStore,
+    actions: RemoteActionStore,
+    remote_state_excluded_runtime_id: Option<u64>,
+    /// The local player's persistent id, known from the session start before its actor exists.
+    local_unique_id: Option<i64>,
+    vitals: LocalVitals,
+    local_feed: LocalActorFeed,
+    /// Last allocated render lifetime; authority arrivals use a separate sequence.
+    render_spawn_revision: u64,
+    synthetic: SyntheticLocalProfile,
+    /// Staged vehicle and collision motion, sorted by runtime id and reused across frames.
+    pick_states: Vec<movement_interpolation::PickState>,
+    picks_ahead: bool,
+    hands: LocalHands,
+    view: ActorView,
+    notices: ActorNotices,
 }
 
 pub use synchronized_audio::ROCKET_LAUNCH_EVENT;
