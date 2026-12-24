@@ -141,10 +141,16 @@ impl PlayerList {
             let mut portraits = BTreeMap::new();
             self.heads = shown
                 .iter()
-                .map(|row| {
-                    // Joins and leaves move rows, so a head is found by skin, not position.
-                    let previous = (self.rows.iter())
-                        .position(|old| old.skin == row.skin)
+                .enumerate()
+                .map(|(index, row)| {
+                    // Joins and leaves move rows, so a head is also found by its skin.
+                    let unmoved = self.rows.get(index).filter(|old| old.skin == row.skin);
+                    let previous = unmoved
+                        .map(|_| index)
+                        .or_else(|| {
+                            let skin = row.skin.as_ref();
+                            (self.rows.iter()).position(|old| same_head(old.skin.as_ref(), skin))
+                        })
                         .and_then(|index| self.heads.get(index))
                         .and_then(|key| self.portraits.get(key))
                         .cloned();
@@ -289,6 +295,23 @@ fn row_widths(row: &RosterRow, text: &dyn json_ui::TextMeasure) -> RowWidths {
 
 /// Atlas namespace owned by the roster's prepared portrait textures.
 pub const PORTRAIT_RASTER_NAMESPACE: &str = "client-raster:tab-head/";
+
+/// Whether two skins draw the same head. It compares handles and a stored hash, never pixels, capes
+/// or model text; an equal model in another allocation only costs a fresh head.
+fn same_head(
+    old: Option<&render_api::StandardSkin>,
+    new: Option<&render_api::StandardSkin>,
+) -> bool {
+    let (Some(old), Some(new)) = (old, new) else {
+        return old.is_none() && new.is_none();
+    };
+    let same_model = match (&old.geometry, &new.geometry) {
+        (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+        (None, None) => true,
+        _ => false,
+    };
+    same_model && (old.width, old.height, &old.rgba8) == (new.width, new.height, &new.rgba8)
+}
 
 /// Equal portraits share one atlas allocation, including every Steve fallback row.
 fn portrait_key(image: &render_model::UiTexturePage) -> String {

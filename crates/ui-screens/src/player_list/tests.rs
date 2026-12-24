@@ -417,3 +417,38 @@ fn moved_rows_keep_their_portraits() {
     }
     assert_ne!(portrait(&list, 0).identity(), before[0].identity());
 }
+
+/// Heads depend on pixels and model only, and a changed model must not keep the old head.
+#[test]
+fn heads_match_by_pixels_and_model() {
+    let model = |data: &str| {
+        Arc::new(render_api::SkinGeometrySource {
+            resource_patch: "".into(),
+            geometry_data: data.into(),
+            animations: Arc::from([]),
+        })
+    };
+    let skin = render_api::StandardSkin {
+        width: 64,
+        height: 64,
+        rgba8: [10, 100, 200, 255].repeat(64 * 64).into(),
+        cape: None,
+        geometry: Some(model("a")),
+    };
+    let caped = render_api::StandardSkin {
+        cape: Some(render_api::CapeImage {
+            width: 64,
+            height: 32,
+            rgba8: vec![0; 64 * 32 * 4].into(),
+        }),
+        ..skin.clone()
+    };
+    let remodelled = render_api::StandardSkin {
+        geometry: Some(model("b")),
+        ..skin.clone()
+    };
+    assert!(same_head(Some(&skin), Some(&caped)));
+    assert!(!same_head(Some(&skin), Some(&remodelled)));
+    assert!(!same_head(Some(&skin), None));
+    assert!(same_head(None, None));
+}
