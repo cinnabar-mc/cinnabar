@@ -292,3 +292,36 @@ fn draws_split_between_model_palettes() {
     .collect();
     assert_eq!(draws, [(0, 0..12), (9, 12..18)]);
 }
+
+/// The HUD draws invert batches one at a time, while world-projected ones share a draw.
+#[test]
+fn draw_count_keeps_hud_invert_batches_apart() {
+    let plan = font_plan();
+    let mut batches = quads(&[(TEXT_CLIP, &[1, 2, 3])]);
+    for batch in &mut batches {
+        batch.blend_mode = render_model::UI_BLEND_INVERT;
+    }
+    assert_eq!(draw_count(&batches, plan.locations()), 3);
+    for batch in &mut batches {
+        batch.world_projection = 1;
+    }
+    assert_eq!(draw_count(&batches, plan.locations()), 1);
+}
+
+/// Leftover indices of one batch never form a triangle with the next batch's.
+#[test]
+fn partial_triangles_never_share_a_draw() {
+    let mut batches = quads(&[(TEXT_CLIP, &[1, 2, 3, 1])]);
+    batches[0].index_count = 7;
+    batches[1].first_index = 7;
+    batches[1].index_count = 5;
+    assert_eq!(
+        draws(&batches, None),
+        [
+            (1, TEXT_CLIP, 0..7),
+            (1, TEXT_CLIP, 7..12),
+            (1, TEXT_CLIP, 12..24),
+        ]
+    );
+    assert_eq!(draw_count(&batches, font_plan().locations()), 3);
+}
