@@ -186,17 +186,18 @@ impl<'a> AttachableRigSnapshot<'a> {
                 AttachableRootFrame::MatchingOwnerName => {
                     AttachableBoneParent::OwnerNamed(names.get(root)?)
                 }
-                AttachableRootFrame::BindingExpression => self.bound.named(geometry, root).map_or(
-                    AttachableBoneParent::BindingExpression,
-                    AttachableBoneParent::OwnerNamed,
-                ),
+                AttachableRootFrame::BindingExpression => AttachableBoneParent::BindingExpression,
+                AttachableRootFrame::BindingTarget => {
+                    AttachableBoneParent::OwnerNamed(self.bound.named(geometry, root)?)
+                }
             });
         }
         None
     }
 
-    /// Whether a nested bone that shares a body bone's name takes another owner bone's place: one
-    /// its binding names, or the same name on a controller model the owner draws first.
+    /// Whether a bone that shares a body bone's name takes another owner bone's place: one its
+    /// binding names, or the same name on a controller model the owner draws first. A root without
+    /// a binding stays on the body.
     pub fn leaves_body(
         &self,
         geometry: u32,
@@ -207,11 +208,16 @@ impl<'a> AttachableRigSnapshot<'a> {
             .and_then(|(bones, names)| Some((bones.get(index)?, names.get(index)?)))
             .is_some_and(|(bone, name)| {
                 let target = match bone.attachable_root {
-                    AttachableRootFrame::Actor => return false,
-                    AttachableRootFrame::MatchingOwnerName => name,
-                    AttachableRootFrame::BindingExpression => self.bound.target(geometry, index),
+                    AttachableRootFrame::MatchingOwnerName if bone.parent.is_some() => name,
+                    AttachableRootFrame::Actor | AttachableRootFrame::MatchingOwnerName => {
+                        return false;
+                    }
+                    AttachableRootFrame::BindingExpression => self.bound.slot,
+                    AttachableRootFrame::BindingTarget => {
+                        self.bound.named(geometry, index).unwrap_or(name)
+                    }
                 };
-                bone.parent.is_some() && !owner.keeps_on_body(target, name)
+                !owner.keeps_on_body(target, name)
             })
     }
 
@@ -555,7 +561,8 @@ impl AttachablesRuntime {
 /// then an owner bone of the same name. A bound bone leaves its authored parent chain and hangs
 /// from the owner bone. Only name matches clear the authored default TRS; animation restores
 /// the bone defaults of an expression afterward. A binding to a bone the owner lacks binds
-/// nothing, except that a root bound to the rendered slot stays with it.
+/// nothing, except that a root stays with the rendered slot: always when held, and when worn only
+/// if the owner has no bone of its name either.
 pub(super) fn bind_bones(
     bones: &mut [RuntimeBone],
     names: &[Box<str>],
@@ -564,9 +571,12 @@ pub(super) fn bind_bones(
     owner: crate::attachment::OwnerSkeleton<'_>,
 ) {
     for (index, (bone, name)) in bones.iter_mut().zip(names).enumerate() {
-        let slot_root = bone.parent.is_none() && bound.named(geometry, index).is_none();
-        bone.attachable_root = if bone.has_binding_expression
-            && (slot_root || owner.has(bound.target(geometry, index)))
+        let named = bound.named(geometry, index);
+        bone.attachable_root = if named.is_some_and(|target| owner.has(target)) {
+            AttachableRootFrame::BindingTarget
+        } else if bone.has_binding_expression
+            && (named.is_none() && owner.has(bound.slot)
+                || bone.parent.is_none() && !(bound.worn && owner.has(name)))
         {
             AttachableRootFrame::BindingExpression
         } else if owner.has(name) {

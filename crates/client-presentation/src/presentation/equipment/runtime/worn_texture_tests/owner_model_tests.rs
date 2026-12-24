@@ -86,3 +86,59 @@ fn a_nested_helmet_bone_stays_with_its_child_when_an_owner_model_moves() {
         assert_ne!(head, still[0], "both follow the model at {height}");
     }
 }
+
+/// `head > visor` with `head` a root: a binding moves both to the body bone it names, and without
+/// one that the body has, both stay on the body's head.
+#[test]
+fn a_root_helmet_bone_takes_the_place_its_binding_names_with_its_child() {
+    let worn = |binding: Option<&str>| {
+        let mut files = coat_pack("v.coat=0;");
+        let mut geometry: serde_json::Value = serde_json::from_slice(&files[1].1).unwrap();
+        let bones = geometry["minecraft:geometry"][0]["bones"]
+            .as_array_mut()
+            .unwrap();
+        let mut visor = bones[0].clone();
+        visor["name"] = "visor".into();
+        visor["parent"] = "head".into();
+        bones.push(visor);
+        if let Some(binding) = binding {
+            bones[0]["binding"] = binding.into();
+        }
+        files[1].1 = serde_json::to_vec(&geometry).unwrap();
+        let (mut runtime, _) = pack_runtime(files);
+        let mut body = player_body(&mut runtime);
+        let mut pose = body.input.current_bones.to_vec();
+        for (index, bone) in pose.iter_mut().enumerate() {
+            bone.translation_scale[0] = index as f32;
+        }
+        body.input.current_bones = pose.into();
+        body.input.previous_bones = Arc::clone(&body.input.current_bones);
+        let owner = owner();
+        let names = ["body", "head"].map(Box::<str>::from);
+        let rig = owner_rig(&owner, &names, 1);
+        let drawn = runtime.layers_for(
+            &body,
+            &helmet(),
+            Some(EquipmentAnimation {
+                owner: &owner,
+                rig: &rig,
+                frame_alpha: 1.0,
+                delta_seconds: 0.05,
+            }),
+        );
+        assert_eq!(drawn.len(), 1);
+        let bones = &drawn[0].submission.input.current_bones;
+        [bones[0], bones[1]].map(|bone| {
+            assert!(bone.translation_scale[3] * bone.axis_scale[1] > 0.0);
+            bone.translation_scale[0]
+        })
+    };
+    assert_eq!(worn(Some("'body'")), [1.0; 2]);
+    for on_head in [
+        None,
+        Some("q.item_slot_to_bone_name(c.item_slot)"),
+        Some("'tail'"),
+    ] {
+        assert_eq!(worn(on_head), [2.0; 2], "{on_head:?}");
+    }
+}

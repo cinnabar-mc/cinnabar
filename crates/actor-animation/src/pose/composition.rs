@@ -129,7 +129,7 @@ impl Composition {
             let mode = match bones[index].attachable_root {
                 AttachableRootFrame::Actor => 0,
                 AttachableRootFrame::MatchingOwnerName => 1,
-                AttachableRootFrame::BindingExpression => 2,
+                AttachableRootFrame::BindingExpression | AttachableRootFrame::BindingTarget => 2,
             };
             let translation = std::array::from_fn(|axis| {
                 let offset = if axis == 0 {

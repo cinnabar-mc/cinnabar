@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 #[derive(Debug)]
 pub(crate) struct BoundBones {
     /// The owner bone of the rendered slot, which a binding follows unless it names another.
-    slot: &'static str,
+    pub(super) slot: &'static str,
+    pub(super) worn: bool,
     named: Box<[NamedBone]>,
 }
 
@@ -23,6 +24,7 @@ impl BoundBones {
     pub(crate) fn slot_only(input: AttachableAnimationInput<'_>) -> Self {
         Self {
             slot: slot_bone_name(input.item_slot()),
+            worn: input.worn,
             named: Box::default(),
         }
     }
@@ -73,11 +75,6 @@ impl BoundBones {
             .iter()
             .find(|named| named.geometry == geometry && named.bone == bone)
             .map(|named| named.target.as_ref())
-    }
-
-    /// The owner bone a binding hangs its bone from.
-    pub(super) fn target(&self, geometry: u32, bone: usize) -> &str {
-        self.named(geometry, bone).unwrap_or(self.slot)
     }
 }
 

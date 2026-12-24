@@ -123,7 +123,10 @@ pub(super) enum AttachableRootFrame {
     #[default]
     Actor,
     MatchingOwnerName,
+    /// The rendered slot's bone.
     BindingExpression,
+    /// Another owner bone that the binding names.
+    BindingTarget,
 }
 
 #[derive(Clone, Copy, Debug)]

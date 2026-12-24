@@ -571,7 +571,7 @@ fn compose_bone(
     let (root_pivot, root_rotation) = match bone.attachable_root {
         AttachableRootFrame::Actor => (bone.pivot, bone.rotation),
         AttachableRootFrame::MatchingOwnerName => ([0.0; 3], [0.0; 3]),
-        AttachableRootFrame::BindingExpression => {
+        AttachableRootFrame::BindingExpression | AttachableRootFrame::BindingTarget => {
             let origin = bone
                 .parent
                 .and_then(|parent| bones.get(parent))
