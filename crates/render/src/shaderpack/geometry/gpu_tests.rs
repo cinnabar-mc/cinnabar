@@ -198,7 +198,6 @@ fn terrain_is_ready_once_only_sections_without_room_remain() {
         .set_budget(geometry.residency.face_bytes());
     geometry.residency.enqueue(near);
     geometry.residency.enqueue(far);
-    geometry.complete_radius = Some(0.0);
     assert!(!geometry.terrain_ready());
 
     geometry.residency.take_queue();
@@ -207,8 +206,7 @@ fn terrain_is_ready_once_only_sections_without_room_remain() {
         .residency
         .commit(near, &placement, &faces(1), [0; 3]);
     assert!(geometry.residency.place(far, &faces(1)).is_none());
-    geometry.residency.wait(far);
-    geometry.complete_radius = Some(16.0);
+    geometry.residency.wait(far, [16, 0, 0]);
     assert!(geometry.terrain_ready());
 
     let mut eviction = Eviction::default();
@@ -218,7 +216,34 @@ fn terrain_is_ready_once_only_sections_without_room_remain() {
             .place_nearest(oversized, &faces(2), None, &mut eviction)
             .is_none()
     );
-    geometry.residency.wait(oversized);
+    geometry.residency.wait(oversized, [0; 3]);
     assert!(!geometry.all_sections_fit());
     assert!(geometry.terrain_ready());
+}
+
+/// Releasing the horizon while sections are still queued would pull it back in once they are
+/// left out too, which shows as distant terrain blinking.
+#[test]
+fn the_horizon_is_released_only_once_queued_sections_settle() {
+    let (device, _) = wgpu::Device::noop(&Default::default());
+    let device = RenderDevice::from(device);
+    let mut geometry = ShaderpackGeometry::ready_fixture(&device);
+    let [waiting, queued] = [1, 2].map(|index| Entity::from_raw_u32(index).unwrap());
+    let (eye, reach) = (DVec3::splat(8.0), 1040.0);
+    geometry.residency.wait(waiting, [320, 0, 0]);
+    geometry.settle_horizon(eye, reach, 0.5);
+    let held = geometry.budget_horizon().expect("a section is left out");
+    assert!((300.0..320.0).contains(&held));
+
+    geometry.residency.remove(waiting);
+    geometry.residency.enqueue(queued);
+    geometry.settle_horizon(eye, reach, 0.5);
+    assert_eq!(geometry.budget_horizon(), Some(held));
+
+    geometry.residency.remove(queued);
+    geometry.settle_horizon(eye, reach, 0.5);
+    let released = geometry.budget_horizon().expect("released gradually");
+    assert!(released > held && released < held + 16.0);
+    geometry.settle_horizon(eye, reach, 3600.0);
+    assert_eq!(geometry.budget_horizon(), None, "every section fits");
 }
