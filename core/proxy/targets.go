@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/df-mc/go-nethernet"
+	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/df-mc/go-xsapi/v2"
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
@@ -102,14 +104,43 @@ type addressedServerNetwork struct {
 	relay *joinRelay // the signed-in account's relay config; nil when signed out
 }
 
+// withLoginClient makes an addressed server's probe report the version, protocol and device that
+// dialer logs in with. A Dialer does this only for a network it selects the transport of itself.
+func withLoginClient(network minecraft.Network, dialer minecraft.Dialer) minecraft.Network {
+	addressed, ok := network.(addressedServerNetwork)
+	if !ok {
+		return network
+	}
+	proto := dialer.Protocol
+	if proto == nil {
+		proto = minecraft.DefaultProtocol
+	}
+	addressed.ProbeClientInfo = endpoint.ClientInfo{
+		Version:  cmp.Or(dialer.ClientData.GameVersion, proto.Ver()),
+		Protocol: int(proto.ID()),
+		Platform: int(dialer.ClientData.DeviceOS), // an unset device probes and logs in as Android
+	}
+	return addressed
+}
+
 // Select chooses the transport and, when it is NetherNet, starts fetching the relay config so the
 // request overlaps authentication.
 func (n addressedServerNetwork) Select(ctx context.Context, address string) (minecraft.Network, error) {
+	selectionDone := joinprofile.Stage(ctx, "transport_selection")
 	selected, err := n.AddressNetwork.Select(ctx, address)
-	if err == nil && n.relay != nil && !minecraft.IsRakNet(selected) {
+	selectionDone()
+	if err != nil {
+		return nil, err
+	}
+	if minecraft.IsRakNet(selected) {
+		joinprofile.Mark(ctx, "raknet_selected")
+		return selected, nil
+	}
+	joinprofile.Mark(ctx, "nethernet_selected")
+	if n.relay != nil {
 		n.relay.start()
 	}
-	return selected, err
+	return selected, nil
 }
 
 // DialContext is the signed-out dial.
@@ -127,6 +158,7 @@ func dialSignedOut(ctx context.Context, selected minecraft.Network, address stri
 	if !ok {
 		return dialTransport(ctx, selected, address)
 	}
+	defer joinprofile.Stage(ctx, "transport_dial")()
 	identity, err := selfSignedIdentity(time.Now())
 	if err != nil {
 		return nil, err
@@ -441,11 +473,13 @@ func (network scopedNetherNetNetwork) transport() minecraft.NetherNet {
 }
 
 func (network scopedNetherNetNetwork) DialContext(ctx context.Context, address string) (net.Conn, error) {
+	defer joinprofile.Stage(ctx, "transport_dial")()
 	return wrapNetherNetDial(network.transport().DialContext(ctx, address))
 }
 
 // DialContextIdentityProvider is used by minecraft.Dialer for authenticated dials.
 func (network scopedNetherNetNetwork) DialContextIdentityProvider(ctx context.Context, address, token string, key *ecdsa.PrivateKey, identityProvider string) (net.Conn, error) {
+	defer joinprofile.Stage(ctx, "transport_dial")()
 	return wrapNetherNetDial(network.transport().DialContextIdentityProvider(ctx, address, token, key, identityProvider))
 }
 
