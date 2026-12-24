@@ -7,7 +7,7 @@ use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::{
     UiRuntime,
     inventory_drag::PointerAction,
-    presentation::{UiPresentationRuntime, inventory_pointer::InventoryScreen, screens},
+    presentation::{UiPresentationRuntime, inventory_pointer::InventoryScreen},
     scene_stack::Scene,
 };
 use developer_control::{
@@ -78,16 +78,15 @@ pub(super) fn click(world: &mut World, command: InventoryClick) -> Result<Value,
     Ok(json!({ "request_id": request_id, "inventory": snapshot(world) }))
 }
 
-/// Applies a left press's edit-box selection to the player mod's screens at a cell's GUI
-/// point, or deselects them when the screen has no drawn point for it.
-fn focus_mod_screens_at(world: &mut World, point: Option<[f32; 2]>) {
+/// Applies a left press's edit-box selection to the player mod's screens at a cell's GUI point.
+fn focus_mod_screens_at(world: &mut World, point: [f32; 2]) {
     let now = world
         .get_resource::<Time<Real>>()
         .map_or(0.0, Time::elapsed_secs_f64);
     let Some(mut view) = world.get_resource_mut::<UiPresentationResource>() else {
         return;
     };
-    let logical = point.and_then(|gui| view.0.engine_container_logical_point(gui));
+    let logical = view.0.engine_container_logical_point(point);
     view.0.mod_ui_mut().focus_mod_screen_pointer(logical, now);
 }
 
@@ -195,19 +194,10 @@ fn presentation(world: &World) -> Option<&UiPresentationRuntime> {
         .map(|view| &*view.0)
 }
 
-/// The cells the open screen lets a pointer press, with a press point on an engine-drawn
-/// screen. Without a presentation runtime (in tests) the fixed fallback layout stands in.
-fn drawn_cells(
-    screen: InventoryScreen,
-    presentation: Option<&UiPresentationRuntime>,
-) -> Vec<(InventoryCellHit, Option<[f32; 2]>)> {
-    match presentation {
-        Some(view) => view.inventory_screen_cells(screen),
-        None => screens::screen_slots(screen)
-            .iter()
-            .map(|placed| (placed.hit, None))
-            .collect(),
-    }
+/// The cells the open screen lets a pointer press, each with a GUI point that presses it; none
+/// until the presentation draws the screen.
+fn drawn_cells(presentation: Option<&UiPresentationRuntime>) -> Vec<(InventoryCellHit, [f32; 2])> {
+    presentation.map_or_else(Vec::new, UiPresentationRuntime::inventory_screen_cells)
 }
 
 /// Lends the player and UI runtime, with the rest of the world, to `apply`.
@@ -267,30 +257,28 @@ fn click_cell(
     dispatch_cell(player, ui, hit, destroys, command)
 }
 
-/// The cell a click addresses, its press point on an engine-drawn screen, and whether a
-/// Shift-click there deletes the stack. The cell must be one the open screen lets a pointer
-/// press, and a Shift-click takes the same layout-dependent route a pointer press does.
+/// The cell a click addresses, its press point, and whether a Shift-click there deletes the
+/// stack. The cell must be one the open screen lets a pointer press, and a Shift-click takes the
+/// same layout-dependent route a pointer press does.
 fn resolve_cell(
     player: &mut player_state::PlayerState,
     ui: &mut UiRuntime,
     presentation: Option<&UiPresentationRuntime>,
     command: InventoryClick,
-) -> Result<(InventoryCellHit, Option<[f32; 2]>, bool), String> {
+) -> Result<(InventoryCellHit, [f32; 2], bool), String> {
     if !ui.inventory_open() {
         return Err("no inventory screen is open; send inventory_open first".into());
     }
     ui.observe_inventory_window(player);
     let screen = InventoryScreen::of_runtime(player, ui);
     let target = cell_hit(ui.inventory_ledger(player), command.container, command.slot);
-    let drawn = drawn_cells(screen, presentation);
+    let drawn = drawn_cells(presentation);
     let (hit, point) = target
         .and_then(|hit| drawn.iter().find(|(cell, _)| *cell == hit).copied())
         .ok_or_else(|| missing_cell(screen, command, drawn.iter().map(|(cell, _)| *cell)))?;
     // A Shift-click on a creative-layout hotbar slot deletes its stack, as with the pointer.
-    let destroys = command.shift
-        && point.is_some_and(|point| {
-            presentation.is_some_and(|view| view.inventory_auto_place_destroys(point))
-        });
+    let destroys =
+        command.shift && presentation.is_some_and(|view| view.inventory_auto_place_destroys(point));
     Ok((hit, point, destroys))
 }
 
@@ -415,15 +403,15 @@ fn report(
     // Report the crafting grid's output only where the screen draws that grid and its
     // output, including a creative player's personal crafting view. A station's result
     // (an anvil's, say) is not a crafting-grid output and is not reported here.
-    let shows_output = screen.is_some_and(|screen| {
-        let drawn = drawn_cells(screen, presentation);
+    let shows_output = open && {
+        let drawn = drawn_cells(presentation);
         drawn
             .iter()
             .any(|(hit, _)| *hit == InventoryCellHit::CraftOutput)
             && drawn
                 .iter()
                 .any(|(hit, _)| matches!(hit, InventoryCellHit::Craft(_)))
-    });
+    };
     let output = shows_output
         .then(|| ui_screens::inventory_capture::crafting_output(ledger, ui.crafting_match(player)))
         .flatten()

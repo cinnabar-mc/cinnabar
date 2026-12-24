@@ -51,7 +51,6 @@ pub mod primitive_shapes;
 pub mod primitives;
 pub mod publish;
 pub mod retained_hud;
-pub mod screens;
 pub mod session_glyphs;
 pub mod session_icons;
 pub use forms::{PreparedJsonUi, ServerUiPack};

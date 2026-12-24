@@ -1,7 +1,6 @@
+//! Recipe-book ghosts in the crafting grid: their cells, result origin and tooltips.
+
 use super::*;
-use crate::ui_runtime::presentation::{
-    forms::snapshot, inventory_pointer::InventoryScreen, screens,
-};
 use protocol::test_support::recipes::{
     CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture, UnlockingFixture,
     recipe_unlock_event,
@@ -61,7 +60,7 @@ fn selected_recipe(
             ..Default::default()
         }),
         ..RecipeFixture::shaped(
-            "test:fallback_ghosts",
+            "test:ghosts",
             2,
             1,
             vec![IngredientFixture::named("minecraft:oak_log", 0), missing],
@@ -133,7 +132,7 @@ fn selected_recipe(
     (player, runtime)
 }
 
-/// Provides original colored item squares with a transparent border for inspecting cell art.
+/// Provides original colored item squares for the recipe's items.
 fn presentation() -> UiPresentationRuntime {
     let items = [
         ("minecraft:oak_log", [139, 91, 52]),
@@ -177,8 +176,9 @@ fn presentation() -> UiPresentationRuntime {
         .unwrap()
 }
 
-/// Reads the engine's result-cell background through its public collection binding.
-fn assert_engine_result(
+/// Checks each crafting cell's background, `0` for a real stack and `3` for a ghost, through the
+/// screen's collection bindings.
+fn assert_cell_backgrounds(
     player: &player_state::PlayerState,
     runtime: &UiRuntime,
     frame: &HudFrame,
@@ -203,34 +203,45 @@ fn assert_engine_result(
         &mut Vec::new(),
         (&mut None, &mut None),
     );
-    let control = Arc::new(ResolvedControl {
-        name: "result".into(), control_type: Some("panel".into()), base: None, unresolved_base: None,
-        factory: None, children: Vec::new(),
-        properties: [
-            ("collection_name".into(), json!("crafting_output_items")),
-            ("collection_index".into(), json!(0)),
-            ("bindings".into(), json!([{
-                "binding_type": "collection", "binding_collection_name": "crafting_output_items",
-                "binding_name": "#container_item_background"
-            }])),
-        ].into(),
-    });
-    let (bound, notes) = bind_stateful(&control, &data, &EmptyLibrary, &mut BindState::new());
-    assert!(notes.is_empty(), "{notes:?}");
+    let background = |collection: &str, index: usize| {
+        let control = Arc::new(ResolvedControl {
+            name: "cell".into(),
+            control_type: Some("panel".into()),
+            base: None,
+            unresolved_base: None,
+            factory: None,
+            children: Vec::new(),
+            properties: [
+                ("collection_name".into(), json!(collection)),
+                ("collection_index".into(), json!(index)),
+                (
+                    "bindings".into(),
+                    json!([{
+                        "binding_type": "collection", "binding_collection_name": collection,
+                        "binding_name": "#container_item_background"
+                    }]),
+                ),
+            ]
+            .into(),
+        });
+        let (bound, notes) = bind_stateful(&control, &data, &EmptyLibrary, &mut BindState::new());
+        assert!(notes.is_empty(), "{notes:?}");
+        bound.properties["#container_item_background"].clone()
+    };
+    assert_eq!(background("crafting_input_items", 0), json!(0));
+    assert_eq!(background("crafting_input_items", 1), json!(3));
     assert_eq!(
-        bound.properties["#container_item_background"],
+        background("crafting_output_items", 0),
         json!(if ordinary_result { 0 } else { 3 })
     );
 }
 
-/// Checks ghost cell art, item icons and real input preservation in one fallback screen.
-fn assert_ghost_cells(workbench: bool, ordinary_result: bool) {
+/// Checks that the published result keeps its real or ghost origin, through the cache and the
+/// screen's bindings.
+fn assert_result_origin(workbench: bool, ordinary_result: bool) {
     let (player, runtime) = selected_recipe(workbench, ordinary_result.then_some(4));
     let ledger = player.inventory.ledger();
     let first = ledger.crafting_grid().slots().next().unwrap();
-    let real = ledger
-        .target_stack(inventory::inventory_ledger::InventoryTarget::Craft(first))
-        .unwrap();
     let missing = ledger.crafting_ghost_stack(first + 1).unwrap();
     let output = ledger.crafting_ghost_output().unwrap();
     assert_eq!(missing.count, 1);
@@ -298,100 +309,25 @@ fn assert_ghost_cells(workbench: bool, ordinary_result: bool) {
         }
     }
     presentation.hud_frame_mut().crafting = contents.crafting;
-    assert_engine_result(
+    assert_cell_backgrounds(
         &player,
         &runtime,
         presentation.hud_frame(),
         workbench,
         ordinary_result,
     );
-    let size = [1280, 720];
-    let input = presentation
-        .build(&player, &runtime, 500, size, DpiScale::new(1.0).unwrap())
-        .unwrap();
-    assert!(presentation.engine_container_frame().is_none());
-    snapshot::write(
-        &input,
-        &format!(
-            "fallback-{}-{}",
-            if ordinary_result { "ordinary" } else { "ghost" },
-            if workbench { "workbench" } else { "personal" }
-        ),
-    );
-    let raster = snapshot::rasterize(&input);
-    let geometry = HudGeometry::new(
-        size,
-        1.0,
-        presentation.safe_area,
-        presentation.gui_scale_preference,
-    )
-    .unwrap();
-    let screen = InventoryScreen::of_runtime(&player, &runtime);
-    let origin = screens::panel_origin(screen, [geometry.gui_width, geometry.gui_height]);
-    let (grid, result) = if workbench {
-        (
-            crate::ui_runtime::presentation::inventory_pointer::WORKBENCH_GRID,
-            crate::ui_runtime::presentation::inventory_pointer::WORKBENCH_OUTPUT,
-        )
-    } else {
-        ([98.0, 18.0], [152.0, 28.0])
-    };
-    let pixel = |at: [f32; 2]| {
-        *raster.get_pixel(
-            ((origin[0] + at[0]) * geometry.scale) as u32,
-            ((origin[1] + at[1]) * geometry.scale) as u32,
-        )
-    };
-    let real_background = pixel([grid[0] + 2.0, grid[1] + 2.0]);
-    let ghost_background = pixel([grid[0] + 20.0, grid[1] + 2.0]);
-    assert_ne!(
-        ghost_background, real_background,
-        "missing input has distinct cell art"
-    );
-    assert_eq!(
-        pixel([result[0] + 2.0, result[1] + 2.0]),
-        if ordinary_result {
-            real_background
-        } else {
-            ghost_background
-        },
-        "result cell art retains the output's real or ghost origin"
-    );
-    assert_ne!(
-        pixel([grid[0] + 26.0, grid[1] + 8.0]),
-        ghost_background,
-        "the missing ingredient icon is painted"
-    );
-    assert_ne!(
-        // The personal inventory's book toggle covers the middle of this slot.
-        pixel([grid[0] + 5.0, grid[1] + 8.0]),
-        real_background,
-        "the real input remains painted"
-    );
-    assert_eq!(real.count, 1);
 }
 
 #[test]
-fn fallback_crafting_draws_personal_ghosts() {
-    assert_ghost_cells(false, false);
+fn crafting_results_keep_their_real_or_ghost_origin() {
+    for workbench in [false, true] {
+        for ordinary_result in [false, true] {
+            assert_result_origin(workbench, ordinary_result);
+        }
+    }
 }
 
-#[test]
-fn fallback_crafting_draws_workbench_ghosts() {
-    assert_ghost_cells(true, false);
-}
-
-#[test]
-fn fallback_crafting_draws_identical_real_personal_result_normally() {
-    assert_ghost_cells(false, true);
-}
-
-#[test]
-fn fallback_crafting_draws_identical_real_workbench_result_normally() {
-    assert_ghost_cells(true, true);
-}
-
-/// Checks that hovering a fallback ghost publishes and draws the item's tooltip.
+/// Checks that hovering a ghost publishes the item's tooltip.
 fn assert_ghost_tooltip(workbench: bool, output: bool) {
     use crate::ui_runtime::presentation::{
         inventory_tooltip,
@@ -438,7 +374,6 @@ fn assert_ghost_tooltip(workbench: bool, output: bool) {
     assert!(stream.seed_item_registry(registry));
     let mut presentation = presentation();
     runtime.screen_state_mut().hover = Some(hit);
-    runtime.set_inventory_pointer_gui(Some([260.0, 120.0]));
     capture_hud_frame(
         &player,
         &mut runtime,
@@ -447,24 +382,6 @@ fn assert_ghost_tooltip(workbench: bool, output: bool) {
         true,
         0,
         ItemIconFrames::default(),
-    );
-    let input = presentation
-        .build(
-            &player,
-            &runtime,
-            0,
-            [1280, 720],
-            DpiScale::new(1.0).unwrap(),
-        )
-        .unwrap();
-    assert!(presentation.engine_container_frame().is_none());
-    snapshot::write(
-        &input,
-        &format!(
-            "fallback-ghost-tooltip-{}-{}",
-            if workbench { "workbench" } else { "personal" },
-            if output { "output" } else { "input" },
-        ),
     );
     assert_eq!(hovered_stack(&player, &runtime), Some((expected, None)));
     let lines = |tooltip: &[crate::ui_runtime::presentation::hud_layout::TooltipLine]| {
@@ -480,27 +397,16 @@ fn assert_ghost_tooltip(workbench: bool, output: bool) {
 }
 
 #[test]
-fn fallback_crafting_ghost_tooltip_personal_input() {
-    assert_ghost_tooltip(false, false);
+fn hovered_crafting_ghosts_publish_their_tooltip() {
+    for workbench in [false, true] {
+        for output in [false, true] {
+            assert_ghost_tooltip(workbench, output);
+        }
+    }
 }
 
 #[test]
-fn fallback_crafting_ghost_tooltip_workbench_input() {
-    assert_ghost_tooltip(true, false);
-}
-
-#[test]
-fn fallback_crafting_ghost_tooltip_personal_output() {
-    assert_ghost_tooltip(false, true);
-}
-
-#[test]
-fn fallback_crafting_ghost_tooltip_workbench_output() {
-    assert_ghost_tooltip(true, true);
-}
-
-#[test]
-fn fallback_crafting_hover_keeps_real_inputs_and_prefers_the_real_result() {
+fn crafting_hover_keeps_real_inputs_and_prefers_the_real_result() {
     use crate::ui_runtime::presentation::publish::hovered_stack;
     use ui_screens::container_actions::InventoryCellHit;
 

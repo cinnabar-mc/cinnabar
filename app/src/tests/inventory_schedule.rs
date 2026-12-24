@@ -22,7 +22,6 @@ use protocol::{
 };
 use semantic_input::Action;
 
-use ui::UiPoint;
 use ui_screens::container_actions::InventoryCellHit;
 use {
     crate::{
@@ -42,7 +41,10 @@ use {
     ui_engine::test_support::fixture_font,
 };
 use {
-    client_ui::ui_runtime::{UiRuntime, flush_inventory_send, presentation::UiPresentationRuntime},
+    client_ui::{
+        test_support::{container_cell_point, drawn_container},
+        ui_runtime::{UiRuntime, flush_inventory_send, presentation::UiPresentationRuntime},
+    },
     inventory::inventory_ledger::InventoryPendingState,
 };
 
@@ -233,18 +235,8 @@ fn keyboard_open_does_not_replay_its_click_and_next_fresh_click_is_inventory_own
         .inventory_ledger_mut(&mut player_runtime)
         .apply(&content(current.clone()));
 
-    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let physical_size = [1280, 720];
-    let pointer = (0..physical_size[1])
-        .find_map(|y| {
-            (0..physical_size[0]).find_map(|x| {
-                let point = UiPoint::new(x as f32, y as f32).unwrap();
-                let gui = presentation.inventory_gui_point(point, physical_size, 1.0)?;
-                (presentation.inventory_slot_hit(gui, physical_size, 1.0) == Some(0))
-                    .then_some(bevy::math::Vec2::new(x as f32, y as f32))
-            })
-        })
-        .expect("slot zero has a physical hit point");
+    let presentation = drawn_container(None, [1280, 720]);
+    let pointer = container_cell_point(&presentation, InventoryCellHit::Player(0)).into();
     let mut window = Window {
         focused: true,
         resolution: bevy::window::WindowResolution::new(1280, 720),
@@ -722,25 +714,8 @@ fn same_frame_storage_open_and_content_drive_real_button_input_before_network_se
     let current = stack(6, 3, 91);
     let mut runtime = UiRuntime::new(1);
     runtime.publish_inventory_authority(&mut player_runtime, InventoryAuthority::Server);
-    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let physical_size = [1280, 720];
-    let pointer = (0..physical_size[1])
-        .find_map(|y| {
-            (0..physical_size[0]).find_map(|x| {
-                let point = UiPoint::new(x as f32, y as f32).unwrap();
-                let gui = presentation.inventory_gui_point(point, physical_size, 1.0)?;
-                (presentation.inventory_cell_hit(
-                    gui,
-                    physical_size,
-                    1.0,
-                    client_ui::ui_runtime::presentation::inventory_pointer::InventoryScreen::Storage(
-                        27,
-                    ),
-                ) == Some(InventoryCellHit::Storage(2)))
-                .then_some(bevy::math::Vec2::new(x as f32, y as f32))
-            })
-        })
-        .expect("storage slot two has a physical hit point");
+    let presentation = drawn_container(Some(27), [1280, 720]);
+    let pointer = container_cell_point(&presentation, InventoryCellHit::Storage(2)).into();
     let mut window = Window {
         focused: true,
         resolution: bevy::window::WindowResolution::new(1280, 720),
@@ -847,18 +822,8 @@ fn same_frame_registry_and_inventory_authority_precede_occupied_merge_input() {
     let mut runtime = UiRuntime::new(1);
     runtime.publish_inventory_authority(&mut player_runtime, InventoryAuthority::Server);
     open_personal_inventory(&mut player_runtime, &mut runtime);
-    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let physical_size = [1280, 720];
-    let pointer = (0..physical_size[1])
-        .find_map(|y| {
-            (0..physical_size[0]).find_map(|x| {
-                let point = UiPoint::new(x as f32, y as f32).unwrap();
-                let gui = presentation.inventory_gui_point(point, physical_size, 1.0)?;
-                (presentation.inventory_slot_hit(gui, physical_size, 1.0) == Some(0))
-                    .then_some(bevy::math::Vec2::new(x as f32, y as f32))
-            })
-        })
-        .expect("slot zero has a physical hit point");
+    let presentation = drawn_container(None, [1280, 720]);
+    let pointer = container_cell_point(&presentation, InventoryCellHit::Player(0)).into();
     let mut window = Window {
         focused: true,
         resolution: bevy::window::WindowResolution::new(1280, 720),
@@ -932,18 +897,8 @@ fn run_scheduled_ingress_click(player_runtime: &mut PlayerRuntime, complete: boo
         .apply(&content(stale));
     open_personal_inventory(player_runtime, &mut runtime);
 
-    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let physical_size = [1280, 720];
-    let pointer = (0..physical_size[1])
-        .find_map(|y| {
-            (0..physical_size[0]).find_map(|x| {
-                let point = UiPoint::new(x as f32, y as f32).unwrap();
-                let gui = presentation.inventory_gui_point(point, physical_size, 1.0)?;
-                (presentation.inventory_slot_hit(gui, physical_size, 1.0) == Some(0))
-                    .then_some(bevy::math::Vec2::new(x as f32, y as f32))
-            })
-        })
-        .expect("slot zero has a physical hit point");
+    let presentation = drawn_container(None, [1280, 720]);
+    let pointer = container_cell_point(&presentation, InventoryCellHit::Player(0)).into();
     let mut window = Window {
         focused: true,
         resolution: bevy::window::WindowResolution::new(1280, 720),

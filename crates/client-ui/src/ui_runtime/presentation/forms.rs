@@ -102,7 +102,7 @@ use crate::ui_runtime::forms::engine_input;
 use crate::ui_runtime::scene_stack::ScreenSettingsTable;
 use crate::ui_runtime::{LocalFormAction, ServerFormIdentity, UiRuntime};
 use assets::RuntimeUiAssets;
-pub use containers::{container_screen_reference, engine_screen_for};
+pub use containers::container_screen_reference;
 pub(crate) use recipe_book::BookIconCache;
 pub use recipe_book::{BookIconSources, recipe_book_hover, recipe_book_icons, recipe_book_shown};
 use ui_engine::{
@@ -136,6 +136,8 @@ pub(super) struct ScreenStates {
     splash_epoch: std::sync::OnceLock<f64>,
     /// The form whose render path was last logged, so each form logs once.
     logged: Option<ServerFormIdentity>,
+    /// Menu screens and dialogs that failed to paint under the installed pack.
+    paint_failures: PaintFailures,
     /// Whether the last form paint drew an item icon, which may since resolve differently.
     form_drew_item: bool,
     /// The engine HUD's cached screens.
@@ -324,7 +326,6 @@ impl UiPresentationRuntime {
         self.refresh_menu_title();
         self.refresh_screen_settings();
         self.sync_hotbar_texture_setting();
-        self.hud.hud_frame.engine_containers = true;
         Ok(())
     }
 
@@ -335,6 +336,7 @@ impl UiPresentationRuntime {
     pub fn set_server_ui_pack(&mut self, pack: &ServerUiPack) {
         self.images.item_glint.overlay = pack.item_glint.clone();
         let first = self.images.textures.dynamic_start() + pages::SERVER_UI_PAGE;
+        self.screens.paint_failures = PaintFailures::default();
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
@@ -701,35 +703,6 @@ impl UiPresentationRuntime {
         self.screens.touch.begin_frame();
     }
 
-    /// Draws the open container's engine screen.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Player authority is borrowed separately from UI state."
-    )]
-    pub(super) fn append_container_scene(
-        &mut self,
-        player_runtime: &player_state::PlayerState,
-        runtime: &UiRuntime,
-        nodes: &mut Vec<UiNode>,
-        next: &mut u32,
-        metrics: TextMetrics,
-        width: f32,
-        height: f32,
-    ) -> Result<(), UiPresentationError> {
-        let previous = self.projections.previous_container.take();
-        self.append_engine_container(
-            player_runtime,
-            runtime,
-            previous.as_ref().map(|(frame, _)| frame),
-            nodes,
-            next,
-            metrics,
-            width,
-            height,
-        )?;
-        Ok(())
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(super) fn append_server_form(
         &mut self,
@@ -874,6 +847,27 @@ pub fn host_screen_references() -> impl Iterator<Item = &'static str> {
     ]
     .into_iter()
     .chain(ui_screens::loading_screen::LOADING_SCREENS)
+}
+
+/// The screens whose paint failure was logged, so one that fails every frame logs once.
+#[derive(Default)]
+struct PaintFailures(std::collections::BTreeSet<String>);
+
+impl PaintFailures {
+    fn log(&mut self, screen: &str, error: &dyn std::fmt::Display) {
+        if self.0.insert(screen.to_owned()) {
+            tracing::warn!(screen, %error, "screen failed to paint");
+        }
+    }
+
+    /// [`Self::log`] for an engine screen that painted nothing: `error`, or none when it did not
+    /// resolve.
+    fn log_undrawn(&mut self, screen: &str, error: Option<ui_engine::engine::screen::PaintError>) {
+        match error {
+            Some(error) => self.log(screen, &error),
+            None => self.log(screen, &"the screen did not resolve"),
+        }
+    }
 }
 
 /// Logs which path draws `identity`, once per form.
