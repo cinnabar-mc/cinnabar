@@ -23,7 +23,8 @@
         "messages_panel@chat.messages_scrolling_panel": {
           "$history_anchor": "bottom_left",
           "$cinnabar_hotbar_lift": 0,
-          "$history_offset": [ 0, "($cinnabar_chat_history_bottom + $cinnabar_hotbar_lift)" ],
+          // The view reaches 1 px below the HUD's rows, over the list's spare last pixel.
+          "$history_offset": [ 0, "(($cinnabar_chat_history_bottom + $cinnabar_hotbar_lift) + 1)" ],
           "variables": [{
             "requires": "$cinnabar_bedrock_hotbar",
             "$cinnabar_hotbar_lift": "$cinnabar_bedrock_hotbar_lift"
@@ -32,8 +33,8 @@
             "$history_anchor": "top_left",
             "$history_offset": [ 0, 0 ]
           }],
-          "size": [ "$cinnabar_chat_width", 180 ],
-          "max_size": [ "100%", "50%" ],
+          "size": [ "$cinnabar_chat_width", 181 ],
+          "max_size": [ "100%", "50% + 1px" ],
           "anchor_from": "$history_anchor",
           "anchor_to": "$history_anchor",
           "offset": "$history_offset",
@@ -260,11 +261,17 @@
     ]
   },
   "messages_stack_panel": {
+    // Labels end 1 px below their row; the spare pixel keeps the newest one inside the clip.
+    "$cinnabar_message_list_size": [ "100%", "100%c + 1px" ],
     "variables": [{
       "requires": "($cinnabar_chat_top and (not $cinnabar_chat_input_bedrock))",
       "$scrolling_content_anchor_from": "top_left",
       "$scrolling_content_anchor_to": "top_left"
-    }]
+    }, {
+      "requires": "$cinnabar_chat_input_bedrock",
+      "$cinnabar_message_list_size": [ "100%", "100%c" ]
+    }],
+    "size": "$cinnabar_message_list_size"
   },
   "auto_complete_panel_contents_with_item": {
     "$cinnabar_completion_size": [ "100%cm + 1px", 12 ],
@@ -327,6 +334,13 @@
             "alpha": "$chat_background_opacity",
             "bindings": [ { "binding_name": "#chat_background_opacity", "binding_name_override": "#alpha" } ],
             "size": [ "100%", "100%" ]
+          } },
+          // Makes the row 1 px shorter than its label, as on the HUD. The row's own size would
+          // also shorten rows whose controls a server pack replaces.
+          { "row_trim": {
+            "type": "panel",
+            "ignored": "$cinnabar_chat_input_bedrock",
+            "size": [ 0, "-1px" ]
           } }
         ]
       }

@@ -61,5 +61,5 @@ earlier selected-item framebuffer acceptance.
 Vanilla shows `hud_tip_text_background` behind the selected-item name, popups and
 jukebox popups: its controller sets `$show_text_background` for all three and takes the
 background's alpha from a client option. The Java look omits it on purpose. Cinnabar leaves
-the variable false, so a server HUD that relies on it draws no background either; that gap
-is open.
+the variable false, or unset for jukebox popups, so a server HUD that relies on it draws no
+background either; that gap is open.

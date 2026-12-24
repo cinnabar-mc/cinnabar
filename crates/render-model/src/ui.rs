@@ -520,7 +520,8 @@ pub struct UiRenderStatsSnapshot {
     pub uploaded_vertices: u32,
     pub uploaded_indices: u32,
     pub draw_calls: u32,
-    /// In the draw list behind `draw_calls`, uploaded or resident.
+    /// In the accepted frame behind `draw_calls`, uploaded or resident. Includes vertices left
+    /// unreferenced by fully clipped batches, which the frame drops.
     pub drawn_vertices: u32,
     pub retained_gpu_bytes: u64,
     pub vertex_arena_capacity: u32,
