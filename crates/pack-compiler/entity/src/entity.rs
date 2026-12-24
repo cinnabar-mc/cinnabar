@@ -595,11 +595,9 @@ fn assemble(
         rig_animations: animation.rig_animations,
         clip_schedules: animation.clip_schedules,
         rig_controllers: animation.rig_controllers,
-        item_use_profiles: if include_items {
-            assets::item_use::compile(&items.visuals)
-        } else {
-            Box::default()
-        },
+        item_use_profiles: include_items
+            .then(|| assets::item_use::compile(&items.visuals))
+            .unwrap_or_default(),
         item_visuals: items.visuals,
         item_visual_aliases: items.aliases,
         render: animation.render,
