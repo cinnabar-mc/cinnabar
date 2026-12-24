@@ -1824,6 +1824,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "block-overlay"
+version = "0.3.6"
+dependencies = [
+ "assets",
+ "block-transform",
+ "image",
+ "meshing",
+ "pack-compile-input",
+ "pack-compiler",
+ "pack-entity-compiler",
+ "pack-json",
+ "pack-runtime",
+ "protocol",
+ "protocol-ids",
+ "render-model",
+ "resource-pack",
+ "serde",
+ "serde_json",
+ "tracing",
+ "world",
+ "zip",
+]
+
+[[package]]
 name = "block-transform"
 version = "0.3.6"
 
@@ -2266,6 +2290,7 @@ dependencies = [
  "assets",
  "base64",
  "bevy",
+ "block-overlay",
  "block-transform",
  "bootstrap-ui",
  "bridge",

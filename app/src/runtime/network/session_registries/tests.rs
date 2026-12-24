@@ -314,13 +314,11 @@ fn overlay_assets_are_materialized_before_commit_and_keep_the_exact_base() {
     let base = registry_base();
     let blocks = protocol::CustomBlocks::default();
     let packs = PackApplication {
-        block_overlay: Some(Arc::new(
-            super::super::block_overlay::CompiledBlockOverlay {
-                overlay: Default::default(),
-                gaps: Default::default(),
-                vanilla_carried: Vec::new(),
-            },
-        )),
+        block_overlay: Some(Arc::new(block_overlay::CompiledBlockOverlay {
+            overlay: Default::default(),
+            gaps: Default::default(),
+            vanilla_carried: Vec::new(),
+        })),
         ..Default::default()
     };
     let prepared = base

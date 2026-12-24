@@ -1,8 +1,8 @@
 //! Carried vanilla block bindings published through the existing session icon consumers.
 
 use super::{BlockIcons, MAX_SESSION_ICONS};
-use crate::runtime::network::block_overlay::CompiledBlockOverlay;
 use assets::{ItemVisualDefinitionRoute, RuntimeAssets, RuntimeEntityAssets, VisualKind};
+use block_overlay::CompiledBlockOverlay;
 use client_ui::ui_runtime::presentation::SessionIcon;
 use std::sync::{Arc, OnceLock};
 

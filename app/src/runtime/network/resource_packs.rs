@@ -4,19 +4,19 @@ use super::compile_execution::scope;
 use rayon::scope;
 use std::sync::Arc;
 
+use block_overlay::CompiledBlockOverlay;
 #[cfg(test)]
-use super::block_overlay::compile_block_overlay;
+use block_overlay::compile_block_overlay;
 use pack_runtime::entity_pack::CompileContext;
 use resource_pack::{LayeredPackView, PackAdmission};
 
 use super::{
-    block_overlay::CompiledBlockOverlay,
     glyph_sheets::compile_session_glyphs,
     item_icons::{BlockIcons, compile_session_icons, custom_block_icons_with_tint},
 };
 use client_ui::ui_runtime::presentation::{ServerUiPack, SessionGlyphSheets, SessionIcons};
 
-pub(super) mod disk_cache;
+mod disk_cache;
 pub(super) mod join;
 pub(super) mod reuse;
 mod ui;
@@ -299,7 +299,7 @@ fn compile_application(
         });
         scope.spawn(|_| {
             let _binding = profile.enter();
-            let textures = super::block_overlay::SharedTextures::default();
+            let textures = block_overlay::SharedTextures::default();
             blocks = compile_part(
                 &stack,
                 cancelled,
@@ -315,7 +315,7 @@ fn compile_application(
                         max_layers,
                         fancy_graphics,
                         || {
-                            super::block_overlay::compile_block_overlay_with_textures(
+                            block_overlay::compile_block_overlay_with_textures(
                                 view,
                                 custom_blocks,
                                 hashed_block_ids,
@@ -344,7 +344,7 @@ fn compile_application(
                 icon_keys,
                 disk_cache::icon_key(&stack, &inputs, max_layers, fancy_graphics),
                 |view| {
-                    let item_overlay = super::block_overlay::compile_block_item_overlay(
+                    let item_overlay = block_overlay::compile_block_item_overlay(
                         view,
                         custom_blocks,
                         BASE_MATERIAL_KEYS.get().map(|(keys, _)| keys),

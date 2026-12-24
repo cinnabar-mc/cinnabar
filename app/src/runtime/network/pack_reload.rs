@@ -545,7 +545,7 @@ impl PackReload {
                             .extend(biome_view.dependencies().expect("tracked view").snapshot());
                         if biome_overlay.biomes.is_some() {
                             let overlay = application.block_overlay.get_or_insert_with(|| {
-                                Arc::new(super::block_overlay::CompiledBlockOverlay {
+                                Arc::new(block_overlay::CompiledBlockOverlay {
                                     overlay: assets::BlockOverlay {
                                         base_texture_pages: base.texture_pages().len() as u32,
                                         ..Default::default()
