@@ -2,6 +2,8 @@
 use {super::*, simulation_clock::TICK_DURATION as ACTOR_TICK_DURATION};
 
 #[cfg(test)]
+mod chain_tests;
+#[cfg(test)]
 mod state_time_tests;
 
 mod scratch;
@@ -306,6 +308,8 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
         Ok(state)
     }
 
+    /// Follows a controller's transitions. Vanilla takes one per frame, so a tick chains several
+    /// and ends once it re-enters a state: controllers that cycle to rerun a script do so once.
     fn advance_tick(&mut self, slot: usize) -> Result<usize, EvalError> {
         let assets = self.evaluator.assets;
         let runtime = self.controllers[slot];
@@ -314,6 +318,8 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
             .get(runtime.controller)
             .ok_or(EvalError::Invalid)?;
         let (mut current, mut entered_tick) = (runtime.state, runtime.entered_tick);
+        let mut chain = [current; MAX_CONTROLLER_TRANSITIONS_PER_TICK];
+        let mut taken = 0;
         loop {
             if current >= controller.state_count {
                 return Err(EvalError::Invalid);
@@ -353,7 +359,7 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                     break;
                 }
             }
-            let Some(target) = target.filter(|_| self.budget.take_transition()) else {
+            let Some(target) = target else {
                 self.controllers[slot].state = current;
                 self.controllers[slot].entered_tick = entered_tick;
                 return Ok(state_index);
@@ -398,11 +404,13 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                 };
                 evaluator.run(script as usize, self.variables, 0.0, self.budget)?;
             }
-            if worn {
+            taken += 1;
+            if worn || taken == chain.len() || chain[..taken].contains(&current) {
                 self.controllers[slot].state = current;
                 self.controllers[slot].entered_tick = entered_tick;
                 return Ok(controller.first_state as usize + current as usize);
             }
+            chain[taken] = current;
         }
     }
 }

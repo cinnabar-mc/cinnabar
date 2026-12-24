@@ -1,22 +1,34 @@
 //! Per-rig runtime state and the evaluation budget shared by every pose pass.
 use super::*;
 
-/// Leaves ordinary pose work its allowance after large authored scripts finish.
+/// Operations a rig may spend in one tick: rigs whose scripts and controllers need more than the
+/// ordinary allowance reserve what they can use, up to the world's.
 pub(super) fn molang_tick_budget(assets: &RuntimeEntityAssets, rig_binding: usize) -> usize {
-    let Some(rig) = assets.rig_bindings().get(rig_binding) else {
+    #[cfg(test)]
+    if ORDINARY_BUDGET.get() {
         return MAX_MOLANG_OPS_PER_ACTOR_TICK;
-    };
-    let script_ops: usize = [rig.initialize, rig.pre_animation]
-        .into_iter()
-        .flatten()
-        .filter_map(|index| assets.molang_expressions().get(index as usize))
-        .map(|expression| usize::from(expression.op_count))
-        .sum();
-    if script_ops > MAX_MOLANG_OPS_PER_ACTOR_TICK {
-        script_ops + MAX_MOLANG_OPS_PER_ACTOR_TICK
+    }
+    let scripts = assets.rig_script_ops(rig_binding);
+    if scripts > MAX_MOLANG_OPS_PER_ACTOR_TICK {
+        (scripts + MAX_MOLANG_OPS_PER_ACTOR_TICK).min(MAX_MOLANG_OPS_PER_WORLD_TICK)
     } else {
         MAX_MOLANG_OPS_PER_ACTOR_TICK
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static ORDINARY_BUDGET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Gives every rig on this thread the ordinary allowance, as a script that loops past its reserve
+/// would have.
+#[cfg(test)]
+pub(super) fn with_ordinary_budget<T>(run: impl FnOnce() -> T) -> T {
+    let previous = ORDINARY_BUDGET.replace(true);
+    let result = run();
+    ORDINARY_BUDGET.set(previous);
+    result
 }
 
 #[derive(Debug)]
@@ -184,7 +196,6 @@ pub(super) struct EvalBudget<'a> {
     pub(super) actor_left: usize,
     pub(super) world_left: &'a mut usize,
     pub(super) work_left: usize,
-    pub(super) transitions_left: usize,
     pub(super) used: usize,
     /// Operand stack lent to each expression run, so runs reuse one allocation.
     pub(super) stack: OperandStack,
@@ -212,14 +223,6 @@ impl EvalBudget<'_> {
         }
         self.work_left -= 1;
         Ok(())
-    }
-
-    pub(super) fn take_transition(&mut self) -> bool {
-        if self.transitions_left == 0 {
-            return false;
-        }
-        self.transitions_left -= 1;
-        true
     }
 }
 

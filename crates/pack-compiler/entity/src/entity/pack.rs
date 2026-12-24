@@ -624,6 +624,36 @@ mod tests {
     }
 
     #[test]
+    fn a_player_naming_more_than_a_thousand_clips_keeps_its_description() {
+        let animations: serde_json::Map<_, _> = (0..1_200)
+            .map(|index| {
+                (
+                    format!("clip_{index}"),
+                    json!(format!("animation.fixture.{index}")),
+                )
+            })
+            .collect();
+        let entity = json!({"format_version":"1.10.0","minecraft:client_entity":{
+            "description":{"identifier":"minecraft:player",
+                "geometry":{"default":"geometry.marker"},
+                "animations":animations,
+                "render_controllers":["controller.render.marker"]}
+        }});
+        let compiled = compile_entity_pack(vec![file("entity/player.json", &entity.to_string())])
+            .unwrap()
+            .expect("the player is a usable entity");
+        assert_eq!(compiled.skipped.unparsable, 0);
+        let bytes = assets::encode_entity_blob(&compiled.assets).unwrap();
+        let runtime = assets::RuntimeEntityAssets::decode(&bytes).unwrap();
+        let player = runtime
+            .symbols()
+            .iter()
+            .find(|symbol| symbol.identifier.as_ref() == "minecraft:player")
+            .expect("the player's description is kept");
+        assert_eq!(player.dependencies.len(), 1_202);
+    }
+
+    #[test]
     fn server_entity_poly_mesh_survives_compilation_and_the_carrier() {
         let compiled = compile_synthetic_geometry(json!([{"name":"root","poly_mesh":{
             "normalized_uvs":true,
