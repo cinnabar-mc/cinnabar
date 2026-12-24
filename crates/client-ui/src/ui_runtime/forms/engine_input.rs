@@ -29,6 +29,8 @@ const MAX_END_EVENTS: usize = 64;
 const SELECT: &str = "button.menu_select";
 
 #[cfg(test)]
+mod idle_tests;
+#[cfg(test)]
 mod paste_tests;
 #[cfg(test)]
 mod tests;
@@ -78,6 +80,9 @@ pub struct EngineInput<'a> {
 #[derive(Debug, Default)]
 pub struct DispatchedInput {
     pub events: Vec<ScreenEvent>,
+    /// Whether the frame had input or changed anything the screen shows; otherwise only input's
+    /// own clocks and pointer position moved.
+    pub changed: bool,
     /// The event range a release raised and the control its press went down on.
     releases: Vec<(std::ops::Range<usize>, Option<String>)>,
 }
@@ -102,13 +107,12 @@ pub fn activates(button: &ButtonEvent, pressed: Option<&str>) -> bool {
     }
 }
 
-/// Dispatches one captured frame through the retained form controller.
-pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_>) {
-    let Some(entry) = runtime.server_forms().active() else {
-        return;
+/// Dispatches one captured frame through the retained form controller. Whether it may have
+/// changed the form, as [`DispatchedInput::changed`] reports.
+pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_>) -> bool {
+    let Some(identity) = runtime.server_forms().active().map(|entry| entry.identity) else {
+        return false;
     };
-    let identity = entry.identity;
-    let model = entry.model.clone();
     let now = input.now;
     // Controls `destroy_at_end` removed take no input.
     let survivors = input.animator.as_ref().and_then(|animator| {
@@ -128,6 +132,15 @@ pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_
     });
     let frame = survivors.as_ref().unwrap_or(frame);
     let dispatched = dispatch(runtime.server_forms_mut().engine_mut(), frame, input);
+    let Some(entry) = runtime
+        .server_forms()
+        .active()
+        .filter(|_| !dispatched.events.is_empty())
+    else {
+        return dispatched.changed;
+    };
+    // The controller reads the model while it edits the form's state.
+    let model = entry.model.clone();
     let mut action = None;
     for (at, event) in dispatched.events.iter().enumerate() {
         if let Some(found) = controller(runtime, frame, &model, event, dispatched.pressed_at(at)) {
@@ -142,6 +155,7 @@ pub fn drive(runtime: &mut UiRuntime, frame: &EngineFrame, input: EngineInput<'_
         };
         let _ = runtime.respond_to_server_form_at(identity, action, now_millis);
     }
+    dispatched.changed
 }
 
 /// Virtual units the pointer must travel before it takes hover back from keyboard focus.
@@ -170,12 +184,13 @@ pub fn dispatch(
     let mut events = Vec::new();
     let delta = (input.now - engine.clock).max(0.0);
     engine.clock = input.now;
-    engine.dispatcher.tick(&frame.hits, &mut engine.view, delta);
+    let mut changed = engine.dispatcher.tick(&frame.hits, &mut engine.view, delta);
     let pointer_acted = input.pointer.pressed
         || input.pointer.released
         || input.pointer.held
         || !input.pointer_edges.is_empty()
         || !input.wheel.is_empty();
+    changed |= pointer_acted || !input.typed.is_empty();
     if let Some(rested) = engine.keyboard_hover
         && (pointer_acted || pointer_moved(rested, point))
     {
@@ -193,12 +208,12 @@ pub fn dispatch(
         },
         now: input.now,
     };
-    events.extend(
-        engine
-            .dispatcher
-            .pointer(&frame.hits, &mut engine.view, pointer)
-            .events,
-    );
+    let hovered = engine.view.hovered.clone();
+    let pointed = engine
+        .dispatcher
+        .pointer(&frame.hits, &mut engine.view, pointer);
+    changed |= pointed.pointer_changed;
+    events.extend(pointed.events);
     // Focus follows the pointer onto a focusable control, so leaving the controls keeps the last
     // one the pointer was over, and keys continue from it.
     if engine.keyboard_hover.is_none()
@@ -208,13 +223,15 @@ pub fn dispatch(
             .iter()
             .any(|region| region.key == key && region.takes_focus())
     {
+        changed |= engine.view.focused.as_ref() != Some(&key);
         json_ui::set_focus(&mut engine.view, &frame.hits, Some(key));
     }
     // Keyboard focus shows as hover while the pointer rests on nothing.
     if engine.view.hovered.is_none() {
         engine.view.hovered = engine.view.focused.clone();
     }
-    engine_scroll::step(engine, frame);
+    changed |= engine.view.hovered != hovered;
+    changed |= engine_scroll::step(engine, frame);
     let edges = if input.pointer_edges.is_empty() {
         [
             input.pointer.pressed.then_some(true),
@@ -228,7 +245,10 @@ pub fn dispatch(
     };
     if input.touch && point.is_none() && edges.contains(&false) {
         engine.cancel_pointer_input();
-        return DispatchedInput::default();
+        return DispatchedInput {
+            changed: true,
+            ..Default::default()
+        };
     }
     // Vanilla sends pointer deltas to active components; a scroll view
     // consumes them while capture is still down.
@@ -289,7 +309,11 @@ pub fn dispatch(
     if let Some(animator) = input.animator.as_mut() {
         animate(animator, &mut events);
     }
-    DispatchedInput { events, releases }
+    DispatchedInput {
+        changed: changed || !events.is_empty(),
+        events,
+        releases,
+    }
 }
 
 /// Fire each button event into the animator; its `end_event`s come back as
