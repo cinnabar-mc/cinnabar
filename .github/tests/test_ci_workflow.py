@@ -1,7 +1,11 @@
 """Check that ci.yml's required `ci-ok` job waits for every gating job and that its guardrails run."""
 
+import os
 from pathlib import Path
 import re
+import subprocess
+import tempfile
+import textwrap
 import unittest
 
 
@@ -59,6 +63,35 @@ class GuardrailTests(unittest.TestCase):
         lines = step("rust-tests", "CINNABAR_REQUIRE_FIXTURES:")
         for fixture in ("target/debug/bedrock-core", "target/debug/bedrock-local-server"):
             self.assertRegex(lines, rf"go .*build -o \S*{fixture}")
+
+
+class ScheduleTests(unittest.TestCase):
+    def plan(self, event, conclusions):
+        """Run the plan step with these earlier full runs on the commit; return its exit code and `run`."""
+        script = textwrap.dedent(step("changes", "id: plan\n").split("        run: |\n")[1])
+        with tempfile.TemporaryDirectory() as directory:
+            gh, output = Path(directory, "gh"), Path(directory, "output")
+            gh.write_text(f"#!/bin/sh\necho '{conclusions}'\n")
+            gh.chmod(0o755)
+            output.touch()
+            env = {"PATH": f"{directory}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
+                   "EVENT": event, "REPO": "o/r", "RUN_ID": "1", "SHA": "abc"}
+            code = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True).returncode
+            return code, dict(line.split("=", 1) for line in output.read_text().splitlines()).get("run")
+
+    def test_scheduled_run_retries_a_failure_once(self):
+        for earlier in ("", "failure", "cancelled failure", "cancelled cancelled"):
+            self.assertEqual(self.plan("schedule", earlier), (0, "true"), earlier)
+
+    def test_passed_commit_is_not_checked_again(self):
+        self.assertEqual(self.plan("schedule", "failure success"), (0, "false"))
+
+    def test_commit_that_failed_twice_stays_red_without_running(self):
+        """Skipping it instead would let `ci-ok` pass on a broken commit."""
+        self.assertEqual(self.plan("schedule", "failure cancelled failure"), (1, None))
+
+    def test_requested_run_ignores_earlier_runs(self):
+        self.assertEqual(self.plan("workflow_dispatch", "failure failure"), (0, "true"))
 
 
 if __name__ == "__main__":
