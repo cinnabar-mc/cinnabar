@@ -163,8 +163,11 @@ jobs:
       - name: Test the paired performance script
         if: ${{ !cancelled() }}
         run: python3 -m unittest scripts/test_perf_paired.py
+      # Every other job waits for this one, so it restores only its two tools.
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
+        with:
+          lane: preflight-ci
       - name: Plan affected checks
         id: affected
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -638,6 +641,16 @@ jobs:
         uses: ./.github/actions/build-cache
         with:
           language: go
+      # The registry and Experience tests build and run these Rust programs.
+      - uses: dtolnay/rust-toolchain@1.99.0
+        if: runner.os == 'Linux'
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Restore Rust fixture cache
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/build-cache
+        with:
+          lane: go-fixtures-ci
       # Linux only: Windows checks out CRLF, which gofmt reports as unformatted.
       - name: Check Go formatting
         if: runner.os == 'Linux'

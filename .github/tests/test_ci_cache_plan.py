@@ -147,8 +147,10 @@ class WorkflowTests(unittest.TestCase):
 
     def setUp(self):
         text = (GITHUB / "workflows/ci-cache.yml").read_text()
-        self.steps = {match[1]: match[0] for match in
-                      re.finditer(r"^      - name: (.+)\n(?:(?!      - ).*\n?)*", text, re.M)}
+        lanes = re.findall(r"^          - lane: (\S+)$", text, re.M)
+        self.steps = {match[1].replace("${{ matrix.lane }}", lane): match[0]
+                      for match in re.finditer(r"^      - name: (.+)\n(?:(?!      - ).*\n?)*", text, re.M)
+                      for lane in lanes}
 
     def test_every_step_the_plan_reads_exists(self):
         self.assertLessEqual(plan.WARM_STEPS, self.steps.keys())
