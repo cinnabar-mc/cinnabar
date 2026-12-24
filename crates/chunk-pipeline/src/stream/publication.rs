@@ -375,21 +375,11 @@ impl WorldStream {
             .heavy_count()
             .saturating_sub(self.decode.pending_decode.len())
             .saturating_sub(self.decode.in_flight_decode_jobs);
-        let [
-            adjudicated_static_block_entities,
-            adjudicated_logical_block_entities,
-            deferred_block_entities,
-            unknown_block_entities,
-        ] = self.block_entity_visuals.counts();
         WorldStreamStats {
             audio_nondefault_camera_observed: self.authority.audio_nondefault_camera_observed(),
             received_radius_chunks: self.retention.chunk_radius,
             publisher_radius_chunks: self.publisher.radius_chunks,
             resident_sub_chunks: self.residency.resident.len(),
-            adjudicated_static_block_entities,
-            adjudicated_logical_block_entities,
-            deferred_block_entities,
-            unknown_block_entities,
             pending_mesh_jobs: self.mesh.mesh_jobs.pending.len(),
             in_flight_mesh_jobs: self.mesh.mesh_jobs.in_flight.len(),
             pending_light_jobs: self.lighting.jobs.pending.len(),

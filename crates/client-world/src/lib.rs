@@ -2,7 +2,6 @@
 
 mod actor_store;
 mod block_cracks;
-mod block_entity_visuals;
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod browser_jobs;
 mod dimension_handshake;
@@ -34,10 +33,6 @@ pub use actor_store::{
     seat_world_offset, tnt_presentation,
 };
 pub use actor_store::{HandStack, UseEquipment, equipment_enchantments};
-pub use block_entity_visuals::{
-    BackingBlockIdentity, BlockEntityVisualDiagnostics, BlockEntityVisualRoute,
-    adjudicate_block_entity_visual,
-};
 pub use item::{
     ActorArmorPiece, ActorArmorSnapshot, ActorEquipmentSnapshot, ActorEventIdentity,
     ActorSourceTick, CanonicalItemRegistryRecord, CanonicalItemStack, EffectiveItemUse,

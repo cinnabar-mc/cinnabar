@@ -458,7 +458,7 @@ fn block_entity_runtime_id(name: &str) -> u32 {
 }
 
 /// Gives synthetic artwork the pinned registry's state and hash identities: cubes, except
-/// model-only block-entity backings, which are models so their admitted geometry matches.
+/// model-only block-entity backings, which are models.
 fn block_entity_visual_assets() -> RuntimeAssets {
     let visual = BlockVisual {
         native_material: assets::native_material::NativeMaterialFacts::Unresolved,
