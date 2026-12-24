@@ -88,14 +88,14 @@ fn clicks_predict_through_the_player_click_path_without_waiting_for_the_server()
 
     open_screen(&mut player, &mut ui, None).unwrap();
     assert!(ui.inventory_open());
-    assert_eq!(report(&player, &ui, None, true)["ready"], false);
+    assert_eq!(report(&player, &ui, drawn, true)["ready"], false);
     assert!(
         click_cell(&mut player, &mut ui, drawn, right(9))
             .unwrap_err()
             .starts_with("the client refused the click")
     );
     assert!(flush(&mut player, &mut ui) > 0, "the open request leaves");
-    assert_eq!(report(&player, &ui, None, true)["ready"], true);
+    assert_eq!(report(&player, &ui, drawn, true)["ready"], true);
     open_screen(&mut player, &mut ui, None).unwrap();
     assert!(ui.inventory_open(), "opening an open screen keeps it open");
 
@@ -120,6 +120,37 @@ fn clicks_predict_through_the_player_click_path_without_waiting_for_the_server()
         close_screen(&mut player, &mut ui).unwrap_err(),
         "no inventory screen is open"
     );
+}
+
+/// An open screen takes no click before its first draw, so it is not ready until then.
+#[test]
+fn an_open_inventory_is_ready_from_its_first_draw() {
+    let (mut player, mut ui) = player_with_stone();
+    open_screen(&mut player, &mut ui, None).unwrap();
+    flush(&mut player, &mut ui);
+    let mut world = World::new();
+    world.insert_resource(client_state::PlayerRuntime(player));
+    world.insert_resource(UiRuntimeResource(ui));
+    world.insert_resource(UiPresentationResource(Box::new(
+        client_ui::test_support::undrawn_container(),
+    )));
+    assert_eq!(snapshot(&world)["ready"], false);
+    assert_eq!(
+        evaluate(&world, &Condition::InventoryReady).unwrap_err(),
+        "the inventory screen has not drawn yet"
+    );
+    world.resource_scope(|world, mut view: Mut<UiPresentationResource>| {
+        view.build(
+            world.resource::<client_state::PlayerRuntime>(),
+            world.resource::<UiRuntimeResource>(),
+            0,
+            [1280, 720],
+            ui::DpiScale::new(1.0).unwrap(),
+        )
+        .unwrap();
+    });
+    let ready = evaluate(&world, &Condition::InventoryReady).unwrap();
+    assert_eq!(ready["ready"], true);
 }
 
 /// Each container resolves to the cell the player's pointer would hit, and only cells the

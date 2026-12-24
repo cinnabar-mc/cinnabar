@@ -46,12 +46,12 @@ fn presentation() -> UiPresentationRuntime {
     presentation
 }
 
-/// Draws the open container; how many `22` counts it shows, and how many nodes it has.
+/// Draws the open container; every count label it shows, and how many nodes it has.
 fn draw(
     presentation: &mut UiPresentationRuntime,
     runtime: &UiRuntime,
     player_runtime: &player_state::PlayerState,
-) -> (usize, usize) {
+) -> (Vec<String>, usize) {
     presentation
         .build(
             player_runtime,
@@ -69,9 +69,9 @@ fn draw(
         .expect("a frame")
         .nodes;
     let counts = super::super::forms::pack_harness::drawn_texts(nodes)
-        .iter()
-        .filter(|text| *text == "22")
-        .count();
+        .into_iter()
+        .filter(|text| !text.is_empty() && text.chars().all(|digit| digit.is_ascii_digit()))
+        .collect();
     (counts, nodes.len())
 }
 
@@ -186,7 +186,9 @@ fn storage_inventory(
 fn stack_counts_draw_without_an_item_icon() {
     let mut player = player_state::PlayerState::new(1);
     let mut presentation = presentation();
-    for (count, shown) in [(0, 0), (1, 0), (22, 1)] {
+    // Only a stack of two or more shows its count.
+    let cases: [(u16, &[&str]); 3] = [(0, &[]), (1, &[]), (22, &["22"])];
+    for (count, shown) in cases {
         for slot in [0, 9] {
             let runtime = personal_inventory(&mut player, Some((slot, count)));
             let drawn = draw(&mut presentation, &runtime, &player);

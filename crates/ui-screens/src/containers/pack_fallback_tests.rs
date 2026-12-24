@@ -29,15 +29,18 @@ const UNRESOLVED: &str = r#"{"ignored":true}"#;
 /// A pack definition that resolves and fails to paint.
 const UNPAINTABLE: &str =
     r#"{"controls":[{"broken":{"type":"custom","renderer":"broken_renderer","size":[20,20]}}]}"#;
+/// A carrier definition that resolves and fails to paint.
+const UNPAINTABLE_VANILLA: &str = r#"{"type":"screen","controls":[
+    {"broken":{"type":"custom","renderer":"broken_renderer","size":[20,20]}}]}"#;
 const WORKING: &str = r#"{"controls":[{"server":{"type":"button","size":[30,30]}}]}"#;
 
 fn loom(definition: &str) -> String {
     format!(r#"{{"namespace":"loom","loom_screen":{definition}}}"#)
 }
 
-/// An engine over a carrier holding only the loom screen.
-fn engine() -> FormEngine {
-    let loom = loom(VANILLA);
+/// An engine over a carrier holding only the loom screen, defined as `vanilla`.
+fn engine(vanilla: &str) -> FormEngine {
+    let loom = loom(vanilla);
     let files = [
         ("ui/_global_variables.json", "{}"),
         INDEX,
@@ -154,7 +157,7 @@ fn paint(
 #[test]
 fn a_broken_pack_screen_draws_vanilla_until_the_pack_changes() {
     for (definition, paints) in [(UNRESOLVED, 0), (UNPAINTABLE, 1)] {
-        let mut engine = engine();
+        let mut engine = engine(VANILLA);
         let mut screen = ContainerScreen::default();
         let mut renderer = BrokenRenderer::default();
         install(&mut engine, definition);
@@ -180,7 +183,7 @@ fn a_broken_pack_screen_draws_vanilla_until_the_pack_changes() {
 /// A prepared pack keeps its catalog, so only the pack change tells a reinstall from a repeat.
 #[test]
 fn reinstalling_the_same_pack_tries_its_screen_again() {
-    let (mut engine, mut screen) = (engine(), ContainerScreen::default());
+    let (mut engine, mut screen) = (engine(VANILLA), ContainerScreen::default());
     let mut renderer = BrokenRenderer::default();
     install(&mut engine, UNPAINTABLE);
     let (pack, base) = (engine.catalog().clone(), engine.base_catalog().clone());
@@ -194,5 +197,20 @@ fn reinstalling_the_same_pack_tries_its_screen_again() {
             );
             assert_eq!(renderer.0, paints);
         }
+    }
+}
+
+#[test]
+fn a_screen_neither_catalog_draws_is_not_painted_every_frame() {
+    let (mut engine, mut screen) = (engine(UNPAINTABLE_VANILLA), ContainerScreen::default());
+    let mut renderer = BrokenRenderer::default();
+    install(&mut engine, UNPAINTABLE);
+    // One paint from the pack and one from the base catalog, again after each pack change.
+    for paints in [2, 4] {
+        for _ in 0..3 {
+            assert_eq!(paint(&mut screen, &engine, &mut renderer), None);
+            assert_eq!(renderer.0, paints);
+        }
+        screen.pack_changed();
     }
 }

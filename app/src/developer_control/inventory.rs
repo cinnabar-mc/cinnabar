@@ -125,6 +125,9 @@ pub(super) fn evaluate(world: &World, condition: &Condition) -> Result<Value, St
         Condition::InventoryReady if !inventory_takes_pointer(world, player, ui) => {
             Err(COVERED.into())
         }
+        Condition::InventoryReady if !screen_drawn(presentation(world)) => {
+            Err("the inventory screen has not drawn yet".into())
+        }
         Condition::InventorySettled if ledger.pending_request_count() != 0 => Err(format!(
             "{} inventory requests are waiting for the server",
             ledger.pending_request_count()
@@ -192,6 +195,11 @@ fn presentation(world: &World) -> Option<&UiPresentationRuntime> {
     world
         .get_resource::<UiPresentationResource>()
         .map(|view| &*view.0)
+}
+
+/// Whether the open screen has drawn, without which no cell takes a click.
+fn screen_drawn(presentation: Option<&UiPresentationRuntime>) -> bool {
+    presentation.is_some_and(|view| view.engine_container_frame().is_some())
 }
 
 /// The cells the open screen lets a pointer press, each with a GUI point that presses it; none
@@ -424,7 +432,10 @@ fn report(
     };
     json!({
         "open": open,
-        "ready": open && foreground && ledger.screen_accepts_gestures(),
+        "ready": open
+            && foreground
+            && ledger.screen_accepts_gestures()
+            && screen_drawn(presentation),
         "screen": screen.map(screen_name),
         "window": ledger.window_kind().map(|kind| format!("{kind:?}")),
         "pending_requests": ledger.pending_request_count(),

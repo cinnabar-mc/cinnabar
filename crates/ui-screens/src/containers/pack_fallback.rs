@@ -33,34 +33,28 @@ impl FailedScreens {
             .any(|(failed, screen)| Arc::ptr_eq(failed, catalog) && *screen == reference)
     }
 
-    /// Records that `reference` failed, logging each catalog's failure once; whether the base
-    /// catalog is still to be tried.
-    fn record(
-        &mut self,
-        engine: &FormEngine,
-        reference: &'static str,
-        error: Option<&PaintError>,
-    ) -> bool {
+    /// Whether the base catalog failed `reference` too, leaving nothing to draw it from.
+    fn exhausted(&self, engine: &FormEngine, reference: &str) -> bool {
+        self.contains(self.catalog(engine, reference), reference)
+    }
+
+    /// Records and logs that the catalog `reference` draws from failed it.
+    fn record(&mut self, engine: &FormEngine, reference: &'static str, error: Option<&PaintError>) {
         let catalog = Arc::clone(self.catalog(engine, reference));
-        let retry = !Arc::ptr_eq(&catalog, engine.base_catalog());
-        if self.contains(&catalog, reference) {
-            return retry;
-        }
         let reason = error.map_or_else(
             || "the screen did not resolve".to_owned(),
             ToString::to_string,
         );
-        if retry {
+        if Arc::ptr_eq(&catalog, engine.base_catalog()) {
+            tracing::error!(screen = reference, %reason, "container screen failed to draw");
+        } else {
             tracing::warn!(
                 screen = reference,
                 %reason,
                 "resource pack container screen failed; drawing the vanilla screen"
             );
-        } else {
-            tracing::error!(screen = reference, %reason, "container screen failed to draw");
         }
         self.0.push((catalog, reference));
-        retry
     }
 }
 
@@ -73,8 +67,8 @@ impl ContainerScreen {
     }
 
     /// Draws the open inventory or container through `engine`, painting nothing on `None`. A screen
-    /// the installed pack cannot draw comes from the base catalog until the pack changes. `frame`'s
-    /// renderers draw after the item renderer.
+    /// the installed pack cannot draw comes from the base catalog, and one neither can draw is not
+    /// tried again, until the pack changes. `frame`'s renderers draw after the item renderer.
     pub fn paint(
         &mut self,
         engine: &FormEngine,
@@ -87,15 +81,14 @@ impl ContainerScreen {
             let _ = self.collect_preparation(engine, true);
         }
         let (reference, _) = input.layout.screen();
-        loop {
+        while !self.failed.exhausted(engine, reference) {
             let error = match self.render(engine, source, items, input, frame, None) {
                 Ok(Some(drawn)) => return Some(drawn),
                 Ok(None) => None,
                 Err(error) => Some(error),
             };
-            if !self.failed.record(engine, reference, error.as_ref()) {
-                return None;
-            }
+            self.failed.record(engine, reference, error.as_ref());
         }
+        None
     }
 }

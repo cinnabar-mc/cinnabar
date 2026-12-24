@@ -51,8 +51,9 @@ labels, grids, hit regions/modal blocking/global mappings, `dropdown_area` re-pa
 focus auto-scroll, server-pack ui json (with `modifications`) and textures. The optional
 `.mcbeui` carrier loads at startup (absent: fallback dialog); action/element/modal/custom
 forms always draw through the engine with vanilla input. Container screens always draw through
-the engine; one a resource pack breaks is logged and drawn from the vanilla definition until that
-pack changes: survival inventory (paper doll, 2x2 grid, recipe book toggle and panel), crafting
+the engine; one a resource pack breaks is logged and drawn from the base catalog (vanilla plus the
+built-in packs) until that pack changes, and if the base catalog fails too, an error is logged and
+nothing draws: survival inventory (paper doll, 2x2 grid, recipe book toggle and panel), crafting
 table, chest/large chest/barrel/shulker/ender chest by block entity, every station
 (furnace family and brewing progress, anvil name, enchanting options, grindstone, loom
 patterns, smithing, cartography, stonecutter recipes, beacon powers, hopper, dispenser,
