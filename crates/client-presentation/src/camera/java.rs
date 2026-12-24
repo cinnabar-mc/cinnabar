@@ -1,4 +1,5 @@
-//! Java Edition 1.7 view bob, hand sway and hurt roll, advanced on physics ticks.
+//! Java Edition 1.7 view bob, hand sway and hurt roll, advanced on physics ticks. The airborne
+//! hand tilt also serves both Bedrock profiles.
 //! Rules: docs/reference/java-1-7-animations.md.
 
 use bevy::math::DVec3;
@@ -37,11 +38,16 @@ pub struct JavaCameraTick {
     pub walks: bool,
     /// Look pitch and continuous yaw in Minecraft degrees (down and right positive).
     pub look: [f32; 2],
+    /// Share of the way to its target the airborne tilt eases this tick.
+    pub tilt_follow: f32,
 }
 
 const BOB_CAP: f32 = 0.1;
 const BOB_FOLLOW: f32 = 0.4;
-const TILT_FOLLOW: f32 = 0.8;
+/// Airborne tilt easing of Java 1.7 and Bedrock 1.12.
+pub const TILT_FOLLOW: f32 = 0.8;
+/// Airborne tilt easing of Latest Bedrock.
+pub const MODERN_TILT_FOLLOW: f32 = 0.4;
 const TELEPORT_BLOCKS: f64 = 8.0;
 const MAX_CATCH_UP_TICKS: u64 = 20;
 
@@ -126,7 +132,7 @@ impl JavaCameraState {
         } else {
             self.bob[1] + (speed - self.bob[1]) * BOB_FOLLOW
         };
-        self.tilt[1] += (tilt - self.tilt[1]) * TILT_FOLLOW;
+        self.tilt[1] += (tilt - self.tilt[1]) * tick.tilt_follow;
         self.arm_pitch[1] = (f64::from(self.arm_pitch[1])
             + f64::from(tick.look[0] - self.arm_pitch[1]) * JAVA_HAND_SWAY.tick_follow)
             as f32;
@@ -135,13 +141,13 @@ impl JavaCameraState {
             as f32;
     }
 
-    /// The bob at `alpha`; Java runs the walk phase one tick ahead of the frame.
+    /// The bob at `alpha`, without the airborne tilt; Java runs the walk phase one tick ahead of
+    /// the frame.
     #[must_use]
     pub fn bob(&self, alpha: f32) -> ViewEffect {
         let [previous, current] = self.walked;
         let phase = -(current + (current - previous) * alpha) * std::f32::consts::PI;
         let bob = lerp(self.bob, alpha);
-        let tilt = lerp(self.tilt, alpha);
         ViewEffect {
             translation: Vec3::new(
                 java_sin(phase) * bob * 0.5,
@@ -149,8 +155,14 @@ impl JavaCameraState {
                 0.0,
             ),
             roll_radians: (java_sin(phase) * bob * 3.0).to_radians(),
-            pitch_radians: ((java_cos(phase - 0.2) * bob).abs() * 5.0 + tilt).to_radians(),
+            pitch_radians: ((java_cos(phase - 0.2) * bob).abs() * 5.0).to_radians(),
         }
+    }
+
+    /// The hand's airborne pitch in radians, applied between the bob and the sway.
+    #[must_use]
+    pub fn fall_pitch(&self, alpha: f32) -> f32 {
+        lerp(self.tilt, alpha).to_radians()
     }
 
     /// Hand `(pitch, yaw)` sway in radians: the live look ahead of the lagging arm angles.
@@ -201,6 +213,7 @@ mod tests {
             riding: false,
             walks: true,
             look: [0.0, 0.0],
+            tilt_follow: TILT_FOLLOW,
         }
     }
 

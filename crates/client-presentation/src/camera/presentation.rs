@@ -7,14 +7,16 @@ use crate::server_camera::ServerCameraInstructions;
 use bevy::prelude::{
     EulerRot, Mat4, Quat, Query, Res, ResMut, Resource, Time, Transform, Vec3, With,
 };
+use render_model::hand_sway::HandSwaySpring;
 use semantic_input::{Action, PerspectiveMode};
+use session_scope::SessionScoped;
 
 use super::{
     CameraSettingsAuthority, FlyCamera,
     bob::{ViewEffect, WalkBobState, walk_bob_effect},
     fov::CameraFovInputs,
     hurt::CameraHurtState,
-    java::{JavaCameraState, JavaCameraTick, java_hurt_roll},
+    java::{JavaCameraState, JavaCameraTick, MODERN_TILT_FOLLOW, TILT_FOLLOW},
     overlay::{
         HeadMedium, HeadMediumCache, PortalProgress, ScreenEffectInputs, ScreenOverlays,
         VisionEffects, compute_overlays,
@@ -41,12 +43,23 @@ pub struct ScreenEffectFacts {
 /// First-person hand motion for the equipment lane, all in view space.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct FirstPersonHandMotion {
-    /// Sampled legacy Hurt × Bob for the hand; Minimal keeps its bob off the camera.
+    /// Sampled Java 1.7 or Bedrock 1.12 Hurt × Bob for the hand; Minimal keeps its bob off the
+    /// camera.
     pub legacy_effect: Option<Mat4>,
     pub bob: ViewEffect,
     pub hurt: Mat4,
+    /// Airborne tilt between the bob and the sway; it never turns the world camera.
+    pub fall_pitch_radians: f32,
     pub sway_pitch_radians: f32,
     pub sway_yaw_radians: f32,
+    /// Bedrock's sway state, at rest in Java 1.7 mode or without View Bobbing.
+    pub sway_spring: HandSwaySpring,
+}
+
+impl SessionScoped for FirstPersonHandMotion {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
 }
 
 impl Default for FirstPersonHandMotion {
@@ -55,8 +68,10 @@ impl Default for FirstPersonHandMotion {
             legacy_effect: None,
             bob: ViewEffect::NONE,
             hurt: Mat4::IDENTITY,
+            fall_pitch_radians: 0.0,
             sway_pitch_radians: 0.0,
             sway_yaw_radians: 0.0,
+            sway_spring: HandSwaySpring::default(),
         }
     }
 }
@@ -121,6 +136,8 @@ pub fn advance_presentation_state(
         .is_some_and(|state| state.on_ground);
     hurt.advance(dt);
     let look = view.camera_look();
+    let java_mode = settings.feel().java_animations;
+    let modern = !java_mode && settings.feel().combat_visuals == render_api::CombatVisuals::Modern;
     let local_actor = client_world
         .as_ref()
         .and_then(|world| world.stream)
@@ -158,6 +175,7 @@ pub fn advance_presentation_state(
     );
     if reanchored {
         *java = JavaCameraState::default();
+        hand.sway_spring.rebase();
     }
     if let Some(physics) = physics {
         if reanchored && let Some(state) = physics.state() {
@@ -205,40 +223,41 @@ pub fn advance_presentation_state(
                 sim::MovementMode::Flying | sim::MovementMode::Riding
             ) || state.on_ground && sneaking),
             look,
+            tilt_follow: if modern {
+                MODERN_TILT_FOLLOW
+            } else {
+                TILT_FOLLOW
+            },
         });
     } else {
         *java = JavaCameraState::default();
     }
-    // Java hand sway applies to both combat profiles and animation modes.
-    (hand.sway_pitch_radians, hand.sway_yaw_radians) =
-        if physics.and_then(|physics| physics.state()).is_some() {
-            java.sway(physics.map_or(1.0, |physics| physics.tick_alpha()), look)
-        } else {
-            (0.0, 0.0)
-        };
-    if settings.feel().java_animations {
-        let alpha = physics.map_or(1.0, |physics| physics.tick_alpha());
-        hand.bob = if settings.feel().view_bobbing.hand_enabled() {
-            java.bob(alpha)
-        } else {
-            ViewEffect::NONE
-        };
-        hand.hurt = java.death_roll(alpha)
-            * Mat4::from_quat(Quat::IDENTITY.slerp(
-                Quat::from_mat4(&java_hurt_roll(hurt.progress())),
-                settings.hurt_shake_intensity(),
-            ));
-        if settings.feel().combat_visuals == render_api::CombatVisuals::Modern {
-            return;
-        }
+    let alpha = physics.map_or(1.0, |physics| physics.tick_alpha());
+    let simulated = physics.and_then(|physics| physics.state()).is_some();
+    let hand_bobs = settings.feel().view_bobbing.hand_enabled();
+    hand.fall_pitch_radians = if hand_bobs {
+        java.fall_pitch(alpha)
+    } else {
+        0.0
+    };
+    // Java sways even with View Bobbing off, which stops Bedrock's spring with the bob.
+    if simulated && hand_bobs && !java_mode {
+        hand.sway_spring.advance(look, dt);
+    } else {
+        hand.sway_spring = HandSwaySpring::default();
     }
-    if settings.feel().combat_visuals == render_api::CombatVisuals::Legacy112 {
-        // Java keeps poses; legacy combat owns bob and hurt.
+    (hand.sway_pitch_radians, hand.sway_yaw_radians) = if simulated && java_mode {
+        java.sway(alpha, look)
+    } else {
+        hand.sway_spring.radians()
+    };
+    if !modern {
+        // The actor damage pass samples the Java 1.7 and Bedrock 1.12 bob and hurt.
         hand.bob = ViewEffect::NONE;
         hand.hurt = Mat4::IDENTITY;
         return;
     }
-    hand.bob = if settings.feel().view_bobbing.hand_enabled() {
+    hand.bob = if hand_bobs {
         walk_bob_effect(bob.walk_distance(), bob.bob())
     } else {
         ViewEffect::NONE

@@ -120,7 +120,7 @@ T0 landed (attachable bindings, `.mcbeeqp` carrier). Uncompiled/unmeasured lane 
   reference: a zero-yaw actor in view space, feet one eye height below the camera, with the
   target/body/head rotation queries zeroed; `variable.player_arm_height` is the equip progress
   (its per-tick step and swap height are unresolved in the reference and need measurement).
-  The hand pass has its own fixed FOV and receives view bob, hurt tilt and arm sway.
+  The hand pass has its own fixed FOV and receives view bob, hurt tilt, airborne tilt and arm sway.
   Undrawable items keep the CPU icon viewmodel. Eat/drink/bow-draw
   poses are neutral: `query.main_hand_item_use_duration` now counts using-item flag ticks, but
   `max_duration` has no source (no item-use state; only food durations exist in pack data).
