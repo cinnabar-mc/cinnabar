@@ -1,12 +1,20 @@
 """Check that ci.yml's required `ci-ok` job waits for every gating job and that its guardrails run."""
 
+import contextlib
+import importlib.util
+import io
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 
 
 WORKFLOW = Path(__file__).resolve().parents[1] / "workflows/ci.yml"
 CACHE_WORKFLOW = WORKFLOW.with_name("ci-cache.yml")
+SPEC = importlib.util.spec_from_file_location("build_cache", WORKFLOW.parents[1] / "actions/build-cache/cache.py")
+cache = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(cache)
 
 
 def jobs():
@@ -31,6 +39,35 @@ class AggregatorTests(unittest.TestCase):
                   if not re.search(r"^    continue-on-error: true$", lines, re.MULTILINE)]
         self.assertTrue(gating)
         self.assertCountEqual(needed, gating)
+
+
+class MacosCacheTests(unittest.TestCase):
+    def test_save_accepts_the_checkout_the_tests_leave(self):
+        """The save refuses the example a test builds in place, so pull requests would keep an old cache."""
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            source = root / "examples/mods/cosmic/Cargo.toml"
+            source.parent.mkdir(parents=True)
+            source.write_text("tracked")
+            (root / ".gitignore").write_text("/target/\n")
+            cache.command("git", "init", "-q", cwd=root)
+            cache.command("git", "add", ".", cwd=root)
+            cache.restore_inputs(root)
+            for output in ("dist/cosmic.cmod", ".local/state"):
+                path = source.parent / output
+                path.parent.mkdir()
+                path.write_text("built")
+            with self.assertRaisesRegex(RuntimeError, "refusing to cache outputs"):
+                cache.verify_inputs(root)
+            clean = re.search(r"run: (.+)", step("rust-tests", "git clean")).group(1)
+            subprocess.run(clean, shell=True, cwd=root, check=True)
+            cache.verify_inputs(root)
+
+    def test_output_is_removed_just_before_the_save(self):
+        """Anything between them could write to the checkout again."""
+        names = re.findall(r"^      - name: (.+)$", jobs()["rust-tests"], re.MULTILINE)
+        save = names.index("Save macOS Rust build cache")
+        self.assertEqual(names[save - 1], "Remove test output from the examples")
 
 
 class GuardrailTests(unittest.TestCase):
