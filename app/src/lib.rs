@@ -107,8 +107,6 @@ pub mod browser;
 #[cfg(any(target_arch = "wasm32", test))]
 mod browser_input;
 
-mod host_memory;
-
 mod game_frame;
 
 mod game_session;

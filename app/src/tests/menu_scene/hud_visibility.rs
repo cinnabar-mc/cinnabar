@@ -1,8 +1,8 @@
 //! HUD visibility through both first-person hand publishers and retained name tags.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use crate::ui_runtime::presentation::publish::PreparedUiPublication;
 use bevy::window::{PrimaryWindow, Window};
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, WorldClock};
 use client_runtime::network::NetworkHandle;
 use protocol::identity::FifoSequence;

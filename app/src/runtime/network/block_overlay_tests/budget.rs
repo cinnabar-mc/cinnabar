@@ -21,7 +21,7 @@ fn budget_rejected_runs_do_not_materialize_visuals_or_item_indices() {
         assert_eq!(compiled.overlay.visuals.len(), 1);
         assert_eq!(compiled.overlay.hashes.len(), 1);
         assert_eq!(compiled.gaps.incomplete_state_identities, 1);
-        let icons = crate::runtime::network::item_icons::custom_block_icons(
+        let icons = client_packs::item_icons::custom_block_icons(
             &compiled.overlay,
             &definitions,
             hashed,

@@ -1,11 +1,8 @@
-use super::{
-    bootstrap_timing,
-    resource_packs::{self, PackApplication},
-    server_animation,
-};
+use super::{bootstrap_timing, server_animation};
 use crate::runtime::world::{ClientWorld, WorldSession};
 use bevy::{log::warn, prelude::Mut};
 use chunk_pipeline::WorldStream;
+use client_packs::resource_packs::{self, PackApplication};
 use client_runtime::publication::PublicationController;
 use gameplay::movement::PhysicsCollisionRegistries;
 use render_scene::{BlockEntitySceneResource, ChunkTextureAssets};
@@ -40,7 +37,7 @@ pub(super) struct StreamResources<'a> {
 pub(super) fn build(
     input: StreamBootstrap<'_>,
     packs: &PackApplication,
-    registries: super::session_registries::PreparedSessionRegistries,
+    registries: client_packs::session_registries::PreparedSessionRegistries,
     current: [f32; 3],
     resources: StreamResources<'_>,
     timings: &mut bootstrap_timing::BootstrapTimings,
@@ -214,7 +211,7 @@ mod tests {
         for seed in [1, 2] {
             let captured = stack_artwork(1);
             let stack = stack_artwork(seed);
-            let base = super::super::resource_packs::entity_artwork_base(&captured, Some(&stack));
+            let base = resource_packs::entity_artwork_base(&captured, Some(&stack));
             let prepared = PreparedActorArtwork::new_with_block_entity_artwork(base, None, None);
             let mut current = ActorArtworkPages::default();
             assert!(!prepared.matches_sources(&current, None, None));
@@ -240,7 +237,7 @@ mod tests {
     #[test]
     fn packless_transfer_never_reinstalls_the_retired_servers_artwork() {
         let retired = stack_artwork(1);
-        let base = super::super::resource_packs::entity_artwork_base(&retired, None);
+        let base = resource_packs::entity_artwork_base(&retired, None);
         let prepared = PreparedActorArtwork::new_with_block_entity_artwork(base, None, None);
         let startup = ActorArtworkPages::default();
         let mut current = startup.clone();
@@ -255,7 +252,7 @@ mod tests {
     fn same_stack_transfer_installs_the_prepared_base() {
         let captured = stack_artwork(4);
         let stack = stack_artwork(4);
-        let base = super::super::resource_packs::entity_artwork_base(&captured, Some(&stack));
+        let base = resource_packs::entity_artwork_base(&captured, Some(&stack));
         let prepared = PreparedActorArtwork::new_with_block_entity_artwork(base, None, None);
         let mut current = ActorArtworkPages::default();
         install_prepared_artwork(&mut current, Some(&prepared), Some(&stack));

@@ -1,8 +1,8 @@
 //! Adapts the ordered prediction-sync phase to its session transport.
-use crate::runtime::network::resource_packs::PackApplication;
 use crate::runtime::world::ClientWorld;
 use bevy::prelude::{Res, ResMut};
 use client_interaction::movement::{LocalMovementSpeedAuthority, LocalPhysicsController};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 
 /// Keeps the existing system slot while gameplay owns countdown and packet construction.

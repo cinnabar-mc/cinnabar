@@ -23,7 +23,7 @@ fn custom_model_fixture_retains_lamp_vine_and_plant_geometry() {
         if path.extension().is_none_or(|extension| extension != "zip") {
             continue;
         }
-        let Some(view) = super::super::local_pack::local_pack_view_at(&path) else {
+        let Some(view) = client_packs::local_pack::local_pack_view_at(&path) else {
             continue;
         };
         for (name, identifier, expected_faces) in targets {

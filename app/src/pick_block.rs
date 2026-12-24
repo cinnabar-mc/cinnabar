@@ -1,11 +1,11 @@
 //! Middle-click picking asks the server for the selected block or actor.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Query, Res, ResMut, Window, With},
     window::PrimaryWindow,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::PlayerGameMode;
 

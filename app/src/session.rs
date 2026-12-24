@@ -2,21 +2,20 @@
 //! runtime directory and teardown. The menu raises intents and renders the
 //! [`SessionStatus`] published here.
 
-use crate::{game_session::EndCause, runtime::network::resource_packs::PackApplication};
+use crate::game_session::EndCause;
 use bevy::{
     ecs::system::{NonSendMarker, SystemParam},
     prelude::{AppExit, Entity, MessageWriter, Query, Res, ResMut, Resource, With},
     window::PrimaryWindow,
     winit::WINIT_WINDOWS,
 };
+use client_packs::resource_packs::{PackApplication, reuse::CompiledStacks};
 use client_runtime::network::NetworkHandle;
 use client_runtime::session::{format_transfer_address, transfer_handoff_address};
 use launcher_host::{core_process::CoreProcessGuard, session_cleanup::SessionDirectoryGuard};
 
 use {
-    crate::runtime::{
-        network::CompiledStacks, shutdown::record_fatal_error, world::TransferNotice,
-    },
+    crate::runtime::{shutdown::record_fatal_error, world::TransferNotice},
     client_shell::menu::{LauncherCoreSlot, MenuRuntime},
 };
 
@@ -72,7 +71,7 @@ impl SessionController {
             client_random_id: None,
             client_id_load: None,
             transfer_hops_remaining: MAX_TRANSFER_CHAIN_HOPS,
-            kept_packs: crate::runtime::network::compiled_stacks(),
+            kept_packs: client_packs::resource_packs::compiled_stacks(),
         }
     }
 
@@ -209,7 +208,7 @@ pub(crate) struct SessionResources<'w, 's> {
     #[cfg(test)]
     startup_actor_artwork: Option<Res<'w, StartupActorArtwork>>,
     block_entity_scene: Option<ResMut<'w, render_scene::BlockEntitySceneResource>>,
-    ui_catalog: Option<Res<'w, crate::runtime::network::PackUiCatalog>>,
+    ui_catalog: Option<Res<'w, client_packs::resource_packs::ui_catalog::PackUiCatalog>>,
     input: Option<Res<'w, client_state::SemanticInputSnapshot>>,
     far_terrain: Option<ResMut<'w, crate::far_terrain::FarTerrain>>,
     packet_mods: Option<Res<'w, crate::modding::packets::PacketMods>>,
@@ -225,7 +224,7 @@ impl SessionResources<'_, '_> {
     /// Restores the startup actor and block-entity artwork, so the ended session's pack art
     /// (often GiBs of rasters) is freed instead of staying resident in the menu.
     fn restore_startup_artwork(&mut self) {
-        let startup = crate::runtime::network::startup_actor_artwork();
+        let startup = client_packs::entity_texture_reload::startup_actor_artwork();
         #[cfg(test)]
         let startup = self
             .startup_actor_artwork
@@ -240,7 +239,7 @@ impl SessionResources<'_, '_> {
         }
         if let (Some(scene), Some(startup)) = (
             self.block_entity_scene.as_mut(),
-            crate::runtime::network::block_entity_art::base(),
+            client_packs::block_entity_art::base(),
         ) {
             scene.0.install_prepared_assets(startup);
         }

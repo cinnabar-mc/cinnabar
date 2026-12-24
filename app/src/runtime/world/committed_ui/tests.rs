@@ -5,7 +5,6 @@ use super::*;
 use crate::acceptance::AcceptanceRun;
 use crate::app::authority::configure_client_authority_systems;
 use crate::game_frame::configure_client_frame_schedule;
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use bevy::{
@@ -17,6 +16,7 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, bind_session_generation};
 use client_presentation::server_camera::ServerCameraInstructions;
 use client_runtime::network::NetworkHandle;

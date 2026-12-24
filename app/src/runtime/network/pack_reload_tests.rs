@@ -1,11 +1,9 @@
 //! Offline reload evidence: no transport or server is constructed by these tests.
 
-use super::{
-    pack_reload::{PackReload, reload_resource_packs},
-    resource_packs,
-};
+use super::pack_reload::{PackReload, reload_resource_packs};
 use crate::runtime::world::ClientWorld;
 use bevy::prelude::{App, Update};
+use client_packs::resource_packs;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::ui_runtime::UiRuntime;
 use pack_runtime::PackInputs;

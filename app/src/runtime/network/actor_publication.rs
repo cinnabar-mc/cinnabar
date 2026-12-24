@@ -90,7 +90,7 @@ pub(crate) fn complete_actor_motion_trace(
     world: Res<ClientWorld>,
     state: Res<client_presentation::actor_publication::ActorFrameState>,
     network: Option<
-        Res<client_runtime::network::NetworkHandle<super::resource_packs::PackApplication>>,
+        Res<client_runtime::network::NetworkHandle<client_packs::resource_packs::PackApplication>>,
     >,
 ) {
     if world.session.is_some()

@@ -1,7 +1,4 @@
-use super::{
-    equipment::{EquipmentIngress, route_equipment_ingress},
-    resource_packs::PackApplication,
-};
+use super::equipment::{EquipmentIngress, route_equipment_ingress};
 use crate::runtime::{
     shutdown::record_fatal_error,
     world::{ClientWorld, WorldSession},
@@ -9,6 +6,7 @@ use crate::runtime::{
 use bevy::log::info;
 use bevy::prelude::{DetectChangesMut, ResMut};
 use chunk_pipeline::WorldStream;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::{
     ingress::{WORLD_INGRESS_DRAIN_BUDGET, WorldIngressDrain},
     inventory::{

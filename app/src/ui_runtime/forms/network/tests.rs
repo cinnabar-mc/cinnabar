@@ -1,6 +1,6 @@
 use super::*;
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::{App, Update};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_ui::ui_runtime::{SequencedUiEvent, UiRuntime};
 use protocol::{BossAction, BossColor, BossEvent, BossOverlay, BossStyle, UiEvent};

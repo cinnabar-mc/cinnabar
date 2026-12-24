@@ -5,7 +5,6 @@ use super::{
     sub_chunk_request_center, synchronize_biome_tints, synchronize_terrain_generation,
 };
 use crate::runtime::{
-    network::resource_packs::PackApplication,
     shutdown::record_fatal_error,
     visibility::{CaveVisibilityCache, DiagnosticQuads},
 };
@@ -15,6 +14,7 @@ use bevy::{
     time::Virtual,
 };
 use chunk_pipeline::{WorldMeshChange, WorldStream};
+use client_packs::resource_packs::PackApplication;
 use client_presentation::local_player::LocalViewPose;
 use client_runtime::{
     ingress::OUTBOUND_SEND_BUDGET_PER_FRAME,

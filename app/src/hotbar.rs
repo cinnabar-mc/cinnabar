@@ -3,11 +3,9 @@
 //! Number keys, the mouse wheel and controller buttons announce the selected slot through
 //! equipment packets. Selection-only input stays local until the next tick's announcement.
 
-use crate::runtime::{
-    network::resource_packs::PackApplication,
-    shutdown::{FatalError, record_fatal_error},
-};
+use crate::runtime::shutdown::{FatalError, record_fatal_error};
 use bevy::prelude::{Res, ResMut};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_session::PacketSendError;
 use protocol::Packet;

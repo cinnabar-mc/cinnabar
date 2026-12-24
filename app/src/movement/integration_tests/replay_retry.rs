@@ -1,4 +1,4 @@
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 #[test]
 fn correction_during_terminal_drain_keeps_definitely_unsent_retry_pending_and_times_out() {

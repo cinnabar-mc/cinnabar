@@ -1,9 +1,9 @@
 //! Live view-radius requests. The requested radius sets the render distance whatever the server
 //! grants; the server's response only widens what residency keeps.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use crate::runtime::world::ClientWorld;
 use bevy::prelude::{Local, Res, ResMut};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_state::RuntimeSettings;

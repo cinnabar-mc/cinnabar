@@ -38,7 +38,7 @@ impl PendingRegistry {
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(work);
         #[cfg(target_arch = "wasm32")]
-        crate::browser::jobs::item_registry(work);
+        client_runtime::pack_jobs::item_registry(work);
         Self {
             event: Some(event),
             result,

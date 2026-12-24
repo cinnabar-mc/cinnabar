@@ -24,7 +24,7 @@ fn legacy_texture_bindings_resolve_reported_geometryless_pack_blocks() {
         if path.extension().is_none_or(|extension| extension != "zip") {
             continue;
         }
-        let Some(view) = super::super::local_pack::local_pack_view_at(&path) else {
+        let Some(view) = client_packs::local_pack::local_pack_view_at(&path) else {
             continue;
         };
         let admitted = names
@@ -110,7 +110,7 @@ fn legacy_texture_bindings_admitted_pack_fixture_resolves_floor_blocks() {
         if path.extension().is_none_or(|extension| extension != "zip") {
             continue;
         }
-        let Some(view) = super::super::local_pack::local_pack_view_at(&path) else {
+        let Some(view) = client_packs::local_pack::local_pack_view_at(&path) else {
             continue;
         };
         let entries = view.merged_json_object("blocks.json", None);

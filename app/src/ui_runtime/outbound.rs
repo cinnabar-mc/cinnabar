@@ -1,10 +1,10 @@
 //! Shared outbound UI intent for native and browser session hosts.
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::DetectChangesMut;
 use bevy::{
     prelude::{Res, ResMut, Time},
     time::Real,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::ui_runtime::interaction::{ChatFlushError, flush_chat_sends, flush_inventory_send};

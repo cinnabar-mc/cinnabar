@@ -1,6 +1,6 @@
 //! Dimension acknowledgement after server and terrain readiness, before presentation completes.
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 
 /// Transfer control packets keep progressing when the window cannot present.

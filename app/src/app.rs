@@ -2,7 +2,6 @@
 use crate::acceptance::AcceptanceRun;
 #[cfg(feature = "acceptance")]
 use crate::runtime::movement_evidence::{MovementEvidenceEmitter, MovementEvidenceIdentitySource};
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use crate::runtime::shutdown::finish_acceptance_run;
 use crate::ui_runtime::outbound::flush_chat_network;
@@ -20,6 +19,7 @@ use bevy::{
     render::diagnostic::RenderDiagnosticsPlugin,
     window::WindowPlugin,
 };
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{
     EnvironmentContext, EnvironmentProfileRoute, WeatherState, WorldClock,
 };
@@ -502,7 +502,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         )
         .with_language_assets(carriers.path.clone(), args.language.as_deref())
     });
-    crate::runtime::network::await_overlay_texture_device();
+    client_packs::resource_packs::await_overlay_texture_device();
     let network = NetworkHandle::<PackApplication>::disconnected();
     let movement_ticker = client_interaction::movement::MovementTicker::with_epoch_publisher(
         network.physics_epoch_publisher(),
@@ -698,13 +698,11 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .init_resource::<ActorRenderScene>()
     .insert_resource(AtmosphereFrame::default())
     .insert_resource(weather_textures.clone())
-    .insert_resource(
-        crate::runtime::network::reload_environment::EnvironmentBase::new(
-            atmosphere_assets.clone(),
-            None,
-            weather_textures,
-        ),
-    )
+    .insert_resource(client_packs::reload_environment::EnvironmentBase::new(
+        atmosphere_assets.clone(),
+        None,
+        weather_textures,
+    ))
     .insert_resource(atmosphere_assets)
     .insert_resource(CaveVisibilityCache::default())
     .insert_resource(VisibilityDiagnosticsInput::new(diagnostics_enabled))

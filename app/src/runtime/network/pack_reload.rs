@@ -1,16 +1,16 @@
 //! Cinnabar extension: optional resource packs can change without leaving a world.
 #[cfg(target_arch = "wasm32")]
-use super::compile_execution::join;
+use client_packs::compile_execution::join;
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::join;
 
-use super::reload_environment::{
+use crate::runtime::world::ClientWorld;
+use bevy::prelude::{Res, ResMut, Resource};
+use client_packs::reload_environment::{
     EnvironmentBase, EnvironmentPublication, PreparedEnvironment, apply_biome_overlay,
     prepare_environment,
 };
-use super::resource_packs::{self, PackApplication};
-use crate::runtime::world::ClientWorld;
-use bevy::prelude::{Res, ResMut, Resource};
+use client_packs::resource_packs::{self, PackApplication};
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::item_facts::SessionItemComponents;
 use resource_pack::{PackAdmission, ValidatedPackStack};
@@ -236,7 +236,7 @@ impl Default for PackReload {
             previous: None,
             aim_assist_textures: Default::default(),
             previous_assets: None,
-            kept: &resource_packs::reuse::LATEST,
+            kept: resource_packs::compiled_stacks(),
             entity_context: CompileContext::default(),
         }
     }
@@ -634,7 +634,7 @@ impl PackReload {
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(work);
         #[cfg(target_arch = "wasm32")]
-        crate::browser::jobs::reload(work);
+        client_runtime::pack_jobs::reload(work);
     }
 }
 

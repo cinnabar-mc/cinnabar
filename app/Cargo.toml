@@ -46,7 +46,7 @@ acceptance = ["dep:acceptance", "bridge/join-profile", "client-interaction/devel
 enhanced = ["render/enhanced"]
 enhanced-diagnostics = ["enhanced", "developer-control", "acceptance", "render/enhanced-diagnostics", "render-mode/enhanced-diagnostics"]
 # Loopback control endpoint for scripted driving and recording; never in release builds.
-developer-control = ["dep:developer-control", "dep:sadness-generator", "client-shell/developer-control", "client-interaction/developer-control"]
+developer-control = ["dep:developer-control", "dep:sadness-generator", "client-packs/developer-control", "client-shell/developer-control", "client-interaction/developer-control"]
 # Records Bevy schedules, systems, render graph, submission and presentation spans as a
 # Chrome trace through the app's own subscriber layer.
 frame-trace = ["bevy/trace", "bevy/debug", "dep:tracing-chrome"]
@@ -90,6 +90,7 @@ client-interaction = { path = "../crates/client-interaction" }
 client-runtime = { path = "../crates/client-runtime" }
 client-state = { path = "../crates/client-state" }
 client-audio = { path = "../crates/client-audio" }
+client-packs = { path = "../crates/client-packs" }
 pack-runtime = { path = "../crates/pack-runtime" }
 block-overlay = { path = "../crates/block-overlay" }
 diagnostics = { path = "../crates/diagnostics" }
@@ -99,12 +100,10 @@ client-ui = { path = "../crates/client-ui" }
 launcher = { path = "../crates/launcher" }
 player-state = { path = "../crates/player-state" }
 inventory = { path = "../crates/inventory" }
-pack-compile-input = { path = "../crates/pack-compiler/input" }
 pack-compiler = { path = "../crates/pack-compiler" }
 pack-entity-compiler = { path = "../crates/pack-compiler/entity" }
 crossbeam-channel = "0.5"
 video-encode = { path = "../crates/video-encode" }
-fontdue = { version = "0.9.3", default-features = false, features = ["std"] }
 far-terrain = { path = "../crates/far-terrain" }
 actor-animation = { path = "../crates/actor-animation" }
 json-ui = { path = "../crates/json-ui" }
@@ -203,6 +202,7 @@ client-interaction = { path = "../crates/client-interaction", features = ["test-
 assets = { path = "../crates/assets", features = ["test-support"] }
 client-runtime = { path = "../crates/client-runtime", features = ["test-support"] }
 client-audio = { path = "../crates/client-audio", features = ["test-support"] }
+client-packs = { path = "../crates/client-packs", features = ["test-support"] }
 pack-runtime = { path = "../crates/pack-runtime", features = ["test-support"] }
 launcher-host = { path = "../crates/launcher-host", features = ["test-support"] }
 launcher = { path = "../crates/launcher", features = ["test-support"] }

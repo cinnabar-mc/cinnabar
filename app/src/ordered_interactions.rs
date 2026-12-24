@@ -14,7 +14,7 @@ use client_state::SemanticInputSnapshot;
 use gameplay::ordered_interactions::{InteractionScope, Invalidation, OrderedInteractions};
 use semantic_input::{Action, ActionEvent, ActionSnapshot};
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 
 /// The resolved edge and the frame geometry used during its immediate dispatch.
 #[derive(Clone)]

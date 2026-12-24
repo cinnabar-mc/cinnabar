@@ -1,7 +1,6 @@
 //! Inventory input routing for world shortcuts, open screens and pointer gestures.
 use super::dispatch_bound_inventory_hotbar;
 use super::drop_swing::DropSwing;
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::input::gamepad::Gamepad;
 use bevy::prelude::{KeyCode, Query, Res, ResMut, Single, With};
 use bevy::window::PrimaryWindow;
@@ -11,6 +10,7 @@ use bevy::{
     time::Real,
     window::Window,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::menu::settings_options::control_bindings::binding_keyboard_key;
 use client_shell::menu::settings_options::control_bindings::{binding_gamepad, binding_pressed};
