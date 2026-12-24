@@ -100,6 +100,8 @@ pub fn keep_forms(catalog: &Arc<Catalog>, context: Context, templates: FormTempl
 /// as a touch or gamepad one, resolves its forms when they open.
 pub(crate) fn take_forms(catalog: &Arc<Catalog>, context: &Context) -> Option<FormTemplates> {
     let mut kept = FORMS.lock().unwrap_or_else(|poison| poison.into_inner());
+    // Every install and removal comes through here, so templates nobody took go with their pack.
+    kept.retain(|entry| entry.catalog.strong_count() > 0);
     let index = kept.iter().position(|entry| {
         std::ptr::eq(entry.catalog.as_ptr(), Arc::as_ptr(catalog)) && entry.context == *context
     })?;
