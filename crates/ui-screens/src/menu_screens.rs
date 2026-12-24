@@ -383,7 +383,6 @@ fn add_server_screen(view: &MenuView, data: &mut DataSource, translate: Translat
 /// default Bedrock port shown).
 /// Select the section and the titles supplied by its vanilla toggle property bag.
 fn settings_screen(view: &MenuView, data: &mut DataSource, translate: Translate<'_>) {
-    super::enhanced_setting::bind(view, data);
     let section = match view.settings.section {
         0 => SettingSection::Video.definition().index,
         picked => picked,
@@ -634,9 +633,6 @@ pub fn action_for(view: &MenuView, region: &HitRegion) -> Option<MenuAction> {
 }
 
 fn toggle_action(view: &MenuView, region: &HitRegion) -> Option<MenuAction> {
-    if let Some(action) = super::enhanced_setting::action(view, region) {
-        return Some(action);
-    }
     match region.control_name.as_deref()?.trim_start_matches('#') {
         "full_screen" if view.screen == MenuScreen::Settings => {
             Some(MenuAction::SettingsFullscreen(!view.fullscreen))

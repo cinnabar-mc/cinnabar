@@ -107,13 +107,6 @@ ending_param = "SessionWorld"
 target = "assets/bedrock-target.json"
 directories = ["assets", "crates/assets/data"]
 exceptions = [
-    { path = "assets/biome-coverage-v1001.json", reason = "registrygen's biome projection test reads the v1001 coverage" },
-    { path = "assets/block-entity-renderers-v1001.json", reason = "blockentitygen's reviewed renderer manifest, not yet migrated" },
-    { path = "assets/vanilla-fallback-source-v1001.json", reason = "provenance of the v1001 inventory the fallback rekey starts from" },
-    { path = "crates/assets/data/biome-registry-v1001.bin", reason = "legacy registry decode and biome projection fixture" },
-    { path = "crates/assets/data/block-entities-v1001.json", reason = "still backs the runtime block entity facts, not yet migrated" },
-    { path = "crates/assets/data/block-item-routes-v1001.json", reason = "registrygen's legacy route fixture" },
-    { path = "crates/assets/data/block-light-registry-v1001.bin", reason = "legacy light registry decode fixture" },
     { path = "crates/assets/data/block-registry-v1001.bin", reason = "fallback rekey input and compiler test registry" },
     { path = "crates/assets/data/gui-cube-lighting-v2193.json", reason = "GUI cube lighting not yet re-extracted for the current target" },
     { path = "crates/assets/data/neutral-actor-materials-v1.json", reason = "the number is the file's schema version" },
@@ -344,7 +337,7 @@ test_support_features = ["test-support"]
 [[crates]]
 name = "block-overlay"
 path = "crates/block-overlay"
-allowed_dependencies = ["assets", "block-transform", "pack-compile-input", "pack-compiler", "pack-entity-compiler", "pack-json", "pack-runtime", "protocol", "protocol-ids", "render-model", "resource-pack"]
+allowed_dependencies = ["assets", "block-transform", "pack-compile-input", "pack-compiler", "pack-entity-compiler", "pack-json", "pack-runtime", "protocol", "protocol-ids", "resource-pack"]
 forbidden_dependencies = ["asset-compiler", "bevy", "wgpu"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-ui", "client-presentation", "client-world", "render", "bevy", "bevy_*", "wgpu*"]
 test_support_features = ["test-support"]
@@ -588,11 +581,11 @@ forbidden_dependencies = ["asset-compiler"]
 # Also reject game-state edges hidden behind another local crate or test dependency.
 forbidden_transitive_dependencies = ["client-world", "chunk-pipeline", "protocol"]
 
-# The native render-mode setting, shader-pack host and authored Enhanced maps; only the client composes it.
+# The native render-mode setting and shader-pack host; only the client composes it.
 [[crates]]
 name = "render-mode"
 path = "crates/render-mode"
-allowed_dependencies = ["assets", "client-presentation", "client-shell", "client-state", "client-ui", "launcher", "launcher-host", "pack-compiler", "player-state", "render", "render-model", "render-scene", "shaderpack", "test-alloc", "test-time", "ui"]
+allowed_dependencies = ["client-presentation", "client-shell", "client-state", "client-ui", "launcher", "launcher-host", "player-state", "render", "render-scene", "shaderpack", "test-alloc", "test-time", "ui"]
 forbidden_dependencies = ["asset-compiler"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "client-runtime", "client-interaction", "client-extensions", "client-audio"]
 

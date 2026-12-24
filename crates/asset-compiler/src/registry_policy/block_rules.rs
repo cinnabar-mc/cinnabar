@@ -133,7 +133,6 @@ pub(super) fn compile(
         }
     }
     let components = components(source)?;
-    let backings = rules::backings();
     let mut render_facts = BTreeMap::<String, assets::facts::BlockRenderFact>::new();
     let mut kinds_decided = BTreeSet::new();
     let mut tints_decided = BTreeSet::new();
@@ -163,9 +162,6 @@ pub(super) fn compile(
         }
         if components.contains_key(&block.name) {
             applied.insert("pinned-components".into());
-        }
-        if backings.contains(block.name.as_str()) {
-            applied.insert("block-entity-backings".into());
         }
         for rule in &policy.block_rules {
             if !rule.matches(&block.name, state, record.model_family) {

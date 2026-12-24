@@ -25,7 +25,6 @@ pub(in crate::chunk) struct DrawGpuCulled<const STREAM: usize, const LATE: bool>
 pub(in crate::chunk) type DrawGpuCulledCommands<const STREAM: usize, const LATE: bool> = (
     SetItemPipeline,
     crate::lighting::SetWorldLightmap,
-    crate::enhanced::SetEnhancedViewBindGroup<2>,
     DrawGpuCulled<STREAM, LATE>,
 );
 

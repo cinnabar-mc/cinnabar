@@ -8,7 +8,6 @@ pub mod cloud_config;
 pub mod cloud_visibility;
 pub mod device_memory;
 pub mod dropped_item;
-pub mod enhanced;
 pub mod entity_shadow;
 pub mod far_terrain;
 pub mod formats;
@@ -88,9 +87,9 @@ pub use chunk::texture_reload::{ChunkTexturePreparation, ChunkTextureReload};
 pub use chunk::textures::{
     AnimationFrameSample, ChunkAnimationClock, ChunkTextureAssetIdentity, ChunkTextureAssets,
     ChunkTextureBindingIdentity, TextureArrayLimits, TextureLimitError, TextureMipUploadPlan,
-    TexturePageBinding, TextureUploadPlanError, diagnostic_texture_page,
-    enhanced_maps_fit_device_limits, greedy_texture_uv, plan_texture_mip_uploads,
-    plan_texture_page_bindings, select_animation_frames, texture_asset_needs_rebuild,
+    TexturePageBinding, TextureUploadPlanError, diagnostic_texture_page, greedy_texture_uv,
+    plan_texture_mip_uploads, plan_texture_page_bindings, select_animation_frames,
+    texture_asset_needs_rebuild,
 };
 pub use chunk::transparent_witness::{
     TransparentWitnessEvent, TransparentWitnessEvidence, TransparentWitnessIncompleteEvent,
@@ -105,7 +104,6 @@ pub use cloud_config::{
 };
 pub use cloud_visibility::{CloudDistanceChunks, CloudVisibility};
 pub use dropped_item::{DroppedItemRepublish, DroppedItemScene};
-pub use enhanced::EnhancedRendering;
 pub use entity_shadow::EntityShadowScene;
 pub use far_terrain::{FarTerrainCapacity, FarTerrainResidency, FarTerrainScene};
 pub use gpu_times::GpuFrameTimes;
@@ -162,8 +160,6 @@ pub use weather::{
 
 pub use formats::{SCENE_COLOR_FORMAT, SCENE_HDR_FORMAT};
 pub use motion_blur::CameraMotionBlur;
-
-pub use enhanced::MAX_SHADOW_CASCADES;
 
 pub mod native_sunlight;
 pub use native_sunlight::AtmosphereViewInputs;

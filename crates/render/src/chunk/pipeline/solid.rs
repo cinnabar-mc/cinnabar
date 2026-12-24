@@ -1,15 +1,10 @@
 //! Single-sided opaque cube runs, drawn with back-face culling and only facing directions.
 
-use bevy::ecs::query::Has;
-
 use crate::chunk::*;
 
 /// Eye for whole-direction culling, or `None` to keep every direction: the view is not an
-/// unmirrored perspective with its eye at the view origin, or Enhanced may displace geometry.
-pub(in crate::chunk) fn solid_cull_camera(
-    view: &ExtractedView,
-    enhanced: bool,
-) -> Option<[f64; 3]> {
+/// unmirrored perspective with its eye at the view origin.
+pub(in crate::chunk) fn solid_cull_camera(view: &ExtractedView) -> Option<[f64; 3]> {
     let projection = view.clip_from_view;
     let perspective = projection.x_axis.w == 0.0
         && projection.y_axis.w == 0.0
@@ -19,7 +14,7 @@ pub(in crate::chunk) fn solid_cull_camera(
     let unmirrored = projection.determinant() > 0.0
         && view.world_from_view.affine().matrix3.determinant() > 0.0
         && !view.invert_culling;
-    if enhanced || view.clip_from_world.is_some() || !perspective || !unmirrored {
+    if view.clip_from_world.is_some() || !perspective || !unmirrored {
         return None;
     }
     Some(view.world_from_view.translation().as_dvec3().to_array())
@@ -81,7 +76,6 @@ pub(in crate::chunk) type DrawSolidChunkCommands = crate::gpu_timing::GpuDrawSpa
         crate::chunk::gpu_cull::SkipOccludedTerrain,
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawPackedSolidChunk,
     ),
 >;
@@ -90,7 +84,6 @@ pub(in crate::chunk) type DrawSolidChunkIndirectCommands = crate::gpu_timing::Gp
     (
         SetItemPipeline,
         crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
         DrawPackedSolidChunksIndirect,
     ),
 >;
@@ -103,17 +96,12 @@ impl<P: PhaseItem> RenderCommand<P> for DrawPackedSolidChunk {
         SRes<ActiveFrameProbe>,
         SRes<ActiveVisibilityFrameProbe>,
     );
-    type ViewQuery = (
-        Entity,
-        Read<ViewUniformOffset>,
-        Read<ExtractedView>,
-        Has<render_scene::EnhancedRendering>,
-    );
+    type ViewQuery = (Entity, Read<ViewUniformOffset>, Read<ExtractedView>);
     type ItemQuery = Read<GpuChunkAllocation>;
 
     fn render<'w>(
         item: &P,
-        (view_entity, view_offset, view, enhanced): ROQueryItem<'w, '_, Self::ViewQuery>,
+        (view_entity, view_offset, view): ROQueryItem<'w, '_, Self::ViewQuery>,
         allocation: Option<ROQueryItem<'w, '_, Self::ItemQuery>>,
         (arena, frame_probe, visibility_probe): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
@@ -131,8 +119,7 @@ impl<P: PhaseItem> RenderCommand<P> for DrawPackedSolidChunk {
         if !frame_probe.accepts(item.entity(), identity) {
             return RenderCommandResult::Skip;
         }
-        let Some(commands) = solid_indirect_commands(allocation, solid_cull_camera(view, enhanced))
-        else {
+        let Some(commands) = solid_indirect_commands(allocation, solid_cull_camera(view)) else {
             return RenderCommandResult::Skip;
         };
         pass.set_bind_group(0, bind_group, &[view_offset.offset]);
@@ -237,24 +224,20 @@ mod tests {
     fn perspective_eye_culls_and_every_other_view_keeps_all_directions() {
         let pose = Transform::from_xyz(40.5, 70.25, -3.0).looking_to(Vec3::NEG_X, Vec3::Y);
         assert_eq!(
-            solid_cull_camera(&view(perspective(), pose), false),
+            solid_cull_camera(&view(perspective(), pose)),
             Some([40.5, 70.25, -3.0])
         );
-        assert_eq!(solid_cull_camera(&view(perspective(), pose), true), None);
         let orthographic =
             glam::camera::rh::proj::directx::orthographic(-8.0, 8.0, -8.0, 8.0, 0.1, 100.0);
-        assert_eq!(solid_cull_camera(&view(orthographic, pose), false), None);
+        assert_eq!(solid_cull_camera(&view(orthographic, pose)), None);
         let mirrored = pose.with_scale(Vec3::new(-1.0, 1.0, 1.0));
-        assert_eq!(
-            solid_cull_camera(&view(perspective(), mirrored), false),
-            None
-        );
+        assert_eq!(solid_cull_camera(&view(perspective(), mirrored)), None);
         let mut inverted = view(perspective(), pose);
         inverted.invert_culling = true;
-        assert_eq!(solid_cull_camera(&inverted, false), None);
+        assert_eq!(solid_cull_camera(&inverted), None);
         let mut explicit = view(perspective(), pose);
         explicit.clip_from_world = Some(perspective());
-        assert_eq!(solid_cull_camera(&explicit, false), None);
+        assert_eq!(solid_cull_camera(&explicit), None);
     }
 
     fn allocation(layout: CubeQuadLayout) -> GpuChunkAllocation {
