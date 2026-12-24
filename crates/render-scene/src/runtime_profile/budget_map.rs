@@ -97,6 +97,20 @@ impl RuntimeStage {
         }
     }
 
+    /// Whether a stage times GPU passes, unlike whole frames, idle gaps and completion latency.
+    #[must_use]
+    pub const fn is_gpu_pass(self) -> bool {
+        matches!(self.lane(), FrameLane::Gpu) && !matches!(self.scope(), StageScope::LaneTotal)
+    }
+
+    /// Whether a stage is a part of the render schedule outside every named stage.
+    pub(crate) const fn is_render_section(self) -> bool {
+        matches!(
+            self,
+            Self::RenderSetup | Self::RenderPrepare | Self::RenderFinish
+        )
+    }
+
     /// Every stage's place, without a wildcard so a new stage must be classified to compile.
     const fn budget(self) -> (FrameLane, StageScope) {
         use FrameLane::{Diagnostic, FrameOverhead, Gpu, Main, Render};
@@ -152,6 +166,9 @@ impl RuntimeStage {
             Self::RenderFrame => (Render, LaneTotal),
             Self::RenderSubmission
             | Self::RenderTail
+            | Self::RenderSetup
+            | Self::RenderPrepare
+            | Self::RenderFinish
             | Self::GpuPreparation
             | Self::IndirectPreparation
             | Self::TransparentPreparation
@@ -260,6 +277,27 @@ pub(crate) const NAMED_IN_UPDATE: [bool; RuntimeStage::COUNT] = {
             RuntimeStage::ALL[index].scope(),
             StageScope::NestedUnder(RuntimeStage::MainUpdate)
         );
+        index += 1;
+    }
+    named
+};
+
+/// Stages whose time the render sections leave out: the lane's other parts, and the surface wait
+/// `RenderFrame` excludes. `RenderTail` runs outside every section.
+pub(crate) const NAMED_IN_RENDER: [bool; RuntimeStage::COUNT] = {
+    let mut named = [false; RuntimeStage::COUNT];
+    let mut index = 0;
+    while index < RuntimeStage::COUNT {
+        let stage = RuntimeStage::ALL[index];
+        named[index] = match stage {
+            RuntimeStage::SurfacePreparation => true,
+            RuntimeStage::RenderTail => false,
+            _ => {
+                matches!(stage.lane(), FrameLane::Render)
+                    && matches!(stage.scope(), StageScope::TopLevel)
+                    && !stage.is_render_section()
+            }
+        };
         index += 1;
     }
     named

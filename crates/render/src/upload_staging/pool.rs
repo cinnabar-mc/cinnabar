@@ -27,9 +27,12 @@ pub(super) struct Shape {
 /// One maximum particle frame, derived from the simulation cap and actual GPU record.
 const PARTICLE_FRAME_BYTES: u64 =
     (particles::MAX_LIVE_PARTICLES * std::mem::size_of::<particles::ParticleInstance>()) as u64;
-/// Additional recurring hand/UI writes and mapping-alignment padding per frame.
-const FRAME_OTHER_BYTES: u64 = 64 * 1024;
-const FRAME_SLOTS_PER_FRAME: u64 = 2;
+/// Every other recurring write of a crowded fight, mostly actor instances and bones, and
+/// mapping-alignment padding per frame.
+const FRAME_OTHER_BYTES: u64 = 256 * 1024;
+/// A frame holds every slot it touches until the GPU finishes, so small slots leave quiet frames
+/// more room for a burst behind them.
+const FRAME_SLOTS_PER_FRAME: u64 = 4;
 const FRAME_IN_FLIGHT_FRAMES: usize = 4;
 const FRAME_SLOT_COUNT: usize = FRAME_IN_FLIGHT_FRAMES * FRAME_SLOTS_PER_FRAME as usize;
 const FRAME_SLOT_GRANULE: u64 = 64 * 1024;
@@ -37,11 +40,15 @@ const FRAME_SLOT_BYTES: u64 = (PARTICLE_FRAME_BYTES + FRAME_OTHER_BYTES)
     .div_ceil(FRAME_SLOTS_PER_FRAME * FRAME_SLOT_GRANULE)
     * FRAME_SLOT_GRANULE;
 
+/// Mapped memory every client pays up front, whatever it draws.
+const FRAME_INITIAL_BYTES: u64 = 4 * 1024 * 1024;
+const _: () = assert!(FRAME_SLOT_COUNT as u64 * FRAME_SLOT_BYTES <= FRAME_INITIAL_BYTES);
+
 /// Retained frame storage stops at 64 MiB even under sustained overflow.
 const FRAME_MAX_SLOTS: usize = (64_u64 * 1024 * 1024 / FRAME_SLOT_BYTES) as usize;
 
-/// Initial storage covers particles and small recurring writes; missed frames can grow
-/// toward a bounded retained budget for actors, models and the other frame owners.
+/// Initial storage covers the particle cap and a crowded fight in every frame in flight; missed
+/// frames can grow toward a bounded retained budget for larger crowds.
 pub(super) const FRAME: Shape = Shape {
     name: "retained frame upload staging",
     slots: FRAME_SLOT_COUNT,

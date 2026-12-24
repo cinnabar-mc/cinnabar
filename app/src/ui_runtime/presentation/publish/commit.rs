@@ -68,10 +68,10 @@ pub(crate) fn publish_ui_runtime(
     if let Some(mut scene) = nametag_scene {
         let _timer = time(render_scene::RuntimeStage::UiNametags);
         // Writing only a changed scene keeps the resource unchanged, so render extraction
-        // neither clones nor re-uploads identical labels.
+        // and upload skip identical labels.
         let next = presentation.nametag_scene();
-        if scene.0 != next {
-            scene.0 = next;
+        if **scene != next {
+            *scene = next.into();
         }
     }
     let Some(input) = built else {
@@ -211,10 +211,12 @@ mod tests {
         world.increment_change_tick();
         publish(&mut world, [1280, 720]);
         assert_eq!(published(&world), first);
-        world
-            .resource_mut::<render_scene::NametagSceneResource>()
-            .bypass_change_detection()
-            .atlas_revision = 0;
+        let mut scene = world.resource_mut::<render_scene::NametagSceneResource>();
+        let stale = render_model::NametagScene {
+            atlas_revision: 0,
+            ..(**scene).clone()
+        };
+        *scene.bypass_change_detection() = stale.into();
         world.increment_change_tick();
         publish(&mut world, [1280, 720]);
         let republished = published(&world);

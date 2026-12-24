@@ -367,6 +367,12 @@ impl InputPacer {
         self.state().gpu.complete(submission, end, elapsed);
     }
 
+    /// Whether render completion may delay input, and so needs GPU feedback.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled
+    }
+
     /// The render frame now recording, for feedback that identifies frames, not submissions.
     #[cfg(any(target_os = "windows", test))]
     pub(crate) fn rendering_frame(&self) -> u64 {

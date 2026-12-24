@@ -96,6 +96,12 @@ pub enum RuntimeStage {
     /// Render-thread work after `RenderFrame` hands the render world back: deferred submission,
     /// `Present` and the device poll, with any GPU wait in them. Absent without a render thread.
     RenderTail,
+    /// `RenderFrame` time outside every named stage, split where the render schedule already
+    /// waits: extracted commands, assets and views; terrain publication, queues and resource
+    /// preparation; and the work around submission, then cleanup.
+    RenderSetup,
+    RenderPrepare,
+    RenderFinish,
     /// Main-thread wait for the render thread to hand its world back, then extraction into it.
     RenderHandoff,
     /// Update start, when input is sampled, to the end of that frame's render extraction.
@@ -238,6 +244,9 @@ impl RuntimeStage {
         Self::ShaderpackRecord,
         Self::RenderFrame,
         Self::RenderTail,
+        Self::RenderSetup,
+        Self::RenderPrepare,
+        Self::RenderFinish,
         Self::RenderHandoff,
         Self::InputAge,
         Self::InputPacingWait,
@@ -443,6 +452,9 @@ impl RuntimeStage {
             Self::ShaderpackRecord => "shaderpack_record",
             Self::RenderFrame => "render_frame",
             Self::RenderTail => "render_tail",
+            Self::RenderSetup => "render_setup",
+            Self::RenderPrepare => "render_prepare",
+            Self::RenderFinish => "render_finish",
             Self::RenderHandoff => "render_handoff",
             Self::InputAge => "input_age",
             Self::InputPacingWait => "input_pacing_wait",

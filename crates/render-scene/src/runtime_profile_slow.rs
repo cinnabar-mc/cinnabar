@@ -1,7 +1,6 @@
 //! Always-on attribution using bounded counters, with no formatting on fast frames.
 
 use crate::RuntimeStage;
-use crate::runtime_profile::budget_map::NAMED_IN_UPDATE;
 use crate::runtime_profile::history::{FrameHistory, FrameMeans, RecentPerformance};
 use std::fmt::Write;
 use std::{
@@ -317,12 +316,12 @@ impl SlowFrameRecorder {
         std::array::from_fn(|index| self.totals[index].load(Ordering::Relaxed))
     }
 
-    /// Nanoseconds the named stages inside `MainUpdate` have taken since launch.
-    pub(crate) fn named_update_nanos(&self) -> u64 {
+    /// Nanoseconds the stages marked in `named` have taken since launch.
+    pub(crate) fn named_nanos(&self, named: &[bool; STAGES]) -> u64 {
         self.totals
             .iter()
-            .zip(NAMED_IN_UPDATE)
-            .filter(|(_, named)| *named)
+            .zip(named)
+            .filter(|(_, named)| **named)
             .map(|(total, _)| total.load(Ordering::Relaxed))
             .sum()
     }

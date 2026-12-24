@@ -561,6 +561,23 @@ fn gpu_diagnostics_rank_passes_without_allocating_or_discarding_zero_samples() {
     );
 }
 
+/// The gap between frames and a CPU-observed latency are not passes, however long they are.
+#[test]
+fn gpu_diagnostics_never_rank_idle_gaps_or_completion_latency() {
+    let millis = Duration::from_millis;
+    let opaque = (RuntimeStage::GpuOpaque, millis(2));
+    let passes = [
+        (RuntimeStage::GpuFrame, millis(20)),
+        (RuntimeStage::GpuIdle, millis(7)),
+        (RuntimeStage::GpuFrameCompletionLatency, millis(30)),
+        opaque,
+    ];
+    assert_eq!(
+        top_gpu_passes(passes.into_iter()),
+        [Some(opaque), None, None]
+    );
+}
+
 #[test]
 fn covering_screens_skip_expensive_diagnostic_gathers() {
     use client_ui::ui_runtime::UiRuntime;
