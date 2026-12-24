@@ -571,7 +571,13 @@ impl Animator {
                 .fades
                 .iter()
                 .all(|fade| fade.holds(|key| Some(self.components.get(key)?.written.alpha)));
-        holds && !self.fade_moved
+        let repeats = holds && !self.fade_moved;
+        if repeats {
+            // No paint takes what this screen's layout recorded, and the next screen's must not.
+            self.laid_out = AnimationRecord::default();
+            self.holds_next = false;
+        }
+        repeats
     }
 
     /// Whether this frame's last [`Self::replay`] failed only because a held fade moved.
