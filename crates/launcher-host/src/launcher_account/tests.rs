@@ -4,7 +4,7 @@ use {super::*, launcher::menu::auth::AuthState};
 fn review_ui_account_changes_wake_catalog_without_repeated_poll_wakes() {
     let (wake, changes) = bounded(1);
     let mut snapshot = Snapshot {
-        catalog_wake: Some(wake),
+        catalogs: CatalogSchedule::new(wake),
         ..Default::default()
     };
     let account = Account {

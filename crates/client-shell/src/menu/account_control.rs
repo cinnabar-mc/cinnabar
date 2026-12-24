@@ -176,6 +176,7 @@ impl MenuRuntime {
             Arc::default()
         };
         control.set_ping_targets(targets);
+        control.set_catalogs_shown(self.nav.visible);
         control.set_player_counts_visible(self.experience_counts_visible());
         // A round updates the rows it covered; others keep their last pong.
         if let Some(pings) = control.pings() {
@@ -393,7 +394,7 @@ mod tests {
 
     /// Keeps the ping targets it was last given.
     #[derive(Default)]
-    struct Pinged(Arc<[String]>);
+    struct Pinged(Arc<[String]>, bool);
 
     impl AccountControl for Pinged {
         fn account_status(&mut self) -> Option<AuthState> {
@@ -414,6 +415,25 @@ mod tests {
         fn set_ping_targets(&mut self, targets: Arc<[String]>) {
             self.0 = targets;
         }
+        fn set_catalogs_shown(&mut self, shown: bool) {
+            self.1 = shown;
+        }
+    }
+
+    /// Playing with every menu closed must not keep the realm and friend lists fresh.
+    #[test]
+    fn catalogs_are_shown_only_while_a_menu_is_open() {
+        let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
+        let shown = |menu: &mut MenuRuntime| {
+            let mut control = Pinged::default();
+            menu.sync_account_control(&mut control);
+            control.1
+        };
+        assert!(shown(&mut menu));
+        menu.show_world();
+        assert!(!shown(&mut menu));
+        menu.nav.visible = true;
+        assert!(shown(&mut menu));
     }
 
     /// Frames share one target list until a server list changes, and every core is given it, so a
