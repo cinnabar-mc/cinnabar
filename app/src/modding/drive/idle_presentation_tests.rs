@@ -2,11 +2,13 @@
 //! it changes something.
 
 use super::super::{
-    ModRuntime, begin_mod_frame,
+    ModRuntime, begin_mod_frame, configure_registration_systems,
     gameplay::GameplayContext,
     input::{focus_tests, prepare_mod_input},
     interaction, packet_render, pointer,
-    registration::HostMetadata,
+    registration::{
+        Entry, HostMetadata, REGISTRATION_FILE, RegisteredHost, VERSION, Watcher, selection,
+    },
 };
 use super::drive_mod;
 use crate::ui_runtime::presentation::{publish::PreparedUiPublication, publish_ui_runtime};
@@ -30,7 +32,13 @@ use client_ui::ui_runtime::{
     UiRuntime,
     presentation::{FrameReuse, PendingUiPublication, PreviewCapture},
 };
+use launcher_host::marketplace::{Guard, Manifest};
 use mod_host::{ModGrants, ModHost};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 /// The guest frame, counted from one, on which the changing guest changes its label.
 const CHANGE: u32 = 5;
@@ -59,16 +67,21 @@ fn capture(
     });
 }
 
-/// A guest showing the label "Hello" and running `frame` every frame.
-fn label_guest(frame: &str) -> String {
-    let (name, version) = include_str!("../../../../crates/mod-api/wit/extension.wit")
+/// The mod API package's name and version.
+fn package() -> (&'static str, &'static str) {
+    include_str!("../../../../crates/mod-api/wit/extension.wit")
         .lines()
         .next()
         .unwrap()
         .trim_start_matches("package ")
         .trim_end_matches(';')
         .split_once('@')
-        .unwrap();
+        .unwrap()
+}
+
+/// A guest showing the label "Hello" and running `frame` every frame.
+fn label_guest(frame: &str) -> String {
+    let (name, version) = package();
     include_str!("../../../../crates/mod-host/src/tests/guest.wat")
         .replace("$HUD", &format!("{name}/hud@{version}"))
         .replace("$ENVIRONMENT", &format!("{name}/environment@{version}"))
@@ -78,11 +91,79 @@ fn label_guest(frame: &str) -> String {
         .replace("$FRAME", frame)
 }
 
+/// A guest whose `init` and `frame` bodies can call `$hello` and `$relabel` to show the labels
+/// "Hello" and "ello", `$surface` to show a HUD surface, `$hide` to hide the crosshair and
+/// `$pressed` to read the demo key. Memory at 32 is theirs.
+fn hud_guest(init: &str, frame: &str) -> String {
+    let (name, version) = package();
+    let document = serde_json::json!({"namespace": "hud", "root": {
+        "type": "panel", "size": ["100%", "100%"], "controls": [{"box": {
+            "type": "custom", "renderer": "cinnabar_rounded_rectangle", "size": [20, 10],
+            "anchor_from": "top_left", "anchor_to": "top_left", "color": [1, 0, 0, 1]}}]}});
+    let surface =
+        serde_json::json!({"screen": "hud.root", "document": document.to_string()}).to_string();
+    let length = surface.len();
+    let data: String = surface
+        .bytes()
+        .map(|byte| format!("\\{byte:02x}"))
+        .collect();
+    format!(
+        r#"(component
+  (type $elements (enum "crosshair" "status-effects" "sidebar" "hunger" "position"))
+  (import "{name}/hud@{version}" (instance $hud
+    (export "vanilla-element" (type $element (eq $elements)))
+    (export "set-label" (func (param "text" string) (result (result (error string)))))
+    (export "set-surface" (func (param "json" string) (result (result (error string)))))
+    (export "set-hidden-elements"
+      (func (param "elements" (list $element)) (result (result (error string)))))))
+  (import "{name}/input@{version}" (instance $input
+    (export "demo-pressed" (func (result bool)))))
+  (alias export $hud "set-label" (func $set-label))
+  (alias export $hud "set-surface" (func $set-surface))
+  (alias export $hud "set-hidden-elements" (func $set-hidden))
+  (alias export $input "demo-pressed" (func $demo-pressed))
+  (core module $memory-module
+    (memory (export "memory") 1)
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 4096))
+  (core instance $mem (instantiate $memory-module))
+  (alias core export $mem "memory" (core memory $memory))
+  (alias core export $mem "realloc" (core func $realloc))
+  (core func $lower-label (canon lower (func $set-label) (memory $memory) (realloc $realloc)))
+  (core func $lower-surface
+    (canon lower (func $set-surface) (memory $memory) (realloc $realloc)))
+  (core func $lower-hidden (canon lower (func $set-hidden) (memory $memory) (realloc $realloc)))
+  (core func $lower-pressed (canon lower (func $demo-pressed)))
+  (core module $code
+    (import "host" "label" (func $set-label (param i32 i32 i32)))
+    (import "host" "surface" (func $set-surface (param i32 i32 i32)))
+    (import "host" "hidden" (func $set-hidden (param i32 i32 i32)))
+    (import "host" "pressed" (func $pressed (result i32)))
+    (import "host" "memory" (memory 1))
+    (data (i32.const 0) "Hello")
+    (data (i32.const 1024) "{data}")
+    (func $hello i32.const 0 i32.const 5 i32.const 512 call $set-label)
+    (func $relabel i32.const 1 i32.const 4 i32.const 512 call $set-label)
+    (func $surface i32.const 1024 i32.const {length} i32.const 512 call $set-surface)
+    (func $hide i32.const 16 i32.const 1 i32.const 512 call $set-hidden)
+    (func (export "init") {init})
+    (func (export "frame") {frame}))
+  (core instance $host
+    (export "label" (func $lower-label))
+    (export "surface" (func $lower-surface))
+    (export "hidden" (func $lower-hidden))
+    (export "pressed" (func $lower-pressed))
+    (export "memory" (memory $memory)))
+  (core instance $run (instantiate $code (with "host" (instance $host))))
+  (func (export "init") (canon lift (core func $run "init")))
+  (func (export "frame") (canon lift (core func $run "frame"))))"#
+    )
+}
+
 /// Loads a guest under the drawing session the frame driver binds for `connection`, zero without
 /// a world; any other session would revoke it.
 fn load(guest: &str, grants: ModGrants, connection: u64) -> ModHost {
     let host = ModHost::prepare_snapshot_in_session(
-        std::path::Path::new("idle-presentation.wasm"),
+        Path::new("idle-presentation.wasm"),
         &wat::parse_str(guest).unwrap(),
         grants,
         None,
@@ -117,6 +198,33 @@ fn app(guest: &str, grants: ModGrants) -> App {
 
 /// [`app`] in the live world `stream` serves, when given.
 fn app_in(guest: &str, grants: ModGrants, stream: Option<WorldStream>) -> App {
+    let connection = stream
+        .as_ref()
+        .map_or(0, |stream| stream.authority().actor_session_id());
+    let mut app = view(stream);
+    let mut runtime = ModRuntime::new(
+        load(guest, grants, connection),
+        HostMetadata::environment(0),
+    );
+    // A wall-clock budget could suspend the guest's callback on a slow runner.
+    runtime.hosts.use_scheduling_clock(|| Duration::ZERO);
+    app.insert_resource(runtime);
+    add_mod_systems(&mut app);
+    app
+}
+
+/// A mod's frame systems, before UI publication captures the view.
+fn add_mod_systems(app: &mut App) {
+    app.add_systems(
+        Update,
+        (begin_mod_frame, prepare_mod_input, drive_mod)
+            .chain()
+            .before(capture),
+    );
+}
+
+/// UI publication over a view that repeats, in the live world `stream` serves when given.
+fn view(stream: Option<WorldStream>) -> App {
     let mut presentation = client_ui::test_support::mini_hud_presentation();
     presentation.startup_mut().release(1);
     presentation.set_frame_reuse(FrameReuse::Skip);
@@ -150,30 +258,99 @@ fn app_in(guest: &str, grants: ModGrants, stream: Option<WorldStream>) -> App {
         CursorOptions::default(),
         PrimaryWindow,
     ));
-    let connection = stream
-        .as_ref()
-        .map_or(0, |stream| stream.authority().actor_session_id());
     if let Some(stream) = stream {
         enter_world(&mut app, stream);
     }
     test_time::eventually("the UI repeats without a mod", || {
         frame(&mut app) == (false, false)
     });
-    let mut runtime = ModRuntime::new(
-        load(guest, grants, connection),
-        HostMetadata::environment(0),
-    );
-    // A wall-clock budget could suspend the guest's callback on a slow runner.
-    runtime
-        .hosts
-        .use_scheduling_clock(|| std::time::Duration::ZERO);
-    app.insert_resource(runtime).add_systems(
-        Update,
-        (begin_mod_frame, prepare_mod_input, drive_mod)
-            .chain()
-            .before(capture),
-    );
     app
+}
+
+/// An app whose registration worker serves the mod list in `root`, naming only `entry`.
+fn registering(root: &Path, entry: &Entry) -> App {
+    let list = serde_json::json!({"version": VERSION, "request_id": "listed", "mods": [entry]});
+    std::fs::write(
+        root.join(REGISTRATION_FILE),
+        serde_json::to_vec(&list).unwrap(),
+    )
+    .unwrap();
+    let mut app = view(None);
+    app.insert_resource(Watcher::start(root.to_owned()).unwrap());
+    add_mod_systems(&mut app);
+    configure_registration_systems(&mut app);
+    app
+}
+
+/// A mod the registration worker admitted from the list in `root`.
+struct Watched {
+    /// Dropped before `root`, which its worker reads.
+    app: App,
+    root: tempfile::TempDir,
+    component: PathBuf,
+}
+
+/// Registers a guest as Settings does and waits until it runs.
+fn watch(guest: &str, grants: ModGrants) -> Watched {
+    let root = tempfile::tempdir().unwrap();
+    let component = root.path().join("watched.wasm");
+    std::fs::write(&component, wat::parse_str(guest).unwrap()).unwrap();
+    let entry = Entry {
+        component: component.clone(),
+        enabled: true,
+        grants,
+        ..Default::default()
+    };
+    let mut app = registering(root.path(), &entry);
+    admitted(&mut app);
+    Watched {
+        app,
+        root,
+        component,
+    }
+}
+
+/// Waits until the watched guest runs. Its first frame binds a drawing session, which revokes it
+/// until the worker admits it again under that session, so one still running after a frame stays.
+fn admitted(app: &mut App) {
+    until(app, "the watched mod runs", |app| {
+        app.world()
+            .get_resource::<ModRuntime>()
+            .is_some_and(|runtime| runtime.hosts.host(0).is_active())
+    });
+}
+
+/// Runs frames until `done`, and returns what [`frame`] reported for the last.
+fn until(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) -> (bool, bool) {
+    let mut last = (false, false);
+    test_time::eventually(what, || {
+        last = frame(app);
+        done(app)
+    });
+    last
+}
+
+/// Checks that frames come to leave the presentation unchanged and repeat the UI, and stay so.
+fn assert_idles(app: &mut App, what: &str) {
+    test_time::eventually(what, || frame(app) == (false, false));
+    for _ in 0..CHANGE {
+        assert_eq!(frame(app), (false, false), "{what}");
+    }
+}
+
+/// Runs the watched guest's callback once with the demo key pressed, between two frames, so only
+/// the next registration refresh can present what it changes.
+fn press(app: &mut App) {
+    let mut runtime = app.world_mut().resource_mut::<ModRuntime>();
+    // A wall-clock budget could suspend the guest's callback on a slow runner.
+    runtime.hosts.use_scheduling_clock(|| Duration::ZERO);
+    runtime.hosts.begin_frame();
+    runtime.hosts.host_mut(0).frame(true).unwrap();
+}
+
+/// The mod surfaces the presentation retains.
+fn retained(app: &App) -> &mod_ui::ModUi {
+    app.world().resource::<UiPresentationResource>().mod_ui()
 }
 
 /// Runs one frame: whether the presentation was marked changed and whether the UI was built. No
@@ -323,4 +500,195 @@ fn a_completed_tap_marks_the_presentation_once() {
     presentation.set_mod_touch_buttons(std::iter::empty());
     assert_eq!(frame(&mut app), (true, true));
     assert_eq!(frame(&mut app), (false, false));
+}
+
+/// Registration refreshes a watched mod's output every frame. Marking an unchanged one there
+/// would build the UI on every frame while any mod is loaded.
+#[test]
+fn an_idle_watched_mod_leaves_the_presentation_unchanged() {
+    let mut watched = watch(&label_guest(""), hud());
+    let app = &mut watched.app;
+    assert_idles(app, "an idle watched mod");
+    assert_eq!(label(app).as_deref(), Some("Hello"));
+}
+
+/// Each kind of output a watched mod changes marks the presentation on the refresh presenting it.
+#[test]
+fn a_watched_mods_changed_output_marks_the_presentation_once() {
+    let outputs = ["$relabel", "$surface", "$hide"];
+    let steps: String = (1..)
+        .zip(outputs)
+        .map(|(press, output)| {
+            format!("i32.const 32 i32.load i32.const {press} i32.eq if call {output} end ")
+        })
+        .collect();
+    let presses = format!(
+        "call $pressed if \
+         i32.const 32 i32.const 32 i32.load i32.const 1 i32.add i32.store {steps} end"
+    );
+    let mut watched = watch(&hud_guest("call $hello", &presses), hud());
+    let app = &mut watched.app;
+    assert_idles(app, "the untouched guest");
+    for output in outputs {
+        press(app);
+        assert_eq!(frame(app), (true, true), "{output}");
+        assert_idles(app, output);
+    }
+    assert_eq!(label(app).as_deref(), Some("ello"));
+    assert!(retained(app).has_hud_surfaces());
+    let hidden = retained(app).hidden_hud_elements();
+    assert!(hidden.contains(ui::mod_hud::VanillaElement::Crosshair));
+}
+
+/// Opening and closing a watched mod's panel each mark the presentation.
+#[test]
+fn a_watched_mods_panel_visibility_marks_the_presentation() {
+    let controls = ModGrants {
+        controls: true,
+        ..Default::default()
+    };
+    let mut watched = watch(&focus_tests::fixture(), controls);
+    let app = &mut watched.app;
+    assert_idles(app, "a closed panel");
+    for open in [true, false] {
+        let mut runtime = app.world_mut().resource_mut::<ModRuntime>();
+        runtime.hosts.host_mut(0).set_panel_open(open);
+        assert_eq!(frame(app), (true, true), "open: {open}");
+        assert_eq!(retained(app).mod_panel_open(), open);
+    }
+    assert_idles(app, "a panel closed again");
+}
+
+/// A reload presents the fresh instance's output, and removal clears it.
+#[test]
+fn reloading_and_removing_a_watched_mod_marks_the_presentation() {
+    let guest = hud_guest(
+        "call $hello call $surface",
+        "call $pressed if call $relabel end",
+    );
+    let mut watched = watch(&guest, hud());
+    let (app, root, component) = (&mut watched.app, &watched.root, &watched.component);
+    press(app);
+    assert_eq!(frame(app), (true, true));
+    assert_eq!(label(app).as_deref(), Some("ello"));
+
+    selection::reload(root.path(), component, "reload".into()).unwrap();
+    let reloaded = until(app, "the fresh instance presents its label", |app| {
+        label(app).as_deref() == Some("Hello")
+    });
+    assert_eq!(reloaded, (true, true));
+    assert!(retained(app).has_hud_surfaces());
+    assert_idles(app, "the reloaded mod");
+
+    selection::disable(root.path(), component, "disable".into()).unwrap();
+    let cleared = until(app, "the removed mod's output clears", |app| {
+        let retained = retained(app);
+        !retained.has_hud_surfaces() && retained.mod_label_passes().is_none()
+    });
+    assert_eq!(cleared, (true, true));
+    until(app, "the removed mod is retired", |app| {
+        !app.world().contains_resource::<ModRuntime>()
+    });
+    assert_idles(app, "no mod");
+}
+
+/// Withdrawing a watched mod's grants clears its surface, and granting them again restores it.
+#[test]
+fn revoking_and_restoring_a_watched_mods_grants_marks_the_presentation() {
+    let mut watched = watch(&hud_guest("call $surface", ""), hud());
+    let (app, root, component) = (&mut watched.app, &watched.root, &watched.component);
+    assert!(retained(app).has_hud_surfaces());
+
+    selection::revoke_all(root.path(), component, "revoke".into()).unwrap();
+    let cleared = until(app, "the revoked mod's surface clears", |app| {
+        !retained(app).has_hud_surfaces()
+    });
+    assert_eq!(cleared, (true, true));
+    admitted(app);
+    assert_idles(app, "a mod without grants");
+    assert!(!retained(app).has_hud_surfaces());
+
+    let capability = ModGrants::CAPABILITIES
+        .iter()
+        .position(|capability| capability.name == "hud")
+        .unwrap();
+    selection::permission(root.path(), component, capability, true, "grant".into()).unwrap();
+    let restored = until(app, "the granted mod's surface returns", |app| {
+        retained(app).has_hud_surfaces()
+    });
+    assert_eq!(restored, (true, true));
+    assert_idles(app, "the granted mod");
+}
+
+/// A marketplace mod loses its output on the frame its signed release is no longer current.
+#[test]
+fn an_expired_marketplace_mod_clears_its_output_once() {
+    let root = tempfile::tempdir().unwrap();
+    let component = root.path().canonicalize().unwrap().join(format!(
+        "{}expiry.wasm",
+        launcher::mods::MARKETPLACE_FILE_PREFIX
+    ));
+    let guest = label_guest("");
+    std::fs::write(&component, wat::parse_str(&guest).unwrap()).unwrap();
+    let entry = Entry {
+        component: component.clone(),
+        enabled: true,
+        ..Default::default()
+    };
+    let mut app = registering(root.path(), &entry);
+    until(&mut app, "the mod list is applied", |app| {
+        !app.world().resource::<Watcher>().preparing()
+    });
+    let manifest: Manifest = serde_json::from_value(serde_json::json!({
+        "slug": "fixture-mod", "version": "1.0.0", "sha256": "00", "bytes": 1, "grants": {},
+        "approved_at": 1, "client_revision": "fixture", "policy": "fixture",
+        "publication": "manual"
+    }))
+    .unwrap();
+    let authorized =
+        |expires_at| Guard::authorized(component.clone(), "11", manifest.clone(), expires_at);
+    // The worker has no signed evidence to admit a release with, so its host is installed here
+    // and only the frame's own authority check sees the release.
+    app.world_mut().resource_mut::<Watcher>().marketplace = Arc::new(authorized(u64::MAX));
+    app.insert_resource(ModRuntime::new(
+        load(&guest, hud(), 0),
+        HostMetadata {
+            registration: Some(RegisteredHost {
+                entry,
+                identity: [0; 32],
+            }),
+            ..HostMetadata::environment(0)
+        },
+    ));
+    assert_idles(&mut app, "a current release");
+    assert!(retained(&app).mod_label_passes().is_some());
+
+    let expired = authorized(1);
+    // Moves the snapshot's revision past the current release's, as a live refresh would.
+    expired.hold("another release");
+    app.world_mut().resource_mut::<Watcher>().marketplace = Arc::new(expired);
+    assert_eq!(frame(&mut app), (true, true));
+    assert!(retained(&app).mod_label_passes().is_none());
+    assert_idles(&mut app, "an expired release");
+}
+
+/// Refreshing a watched mod that has no panel keeps the panel a packet session published.
+#[test]
+fn an_idle_watched_mod_keeps_a_packet_sessions_panel() {
+    let mut watched = watch(&label_guest(""), hud());
+    let app = &mut watched.app;
+    let panel: ui::mod_panel::Panel = serde_json::from_value(serde_json::json!({
+        "controls": [], "surface": {"screen": "fixture.root",
+            "document": r#"{"namespace":"fixture","root":{"type":"panel"}}"#}
+    }))
+    .unwrap();
+    // Publishing reports a change unless the session's panel is still the retained one.
+    let publish = |app: &mut App| {
+        let mut presentation = app.world_mut().resource_mut::<UiPresentationResource>();
+        let owner = mod_ui::PanelUiOwner::PacketSession(1);
+        presentation.mod_ui_mut().set_mod_panel(owner, Some(&panel))
+    };
+    assert_eq!(publish(app), Ok(true));
+    assert_idles(app, "a packet session's panel");
+    assert_eq!(publish(app), Ok(false));
 }
