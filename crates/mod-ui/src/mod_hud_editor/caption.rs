@@ -19,6 +19,7 @@ impl HudEditor {
             scale: f64::from(style.text_scale),
             line_padding: 0.,
             hide_hyphen: true,
+            caret_line: false,
         };
         let scale = format!("{:.0}%", card.scale * 100.);
         let extents = [card.editor_name(), scale.as_str()].map(|word| {

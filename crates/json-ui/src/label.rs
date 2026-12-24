@@ -35,6 +35,8 @@ pub struct LabelShape {
     pub scale: f64,
     pub line_padding: f64,
     pub hide_hyphen: bool,
+    /// Edit box text: a break at its end keeps the line its caret moves to.
+    pub caret_line: bool,
 }
 
 impl LabelShape {
@@ -43,6 +45,11 @@ impl LabelShape {
             scale: font_scale(control),
             line_padding: widgets::bound_number(control, "line_padding").unwrap_or(0.0),
             hide_hyphen: widgets::bound_bool(control, "hide_hyphen") == Some(true),
+            // Not the blinking value, which would resize the label with every blink.
+            caret_line: is_editable(control)
+                || control
+                    .properties
+                    .contains_key(crate::component::CARET_PROPERTY),
         }
     }
 }

@@ -383,3 +383,36 @@ fn a_space_that_overflows_after_a_space_stays_with_its_line() {
     assert_eq!(wrapped("a       b"), ["a  ", "   b"]);
     assert_eq!(wrapped("a    \nb"), ["a  ", "b"]);
 }
+
+#[test]
+fn a_space_that_overflows_at_the_end_of_a_label_adds_no_line() {
+    let wrap = TextWrap {
+        chop: WordChop::Hyphen,
+        ..TextWrap::default()
+    };
+    let wrapped = |text| lines(&layout(text, 8, wrap).unwrap());
+    assert_eq!(wrapped("abcd "), ["abcd"]);
+    assert_eq!(wrapped("abcd ab"), ["abcd", "ab"]);
+}
+
+#[test]
+fn a_caret_line_follows_a_last_break() {
+    let wrap = TextWrap {
+        chop: WordChop::Hyphen,
+        caret_line: true,
+        ..TextWrap::default()
+    };
+    for (text, expected) in [
+        ("a", 1),
+        ("a ", 1),
+        ("a\n", 2),
+        ("abcd ", 2),
+        ("a       ", 2),
+    ] {
+        assert_eq!(
+            layout(text, 8, wrap).unwrap().line_count(),
+            expected,
+            "{text:?}"
+        );
+    }
+}

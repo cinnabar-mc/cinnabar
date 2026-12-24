@@ -48,8 +48,8 @@ pub(super) fn build_layout(
         ellipsized: false,
     };
     let label = request.wrap.chop != WordChop::Glyph;
-    // A label's last break ends its last line without starting another.
-    let ends_label = |index: usize| label && index == characters.len();
+    // A label's last break ends its last line without starting another, unless a caret goes there.
+    let ends_label = |index: usize| label && !request.wrap.caret_line && index == characters.len();
     let mut space: Option<WrapPoint> = None;
     let mut index = 0usize;
     while let Some(&(codepoint, style)) = characters.get(index) {

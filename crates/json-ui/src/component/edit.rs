@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::{Components, descendant, text_of};
 use crate::input::HitRegion;
+use crate::label::LabelShape;
 use crate::layout::{LaidOut, TextMeasure};
 use crate::widgets::bound_bool;
 
@@ -95,7 +96,13 @@ impl EditMeta {
         }
         match (&self.text_target, measure) {
             (Some((_, [width, height])), Some(measure)) => {
-                measure.wrapped(text, *width)[1] <= *height
+                let shape = LabelShape {
+                    scale: 1.0,
+                    line_padding: 0.0,
+                    hide_hyphen: false,
+                    caret_line: true,
+                };
+                measure.label(text, Some(*width), shape)[1] <= *height
             }
             (None, _) => false,
             (Some(_), None) => true,
