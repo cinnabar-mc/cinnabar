@@ -426,47 +426,92 @@ fn local_swing_sampling_uses_physics_phase_without_changing_equip() {
     ));
 }
 
-/// A held stack whose data, block or tags change re-equips through the dip, but a count or
-/// instance change does not.
-#[test]
-fn equip_dips_when_the_held_stack_variant_changes_but_not_its_count() {
+/// Per-tick main-hand arm heights while `stacks` of identifier, variant and slot are held.
+fn equip_heights(
+    combat_visuals: render_api::CombatVisuals,
+    stacks: &[(&str, StackVariant, u8)],
+) -> Vec<f32> {
     let actor = super::super::tests::actor_with_metadata(HashMap::new());
     let actors = HashMap::from([(actor.runtime_id, actor.clone())]);
-    let sword: Option<Arc<str>> = Some(Arc::from("minecraft:iron_sword"));
-    let fresh = StackVariant::default();
-    let damaged = StackVariant {
-        nbt_digest: [7; 32],
-        ..fresh
-    };
-    let heights = |variants: &[StackVariant]| {
-        let mut store =
-            ActorAnimationStore::with_assets(crate::test_support::counting_random_assets());
-        store.insert(1, 0, &actor);
-        variants
-            .iter()
-            .map(|variant| {
-                let context = ActorTickContext {
-                    main_hand: sword.clone(),
-                    held_variants: [*variant, StackVariant::default()],
-                    ..Default::default()
-                };
-                store.advance_tick(&actors, None, None, true, true, |_| context.clone());
-                store.get(1).unwrap().hand[1].arm_height
-            })
-            .collect::<Vec<_>>()
-    };
-    let near = |actual: Vec<f32>, expected: &[f32]| {
+    let mut store = ActorAnimationStore::with_assets(crate::test_support::counting_random_assets());
+    store.insert(1, 0, &actor);
+    stacks
+        .iter()
+        .map(|&(identifier, variant, main_hand_slot)| {
+            let context = ActorTickContext {
+                combat_visuals,
+                main_hand: Some(Arc::from(identifier)),
+                held_variants: [variant, StackVariant::default()],
+                main_hand_slot,
+                ..Default::default()
+            };
+            store.advance_tick(&actors, None, None, true, true, |_| context.clone());
+            store.get(1).unwrap().hand[1].arm_height
+        })
+        .collect()
+}
+
+fn assert_heights(actual: &[f32], expected: &[f32], context: &str) {
+    assert!(
         actual.len() == expected.len()
             && actual
                 .iter()
                 .zip(expected)
-                .all(|(actual, expected)| (actual - expected).abs() < 1.0e-6)
-    };
-    let dipped = heights(&[fresh, fresh, damaged, damaged, damaged, damaged]);
-    assert!(
-        near(dipped.clone(), &[1.0, 1.0, 0.6, 0.2, 0.0, 0.4]),
-        "{dipped:?}"
+                .all(|(actual, expected)| (actual - expected).abs() < 1.0e-6),
+        "{context}: {actual:?} vs {expected:?}"
     );
-    let steady = heights(&[fresh, fresh, fresh, fresh]);
-    assert!(near(steady.clone(), &[1.0; 4]), "{steady:?}");
+}
+
+const SWORD: &str = "minecraft:iron_sword";
+const DIP: [f32; 6] = [1.0, 1.0, 0.6, 0.2, 0.0, 0.4];
+
+/// A sword that loses durability on a hit dips in Bedrock 1.12, but stays raised in latest Bedrock.
+#[test]
+fn durability_loss_dips_only_in_the_legacy_profile() {
+    use render_api::CombatVisuals::{Legacy112, Modern};
+    let fresh = (SWORD, StackVariant::default(), 0);
+    let damaged = (
+        SWORD,
+        StackVariant {
+            nbt_digest: [7; 32],
+            ..Default::default()
+        },
+        0,
+    );
+    let hit = [fresh, fresh, damaged, damaged, damaged, damaged];
+    assert_heights(&equip_heights(Legacy112, &hit), &DIP, "1.12");
+    assert_heights(&equip_heights(Modern, &hit), &[1.0; 6], "latest");
+    for visuals in [Legacy112, Modern] {
+        assert_heights(&equip_heights(visuals, &[fresh; 4]), &[1.0; 4], "steady");
+    }
+}
+
+/// Latest Bedrock still dips for another item, data value or slot, and for a shield's tags.
+#[test]
+fn latest_bedrock_dips_when_the_held_stack_is_replaced() {
+    let fresh = StackVariant::default();
+    let data = StackVariant {
+        metadata: 1,
+        ..fresh
+    };
+    let tagged = StackVariant {
+        nbt_digest: [7; 32],
+        ..fresh
+    };
+    let shield = assets::gui_item::SHIELD_IDENTIFIER;
+    for (from, to, context) in [
+        ((SWORD, fresh, 0), ("minecraft:stick", fresh, 0), "item"),
+        ((SWORD, fresh, 0), (SWORD, data, 0), "data value"),
+        ((SWORD, fresh, 0), (SWORD, tagged, 1), "slot"),
+        ((shield, fresh, 0), (shield, tagged, 0), "shield tags"),
+    ] {
+        assert_heights(
+            &equip_heights(
+                render_api::CombatVisuals::Modern,
+                &[from, from, to, to, to, to],
+            ),
+            &DIP,
+            context,
+        );
+    }
 }

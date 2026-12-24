@@ -575,6 +575,7 @@ fn a_swinging_hand_is_sampled_once_and_draws_the_same() {
                     tick,
                     delta: [0.1, 0.0, 0.05],
                     yaw: 10.0 * tick as f32,
+                    jumping: false,
                     progress,
                 }],
             };

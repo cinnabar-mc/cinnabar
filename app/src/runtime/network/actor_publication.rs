@@ -146,6 +146,7 @@ fn local_swing_motion(
                 tick,
                 delta: sample.movement,
                 yaw: sample.yaw,
+                jumping: sample.jumping_state(),
                 progress: actor_animation::LocalSwingProgress {
                     frame_alpha,
                     ..progress

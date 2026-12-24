@@ -560,8 +560,12 @@ Equipment and attachables:
     animation definitions keep drawable geometry in a rest-pose fallback, which is not established
     native behavior. Turtle animation (its two `move` controllers differ) and duplicate-definition
     precedence are incomplete, because native file load order is unverified.
-  - Local leg cycles: Linux captures cover third-person running jumps in both modes. Open: other
-    platforms and matched native qualification.
+  - Local leg cycles: Linux captures cover third-person running jumps in both modes, before held
+    jump and hurt scaled the Bedrock stride. Open: captures of those scales, other platforms,
+    matched native qualification, and whether a standing mob's turn moves its legs.
+  - Held-item dip: Bedrock 1.12 dips on durability loss; latest Bedrock does so only for shields.
+    Open: rendered comparison, 1.12's dip on a count change, and map and firework-star tags, compared
+    whole here.
   - Missing animation roots and unsupported root weights no longer disable other clips. Native
     error-handling parity and confirmation against the reported server pack are incomplete; no live
     replay was performed.

@@ -7,8 +7,9 @@ migrate: on selects Java 1.7; off selects Bedrock 1.12.
 The combat profile selects the hurt overlay, armor tint and glint. Java 1.7 and Bedrock
 1.12 both use the 1.12 profile, the deliberate default. Latest Bedrock uses the modern
 one: pack-driven attack swings, a lighter hurt overlay that leaves armor untinted, armor
-drawn with its controller's own material, and modern glint, bob and tilt. Java keeps its
-own poses, item animation, view bob, hurt roll and arm sway; both Bedrock options use
+drawn with its controller's own material, modern glint, bob and tilt, and held items other
+than shields that stay raised when they lose durability. Java keeps its own poses, item
+animation, view bob, hurt roll and arm sway; both Bedrock options use
 [Bedrock hand motion](view-bobbing.md#bedrock-hand-motion) instead. The first-person
 camera keeps the Bedrock eye in both modes, including while crouching, because it
 must stay on the eye ray that picks blocks and actors.
