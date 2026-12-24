@@ -1,12 +1,11 @@
-//! Server WIT 0.10's cell overlays end to end on the probe: its overlay registration, and using
+//! Cell overlays end to end on the probe: its overlay registration, and using
 //! its bus, which adds a plate on the clicked face or removes the plate the click targets.
 
-use experience_runtime::load::{engine, load};
 use experience_runtime::protocol::{
     Call, Face, Op, Outcome, Overlay, OverlayDef, OverlayLook, Pixel, PixelBox, Request, Visual,
 };
 
-use crate::common::{self, ACTOR, BUS, callback, interact, outcome, p, probe, tell};
+use crate::common::{ACTOR, BUS, callback, outcome, p, probe, tell};
 
 /// The bus at `p(0)`, carrying `overlays`, used on `face` at `hit`.
 fn use_bus(overlays: Vec<Overlay>, face: Face, hit: Pixel) -> Request {
@@ -39,7 +38,7 @@ fn plate(slot: u8, face: Face) -> Overlay {
 
 #[test]
 fn the_probe_declares_its_bus_and_plate() {
-    let overlays = probe().loaded.overlays.clone().expect("a 0.10 world");
+    let overlays = &probe().loaded.overlays;
     assert_eq!(overlays.hosts, [BUS]);
     let [OverlayDef { id, visual, .. }] = overlays.types.as_slice() else {
         panic!("one overlay type, got {:?}", overlays.types);
@@ -94,23 +93,6 @@ fn using_the_bus_adds_a_plate_then_a_click_on_it_removes_it() {
                 },
                 tell("target 4 ok"),
             ]
-        }
-    );
-}
-
-/// A frozen 0.9 artifact keeps its ABI: it loads without overlays, and its `on-interact` gets
-/// no click.
-#[test]
-fn v0_9_artifact_loads_and_runs_without_overlays() {
-    let dir = common::v0_9_dir();
-    let (engine, _ticker) = engine().unwrap();
-    let loaded = load(&engine, dir.path()).unwrap();
-    assert_eq!(loaded.manifest.api, "0.9");
-    assert_eq!(loaded.overlays, None);
-    assert_eq!(
-        experience_runtime::callback::run(&engine, &loaded, &interact(0)),
-        Outcome::Committed {
-            ops: vec![tell("v0.9")]
         }
     );
 }
