@@ -1,7 +1,4 @@
-use acceptance::audio_wire::WireEvidence;
-use client_audio::audio_ingress::SequencedAudioEvent;
-use client_audio::session_audio::{AudioOutcome, SessionAudio};
-use session_scope::SessionScopeExt;
+use super::*;
 use std::sync::Arc;
 
 fn event(session: u64, sequence: u64) -> SequencedAudioEvent {
@@ -47,18 +44,12 @@ fn forwarded(stream: &mut chunk_pipeline::WorldStream, sequence: u64) -> Vec<Seq
     events
 }
 
-fn app(stream: chunk_pipeline::WorldStream, enabled: bool) -> bevy::prelude::App {
+fn app(stream: chunk_pipeline::WorldStream) -> bevy::prelude::App {
     let mut app = bevy::prelude::App::new();
     app.add_message::<SequencedAudioEvent>()
-        .init_resource::<client_presentation::environment::WorldClock>()
         .insert_resource(session_world::ClientWorld::with_stream(stream))
-        .insert_resource(client_audio::session_audio::SessionAudioCatalog(None))
-        .init_session_resource::<SessionAudio>()
-        .insert_resource(WireEvidence::new(enabled))
-        .add_systems(
-            bevy::prelude::Update,
-            crate::session_audio::drain_sequenced_audio_into_session,
-        );
+        .insert_resource(WireEvidence::new(true))
+        .add_systems(bevy::prelude::Update, observe_audio_wire);
     app
 }
 
@@ -77,7 +68,7 @@ fn production_forwarding_rejects_old_buffered_stream_after_fifo_restart() {
     let old_id = old.authority().actor_session_id();
     let old_events = forwarded(&mut old, 1);
     assert_eq!(old_events[0].origin_stream_session_id, old_id);
-    let mut app = app(old, true);
+    let mut app = app(old);
     write(&mut app, old_events);
     app.update();
     assert_eq!(
@@ -100,16 +91,10 @@ fn production_forwarding_rejects_old_buffered_stream_after_fifo_restart() {
         .set_stream(replacement);
     write(&mut app, old_buffered.into_iter().chain(new_events));
     app.update();
-    let audio = app.world().resource::<SessionAudio>();
     let rows = app.world().resource::<WireEvidence>().observed_sequences();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].0, new_id);
     assert_eq!(rows[0].1, 1);
-    assert_eq!(
-        audio.catalog_unavailable_total(),
-        2,
-        "replaced-stream events cannot reach catalog resolution"
-    );
     let mut events = Vec::new();
     {
         let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
@@ -138,44 +123,4 @@ fn production_forwarding_rejects_old_buffered_stream_after_fifo_restart() {
             .observed_sequences()
             .is_empty()
     );
-    assert!(app.world().resource::<SessionAudio>().is_empty());
-}
-
-#[test]
-fn production_evidence_precedes_missing_catalog_without_changing_resolution() {
-    let mut origin = stream();
-    let events = forwarded(&mut origin, 1);
-    let mut comparison = stream();
-    let comparison_events = forwarded(&mut comparison, 1);
-    let mut enabled = app(origin, true);
-    let mut disabled = app(comparison, false);
-    write(&mut enabled, events);
-    write(&mut disabled, comparison_events);
-    enabled.update();
-    disabled.update();
-    let enabled_rows = enabled
-        .world()
-        .resource::<WireEvidence>()
-        .observed_sequences();
-    let disabled_rows = disabled
-        .world()
-        .resource::<WireEvidence>()
-        .observed_sequences();
-    let enabled = enabled.world().resource::<SessionAudio>();
-    let disabled = disabled.world().resource::<SessionAudio>();
-    assert_eq!(
-        enabled.iter().collect::<Vec<_>>(),
-        disabled.iter().collect::<Vec<_>>()
-    );
-    assert_eq!(
-        enabled.catalog_unavailable_total(),
-        disabled.catalog_unavailable_total()
-    );
-    assert!(
-        enabled
-            .iter()
-            .all(|outcome| matches!(outcome, AudioOutcome::Skipped { .. }))
-    );
-    assert_eq!(enabled_rows.len(), 1);
-    assert!(disabled_rows.is_empty());
 }

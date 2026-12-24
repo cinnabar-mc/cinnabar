@@ -49,7 +49,6 @@ fn no_system_that_ends_a_session_writes_a_session_resource() {
         block_entities::BlockEntityRuntime, game_session::SessionWorld, particles::ParticleInbox,
     };
     use bevy::prelude::ResMut;
-    use client_audio::session_audio::SessionAudio;
     use client_presentation::{
         aim_assist::ServerAimAssist, camera::ServerCameraView,
         server_camera::ServerCameraInstructions,
@@ -72,7 +71,6 @@ fn no_system_that_ends_a_session_writes_a_session_resource() {
         world.component_id::<ServerAimAssist>(),
         world.component_id::<ServerCameraInstructions>(),
         world.component_id::<ServerCameraView>(),
-        world.component_id::<SessionAudio>(),
     ] {
         assert!(registered.contains(&id.expect("the frame installs it")));
     }

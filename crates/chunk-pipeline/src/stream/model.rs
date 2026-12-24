@@ -586,8 +586,6 @@ impl WorldStreamNormalizationStats {
 /// Cumulative diagnostics and current bounded-work gauges.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WorldStreamStats {
-    /// Monotonic lifetime fact, unaffected by diagnostic drains or timing resets.
-    pub audio_nondefault_camera_observed: bool,
     pub publication_stages: PublicationStageCounters,
     pub publication_outcomes: SubChunkOutcomeCounters,
     pub decode_errors: u64,
@@ -658,15 +656,6 @@ impl WorldStreamStats {
     ) {
         self.max_mesh_queue_wait = self.max_mesh_queue_wait.max(queue_wait);
         self.max_mesh_dispatch_wait = self.max_mesh_dispatch_wait.max(dispatch_wait);
-    }
-}
-
-impl super::WorldStream {
-    /// Any committed camera command conservatively disables the ordinary-listener
-    /// audio lane for this entire stream. Only fresh bootstrap re-enables it.
-    #[must_use]
-    pub const fn audio_default_camera_eligible(&self) -> bool {
-        !self.authority.audio_nondefault_camera_observed()
     }
 }
 

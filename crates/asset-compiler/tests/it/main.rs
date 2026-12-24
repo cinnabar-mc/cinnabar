@@ -4,7 +4,6 @@
 )]
 
 mod atmosphere;
-mod audio_pcm;
 mod block_icons;
 mod compiler;
 mod compiler_digest;

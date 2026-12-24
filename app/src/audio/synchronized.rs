@@ -8,11 +8,11 @@ pub(super) fn configure(app: &mut App) {
         Update,
         drain_actor_audio
             .after(client_state::ClientFrameSet::ActorPreparation)
-            .before(crate::named_audio::drain_live_named_audio),
+            .before(super::systems::ingest_audio_events),
     );
 }
 
-fn drain_actor_audio(
+pub(crate) fn drain_actor_audio(
     mut world: ResMut<ClientWorld>,
     mut messages: MessageWriter<SequencedAudioEvent>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,

@@ -278,40 +278,6 @@ pub(super) enum Command {
         #[arg(long)]
         report: PathBuf,
     },
-    /// Compile one reviewed sample into finite PCM; does not activate playback.
-    AudioPcmAssets {
-        #[arg(long)]
-        pack: PathBuf,
-        #[arg(long)]
-        catalog: PathBuf,
-        #[arg(long)]
-        source_manifest: PathBuf,
-        #[arg(long)]
-        out: PathBuf,
-        #[arg(long)]
-        report: PathBuf,
-    },
-    /// Rasterize a pinned open-licensed outline font into a bounded bitmap carrier.
-    OutlineFontAssets {
-        /// Exact hash-verified local TTF/OTF source.
-        #[arg(long)]
-        font: PathBuf,
-        /// Exact hash-verified secondary source required by a fallback manifest.
-        #[arg(long)]
-        fallback_font: Option<PathBuf>,
-        /// Compile the primary font alone even when the manifest declares a fallback.
-        #[arg(long)]
-        primary_only: bool,
-        /// Tracked manifest pinning font URL, hash, license, and raster settings.
-        #[arg(long)]
-        source_manifest: PathBuf,
-        /// Ignored/local MCBEFONT1 output path.
-        #[arg(long)]
-        out: PathBuf,
-        /// Ignored/local deterministic JSON provenance report path.
-        #[arg(long)]
-        report: PathBuf,
-    },
     /// Compile a resource pack and Dragonfly registry into a runtime blob.
     Compile {
         /// Root containing blocks.json and the textures directory.
@@ -356,7 +322,7 @@ pub(super) enum Command {
         /// Checkout that tracked inputs and the pinned pack resolve against.
         #[arg(long, default_value = ".", conflicts_with = "kit")]
         root: PathBuf,
-        /// Installer preparation kit holding the tracked inputs; builds installed carriers only.
+        /// Installer preparation kit holding the tracked inputs.
         #[arg(long, requires = "workspace")]
         kit: Option<PathBuf>,
         /// Directory the pinned pack unpacks below when building from a kit.
