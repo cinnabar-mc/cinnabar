@@ -50,13 +50,14 @@ pub fn publication_actor_preparation(app: &App) -> PublicationActorPreparation {
     }
 }
 
-/// Instances the last frame's actor commands drew.
-pub fn publication_actor_draws(app: &App) -> u32 {
-    app.sub_app(RenderApp)
-        .world()
-        .resource::<ActorGpu>()
+/// Whether the last frame drew at least one actor and every instance its main pass prepared.
+/// Views share one count, so only an app with a single view can ask.
+pub fn publication_actor_frame_complete(app: &App) -> bool {
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    let drawn = gpu
         .executed_instances
-        .load(std::sync::atomic::Ordering::Relaxed)
+        .load(std::sync::atomic::Ordering::Relaxed);
+    drawn != 0 && drawn as usize == gpu.main_manifest.len()
 }
 
 /// One prepared instance and the artwork binding its draw span selects.

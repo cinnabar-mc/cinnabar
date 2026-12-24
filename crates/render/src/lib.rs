@@ -156,7 +156,7 @@ pub use actor_render::equipment_test_support::{
 };
 #[cfg(feature = "publication-test-support")]
 pub use actor_render::publication_test_support::{
-    ActorArtworkBenchmark, PublicationActorPreparation, publication_actor_draws,
+    ActorArtworkBenchmark, PublicationActorPreparation, publication_actor_frame_complete,
     publication_actor_preparation,
 };
 
