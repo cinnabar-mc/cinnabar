@@ -490,6 +490,11 @@ Corrections and server authority:
 - Server item-use flags start and stop local use. Whether vanilla slows the tick on which an item
   without a held use completes is unverified. Two further stack properties, including charged-item
   state, remain unmapped in the retained item data used for release validation.
+- A held use repeats for items used over time, throwables, ender eyes, bundles and goat horns; armor
+  equips once per press. Incomplete: custom items with a short `minecraft:use_modifiers` duration act
+  once per press but should repeat, and firework rockets and food at full hunger repeat but should
+  not. A goat horn repeats during its own use instead of after it. Bundles, goat horns, ender eyes and
+  custom throws predict no swing, use or stack change. The packet cadence has no retail comparison.
 - The tick on which a Riptide mob strike lands is unverified: a local dedicated server bounced the
   player about two ticks after the client did.
 - Open: live-server pickup, remote-player stance and remote movement acceptance.

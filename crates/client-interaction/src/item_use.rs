@@ -166,9 +166,13 @@ impl ItemUseRuntime {
             _ if selection::selected_brush(player_runtime, stream.authority()) => {
                 LocalItemUse::Idle
             }
-            Some(AirUse::Swing | AirUse::Throw { .. } | AirUse::GlideRocket) | None => {
-                LocalItemUse::Unpredicted
-            }
+            Some(
+                AirUse::Swing
+                | AirUse::Throw { .. }
+                | AirUse::GlideRocket
+                | AirUse::ServerRepeat { .. },
+            )
+            | None => LocalItemUse::Unpredicted,
         }
     }
     /// Resolves a charge prediction against an authoritative inventory slot.
