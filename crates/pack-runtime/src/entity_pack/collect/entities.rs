@@ -141,7 +141,8 @@ impl LayerEntity {
 
 /// `upper` loaded after `base`, or `None` when `base` stays: a vanilla client skips a definition
 /// with a lower minimum engine than the loaded one, replaces it for a greater minimum, and
-/// otherwise merges the two field by field.
+/// otherwise merges the two field by field. An absent minimum is the lowest one, so it loses to
+/// any declared minimum and equals another absent one.
 fn layered(mut base: Value, mut upper: Value) -> Option<Value> {
     match minimum_engine_version(&upper).cmp(&minimum_engine_version(&base)) {
         std::cmp::Ordering::Less => None,

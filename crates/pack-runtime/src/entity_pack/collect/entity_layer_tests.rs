@@ -64,3 +64,49 @@ fn a_definition_loads_over_vanilla_by_its_minimum_engine_version() {
         );
     }
 }
+
+#[test]
+fn an_equal_minimum_keeps_the_loaded_animations_whatever_shape_either_side_uses() {
+    let walk = json!({"walk": "animation.fixture.walk"});
+    let wave = json!({"wave": "animation.fixture.wave"});
+    let both = json!({"walk": "animation.fixture.walk", "wave": "animation.fixture.wave"});
+    for (loaded, pack, merged) in [
+        (walk.clone(), json!([wave]), &both),
+        (json!([walk]), wave.clone(), &both),
+        (json!([walk]), json!([wave]), &both),
+        (walk.clone(), json!([]), &walk),
+        (walk.clone(), json!("animation.fixture.wave"), &walk),
+        (walk.clone(), json!(null), &walk),
+    ] {
+        let definition = |animations: &serde_json::Value| {
+            json!({"format_version": "1.10.0", "minecraft:client_entity": {"description": {
+                "identifier": "minecraft:cow",
+                "min_engine_version": "1.8.0",
+                "animations": animations
+            }}})
+            .to_string()
+        };
+        let vanilla = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(vanilla.path().join("entity")).unwrap();
+        std::fs::write(
+            vanilla.path().join("entity/cow.entity.json"),
+            definition(&loaded),
+        )
+        .unwrap();
+        let source = definition(&pack);
+        let view = resource_pack::LayeredPackView::new(crate::test_support::stack(&[(
+            "entity/cow.entity.json",
+            source.as_bytes(),
+        )]));
+        let files = super::super::collect_files(&view, None, Some(vanilla.path()));
+        let (_, bytes) = files
+            .iter()
+            .find(|(path, _)| path.as_ref() == "entity/cow.entity.json")
+            .unwrap();
+        let collected = serde_json::from_slice::<serde_json::Value>(bytes).unwrap();
+        assert_eq!(
+            &collected["minecraft:client_entity"]["description"]["animations"], merged,
+            "{loaded} under {pack}"
+        );
+    }
+}

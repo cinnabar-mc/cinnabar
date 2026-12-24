@@ -747,7 +747,8 @@ fn collect_material_binding_entities(
     }
 }
 
-/// Lays `overlay` over `base`: objects merge key by key, any other value replaces.
+/// Lays `overlay` over `base`: objects merge key by key, and any other value replaces one that
+/// is not an object. An object stays under a value of another shape, which names no fields.
 fn overlay_json(base: &mut Value, overlay: Value) {
     match (base, overlay) {
         (Value::Object(base), Value::Object(overlay)) => {
@@ -760,6 +761,7 @@ fn overlay_json(base: &mut Value, overlay: Value) {
                 }
             }
         }
+        (Value::Object(_), _) => {}
         (base, overlay) => *base = overlay,
     }
 }

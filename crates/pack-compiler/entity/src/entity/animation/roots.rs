@@ -40,15 +40,23 @@ pub(super) fn animation_aliases(value: &Value) -> Result<BTreeMap<Box<str>, Box<
     Ok(aliases)
 }
 
-/// Rewrites a legacy client entity in the schema whose animations and activation roots are
-/// named fields. Returns whether the document is in that schema, and so can merge with another.
+/// Rewrites a client entity in the schema whose animations and activation roots are named
+/// fields. Returns whether the document is in that schema, and so can merge with another.
 pub fn upgrade_legacy_entity(value: &mut Value) -> bool {
-    match schema_version(value) {
-        Some(version) if version >= (1, 10) => return true,
-        Some(version) if version >= (1, 8) => {}
+    let legacy = match schema_version(value) {
+        Some(version) if version >= (1, 10) => false,
+        Some(version) if version >= (1, 8) => true,
         _ => return false,
+    };
+    let aliases = animation_aliases(value);
+    if !legacy {
+        let animations = value.pointer_mut("/minecraft:client_entity/description/animations");
+        if let (Some(animations @ Value::Array(_)), Ok(aliases)) = (animations, aliases) {
+            *animations = named_animations(aliases);
+        }
+        return true;
     }
-    let (Ok(aliases), Some(roots)) = (animation_aliases(value), activation_roots(value)) else {
+    let (Ok(aliases), Some(roots)) = (aliases, activation_roots(value)) else {
         return false;
     };
     let description = &mut value["minecraft:client_entity"]["description"];
@@ -57,17 +65,15 @@ pub fn upgrade_legacy_entity(value: &mut Value) -> bool {
     };
     fields.remove("animation_controllers");
     if !aliases.is_empty() {
-        fields.insert(
-            "animations".into(),
-            aliases
-                .into_iter()
-                .map(|(alias, target)| (alias.into(), Value::from(target.as_ref())))
-                .collect::<serde_json::Map<_, _>>()
-                .into(),
-        );
+        fields.insert("animations".into(), named_animations(aliases));
     }
-    if let Some(scripts) = fields.get_mut("scripts").and_then(Value::as_object_mut) {
-        scripts.remove("animate");
+    match fields.get_mut("scripts") {
+        Some(Value::Object(scripts)) => {
+            scripts.remove("animate");
+        }
+        _ => {
+            fields.remove("scripts");
+        }
     }
     if !roots.is_empty() {
         let animate = roots.into_iter().map(|root| Value::from(root.alias));
@@ -75,6 +81,14 @@ pub fn upgrade_legacy_entity(value: &mut Value) -> bool {
     }
     value["format_version"] = "1.10.0".into();
     true
+}
+
+fn named_animations(aliases: BTreeMap<Box<str>, Box<str>>) -> Value {
+    aliases
+        .into_iter()
+        .map(|(alias, target)| (alias.into(), Value::from(target.as_ref())))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 pub(crate) fn description(value: &Value) -> Option<&serde_json::Map<String, Value>> {
