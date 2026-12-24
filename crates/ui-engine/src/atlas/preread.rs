@@ -65,7 +65,8 @@ impl PrereadTextures {
 }
 
 /// Whether the pack image an atlas over `view` draws for `key` has no visible pixel. False when
-/// no pack has one or it cannot be decoded, as the atlas then draws the vanilla image.
+/// no pack has one or it cannot be decoded, as the atlas then draws the vanilla image, and for a
+/// file large enough that the atlas may pass over it for a lower pack's.
 pub fn draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
     IMAGE_EXTENSIONS
         .iter()
@@ -78,6 +79,7 @@ pub fn draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
                     .into(),
             )
         })
+        .filter(|source| source.bytes.len() as u64 <= resource_pack::MAX_PACK_TEXTURE_BYTES)
         .and_then(|source| super::decode(&source.bytes, source.size))
         .is_some_and(|pixels| pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0))
 }
