@@ -232,9 +232,18 @@ fn transparent_effect_icons_are_blank() {
         assert!(blank(&[(unindexed, &clear)]).is_empty(), "{unindexed}");
     }
     // The HUD may pass over a large file for a lower pack's, so the effect is never called blank.
-    for (upper, lower) in [(&faint, &clear), (&clear, &faint)] {
+    // No read returns a file over the largest limit at all.
+    let limits = [
+        resource_pack::MAX_PACK_TEXTURE_BYTES,
+        resource_pack::MAX_FILE_BYTES,
+    ];
+    for (upper, lower, limit) in [
+        (&faint, &clear, limits[0]),
+        (&clear, &faint, limits[0]),
+        (&clear, &clear, limits[1]),
+    ] {
         let mut large = upper.clone();
-        large.resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+        large.resize(limit as usize + 1, 0);
         let stack =
             resource_pack::validate_handoff(protocol::ResourcePackHandoff::from_archives(vec![
                 archive(2, &[(png, &large)]),

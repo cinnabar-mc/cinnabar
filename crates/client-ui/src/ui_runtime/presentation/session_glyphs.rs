@@ -78,17 +78,13 @@ impl SessionGlyphSheets {
             .map_or(&[][..], |prepared| prepared.glyphs.as_slice())
     }
 
-    /// Whether a named font has artwork for `character`, other than those `installed` fonts of the
-    /// same name replace; none has while pending.
-    fn named_draws(
-        &self,
-        character: char,
-        installed: &BTreeMap<String, assets::RuntimeFontCatalog>,
-    ) -> bool {
+    /// Whether a named font that is not `replaced` has artwork for `character`; none has while
+    /// pending.
+    fn named_draws(&self, character: char, replaced: impl Fn(&str) -> bool) -> bool {
         let packed_order = |character| (!assets::is_private_use_glyph(character), character);
         self.prepared.get().is_some_and(|prepared| {
             prepared.named.iter().any(|(name, glyphs)| {
-                !installed.contains_key(name)
+                !replaced(name)
                     && glyphs
                         .binary_search_by_key(&packed_order(character), |glyph| {
                             packed_order(glyph.metrics.codepoint)
@@ -207,12 +203,16 @@ pub(super) struct SessionGlyphPages {
 
 impl UiPresentationRuntime {
     /// Whether `character` shows in the installed default font, or in a server's named font that
-    /// a label may select instead.
+    /// a label may select instead. The client's own fonts and the mod panel's replace a server font
+    /// of the same name.
     pub(in crate::ui_runtime) fn installed_font_draws(&self, character: char) -> bool {
-        let installed = self.text.base_font.named_fonts();
+        let replaced = |name: &str| {
+            self.text.base_font.named_fonts().contains_key(name)
+                || (self.text.mod_panel_font.is_some() && name == ui::mod_panel::FONT_NAME)
+        };
         let source = self.images.session_glyphs.source.as_ref();
         self.text.font.draws(character)
-            || source.is_some_and(|sheets| sheets.named_draws(character, installed))
+            || source.is_some_and(|sheets| sheets.named_draws(character, replaced))
     }
 }
 

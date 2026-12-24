@@ -3,7 +3,7 @@
 
 use super::{State, cinnabar::extension::facts as wit};
 use anyhow::{Result, bail};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// The installed food table, its foods once listed, and this callback's read count.
 #[derive(Default)]
@@ -14,7 +14,7 @@ pub(super) struct FactsState {
     foods: Option<Arc<[wit::FoodItem]>>,
     /// Effects the current language and packs show neither a name nor an icon for, by ID; none
     /// until the client supplies them.
-    invisible_effects: Option<Arc<[i32]>>,
+    pub(super) invisible_effects: Option<Arc<[i32]>>,
 }
 
 impl FactsState {
@@ -64,10 +64,12 @@ impl FactsState {
         self.food.clone()
     }
 
-    /// Replaces the effects `read-invisible-effects` reports, keeping an equal list.
+    /// Replaces the effects `read-invisible-effects` reports, keeping an equal list. `effects` may
+    /// come in any order; the guest reads each ID once, sorted.
     pub fn set_invisible_effects(&mut self, effects: &[i32]) {
         if self.invisible_effects.as_deref() != Some(effects) {
-            self.invisible_effects = Some(effects.into());
+            let sorted: BTreeSet<_> = effects.iter().copied().collect();
+            self.invisible_effects = Some(sorted.into_iter().collect());
         }
     }
 

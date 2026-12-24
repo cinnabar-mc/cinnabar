@@ -151,7 +151,8 @@ impl ModHost {
         }
     }
 
-    /// Supplies the effects that show nothing to `facts.read-invisible-effects`, by ID.
+    /// Supplies the effects that show nothing to `facts.read-invisible-effects`, as IDs in
+    /// any order.
     pub fn set_invisible_effects(&mut self, effects: &[i32]) {
         self.instance.set_invisible_effects(effects);
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::interface;
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
@@ -603,18 +604,6 @@ fn native_panel(host: &mut crate::ModHost) {
         .to_string(),
     )
     .unwrap();
-}
-
-/// Derives interface identities from the WIT package instead of repeating its version.
-fn interface(name: &str) -> String {
-    let package = include_str!("../../../mod-api/wit/extension.wit")
-        .lines()
-        .next()
-        .unwrap()
-        .trim_start_matches("package ")
-        .trim_end_matches(';');
-    let (package, version) = package.split_once('@').unwrap();
-    format!("{package}/{name}@{version}")
 }
 
 /// Completes the current continuation through the public frame and lifecycle path.

@@ -204,6 +204,8 @@ fn invisible_effects_follow_the_client() {
         state.facts.transaction().invisible_effects.as_deref(),
         Some(&[16, 23][..])
     );
+    state.facts.set_invisible_effects(&[23, 16, 23]);
+    assert_eq!(state.read_invisible_effects().unwrap().unwrap(), [16, 23]);
     state.facts.set_invisible_effects(&[]);
     assert!(state.read_invisible_effects().unwrap().unwrap().is_empty());
 }

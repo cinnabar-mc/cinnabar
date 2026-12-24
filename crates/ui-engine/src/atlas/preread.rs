@@ -65,8 +65,8 @@ impl PrereadTextures {
 }
 
 /// Whether the pack image an atlas over `view` draws for `key` has no visible pixel. False when
-/// no pack has one or it cannot be decoded, as the atlas then draws the vanilla image, and for a
-/// file large enough that the atlas may pass over it for a lower pack's.
+/// no pack has one or it cannot be decoded, as the atlas then draws the vanilla image, and when
+/// the topmost readable file is large enough that the atlas may pass over it for a lower pack's.
 pub fn draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
     IMAGE_EXTENSIONS
         .iter()
@@ -74,12 +74,17 @@ pub fn draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
         // Reads ignore case, but the atlas only finds images stored under this exact name.
         .find(|path| view.list(path).contains(&path.as_str()))
         .and_then(|path| {
-            super::source(
-                view.read_capped(&path, resource_pack::MAX_FILE_BYTES)?
-                    .into(),
-            )
+            view.layers()
+                .rev()
+                .find_map(|layer| {
+                    match layer.read_file_with_limit(&path, resource_pack::MAX_PACK_TEXTURE_BYTES) {
+                        Err(resource_pack::AdmissionError::FileTooLarge) => Some(None),
+                        copy => copy.ok().flatten().map(Some),
+                    }
+                })
+                .flatten()
         })
-        .filter(|source| source.bytes.len() as u64 <= resource_pack::MAX_PACK_TEXTURE_BYTES)
+        .and_then(|bytes| super::source(bytes.into()))
         .and_then(|source| super::decode(&source.bytes, source.size))
         .is_some_and(|pixels| pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0))
 }
