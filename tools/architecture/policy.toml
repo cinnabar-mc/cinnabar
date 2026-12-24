@@ -344,7 +344,7 @@ test_support_features = ["test-support"]
 [[crates]]
 name = "block-overlay"
 path = "crates/block-overlay"
-allowed_dependencies = ["assets", "block-transform", "pack-compile-input", "pack-compiler", "pack-entity-compiler", "pack-json", "pack-runtime", "protocol", "protocol-ids", "render-model", "resource-pack"]
+allowed_dependencies = ["assets", "block-transform", "pack-compile-input", "pack-compiler", "pack-entity-compiler", "pack-json", "pack-runtime", "protocol", "protocol-ids", "resource-pack"]
 forbidden_dependencies = ["asset-compiler", "bevy", "wgpu"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-ui", "client-presentation", "client-world", "render", "bevy", "bevy_*", "wgpu*"]
 test_support_features = ["test-support"]

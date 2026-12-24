@@ -122,7 +122,7 @@ fn publish_ui(
 }
 
 #[test]
-#[ignore = "requires the local captured lobby and its resource pack"]
+#[ignore = "manual: requires the local captured lobby and its resource pack"]
 fn lobby_replay_on_native_gpu() {
     let player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(1));
 

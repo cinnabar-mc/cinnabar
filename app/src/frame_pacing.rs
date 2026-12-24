@@ -17,9 +17,11 @@ use bevy::{
 };
 use render::FramePacing;
 use render_api::FrameRateLimit;
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
+use render_model::FrameRate;
 use render_model::{
-    DisplayTiming, FrameRate, FrameRateContext, PresentationIntent, WindowActivity,
-    effective_frame_rate, frame_rate_target,
+    DisplayTiming, FrameRateContext, PresentationIntent, WindowActivity, effective_frame_rate,
+    frame_rate_target,
 };
 
 use crate::present_mode::{DisplayRefresh, PresentModeRuntime};
