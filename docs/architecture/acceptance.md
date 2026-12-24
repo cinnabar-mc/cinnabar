@@ -1,10 +1,10 @@
 # Optional acceptance plugin and diagnostics
 
-`acceptance` owns acceptance state, world-ready and mutation gates, teleport and
-remesh proofs, witness request files, chunk publication and movement evidence,
-bounded audio wire observations and terminal evidence. The app enables it through the default
+`acceptance` owns timed runs (`--acceptance-seconds`, `--metrics-out`): the world-ready
+gate, mutation timing, the timed exit with its metrics file, and bounded audio wire
+observations. The app enables it through the default
 `acceptance` feature; `--no-default-features` leaves it out of the app's production
-dependency graph. Evidence-only CLI options fail before startup when that feature is absent.
+dependency graph. Its CLI options fail before startup when that feature is absent.
 
 The existing gameplay adapter still requests an `AcceptanceRun` deadline resource.
 To leave step 4's code untouched, the app supplies an empty deadline observation
@@ -26,23 +26,16 @@ telemetry passes into its markers.
 ## Observations and commands
 
 `WorldReadyObservation` captures one frame's committed cohort, stream counters,
-transport fence, visible/rendered counts, mutation target facts and player identity.
-The optional crate does not own `ClientWorld`, `NetworkHandle` or gameplay state.
-A narrow `WorldReadyCommands` adapter permits the existing synchronous remesh,
-manifest-state inspection and timed-session start operations. This retains the
-same exact manifest and ingress fence without adding queue latency.
+transport fence, visible/rendered counts and mutation target facts.
+The optional crate does not own `ClientWorld`, `NetworkHandle` or gameplay state; the
+app passes a callback that starts the stream's timed session once the gate settles.
 
-The model witness receives only `ModelWitnessObservation::committed_cohort` and
-the renderer's existing witness resources. It cannot mutate the client's world.
-The runtime's movement evidence adapter drains completed movement records every
-frame, including ordinary play with evidence disabled, so the bounded movement queue
-cannot fill. With the feature enabled, it converts those records to independent
-`MovementEvidenceFrame` values and correction/fault observations. Gameplay retains
-its tick queue, authority faults, collision registries and reconciliation.
+The app discards completed movement tick records every frame, with or without the
+feature: a full bounded queue stops physics.
 
-Terminal evidence consumes a `TerminalMovementObservation` and returns an
-ordinary `AppExit` request. The app then shuts down its network handle and writes
-the exit message. Acceptance never acquires or closes a transport directly.
+`finish_acceptance_run` writes the metrics file and returns an ordinary `AppExit`
+request. The app then shuts down its network handle and writes the exit message.
+Acceptance never acquires or closes a transport directly.
 
 Audio wire observations run before catalog admission at the existing committed
 FIFO observation point. They remain bounded to four rows per session and record
@@ -51,13 +44,9 @@ only the fixed critical-hit sound's decoded fields. They make no audibility clai
 ## Ordering and behavior
 
 The runtime keeps explicit system ordering. Readiness runs after the world and
-render publication observations; model witnesses run after readiness; terminal
-evidence follows network send, UI publication, metrics and menu recovery. The
-optional plugin installs only its owned resources and the runtime schedules its
-systems at those existing boundaries.
+render publication observations; the timed exit follows network send, UI
+publication, metrics and menu recovery. The optional plugin installs only its owned
+resources and the runtime schedules its systems at those existing boundaries.
 
-This is a behavior-preserving extraction, not a new vanilla parity claim. Existing
-world-ready, teleport, remesh, witness, metrics, movement evidence and composed
-audio tests remain the acceptance witnesses. No live server, remote machine or installed asset
-write is required by the extraction. The architecture policy rejects reverse
-app/session/gameplay dependencies and source access from the extracted crates.
+The architecture policy rejects reverse app/session/gameplay dependencies and source
+access from the extracted crates.

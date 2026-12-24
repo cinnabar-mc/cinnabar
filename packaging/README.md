@@ -28,7 +28,7 @@ in a fresh file, and the newest 10 archives up to 64 MiB are kept.
 | Linux Flatpak (x86-64) | See [Flatpak](flatpak/README.md) | none |
 
 All native builds include the local mod host and Settings › Mods. Release targets use
-`--no-default-features` to exclude the acceptance harness. Developer defaults stay enabled for `make play`, live
+`--no-default-features` to exclude timed acceptance runs. Developer defaults stay enabled for `make play`, live
 testing, CI and client MCP. A local `cargo build --release` still includes acceptance; use
 `make package-binaries` for shipping.
 

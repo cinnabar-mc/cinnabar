@@ -45,7 +45,6 @@ jobs:
       os: ${{ steps.plan.outputs.os }}
       packaging: ${{ steps.plan.outputs.full == 'true' || steps.filter.outputs.packaging == 'true' }}
       physics: ${{ steps.plan.outputs.all_os == 'true' || steps.filter.outputs.physics == 'true' }}
-      scripts: ${{ steps.plan.outputs.all_os == 'true' || steps.filter.outputs.scripts == 'true' }}
     steps:
       - id: plan
         env:
@@ -90,12 +89,6 @@ jobs:
               - assets/bedrock-target.json
               - crates/assets/data/block-physics-*
               - tools/registrygen/**
-            scripts:
-              - .github/workflows/ci.yml
-              - scripts/**
-              - assets/bedrock-target.json
-              - assets/vanilla-source.json
-              - core/go.mod
       - name: Classify standalone documentation changes
         id: classify
         if: github.event_name == 'pull_request'
@@ -163,6 +156,9 @@ jobs:
       - name: Test the paired performance script
         if: ${{ !cancelled() }}
         run: python3 -m unittest scripts/test_perf_paired.py
+      - name: Test the build scripts
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
       - name: Plan affected checks
@@ -251,9 +247,6 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check -p jsonui-editor --lib --target wasm32-unknown-unknown --locked
-      - name: Test acceptance dry run and protocol provenance
-        if: ${{ !cancelled() }}
-        run: bash scripts/tests/acceptance_test.sh
 
   browser:
     name: Browser target and JavaScript edges
@@ -846,22 +839,6 @@ jobs:
       - name: Install and verify the manifest-owned physics carrier through Make
         run: make physics-assets
 
-  powershell-harness:
-    name: PowerShell harness
-    needs: changes
-    if: needs.changes.outputs.run == 'true' && needs.changes.outputs.scripts == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
-        with:
-          go-version: 'stable'
-          cache: false
-      - name: Test Windows PowerShell 5.1 acceptance harness and dry-run contract
-        shell: powershell
-        run: .\scripts\tests\acceptance.Tests.ps1
-
   ci-ok:
     name: ci-ok
     if: always()
@@ -877,7 +854,6 @@ jobs:
       - platform
       - packaging
       - macos-physics-bootstrap
-      - powershell-harness
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

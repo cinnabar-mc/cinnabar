@@ -1,8 +1,4 @@
-#[cfg(not(feature = "acceptance"))]
-use crate::acceptance::AcceptanceRun;
-#[cfg(feature = "acceptance")]
-use ::acceptance::AcceptanceRun;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gameplay::movement::coordination::physics_authority_fault_for_frame;
 use protocol::PlayerInputMode;
@@ -22,7 +18,6 @@ use {
 };
 
 use {
-    acceptance::{MovementTerminalDrainDecision, TRANSPARENT_PRESENTATION_EXIT_GRACE},
     client_presentation::camera::CameraSettingsAuthority,
     client_presentation::environment::{WeatherState, WorldClock, replace_session},
     gameplay::movement::bootstrap::reset_start_game_prediction,
@@ -232,7 +227,6 @@ impl CollisionWorld for DeferredCollisionWorld {
     }
 }
 
-use crate::runtime::movement_evidence::MovementEvidenceEmitter;
 include!("integration_tests/basics.rs");
 include!("integration_tests/replay_retry.rs");
 include!("integration_tests/simulation.rs");

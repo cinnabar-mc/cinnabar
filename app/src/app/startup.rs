@@ -587,19 +587,7 @@ mod tests {
         for flags in [
             vec!["--acceptance-seconds", "1"],
             vec!["--metrics-out", "metrics.json"],
-            vec!["--full-view-teleport-gate"],
             vec!["--require-transparent-presentation"],
-            vec!["--transparent-witness-request", "witness.json"],
-            vec!["--model-witness-request", "witness.json"],
-            vec![
-                "--movement-evidence-target",
-                "Bds",
-                "--acceptance-seconds",
-                "1",
-                "--metrics-out",
-                "metrics.json",
-                "--movement-candidate-physics",
-            ],
         ] {
             let ParseOutcome::Run(args) =
                 ClientArgs::parse_from(std::iter::once("cinnabar").chain(flags)).unwrap()

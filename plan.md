@@ -224,14 +224,10 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
     rendering.
   - The body's up and down faces keep their own UV table, not yet reconciled with the shared flips
     for cropped spans.
-- [ ] Close gallery acceptance with exact GPU-completed stream witnesses:
-  - Two consecutive model-stream witnesses and native-gallery acceptance: chiseled bookshelves and
-    resin clumps.
-  - Two consecutive cube-stream witnesses and matched views: selector-alias opaque cubes for axes,
-    TNT and deprecated states.
-  - Stable model-stream witnesses and zero contamination counters: cactus overview, stacked, grazing
-    and inset-top views, cake at representative bite states, and farmland at representative moisture
-    states with matched native views.
+- [ ] Close gallery acceptance with matched native views of fixed-state client captures: chiseled
+  bookshelves, resin clumps, selector-alias opaque cubes for axes, TNT and deprecated states, cactus
+  overview, stacked, grazing and inset-top views, cake at representative bite states, and farmland
+  at representative moisture states.
 - [ ] Close candle and candle-cake native-world presentation acceptance, including smoke and flame
   placement against a native view.
 - [ ] Voice the lit candle's ambient crackle: its callback consumes the shared roll, but no ambient
@@ -242,9 +238,9 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
 - [ ] Select terrain-array entries for the remaining block classes. The families in the input
   crate's open-array check (copper bulbs, cocoa, eggs, nether wart and others) still draw entry zero
   until each class's variant source is verified.
-- [ ] Close all fixed slab/stair gallery poses with exact GPU witnesses, matched native views and a
-  clean mutation-to-visible/performance run. Isolate backend/presentation faults from geometry; do
-  not mask them with speculative renderer changes.
+- [ ] Close all fixed slab/stair gallery poses with matched native views and a clean
+  mutation-to-visible/performance run. Isolate backend/presentation faults from geometry; do not
+  mask them with speculative renderer changes.
 - [ ] Close vine attachment-mask, neighbour, connectivity and texture/UV acceptance. Adjudicate glow
   lichen and sculk vein separately rather than assuming identical rules.
 - [ ] Close the exhaustive residual-family inventory for the pinned target. Every non-air state
@@ -266,8 +262,8 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
   standing/hanging sign board, post and support geometry, UVs and GPU/native evidence. Current
   dimensions are provisional.
 - [ ] Complete every exact-state GPU gallery page for the pinned inventory, with exact palette
-  readback, two consecutive completed frames and matched native views. Derive page/state totals from
-  the current inventory; support fixtures do not count as targets.
+  readback and matched native views. Derive page/state totals from the current inventory; support
+  fixtures do not count as targets.
 - [ ] Verify the separately versioned block-entity inventory and renderer manifest, including chunk
   NBT, live updates, required variants and explicit GPU/no-draw evidence.
 - [ ] Close every registered block-entity renderer route, gallery builder, required NBT variant and

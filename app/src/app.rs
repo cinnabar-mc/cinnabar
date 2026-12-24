@@ -1,12 +1,8 @@
 #[cfg(not(feature = "acceptance"))]
 use crate::acceptance::AcceptanceRun;
-#[cfg(feature = "acceptance")]
-use crate::runtime::movement_evidence::{MovementEvidenceEmitter, MovementEvidenceIdentitySource};
-#[cfg(feature = "acceptance")]
-use crate::runtime::shutdown::finish_acceptance_run;
 use crate::ui_runtime::outbound::flush_chat_network;
 #[cfg(feature = "acceptance")]
-use acceptance::model_witness::poll_model_witness_request;
+use crate::{acceptance::world_ready::emit_world_ready, runtime::shutdown::finish_acceptance_run};
 use anyhow::{Context, Result, bail};
 use assets::carriers::startup::select_asset_path_from_environment;
 use bevy::{
@@ -32,11 +28,6 @@ use render_api::PublicationServiceConfig;
 use session_scope::SessionScopeExt;
 use std::io::Write;
 use std::{ffi::OsStr, sync::Arc};
-#[cfg(feature = "acceptance")]
-use {
-    crate::acceptance::{model_witness::drive_model_witness, world_ready::emit_world_ready},
-    acceptance::transparent_witness::poll_transparent_witness_request,
-};
 use {
     render::{ActorRenderPlugin, AtmospherePlugin, ChunkRenderPlugin, UiRenderPlugin},
     render_scene::{
@@ -141,8 +132,6 @@ use authority::configure_client_authority_systems;
 pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
     #[cfg(not(feature = "acceptance"))]
     app.init_resource::<AcceptanceRun>();
-    #[cfg(feature = "acceptance")]
-    app.init_resource::<MovementEvidenceEmitter>();
     configure_client_authority_systems(app);
     crate::melee::server_swings::configure(app);
     crate::game_frame::configure_world(app);
@@ -263,10 +252,6 @@ pub(crate) fn configure_client_runtime_frame_systems(app: &mut App) {
                 flush_chat_network.before(ClientFrameSet::UiPreparation),
                 flush_server_form_network.in_set(ClientFrameSet::NetworkSend),
                 exit_on_fatal_runtime_error,
-                #[cfg(feature = "acceptance")]
-                poll_transparent_witness_request,
-                #[cfg(feature = "acceptance")]
-                poll_model_witness_request,
                 update_camera_medium,
                 update_atmosphere_frame,
                 update_seasonal_foliage,
@@ -277,8 +262,6 @@ pub(crate) fn configure_client_runtime_frame_systems(app: &mut App) {
                 update_visibility_diagnostics.after(ChunkRenderApplySet),
                 #[cfg(feature = "acceptance")]
                 emit_world_ready,
-                #[cfg(feature = "acceptance")]
-                drive_model_witness,
                 apply_present_mode,
                 record_metrics,
                 publish_runtime_stage_profile,
@@ -682,8 +665,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .insert_resource(movement_ticker)
     .insert_resource(if args.freecam || args.auto_fly {
         PhysicsAuthorityGate::ProductionDisabled
-    } else if args.movement_candidate_physics {
-        PhysicsAuthorityGate::CandidateEvidence
     } else {
         PhysicsAuthorityGate::ProductionEnabled
     })
@@ -730,24 +711,9 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     app.add_plugins(acceptance::AcceptancePlugin {
         seconds: args.acceptance_seconds,
         metrics_out: args.metrics_out,
-        full_view_teleport_gate: args.full_view_teleport_gate,
         require_transparent_presentation: args.require_transparent_presentation,
-        transparent_witness_request: args.transparent_witness_request,
-        model_witness_request: args.model_witness_request,
     });
     world_preparation.install(&mut app);
-    #[cfg(feature = "acceptance")]
-    if let Some(target) = args.movement_evidence_target {
-        let collisions = app
-            .world()
-            .resource::<client_interaction::movement::PhysicsCollisionRegistries>();
-        let identity = MovementEvidenceIdentitySource::from_build(
-            target,
-            args.movement_candidate_physics,
-            collisions,
-        )?;
-        app.insert_resource(identity);
-    }
     crate::runtime::frame_profile::install(
         &mut app,
         crate::runtime::frame_profile::profiler(
@@ -763,10 +729,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         ChunkRenderPlugin::with_budget(
             PublicationController::new(PublicationServiceConfig::DEFAULT).budget(),
         ),
-        FlyCameraPlugin::with_startup_capture(
-            args.auto_fly,
-            args.auto_fly || args.freecam || args.movement_candidate_physics,
-        ),
+        FlyCameraPlugin::with_startup_capture(args.auto_fly, args.auto_fly || args.freecam),
         UiRenderPlugin,
         render::ViewmodelRenderPlugin,
         render::HandRigRenderPlugin,

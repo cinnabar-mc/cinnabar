@@ -22,7 +22,6 @@ checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 name = "acceptance"
 version = "0.4.1"
 dependencies = [
- "anyhow",
  "bevy",
  "chunk-pipeline",
  "client-audio",
@@ -30,13 +29,9 @@ dependencies = [
  "client-world",
  "diagnostics",
  "protocol",
- "render-model",
  "render-scene",
- "semantic-input",
  "serde",
  "serde_json",
- "sha2",
- "thiserror 2.0.18",
  "world",
 ]
 
@@ -3727,7 +3722,6 @@ version = "0.4.1"
 dependencies = [
  "android_log-sys",
  "assets",
- "chunk-pipeline",
  "client-ui",
  "crash-report",
  "criterion",

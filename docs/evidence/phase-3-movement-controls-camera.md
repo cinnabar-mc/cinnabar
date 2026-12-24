@@ -2,6 +2,8 @@
 
 Status: candidate implementation focused tests and fixture-only evidence-harness validation are green. The broad deterministic matrix, live/native acceptance, independent review, and the separate production-enable gate remain open.
 
+The PowerShell launcher, validators and movement evidence markers described here have since been removed. This page records how the July 2026 runs were made; collect new evidence as described in [live testing](../agents/live-testing.md).
+
 ## Implemented contract
 
 - Physics remains `ProductionDisabled` unless the explicit Phase 3 candidate flag is present. The `CandidatePhysics` scenario adds `--phase3-candidate-physics` and never adds `--auto-fly`; the independent `FreeCameraSilence` scenario adds `--auto-fly` and never enables candidate Physics.

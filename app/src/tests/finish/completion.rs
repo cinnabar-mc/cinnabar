@@ -211,7 +211,7 @@ fn start_game_anchor_tracks_fifo_move_correction_and_dimension_before_surface_re
             surface_anchor: None,
         },
     };
-    let mut acceptance = AcceptanceRun::new(Some(900), None, false, false);
+    let mut acceptance = AcceptanceRun::new(Some(900), None, false);
     // This is the StartGame bootstrap anchor; production must not freeze it
     // while later FIFO-authoritative controls are still committing.
     acceptance.set_mutation_surface_anchor([0, 0]);
@@ -275,61 +275,7 @@ fn start_game_anchor_tracks_fifo_move_correction_and_dimension_before_surface_re
             },
         },
     ));
-    assert_eq!(acceptance.source_mutation_coordinate(), Some(coordinate));
-}
-
-#[test]
-fn model_gallery_camera_marker_only_reports_committed_move_player() {
-    let movement = protocol::MovePlayerEvent {
-        runtime_id: 1,
-        position: [27.0, 87.62, 43.0],
-        pitch: 12.5,
-        yaw: -45.0,
-        ..Default::default()
-    };
-    let control = CommittedControlEvent::MovePlayer {
-        sequence: 19,
-        movement,
-        resolved: client_world::ResolvedServerPosition {
-            position: movement.position,
-            surface_anchor: None,
-        },
-        riding_actor_resolved: false,
-        source_cohort: None,
-    };
-    let expected_marker = format!(
-        "{CAMERA_COMMITTED} sequence=19 position=27.00000,87.62000,43.00000 yaw=-45.00000 pitch=12.50000"
-    );
-    assert_eq!(
-        model_gallery_camera_committed_marker(true, &control).as_deref(),
-        Some(expected_marker.as_str())
-    );
-    assert!(model_gallery_camera_committed_marker(false, &control).is_none());
-
-    let correction = protocol::PlayerMovementCorrectionEvent {
-        position: movement.position,
-        delta: [0.0; 3],
-        pitch: movement.pitch,
-        yaw: movement.yaw,
-        subject: protocol::MovementCorrectionSubject::Player,
-        on_ground: false,
-        tick: 1,
-        vehicle_angular_velocity: None,
-    };
-    assert!(
-        model_gallery_camera_committed_marker(
-            true,
-            &CommittedControlEvent::PlayerMovementCorrection {
-                sequence: 20,
-                correction,
-                resolved: client_world::ResolvedServerPosition {
-                    position: correction.position,
-                    surface_anchor: None,
-                },
-            },
-        )
-        .is_none()
-    );
+    assert_eq!(acceptance.mutation_coordinate(), Some(coordinate));
 }
 
 #[tokio::test]

@@ -19,6 +19,8 @@ The exact upstream evidence and deviations are recorded in `crates/protocol/DEVI
 
 ## Acceptance automation
 
+These scripts have since been removed; the commands record how the Phase 0 runs were made.
+
 Windows:
 
 ```powershell
