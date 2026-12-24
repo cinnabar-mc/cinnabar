@@ -49,10 +49,14 @@ impl StagedSessionIcons {
                 .entry(Box::from(icon.identifier.as_ref()))
                 .or_default()
                 .insert(icon.metadata, sprites.len());
+            let mut rgba8: Arc<[u8]> = Arc::from(&icon.rgba8[..]);
+            if icons.cut_out.contains(&icon.identifier) {
+                cut_out_held_texels(Arc::make_mut(&mut rgba8));
+            }
             sprites.push(IconSprite {
                 width,
                 height,
-                rgba8: Arc::from(&icon.rgba8[..]),
+                rgba8,
             });
         }
         let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE;
@@ -267,6 +271,17 @@ pub(super) fn session_mesh_id(index: usize) -> Option<EntityRigId> {
     Some(item_mesh_rig_id(
         u32::try_from(STARTUP_MESH_ID_CAPACITY + index).ok()?,
     ))
+}
+
+/// Makes each texel a held sprite draws opaque and the fainter ones holes.
+fn cut_out_held_texels(rgba8: &mut [u8]) {
+    for texel in rgba8.as_chunks_mut::<4>().0 {
+        texel[3] = if texel[3] >= render_model::HELD_SPRITE_MINIMUM_ALPHA {
+            u8::MAX
+        } else {
+            0
+        };
+    }
 }
 
 #[cfg(test)]
