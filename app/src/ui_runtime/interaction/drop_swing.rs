@@ -11,9 +11,7 @@ pub(crate) struct DropSwing<'w> {
     network: Option<
         Res<
             'w,
-            client_runtime::network::NetworkHandle<
-                crate::runtime::network::resource_packs::PackApplication,
-            >,
+            client_runtime::network::NetworkHandle<client_packs::resource_packs::PackApplication>,
         >,
     >,
     client_world: Option<Res<'w, session_world::ClientWorld>>,

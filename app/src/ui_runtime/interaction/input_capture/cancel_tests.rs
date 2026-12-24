@@ -45,7 +45,7 @@ fn consumed_mouse_back_does_not_reopen_chat_or_inventory_after_bed_or_sign() {
                 ));
             }
             let (network, captured) = client_runtime::network::NetworkHandle::<
-                crate::runtime::network::resource_packs::PackApplication,
+                client_packs::resource_packs::PackApplication,
             >::stub_capturing_packets();
             let mut app = App::new();
             app.add_message::<KeyboardInput>()

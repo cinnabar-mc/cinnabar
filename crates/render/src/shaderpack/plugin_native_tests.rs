@@ -297,11 +297,12 @@ fn screen_overlay_leaves_pack_categories_drawn() {
 #[test]
 fn nametag_records_leave_pack_categories_drawn() {
     let mut world = ready_world();
-    world.init_resource::<render_scene::NametagSceneResource>();
-    world
-        .resource_mut::<render_scene::NametagSceneResource>()
-        .records
-        .push(render_model::NametagRecord::default());
+    world.insert_resource(render_scene::NametagSceneResource::from(
+        render_model::NametagScene {
+            records: vec![render_model::NametagRecord::default()],
+            ..default()
+        },
+    ));
     assert_replacement(&mut world);
 }
 

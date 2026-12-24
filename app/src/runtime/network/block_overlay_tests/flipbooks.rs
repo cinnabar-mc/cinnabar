@@ -100,7 +100,7 @@ fn raster_only_pack_replaces_all_base_frames_and_removal_restores_the_carrier() 
     );
     let base = animated_base();
     let session =
-        super::super::resource_packs::session_runtime_assets(&base, None, Some(&compiled));
+        client_packs::resource_packs::session_runtime_assets(&base, None, Some(&compiled));
     assert_eq!(session.material(1).texture.page(), 1);
     assert_eq!(session.material(1).animation, 1);
     assert_eq!(
@@ -115,7 +115,7 @@ fn raster_only_pack_replaces_all_base_frames_and_removal_restores_the_carrier() 
         Some(&keys),
     );
     assert!(removed.is_none());
-    let restored = super::super::resource_packs::session_runtime_assets(&base, None, None);
+    let restored = client_packs::resource_packs::session_runtime_assets(&base, None, None);
     assert!(Arc::ptr_eq(&restored, &base));
     assert_eq!(restored.material(1).animation, 0);
     assert_eq!(restored.material(1).texture.page(), 0);

@@ -109,6 +109,7 @@ impl Category {
                 "assets",
                 "block_overlay",
                 "client_extensions",
+                "client_packs",
                 "mod_host",
                 "pack_runtime",
                 "resource_pack",

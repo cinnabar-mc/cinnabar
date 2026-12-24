@@ -2,6 +2,9 @@
 
 use render_model::{UiPublication, UiRebuildCause};
 
+use serde_json::json;
+
+use super::layout_animation::showing;
 use super::*;
 
 impl Harness {
@@ -41,6 +44,40 @@ fn publications_name_what_made_them_build() {
     harness.assert_built_for(UiRebuildCause::FirstFrame);
     harness.repeating.set_frame_reuse(FrameReuse::Off);
     harness.assert_built_for(UiRebuildCause::ReuseCheck);
+}
+
+/// Each animation cause points at other code, so a report must tell them apart.
+#[test]
+fn animation_rebuilds_name_what_moved() {
+    let playing = |animation: serde_json::Value| {
+        let hud = json!({"namespace":"hud","play":animation,"hud_screen":{"type":"screen",
+            "controls":[{"stack":{"type":"stack_panel","size":[100,"100%c"],"controls":[
+                {"notice":{"type":"label","text":"Notice","localize":false,
+                    "anims":["@hud.play"]}}]}}]}});
+        let mut harness = Harness::new(|| showing(&hud), FrameReuse::Skip).unwrap();
+        assert!(harness.frame());
+        harness.run(200, 20);
+        harness.now += 20;
+        harness
+    };
+    let fade = json!({"anim_type":"alpha","from":1,"to":0,"duration":2});
+    playing(fade).assert_built_for(UiRebuildCause::AnimFade);
+    let grow = json!({"anim_type":"size","from":[10,10],"to":[10,60],"duration":2});
+    playing(grow).assert_built_for(UiRebuildCause::AnimReplay);
+    let wait = json!({"anim_type":"wait","duration":0.22});
+    playing(wait).assert_built_for(UiRebuildCause::AnimClock);
+
+    let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
+    let light = |harness: &mut Harness, brightness| {
+        for presentation in [&mut harness.repeating, &mut harness.building] {
+            presentation.hud_frame_mut().ambient_brightness = Some(brightness);
+        }
+    };
+    light(&mut harness, 1.0);
+    harness.run(1_000, 16);
+    harness.assert_repeats("the lit HUD");
+    light(&mut harness, 0.35);
+    harness.assert_built_for(UiRebuildCause::AnimNative);
 }
 
 /// A rejected frame published nothing, so it must not count as the one before it.

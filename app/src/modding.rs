@@ -9,11 +9,12 @@ use client_extensions::modding::{
 use crate::semantic_controls::ReservedControls;
 use bevy::prelude::*;
 use {
-    crate::{environment::VisualTimeOverride, runtime::network::resource_packs::PackApplication},
+    crate::environment::VisualTimeOverride,
     bevy::{
         ecs::system::SystemParam,
         window::{CursorOptions, PrimaryWindow},
     },
+    client_packs::resource_packs::PackApplication,
     client_runtime::network::NetworkHandle,
     client_shell::menu::MenuRuntime,
     client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource},

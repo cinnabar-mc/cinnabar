@@ -1,7 +1,7 @@
 //! Coalesced private core control, off the frame thread and independent of UI focus.
 use super::ModRuntime;
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::*;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 use crossbeam_channel::{Sender, bounded};

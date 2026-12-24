@@ -1,7 +1,7 @@
 //! Java-style F3 diagnostics requested for Cinnabar. This is a developer tool,
 //! not a Bedrock parity screen; its visual reference is the supplied 19w05a image.
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, WorldClock};
 use client_runtime::network::NetworkHandle;
 mod bindings;
@@ -235,7 +235,7 @@ pub(super) fn top_gpu_passes(
     passes: impl Iterator<Item = (RuntimeStage, Duration)>,
 ) -> [Option<(RuntimeStage, Duration)>; 3] {
     let mut top = [None; 3];
-    for (stage, elapsed) in passes.filter(|(stage, _)| *stage != RuntimeStage::GpuFrame) {
+    for (stage, elapsed) in passes.filter(|(stage, _)| stage.is_gpu_pass()) {
         if let Some(index) = top
             .iter()
             .position(|kept: &Option<(RuntimeStage, Duration)>| {

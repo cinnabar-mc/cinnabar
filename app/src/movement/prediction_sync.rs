@@ -1,7 +1,7 @@
 //! Adapts the ordered prediction-sync phase to its session transport.
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::{Res, ResMut};
 use client_interaction::movement::{LocalMovementSpeedAuthority, LocalPhysicsController};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use session_world::ClientWorld;
 

@@ -369,7 +369,7 @@ fn pack_application_clones_do_no_dependency_sized_work() {
 /// server sent in between.
 #[test]
 fn joining_compiles_the_players_packs_below_the_servers() {
-    use crate::runtime::network::resource_packs::join::{JoinBases, prepare_join};
+    use client_packs::resource_packs::join::{JoinBases, prepare_join};
     use server_experience::policy::MARKER_PATH;
 
     let catalog = Arc::new(
@@ -452,7 +452,7 @@ fn joining_compiles_the_players_packs_below_the_servers() {
 /// The player's working packs never stand in for a required server pack that failed.
 #[test]
 fn the_players_packs_do_not_satisfy_a_required_server_pack() {
-    use crate::runtime::network::resource_packs::join::{JoinBases, prepare_join};
+    use client_packs::resource_packs::join::{JoinBases, prepare_join};
 
     let globals =
         super::super::pack_reload_tests::stack(&[("texts/en_US.lang", b"player=kept".as_slice())]);

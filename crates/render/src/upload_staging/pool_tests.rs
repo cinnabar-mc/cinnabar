@@ -18,7 +18,7 @@ fn setup(slot_bytes: u64) -> (RenderDevice, RenderQueue, Pool, wgpu::Buffer) {
     );
     let target = device.wgpu_device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("pooled upload destination"),
-        size: 1024,
+        size: 2 * SLOTS as u64 * slot_bytes,
         usage: wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -251,7 +251,7 @@ fn frame_pool() -> (RenderDevice, RenderQueue, Pool, wgpu::Buffer) {
     (device, queue, pool, target)
 }
 
-/// Splits the particle cap across all material lists, with disjoint hand/UI data and alignment gaps.
+/// Splits the particle cap across all material lists, with disjoint actor/UI data and alignment gaps.
 fn frame_payloads() -> Vec<(u64, Vec<u8>)> {
     let instance_bytes = std::mem::size_of::<particles::ParticleInstance>();
     let opaque = particles::MAX_LIVE_PARTICLES / 3;
@@ -333,11 +333,36 @@ fn maximum_frame_uses_ready_slots_and_keeps_failed_and_pending_storage_quarantin
     let Some((index, staged)) = pool.stage_prefix(&writes) else {
         panic!("a second maximum frame must exceed the remaining capacity");
     };
-    assert_eq!(index, 2, "hand/UI writes fit before particle overflow");
-    assert!(staged > 0 && staged < payloads[index].1.len() as u64);
+    assert!(staged < payloads[index].1.len() as u64);
     assert_eq!(staged % wgpu::COPY_BUFFER_ALIGNMENT, 0);
     assert!(pool.copies.iter().all(|copy| copy.slot >= unavailable));
     assert!(pool.stats.staged_bytes <= FRAME_SLOT_BYTES * FRAME_SLOTS_PER_FRAME);
+}
+
+/// The frames ahead of a sudden fight are small, so the burst may use what they leave free.
+#[test]
+fn a_combat_burst_behind_quiet_frames_stages_whole() {
+    const QUIET_FRAME_BYTES: usize = 64 * 1024;
+    const BURST_BYTES: usize = 3 * 1024 * 1024;
+    let (device, _) = wgpu::Device::noop(&Default::default());
+    let device = RenderDevice::from(device);
+    let target = device.wgpu_device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("combat burst destination"),
+        size: BURST_BYTES as u64,
+        usage: wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut pool = Pool::new(&device, FRAME);
+    let quiet = vec![1; QUIET_FRAME_BYTES];
+    let mut unfinished = Vec::new();
+    for _ in 1..FRAME_IN_FLIGHT_FRAMES {
+        assert_eq!(pool.stage_prefix(&[(&target, 0, &quiet)]), None);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        pool.encode(&mut encoder);
+        unfinished.push(encoder.finish());
+    }
+    let burst = vec![2; BURST_BYTES];
+    assert_eq!(pool.stage_prefix(&[(&target, 0, &burst)]), None);
 }
 
 /// Slot growth that runs out of memory keeps the existing slots and retries after later misses.

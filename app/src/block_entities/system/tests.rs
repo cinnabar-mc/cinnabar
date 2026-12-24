@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 
 #[test]

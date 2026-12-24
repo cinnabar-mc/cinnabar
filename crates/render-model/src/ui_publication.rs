@@ -12,7 +12,7 @@ pub enum UiRebuildCause {
     Presentation,
     /// No earlier frame to repeat: the first one, or the last was rejected.
     FirstFrame,
-    /// The last frame's content was due to change with time.
+    /// The last frame's content was due to change with time; totals the `Anim*` causes.
     Animation,
     /// The window size or scale changed.
     Viewport,
@@ -24,11 +24,19 @@ pub enum UiRebuildCause {
     AsyncWork,
     /// Reuse is off, or a debug build compared a repeat with a fresh build.
     ReuseCheck,
+    /// A HUD fade reached another alpha.
+    AnimFade,
+    /// A deadline or step the last frame read passed, or it read the clock itself.
+    AnimClock,
+    /// The hunger rows or the vignette stepped to other pixels.
+    AnimNative,
+    /// The HUD's paint could not repeat: an animation it drew changes every frame or finished.
+    AnimReplay,
 }
 
 impl UiRebuildCause {
     /// One past the last variant, so a variant missing from [`Self::ALL`] fails to compile.
-    pub const COUNT: usize = Self::ReuseCheck as usize + 1;
+    pub const COUNT: usize = Self::AnimReplay as usize + 1;
 
     pub const ALL: [Self; Self::COUNT] = [
         Self::UiRuntime,
@@ -41,7 +49,20 @@ impl UiRebuildCause {
         Self::PlayerPreview,
         Self::AsyncWork,
         Self::ReuseCheck,
+        Self::AnimFade,
+        Self::AnimClock,
+        Self::AnimNative,
+        Self::AnimReplay,
     ];
+
+    /// Whether [`Self::Animation`] totals this cause.
+    #[must_use]
+    pub const fn is_animation_detail(self) -> bool {
+        matches!(
+            self,
+            Self::AnimFade | Self::AnimClock | Self::AnimNative | Self::AnimReplay
+        )
+    }
 
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -56,6 +77,10 @@ impl UiRebuildCause {
             Self::PlayerPreview => "player_preview",
             Self::AsyncWork => "async_work",
             Self::ReuseCheck => "reuse_check",
+            Self::AnimFade => "anim_fade",
+            Self::AnimClock => "anim_clock",
+            Self::AnimNative => "anim_native",
+            Self::AnimReplay => "anim_replay",
         }
     }
 }
@@ -82,8 +107,12 @@ impl UiRebuildCauses {
         self.0 == 0
     }
 
+    /// Adds `cause`, and [`UiRebuildCause::Animation`] with one of its details.
     pub const fn insert(&mut self, cause: UiRebuildCause) {
         self.0 |= 1 << cause as usize;
+        if cause.is_animation_detail() {
+            self.0 |= 1 << UiRebuildCause::Animation as usize;
+        }
     }
 
     #[must_use]
@@ -189,5 +218,23 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("ui_runtime", 1), ("player_state", 2)]
         );
+    }
+
+    #[test]
+    fn animation_totals_its_details() {
+        let mut counts = UiPublicationCounts::default();
+        let details = UiRebuildCause::ALL
+            .into_iter()
+            .filter(|cause| cause.is_animation_detail());
+        for (cause, builds) in details.zip(1..) {
+            for _ in 0..builds {
+                counts.record(UiPublication::Built(cause.into()));
+            }
+        }
+        assert_eq!(counts.built, 10);
+        assert_eq!(counts.caused_by(UiRebuildCause::Animation), 10);
+        assert_eq!(counts.caused_by(UiRebuildCause::AnimFade), 1);
+        assert_eq!(counts.caused_by(UiRebuildCause::AnimReplay), 4);
+        assert_eq!(counts.caused_by(UiRebuildCause::PlayerState), 0);
     }
 }

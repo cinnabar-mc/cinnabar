@@ -1,7 +1,7 @@
 //! Reuses the committed-authority harness to check movement/probe ordering.
 
 use super::*;
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use gameplay::movement::MovementSource;
 use sim::{Aabb, CollisionQuery, CollisionWorld, MovementInput, WorldQueryError};

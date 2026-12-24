@@ -8,7 +8,7 @@ use std::ops::Range;
 pub struct SessionBlockRegistration {
     pub custom_ids: Option<Range<u32>>,
     pub remap: assets::SequentialIdRemap,
-    /// Whether this palette mode supports the supplied custom collision definitions.
+    /// Whether this palette mode was built and supports the supplied custom collision definitions.
     pub supported: bool,
 }
 
@@ -25,11 +25,12 @@ impl PhysicsCollisionRegistries {
             SessionBlockRegistration {
                 custom_ids: None,
                 remap: assets::SequentialIdRemap::default(),
-                supported: true,
+                supported: self.has_mode(assets::NetworkIdMode::Hashed),
             }
         } else {
             let registered = self.begin_session_custom_blocks(custom);
-            let supported = registered.is_some() || custom.blocks.is_empty();
+            let supported = self.has_mode(assets::NetworkIdMode::Sequential)
+                && (registered.is_some() || custom.blocks.is_empty());
             let (custom_ids, remap) = match registered {
                 Some((range, remap)) => (Some(range), remap),
                 None => (None, assets::SequentialIdRemap::default()),

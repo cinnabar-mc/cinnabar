@@ -44,10 +44,10 @@ fn ticks_and_movement_measure_from_the_start_of_the_wait() -> Result<()> {
             hold: vec!["key.forward".into()],
             ..Default::default()
         }),
-        &physics,
+        Some(&physics),
     )?;
     for _ in 0..10 {
-        session.tick(&physics)?;
+        session.tick(Some(&physics))?;
     }
     assert!(holds(&session, &moved, &start));
     assert_eq!(session.ticks(), 10);

@@ -1,6 +1,6 @@
 //! Packet-driven aim selection publishes a separate interaction ray.
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use std::sync::Arc;
 

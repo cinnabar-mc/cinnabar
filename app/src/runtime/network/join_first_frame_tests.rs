@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use client_interaction::movement::{
     LocalPhysicsController, MovementTicker, PhysicsCollisionRegistries,
 };
+use client_packs::{resource_packs, session_registries};
 use client_presentation::{
     actor_publication::{ActorFramePartialTick, HandRigBuilder, publish_actor_render_frame},
     camera::{AutoFly, FlyCamera},

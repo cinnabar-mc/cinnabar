@@ -4,12 +4,12 @@ use crate::acceptance::AcceptanceRun;
 use ::acceptance::AcceptanceRun;
 use web_time::Instant;
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{EulerRot, Res, ResMut, Time, Vec3},
     time::Real,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::PlayerInputMode;
 use semantic_input::Action;

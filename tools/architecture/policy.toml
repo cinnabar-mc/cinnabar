@@ -24,6 +24,7 @@ engine_crates = [
     "session-scope",
     "session-world",
     "client-runtime",
+    "client-packs",
     "client-extensions",
     "client-interaction",
     "client-presentation",
@@ -78,9 +79,14 @@ enums = ["WorldEvent", "CommittedControlEvent", "NetworkControlEvent"]
 reasons = ["benchmark:", "manual:"]
 
 # Process entry points and platform glue. Elsewhere state has an owner that teardown drops.
+# `client-packs` holds the startup carrier tables and the pack caches later sessions reuse, such as
+# `OVERLAY_CACHE` and the kept stacks. `client-runtime` holds the browser job queues,
+# `item_diagnostics::STATE` and `SHUTDOWN_STARTED`.
 [global_state]
 edge_crates = [
     "app",
+    "client-packs",
+    "client-runtime",
     "cinnabar-android",
     "cinnabar-ios",
     "web-client",
@@ -590,10 +596,19 @@ allowed_dependencies = ["assets", "client-presentation", "client-shell", "client
 forbidden_dependencies = ["asset-compiler"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "client-runtime", "client-interaction", "client-extensions", "client-audio"]
 
+# Compiles and caches one session's packs over the startup carriers; it must build for the browser client.
+[[crates]]
+name = "client-packs"
+path = "crates/client-packs"
+allowed_dependencies = ["actor-animation", "assets", "block-overlay", "block-transform", "bridge", "chunk-pipeline", "client-audio", "client-presentation", "client-runtime", "client-session", "client-state", "client-ui", "client-world", "gameplay", "inventory", "json-ui", "launcher", "launcher-host", "meshing", "pack-compile-input", "pack-entity-compiler", "pack-runtime", "particles", "player-state", "protocol", "render-model", "render-scene", "resource-pack", "semantic-input", "server-experience", "simulation-clock", "test-time", "ui", "ui-engine", "ui-screens"]
+forbidden_dependencies = ["asset-compiler"]
+forbidden_transitive_dependencies = ["app", "cinnabar", "client-shell", "client-interaction", "client-extensions", "asset-compiler"]
+test_support_features = ["test-support"]
+
 [[crates]]
 name = "app"
 path = "app"
-allowed_dependencies = ["session-scope", "session-world", "cosmetics", "test-alloc", "simulation-clock", "actor-animation", "render-scene", "render-mode", "client-shell", "client-interaction", "client-runtime", "client-extensions", "client-state", "first-run", "bootstrap-ui", "crash-monitor", "launcher-host", "bridge", "crash-report", "experience-sdk", "mod-api", "mod-render", "acceptance", "assets", "block-overlay", "chunk-pipeline", "far-terrain", "client-presentation", "client-session", "client-ui", "client-world", "developer-control", "diagnostics", "gameplay", "gilrs", "inventory", "json-ui", "launcher", "libc", "meshing", "mimalloc", "mod-host", "objc2", "objc2-app-kit", "objc2-foundation", "objc2-quartz-core", "oreui", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "particles", "player-state", "protocol", "raw-window-handle", "render", "render-api", "render-model", "shaderpack", "resource-pack", "rich-presence", "semantic-input", "server-experience", "sim", "tracing-chrome", "tracing-tracy", "ui", "ui-engine", "ui-screens", "mod-ui", "update-manifest", "world", "test-time", "pack-runtime", "client-audio", "protocol-ids", "video-encode"]
+allowed_dependencies = ["session-scope", "session-world", "cosmetics", "test-alloc", "simulation-clock", "actor-animation", "render-scene", "render-mode", "client-shell", "client-interaction", "client-runtime", "client-extensions", "client-packs", "client-state", "first-run", "bootstrap-ui", "crash-monitor", "launcher-host", "bridge", "crash-report", "experience-sdk", "mod-api", "mod-render", "acceptance", "assets", "block-overlay", "chunk-pipeline", "far-terrain", "client-presentation", "client-session", "client-ui", "client-world", "developer-control", "diagnostics", "gameplay", "gilrs", "inventory", "json-ui", "launcher", "libc", "meshing", "mimalloc", "mod-host", "objc2", "objc2-app-kit", "objc2-foundation", "objc2-quartz-core", "oreui", "pack-compiler", "pack-entity-compiler", "particles", "player-state", "protocol", "raw-window-handle", "render", "render-api", "render-model", "shaderpack", "resource-pack", "rich-presence", "semantic-input", "server-experience", "sim", "tracing-chrome", "tracing-tracy", "ui", "ui-engine", "ui-screens", "mod-ui", "update-manifest", "world", "test-time", "pack-runtime", "client-audio", "protocol-ids", "video-encode"]
 forbidden_dependencies = ["asset-compiler"]
 forbidden_transitive_dependencies = ["asset-compiler"]
 
@@ -1867,7 +1882,7 @@ literal = "water"
 reason = "Material tint_method schema value; this selects a tint channel, not a block identity."
 
 [[identifier_literal_exceptions]]
-path = "app/src/runtime/network/reload_environment/biomes.rs"
+path = "crates/client-packs/src/reload_environment/biomes.rs"
 literal = "color"
 reason = "Client-biome component field name in the authored JSON schema."
 
@@ -2414,7 +2429,7 @@ allowed_dependencies = []
 test_support_features = ["test-support"]
 
 [[identifier_literal_exceptions]]
-path = "app/src/runtime/network/item_icons/tints.rs"
+path = "crates/client-packs/src/item_icons/tints.rs"
 literal = "grass_carried"
 reason = "Terrain-atlas carried-grass colour source; this selects authored inventory tint metadata, not a block identity."
 

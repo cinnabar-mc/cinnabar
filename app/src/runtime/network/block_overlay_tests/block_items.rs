@@ -6,7 +6,7 @@ use super::*;
 // diagnostic visual is a miss, and hashed sessions index by `hashed_states`.
 #[test]
 fn custom_block_items_draw_their_default_state() {
-    use super::super::item_icons::custom_block_icons;
+    use client_packs::item_icons::custom_block_icons;
     let pair = |item: &str, block: &str| (Arc::<str>::from(item), Arc::<str>::from(block));
     let items = [
         pair("test:lucky", "test:lucky"),
@@ -65,7 +65,7 @@ fn custom_block_items_draw_their_default_state() {
 // with 16-texel faces however large the overlay's shared tile is; model shapes carry none.
 #[test]
 fn full_cube_block_items_carry_a_sixteen_texel_face_sheet() {
-    use super::super::item_icons::custom_block_icons;
+    use client_packs::item_icons::custom_block_icons;
     let pair = |item: &str, block: &str| (Arc::<str>::from(item), Arc::<str>::from(block));
     let items = [
         pair("test:lucky", "test:lucky"),
@@ -119,7 +119,7 @@ fn full_cube_block_items_carry_a_sixteen_texel_face_sheet() {
 /// Versioned cube bottoms keep both their thumbnails and held face sheets.
 #[test]
 fn versioned_cube_items_keep_thumbnails_and_held_sheets() {
-    use super::super::item_icons::custom_block_icons;
+    use client_packs::item_icons::custom_block_icons;
 
     for isotropic in [false, true] {
         let mut material = CustomMaterialInstance::with_authored_defaults("*", "lucky");
@@ -167,7 +167,7 @@ fn versioned_cube_items_keep_thumbnails_and_held_sheets() {
 
 #[test]
 fn cube_items_keep_fallback_support_and_reshaped_cubes_draw_block_sheets() {
-    use super::super::item_icons::custom_block_icons;
+    use client_packs::item_icons::custom_block_icons;
 
     let identity = CustomTransformation {
         rotation: [0; 3],
@@ -298,7 +298,7 @@ fn cube_items_keep_fallback_support_and_reshaped_cubes_draw_block_sheets() {
 // Cached packs supply scalar cube textures independently of custom visual components.
 #[test]
 fn packcache_custom_block_items_draw_when_requested() {
-    use super::super::item_icons::custom_block_icons;
+    use client_packs::item_icons::custom_block_icons;
     let Some(dir) = std::env::var_os("CINNABAR_PACKCACHE_DIR") else {
         eprintln!(
             "skipping packcache_custom_block_items_draw_when_requested: fixture unavailable; requires CINNABAR_PACKCACHE_DIR containing offline cached packs"
@@ -319,7 +319,7 @@ fn packcache_custom_block_items_draw_when_requested() {
         if version.is_empty() {
             continue;
         }
-        let Some(view) = super::super::local_pack::local_pack_view_at(&path) else {
+        let Some(view) = client_packs::local_pack::local_pack_view_at(&path) else {
             continue;
         };
         let custom = view
@@ -394,7 +394,7 @@ fn join_preparation_icons_carry_the_compiled_block_sheets() {
         ..Default::default()
     });
     let application =
-        super::super::resource_packs::prepare_validated_application(view().shared_stack(), inputs);
+        client_packs::resource_packs::prepare_validated_application(view().shared_stack(), inputs);
     assert!(application.block_overlay.is_some());
     let icons = application.item_icons.expect("block item icons");
     assert_eq!(icons.block_sheets.len(), 1);
@@ -448,7 +448,7 @@ fn authored_inventory_visuals_use_their_own_geometry_and_materials() {
     assert_eq!(items.overlay.visuals.len(), 1);
     assert_eq!(items.overlay.visuals[0].kind, VisualKind::Cube);
     assert_eq!(definitions.blocks[0].visual.base.transformation, None);
-    let icons = crate::runtime::network::item_icons::custom_block_icons(
+    let icons = client_packs::item_icons::custom_block_icons(
         &items.overlay,
         &definitions,
         false,
@@ -471,7 +471,7 @@ fn authored_inventory_visuals_use_their_own_geometry_and_materials() {
 
 #[test]
 fn borrowed_base_page_textures_draw_custom_inventory_icons() {
-    use super::super::item_icons::custom_block_icons;
+    use client_packs::item_icons::custom_block_icons;
     let base = RuntimeAssets::diagnostic();
     let mut overlay = compiled().overlay;
     overlay.materials[1].texture = assets::TextureRef::new(0, 0).unwrap();

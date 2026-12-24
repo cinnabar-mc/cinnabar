@@ -71,12 +71,12 @@ fn cube_world_assets(
 fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rejection() {
     let mut player_runtime = PlayerRuntime(player_state::PlayerState::new(1));
 
-    use crate::runtime::network::resource_packs::PackApplication;
     use bevy::{
         camera::{Camera, ComputedCameraValues, RenderTarget, RenderTargetInfo},
         ecs::system::RunSystemOnce,
         prelude::*,
     };
+    use client_packs::resource_packs::PackApplication;
     use client_runtime::network::NetworkHandle;
     use client_ui::test_support::fixture_hud;
     use client_ui::ui_runtime::presentation::{UiPresentationRuntime, refresh_hud_frame};

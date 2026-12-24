@@ -3,9 +3,9 @@ use client_shell::menu::test_support as menu_fixture;
 use launcher::menu::{MenuAction, MenuScreen};
 #[test]
 fn reconnect_drives_two_fresh_production_attempts_and_retires_old_controls() {
-    use crate::runtime::network::resource_packs::PackApplication;
     use crate::session::{SessionController, drive_session};
     use bevy::prelude::{App, AppExit, Update};
+    use client_packs::resource_packs::PackApplication;
     use client_runtime::{
         blob_cache::ClientBlobCacheOwner, network::NetworkHandle,
         pack_admission::ResourcePackAdmissionState,
@@ -29,7 +29,7 @@ fn reconnect_drives_two_fresh_production_attempts_and_retires_old_controls() {
         .insert_resource(network)
         .insert_resource(ClientBlobCacheOwner::default())
         .insert_resource(ResourcePackAdmissionState::default())
-        .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
+        .insert_resource(crate::runtime::network::registry_test_support::collision_resource())
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,

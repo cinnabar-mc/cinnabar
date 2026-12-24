@@ -54,6 +54,7 @@ pub(crate) fn apply_actor_damage_camera_rotation(
     hand: ResMut<FirstPersonHandMotion>,
     shake: ResMut<client_presentation::camera::actor_effects::PresentedDamageShake>,
     legacy: Option<Res<client_presentation::camera::legacy::LegacyCameraMotion>>,
+    java: Option<Res<client_presentation::camera::java::JavaCameraState>>,
     server: Res<ServerCameraView>,
     world: Option<Res<ClientWorld>>,
     partial_tick: Option<Res<client_presentation::actor_publication::ActorFramePartialTick>>,
@@ -65,6 +66,7 @@ pub(crate) fn apply_actor_damage_camera_rotation(
         hand,
         shake,
         legacy,
+        java,
         server,
         world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {

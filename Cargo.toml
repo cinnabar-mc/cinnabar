@@ -21,6 +21,7 @@ members = [
     "crates/client-state",
     "crates/client-shell",
     "crates/client-interaction",
+    "crates/client-packs",
     "crates/client-runtime",
     "crates/client-extensions",
     "crates/gameplay",

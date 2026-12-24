@@ -630,9 +630,9 @@ fn hiding_an_equipped_player_leaves_simulation_and_picks_unchanged() {
     assert_eq!(run(None), run(Some(wide_wall)));
 }
 
-/// The equipment occlusion measures serves the rest of its frame, and the next frame reads anew.
+/// The equipment occlusion measures serves later frames until the player's stacks change.
 #[test]
-fn measured_equipment_lasts_exactly_one_frame() {
+fn measured_equipment_lasts_until_it_changes() {
     use crate::presentation::equipment::REMOTE_RESOLUTIONS;
     let (mut stream, artwork) = world(skin(1, false));
     hold_sword(&mut stream);
@@ -641,8 +641,8 @@ fn measured_equipment_lasts_exactly_one_frame() {
         wall: Some(narrow_wall),
         ..Default::default()
     };
-    for held in [true, false] {
-        if !held {
+    for (held, resolutions) in [(true, 1), (true, 0), (false, 1), (false, 0)] {
+        if !held && resolutions == 1 {
             stream
                 .submit(
                     4,
@@ -659,14 +659,31 @@ fn measured_equipment_lasts_exactly_one_frame() {
         }
         let before = REMOTE_RESOLUTIONS.get();
         let (mut sampled, _) = caches.sample(&stream, &artwork, 0.5);
-        assert_eq!(REMOTE_RESOLUTIONS.get() - before, 1);
+        assert_eq!(REMOTE_RESOLUTIONS.get() - before, resolutions);
         let worn = sampled.remote_equipment.resolve(&stream, 1);
         assert_eq!(worn.main.is_some(), held);
-        assert_eq!(REMOTE_RESOLUTIONS.get() - before, 1);
+        assert_eq!(REMOTE_RESOLUTIONS.get() - before, resolutions);
         caches.scratch.recycle(
             sampled.java_posed,
             sampled.remote_skin_layers,
             sampled.remote_equipment,
         );
+    }
+}
+
+/// A rig's bone envelope is measured once for its tick poses and matches a fresh measurement.
+#[test]
+fn bone_envelopes_are_measured_once_a_tick() {
+    let (mut stream, _) = world(skin(1, false));
+    let mut envelopes = occlusion::BoneEnvelopes::default();
+    for tick in 1..=3_u64 {
+        stream.advance_actor_interpolation_ticks(1);
+        let rig = stream.authority().actor_rig(1).unwrap();
+        let fresh = occlusion::BoneEnvelopes::default().of(&rig);
+        for _ in 0..3 {
+            envelopes.begin_frame();
+            assert_eq!(envelopes.of(&rig), fresh);
+        }
+        assert_eq!(envelopes.hits, tick * 2, "tick {tick} measured once");
     }
 }

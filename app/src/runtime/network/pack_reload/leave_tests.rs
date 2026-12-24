@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
     game_session::{EndCause, SessionWorld},
-    runtime::network::CompiledStacks,
     session::{SessionController, drive_session},
 };
 use bevy::prelude::{App, AppExit, IntoScheduleConfigs, Update};
+use client_packs::resource_packs::reuse::CompiledStacks;
 use client_shell::menu::MenuRuntime;
 use launcher::menu::MenuAction;
 use session_world::FatalError;

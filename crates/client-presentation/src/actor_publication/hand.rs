@@ -63,14 +63,15 @@ pub(super) fn camera_space_rows(matrix: Mat4) -> [[f32; 4]; 3] {
     [composed[0], composed[1], composed[2]]
 }
 
-/// Resolves one hand's actual sheet, including shield cloth on either animation route.
+/// Resolves one hand's actual sheet, including shield cloth on either animation route. The atlas
+/// holds only the layer the item samples, which becomes its layer zero.
 pub(super) fn decorated_item_atlas(
     equipment: &mut EquipmentRuntime,
     item: &crate::presentation::equipment::WornItem,
     layer: &mut FirstPersonItem,
     artwork: &render_model::ActorArtworkPages,
 ) -> Option<HandItemAtlas> {
-    if let Some((raster, rig)) = equipment
+    let atlas = if let Some((raster, rig)) = equipment
         .trim_raster(
             item,
             artwork,
@@ -92,20 +93,20 @@ pub(super) fn decorated_item_atlas(
                 layer.presentation.location,
                 layer.presentation.submission.input.rig,
             )
-        })
-    {
+        }) {
         layer.presentation.submission.input.rig = rig;
-        layer.presentation.location.layer = 0;
-        layer.presentation.submission.texture_layer = 0;
-        Some(HandItemAtlas {
+        HandItemAtlas {
             width: raster.width,
             height: raster.height,
             layers: 1,
             rgba8: raster.rgba8.into(),
-        })
+        }
     } else {
-        item_atlas(layer, artwork)
-    }
+        item_atlas(layer, artwork)?
+    };
+    layer.presentation.location.layer = 0;
+    layer.presentation.submission.texture_layer = 0;
+    Some(atlas)
 }
 
 /// Builds and publishes the local player's first-person rig for the near-camera pass, or clears
@@ -630,30 +631,50 @@ pub(super) fn attachable_hand_input<'a>(
     equipment.attachable_input(timing.for_hand(off_hand))
 }
 
-/// The artwork page an item layer samples, as the hand pass binds it.
+/// The one artwork layer an item samples. Its shared page can hold 32 MiB of other items, which
+/// the hand pass never reads: each held item is one submission of one texture layer.
 pub(super) fn item_atlas(
     layer: &FirstPersonItem,
     artwork: &render_model::ActorArtworkPages,
 ) -> Option<HandItemAtlas> {
-    let page = usize::from(layer.presentation.location.page()).checked_sub(1)?;
+    let location = layer.presentation.location;
+    let page = usize::from(location.page()).checked_sub(1)?;
     let page = artwork.pages().get(page)?;
-    if layer.presentation.location.layer() >= page.layers() {
+    if location.layer() >= page.layers() {
         return None;
     }
+    let index = usize::try_from(location.layer()).ok()?;
     let (width, height) = page.dimensions();
+    let parts = page.rgba8.parts();
+    let rgba8 = if parts.len() == page.layers() as usize {
+        // The layer's own allocation identifies it to the uploader in every frame.
+        Arc::clone(parts.get(index)?).into()
+    } else {
+        // Only pages downscaled to fit the artwork budget join their layers.
+        let bytes = usize::from(width) * usize::from(height) * 4;
+        let start = index.checked_mul(bytes)?;
+        let layer = page.rgba8.get(start..start.checked_add(bytes)?)?;
+        layer.into_owned().into()
+    };
     Some(HandItemAtlas {
         width,
         height,
-        layers: page.layers(),
-        rgba8: page.shared_pixels(),
+        layers: 1,
+        rgba8,
     })
 }
 
-/// Vanilla's hand stack order: hurt tilt, walk bob, then sway about X and Y.
-pub(super) fn hand_motion_matrix(motion: &crate::camera::FirstPersonHandMotion) -> Mat4 {
+/// The hand stack before its sway: hurt tilt, walk bob, then the airborne tilt.
+fn hand_effects(motion: &crate::camera::FirstPersonHandMotion) -> Mat4 {
     motion
         .legacy_effect
         .unwrap_or_else(|| motion.hurt * motion.bob.matrix())
+        * Mat4::from_rotation_x(motion.fall_pitch_radians)
+}
+
+/// Vanilla's hand stack order: the hand effects, then sway about X and Y.
+pub(super) fn hand_motion_matrix(motion: &crate::camera::FirstPersonHandMotion) -> Mat4 {
+    hand_effects(motion)
         * Mat4::from_rotation_x(motion.sway_pitch_radians)
         * Mat4::from_rotation_y(motion.sway_yaw_radians)
 }
@@ -664,11 +685,7 @@ pub(super) fn java_light_matrix(
     look: bevy::math::Quat,
 ) -> Mat4 {
     let (yaw, pitch, _) = look.to_euler(bevy::math::EulerRot::YXZ);
-    let effects = motion.map_or(Mat4::IDENTITY, |motion| {
-        motion
-            .legacy_effect
-            .unwrap_or_else(|| motion.hurt * motion.bob.matrix())
-    });
+    let effects = motion.map_or(Mat4::IDENTITY, hand_effects);
     effects * Mat4::from_rotation_x(-pitch) * Mat4::from_rotation_y(std::f32::consts::PI - yaw)
 }
 

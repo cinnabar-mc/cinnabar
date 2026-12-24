@@ -27,7 +27,7 @@ fn terrain_override_quad_admits_the_declared_uv_pixel_rectangle() {
         compiled.overlay.texture_source_sizes.contains(&[8, 8]),
         "a quad entry exposes half the source width and height without changing its pixels"
     );
-    let icons = super::super::item_icons::custom_block_icons(
+    let icons = client_packs::item_icons::custom_block_icons(
         &compiled.overlay,
         &blocks,
         false,
@@ -91,7 +91,7 @@ fn random_offset_full_block_items_retain_their_cube_faces_in_both_id_spaces() {
         RuntimeAssets::diagnostic()
             .with_block_overlay(1, &compiled.overlay)
             .unwrap();
-        let icons = super::super::item_icons::custom_block_icons(
+        let icons = client_packs::item_icons::custom_block_icons(
             &compiled.overlay,
             &blocks,
             hashed,

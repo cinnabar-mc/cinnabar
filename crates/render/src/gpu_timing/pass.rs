@@ -95,21 +95,26 @@ impl GpuTimestamps {
                 && (stage == RuntimeStage::GpuUi || RuntimeStage::GPU_UI.contains(&stage)))
     }
 
-    /// Uses owned queries on Metal, for UI diagnostics, and for detailed terrain culling.
+    /// Uses owned queries for UI diagnostics, and on detailed frames for every Metal pass and for
+    /// terrain culling elsewhere.
     pub(super) fn render_pass(
         &self,
         stage: RuntimeStage,
     ) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
         let ui_pass = self.ui_categories
             && (stage == RuntimeStage::GpuUi || RuntimeStage::GPU_UI.contains(&stage));
-        if matches!(
+        let culling = matches!(
             stage,
             RuntimeStage::GpuTerrainLate | RuntimeStage::GpuCullRaster
-        ) {
-            if cfg!(target_os = "macos") || !self.pass_detail {
-                return None;
-            }
-        } else if !cfg!(target_os = "macos") && !ui_pass {
+        );
+        // Graph marks time every other pass outside Metal, which cannot place marks between passes.
+        let owned = if cfg!(target_os = "macos") {
+            !culling
+        } else {
+            culling
+        };
+        let timed = ui_pass || (self.pass_detail && owned);
+        if !timed {
             return None;
         }
         let span = self.open_pass(stage)?;

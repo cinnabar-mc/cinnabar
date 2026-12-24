@@ -511,6 +511,15 @@ SOFTWARE.
 - Copyright: 2021 Christopher Berner.
 - Full selected license: `assets/licenses/redb-MIT.txt`, included in packaged resources.
 
+## mimalloc
+
+- Source: https://github.com/microsoft/mimalloc and https://github.com/purpleprotocol/mimalloc_rust
+- Dependencies: `mimalloc` and `libmimalloc-sys`, pinned in `Cargo.lock`; `cinnabar-headless`
+  allocates through them.
+- License: MIT.
+- Copyright: Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen; Copyright 2019 Octavian
+  Oncescu.
+
 ## tracing subscriber stack
 
 - Source: https://github.com/tokio-rs/tracing

@@ -70,25 +70,28 @@ pub struct FormEngineState {
 }
 
 impl FormEngineState {
-    /// Drops transient input without changing the retained form or its draft.
-    pub fn cancel_pointer_input(&mut self) {
-        self.clear_pointer_activation();
+    /// Drops transient input without changing the retained form or its draft. Whether any was
+    /// held.
+    pub fn cancel_pointer_input(&mut self) -> bool {
+        let mut held = self.clear_pointer_activation();
         self.scroll_clock = None;
         for scroll in self.view.scroll_state.values_mut() {
-            scroll.motion = None;
+            held |= scroll.motion.take().is_some();
         }
+        held
     }
 
-    /// Clears control capture after a pan while preserving its released scroll motion.
-    pub(super) fn clear_pointer_activation(&mut self) {
-        self.view.hovered = None;
-        self.view.pressed = None;
-        self.view.pointer = None;
-        self.drag = None;
-        self.scroll_touch = None;
+    /// Clears control capture after a pan while preserving its released scroll motion. Whether
+    /// any was held.
+    pub(super) fn clear_pointer_activation(&mut self) -> bool {
         // The dispatcher also retains slider tracks, gestures and button edges.
         // Reset them without dispatching a release that could submit the form.
         self.dispatcher = json_ui::Dispatcher::default();
+        self.view.hovered.take().is_some()
+            | self.view.pressed.take().is_some()
+            | self.view.pointer.take().is_some()
+            | self.drag.take().is_some()
+            | self.scroll_touch.take().is_some()
     }
 
     pub fn for_model(model: &ServerFormModel) -> Self {
@@ -220,7 +223,7 @@ mod tests {
             last: [12.0, 13.0],
         });
         state.scroll_touch = Some(("list".into(), [12.0, 13.0]));
-        state.cancel_pointer_input();
+        assert!(state.cancel_pointer_input());
         assert_eq!(state.values, vec![FormValue::Text("unsent draft".into())]);
         assert!(state.open_dropdowns.contains(&0));
         assert_eq!(state.view.focused.as_deref(), Some("editor"));
@@ -229,6 +232,7 @@ mod tests {
         assert!(state.view.pressed.is_none() && state.view.hovered.is_none());
         assert!(state.view.pointer.is_none());
         assert_eq!(state.dispatcher, json_ui::Dispatcher::default());
+        assert!(!state.cancel_pointer_input(), "nothing is left to drop");
     }
 }
 

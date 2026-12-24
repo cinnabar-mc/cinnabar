@@ -6,6 +6,7 @@ use crate::{
     motion::Motion,
 };
 use anyhow::{Result, bail, ensure};
+use assets::NetworkIdMode;
 use client_session::{NetworkHandle, PacketSendError};
 use client_world::{WorldAuthority, sub_chunk_requests::SubChunkRequestPacker};
 use gameplay::movement::{
@@ -25,15 +26,30 @@ use protocol::{
 };
 use world::{BlockIds, ChunkKey, SubChunkKey};
 
-pub fn registries() -> Result<PhysicsCollisionRegistries> {
+/// Returns the block tables for `mode`, reusing `held` only when it has them. Otherwise its
+/// tables are freed before the new ones are built, so two modes are never in memory together.
+pub fn session_registries(
+    held: &mut Option<PhysicsCollisionRegistries>,
+    mode: NetworkIdMode,
+) -> Result<&mut PhysicsCollisionRegistries> {
+    let tables = match held.take().filter(|tables| tables.has_mode(mode)) {
+        Some(tables) => tables,
+        None => build_registries(mode)?,
+    };
+    Ok(held.insert(tables))
+}
+
+/// Builds one block ID mode's tables from the pinned registry.
+fn build_registries(mode: NetworkIdMode) -> Result<PhysicsCollisionRegistries> {
     let bytes = assets::pinned_block_registry_bytes();
     let version = assets::active_content_registry_protocol();
     let records = assets::read_registry_for_protocol(bytes, version)?;
-    Ok(PhysicsCollisionRegistries::from_assets(
+    Ok(PhysicsCollisionRegistries::from_assets_for_mode(
         bytes,
         &records,
         include_bytes!("../../assets/data/block-physics-v2259.bin"),
         version,
+        mode,
     )?)
 }
 

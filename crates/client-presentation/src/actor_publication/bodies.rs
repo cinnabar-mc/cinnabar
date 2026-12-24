@@ -12,6 +12,8 @@ use bevy::math::Vec3;
 use render_model::ActorCullView;
 
 mod parallel;
+#[cfg(test)]
+pub(super) use parallel::PLAYER_SAMPLES;
 
 /// Captured view facts shared by body and hand sampling.
 #[derive(Clone, Copy)]
@@ -45,26 +47,29 @@ pub(super) struct BodyCaches<'a> {
 pub(super) type RemoteSkinLayers =
     bevy::platform::collections::HashMap<u64, Arc<[actor_animation::SkinRenderLayer]>>;
 
-/// Storage of the per-frame Java poses, remote persona layers and remote equipment, kept between
-/// frames so a steady frame does not reallocate it.
+/// Storage of the per-frame Java poses and remote persona layers, kept between frames so a steady
+/// frame does not reallocate it, and what stays valid until an actor's own state changes.
 #[derive(Default)]
 pub(super) struct BodyScratch {
     java_posed: Vec<java::Posed>,
     remote_skin_layers: RemoteSkinLayers,
     remote_equipment: RemoteEquipment,
+    envelopes: occlusion::BoneEnvelopes,
+    /// Players of one shared pose sample.
+    player_ids: Vec<u64>,
 }
 
 impl BodyScratch {
     /// Takes back a finished frame's storage, emptied so nothing sampled outlives its frame.
+    /// Remote equipment is kept: it is checked for changes on its next use.
     pub(super) fn recycle(
         &mut self,
         mut java_posed: Vec<java::Posed>,
         mut remote_skin_layers: RemoteSkinLayers,
-        mut remote_equipment: RemoteEquipment,
+        remote_equipment: RemoteEquipment,
     ) {
         java_posed.clear();
         remote_skin_layers.clear();
-        remote_equipment.clear();
         self.java_posed = java_posed;
         self.remote_skin_layers = remote_skin_layers;
         self.remote_equipment = remote_equipment;
@@ -145,7 +150,13 @@ pub(super) fn sample<'a>(
     let mut remote_skin_layers = std::mem::take(&mut scratch.remote_skin_layers);
     remote_skin_layers.clear();
     let mut remote_equipment = std::mem::take(&mut scratch.remote_equipment);
-    remote_equipment.clear();
+    remote_equipment.begin_frame(stream);
+    let BodyScratch {
+        envelopes,
+        player_ids,
+        ..
+    } = scratch;
+    envelopes.begin_frame();
     let mut occlusion_work = occlusion::PreparationWork::default();
     let mut render_frame = stream.map(|stream| stream.authority().actor_render_frame(partial_tick));
     if let (Some(frame), Some(lod)) = (render_frame.as_mut(), animation_lod) {
@@ -174,7 +185,8 @@ pub(super) fn sample<'a>(
                 let rigged = rigs.len();
                 // Runtime ids make every key unique, so an unstable sort is deterministic.
                 rigs.sort_unstable_by_key(|(order, ..)| *order);
-                let mut pending = Vec::with_capacity(if java_mode { 0 } else { remote_players });
+                let queues = !java_mode && remote_players > 0;
+                let mut pending = Vec::with_capacity(if queues { rigged } else { 0 });
                 if let Some(frame) = render_frame.as_mut() {
                     frame.reserve_layers(rigged);
                 }
@@ -217,9 +229,17 @@ pub(super) fn sample<'a>(
                         && render_frame.as_ref().is_some_and(|frame| {
                             !frame.samples_during_admission(rig.actor.runtime_id)
                         });
-                    if !batch_body {
+                    // Queued players must spend the frame budget before a farther actor can. Other
+                    // actors leave it alone, so the queue keeps growing past them.
+                    if !batch_body
+                        && !pending.is_empty()
+                        && (coverage
+                            || matches!(actor.kind, protocol::ActorKind::Player { .. })
+                            || parallel::may_spend_budget(&rig, render_frame.as_ref()))
+                    {
                         parallel::publish(
                             &mut pending,
+                            player_ids,
                             render_frame.as_mut(),
                             cull_view,
                             combat_visuals,
@@ -278,6 +298,7 @@ pub(super) fn sample<'a>(
                                         low,
                                         high,
                                         attachments.reach(stream, &rig, actor),
+                                        envelopes,
                                     );
                                     let hidden = hides_box(stream, view, low, high);
                                     occluded.set(hidden);
@@ -295,6 +316,7 @@ pub(super) fn sample<'a>(
                         // Queued bodies that fail their sampled bounds return their skins.
                         parallel::publish(
                             &mut pending,
+                            player_ids,
                             render_frame.as_mut(),
                             cull_view,
                             combat_visuals,
@@ -421,9 +443,8 @@ pub(super) fn sample<'a>(
                     };
                     if batch_body {
                         pending.push(parallel::RemoteBody {
-                            rig,
-                            actor,
                             presentation,
+                            unsampled: Some((rig, actor)),
                         });
                         continue;
                     }
@@ -466,11 +487,20 @@ pub(super) fn sample<'a>(
                         if let Some(pose) = remote_emote_pose {
                             remote_emote_poses.insert(rig.actor.runtime_id, pose);
                         }
-                        remotes.push(presentation);
+                        if pending.is_empty() {
+                            remotes.push(presentation);
+                        } else {
+                            // Waits its turn behind the queued players, keeping admission order.
+                            pending.push(parallel::RemoteBody {
+                                presentation,
+                                unsampled: None,
+                            });
+                        }
                     }
                 }
                 parallel::publish(
                     &mut pending,
+                    player_ids,
                     render_frame.as_mut(),
                     cull_view,
                     combat_visuals,

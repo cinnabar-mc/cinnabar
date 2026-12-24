@@ -2,12 +2,13 @@
 use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
 
 use bevy::prelude::{AppExit, MessageWriter, NonSend, ResMut};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use simulation_clock::identity::SessionGeneration;
 
 use crate::{
     game_session::{EndCause, SessionWorld},
-    runtime::network::{resource_packs::PackApplication, session::Preparation},
+    runtime::network::session::Preparation,
 };
 
 /// A terminal session observation for the page's connection controls.

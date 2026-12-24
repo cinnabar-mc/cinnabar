@@ -314,9 +314,10 @@ pub(super) fn drive_mod(
         Vec::new()
     };
     let fps = frame_rate.sample(std::time::Instant::now());
+    // Taking the snapshot writes only the sidebar projection's cache, which a build refreshes too.
     let sidebar = world_observation
         .as_ref()
-        .and_then(|_| presentation.sidebar_snapshot(&ui))
+        .and_then(|_| presentation.bypass_change_detection().sidebar_snapshot(&ui))
         .map(|(title, rows)| mod_host::SidebarSnapshot {
             title,
             rows: rows

@@ -1,10 +1,8 @@
-use super::{
-    equipment::{EquipmentIngress, route_equipment_ingress},
-    resource_packs::PackApplication,
-};
+use super::equipment::{EquipmentIngress, route_equipment_ingress};
 use bevy::log::info;
 use bevy::prelude::{DetectChangesMut, ResMut};
 use chunk_pipeline::WorldStream;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::{
     ingress::{WORLD_INGRESS_DRAIN_BUDGET, WorldIngressDrain},
     inventory::{
@@ -48,7 +46,7 @@ fn spawn_registry_compile(work: Box<dyn FnOnce() + Send>) {
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(work);
     #[cfg(target_arch = "wasm32")]
-    crate::browser::jobs::item_registry(work);
+    client_runtime::pack_jobs::item_registry(work);
 }
 
 /// Drains available lanes while the stream preserves dependencies and transfer barriers.

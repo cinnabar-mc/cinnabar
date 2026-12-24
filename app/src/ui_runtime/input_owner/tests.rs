@@ -93,7 +93,7 @@ fn app_with(screens: &[Screen]) -> (App, Entity) {
         open(*screen, &mut runtime, &mut player);
     }
     let (network, packets) = client_runtime::network::NetworkHandle::<
-        crate::runtime::network::resource_packs::PackApplication,
+        client_packs::resource_packs::PackApplication,
     >::stub_capturing_packets();
     // Its packets are unread, and the capture stays alive so a screen's answer can be sent.
     Box::leak(Box::new(packets));

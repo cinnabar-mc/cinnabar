@@ -4,7 +4,7 @@ use crate::engine::server_form::FormTree;
 const TABS: usize = 20;
 
 /// A column of tabs beside a scroll view of 60 buttons, each as wide as its label.
-fn long_form() -> Catalog {
+pub(super) fn long_form() -> Catalog {
     long_form_with(json!({}), json!({}))
 }
 
@@ -58,7 +58,7 @@ fn root_key() -> String {
     format!("/{name}")
 }
 
-fn scrolled(offset: f64) -> ViewState {
+pub(super) fn scrolled(offset: f64) -> ViewState {
     ViewState {
         scroll: [(format!("{}/view", root_key()), offset)]
             .into_iter()
@@ -92,7 +92,7 @@ fn placed(engine: &FormEngine) -> usize {
 }
 
 /// Text layouts carry ids in measuring order, so nodes compare by where they draw.
-fn assert_same_frame(
+pub(super) fn assert_same_frame(
     (reused, reused_nodes): &(EngineFrame, Vec<UiNode>),
     (fresh, fresh_nodes): &(EngineFrame, Vec<UiNode>),
 ) {

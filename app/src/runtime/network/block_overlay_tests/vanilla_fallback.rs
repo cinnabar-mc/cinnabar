@@ -38,7 +38,7 @@ fn custom_texture_aliases_resolve_carrier_pixels_for_blocks_and_items() {
         )
         .unwrap();
         assert_eq!(compiled.gaps.missing_textures, 0);
-        let icons = crate::runtime::network::item_icons::custom_block_icons(
+        let icons = client_packs::item_icons::custom_block_icons(
             &compiled.overlay,
             &blocks,
             hashed,

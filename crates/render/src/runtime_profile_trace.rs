@@ -1,18 +1,19 @@
 use bevy::{
-    prelude::{Res, Resource},
+    prelude::{Res, ResMut, Resource},
     render::renderer::{FrameTailOnRenderThread, RenderFrameTail},
 };
-use render_scene::{RuntimeStage, RuntimeStageProfiler};
+use render_scene::{RenderSections, RuntimeStage, RuntimeStageProfiler};
 use std::sync::{Arc, Mutex, PoisonError};
 use web_time::Instant;
+
+const SUBMISSION: usize = RuntimeStage::RenderSubmission as usize;
+const FRAME: usize = RuntimeStage::RenderFrame as usize;
 
 /// Brackets surface acquisition to distinguish drawable waits from game work.
 pub(crate) fn install_surface_trace(app: &mut bevy::app::SubApp) {
     use bevy::prelude::*;
     use bevy::render::{Render, RenderSystems, renderer::render_system};
-    const SUBMISSION: usize = RuntimeStage::RenderSubmission as usize;
     const SURFACE: usize = RuntimeStage::SurfacePreparation as usize;
-    const FRAME: usize = RuntimeStage::RenderFrame as usize;
     crate::swap_chain::time_acquisition(
         app,
         render_scene::begin_stage_span::<SURFACE>,
@@ -50,6 +51,48 @@ pub(crate) fn install_surface_trace(app: &mut bevy::app::SubApp) {
             )
                 .in_set(RenderSystems::Render),
         );
+    install_sections(app);
+}
+
+/// Divides the render frame's unnamed time where the schedule already waits for the phase before,
+/// so no boundary serializes work that could overlap. The render sets order only systems that
+/// share data, so each boundary names what it must follow and precede.
+fn install_sections(app: &mut bevy::app::SubApp) {
+    use bevy::prelude::*;
+    use bevy::render::{Render, RenderSystems};
+    app.init_resource::<RenderSections>().add_systems(
+        Render,
+        (
+            enter(Some(RuntimeStage::RenderSetup))
+                .after(render_scene::begin_stage_span::<FRAME>)
+                .before(RenderSystems::ExtractCommands),
+            enter(Some(RuntimeStage::RenderPrepare))
+                .after(RenderSystems::PrepareViews)
+                .before(RenderSystems::Queue),
+            enter(Some(RuntimeStage::RenderFinish))
+                .after(RenderSystems::Prepare)
+                .after(crate::upload_staging::UploadGrowth)
+                .before(crate::swap_chain::AcquisitionTimers::LateStart)
+                .before(RenderSystems::Render),
+            // An open submission would be charged to the section as well.
+            enter(None)
+                .in_set(RenderSystems::Cleanup)
+                .after(render_scene::end_stage_span::<SUBMISSION>)
+                .before(render_scene::runtime_profile::end_render_frame_span),
+        )
+            .chain(),
+    );
+}
+
+/// Ends the open render section and starts `next`.
+fn enter(
+    next: Option<RuntimeStage>,
+) -> impl FnMut(ResMut<RenderSections>, Option<Res<RuntimeStageProfiler>>) + Send + Sync + 'static {
+    move |mut sections, profiler| {
+        if let Some(profiler) = profiler {
+            sections.enter(&profiler, next);
+        }
+    }
 }
 
 /// When the frame tail now running began.
@@ -135,6 +178,58 @@ mod tests {
         assert_eq!(app.world().resource::<Open>().0, [true, true, false]);
         let snapshot = profiler.take_snapshot_if_due(Duration::ZERO).unwrap();
         assert_eq!(snapshot.samples[FRAME].count, 1);
+    }
+
+    /// Every render phase falls in its own section, and none outlives the frame.
+    #[test]
+    fn render_sections_divide_the_frame_at_its_phases() {
+        use bevy::prelude::*;
+        use bevy::render::{Render, RenderSystems};
+        use render_scene::RenderSections;
+        const SECTIONS: [RuntimeStage; 3] = [
+            RuntimeStage::RenderSetup,
+            RuntimeStage::RenderPrepare,
+            RuntimeStage::RenderFinish,
+        ];
+        #[derive(Resource, Default)]
+        struct Open(Vec<Option<RuntimeStage>>);
+        /// Records the section that would be charged for work done here.
+        fn probe(sections: Res<RenderSections>, mut open: ResMut<Open>) {
+            open.0.push(sections.open());
+        }
+        let profiler = RuntimeStageProfiler::for_gameplay(true, None);
+        let mut app = App::new();
+        app.add_schedule(Render::base_schedule())
+            .insert_resource(profiler.clone())
+            .init_resource::<Open>();
+        super::install_surface_trace(app.main_mut());
+        app.add_systems(
+            Render,
+            (
+                probe.in_set(RenderSystems::PrepareAssets),
+                probe.in_set(RenderSystems::PrepareViews),
+                probe.in_set(RenderSystems::Queue),
+                probe.in_set(RenderSystems::PrepareBindGroups),
+                probe.in_set(RenderSystems::Render),
+                probe.in_set(RenderSystems::PostCleanup),
+            )
+                .chain(),
+        );
+        app.world_mut().run_schedule(Render);
+        let [setup, prepare, finish] = SECTIONS.map(Some);
+        assert_eq!(
+            app.world().resource::<Open>().0,
+            [setup, setup, prepare, prepare, finish, None]
+        );
+        let samples = profiler.stage_samples().unwrap();
+        let sections: Duration = SECTIONS
+            .iter()
+            .map(|stage| {
+                assert_eq!(samples[*stage as usize].count, 1, "{}", stage.name());
+                samples[*stage as usize].total
+            })
+            .sum();
+        assert!(sections <= samples[RuntimeStage::RenderFrame as usize].total);
     }
 
     /// A frame records one acquisition sample, closed before rendering whether it waits early or late.
