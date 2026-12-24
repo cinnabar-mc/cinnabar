@@ -1,7 +1,7 @@
 //! Status effects a server's packs hide by blanking both what names and what pictures them.
 use super::{UiRuntime, presentation::UiPresentationRuntime};
 
-/// Longer names count as visible, which bounds the characters looked up each frame.
+/// Longer server names count as visible, so no frame copies or scans one.
 const MAX_BLANK_NAME_BYTES: usize = 1024;
 
 impl UiRuntime {
@@ -21,11 +21,17 @@ impl UiRuntime {
                         .is_some_and(|pack| pack.blank_effect_icons.contains(&effect.id))
             })
             .filter(|effect| {
+                self.session
+                    .server_lang
+                    .as_ref()
+                    .and_then(|lang| lang.lookup(effect.name_key))
+                    .is_none_or(|name| name.len() <= MAX_BLANK_NAME_BYTES)
+            })
+            .filter(|effect| {
                 self.translation(effect.name_key).is_some_and(|name| {
-                    name.len() <= MAX_BLANK_NAME_BYTES
-                        && !ui::has_visible_text(&name, |character| {
-                            presentation.installed_font_draws(character)
-                        })
+                    !ui::has_visible_text(&name, |character| {
+                        presentation.installed_font_draws(character)
+                    })
                 })
             })
             .map(|effect| effect.id)
@@ -184,11 +190,9 @@ mod tests {
     /// No server names an effect at this length, and scanning it every frame would be slow.
     #[test]
     fn effects_with_an_overlong_blank_name_are_visible() {
-        for (spaces, hidden) in [
-            (MAX_BLANK_NAME_BYTES - 3, true),
-            (MAX_BLANK_NAME_BYTES, false),
-        ] {
-            let name = format!("potion.nightVision=§r{}\n", " ".repeat(spaces));
+        let fits = MAX_BLANK_NAME_BYTES / "§r".len();
+        for (codes, hidden) in [(fits, true), (fits + 1, false)] {
+            let name = format!("potion.nightVision={}\n", "§r".repeat(codes));
             assert_eq!(
                 !invisible(&runtime(&name, &[NIGHT_VISION])).is_empty(),
                 hidden
