@@ -117,6 +117,70 @@ fn inverts_defer_only_when_their_pixels_miss_every_layered_batch() {
     assert!(disjoint(&input, &crosshair, [&hotbar, &clipped]));
 }
 
+/// A crosshair, then F3's two merged draws: strips and text for rows down both screen edges, with
+/// the left rows ending at `reach`.
+fn debug_screen(reach: f32) -> (UiRenderInput, [(usize, UiRenderBatch, ()); 3]) {
+    let rows: Vec<_> = (0..15)
+        .flat_map(|row| {
+            let top = row as f32 * 4.0;
+            [[0.0, top, reach, top + 4.0], [44.0, top, 64.0, top + 4.0]]
+        })
+        .collect();
+    let mut quads = vec![[30.0, 30.0, 34.0, 34.0]];
+    quads.extend_from_slice(&rows);
+    quads.extend_from_slice(&rows);
+    let indices = rows.len() as u32 * 6;
+    let draw = |index, page, first| {
+        let scissor = UiScissor::new(0, 0, 64, 64);
+        let batch = UiRenderBatch::new(page, scissor, first, indices, UI_BLEND_ALPHA);
+        (index, batch, ())
+    };
+    let batches = [
+        batch(UI_BLEND_INVERT, 0),
+        draw(1, 0, 6),
+        draw(2, 1, 6 + indices),
+    ];
+    (input(&quads), batches)
+}
+
+/// Each F3 batch's bounds span the crosshair, but only a row that reaches it costs the frame its
+/// fused final composite.
+#[test]
+fn debug_columns_keep_the_invert_in_the_final_composite_until_a_row_reaches_it() {
+    for (reach, deferred) in [(20.0, Some(0)), (32.0, None)] {
+        let (input, batches) = debug_screen(reach);
+        for (_, columns, ()) in &batches[1..] {
+            assert_eq!(batch_bounds(&input, columns), Some([0.0, 0.0, 64.0, 60.0]));
+        }
+        let plan = segments::plan_ui_passes(&batches, true);
+        let slot = DeferredInvertSlot::default();
+        assert_eq!(
+            separated_invert(&plan, &batches, &input, 0, &slot),
+            deferred,
+            "left rows ending at {reach}"
+        );
+    }
+}
+
+/// Unchanged frames repeat the held answer; a new revision or page residency measures again.
+#[test]
+fn separation_is_measured_once_per_revision_and_residency() {
+    let (mut clear, batches) = debug_screen(20.0);
+    let (crossing, _) = debug_screen(32.0);
+    let plan = segments::plan_ui_passes(&batches, true);
+    let slot = DeferredInvertSlot::default();
+    let invert = |input: &UiRenderInput, residency| {
+        separated_invert(&plan, &batches, input, residency, &slot)
+    };
+    assert_eq!(invert(&clear, 0), Some(0));
+    // Equal keys read no geometry, so the other publication's vertices go unseen.
+    assert_eq!(invert(&crossing, 0), Some(0));
+    assert_eq!(invert(&crossing, 1), None);
+    assert_eq!(invert(&clear, 1), None);
+    clear.revision += 1;
+    assert_eq!(invert(&clear, 1), Some(0));
+}
+
 /// A batch whose vertices the shader rounds to binary16 can cover pixels its raw positions miss,
 /// so it is never proven disjoint from the invert.
 #[test]

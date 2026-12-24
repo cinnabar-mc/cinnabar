@@ -107,6 +107,58 @@ fn camera_viewport_and_batch_coverage_must_intersect_before_counting_content() {
     }
 }
 
+/// A later group opens no pass when damage, the hidden hand or a reduced target leaves nothing.
+#[test]
+fn groups_draw_only_while_a_batch_survives_clipping() {
+    let mut model = batch();
+    model.isolated_depth_scope = Some(7);
+    model.depth_write = 1;
+    let mut far = model;
+    far.scissor = UiScissor::new(50, 50, 8, 8);
+    let group = [(0, &model, ()), (1, &far, ())];
+    let damaged = |x, y| Some(UiScissor::new(x, y, 4, 4));
+    let full = [64; 2];
+    assert!(group_draws(&group, full, None, None, None, None));
+    assert!(group_draws(&group, full, None, None, damaged(8, 8), None));
+    // The second batch alone keeps the pass.
+    assert!(group_draws(&group, full, None, None, damaged(50, 50), None));
+    assert!(!group_draws(
+        &group,
+        full,
+        None,
+        None,
+        damaged(42, 42),
+        None
+    ));
+    assert!(!group_draws(
+        &group[..1],
+        full,
+        None,
+        Some(&(0..3)),
+        None,
+        None
+    ));
+    assert!(!group_draws(&group[..0], full, None, None, None, None));
+    // Damage is in the reduced target's pixels, where the first batch ends at 20.
+    let (half, output) = ([32; 2], Some(full));
+    assert!(group_draws(
+        &group,
+        half,
+        output,
+        None,
+        damaged(16, 16),
+        None
+    ));
+    assert!(!group_draws(
+        &group,
+        half,
+        output,
+        None,
+        damaged(20, 20),
+        None
+    ));
+}
+
 #[test]
 fn scaled_clipping_preserves_offset_edges_and_odd_sized_targets() {
     assert_eq!(

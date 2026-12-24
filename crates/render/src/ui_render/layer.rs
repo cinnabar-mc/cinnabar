@@ -121,6 +121,20 @@ pub(super) fn draw_ui_layer(
             complete = false;
             continue;
         };
+        // The first pass clears the layer or the damage even when it draws nothing. Skipping a
+        // later one leaves its scope's depth uncleared, so the scope's next group clears it.
+        if encoded
+            && !group_draws(
+                group,
+                extent,
+                draw.output_extent,
+                draw.skip,
+                damage,
+                draw.viewport,
+            )
+        {
+            continue;
+        }
         let attachments = [Some(
             bevy::render::render_resource::RenderPassColorAttachment {
                 view: &draw.layer.view,
@@ -240,14 +254,8 @@ pub(super) fn draw_batches<'w>(
     pass.set_vertex_buffer(0, vertices.slice(..));
     pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
     for (_, batch, location) in batches {
-        let mut clipped = **batch;
-        if let Some(output) = output_extent {
-            let Some(scissor) = scaled_scissor(batch.scissor, output, extent) else {
-                continue;
-            };
-            clipped.scissor = scissor;
-        }
-        let Some((scissor, ranges)) = content_commands(&clipped, extent, skip, damage, viewport)
+        let Some((scissor, ranges)) =
+            batch_commands(batch, extent, output_extent, skip, damage, viewport)
         else {
             continue;
         };
@@ -269,6 +277,36 @@ pub(super) fn draw_batches<'w>(
         }
     }
     nonempty
+}
+
+/// Whether any batch of `group` still has something to draw after clipping and range removal.
+fn group_draws<L>(
+    group: &[(usize, &UiRenderBatch, L)],
+    extent: [u32; 2],
+    output_extent: Option<[u32; 2]>,
+    skip: Option<&Range<u32>>,
+    damage: Option<UiScissor>,
+    viewport: Option<&Viewport>,
+) -> bool {
+    group.iter().any(|(_, batch, _)| {
+        batch_commands(batch, extent, output_extent, skip, damage, viewport).is_some()
+    })
+}
+
+/// [`content_commands`] with the batch's clip first scaled from `output_extent`, if reduced.
+fn batch_commands(
+    batch: &UiRenderBatch,
+    extent: [u32; 2],
+    output_extent: Option<[u32; 2]>,
+    skip: Option<&Range<u32>>,
+    damage: Option<UiScissor>,
+    viewport: Option<&Viewport>,
+) -> Option<(UiScissor, [Option<Range<u32>>; 2])> {
+    let mut clipped = *batch;
+    if let Some(output) = output_extent {
+        clipped.scissor = scaled_scissor(batch.scissor, output, extent)?;
+    }
+    content_commands(&clipped, extent, skip, damage, viewport)
 }
 
 /// Produces content commands only for surviving attachment coverage and index ranges.
