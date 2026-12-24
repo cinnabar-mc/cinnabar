@@ -337,3 +337,49 @@ fn glyph_sources_survive_format_codes_wrapping_and_generated_punctuation() {
             .all(|(glyph, index)| glyph.codepoint == '.' && index.is_none())
     );
 }
+
+#[test]
+fn a_trailing_newline_ends_the_last_label_line_without_starting_another() {
+    let wrap = TextWrap {
+        chop: WordChop::Hyphen,
+        ..TextWrap::default()
+    };
+    for (text, expected) in [
+        ("a", 1),
+        ("a\n", 1),
+        ("a\n\n", 2),
+        ("a\n\nb", 3),
+        ("\n", 1),
+        ("", 1),
+    ] {
+        assert_eq!(
+            layout(text, 20, wrap).unwrap().line_count(),
+            expected,
+            "{text:?}"
+        );
+        let exact = TextWrap {
+            max_lines: Some(expected),
+            ..wrap
+        };
+        assert!(
+            !layout(text, 20, exact).unwrap().ellipsized(),
+            "{text:?} fits {expected} lines"
+        );
+    }
+    assert_eq!(
+        layout("a\n", 20, TextWrap::default()).unwrap().line_count(),
+        2,
+        "edited text keeps the line its caret moves to"
+    );
+}
+
+#[test]
+fn a_space_that_overflows_after_a_space_stays_with_its_line() {
+    let wrap = TextWrap {
+        chop: WordChop::Hyphen,
+        ..TextWrap::default()
+    };
+    let wrapped = |text| lines(&layout(text, 8, wrap).unwrap());
+    assert_eq!(wrapped("a       b"), ["a  ", "   b"]);
+    assert_eq!(wrapped("a    \nb"), ["a  ", "b"]);
+}
