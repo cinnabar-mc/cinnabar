@@ -78,6 +78,17 @@ impl ViewState {
             && self.drags == other.drags
     }
 
+    /// Whether `other` draws the same: its layout inputs, control states and component writes
+    /// match. An edit box's running blink counts only once it flips the caret.
+    pub fn same_drawing(&self, other: &ViewState) -> bool {
+        self.same_layout(other)
+            && self.hovered == other.hovered
+            && self.pressed == other.pressed
+            && self.focused == other.focused
+            && self.focus_memory.held == other.focus_memory.held
+            && self.components.same_bindings(&other.components)
+    }
+
     /// The parts of this state layout reads (see [`ViewState::same_layout`]).
     pub fn layout_part(&self) -> ViewState {
         ViewState {

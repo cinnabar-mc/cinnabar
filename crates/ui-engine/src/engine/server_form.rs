@@ -9,7 +9,7 @@ use json_ui::{
 
 use super::{
     Art, FormCache, FormEngine, ScreenArt,
-    render::render_with,
+    render::draw_reusing,
     screen::{PaintError, PaintFrame},
 };
 use crate::frame::EngineFrame;
@@ -141,9 +141,38 @@ impl FormEngine {
         self.cache = None;
     }
 
+    /// The clock value, in seconds, until which the last form would draw the same while its
+    /// inputs hold; see [`Self::retained_holds_until`].
+    pub fn form_holds_until(&self) -> Option<f64> {
+        self.retained_holds_until(&self.form_paint)
+    }
+
+    /// [`Self::repeat_retained`] for the last form.
+    pub fn repeat_form(&self, now: f64) -> bool {
+        self.repeat_retained(&self.form_paint, now)
+    }
+
+    /// Form paints run rather than reused.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn form_paints(&self) -> usize {
+        self.form_paint.paints
+    }
+
     /// Renders `model` with supported layout animations; returns none without its template.
     pub fn render(
         &mut self,
+        model: &FormModel,
+        view: &ViewState,
+        frame: &mut PaintFrame<'_>,
+    ) -> Result<Option<EngineFrame>, PaintError> {
+        self.render_retained(false, model, view, frame)
+    }
+
+    /// [`Self::render`] that reuses the last form's paint while nothing it read changed. `reuse`
+    /// is the caller's word that `frame`'s renderers draw as they did then.
+    pub fn render_retained(
+        &mut self,
+        reuse: bool,
         model: &FormModel,
         view: &ViewState,
         frame: &mut PaintFrame<'_>,
@@ -183,11 +212,12 @@ impl FormEngine {
             dependencies: &self.dependencies,
         };
         let (cache, passes) = (&mut self.cache, &mut self.passes[1]);
+        let retained = &mut self.form_paint;
         let screen_art = ScreenArt {
             view: Some(view),
             ..ScreenArt::default()
         };
-        let drawn = render_with(art, frame, screen_art, move |env, root| {
+        let drawn = draw_reusing(art, retained, reuse, screen_art, frame, move |env, root| {
             let cache = cache.as_mut()?;
             let measured = MeasuredWith {
                 layout: json_ui::LayoutCacheKey::new(root, px, env),
