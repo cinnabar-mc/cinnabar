@@ -117,6 +117,16 @@ pub(super) fn draw_ui_layer(
         start += length;
         lifetime.enter(mode.0);
         let needs_depth = mode.1 != 0 || mode.2 != 0;
+        // The rest of a partly replayed layer keeps content its damage may not touch.
+        nonempty |= damage.is_some()
+            && group_draws(
+                group,
+                extent,
+                draw.output_extent,
+                draw.skip,
+                None,
+                draw.viewport,
+            );
         let Some(pipeline) = draw.pipeline(first) else {
             complete = false;
             continue;
