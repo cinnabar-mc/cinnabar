@@ -100,11 +100,6 @@ pub(super) fn prepare_particles(
                     system.actor_bindings.insert_controllers(&root);
                 }
             }
-            for (_, bytes) in super::layered_json(view, "animations/") {
-                if let Some(root) = parse_pack_json(&bytes) {
-                    system.actor_bindings.insert_animations(&root);
-                }
-            }
             if system.actor_bindings.unsupported > 0 {
                 bevy::log::warn!(
                     unsupported = system.actor_bindings.unsupported,
