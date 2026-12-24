@@ -106,8 +106,11 @@ pub(super) fn decorated_item_atlas(
     } else {
         item_atlas(layer, artwork)?
     };
-    layer.presentation.location.layer = 0;
-    layer.presentation.submission.texture_layer = 0;
+    // A pack model draws with the actor shader, from its layer of the shared page.
+    if !layer.pack_model {
+        layer.presentation.location.layer = 0;
+        layer.presentation.submission.texture_layer = 0;
+    }
     Some(atlas)
 }
 

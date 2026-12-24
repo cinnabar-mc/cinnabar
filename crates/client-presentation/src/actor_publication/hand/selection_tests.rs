@@ -9,11 +9,17 @@ fn java_hand_reuses_its_cold_selection_when_drawing_the_bow() {
         ("models/item.json".into(), br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.fixture.held","texture_width":16,"texture_height":16},"bones":[{"name":"item","binding":"q.item_slot_to_bone_name(c.item_slot)","cubes":[{"origin":[0,0,0],"size":[2,3,4],"uv":[0,0]}]}]}]}"#.to_vec()),
         ("render_controllers/item.json".into(), br#"{"format_version":"1.8.0","render_controllers":{"controller.render.fixture":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"]}}}"#.to_vec()),
     ];
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(16, 16, image::Rgba([40, 190, 100, 255]))
-        .write_to(&mut png, image::ImageFormat::Png)
-        .unwrap();
-    files.push(("textures/fixture.png".into(), png.into_inner()));
+    // The rejected definitions' texture shares the page, ahead of the accepted one's.
+    for (name, color) in [
+        ("decoy", [200, 20, 20, 255]),
+        ("fixture", [40, 190, 100, 255]),
+    ] {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(16, 16, image::Rgba(color))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        files.push((format!("textures/{name}.png").into(), png.into_inner()));
+    }
     let cost = crate::selection_test_support::REJECTED_PREDICATE_OPS;
     let count = actor_animation::MAX_MOLANG_OPS_PER_ACTOR_TICK / cost;
     let definitions = std::iter::once(("fixture:accepted".to_owned(), "1".to_owned())).chain(
@@ -25,11 +31,16 @@ fn java_hand_reuses_its_cold_selection_when_drawing_the_bow() {
         }),
     );
     for (name, condition) in definitions {
+        let texture = if name == "fixture:accepted" {
+            "fixture"
+        } else {
+            "decoy"
+        };
         files.push((format!("attachables/{}.json", name.replace(':', "_")).into(),
             serde_json::to_vec(&serde_json::json!({
                 "format_version":"1.10.0", "minecraft:attachable":{"description":{
                     "identifier":name,"item":{(assets::facts::VanillaItem::Bow.identifier()):condition},
-                    "materials":{"default":"entity_alphatest"},"textures":{"default":"textures/fixture"},
+                    "materials":{"default":"entity_alphatest"},"textures":{"default":format!("textures/{texture}")},
                     "geometry":{"default":"geometry.fixture.held"},"render_controllers":["controller.render.fixture"]
                 }}
             })).unwrap()));
