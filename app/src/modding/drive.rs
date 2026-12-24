@@ -258,6 +258,8 @@ pub(super) fn drive_mod(
     for host in extension.hosts.iter_mut() {
         host.observe_container_screen(container, pointer_available);
     }
+    let invisible_effects: Vec<_> = ui.invisible_effects().collect();
+    extension.hosts.set_invisible_effects(&invisible_effects);
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         screens::drive(
             &mut extension,
@@ -293,8 +295,6 @@ pub(super) fn drive_mod(
         &ui,
     );
     extension.hosts.set_food_catalog(ui.food_catalog());
-    let invisible_effects: Vec<_> = ui.invisible_effects().collect();
-    extension.hosts.set_invisible_effects(&invisible_effects);
     let world_observation = gameplay.world_observation(&ui);
     let actor_reads = (0..extension.hosts.host_count()).any(|index| {
         let host = extension.hosts.host(index);

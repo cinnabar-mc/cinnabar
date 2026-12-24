@@ -224,33 +224,38 @@ fn ui_glint_uses_the_winning_raster_and_restores_the_lower_pack_on_removal() {
     assert!(malformed.is_none());
 }
 
-/// Only a pack image without one visible pixel blanks an effect's icon, and a `.png` from any
-/// layer wins over other formats, as the HUD reads it.
+/// Only a pack image without one visible pixel blanks an effect's icon, judged on the file the
+/// HUD draws: a `.png` before a `.tga`, at any size it accepts, and never a texture set.
 #[test]
 fn transparent_effect_icons_are_blank() {
-    let encode = |alpha, format| {
-        let mut encoded = Cursor::new(Vec::new());
-        let mut image = image::RgbaImage::from_pixel(18, 18, image::Rgba([9, 9, 9, 0]));
+    let encode = |width, alpha, format| {
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        let mut image = image::RgbaImage::from_pixel(width, 18, image::Rgba([9, 9, 9, 0]));
         image.put_pixel(17, 17, image::Rgba([9, 9, 9, alpha]));
         image.write_to(&mut encoded, format).unwrap();
         encoded.into_inner()
     };
-    let [clear, faint] = [0, 1].map(|alpha| encode(alpha, image::ImageFormat::Png));
-    let [clear_tga, faint_tga] = [0, 1].map(|alpha| encode(alpha, image::ImageFormat::Tga));
+    let [clear, faint] = [0, 1].map(|alpha| encode(18, alpha, image::ImageFormat::Png));
+    let [clear_tga, faint_tga] = [0, 1].map(|alpha| encode(18, alpha, image::ImageFormat::Tga));
+    let wide = encode(2048, 0, image::ImageFormat::Png);
     let blank = |files: &[(&str, &[u8])]| {
         let pack = super::collect_server_ui(&files_pack(files)).unwrap();
         pack.blank_effect_icons.iter().copied().collect::<Vec<_>>()
     };
     let png = "textures/ui/night_vision_effect.png";
     let tga = "textures/ui/night_vision_effect.tga";
+    let set = "textures/ui/night_vision_effect.texture_set.json";
+    let clear_set = br#"{"format_version":"1.16.100","minecraft:texture_set":{"color":[0,0,0,0]}}"#;
     assert_eq!(
         blank(&[(png, &clear), ("textures/ui/speed_effect.png", &faint)]),
         [16]
     );
     assert_eq!(blank(&[(tga, &clear_tga)]), [16]);
+    assert_eq!(blank(&[(png, &wide)]), [16]);
     assert_eq!(blank(&[(png, &clear), (tga, &faint_tga)]), [16]);
     assert!(blank(&[(png, &faint), (tga, &clear_tga)]).is_empty());
-    assert!(blank(&[(png, b"invalid image")]).is_empty());
+    assert!(blank(&[(tga, &faint_tga), (set, clear_set)]).is_empty());
+    assert!(blank(&[(png, b"invalid image"), (tga, &clear_tga)]).is_empty());
     assert!(blank(&[("textures/ui/other.png", &clear)]).is_empty());
 }
 

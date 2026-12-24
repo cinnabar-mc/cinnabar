@@ -33,7 +33,7 @@ The `facts` interface answers questions about items and effects from the pinned 
 - `read_item(identifier, metadata)` returns the pinned maximum durability, the food definition and the carried potion effects for an item — none when neither table knows the identifier. Tipped arrows report the carried potion's effects; lingering potions report a quarter of the potion's durations. Server item components are not consulted; `read_vitals`' `held_food` reports those.
 - `read_foods` returns the installation's food definitions, sorted by identifier, omitting identifiers over `MAX_ITEM_IDENTIFIER_BYTES` and keeping at most `mod_api::facts::MAX_FOOD_ITEMS` entries. It counts as one read, which makes it the cheap way to build a food index in `init`.
 - `read_effect(effect_id)` returns an effect's localization key and HUD icon texture name, none for an unknown id.
-- `read_invisible_effects` returns the ids of effects a server has hidden: neither their name nor their HUD icon shows anything. A status list should skip them. Read it again when you read effects, since packs and languages can change during a session.
+- `read_invisible_effects` returns the ids of effects a server has hidden: neither their name nor their HUD icon shows anything. A status list should skip them. Read it every frame you draw them: a pack or language change alters the list without changing the effects or their revision.
 
 ## Clock
 

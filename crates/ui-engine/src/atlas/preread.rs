@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use json_ui::TextureMeta;
 
 use super::frame_sidecars::{FrameSidecars, Frames};
-use super::{PackTextures, ServerAtlas, Source};
+use super::{IMAGE_EXTENSIONS, MAX_PACK_TEXTURE_BYTES, PackTextures, ServerAtlas, Source};
 
 /// First-use reads of named pack textures, as the atlas makes them.
 #[derive(Default)]
@@ -62,6 +62,18 @@ impl PrereadTextures {
                 .collect(),
         }
     }
+}
+
+/// Whether the pack image an atlas over `view` draws for `key` has no visible pixel. False when
+/// no pack has one or it cannot be decoded, as the atlas then draws the vanilla image.
+pub fn draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
+    IMAGE_EXTENSIONS
+        .iter()
+        .map(|extension| format!("{key}{extension}"))
+        .find(|path| view.layers().any(|layer| layer.file_size(path).is_some()))
+        .and_then(|path| super::source(view.read_capped(&path, MAX_PACK_TEXTURE_BYTES)?.into()))
+        .and_then(|source| super::decode(&source.bytes, source.size))
+        .is_some_and(|pixels| pixels.chunks_exact(4).all(|pixel| pixel[3] == 0))
 }
 
 impl ServerAtlas {

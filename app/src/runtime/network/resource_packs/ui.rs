@@ -104,17 +104,13 @@ pub(super) fn collect_server_ui(view: &LayeredPackView) -> Option<Arc<ServerUiPa
 
 /// The effects whose HUD icon the pack stack replaces with a fully transparent image, by ID.
 fn blank_effect_icons(view: &LayeredPackView) -> BTreeSet<i32> {
-    let decode = |path| pack_runtime::pack_textures::decode_pack_texture(view, path);
     assets::EFFECT_DESCRIPTORS
         .iter()
         .filter(|effect| {
-            // The HUD prefers a `.png` from any layer over every other image format.
-            effect
-                .icon_path
-                .and_then(|path| {
-                    decode(path).or_else(|| decode(path.strip_suffix(".png").unwrap_or(path)))
-                })
-                .is_some_and(|image| image.rgba8.chunks_exact(4).all(|pixel| pixel[3] == 0))
+            effect.icon_path.is_some_and(|path| {
+                let key = path.strip_suffix(".png").unwrap_or(path);
+                ui_engine::atlas::preread::draws_nothing(view, key)
+            })
         })
         .map(|effect| effect.id)
         .collect()
