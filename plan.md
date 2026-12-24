@@ -743,8 +743,9 @@ Chat and HUD text:
   signing outbound chat on a managed session, and dropping legacy Text chat there as vanilla does.
   Sending still uses authored Text packets.
 - Version-matched native scroll acceptance for open chat remains unverified.
-- Popups, incomplete: the `ItemText` HUD element gate, the native popup background, matched native
-  popup lifetime, selected-item precedence and simultaneous HUD-frame qualification.
+- Popups, incomplete: the `ItemText` HUD element gate, the native popup and item-name background
+  for server HUDs, matched native popup lifetime, selected-item precedence and simultaneous
+  HUD-frame qualification.
 - Action-bar and tip-text inputs stay until an explicit clear so server controls without fade
   animations keep their text. HUD binding state across a mid-session pack reload has no matched
   retail comparison. Open: matched native controller timing and rendered server HUD qualification.
