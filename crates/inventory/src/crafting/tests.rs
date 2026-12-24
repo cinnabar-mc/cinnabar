@@ -123,6 +123,36 @@ fn shaped_recipes_keep_empty_cells_that_carry_a_count() {
     }
 }
 
+/// An empty edge is part of the recipe's extent, so it limits where the recipe fits.
+#[test]
+fn shaped_recipes_keep_their_empty_edges() {
+    let oak = "minecraft:oak_planks";
+    let catalog = catalog(vec![recipe(2, 1, false, &[Some(oak), None])]);
+    for width in [2u8, 3] {
+        for cell in 0..usize::from(width * width) {
+            let mut grid = vec![None; usize::from(width * width)];
+            grid[cell] = item(oak);
+            let fits = cell % usize::from(width) < 2;
+            assert_eq!(
+                unique_id(match_crafting_grid(&catalog, width, &grid)),
+                fits.then_some(1),
+                "cell {cell} of a grid {width} wide"
+            );
+        }
+    }
+}
+
+/// A wide recipe with an empty edge still fits the personal grid; a full one does not.
+#[test]
+fn personal_grid_accepts_wide_recipes_with_an_empty_edge() {
+    let oak = "minecraft:oak_planks";
+    let grid = [item(oak), item(oak), None, None];
+    let edge = catalog(vec![recipe(3, 1, false, &[Some(oak), Some(oak), None])]);
+    assert_eq!(unique_id(match_crafting_grid(&edge, 2, &grid)), Some(1));
+    let gap = catalog(vec![recipe(3, 1, false, &[Some(oak), None, Some(oak)])]);
+    assert_eq!(unique_id(match_crafting_grid(&gap, 2, &grid)), None);
+}
+
 /// Shapeless recipes have no cells to leave empty, so one stays unsupported.
 #[test]
 fn shapeless_recipes_with_an_empty_ingredient_are_not_admitted() {
