@@ -646,3 +646,23 @@ fn mod_icons_are_packed_from_memory_on_the_mods_tab() {
     view.settings.section = SettingSection::Video.definition().index;
     assert!(view_images(&view, &[]).is_empty());
 }
+
+/// Waiting after the latest atlas is installed must not listen for a result nobody will send.
+#[test]
+fn waiting_for_an_installed_atlas_reads_no_results() {
+    let mut loader = ArtworkLoader::default();
+    assert!(loader.take().is_some_and(|title| title.complete));
+    let (done, results) = crossbeam_channel::unbounded();
+    loader.results = results;
+    let unrelated = loader.requested + 1;
+    let atlas = pack(
+        &ArtworkSet::default(),
+        &DecodeCache::default(),
+        unrelated,
+        true,
+    );
+    done.send(atlas).unwrap();
+    drop(done);
+    loader.wait();
+    assert_eq!(loader.results.len(), 1);
+}
