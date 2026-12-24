@@ -21,13 +21,13 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use sha2::{Digest, Sha256};
-use wasmtime::component::Component;
+use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine};
 use wit_component::ComponentEncoder;
 
 use crate::hex;
 use crate::host::cinnabar::experience_server::types as wit;
-use crate::host::{Api, HostState, Pre};
+use crate::host::{self, HostState, Server, ServerPre};
 use crate::limits::{
     EPOCH_PERIOD, MAX_BLOCK_NAME_BYTES, MAX_BLOCKS, MAX_COMPONENT_BYTES, MAX_DISPLAY_NAME_BYTES,
     MAX_NAME_BYTES, MAX_WASM_STACK_BYTES, REGISTER_DEADLINE, REGISTER_FUEL,
@@ -66,7 +66,7 @@ pub(crate) struct Catalog {
 }
 
 /// A verified artifact: its manifest, its validated blocks, and the component pre-linked against
-/// the `server` world of its `api`, ready for a fresh instance per callback.
+/// the `server` world, ready for a fresh instance per callback.
 pub struct Loaded {
     pub entities: Vec<protocol::EntityDefinition>,
     pub manifest: Manifest,
@@ -76,12 +76,10 @@ pub struct Loaded {
     pub items: Vec<protocol::ItemDef>,
     /// What callbacks may name, shared by every callback.
     pub(crate) catalog: Arc<Catalog>,
-    /// Whether the world of its `api` takes its player's focus in client messages and epochs.
-    pub focus: bool,
-    pub worlds: Option<protocol::WorldRegistration>,
-    /// Asset paths are absolute; none for a world before 0.10.
-    pub overlays: Option<protocol::OverlayRegistration>,
-    pub(crate) pre: Pre,
+    pub worlds: protocol::WorldRegistration,
+    /// Asset paths are absolute.
+    pub overlays: protocol::OverlayRegistration,
+    pub(crate) pre: ServerPre<HostState>,
 }
 
 /// Advances the engine's epoch once per elapsed [`EPOCH_PERIOD`]; dropping it stops and joins
@@ -151,10 +149,10 @@ pub fn load(engine: &Engine, dir: &Path) -> Result<Loaded> {
 
 fn load_dir(engine: &Engine, dir: &Path) -> Result<Loaded> {
     let manifest = read_manifest(dir)?;
-    let api = Api::of(&manifest.api).expect("read_manifest admits only implemented apis");
     let module = read_module(dir, &manifest)?;
-    let pre = link(engine, &module, api)
-        .with_context(|| format!("{SERVER_WASM} is not a {} server component", api.package()))?;
+    let package = host::package();
+    let pre = link(engine, &module)
+        .with_context(|| format!("{SERVER_WASM} is not a {package} server component"))?;
     let registration = register(engine, &pre, &manifest.id)?;
     let root = std::path::absolute(dir).context("resolving the artifact directory")?;
     let mut assets = block_type::Assets {
@@ -164,121 +162,32 @@ fn load_dir(engine: &Engine, dir: &Path) -> Result<Loaded> {
         geometries: HashMap::new(),
     };
     let (blocks, items) = validate_registration(&mut assets, registration)?;
-    let mut store = HostState::store(engine, &manifest.id, REGISTER_FUEL, REGISTER_DEADLINE)?;
-    let declared = match &pre {
-        Pre::V0_8(component) => Some(
-            component
-                .instantiate(&mut store)?
-                .call_world_definitions(&mut store)?,
-        ),
-        Pre::V0_9(component) => Some(
-            component
-                .instantiate(&mut store)?
-                .call_world_definitions(&mut store)?,
-        ),
-        Pre::V0_10(component) => Some(
-            component
-                .instantiate(&mut store)?
-                .call_world_definitions(&mut store)?,
-        ),
-        Pre::V0_11(component) => Some(
-            component
-                .instantiate(&mut store)?
-                .call_world_definitions(&mut store)?,
-        ),
-        Pre::V0_12(component) => Some(
-            component
-                .instantiate(&mut store)?
-                .call_world_definitions(&mut store)?,
-        ),
-        _ => None,
-    };
-    let worlds = declared
-        .map(|result| {
-            worlds::validate(
-                &manifest.id,
-                result.map_err(|error| anyhow!("world definitions failed: {error:?}"))?,
-            )
-        })
-        .transpose()?;
-    let definitions = match &pre {
-        Pre::V0_11(component) => {
-            let mut store =
-                HostState::store(engine, &manifest.id, REGISTER_FUEL, REGISTER_DEADLINE)?;
-            Some(
-                component
-                    .instantiate(&mut store)?
-                    .call_entity_definitions(&mut store)?,
-            )
-        }
-        Pre::V0_12(component) => {
-            let mut store =
-                HostState::store(engine, &manifest.id, REGISTER_FUEL, REGISTER_DEADLINE)?;
-            Some(
-                component
-                    .instantiate(&mut store)?
-                    .call_entity_definitions(&mut store)?,
-            )
-        }
-        _ => None,
-    };
-    let entities = match definitions {
-        Some(definitions) => entities::validate(
-            dir,
-            &manifest,
-            definitions.map_err(|e| anyhow!("entity definitions failed: {e:?}"))?,
-        )?,
-        None => Vec::new(),
-    };
-    let declared = match &pre {
-        Pre::V0_10(component) => {
-            let mut store =
-                HostState::store(engine, &manifest.id, REGISTER_FUEL, REGISTER_DEADLINE)?;
-            Some(
-                component
-                    .instantiate(&mut store)?
-                    .call_overlays(&mut store)?,
-            )
-        }
-        Pre::V0_11(component) => {
-            let mut store =
-                HostState::store(engine, &manifest.id, REGISTER_FUEL, REGISTER_DEADLINE)?;
-            Some(
-                component
-                    .instantiate(&mut store)?
-                    .call_overlays(&mut store)?,
-            )
-        }
-        Pre::V0_12(component) => {
-            let mut store =
-                HostState::store(engine, &manifest.id, REGISTER_FUEL, REGISTER_DEADLINE)?;
-            Some(
-                component
-                    .instantiate(&mut store)?
-                    .call_overlays(&mut store)?,
-            )
-        }
-        _ => None,
-    };
-    let overlays = declared
-        .map(|result| {
-            overlays::validate(
-                &mut assets,
-                &blocks,
-                result.map_err(|error| anyhow!("overlays failed: {error:?}"))?,
-            )
-        })
-        .transpose()?;
-    let (blocks, items) = if let Pre::V0_12(component) = &pre {
-        let mut store = HostState::store(engine, &manifest.id, REGISTER_FUEL, REGISTER_DEADLINE)?;
-        let rules = component
-            .instantiate(&mut store)?
-            .call_content_rules(&mut store)?
-            .map_err(|error| anyhow!("content rules failed: {error:?}"))?;
-        content_rules::apply(blocks, items, rules)?
-    } else {
-        (blocks, items)
-    };
+    // Each startup export runs on its own fresh instance.
+    let store = || HostState::store(engine, &manifest.id, REGISTER_FUEL, REGISTER_DEADLINE);
+    let mut guest = store()?;
+    let declared = pre
+        .instantiate(&mut guest)?
+        .call_world_definitions(&mut guest)?
+        .map_err(|error| anyhow!("world definitions failed: {error:?}"))?;
+    let worlds = worlds::validate(&manifest.id, declared)?;
+    let mut guest = store()?;
+    let declared = pre
+        .instantiate(&mut guest)?
+        .call_entity_definitions(&mut guest)?
+        .map_err(|error| anyhow!("entity definitions failed: {error:?}"))?;
+    let entities = entities::validate(dir, &manifest, declared)?;
+    let mut guest = store()?;
+    let declared = pre
+        .instantiate(&mut guest)?
+        .call_overlays(&mut guest)?
+        .map_err(|error| anyhow!("overlays failed: {error:?}"))?;
+    let overlays = overlays::validate(&mut assets, &blocks, declared)?;
+    let mut guest = store()?;
+    let rules = pre
+        .instantiate(&mut guest)?
+        .call_content_rules(&mut guest)?
+        .map_err(|error| anyhow!("content rules failed: {error:?}"))?;
+    let (blocks, items) = content_rules::apply(blocks, items, rules)?;
     let catalog = Catalog {
         entities: entities.clone(),
         blocks: blocks
@@ -301,14 +210,11 @@ fn load_dir(engine: &Engine, dir: &Path) -> Result<Loaded> {
             .collect(),
         server: HashMap::new(),
         recipes: Vec::new(),
-        worlds: worlds.clone().unwrap_or_default(),
-        overlay_hosts: overlays
-            .iter()
-            .flat_map(|overlays| overlays.hosts.iter().cloned())
-            .collect(),
+        worlds: worlds.clone(),
+        overlay_hosts: overlays.hosts.iter().cloned().collect(),
         overlays: overlays
+            .types
             .iter()
-            .flat_map(|overlays| &overlays.types)
             .map(|overlay| (overlay.id.clone(), overlay.clone()))
             .collect(),
     };
@@ -318,7 +224,6 @@ fn load_dir(engine: &Engine, dir: &Path) -> Result<Loaded> {
         blocks,
         items,
         catalog: Arc::new(catalog),
-        focus: api.focus(),
         worlds,
         overlays,
         pre,
@@ -350,21 +255,29 @@ fn read_module(dir: &Path, manifest: &Manifest) -> Result<Vec<u8>> {
     Ok(module)
 }
 
-/// Turns the core module into a component and links it against exactly the imports of `api`'s
+/// Turns the core module into a component and links it against exactly the imports of the hosted
 /// `server` world; a client world, a WASI import, another version's world or a missing export
 /// fails here.
-fn link(engine: &Engine, module: &[u8], api: Api) -> Result<Pre> {
+fn link(engine: &Engine, module: &[u8]) -> Result<ServerPre<HostState>> {
     let component = ComponentEncoder::default()
         .module(module)?
         .validate(true)
         .encode()?;
-    Pre::link(engine, &Component::new(engine, &component)?, api)
+    let component = Component::new(engine, &component)?;
+    let mut linker = Linker::<HostState>::new(engine);
+    Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
+    ServerPre::new(linker.instantiate_pre(&component)?)
 }
 
 /// Runs `register` once on a fresh instance under the register fuel and deadline.
-fn register(engine: &Engine, pre: &Pre, id: &str) -> Result<wit::Registration> {
+fn register(engine: &Engine, pre: &ServerPre<HostState>, id: &str) -> Result<wit::Registration> {
     let mut store = HostState::store(engine, id, REGISTER_FUEL, REGISTER_DEADLINE)?;
-    match pre.register(&mut store)? {
+    let result = pre
+        .instantiate(&mut store)
+        .with_context(|| format!("instantiating {SERVER_WASM}"))?
+        .call_register(&mut store)
+        .context("register trapped")?;
+    match result {
         Ok(registration) => Ok(registration),
         Err(wit::GuestError::Rejected(reason) | wit::GuestError::Failed(reason)) => {
             bail!("register failed: {reason}")

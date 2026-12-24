@@ -1359,12 +1359,12 @@ Mod host and server experiences:
 - [Mod projects](docs/modding/src/appendix/paired-projects.md) (`devtool mod new/build/run`),
   incomplete: full rendered development-loop, complete server-helper delivery and personal-renderer
   port acceptance.
-- Server Experience worlds, transfers, timers and actors are implemented through Server WIT 0.11.
+- Server Experience worlds, transfers, timers and actors are implemented.
   Incomplete: the shared-ID ship sample, live seat positions/link acceptance and mixed-client
   rendering, client epoch receipt, rendered destination readiness, crash recovery and live transfer
   acceptance. A block container's player-focus range is a provisional, incomplete value: native's
   per-input and per-game-mode ranges are not yet known.
-- Cell overlays (Server WIT 0.10): text overlays (AE2's monitor amounts) are not implemented.
+- Cell overlays: text overlays (AE2's monitor amounts) are not implemented.
   Outstanding: headless captures of overlays on the developer client, and vanilla-client
   confirmation that the unknown block entity and hidden palette entries leave the host drawn alone.
 - Server policy can stop personal mods, list modules to turn off and stop native freelook without

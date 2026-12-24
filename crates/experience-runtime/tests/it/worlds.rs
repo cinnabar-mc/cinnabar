@@ -48,7 +48,7 @@ fn guest_world_and_state_imports_stage_typed_operations() {
     let dir = common::probe_dir();
     let (engine, _ticker) = engine().unwrap();
     let loaded = load(&engine, dir.path()).unwrap();
-    let registration = loaded.worlds.as_ref().unwrap();
+    let registration = &loaded.worlds;
     assert_eq!(registration.definitions[0].id, "probe:plain");
     for (action, kind) in [(30, "create"), (31, "transfer"), (32, "unload")] {
         let Outcome::Committed { ops } = run(&engine, &loaded, &request(action)) else {
