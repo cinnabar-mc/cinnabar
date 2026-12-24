@@ -6,7 +6,7 @@ use launcher::menu::settings_options::SettingId;
 use ui::RetainedDraw;
 
 /// Milliseconds `§k` text keeps its glyphs before it re-rolls them.
-const OBFUSCATION_STEP_MILLIS: u64 = 50;
+pub(super) const OBFUSCATION_STEP_MILLIS: u64 = 10;
 
 impl UiPresentationRuntime {
     /// The Java-look surfaces outside the engine HUD, over the safe HUD geometry.

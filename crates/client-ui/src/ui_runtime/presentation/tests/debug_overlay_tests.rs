@@ -6,6 +6,7 @@ use ui::{DpiScale, UiVisual};
 use super::super::debug_overlay;
 use crate::test_support::mini_engine_presentation;
 use crate::ui_runtime::UiRuntime;
+use crate::ui_runtime::presentation::frame::OBFUSCATION_STEP_MILLIS;
 use crate::ui_runtime::presentation::{DebugLines, UiPresentationRuntime};
 use ui_engine::text_metrics::TextMetrics;
 
@@ -982,7 +983,7 @@ fn obfuscated_overlay_text_keeps_its_style_and_resamples_frame_geometry() {
         )
         .count();
     // Each frame lands on another `§k` roll.
-    for now in (1..8).map(|roll| roll * 50) {
+    for now in (1..8).map(|roll| roll * OBFUSCATION_STEP_MILLIS) {
         let redrawn = presentation.publication.redrawn_nodes;
         let drawn = build(&mut presentation, now);
         full.publication.last_frame = None;

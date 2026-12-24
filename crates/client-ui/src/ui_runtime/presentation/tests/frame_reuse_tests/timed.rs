@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::layout_animation::showing;
 use super::*;
+use crate::ui_runtime::presentation::frame::OBFUSCATION_STEP_MILLIS;
 
 /// Runs `frames` of `step` milliseconds and returns how many built.
 fn builds(harness: &mut Harness, frames: usize, step: u64) -> usize {
@@ -24,8 +25,8 @@ fn obfuscated_text_builds_only_when_it_re_rolls() {
     assert!(harness.frame());
     harness.run(200, 10);
     for _ in 0..100 {
-        harness.now += 5;
-        let rolls = harness.now.is_multiple_of(50);
+        harness.now += 1;
+        let rolls = harness.now.is_multiple_of(OBFUSCATION_STEP_MILLIS);
         assert_eq!(harness.frame(), rolls, "at {} ms", harness.now);
     }
 }
