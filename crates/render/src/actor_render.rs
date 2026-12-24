@@ -196,6 +196,7 @@ pub(crate) struct ActorGpu {
     instances: std::sync::Arc<[ActorGpuInstance]>,
     /// Equal-depth overlays share the native depth surface with their producing layers.
     pack_depth_dependency: bool,
+    #[cfg(test)]
     executed_instances: std::sync::atomic::AtomicU32,
     /// The immutable draw identity installed by the current queue pass.
     queued_draw: Option<ActorDrawBatch>,
@@ -294,6 +295,7 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         sorted: dissolve::SortedDraws::default(),
         instances: std::sync::Arc::from([]),
         pack_depth_dependency: false,
+        #[cfg(test)]
         executed_instances: std::sync::atomic::AtomicU32::new(0),
         queued_draw: None,
         artwork_identity: [0; 32],

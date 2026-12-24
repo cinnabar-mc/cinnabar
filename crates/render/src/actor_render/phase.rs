@@ -46,6 +46,7 @@ pub(super) fn queue_actors(
 ) {
     params.draw_tracker.clear();
     params.gpu.queued_draw = None;
+    #[cfg(test)]
     params
         .gpu
         .executed_instances
@@ -326,7 +327,6 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
         let pipeline = pipeline.into_inner();
         let cache = cache.into_inner();
         let pack_actors = coverage.actors(view.0);
-        let mut executed_instances = 0;
         let mut bound_page = None;
         let span_indices = if SORTED {
             let PhaseItemExtraIndex::IndirectParametersIndex { range, .. } = item.extra_index()
@@ -392,14 +392,14 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             if let Some((_, spans)) = &mut receipts {
                 spans.push(*span);
             }
-            executed_instances += span.count;
+            #[cfg(test)]
+            gpu.executed_instances
+                .fetch_add(span.count, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some((batch, mut spans)) = receipts {
             tracker.record_batch(&batch, view.0.to_bits(), &spans);
             spans.record_usage();
         }
-        gpu.executed_instances
-            .fetch_add(executed_instances, std::sync::atomic::Ordering::Relaxed);
         RenderCommandResult::Success
     }
 }

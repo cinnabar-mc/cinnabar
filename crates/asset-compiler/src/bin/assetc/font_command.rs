@@ -279,7 +279,7 @@ mod tests {
     fn source_and_license_pins_fail_before_outline_parsing() {
         let directory = tempfile::tempdir().unwrap();
         let font = directory.path().join("source.otf");
-        fs::write(&font, b"fake font").unwrap();
+        std::fs::write(&font, b"fake font").unwrap();
         let source = serde_json::json!({ "font_size_bytes": 9, "font_sha256": "00".repeat(32) });
         assert!(verified(&font, &source, "font", 9).is_err());
         assert!(verified(&font, &source, "font", 8).is_err());

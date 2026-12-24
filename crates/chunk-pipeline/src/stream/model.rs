@@ -424,6 +424,7 @@ impl MeshChangeQueue {
         self.changes.len()
     }
 
+    #[cfg(any(test, feature = "benchmark-support"))]
     pub(super) fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }
