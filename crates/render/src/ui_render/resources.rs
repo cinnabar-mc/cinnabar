@@ -108,6 +108,7 @@ pub(crate) fn prepare_ui_resources(
         stats.update(|s| {
             s.accepted_revision = None;
             s.draw_calls = 0;
+            s.drawn_vertices = 0;
         });
         return;
     };
@@ -325,6 +326,7 @@ pub(crate) fn prepare_ui_resources(
         stats.uploaded_vertices = upload.vertices.len() as u32;
         stats.uploaded_indices = upload.indices.len() as u32;
         stats.draw_calls = draw_calls as u32;
+        stats.drawn_vertices = input.vertices.len() as u32;
         stats.vertex_arena_capacity = gpu.vertex_capacity as u32;
         stats.index_arena_capacity = gpu.index_capacity as u32;
         stats.per_node_gpu_allocations = 0;
@@ -471,6 +473,7 @@ fn record_render_rejection(stats: &UiRenderStats, revision: u64, reason: UiRende
     stats.update(|stats| {
         stats.accepted_revision = None;
         stats.draw_calls = 0;
+        stats.drawn_vertices = 0;
         stats.rejected_revision = Some(revision);
         stats.rejected_reason = Some(reason);
         stats.rejection_count = stats.rejection_count.saturating_add(1);

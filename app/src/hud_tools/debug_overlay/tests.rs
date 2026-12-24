@@ -705,7 +705,9 @@ fn ui_frame_counters_wait_for_the_frame_statistics_window() {
     world.clear_trackers();
     world.resource::<UiRenderStatsResource>().update(|stats| {
         stats.draw_calls = 17;
-        stats.uploaded_vertices = 99;
+        // A retained frame uploads nothing but still draws its resident vertices.
+        stats.uploaded_vertices = 0;
+        stats.drawn_vertices = 99;
     });
     world
         .resource_mut::<Time<Real>>()
