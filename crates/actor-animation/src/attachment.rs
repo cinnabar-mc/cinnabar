@@ -50,6 +50,25 @@ impl<'a> OwnerSkeleton<'a> {
         self.find(name).is_some()
     }
 
+    /// Whether an attachable bone `name` that follows `target` keeps the pose of the body bone it
+    /// shares its name with. A target the owner lacks moves nothing.
+    pub(crate) fn keeps_on_body(&self, target: &str, name: &str) -> bool {
+        if self.model_catalog().is_none() && target.eq_ignore_ascii_case(name) {
+            return true;
+        }
+        match self.find(target) {
+            Some(OwnerBone::Body(index)) => self.names[index].eq_ignore_ascii_case(name),
+            Some(OwnerBone::Layer(..)) => false,
+            None => true,
+        }
+    }
+
+    /// The catalog of the owner's controller models; `None` when it draws only its body.
+    fn model_catalog(&self) -> Option<&'a RuntimeEntityAssets> {
+        self.catalog
+            .filter(|_| self.layers.iter().any(|layer| layer.geometry.is_some()))
+    }
+
     /// The owner bone `name` resolves to. Vanilla searches each passing render controller's
     /// geometry in controller order and takes the first that has the bone; the body is the
     /// layer drawing the rig's own model, and also answers when no layer has the bone.
@@ -60,10 +79,7 @@ impl<'a> OwnerSkeleton<'a> {
                 .position(|owner| owner.eq_ignore_ascii_case(name))
                 .map(OwnerBone::Body)
         };
-        let Some(catalog) = self
-            .catalog
-            .filter(|_| self.layers.iter().any(|layer| layer.geometry.is_some()))
-        else {
+        let Some(catalog) = self.model_catalog() else {
             return body();
         };
         for layer in self.layers.iter().filter(|layer| layer.texture_slot == 0) {
@@ -121,9 +137,9 @@ pub fn parent_for_root(
     let name = match root {
         AttachableBoneParent::Actor => None,
         AttachableBoneParent::OwnerNamed(name) => Some(name),
-        AttachableBoneParent::BindingExpression if input.worn => Some(input.item_slot()),
-        AttachableBoneParent::BindingExpression if input.off_hand => Some("leftItem"),
-        AttachableBoneParent::BindingExpression => Some("rightItem"),
+        AttachableBoneParent::BindingExpression => {
+            Some(crate::attachable::slot_bone_name(input.item_slot()))
+        }
     };
     let mut parent = match name {
         Some(name) => {

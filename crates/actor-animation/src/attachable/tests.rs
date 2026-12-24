@@ -324,6 +324,64 @@ fn owner_name_binding_clears_defaults_but_explicit_binding_keeps_native_origin()
     }
 }
 
+/// `root > grip > {strap > buckle, plate}`, where only `strap` and `plate` have bindings.
+#[test]
+fn a_nested_binding_follows_the_owner_bone_it_names_instead_of_the_holding_hand() {
+    let owner = crate::tests::actor_with_metadata(HashMap::new());
+    let names = ["rightItem", "leftItem"].map(Box::<str>::from);
+    let owner_rig = ActorRigSnapshot {
+        attachments: None,
+        bone_names: &names,
+        ..owner_rig()
+    };
+    let hands = [3.0, -3.0].map(|x| render_model::RenderBoneTransform {
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        translation_scale: [x, 0.0, 0.0, 1.0],
+        axis_scale: render_model::UNIT_AXIS_SCALE,
+    });
+    let mut compiled = crate::test_support::compiled_fixture();
+    let template = compiled.geometries[0].bones[0].clone();
+    compiled.geometries[0].bones = [
+        ("root", None, None),
+        ("grip", Some("root"), None),
+        ("strap", Some("grip"), Some("'leftItem'")),
+        ("buckle", Some("strap"), None),
+        ("plate", Some("grip"), Some("'tail'")),
+    ]
+    .map(|(name, parent, binding)| {
+        let mut bone = template.clone();
+        bone.name = name.into();
+        bone.parent = parent.map(Into::into);
+        bone.binding = binding.map(Into::into);
+        bone
+    })
+    .into();
+    let assets = Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap());
+    let mut runtime = AttachablesRuntime::new(assets);
+    let input = AttachableAnimationInput::default();
+    let snapshot = runtime
+        .evaluate("minecraft:test_item", &owner, &owner_rig, input)
+        .unwrap();
+    let placed = |index| {
+        let root = snapshot.bone_parent(snapshot.geometry, index).unwrap();
+        let skeleton = crate::attachment::OwnerSkeleton::body(&hands, &hands, &names);
+        crate::attachment::parent_for_root(skeleton, input, root, [1.0; 3])
+            .unwrap()
+            .translation_scale[0]
+    };
+    assert_eq!(
+        placed(2),
+        -3.0,
+        "the bone takes the place its binding names"
+    );
+    assert_eq!(placed(3), -3.0, "its child continues from it");
+    assert_eq!(
+        placed(4),
+        0.0,
+        "a binding to a bone the owner lacks leaves the bone on its parents"
+    );
+}
+
 #[test]
 fn main_hand_queries_are_remaining_ticks_in_actor_and_attachable_contexts() {
     let owner = crate::tests::actor_with_metadata(HashMap::new());

@@ -218,6 +218,8 @@ pub(super) struct WornRender {
     pub geometry: u32,
     pub layer: actor_animation::RenderTextureLayer,
     pub pose: Arc<[render_model::RenderBoneTransform]>,
+    /// Bones named like a body bone that take `pose` instead, as they hang elsewhere.
+    pub off_body: Vec<u32>,
 }
 
 impl WornRender {

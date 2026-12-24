@@ -123,6 +123,8 @@ fn repeated_inserts_build_once_and_keep_actor_variables_roots_and_poses_private(
         crate::attachable::bind_bones(
             &mut first.bones,
             &first.bone_names,
+            0,
+            &crate::attachable::binding::BoundBones::slot_only(Default::default()),
             crate::attachment::OwnerSkeleton::body(&[], &[], &["rightitem".into()]),
         );
         store.insert(
@@ -200,6 +202,8 @@ fn selected_candidate_and_preview_restore_do_not_mutate_shared_templates() {
     crate::attachable::bind_bones(
         &mut state.bones,
         &state.bone_names,
+        0,
+        &crate::attachable::binding::BoundBones::slot_only(Default::default()),
         crate::attachment::OwnerSkeleton::body(&[], &[], &["rightitem".into()]),
     );
     assert!(matches!(

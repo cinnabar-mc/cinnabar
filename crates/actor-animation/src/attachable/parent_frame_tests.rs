@@ -13,6 +13,8 @@ fn skeleton(specs: &[(&str, Option<usize>, bool)]) -> render::LayerSkeleton {
     bind_bones(
         &mut bones,
         &names,
+        0,
+        &BoundBones::slot_only(AttachableAnimationInput::default()),
         crate::attachment::OwnerSkeleton::body(&[], &[], &["rightitem".into(), "head".into()]),
     );
     render::LayerSkeleton {
@@ -48,6 +50,7 @@ fn selected_geometry_descendants_inherit_their_own_root_parent_frame() {
         axis_scale: [1.0; 3],
         bones: &primary.bones,
         layer_skeletons: &layers,
+        bound: &BoundBones::slot_only(AttachableAnimationInput::default()),
     };
     for index in 0..2 {
         assert_eq!(
@@ -105,6 +108,7 @@ fn nested_bones_leave_their_parents_for_the_owner_bones_they_match() {
         axis_scale: [1.0; 3],
         bones: &skeleton.bones,
         layer_skeletons: &BTreeMap::new(),
+        bound: &BoundBones::slot_only(AttachableAnimationInput::default()),
     };
     let parents = (0..5).map(|index| snapshot.bone_parent(0, index).unwrap());
     assert_eq!(

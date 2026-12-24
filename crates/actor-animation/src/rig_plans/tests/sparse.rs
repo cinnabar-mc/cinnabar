@@ -127,6 +127,8 @@ fn alternate_geometry_bindings_are_shared_after_owner_root_binding() {
     for state in store.rigs.values_mut() {
         render::bind_attachable_bones(
             state,
+            0,
+            &crate::attachable::binding::BoundBones::slot_only(Default::default()),
             crate::attachment::OwnerSkeleton::body(&[], &[], &["rightitem".into()]),
         );
     }

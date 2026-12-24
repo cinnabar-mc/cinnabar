@@ -104,12 +104,16 @@ pub(super) struct LayerSkeleton {
 
 pub(super) fn bind_attachable_bones(
     state: &mut ActorRigState,
+    geometry: u32,
+    bound: &attachable::binding::BoundBones,
     owner: crate::attachment::OwnerSkeleton<'_>,
 ) {
-    attachable::bind_bones(&mut state.bones, &state.bone_names, owner);
-    for skeleton in state.layer_skeletons.values_mut().flatten() {
-        let skeleton = Arc::make_mut(skeleton);
-        attachable::bind_bones(&mut skeleton.bones, &skeleton.names, owner);
+    attachable::bind_bones(&mut state.bones, &state.bone_names, geometry, bound, owner);
+    for (&geometry, skeleton) in &mut state.layer_skeletons {
+        if let Some(skeleton) = skeleton {
+            let skeleton = Arc::make_mut(skeleton);
+            attachable::bind_bones(&mut skeleton.bones, &skeleton.names, geometry, bound, owner);
+        }
     }
 }
 
