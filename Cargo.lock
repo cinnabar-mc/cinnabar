@@ -4154,7 +4154,6 @@ dependencies = [
  "criterion",
  "crossbeam-channel",
  "flate2",
- "rayon",
  "sha2",
  "tempfile",
  "test-time",

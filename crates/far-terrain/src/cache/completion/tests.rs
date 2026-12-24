@@ -95,6 +95,7 @@ fn partial_acknowledgements_keep_newer_writes() {
         namespace,
         region,
         columns: vec![(a, 5), (b, 6)].into_iter(),
+        saved: true,
     });
     let now = Instant::now();
     cache.poll_budgeted(now, &mut SummaryBudget::new(1, 100));

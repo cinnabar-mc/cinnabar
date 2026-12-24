@@ -57,6 +57,17 @@ impl RegionPos {
         )
     }
 
+    /// Squared distance, in columns, from `column` to this region's nearest column.
+    #[must_use]
+    pub(crate) fn distance_squared(self, column: ColumnPos) -> i64 {
+        let axis = |region: i32, column: i32| {
+            let low = i64::from(region) * i64::from(REGION_SIDE);
+            let column = i64::from(column);
+            (column - column.clamp(low, low + i64::from(REGION_SIDE) - 1)).pow(2)
+        };
+        axis(self.x, column.x) + axis(self.z, column.z)
+    }
+
     /// File name inside a namespace directory.
     #[must_use]
     pub fn file_name(self) -> String {
