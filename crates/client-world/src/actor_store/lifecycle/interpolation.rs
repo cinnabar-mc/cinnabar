@@ -3,19 +3,6 @@
 use super::*;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
-/// Riding facts of one tick, by unique id, refilled in place so steady ticks do not allocate.
-#[derive(Default)]
-struct RidingScratch {
-    /// Whether each ridden actor carries a rider, and a player rider.
-    riders: HashMap<i64, (bool, bool)>,
-    /// The seat facing of each rider in a locked seat.
-    facings: HashMap<i64, f32>,
-}
-
-thread_local! {
-    static RIDING_SCRATCH: std::cell::RefCell<RidingScratch> = std::cell::RefCell::default();
-}
-
 /// Item lookups an actor's motion facts share with the rest of its tick context.
 #[derive(Clone, Copy)]
 struct HeldLookups<'a> {
@@ -187,7 +174,7 @@ impl ActorStore {
                     self.remote_state_excluded_runtime_id,
                     |actor| self.appearance_ready(actor),
                 ));
-        let mut riding = RIDING_SCRATCH.take();
+        let mut riding = std::mem::take(&mut self.riding.scratch);
         for tick in 0..ticks.max(u32::from(prepare_frame)) {
             if !prepare_frame {
                 if let Some(pending) = &mut self.vitals.pending_local_damage {
@@ -502,7 +489,7 @@ impl ActorStore {
                 self.actions.advance_tick();
             }
         }
-        RIDING_SCRATCH.set(riding);
+        self.riding.scratch = riding;
     }
 }
 

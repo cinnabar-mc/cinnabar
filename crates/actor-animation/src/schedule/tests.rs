@@ -531,15 +531,3 @@ fn culled_rigs_skip_the_full_context_and_split_ticks_match_whole_ones() {
         }
     }
 }
-
-/// Lending a buffer to another tick's borrows must not cost an allocation.
-#[test]
-fn a_recycled_buffer_keeps_its_allocation() {
-    let value = 7_u64;
-    let mut borrowed: Vec<&u64> = Vec::with_capacity(64);
-    borrowed.push(&value);
-    let address = borrowed.as_ptr() as usize;
-    let empty: Vec<&'static u64> = recycle(borrowed);
-    assert!(empty.is_empty());
-    assert_eq!((empty.as_ptr() as usize, empty.capacity()), (address, 64));
-}

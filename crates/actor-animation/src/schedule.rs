@@ -39,27 +39,6 @@ struct Evaluation {
     used: usize,
 }
 
-/// Buffers a tick fills, kept empty between ticks so a steady crowd does not regrow them.
-#[derive(Default)]
-struct TickScratch {
-    ordered: Vec<(ActorLifetimeId, &'static mut ActorRigState)>,
-    jobs: Vec<TickJob<'static>>,
-}
-
-thread_local! {
-    static SCRATCH: std::cell::RefCell<TickScratch> = std::cell::RefCell::default();
-}
-
-/// Empties `buffer` for another tick's borrows. Collecting into the same layout reuses its
-/// allocation.
-fn recycle<S, T>(mut buffer: Vec<S>) -> Vec<T> {
-    buffer.clear();
-    buffer
-        .into_iter()
-        .map(|_| -> T { unreachable!("the buffer was cleared") })
-        .collect()
-}
-
 /// Catalogs a tick evaluates against.
 #[derive(Clone, Copy)]
 struct Catalogs<'a> {
@@ -196,13 +175,10 @@ impl ActorAnimationStore {
             ..
         } = self;
         let completed_tick = *completed_tick;
-        let scratch = SCRATCH.take();
-        let mut ordered: Vec<(ActorLifetimeId, &mut ActorRigState)> = scratch.ordered;
-        let mut jobs: Vec<TickJob<'_>> = scratch.jobs;
-        if refresh_view {
+        let mut ordered: Vec<(ActorLifetimeId, &mut ActorRigState)> = if refresh_view {
             let local = refresh_local.and_then(|id| runtime_to_lifetime.get(&id).copied());
             // Only the admitted rigs change, so only they take a new presentation revision.
-            let admitted = rigs.iter_mut_where(|lifetime, state| {
+            rigs.iter_mut_where(|lifetime, state| {
                 Some(*lifetime) == local
                     || (initialize_new
                         && actors.get(&lifetime.runtime_id).is_some_and(|actor| {
@@ -215,11 +191,14 @@ impl ActorAnimationStore {
                                 pack.as_ref(),
                             )
                         }))
-            });
-            ordered.extend(admitted.map(|(lifetime, state)| (*lifetime, state)));
+            })
+            .map(|(lifetime, state)| (*lifetime, state))
+            .collect()
         } else {
-            ordered.extend(rigs.iter_mut().map(|(lifetime, state)| (*lifetime, state)));
-        }
+            rigs.iter_mut()
+                .map(|(lifetime, state)| (*lifetime, state))
+                .collect()
+        };
         // A requested local draw refresh keeps its budget priority over new rigs.
         if refresh_view
             && let Some(index) = ordered
@@ -233,7 +212,8 @@ impl ActorAnimationStore {
             let first = ordered.partition_point(|(lifetime, _)| *lifetime < start);
             ordered.rotate_left(first);
         }
-        for (lifetime, state) in ordered.drain(..) {
+        let mut jobs = Vec::with_capacity(ordered.len());
+        for (lifetime, state) in ordered {
             let Some(owned) = actors.get(&lifetime.runtime_id) else {
                 continue;
             };
@@ -385,10 +365,6 @@ impl ActorAnimationStore {
         if evaluate && !refresh_view {
             *first_starved = starved;
         }
-        SCRATCH.set(TickScratch {
-            ordered: recycle(ordered),
-            jobs: recycle(jobs),
-        });
     }
 
     #[cfg(not(any(test, feature = "test-support")))]

@@ -131,6 +131,7 @@ impl ActorStore {
                 local_vehicle: Default::default(),
                 seat_bindings: HashMap::new(),
                 seat_bases: HashMap::new(),
+                scratch: Default::default(),
             },
             animation,
             items,
