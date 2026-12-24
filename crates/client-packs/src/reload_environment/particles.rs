@@ -97,6 +97,11 @@ pub(super) fn prepare_particles(
                     system.actor_bindings.insert_controllers(&root);
                 }
             }
+            for (_, bytes) in super::layered_json(view, "animations/") {
+                if let Some(root) = parse_pack_json(&bytes) {
+                    system.actor_bindings.insert_animations(&root);
+                }
+            }
             if system.actor_bindings.unsupported > 0 {
                 bevy::log::warn!(
                     unsupported = system.actor_bindings.unsupported,
@@ -186,6 +191,25 @@ fn prepare_textures(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_animations_schedule_their_effects() {
+        let view = super::super::tests::view(&[
+            (
+                "entity/gun.json",
+                br#"{"minecraft:client_entity":{"description":{"identifier":"test:gun","sound_effects":{"shot":"gun.shot"}}}}"#,
+            ),
+            (
+                "animations/gun.json",
+                br#"{"animations":{"animation.fire":{"sound_effects":{"0.25":{"effect":"shot"}}}}}"#,
+            ),
+        ]);
+        let system = prepare_particles(&view, None);
+        let effects = system
+            .actor_bindings
+            .clip_effects("test:gun", "animation.fire", 0.0, 1.0);
+        assert_eq!(effects.count(), 1);
+    }
 
     #[test]
     fn oversized_particle_strips_keep_the_first_square_on_both_axes() {
