@@ -1,6 +1,9 @@
 //! A retained paint is reused only while everything it read is unchanged and settled or waiting.
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock},
+};
 
 use json_ui::{Catalog, Context, DataSource, ViewState};
 use serde_json::json;
