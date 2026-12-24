@@ -3,7 +3,10 @@
 
 use std::sync::Arc;
 
-use ui_engine::atlas::{IMAGE_EXTENSIONS, preread::PrereadTextures};
+use ui_engine::atlas::{
+    IMAGE_EXTENSIONS,
+    preread::{PrereadTextures, draws_nothing},
+};
 
 mod prepared_settings;
 pub use prepared_settings::PreparedScreenSettings;
@@ -42,6 +45,11 @@ impl ServerUiPack {
         IMAGE_EXTENSIONS
             .iter()
             .any(|extension| path.ends_with(extension))
+    }
+
+    /// Whether the image the packs declare for `key`, without its extension, has no visible pixel.
+    pub fn image_draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
+        draws_nothing(view, key)
     }
 
     /// Resolves pack definitions on the reload worker against the immutable carrier catalog.

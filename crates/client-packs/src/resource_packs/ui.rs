@@ -109,7 +109,7 @@ fn blank_effect_icons(view: &LayeredPackView) -> BTreeSet<i32> {
         .filter(|effect| {
             effect.icon_path.is_some_and(|path| {
                 let key = path.strip_suffix(".png").unwrap_or(path);
-                ui_engine::atlas::preread::draws_nothing(view, key)
+                ServerUiPack::image_draws_nothing(view, key)
             })
         })
         .map(|effect| effect.id)
