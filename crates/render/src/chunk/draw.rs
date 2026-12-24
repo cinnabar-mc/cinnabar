@@ -5,7 +5,7 @@ use crate::chunk::transparent::liquid::transparent_liquid_phase_distance;
 use crate::chunk::*;
 use render_scene::{
     ChunkBiomeTints, ChunkRenderInstance, ChunkTextureAssets, MAX_VISIBILITY_DIAGNOSTIC_KEYS,
-    ModelWitnessRequest, ModelWorkloadMetrics, PresentedFrameGate, RuntimeStageProfiler,
+    ModelWorkloadMetrics, PresentedFrameGate, RuntimeStageProfiler,
 };
 
 /// World views shared by opaque and transparent chunk queues.
@@ -51,11 +51,7 @@ pub(in crate::chunk) fn queue_chunks(
         Res<ChunkGpuTextureAssets>,
         Res<ChunkGpuBiomeTints>,
     ),
-    mut model_witness_resources: ParamSet<(
-        Res<PresentedFrameGate>,
-        Res<ModelWitnessRequest>,
-        Res<ModelWorkloadMetrics>,
-    )>,
+    (presented_frame_gate, model_workload): (Res<PresentedFrameGate>, Res<ModelWorkloadMetrics>),
     mut probes: QueueFrameProbeParams,
     mut indirect_batch_sets: ParamSet<IndirectBatches>,
     mut gpu_culling: gpu_cull::GpuCullQueue,
@@ -75,7 +71,7 @@ pub(in crate::chunk) fn queue_chunks(
         .map(|profiler| profiler.time(RuntimeStage::OpaqueDiagnostics));
     let resident_models =
         retained.resident_models(&changes, || summarize_model_workload(allocations.iter()));
-    model_witness_resources.p2().begin_frame(resident_models);
+    model_workload.begin_frame(resident_models);
     drop(diagnostic_timer);
     let draw_mode = select_chunk_draw_mode(
         render_adapter.get_downlevel_capabilities().flags,
@@ -147,9 +143,8 @@ pub(in crate::chunk) fn queue_chunks(
         return;
     }
     *unsupported_reported = false;
-    if let Some(expectation) = model_witness_resources.p0().expectation() {
-        let model_witness_request = (*model_witness_resources.p1()).clone();
-        frame_probe.begin(FrameProbe::begin_with_model_witness(
+    if let Some(expectation) = presented_frame_gate.expectation() {
+        frame_probe.begin(FrameProbe::begin(
             expectation,
             instances
                 .iter()
@@ -159,7 +154,6 @@ pub(in crate::chunk) fn queue_chunks(
                     generation: instance.generation,
                 }),
             arena.allocations.iter().map(|(&entity, allocation)| {
-                let model_ref_count = model_ref_count_for_witness(&allocation.gpu);
                 (
                     FrameAllocationIdentity {
                         entity,
@@ -167,10 +161,8 @@ pub(in crate::chunk) fn queue_chunks(
                         generation: allocation.gpu.generation,
                     },
                     allocation.expected_streams(),
-                    model_ref_count,
                 )
             }),
-            model_witness_request,
         ));
     } else {
         frame_probe.clear();
@@ -283,7 +275,7 @@ pub(in crate::chunk) fn queue_chunks(
                 Some(allocation)
             }))
         });
-        model_witness_resources.p2().record_visible(visible_models);
+        model_workload.record_visible(visible_models);
         drop(diagnostic_timer);
         let admit = |entity: Entity, main: MainEntity| {
             let allocation = allocations.get(entity).ok()?;

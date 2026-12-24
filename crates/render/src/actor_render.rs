@@ -3,9 +3,6 @@ use bevy::prelude::IntoScheduleConfigs;
 use bevy::render::GpuResourceAppExt;
 use bevy::render::render_phase::AddRenderCommand;
 use bevy::render::render_resource::ShaderType;
-use render_scene::actor::{
-    ActorDrawWitness, ActorPrepareWitness, ActorQueueWitness, ActorSubmitWitness,
-};
 
 use std::mem::size_of;
 mod artwork;

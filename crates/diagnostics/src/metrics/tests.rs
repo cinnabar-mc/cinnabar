@@ -1,8 +1,7 @@
 use super::{
     AssetMetrics, DIAGNOSTIC_TOP_LIMIT, DiagnosticAttributionSnapshot, DiagnosticQuadTracker,
-    ExactFullViewProof, GpuPassMeasurement, GpuPassSample, MetricsCollector, MetricsReport,
-    ModelWorkloadCountSnapshot, ModelWorkloadMetricsSnapshot, PipelineMetricsSnapshot,
-    TeleportProof, TransparentSortMetricsSnapshot, deterministic_manifest_hash,
+    GpuPassMeasurement, GpuPassSample, MetricsCollector, MetricsReport, ModelWorkloadCountSnapshot,
+    ModelWorkloadMetricsSnapshot, PipelineMetricsSnapshot, TransparentSortMetricsSnapshot,
     pair_gpu_pass_sample, percentile,
 };
 use meshing::{DiagnosticGeometryCount, DiagnosticGeometrySummary};
@@ -232,8 +231,6 @@ fn report_uses_sorted_nearest_rank_metrics() {
     }
     metrics.record_remesh_latency(Duration::from_millis(42));
     metrics.record_mutation_to_visible(Duration::from_millis(75));
-    metrics.record_teleport_settle(Duration::from_millis(23_400));
-    metrics.record_forced_full_view_remesh(Duration::from_millis(1_234));
     metrics.add_decode_errors(3);
     metrics.record_pipeline_snapshot(PipelineMetricsSnapshot {
         world_ready: true,
@@ -293,8 +290,6 @@ fn report_uses_sorted_nearest_rank_metrics() {
     assert_eq!(report.max_mesh_ms, 22.0);
     assert_eq!(report.max_remesh_ms, 42.0);
     assert_eq!(report.max_mutation_to_visible_ms, 75.0);
-    assert_eq!(report.teleport_settle_ms, Some(23_400.0));
-    assert_eq!(report.forced_full_view_remesh_ms, Some(1_234.0));
     assert_eq!(report.decode_error_count, 3);
     assert_eq!(report.rendered_sub_chunks, 13);
     assert_eq!(report.resident_sub_chunks, 19);
@@ -415,124 +410,6 @@ fn frame_quantiles_use_constant_memory_and_are_deterministic_at_large_sample_cou
     assert_eq!(first.max_frame_ms, second.max_frame_ms);
 }
 
-fn exact_full_view_proof(
-    milliseconds: f64,
-    view_generation: u64,
-    manifest_hash: &str,
-) -> ExactFullViewProof {
-    ExactFullViewProof {
-        target: "0:65:65:16".to_owned(),
-        committed: "0:65:65:16".to_owned(),
-        ms: milliseconds,
-        view_generation,
-        transparent_sort_generation: 6,
-        render_ready_ms: 100.0,
-        first_frame_sequence: 41,
-        stable_frame_sequence: 42,
-        first_present_ms: 110.0,
-        first_gpu_ms: 120.0,
-        stable_present_ms: 130.0,
-        stable_gpu_ms: milliseconds,
-        frame_count: 12,
-        expected_manifest_count: 4,
-        expected_manifest_hash: manifest_hash.to_owned(),
-        first_presented_manifest_count: 4,
-        first_presented_manifest_hash: manifest_hash.to_owned(),
-        stable_presented_manifest_count: 4,
-        stable_presented_manifest_hash: manifest_hash.to_owned(),
-        expected: 797,
-        loaded_target: 797,
-        missing_target: 0,
-        foreign_loaded: 0,
-        foreign_requested: 0,
-        foreign_resident: 0,
-        source_leftover: 0,
-        resident_count: 3,
-        resident_hash: "aaaabbbbccccdddd".to_owned(),
-        known_air_count: 1,
-        known_air_hash: "eeeeffff00001111".to_owned(),
-        missing_target_instances: 0,
-        unexpected_target_instances: 0,
-        source_instances: 0,
-        foreign_instances: 0,
-        stale_generation_instances: 0,
-        orphan_allocations: 0,
-    }
-}
-
-#[test]
-fn binding_and_secondary_metrics_remain_distinct() {
-    let mut metrics = MetricsCollector::new();
-    let teleport = TeleportProof {
-        exact: exact_full_view_proof(2_400.0, 7, "1111222233334444"),
-        publisher_ms: Some(10.0),
-        first_level_ms: Some(20.0),
-        last_level_ms: Some(30.0),
-        level_events: 1_089,
-        first_sub_ms: Some(40.0),
-        last_sub_ms: Some(50.0),
-        sub_events: 1_089,
-    };
-    let remesh = exact_full_view_proof(150.0, 8, "5555666677778888");
-
-    metrics.record_teleport_proof(teleport.clone());
-    metrics.record_forced_full_view_remesh_proof(remesh.clone());
-
-    let report = metrics.report();
-    assert_eq!(report.teleport_settle_ms, Some(2_400.0));
-    assert_eq!(report.forced_full_view_remesh_ms, Some(150.0));
-    assert_eq!(report.teleport_proof, Some(teleport));
-    assert_eq!(report.forced_full_view_remesh_proof, Some(remesh));
-}
-
-#[test]
-fn cohort_stage_and_frame_evidence_serializes_deterministically_with_missing_stages_as_null() {
-    let key_a = SubChunkKey::new(0, 1, -4, 2);
-    let key_b = SubChunkKey::new(0, 0, -4, 0);
-    assert_eq!(
-        deterministic_manifest_hash(&[(key_a, 9), (key_b, 7)]),
-        deterministic_manifest_hash(&[(key_b, 7), (key_a, 9)])
-    );
-
-    let mut metrics = MetricsCollector::new();
-    metrics.record_teleport_proof(TeleportProof {
-        exact: exact_full_view_proof(1_500.0, 7, "1111222233334444"),
-        publisher_ms: None,
-        first_level_ms: None,
-        last_level_ms: None,
-        level_events: 0,
-        first_sub_ms: None,
-        last_sub_ms: None,
-        sub_events: 0,
-    });
-    metrics.record_forced_full_view_remesh_proof(exact_full_view_proof(
-        1_500.0,
-        8,
-        "5555666677778888",
-    ));
-    let report = metrics.report();
-    let first = serde_json::to_string_pretty(&report).unwrap();
-    let second = serde_json::to_string_pretty(&report).unwrap();
-    assert_eq!(first, second);
-
-    let document = serde_json::to_value(report).unwrap();
-    let teleport = &document["teleport_proof"];
-    assert_eq!(teleport["target"], "0:65:65:16");
-    assert_eq!(teleport["expected"], 797);
-    assert_eq!(teleport["frame_count"], 12);
-    assert_eq!(teleport["transparent_sort_generation"], 6);
-    for stage in [
-        "publisher_ms",
-        "first_level_ms",
-        "last_level_ms",
-        "first_sub_ms",
-        "last_sub_ms",
-    ] {
-        assert!(teleport[stage].is_null(), "{stage} was not JSON null");
-    }
-    assert!(!first.contains(": -1"));
-}
-
 #[test]
 fn json_output_is_pretty_deterministic_and_newline_terminated() {
     let report = MetricsReport {
@@ -572,10 +449,6 @@ fn json_output_is_pretty_deterministic_and_newline_terminated() {
         max_decode_ms: 6.0,
         max_mesh_ms: 7.0,
         max_remesh_ms: 20.0,
-        teleport_settle_ms: Some(23_400.0),
-        forced_full_view_remesh_ms: Some(1_234.0),
-        teleport_proof: None,
-        forced_full_view_remesh_proof: None,
         max_mutation_to_visible_ms: 75.0,
         decode_error_count: 0,
         rendered_sub_chunks: 13,
@@ -671,10 +544,6 @@ fn json_output_is_pretty_deterministic_and_newline_terminated() {
             "  \"max_decode_ms\": 6.0,\n",
             "  \"max_mesh_ms\": 7.0,\n",
             "  \"max_remesh_ms\": 20.0,\n",
-            "  \"teleport_settle_ms\": 23400.0,\n",
-            "  \"forced_full_view_remesh_ms\": 1234.0,\n",
-            "  \"teleport_proof\": null,\n",
-            "  \"forced_full_view_remesh_proof\": null,\n",
             "  \"max_mutation_to_visible_ms\": 75.0,\n",
             "  \"decode_error_count\": 0,\n",
             "  \"rendered_sub_chunks\": 13,\n",

@@ -73,14 +73,9 @@ pub use chunk::biome_tints::{
     BiomeTint, ChunkBiomeTints, MATERIAL_UV_REFLECT_U, MATERIAL_UV_REFLECT_V,
     MATERIAL_UV_ROTATE_90, MATERIAL_UV_ROTATE_180, MATERIAL_UV_ROTATE_270,
 };
-pub use chunk::frame_evidence::{MAX_MODEL_WITNESS_KEYS, MAX_TRANSPARENT_WITNESS_KEYS};
 pub use chunk::instance::ChunkRenderInstance;
 pub use chunk::instance_changes::ChunkInstanceChanges;
 pub use chunk::metrics::{ModelWorkloadMetrics, TransparentSortMetrics};
-pub use chunk::model_witness::{
-    ModelWitnessEvent, ModelWitnessEvidence, ModelWitnessFrameAck, ModelWitnessManifestRecord,
-    ModelWitnessRequest, ModelWitnessRequestError,
-};
 pub use chunk::queue::{ChunkRenderQueue, ChunkRenderQueueLimits};
 pub use chunk::schedule::ChunkRenderApplySet;
 pub use chunk::texture_reload::{ChunkTexturePreparation, ChunkTextureReload};
@@ -90,11 +85,6 @@ pub use chunk::textures::{
     TexturePageBinding, TextureUploadPlanError, diagnostic_texture_page,
     enhanced_maps_fit_device_limits, greedy_texture_uv, plan_texture_mip_uploads,
     plan_texture_page_bindings, select_animation_frames, texture_asset_needs_rebuild,
-};
-pub use chunk::transparent_witness::{
-    TransparentWitnessEvent, TransparentWitnessEvidence, TransparentWitnessIncompleteEvent,
-    TransparentWitnessRequest, TransparentWitnessRequestError, TransparentWitnessStageEvent,
-    TransparentWitnessStageRecord,
 };
 pub use cloud_config::{
     CloudRenderConfig, adjusted_cloud_distance_blocks, adjusted_player_render_distance_blocks,

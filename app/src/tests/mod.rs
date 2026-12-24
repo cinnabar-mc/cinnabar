@@ -25,7 +25,7 @@ use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
-use world::{ChunkKey, LightSolveError, SubChunkKey};
+use world::{LightSolveError, SubChunkKey};
 use {
     render::ChunkRenderPlugin,
     render_scene::{
@@ -137,7 +137,6 @@ fn exact_destination_status() -> ViewCohortStatus {
         foreign_loaded: 0,
         foreign_requested: 0,
         foreign_resident: 0,
-        source_leftover: 0,
         resident_count: 9_000,
         resident_hash: 0x1234,
         known_air_count: 1_000,
@@ -161,7 +160,6 @@ fn proposed_render_expectation(
             SOURCE_COHORT.radius,
         )),
         target_columns: None,
-        target_keys: None,
         manifest: Arc::from(manifest.into_iter().collect::<Vec<_>>()),
         view_generation: 0,
         render_ready_at,
@@ -191,7 +189,6 @@ fn presented_acknowledgement(
         stale_generation_instances: 0,
         orphan_allocations: 0,
         transparent_sort_generation: 17,
-        model_witness: None,
     }
 }
 

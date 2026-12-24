@@ -523,7 +523,6 @@ impl WorldStream {
                 self.reevaluate_chunk_retention();
             }
             WorldEvent::PublisherUpdate(update) => {
-                let consumes_local_reset = self.publisher.provisional_rebase;
                 self.publisher.center = Some(update.center);
                 self.publisher.radius_blocks = Some(update.radius_blocks);
                 let cohort = ViewCohort::from_publisher(
@@ -552,10 +551,6 @@ impl WorldStream {
                 }
                 self.publisher.cohort = Some(cohort);
                 self.prune_column_deadlines();
-                if consumes_local_reset {
-                    self.publisher.local_reset.consumed =
-                        self.publisher.local_reset.consumed.saturating_add(1);
-                }
                 self.publisher.provisional_rebase = false;
             }
             WorldEvent::OpenSign(event) => self.consume_open_sign(event),
@@ -608,10 +603,6 @@ impl WorldStream {
                     return;
                 }
                 let source_cohort = self.publisher.cohort;
-                if self.publisher.source_capture_sequence == Some(sequence) {
-                    self.capture_source_columns();
-                    self.publisher.source_capture_sequence = None;
-                }
                 let resolved =
                     self.authority
                         .commit_local_player_move(sequence, movement, source_cohort);

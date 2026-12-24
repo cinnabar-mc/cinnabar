@@ -93,7 +93,6 @@ fn world_ready_binds_announced_columns_without_rewriting_raw_radius_identity() {
         cohort: raw_cohort,
         source_cohort: None,
         target_columns: Some(Arc::from([inside.chunk(), announced_outside.chunk()])),
-        target_keys: None,
         manifest: Arc::from([(inside, 7), (announced_outside, 8)]),
         view_generation: 0,
         render_ready_at: started,

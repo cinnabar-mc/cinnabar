@@ -93,11 +93,6 @@ impl ActorRenderFrame {
             .map(|resident| &resident.skin)
     }
 
-    /// Texture bytes the player skin arrays allocate.
-    #[must_use]
-    pub fn skin_bytes(&self) -> usize {
-        self.skins.allocated_bytes()
-    }
     /// The artwork page each rig instance samples; 0 is the player-skin array.
     #[must_use]
     pub fn instance_pages(&self) -> &[ActorArtworkPageId] {

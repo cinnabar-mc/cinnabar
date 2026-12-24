@@ -142,7 +142,6 @@ fn prepare_generation(
     validate_transparent_sort_ref_count(groups.iter().map(|group| group.centroids.len()).sum())
         .ok()?;
     liquids.view_entity = Some(view.entity);
-    liquids.direct_order_independent = !view.sort_order_independent;
     // The live manifest starts from these inputs instead of rebuilding each one.
     liquids.seed_manifest(
         Arc::clone(&key.sorted_allocations),

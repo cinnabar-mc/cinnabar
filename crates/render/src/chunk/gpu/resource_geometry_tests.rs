@@ -365,7 +365,6 @@ fn reload_sorts_flat_water_for_views_that_displace_it() {
             liquids.state.committed().unwrap().refs().len(),
             usize::from(displaced)
         );
-        assert_eq!(liquids.direct_order_independent, !displaced);
     }
 }
 

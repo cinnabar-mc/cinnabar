@@ -103,7 +103,6 @@ fn world_ready_binds_to_all_177_members_of_a_raw_120_publisher_cohort() {
         foreign_loaded: 0,
         foreign_requested: 0,
         foreign_resident: 0,
-        source_leftover: 0,
         resident_count: 3,
         resident_hash: 1,
         known_air_count: 0,
