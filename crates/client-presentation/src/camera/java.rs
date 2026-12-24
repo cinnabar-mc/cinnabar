@@ -7,7 +7,8 @@ use bevy::prelude::{Mat4, Resource, Vec3};
 use render_model::java_animation::{JAVA_HAND_SWAY, java_cos, java_sin};
 
 use super::bob::ViewEffect;
-use super::hurt::{HURT_TILT_DEGREES, death_roll_degrees};
+use super::hurt::HURT_TILT_DEGREES;
+use crate::observations::CameraMovementTick;
 
 #[cfg(test)]
 mod reference_tests;
@@ -21,8 +22,6 @@ pub struct JavaCameraState {
     tilt: [f32; 2],
     arm_pitch: [f32; 2],
     arm_yaw: [f32; 2],
-    death_ticks: u8,
-    dead: bool,
 }
 
 /// One completed physics tick as Java's bob and sway read it.
@@ -54,10 +53,6 @@ const MAX_CATCH_UP_TICKS: u64 = 20;
 impl JavaCameraState {
     /// Steps once per newly completed tick; a missed run of ticks shares the movement.
     pub fn advance(&mut self, tick: JavaCameraTick) {
-        self.dead = !tick.alive;
-        if tick.alive {
-            self.death_ticks = 0;
-        }
         let Some((last_tick, last_position)) = self.last else {
             self.last = Some((tick.tick, tick.position));
             self.arm_pitch = [tick.look[0]; 2];
@@ -67,24 +62,11 @@ impl JavaCameraState {
         if tick.tick == last_tick {
             return;
         }
-        if self.dead {
-            self.death_ticks = if tick.tick < last_tick {
-                0
-            } else {
-                let elapsed =
-                    (tick.tick - last_tick).min(u64::from(client_world::DEATH_DURATION_TICKS));
-                self.death_ticks
-                    .saturating_add(elapsed as u8)
-                    .min(client_world::DEATH_DURATION_TICKS)
-            };
-        }
         self.last = Some((tick.tick, tick.position));
         let delta = tick.position - last_position;
         if tick.tick < last_tick || delta.length() > TELEPORT_BLOCKS {
             *self = Self {
                 last: self.last,
-                dead: self.dead,
-                death_ticks: self.death_ticks,
                 ..Self::default()
             };
             self.arm_pitch = [tick.look[0]; 2];
@@ -96,6 +78,25 @@ impl JavaCameraState {
         for _ in 0..steps {
             self.step(&tick, step);
         }
+    }
+
+    /// Steps a recorded tick that completed before the frame's `latest`, so a landing in the same
+    /// frame keeps the airborne tilt. Look, walking and easing come from `latest`.
+    pub fn advance_recorded(&mut self, tick: &CameraMovementTick, latest: JavaCameraTick) {
+        let Some((last_tick, last_position)) = self.last else {
+            return;
+        };
+        if tick.tick <= last_tick || tick.tick >= latest.tick {
+            return;
+        }
+        self.advance(JavaCameraTick {
+            tick: tick.tick,
+            position: last_position + DVec3::from_array(tick.movement.map(f64::from)),
+            velocity: DVec3::from_array(tick.velocity.map(f64::from)),
+            on_ground: tick.on_ground,
+            riding: tick.riding,
+            ..latest
+        });
     }
 
     /// Updates the tick endpoints before the frame interpolates them.
@@ -171,16 +172,6 @@ impl JavaCameraState {
         let pitch = (look[0] - lerp(self.arm_pitch, alpha)) * JAVA_HAND_SWAY.rotation_gain;
         let yaw = (look[1] - lerp(self.arm_yaw, alpha)) * JAVA_HAND_SWAY.rotation_gain;
         (pitch.to_radians(), yaw.to_radians())
-    }
-
-    /// Death adds its roll before the hurt shake, including the partial tick.
-    #[must_use]
-    pub fn death_roll(&self, alpha: f32) -> Mat4 {
-        if !self.dead {
-            return Mat4::IDENTITY;
-        }
-        let ticks = f32::from(self.death_ticks) + alpha;
-        Mat4::from_rotation_z(death_roll_degrees(ticks).to_radians())
     }
 }
 
@@ -418,59 +409,5 @@ mod tests {
         let rolled = java_hurt_roll(peak).transform_vector3(Vec3::X);
         assert!((rolled.y + 14.0_f32.to_radians().sin()).abs() < 1e-3);
         assert!(java_hurt_roll(1.0).abs_diff_eq(Mat4::IDENTITY, 1e-3));
-    }
-
-    /// Death stops locomotion bob and tilts the view until a live tick resets it.
-    #[test]
-    fn death_camera_roll_follows_ticks_and_clears_on_respawn() {
-        let mut state = JavaCameraState::default();
-        state.advance(walking(1, 0.0));
-        state.advance(walking(2, 0.2));
-        state.advance(JavaCameraTick {
-            alive: false,
-            ..walking(3, 0.4)
-        });
-        assert!((state.bob[1] - 0.024).abs() < 1e-6);
-        let angle = (40.0_f32 - 8000.0 / 201.5).to_radians();
-        assert!(
-            state
-                .death_roll(0.5)
-                .abs_diff_eq(Mat4::from_rotation_z(angle), 1e-6)
-        );
-        state.advance(JavaCameraTick {
-            alive: false,
-            on_ground: false,
-            velocity: DVec3::new(0.0, -1.0, 0.0),
-            ..walking(4, 0.4)
-        });
-        assert_eq!(state.tilt[1], 0.0);
-        state.advance(walking(4, 0.4));
-        assert_eq!(state.death_roll(0.5), Mat4::IDENTITY);
-    }
-
-    /// Camera motion resets on teleports, while an ongoing death keeps its clock.
-    #[test]
-    fn teleport_preserves_death_time_and_session_rewind_resets_it() {
-        let mut state = JavaCameraState::default();
-        state.advance(walking(1, 0.0));
-        state.advance(JavaCameraTick {
-            alive: false,
-            ..walking(2, 0.0)
-        });
-        state.advance(JavaCameraTick {
-            alive: false,
-            ..walking(3, 100.0)
-        });
-        assert_eq!(state.death_ticks, 2);
-        state.advance(JavaCameraTick {
-            alive: false,
-            ..walking(100, 100.0)
-        });
-        assert_eq!(state.death_ticks, client_world::DEATH_DURATION_TICKS);
-        state.advance(JavaCameraTick {
-            alive: false,
-            ..walking(1, 100.0)
-        });
-        assert_eq!(state.death_ticks, 0);
     }
 }

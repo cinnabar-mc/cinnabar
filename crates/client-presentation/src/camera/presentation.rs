@@ -177,6 +177,31 @@ pub fn advance_presentation_state(
         *java = JavaCameraState::default();
         hand.sway_spring.rebase();
     }
+    let latest = physics.and_then(|physics| {
+        let state = physics.state()?;
+        let sneaking = physics
+            .latest_sneak_sprint()
+            .is_some_and(|(sneaking, _)| sneaking);
+        let vector = |v: sim::Vec3| bevy::math::DVec3::new(v.x, v.y, v.z);
+        Some(JavaCameraTick {
+            tick: state.tick,
+            position: vector(state.position),
+            velocity: vector(state.velocity),
+            on_ground: state.on_ground,
+            alive,
+            riding: matches!(physics.mode(), sim::MovementMode::Riding),
+            walks: !(matches!(
+                physics.mode(),
+                sim::MovementMode::Flying | sim::MovementMode::Riding
+            ) || state.on_ground && sneaking),
+            look,
+            tilt_follow: if modern {
+                MODERN_TILT_FOLLOW
+            } else {
+                TILT_FOLLOW
+            },
+        })
+    });
     if let Some(physics) = physics {
         if reanchored && let Some(state) = physics.state() {
             legacy.state.reset_at(
@@ -202,33 +227,13 @@ pub fn advance_presentation_state(
                     riding: tick.riding,
                     walks: tick.walks,
                 });
+            if let Some(latest) = latest {
+                java.advance_recorded(&tick, latest);
+            }
         });
     }
-    if let Some(physics) = physics
-        && let Some(state) = physics.state()
-    {
-        let sneaking = physics
-            .latest_sneak_sprint()
-            .is_some_and(|(sneaking, _)| sneaking);
-        let vector = |v: sim::Vec3| bevy::math::DVec3::new(v.x, v.y, v.z);
-        java.advance(JavaCameraTick {
-            tick: state.tick,
-            position: vector(state.position),
-            velocity: vector(state.velocity),
-            on_ground: state.on_ground,
-            alive,
-            riding: matches!(physics.mode(), sim::MovementMode::Riding),
-            walks: !(matches!(
-                physics.mode(),
-                sim::MovementMode::Flying | sim::MovementMode::Riding
-            ) || state.on_ground && sneaking),
-            look,
-            tilt_follow: if modern {
-                MODERN_TILT_FOLLOW
-            } else {
-                TILT_FOLLOW
-            },
-        });
+    if let Some(latest) = latest {
+        java.advance(latest);
     } else {
         *java = JavaCameraState::default();
     }

@@ -2,6 +2,14 @@
 use super::*;
 use render_api::CombatVisuals::{self, Legacy112, Modern};
 
+/// Each animation profile with the share of the way its airborne tilt eases a tick.
+const TILT_PROFILES: [((bool, CombatVisuals), f32); 4] = [
+    ((false, Modern), 0.4),
+    ((false, Legacy112), 0.8),
+    ((true, Legacy112), 0.8),
+    ((true, Modern), 0.8),
+];
+
 /// Accepts one animation profile and bob preference as the next settings generation.
 fn configure(
     app: &mut App,
@@ -33,18 +41,15 @@ fn look(app: &mut App, pitch: f32, yaw: f32) -> FirstPersonHandMotion {
     *app.world().resource::<FirstPersonHandMotion>()
 }
 
-/// Completes and renders one tick moving vertically at `speed` blocks a tick.
+/// Completes one tick moving vertically at `speed` blocks a tick.
 fn airborne_tick(app: &mut App, index: u64, speed: f32) {
     tick(app, index);
-    {
-        let mut physics = app.world_mut().resource_mut::<TestPhysics>();
-        physics.state.on_ground = false;
-        physics.state.velocity.y = f64::from(speed);
-        let last = physics.ticks.last_mut().unwrap();
-        last.on_ground = false;
-        last.velocity[1] = speed;
-    }
-    app.world_mut().run_system_cached(sample).unwrap();
+    let mut physics = app.world_mut().resource_mut::<TestPhysics>();
+    physics.state.on_ground = false;
+    physics.state.velocity.y = f64::from(speed);
+    let last = physics.ticks.last_mut().unwrap();
+    last.on_ground = false;
+    last.velocity[1] = speed;
 }
 
 /// Both Bedrock profiles spring the hand toward the turn, and only while it bobs.
@@ -85,12 +90,7 @@ fn bedrock_hand_sway_springs_with_turns_until_view_bobbing_is_off() {
 /// keeps only the walk bob.
 #[test]
 fn airborne_tilt_turns_only_the_hand_at_each_profiles_rate() {
-    for (profile, follow) in [
-        ((false, Modern), 0.4),
-        ((false, Legacy112), 0.8),
-        ((true, Legacy112), 0.8),
-        ((true, Modern), 0.8),
-    ] {
+    for (profile, follow) in TILT_PROFILES {
         let mut app = camera_app();
         configure(&mut app, 1, profile, ui::ViewBobbing::Full);
         walk(&mut app);
@@ -107,6 +107,7 @@ fn airborne_tilt_turns_only_the_hand_at_each_profiles_rate() {
             let previous = tilt;
             tilt += (15.0 * (-0.2 * speed).atan() - tilt) * follow;
             airborne_tick(&mut app, index, speed);
+            app.world_mut().run_system_cached(sample).unwrap();
             let expected = ((previous + tilt) * 0.5).to_radians();
             assert!(
                 (fall(&app) - expected).abs() < 1e-5,
@@ -141,5 +142,34 @@ fn airborne_tilt_turns_only_the_hand_at_each_profiles_rate() {
         app.world_mut().run_system_cached(sample).unwrap();
         let landed = (tilt + tilt * (1.0 - follow)) * 0.5;
         assert!((fall(&app) - landed.to_radians()).abs() < 1e-5, "landing");
+    }
+}
+
+/// A fall that lands within one frame leaves the same tilt as rendering each of its ticks.
+#[test]
+fn airborne_tilt_survives_a_landing_in_the_same_frame() {
+    for (profile, follow) in TILT_PROFILES {
+        let landed = |frame_per_tick: bool| {
+            let mut app = camera_app();
+            configure(&mut app, 1, profile, ui::ViewBobbing::Full);
+            walk(&mut app);
+            airborne_tick(&mut app, 4, -0.5);
+            if frame_per_tick {
+                app.world_mut().run_system_cached(sample).unwrap();
+            }
+            tick(&mut app, 5);
+            app.world_mut().run_system_cached(sample).unwrap();
+            app.world()
+                .resource::<FirstPersonHandMotion>()
+                .fall_pitch_radians
+        };
+        let airborne = 15.0 * 0.1_f32.atan() * follow;
+        let expected = ((airborne + airborne * (1.0 - follow)) * 0.5).to_radians();
+        let batched = landed(false);
+        assert!(
+            (batched - expected).abs() < 1e-5,
+            "{profile:?}: {batched} != {expected}"
+        );
+        assert_eq!(batched, landed(true), "{profile:?}");
     }
 }
