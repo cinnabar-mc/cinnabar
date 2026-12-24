@@ -734,6 +734,16 @@ struct Riding {
     /// Seat descriptor per mount, for riders that stream no seat offset.
     seat_bindings: HashMap<u64, Option<u32>>,
     seat_bases: HashMap<std::sync::Arc<str>, Option<u32>>,
+    scratch: RidingScratch,
+}
+
+/// Riding facts of one tick, by unique id, refilled in place so steady ticks do not allocate.
+#[derive(Debug, Default)]
+struct RidingScratch {
+    /// Whether each ridden actor carries a rider, and a player rider.
+    riders: HashMap<i64, (bool, bool)>,
+    /// The seat facing of each rider in a locked seat.
+    facings: HashMap<i64, f32>,
 }
 
 /// Listed and retained player profiles with their limits.

@@ -110,10 +110,7 @@ impl MenuRuntime {
         self.cancel_join_fallback_prompt();
         // Cached validation also runs when a signed-out account core is already
         // attached, as happens before opening the menu in a direct session.
-        if self.nav.visible
-            && !self.is_connecting()
-            && self.should_auto_start_sign_in(auth_cache_path(&self.layout).is_some())
-        {
+        if self.nav.visible && !self.is_connecting() && self.cached_sign_in_due() {
             self.start_cached_sign_in();
         }
         self.update_sign_in_browser(false);
@@ -182,7 +179,7 @@ impl MenuRuntime {
     /// A new join waits on the saved account's check instead of cancelling it, starting the
     /// check if the menu has not yet; interactive sign-in is abandoned as before.
     pub(super) fn hold_join_for_sign_in(&mut self) {
-        if self.should_auto_start_sign_in(auth_cache_path(&self.layout).is_some()) {
+        if self.cached_sign_in_due() {
             self.start_cached_sign_in();
         }
         if self.cached_sign_in_checking() {
@@ -266,7 +263,7 @@ impl MenuRuntime {
             SignInStatus::SignedIn
         } else if self.account.auth_restart_requested
             || self.sign_in_in_flight()
-            || self.should_auto_start_sign_in(auth_cache_path(&self.layout).is_some())
+            || self.cached_sign_in_due()
         {
             SignInStatus::Checking
         } else {
@@ -573,8 +570,14 @@ impl MenuRuntime {
         }
     }
 
-    fn should_auto_start_sign_in(&self, cache_exists: bool) -> bool {
-        cache_exists && !self.account.auth_attempted && self.account.auth_process.is_none()
+    /// Whether the saved account's check is still to start.
+    fn cached_sign_in_due(&self) -> bool {
+        self.should_auto_start_sign_in(|| auth_cache_path(&self.layout).is_some())
+    }
+
+    /// `cache_exists` reads the disk, so it is asked only while no sign-in was attempted.
+    fn should_auto_start_sign_in(&self, cache_exists: impl FnOnce() -> bool) -> bool {
+        !self.account.auth_attempted && self.account.auth_process.is_none() && cache_exists()
     }
 }
 

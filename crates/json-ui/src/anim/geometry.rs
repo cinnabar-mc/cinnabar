@@ -113,19 +113,27 @@ impl GeometryLayout {
         env: &LayoutEnv,
         view: &ViewState,
     ) -> Arc<FormRender> {
-        // Form ownership keeps removals alive independently of sampling or emitted primitives.
-        animator.keep_removed(&self.owned_controls, clocks);
         let mut changed = Vec::new();
-        for (index, program) in self.programs.iter_mut().enumerate() {
-            let shown = program.gates.iter().all(|gate| gate.shown(view));
-            let skipped = &mut self.non_finite;
-            if program
-                .track
-                .sample(animator, now, clocks, env.textures, shown, skipped)
-            {
-                changed.push(index);
+        animator.record_layout(|animator| {
+            // Form ownership keeps removals alive independently of sampling or emitted primitives.
+            animator.keep_removed(&self.owned_controls, clocks);
+            let events = animator.pending_events();
+            for (index, program) in self.programs.iter_mut().enumerate() {
+                let shown = program.gates.iter().all(|gate| gate.shown(view));
+                let skipped = &mut self.non_finite;
+                if program
+                    .track
+                    .sample(animator, now, clocks, env.textures, shown, skipped)
+                {
+                    changed.push(index);
+                }
             }
-        }
+            // The paint may draw nothing under a control just removed, but repeating it must
+            // keep the control removed.
+            if animator.pending_events() != events {
+                animator.keep_removed(&self.owned_controls, clocks);
+            }
+        });
         let saved = self.rendered.take().expect("geometry frame retained");
         let rendered = if changed.is_empty() && self.view == *view {
             saved

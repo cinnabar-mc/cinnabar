@@ -1,8 +1,10 @@
 //! Publishes near admission and the far mask before any terrain draw lists are built.
 
 use super::*;
+use bevy::platform::{collections::HashSet as FastHashSet, hash::FixedHasher};
 use far_terrain::{ColumnPos, NearMask, TerrainHandoffs, TerrainPublication};
 use render_scene::FarTerrainScene;
+use world::ChunkKey;
 
 #[cfg(test)]
 mod tests;
@@ -18,16 +20,26 @@ pub(crate) struct TerrainCoverage {
     mask: Option<Arc<NearMask>>,
     applied_target: Option<Arc<far_terrain::TerrainTarget>>,
     far_revision: u64,
+    /// Every column must be decided again, not only the `changed` ones.
     dirty: bool,
+    /// Columns whose allocations or empty receipts changed since the last publication.
+    changed: FastHashSet<ChunkKey>,
+    /// The last publication decided every column for `applied_target`.
+    decided: bool,
     /// Set by a publication against a far target, which may hide allocations; cleared by
     /// the first walk without one, which admits them all again.
     hiding: bool,
 }
 
 impl TerrainCoverage {
-    /// Marks actual GPU publication changes without rebuilding unchanged per-frame snapshots.
+    /// Decides every column again, as when the whole arena is replaced.
     pub(crate) fn invalidate(&mut self) {
         self.dirty = true;
+    }
+
+    /// Decides one column again after an allocation it draws was added, replaced or withdrawn.
+    pub(crate) fn invalidate_column(&mut self, column: ChunkKey) {
+        self.changed.insert(column);
     }
 
     /// Invalidates empty proofs only after full geometry has actually published on the GPU.
@@ -35,7 +47,7 @@ impl TerrainCoverage {
         if let Some(source) = &self.source {
             source.record(key, generation, false);
         }
-        self.invalidate();
+        self.invalidate_column(key.chunk());
     }
 
     /// The mask uploaded by the same publication that admitted allocation components.
@@ -82,9 +94,8 @@ pub(super) fn begin_terrain_coverage(
         gpu.protect_coverage(
             arena
                 .allocations
-                .values()
+                .columns()
                 .take(if protecting { usize::MAX } else { 0 })
-                .map(|allocation| allocation.gpu.key.chunk())
                 .filter(|column| {
                     enabled.is_some_and(|scene| {
                         scene
@@ -118,6 +129,7 @@ pub(super) fn publish_terrain_coverage(
     mut gpu: Option<ResMut<crate::far_terrain::FarTerrainGpu>>,
     (device, queue, time): (Res<RenderDevice>, Res<RenderQueue>, Option<Res<Time>>),
 ) {
+    let coverage = &mut *coverage;
     // The extracted frame clock, shared with far preparation, so both read one instant.
     let clock = time.map(|time| time.elapsed());
     let target = scene.as_ref().and_then(|scene| scene.target.as_deref());
@@ -129,83 +141,113 @@ pub(super) fn publish_terrain_coverage(
         (None, None) => true,
         _ => false,
     };
-    // Only a far target reads empty proofs. Without one, copying them on every receipt is
-    // O(loaded) waste; the next target is never `same_target`, so it replays them all.
+    // Only a far target reads empty proofs, so without one no receipt copies them.
     if target.is_some()
-        && let Some((revision, empty)) = coverage.source.as_ref().and_then(|source| {
-            source.changed_empty(if same_target {
-                coverage.source_revision
-            } else {
-                None
-            })
-        })
+        && let Some((revision, empty)) = coverage
+            .source
+            .as_ref()
+            .and_then(|source| source.changed_empty(coverage.source_revision))
     {
-        coverage.state.replace_empty(empty);
+        let changed = coverage.state.replace_empty(empty);
+        coverage.changed.extend(changed);
         coverage.source_revision = Some(revision);
-        coverage.dirty = true;
     }
     let far_revision = gpu.as_ref().map_or(0, |gpu| gpu.publication_revision());
-    let ended = match clock {
-        Some(now) => coverage.handoffs.advance(now, |column| {
-            target.is_some_and(|target| target.contains(column))
-        }),
-        None => {
-            let active = !coverage.handoffs.is_empty();
-            coverage.handoffs.clear();
-            active
+    let mut ended: Vec<_> = coverage.handoffs.columns().collect();
+    match clock {
+        Some(now) => {
+            coverage.handoffs.advance(now, |column| {
+                target.is_some_and(|target| target.contains(column))
+            });
         }
-    };
+        None => coverage.handoffs.clear(),
+    }
+    ended.retain(|column| !coverage.handoffs.contains(*column));
     let now = clock.unwrap_or_default();
-    if !coverage.dirty && same_target && coverage.far_revision == far_revision && !ended {
+    if !coverage.dirty
+        && coverage.changed.is_empty()
+        && same_target
+        && coverage.far_revision == far_revision
+        && ended.is_empty()
+    {
         if let Some(gpu) = gpu.as_mut() {
             gpu.publish_handoffs(&device, &queue, handoff_codes(&coverage.handoffs, now), now);
         }
         return;
     }
+    let mut columns = std::mem::take(&mut coverage.changed);
     if let (Some(scene), Some(target), Some(gpu)) = (scene.as_ref(), target, gpu.as_mut()) {
-        let live = arena
-            .allocations
+        let far_available =
+            |column: ChunkKey| gpu.covers_column(ColumnPos::new(column.x, column.z));
+        let same_view = coverage
+            .applied_target
+            .as_deref()
+            .filter(|applied| applied.centre == target.centre && applied.horizon == target.horizon);
+        let view_changed = same_view.is_none();
+        match same_view.filter(|_| coverage.decided && !coverage.dirty) {
+            Some(applied) => {
+                columns.extend(coverage.state.retargeted(applied, target));
+                if coverage.far_revision != far_revision {
+                    columns.extend(coverage.state.far_decided());
+                }
+            }
+            None => {
+                columns.extend(arena.allocations.columns());
+                columns.extend(target.near.keys().copied());
+                columns.extend(coverage.state.near_columns());
+                columns.extend(coverage.state.far_columns());
+            }
+        }
+        let live = live_sections(&arena, columns.iter().copied());
+        // Whether each column was near, and near with every section the old target required.
+        let before: Vec<_> = columns
             .iter()
-            .filter(|(entity, _)| !arena.pending_removals.contains(entity))
-            .map(|(_, allocation)| (allocation.gpu.key, allocation.gpu.generation))
-            .collect();
-        let old_near: HashSet<_> = coverage.state.near_columns().collect();
-        let complete_near: HashSet<_> = old_near
-            .iter()
-            .copied()
-            .filter(|column| {
-                coverage
-                    .applied_target
-                    .as_deref()
-                    .is_some_and(|old| coverage.state.near_ready(*column, old, &live))
+            .map(|&column| {
+                let near = coverage.state.owns_near(column);
+                let complete = near
+                    && coverage
+                        .applied_target
+                        .as_deref()
+                        .is_some_and(|old| coverage.state.near_ready(column, old, &live));
+                (column, near, complete)
             })
             .collect();
-        let changed = coverage.state.publish(target, &live, |column| {
-            gpu.covers_column(ColumnPos::new(column.x, column.z))
-        });
-        let near: HashSet<_> = coverage.state.near_columns().collect();
-        for column in old_near
-            .symmetric_difference(&near)
-            .copied()
-            .filter(|column| clock.is_some() && target.contains(*column))
+        #[cfg(any(test, debug_assertions))]
+        let mut rebuilt = coverage.state.clone();
+        let changed =
+            coverage
+                .state
+                .publish_columns(target, &live, columns.iter().copied(), far_available);
+        // Debug and test builds check the changed columns against every column.
+        #[cfg(any(test, debug_assertions))]
         {
-            let predecessor_near = old_near.contains(&column);
-            if (complete_near.contains(&column)
+            let live = live_sections(&arena, arena.allocations.columns());
+            rebuilt.publish(target, &live.into_iter().collect(), far_available);
+            assert!(
+                rebuilt.same_drawers(&coverage.state),
+                "terrain coverage missed a changed column"
+            );
+        }
+        for (column, predecessor_near, complete) in before {
+            if clock.is_none()
+                || predecessor_near == coverage.state.owns_near(column)
+                || !target.contains(column)
+            {
+                continue;
+            }
+            if (complete
                 || (!predecessor_near
                     && coverage
                         .applied_target
                         .as_deref()
                         .is_some_and(|old| old.contains(column))))
-                && gpu.covers_column(ColumnPos::new(column.x, column.z))
+                && far_available(column)
             {
                 coverage.handoffs.retarget(column, predecessor_near, now);
             }
         }
         gpu.publish_handoffs(&device, &queue, handoff_codes(&coverage.handoffs, now), now);
-        let view_changed = coverage.applied_target.as_ref().is_none_or(|applied| {
-            applied.centre != target.centre || applied.horizon != target.horizon
-        });
-        if changed || ended || view_changed || coverage.mask.is_none() {
+        if changed || !ended.is_empty() || view_changed || coverage.mask.is_none() {
             let mask = NearMask::from_columns(
                 [target.centre.x, target.centre.z],
                 target.horizon,
@@ -238,31 +280,53 @@ pub(super) fn publish_terrain_coverage(
     }
     // Allocation components are the common input of opaque, unit, indirect, GPU-cull and
     // transparent queues. Physical arena ownership and retirement remain unchanged. Upload
-    // gives every new allocation its component, so without a far target, once a walk has
-    // admitted whatever an earlier target hid, nothing needs admitting: the walk is skipped.
+    // gives every new allocation its component, so only columns decided again can differ, and
+    // without a far target nothing does once a walk has admitted whatever an earlier one hid.
     if target.is_some() || coverage.hiding {
-        for (&entity, allocation) in arena.allocations.iter() {
-            if arena.pending_removals.contains(&entity) {
-                continue;
-            }
+        if target.is_none() || gpu.is_none() {
+            columns.extend(arena.allocations.columns());
+        }
+        columns.extend(ended);
+        for &column in &columns {
             let admitted = target.is_none()
-                || coverage.state.draws_near(allocation.gpu.key.chunk())
-                || coverage.handoffs.contains(allocation.gpu.key.chunk());
-            if admitted != allocations.contains(entity)
-                && let Ok(mut entity) = commands.get_entity(entity)
-            {
-                if admitted {
-                    entity.insert(allocation.gpu.clone());
-                } else {
-                    entity.remove::<GpuChunkAllocation>();
+                || coverage.state.draws_near(column)
+                || coverage.handoffs.contains(column);
+            for &entity in arena.allocations.in_column(column) {
+                if !arena.pending_removals.contains(&entity)
+                    && admitted != allocations.contains(entity)
+                    && let Ok(mut commands) = commands.get_entity(entity)
+                {
+                    if admitted {
+                        commands.insert(arena.allocations[&entity].gpu.clone());
+                    } else {
+                        commands.remove::<GpuChunkAllocation>();
+                    }
                 }
             }
         }
     }
+    columns.clear();
+    coverage.changed = columns;
     coverage.hiding = target.is_some();
     coverage.dirty = false;
+    coverage.decided = target.is_some() && gpu.is_some();
     coverage.far_revision = far_revision;
     coverage.applied_target = scene.as_ref().and_then(|scene| scene.target.clone());
+}
+
+/// The generations drawn in `columns`; an allocation awaiting removal no longer draws.
+fn live_sections(
+    arena: &ChunkGpuArena,
+    columns: impl Iterator<Item = ChunkKey>,
+) -> HashMap<SubChunkKey, u64, FixedHasher> {
+    columns
+        .flat_map(|column| arena.allocations.in_column(column))
+        .filter(|entity| !arena.pending_removals.contains(entity))
+        .map(|entity| {
+            let gpu = &arena.allocations[entity].gpu;
+            (gpu.key, gpu.generation)
+        })
+        .collect()
 }
 
 /// Far-shader presentation codes of active near/far drawer changes.

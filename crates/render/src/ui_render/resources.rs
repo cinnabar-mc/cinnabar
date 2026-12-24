@@ -320,11 +320,12 @@ pub(crate) fn prepare_ui_resources(
     gpu.last_admitted_revision = Some(input.revision);
     gpu.backdrop_blur = super::backdrop_levels::maximum(input);
     gpu.last_admitted_publication = Arc::downgrade(input);
+    let draw_calls = draw_count(&input.batches, input.textures.resident_plan().locations());
     stats.update(|stats| {
         stats.accepted_revision = Some(input.revision);
         stats.uploaded_vertices = upload.vertices.len() as u32;
         stats.uploaded_indices = upload.indices.len() as u32;
-        stats.draw_calls = input.batches.len() as u32;
+        stats.draw_calls = draw_calls as u32;
         stats.drawn_vertices = input.vertices.len() as u32;
         stats.vertex_arena_capacity = gpu.vertex_capacity as u32;
         stats.index_arena_capacity = gpu.index_capacity as u32;

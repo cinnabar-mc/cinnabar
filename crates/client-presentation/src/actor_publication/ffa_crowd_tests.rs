@@ -1,5 +1,5 @@
-//! A 48-player FFA paces its far poses and resolves each player's equipment once a frame, while
-//! everything a server can observe stays exact.
+//! A 48-player FFA paces its far poses and resolves each player's equipment only when it changes,
+//! while everything a server can observe stays exact.
 use super::*;
 use crate::presentation::equipment::{
     LAYER_MAIN_HAND, REMOTE_RESOLUTIONS, RemoteEquipment, is_armor_layer,
@@ -348,11 +348,12 @@ impl Arena {
 }
 
 #[test]
-fn a_fighting_crowd_paces_far_poses_and_resolves_equipment_once_a_frame() {
+fn a_fighting_crowd_paces_far_poses_and_keeps_unchanged_equipment() {
     let (mut paced, mut exact) = (Arena::new(), Arena::new());
     let first = paced.frame(ALPHAS[2], true);
     exact.frame(ALPHAS[2], false);
     assert_eq!(first.work.held, 0, "players never drawn before all sample");
+    assert_eq!(u64::from(first.resolutions), PLAYERS);
 
     let mut samples = [0_usize; PLAYERS as usize];
     let mut ops = [0; 2];
@@ -369,9 +370,8 @@ fn a_fighting_crowd_paces_far_poses_and_resolves_equipment_once_a_frame() {
         );
         for frame in [&actual, &expected] {
             assert_eq!(
-                u64::from(frame.resolutions),
-                PLAYERS,
-                "frame {index}: each player's equipment resolves once"
+                frame.resolutions, 0,
+                "frame {index}: moving and swinging change no equipment"
             );
         }
         let work = actual.work;
@@ -412,7 +412,7 @@ fn resolving_a_crowds_equipment_allocates_nothing_once_warm() {
     let arena = Arena::new();
     let mut equipment = RemoteEquipment::default();
     let mut frame = || {
-        equipment.clear();
+        equipment.begin_frame(Some(&arena.stream));
         for id in 1..=PLAYERS {
             let worn = equipment.resolve(&arena.stream, id);
             assert!(worn.main.is_some() && worn.armor.iter().all(Option::is_some));
@@ -421,4 +421,95 @@ fn resolving_a_crowds_equipment_allocates_nothing_once_warm() {
     frame();
     let ((), allocations) = test_alloc::count(&mut frame);
     assert_eq!(allocations, 0);
+}
+
+/// Kept equipment follows every stack, registry, palette and actor fact it was built from.
+#[test]
+fn remote_equipment_is_rebuilt_only_when_something_it_reads_changes() {
+    let mut arena = Arena::new();
+    let mut equipment = RemoteEquipment::default();
+    let mut resolve = |arena: &Arena| {
+        let before = REMOTE_RESOLUTIONS.get();
+        equipment.begin_frame(Some(&arena.stream));
+        let worn = equipment.resolve(&arena.stream, 1).clone();
+        (REMOTE_RESOLUTIONS.get() - before, worn)
+    };
+    assert_eq!(resolve(&arena).0, 1);
+    arena.tick();
+    let (resolutions, worn) = resolve(&arena);
+    assert_eq!(resolutions, 0, "moving changes no equipment");
+    assert!(worn.main.is_some() && worn.armor[1].is_some() && !worn.sneaking);
+
+    let mut hook = spawn(
+        900,
+        ActorKind::Entity {
+            identifier: "minecraft:fishing_hook".into(),
+        },
+        [0.0, 0.0, 20.0],
+    );
+    hook.metadata = Arc::from([protocol::ActorMetadata {
+        key: protocol_ids::ActorDataKey::Owner.wire_value(),
+        value: protocol::ActorMetadataValue::Long(1),
+    }]);
+    let sneak = protocol::ActorMetadataUpdateEvent {
+        dimension: 0,
+        runtime_id: 1,
+        metadata: Arc::from([protocol::ActorMetadata {
+            key: protocol_ids::ActorDataKey::Flags.wire_value(),
+            value: protocol::ActorMetadataValue::Flags(
+                1 << protocol_ids::ActorFlag::Sneaking.wire_value(),
+            ),
+        }]),
+        properties: Arc::from([]),
+        tick: 0,
+    };
+    let disarm = protocol::EquipmentEvent {
+        actor_runtime_id: 1,
+        stack: Default::default(),
+        inventory_slot: 0,
+        selected_slot: 0,
+        window_id: 0,
+        handedness: Some(protocol::ActorHandedness::Right),
+    };
+    let undress = protocol::ArmorEquipmentEvent {
+        actor_runtime_id: 1,
+        helmet: Default::default(),
+        chestplate: Default::default(),
+        leggings: Default::default(),
+        boots: Default::default(),
+        body: Default::default(),
+    };
+    for (change, event) in [
+        ("a cast line", WorldEvent::Actor(ActorEvent::Spawn(hook))),
+        ("sneaking", WorldEvent::Actor(ActorEvent::Metadata(sneak))),
+        ("an emptied hand", WorldEvent::Equipment(disarm)),
+        (
+            "removed armor",
+            WorldEvent::ArmorEquipment(Box::new(undress)),
+        ),
+    ] {
+        arena.submit(event);
+        assert_eq!(resolve(&arena).0, 1, "{change} rebuilds the equipment");
+        assert_eq!(resolve(&arena).0, 0, "{change} rebuilds it once");
+    }
+    let (_, worn) = resolve(&arena);
+    assert!(worn.sneaking && worn.main.is_none() && worn.armor.iter().all(Option::is_none));
+
+    assert!(
+        arena
+            .stream
+            .seed_item_registry(protocol::ItemRegistryEvent {
+                entries: protocol::vanilla_item_registry(),
+            })
+    );
+    assert_eq!(
+        resolve(&arena).0,
+        1,
+        "a new registry rebuilds the equipment"
+    );
+    arena
+        .stream
+        .set_sequential_id_remap(assets::SequentialIdRemap::default());
+    assert_eq!(resolve(&arena).0, 1, "a new palette rebuilds the equipment");
+    assert_eq!(resolve(&arena).0, 0);
 }

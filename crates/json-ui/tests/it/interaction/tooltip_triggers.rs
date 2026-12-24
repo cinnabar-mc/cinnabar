@@ -204,6 +204,20 @@ fn a_trigger_without_its_area_shows_nothing() {
     }
 }
 
+// A pointer that changes no control says so, so its caller can keep the drawn screen.
+#[test]
+fn a_pointer_reports_only_the_moves_that_change_a_control() {
+    let mut screen = screen_at(100.0, vec![trigger("t", json!({}))]);
+    assert!(screen.hover([5.0, 105.0]).pointer_changed, "reaching it");
+    assert!(!screen.hover([5.0, 105.0]).pointer_changed, "resting on it");
+    assert!(
+        !screen.hover([6.0, 105.0]).pointer_changed,
+        "moving over it"
+    );
+    assert!(screen.hover(AWAY).pointer_changed, "leaving it");
+    assert!(!screen.hover(AWAY).pointer_changed, "staying away");
+}
+
 // A trigger's own `enabled: false` turns its tooltip off.
 #[test]
 fn a_disabled_trigger_shows_nothing() {

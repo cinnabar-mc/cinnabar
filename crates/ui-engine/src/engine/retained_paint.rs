@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use json_ui::{AnimationRecord, DrawNode, FormRender};
+use json_ui::{AnimationRecord, DrawNode, FormRender, ViewState};
 use ui::{SafeArea, UiNode};
 
 use super::{Art, ScreenArt, masks::PreparedRasters, screen::PaintFrame};
@@ -52,6 +52,7 @@ pub(super) struct PaintInputs {
     opacity_scale: Option<f32>,
     pixel_snap_offset: [f64; 2],
     clocks: Option<BTreeMap<String, f64>>,
+    view: Option<ViewState>,
 }
 
 impl PaintInputs {
@@ -69,6 +70,7 @@ impl PaintInputs {
             opacity_scale: art.opacity_scale,
             pixel_snap_offset: art.pixel_snap_offset,
             clocks: art.clocks.cloned(),
+            view: art.view.cloned(),
         }
     }
 
@@ -84,15 +86,18 @@ impl PaintInputs {
             && self.opacity_scale == art.opacity_scale
             && self.pixel_snap_offset == art.pixel_snap_offset
             && self.clocks.as_ref() == art.clocks
+            && match (&self.view, art.view) {
+                (Some(painted), Some(view)) => painted.same_drawing(view),
+                (painted, view) => painted.is_none() && view.is_none(),
+            }
     }
 }
 
-/// Whether a paint under `art` reads only state a retained paint compares: no pointer, hover,
-/// focus, edit feedback, caller overlay, omitted controls, downloaded images or bounds observer.
+/// Whether a paint under `art` reads only state a retained paint compares: no pointer, tooltip,
+/// edit feedback, caller overlay, omitted controls, downloaded images or bounds observer.
 pub(super) fn reusable(art: &ScreenArt<'_>) -> bool {
     art.paint_bounds.is_none()
         && art.omit_controls.is_empty()
-        && art.view.is_none()
         && art.tooltip.is_none()
         && art.pointer.is_none()
         && art.images.is_none()
