@@ -95,9 +95,8 @@ cause, and report any validation that remains incomplete.
 ## CI
 
 `ci-ok` is the required check. Pull requests run formatting, the architecture gate, and
-Go tests on Linux. Rust jobs build and lint the whole workspace, so only changed crates and
-their reverse dependencies recompile, and `devtool ci-plan` limits Rust tests to those
-crates. Root Cargo files, `.cargo/`, toolchain files, workflows, `tools/architecture`, and
+Go tests on Linux. Rust jobs lint the whole workspace, so only changed crates and their
+reverse dependencies recompile, and `devtool ci-plan` limits Rust tests to those crates. Root Cargo files, `.cargo/`, toolchain files, workflows, `tools/architecture`, and
 paths it cannot classify run every test. A crate that reads files outside its own directory lists
 them under `[package.metadata.cinnabar]` as `reads = ["crates/<crate>/data/*"]`, so changing
 one selects the reader too; the architecture gate rejects undeclared and stale reads. Go
@@ -154,8 +153,10 @@ budget. The JSON-UI editor site has its own bucket. Release buckets, used once a
 would be the first evicted there, so `package.yml` stores them as workflow artifacts
 instead, kept for three days with their own budgets.
 
-CI builds with `--workspace` and selects tests with nextest filtersets: a `-p` subset
-unifies features differently and rebuilds cached dependencies.
+Linked test binaries are never cached, so pull requests build only the affected packages' tests.
+A bare `-p` subset unifies features differently and rebuilds cached dependencies, so
+`.github/scripts/test_packages.py` adds the few packages that enable the rest. If its `check`
+fails in CI, add the package it names to `ANCHORS`.
 
 The first run after a cache format change is cold. Check the restored-source count,
 Cargo build durations, and cache sizes on subsequent runs before claiming a speedup.
