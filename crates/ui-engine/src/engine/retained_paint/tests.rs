@@ -600,7 +600,8 @@ fn an_image_that_loads_during_a_paint_is_painted_by_the_next_frame() {
         workers: true,
     });
     let mut png = Vec::new();
-    image::RgbaImage::from_pixel(crate::pages::WHOLE_ART_PAGE + 1, 1, image::Rgba([255; 4]))
+    let wide = render_model::UI_SERVER_IMAGE_SIDE + 1;
+    image::RgbaImage::from_pixel(wide, 1, image::Rgba([255; 4]))
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .unwrap();
     for now in [0.0, 1.5, 2.0] {
