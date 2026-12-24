@@ -122,10 +122,10 @@ Every push to `main` runs the full checks on Linux, so a failure names its merge
 three-platform matrix runs on `main` every six hours and can be requested
 with `gh workflow run ci.yml --ref <branch>`. It builds the Windows tests once and runs them in
 parallel shards from a nextest archive. `ci-cache.yml` checks
-hourly for commits on `main` whose Linux caches aren't saved yet, saves them right after the
-build, then tests them on Linux. It requests the full matrix only when inputs to the Windows and
-macOS caches changed since the last full run, even a failed one. Fix failing scheduled checks
-promptly.
+hourly for commits on `main` whose Linux caches aren't saved yet, then builds and saves only what
+the caches keep: the libraries tests link, not the test binaries. It requests the full matrix only
+when inputs to the Windows and macOS caches changed since the last full run, even a failed one. Fix
+failing scheduled checks promptly.
 
 ### Build caches
 

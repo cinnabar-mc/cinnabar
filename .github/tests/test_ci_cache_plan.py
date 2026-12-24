@@ -127,8 +127,8 @@ class PlanTests(unittest.TestCase):
         self.commit("Cargo.lock")
         self.assertEqual(self.decide("workflow_dispatch", "refs/heads/feature"), {"run": "true", "full": "false"})
 
-    def test_saved_commit_is_not_warmed_again_after_red_tests(self):
-        self.warm_jobs = {1: steps(**{"Test Rust workspace": "failure"})}
+    def test_saved_commit_is_not_warmed_again_after_another_step_fails(self):
+        self.warm_jobs = {1: steps(**{"Post Restore Rust build cache": "failure"})}
         self.assertEqual(self.decide(), {"run": "false", "full": "false"})
 
     def test_unsaved_commit_is_warmed_again(self):
@@ -153,11 +153,18 @@ class WorkflowTests(unittest.TestCase):
     def test_every_step_the_plan_reads_exists(self):
         self.assertLessEqual(plan.WARM_STEPS, self.steps.keys())
 
-    def test_saves_follow_their_build_and_precede_the_tests(self):
+    def test_saves_follow_their_build(self):
         names = list(self.steps)
-        for build, save in (("Build Rust tests", "Save Rust build cache"), ("Warm Go caches", "Save Go build cache")):
+        for build, save in (("Build the libraries Rust tests link", "Save Rust build cache"),
+                            ("Warm Go caches", "Save Go build cache")):
             self.assertEqual(names.index(save), names.index(build) + 1)
-        self.assertGreater(names.index("Test Rust workspace"), names.index("Save Rust build cache"))
+
+    def test_warming_links_and_runs_no_tests(self):
+        """The cache drops linked test binaries, and ci.yml already tests every push to main."""
+        text = (GITHUB / "workflows/ci-cache.yml").read_text()
+        self.assertNotIn("nextest", text)
+        for command in re.findall(r"cargo test .*(?:\n {10}.*)*", text):
+            self.assertRegex(command, r"--doc [\s\S]*-- --list", command)
 
     def test_failed_save_is_reported(self):
         """The plan reads step conclusions, which `continue-on-error` turns into successes."""
