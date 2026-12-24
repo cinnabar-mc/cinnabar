@@ -3,8 +3,8 @@
 use assets::{
     MATERIAL_FLAG_BIRCH_FOLIAGE, MATERIAL_FLAG_DISABLE_AO, MATERIAL_FLAG_DISABLE_FACE_DIMMING,
     MATERIAL_FLAG_DRY_FOLIAGE, MATERIAL_FLAG_EVERGREEN_FOLIAGE, MATERIAL_FLAG_FOLIAGE_TINT,
-    MATERIAL_FLAG_GRASS_TINT, MATERIAL_FLAG_ISOTROPIC, MATERIAL_FLAG_WATER_TINT, Material,
-    TextureRef,
+    MATERIAL_FLAG_GRASS_TINT, MATERIAL_FLAG_ISOTROPIC, MATERIAL_FLAG_NORMAL_DIMMING,
+    MATERIAL_FLAG_WATER_TINT, Material, TextureRef,
 };
 use pack_compiler::block_geometry::FACE_NAMES;
 use protocol::CustomVisualComponents;
@@ -28,7 +28,7 @@ impl Builder<'_> {
         let mut flags = assets::compiled::block_render_method_flags(chosen.render_method);
         let alpha_flags = flags;
         let tint = tint_flags(chosen.tint_method.as_deref());
-        flags |= uv_flags | tint;
+        flags |= uv_flags | tint | MATERIAL_FLAG_NORMAL_DIMMING;
         // Alpha-masked tint weights the tint by texture alpha on an opaque face.
         if chosen.alpha_masked_tint() && tint != 0 {
             flags |= assets::MATERIAL_FLAG_OVERLAY_MASK;

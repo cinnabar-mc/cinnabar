@@ -123,12 +123,16 @@ pub const MATERIAL_FLAG_ISOTROPIC: u32 = 1 << 16;
 pub const MATERIAL_FLAG_DISABLE_AO: u32 = 1 << 25;
 /// Omits the directional face coefficient while preserving the lightmap.
 pub const MATERIAL_FLAG_DISABLE_FACE_DIMMING: u32 = 1 << 26;
+/// Shades each face by its true normal, and light emitters no differently, as vanilla draws
+/// blocks whose model or material comes from their components.
+pub const MATERIAL_FLAG_NORMAL_DIMMING: u32 = 1 << 22;
 /// Selects the fixed, non-biome colour of ordinary cauldron water.
 pub const MATERIAL_FLAG_CAULDRON_WATER: u32 = 1 << 27;
 /// Packed vertex colour used by ordinary cauldron water, including its translucency.
 pub const CAULDRON_WATER_COLOUR: [u8; 4] = [52, 81, 89, 191];
 /// Unassigned flag bits; valid materials leave them clear.
-pub const MATERIAL_FLAGS_RESERVED: u32 = 0xff << 17 & !crate::redstone_wire::SIGNAL_MASK;
+pub const MATERIAL_FLAGS_RESERVED: u32 =
+    0xff << 17 & !crate::redstone_wire::SIGNAL_MASK & !MATERIAL_FLAG_NORMAL_DIMMING;
 /// Pack-authored leaf metadata carried in the flags word.
 pub const MATERIAL_LEAF_METADATA_MASK: u32 = MATERIAL_FLAG_ISOTROPIC;
 /// The AO exponent of a material that names none, as vanilla terrain draws.
@@ -192,6 +196,7 @@ pub const MATERIAL_FLAGS_MASK: u32 = MATERIAL_FLAG_UV_MASK
     | MATERIAL_LEAF_METADATA_MASK
     | MATERIAL_FLAG_DISABLE_AO
     | MATERIAL_FLAG_DISABLE_FACE_DIMMING
+    | MATERIAL_FLAG_NORMAL_DIMMING
     | MATERIAL_FLAG_CAULDRON_WATER
     | crate::stem::MATERIAL_FLAG
     | crate::stem::GROWTH_MASK

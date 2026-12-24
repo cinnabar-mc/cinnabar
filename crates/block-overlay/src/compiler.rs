@@ -890,15 +890,16 @@ fn quantize(
         }
     }
     if quad.rotated {
+        let sided = if two_sided {
+            MODEL_QUAD_FLAG_TWO_SIDED
+        } else {
+            0
+        };
         return Some(ModelQuad {
             positions,
             uvs,
             material,
-            flags: if two_sided {
-                MODEL_QUAD_FLAG_TWO_SIDED
-            } else {
-                0
-            },
+            flags: nearest_face(&positions).map_or(0, |face| MODEL_FACE_FLAGS[face]) | sided,
         });
     }
     let face = rotate_face(
@@ -939,6 +940,29 @@ fn quantize(
         material,
         flags,
     })
+}
+
+/// The block face a turned quad looks towards most, which its light is sampled across.
+fn nearest_face(positions: &[[i16; 3]; 4]) -> Option<usize> {
+    let edge = |corner: usize| -> [i64; 3] {
+        std::array::from_fn(|axis| {
+            i64::from(positions[corner][axis]) - i64::from(positions[0][axis])
+        })
+    };
+    let (a, b) = (edge(1), edge(3));
+    let normal = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    let towards = |face: usize| -> i64 {
+        (0..3)
+            .map(|axis| normal[axis] * i64::from(FACE_NORMALS[face][axis]))
+            .sum()
+    };
+    (0..FACE_NORMALS.len())
+        .max_by_key(|&face| towards(face))
+        .filter(|&face| towards(face) > 0)
 }
 
 /// Model quad face codes (`1..=6` = down/up/west/east/north/south) by face index.
