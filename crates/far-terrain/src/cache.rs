@@ -542,14 +542,10 @@ impl FarTerrainCache {
             if namespace.is_some() && namespace == self.namespace {
                 self.store.admit_versioned(pos, column.clone());
             }
-            match namespace {
-                Some(namespace) => self.queue_write(namespace, pos, column, now),
-                None if self.disk.is_some() => {
-                    if !retain_unresolved(&mut unresolved, pos, column) {
-                        self.refused.record(world, pos, version, false);
-                    }
-                }
-                None => {}
+            if let Some(namespace) = namespace {
+                self.queue_write(namespace, pos, column, now);
+            } else if self.disk.is_some() && !retain_unresolved(&mut unresolved, pos, column) {
+                self.refused.record(world, pos, version, false);
             }
         }
         if let Some(disk) = &self.disk
