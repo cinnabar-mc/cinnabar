@@ -379,6 +379,20 @@ impl Emitter {
         }
     }
 
+    /// Whether the emitter still needs its actor's transform: to emit, or to place particles that
+    /// live in the actor's space.
+    pub(super) fn follows_actor(&self) -> bool {
+        !self.done || (self.def.emitter.local_position && !self.particles.is_empty())
+    }
+
+    /// Stops emission because the actor is gone, and ends the particles that lived in its space.
+    pub(super) fn lose_actor(&mut self) {
+        self.done = true;
+        if self.def.emitter.local_position {
+            self.particles.clear();
+        }
+    }
+
     pub fn world_position(&self, index: usize) -> [f32; 3] {
         let p = self.particles[index].pos;
         if self.def.emitter.local_position {
