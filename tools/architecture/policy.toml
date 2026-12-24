@@ -1707,26 +1707,6 @@ literal = "rotation"
 reason = "JSON-UI renderer property key, not an actor identity."
 
 [[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "helmet"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "chestplate"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "leggings"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "boots"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
 path = "crates/experience-runtime/src/callback.rs"
 literal = "minecraft:air"
 reason = "Experience protocol sentinel for an empty block or inventory cell."
