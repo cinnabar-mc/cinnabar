@@ -56,7 +56,7 @@ pub(super) fn personal_app(count: u16) -> (App, Entity) {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(
             Update,
             (drive_chat_keyboard_input, drive_inventory_ui_actions).chain(),

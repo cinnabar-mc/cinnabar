@@ -283,7 +283,7 @@ fn an_open_mod_panel_holds_the_inventory_input() {
         return;
     };
     let mut world = World::new();
-    world.insert_resource(UiPresentationResource(presentation));
+    world.insert_resource(UiPresentationResource(Box::new(presentation)));
     assert!(!presentation_holds_input(&world));
     let panel = mod_ui::test_support::sample_panel();
     let mut view = world.resource_mut::<UiPresentationResource>();
@@ -356,7 +356,7 @@ fn a_focused_overlay_edit_box_gives_way_to_slot_clicks() {
     assert!(presentation.mod_ui().mod_text_focused());
 
     let mut world = World::new();
-    world.insert_resource(UiPresentationResource(presentation));
+    world.insert_resource(UiPresentationResource(Box::new(presentation)));
     assert!(inventory_takes_pointer(&world, &player, &ui));
     assert!(!escape_reaches_inventory(&world, &player, &ui));
     let point = world
