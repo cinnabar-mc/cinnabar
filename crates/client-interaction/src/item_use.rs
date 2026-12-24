@@ -167,7 +167,10 @@ impl ItemUseRuntime {
                 LocalItemUse::Idle
             }
             Some(
-                AirUse::Swing | AirUse::Throw { .. } | AirUse::GlideRocket | AirUse::ServerRepeat,
+                AirUse::Swing
+                | AirUse::Throw { .. }
+                | AirUse::GlideRocket
+                | AirUse::ServerRepeat { .. },
             )
             | None => LocalItemUse::Unpredicted,
         }

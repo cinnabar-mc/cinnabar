@@ -71,6 +71,13 @@ pub fn is_boat_item(identifier: &str) -> bool {
         .is_some_and(|name| name.ends_with("_boat") || name.ends_with("_raft"))
 }
 
+/// Matches vanilla's plain and dyed bundles.
+pub fn is_bundle_item(identifier: &str) -> bool {
+    identifier
+        .strip_prefix("minecraft:")
+        .is_some_and(|name| name == "bundle" || name.ends_with("_bundle"))
+}
+
 /// Canonical banner identity used by stack-aware loom admission.
 pub const BANNER_IDENTIFIER: &str = "minecraft:banner";
 

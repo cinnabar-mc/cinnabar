@@ -44,16 +44,25 @@ pub(super) fn registered_air_use(
     crate::item_use::selection::air_use_for_stack(&stack, &world, None)
 }
 
-/// Asserts that holding Use sends an unpredicted click-air on the press and on every re-arm.
+/// Asserts that holding Use sends an unpredicted click-air on the press and on every re-arm,
+/// even while the item's declared cooldown runs.
 fn assert_repeats_while_held(identifier: &str, components: protocol::ItemComponents) {
     const ITEM: i32 = 15_000;
+    let cooldown_ticks = components.use_cooldown.as_ref().map(|clock| clock.ticks);
     let air_use = registered_air_use(ITEM, identifier, components);
-    assert_eq!(air_use, Some(AirUse::ServerRepeat));
+    let Some(AirUse::ServerRepeat { cooldown }) = air_use else {
+        panic!("{identifier} resolved to {air_use:?}");
+    };
+    assert_eq!(cooldown.map(|clock| clock.ticks), cooldown_ticks);
+    assert_eq!(air_use.and_then(AirUse::cooldown), cooldown);
     let item = |tick, held| UseFrame {
         air_use,
         ..item_frame(tick, held, selection(0, ITEM), identifier)
     };
     let mut runtime = ItemUseRuntime::default();
+    if let Some(cooldown) = cooldown {
+        runtime.start_cooldown(cooldown, 100);
+    }
     runtime.observe_press(true);
     // The 200 ms re-arm lets a held use through on every fifth tick.
     for tick in 100..=110 {
@@ -88,4 +97,18 @@ fn a_held_bundle_repeats_click_air() {
 #[test]
 fn a_held_goat_horn_repeats_click_air() {
     assert_repeats_while_held(assets::facts::GOAT_HORN_IDENTIFIER, Default::default());
+}
+
+/// A running cooldown blocks only local predictions, so a held use must keep reaching the server.
+#[test]
+fn a_held_server_repeat_on_cooldown_still_sends_click_air() {
+    let throwable = protocol::ItemComponents {
+        throwable: true,
+        use_cooldown: Some(protocol::ItemUseCooldown {
+            category: "fixture:shared".into(),
+            ticks: 40,
+        }),
+        ..Default::default()
+    };
+    assert_repeats_while_held(assets::facts::ARROW_IDENTIFIER, throwable);
 }

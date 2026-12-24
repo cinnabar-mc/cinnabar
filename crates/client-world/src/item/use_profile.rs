@@ -121,15 +121,16 @@ impl ItemStateStore {
     /// Whether a held use of this item repeats on the server: a throw, a bundle, or a native use
     /// without an admitted profile. Armor comes first, because a repeat would swap it back off.
     fn repeats_on_server(&self, entry: &CanonicalItemRegistryRecord) -> bool {
-        use assets::facts::{ENDER_EYE_IDENTIFIER, GOAT_HORN_IDENTIFIER};
+        use assets::facts::{ENDER_EYE_IDENTIFIER, GOAT_HORN_IDENTIFIER, is_bundle_item};
         self.facts.armour_row(entry.network_id).is_none()
             && (matches!(
                 &*entry.identifier,
                 ENDER_EYE_IDENTIFIER | GOAT_HORN_IDENTIFIER
-            ) || entry
-                .components
-                .as_deref()
-                .is_some_and(|components| components.throwable || components.storage_container))
+            ) || (entry.unmodified_native && is_bundle_item(&entry.identifier))
+                || entry
+                    .components
+                    .as_deref()
+                    .is_some_and(|components| components.throwable || components.storage_container))
     }
 
     /// Returns a retail item identity admitted without a component payload override.
@@ -938,6 +939,23 @@ mod tests {
             let profile = store.item_use_profile(network_id);
             assert_eq!(profile.kind, None, "{network_id}");
             assert_eq!(profile.server_repeat, server_repeat, "{network_id}");
+        }
+    }
+
+    /// The built-in registry declares no components, so only identity admits its bundles.
+    #[test]
+    fn native_bundles_repeat_without_components() {
+        let store = ItemStateStore::diagnostic();
+        let registry = protocol::vanilla_item_registry();
+        let bundles: Vec<_> = registry
+            .iter()
+            .filter(|entry| entry.identifier.ends_with("bundle"))
+            .collect();
+        assert_eq!(bundles.len(), 17, "one plain and sixteen dyed bundles");
+        for entry in bundles {
+            assert!(entry.components.is_none(), "{}", entry.identifier);
+            let profile = store.item_use_profile(entry.network_id);
+            assert!(profile.server_repeat, "{}", entry.identifier);
         }
     }
 
