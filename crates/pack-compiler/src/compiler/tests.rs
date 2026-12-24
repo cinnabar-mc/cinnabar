@@ -42,6 +42,8 @@ mod coral;
 mod crop_families;
 #[path = "tests/crops.rs"]
 mod crops;
+#[path = "tests/crossed_plants.rs"]
+mod crossed_plants;
 #[path = "tests/crystal_texture.rs"]
 mod crystal_texture;
 #[path = "tests/dragon_egg.rs"]
