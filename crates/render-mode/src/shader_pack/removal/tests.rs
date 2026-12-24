@@ -1,5 +1,5 @@
 use super::*;
-use crate::render_mode::shader_pack::ShaderPackDirs;
+use crate::shader_pack::ShaderPackDirs;
 use launcher::menu::MenuAction;
 
 /// Runs the production removal worker against an isolated imported library.
@@ -79,8 +79,7 @@ fn removing_the_selected_copy_switches_off_and_forgets_its_saved_selection() {
         .video;
     assert_eq!(video.render_mode, ui::RenderMode::Vanilla);
     assert!(video.shader_pack.is_none());
-    let saved =
-        crate::render_mode::load_graphics_settings(&root.path().join("graphics.json")).unwrap();
+    let saved = crate::load_graphics_settings(&root.path().join("graphics.json")).unwrap();
     assert_eq!(saved.mode, ui::RenderMode::Vanilla);
     assert!(saved.shader_pack.is_none());
     assert_eq!(
@@ -328,7 +327,7 @@ fn failed_deletion_restores_controls_and_keeps_the_library_entry() {
         .video;
     assert_eq!(video.render_mode, ui::RenderMode::ShaderPack);
     assert_eq!(video.shader_pack.as_deref(), Some("Dusk"));
-    let saved = crate::render_mode::load_graphics_settings(&saved_path).unwrap();
+    let saved = crate::load_graphics_settings(&saved_path).unwrap();
     assert_eq!(saved.mode, ui::RenderMode::ShaderPack);
     assert_eq!(saved.shader_pack.as_deref(), Some("Dusk"));
     assert_eq!(

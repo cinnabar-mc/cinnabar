@@ -35,7 +35,7 @@ fn a_key_reload_reports_once_its_own_load_settles() {
 /// reloads a selected pack without re-listing the folder on the frame.
 #[test]
 fn the_reload_key_only_reloads_a_selected_pack() {
-    use crate::render_mode::{
+    use crate::{
         GraphicsSettings, RuntimeSettings, set_graphics_settings,
         shader_pack::{ShaderPackDirs, sync_shader_pack_request},
     };
@@ -114,7 +114,7 @@ fn the_reload_key_only_reloads_a_selected_pack() {
 
 #[test]
 fn a_reload_relists_packs_and_loads_the_selected_pack_again_under_a_new_revision() {
-    use crate::render_mode::{
+    use crate::{
         GraphicsSettings, RuntimeSettings, set_graphics_settings,
         shader_pack::{ShaderPackDirs, sync_shader_pack_request},
     };

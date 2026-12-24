@@ -28,7 +28,7 @@ pub(super) fn work_pending(world: &World) -> bool {
 }
 
 /// Orders removal after menu choices and before the renderer sees its new request.
-pub(in crate::render_mode) fn configure(app: &mut App) {
+pub(crate) fn configure(app: &mut App) {
     app.init_resource::<RemovalWorker>().add_systems(
         Update,
         (start_removal, finish_removal)

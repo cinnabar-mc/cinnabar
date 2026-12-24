@@ -26,8 +26,9 @@ enum Loading {
     Complete(AuthoredMaps),
 }
 
+/// The optional authored Enhanced maps and the carrier they are decoded for.
 #[derive(Resource)]
-pub(crate) struct AuthoredTextureLoading {
+pub struct AuthoredTextureLoading {
     base: Arc<RuntimeAssets>,
     keys: Option<MaterialKeys>,
     loading: Loading,
@@ -61,7 +62,7 @@ impl CombinedMaps {
 
 impl AuthoredTextureLoading {
     /// Retains the carrier and its keys without starting optional pack work.
-    pub(crate) fn new(base: Arc<RuntimeAssets>, keys: Option<MaterialKeys>) -> Self {
+    pub fn new(base: Arc<RuntimeAssets>, keys: Option<MaterialKeys>) -> Self {
         Self {
             base,
             keys,
@@ -466,7 +467,7 @@ mod tests {
     fn disabled_enhanced_never_loads_or_attaches_authored_maps() {
         let base = Arc::new(RuntimeAssets::diagnostic());
         let mut settings = RuntimeSettings::default();
-        crate::render_mode::set_render_mode(&mut settings, RenderMode::Enhanced);
+        crate::set_render_mode(&mut settings, RenderMode::Enhanced);
         let mut app = App::new();
         app.insert_resource(settings)
             .insert_resource(AuthoredTextureLoading::new(

@@ -22,7 +22,7 @@ const RELOADED: &str = "Shaders Reloaded!";
 /// The reload whose outcome the player asked for with the reload key, reported in chat as
 /// Iris does; reloads asked for by menus report through their own screens.
 #[derive(Resource, Default)]
-pub(in crate::render_mode) struct ShaderPackReloadReport {
+pub(crate) struct ShaderPackReloadReport {
     /// The revision being reported once its load settles.
     pending: Option<u64>,
 }
@@ -36,7 +36,7 @@ pub(super) fn work_pending(world: &World) -> bool {
 
 /// The gameplay input the reload key needs; absent resources mean no world to reload in.
 #[derive(bevy::ecs::system::SystemParam)]
-pub(in crate::render_mode) struct ReloadKey<'w> {
+pub(crate) struct ReloadKey<'w> {
     keys: Res<'w, ButtonInput<KeyCode>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     player: Option<Res<'w, PlayerRuntime>>,
@@ -69,7 +69,7 @@ impl ReloadKey<'_> {
 /// Reloads the selected pack when the Reload Shaders key is pressed in game. Without a
 /// selected pack the key does nothing. The pack is re-read on the loader's worker, so the
 /// frame never lists the pack folder.
-pub(in crate::render_mode) fn reload_on_key(
+pub(crate) fn reload_on_key(
     key: ReloadKey,
     menu: Option<Res<MenuRuntime>>,
     request: Res<ShaderPackRequest>,
@@ -87,7 +87,7 @@ pub(in crate::render_mode) fn reload_on_key(
 
 /// Applies a [`MenuRuntime::request_shader_pack_reload`]: re-lists the pack folder and bumps
 /// the revision the next [`ShaderPackRequest`] carries.
-pub(in crate::render_mode) fn apply_reload(
+pub(crate) fn apply_reload(
     mut config: ResMut<RenderModeConfig>,
     menu: Option<ResMut<MenuRuntime>>,
 ) {
@@ -102,7 +102,7 @@ pub(in crate::render_mode) fn apply_reload(
 }
 
 /// Reports a key reload in chat once its load settles.
-pub(in crate::render_mode) fn report_reload(
+pub(crate) fn report_reload(
     mut report: ResMut<ShaderPackReloadReport>,
     request: Res<ShaderPackRequest>,
     settled: Option<Res<ShaderPackSettledRevision>>,
