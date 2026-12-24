@@ -169,7 +169,10 @@ pub fn block_render_method_for(
     let exact = method.two_sided() == two_sided
         && raster.cull != CullMode::Front
         && raster.blend.is_none_or(|blend| blend == BlendState::ALPHA)
-        && raster.depth.compare == Some(CompareFunction::LessEqual)
+        && matches!(
+            raster.depth.compare,
+            Some(CompareFunction::Less | CompareFunction::LessEqual)
+        )
         && (raster.depth.write || method.blends())
         && raster.stencil.is_none()
         && raster.write_color

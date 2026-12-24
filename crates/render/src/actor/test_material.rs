@@ -76,6 +76,7 @@ impl TestMaterial {
             disable_overlay: self.disable_overlay,
             depth_always: self.depth_always,
             depth_equal: self.depth_equal,
+            depth_less_equal: false,
             disable_alpha_write: self.disable_alpha_write,
             disable_color_write: self.disable_color_write,
             masked_multitexture: false,

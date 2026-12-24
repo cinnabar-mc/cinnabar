@@ -28,7 +28,10 @@ pub(crate) fn raster_supported(raster: &render_api::render_state::RenderState) -
     use render_api::render_state::{BlendFactor, BlendState, CompareFunction, CullMode};
     let raster = crate::actor::material::lowered(*raster);
     raster.cull != CullMode::Front
-        && raster.depth.compare == Some(CompareFunction::LessEqual)
+        && matches!(
+            raster.depth.compare,
+            Some(CompareFunction::Less | CompareFunction::LessEqual)
+        )
         && raster.depth.write
         && [
             None,
