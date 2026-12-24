@@ -1,4 +1,4 @@
-use crate::*;
+use super::*;
 use assets::{
     CompiledMolangExpression, EntityAnimationController, EntityAssetKind, EntityAssetSource,
     EntityAssetSymbol, EntityControllerState, EntityControllerTransition,
