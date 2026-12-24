@@ -2,8 +2,9 @@
 use super::{UiRuntime, presentation::UiPresentationRuntime};
 
 impl UiRuntime {
-    /// Effects with no visible name in the current language tables and the fonts `presentation`
-    /// draws, and no visible icon in the session's packs, by ID.
+    /// Effects with no visible name in the current language tables and no visible icon in the
+    /// session's packs, by ID. A name shows if the default font `presentation` has installed, or
+    /// any named font of the server's packs, draws part of it.
     pub fn invisible_effects<'a>(
         &'a self,
         presentation: &'a UiPresentationRuntime,
