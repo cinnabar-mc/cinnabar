@@ -2,13 +2,28 @@ use super::*;
 
 /// Returns the active main-hand counter in ticks, including attachable use state.
 pub(super) fn remaining_ticks(evaluator: &QueryInputs<'_>) -> f32 {
-    let duration = evaluator
+    let duration = max_ticks(evaluator);
+    elapsed_ticks(evaluator).map_or(0, |elapsed| duration.saturating_sub(elapsed)) as f32
+}
+
+fn max_ticks(evaluator: &QueryInputs<'_>) -> u32 {
+    evaluator
         .context
         .attachable
         .map_or(evaluator.context.main_hand_max_use_ticks, |attachable| {
             attachable.max_use_ticks
-        });
-    elapsed_ticks(evaluator).map_or(0, |elapsed| duration.saturating_sub(elapsed)) as f32
+        })
+}
+
+/// Seconds the main-hand item can be used for.
+pub(super) fn max_seconds(evaluator: &QueryInputs<'_>) -> f32 {
+    max_ticks(evaluator) as f32 * ACTOR_TICK_DURATION.as_secs_f32()
+}
+
+/// Seconds the main-hand item has been in use, or zero while it is not.
+pub(super) fn elapsed_seconds(evaluator: &QueryInputs<'_>) -> f32 {
+    elapsed_ticks(evaluator).map_or(0, |elapsed| elapsed.min(max_ticks(evaluator))) as f32
+        * ACTOR_TICK_DURATION.as_secs_f32()
 }
 
 /// Reads the caller-owned use clock and distinguishes inactive use from its first tick.

@@ -115,7 +115,7 @@ pub use pose::MODEL_PART_ORIGIN_Y;
 use pose::compose_pose;
 pub use render::{ControllerActivity, RenderTextureLayer, RenderVisibility};
 pub use skin_layers::SkinRenderLayer;
-pub use tick::{ActorTickContext, StackVariant, WornArmor};
+pub use tick::{ActorTickContext, SlotItems, StackVariant, WornArmor};
 use tick::{advance_motion, evaluate_state};
 pub use view::{ActorAnimationView, actor_culling_bounds};
 

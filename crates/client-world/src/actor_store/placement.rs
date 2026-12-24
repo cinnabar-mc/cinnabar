@@ -435,6 +435,11 @@ impl ActorStore {
         self.view.combat_visuals = visuals;
     }
 
+    /// Records the level's day time for clock-driven animation queries.
+    pub(crate) fn set_world_time(&mut self, ticks: Option<i64>) {
+        self.view.world_time = ticks;
+    }
+
     /// Records the view's world position for camera-relative animation queries.
     pub(crate) fn set_camera_position(&mut self, position: [f32; 3]) {
         if position.iter().all(|value| value.is_finite())

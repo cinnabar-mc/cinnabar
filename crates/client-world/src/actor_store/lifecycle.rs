@@ -168,6 +168,8 @@ impl ActorStore {
             hands: LocalHands {
                 local_hands: [None, None],
                 local_equipment_count: 0,
+                local_slot_ids: Default::default(),
+                local_slot_items: Default::default(),
                 local_held_network_ids: [0; 2],
                 local_main_metadata: 0,
                 local_held_variants: Default::default(),
@@ -181,6 +183,7 @@ impl ActorStore {
                 view_revision: tracked_actors::ViewStamp(tracked_actors::next_revision()),
                 camera_rotation: [0.0; 2],
                 camera_position: [0.0; 3],
+                world_time: None,
                 animation_view: None,
                 combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
             },
@@ -301,6 +304,8 @@ impl ActorStore {
         self.local_feed.local_view_dirty |=
             self.hands.local_equipment_count != feed.equipment_count;
         self.hands.local_equipment_count = feed.equipment_count;
+        self.local_feed.local_view_dirty |= self.hands.local_slot_ids != feed.slot_network_ids;
+        self.hands.local_slot_ids = feed.slot_network_ids;
         self.hands.local_held_network_ids = feed.held_network_ids;
         self.hands.local_main_metadata = feed.main_hand_metadata;
         self.hands.local_held_variants = feed.held_variants;

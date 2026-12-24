@@ -165,6 +165,7 @@ pub const HAND_FOV_DEGREES: f32 = 70.0;
 #[derive(SystemParam)]
 pub struct ActorFramePublication<'w, 's> {
     time: Res<'w, Time<Real>>,
+    world_clock: Option<Res<'w, crate::environment::WorldClock>>,
     actor_style: Option<Res<'w, ActorPresentationStyle>>,
     state: ResMut<'w, ActorFrameState>,
     /// Paces remote pose samples; counts rendered frames, not time.

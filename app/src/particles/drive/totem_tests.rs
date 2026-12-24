@@ -178,6 +178,7 @@ fn totem_emission_follows_the_actor_without_moving_already_born_particles() {
         main_hand: None,
         off_hand: None,
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         held_variants: Default::default(),
         main_hand_metadata: 0,

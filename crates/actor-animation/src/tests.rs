@@ -494,6 +494,47 @@ fn item_and_vehicle_queries_read_equipment_and_links_with_vanilla_argument_forms
         1.0
     );
     assert_eq!(any(&[text("slot.weapon.mainhand"), text("crossbow")]), 0.0);
+    let mut many = vec![text("slot.weapon.mainhand"), MolangValue::Number(0.0)];
+    many.extend((0..77).map(|index| text(&format!("pack:item_{index}"))));
+    assert_eq!(any(&many), 0.0);
+    many.push(text("minecraft:crossbow"));
+    assert_eq!(any(&many), 1.0);
+    let worn = |item: &str| crate::WornArmor {
+        item: item.into(),
+        fact: Default::default(),
+        dye_rgb: None,
+    };
+    let mut slots = crate::SlotItems::default();
+    slots.armor[0] = Some("pack:goggles".into());
+    slots.hotbar[8] = Some("pack:scope".into());
+    slots.inventory[2] = Some("pack:ammo".into());
+    let remote = ActorTickContext {
+        armor: [None, Some(worn("pack:vest")), None, None, None],
+        ..ActorTickContext::default()
+    };
+    let local = ActorTickContext {
+        slot_items: Some(slots.into()),
+        ..remote.clone()
+    };
+    for (slot, index, item, by_local, by_remote) in [
+        ("slot.armor.head", 0.0, "pack:goggles", 1.0, 0.0),
+        ("slot.armor.chest", 0.0, "pack:vest", 0.0, 1.0),
+        ("slot.hotbar", 8.0, "pack:scope", 1.0, 0.0),
+        ("slot.hotbar", 0.0, "pack:scope", 0.0, 0.0),
+        ("slot.hotbar", -1.0, "pack:scope", 0.0, 0.0),
+        ("slot.hotbar", 9.0, "pack:scope", 0.0, 0.0),
+        ("slot.inventory", 2.0, "pack:ammo", 1.0, 0.0),
+    ] {
+        for (context, expected) in [(&local, by_local), (&remote, by_remote)] {
+            let arguments = [text(slot), MolangValue::Number(index), text(item)];
+            let query = "query.is_item_name_any";
+            assert_eq!(
+                read_with(&actor, &input, context, 0, query, &arguments).number(),
+                expected,
+                "{slot} {index}"
+            );
+        }
+    }
     let riding = |name: &str| {
         read(
             "query.is_riding_any_entity_of_type",

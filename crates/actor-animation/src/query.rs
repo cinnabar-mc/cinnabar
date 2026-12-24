@@ -7,6 +7,7 @@ use {
 };
 
 mod item_use;
+mod level;
 pub(super) use item_use::main_hand_elapsed_ticks;
 pub(super) mod potion;
 pub(super) mod tint;
@@ -22,6 +23,8 @@ mod player_tests;
 
 #[cfg(test)]
 mod fish_tests;
+#[cfg(test)]
+mod level_tests;
 #[cfg(test)]
 mod manifest_tests;
 #[cfg(test)]
@@ -78,22 +81,13 @@ pub(super) fn query(
         Q::GetEquippedItemName => {
             text(hand_item(evaluator.context, arguments.first()).map(item_name))
         }
-        Q::GetName => text(
-            match evaluator
-                .actor
-                .metadata()
-                .get(&ActorDataKey::Name.wire_value())
-            {
-                Some(ActorMetadataValue::String(name)) => Some(name.as_ref()),
-                _ => None,
-            },
+        Q::GetName => text(Some(display_name(evaluator.actor))),
+        Q::OwnerIdentifier => text(
+            evaluator
+                .context
+                .attachable
+                .map(|_| actor_identifier(evaluator.actor)),
         ),
-        Q::OwnerIdentifier => text(evaluator.context.attachable.map(
-            |_| match evaluator.actor.kind() {
-                ActorKind::Player { .. } => assets::facts::VanillaEntity::Player.identifier(),
-                ActorKind::Entity { identifier } => identifier.as_ref(),
-            },
-        )),
         // Native query requires a string argument; unknown names pass through.
         Q::ItemSlotToBoneName => text(evaluator.context.attachable.and_then(|_| {
             let Some(MolangValue::String(slot)) = arguments.first() else {
@@ -123,6 +117,28 @@ pub(super) fn query(
         Q::GetDefaultBonePivot => MolangValue::Number(default_bone_pivot(evaluator, arguments)),
         _ => MolangValue::Number(number(evaluator, name, arguments)),
     }
+}
+
+/// The actor's synced name tag, empty when it has none.
+fn display_name(actor: &dyn AnimatedActor) -> &str {
+    match actor.metadata().get(&ActorDataKey::Name.wire_value()) {
+        Some(ActorMetadataValue::String(name)) => name.as_ref(),
+        _ => "",
+    }
+}
+
+fn actor_identifier(actor: &dyn AnimatedActor) -> &str {
+    match actor.kind() {
+        ActorKind::Player { .. } => assets::facts::VanillaEntity::Player.identifier(),
+        ActorKind::Entity { identifier } => identifier.as_ref(),
+    }
+}
+
+fn has_owner(actor: &dyn AnimatedActor) -> bool {
+    matches!(
+        actor.metadata().get(&ActorDataKey::Owner.wire_value()),
+        Some(ActorMetadataValue::Long(owner)) if *owner != -1
+    )
 }
 
 /// The idle `''` every string query without a value shares instead of allocating.
@@ -439,6 +455,20 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
                 .iter()
                 .any(|name| matches!(name, MolangValue::String(name) if name.as_ref() == ridden))
         })),
+        Q::All => truth(level::first_equals(arguments, true)),
+        Q::Any => truth(level::first_equals(arguments, false)),
+        Q::InRange => truth(level::in_range(arguments)),
+        Q::Day => level::day(context.world_time),
+        Q::TimeOfDay => level::time_of_day(context.world_time),
+        Q::MoonPhase => level::moon_phase(context.world_time),
+        Q::MoonBrightness => level::moon_brightness(context.world_time),
+        Q::IsFirstPerson => truth(context.is_local_first_person),
+        Q::MaxHealth => actor.health().map_or(0.0, |health| health.max.trunc()),
+        Q::HasOwner => truth(has_owner(actor)),
+        Q::ItemMaxUseDuration => item_use::max_seconds(evaluator),
+        Q::ItemInUseDuration => item_use::elapsed_seconds(evaluator),
+        Q::IsNameAny => truth(level::is_any_name(display_name(actor), arguments)),
+        Q::IsOwnerIdentifierAny => truth(level::is_any_name(actor_identifier(actor), arguments)),
         Q::HasRider => truth(context.has_rider),
         Q::HasPlayerRider => truth(context.has_player_rider),
         Q::GetAnimationFrame | Q::BaseSwingDuration => 0.0,
@@ -582,19 +612,47 @@ fn item_name(identifier: &str) -> &str {
         .map_or(identifier, |(_, name)| name)
 }
 
+/// The item in a slot, named as the `replaceitem` command names it. Only the hands and armor
+/// ignore the index.
+fn slot_item<'a>(
+    context: &'a ActorTickContext,
+    slot: &str,
+    index: Option<usize>,
+) -> Option<&'a str> {
+    let worn = |slot: usize| match &context.slot_items {
+        Some(items) => items.armor[slot].as_deref(),
+        None => context.armor[slot]
+            .as_ref()
+            .map(|armor| armor.item.as_ref()),
+    };
+    let own = |slots: fn(&crate::SlotItems) -> &[Option<Arc<str>>]| {
+        slots(context.slot_items.as_deref()?)
+            .get(index?)?
+            .as_deref()
+    };
+    match slot {
+        "slot.weapon.mainhand" => context.main_hand.as_deref(),
+        "slot.weapon.offhand" => context.off_hand.as_deref(),
+        "slot.armor.head" => worn(0),
+        "slot.armor.chest" => worn(1),
+        "slot.armor.legs" => worn(2),
+        "slot.armor.feet" => worn(3),
+        "slot.armor.body" => worn(4),
+        "slot.hotbar" => own(|items| &items.hotbar),
+        "slot.inventory" => own(|items| &items.inventory),
+        _ => None,
+    }
+}
+
 fn item_name_matches(context: &ActorTickContext, arguments: &[MolangValue]) -> bool {
     let Some(MolangValue::String(slot)) = arguments.first() else {
         return false;
     };
-    let item = match slot.as_ref() {
-        "slot.weapon.mainhand" => context.main_hand.as_deref(),
-        "slot.weapon.offhand" => context.off_hand.as_deref(),
-        _ => None,
+    let (index, names) = match arguments.get(1) {
+        Some(MolangValue::Number(index)) => (usize::try_from(*index as i32).ok(), &arguments[2..]),
+        _ => (None, &arguments[1..]),
     };
-    let names = match arguments.get(1) {
-        Some(MolangValue::Number(_)) => &arguments[2..],
-        _ => &arguments[1..],
-    };
+    let item = slot_item(context, slot, index);
     item.is_some_and(|item| {
         names
             .iter()

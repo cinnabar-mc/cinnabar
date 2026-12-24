@@ -86,10 +86,14 @@ pub struct ActorTickContext {
     pub camera_rotation: [f32; 2],
     /// World position of the view, for camera-relative queries.
     pub camera_position: [f32; 3],
+    /// The level's day time in ticks, or `None` before the server states one.
+    pub world_time: Option<i64>,
     /// Worn stacks in helmet, chestplate, leggings, boots, body order.
     pub armor: [Option<WornArmor>; 5],
     /// Nonempty worn slots, including stacks whose item identity is not yet resolved.
     pub equipment_count: u8,
+    /// The local player's own slots; other actors only show what they hold and wear.
+    pub slot_items: Option<Arc<SlotItems>>,
     /// The player's skin carries a cape image.
     pub has_cape: bool,
     /// The player's skin model inputs, when it may name its own geometry.
@@ -101,6 +105,15 @@ pub struct ActorTickContext {
     /// The session's wire runtime id for air, which an empty-handed enderman syncs as its
     /// carried block.
     pub air_block_network_id: Option<u32>,
+}
+
+/// Items in the slots only their owner's client knows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlotItems {
+    /// Helmet, chestplate, leggings, boots, body.
+    pub armor: [Option<Arc<str>>; 5],
+    pub hotbar: [Option<Arc<str>>; 9],
+    pub inventory: [Option<Arc<str>>; 27],
 }
 
 /// One worn armor stack as the armor queries read it.

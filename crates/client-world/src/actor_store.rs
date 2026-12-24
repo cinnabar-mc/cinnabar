@@ -533,6 +533,15 @@ pub struct PlayerProfile {
     pub skin: PlayerSkin,
 }
 
+/// Numerical registry identities of the local player's own slots; zero means empty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LocalSlotIds {
+    /// Helmet, chestplate, leggings, boots, body.
+    pub armor: [i32; protocol::ARMOR_SLOTS as usize],
+    pub hotbar: [i32; 9],
+    pub inventory: [i32; 27],
+}
+
 /// Client-authored identity and pose for the local rig. The skin backs a synthetic profile;
 /// a server appearance takes priority unless `prefer_client_skin` explicitly overrides it.
 #[derive(Debug, Clone, PartialEq)]
@@ -568,6 +577,8 @@ pub struct LocalPlayerFeed {
     pub off_hand: Option<std::sync::Arc<str>>,
     /// Occupied local armor-container slots, independent of item admission and hands.
     pub equipment_count: u8,
+    /// What the armor and inventory slots hold, for the queries that name a slot.
+    pub slot_network_ids: LocalSlotIds,
     /// Numerical registry identities for the main hand and off hand; zero means empty.
     pub held_network_ids: [i32; 2],
     /// The main-hand stack's data value.
@@ -648,6 +659,8 @@ struct LocalHands {
     /// Held items of the client-fed local player, which the item store never tracks.
     local_hands: [Option<std::sync::Arc<str>>; 2],
     local_equipment_count: u8,
+    local_slot_ids: LocalSlotIds,
+    local_slot_items: std::sync::Arc<actor_animation::SlotItems>,
     local_held_network_ids: [i32; 2],
     local_main_metadata: u32,
     local_held_variants: [actor_animation::StackVariant; 2],
@@ -713,6 +726,8 @@ struct ActorView {
     camera_rotation: [f32; 2],
     /// View world position, sampled into each animation tick.
     camera_position: [f32; 3],
+    /// The level's day time in ticks, sampled into each animation tick.
+    world_time: Option<i64>,
     /// Rigs outside this view hold their pose instead of animating.
     animation_view: Option<actor_animation::ActorAnimationView>,
     combat_visuals: render_api::CombatVisuals, // The player's selected attack rules.
