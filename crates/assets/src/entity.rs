@@ -95,6 +95,8 @@ pub const MAX_ENTITY_ASSET_SOURCES: usize = 8_192;
 pub const MAX_ENTITY_ASSET_SYMBOLS: usize = 16_384;
 /// Add-ons that draw every weapon from the player name more than a thousand clips and textures.
 pub const MAX_ENTITY_DEPENDENCIES: usize = 8_192;
+/// Most transitions one controller follows in a tick.
+pub const MAX_CONTROLLER_TRANSITIONS_PER_TICK: usize = 8;
 pub const MAX_ENTITY_ASSET_PATH_BYTES: usize = 512;
 pub const MAX_ENTITY_IDENTIFIER_BYTES: usize = 512;
 pub const MAX_ENTITY_SOURCE_BYTES: usize = 8 * 1024 * 1024;

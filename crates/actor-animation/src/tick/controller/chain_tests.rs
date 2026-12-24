@@ -1,8 +1,9 @@
 use super::*;
 use assets::{
     CompiledMolangExpression, EntityAnimationController, EntityAssetKind, EntityAssetSource,
-    EntityAssetSymbol, EntityControllerState, EntityControllerTransition,
-    EntityRigControllerBinding, MolangOp, MolangSymbol, MolangSymbolKind,
+    EntityAssetSymbol, EntityControllerAnimation, EntityControllerState,
+    EntityControllerTransition, EntityRigControllerBinding, MolangOp, MolangSymbol,
+    MolangSymbolKind,
 };
 
 /// Controllers that cycle between two states whose transitions always hold.
@@ -138,10 +139,33 @@ fn fixture() -> assets::CompiledEntityAssets {
     compiled
 }
 
-#[test]
-fn cycling_controllers_run_their_scripts_once_a_tick_without_holding_back_others() {
+/// Has the first two controllers play the third instead of moving, and leaves the third unbound.
+fn share_a_cycling_controller(compiled: &mut assets::CompiledEntityAssets) {
+    let mut bindings = compiled.rig_controllers.to_vec();
+    bindings.remove(2);
+    compiled.rig_controllers = bindings.into();
+    compiled.rig_geometries[0].controller_count -= 1;
+    compiled.controller_animations = [0, 1]
+        .map(|_| EntityControllerAnimation {
+            target: EntityControllerAnimationTarget::Controller(2),
+            weight: None,
+        })
+        .into();
+    compiled.controller_transitions = compiled.controller_transitions[4..].into();
+    for (index, state) in compiled.controller_states.iter_mut().enumerate() {
+        state.first_animation = (index as u32).div_ceil(2).min(2);
+        state.first_transition = state.first_transition.saturating_sub(4);
+        if index < 4 {
+            state.animation_count = u16::from(index % 2 == 0);
+            state.transition_count = 0;
+        }
+    }
+}
+
+/// Advances one rig three ticks, passing its count of cycles and whether the last controller moved.
+fn advance(compiled: assets::CompiledEntityAssets, check: impl Fn(u32, Option<f32>, Option<f32>)) {
     let assets = Arc::new(
-        RuntimeEntityAssets::from_compiled(fixture().with_unresolved_admissions()).unwrap(),
+        RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
     );
     let mut store = ActorAnimationStore::with_assets(Arc::clone(&assets));
     let mut actor = tests::actor_with_metadata(HashMap::new());
@@ -155,8 +179,71 @@ fn cycling_controllers_run_their_scripts_once_a_tick_without_holding_back_others
             ActorTickContext::default()
         });
         let state = &store.rigs[&store.runtime_to_lifetime[&actor.runtime_id]];
+        assert!(state.initialized);
+        assert_eq!(store.stats().actor_budget_exhaustions, 0);
         let value = |name| state.variables.get(store.layout.named_slot(&assets, name));
-        assert_eq!(value("variable.entries"), Some((tick * CYCLING) as f32));
-        assert_eq!(value("variable.moved"), Some(1.0));
+        check(tick, value("variable.entries"), value("variable.moved"));
     }
+}
+
+#[test]
+fn cycling_controllers_run_their_scripts_once_a_tick_without_holding_back_others() {
+    advance(fixture(), |tick, entries, moved| {
+        assert_eq!(entries, Some((tick * CYCLING) as f32));
+        assert_eq!(moved, Some(1.0));
+    });
+}
+
+#[test]
+fn a_cycling_controller_two_others_play_runs_its_script_once_a_tick() {
+    let mut compiled = fixture();
+    share_a_cycling_controller(&mut compiled);
+    advance(compiled, |tick, entries, _| {
+        assert_eq!(entries, Some((tick * (CYCLING - 2)) as f32));
+    });
+}
+
+#[test]
+fn a_rig_reserves_every_costly_transition_a_controller_can_follow_in_one_tick() {
+    const TRANSITIONS: u32 = 5;
+    let mut compiled = fixture();
+    let mut program = vec![MolangOp::Push(test_support::scalar(1.0))];
+    for _ in 0..1_500 {
+        program.extend([MolangOp::Push(test_support::scalar(0.0)), MolangOp::Add]);
+    }
+    let costly = compiled.molang_expressions.len() as u32;
+    let mut expressions = compiled.molang_expressions.into_vec();
+    let mut ops = compiled.molang_ops.into_vec();
+    expressions.push(CompiledMolangExpression {
+        first_op: ops.len() as u32,
+        op_count: program.len() as u16,
+        max_stack: assets::molang_program_stack(&program).unwrap(),
+    });
+    ops.extend(program);
+    compiled.molang_expressions = expressions.into();
+    compiled.molang_ops = ops.into();
+
+    let mut states = compiled.controller_states.into_vec();
+    let mut transitions = compiled.controller_transitions.into_vec();
+    let settled = states.pop().unwrap();
+    let left = states.pop().unwrap();
+    transitions.truncate(left.first_transition as usize);
+    for index in 0..TRANSITIONS {
+        states.push(EntityControllerState {
+            first_transition: transitions.len() as u32,
+            ..left
+        });
+        transitions.push(EntityControllerTransition {
+            target_state: index as u16 + 1,
+            condition: costly,
+        });
+    }
+    states.push(EntityControllerState {
+        first_transition: transitions.len() as u32,
+        ..settled
+    });
+    compiled.controller_states = states.into();
+    compiled.controller_transitions = transitions.into();
+    compiled.controllers[CYCLING as usize].state_count = TRANSITIONS as u16 + 1;
+    advance(compiled, |_, _, moved| assert_eq!(moved, Some(1.0)));
 }

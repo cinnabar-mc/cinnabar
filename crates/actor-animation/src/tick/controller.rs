@@ -309,7 +309,8 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
     }
 
     /// Follows a controller's transitions. Vanilla takes one per frame, so a tick chains several
-    /// and ends once it re-enters a state: controllers that cycle to rerun a script do so once.
+    /// and ends once it re-enters a state: controllers that cycle to rerun a script do so once,
+    /// however many references reach them.
     fn advance_tick(&mut self, slot: usize) -> Result<usize, EvalError> {
         let assets = self.evaluator.assets;
         let runtime = self.controllers[slot];
@@ -318,8 +319,10 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
             .get(runtime.controller)
             .ok_or(EvalError::Invalid)?;
         let (mut current, mut entered_tick) = (runtime.state, runtime.entered_tick);
-        let mut chain = [current; MAX_CONTROLLER_TRANSITIONS_PER_TICK];
-        let mut taken = 0;
+        let mut chain = self.controllers.chain(slot);
+        if chain.ended {
+            return Ok(controller.first_state as usize + current as usize);
+        }
         loop {
             if current >= controller.state_count {
                 return Err(EvalError::Invalid);
@@ -362,6 +365,7 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
             let Some(target) = target else {
                 self.controllers[slot].state = current;
                 self.controllers[slot].entered_tick = entered_tick;
+                self.controllers.keep(chain);
                 return Ok(state_index);
             };
             if target >= controller.state_count {
@@ -391,6 +395,8 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                 && single_clip(state_index)
                 && single_clip(controller.first_state as usize + target as usize))
             .then_some((current, entered_tick, self.frame_alpha()));
+            chain.follow(current, target);
+            chain.ended |= worn;
             current = target;
             entered_tick = self.evaluator.anim_tick;
             let entered = assets
@@ -404,13 +410,12 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                 };
                 evaluator.run(script as usize, self.variables, 0.0, self.budget)?;
             }
-            taken += 1;
-            if worn || taken == chain.len() || chain[..taken].contains(&current) {
+            if chain.ended {
                 self.controllers[slot].state = current;
                 self.controllers[slot].entered_tick = entered_tick;
+                self.controllers.keep(chain);
                 return Ok(controller.first_state as usize + current as usize);
             }
-            chain[taken] = current;
         }
     }
 }

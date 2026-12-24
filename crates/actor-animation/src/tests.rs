@@ -436,7 +436,13 @@ fn operation_and_work_budgets_are_aggregate() {
     assert_eq!(budget.charge(), Ok(()));
     assert_eq!(budget.charge(), Err(EvalError::WorldBudget));
     assert_eq!(budget.charge_work(), Ok(()));
+    // Work past its own allowance spends the operations left to the actor, then to the world.
+    assert_eq!(budget.charge_work(), Err(EvalError::WorldBudget));
+    *budget.world_left = 2;
+    assert_eq!(budget.charge_work(), Ok(()));
+    assert_eq!((budget.used, *budget.world_left), (2, 1));
     assert_eq!(budget.charge_work(), Err(EvalError::ActorBudget));
+    assert_eq!(budget.charge(), Err(EvalError::ActorBudget));
 }
 
 #[test]
