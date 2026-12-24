@@ -749,6 +749,8 @@ Inventory sessions:
 - Stack merging ignores block runtime IDs. Incomplete: vanilla keeps a few block items, such as
   slabs and leaves, apart by block data, while Cinnabar separates them only by metadata. A
   version-matched retail packet comparison remains open.
+- Creative group heads (named groups of several items with a registered icon) and tab order have no
+  matched retail capture.
 
 Chat and HUD text:
 

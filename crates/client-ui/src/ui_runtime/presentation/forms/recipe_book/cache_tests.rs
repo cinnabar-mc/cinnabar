@@ -147,7 +147,11 @@ fn prewarmed_recipe_rows_follow_saved_tab_before_controller_capture() {
                 groups: Arc::from([CreativeGroup {
                     category: CreativeCategory::Construction,
                     name: "Building blocks".into(),
-                    icon: None,
+                    icon: Some(protocol::NetworkItemStack {
+                        network_id: 1,
+                        count: 1,
+                        ..protocol::NetworkItemStack::empty()
+                    }),
                 }]),
                 items: (1..=2)
                     .map(|id| protocol::CreativeItem {

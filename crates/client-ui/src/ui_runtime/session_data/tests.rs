@@ -63,7 +63,7 @@ fn creative() -> ::protocol::CreativeContentEvent {
         CreativeGroup {
             category: CreativeCategory::Construction,
             name: "itemGroup.name.wool".into(),
-            icon: None,
+            icon: Some(stack(4, 0)),
         },
         CreativeGroup {
             category: CreativeCategory::Nature,

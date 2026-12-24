@@ -47,6 +47,14 @@ pub struct CreativeGroup {
     pub icon: Option<NetworkItemStack>,
 }
 
+impl CreativeGroup {
+    /// Whether the group lacks a name or an icon item, so its items list without a group head.
+    #[must_use]
+    pub fn is_anonymous(&self) -> bool {
+        self.name.is_empty() || self.icon.as_ref().is_none_or(NetworkItemStack::is_empty)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreativeItem {
     pub creative_network_id: u32,
@@ -108,7 +116,7 @@ pub fn normalize_creative_content(
             )
             .ok(),
         };
-        let index = if group.name.is_empty() {
+        let index = if group.is_anonymous() {
             // Anonymous groups delimit catalog order and may intentionally recur.
             groups.push(group);
             groups.len() - 1
@@ -193,6 +201,15 @@ mod tests {
         entry_in_group(id, network_id, 0)
     }
 
+    /// A group whose icon is one item `icon`; network id 0 is the empty item.
+    fn group(category: Category, name: &str, icon: i32) -> CreativeGroupInfo {
+        CreativeGroupInfo {
+            creative_category: category,
+            name: name.into(),
+            group_icon_item: entry(0, icon).item_instance,
+        }
+    }
+
     /// Entries sort by id; empty items and duplicate ids are skipped, not fatal.
     #[test]
     fn creative_catalog_is_sorted_and_lenient_about_odd_entries() {
@@ -254,19 +271,14 @@ mod tests {
 
     #[test]
     fn duplicate_named_groups_share_one_index_and_preserve_anonymous_boundaries() {
-        let group = |category: Category, name: &str| CreativeGroupInfo {
-            creative_category: category,
-            name: name.into(),
-            ..Default::default()
-        };
         let packet = CreativeContent {
             groups: vec![
-                group(Category::Construction, "itemGroup.name.stairs"),
-                group(Category::Construction, "itemGroup.name.fence"),
-                group(Category::Construction, "itemGroup.name.stairs"),
-                group(Category::Nature, "itemGroup.name.stairs"),
-                group(Category::Construction, ""),
-                group(Category::Construction, ""),
+                group(Category::Construction, "itemGroup.name.stairs", 1),
+                group(Category::Construction, "itemGroup.name.fence", 3),
+                group(Category::Construction, "itemGroup.name.stairs", 1),
+                group(Category::Nature, "itemGroup.name.stairs", 4),
+                group(Category::Construction, "", 0),
+                group(Category::Construction, "", 0),
             ],
             entries: vec![
                 entry_in_group(1, 1, 0),
@@ -294,5 +306,53 @@ mod tests {
         assert_eq!(catalog.item(4).unwrap().group, 2);
         assert_eq!(catalog.item(5).unwrap().group, 3);
         assert_eq!(catalog.item(6).unwrap().group, 4);
+    }
+
+    /// An iconless group must not swallow the icon of a later group that shares its name.
+    #[test]
+    fn iconless_groups_stay_separate_from_groups_sharing_their_name() {
+        let packet = CreativeContent {
+            groups: vec![
+                group(Category::Construction, "itemGroup.name.stairs", 0),
+                group(Category::Construction, "itemGroup.name.stairs", 1),
+            ],
+            entries: vec![entry_in_group(1, 1, 0), entry_in_group(2, 2, 1)],
+        };
+        let Some(InventoryEvent::Creative(catalog)) = normalize_creative_content(packet).unwrap()
+        else {
+            panic!("creative catalog")
+        };
+
+        assert_eq!(catalog.groups.len(), 2);
+        assert!(catalog.groups[0].is_anonymous());
+        assert!(!catalog.groups[1].is_anonymous());
+        assert_eq!(catalog.item(1).unwrap().group, 0);
+        assert_eq!(catalog.item(2).unwrap().group, 1);
+    }
+
+    /// Vanilla empties a stack of zero, so such an icon leaves its group anonymous.
+    #[test]
+    fn a_group_needs_a_name_and_a_non_empty_icon() {
+        let mut uncounted = group(Category::Construction, "itemGroup.name.wool", 1);
+        uncounted.group_icon_item.stack_size = wire::U16LE(0);
+        let packet = CreativeContent {
+            groups: vec![
+                group(Category::Construction, "itemGroup.name.wool", 1),
+                group(Category::Construction, "anon24", 0),
+                group(Category::Construction, "", 1),
+                uncounted,
+            ],
+            entries: Vec::new(),
+        };
+        let Some(InventoryEvent::Creative(catalog)) = normalize_creative_content(packet).unwrap()
+        else {
+            panic!("creative catalog")
+        };
+        let anonymous: Vec<_> = catalog
+            .groups
+            .iter()
+            .map(CreativeGroup::is_anonymous)
+            .collect();
+        assert_eq!(anonymous, [false, true, true, true]);
     }
 }
