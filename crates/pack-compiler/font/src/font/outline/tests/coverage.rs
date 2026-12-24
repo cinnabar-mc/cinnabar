@@ -100,6 +100,7 @@ fn complete_carriers_keep_every_mapped_scalar_and_styled_motd_letters() {
         }
         assert!(catalog.glyphs().len() >= font.chars().len());
         assert!(catalog.pages().len() > 1);
+        assert_latin_on_first_page(&catalog);
         for codepoint in ['A', 'é', 'Ω', 'Я'] {
             let original = rasterize(
                 &font,
@@ -166,4 +167,34 @@ fn source_advances_retain_fractional_atlas_texels() {
     let advance = f64::from(glyph.advance_64) * quantum;
     assert!((advance - f64::from(metrics.advance_width)).abs() <= quantum / 2.0);
     assert_ne!(i64::from(glyph.advance_64) % FIXED_POINT_DENOMINATOR, 0);
+}
+
+/// Fails unless every printable ASCII and Latin-1 glyph is on page 0.
+fn assert_latin_on_first_page(catalog: &assets::RuntimeFontCatalog) {
+    for codepoint in (' '..='~').chain('\u{a0}'..='\u{ff}') {
+        let glyph = catalog.glyph(codepoint).unwrap();
+        assert_eq!(glyph.page, 0, "{codepoint:?}");
+    }
+}
+
+/// Height-only packing put tall and short letters of one word on different pages.
+#[test]
+fn latin_glyphs_share_the_first_page_of_a_split_atlas() {
+    let carrier = assets::carriers::FONT_SEVEN;
+    let (path, bytes, _) = source(carrier);
+    let manifest = assets::canonical_source_manifest_sha256(carrier.font_face.unwrap().manifest);
+    let compiled = compile_outline_font(
+        &path,
+        &bytes,
+        manifest,
+        OutlineFontConfig {
+            pixel_height: 20,
+            atlas_side: 256,
+            ..OutlineFontConfig::default()
+        },
+    )
+    .unwrap();
+    let catalog = assets::RuntimeFontCatalog::decode(&compiled.bytes, manifest).unwrap();
+    assert!(catalog.pages().len() > 1);
+    assert_latin_on_first_page(&catalog);
 }
