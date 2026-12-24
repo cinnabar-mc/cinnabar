@@ -90,7 +90,6 @@ fn draw_motion(
         true,
         depth,
         false,
-        false,
         &device,
         &queue,
         world.resource::<PipelineCache>(),

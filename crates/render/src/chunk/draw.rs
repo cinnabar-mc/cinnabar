@@ -89,8 +89,8 @@ pub(in crate::chunk) fn queue_chunks(
     if probes.input.enabled() {
         let diagnostic_view = views
             .iter()
-            .min_by_key(|(_, main_entity, _, _, _, _, _)| main_entity.id().to_bits());
-        if let Some((view_entity, main_entity, view, visible_entities, _, _, _)) = diagnostic_view {
+            .min_by_key(|(_, main_entity, ..)| main_entity.id().to_bits());
+        if let Some((view_entity, main_entity, view, visible_entities, ..)) = diagnostic_view {
             let camera = extracted_camera_identity(main_entity, view);
             let generations = probes.camera_identity_tracker.observe(camera);
             let frustum_visible_opaque = visible_entities
