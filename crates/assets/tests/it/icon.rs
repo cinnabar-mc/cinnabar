@@ -103,6 +103,7 @@ fn unsorted_dangling_and_oversized_inputs_fail_closed_at_encode_time() {
 
 #[test]
 fn tampered_truncated_and_stale_carriers_fail_closed_at_decode_time() {
+    use sha2::{Digest, Sha256};
     let bytes = encode_icon_catalog(
         [3; 32],
         &[sprite(16, 16, 5)],
@@ -124,10 +125,13 @@ fn tampered_truncated_and_stale_carriers_fail_closed_at_decode_time() {
     stale[8..12].copy_from_slice(&9u32.to_le_bytes());
     assert!(RuntimeIconCatalog::decode(&stale).is_err());
 
-    // Nonzero reserved padding is noncanonical.
-    let mut padded = bytes;
-    padded[20] = 1;
-    assert!(RuntimeIconCatalog::decode(&padded).is_err());
+    // A block sheet count without its table fails even under a matching envelope hash.
+    let mut miscounted = bytes;
+    miscounted[20] = 1;
+    let end = miscounted.len() - 32;
+    let hash = Sha256::digest(&miscounted[..end]);
+    miscounted[end..].copy_from_slice(&hash);
+    assert!(RuntimeIconCatalog::decode(&miscounted).is_err());
 }
 
 #[test]
