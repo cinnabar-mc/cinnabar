@@ -23,8 +23,9 @@ pub use pipeline_readiness::ActorPipelineReadiness;
 #[path = "actor/witness.rs"]
 pub mod witness;
 
-pub use witness::{ActorDrawWitness, ActorPrepareWitness, ActorQueueWitness, ActorSubmitWitness};
-pub use witness::{ActorMainWitness, ActorRuntimeWitness};
+pub use witness::{
+    ActorDrawWitness, ActorMainWitness, ActorPrepareWitness, ActorQueueWitness, ActorRuntimeWitness,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActorRenderSource {
@@ -770,11 +771,5 @@ mod tests;
 
 #[cfg(test)]
 use render_model::STANDARD_SKIN_BYTES;
-
-pub mod presentation;
-pub use presentation::{
-    ActorDrawFrame, ActorPresentationGate, ActorPresentedFrameAck,
-    MAX_ACTOR_PRESENTED_ACKNOWLEDGEMENTS,
-};
 
 mod coverage;

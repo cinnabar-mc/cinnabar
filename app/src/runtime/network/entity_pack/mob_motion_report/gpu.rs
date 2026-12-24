@@ -122,10 +122,7 @@ pub(super) fn verify(app: &App) {
         }
     }
     assert!(
-        !app.world()
-            .resource::<render_scene::ActorPresentationGate>()
-            .drain()
-            .is_empty(),
+        render::publication_actor_draws(app) > 0,
         "the production actor draw must execute and complete on the GPU"
     );
 }

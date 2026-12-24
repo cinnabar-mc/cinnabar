@@ -56,12 +56,7 @@ pub(crate) fn fixture() -> App {
             Render,
             prepare_view_uniforms.in_set(RenderSystems::PrepareResources),
         )
-        .add_systems(
-            Render,
-            execute_draws
-                .in_set(RenderSystems::Render)
-                .before(submit_actor_presented_frame),
-        );
+        .add_systems(Render, execute_draws.in_set(RenderSystems::Render));
     crate::lighting::init_inputs(render.world_mut());
     app.insert_resource(Assets::<Shader>::default());
     app.insert_sub_app(RenderApp, render);
@@ -254,27 +249,25 @@ fn execute_draws(world: &mut World) {
     });
     queue.submit(commands);
     let gpu = world.resource::<ActorGpu>();
-    let tracker = world.resource::<ActorDrawTracker>();
-    let recorded = tracker.recorded_spans();
+    let drawn = gpu.drawn_spans.lock().unwrap().clone();
     let spans = gpu
         .spans
         .iter()
         .copied()
-        .filter(|span| recorded.contains(span))
+        .filter(|span| drawn.contains(span))
         .collect::<Vec<_>>();
-    assert_eq!(spans.len(), recorded.len());
+    assert_eq!(
+        spans.len(),
+        drawn.len(),
+        "each prepared span draws at most once"
+    );
     assert_eq!(
         gpu.executed_instances
             .load(std::sync::atomic::Ordering::Relaxed),
         spans.iter().map(|span| span.count).sum::<u32>()
     );
-    if let Some(drawn) = tracker.take_drawn() {
-        assert!(drawn.is_exact());
-        assert_eq!(drawn.frame_generation, generation);
-        assert_eq!(drawn.manifest.as_ref(), gpu.main_manifest.as_ref());
-        assert_eq!(spans, gpu.spans);
-    } else {
-        assert!(spans.len() < gpu.spans.len() || spans.is_empty());
+    if !spans.is_empty() && spans == gpu.spans {
+        assert_eq!(gpu.frame_generation, generation);
     }
     world.resource_mut::<ExecutedSpans>().0 = spans;
 }

@@ -47,10 +47,6 @@ pub mod viewmodel;
 pub mod visibility_diagnostics;
 pub mod weather;
 pub use actor::pipeline_readiness::ActorPipelineReadiness;
-pub use actor::presentation::{
-    ActorDrawFrame, ActorPresentationGate, ActorPresentedFrameAck,
-    MAX_ACTOR_PRESENTED_ACKNOWLEDGEMENTS,
-};
 pub use actor::witness::{ActorMainWitness, ActorRuntimeWitness};
 pub use actor::{ActorRenderFrame, ActorRenderInstance, ActorRenderScene, ActorRenderSource};
 pub use aim_assist::{AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture};

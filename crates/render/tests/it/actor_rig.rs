@@ -90,17 +90,11 @@ fn evaluated_zero_tick_pose_is_admitted_and_has_an_exact_draw_manifest() {
     let frame = builder.build(0.0, None, [actor]);
     assert_eq!(frame.instances.len(), 1);
     assert_eq!(frame.manifest[0].completed_tick, 0);
-    assert!(
-        render_scene::ActorDrawFrame {
-            artwork_identity: [1; 32],
-            skin_revision: 1,
-            geometry_revision: frame.geometry_revision,
-            frame_generation: frame.frame_generation,
-            draw_generation: 1,
-            manifest: Arc::clone(&frame.manifest),
-        }
-        .is_exact()
-    );
+    assert!(frame.manifest[0].identity.is_exact());
+    assert_eq!(frame.manifest[0].route, ActorRigRoute::Compiled);
+    assert_eq!(frame.manifest[0].instance_index, 0);
+    assert_ne!(frame.manifest[0].reset_generation, 0);
+    assert_ne!(frame.manifest[0].bone_count, 0);
 }
 
 #[test]

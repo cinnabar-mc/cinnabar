@@ -50,6 +50,15 @@ pub fn publication_actor_preparation(app: &App) -> PublicationActorPreparation {
     }
 }
 
+/// Instances the last frame's actor commands drew.
+pub fn publication_actor_draws(app: &App) -> u32 {
+    app.sub_app(RenderApp)
+        .world()
+        .resource::<ActorGpu>()
+        .executed_instances
+        .load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// One prepared instance and the artwork binding its draw span selects.
 #[doc(hidden)]
 #[derive(Debug)]
@@ -80,8 +89,6 @@ pub fn prepare_actor_test_frame(frame: ActorRenderFrame) -> Vec<PreparedActorDra
     world.insert_resource(frame);
     world.init_resource::<ActorPipeline>();
     world.init_resource::<ActorRuntimeWitness>();
-    world.init_resource::<ActorPresentationGate>();
-    world.init_resource::<ActorDrawTracker>();
     world.init_resource::<ViewUniforms>();
     world.init_resource::<FrameCount>();
     let view = world.spawn_empty().id();

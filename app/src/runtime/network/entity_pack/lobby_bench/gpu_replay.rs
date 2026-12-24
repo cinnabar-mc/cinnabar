@@ -236,10 +236,5 @@ fn enhanced_lobby_replay_on_native_gpu() {
             panic!("lobby GPU pipeline failed: {error}");
         }
     }
-    assert!(
-        !app.world()
-            .resource::<render_scene::ActorPresentationGate>()
-            .drain()
-            .is_empty()
-    );
+    assert!(render::publication_actor_draws(&app) > 0);
 }
