@@ -1,5 +1,5 @@
 //! Publishes canvas samples to the shared gameplay input owners.
-use crate::{runtime::world, semantic_controls};
+use crate::semantic_controls;
 use bevy::prelude::*;
 
 /// In-memory settings used by gameplay until a menu host replaces them.
