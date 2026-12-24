@@ -215,7 +215,7 @@ pub use lang::{
     MAX_LANG_VALUE_BYTES, RuntimeLangCatalog, VANILLA_EN_US_LANG_SHA256, encode_lang_catalog,
     is_language_code,
 };
-pub use light_registry::{LightProperties, read_light_registry, read_light_registry_for_protocol};
+pub use light_registry::{LightProperties, read_light_registry_for_protocol};
 pub use model::{
     ANIMATION_FLAG_BLEND, Animation, BLOCK_VISUAL_VARIANT_COVERED_GRASS,
     BLOCK_VISUAL_VARIANT_MATERIAL_MASK, BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF,
@@ -253,8 +253,8 @@ pub use particle::{
 };
 pub use physics_registry::{
     BlockPhysicsFlags, BlockPhysicsRecord, PhysicsRegistry, SurfaceResponse,
-    encode_physics_registry, physics_registry_header_protocol, read_physics_registry,
-    read_physics_registry_for_protocol, read_physics_registry_seed_for_protocol,
+    encode_physics_registry, physics_registry_header_protocol, read_physics_registry_for_protocol,
+    read_physics_registry_seed_for_protocol,
 };
 pub use pinned_content::{
     active_content_registry_protocol, pinned_block_registry_bytes, pinned_block_sequential_id,

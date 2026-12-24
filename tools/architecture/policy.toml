@@ -107,13 +107,6 @@ ending_param = "SessionWorld"
 target = "assets/bedrock-target.json"
 directories = ["assets", "crates/assets/data"]
 exceptions = [
-    { path = "assets/biome-coverage-v1001.json", reason = "registrygen's biome projection test reads the v1001 coverage" },
-    { path = "assets/block-entity-renderers-v1001.json", reason = "blockentitygen's reviewed renderer manifest, not yet migrated" },
-    { path = "assets/vanilla-fallback-source-v1001.json", reason = "provenance of the v1001 inventory the fallback rekey starts from" },
-    { path = "crates/assets/data/biome-registry-v1001.bin", reason = "legacy registry decode and biome projection fixture" },
-    { path = "crates/assets/data/block-entities-v1001.json", reason = "still backs the runtime block entity facts, not yet migrated" },
-    { path = "crates/assets/data/block-item-routes-v1001.json", reason = "registrygen's legacy route fixture" },
-    { path = "crates/assets/data/block-light-registry-v1001.bin", reason = "legacy light registry decode fixture" },
     { path = "crates/assets/data/block-registry-v1001.bin", reason = "fallback rekey input and compiler test registry" },
     { path = "crates/assets/data/gui-cube-lighting-v2193.json", reason = "GUI cube lighting not yet re-extracted for the current target" },
     { path = "crates/assets/data/neutral-actor-materials-v1.json", reason = "the number is the file's schema version" },

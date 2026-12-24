@@ -1,8 +1,7 @@
 use assets::{
     AssetError, BlockPhysicsFlags, BlockPhysicsRecord, PhysicsRegistry, RegistryRecord,
-    SurfaceResponse, physics_registry_header_protocol, read_physics_registry,
-    read_physics_registry_for_protocol, read_registry, read_registry_for_protocol,
-    registry_header_protocol,
+    SurfaceResponse, physics_registry_header_protocol, read_physics_registry_for_protocol,
+    read_registry, read_registry_for_protocol, registry_header_protocol,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -89,14 +88,14 @@ fn preg1001_public_decoder_contract_is_available() {
     let _: Option<PhysicsRegistry> = None;
     let _ = BlockPhysicsFlags::WATER;
     let _ = SurfaceResponse::None;
-    let _ = read_physics_registry;
+    let _ = read_physics_registry_for_protocol;
 }
 
 #[test]
 fn decodes_exact_breg_bound_identity_and_lookups() {
     let records = read_registry(BREG).unwrap();
     let preg = valid_preg(&records);
-    let registry = read_physics_registry(&preg, BREG, &records).unwrap();
+    let registry = read_physics_registry_for_protocol(&preg, BREG, &records, 1001).unwrap();
     assert_eq!(registry.len(), records.len());
     assert!(!registry.is_empty());
     assert_eq!(registry.sha256(), Sha256::digest(&preg).as_slice());
@@ -170,29 +169,29 @@ fn rejects_stale_or_malformed_carriers_without_partial_acceptance() {
         let mut broken = valid.clone();
         broken[mutate.0] = mutate.1;
         resign(&mut broken);
-        let error = read_physics_registry(&broken, BREG, &records).unwrap_err();
+        let error = read_physics_registry_for_protocol(&broken, BREG, &records, 1001).unwrap_err();
         assert!(!error.to_string().is_empty(), "{name}");
     }
 
     let mut corrupt_digest = valid.clone();
     *corrupt_digest.last_mut().unwrap() ^= 1;
-    assert!(read_physics_registry(&corrupt_digest, BREG, &records).is_err());
+    assert!(read_physics_registry_for_protocol(&corrupt_digest, BREG, &records, 1001).is_err());
 
     let mut trailing = valid.clone();
     trailing.truncate(trailing.len() - 32);
     trailing.push(0);
     trailing = append_digest(trailing);
-    assert!(read_physics_registry(&trailing, BREG, &records).is_err());
+    assert!(read_physics_registry_for_protocol(&trailing, BREG, &records, 1001).is_err());
 
     let mut too_many_boxes = valid.clone();
     too_many_boxes[first_record + 8] = 33;
     resign(&mut too_many_boxes);
-    assert!(read_physics_registry(&too_many_boxes, BREG, &records).is_err());
+    assert!(read_physics_registry_for_protocol(&too_many_boxes, BREG, &records, 1001).is_err());
 
     let mut zero_scalar = valid.clone();
     zero_scalar[first_record + 12..first_record + 16].fill(0);
     resign(&mut zero_scalar);
-    assert!(read_physics_registry(&zero_scalar, BREG, &records).is_err());
+    assert!(read_physics_registry_for_protocol(&zero_scalar, BREG, &records, 1001).is_err());
 
     let mut inverted_box = valid.clone();
     inverted_box[first_record + 8] = 1;
@@ -202,11 +201,11 @@ fn rejects_stale_or_malformed_carriers_without_partial_acceptance() {
         .collect::<Vec<_>>();
     inverted_box.splice(first_record + 28..first_record + 28, box_bytes);
     resign(&mut inverted_box);
-    assert!(read_physics_registry(&inverted_box, BREG, &records).is_err());
+    assert!(read_physics_registry_for_protocol(&inverted_box, BREG, &records, 1001).is_err());
 
     let mut stale_breg = BREG.to_vec();
     *stale_breg.last_mut().unwrap() ^= 1;
-    assert!(read_physics_registry(&valid, &stale_breg, &records).is_err());
+    assert!(read_physics_registry_for_protocol(&valid, &stale_breg, &records, 1001).is_err());
 }
 
 const BREG_V2259: &[u8] = include_bytes!("../../data/block-registry-v2259.bin");
@@ -274,13 +273,6 @@ fn committed_protocol_2225_artifact_decodes_against_its_own_breg() {
             "{name} hash lookup"
         );
     }
-}
-
-#[test]
-fn legacy_alias_keeps_rejecting_non_1001_carriers() {
-    let records = read_registry_for_protocol(BREG_V2259, 2259).unwrap();
-    let error = read_physics_registry(PREG_V2259, BREG_V2259, &records).unwrap_err();
-    assert_physics_error(&error, "protocol is not 1001");
 }
 
 #[test]
@@ -427,17 +419,6 @@ fn record_count_mismatch_rejection_is_preserved_for_both_versions() {
 }
 
 #[test]
-fn legacy_alias_decodes_to_identity_protocol_1001() {
-    let records = read_registry(BREG).unwrap();
-    let preg = valid_preg(&records);
-    let registry = read_physics_registry(&preg, BREG, &records).unwrap();
-    assert_eq!(registry.protocol(), 1001);
-    let parameterized = read_physics_registry_for_protocol(&preg, BREG, &records, 1001).unwrap();
-    assert_eq!(parameterized.protocol(), 1001);
-    assert_eq!(parameterized.sha256(), registry.sha256());
-}
-
-#[test]
 fn active_physics_retains_explicit_support_for_every_independent_registry_state() {
     let protocol = assets::active_content_registry_protocol();
     let states = read_registry_for_protocol(BREG_V2259, protocol).unwrap();
@@ -533,47 +514,5 @@ fn compiled_physics_roundtrip_retains_movement_support_and_shapes() {
     for record in &records {
         assert_eq!(decoded.by_sequential_id(record.sequential_id), Some(record));
         assert_eq!(decoded.by_network_hash(record.network_hash), Some(record));
-    }
-}
-
-#[test]
-fn compiled_legacy_protocol_retains_current_format_facts() {
-    use assets::block_shapes::{
-        CompiledBlockShapes, OutlineContext, PickRule, SelectionContext, ShapeFlags,
-    };
-    use assets::registry::MovementSemantics;
-
-    let states = read_registry(BREG).unwrap();
-    let protocol = registry_header_protocol(BREG).unwrap();
-    let seed = read_physics_registry(&valid_preg(&states), BREG, &states).unwrap();
-    let mut records: Vec<_> = states
-        .iter()
-        .map(|state| {
-            let mut fact = seed.by_sequential_id(state.sequential_id).unwrap().clone();
-            fact.shapes = Some(CompiledBlockShapes {
-                state_identity: [0; 32],
-                actor_facing: None,
-                actor_visual: None,
-                selection: Box::new([]),
-                selection_context: SelectionContext::Static,
-                contextual_selection: Box::new([]),
-                outline: None,
-                connected_outline: None,
-                outline_context: OutlineContext::Static,
-                pick_rule: PickRule::Never,
-                flags: ShapeFlags::empty(),
-                door: None,
-                flow: None,
-                tags: Box::new([]),
-            });
-            fact
-        })
-        .collect();
-    records[0].movement_semantics = MovementSemantics::Special;
-    records[1].movement_semantics = MovementSemantics::Ordinary;
-    let bytes = assets::encode_physics_registry(protocol, BREG, &states, &records).unwrap();
-    let decoded = read_physics_registry(&bytes, BREG, &states).unwrap();
-    for record in &records {
-        assert_eq!(decoded.by_sequential_id(record.sequential_id), Some(record));
     }
 }
