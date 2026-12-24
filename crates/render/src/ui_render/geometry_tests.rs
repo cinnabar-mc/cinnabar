@@ -232,6 +232,7 @@ fn animated_ui_model_updates_only_the_bone_palette() {
         let stats = world.resource::<UiRenderStatsResource>().snapshot();
         assert_eq!((stats.uploaded_vertices, stats.uploaded_indices), (0, 0));
         assert_eq!(stats.draw_calls, 1);
+        assert_eq!(stats.drawn_vertices, frame.vertices.len() as u32);
     }
 }
 

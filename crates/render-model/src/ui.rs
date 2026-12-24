@@ -516,9 +516,12 @@ impl UiRenderScene {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct UiRenderStatsSnapshot {
     pub accepted_revision: Option<u64>,
+    /// Written by the latest publication; zero when it reuses resident geometry.
     pub uploaded_vertices: u32,
     pub uploaded_indices: u32,
     pub draw_calls: u32,
+    /// In the draw list behind `draw_calls`, uploaded or resident.
+    pub drawn_vertices: u32,
     pub retained_gpu_bytes: u64,
     pub vertex_arena_capacity: u32,
     pub index_arena_capacity: u32,
