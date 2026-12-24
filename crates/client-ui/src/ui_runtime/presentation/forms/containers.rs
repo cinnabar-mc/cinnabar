@@ -334,7 +334,7 @@ pub fn observe_station_block(
 impl UiPresentationRuntime {
     /// Draws the open inventory or container.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn append_container_scene(
+    pub(in crate::ui_runtime::presentation) fn append_container_scene(
         &mut self,
         player_runtime: &player_state::PlayerState,
         runtime: &UiRuntime,
