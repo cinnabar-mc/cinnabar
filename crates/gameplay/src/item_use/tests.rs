@@ -21,6 +21,7 @@ mod riptide;
 mod rockets;
 mod server_flag;
 mod server_flag_model;
+mod server_repeat;
 mod use_on;
 
 fn crossbow_duration() -> u32 {
@@ -631,34 +632,6 @@ fn a_custom_menu_item_sends_click_air_once_per_press() {
     assert!(runtime.step(&menu(120, false)).packets.is_empty());
     runtime.observe_press(true);
     assert_eq!(kinds(&runtime.step(&menu(121, true))), ["use"]);
-}
-
-/// A thrown server item has no local prediction but still repeats while held.
-#[test]
-fn a_held_server_throw_repeats_without_a_prediction() {
-    let profile = client_world::EffectiveItemUse {
-        throwable: true,
-        ..Default::default()
-    };
-    let air_use = crate::item_use::classify(profile, false, 0);
-    assert_eq!(air_use, Some(AirUse::ServerThrow));
-    let grenade = |tick, held| UseFrame {
-        air_use,
-        ..item_frame(tick, held, selection(0, MENU_ITEM), "server:grenade")
-    };
-    let mut runtime = ItemUseRuntime::default();
-    runtime.observe_press(true);
-    let pressed = runtime.step(&grenade(100, true));
-    assert_eq!(kinds(&pressed), ["use"]);
-    assert!(!pressed.started && pressed.swung.is_none());
-    assert!(runtime.take_inventory_change().is_none());
-
-    // 200 ms re-arm: ticks 101..=104 are at most 200 ms later.
-    for tick in 101..=104 {
-        assert!(runtime.step(&grenade(tick, true)).packets.is_empty());
-    }
-    assert_eq!(kinds(&runtime.step(&grenade(105, true))), ["use"]);
-    assert!(runtime.step(&grenade(120, false)).packets.is_empty());
 }
 
 /// A thrown snowball swings and reports the decrement; the next throw starts from the predicted

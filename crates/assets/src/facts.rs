@@ -35,10 +35,10 @@ pub use item::{
     ARROW_IDENTIFIER, ArmourMaterial, BANNER_IDENTIFIER, BRUSH_IDENTIFIER, ContainerRoles,
     EMPTY_BUCKET_IDENTIFIER, ENDER_EYE_IDENTIFIER, FILLED_MAP_IDENTIFIER,
     FIREWORK_ROCKET_IDENTIFIER, FIREWORK_STAR_IDENTIFIER, FISHING_ROD_IDENTIFIER,
-    FROG_SPAWN_IDENTIFIER, GLASS_BOTTLE_IDENTIFIER, HARNESS_TAG, ItemFact, ItemFactRecord,
-    ItemFactsPayload, ItemRepairMaterial, ItemTag, ItemTagDefinition, ItemTagSet, ItemTier,
-    ItemTraits, ItemUseAnimationFact, LEGACY_ITEM_ALIASES, LILY_PAD_IDENTIFIER, PotionForm,
-    SPAWN_EGG_IDENTIFIER, SPAWN_EGG_SUFFIX, TIPPED_ARROW_ATLAS_KEY, TOTEM_IDENTIFIER,
+    FROG_SPAWN_IDENTIFIER, GLASS_BOTTLE_IDENTIFIER, GOAT_HORN_IDENTIFIER, HARNESS_TAG, ItemFact,
+    ItemFactRecord, ItemFactsPayload, ItemRepairMaterial, ItemTag, ItemTagDefinition, ItemTagSet,
+    ItemTier, ItemTraits, ItemUseAnimationFact, LEGACY_ITEM_ALIASES, LILY_PAD_IDENTIFIER,
+    PotionForm, SPAWN_EGG_IDENTIFIER, SPAWN_EGG_SUFFIX, TIPPED_ARROW_ATLAS_KEY, TOTEM_IDENTIFIER,
     harness_color, has_bucket_name, is_boat_item,
 };
 pub use item_carrier::{

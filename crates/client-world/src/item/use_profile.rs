@@ -31,8 +31,8 @@ pub struct EffectiveItemUse {
     pub movement: f64,
     pub cooldown: Option<ResolvedUseCooldown>,
     pub projectile: ItemProjectileRole,
-    /// The item is thrown, so a held use repeats even where `kind` predicts nothing.
-    pub throwable: bool,
+    /// The server runs this use, so holding it repeats even where `kind` predicts nothing.
+    pub server_repeat: bool,
     /// How a flat sprite of this item sits in the hand.
     pub held_placement: render_api::HeldItemPlacement,
 }
@@ -49,7 +49,7 @@ impl Default for EffectiveItemUse {
             movement: 1.0,
             cooldown: None,
             projectile: ItemProjectileRole::None,
-            throwable: false,
+            server_repeat: false,
             held_placement: render_api::HeldItemPlacement::Retail,
         }
     }
@@ -67,16 +67,6 @@ fn held_placement(entry: &CanonicalItemRegistryRecord) -> render_api::HeldItemPl
         .as_deref()
         .and_then(|components| components.render_offsets)
         .map_or(DefaultOffsets, DeclaredOffsets)
-}
-
-/// Whether a registered item is thrown: a declared component, or a native throw that has no
-/// admitted profile.
-fn is_throwable(entry: &CanonicalItemRegistryRecord) -> bool {
-    entry.identifier.as_ref() == assets::facts::ENDER_EYE_IDENTIFIER
-        || entry
-            .components
-            .as_deref()
-            .is_some_and(|components| components.throwable)
 }
 
 /// Resolves immutable rules outside gameplay; stack-dependent crossbow timing remains separate.
@@ -122,12 +112,26 @@ pub fn resolve_item_use(
                 ticks: cooldown.ticks,
             }),
         projectile: *projectile,
-        throwable: false,
+        server_repeat: false,
         held_placement: render_api::HeldItemPlacement::Retail,
     }
 }
 
 impl ItemStateStore {
+    /// Whether a held use of this item repeats on the server: a throw, a bundle, or a native use
+    /// without an admitted profile. Armor comes first, because a repeat would swap it back off.
+    fn repeats_on_server(&self, entry: &CanonicalItemRegistryRecord) -> bool {
+        use assets::facts::{ENDER_EYE_IDENTIFIER, GOAT_HORN_IDENTIFIER};
+        self.facts.armour_row(entry.network_id).is_none()
+            && (matches!(
+                &*entry.identifier,
+                ENDER_EYE_IDENTIFIER | GOAT_HORN_IDENTIFIER
+            ) || entry
+                .components
+                .as_deref()
+                .is_some_and(|components| components.throwable || components.storage_container))
+    }
+
     /// Returns a retail item identity admitted without a component payload override.
     pub(crate) fn native_identifier(&self, network_id: i32) -> Option<&str> {
         let record = self.registry.get(&network_id)?;
@@ -207,7 +211,7 @@ impl ItemStateStore {
             profiles.insert(
                 entry.network_id,
                 EffectiveItemUse {
-                    throwable: is_throwable(entry),
+                    server_repeat: self.repeats_on_server(entry),
                     held_placement: held_placement(entry),
                     ..resolve_item_use(&profile, ticks, category)
                 },
@@ -888,12 +892,21 @@ mod tests {
         assert_eq!(store.item_use_profile(15001).kind, None);
     }
 
-    /// Throws without a prediction must stay distinct from items used once per press.
+    /// Uses that repeat on the server must stay distinct from items used once per press.
     #[test]
-    fn unpredicted_throws_are_admitted_as_throwable() {
+    fn server_repeats_are_admitted_except_for_armor() {
         let grenade = protocol::ItemComponents {
             throwable: true,
             ..Default::default()
+        };
+        let bundle = protocol::ItemComponents {
+            storage_container: true,
+            ..Default::default()
+        };
+        let throwable_helmet = protocol::ItemComponents {
+            wearable_declared: true,
+            wearable_slot: Some("slot.armor.head".into()),
+            ..grenade.clone()
         };
         let mut store = ItemStateStore::diagnostic();
         assert!(store.apply_registry(protocol::ItemRegistryEvent {
@@ -904,13 +917,27 @@ mod tests {
                     assets::facts::ENDER_EYE_IDENTIFIER,
                     Default::default()
                 ),
-                entry(15002, "minecraft:iron_sword", Default::default()),
+                entry(
+                    15002,
+                    assets::facts::GOAT_HORN_IDENTIFIER,
+                    Default::default()
+                ),
+                entry(15003, "minecraft:bundle", bundle),
+                entry(15004, "minecraft:iron_sword", Default::default()),
+                entry(15005, "fixture:throwable_helmet", throwable_helmet),
             ]),
         }));
-        for (network_id, throwable) in [(15000, true), (15001, true), (15002, false)] {
+        for (network_id, server_repeat) in [
+            (15000, true),
+            (15001, true),
+            (15002, true),
+            (15003, true),
+            (15004, false),
+            (15005, false),
+        ] {
             let profile = store.item_use_profile(network_id);
             assert_eq!(profile.kind, None, "{network_id}");
-            assert_eq!(profile.throwable, throwable, "{network_id}");
+            assert_eq!(profile.server_repeat, server_repeat, "{network_id}");
         }
     }
 

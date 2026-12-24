@@ -4,6 +4,8 @@ pub const FISHING_ROD_IDENTIFIER: &str = "minecraft:fishing_rod";
 pub const BRUSH_IDENTIFIER: &str = "minecraft:brush";
 /// Canonical ender eye identity; its throw has no admitted use profile.
 pub const ENDER_EYE_IDENTIFIER: &str = "minecraft:ender_eye";
+/// Canonical goat horn identity; its use has no admitted use profile.
+pub const GOAT_HORN_IDENTIFIER: &str = "minecraft:goat_horn";
 /// Canonical arrow identity used by item presentation.
 pub const ARROW_IDENTIFIER: &str = "minecraft:arrow";
 /// Canonical firework rocket identity; its hover text lists flight and explosions.
