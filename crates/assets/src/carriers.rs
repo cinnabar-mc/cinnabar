@@ -57,7 +57,6 @@ pub enum Recipe {
     Particle,
     BlockEntity,
     Weather,
-    HudExtras,
     StarterSkins,
     AudioPcm,
     OreUiIcons,
@@ -498,17 +497,6 @@ pub const WEATHER: Carrier = Carrier {
         false,
     )
 };
-pub const HUD_EXTRAS: Carrier = Carrier {
-    inputs: &[Input::Pack],
-    ..carrier(
-        "hud-extras",
-        "Compiling HUD extras",
-        Recipe::HudExtras,
-        "vanilla-v1.mcbehxt",
-        None,
-        false,
-    )
-};
 pub const STARTER_SKINS: Carrier = Carrier {
     inputs: &[Input::Pack],
     ..carrier(
@@ -573,7 +561,6 @@ pub const CARRIERS: &[Carrier] = &[
     PARTICLE,
     BLOCK_ENTITY,
     WEATHER,
-    HUD_EXTRAS,
     STARTER_SKINS,
     AUDIO_PCM,
 ];
