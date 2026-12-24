@@ -490,6 +490,9 @@ Corrections and server authority:
 - Server item-use flags start and stop local use. Whether vanilla slows the tick on which an item
   without a held use completes is unverified. Two further stack properties, including charged-item
   state, remain unmapped in the retained item data used for release validation.
+- A held use repeats only for thrown items and items used over time; other items act once per press.
+  Incomplete: the packet cadence has no retail comparison, a held firework rocket still repeats, and
+  custom throws predict no swing or stack change.
 - The tick on which a Riptide mob strike lands is unverified: a local dedicated server bounced the
   player about two ticks after the client did.
 - Open: live-server pickup, remote-player stance and remote movement acceptance.

@@ -31,6 +31,8 @@ pub struct EffectiveItemUse {
     pub movement: f64,
     pub cooldown: Option<ResolvedUseCooldown>,
     pub projectile: ItemProjectileRole,
+    /// The item is thrown, so a held use repeats even where `kind` predicts nothing.
+    pub throwable: bool,
     /// How a flat sprite of this item sits in the hand.
     pub held_placement: render_api::HeldItemPlacement,
 }
@@ -47,6 +49,7 @@ impl Default for EffectiveItemUse {
             movement: 1.0,
             cooldown: None,
             projectile: ItemProjectileRole::None,
+            throwable: false,
             held_placement: render_api::HeldItemPlacement::Retail,
         }
     }
@@ -64,6 +67,16 @@ fn held_placement(entry: &CanonicalItemRegistryRecord) -> render_api::HeldItemPl
         .as_deref()
         .and_then(|components| components.render_offsets)
         .map_or(DefaultOffsets, DeclaredOffsets)
+}
+
+/// Whether a registered item is thrown: a declared component, or a native throw that has no
+/// admitted profile.
+fn is_throwable(entry: &CanonicalItemRegistryRecord) -> bool {
+    entry.identifier.as_ref() == assets::facts::ENDER_EYE_IDENTIFIER
+        || entry
+            .components
+            .as_deref()
+            .is_some_and(|components| components.throwable)
 }
 
 /// Resolves immutable rules outside gameplay; stack-dependent crossbow timing remains separate.
@@ -109,6 +122,7 @@ pub fn resolve_item_use(
                 ticks: cooldown.ticks,
             }),
         projectile: *projectile,
+        throwable: false,
         held_placement: render_api::HeldItemPlacement::Retail,
     }
 }
@@ -193,6 +207,7 @@ impl ItemStateStore {
             profiles.insert(
                 entry.network_id,
                 EffectiveItemUse {
+                    throwable: is_throwable(entry),
                     held_placement: held_placement(entry),
                     ..resolve_item_use(&profile, ticks, category)
                 },
@@ -871,6 +886,32 @@ mod tests {
         assert_eq!(replacement.ticks, Some(4));
         assert_ne!(replacement.cooldown.unwrap().category, old_category);
         assert_eq!(store.item_use_profile(15001).kind, None);
+    }
+
+    /// Throws without a prediction must stay distinct from items used once per press.
+    #[test]
+    fn unpredicted_throws_are_admitted_as_throwable() {
+        let grenade = protocol::ItemComponents {
+            throwable: true,
+            ..Default::default()
+        };
+        let mut store = ItemStateStore::diagnostic();
+        assert!(store.apply_registry(protocol::ItemRegistryEvent {
+            entries: Arc::from([
+                entry(15000, "fixture:grenade", grenade),
+                entry(
+                    15001,
+                    assets::facts::ENDER_EYE_IDENTIFIER,
+                    Default::default()
+                ),
+                entry(15002, "minecraft:iron_sword", Default::default()),
+            ]),
+        }));
+        for (network_id, throwable) in [(15000, true), (15001, true), (15002, false)] {
+            let profile = store.item_use_profile(network_id);
+            assert_eq!(profile.kind, None, "{network_id}");
+            assert_eq!(profile.throwable, throwable, "{network_id}");
+        }
     }
 
     #[test]

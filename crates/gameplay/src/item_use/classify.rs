@@ -29,6 +29,8 @@ pub enum AirUse {
     Swing,
     /// A gliding rocket swings without starting a held use or consuming a stack locally.
     GlideRocket,
+    /// A throw left to the server, with nothing predicted beyond its held repeat.
+    ServerThrow,
     Instant {
         unloaded: CrossbowUse,
     },
@@ -38,7 +40,7 @@ impl AirUse {
     /// Returns the admitted category timer independently from charge state.
     pub const fn cooldown(self) -> Option<Cooldown> {
         match self {
-            Self::Swing | Self::GlideRocket => None,
+            Self::Swing | Self::GlideRocket | Self::ServerThrow => None,
             Self::Throw { cooldown } | Self::Hold { cooldown, .. } => cooldown,
             Self::Instant { unloaded } => unloaded.cooldown,
         }
@@ -86,8 +88,8 @@ impl AirUse {
 
 /// Applies only stack-sensitive charge facts to an already resolved item definition.
 pub fn classify(profile: EffectiveItemUse, charged: bool, quick_charge: u8) -> Option<AirUse> {
-    match profile.kind? {
-        ItemUseKind::None => None,
+    match profile.kind.unwrap_or(ItemUseKind::None) {
+        ItemUseKind::None => profile.throwable.then_some(AirUse::ServerThrow),
         ItemUseKind::Swing => Some(AirUse::Swing),
         ItemUseKind::Throw => Some(AirUse::Throw {
             cooldown: profile.cooldown,

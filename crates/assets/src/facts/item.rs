@@ -2,6 +2,8 @@
 pub const FISHING_ROD_IDENTIFIER: &str = "minecraft:fishing_rod";
 /// Canonical brush identity; a held brush keeps the attack button live during a use.
 pub const BRUSH_IDENTIFIER: &str = "minecraft:brush";
+/// Canonical ender eye identity; its throw has no admitted use profile.
+pub const ENDER_EYE_IDENTIFIER: &str = "minecraft:ender_eye";
 /// Canonical arrow identity used by item presentation.
 pub const ARROW_IDENTIFIER: &str = "minecraft:arrow";
 /// Canonical firework rocket identity; its hover text lists flight and explosions.
