@@ -67,20 +67,19 @@ pub(in crate::ui_runtime::presentation) fn prepare(catalog: &Arc<Catalog>) -> BT
 }
 
 impl UiPresentationRuntime {
-    /// Whether the HUD just painted a pack cursor over this frame's crosshair, which hides it.
-    /// `margins` is how much larger the overlay's area is than the HUD's, in logical pixels.
-    pub(in super::super) fn pack_cursor_cancels_crosshair(
+    /// Hides this frame's crosshair, painted as `nodes`, where the HUD just painted a pack
+    /// cursor over it. `margins` is how much larger the overlay's area is than the HUD's, in
+    /// logical pixels.
+    pub(in super::super) fn hide_cancelled_crosshair(
         &self,
         metrics: TextMetrics,
         margins: [f32; 2],
-    ) -> bool {
-        let px = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
-        self.hud.hud_painted == [true; 2]
-            && ui_screens::hud::pack_cursor::cancels_crosshair(
-                self.screens.hud.hud.nodes(),
-                self.screens.hud.crosshair.nodes(),
-                margins.map(|margin| f64::from(margin / px) * 0.5),
-            )
+        nodes: &mut [UiNode],
+    ) {
+        if self.hud.hud_painted == [true; 2] {
+            let px = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+            self.screens.hud.hide_cancelled_cursors(margins, px, nodes);
+        }
     }
 
     /// Draw the gameplay HUD screen, or its crosshair overlay screen, through
@@ -203,7 +202,7 @@ impl UiPresentationRuntime {
         let drawn_elements = Drawn::of(&paint, sidebar_shown, position_shown);
         if !crosshair {
             // The separate overlay draws the crosshair; a HUD cursor can only hide it, in
-            // `pack_cursor_cancels_crosshair`.
+            // `hide_cancelled_crosshair`.
             paint.crosshair = None;
         }
         // The HUD screen owns the vignette, so only its paint steps the light.

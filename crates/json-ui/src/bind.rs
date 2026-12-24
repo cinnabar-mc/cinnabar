@@ -24,6 +24,7 @@ mod apply;
 mod bag;
 mod data;
 mod declarations;
+mod derive;
 pub(crate) mod feed;
 mod grid;
 mod native;
@@ -38,6 +39,7 @@ mod state;
 mod view;
 
 pub use data::{CollectionItem, DataSource, scoped_key};
+pub use derive::derives_from;
 pub use feed::FactoryItem;
 pub use state::BindState;
 pub(crate) use state::{KEY_ROOT, KeyMap, key_hash};

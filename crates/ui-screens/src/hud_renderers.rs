@@ -6,7 +6,7 @@
 //! updated per control when painted. Native cells obey
 //! the control's inherited clip and viewport.
 
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap, ops::Range};
 
 use serde_json::Value;
 use ui::UiVisual;
@@ -193,6 +193,17 @@ pub struct HudRenderer<'a> {
     pub bounds: Option<&'a ui_engine::engine::PaintBounds>,
     /// Optional union of the effect icons' actually painted logical bounds.
     pub effect_bounds: Option<&'a ui_engine::engine::PaintBounds>,
+    /// Optional list of the cursor controls that reached painting, with or without art.
+    pub cursors: Option<&'a RefCell<Vec<PaintedCursor>>>,
+}
+
+/// One cursor control that reached painting.
+#[derive(Clone, Debug)]
+pub struct PaintedCursor {
+    /// The point its art is centered on, in logical pixels.
+    pub center: [f32; 2],
+    /// The ids of the nodes that drew it.
+    pub nodes: Range<u32>,
 }
 
 impl CustomRenderer for HudRenderer<'_> {
@@ -206,6 +217,7 @@ impl CustomRenderer for HudRenderer<'_> {
                 node.renderer,
                 MOB_EFFECTS_RENDERER | JAVA_MOB_EFFECTS_RENDERER
             );
+        let first = canvas.next_id();
         let (kind, painted) = if self.bounds.is_some() || observes_effects {
             canvas.capture_paint_bounds(|canvas| paint(canvas, self.hud, self.hunger_update, node))
         } else {
@@ -220,6 +232,15 @@ impl CustomRenderer for HudRenderer<'_> {
             && let (Some(bounds), Some(painted)) = (self.effect_bounds, painted)
         {
             bounds.include(painted);
+        }
+        if node.renderer == CURSOR_RENDERER
+            && let Some(cursors) = self.cursors
+        {
+            let [left, top, right, bottom] = node.dest;
+            cursors.borrow_mut().push(PaintedCursor {
+                center: [(left + right) * 0.5, (top + bottom) * 0.5],
+                nodes: first..canvas.next_id(),
+            });
         }
         Ok(kind != PaintKind::Unknown)
     }
@@ -528,9 +549,7 @@ fn crosshair(canvas: &mut Canvas<'_>, sprite: SheetSprite, dest: [f32; 4], blend
     let (sprite, gui_side) = standalone
         .or_else(|| {
             let (page, [x, y, width, height]) = canvas.textures().sprite(role.source_path())?;
-            // A pack's sheet keeps the crosshair in a whole 16-pixel cell.
-            let [crop_x, crop_y, ..] = role.source_crop()?;
-            let cell = CROSSHAIR_SIDE as u32;
+            let [crop_x, crop_y, crop_width, crop_height] = role.source_crop()?;
             let [native_width, native_height] = assets::HUD_ICONS_SHEET_SIZE;
             let scale_x = width / native_width as f32;
             let scale_y = height / native_height as f32;
@@ -540,12 +559,12 @@ fn crosshair(canvas: &mut Canvas<'_>, sprite: SheetSprite, dest: [f32; 4], blend
                     uv: [
                         x + crop_x as f32 * scale_x,
                         y + crop_y as f32 * scale_y,
-                        x + (crop_x + cell) as f32 * scale_x,
-                        y + (crop_y + cell) as f32 * scale_y,
+                        x + (crop_x + crop_width) as f32 * scale_x,
+                        y + (crop_y + crop_height) as f32 * scale_y,
                     ]
                     .map(|value| value.round() as u16),
                 },
-                CROSSHAIR_SIDE,
+                role.expected_size()[0] as f32,
             ))
         })
         .unwrap_or((sprite, role.expected_size()[0] as f32));

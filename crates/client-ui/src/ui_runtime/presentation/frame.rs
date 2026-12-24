@@ -208,17 +208,14 @@ impl UiPresentationRuntime {
                             }
                         } else {
                             hud_nodes = hud_start..nodes.len();
-                            if self.pack_cursor_cancels_crosshair(
+                            self.hide_cancelled_crosshair(
                                 metrics,
                                 [
                                     logical_width - content_width,
                                     logical_height - content_height,
                                 ],
-                            ) {
-                                for node in &mut nodes[std::mem::take(&mut crosshair_nodes)] {
-                                    *node = node.clone().with_visual(UiVisual::None);
-                                }
-                            }
+                                &mut nodes[std::mem::take(&mut crosshair_nodes)],
+                            );
                             self.append_mod_hud(
                                 player_runtime,
                                 runtime,

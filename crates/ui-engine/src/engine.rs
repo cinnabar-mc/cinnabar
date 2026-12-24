@@ -556,6 +556,11 @@ impl<'a> Canvas<'a> {
         self.clip.map(|(bounds, _)| bounds)
     }
 
+    /// The id the next painted node takes; ids only grow while a frame paints.
+    pub fn next_id(&self) -> u32 {
+        *self.next
+    }
+
     /// The pointer in virtual px, when the caller tracks one.
     pub fn pointer(&self) -> Option<[f32; 2]> {
         self.art.pointer
