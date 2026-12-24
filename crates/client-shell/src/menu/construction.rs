@@ -252,6 +252,7 @@ impl MenuRuntime {
                 settings_options: std::sync::Arc::new(settings_options),
                 storage: initial.storage,
                 storage_reader: None,
+                transfer: Default::default(),
                 settings_dirty: false,
                 settings_writer: None,
                 settings_retry_at: None,

@@ -13,6 +13,9 @@ Back up the file and both Favorites directories when moving profiles. If
 `.cinnabar-favorites-recovery` contains a list for the profile, the client uses
 that list. It preserves pin changes when the primary list cannot be replaced.
 
+Settings → General exports settings, key bindings and command macros to a JSON file under
+`settings-exports` and imports one after confirmation.
+
 The other routes below retain their documented selection policy. OreUI is drawn in our
 own code with vanilla component geometry, states, spacing and type metrics, using shipped original
 artwork. Text uses shipped Cinnangles faces; Minecraft content is never

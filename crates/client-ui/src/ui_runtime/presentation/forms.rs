@@ -82,6 +82,8 @@ mod settings_reset_tests;
 pub mod settings_snapshots;
 #[cfg(test)]
 pub mod settings_storage_support_tests;
+#[cfg(test)]
+mod settings_transfer_tests;
 pub mod sign_editor;
 #[cfg(any(test, feature = "test-support"))]
 pub mod snapshot;

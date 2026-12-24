@@ -21,6 +21,7 @@ pub mod settings_options;
 pub mod settings_sections;
 pub mod settings_storage;
 pub mod settings_support;
+pub mod settings_transfer;
 pub mod shader_pack_status;
 pub mod sign_in;
 mod text_fields;
@@ -99,6 +100,8 @@ pub enum MenuDialog {
     SettingsSupport(settings_support::SupportDialog),
     SettingsResetBindings(bool),
     SettingsResetGroup(settings_options::SettingsGroup),
+    /// Confirms replacing the settings with the checked file.
+    SettingsImport,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -198,6 +201,7 @@ pub enum MenuAction {
     SettingsFullscreen(bool),
     SettingsStorage(settings_storage::StorageAction),
     SettingsSupport(settings_support::SupportAction),
+    SettingsTransfer(settings_transfer::SettingsTransferAction),
     SettingsOption(u16, i32),
     /// Applies one graphics preset without changing personal video preferences.
     SettingsVideoPreset(settings_options::video_presets::VideoPreset),

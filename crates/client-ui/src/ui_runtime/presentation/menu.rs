@@ -644,11 +644,12 @@ fn append_dialog(
         )?,
         PANEL,
     );
-    let shader_removal = matches!(
+    let shared_popup = matches!(
         dialog,
         MenuDialog::RemoveShaderPack(..)
             | MenuDialog::RemoveLicenseAccount
             | MenuDialog::RemoveReplay(_)
+            | MenuDialog::SettingsImport
     )
     .then(|| launcher::menu::dialogs::dialog(view, dialog, &|_| None));
     let storage_popup = matches!(dialog, MenuDialog::StorageDelete | MenuDialog::StorageError)
@@ -697,10 +698,11 @@ fn append_dialog(
         ),
         MenuDialog::RemoveShaderPack(..)
         | MenuDialog::RemoveLicenseAccount
-        | MenuDialog::RemoveReplay(_) => {
-            let popup = shader_removal
+        | MenuDialog::RemoveReplay(_)
+        | MenuDialog::SettingsImport => {
+            let popup = shared_popup
                 .as_ref()
-                .expect("shader removal wording was prepared");
+                .expect("shared popup wording was prepared");
             (popup.title.as_str(), popup.body.as_str(), popup.confirm)
         }
         MenuDialog::LeaveRealm(id) => (

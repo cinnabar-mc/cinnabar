@@ -5,6 +5,7 @@ use super::{
     settings_options::SettingsGroup,
     settings_storage::StorageAction,
     settings_support::{SupportAction, SupportDialog, SupportLink},
+    settings_transfer::SettingsTransferAction,
 };
 use std::sync::Arc;
 
@@ -61,6 +62,16 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
         MenuDialog::SettingsResetGroup(group) => {
             return reset_group(group, translate);
         }
+        MenuDialog::SettingsImport => (
+            "Import settings?".into(),
+            format!(
+                "Replace your current settings, key bindings and command macros with those in {}? This cannot be undone.",
+                short_file_name(&view.settings_transfer.file_name)
+            ),
+            "Import".into(),
+            translated(translate, "gui.cancel", "Cancel"),
+            MenuAction::SettingsTransfer(SettingsTransferAction::ConfirmImport),
+        ),
         MenuDialog::SettingsResetBindings(gamepad) => (
             translated(
                 translate,
@@ -191,6 +202,25 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
         confirm,
         dismiss: MenuAction::DismissDialog,
     }
+}
+
+/// Most characters of a file name shown in a question.
+const FILE_NAME_CHARS: usize = 48;
+
+/// Keeps both ends of a long file name so its extension stays readable.
+fn short_file_name(name: &str) -> String {
+    let characters: Vec<char> = name.chars().filter(|value| !value.is_control()).collect();
+    if characters.len() <= FILE_NAME_CHARS {
+        return characters.into_iter().collect();
+    }
+    let kept = FILE_NAME_CHARS - 3;
+    let head = kept / 2;
+    let tail = characters.len() - (kept - head);
+    characters[..head]
+        .iter()
+        .chain(&['.'; 3])
+        .chain(&characters[tail..])
+        .collect()
 }
 
 /// Builds the trust question in the active language.
@@ -359,6 +389,27 @@ mod tests {
         let popup = dialog(&view, MenuDialog::RemoveLicenseAccount, &|_| None);
         assert_eq!(popup.confirm, MenuAction::ConfirmRemoveLicenseAccount);
         assert_eq!(popup.dismiss, MenuAction::DismissDialog);
+    }
+
+    #[test]
+    fn importing_settings_names_the_file_and_asks_first() {
+        let mut view = MenuView::new(true, "Steve".to_owned());
+        view.settings_transfer.file_name = "cinnabar-settings.json".into();
+        let popup = dialog(&view, MenuDialog::SettingsImport, &|_| None);
+        assert!(popup.body.contains("cinnabar-settings.json"));
+        assert_eq!(
+            popup.confirm,
+            MenuAction::SettingsTransfer(SettingsTransferAction::ConfirmImport)
+        );
+        assert_eq!(popup.dismiss, MenuAction::DismissDialog);
+    }
+
+    #[test]
+    fn a_long_import_file_name_keeps_both_ends() {
+        let short = short_file_name(&format!("début\n{}.json", "é".repeat(250)));
+        assert_eq!(short.chars().count(), FILE_NAME_CHARS);
+        assert!(short.starts_with("début"), "{short}");
+        assert!(short.contains("...") && short.ends_with(".json"), "{short}");
     }
 
     #[test]
