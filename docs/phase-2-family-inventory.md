@@ -43,8 +43,9 @@ The subsequent cactus regeneration classifies exactly the 16 canonical
 face coverage, Growth-only state, and shape-84 collision evidence. Two
 generations were byte-identical.
 
-These commands produced the ignored evidence. The coverage manifest they read has
-since been removed; restore it from Git history to repeat the run:
+These commands produced the ignored evidence. The acquisition script, the generator's
+protocol-1001 mode and the coverage manifest have since been removed; restore them from
+Git history to repeat the run:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass `

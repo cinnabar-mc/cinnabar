@@ -226,8 +226,8 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             out,
         } => {
             let breg = read_bounded(&registry)?;
-            let (records, protocol) =
-                registry_version::read_block_registry_input(&registry, &breg)?;
+            let protocol = registry_version::require_active_protocol(&registry, &breg)?;
+            let records = assets::read_registry_for_protocol(&breg, protocol)?;
             let input = assets::read_physics_registry_seed_for_protocol(
                 &read_bounded(&seed)?,
                 &breg,
@@ -457,16 +457,15 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
                 }
             })?;
             let registry_bytes = read_bounded(&registry)?;
-            let (records, block_registry_protocol) =
-                registry_version::read_block_registry_input(&registry, &registry_bytes)?;
+            let protocol = registry_version::require_active_protocol(&registry, &registry_bytes)?;
+            let records = assets::read_registry_for_protocol(&registry_bytes, protocol)?;
             let light_registry_bytes = read_bounded(&light_registry)?;
-            let light_properties = registry_version::read_light_registry_input(
-                &light_registry,
+            registry_version::require_active_protocol(&light_registry, &light_registry_bytes)?;
+            let light_properties = assets::read_light_registry_for_protocol(
                 &light_registry_bytes,
-                &registry,
                 &registry_bytes,
-                block_registry_protocol,
                 records.len(),
+                protocol,
             )?;
             let biome_registry_bytes = read_bounded(&biome_registry)?;
             let biome_records = read_biome_registry(&biome_registry_bytes)?;
@@ -480,7 +479,7 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
                 &records,
                 &biome_records,
                 &light_properties,
-                block_registry_protocol,
+                protocol,
             )?;
             compiled.provenance = BlobProvenance {
                 source_manifest_sha256: assets::canonical_source_manifest_sha256(&manifest_bytes),

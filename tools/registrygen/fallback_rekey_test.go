@@ -553,8 +553,8 @@ func TestFallbackRekeyCommandModeIsMutuallyExclusive(t *testing.T) {
 		{name: "lone optional flag", args: []string{"-fallback-rekey-manifest", filepath.Join(dir, "manifest.json")}, want: 2},
 		{name: "foreign block-mode output", args: withForeign("-out", filepath.Join(dir, "foreign.bin")), want: 2},
 		{name: "foreign filter-mode input", args: withForeign("-fallback-in", inputPath), want: 2},
-		{name: "foreign refresh-bindings switch", args: withForeign("-refresh-bindings"), want: 2},
-		{name: "foreign physics-mode flag", args: withForeign("-physics-breg", legacyPath), want: 2},
+		{name: "foreign physics-mode flag", args: withForeign("-physics-v2259-breg", legacyPath), want: 2},
+		{name: "no mode selected", args: nil, want: 2},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

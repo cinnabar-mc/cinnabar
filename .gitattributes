@@ -17,16 +17,12 @@ assets/fonts/*.ttf binary
 assets/hud-source-v*.json text eol=lf
 assets/licenses/Monocraft-OFL-1.1.txt text eol=lf whitespace=-blank-at-eol
 assets/licenses/NotoSansCJK-OFL-1.1.txt text eol=lf whitespace=-blank-at-eol
-assets/block-entity-renderers-v*.json text eol=lf
 crates/assets/data/block-entities-v*.json text eol=lf
 crates/assets/data/block-item-routes-v*.json text eol=lf
 crates/assets/data/default-sprite-bindings-*.json text eol=lf
 crates/assets/data/vanilla-pack-vocabulary-*.tsv text eol=lf
 crates/assets/data/neutral-actor-materials-v1.json text eol=lf
 crates/assets/data/*.sha256 text eol=lf
-docs/block-entity-coverage-v*-report.json text eol=lf
-docs/evidence/block-entity-render-evidence-v*.json text eol=lf
-tools/blockentitygen/testdata/*.json text eol=lf
 tools/registrygen/cmd/itemcapacity/probe/main.js text eol=lf
 tools/registrygen/cmd/itemcapacity/probe/manifest.json text eol=lf
 tools/localserver/cinnabarext/testdata/* -text

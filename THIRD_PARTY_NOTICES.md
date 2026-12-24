@@ -1,10 +1,8 @@
 # Third-party notices
 
-This repository uses pinned, non-Mojang data and implementation references while
-building the local protocol-1001 block catalog. Published source files stay
-under the ignored `.local/assets/block-data/` directory, and the verified
-download cache stays in the ignored sibling `.local/assets/block-data.downloads/`
-directory. This notice is checked in and is not rewritten by the acquisition script.
+The checked-in protocol-1001 block registry was derived from pinned, non-Mojang data:
+PMMP BedrockData and PrismarineJS minecraft-data, whose notices appear below. The source
+files are not distributed here.
 
 ## Android dedicated-server runtime
 
