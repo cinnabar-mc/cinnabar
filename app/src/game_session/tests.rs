@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    particles::{ParticleInbox, drain_committed_particles},
-    runtime::network::resource_packs::PackApplication,
-};
+use crate::particles::{ParticleInbox, drain_committed_particles};
 use bevy::{
     ecs::{
         schedule::ScheduleConfigs,
@@ -10,6 +7,7 @@ use bevy::{
     },
     prelude::{App, IntoScheduleConfigs, Resource, Transform, Update},
 };
+use client_packs::resource_packs::PackApplication;
 use client_presentation::{
     camera::{ServerCameraView, ViewContext},
     server_camera::ServerCameraInstructions,

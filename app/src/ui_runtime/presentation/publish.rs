@@ -1,8 +1,9 @@
 //! Per-frame HUD observation and publication.
 use std::sync::Arc;
 
-use crate::runtime::network::{PackReload, resource_packs::PackApplication};
+use crate::runtime::network::PackReload;
 use bevy::prelude::{DetectChanges, DetectChangesMut, Local, Projection, Transform};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use inventory::inventory_ledger::PlayerInventorySlot;
 use {super::*, client_presentation::camera::CameraSettingsAuthority};

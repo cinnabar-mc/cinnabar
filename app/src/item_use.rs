@@ -9,12 +9,12 @@ use gameplay::item_use::selection::{
     loading_projectile, needs_met, selected_air_use_with_projectile, selected_riptide_use,
 };
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Query, Real, Res, ResMut, Resource, Time, Window, With},
     window::PrimaryWindow,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::PlayerGameMode;
 use semantic_input::Action;

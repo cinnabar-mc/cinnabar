@@ -7,6 +7,7 @@ use bevy::{
     prelude::{Res, ResMut},
 };
 use client_interaction::movement::PhysicsAuthorityGate;
+use client_packs::resource_packs::PackApplication;
 use client_presentation::{
     camera::{AutoFly, CameraSettingsAuthority},
     local_player::{
@@ -22,7 +23,6 @@ use client_runtime::{
 use render_scene::{
     ChunkTextureAssets, ChunkUploadAcknowledgements, RuntimeStage, RuntimeStageProfiler,
 };
-use resource_packs::PackApplication;
 use session::NetworkControlEvent;
 use std::time::Duration;
 #[cfg(feature = "acceptance")]
@@ -33,12 +33,6 @@ use {
 };
 
 pub(crate) use pack_reload::{PackReload, reload_resource_packs};
-pub(crate) use resource_packs::reuse::CompiledStacks;
-pub(crate) use resource_packs::ui_catalog::PackUiCatalog;
-pub(crate) use resource_packs::{
-    await_overlay_texture_device, compiled_stacks, initialize_overlay_texture_limit,
-    set_base_material_keys,
-};
 
 #[derive(SystemParam)]
 pub(crate) struct NetworkLocalPlayerState<'w> {
@@ -188,17 +182,10 @@ pub(crate) use actor_publication::custom_emotes::fixture as actor_publication_te
 #[cfg(test)]
 mod block_overlay_tests;
 mod bootstrap_timing;
-mod compile_execution;
-pub(crate) mod entity_pack;
-mod entity_texture_reload;
-pub(crate) mod glyph_sheets;
-mod item_icons;
-mod server_animation;
-pub(crate) use item_icons::install_vanilla_item_assets;
+#[cfg(all(test, feature = "reports"))]
+mod entity_pack;
 #[cfg(test)]
 mod join_first_frame_tests;
-#[cfg(test)]
-mod local_pack;
 mod pack_reload;
 #[cfg(test)]
 mod pack_reload_diff_tests;
@@ -207,13 +194,13 @@ mod pack_reload_tests;
 #[cfg(test)]
 mod pack_reload_world_witness;
 #[cfg(test)]
-mod terminal_tests;
-pub(crate) use entity_texture_reload::{set_base_actor_artwork, startup_actor_artwork};
-pub(crate) mod block_entity_art;
-pub(crate) mod reload_environment;
-pub(crate) mod resource_packs;
+pub(crate) mod registry_test_support;
+#[cfg(test)]
+mod resource_pack_tests;
+mod server_animation;
 pub(crate) mod session;
-pub(crate) mod session_registries;
+#[cfg(test)]
+mod terminal_tests;
 pub(crate) use actor_publication::{
     advance_actor_frame, advance_actor_motion, complete_actor_motion_trace,
     prepare_actor_render_frame, publish_entity_shadows, publish_local_actor_damage,

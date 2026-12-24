@@ -1,5 +1,5 @@
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::IntoScheduleConfigs;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use std::path::PathBuf;
 

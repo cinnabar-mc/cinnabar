@@ -1,6 +1,5 @@
 //! The command block editor's input, and the server request that opens it.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::message::{MessageCursor, Messages},
     input::{
@@ -16,6 +15,7 @@ use bevy::{
     time::Real,
     window::{CursorOptions, PrimaryWindow},
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::{
     menu::MenuRuntime,

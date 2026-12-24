@@ -1,6 +1,5 @@
 //! Keyboard and pointer handling for the sign editor, and the request that opens it.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput, mouse::AccumulatedMouseMotion},
     prelude::{
@@ -8,6 +7,7 @@ use bevy::{
     },
     window::{CursorOptions, PrimaryWindow},
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::physical_input::set_cursor_capture;
 

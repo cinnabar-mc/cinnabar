@@ -115,7 +115,7 @@ fn sequential_budget_rejection_keeps_admitted_visuals_overrides_and_wire_ids() {
     assert_eq!(compiled.overlay.material_overrides.len(), 1);
     let empty_range = range.start..range.start;
     assert!(Arc::ptr_eq(
-        &super::super::resource_packs::session_runtime_assets(
+        &client_packs::resource_packs::session_runtime_assets(
             &base,
             Some(&empty_range),
             Some(&compiled),
@@ -123,7 +123,7 @@ fn sequential_budget_rejection_keeps_admitted_visuals_overrides_and_wire_ids() {
         &base,
     ));
     let session =
-        super::super::resource_packs::session_runtime_assets(&base, Some(&range), Some(&compiled));
+        client_packs::resource_packs::session_runtime_assets(&base, Some(&range), Some(&compiled));
     let admitted = session.resolve(NetworkIdMode::Sequential, range.start);
     assert!(
         admitted.is_known(),

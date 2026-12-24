@@ -1,6 +1,6 @@
 //! The session FIFO must admit attack packets before their associated movement tick.
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use gameplay::melee::{
     ActorHit, Crosshair, MeleeRuntime, PressContext, SwingTracker, resolve_and_send,

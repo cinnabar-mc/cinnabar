@@ -1,7 +1,7 @@
 use super::*;
 use crate::game_frame::configure_client_frame_schedule;
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::ecs::schedule::{IntoSystemSet, NodeId, ScheduleGraph, Schedules, SystemSet};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use server_experience::{
     manifest::{Offer, Scope},

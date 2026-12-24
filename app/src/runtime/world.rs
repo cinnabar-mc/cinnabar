@@ -1,6 +1,6 @@
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, WorldClock, apply_environment_control};
 use client_runtime::network::NetworkHandle;
 #[cfg(feature = "acceptance")]

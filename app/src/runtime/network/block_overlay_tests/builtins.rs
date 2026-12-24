@@ -91,7 +91,7 @@ fn builtin_cross(
 
 #[test]
 fn versioned_builtin_cross_draws_plant_planes_and_a_block_item_icon() {
-    use super::super::item_icons::custom_block_icons;
+    use client_packs::item_icons::custom_block_icons;
     let (blocks, compiled, quads) =
         builtin_cross(CustomMaterialInstance::with_authored_defaults("*", "gen"));
     assert_eq!(quads.len(), 4, "two planes with both faces");

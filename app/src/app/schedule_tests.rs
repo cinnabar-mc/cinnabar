@@ -114,7 +114,7 @@ fn late_session_ends_add_no_sync_point() {
 #[test]
 fn network_config_call_sites_share_the_process_blob_cache() {
     let owner = ClientBlobCacheOwner::default();
-    let registry_base = crate::runtime::network::session_registries::tests::registry_base();
+    let registry_base = client_packs::test_support::registry_base();
     let first = NetworkConfig {
         registry_base: registry_base.clone(),
         session_generation: SessionGeneration::new(7),

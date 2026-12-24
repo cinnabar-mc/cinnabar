@@ -7,11 +7,6 @@ use bevy::prelude::{Mat3, Resource, Vec3};
 #[cfg(test)]
 mod tests;
 
-pub const AIM_ASSIST_TEXTURES: [&str; 2] = [
-    "textures/ui/aimassist_block_highlight",
-    "textures/ui/aimassist_entity_highlight",
-];
-
 /// Pack-owned RGBA pixels are shared between worlds without copying on extraction.
 #[derive(Debug)]
 pub struct AimAssistTexture {

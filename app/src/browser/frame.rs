@@ -20,7 +20,7 @@ pub(super) fn configure(app: &mut App) {
     crate::melee::server_swings::configure(app);
     app.init_resource::<CanvasCapture>();
     app.add_plugins((
-        client_runtime::ClientRuntimePlugin::<network::resource_packs::PackApplication>::default(),
+        client_runtime::ClientRuntimePlugin::<client_packs::resource_packs::PackApplication>::default(),
         client_presentation::ClientPresentationPlugin,
         client_interaction::ClientInteractionPlugin,
     ))
@@ -38,7 +38,7 @@ pub(super) fn configure(app: &mut App) {
     .add_systems(
         Startup,
         (
-            network::initialize_overlay_texture_limit,
+            client_packs::resource_packs::initialize_overlay_texture_limit,
             network::initialize_actor_geometry_budget,
         ),
     )

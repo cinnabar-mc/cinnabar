@@ -47,13 +47,13 @@ pack's explicit UI descriptions establish the current user-visible stack order.
 
 | Subscriber | Existing path and behavior | Replacement dependencies |
 | --- | --- | --- |
-| Block atlas/materials/models | `crates/block-overlay/src/compiler.rs`; `resource_packs.rs::session_runtime_assets`; base is the required/diagnostic carrier | Stack textures, terrain catalog, block and model definitions; preserve network IDs; change `ChunkTextureAssets` revision and dirty resident meshes |
-| Item icons | `network/item_icons.rs::compile_session_icons` | Item texture catalog/raster, StartGame icon keys, custom block thumbnails; replace `UiRuntime` session icons and held-item snapshot |
+| Block atlas/materials/models | `crates/block-overlay/src/compiler.rs`; `crates/client-packs/src/resource_packs.rs::session_runtime_assets`; base is the required/diagnostic carrier | Stack textures, terrain catalog, block and model definitions; preserve network IDs; change `ChunkTextureAssets` revision and dirty resident meshes |
+| Item icons | `crates/client-packs/src/item_icons.rs::compile_session_icons` | Item texture catalog/raster, StartGame icon keys, custom block thumbnails; replace `UiRuntime` session icons and held-item snapshot |
 | Entity/attachable/animation/controllers | `network/entity_pack.rs`, `entity_pack/collect.rs` | Actor definitions, referenced textures/models/controllers/animations; vanilla reference sidecar only includes geometry/controllers/animations, not vanilla client entity declarations |
 | Entity renderer | `network/actor_publication.rs::configure_session_artwork` | Scene pack geometry plus pack textures; its original session-only refresh condition must also recognize live pack identity changes |
-| JSON-UI and textures | `resource_packs.rs::collect_server_ui`, `ui_runtime/presentation/forms.rs::observe_server_ui`, `forms/server_pack.rs`, `ui-engine/src/atlas.rs` | Merge layer definitions over original carrier; replace atlas and invalidate resolved screens when Arc changes |
+| JSON-UI and textures | `crates/client-packs/src/resource_packs/ui.rs::collect_server_ui`, `ui_runtime/presentation/forms.rs::observe_server_ui`, `forms/server_pack.rs`, `ui-engine/src/atlas.rs` | Merge layer definitions over original carrier; replace atlas and invalidate resolved screens when Arc changes |
 | Sounds | `audio/server.rs::ServerSoundPack::from_view`, generation mailbox, `audio/engine.rs::poll_server` | `sounds/sound_definitions.json`, `sounds.json`, audio bytes; publish new optional sound snapshot |
-| Glyph sheets | `network/glyph_sheets.rs` | `font/glyph_XX.png`, clear absent overrides to base; general font configuration/TTF replacement is not implemented by this existing reader |
+| Glyph sheets | `crates/client-packs/src/glyph_sheets.rs` | `font/glyph_XX.png`, clear absent overrides to base; general font configuration/TTF replacement is not implemented by this existing reader |
 | Language | `resource_packs.rs::merged_server_lang` | `texts/en_US.lang` plus startup-selected locale |
 | Particles | Startup particle carrier and `app/src/particles` | Initially no server-stack reader; requires an added compiler adapter and render atlas invalidation |
 | Biome colors/colormaps | Runtime world assets and stream biome tint resolution | Initially carrier-only; requires base-preserving biome overlay and tint revision refresh |

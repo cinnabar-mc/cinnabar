@@ -1,0 +1,78 @@
+[package]
+name = "client-packs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[package.metadata.cinnabar]
+reads = ["crates/assets/data/block-physics-v2259.bin"]
+
+[features]
+# Dumps admitted pack sources for scripted captures; never in release builds.
+developer-control = []
+# Synthetic packs, local pack loading and registries for consumers' tests.
+test-support = ["dep:zip"]
+
+[dependencies]
+actor-animation = { path = "../actor-animation" }
+assets = { path = "../assets" }
+bevy.workspace = true
+block-overlay = { path = "../block-overlay" }
+bridge = { path = "../bridge" }
+chunk-pipeline = { path = "../chunk-pipeline" }
+client-audio = { path = "../client-audio" }
+client-presentation = { path = "../client-presentation" }
+client-runtime = { path = "../client-runtime" }
+client-ui = { path = "../client-ui" }
+client-world = { path = "../client-world" }
+fontdue = { version = "0.9.3", default-features = false, features = ["std"] }
+gameplay = { path = "../gameplay" }
+image.workspace = true
+inventory = { path = "../inventory" }
+json-ui = { path = "../json-ui" }
+meshing = { path = "../meshing" }
+pack-compile-input = { path = "../pack-compiler/input" }
+pack-entity-compiler = { path = "../pack-compiler/entity" }
+pack-runtime = { path = "../pack-runtime" }
+particles = { path = "../particles" }
+protocol = { path = "../protocol" }
+render-model = { path = "../render-model" }
+render-scene = { path = "../render-scene" }
+resource-pack = { path = "../resource-pack" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+server-experience = { path = "../server-experience", default-features = false }
+sha2.workspace = true
+simulation-clock = { path = "../simulation-clock" }
+ui-screens = { path = "../ui-screens" }
+wgpu.workspace = true
+zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+launcher-host = { path = "../launcher-host" }
+rayon.workspace = true
+
+[dev-dependencies]
+actor-animation = { path = "../actor-animation", features = ["test-support"] }
+assets = { path = "../assets", features = ["test-support"] }
+block-overlay = { path = "../block-overlay", features = ["test-support"] }
+block-transform = { path = "../block-transform" }
+client-audio = { path = "../client-audio", features = ["test-support"] }
+client-presentation = { path = "../client-presentation", features = ["test-support"] }
+client-session = { path = "../client-session" }
+client-state = { path = "../client-state" }
+client-ui = { path = "../client-ui", features = ["test-support"] }
+launcher = { path = "../launcher" }
+pack-runtime = { path = "../pack-runtime", features = ["test-support"] }
+player-state = { path = "../player-state" }
+protocol = { path = "../protocol", features = ["test-support"] }
+semantic-input = { path = "../input" }
+tempfile = "3"
+test-time = { path = "../test-time" }
+ui = { path = "../ui" }
+ui-engine = { path = "../ui-engine", features = ["test-support"] }
+zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[lints]
+workspace = true

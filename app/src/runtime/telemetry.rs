@@ -1,4 +1,3 @@
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 #[cfg(feature = "acceptance")]
@@ -7,6 +6,7 @@ use acceptance::publication_evidence::{
     generation_manifest_identity, graphics_identity_sha256, key_manifest_identity,
     present_mode_identity, publication_line_if_changed, sha256_identity_from_hex_or_text,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use web_time::Instant;
 mod attribution;
