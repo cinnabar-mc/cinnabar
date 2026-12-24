@@ -22,7 +22,7 @@ mod single_line;
 mod units;
 
 pub use colors::{ColorDescriptor, FORMATTING_COLORS};
-pub use coverage::face_draws_text;
+pub use coverage::{face_draws_text, has_visible_text};
 pub use palette::FormattingPalette;
 
 use layout::build_layout;

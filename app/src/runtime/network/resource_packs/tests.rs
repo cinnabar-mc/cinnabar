@@ -224,6 +224,36 @@ fn ui_glint_uses_the_winning_raster_and_restores_the_lower_pack_on_removal() {
     assert!(malformed.is_none());
 }
 
+/// Only a pack image without one visible pixel blanks an effect's icon, and a `.png` from any
+/// layer wins over other formats, as the HUD reads it.
+#[test]
+fn transparent_effect_icons_are_blank() {
+    let encode = |alpha, format| {
+        let mut encoded = Cursor::new(Vec::new());
+        let mut image = image::RgbaImage::from_pixel(18, 18, image::Rgba([9, 9, 9, 0]));
+        image.put_pixel(17, 17, image::Rgba([9, 9, 9, alpha]));
+        image.write_to(&mut encoded, format).unwrap();
+        encoded.into_inner()
+    };
+    let [clear, faint] = [0, 1].map(|alpha| encode(alpha, image::ImageFormat::Png));
+    let [clear_tga, faint_tga] = [0, 1].map(|alpha| encode(alpha, image::ImageFormat::Tga));
+    let blank = |files: &[(&str, &[u8])]| {
+        let pack = super::collect_server_ui(&files_pack(files)).unwrap();
+        pack.blank_effect_icons.iter().copied().collect::<Vec<_>>()
+    };
+    let png = "textures/ui/night_vision_effect.png";
+    let tga = "textures/ui/night_vision_effect.tga";
+    assert_eq!(
+        blank(&[(png, &clear), ("textures/ui/speed_effect.png", &faint)]),
+        [16]
+    );
+    assert_eq!(blank(&[(tga, &clear_tga)]), [16]);
+    assert_eq!(blank(&[(png, &clear), (tga, &faint_tga)]), [16]);
+    assert!(blank(&[(png, &faint), (tga, &clear_tga)]).is_empty());
+    assert!(blank(&[(png, b"invalid image")]).is_empty());
+    assert!(blank(&[("textures/ui/other.png", &clear)]).is_empty());
+}
+
 #[test]
 fn ui_index_loads_custom_paths_and_extensions() {
     let path = "custom/inventory.uidx";

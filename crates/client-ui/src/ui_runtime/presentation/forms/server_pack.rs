@@ -20,6 +20,8 @@ pub struct ServerUiPack {
     pub textures: Vec<(String, Vec<u8>)>,
     /// Item glint pixels decoded on the pack worker, independent of item icon pages.
     pub item_glint: Option<Arc<render_model::UiTexturePage>>,
+    /// Effects whose HUD icon the packs make fully transparent, by effect ID.
+    pub blank_effect_icons: std::collections::BTreeSet<i32>,
     /// The session's pack stack, which texture files read from on first draw.
     pub view: Option<resource_pack::LayeredPackView>,
     pub catalog: Option<Arc<json_ui::Catalog>>,

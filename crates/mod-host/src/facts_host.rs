@@ -12,6 +12,8 @@ pub(super) struct FactsState {
     food: Option<Arc<assets::RuntimeEquipmentCatalog>>,
     /// The `read-foods` list of `food`, built by the first read after the table changes.
     foods: Option<Arc<[wit::FoodItem]>>,
+    /// Effects the current language and packs show neither a name nor an icon for, by ID.
+    invisible_effects: Arc<[i32]>,
 }
 
 impl FactsState {
@@ -21,6 +23,7 @@ impl FactsState {
             reads: 0,
             food: self.food.clone(),
             foods: self.foods.clone(),
+            invisible_effects: Arc::clone(&self.invisible_effects),
         }
     }
 
@@ -58,6 +61,13 @@ impl FactsState {
     /// The installation's food table, which a reloaded instance inherits.
     pub fn food(&self) -> Option<Arc<assets::RuntimeEquipmentCatalog>> {
         self.food.clone()
+    }
+
+    /// Replaces the effects `read-invisible-effects` reports, keeping an equal list.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        if *self.invisible_effects != *effects {
+            self.invisible_effects = effects.into();
+        }
     }
 
     /// The installed foods `read-foods` reports, listed once per food table.
@@ -202,6 +212,14 @@ impl wit::Host for State {
             return Ok(Err("player-state capability denied".into()));
         }
         Ok(Ok(effect_facts(effect_id)))
+    }
+
+    fn read_invisible_effects(&mut self) -> Result<Result<Vec<i32>, String>> {
+        self.facts.charge()?;
+        if !self.grants.player_state {
+            return Ok(Err("player-state capability denied".into()));
+        }
+        Ok(Ok(self.facts.invisible_effects.to_vec()))
     }
 }
 
