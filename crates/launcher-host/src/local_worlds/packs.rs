@@ -113,24 +113,33 @@ fn world_pack(summary: &PackSummary) -> WorldPack {
     }
 }
 
-/// Names the packs of `kind` the archive at `source` holds as one list row, installing nothing.
+/// Names the packs adding the archive at `source` would install as one list row, installing nothing.
 pub(super) fn preview(
     kind: PackKind,
     source: &Path,
     staging: &Staging,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<WorldPack, WorldError> {
-    let found = unpack(kind, source, staging, cancelled)?.matching;
-    let mut summaries = found.iter().map(|pack| &pack.summary);
-    let first = summaries
-        .next()
+    let found = unpack(kind, source, staging, cancelled)?;
+    let first = found
+        .matching
+        .first()
         .ok_or_else(|| WorldError::Rejected(format!("the file holds no {}", kind.noun())))?;
-    let mut pack = world_pack(first);
-    let more = summaries.count();
-    if more > 0 {
-        pack.description = format!("This file holds {} {}s", more + 1, kind.noun());
+    let mut pack = world_pack(&first.summary);
+    let matching = counted(found.matching.len(), kind);
+    if !found.linked.is_empty() {
+        let linked = counted(found.linked.len(), kind.other());
+        pack.description = format!("This file holds {matching} and {linked}");
+    } else if found.matching.len() > 1 {
+        pack.description = format!("This file holds {matching}");
     }
     Ok(pack)
+}
+
+/// `count` packs of `kind`, in words.
+fn counted(count: usize, kind: PackKind) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {}{plural}", kind.noun())
 }
 
 /// Adds the packs of `kind` found in the archive at `source` to the front of the world's list,

@@ -55,6 +55,13 @@ impl Fixture {
         add(&self.level(), kind, &source, &staging, &|| false)
     }
 
+    fn preview(&self, kind: PackKind, files: &[(&str, &[u8])]) -> Result<WorldPack, WorldError> {
+        let source = self.dir.path().join("preview.mcpack");
+        fs::write(&source, build_zip(files)).unwrap();
+        let staging = self.store.staging().expect("staging");
+        preview(kind, &source, &staging, &|| false)
+    }
+
     fn ids(&self, kind: PackKind) -> Vec<String> {
         list(&self.level(), kind)
             .unwrap()
@@ -508,6 +515,12 @@ fn an_add_on_installs_its_linked_packs_from_nested_folders() {
     from_resources.add(PackKind::Resource, add_on).unwrap();
     assert_eq!(from_resources.ids(PackKind::Resource), [EXTRA, B]);
     assert_eq!(from_resources.ids(PackKind::Behaviour), [A]);
+
+    let preview = from_resources.preview(PackKind::Resource, add_on).unwrap();
+    assert_eq!(
+        preview.description,
+        "This file holds 2 resource packs and 1 behaviour pack"
+    );
 }
 
 #[test]
