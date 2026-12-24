@@ -40,6 +40,43 @@ pub(super) fn animation_aliases(value: &Value) -> Result<BTreeMap<Box<str>, Box<
     Ok(aliases)
 }
 
+/// Rewrites a legacy client entity in the schema whose animations and activation roots are
+/// named fields. Returns whether the document is in that schema, and so can merge with another.
+pub fn upgrade_legacy_entity(value: &mut Value) -> bool {
+    match schema_version(value) {
+        Some(version) if version >= (1, 10) => return true,
+        Some(version) if version >= (1, 8) => {}
+        _ => return false,
+    }
+    let (Ok(aliases), Some(roots)) = (animation_aliases(value), activation_roots(value)) else {
+        return false;
+    };
+    let description = &mut value["minecraft:client_entity"]["description"];
+    let Some(fields) = description.as_object_mut() else {
+        return false;
+    };
+    fields.remove("animation_controllers");
+    if !aliases.is_empty() {
+        fields.insert(
+            "animations".into(),
+            aliases
+                .into_iter()
+                .map(|(alias, target)| (alias.into(), Value::from(target.as_ref())))
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+        );
+    }
+    if let Some(scripts) = fields.get_mut("scripts").and_then(Value::as_object_mut) {
+        scripts.remove("animate");
+    }
+    if !roots.is_empty() {
+        let animate = roots.into_iter().map(|root| Value::from(root.alias));
+        description["scripts"]["animate"] = animate.collect::<Vec<_>>().into();
+    }
+    value["format_version"] = "1.10.0".into();
+    true
+}
+
 pub(crate) fn description(value: &Value) -> Option<&serde_json::Map<String, Value>> {
     value
         .get("minecraft:client_entity")

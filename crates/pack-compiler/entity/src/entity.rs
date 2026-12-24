@@ -15,7 +15,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 mod animation;
-pub use animation::roots::has_entity_animation_roots;
+pub use animation::roots::{has_entity_animation_roots, upgrade_legacy_entity};
 mod attachable;
 pub(crate) mod collect;
 mod geometry;

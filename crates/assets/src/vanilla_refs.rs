@@ -1,12 +1,13 @@
-//! Vanilla entity definitions a server pack may reference without shipping them (render
-//! controllers, animations, animation controllers, geometry), built beside the entity carrier.
+//! Vanilla entity definitions a server pack may extend or reference without shipping them
+//! (client entities, render controllers, animations, animation controllers, geometry), built
+//! beside the entity carrier.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const SCHEMA: u32 = 1;
+const SCHEMA: u32 = 2;
 /// Largest sidecar file the runtime reads.
 pub const MAX_VANILLA_REFS_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -20,6 +21,8 @@ pub struct VanillaGeometryFile {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct VanillaEntityRefs {
     schema: u32,
+    /// Client entity documents by identifier.
+    pub entities: BTreeMap<String, Value>,
     pub render_controllers: BTreeMap<String, Value>,
     pub animations: BTreeMap<String, Value>,
     pub animation_controllers: BTreeMap<String, Value>,

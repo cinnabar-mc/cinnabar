@@ -517,3 +517,26 @@ fn obsolete_only_legacy_catalog_is_ignored() {
             .all(|file| file.path != assets::LEGACY_ENTITY_GEOMETRY_PATH)
     );
 }
+
+#[test]
+fn the_reference_sidecar_keeps_the_newest_compatible_definition_of_each_entity() {
+    let definition = |minimum: &str| {
+        json!({
+            "format_version": "1.10.0",
+            "minecraft:client_entity": { "description": {
+                "identifier": "minecraft:player",
+                "min_engine_version": minimum,
+                "animations": { "bob": format!("animation.player.bob.{minimum}") }
+            }}
+        })
+    };
+    let pack = tempfile::tempdir().unwrap();
+    write(pack.path(), "entity/a.json", definition("1.12.0"));
+    write(pack.path(), "entity/b.json", definition("1.14.0"));
+    let refs = pack_entity_compiler::compile_vanilla_entity_refs(pack.path()).unwrap();
+    let source = &refs.entities["minecraft:player"];
+    assert_eq!(
+        source["minecraft:client_entity"]["description"]["animations"]["bob"],
+        "animation.player.bob.1.14.0"
+    );
+}

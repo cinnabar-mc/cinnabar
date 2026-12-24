@@ -679,16 +679,17 @@ fn superseded_definition_documents_are_released_between_batches() {
 
 #[test]
 fn entity_collection_memory_releases_superseded_payloads() {
-    let files =
-        (0..64)
-            .map(|index| {
-                (
-        format!("entity/model_{index:03}.json"),
-        json!({"minecraft:client_entity":{"description":{"identifier":"fixture:shared"}},
-            "value":index,"padding":"x".repeat(1024)}).to_string().into_bytes(),
-    )
-            })
-            .collect::<Vec<_>>();
+    let files = (0..64)
+        .map(|index| {
+            (
+                format!("entity/model_{index:03}.json"),
+                json!({"minecraft:client_entity":{"description":{"identifier":"fixture:shared",
+            "value":index,"padding":"x".repeat(1024)}}})
+                .to_string()
+                .into_bytes(),
+            )
+        })
+        .collect::<Vec<_>>();
     let largest = files.iter().map(|(_, bytes)| bytes.len()).max().unwrap();
     let entries = files
         .iter()
@@ -702,11 +703,17 @@ fn entity_collection_memory_releases_superseded_payloads() {
         .install(|| {
             super::PEAK_ENTITY_PAYLOAD_BYTES.set(0);
             let view = resource_pack::LayeredPackView::new(stack);
-            let collected = super::unique_entities(&view);
+            let collected = super::entities::layered_entities(
+                &view,
+                &super::entities::VanillaEntities::new(None, None),
+            );
             assert_eq!(collected.files.len(), 1);
             let document: serde_json::Value =
                 serde_json::from_slice(&collected.files[0].1).unwrap();
-            assert_eq!(document["value"], 63);
+            assert_eq!(
+                document["minecraft:client_entity"]["description"]["value"],
+                63
+            );
             assert!(
                 (collected.files[0].1.len()..=5 * largest)
                     .contains(&super::PEAK_ENTITY_PAYLOAD_BYTES.get()),
@@ -935,18 +942,19 @@ fn inert_vanilla_entity_overrides_keep_the_vanilla_animations() {
             .any(|(path, _)| path.as_ref() == "entity/player.entity.json")
     );
 
-    // A server definition with its own animate list stays a complete replacement.
-    let complete = json!({
+    // A server's own animate list replaces vanilla's and still names vanilla's animations.
+    let active = json!({
+        "format_version": "1.10.0",
         "minecraft:client_entity": {"description": {
             "identifier": "minecraft:player",
-            "scripts": {"animate": ["emote"]},
+            "scripts": {"animate": ["emote", "root"]},
             "animations": {"emote": "animation.server.emote"}
         }}
     })
     .to_string();
     let view = resource_pack::LayeredPackView::tracked(crate::test_support::stack(&[(
         "entity/player.entity.json",
-        complete.as_bytes(),
+        active.as_bytes(),
     )]));
     let files = super::collect_files(&view, None, Some(vanilla.path()));
     let (_, bytes) = files
@@ -954,11 +962,16 @@ fn inert_vanilla_entity_overrides_keep_the_vanilla_animations() {
         .find(|(path, _)| path.as_ref() == "entity/player.entity.json")
         .unwrap();
     let description: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-    assert!(description["minecraft:client_entity"]["description"]["animations"]["root"].is_null());
+    let description = &description["minecraft:client_entity"]["description"];
+    assert_eq!(description["scripts"]["animate"], json!(["emote", "root"]));
+    assert_eq!(
+        description["animations"]["root"],
+        "controller.animation.player.root"
+    );
 }
 
 #[test]
-fn legacy_controller_overrides_remain_animated_complete_replacements() {
+fn legacy_controller_overrides_stay_animated_over_the_vanilla_definition() {
     let vanilla = tempfile::tempdir().unwrap();
     std::fs::create_dir(vanilla.path().join("entity")).unwrap();
     std::fs::write(
@@ -995,7 +1008,23 @@ fn legacy_controller_overrides_remain_animated_complete_replacements() {
             .find(|(path, _)| path.as_ref() == "entity/player.entity.json")
             .expect("an active legacy replacement must survive collection");
         let collected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-        assert_eq!(collected, replacement);
+        if root.is_none() {
+            assert_eq!(collected, replacement);
+        } else {
+            let description = &collected["minecraft:client_entity"]["description"];
+            assert_eq!(
+                description["scripts"]["animate"],
+                json!(["controller__move"])
+            );
+            assert_eq!(
+                description["animations"],
+                json!({
+                    "base": "animation.fixture.base",
+                    "move": "animation.fixture.move",
+                    "controller__move": "controller.animation.fixture.move"
+                })
+            );
+        }
         assert!(pack_entity_compiler::has_entity_animation_roots(&collected));
     }
 
@@ -1071,17 +1100,26 @@ fn inert_overrides_find_installed_entities_by_identifier_and_compatible_version(
         )
         .unwrap();
     }
-    for (ceiling, horse_animation) in [(json!([1, 20, 0]), "current"), (json!([1, 0, 0]), "old")] {
+    for (ceiling, horse_minimum, horse_animation) in [
+        (json!([1, 20, 0]), json!("1.17.10"), "current"),
+        (json!([1, 0, 0]), json!(null), "old"),
+    ] {
         std::fs::write(
             vanilla.path().join("manifest.json"),
             json!({"header": {"min_engine_version": ceiling}}).to_string(),
         )
         .unwrap();
-        let overrides = ["xp_orb", "xp_bottle", "horse"].map(|name| {
+        let overrides = [
+            ("xp_orb", json!(null)),
+            ("xp_bottle", json!(null)),
+            ("horse", horse_minimum),
+        ]
+        .map(|(name, minimum)| {
             (
                 format!("entity/server_{name}.json"),
                 json!({"format_version": "1.10.0", "minecraft:client_entity": {"description": {
                     "identifier": format!("minecraft:{name}"),
+                    "min_engine_version": minimum,
                     "geometry": {"default": "geometry.fixture.server"},
                     "textures": {"default": "textures/fixture/server"}
                 }}})
@@ -1118,5 +1156,7 @@ fn inert_overrides_find_installed_entities_by_identifier_and_compatible_version(
     }
 }
 
+#[path = "entity_layer_tests.rs"]
+mod entity_layers;
 #[path = "material_tests.rs"]
 mod material;
