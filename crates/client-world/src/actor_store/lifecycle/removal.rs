@@ -18,7 +18,6 @@ impl ActorStore {
         self.unique_to_runtime.remove(&actor.unique_id);
         let lifetime = self.lifetime_for(&actor);
         self.items.remove(lifetime);
-        self.actions.remove(lifetime);
         self.remove_links_for(actor.unique_id);
         true
     }

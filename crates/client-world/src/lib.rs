@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-mod action;
 mod actor_store;
 mod block_cracks;
 mod block_entity_visuals;
@@ -21,10 +20,6 @@ pub use dimension_handshake::DimensionTransfer;
 
 pub use local_player_facts::{LocalPlayerFacts, LocalPlayerStat};
 
-pub use action::{
-    ActorEventIdentity, ActorSourceTick, MAX_ACTION_EVENTS_PER_TICK, MAX_ACTIONS_PER_ACTOR,
-    RemoteActionFallback, RemoteActionSnapshot, RemoteActionStats,
-};
 pub use actor_store::{
     ACTOR_INTERPOLATION_TICKS, ActorCollider, ActorCollisionBounds, ActorDamageState,
     ActorFluidProbe, ActorHitBoxes, ActorPickup, ActorPose, ActorPresentationRevision,
@@ -44,10 +39,11 @@ pub use block_entity_visuals::{
     adjudicate_block_entity_visual,
 };
 pub use item::{
-    ActorArmorPiece, ActorArmorSnapshot, ActorEquipmentSnapshot, CanonicalItemRegistryRecord,
-    CanonicalItemStack, EffectiveItemUse, EquipmentNotice, EquipmentOutcome, MAX_EQUIPMENT_NOTICES,
-    MAX_ITEM_REGISTRY_RECORDS, MAX_PENDING_ITEM_RESOLUTIONS, ResolvedUseCooldown,
-    UseCooldownCategory, resolve_item_durability, resolve_item_use,
+    ActorArmorPiece, ActorArmorSnapshot, ActorEquipmentSnapshot, ActorEventIdentity,
+    ActorSourceTick, CanonicalItemRegistryRecord, CanonicalItemStack, EffectiveItemUse,
+    EquipmentNotice, EquipmentOutcome, MAX_EQUIPMENT_NOTICES, MAX_ITEM_REGISTRY_RECORDS,
+    MAX_PENDING_ITEM_RESOLUTIONS, ResolvedUseCooldown, UseCooldownCategory,
+    resolve_item_durability, resolve_item_use,
 };
 pub use server_position::{ResolvedServerPosition, SAFE_SERVER_HEIGHT};
 pub use timing::{Observed, Presented};
