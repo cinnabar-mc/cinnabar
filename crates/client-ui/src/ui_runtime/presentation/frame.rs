@@ -5,6 +5,9 @@ use crate::ui_runtime::render_adapter;
 use launcher::menu::settings_options::SettingId;
 use ui::RetainedDraw;
 
+/// Milliseconds `§k` text keeps its glyphs before it re-rolls them.
+const OBFUSCATION_STEP_MILLIS: u64 = 50;
+
 impl UiPresentationRuntime {
     /// The Java-look surfaces outside the engine HUD, over the safe HUD geometry.
     #[allow(
@@ -462,7 +465,7 @@ impl UiPresentationRuntime {
             let effects = TextEffects {
                 palette: palette.as_ref(),
                 obfuscation_seed: if nodes.iter().any(obfuscated) {
-                    self.time.clock.millis()
+                    self.time.clock.steps_since(0, OBFUSCATION_STEP_MILLIS)
                 } else {
                     // No `§k` text reads the seed.
                     0
@@ -475,7 +478,7 @@ impl UiPresentationRuntime {
                 dpi_scale,
                 safe_area,
             };
-            // `§k` text re-rolls its glyphs every frame; the retained draw re-emits only it.
+            // `§k` text re-rolls its glyphs by the seed; the retained draw re-emits only it.
             let redrawn = redraw_changed(
                 self.publication.last_frame.as_mut(),
                 (
@@ -619,7 +622,7 @@ impl UiPresentationRuntime {
     }
 }
 
-/// Whether the node draws `§k` text, which re-rolls its glyphs from the frame's clock.
+/// Whether the node draws `§k` text, which re-rolls its glyphs on steps of the frame's clock.
 fn obfuscated(node: &UiNode) -> bool {
     match node.visual() {
         UiVisual::Text { layout, .. } | UiVisual::RotatedText { layout, .. } => layout.obfuscated(),

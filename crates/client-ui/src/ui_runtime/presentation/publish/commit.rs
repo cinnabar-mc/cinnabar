@@ -80,7 +80,7 @@ pub fn render_prepared_ui(
         _ if check => UiRebuildCause::ReuseCheck.into(),
         Reuse::Repose if reposed.is_none() => UiRebuildCause::PlayerPreview.into(),
         // A HUD paint's animation would draw differently after all.
-        Reuse::Repeat | Reuse::Repose => UiRebuildCause::Animation.into(),
+        Reuse::Repeat | Reuse::Repose => presentation.moved_animation().into(),
     };
     #[cfg(debug_assertions)]
     let repeated = check

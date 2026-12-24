@@ -18,6 +18,7 @@ mod layout_animation;
 mod outcomes;
 mod status_rows;
 mod surfaces;
+mod timed;
 mod waits;
 
 /// A presentation over fixture artwork, the minimal UI carrier and a small HUD screen drawing

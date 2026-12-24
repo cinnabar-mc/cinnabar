@@ -11,6 +11,21 @@ fn painted(node: &DrawNode, drawn: &Animated) -> Option<u8> {
     (drawn.opacity > 0.0).then(|| (f32::from(alpha) * drawn.opacity.clamp(0.0, 1.0)).round() as u8)
 }
 
+/// Paints `node` at `now`, holding its fades when `hold`.
+fn paint(
+    animator: &mut Animator,
+    node: &DrawNode,
+    now: f64,
+    hold: bool,
+) -> (json_ui::AnimationRecord, Animated) {
+    if hold {
+        animator.hold_fades();
+    }
+    animator.record();
+    let drawn = node.animate(animator, now, None, Some(&Strip));
+    (animator.finish_record(), drawn)
+}
+
 /// Runs `node` for `frames` of 5 ms, holding fades when `hold`, beside an animator painting every
 /// frame; every frame must show what painting it would. Returns the frames that painted.
 fn paints(node: &DrawNode, frames: u32, hold: bool) -> Vec<u32> {
@@ -23,15 +38,11 @@ fn paints(node: &DrawNode, frames: u32, hold: bool) -> Vec<u32> {
             .as_ref()
             .is_some_and(|(record, _)| held.can_replay(record) && held.replay(record, now));
         if !repeats {
-            if hold {
-                held.hold_fades();
-            }
-            held.record();
-            let drawn = node.animate(&mut held, now, None, Some(&Strip));
-            last = Some((held.finish_record(), painted(node, &drawn)));
+            let (record, drawn) = paint(&mut held, node, now, hold);
+            last = Some((record, painted(node, &drawn)));
             paints.push(frame);
         }
-        let fresh = node.animate(&mut every_frame, now, None, Some(&Strip));
+        let (_, fresh) = paint(&mut every_frame, node, now, hold);
         assert_eq!(last.as_ref().unwrap().1, painted(node, &fresh), "{frame}");
         held.end_frame();
         every_frame.end_frame();
@@ -65,6 +76,37 @@ fn a_held_fade_paints_only_when_its_alpha_moves() {
     assert!(*held.last().unwrap() <= 201, "a finished fade settles");
     // Without the caller's word on how it paints opacity, every fading frame paints.
     assert!(paints(node, 200, false).len() >= 199);
+}
+
+/// Fast frames would otherwise each find a short fade at another alpha.
+#[test]
+fn a_held_fade_moves_about_sixty_times_a_second() {
+    let nodes = image(r#""start": { "anim_type": "alpha", "from": 1, "to": 0, "duration": 0.5 }"#);
+    let node = node(&nodes, "image");
+    let held = paints(node, 130, true);
+    assert!((31..=34).contains(&held.len()), "{held:?}");
+    assert_eq!(held.last(), Some(&100), "the fade ends on time");
+    assert!(paints(node, 130, false).len() > 100);
+}
+
+#[test]
+fn a_held_fade_destroys_its_control_on_time() {
+    let nodes = image(
+        r#""start": { "anim_type": "alpha", "from": 1, "to": 0, "duration": 0.5,
+            "destroy_at_end": "image" }"#,
+    );
+    let node = node(&nodes, "image");
+    let hidden_at = |hold: bool| {
+        let mut animator = Animator::new();
+        (0..600).find(|millis| {
+            let now = 1.0 + f64::from(*millis) / 1_000.0;
+            let (_, drawn) = paint(&mut animator, node, now, hold);
+            animator.end_frame();
+            drawn.hidden
+        })
+    };
+    assert!(hidden_at(true).is_some());
+    assert_eq!(hidden_at(true), hidden_at(false));
 }
 
 /// Another running animation still paints every frame beside a held fade.

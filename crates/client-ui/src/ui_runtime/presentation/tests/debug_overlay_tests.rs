@@ -981,7 +981,8 @@ fn obfuscated_overlay_text_keeps_its_style_and_resamples_frame_geometry() {
             |node| matches!(node.visual(), UiVisual::Text { layout, .. } if layout.obfuscated()),
         )
         .count();
-    for now in 1..8 {
+    // Each frame lands on another `§k` roll.
+    for now in (1..8).map(|roll| roll * 50) {
         let redrawn = presentation.publication.redrawn_nodes;
         let drawn = build(&mut presentation, now);
         full.publication.last_frame = None;

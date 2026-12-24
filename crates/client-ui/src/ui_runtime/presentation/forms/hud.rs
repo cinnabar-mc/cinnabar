@@ -308,6 +308,17 @@ impl UiPresentationRuntime {
         (!hud || hud_holds()) && (!crosshair || self.screens.hud.native_paint_holds(true, None))
     }
 
+    /// Whether the last build kept each HUD paint to repeat; one drawing an animation that changes
+    /// every frame is not kept.
+    pub(in super::super) fn hud_paints_kept(&self) -> bool {
+        self.engine.as_deref().is_none_or(|engine| {
+            [false, true].into_iter().all(|crosshair| {
+                !self.hud.hud_painted[usize::from(crosshair)]
+                    || self.screens.hud.holds_until(engine, crosshair).is_some()
+            })
+        })
+    }
+
     /// Ticks held HUD animations at `now_millis` without drawing; `false` when a paint would now
     /// draw differently. Idempotent at the same `now_millis`, so a check build or animation
     /// rebuild may follow immediately.
