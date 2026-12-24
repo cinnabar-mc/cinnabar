@@ -48,7 +48,7 @@ pub mod visibility_diagnostics;
 pub mod weather;
 pub use actor::pipeline_readiness::ActorPipelineReadiness;
 pub use actor::witness::{ActorMainWitness, ActorRuntimeWitness};
-pub use actor::{ActorRenderFrame, ActorRenderInstance, ActorRenderScene, ActorRenderSource};
+pub use actor::{ActorRenderFrame, ActorRenderScene};
 pub use aim_assist::{AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture};
 pub use atmosphere::{
     AtmosphereFrame, AtmosphereTextureAssets, CLOUD_ALPHA, CLOUD_SCROLL_BLOCKS_PER_TICK,
