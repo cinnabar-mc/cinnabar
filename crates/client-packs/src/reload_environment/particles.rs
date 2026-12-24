@@ -86,7 +86,10 @@ pub(super) fn prepare_particles(
         .and_then(|bytes| RuntimeParticleAssets::decode(&bytes))
     {
         Ok(assets) => {
-            let mut system = ::particles::ParticleSystem::from_assets(&assets);
+            let mut system = ::particles::ParticleSystem::from_assets_with_materials(
+                &assets,
+                particle_materials(view),
+            );
             for (_, bytes) in super::layered_json(view, "entity/") {
                 if let Some(root) = parse_pack_json(&bytes) {
                     system.actor_bindings.insert_entity(&root);
@@ -95,6 +98,11 @@ pub(super) fn prepare_particles(
             for (_, bytes) in super::layered_json(view, "animation_controllers/") {
                 if let Some(root) = parse_pack_json(&bytes) {
                     system.actor_bindings.insert_controllers(&root);
+                }
+            }
+            for (_, bytes) in super::layered_json(view, "animations/") {
+                if let Some(root) = parse_pack_json(&bytes) {
+                    system.actor_bindings.insert_animations(&root);
                 }
             }
             if system.actor_bindings.unsupported > 0 {
@@ -113,6 +121,22 @@ pub(super) fn prepare_particles(
             )
         }
     }
+}
+
+/// Collects the particle materials the active packs declare, lower packs first.
+fn particle_materials(view: &LayeredPackView) -> ::particles::ParticleMaterials {
+    let mut materials = ::particles::ParticleMaterials::default();
+    for pack in view.layers() {
+        if let Some(root) = pack
+            .read_file(::particles::PARTICLE_MATERIAL_PATH)
+            .ok()
+            .flatten()
+            .and_then(|bytes| parse_pack_json(&bytes))
+        {
+            materials.insert(&root);
+        }
+    }
+    materials
 }
 
 /// Checks effect admission against the retained texture payload.

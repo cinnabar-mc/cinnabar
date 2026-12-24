@@ -5,6 +5,7 @@ use bytemuck::{Pod, Zeroable};
 use super::{
     def::{Billboard, DirectionMode, EffectDef, Facing, Material, TextureSource, Tint},
     emitter::{Emitter, transform},
+    material::ParticleBlend,
     molang::{Program, Queries, Rng},
     system::ParticleSystem,
     world::ParticleWorld,
@@ -51,7 +52,10 @@ pub struct DrawLists {
     pub opaque: Vec<ParticleInstance>,
     /// Blended materials, sorted far to near.
     pub blend: Vec<ParticleInstance>,
+    /// Additive materials, sorted far to near, then the instances of each `custom_blends` run.
     pub add: Vec<ParticleInstance>,
+    /// Pack-chosen blend modes and how many instances at the end of `add` each one draws.
+    pub custom_blends: Vec<(ParticleBlend, u32)>,
     /// Drawable particles omitted because the caller proved their whole quad hidden.
     pub cave_hidden: usize,
     /// World light queries for distinct visible, lit cells this frame.
@@ -494,11 +498,19 @@ impl ParticleSystem {
             sample_particle_light(world, collected, &mut scratch.cells);
         collected.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         let (mut opaque, mut add) = (0, 0);
+        lists.custom_blends.clear();
         for (_, _, material) in collected.iter() {
-            match material {
+            match *material {
                 Material::Alpha | Material::Opaque => opaque += 1,
                 Material::Blend => {}
                 Material::Add => add += 1,
+                Material::Custom(blend) => {
+                    add += 1;
+                    match lists.custom_blends.iter_mut().find(|run| run.0 == blend) {
+                        Some((_, count)) => *count += 1,
+                        None => lists.custom_blends.push((blend, 1)),
+                    }
+                }
             }
         }
         for (list, count) in [
@@ -517,7 +529,16 @@ impl ParticleSystem {
                 Material::Alpha | Material::Opaque => lists.opaque.push(instance),
                 Material::Blend => lists.blend.push(instance),
                 Material::Add => lists.add.push(instance),
+                Material::Custom(_) => {}
             }
+        }
+        for &(blend, _) in &lists.custom_blends {
+            lists.add.extend(
+                collected
+                    .iter()
+                    .filter(|(_, _, material)| *material == Material::Custom(blend))
+                    .map(|&(_, instance, _)| instance),
+            );
         }
         trim(collected, &mut scratch.retention[0]);
         trim(&mut scratch.cells, &mut scratch.retention[1]);
@@ -544,6 +565,9 @@ const _: () = assert!(std::mem::size_of::<ParticleInstance>() == 96);
 #[cfg(test)]
 #[path = "draw/reuse_tests.rs"]
 mod reuse_tests;
+
+#[cfg(test)]
+mod blend_tests;
 
 #[cfg(test)]
 mod tests {
