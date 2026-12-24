@@ -139,7 +139,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Usually a few minutes; building both tools without a cache takes most of 15.
+    timeout-minutes: 30
     # Pull requests only; full runs ignore these and check the whole workspace.
     outputs:
       scope: ${{ steps.affected.outputs.scope }}
