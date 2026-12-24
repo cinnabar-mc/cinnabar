@@ -214,7 +214,11 @@ fn facts_are_granted_and_bounded_separately() {
     let mut denied = State::new(ModGrants::default(), String::new(), Default::default());
     assert!(denied.read_effect(1).unwrap().is_err());
     assert!(denied.read_foods().unwrap().is_err());
-    assert!(denied.read_invisible_effects().unwrap().is_err());
+    denied.facts.set_invisible_effects(&[16]);
+    assert_eq!(
+        denied.read_invisible_effects().unwrap().unwrap_err(),
+        "player-state capability denied"
+    );
     assert!(
         denied
             .read_item("minecraft:apple".into(), 0)
