@@ -198,7 +198,7 @@ impl Plugin for CameraPresentationPlugin {
             .init_resource::<VisionEffects>()
             .init_resource::<ScreenOverlays>()
             .init_resource::<ScreenEffectFacts>()
-            .init_resource::<FirstPersonHandMotion>()
+            .init_session_resource::<FirstPersonHandMotion>()
             .init_resource::<actor_effects::PresentedDamageShake>()
             .init_resource::<LocalViewPose>()
             .init_resource::<CameraPose>()
