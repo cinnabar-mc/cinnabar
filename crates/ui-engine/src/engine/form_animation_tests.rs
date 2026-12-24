@@ -19,6 +19,7 @@ use crate::{
 mod input_mode;
 mod pack_replacement;
 mod placement;
+mod reuse;
 mod static_scroll;
 
 struct Offline;

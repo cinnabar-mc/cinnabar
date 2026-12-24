@@ -239,10 +239,11 @@ impl UiPresentationRuntime {
         self.publication.built_frame = None;
     }
 
-    /// Whether held HUD animations still draw the same pixels at `now_millis`, evaluated before
-    /// audit/verify checks so frames whose fades changed build normally instead of failing a check.
+    /// Whether held HUD and server form animations still draw the same pixels at `now_millis`,
+    /// evaluated before audit/verify checks so frames whose fades changed build normally instead
+    /// of failing a check.
     pub(super) fn animations_hold_for_repeat(&self, now_millis: u64) -> bool {
-        self.hud_animations_hold(now_millis)
+        self.hud_animations_hold(now_millis) && self.form_animations_hold(now_millis)
     }
 
     /// Why [`Self::animations_hold_for_repeat`] just failed.

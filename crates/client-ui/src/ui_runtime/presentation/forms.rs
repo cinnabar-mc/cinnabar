@@ -109,6 +109,7 @@ use ui_engine::{
     engine::{FormEngine, PreparedCatalog, screen::PaintFrame},
     frame::EngineFrame,
     pages,
+    sources::RemoteImage,
     text_metrics::TextMetrics,
 };
 
@@ -135,6 +136,8 @@ pub(super) struct ScreenStates {
     splash_epoch: std::sync::OnceLock<f64>,
     /// The form whose render path was last logged, so each form logs once.
     logged: Option<ServerFormIdentity>,
+    /// Whether the last form paint drew an item icon, which may since resolve differently.
+    form_drew_item: bool,
     /// The engine HUD's cached screens.
     hud: ui_screens::hud::HudScreens,
     /// Whether the HUD of this catalog can show a player model of its own.
@@ -501,6 +504,16 @@ impl UiPresentationRuntime {
         self.screens.oreui.transitions.end_frame();
     }
 
+    /// Ticks the drawn server form's animations at `now_millis` without drawing; `false` when a
+    /// paint would now draw differently. Ticking again at the same time changes nothing.
+    pub(super) fn form_animations_hold(&self, now_millis: u64) -> bool {
+        self.projections.form.frame.is_none()
+            || self
+                .engine
+                .as_deref()
+                .is_some_and(|engine| engine.repeat_form(now_millis as f64 / 1_000.0))
+    }
+
     /// Keeps `TextureSet`'s hotbar pack-override toggle matched to persisted settings.
     pub(super) fn sync_hotbar_texture_setting(&mut self) -> bool {
         let enabled = self
@@ -748,7 +761,9 @@ impl UiPresentationRuntime {
         let session_icons = &self.images.session_icons;
         let icon_catalog = self.images.icon_catalog.as_deref();
         let icon_refs = self.images.icon_refs.as_deref();
+        let drew_item = std::cell::Cell::new(false);
         let item_icon = |id, aux| {
+            drew_item.set(true);
             let entry = registry?.get(&id)?;
             super::session_icons::lookup_icon(
                 session_icons,
@@ -765,7 +780,12 @@ impl UiPresentationRuntime {
                 let translate = |key: &str| runtime.translation(key);
                 let state = runtime.server_forms().engine();
                 let remote = renderer.textures.remote.clone();
-                let images = |url: &str| remote.state(url);
+                let loading = std::cell::Cell::new(false);
+                let images = |url: &str| {
+                    let state = remote.state(url);
+                    loading.set(loading.get() || matches!(state, RemoteImage::Loading));
+                    state
+                };
                 renderer.set_form_input_mode(engine_input::engine_mode(runtime.input_mode));
                 match model::engine_model(
                     &entry.model,
@@ -778,6 +798,7 @@ impl UiPresentationRuntime {
                     None => "form kind has no engine template".to_owned(),
                     Some(form) => {
                         let rollback = (nodes.len(), *next);
+                        let time = self.time.clock.engine();
                         let mut frame = PaintFrame {
                             layouts: &mut self.text.layouts,
                             font: &self.text.font,
@@ -787,14 +808,22 @@ impl UiPresentationRuntime {
                             content: [width, height],
                             translate: &translate,
                             language: runtime.text_generation(),
-                            now: self.time.clock.seconds(),
+                            now: time.seconds(),
                             nodes: &mut *nodes,
                             next: &mut *next,
                             renderers: &mut [&mut items],
                         };
                         let catalog = renderer.catalog_label();
-                        match renderer.render(&form, &state.view, &mut frame) {
+                        let reuse = !self.screens.form_drew_item;
+                        let drawn = renderer.render_retained(reuse, &form, &state.view, &mut frame);
+                        self.screens.form_drew_item = drew_item.get();
+                        match drawn {
                             Ok(Some(frame)) => {
+                                // Only a build sees a download finish, and an edited box's caret
+                                // blinks.
+                                let live = loading.get()
+                                    || state.view.components.edit_activation().is_some();
+                                time.holds_until(renderer.form_holds_until().filter(|_| !live));
                                 self.projections.form.frame = Some((entry.identity, frame));
                                 log_path(
                                     &mut self.screens.logged,
@@ -827,6 +856,7 @@ impl UiPresentationRuntime {
             "fallback",
             &reason,
         );
+        self.time.clock.changes_every_frame();
         self.append_fallback_form(runtime, nodes, next, metrics, width, height)
     }
 }
