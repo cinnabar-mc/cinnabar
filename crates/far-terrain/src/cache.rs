@@ -25,6 +25,7 @@ use crate::{
 };
 
 mod completion;
+mod focus;
 mod refused;
 use completion::PendingEvent;
 use refused::RefusedWrites;
@@ -166,8 +167,8 @@ pub struct FarTerrainCache {
     requested: HashSet<RegionPos>,
     /// Regions read again after memory dropped some of their columns, once per focus.
     reread: HashSet<RegionPos>,
-    /// Memory could not hold the focus, so entering another region reads all of it again.
-    short: bool,
+    /// Regions memory dropped columns of, read again once the focus enters another region.
+    dropped: HashSet<RegionPos>,
     focus: Option<(ColumnPos, i32)>,
     /// Bumped on every world change, so a resolution for an earlier visit is ignored.
     entry: u64,
@@ -213,7 +214,7 @@ impl FarTerrainCache {
             pending_event: None,
             requested: HashSet::new(),
             reread: HashSet::new(),
-            short: false,
+            dropped: HashSet::new(),
             focus: None,
             entry: 0,
             next_version: version_base,
@@ -312,8 +313,7 @@ impl FarTerrainCache {
         self.resolving = false;
         self.intent = ResolutionIntent::Probed;
         self.pending_since = None;
-        self.requested.clear();
-        self.reread.clear();
+        self.forget_reads();
     }
 
     /// Preserves a deferred migration and outdates older copies of every discarded payload.
@@ -444,26 +444,6 @@ impl FarTerrainCache {
         }
     }
 
-    /// Loads cached regions within `radius` chunks of `center` once each, and again from the
-    /// nearest when `center` enters another region after memory ran short.
-    pub fn set_focus(&mut self, center: ColumnPos, radius: i32) {
-        if self.focus == Some((center, radius)) {
-            return;
-        }
-        if self
-            .focus
-            .is_none_or(|(old, _)| RegionPos::of(old) != RegionPos::of(center))
-        {
-            self.store.begin_cached();
-            if std::mem::take(&mut self.short) {
-                self.requested.clear();
-            }
-        }
-        self.focus = Some((center, radius));
-        self.reread.clear();
-        self.request_focus();
-    }
-
     /// Applies finished disk work, resolves a sparse world after [`WORLD_PROBE_TIMEOUT`] and
     /// writes regions whose changes are due.
     pub fn poll(&mut self, now: Instant) {
@@ -488,8 +468,7 @@ impl FarTerrainCache {
         // Its own budget, so a long run of disk reads cannot starve writes that were refused.
         self.retry_refused(&mut SummaryBudget::default());
         self.request_focus();
-        let evicted = self.store.take_evicted();
-        self.reread_evicted(&evicted);
+        self.reread_evicted();
         let due: Vec<(NamespaceKey, RegionPos)> = self
             .pending
             .iter()
@@ -720,8 +699,7 @@ impl FarTerrainCache {
             from: namespace,
             since: self.visit_start,
         };
-        self.requested.clear();
-        self.reread.clear();
+        self.forget_reads();
         self.compared = WORLD_VERIFY_COLUMNS;
         // Columns of this visit already written, or in flight before this, move on the IO
         // thread, which handles commands in order.
@@ -746,8 +724,7 @@ impl FarTerrainCache {
             self.namespace = self.world.map(|world| world.namespace(0));
             self.resolving = false;
             self.intent = ResolutionIntent::Probed;
-            self.requested.clear();
-            self.reread.clear();
+            self.forget_reads();
             self.next_version = 0;
             self.refused = RefusedWrites::default();
             self.visit_start = 1;
@@ -882,61 +859,6 @@ impl FarTerrainCache {
         if disk.write(key.0, key.1, columns) {
             pending.in_flight = true;
             pending.age = None;
-        }
-    }
-
-    /// Reads regions again, once per focus, where a live write displaced a column nearer than
-    /// itself. Anything else dropped stays out, as reading it now would displace nearer terrain.
-    fn reread_evicted(&mut self, evicted: &[(ColumnPos, Option<ColumnPos>)]) {
-        let Some((center, radius)) = self.focus else {
-            return;
-        };
-        let reach = |pos: ColumnPos| (pos.x - center.x).abs().max((pos.z - center.z).abs());
-        let mut forgot = false;
-        for &(pos, written) in evicted {
-            if reach(pos) > radius {
-                continue;
-            }
-            let region = RegionPos::of(pos);
-            if written.is_some_and(|written| reach(pos) < reach(written))
-                && self.reread.insert(region)
-            {
-                forgot |= self.requested.remove(&region);
-            } else {
-                self.short = true;
-            }
-        }
-        if forgot {
-            self.store.begin_cached();
-            self.request_focus();
-        }
-    }
-
-    /// Reads regions of the focus not read yet, nearest first, as far as IO admission allows.
-    fn request_focus(&mut self) {
-        let (Some(disk), Some(namespace), Some((center, radius))) =
-            (&self.disk, self.namespace, self.focus)
-        else {
-            return;
-        };
-        let low = RegionPos::of(ColumnPos::new(center.x - radius, center.z - radius));
-        let high = RegionPos::of(ColumnPos::new(center.x + radius, center.z + radius));
-        // Forget regions well outside the focus so returning reloads them.
-        let keep = radius / REGION_SIDE + 2;
-        let centre = RegionPos::of(center);
-        self.requested.retain(|region| {
-            (region.x - centre.x).abs() <= keep && (region.z - centre.z).abs() <= keep
-        });
-        let mut missing: Vec<RegionPos> = (low.x..=high.x)
-            .flat_map(|x| (low.z..=high.z).map(move |z| RegionPos { x, z }))
-            .filter(|region| !self.requested.contains(region))
-            .collect();
-        missing.sort_unstable_by_key(|region| (region.distance_squared(center), *region));
-        for region in missing {
-            if !disk.load(namespace, region) {
-                return;
-            }
-            self.requested.insert(region);
         }
     }
 }

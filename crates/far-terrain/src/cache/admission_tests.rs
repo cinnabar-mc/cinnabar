@@ -1,12 +1,15 @@
 use super::*;
 
 /// A non-empty terrain probe that can match a persisted map.
-fn surface(height: i16) -> EncodedSummary {
+pub(super) fn surface(height: i16) -> EncodedSummary {
     ColumnSummary::flat(height, crate::MaterialId::from_network_hash(1)).encode()
 }
 
 /// Starts a resolved visit above a persisted older column's version.
-fn resolved_cache(root: &std::path::Path, level: u64) -> (FarTerrainCache, NamespaceKey) {
+pub(super) fn resolved_cache(
+    root: &std::path::Path,
+    level: u64,
+) -> (FarTerrainCache, NamespaceKey) {
     let mut cache = FarTerrainCache::new(FarTerrainConfig::default(), Some(root.into()), 100);
     cache.enter_world("remote:cache.example:1", level, 0);
     let namespace = cache.world.unwrap().namespace(0);
@@ -549,146 +552,6 @@ fn refused_regions_are_bounded() {
     assert_eq!(kept.len(), crate::config::MAX_REFUSED_REGIONS);
     assert_eq!(kept[..2], [0, 11]);
     assert!(refused.has_retries());
-}
-
-/// Cached regions are read outward from the player, however few reads fit at a time.
-#[test]
-fn cached_regions_are_read_nearest_first() {
-    let root = tempfile::tempdir().unwrap();
-    let (mut cache, _) = resolved_cache(root.path(), 42);
-    let center = ColumnPos::new(5 * REGION_SIDE + 3, 20 - 2 * REGION_SIDE);
-    cache.set_focus(center, 4 * REGION_SIDE);
-    let mut order = Vec::new();
-    loop {
-        cache.sync();
-        let before = order.len();
-        order.extend(
-            cache
-                .disk
-                .as_ref()
-                .unwrap()
-                .events()
-                .filter_map(|event| match event {
-                    crate::DiskEvent::Loaded { region, .. } => Some(region),
-                    _ => None,
-                }),
-        );
-        if order.len() == before {
-            break;
-        }
-        cache.request_focus();
-    }
-    assert_eq!(order.len(), 9 * 9);
-    assert_eq!(order[0], RegionPos::of(center));
-    assert!(order.is_sorted_by_key(|region| region.distance_squared(center)));
-}
-
-/// Once memory is full, reads drop the farthest terrain of their batch, or an earlier batch's.
-#[test]
-fn cached_reads_never_displace_nearer_terrain() {
-    let column = Versioned {
-        version: 1,
-        summary: surface(64),
-    };
-    let mut probe = SummaryStore::new(usize::MAX);
-    probe.admit_versioned(ColumnPos::new(0, 0), column.clone());
-    let mut store = SummaryStore::new(probe.bytes() * 2);
-    for start in [0, 100] {
-        store.begin_cached();
-        for x in start..start + 4 {
-            store.admit_cached(ColumnPos::new(x, 0), column.clone());
-        }
-        assert_eq!(store.len(), 2);
-        assert!((start..start + 2).all(|x| store.contains(ColumnPos::new(x, 0))));
-    }
-}
-
-/// Columns on disk in each region of [`crowded_cache`]; the rest are free for live writes.
-const CROWDED_COLUMNS: u16 = 512;
-
-/// A cache that has read the 5×5 regions around `center` with memory for half their columns.
-/// One more row of regions lies on disk to the east.
-fn crowded_cache(root: &std::path::Path, center: ColumnPos, now: Instant) -> FarTerrainCache {
-    let (mut cache, namespace) = resolved_cache(root, 42);
-    let column = Versioned {
-        version: 1,
-        summary: surface(64),
-    };
-    let mut probe = SummaryStore::new(usize::MAX);
-    probe.admit_versioned(center, column.clone());
-    cache.set_memory_budget(probe.bytes() * usize::from(CROWDED_COLUMNS) * 25 / 2);
-    let columns: Vec<_> = (0..CROWDED_COLUMNS)
-        .map(|slot| (slot, column.clone()))
-        .collect();
-    let disk = cache.disk.as_ref().unwrap();
-    let middle = RegionPos::of(center);
-    for x in middle.x - 2..=middle.x + 3 {
-        for z in middle.z - 2..=middle.z + 2 {
-            assert!(disk.write(namespace, RegionPos { x, z }, columns.clone()));
-        }
-    }
-    cache.sync();
-    cache.disk.as_ref().unwrap().events().for_each(drop);
-    cache.set_focus(center, 2 * REGION_SIDE);
-    settle(&mut cache, now);
-    cache
-}
-
-/// Polls long enough to read every region of a [`crowded_cache`] focus twice.
-fn settle(cache: &mut FarTerrainCache, now: Instant) {
-    let columns = 2 * 25 * usize::from(CROWDED_COLUMNS);
-    for _ in 0..columns.div_ceil(crate::config::SUMMARY_COLUMNS_PER_UPDATE) {
-        cache.sync();
-        cache.poll(now);
-    }
-}
-
-/// How many columns of the 3×3 regions around `center` memory lacks.
-fn missing_nearby(cache: &FarTerrainCache, center: ColumnPos) -> usize {
-    let middle = RegionPos::of(center);
-    (middle.x - 1..=middle.x + 1)
-        .flat_map(|x| (middle.z - 1..=middle.z + 1).map(move |z| RegionPos { x, z }))
-        .flat_map(|region| (0..CROWDED_COLUMNS).map(move |slot| region.column(slot)))
-        .filter(|pos| !cache.store.contains(*pos))
-        .count()
-}
-
-/// Distant terrain that did not fit is not read again in place of the nearest, neither while
-/// the cache loads nor once live columns take more of its memory.
-#[test]
-fn full_memory_keeps_the_nearest_cached_terrain() {
-    let root = tempfile::tempdir().unwrap();
-    let now = Instant::now();
-    let center = ColumnPos::new(0, 16);
-    let mut cache = crowded_cache(root.path(), center, now);
-    assert_eq!(missing_nearby(&cache, center), 0);
-    let farthest = RegionPos { x: 2, z: 2 }.column(CROWDED_COLUMNS - 1);
-    assert!(!cache.store.contains(farthest), "memory holds about half");
-    for x in 0..REGION_SIDE {
-        cache.set_focus(ColumnPos::new(x, 16), 2 * REGION_SIDE);
-        for z in 16..REGION_SIDE {
-            cache.admit(0, ColumnPos::new(x, z), surface(90), now);
-        }
-        for _ in 0..4 {
-            cache.sync();
-            cache.poll(now);
-        }
-    }
-    assert_eq!(missing_nearby(&cache, center), 0);
-}
-
-/// Terrain dropped while it was distant is read again once the player comes nearer.
-#[test]
-fn entering_a_region_reads_dropped_terrain_again() {
-    let root = tempfile::tempdir().unwrap();
-    let now = Instant::now();
-    let center = ColumnPos::new(16, 16);
-    let mut cache = crowded_cache(root.path(), center, now);
-    let next = ColumnPos::new(center.x + REGION_SIDE, center.z);
-    assert_ne!(missing_nearby(&cache, next), 0, "some were too far to keep");
-    cache.set_focus(next, 2 * REGION_SIDE);
-    settle(&mut cache, now);
-    assert_eq!(missing_nearby(&cache, next), 0);
 }
 
 /// Replacing a visit that could not flush must not restore its older persisted terrain.

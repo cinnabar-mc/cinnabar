@@ -1,6 +1,6 @@
 //! Every far-terrain bound and default; consumers read these instead of repeating values.
 
-/// Compressed column summaries kept in memory before the least recently used are dropped.
+/// Compressed column summaries kept in memory before the farthest are dropped.
 pub const DEFAULT_MEMORY_BUDGET_BYTES: usize = 32 << 20;
 
 /// The farthest horizon far terrain is drawn to, in chunks.
