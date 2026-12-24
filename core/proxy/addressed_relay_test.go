@@ -596,7 +596,12 @@ func TestRelayConfigExpiringDuringAuthenticationIsRefreshed(t *testing.T) {
 
 // A config without a usable lifetime is refused rather than kept or wrapped into the past.
 func TestRelayConfigWithUnusableLifetimeIsRefused(t *testing.T) {
-	for _, seconds := range []int{0, -1, math.MinInt, math.MaxInt} {
+	unusable := []int{0, -1, math.MinInt}
+	if strconv.IntSize == 64 { // a 32-bit int cannot hold a lifetime that overflows a Duration
+		overflow := int64(math.MaxInt64/time.Second) + 1
+		unusable = append(unusable, int(overflow), math.MaxInt)
+	}
+	for _, seconds := range unusable {
 		t.Run(strconv.Itoa(seconds), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				relay := newTestRelay(func(context.Context) (*nethernet.Credentials, error) {
@@ -621,11 +626,13 @@ func TestServeWarmsRelayForSignedInAccount(t *testing.T) {
 			account := authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"}), nil)
 			defer account.Close()
 			requested, ended := make(chan struct{}), make(chan struct{})
+			var endedBy error // set before ended closes
 			relay := newTestRelay(func(ctx context.Context) (*nethernet.Credentials, error) {
 				close(requested)
 				<-ctx.Done()
+				endedBy = ctx.Err()
 				close(ended)
-				return nil, ctx.Err()
+				return nil, endedBy
 			})
 			stop := serveForRelay(t, Config{Account: account, relayDialer: relay.dial})
 			awaitRelay(t, requested, "the signed-in warmup")
@@ -634,6 +641,9 @@ func TestServeWarmsRelayForSignedInAccount(t *testing.T) {
 					t.Fatal(err)
 				}
 				awaitRelay(t, ended, "sign-out to cancel the warmup")
+				if !errors.Is(endedBy, context.Canceled) { // the request's own timeout also ends it
+					t.Fatalf("the warmup ended with %v, want sign-out's context.Canceled", endedBy)
+				}
 			}
 			stop()
 			if dials, closes := relay.dials.Load(), relay.closes.Load(); dials != 1 || closes != 1 {
