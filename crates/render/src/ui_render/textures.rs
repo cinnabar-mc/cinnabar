@@ -221,10 +221,12 @@ impl UiGpuTextures {
         if !self.page_resident(page) {
             return None;
         }
-        self.buckets[self.locations[page].bucket]
-            .as_ref()?
-            .bind_group
-            .as_ref()
+        self.bucket_binding(self.locations[page].bucket)
+    }
+
+    /// The bind group every page in `bucket` shares.
+    pub(super) fn bucket_binding(&self, bucket: usize) -> Option<&BindGroup> {
+        self.buckets.get(bucket)?.as_ref()?.bind_group.as_ref()
     }
 
     pub(super) fn allocated_buckets(&self) -> &[render_model::UiTextureBucket] {

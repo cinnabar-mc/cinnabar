@@ -105,8 +105,14 @@ pub(super) fn compile(
     let mut source_total = 0_u64;
     let mut decoded_bytes = 0_u64;
     for (provider, rasterized) in rasterized.iter_mut().enumerate() {
-        // Tallest-first shelves keep atlas size independent of Unicode block order.
-        rasterized.sort_unstable_by_key(|glyph| (std::cmp::Reverse(glyph.height), glyph.codepoint));
+        // Tallest-first shelves within a tier waste the least room.
+        rasterized.sort_unstable_by_key(|glyph| {
+            (
+                packing_tier(glyph.codepoint),
+                std::cmp::Reverse(glyph.height),
+                glyph.codepoint,
+            )
+        });
         let side = if provider == 0 {
             config.atlas_side
         } else {
@@ -160,6 +166,21 @@ pub(super) fn compile(
         },
         bytes,
     })
+}
+
+/// Packing order of the characters most text mixes, so whole words sample one page.
+fn packing_tier(codepoint: char) -> u8 {
+    match codepoint {
+        ' '..='~' => 0,
+        '\u{a0}'..='\u{ff}' => 1,
+        // General punctuation, currency, letterlike symbols, arrows and the replacement glyph.
+        '\u{2000}'..='\u{206f}'
+        | '\u{20a0}'..='\u{20cf}'
+        | '\u{2100}'..='\u{214f}'
+        | '\u{2190}'..='\u{21ff}'
+        | REQUIRED_REPLACEMENT => 2,
+        _ => 3,
+    }
 }
 
 /// Splits shelves at page boundaries and rejects oversized glyphs before page allocation.
