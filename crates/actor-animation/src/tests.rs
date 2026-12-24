@@ -156,6 +156,7 @@ fn read_with(
         life_tick,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
     };
@@ -1144,6 +1145,7 @@ fn default_bone_pivot_reads_the_authored_rest_pivot() {
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &bones,
         bone_names: &names,
     };

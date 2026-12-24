@@ -102,6 +102,13 @@ pub(super) struct LayerSkeleton {
     pub(super) channels: Arc<pose::ChannelBindings>,
 }
 
+impl LayerSkeleton {
+    /// The skeleton's bones and their lowercase names.
+    pub(super) fn rest(&self) -> (&[RuntimeBone], &[Box<str>]) {
+        (&self.bones, &self.names)
+    }
+}
+
 pub(super) fn bind_attachable_roots(
     state: &mut ActorRigState,
     owner: crate::attachment::OwnerSkeleton<'_>,

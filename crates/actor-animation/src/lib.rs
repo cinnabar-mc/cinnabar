@@ -42,6 +42,7 @@ mod actor;
 pub use actor::{AnimatedActor, AnimatedActors, MAX_ANIMATED_ACTORS};
 pub mod consumables;
 mod properties;
+mod rest_pivots;
 mod rig_plans;
 pub use properties::{PropertyDefinition, PropertyKind};
 mod head_rotation;

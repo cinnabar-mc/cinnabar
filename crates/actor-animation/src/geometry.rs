@@ -92,6 +92,7 @@ pub(super) fn resolve_binding(
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
         camera_read: None,
@@ -154,6 +155,7 @@ pub(super) fn resolve_binding(
         scale: None,
         held_item_scale: None,
         layer_skeletons: plan.skeletons.iter().cloned().collect(),
+        rest_pivots: Arc::clone(&plan.rest_pivots),
         controllers,
         server_animations: Vec::new(),
         previous: current.clone(),
@@ -554,8 +556,9 @@ fn reselect_geometry_with_checkpoint(
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
-        bones: &state.bones,
-        bone_names: &state.bone_names,
+        rest_pivots: Some(&state.rest_pivots),
+        bones: state.posed_bones(),
+        bone_names: state.posed_bone_names(),
         camera_read: None,
     };
     let replay = match mode {

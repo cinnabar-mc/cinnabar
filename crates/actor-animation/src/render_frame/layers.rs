@@ -179,6 +179,7 @@ impl ActorAnimationStore {
             life_tick: self.completed_tick.saturating_sub(state.lifetime_epoch),
             finished: (false, false),
             state_time: 0.0,
+            rest_pivots: Some(&state.rest_pivots),
             bones: state.posed_bones(),
             bone_names: state.posed_bone_names(),
             camera_read: Some(&camera_read),

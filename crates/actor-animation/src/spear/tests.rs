@@ -149,6 +149,7 @@ fn native_spear_tag_query_uses_the_selected_item_fact() {
                 life_tick: 0,
                 finished: (false, false),
                 state_time: 0.0,
+                rest_pivots: None,
                 bones: &[],
                 bone_names: &[],
             },

@@ -48,6 +48,8 @@ pub(super) struct QueryInputs<'a> {
     pub(super) finished: (bool, bool),
     /// Seconds since the controller state being evaluated was entered.
     pub(super) state_time: f32,
+    /// Pivots that replace the posed skeleton's.
+    pub(super) rest_pivots: Option<&'a super::rest_pivots::RestPivots>,
     pub(super) bones: &'a [RuntimeBone],
     pub(super) bone_names: &'a [Box<str>],
 }
@@ -180,19 +182,25 @@ fn default_bone_pivot(evaluator: &QueryInputs<'_>, arguments: &[MolangValue]) ->
     else {
         return 0.0;
     };
-    let Some(bone) = evaluator
-        .bone_names
-        .iter()
-        .position(|candidate| candidate.eq_ignore_ascii_case(name))
-        .and_then(|index| evaluator.bones.get(index))
+    let posed = || {
+        let index = evaluator
+            .bone_names
+            .iter()
+            .position(|candidate| candidate.eq_ignore_ascii_case(name))?;
+        evaluator.bones.get(index).map(|bone| bone.pivot)
+    };
+    let Some(pivot) = evaluator
+        .rest_pivots
+        .and_then(|rest| rest.pivot(name))
+        .or_else(posed)
     else {
         return 0.0;
     };
     // Rig pivots mirror authored X.
     match axis.number() as i32 {
-        0 => -bone.pivot[0],
-        1 => bone.pivot[1],
-        2 => bone.pivot[2],
+        0 => -pivot[0],
+        1 => pivot[1],
+        2 => pivot[2],
         _ => 0.0,
     }
 }
