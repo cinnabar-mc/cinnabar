@@ -170,7 +170,7 @@ func TestAddressedHTTPServerTrustPromptsOnceAndPersists(t *testing.T) {
 	prompts := NewServerTrustPrompts(log.publish)
 	trust := &minecraft.FirstUseTrust{Store: file, Confirm: prompts.Confirm, Log: slog.New(slog.DiscardHandler)}
 	join := func() error {
-		target, err := resolveUpstreamTarget(t.Context(), address, nil, slog.New(slog.DiscardHandler), trust)
+		target, err := resolveUpstreamTarget(t.Context(), address, nil, slog.New(slog.DiscardHandler), trust, nil)
 		if err != nil {
 			return err
 		}

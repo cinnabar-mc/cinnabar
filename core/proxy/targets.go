@@ -138,7 +138,7 @@ func (n addressedServerNetwork) Select(ctx context.Context, address string) (min
 	}
 	joinprofile.Mark(ctx, "nethernet_selected")
 	if n.relay != nil {
-		n.relay.start(ctx)
+		n.relay.start()
 	}
 	return selected, nil
 }
@@ -203,16 +203,17 @@ func (target *resolvedUpstreamTarget) close() error {
 	return joined
 }
 
-// resolveUpstreamTarget resolves address to its transport; trust decides addressed NetherNet joins.
-func resolveUpstreamTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger, trust minecraft.ServerTrust) (*resolvedUpstreamTarget, error) {
+// resolveUpstreamTarget resolves address to its transport; trust decides addressed NetherNet joins,
+// and accountRelay is account's relay config, nil when signed out.
+func resolveUpstreamTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger, trust minecraft.ServerTrust, accountRelay *xboxRelay) (*resolvedUpstreamTarget, error) {
 	address = strings.TrimSpace(address)
 	if address == "" {
 		return nil, errors.New("upstream target is empty")
 	}
 	if hostPort, ok := cutPrefixFold(address, rakNetTargetPrefix); ok {
 		target, err := rakNetTarget(hostPort)
-		if err == nil && account != nil {
-			target.relay = relayForAccount(account, logger).join()
+		if err == nil {
+			target.relay = accountRelay.join()
 		}
 		return target, err
 	}
@@ -227,7 +228,7 @@ func resolveUpstreamTarget(ctx context.Context, address string, account *authcac
 	defer cancel()
 	// Every signed-in target keeps the relay config for addressed transfers, as vanilla's applies
 	// to the whole session.
-	relay := relayForAccount(account, logger).join()
+	relay := accountRelay.join()
 	withRelay := func(target *resolvedUpstreamTarget, err error) (*resolvedUpstreamTarget, error) {
 		if target != nil {
 			target.relay = relay
