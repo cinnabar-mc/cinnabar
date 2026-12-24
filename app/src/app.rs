@@ -600,10 +600,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     crate::frame_pacing::macos_presentation::install(&mut app);
     app.add_systems(Update, crate::window_icon::apply);
     app.add_systems(Update, logging::apply_verbose_setting_changes);
-    app.add_plugins(crate::hud_tools::HudToolsPlugin {
-        screenshots_dir,
-        debug_overlay: args.dev_debug_overlay,
-    });
+    app.add_plugins(crate::hud_tools::HudToolsPlugin { screenshots_dir });
     // Account feeds also serve Profile in direct-address and external-socket runs.
     app.init_resource::<client_shell::menu::LauncherCoreSlot>();
     app.add_plugins(render::PresentModePolicyPlugin::new(present_mode_policy));
