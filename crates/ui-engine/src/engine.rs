@@ -328,7 +328,8 @@ impl FormEngine {
         self.catalog = catalog;
         self.cache = None;
         self.form_paint.forget();
-        self.form_templates = json_ui::FormTemplates::default();
+        self.form_templates =
+            crate::prepared::take_forms(&self.catalog, &self.form_context).unwrap_or_default();
         self.screens = screen_cache::ScreenCache::default();
         *self
             .dependencies
