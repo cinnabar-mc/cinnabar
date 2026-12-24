@@ -5,21 +5,26 @@ package proxy
 import (
 	"context"
 	"encoding/binary"
-	"github.com/sandertv/gophertunnel/minecraft"
-	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"log/slog"
 	"net"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/df-mc/go-nethernet"
+	"github.com/hashimthearab/rust-mcbe/core/internal/joinprofile"
+	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 // withDiagnosticJoinStages observes each additional milestone once without retaining packet bodies.
+// Once the player is initialized only a server transfer is still recorded.
 func withDiagnosticJoinStages(d minecraft.Dialer, logger *slog.Logger) minecraft.Dialer {
 	if !logger.Enabled(context.Background(), slog.LevelDebug) {
 		return d
 	}
 	stages := map[uint32]string{
+		packet.IDRequestNetworkSettings:      "network_settings_request",
 		packet.IDPlayStatus:                  "play_status",
 		packet.IDResourcePackDataInfo:        "pack_data_info",
 		packet.IDResourcePackChunkData:       "first_pack_chunk",
@@ -42,7 +47,7 @@ func withDiagnosticJoinStages(d minecraft.Dialer, logger *slog.Logger) minecraft
 	seen := make(map[string]bool)
 	var done atomic.Bool
 	return withPacketObserver(d, minecraft.PacketObserver{PacketIDs: ids, Func: func(h packet.Header, body []byte, _, _ net.Addr) {
-		if done.Load() {
+		if done.Load() && h.PacketID != packet.IDTransfer {
 			return
 		}
 		stage := stages[h.PacketID]
@@ -61,7 +66,7 @@ func withDiagnosticJoinStages(d minecraft.Dialer, logger *slog.Logger) minecraft
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if done.Load() {
+		if done.Load() && h.PacketID != packet.IDTransfer {
 			return
 		}
 		if !seen[stage] {
@@ -72,4 +77,77 @@ func withDiagnosticJoinStages(d minecraft.Dialer, logger *slog.Logger) minecraft
 			logger.Debug("join packet milestone", "stage", stage, "dial_elapsed_ms", float64(time.Since(started).Microseconds())/1000)
 		}
 	}})
+}
+
+// withDiagnosticDialStages marks a dial attempt's start and the steps of any NetherNet negotiation
+// it runs. It observes through the dialer's logger, credentials and signaling only: replacing the
+// WebRTC API could change what a join gathers.
+func withDiagnosticDialStages(ctx context.Context, network minecraft.Network) minecraft.Network {
+	if !slog.Default().Enabled(ctx, slog.LevelDebug) {
+		return network
+	}
+	joinprofile.Mark(ctx, "upstream_dial_started")
+	switch network := network.(type) {
+	case addressedServerNetwork:
+		network.NetherNet.Dialer = withDiagnosticNegotiation(ctx, network.NetherNet.Dialer)
+		return network
+	case minecraft.NetherNetHTTP:
+		network.NetherNet.Dialer = withDiagnosticNegotiation(ctx, network.NetherNet.Dialer)
+		return network
+	case localNetherNetNetwork:
+		network.Dialer = withDiagnosticNegotiation(ctx, network.Dialer)
+		return network
+	case scopedNetherNetNetwork:
+		network.logger = joinprofile.StageLogger(ctx, network.logger, netherNetStages)
+		signal := network.signal
+		network.signal = func(dialCtx context.Context, address string) (minecraft.SignalingConn, error) {
+			signalingDone := joinprofile.Stage(ctx, "nethernet_signaling")
+			conn, err := signal(dialCtx, address)
+			signalingDone()
+			if filtered, ok := conn.(stunOnlySignaling); ok {
+				return &diagnosticSignaling{stunOnlySignaling: filtered, join: ctx}, err
+			}
+			return conn, err
+		}
+		return network
+	}
+	return network
+}
+
+// withDiagnosticNegotiation marks the negotiation steps of a dialer whose signaling bundles
+// candidates in the offer, so gathering starts once credentials arrive.
+func withDiagnosticNegotiation(ctx context.Context, dialer nethernet.Dialer) nethernet.Dialer {
+	dialer.Log = joinprofile.StageLogger(ctx, dialer.Log, netherNetStages)
+	if credentials := dialer.Credentials; credentials != nil {
+		dialer.Credentials = func(ctx context.Context) (*nethernet.Credentials, error) {
+			credentialsDone := joinprofile.Stage(ctx, "nethernet_credentials")
+			servers, err := credentials(ctx)
+			credentialsDone()
+			if err == nil {
+				joinprofile.Mark(ctx, "nethernet_gathering_started")
+			}
+			return servers, err
+		}
+	}
+	return dialer
+}
+
+// diagnosticSignaling marks the offer and first candidate of one trickled negotiation.
+type diagnosticSignaling struct {
+	stunOnlySignaling
+	join      context.Context // carries the join's correlation ID; candidate signals have their own context
+	candidate sync.Once
+}
+
+// Signal sends signal unchanged; gathering starts once the offer is sent.
+func (s *diagnosticSignaling) Signal(ctx context.Context, signal *nethernet.Signal) error {
+	if signal.Type == nethernet.SignalTypeCandidate {
+		s.candidate.Do(func() { joinprofile.Mark(s.join, "nethernet_first_candidate") })
+	}
+	err := s.stunOnlySignaling.Signal(ctx, signal)
+	if err == nil && signal.Type == nethernet.SignalTypeOffer {
+		joinprofile.Mark(s.join, "nethernet_offer_sent")
+		joinprofile.Mark(s.join, "nethernet_gathering_started")
+	}
+	return err
 }

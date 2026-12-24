@@ -4,12 +4,20 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
-	"github.com/sandertv/gophertunnel/minecraft"
-	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"log"
 	"log/slog"
+	"net"
 	"strings"
 	"testing"
+
+	"github.com/df-mc/go-nethernet"
+	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
+	"github.com/hashimthearab/rust-mcbe/core/internal/joinprofile"
+	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
+	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 // TestDiagnosticJoinStages distinguishes login success from spawn and logs each stage once.
@@ -35,5 +43,187 @@ func TestDiagnosticJoinStages(t *testing.T) {
 	}
 	if strings.Contains(output.String(), "first_level_chunk") || strings.Contains(output.String(), "secret-payload") || strings.Contains(output.String(), "private-target") {
 		t.Fatal("observer continued past initialization or retained packet data")
+	}
+}
+
+// A server transfers players long after they initialize, which is the receipt a slow transfer needs.
+func TestDiagnosticJoinStagesRecordTransferAfterInitialization(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	d := withDiagnosticJoinStages(minecraft.Dialer{}, logger)
+	server := &net.UDPAddr{IP: net.IPv4(203, 0, 113, 7), Port: 19132}
+	emit := func(id uint32, body []byte) { d.PacketObserver.Func(packet.Header{PacketID: id}, body, server, server) }
+	emit(packet.IDSetLocalPlayerAsInitialised, nil)
+	emit(packet.IDLevelChunk, []byte("secret-payload"))
+	emit(packet.IDTransfer, []byte("private-target"))
+	emit(packet.IDTransfer, []byte("private-target"))
+	requireStages(t, output.String(), "player_initialized", "server_transfer")
+	if strings.Count(output.String(), "stage=server_transfer ") != 1 || strings.Contains(output.String(), "first_level_chunk") {
+		t.Fatalf("after initialization only one transfer may be recorded:\n%s", output.String())
+	}
+	requireNoPrivateData(t, output.String(), "203.0.113.7", "secret-payload", "private-target")
+}
+
+// An addressed NetherNet join is timed from its probe to the end of its handshake, without naming
+// the server, its credentials or either session description.
+func TestDiagnosticDialStagesFollowAddressedNetherNetJoin(t *testing.T) {
+	output := captureJoinProfile(t)
+	address := trustedListenerAddress(t)
+	relay := newTestRelay(func(context.Context) (*nethernet.Credentials, error) {
+		return &nethernet.Credentials{ExpirationInSeconds: 60, ICEServers: []nethernet.ICEServer{
+			{Username: "relay-user", Password: "relay-secret", URLs: []string{"turn:relay.example:3478"}},
+		}}, nil
+	})
+	ctx, cancel := context.WithTimeout(joinprofile.Start(t.Context(), 42), testwait.DefaultTimeout)
+	defer cancel()
+	network := withDiagnosticDialStages(ctx, remoteServerNetwork(slog.New(slog.DiscardHandler), nil, relay.joinRelay))
+	prepared := newPreparedTransport(ctx, network, address)
+	defer prepared.finish(false)
+	conn, err := prepared.DialContext(ctx, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	requireStages(t, output.String(), "upstream_dial_started", "transport_selection", "nethernet_selected", "transport_dial",
+		"nethernet_credentials", "nethernet_gathering_started", "nethernet_gathering_done", "nethernet_answer_accepted",
+		"nethernet_ice_connected", "nethernet_dtls_connected")
+	requireNoPrivateData(t, output.String(), address, "relay-user", "relay-secret", "relay.example")
+}
+
+// Signaled joins trickle candidates, so their gathering starts after the offer.
+func TestDiagnosticDialStagesFollowSignaledNetherNetJoin(t *testing.T) {
+	output := captureJoinProfile(t)
+	ctx, cancel := context.WithTimeout(joinprofile.Start(t.Context(), 42), testwait.DefaultTimeout)
+	signaling := newOneServerSignaling(ctx)
+	served := make(chan error, 1)
+	// The message's size also caps the server's channel acknowledgements, so it must not be empty.
+	go func() { served <- serveOneMessage(ctx, signaling, []byte("welcome")) }()
+	defer func() {
+		cancel()
+		if err := <-served; t.Failed() {
+			t.Logf("server: %v", err)
+		}
+	}()
+	conn, err := withDiagnosticDialStages(ctx, scopedNetherNetNetwork{
+		logger: slog.New(slog.DiscardHandler),
+		signal: func(context.Context, string) (minecraft.SignalingConn, error) {
+			return stunOnlySignaling{closableSignaling{signaling}}, nil
+		},
+	}).DialContext(ctx, oneServerNetworkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, stage := range []string{"nethernet_first_candidate", "nethernet_gathering_done"} {
+		if !output.waitFor(ctx, "stage="+stage+" ") {
+			t.Fatalf("stage %s missing:\n%s", stage, output.String())
+		}
+	}
+	requireStages(t, output.String(), "transport_dial", "nethernet_signaling", "nethernet_offer_sent", "nethernet_gathering_started",
+		"nethernet_answer_accepted", "nethernet_ice_connected", "nethernet_dtls_connected")
+	requireNoPrivateData(t, output.String())
+}
+
+// A transfer is timed from its receipt to the message that hands it to the client, under the join's ID.
+func TestDiagnosticStagesFollowSessionTransfer(t *testing.T) {
+	output := captureJoinProfile(t)
+	listener, network := newAdmissionTestListener(t, nil)
+	dir := t.TempDir()
+	newTestSessionServer(t, dir, func(server *sessionServer) {
+		server.prepared.dialTarget = newPreparedConnections("", nil, slog.Default()).dialTarget
+		server.prepared.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
+			return &resolvedUpstreamTarget{network: network, offline: true}, nil
+		}
+	})
+	accepted := make(chan *minecraft.Conn, 1)
+	go func() {
+		defer close(accepted)
+		if conn, err := listener.Accept(); err == nil {
+			_ = conn.(*minecraft.Conn).WritePacketImmediate(&packet.StartGame{EntityRuntimeID: 9})
+			accepted <- conn.(*minecraft.Conn)
+		}
+	}()
+	request := testSessionConnect(t)
+	request.JoinProfileID = 42
+	client, frames := dialTestSession(t, dir, request)
+	if frame := <-frames; len(frame) == 0 || frame[0] != bridgecontract.SessionKindHandoff {
+		t.Fatalf("first frame = %.8x", frame)
+	}
+	upstream := <-accepted
+	if upstream == nil {
+		t.Fatal("upstream accept failed")
+	}
+	defer upstream.Close()
+	initialized := encodeTestPacket(&packet.SetLocalPlayerAsInitialised{EntityRuntimeID: 9})
+	if _, err := client.Write(append([]byte{bridgecontract.SessionKindBatch}, appendSessionBatchPacket(nil, initialized)...)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := upstream.ReadBatch(); err != nil {
+		t.Fatal(err)
+	}
+	if err := upstream.WritePacketImmediate(&packet.Transfer{Address: "play.example.net", Port: 19132}); err != nil {
+		t.Fatal(err)
+	}
+	if frame := <-frames; len(frame) == 0 || frame[0] != bridgecontract.SessionKindTransfer {
+		t.Fatalf("transfer frame = %.8x", frame)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), testwait.DefaultTimeout)
+	defer cancel()
+	if !output.waitFor(ctx, "stage=transfer_written ") {
+		t.Fatalf("transfer write was not recorded:\n%s", output.String())
+	}
+	requireStages(t, output.String(), "upstream_dial_started", "network_settings_request", "player_initialized", "server_transfer", "transfer_written")
+	requireNoPrivateData(t, output.String(), "play.example.net", "Steve")
+}
+
+// closableSignaling gives test signaling the lifetime a dial owns.
+type closableSignaling struct{ nethernet.Signaling }
+
+func (closableSignaling) Close() error { return nil }
+
+// captureJoinProfile collects the default logger's debug output until the test ends. SetDefault also
+// redirects package log, where dials left over from other tests still write.
+func captureJoinProfile(t *testing.T) *lockedBuffer {
+	t.Helper()
+	output, previous := new(lockedBuffer), slog.Default()
+	writer, flags := log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(output, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	log.SetOutput(writer)
+	log.SetFlags(flags)
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return output
+}
+
+// requireStages fails unless output records every stage in order.
+func requireStages(t *testing.T, output string, stages ...string) {
+	t.Helper()
+	previous := -1
+	for _, stage := range stages {
+		position := strings.Index(output, "stage="+stage+" ")
+		if position <= previous {
+			t.Fatalf("stage %q missing or out of order:\n%s", stage, output)
+		}
+		previous = position
+	}
+}
+
+// requireNoPrivateData fails if output holds private, a local address or part of a session description
+// or identity token.
+func requireNoPrivateData(t *testing.T, output string, private ...string) {
+	t.Helper()
+	private = append(private, "127.0.0.1", "a=candidate", "a=fingerprint", "a=identity", "ice-ufrag", "ice-pwd", "eyJ")
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range addresses {
+		if network, ok := address.(*net.IPNet); ok {
+			private = append(private, network.IP.String())
+		}
+	}
+	for _, value := range private {
+		if strings.Contains(output, value) {
+			t.Fatalf("diagnostics contain %q:\n%s", value, output)
+		}
 	}
 }

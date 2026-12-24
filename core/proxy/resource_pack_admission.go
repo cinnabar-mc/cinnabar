@@ -493,10 +493,10 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 			dial := attempt.DialContextNetwork
 			if attempt.TokenSource != nil {
 				dial = func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
-					return dialWithPreparedTransport(ctx, network, address, attempt.DialContextNetwork)
+					return dialWithPreparedTransport(ctx, withLoginClient(network, attempt), address, attempt.DialContextNetwork)
 				}
 			}
-			network := connections.hopNetwork(target, address)
+			network := withDiagnosticDialStages(ctx, connections.hopNetwork(target, address))
 			if local, ok := network.(localNetherNetNetwork); ok && target.keylessFallback && strings.EqualFold(address, target.address) {
 				observed := &localBDSAuthNetwork{localNetherNetNetwork: local}
 				upstream, err := dialMinecraftUpstream(ctx, observed, address, dial)

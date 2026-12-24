@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 	"github.com/sandertv/gophertunnel/minecraft"
 )
 
@@ -59,5 +60,41 @@ func TestJoinStageLogsFollowLocalEncryptedLogin(t *testing.T) {
 		if !strings.Contains(line, "elapsed_ms=") && !strings.Contains(line, "connection starting") {
 			t.Fatalf("missing duration: %s", line)
 		}
+	}
+}
+
+// go-nethernet rewording a message would silently drop its milestone.
+func TestNetherNetStagesNameNegotiationMessages(t *testing.T) {
+	var logs lockedBuffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx, cancel := context.WithTimeout(t.Context(), testwait.DefaultTimeout)
+	defer cancel()
+	conn, err := remoteServerNetwork(logger, nil, nil).DialContext(ctx, trustedListenerAddress(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for message := range netherNetStages {
+		if !strings.Contains(logs.String(), `msg="`+message+`"`) {
+			t.Errorf("a NetherNet dial never logged %q", message)
+		}
+	}
+}
+
+// Shipping builds, and developer builds without debug logs, dial the network they were given.
+func TestDiagnosticStagesOffCostNothing(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	var network minecraft.Network = remoteServerNetwork(logger, nil, nil)
+	ctx := t.Context()
+	var staged minecraft.Network
+	var dialer minecraft.Dialer
+	if allocs := testing.AllocsPerRun(100, func() {
+		staged = withDiagnosticDialStages(ctx, network)
+		dialer = withDiagnosticJoinStages(minecraft.Dialer{}, logger)
+	}); allocs != 0 {
+		t.Errorf("disabled diagnostics allocated %v times per dial", allocs)
+	}
+	if staged.(addressedServerNetwork).NetherNet.Dialer.Log != logger || dialer.PacketObserver.Func != nil {
+		t.Error("disabled diagnostics changed the dial")
 	}
 }

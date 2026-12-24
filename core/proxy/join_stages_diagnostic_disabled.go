@@ -3,9 +3,16 @@
 package proxy
 
 import (
-	"github.com/sandertv/gophertunnel/minecraft"
+	"context"
 	"log/slog"
+
+	"github.com/sandertv/gophertunnel/minecraft"
 )
 
 // withDiagnosticJoinStages leaves shipping packet observers unchanged.
 func withDiagnosticJoinStages(d minecraft.Dialer, _ *slog.Logger) minecraft.Dialer { return d }
+
+// withDiagnosticDialStages leaves shipping networks unchanged.
+func withDiagnosticDialStages(_ context.Context, network minecraft.Network) minecraft.Network {
+	return network
+}

@@ -51,6 +51,11 @@ func newPreparedTransport(ctx context.Context, network minecraft.Network, addres
 				return
 			}
 			selectionDone()
+			if minecraft.IsRakNet(prepared.selected) {
+				joinprofile.Mark(ctx, "raknet_selected")
+			} else {
+				joinprofile.Mark(ctx, "nethernet_selected")
+			}
 		}
 		if _, ok := prepared.selected.(identityProviderDialer); ok {
 			return // NetherNet proves possession during setup, so it dials after authentication
@@ -80,7 +85,9 @@ func (prepared *preparedTransport) DialContextIdentityProvider(ctx context.Conte
 		return nil, err
 	}
 	if dialer, ok := prepared.selected.(identityProviderDialer); ok {
+		dialDone := joinprofile.Stage(ctx, "transport_dial")
 		conn, err := dialer.DialContextIdentityProvider(ctx, address, token, key, identityProvider)
+		dialDone()
 		addressed, ok := prepared.Network.(addressedServerNetwork)
 		if !ok || conn != nil || ctx.Err() != nil || prepared.trust.asked || !errors.Is(err, nethernet.ErrICEConnectFailed) {
 			return conn, err
