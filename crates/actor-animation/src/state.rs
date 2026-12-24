@@ -109,6 +109,15 @@ pub(super) struct RuntimeBone {
     pub(super) attachable_root: AttachableRootFrame,
 }
 
+impl RuntimeBone {
+    /// The bone this one is composed on. A bone bound to an owner bone starts its own frame.
+    pub(super) fn frame_parent(&self) -> Option<usize> {
+        self.parent
+            .filter(|_| matches!(self.attachable_root, AttachableRootFrame::Actor))
+    }
+}
+
+/// What an attachable bone hangs from: its own parent chain, or a bone of its owner.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) enum AttachableRootFrame {
     #[default]

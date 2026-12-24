@@ -39,24 +39,17 @@ impl Composition {
             }
             for index in path.drain(..).rev() {
                 let bone = &bones[index];
-                let pivots = [
-                    bone.pivot,
-                    [0.0; 3],
-                    [
-                        bone.pivot[0],
-                        bone.pivot[1] - MODEL_PART_ORIGIN_Y,
-                        bone.pivot[2],
-                    ],
-                ];
+                let parent_pivot = bone.parent.map(|parent| bones[parent].pivot);
+                let relative =
+                    |origin: [f32; 3]| std::array::from_fn(|axis| bone.pivot[axis] - origin[axis]);
                 steps.push(Step {
                     output: index,
                     parent: bone.parent,
-                    offsets: pivots.map(|pivot| {
-                        std::array::from_fn(|axis| {
-                            pivot[axis]
-                                - bone.parent.map_or(0.0, |parent| bones[parent].pivot[axis])
-                        })
-                    }),
+                    offsets: [
+                        relative(parent_pivot.unwrap_or_default()),
+                        [0.0; 3],
+                        relative(parent_pivot.unwrap_or([0.0, MODEL_PART_ORIGIN_Y, 0.0])),
+                    ],
                     rotation: bone.rotation,
                 });
                 emitted[index] = true;
@@ -149,7 +142,7 @@ impl Composition {
             let root_rotation = if mode == 1 { [0.0; 3] } else { step.rotation };
             let [x, y, z] = std::array::from_fn(|axis| root_rotation[axis] + delta.rotation[axis]);
             let rotation = quat_from_euler([-x, -y, z]);
-            let transform = if let Some(parent) = step.parent {
+            let transform = if let Some(parent) = step.parent.filter(|_| mode == 0) {
                 let parent = output[parent];
                 let parent_scale = total_scale(&parent);
                 let scaled = std::array::from_fn(|axis| translation[axis] * parent_scale[axis]);

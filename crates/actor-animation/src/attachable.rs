@@ -157,7 +157,8 @@ pub enum AttachableBoneParent<'a> {
 }
 
 impl<'a> AttachableRigSnapshot<'a> {
-    /// Resolves the selected geometry's root without allocating or copying its pose.
+    /// Resolves the owner frame a bone hangs from, its own or its nearest bound ancestor's,
+    /// without allocating or copying its pose.
     pub fn bone_parent(&self, geometry: u32, index: usize) -> Option<AttachableBoneParent<'a>> {
         let (bones, names) = if geometry == self.geometry {
             (self.bones, self.bone_names)
@@ -168,7 +169,7 @@ impl<'a> AttachableRigSnapshot<'a> {
         let mut root = index;
         for _ in 0..bones.len() {
             let bone = bones.get(root)?;
-            if let Some(parent) = bone.parent {
+            if let Some(parent) = bone.frame_parent() {
                 root = parent;
                 continue;
             }
@@ -444,7 +445,7 @@ impl AttachablesRuntime {
             );
             None
         };
-        render::bind_attachable_roots(
+        render::bind_attachable_bones(
             state,
             crate::attachment::OwnerSkeleton::body(&[], &[], owner_rig.bone_names)
                 .with_layers(owner_rig),
@@ -507,18 +508,17 @@ impl AttachablesRuntime {
     }
 }
 
-/// Vanilla attachable setup distinguishes expression bindings from owner-name
-/// matches. Only the latter clear the authored default TRS; animation restores the
-/// former's bone defaults afterward.
-pub(super) fn bind_roots(
+/// Vanilla attachable setup binds every bone, nested ones included: a binding expression first,
+/// then an owner bone of the same name. A bound bone leaves its authored parent chain and hangs
+/// from the owner bone. Only name matches clear the authored default TRS; animation restores
+/// the bone defaults of an expression afterward.
+pub(super) fn bind_bones(
     bones: &mut [RuntimeBone],
     names: &[Box<str>],
     owner: crate::attachment::OwnerSkeleton<'_>,
 ) {
     for (bone, name) in bones.iter_mut().zip(names) {
-        bone.attachable_root = if bone.parent.is_some() {
-            AttachableRootFrame::Actor
-        } else if bone.has_binding_expression {
+        bone.attachable_root = if bone.has_binding_expression {
             AttachableRootFrame::BindingExpression
         } else if owner.has(name) {
             AttachableRootFrame::MatchingOwnerName
