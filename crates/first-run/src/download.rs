@@ -4,7 +4,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -35,9 +35,13 @@ fn pack_paths(kit: &Path, workspace: &Path) -> Result<(VanillaSource, PackPaths)
     Ok((source, paths))
 }
 
-/// What [`PACK_STAMP`] holds for the archive this kit pins.
-pub(super) fn pinned_stamp(kit: &Path, workspace: &Path) -> Result<String> {
-    Ok(pack_paths(kit, workspace)?.0.sha256.to_ascii_lowercase())
+/// The kit's unpacked resource-pack path and archive stamp.
+pub(super) fn pinned_pack(kit: &Path, workspace: &Path) -> Result<(PathBuf, String)> {
+    let (source, _) = pack_paths(kit, workspace)?;
+    Ok((
+        workspace.join(source.resource_pack_dir()),
+        source.sha256.to_ascii_lowercase(),
+    ))
 }
 
 /// Whether `directory` was stamped from the archive `stamp` names.

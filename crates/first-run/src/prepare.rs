@@ -1,9 +1,8 @@
-//! One preparation run: fetch the pack only when a stale carrier reads it, rebuild the stale
-//! carriers with a single `assetc prepare` and publish the set over the previous one.
+//! Fetches the pack when carriers or kept textures need it, then publishes prepared assets.
 
 use std::{
     fs,
-    io::Write,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
@@ -17,7 +16,7 @@ use super::{
     runner::{self, Compiler, Event, Selection},
     status::{Phase, Status},
 };
-use launcher::install_layout::{InstallLayout, vanilla_pack_relative};
+use launcher::install_layout::InstallLayout;
 
 pub(super) const UNPACK_LABEL: &str = "Unpacking the Minecraft sample resource pack";
 
@@ -131,8 +130,11 @@ fn run(
         runner::seed(&prepared, &staged)?;
     }
     let selection = compiler.check(&staged)?;
+    let (unpacked, stamp) = download::pinned_pack(kit, workspace)?;
     // Server-pack entities may name vanilla textures, so an install keeps them beside its carriers.
-    let needs_pack = selection.needs_pack || !vanilla_textures_kept(layout);
+    let kept = layout.vanilla_pack_dir();
+    let copy_textures = !textures_match(&kept, &stamp);
+    let needs_pack = selection.needs_pack || copy_textures;
     let unpack = usize::from(needs_pack && !download::pack_cached(kit, workspace)?);
     let total = unpack + selection.stale.len();
     if unpack != 0 {
@@ -166,12 +168,8 @@ fn run(
         );
     }
     runner::publish_if_active(&staged, &prepared, cancel)?;
-    if needs_pack {
-        keep_vanilla_textures(
-            &workspace.join(".local").join(vanilla_pack_relative()),
-            &layout.vanilla_pack_dir(),
-            &download::pinned_stamp(kit, workspace)?,
-        )?;
+    if copy_textures {
+        keep_vanilla_textures(&unpacked, &kept, &stamp)?;
     }
     // Retain extracted resource versions across compiler updates and version switches.
     download::prune(kit, workspace);
@@ -183,26 +181,32 @@ const TEXTURES_DIR: &str = "textures";
 
 /// True when this install already kept the current pin's vanilla texture images.
 pub(super) fn vanilla_textures_kept(layout: &InstallLayout) -> bool {
-    layout.vanilla_pack_dir().join(TEXTURES_DIR).is_dir()
+    download::pinned_pack(&layout.prep_kit(), &layout.prepare_workspace())
+        .is_ok_and(|(_, stamp)| textures_match(&layout.vanilla_pack_dir(), &stamp))
+}
+
+/// Only a published texture directory stamped for this archive can be reused.
+fn textures_match(kept: &Path, stamp: &str) -> bool {
+    kept.join(TEXTURES_DIR).is_dir() && download::is_stamped(kept, stamp)
 }
 
 /// Copies the unpacked pack's `.png` and `.tga` textures to `kept`, replacing what it held unless
 /// that already came from the archive `stamp` names.
 fn keep_vanilla_textures(unpacked: &Path, kept: &Path, stamp: &str) -> Result<()> {
-    if kept.join(TEXTURES_DIR).is_dir() && download::is_stamped(kept, stamp) {
+    if textures_match(kept, stamp) {
         return Ok(());
     }
     let source = unpacked.join(TEXTURES_DIR);
     let staged = kept.with_extension("partial");
-    let _ = fs::remove_dir_all(&staged);
+    if let Err(error) = fs::remove_dir_all(&staged)
+        && error.kind() != ErrorKind::NotFound
+    {
+        return Err(error).with_context(|| format!("remove {}", staged.display()));
+    }
     copy_images(&source, &staged.join(TEXTURES_DIR))
         .with_context(|| format!("keep vanilla textures from {}", source.display()))?;
     fs::write(staged.join(download::PACK_STAMP), stamp)?;
-    if kept.exists() {
-        fs::remove_dir_all(kept).with_context(|| format!("replace {}", kept.display()))?;
-    }
-    fs::rename(&staged, kept).with_context(|| format!("publish {}", kept.display()))?;
-    Ok(())
+    runner::publish(&staged, kept)
 }
 
 /// Copies every `.png` and `.tga` file below `from` to the same relative path below `to`.
@@ -278,8 +282,12 @@ mod kept_texture_tests {
         keep_vanilla_textures(&unpacked, &kept, "first").unwrap();
         assert_eq!(fs::read(&image).unwrap(), b"kept");
 
+        let partial = kept.with_extension("partial").join(TEXTURES_DIR);
+        fs::create_dir_all(&partial).unwrap();
+        fs::write(partial.join("abandoned.png"), b"old").unwrap();
         keep_vanilla_textures(&unpacked, &kept, "second").unwrap();
         assert_eq!(fs::read(&image).unwrap(), b"new");
+        assert!(!kept.join(TEXTURES_DIR).join("abandoned.png").exists());
 
         fs::remove_dir_all(kept.join(TEXTURES_DIR)).unwrap();
         keep_vanilla_textures(&unpacked, &kept, "second").unwrap();
