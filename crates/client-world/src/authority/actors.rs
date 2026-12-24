@@ -121,6 +121,15 @@ impl WorldAuthority {
         self.actors.item_identifier(network_id)
     }
 
+    /// A stack's registered identifier. Per-frame readers that need nothing else use this, since
+    /// [`Self::canonical_item_stack`] hashes and parses the stack's NBT.
+    pub fn stack_identifier(
+        &self,
+        stack: &protocol::NetworkItemStack,
+    ) -> Option<std::sync::Arc<str>> {
+        self.actors.stack_identifier(stack)
+    }
+
     /// The network id this session's registry gives `identifier`.
     pub fn item_network_id(&self, identifier: &str) -> Option<i32> {
         self.actors.item_network_id(identifier)
