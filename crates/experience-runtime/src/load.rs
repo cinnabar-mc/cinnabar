@@ -162,31 +162,35 @@ fn load_dir(engine: &Engine, dir: &Path) -> Result<Loaded> {
         geometries: HashMap::new(),
     };
     let (blocks, items) = validate_registration(&mut assets, registration)?;
-    // Each startup export runs on its own fresh instance.
+    // Each startup export runs on its own fresh instance, dropped before the next one starts.
     let store = || HostState::store(engine, &manifest.id, REGISTER_FUEL, REGISTER_DEADLINE);
-    let mut guest = store()?;
-    let declared = pre
-        .instantiate(&mut guest)?
-        .call_world_definitions(&mut guest)?
-        .map_err(|error| anyhow!("world definitions failed: {error:?}"))?;
+    let declared = {
+        let mut guest = store()?;
+        pre.instantiate(&mut guest)?
+            .call_world_definitions(&mut guest)?
+            .map_err(|error| anyhow!("world definitions failed: {error:?}"))?
+    };
     let worlds = worlds::validate(&manifest.id, declared)?;
-    let mut guest = store()?;
-    let declared = pre
-        .instantiate(&mut guest)?
-        .call_entity_definitions(&mut guest)?
-        .map_err(|error| anyhow!("entity definitions failed: {error:?}"))?;
+    let declared = {
+        let mut guest = store()?;
+        pre.instantiate(&mut guest)?
+            .call_entity_definitions(&mut guest)?
+            .map_err(|error| anyhow!("entity definitions failed: {error:?}"))?
+    };
     let entities = entities::validate(dir, &manifest, declared)?;
-    let mut guest = store()?;
-    let declared = pre
-        .instantiate(&mut guest)?
-        .call_overlays(&mut guest)?
-        .map_err(|error| anyhow!("overlays failed: {error:?}"))?;
+    let declared = {
+        let mut guest = store()?;
+        pre.instantiate(&mut guest)?
+            .call_overlays(&mut guest)?
+            .map_err(|error| anyhow!("overlays failed: {error:?}"))?
+    };
     let overlays = overlays::validate(&mut assets, &blocks, declared)?;
-    let mut guest = store()?;
-    let rules = pre
-        .instantiate(&mut guest)?
-        .call_content_rules(&mut guest)?
-        .map_err(|error| anyhow!("content rules failed: {error:?}"))?;
+    let rules = {
+        let mut guest = store()?;
+        pre.instantiate(&mut guest)?
+            .call_content_rules(&mut guest)?
+            .map_err(|error| anyhow!("content rules failed: {error:?}"))?
+    };
     let (blocks, items) = content_rules::apply(blocks, items, rules)?;
     let catalog = Catalog {
         entities: entities.clone(),
