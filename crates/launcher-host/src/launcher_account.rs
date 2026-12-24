@@ -92,7 +92,7 @@ struct Snapshot {
     featured: Option<Vec<FeaturedServer>>,
     player_counts_visible: bool,
     profile: Option<Result<Profile, ()>>,
-    ping_targets: Vec<String>,
+    ping_targets: Arc<[String]>,
     pings: Option<Vec<ServerPing>>,
     home: Option<Home>,
     events: Vec<AccountEvent>,
@@ -353,7 +353,7 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
     let mut sent_cinnabar = None;
     let mut seen_release = None;
     let mut ping_due = Instant::now();
-    let mut pinged: Vec<String> = Vec::new();
+    let mut pinged: Arc<[String]> = Arc::default();
     loop {
         let joining = shared
             .lock()
@@ -812,12 +812,8 @@ impl AccountControl for LauncherAccount {
         Some(menu_home(&home, now))
     }
 
-    fn set_ping_targets(&mut self, targets: Vec<String>) {
-        self.with(|snapshot| {
-            if snapshot.ping_targets != targets {
-                snapshot.ping_targets = targets;
-            }
-        });
+    fn set_ping_targets(&mut self, targets: Arc<[String]>) {
+        self.with(|snapshot| snapshot.ping_targets = targets);
     }
 
     fn pings(&mut self) -> Option<Vec<(String, PingInfo)>> {

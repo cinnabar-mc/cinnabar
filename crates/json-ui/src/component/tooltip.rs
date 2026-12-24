@@ -159,7 +159,8 @@ pub(super) fn follow_hover(
     hovered: &[String],
     focused: Option<&str>,
     components: &mut Components,
-) {
+) -> bool {
+    let mut changed = false;
     for region in regions {
         let Some(meta) = region.widget.tooltip.as_ref().filter(|meta| meta.enabled) else {
             continue;
@@ -171,9 +172,12 @@ pub(super) fn follow_hover(
         if over && !showing {
             if let Some(popup) = meta.popup {
                 components.write(&region.key, POPUP_PROPERTY, popup.as_str().into());
+                changed = true;
             }
         } else if !over && showing {
             components.unwrite(&region.key, POPUP_PROPERTY);
+            changed = true;
         }
     }
+    changed
 }

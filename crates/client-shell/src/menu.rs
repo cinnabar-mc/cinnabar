@@ -122,6 +122,7 @@ struct MenuCatalog {
     servers: MenuList<SavedServer>,
     saves: ServerWriter,
     featured: MenuList<MenuServerCard>,
+    ping_targets: account_control::PingTargets,
     realms: MenuList<MenuRealmCard>,
     friends: MenuList<MenuFriendCard>,
     catalog_message: Option<String>,
