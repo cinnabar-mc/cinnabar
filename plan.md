@@ -1090,10 +1090,13 @@ offline play, reload, import, persistence and hosting/session teardown across su
 this does not establish full vanilla world-generation parity.
 
 - World options persist through generated server properties, level data and live console commands.
-  Console write success does not confirm the server applied the player mode. Incomplete: pack and
-  experiment configuration, hardcore, flat presets, Education Edition, operator status for a
-  signed-out or offline-fallback host, the in-game Personal Game Mode and Multiplayer section,
-  native settings parity, and live acceptance of every option on supported platforms.
+  Console write success does not confirm the server applied the player mode. Incomplete: experiment
+  configuration, hardcore, flat presets, Education Edition, operator status for a signed-out or
+  offline-fallback host, the in-game Personal Game Mode and Multiplayer section, native settings
+  parity, and live acceptance of every option on supported platforms.
+- World packs install, reorder and come off from Create World and Edit world. Incomplete: a notice
+  for a dependency the file lacks, and picks made while creating a world on Android. The size and
+  entry limits on pack files are guards of ours, not known vanilla limits.
 - The offline Android join report still lacks a reproduced failure or session log.
 - Confirmed gap: without a non-loopback network interface native BDS offers no NetherNet route, so
   offline play fails with an explanation instead of connecting. The Android translated runtime
