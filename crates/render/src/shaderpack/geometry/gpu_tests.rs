@@ -247,3 +247,155 @@ fn the_horizon_is_released_only_once_queued_sections_settle() {
     geometry.settle_horizon(eye, reach, 3600.0);
     assert_eq!(geometry.budget_horizon(), None, "every section fits");
 }
+
+/// Sections along x at `blocks`, as entities numbered from `first`.
+fn sections_at(first: u32, blocks: &[i32]) -> Vec<(Entity, [i32; 3])> {
+    blocks
+        .iter()
+        .zip(first..)
+        .map(|(x, index)| (Entity::from_raw_u32(index).unwrap(), [*x, 0, 0]))
+        .collect()
+}
+
+/// Geometry without a device adapter whose budget holds `faces` one-face sections.
+fn budgeted_geometry(faces: u64) -> ShaderpackGeometry {
+    let (device, _) = wgpu::Device::noop(&Default::default());
+    let mut geometry = ShaderpackGeometry::ready_fixture(&RenderDevice::from(device));
+    geometry.supported = true;
+    let budget = faces * geometry.residency.face_bytes();
+    geometry.residency.set_budget(budget);
+    geometry
+}
+
+/// One frame at `eye` that places at most `budget` of the requested `sections`, one face each.
+fn expand(
+    geometry: &mut ShaderpackGeometry,
+    sections: &[(Entity, [i32; 3])],
+    eye: DVec3,
+    budget: usize,
+) {
+    let plan = SectionPlan {
+        faces: 1,
+        categories: [0..1, 1..1, 1..1],
+        ..Default::default()
+    };
+    let mut requests = geometry.residency.take_requests(Some(eye), |entity| {
+        let (_, origin) = sections.iter().find(|(known, _)| *known == entity)?;
+        Some(*origin)
+    });
+    let mut eviction = Eviction::default();
+    let mut placed = 0;
+    while let Some(Reverse(request)) = requests.pop() {
+        if placed == budget {
+            requests.push(Reverse(request));
+            geometry.residency.defer(requests);
+            break;
+        }
+        let near = Some((eye, request.distance()));
+        let placement =
+            geometry
+                .residency
+                .place_nearest(request.entity, &plan, near, &mut eviction);
+        let Some(placement) = placement else {
+            requests.push(Reverse(request));
+            geometry.residency.refuse(requests);
+            break;
+        };
+        geometry
+            .residency
+            .commit(request.entity, &placement, &plan, request.origin);
+        placed += 1;
+    }
+    geometry.settle_horizon(eye, 1040.0, 1.0 / 60.0);
+}
+
+/// Expanding the sections around a teleport's destination takes several frames. Those parked
+/// there earlier were refused room at the old place, so they must not pull the horizon in.
+#[test]
+fn a_teleport_into_parked_terrain_leaves_no_near_horizon_while_it_expands() {
+    let mut geometry = budgeted_geometry(4);
+    let sections = sections_at(1, &[0, 16, 32, 48, 1008, 1024, 1040]);
+    let parked = &sections[4..];
+    let (here, there) = (DVec3::splat(8.0), DVec3::new(1016.0, 8.0, 8.0));
+    for (entity, _) in &sections {
+        geometry.residency.enqueue(*entity);
+    }
+    geometry.follow_eye(Some(here), false);
+    expand(&mut geometry, &sections, here, usize::MAX);
+    assert_eq!(geometry.residency.waiting_len(), parked.len());
+    assert!(geometry.budget_horizon().is_some());
+
+    for placed in 1..=parked.len() {
+        geometry.follow_eye(Some(there), false);
+        expand(&mut geometry, &sections, there, 1);
+        assert!(geometry.residency.drawable(parked[placed - 1].0));
+        // Only the terrain left behind gives up its room.
+        assert!(
+            geometry
+                .budget_horizon()
+                .is_none_or(|horizon| horizon > 900.0),
+            "frame {placed}: {:?}",
+            geometry.budget_horizon()
+        );
+    }
+    assert!(geometry.terrain_ready());
+}
+
+/// Recovery waits for readiness, so a retry that outlasts its frame must not read as settled.
+#[test]
+fn a_deferred_retry_is_ready_only_once_its_sections_are_placed_or_refused() {
+    let mut geometry = budgeted_geometry(2);
+    let sections = sections_at(1, &[0, 16, 32, 48, 64]);
+    let eye = DVec3::splat(8.0);
+    for (entity, _) in &sections {
+        geometry.residency.enqueue(*entity);
+    }
+    geometry.follow_eye(Some(eye), false);
+    expand(&mut geometry, &sections, eye, usize::MAX);
+    assert_eq!(geometry.residency.waiting_len(), 3);
+    assert!(geometry.terrain_ready(), "parked sections are not awaited");
+
+    geometry.residency.remove(sections[0].0);
+    geometry.residency.remove(sections[1].0);
+    geometry.follow_eye(Some(eye), true);
+    assert!(!geometry.terrain_ready(), "a retry is due");
+    for waiting in [2, 1] {
+        expand(&mut geometry, &sections, eye, 1);
+        assert_eq!(geometry.residency.waiting_len(), waiting);
+        assert!(!geometry.terrain_ready(), "{waiting} sections left to try");
+    }
+    expand(&mut geometry, &sections, eye, 1);
+    assert_eq!(geometry.residency.waiting_len(), 1);
+    assert!(geometry.terrain_ready(), "the last one was refused");
+}
+
+/// A dimension or session change retires all terrain at once, often around the same position.
+#[test]
+fn replacing_the_world_in_place_drops_the_old_horizon() {
+    let mut geometry = budgeted_geometry(2);
+    let old = sections_at(1, &[0, 16, 32]);
+    let new = sections_at(10, &[0, 16]);
+    let eye = DVec3::splat(8.0);
+    for (entity, _) in &old {
+        geometry.residency.enqueue(*entity);
+    }
+    geometry.follow_eye(Some(eye), false);
+    expand(&mut geometry, &old, eye, usize::MAX);
+    let held = geometry.budget_horizon();
+    assert!(held.is_some_and(|horizon| horizon < 32.0));
+
+    geometry.residency.remove(old[2].0);
+    geometry.follow_eye(Some(eye), true);
+    assert_eq!(geometry.budget_horizon(), held, "the world is still there");
+
+    geometry.residency.remove(old[0].0);
+    geometry.residency.remove(old[1].0);
+    for (entity, _) in &new {
+        geometry.residency.enqueue(*entity);
+    }
+    geometry.follow_eye(Some(eye), true);
+    assert_eq!(geometry.budget_horizon(), None);
+    assert_eq!(geometry.retry_eye, Some(eye));
+    expand(&mut geometry, &new, eye, usize::MAX);
+    assert_eq!(geometry.budget_horizon(), None, "the new world fits");
+}

@@ -322,9 +322,20 @@ impl Residency {
         self.pending().any(|entity| !self.drawable(entity))
     }
 
-    /// Whether a queued section has no drawable faces yet; sections waiting for room are excluded.
-    pub(crate) fn awaiting_expansion(&self) -> bool {
+    /// Whether a queued section has no drawable faces yet.
+    pub(crate) fn queues_undrawn(&self) -> bool {
         self.queue.iter().any(|entity| !self.drawable(*entity))
+    }
+
+    /// Whether a section without drawable faces is still to be tried for room; sections waiting
+    /// for room count only while a retry is due.
+    pub(crate) fn awaiting_expansion(&self) -> bool {
+        self.queues_undrawn() || (self.retrying && self.has_undrawn())
+    }
+
+    /// Whether no section has faces or waits for room, as when a world's terrain was retired.
+    pub(crate) fn holds_nothing(&self) -> bool {
+        self.sections.is_empty() && self.waiting.is_empty()
     }
 
     /// Empties the queue, in arrival order.
@@ -395,6 +406,14 @@ impl Residency {
     /// Drops a waiting section that has nothing to expand until its allocation changes.
     pub(crate) fn stop_waiting(&mut self, entity: Entity) {
         self.waiting.remove(&entity);
+    }
+
+    /// Queues every waiting section as a new arrival, which nothing has refused room yet.
+    pub(crate) fn requeue_waiting(&mut self) {
+        for (entity, _) in std::mem::take(&mut self.waiting) {
+            self.enqueue(entity);
+        }
+        self.retrying = false;
     }
 
     /// Lets every waiting section ask for room again.

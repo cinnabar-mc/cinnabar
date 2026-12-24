@@ -272,11 +272,34 @@ impl ShaderpackGeometry {
         self.budget_horizon
     }
 
+    /// Lets sections waiting for room try again once some is `freed` or `camera` has moved enough
+    /// that some may now be nearer than resident ones. A teleport, or terrain of which nothing
+    /// is left, starts over: the horizon described another place, and no section was refused
+    /// room at this one.
+    fn follow_eye(&mut self, camera: Option<DVec3>, freed: bool) {
+        let teleported = camera
+            .zip(self.retry_eye)
+            .is_some_and(|(camera, last)| last.distance(camera) > TELEPORT_DISTANCE);
+        if teleported || self.residency.holds_nothing() {
+            self.budget_horizon = None;
+            self.retry_eye = None;
+            self.residency.requeue_waiting();
+        }
+        let moved = camera.is_some_and(|camera| {
+            self.retry_eye
+                .is_none_or(|last| last.distance(camera) > RETRY_DISTANCE)
+        });
+        if freed || moved {
+            self.residency.retry_waiting();
+            self.retry_eye = camera.or(self.retry_eye);
+        }
+    }
+
     /// Follows the nearest section left out for room, `seconds` after the last call; `reach` is
     /// the pack's `far` without a horizon. Sections still queued may yet be left out, so the
     /// horizon is not released before they settle.
     fn settle_horizon(&mut self, eye: DVec3, reach: f32, seconds: f32) {
-        let settled = !self.residency.awaiting_expansion();
+        let settled = !self.residency.queues_undrawn();
         self.budget_horizon = settled_horizon(
             self.budget_horizon,
             self.residency.nearest_left_out(eye),
@@ -580,23 +603,7 @@ pub(crate) fn prepare_shaderpack_geometry(
         .iter()
         .find(|(.., camera)| *camera)
         .map(|(_, view, ..)| view.world_from_view.translation().as_dvec3());
-    // Sections waiting for room get another chance once room is freed or the camera has moved
-    // enough that some of them may now be nearer than resident ones.
-    let moved = camera.is_some_and(|camera| {
-        geometry
-            .retry_eye
-            .is_none_or(|last| last.distance(camera) > RETRY_DISTANCE)
-    });
-    if camera
-        .zip(geometry.retry_eye)
-        .is_some_and(|(camera, last)| last.distance(camera) > TELEPORT_DISTANCE)
-    {
-        geometry.budget_horizon = None;
-    }
-    if freed || moved {
-        geometry.residency.retry_waiting();
-        geometry.retry_eye = camera.or(geometry.retry_eye);
-    }
+    geometry.follow_eye(camera, freed);
     // Everything below needs the chunk tables, the atlas and compiled kernels.
     let (Some(buffers), Some(textures), Some(atlas)) = (
         sources.buffers(),
