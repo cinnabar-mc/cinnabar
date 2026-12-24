@@ -195,9 +195,10 @@ impl<'a> AttachableRigSnapshot<'a> {
         None
     }
 
-    /// Whether a bone that shares a body bone's name takes another owner bone's place: one its
-    /// binding names, or the same name on a controller model the owner draws first. A root without
-    /// a binding stays on the body.
+    /// Whether a bone that shares a body bone's name draws from its own pose, the one its children
+    /// continue from, instead of copying that body bone. A binding the owner can follow keeps the
+    /// bone's authored place, and a nested bone can take its name on a controller model the owner
+    /// draws first. A root without a binding stays on the body.
     pub fn leaves_body(
         &self,
         geometry: u32,
@@ -206,18 +207,16 @@ impl<'a> AttachableRigSnapshot<'a> {
     ) -> bool {
         self.skeleton(geometry)
             .and_then(|(bones, names)| Some((bones.get(index)?, names.get(index)?)))
-            .is_some_and(|(bone, name)| {
-                let target = match bone.attachable_root {
-                    AttachableRootFrame::MatchingOwnerName if bone.parent.is_some() => name,
-                    AttachableRootFrame::Actor | AttachableRootFrame::MatchingOwnerName => {
-                        return false;
-                    }
-                    AttachableRootFrame::BindingExpression => self.bound.slot,
-                    AttachableRootFrame::BindingTarget => {
-                        self.bound.named(geometry, index).unwrap_or(name)
-                    }
-                };
-                !owner.keeps_on_body(target, name)
+            .is_some_and(|(bone, name)| match bone.attachable_root {
+                AttachableRootFrame::Actor => false,
+                AttachableRootFrame::MatchingOwnerName => {
+                    bone.parent.is_some() && owner.on_model(name)
+                }
+                AttachableRootFrame::BindingExpression => owner.has(self.bound.slot),
+                AttachableRootFrame::BindingTarget => self
+                    .bound
+                    .named(geometry, index)
+                    .is_some_and(|target| owner.has(target)),
             })
     }
 

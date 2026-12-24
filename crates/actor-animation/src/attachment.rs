@@ -50,17 +50,9 @@ impl<'a> OwnerSkeleton<'a> {
         self.find(name).is_some()
     }
 
-    /// Whether an attachable bone `name` that follows `target` keeps the pose of the body bone it
-    /// shares its name with. A target the owner lacks moves nothing.
-    pub(crate) fn keeps_on_body(&self, target: &str, name: &str) -> bool {
-        if self.model_catalog().is_none() && target.eq_ignore_ascii_case(name) {
-            return true;
-        }
-        match self.find(target) {
-            Some(OwnerBone::Body(index)) => self.names[index].eq_ignore_ascii_case(name),
-            Some(OwnerBone::Layer(..)) => false,
-            None => true,
-        }
+    /// Whether a controller model the owner draws ahead of its body answers for `name`.
+    pub(crate) fn on_model(&self, name: &str) -> bool {
+        self.model_catalog().is_some() && matches!(self.find(name), Some(OwnerBone::Layer(..)))
     }
 
     /// The catalog of the owner's controller models; `None` when it draws only its body.

@@ -142,3 +142,54 @@ fn a_root_helmet_bone_takes_the_place_its_binding_names_with_its_child() {
         assert_eq!(worn(on_head), [2.0; 2], "{on_head:?}");
     }
 }
+
+/// `shell > head > visor`: a binding to the head's own body bone keeps the head's authored place,
+/// and the visor continues from it.
+#[test]
+fn a_nested_helmet_bone_bound_to_its_own_body_bone_stays_with_its_child() {
+    let worn = |binding: Option<&str>| {
+        let mut files = coat_pack("v.coat=0;");
+        let mut geometry: serde_json::Value = serde_json::from_slice(&files[1].1).unwrap();
+        let bones = geometry["minecraft:geometry"][0]["bones"]
+            .as_array_mut()
+            .unwrap();
+        bones[0]["parent"] = "shell".into();
+        let mut visor = bones[0].clone();
+        visor["name"] = "visor".into();
+        visor["parent"] = "head".into();
+        bones.insert(0, serde_json::json!({"name":"shell","pivot":[0,0,0]}));
+        bones.push(visor);
+        if let Some(binding) = binding {
+            bones[1]["binding"] = binding.into();
+        }
+        files[1].1 = serde_json::to_vec(&geometry).unwrap();
+        let (mut runtime, _) = pack_runtime(files);
+        let body = player_body(&mut runtime);
+        let owner = owner();
+        let names = ["body", "head"].map(Box::<str>::from);
+        let rig = owner_rig(&owner, &names, 1);
+        let drawn = runtime.layers_for(
+            &body,
+            &helmet(),
+            Some(EquipmentAnimation {
+                owner: &owner,
+                rig: &rig,
+                frame_alpha: 1.0,
+                delta_seconds: 0.05,
+            }),
+        );
+        assert_eq!(drawn.len(), 1);
+        let bones = &drawn[0].submission.input.current_bones;
+        [bones[1], bones[2]].map(|bone| {
+            assert!(bone.translation_scale[3] * bone.axis_scale[1] > 0.0);
+            bone.translation_scale[1]
+        })
+    };
+    let [copied, continued] = worn(None);
+    assert_eq!(copied, continued);
+    for binding in ["'head'", "q.item_slot_to_bone_name(c.item_slot)"] {
+        let [head, visor] = worn(Some(binding));
+        assert_eq!(head, visor, "{binding}");
+        assert_ne!(head, copied, "{binding} keeps the authored place");
+    }
+}
