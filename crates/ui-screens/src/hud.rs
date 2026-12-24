@@ -97,6 +97,10 @@ pub fn register(registry: &mut ScreenRegistry) {
         restore: titles::restore,
     });
     catalog.restore_before(CarrierRestore {
+        authored: titles::actionbar_authored,
+        restore: titles::restore_actionbar,
+    });
+    catalog.restore_before(CarrierRestore {
         authored: effects::authored,
         restore: effects::restore,
     });

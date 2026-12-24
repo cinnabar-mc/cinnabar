@@ -70,7 +70,8 @@ pub struct HudModel {
     pub player_position: Option<String>,
     /// The `Days played: n` line, when the world shows days played.
     pub days_played: Option<String>,
-    /// The text-background opacity setting, behind the position and days lines and the sidebar.
+    /// The text-background opacity setting, behind titles, action bar messages, the position and
+    /// days lines and the sidebar.
     pub text_background_alpha: f64,
 }
 
@@ -121,8 +122,6 @@ pub struct HudTitle {
     pub fade_in: f64,
     pub stay: f64,
     pub fade_out: f64,
-    /// The text-background opacity setting behind titles.
-    pub background_alpha: f64,
     pub born: f64,
 }
 
@@ -616,9 +615,12 @@ fn titles(data: &mut DataSource, model: &HudModel) {
                         "subtitle_initially_visible",
                         Value::Bool(!title.subtitle.is_empty()),
                     )
-                    .var("title_alpha", Value::from(title.background_alpha))
+                    .var("title_alpha", Value::from(model.text_background_alpha))
                     // The controller drops the shadow once the background shows.
-                    .var("title_shadow", Value::Bool(title.background_alpha < 0.5))
+                    .var(
+                        "title_shadow",
+                        Value::Bool(model.text_background_alpha < 0.5),
+                    )
                     .var("title_text", Value::from(title.title.clone()))
                     .var("subtitle_text", Value::from(title.subtitle.clone())),
             ],
@@ -635,12 +637,7 @@ fn titles(data: &mut DataSource, model: &HudModel) {
                     .var("actionbar_text", Value::from(bar.text.clone()))
                     .var(
                         "actionbar_text_background_alpha",
-                        Value::from(
-                            model
-                                .title
-                                .as_ref()
-                                .map_or(0.0, |title| title.background_alpha),
-                        ),
+                        Value::from(model.text_background_alpha),
                     ),
             ],
         );
