@@ -109,7 +109,8 @@ fn dynamic_state(runtime: &AttachablesRuntime) -> (f32, f32) {
                     .named_slot(&runtime.assets, "variable.counter"),
             )
             .unwrap_or(0.0),
-        rig.clip_clocks
+        rig.clips
+            .clocks
             .values()
             .next()
             .map_or(0.0, |clock| clock.time),

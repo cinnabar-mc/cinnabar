@@ -44,7 +44,7 @@ impl AttachableState {
         state.variables = evaluated.variables;
         state.controllers = evaluated.controllers;
         state.server_animations = evaluated.server_animations;
-        state.clip_clocks = evaluated.clip_clocks;
+        state.clips.clocks = evaluated.clip_clocks;
         state.current = evaluated.pose;
         state.scale = evaluated.scale;
         state.visibility = evaluated.visibility;

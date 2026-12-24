@@ -21,7 +21,7 @@ impl UiAnimationState {
     fn swap_with(&mut self, state: &mut ActorRigState) {
         std::mem::swap(&mut self.controllers, &mut state.controllers);
         std::mem::swap(&mut self.server_animations, &mut state.server_animations);
-        std::mem::swap(&mut self.clip_clocks, &mut state.clip_clocks);
+        std::mem::swap(&mut self.clip_clocks, &mut state.clips.clocks);
         std::mem::swap(&mut self.variables, &mut state.variables);
         std::mem::swap(&mut self.initialized, &mut state.initialized);
         std::mem::swap(&mut self.replay, &mut state.replay);
@@ -60,7 +60,7 @@ pub(super) fn evaluate(
         controllers: state.controllers.clone(),
         server_animations: state.server_animations.clone(),
         clip_clocks: original
-            .map_or(&state.clip_clocks, |replay| &replay.clocks)
+            .map_or(&state.clips.clocks, |replay| &replay.clocks)
             .clone(),
         variables: original
             .map_or(&state.variables, |replay| &replay.variables)

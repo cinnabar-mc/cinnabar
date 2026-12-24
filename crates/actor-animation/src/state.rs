@@ -58,9 +58,7 @@ pub(super) struct ActorRigState {
     pub(super) layer_skeletons: BTreeMap<u32, Option<Arc<render::LayerSkeleton>>>,
     pub(super) controllers: Vec<ControllerState>,
     pub(super) server_animations: Vec<server_animation::Controller>,
-    pub(super) clip_clocks: clock::ClipClocks,
-    /// Scheduled effects this tick already queued, so a replacing evaluation adds only new ones.
-    pub(super) clip_effects: Vec<clip_events::ClipSpan>,
+    pub(super) clips: clip_events::ClipPlayback,
     pub(super) previous: Vec<BoneTransform>,
     pub(super) current: Vec<BoneTransform>,
     /// Absent unless the actor's renderer reads its head's own angles.

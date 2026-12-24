@@ -139,27 +139,35 @@ pub(super) struct PendingSpan {
     span: ClipSpan,
 }
 
+/// Where a rig's animations are, and the scheduled effects they queued.
+#[derive(Debug, Default)]
+pub(super) struct ClipPlayback {
+    pub(super) clocks: super::clock::ClipClocks,
+    /// Effects this tick already queued, so a replacing evaluation adds only new ones.
+    queued: Vec<ClipSpan>,
+}
+
 /// Queues the spans of a completed evaluation. One that replaces the same tick's earlier
 /// evaluation adds only what that one had not passed.
 pub(super) fn commit(
-    state: &mut ActorRigState,
-    actor: ActorLifetimeId,
+    clips: &mut ClipPlayback,
+    (actor, pack, rig_binding): (ActorLifetimeId, bool, usize),
     spans: Vec<ClipSpan>,
     replaces: bool,
     pending: &mut Vec<PendingSpan>,
 ) {
     if !replaces {
-        state.clip_effects.clear();
+        clips.queued.clear();
     }
     for span in spans {
-        if replaces && state.clip_effects.contains(&span) {
+        if replaces && clips.queued.contains(&span) {
             continue;
         }
-        state.clip_effects.push(span);
+        clips.queued.push(span);
         pending.push(PendingSpan {
             actor,
-            pack: state.pack,
-            rig_binding: state.rig_binding,
+            pack,
+            rig_binding,
             span,
         });
     }

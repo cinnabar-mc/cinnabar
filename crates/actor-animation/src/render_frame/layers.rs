@@ -360,7 +360,7 @@ impl ActorAnimationStore {
                 state,
                 clips::ClipHistory {
                     clips: &frame.motion.clips,
-                    clocks: &state.clip_clocks,
+                    clocks: &state.clips.clocks,
                     controllers: &state.controllers,
                     journal: &frame.motion.journal,
                     server_effects: &frame.motion.server_effects,
