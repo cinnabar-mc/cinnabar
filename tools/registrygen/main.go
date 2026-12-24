@@ -214,7 +214,7 @@ func main() {
 		return
 	}
 	if *fallbackIn != "" || *fallbackOut != "" || *fallbackBREG != "" {
-		if *fallbackIn == "" || *fallbackOut == "" || *fallbackBREG == "" || *out != "" || *lightOut != "" || *blockItemOut != "" {
+		if *fallbackIn == "" || *fallbackOut == "" || *fallbackBREG == "" || *out != "" || *lightOut != "" || *biomeOut != "" || *blockItemOut != "" {
 			fmt.Fprintln(os.Stderr, "registrygen: -fallback-in, -fallback-out, and -fallback-breg must be supplied together in standalone mode")
 			os.Exit(2)
 		}
@@ -225,7 +225,7 @@ func main() {
 		return
 	}
 	if *blockItemOut != "" || *blockItemBREG != "" {
-		if *blockItemOut == "" || *blockItemBREG == "" || *out != "" || *lightOut != "" {
+		if *blockItemOut == "" || *blockItemBREG == "" || *out != "" || *lightOut != "" || *biomeOut != "" {
 			fmt.Fprintln(os.Stderr, "registrygen: -block-item-out and -block-item-breg must be supplied together in standalone mode")
 			os.Exit(2)
 		}
