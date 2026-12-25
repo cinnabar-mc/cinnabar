@@ -87,7 +87,9 @@ comes from [the target manifest](assets/bedrock-target.json).
   catalog and needs current-version acceptance. Brittle ice and ice balls keep missing-item
   presentation until their pack routes are verified. Ice crystals and icicles use their item-atlas
   sprites; retail acceptance is open.
-- Open: live Windows acceptance of recovering invalid saved tokens through device sign-in.
+- A saved sign-in whose refresh fails is kept and refreshed again on its next use; only Microsoft's
+  rejection asks for a new sign-in. Open: live Windows acceptance of recovering invalid saved tokens
+  through device sign-in.
 - A login ends with its own message when the server stays silent for 90 s before accepting it or
   300 s before offering its resource packs. Open: a server that goes silent after that offer still
   waits without a limit, and a side-by-side comparison with the retail client.

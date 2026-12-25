@@ -29,7 +29,10 @@ type Config struct {
 	SocketDir string
 	Upstream  string
 	Account   *authcache.Account // nil runs offline
-	Logger    *slog.Logger
+	// CurrentAccount, when set, is asked by each join and replaces Account, so a new sign-in serves
+	// the next join.
+	CurrentAccount func() *authcache.Account
+	Logger         *slog.Logger
 	// UpstreamClientCache advertises blob-cache support upstream; set it only when the downstream
 	// client owns a verified blob cache, since there is no runtime negotiation.
 	UpstreamClientCache bool
@@ -85,6 +88,7 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 	serveCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	prepared := newPreparedConnections(cfg.Upstream, cfg.Account, logger)
+	prepared.currentAccount = cfg.CurrentAccount
 	prepared.resourcePackCache = cfg.ResourcePackCache
 	prepared.resourcePackAdmission = cfg.ResourcePackAdmission
 	prepared.resourcePackAdmissionUpdate = cfg.ResourcePackAdmissionUpdate
@@ -95,20 +99,13 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 	if transfers == nil {
 		transfers = new(TransferState)
 	}
-	var relay *xboxRelay // nil when signed out
-	if cfg.Account != nil {
-		dialRelay := cfg.relayDialer
-		if dialRelay == nil {
-			dialRelay = playerMessagingRelay(cfg.Account, logger)
-		}
-		relay = newXboxRelay(cfg.Account.Context(), dialRelay, logger)
-		defer relay.Close()
-		// Cancelled with ctx, a running request closes its signaling while the sessions end.
-		defer context.AfterFunc(ctx, relay.cancel)()
-		relay.start() // so the first NetherNet join need not wait for the config
-	}
+	// Cancelled with serveCtx, a running request closes its signaling while the sessions end.
+	relays := &accountRelays{lifetime: serveCtx, account: prepared.joinAccount, dial: cfg.relayDialer, logger: logger}
+	defer relays.Close()
+	relays.current() // so the first NetherNet join need not wait for the config
 	dial := func(ctx context.Context, address string) (*resolvedUpstreamTarget, error) {
-		return resolveUpstreamTarget(ctx, address, cfg.Account, logger, cfg.ServerTrust, relay)
+		account, relay := relays.current()
+		return resolveUpstreamTarget(ctx, address, account, logger, cfg.ServerTrust, relay)
 	}
 	online := func(ctx context.Context) (*resolvedUpstreamTarget, error) {
 		return dial(ctx, cfg.Upstream)
