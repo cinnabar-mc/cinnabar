@@ -252,6 +252,14 @@ summary = "Vanilla unassigns Menu Cancel duplicates on remap and reset; ours can
 closes_when = "Both match on a physical device."
 
 [[gap]]
+id = "ui-offhand-swap"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["app/src/ui_runtime/interaction/inventory.rs", "crates/gameplay/src/movement/outbox.rs"]
+summary = "Off-hand swapping remains unverified with client-authoritative inventory, creative or spectator mode, mounted or dead players, empty hands, touch or controller input and the offhand_parity experiment."
+closes_when = "Matched retail runs confirm the input flags, packet order and resulting slots for each case."
+
+[[gap]]
 id = "ui-controller-cursor"
 kind = "defect"
 gate = "P5.1-UI"
