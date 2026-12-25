@@ -14,7 +14,8 @@ Vanilla rules for the pinned Bedrock resource pack:
 | Broken | Worn wings keep the ordinary texture; only the item's sprite changes. |
 | Standing and walking | Follow the body bone with folded wings from `animation.elytra.default`. |
 | Sneaking and sleeping | Use the corresponding authored wing positions, rotations and scales. |
-| Gliding | Use `animation.elytra.gliding`; descending movement direction changes wing spread and pitch. |
+| Gliding | Use `animation.elytra.gliding`; descending velocity changes wing spread and pitch. Easing holds other players' velocity at zero, so their wings stay spread. |
+| Gliding body | Pitch eases in over ten gliding ticks, which only the local player counts, so other players glide nearly upright. |
 | Swimming | Use `animation.elytra.swimming`; wing pitch follows the owner's swim blend. |
 | Transitions | Evaluate `controller.animation.elytra.default`, including one ordered transition per frame and 0.1-second shortest-path blends. Both states sample current queries; an interrupted blend starts again from the outgoing state. |
 

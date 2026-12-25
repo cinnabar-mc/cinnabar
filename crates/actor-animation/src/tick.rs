@@ -273,6 +273,7 @@ pub(super) fn advance_motion(
         placement_frame: state.placement_frame,
         position: actor.position(),
         position_delta,
+        queried_motion: query::queried_motion(actor, context, position_delta),
         velocity: actor.velocity(),
         on_ground: actor.on_ground(),
         body_yaw: motion.body_yaw,

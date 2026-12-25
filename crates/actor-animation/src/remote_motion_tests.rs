@@ -186,3 +186,56 @@ fn remote_hurt_scales_only_the_bedrock_stride_and_airtime_scales_nothing() {
     );
     assert_eq!((hurt.1, hurt.2), (steady.1, steady.2));
 }
+
+/// Another player answers motion queries from velocity, which the engine's glide turn also reads.
+/// The local player and other actors answer from displacement.
+#[test]
+fn only_other_players_answer_motion_queries_from_velocity() {
+    let player = || ActorKind::Player {
+        uuid: [1; 16],
+        username: "Glider".into(),
+    };
+    let boat = assets::facts::VanillaEntity::Boat.identifier();
+    let step = [0.2, -0.4, 0.0];
+    let pushed = [0.1, -0.3, 0.0];
+    for (kind, identifier, is_local, velocity, expected) in [
+        (player(), "minecraft:player", false, [0.0; 3], [0.0; 3]),
+        (player(), "minecraft:player", false, pushed, pushed),
+        (player(), "minecraft:player", true, [0.0; 3], step),
+        (
+            ActorKind::Entity {
+                identifier: boat.into(),
+            },
+            boat,
+            false,
+            [0.0; 3],
+            step,
+        ),
+    ] {
+        let mut actor = TestActor {
+            kind,
+            ..Default::default()
+        };
+        actor.status.native_velocity = velocity;
+        let mut actors = HashMap::from([(actor.runtime_id, actor)]);
+        let mut store = ActorAnimationStore::with_assets(
+            crate::test_support::counting_random_assets_for(identifier),
+        );
+        store.insert(1, 0, &actors[&1]);
+        for position in [[0.0; 3], step] {
+            actors.get_mut(&1).unwrap().position = position;
+            store.advance_tick(&actors, None, is_local.then_some(1), true, true, |_| {
+                ActorTickContext {
+                    is_local,
+                    ..Default::default()
+                }
+            });
+        }
+        let input = store.rigs.values().next().unwrap().history.back().unwrap();
+        assert_eq!(input.position_delta, step, "{identifier} local={is_local}");
+        assert_eq!(
+            input.queried_motion, expected,
+            "{identifier} local={is_local}"
+        );
+    }
+}

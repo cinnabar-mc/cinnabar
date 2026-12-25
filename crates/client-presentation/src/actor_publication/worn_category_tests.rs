@@ -496,3 +496,126 @@ fn ownerless_preview_and_unknown_stacks_do_not_admit_mapped_wing_categories() {
         }
     }
 }
+
+/// Wings that fold in a dive as the stock glide does: each pitch sets the spread its roll reads.
+fn gliding_wing_files() -> Vec<(Box<str>, Vec<u8>)> {
+    let mut files = variant_files(true, Some("1"));
+    for (path, bytes) in &mut files {
+        let wings = match &**path {
+            "attachables/wings.json" => true,
+            "models/entity/equipment.json" => false,
+            _ => continue,
+        };
+        let mut json: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        if wings {
+            let description = &mut json["minecraft:attachable"]["description"];
+            description["animations"] = serde_json::json!({"glide":"animation.fixture.glide"});
+            description["scripts"] = serde_json::json!({"animate":["glide"]});
+        } else {
+            json["minecraft:geometry"][1]["bones"] = serde_json::json!([
+                {"name":"body","pivot":[0,24,0]},
+                {"name":"left_wing","parent":"body","pivot":[0,24,0],
+                 "cubes":[{"origin":[-10,0,0],"size":[10,20,2],"uv":[22,0]}]},
+                {"name":"right_wing","parent":"body","pivot":[0,24,0],
+                 "cubes":[{"origin":[0,0,0],"size":[10,20,2],"uv":[22,0]}]}
+            ]);
+        }
+        *bytes = serde_json::to_vec(&json).unwrap();
+    }
+    let pitch = "variable.spread = query.position_delta(1) < 0 ? 1 - math.pow(-query.movement_direction(1), 1.5) : 1; return 15 + 5 * variable.spread;";
+    files.push((
+        "animations/glide.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "format_version":"1.8.0","animations":{"animation.fixture.glide":{"loop":true,"bones":{
+                "left_wing":{"rotation":[pitch,0,"-15 - 75 * variable.spread"]},
+                "right_wing":{"rotation":[pitch,0,"15 + 75 * variable.spread"]}
+            }}}
+        }))
+        .unwrap(),
+    ));
+    files
+}
+
+/// A diving remote player keeps the native upright body and fully spread, mirrored wings.
+#[test]
+fn another_players_wings_stay_spread_and_mirrored_through_a_dive() {
+    let (entities, catalog) = compile_fixture(gliding_wing_files());
+    let (mut runtime, pages) = build_runtime(&entities, Some(catalog));
+    let mut state = ActorFrameState::default();
+    let mut stream = equipped_stream(Arc::clone(&entities), &mut state);
+    stream
+        .submit(
+            4,
+            WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                runtime_id: 2,
+                dimension: 0,
+                tick: 0,
+                metadata: Arc::from([protocol::ActorMetadata {
+                    key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                    value: protocol::ActorMetadataValue::Flags(
+                        1 << protocol_ids::ActorFlag::Gliding.wire_value(),
+                    ),
+                }]),
+                properties: Arc::from([]),
+            })),
+        )
+        .unwrap();
+    for tick in 1..=4_u8 {
+        let travelled = f32::from(tick);
+        stream
+            .submit(
+                4 + u64::from(tick),
+                WorldEvent::Actor(ActorEvent::Move(protocol::ActorMoveEvent {
+                    dimension: 0,
+                    runtime_id: 2,
+                    position: [Some(0.0), Some(-travelled), Some(travelled)],
+                    position_origin: protocol::ActorPositionOrigin::Feet,
+                    pitch: Some(45.0),
+                    yaw: Some(0.0),
+                    head_yaw: Some(0.0),
+                    on_ground: Some(false),
+                    teleported: false,
+                    force_local_move: false,
+                    player_mode: None,
+                    source_tick: None,
+                    interpolation: Default::default(),
+                })),
+            )
+            .unwrap();
+        stream.advance_actor_interpolation_ticks(1);
+    }
+    let glider = stream.authority().actor(2).unwrap();
+    assert!(
+        glider.position[1] < glider.previous_pose.position[1],
+        "the glider is still descending"
+    );
+    let [pitch, turn] = crate::presentation::actors::glide_rotation(glider, 1.0).unwrap();
+    assert!(pitch.abs() < 2.0, "{pitch}");
+    assert_eq!(turn, 0.0);
+
+    let input = equipment::remote_input(&stream, 2);
+    let batch = publish(
+        &stream,
+        &entities,
+        &mut runtime,
+        &pages,
+        &mut state,
+        &input,
+        false,
+    );
+    let wings = batch
+        .submissions
+        .iter()
+        .find(|draw| draw.input.identity.layer == equipment::ELYTRA_LAYER)
+        .expect("the chest slot draws wings");
+    assert_eq!(wings.input.current_bones.len(), 3);
+    for (bone, roll) in [(1, -90.0_f32), (2, 90.0)] {
+        let expected = bevy::math::Quat::from_rotation_z(roll.to_radians())
+            * bevy::math::Quat::from_rotation_x((-20.0_f32).to_radians());
+        let drawn = bevy::math::Quat::from_array(wings.input.current_bones[bone].rotation);
+        assert!(
+            drawn.dot(expected).abs() > 1.0 - 1.0e-5,
+            "bone {bone}: {drawn:?}"
+        );
+    }
+}

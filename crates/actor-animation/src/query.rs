@@ -301,17 +301,17 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         Q::WingFlapPosition => actor.dragon_flap_phase().unwrap_or(0.0),
         Q::PositionDelta => argument(0)
             .filter(|axis| (0.0..3.0).contains(axis))
-            .map_or(0.0, |axis| input.position_delta[axis as usize]),
+            .map_or(0.0, |axis| input.queried_motion[axis as usize]),
         Q::MovementDirection => {
             let length = input
-                .position_delta
+                .queried_motion
                 .iter()
                 .map(|axis| axis * axis)
                 .sum::<f32>();
             argument(0)
                 .filter(|axis| (0.0..3.0).contains(axis) && length > 0.0)
                 .map_or(0.0, |axis| {
-                    input.position_delta[axis as usize] / length.sqrt()
+                    input.queried_motion[axis as usize] / length.sqrt()
                 })
         }
         // Degrees; billboards turn to face the view, sampled at the last camera feed.
@@ -488,6 +488,20 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
 fn native_position(actor: &dyn AnimatedActor, input: &ActorTickInput) -> [f32; 3] {
     let [x, y, z] = input.position;
     [x, y + actor.network_position_offset(), z]
+}
+
+/// Motion the position-delta and movement-direction queries read. Vanilla reads velocity, which
+/// easing holds at zero for other players, so their stock wings stay spread through a dive.
+pub(super) fn queried_motion(
+    actor: &dyn AnimatedActor,
+    context: &ActorTickContext,
+    displacement: [f32; 3],
+) -> [f32; 3] {
+    if matches!(actor.kind(), ActorKind::Player { .. }) && !context.is_local {
+        actor.native_velocity()
+    } else {
+        displacement
+    }
 }
 
 fn distance_from_camera(position: [f32; 3], context: &ActorTickContext) -> f32 {

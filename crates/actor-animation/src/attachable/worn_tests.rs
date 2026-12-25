@@ -42,7 +42,7 @@ fn worn_attachables_read_owner_movement_delta_for_glide_wings() {
     let owner = crate::tests::actor_with_metadata(HashMap::new());
     let mut rig = owner_rig();
     rig.animation_variables = ActorAnimationVariables::default().with_input(Some(ActorTickInput {
-        position_delta: [0.0, -0.4, 0.0],
+        queried_motion: [0.0, -0.4, 0.0],
         swim_amount: 0.7,
         ..Default::default()
     }));

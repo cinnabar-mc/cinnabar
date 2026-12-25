@@ -171,6 +171,8 @@ pub(super) struct ActorTickInput {
     pub(super) placement_frame: assets::placement::EntityPlacementFrame,
     pub(super) position: [f32; 3],
     pub(super) position_delta: [f32; 3],
+    /// Motion the position-delta and movement-direction queries read, in blocks per tick.
+    pub(super) queried_motion: [f32; 3],
     pub(super) velocity: [f32; 3],
     pub(super) on_ground: bool,
     pub(super) body_yaw: f32,

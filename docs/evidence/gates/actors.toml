@@ -316,6 +316,14 @@ summary = "Worn elytra wings, in the world and on the paper doll and inventory p
 closes_when = "Matched captures pass for each view."
 
 [[gap]]
+id = "actors-glide-motion-sources"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/query.rs", "crates/actor-animation/src/tick.rs", "docs/reference/elytra-rendering.md"]
+summary = "Gliding players' limb damping and the motion queries of the local player and other actors read displacement where native reads velocity, and the velocity a move packet sets until the next tick is not modelled."
+closes_when = "Each reads native's velocity and matched captures of another player gliding pass."
+
+[[gap]]
 id = "actors-elytra-cape-image"
 kind = "defect"
 gate = "P4.3-RIGS"
