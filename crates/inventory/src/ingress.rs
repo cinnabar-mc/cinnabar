@@ -263,7 +263,6 @@ impl InventorySession {
             result = match &matched {
                 crate::CraftGridMatch::Unavailable => "unavailable",
                 crate::CraftGridMatch::NoMatch => "no_match",
-                crate::CraftGridMatch::Ambiguous => "ambiguous",
                 crate::CraftGridMatch::Unique(_) => "unique",
                 crate::CraftGridMatch::Special(_) => "special",
             }, "manual crafting requested");
