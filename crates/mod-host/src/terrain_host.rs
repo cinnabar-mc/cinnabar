@@ -1,9 +1,11 @@
-use super::{State, cinnabar};
+use super::{State, cinnabar, cinnabar::extension::local_terrain as local};
 use crate::terrain::Sample;
 use crate::{
     TerrainPosition, TerrainQuery, TerrainReadError, TerrainReadResult, TerrainRegion, TerrainStamp,
 };
 use anyhow::{Result, bail};
+use mod_api::local_terrain::{Error, Query, Region, Source};
+use std::sync::Arc;
 
 impl cinnabar::extension::terrain::Host for State {
     /// Admits bounded visual rules as part of the normal callback transaction.
@@ -145,6 +147,75 @@ impl cinnabar::extension::terrain::Host for State {
                 .collect()),
             _ => Ok(Vec::new()),
         })
+    }
+}
+
+impl crate::ModHost {
+    /// Offers the connected local world's blocks until the next offer. Only a running guest that
+    /// was granted them takes it.
+    pub fn offer_local_terrain(&mut self, source: Option<&Arc<dyn Source>>) {
+        let granted = self.is_active() && self.grants().local_terrain;
+        self.instance.store.data_mut().terrain.local = source.filter(|_| granted).cloned();
+    }
+}
+
+impl local::Host for State {
+    /// Subscribes a query with the open local world's server and returns its latest scan.
+    fn read_region(
+        &mut self,
+        query: local::Query,
+        after: Option<local::Stamp>,
+    ) -> Result<Result<local::ReadResult, local::ReadError>> {
+        self.terrain.calls += 1;
+        if self.terrain.calls > super::MAX_IMPORT_WRITES as usize {
+            return Ok(Err(local::ReadError::BudgetExhausted));
+        }
+        if !self.grants.local_terrain || query.load && !self.grants.local_terrain_load {
+            return Ok(Err(local::ReadError::Denied));
+        }
+        let query = Query {
+            dimension: query.dimension,
+            min: [query.min.x, query.min.y, query.min.z],
+            size: query.size.into(),
+            load: query.load,
+        };
+        if !query.valid() {
+            return Ok(Err(local::ReadError::InvalidQuery));
+        }
+        let (Some(source), Some(_)) = (&self.terrain.local, &self.player_state.world) else {
+            return Ok(Err(local::ReadError::Unavailable));
+        };
+        Ok(match source.read(&query) {
+            Ok(Some(region)) => {
+                let stamp = local::Stamp {
+                    session: region.session,
+                    revision: region.revision,
+                };
+                Ok(if after == Some(stamp) {
+                    local::ReadResult::Unchanged(stamp)
+                } else {
+                    local::ReadResult::Changed(local_region(stamp, &region))
+                })
+            }
+            Ok(None) => Ok(local::ReadResult::Pending),
+            Err(Error::Unavailable) => Err(local::ReadError::Unavailable),
+            Err(Error::BudgetExhausted) => Err(local::ReadError::BudgetExhausted),
+        })
+    }
+}
+
+fn local_region(stamp: local::Stamp, region: &Region) -> local::Region {
+    local::Region {
+        stamp,
+        palette: region
+            .palette
+            .iter()
+            .map(|block| local::BlockState {
+                name: block.name.clone(),
+                states: block.states.clone(),
+            })
+            .collect(),
+        cells: region.cells.clone(),
     }
 }
 
@@ -501,5 +572,147 @@ mod tests {
             value.find_blocks(ores(), 16.0, 1).is_err(),
             "eight terrain calls per callback"
         );
+    }
+
+    /// A local world whose every query has the same latest scan.
+    struct Scanned(Option<Arc<Region>>);
+
+    impl Source for Scanned {
+        fn read(&self, _: &Query) -> Result<Option<Arc<Region>>, Error> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn local_query() -> local::Query {
+        local::Query {
+            dimension: 1,
+            min: position(0),
+            size: (1, 1, 1),
+            load: false,
+        }
+    }
+
+    /// A guest granted local terrain in a world that has answered with `region`.
+    fn local_state(region: Option<Region>) -> State {
+        let mut value = state(ModGrants {
+            local_terrain: true,
+            ..Default::default()
+        });
+        value.terrain.local = Some(Arc::new(Scanned(region.map(Arc::new))));
+        value
+    }
+
+    fn read_local(
+        value: &mut State,
+        query: local::Query,
+        after: Option<local::Stamp>,
+    ) -> Result<local::ReadResult, local::ReadError> {
+        local::Host::read_region(value, query, after).unwrap()
+    }
+
+    #[test]
+    fn local_reading_and_loading_need_separate_grants() {
+        let mut value = local_state(None);
+        let load = local::Query {
+            load: true,
+            ..local_query()
+        };
+        let pending = Ok(local::ReadResult::Pending);
+        let denied = Err(local::ReadError::Denied);
+        assert_eq!(read_local(&mut value, local_query(), None), pending);
+        assert_eq!(read_local(&mut value, load, None), denied);
+        value.grants.local_terrain_load = true;
+        assert_eq!(read_local(&mut value, load, None), pending);
+        value.grants.local_terrain = false;
+        assert_eq!(read_local(&mut value, load, None), denied);
+        assert_eq!(read_local(&mut value, local_query(), None), denied);
+    }
+
+    #[test]
+    fn a_local_stamp_skips_contents_the_mod_already_has() {
+        let unknown = vec![mod_api::local_terrain::UNKNOWN];
+        let mut value = local_state(Some(Region {
+            session: 3,
+            revision: 5,
+            palette: vec![],
+            cells: unknown.clone(),
+        }));
+        let Ok(local::ReadResult::Changed(region)) = read_local(&mut value, local_query(), None)
+        else {
+            panic!("a scan was available");
+        };
+        assert_eq!(region.cells, unknown);
+        assert_eq!(
+            read_local(&mut value, local_query(), Some(region.stamp)),
+            Ok(local::ReadResult::Unchanged(region.stamp))
+        );
+    }
+
+    #[test]
+    fn invalid_and_excess_local_reads_are_typed_errors() {
+        let mut value = local_state(None);
+        let empty = local::Query {
+            size: (0, 1, 1),
+            ..local_query()
+        };
+        assert_eq!(
+            read_local(&mut value, empty, None),
+            Err(local::ReadError::InvalidQuery)
+        );
+        for _ in 1..super::super::MAX_IMPORT_WRITES {
+            assert!(read_local(&mut value, local_query(), None).is_ok());
+        }
+        assert_eq!(
+            read_local(&mut value, local_query(), None),
+            Err(local::ReadError::BudgetExhausted)
+        );
+    }
+
+    /// A callback reads the world it started with, and finishing it must not bring back a source
+    /// that was withdrawn meanwhile.
+    #[test]
+    fn a_finished_callback_does_not_restore_a_withdrawn_source() {
+        let mut value = local_state(None);
+        let mut callback = value.frame_transaction();
+        value.terrain.local = None;
+        assert_eq!(
+            read_local(&mut callback, local_query(), None),
+            Ok(local::ReadResult::Pending)
+        );
+        value.accept_frame(callback, true, true, 0);
+        assert_eq!(
+            read_local(&mut value, local_query(), None),
+            Err(local::ReadError::Unavailable)
+        );
+    }
+
+    /// A mod that is stopped or was never granted the read holds nothing that reaches the server.
+    #[test]
+    fn only_a_running_guest_with_the_grant_takes_the_local_source() {
+        let source: Arc<dyn Source> = Arc::new(Scanned(None));
+        let load = |local_terrain| {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("mod.wat");
+            let guest = crate::tests::fixture("call $pressed if unreachable end", "Hello");
+            std::fs::write(&path, guest).unwrap();
+            let grants = ModGrants {
+                local_terrain,
+                ..Default::default()
+            };
+            crate::ModHost::load_with_grants(&path, grants).unwrap()
+        };
+        let holds = |host: &crate::ModHost| host.instance.store.data().terrain.local.is_some();
+
+        let mut denied = load(false);
+        denied.offer_local_terrain(Some(&source));
+        assert!(!holds(&denied));
+
+        let mut host = load(true);
+        host.offer_local_terrain(Some(&source));
+        assert!(holds(&host));
+        assert!(host.frame(true).is_err());
+        assert!(!holds(&host), "dropped by the quarantine");
+        host.offer_local_terrain(Some(&source));
+        assert!(!holds(&host));
     }
 }

@@ -13,7 +13,7 @@ mod settings_storage_flow_tests;
 use std::{collections::HashMap, io, path::PathBuf, sync::Arc};
 
 use launcher::install_layout::InstallLayout;
-use launcher_host::local_worlds::{Host, Manager};
+use launcher_host::local_worlds::{Host, LocalTerrain, Manager};
 
 use bevy::{
     prelude::{App, IntoScheduleConfigs, Plugin, ResMut, Resource, Update},
@@ -127,6 +127,11 @@ impl LocalWorlds {
         if let Some(manager) = &self.manager {
             manager.set_player_name(name);
         }
+    }
+
+    /// Access to the open world's blocks, once worlds are attached.
+    pub fn local_terrain(&self) -> Option<&LocalTerrain> {
+        self.manager.as_ref().map(Manager::local_terrain)
     }
 
     pub fn menu(&self) -> &WorldsMenu {

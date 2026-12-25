@@ -1102,19 +1102,73 @@ interface terrain {
     find-blocks: func(identifiers: list<string>, range: f32, limit: u32) -> result<list<position>, read-error>;
 }
 
-/// Bounded observations from the automatically managed local server.
+/// Blocks anywhere in the local world the player has open, in any of its dimensions, read from its
+/// server instead of the client's loaded chunks. Only worlds on a native dedicated server answer;
+/// remote servers and other local servers are `unavailable`. Limits are the constants of
+/// `mod-api`'s `local_terrain`.
+/// Grants: `local_terrain`, plus `local_terrain_load` for queries that load chunks.
 interface local-terrain {
     use terrain.{position};
-    /// A managed local server observation; cells are ordered x, z, y. Missing cells are 65535.
-    record query { dimension: s32, min: position, size: tuple<u8, u8, u8>, load: bool }
-    record block-state { name: string, states: string }
-    record stamp { session: u64, revision: u64 }
-    record region { stamp: stamp, palette: list<block-state>, cells: list<u16> }
-    variant read-result { pending, unchanged(stamp), changed(region) }
-    enum read-error { denied, unavailable, invalid-query, budget-exhausted }
-    /// Requires local-terrain authority. `load` additionally requires local-terrain-load,
-    /// permitting bounded temporary chunk loading and simulation. No remote server access.
-    /// Extents and quotas are mod-api::local_terrain's constants. Scans can span server ticks.
+    /// The blocks to read. A query stays subscribed for as long as it is read every second or so.
+    record query {
+        /// 0 for the Overworld, 1 for the Nether or 2 for the End.
+        dimension: s32,
+        /// The lowest corner, at most `MAX_COORDINATE` blocks from the origin on each axis.
+        min: position,
+        /// Blocks along x, y and z, each 1 to `MAX_EXTENT`.
+        size: tuple<u8, u8, u8>,
+        /// Loads and ticks the region's chunks while the query stays subscribed, which also runs
+        /// their mobs and redstone. Otherwise only chunks the server already has loaded are known.
+        load: bool,
+    }
+    /// One distinct block in a region.
+    record block-state {
+        /// The namespaced block name.
+        name: string,
+        /// A JSON object of typed states, such as `{"open_bit":{"type":"byte","value":1}}`.
+        states: string,
+    }
+    /// Identifies the contents of one region; an equal stamp means identical contents.
+    record stamp {
+        /// Changes each time a local world opens.
+        session: u64,
+        /// Changes with the region's contents.
+        revision: u64,
+    }
+    /// One complete scan. It can span server ticks, so it is not a snapshot of a single moment.
+    record region {
+        /// Pass it to the next read of the same query to skip unchanged contents.
+        stamp: stamp,
+        /// The distinct blocks that cells refer to.
+        palette: list<block-state>,
+        /// Palette index of cell `((x * size-z) + z) * size-y + y`, relative to the minimum.
+        /// 65535 is a block the server could not read, never air.
+        cells: list<u16>,
+    }
+    /// The state of a subscribed query.
+    variant read-result {
+        /// The first scan has not completed; read again on a later frame.
+        pending,
+        /// The contents still match the stamp passed in.
+        unchanged(stamp),
+        /// The latest contents.
+        changed(region),
+    }
+    /// Why a query cannot be answered now.
+    enum read-error {
+        /// The player has not granted the read, or the loading it asks for.
+        denied,
+        /// No local world that can answer is open, its server stopped answering, or the chunks
+        /// could not be loaded. Later reads can succeed.
+        unavailable,
+        /// The dimension, position or size is outside the limits.
+        invalid-query,
+        /// The callback made too many reads, or mods already read `MAX_QUERIES` other queries.
+        budget-exhausted,
+    }
+    /// Subscribes a query and returns its latest scan without waiting for the server. `after` is
+    /// the stamp last received for this query. Reading requires local-terrain authority; a query
+    /// that loads chunks also requires local-terrain-load.
     read-region: func(query: query, after: option<stamp>) -> result<read-result, read-error>;
 }
 

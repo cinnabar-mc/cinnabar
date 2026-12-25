@@ -148,6 +148,55 @@ fn the_native_runner_links_the_world_and_cleans_up_on_stop() {
     );
 }
 
+/// The companion, its log and its queries all follow the player's live permission.
+#[cfg(unix)]
+#[test]
+fn the_native_runner_answers_terrain_queries_only_while_allowed() {
+    use mod_api::local_terrain::{Error, Query, UNKNOWN};
+
+    // Answers each query list with one unknown block for its query.
+    let server = std::str::from_utf8(FAKE_BDS).unwrap().replace(
+        r#"case "$line" in"#,
+        r#"case "$line" in scriptevent*)
+    n=$((n+1))
+    nonce=$(printf %s "$line" | sed 's/.*"nonce":"\([0-9a-f]*\)".*/\1/')
+    id=$(printf %s "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    [ -z "$id" ] || printf '[WARN] CINNABAR_TERRAIN {"nonce":"%s","id":%s,"sequence":%s,"part":0,"total":1,"data":"{\\"scanned\\":{\\"palette\\":[],\\"cells\\":[65535]}}"}\n' "$nonce" "$id" "$n" ;;"#,
+    );
+    let dir = scratch();
+    let provisioner = installed_provisioner(dir.path(), LINUX, server.as_bytes());
+    let install = provisioner.root.join(VERSION);
+    let runner = BdsRunner::new(Arc::new(provisioner), String::new());
+    let spec = spec(&dir.path().join("world"));
+    let logs = || {
+        let properties = fs::read_to_string(install.join(PROPERTIES_FILE)).expect("properties");
+        properties.contains("content-log-console-output-enabled=true")
+    };
+
+    let instance = runner.start(&spec, &Cancel::never()).expect("start");
+    spec.local_terrain.set_allowed(true);
+    assert!(!logs() && spec.local_terrain.source(&spec.world.id).is_none());
+    instance.stop(test_time::DEFAULT_TIMEOUT).expect("stop");
+
+    let instance = runner.start(&spec, &Cancel::never()).expect("start");
+    assert!(logs());
+    let query = Query {
+        dimension: 0,
+        min: [0; 3],
+        size: [1; 3],
+        load: false,
+    };
+    let source = spec.local_terrain.source(&spec.world.id).expect("a source");
+    test_time::eventually("the companion to answer", || {
+        let region = source.read(&query).expect("pending until answered");
+        region.is_some_and(|region| region.cells == [UNKNOWN])
+    });
+    instance.stop(test_time::DEFAULT_TIMEOUT).expect("stop");
+    test_time::eventually("the ended server to stop answering", || {
+        source.read(&query) == Err(Error::Unavailable)
+    });
+}
+
 /// A native server can finish stopping without a successful exit.
 #[cfg(unix)]
 #[test]

@@ -1271,7 +1271,7 @@ exports = [
 [[crates]]
 name = "launcher-host"
 path = "crates/launcher-host"
-allowed_dependencies = ["cosmetics", "bridge", "crash-report", "launcher", "protocol", "render-api", "resource-pack", "server-experience", "test-time", "ui", "update-manifest", "update-installer"]
+allowed_dependencies = ["cosmetics", "bridge", "crash-report", "launcher", "mod-api", "protocol", "render-api", "resource-pack", "server-experience", "test-time", "ui", "update-manifest", "update-installer"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-ui", "render", "mod-host", "wasmtime*"]
 test_support_features = ["test-support"]
 
@@ -1422,6 +1422,11 @@ reason = "Stem of the pack's adult turtle shell texture file name, whose baby ar
 path = "crates/protocol/src/item/render_offsets.rs"
 literal = "rotation"
 reason = "Field of the minecraft:render_offsets item component, independent of block state identifiers."
+
+[[identifier_literal_exceptions]]
+path = "crates/launcher-host/src/local_worlds/local_terrain/companion.rs"
+literal = "the_end"
+reason = "Script API name of the End dimension, not a biome or block identifier."
 
 [[identifier_literal_exceptions]]
 path = "tools/devtool/src/startup.rs"

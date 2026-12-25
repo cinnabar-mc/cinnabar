@@ -41,7 +41,6 @@ chunk-pipeline = { path = "../chunk-pipeline" }
 client-session = { path = "../client-session" }
 json-ui = { path = "../json-ui" }
 launcher-host = { path = "../launcher-host" }
-mod-api = { path = "../mod-api" }
 pack-runtime = { path = "../pack-runtime" }
 render-scene = { path = "../render-scene" }
 resource-pack = { path = "../resource-pack" }

@@ -43,6 +43,7 @@ mod drive;
 use drive::drive_mod;
 mod environment_loader;
 mod library;
+mod local_terrain;
 mod marketplace;
 mod native_camera;
 mod native_input;
@@ -491,6 +492,7 @@ fn configure_systems(app: &mut App, watching: bool) {
             .before(ClientFrameSet::UiPublication),
     );
     fullbright::configure(app);
+    local_terrain::configure(app);
     terrain_surfaces::configure(app);
     app.init_resource::<crate::item_use::ModItemUsePolicy>()
         .init_resource::<ModCueFeed>()

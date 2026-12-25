@@ -120,10 +120,10 @@ grants! {
     /// Allows bounded read-only regions and resolved block properties.
     #[permission("Terrain", false)]
     pub terrain: bool,
-    /// Installs a read-only companion on opened native BDS worlds for bounded block observations.
+    /// Allows bounded block reads anywhere in local worlds, which gain a read-only script pack.
     #[permission("Local server terrain", false)]
     pub local_terrain: bool,
-    /// Allows observation requests to load and tick bounded local destination chunks.
+    /// Allows local server terrain reads to load and tick the chunks they cover.
     #[permission("Local chunk simulation", true)]
     pub local_terrain_load: bool,
     /// Allows read-only current-session local inventory and status effect snapshots.
@@ -381,6 +381,7 @@ mod tests {
             "commands",
             "keys",
             "inventory",
+            "local_terrain_load",
         ] {
             assert!(
                 ModGrants::CAPABILITIES

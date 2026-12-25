@@ -22,8 +22,7 @@ impl State {
     pub(super) fn clear_world_output(&mut self) {
         let Self {
             exclusive,
-            terrain: _,
-            local_terrain,
+            terrain,
             limits: _,
             pressed: _,
             label: _,
@@ -64,7 +63,7 @@ impl State {
             touch: _,
         } = self;
         environment.revoke();
-        *local_terrain = None;
+        terrain.local = None;
         motion.revoke();
         *world = Default::default();
         *pending_camera = None;

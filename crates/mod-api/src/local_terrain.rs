@@ -1,105 +1,82 @@
-//! Bounded observations of a managed local server, independent of its renderer.
+//! Block observations of the open local world, independent of what the client has loaded.
 use std::sync::Arc;
 
-/// Maximum extent per observation axis.
+/// Longest side of one region, in blocks.
 pub const MAX_EXTENT: u8 = 16;
-/// Maximum retained queries across a managed server.
+/// Queries one world answers at a time, shared by every mod.
 pub const MAX_QUERIES: usize = 4;
-/// Maximum palette entries and cells in one observation.
+/// Cells in the largest region.
 pub const MAX_CELLS: usize = (MAX_EXTENT as usize).pow(3);
-/// A cell that could not be observed, distinct from known air.
-pub const UNKNOWN: u16 = u16::MAX;
-/// Maximum canonical block metadata bytes in one response.
+/// Total bytes of block names and states in one region.
 pub const MAX_METADATA_BYTES: usize = 128 * 1024;
+/// Bytes in one block name.
 pub const MAX_NAME_BYTES: usize = 256;
+/// Bytes in one block's state JSON.
 pub const MAX_STATE_BYTES: usize = 4096;
-pub const MAX_COORDINATE: i64 = 30_000_000;
-/// The framed companion protocol version.
-pub const VERSION: u32 = 1;
-/// Script API names in the native Bedrock dimension-number order.
-pub const DIMENSIONS: [&str; 3] = ["overworld", "nether", "the_end"];
+/// Largest distance of a region's minimum from the origin on each axis, in blocks.
+pub const MAX_COORDINATE: u32 = 30_000_000;
+/// Overworld, Nether and End, numbered from 0 as the protocol does.
+pub const DIMENSIONS: usize = 3;
+/// A cell the server could not observe, which is never air.
+pub const UNKNOWN: u16 = u16::MAX;
 
-/// An axis-aligned region in a native Bedrock dimension. Cells are ordered x, z, y.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+/// The blocks to observe in one dimension.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
     pub dimension: i32,
     pub min: [i32; 3],
     pub size: [u8; 3],
-    /// Explicitly permits loading and ticking destination chunks.
+    /// Loads and ticks the region's chunks while it is read.
     pub load: bool,
 }
 
 impl Query {
-    /// Checks transport bounds without claiming that every cell is available in the server.
+    /// Whether the dimension, position and size are within the limits.
     pub fn valid(&self) -> bool {
-        usize::try_from(self.dimension).is_ok_and(|dimension| dimension < DIMENSIONS.len())
+        usize::try_from(self.dimension).is_ok_and(|dimension| dimension < DIMENSIONS)
             && self
-                .size
+                .min
                 .iter()
-                .all(|extent| (1..=MAX_EXTENT).contains(extent))
-            && self.min.iter().zip(self.size).all(|(min, size)| {
-                min.checked_add(i32::from(size)).is_some()
-                    && i64::from(*min).abs() <= MAX_COORDINATE
-            })
+                .all(|min| min.unsigned_abs() <= MAX_COORDINATE)
+            && self.size.iter().all(|side| (1..=MAX_EXTENT).contains(side))
     }
 
+    /// Cells in the region.
     pub fn cells(&self) -> usize {
-        self.size.iter().map(|value| usize::from(*value)).product()
+        self.size.iter().map(|side| usize::from(*side)).product()
     }
 }
 
-/// A canonical named block permutation. Runtime IDs never cross server registries.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A block name with its states as canonical JSON.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlockState {
     pub name: String,
     pub states: String,
 }
 
-/// One bounded scan. A scan can span ticks; it is not an atomic world transaction.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+/// One complete scan, which can span server ticks.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Region {
+    /// Numbers the world opening that was scanned.
     pub session: u64,
+    /// Changes with the contents, across every query of the session.
     pub revision: u64,
     pub palette: Vec<BlockState>,
+    /// Palette indices or [`UNKNOWN`], ordered by x, then z, then y.
     pub cells: Vec<u16>,
 }
 
-impl Region {
-    pub fn valid(&self, query: &Query) -> bool {
-        self.session != 0
-            && query.valid()
-            && self.cells.len() == query.cells()
-            && self.palette.len() <= MAX_CELLS
-            && self.palette.iter().all(|state| {
-                !state.name.is_empty()
-                    && state.name.len() <= MAX_NAME_BYTES
-                    && state.states.len() <= MAX_STATE_BYTES
-            })
-            && self
-                .palette
-                .iter()
-                .map(|state| state.name.len() + state.states.len())
-                .sum::<usize>()
-                <= MAX_METADATA_BYTES
-            && self
-                .cells
-                .iter()
-                .all(|cell| *cell == UNKNOWN || usize::from(*cell) < self.palette.len())
-    }
-}
-
+/// Why a region cannot be read now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Unavailable,
-    InvalidQuery,
     BudgetExhausted,
 }
 
-/// Nonblocking native source. The managed server owns sampling and subscription expiry.
+/// The open local world, as mods observe it.
 pub trait Source: Send + Sync {
+    /// The latest scan of a valid `query`, or none until its first one completes. Never waits on
+    /// the server. The query is scanned for as long as it keeps being read.
     fn read(&self, query: &Query) -> Result<Option<Arc<Region>>, Error>;
 }
 
@@ -108,40 +85,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unknown_is_never_air_and_invalid_indices_are_rejected() {
-        let query = Query {
-            dimension: 1,
-            min: [0, 64, 0],
-            size: [1; 3],
-            load: false,
-        };
-        let mut region = Region {
-            session: 1,
-            revision: 1,
-            palette: vec![],
-            cells: vec![UNKNOWN],
-        };
-        assert!(region.valid(&query));
-        region.cells[0] = 0;
-        assert!(!region.valid(&query));
-        region.palette.push(BlockState {
-            name: "minecraft:air".into(),
-            states: "{}".into(),
-        });
-        assert!(region.valid(&query));
-        assert!(
-            !Query {
-                size: [0; 3],
-                ..query.clone()
-            }
-            .valid()
-        );
-        assert!(
-            !Query {
-                min: [i32::MAX; 3],
-                ..query
-            }
-            .valid()
-        );
+    fn queries_must_stay_within_the_limits() {
+        let far = MAX_COORDINATE as i32;
+        for (dimension, min, size, valid) in [
+            (0, [-far, 0, far], [1, MAX_EXTENT, 1], true),
+            (DIMENSIONS as i32 - 1, [0; 3], [1; 3], true),
+            (-1, [0; 3], [1; 3], false),
+            (DIMENSIONS as i32, [0; 3], [1; 3], false),
+            (0, [0, 0, far + 1], [1; 3], false),
+            (0, [i32::MIN, 0, 0], [1; 3], false),
+            (0, [0; 3], [1, 0, 1], false),
+            (0, [0; 3], [1, 1, MAX_EXTENT + 1], false),
+        ] {
+            let query = Query {
+                dimension,
+                min,
+                size,
+                load: false,
+            };
+            assert_eq!(query.valid(), valid, "{query:?}");
+        }
     }
 }

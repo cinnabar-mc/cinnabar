@@ -1,8 +1,5 @@
 use std::{
-    sync::{
-        Arc, Condvar, Mutex, MutexGuard, TryLockError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError},
     thread,
     time::{Duration, Instant},
 };
@@ -19,7 +16,7 @@ use launcher::local_worlds::{
 use crate::lifecycle::children::{self, ExitHookGuard};
 
 use super::{
-    Cancel, CancelHandle, cancel_pair, lock,
+    Cancel, CancelHandle, LocalTerrain, cancel_pair, lock,
     process::{HostGrant, Instance, Runner, SAVE_BUDGET, StartSpec},
     provision::Provisioner,
     store::Store,
@@ -88,7 +85,7 @@ struct Inner {
     /// Read by each start; see [`Manager::set_host`].
     host: Mutex<Host>,
     host_changed: Condvar,
-    local_terrain_enabled: AtomicBool,
+    local_terrain: LocalTerrain,
     player_name: Mutex<String>,
     /// Starts that have waited on a loading host, so tests can publish it mid-wait.
     #[cfg(test)]
@@ -156,7 +153,7 @@ impl Manager {
                 host_wait: parts.host_wait,
                 host: Mutex::default(),
                 host_changed: Condvar::new(),
-                local_terrain_enabled: AtomicBool::new(false),
+                local_terrain: LocalTerrain::default(),
                 player_name: Mutex::default(),
                 #[cfg(test)]
                 host_waits: Default::default(),
@@ -546,7 +543,7 @@ impl Manager {
             view_distance,
             options_unapplied: false,
             host_xuid: None,
-            local_terrain: self.inner.local_terrain_enabled.load(Ordering::Acquire),
+            local_terrain: self.inner.local_terrain.clone(),
         };
         let started = self.background(move |manager| {
             manager.start(&spec, &cancel, generation, after);
@@ -596,8 +593,7 @@ impl Manager {
                         view_distance: spec.view_distance,
                         options_unapplied,
                         host_xuid: host_xuid.clone(),
-                        local_terrain: spec.local_terrain
-                            && self.inner.local_terrain_enabled.load(Ordering::Acquire),
+                        local_terrain: spec.local_terrain.clone(),
                     };
                     let started = self
                         .inner
@@ -836,26 +832,9 @@ impl Manager {
         receiver
     }
 
-    /// Returns the current running native server's source; callers must enforce mod grants.
-    pub fn local_terrain_source(
-        &self,
-        identity: &str,
-    ) -> Option<Arc<dyn mod_api::local_terrain::Source>> {
-        let life = self.inner.life.try_lock().ok()?;
-        if life.state != WorldState::Running
-            || !self.inner.local_terrain_enabled.load(Ordering::Acquire)
-            || identity.strip_prefix("local:") != life.world.as_ref().map(|world| world.id.as_str())
-        {
-            return None;
-        }
-        life.instance.as_ref()?.local_terrain_source()
-    }
-
-    /// Permission changes take effect immediately; pack activation applies on the next world open.
-    pub fn set_local_terrain_enabled(&self, enabled: bool) {
-        self.inner
-            .local_terrain_enabled
-            .store(enabled, Ordering::Release);
+    /// Access to the open world's blocks, which never waits on the lifecycle.
+    pub fn local_terrain(&self) -> &LocalTerrain {
+        &self.inner.local_terrain
     }
 
     fn set_state(&self, life: &mut Life, state: WorldState) {

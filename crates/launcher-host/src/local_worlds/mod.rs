@@ -34,6 +34,7 @@ pub use android_setup::{android_server_needs_preparation, prepare_android_server
 pub use android_trust::refresh as refresh_android_server_trust;
 pub use core_link::{CoreLink, CoreRoute};
 pub use import::{WORLD_ARCHIVE_EXTENSION, is_world_archive};
+pub use local_terrain::LocalTerrain;
 pub use manager::{Host, Manager};
 pub use packs::MAX_PACK_ARCHIVE_BYTES;
 pub use world::WorldError;

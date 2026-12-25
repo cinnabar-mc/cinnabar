@@ -80,6 +80,13 @@ paths = ["crates/mod-render/src/retained.rs"]
 summary = "Legacy paths stay until retained presets cover them; TypeScript packaging and renderer acceptance are missing."
 closes_when = "The legacy paths are deleted with coverage kept."
 
+[[gap]]
+id = "mod-api-local-terrain"
+kind = "unverified"
+paths = ["crates/launcher-host/src/local_worlds/local_terrain.rs", "crates/mod-host/src/terrain_host.rs"]
+summary = "Local world terrain reads lack a displayed-client run from the Worlds menu, permission changes in game and frame costs, and container and translated servers cannot answer."
+closes_when = "A displayed run passes within budget and every local server answers."
+
 # Mod presentation
 [[gap]]
 id = "mod-api-face-coverage-rules"

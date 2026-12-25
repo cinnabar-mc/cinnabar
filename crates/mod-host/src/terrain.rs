@@ -111,6 +111,8 @@ pub(crate) struct TerrainState {
     pub searches: Vec<(crate::BlockSearch, crate::block_search::SearchSample)>,
     pub pending_searches: Vec<crate::BlockSearch>,
     pub calls: usize,
+    /// The open local world's blocks, held only while a running guest is granted them.
+    pub local: Option<Arc<dyn mod_api::local_terrain::Source>>,
     revision: u64,
 }
 impl TerrainState {
@@ -122,6 +124,7 @@ impl TerrainState {
             searches: self.searches.clone(),
             pending_searches: Vec::new(),
             calls: 0,
+            local: self.local.clone(),
             revision: 0,
         }
     }
