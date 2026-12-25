@@ -37,7 +37,8 @@ The block carrier also records `BlockTraits` and `SurvivalRule`. Ordered selecto
 in `registry-policy.json` own model families and native membership rules. The
 compiler rejects unknown members and selectors that match no pinned states.
 `facts-expansion-v2259.tsv` shows trait membership and provisional rules;
-`vocabulary-v2259.txt` combines the pinned identifier, property and tag domains.
+`vocabulary-v2259.txt` combines the projected block names with the pinned identifier,
+property and tag domains, and supplies the architecture gate's block names.
 Runtime consumers read dense block facts and typed properties without matching names.
 
 Property domains combine the hash-checked sample metadata with valid values in

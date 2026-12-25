@@ -1,6 +1,5 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -65,7 +64,7 @@ impl Vocabulary {
         }
     }
 
-    /// Loads policy-selected text columns and decodes registries with the owning asset codec.
+    /// Loads the policy-selected text columns.
     fn load(
         root: &Path,
         rules: &IdentifierRules,
@@ -92,19 +91,6 @@ impl Vocabulary {
                         source.column
                     )),
                 }
-            }
-        }
-        for relative in &rules.block_registries {
-            let path = root.join(relative);
-            let bytes =
-                fs::read(&path).map_err(|source| ArchitectureError::Read { path, source })?;
-            let records = assets::registry_header_protocol(&bytes)
-                .and_then(|protocol| assets::read_registry_for_protocol(&bytes, protocol));
-            match records {
-                Ok(records) => full.extend(records.iter().map(|record| record.name.to_string())),
-                Err(error) => diagnostics.push(format!(
-                    "{relative}: cannot read identifier block registry: {error}"
-                )),
             }
         }
         if full.is_empty() {
@@ -134,7 +120,6 @@ impl Identifiers {
     ) -> Result<Option<Self>, ArchitectureError> {
         let rules = &policy.identifier_literals;
         if rules.vocabularies.is_empty()
-            && rules.block_registries.is_empty()
             && rules.owners.is_empty()
             && rules.baselines.is_empty()
             && policy.identifier_literal_exceptions.is_empty()

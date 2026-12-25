@@ -772,7 +772,7 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "architecture"
 path = "tools/architecture"
-allowed_dependencies = ["assets", "workspace-declarations"]
+allowed_dependencies = ["workspace-declarations"]
 
 [[crates]]
 name = "devtool"
@@ -1403,8 +1403,8 @@ vocabularies = [
     { path = "crates/protocol/data/retail_actors_1_26_70.txt", column = 0 },
     { path = "crates/protocol/data/retail_biomes_1_26_70.txt", column = 0 },
     { path = "crates/protocol/data/item_tags_native.tsv", column = 0 },
+    { path = "crates/assets/data/vocabulary-v2259.txt", column = 0 },
 ]
-block_registries = ["crates/assets/data/block-registry-v2259.bin"]
 # The provisional PBR texture-name table stays: the pinned Java/Bedrock mapping has no texture
 # names, so it waits for a model-derived source (plan.md).
 baselines = [

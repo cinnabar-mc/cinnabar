@@ -153,8 +153,6 @@ pub(super) struct IdentifierRules {
     #[serde(default)]
     pub(super) vocabularies: Vec<IdentifierVocabulary>,
     #[serde(default)]
-    pub(super) block_registries: Vec<String>,
-    #[serde(default)]
     pub(super) baselines: Vec<LineBaseline>,
 }
 
