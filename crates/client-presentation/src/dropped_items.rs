@@ -13,7 +13,9 @@ use bevy::{
 };
 use chunk_pipeline::WorldStream;
 use client_world::{BlockEntityKind, RopeKind};
-use render_model::{DroppedItemBlock, DroppedItemCube, DroppedItemSprite};
+use render_model::{
+    DroppedItemBlock, DroppedItemCube, DroppedItemSprite, dropped_item::material_tile,
+};
 use {
     render_model::{
         ActorCullView, DroppedItemInstance, DroppedItemModel, DroppedItemShape, DynamicLightRun,
@@ -195,8 +197,10 @@ fn block_cube(assets: &RuntimeAssets, mode: NetworkIdMode, id: u32) -> Option<Dr
             return None;
         }
         let start = material.texture.layer() as usize * bytes;
-        faces.push(Arc::from(mip.rgba8.get(start..start + bytes)?));
-        tints[index] = tint_rgba(material.flags);
+        let texels = mip.rgba8.get(start..start + bytes)?;
+        let (pixels, tint) = material_tile(texels, tint_rgba(material.flags), material.flags);
+        faces.push(pixels);
+        tints[index] = tint;
     }
     Some(DroppedItemCube {
         tile: tile_size?,
@@ -254,14 +258,17 @@ fn template_model(
                     return None;
                 }
                 let first = material.texture.layer() as usize * bytes;
+                let texels = mip.rgba8.get(first..first + bytes)?;
+                let tint = tint_rgba(material.flags);
+                let (rgba8, tint) = material_tile(texels, tint, material.flags);
                 let index = materials.len() as u32;
                 materials.push((
                     DroppedItemSprite {
                         width: size,
                         height: size,
-                        rgba8: Arc::from(mip.rgba8.get(first..first + bytes)?),
+                        rgba8,
                     },
-                    tint_rgba(material.flags),
+                    tint,
                 ));
                 material_indices.insert(quad.material, index);
                 index
