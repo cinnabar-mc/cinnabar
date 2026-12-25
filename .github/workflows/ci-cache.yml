@@ -1,8 +1,7 @@
 name: CI cache
 
-# Saves main's Linux Rust and Go caches, the base every pull request restores from, and then tests
-# main on Linux so direct pushes that break it are flagged on the commit that did it. Windows and
-# macOS caches come from ci.yml's full runs on main; this dispatches one when their inputs have
+# Saves main's Linux Rust and Go caches, the base every pull request restores from. ci.yml tests
+# every push to main, so this only builds what the caches keep. Windows and macOS caches come from ci.yml's full runs on main; this dispatches one when their inputs have
 # changed since the last. Runs at most hourly, and only until a commit's caches are saved.
 on:
   schedule:
@@ -113,9 +112,9 @@ jobs:
       actions: write
     needs: changed
     if: needs.changed.outputs.run == 'true'
-    name: Warm and test Linux Rust
+    name: Warm Linux Rust
     runs-on: ubuntu-latest
-    # A build without a cache takes about 65 minutes, or 100 on a slower runner, before the tests.
+    # A build without a cache can take more than an hour on a slower runner.
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v6
@@ -125,18 +124,6 @@ jobs:
       - name: Restore Rust build cache
         id: rust-cache
         uses: ./.github/actions/build-cache
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - uses: actions/setup-go@v6
-        with:
-          go-version: 'stable'
-          cache: false
-      # Some Rust tests build Go.
-      - name: Restore Go build cache
-        uses: ./.github/actions/build-cache
-        with:
-          language: go
       - name: Install Linux desktop development libraries
         run: |
           sudo apt-get update
@@ -157,18 +144,19 @@ jobs:
             cargo clippy -p cinnabar --features developer-control,tracy --locked --message-format json-render-diagnostics -- -D warnings
             cargo clippy -p cinnabar --features reports --tests --locked --message-format json-render-diagnostics -- -D warnings
           } >> "$RUNNER_TEMP/cargo-units.jsonl"
+      # The cache leaves out linked test binaries, so build only the libraries tests link. A doc test
+      # build selects the same features as a test build, dev-dependencies included. `--list` runs none
+      # of the examples, which could write beside tracked sources and make the save refuse the build.
       - continue-on-error: true
         run: >-
-          cargo test -p cinnabar --features developer-control --lib --locked --no-run
-          --message-format json-render-diagnostics >> "$RUNNER_TEMP/cargo-units.jsonl"
-      - name: Build Rust tests
-        id: build-tests
+          cargo test -p cinnabar --features developer-control --doc --locked
+          --message-format json-render-diagnostics -- --list >> "$RUNNER_TEMP/cargo-units.jsonl"
+      - name: Build the libraries Rust tests link
+        id: build-libraries
         run: >-
-          cargo nextest run --workspace --locked --no-run
-          --cargo-message-format json-render-diagnostics >> "$RUNNER_TEMP/cargo-units.jsonl"
-      # Saved before the tests: a slow or failing test run cannot lose the cache, and tests write
-      # beside tracked sources, which makes the save refuse the build. A failed save fails the job,
-      # which is how the check above knows to warm this commit again.
+          cargo test --doc --workspace --locked
+          --message-format json-render-diagnostics -- --list >> "$RUNNER_TEMP/cargo-units.jsonl"
+      # A failed save fails the job, which is how the check above knows to warm this commit again.
       - name: Save Rust build cache
         if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         uses: ./.github/actions/build-cache
@@ -177,10 +165,4 @@ jobs:
           key: ${{ steps.rust-cache.outputs.key }}
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
-          cargo-messages: ${{ steps.build-tests.outcome == 'success' && format('{0}/cargo-units.jsonl', runner.temp) || '' }}
-      - name: Test Rust workspace
-        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
-        run: cargo nextest run --workspace --locked --no-fail-fast
-      - name: Test Rust doc examples
-        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
-        run: cargo test --doc --workspace --locked
+          cargo-messages: ${{ steps.build-libraries.outcome == 'success' && format('{0}/cargo-units.jsonl', runner.temp) || '' }}
