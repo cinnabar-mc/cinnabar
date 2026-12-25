@@ -5,7 +5,7 @@ animation controllers. Player pose inputs complete the spear variables when
 the player definition does not author them itself. The item must carry the
 `minecraft:is_spear` tag; a name suffix or another kinetic weapon does not select
 the vanilla spear pose. A pack that only re-textures a spear or trident keeps the
-stock model, outline and poses in both animation styles, at any texture resolution.
+stock model, outline and poses in both animation styles.
 The stock spear model sets `use_pixel_depth: false`, so a spear is one texture pixel
 thick: a higher-resolution texture makes it thinner. Trident thickness is fixed.
 
