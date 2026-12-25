@@ -25,7 +25,7 @@ static MODELS: OnceLock<Vec<IconBlockModel>> = OnceLock::new();
 /// the thumbnails of a matching icon carrier.
 pub(super) fn install(entities: &RuntimeEntityAssets, icons: &RuntimeIconCatalog) {
     if icons.source_manifest_sha256() == entities.source_manifest_sha256() {
-        let _ = MODELS.set(icons.block_models().to_vec());
+        let _ = MODELS.set(redrawable_models(icons));
     }
     let _ = ROUTES.set(
         entities
@@ -43,6 +43,22 @@ pub(super) fn install(entities: &RuntimeEntityAssets, icons: &RuntimeIconCatalog
             })
             .collect(),
     );
+}
+
+/// The thumbnails a world model can redraw. A block with a GUI sheet has slot-only art, such as
+/// the chiseled bookshelf's front, which its world model turns away from the icon camera.
+fn redrawable_models(icons: &RuntimeIconCatalog) -> Vec<IconBlockModel> {
+    let gui_only = icons.gui_block_sheets();
+    icons
+        .block_models()
+        .iter()
+        .filter(|model| {
+            gui_only
+                .binary_search_by_key(&model.visual.0, |sheet| sheet.visual.0)
+                .is_err()
+        })
+        .copied()
+        .collect()
 }
 
 /// Adds changed carried thumbnails and cube sheets while retaining their metadata indices.

@@ -247,6 +247,33 @@ fn shaped_carrier(color: [u8; 4]) -> RuntimeAssets {
     RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap()
 }
 
+/// A pack that paints the shaped block `color` at `side` px, and `base` with it applied.
+fn apply_pack(
+    base: &RuntimeAssets,
+    side: u32,
+    color: [u8; 4],
+) -> (resource_pack::LayeredPackView, RuntimeAssets) {
+    let keys = assets::material_keys::MaterialKeys::from_entries([(1, "wool_colored_red")])
+        .with_aliases([("wool_colored_red", "textures/blocks/wool_colored_red")]);
+    let pack = super::super::tests::view_with(vec![(
+        "textures/blocks/wool_colored_red.png",
+        block_overlay::test_support::png(side, side, |_, _| color),
+    )]);
+    let compiled = block_overlay::compile_block_overlay(
+        &pack,
+        &protocol::CustomBlocks::default(),
+        false,
+        Some(&keys),
+        2048,
+        Some(base),
+    )
+    .expect("the pack replaces a vanilla texture");
+    let world = base
+        .with_block_overlay(base.visual_count() as u32, &compiled.overlay)
+        .unwrap();
+    (pack, world)
+}
+
 // A pack's carpet, slab or stair art reached the hand and the world but never the slot.
 #[test]
 fn a_pack_texture_redraws_the_startup_thumbnail_of_a_shaped_block() {
@@ -263,25 +290,8 @@ fn a_pack_texture_redraws_the_startup_thumbnail_of_a_shaped_block() {
     );
     let color = [210, 40, 30, 255];
     let expected = pack_entity_compiler::world_block_icon(&shaped_carrier(color), shown).unwrap();
-    let keys = assets::material_keys::MaterialKeys::from_entries([(1, "wool_colored_red")])
-        .with_aliases([("wool_colored_red", "textures/blocks/wool_colored_red")]);
     for side in [16, 256] {
-        let pack = super::super::tests::view_with(vec![(
-            "textures/blocks/wool_colored_red.png",
-            block_overlay::test_support::png(side, side, |_, _| color),
-        )]);
-        let compiled = block_overlay::compile_block_overlay(
-            &pack,
-            &protocol::CustomBlocks::default(),
-            false,
-            Some(&keys),
-            2048,
-            Some(&base),
-        )
-        .expect("the pack replaces a vanilla texture");
-        let world = base
-            .with_block_overlay(base.visual_count() as u32, &compiled.overlay)
-            .unwrap();
+        let (pack, world) = apply_pack(&base, side, color);
         let drawn = thumbnails(&world, &models);
         assert_eq!(
             drawn[&5].rgba8.as_ref(),
@@ -304,4 +314,48 @@ fn a_pack_texture_redraws_the_startup_thumbnail_of_a_shaped_block() {
             "held and dropped blocks keep their model"
         );
     }
+}
+
+// A pack redraw replaced the chiseled bookshelf's GUI-only front with a plain side.
+#[test]
+fn a_pack_texture_keeps_the_startup_thumbnail_of_a_block_with_a_gui_sheet() {
+    let shown = assets::BlockVisualId(0);
+    let (_, world) = apply_pack(&shaped_carrier([20, 80, 200, 255]), 16, [210, 40, 30, 255]);
+    let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE;
+    let sprites = [(32, 32), (width, height)].map(|(width, height)| assets::IconSprite {
+        width,
+        height,
+        rgba8: vec![255_u8; usize::from(width) * usize::from(height) * 4].into(),
+    });
+    let models = [IconBlockModel {
+        sprite: 0,
+        visual: shown,
+        held_sprite: None,
+    }];
+    let redrawn = |gui_sheets: &[assets::IconBlockSheet]| {
+        let bytes = assets::encode_icon_catalog_with_gui_cube_sheets(
+            [1; 32],
+            &sprites,
+            &[],
+            &[],
+            &models,
+            &[],
+            gui_sheets,
+        )
+        .unwrap();
+        let icons = RuntimeIconCatalog::decode(&bytes).unwrap();
+        thumbnails(&world, &redrawable_models(&icons))
+    };
+    assert!(
+        redrawn(&[]).contains_key(&0),
+        "without a GUI sheet the pack redraws the thumbnail"
+    );
+    let sheet = assets::IconBlockSheet {
+        visual: shown,
+        sprite: 1,
+    };
+    assert!(
+        redrawn(&[sheet]).is_empty(),
+        "GUI-only art keeps its startup thumbnail"
+    );
 }
