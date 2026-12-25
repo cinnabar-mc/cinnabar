@@ -390,6 +390,96 @@ fn admission_hashes_each_archive_once_and_composition_reuses_the_digests() {
     }
 }
 
+/// Archives as the client receives them, each declared with its digest when `declared`.
+#[cfg(feature = "handoff")]
+fn received_stack(
+    archives: &[(Uuid, Vec<u8>)],
+    declared: bool,
+) -> std::sync::Arc<ValidatedPackStack> {
+    use protocol::session_wire::{
+        HandoffPack, HandoffPackReceiver, PackContentKey, SessionHandoff,
+    };
+    let handoff = SessionHandoff {
+        packs: archives
+            .iter()
+            .map(|(id, bytes)| HandoffPack {
+                sha256: declared.then(|| sha2::Sha256::digest(bytes).into()),
+                uuid: id.to_string(),
+                version: "1.0.0".into(),
+                sub_pack: String::new(),
+                content_key: PackContentKey::new(Vec::new()),
+                size: bytes.len() as u64,
+                cache: None,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let mut receiver = HandoffPackReceiver::new(&handoff, None).unwrap();
+    for (index, (_, bytes)) in archives.iter().enumerate() {
+        if !bytes.is_empty() {
+            receiver.accept(index as u32, bytes).unwrap();
+        }
+    }
+    let received = receiver.into_archives().unwrap();
+    crate::validate_handoff(protocol::ResourcePackHandoff::from_archives(
+        archives
+            .iter()
+            .zip(received)
+            .map(|((id, _), archive)| {
+                protocol::ResourcePackArchive::unencrypted(
+                    *id,
+                    "1.0.0".into(),
+                    String::new(),
+                    archive,
+                )
+            })
+            .collect(),
+    ))
+}
+
+/// Reusing the received digest leaves every identity as hashing the admitted bytes gives it. A
+/// ZIP comment is stripped at admission, so that archive must be hashed again.
+#[test]
+#[cfg(feature = "handoff")]
+fn received_digests_are_reused_only_for_unchanged_archives() {
+    let plain = zip_files(&[("a.txt", b"plain")]);
+    let bare = zip_files(&[("b.txt", b"commented")]);
+    let mut commented = bare.clone();
+    let comment_len = commented.len() - 2;
+    commented[comment_len..].copy_from_slice(&7u16.to_le_bytes());
+    commented.extend_from_slice(b"comment");
+    let archives = [
+        (Uuid::from_u128(1), commented.clone()),
+        (Uuid::from_u128(2), Vec::new()),
+        (Uuid::from_u128(3), plain.clone()),
+        (Uuid::from_u128(3), bare.clone()),
+    ];
+    let reused = received_stack(&archives, true);
+    let hashed = received_stack(&archives, false);
+    let computations = |stack: &ValidatedPackStack| {
+        let packs = stack.packs().iter();
+        packs
+            .map(|pack| pack.content_hash.computations())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(computations(&reused), [0, 1]);
+    assert_eq!(computations(&hashed), [1, 1]);
+    assert_eq!(reused.rejections().len(), 2);
+    assert!(reused.same_contents(&hashed));
+    let digests: Vec<[u8; 32]> = reused.fingerprint().iter().map(|entry| entry.3).collect();
+    assert_eq!(
+        digests,
+        [
+            <[u8; 32]>::from(sha2::Sha256::digest(&plain)),
+            sha2::Sha256::digest(&bare).into(),
+        ]
+    );
+    for (reused, hashed) in reused.packs().iter().zip(hashed.packs()) {
+        assert_eq!(reused.compile_identity(), hashed.compile_identity());
+    }
+    assert_eq!(computations(&reused), [0, 1]);
+}
+
 #[test]
 fn keyed_jsonc_reads_keep_the_previous_plaintext_selection() {
     for body in [
@@ -479,4 +569,100 @@ fn released_reads_free_their_payloads_and_inflate_again_with_the_same_hash() {
             .unwrap(),
         <[u8; 32]>::from(sha2::Sha256::digest(b"aaaa"))
     );
+}
+
+/// One pack of `id` at `version` whose files are `files`, as a stack of its own.
+#[cfg(feature = "handoff")]
+fn offered(
+    id: u128,
+    version: [u32; 3],
+    subpack: &str,
+    files: &[(&str, &[u8])],
+) -> std::sync::Arc<ValidatedPackStack> {
+    let id = Uuid::from_u128(id);
+    let manifest = format!(
+        r#"{{"format_version":2,"header":{{"uuid":"{id}","version":{version:?}}},"modules":[{{"type":"resources"}}],"subpacks":[{{"folder_name":"high","name":"High","memory_tier":1}}]}}"#
+    );
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let manifest = std::iter::once(("manifest.json", manifest.as_bytes()));
+    for (path, bytes) in manifest.chain(files.iter().copied()) {
+        writer
+            .start_file(path, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(bytes).unwrap();
+    }
+    crate::validate_handoff(protocol::ResourcePackHandoff::from_archives(vec![
+        protocol::ResourcePackArchive::unencrypted(
+            id,
+            version.map(|part| part.to_string()).join("."),
+            subpack.into(),
+            writer.finish().unwrap().into_inner(),
+        ),
+    ]))
+}
+
+/// The text the top layer of `path` holds.
+#[cfg(feature = "handoff")]
+fn top_text(stack: &ValidatedPackStack, path: &str) -> String {
+    let mut layers = stack.packs().iter().rev();
+    let bytes = layers.find_map(|pack| pack.read_file(path).unwrap());
+    String::from_utf8(bytes.unwrap().into_vec()).unwrap()
+}
+
+#[test]
+#[cfg(feature = "handoff")]
+fn an_installed_copy_takes_the_offered_packs_place_and_no_more() {
+    let base = offered(
+        1,
+        [1, 1, 31],
+        "",
+        &[("a.txt", b"server"), ("b.txt", b"server")],
+    );
+    let top = offered(2, [1, 0, 0], "", &[("b.txt", b"server top")]);
+    let server = ValidatedPackStack::compose(&base, &top).unwrap();
+    let files: &[(&str, &[u8])] = &[("a.txt", b"player"), ("b.txt", b"player")];
+    for (id, version, replaces) in [
+        (1, [1, 1, 31], true),
+        (1, [1, 1, 32], false),
+        (1, [1, 1, 30], false),
+        (3, [1, 1, 31], false),
+    ] {
+        let player = offered(id, version, "", files);
+        let stack = ValidatedPackStack::compose_session(&player, &server).unwrap();
+        let expected = if replaces { "player" } else { "server" };
+        assert_eq!(top_text(&stack, "a.txt"), expected, "{id} {version:?}");
+        assert_eq!(top_text(&stack, "b.txt"), "server top");
+        assert_eq!(stack.packs().len(), if replaces { 2 } else { 3 });
+        let own = stack.top_layers_of(&server);
+        assert!(
+            own.same_contents(&server),
+            "the server's layers stay its own"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "handoff")]
+fn an_installed_copy_is_read_through_the_servers_subpack() {
+    let server = offered(1, [1, 0, 0], "high", &[("a.txt", b"server")]);
+    let files: &[(&str, &[u8])] = &[("a.txt", b"root"), ("subpacks/high/a.txt", b"high")];
+    let player = offered(1, [1, 0, 0], "", files);
+    let stack = ValidatedPackStack::compose_session(&player, &server).unwrap();
+    assert_eq!(top_text(&stack, "a.txt"), "high");
+    assert_eq!(stack.packs()[0].sub_pack_name(), "high");
+}
+
+#[test]
+fn an_encrypted_offer_keeps_the_servers_copy() {
+    let server = stack(
+        vec![admit(encrypted_archive(), "", ContentKey::new(PACK_KEY))],
+        &[],
+    );
+    let player = stack(
+        vec![admit(zip_files(&[("a.txt", b"player")]), "", None)],
+        &[],
+    );
+    let composed = ValidatedPackStack::compose_session(&player, &server).unwrap();
+    assert_eq!(composed.packs().len(), 2);
+    assert!(!composed.packs()[1].contains("a.txt"));
 }

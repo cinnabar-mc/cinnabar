@@ -61,7 +61,7 @@ impl<'a> OcclusionSections<'a> {
         let key = SubChunkKey::new(self.dimension, x, y, z);
         let contributors = match self.section(key) {
             (Some(sub_chunk), _) => ::meshing::ContributorResolver::resolve_direct(
-                self.stream.classifier,
+                self.stream.mesh_inputs.classifier,
                 self.stream.runtime_assets(),
                 self.stream.network_id_mode(),
                 sub_chunk,
@@ -101,7 +101,7 @@ impl<'a> OcclusionSections<'a> {
             return current;
         }
         let current = self.stream.is_mesh_clean(key)
-            && self.stream.applied_mesh_generations.contains_key(&key);
+            && self.stream.mesh.sections.applied_generation(key).is_some();
         self.mesh = Some((key, current));
         current
     }

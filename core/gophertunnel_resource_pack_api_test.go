@@ -38,7 +38,7 @@ func TestGophertunnelResourcePackTransportAPI(t *testing.T) {
 	var _ func(minecraft.ResourcePackStackSnapshot) string = minecraft.ResourcePackStackSnapshot.BaseGameVersion
 	var _ func(minecraft.ResourcePackStackSnapshot) []protocol.ExperimentData = minecraft.ResourcePackStackSnapshot.Experiments
 	var _ func(minecraft.ResourcePackStackSnapshot) bool = minecraft.ResourcePackStackSnapshot.ExperimentsPreviouslyToggled
-	var _ func(minecraft.ResourcePackStackSnapshot) bool = minecraft.ResourcePackStackSnapshot.IncludeEditorPacks
+	var _ func(minecraft.ResourcePackStackSnapshot) uint8 = minecraft.ResourcePackStackSnapshot.EditorPackTypes
 	var _ func(minecraft.ResourcePackStackEntry) *resource.Pack = minecraft.ResourcePackStackEntry.Pack
 	var _ func(minecraft.ResourcePackStackEntry) string = minecraft.ResourcePackStackEntry.UUID
 	var _ func(minecraft.ResourcePackStackEntry) string = minecraft.ResourcePackStackEntry.Version

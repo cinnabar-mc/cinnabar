@@ -94,6 +94,12 @@ impl FullDetail {
 }
 
 impl WorldStream {
+    /// Whether a changed limit still decides mesh eligibility by column age, which changes
+    /// without any one column being visited.
+    pub(super) fn detail_membership_settling(&self) -> bool {
+        self.full_detail.initial_generation.is_some() || self.full_detail.checkpoint.is_some()
+    }
+
     /// Reports maintenance that needs another slice even without worker completions.
     pub(super) fn has_pending_full_detail(&self) -> bool {
         self.full_detail.scan.is_some()
@@ -117,21 +123,23 @@ impl WorldStream {
             if !retired.columns.is_empty() || !retired.handoffs.is_empty() {
                 workers::detach(move || drop(retired));
             }
-            self.full_detail.initial_generation = Some(self.resident.column_generation());
+            self.full_detail.initial_generation = Some(self.residency.resident.column_generation());
         } else if self.full_detail.radius.is_none() {
-            let generation = self.resident.column_generation();
+            let generation = self.residency.resident.column_generation();
             let checkpoint = self.full_detail.checkpoint.get_or_insert(DetailCheckpoint {
                 eligible_generation: generation,
                 refresh_generation: generation,
             });
             checkpoint.eligible_generation = generation;
         }
+        // The radius decides mesh eligibility for every column at once.
+        self.near_drawn.requirement_changes.reset();
         self.full_detail.demotion_cursor = None;
         self.full_detail.scan_residents |= radius.is_none() || self.full_detail.radius.is_none();
         self.full_detail.radius = radius;
         self.full_detail.centre = None;
         self.full_detail.scan = None;
-        if !self.between_frames_service {
+        if !self.budget.between_frames_service {
             self.reevaluate_full_detail();
         }
     }
@@ -144,7 +152,8 @@ impl WorldStream {
 
     /// True when `column` is meshed and uploaded; every column is without a radius.
     pub(super) fn wants_mesh(&self, column: ChunkKey) -> bool {
-        self.full_detail.wants_mesh(column, &self.resident)
+        self.full_detail
+            .wants_mesh(column, &self.residency.resident)
     }
 
     /// Light is solved one column past full detail, so edge meshes sample current light.
@@ -158,7 +167,7 @@ impl WorldStream {
                             column.x.saturating_add(dx),
                             column.z.saturating_add(dz),
                         ),
-                        &self.resident,
+                        &self.residency.resident,
                     )
                 })
             })
@@ -215,17 +224,23 @@ impl WorldStream {
                 let Some(column) = column else {
                     scan.demoting = false;
                     self.full_detail.scan_residents = false;
+                    if self.detail_membership_settling() {
+                        self.near_drawn.requirement_changes.reset();
+                    }
                     self.full_detail.initial_generation = None;
                     self.full_detail.initial_cursor = None;
                     self.full_detail.checkpoint = None;
                     self.full_detail.demotion_cursor = None;
                     continue;
                 };
-                let initial_member = self.full_detail.contains_column(column, &self.resident);
+                let initial_member = self
+                    .full_detail
+                    .contains_column(column, &self.residency.resident);
                 let needs_refresh = !initial_member
                     || self.full_detail.handoffs.contains_key(&column)
                     || self.full_detail.checkpoint.is_some_and(|checkpoint| {
                         !self
+                            .residency
                             .resident
                             .existed_at(column, checkpoint.refresh_generation)
                     });
@@ -294,9 +309,7 @@ impl WorldStream {
                 }
                 return;
             }
-            self.record_service_item(started);
-            self.maintenance_guarantee = false;
-            self.maintenance_items += 1;
+            self.finish_maintenance_item(started);
             items += 1;
         }
         self.full_detail.scan = Some(scan);
@@ -306,7 +319,7 @@ impl WorldStream {
     fn next_detail_column(&self) -> Option<ChunkKey> {
         let cursor = self.full_detail.demotion_cursor;
         let resident = if self.full_detail.scan_residents || self.full_detail.radius.is_none() {
-            self.resident.next_column(cursor)
+            self.residency.resident.next_column(cursor)
         } else {
             None
         };
@@ -340,7 +353,7 @@ impl WorldStream {
         self.refresh_full_detail_column(column);
         for neighbour in unlit {
             if !self.wants_mesh(neighbour) {
-                let keys: Vec<_> = self.resident.column(neighbour).copied().collect();
+                let keys: Vec<_> = self.residency.resident.column(neighbour).copied().collect();
                 for key in keys {
                     self.mark_light_dirty_exact_with_priority(key, false);
                 }
@@ -351,9 +364,10 @@ impl WorldStream {
     /// Relights and remeshes every section a column already holds.
     fn refresh_full_detail_column(&mut self, column: ChunkKey) {
         let keys: Vec<SubChunkKey> = self
+            .residency
             .resident
             .column(column)
-            .chain(self.known_air.column(column))
+            .chain(self.residency.known_air.column(column))
             .copied()
             .collect();
         self.mark_changed_sources(keys, Instant::now());
@@ -377,29 +391,28 @@ impl WorldStream {
     fn column_has_published_mesh(&self, column: ChunkKey) -> bool {
         self.near_drawn_contains(column)
             || self
+                .residency
                 .resident
                 .column(column)
-                .chain(self.known_air.column(column))
-                .any(|key| {
-                    self.applied_mesh_generations.contains_key(key)
-                        && !self.withdrawn_meshes.contains(key)
-                })
+                .chain(self.residency.known_air.column(column))
+                .any(|key| self.mesh.sections.is_presented(*key))
     }
 
     /// Queues removal of the column's near meshes after its far coverage is ready.
     fn withdraw_full_detail_column(&mut self, column: ChunkKey) {
         self.forget_near_drawn([&column]);
         let keys: Vec<SubChunkKey> = self
+            .residency
             .resident
             .column(column)
-            .chain(self.known_air.column(column))
+            .chain(self.residency.known_air.column(column))
             .copied()
             .collect();
         let now = Instant::now();
         for key in keys {
             self.mark_dirty_exact_ungated(key, now, false);
         }
-        if self.loaded_columns.contains(&column) {
+        if self.residency.loaded_columns.contains(&column) {
             self.note_far_column_complete(column);
         }
     }
@@ -442,12 +455,13 @@ impl WorldStream {
     /// True once every loaded column holding sections is drawn by near terrain.
     #[must_use]
     pub fn all_loaded_near_drawn(&self) -> bool {
-        self.loaded_columns.iter().all(|column| {
+        self.residency.loaded_columns.iter().all(|column| {
             self.near_drawn_contains(*column)
                 || self
+                    .residency
                     .resident
                     .column(*column)
-                    .chain(self.known_air.column(*column))
+                    .chain(self.residency.known_air.column(*column))
                     .next()
                     .is_none()
         })
@@ -455,7 +469,7 @@ impl WorldStream {
 
     /// A change in a column far terrain draws, or is about to, refreshes its summary.
     pub(super) fn note_far_change(&mut self, column: ChunkKey) {
-        if !self.loaded_columns.contains(&column) {
+        if !self.residency.loaded_columns.contains(&column) {
             return;
         }
         let pending = self.pending_handoff();

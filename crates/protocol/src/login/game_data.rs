@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::{
+use bedrock_protocol_1_26_70::{
     enums::LevelGeneratorType,
     packets::{ItemRegistry, StartGame},
 };
@@ -192,8 +192,8 @@ impl StartupItems {
 mod tests {
     use super::*;
     use crate::{ItemPacketError, WorldWireError};
-    use bedrock_protocol_1_26_60::types::ItemData;
-    use bedrock_protocol_1_26_60::wire;
+    use bedrock_protocol_1_26_70::types::ItemData;
+    use bedrock_protocol_1_26_70::wire;
 
     /// The display label is retained independently from the optional hashed identity.
     #[test]
@@ -373,6 +373,28 @@ mod tests {
             &[(Arc::from("test:sword"), Arc::from("other_blade"))]
         );
         assert_eq!(items.components.len(), 1);
+    }
+
+    /// Icon compilation keeps the last key per identifier, so a guess must not follow the icon.
+    #[test]
+    fn an_iconless_alias_does_not_replace_the_declared_icon_of_its_identifier() {
+        let declared = component_item("custom_blade");
+        let iconless = ItemData {
+            item_id: wire::I16LE(6),
+            item_component_data: wire::NetworkNbt(bytes::Bytes::from_static(&[10, 0, 0])),
+            ..declared.clone()
+        };
+        for item_data in [
+            vec![declared.clone(), iconless.clone()],
+            vec![iconless, declared],
+        ] {
+            let items = StartupItems::from_wire(&ItemRegistry { item_data });
+            assert_eq!(items.registry.as_ref().unwrap().entries.len(), 2);
+            assert_eq!(
+                items.icon_keys.as_ref(),
+                &[(Arc::from("test:sword"), Arc::from("custom_blade"))]
+            );
+        }
     }
 
     #[test]

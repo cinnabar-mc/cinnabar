@@ -38,8 +38,8 @@ pub(super) fn lightweight() -> ! {
     assert_ne!(base, libc::MAP_FAILED);
     // SAFETY: The middle three pages belong to this mapping.
     let middle = unsafe { base.byte_add(page) };
-    // SAFETY: The range is page-aligned and lies inside our mapping.
     assert_eq!(
+        // SAFETY: The range is page-aligned and lies inside our mapping.
         unsafe { libc::mprotect(middle, 3 * page, libc::PROT_READ | libc::PROT_WRITE) },
         0
     );
@@ -72,17 +72,18 @@ pub(super) fn crash(below_guard: bool) -> ! {
     assert_ne!(base, libc::MAP_FAILED);
     // SAFETY: This page belongs to the mapping above and starts at a page boundary.
     let readable = unsafe { base.byte_add(guard_len) };
-    // SAFETY: mprotect changes only the final page of our new mapping.
     assert_eq!(
+        // SAFETY: mprotect changes only the final page of our new mapping.
         unsafe { libc::mprotect(readable, page, libc::PROT_READ | libc::PROT_WRITE) },
         0
     );
     // SAFETY: The final page is writable and remains allocated until the process ends.
     unsafe { readable.cast::<u8>().write_bytes(0x5a, page) };
-    // SAFETY: Both choices are within our mapping; the push below them hits the guard.
     let stack = if below_guard {
+        // SAFETY: This is within our mapping; the push below it hits the guard.
         unsafe { base.byte_add(page) }
     } else {
+        // SAFETY: This is within our mapping; the push below it hits the guard.
         unsafe { readable.byte_sub(std::mem::size_of::<usize>()) }
     };
     fault(stack)

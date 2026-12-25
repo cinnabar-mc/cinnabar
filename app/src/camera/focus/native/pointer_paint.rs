@@ -47,6 +47,7 @@ fn bind(
     *bound = Some(handle.hwnd.get());
     let window = handle.hwnd.get() as HWND;
     let id = pointer_paint_proc as *const () as usize;
+    // SAFETY: This runs on the event-loop thread, which owns the live window.
     if unsafe { SetWindowSubclass(window, Some(pointer_paint_proc), id, 0) } == 0 {
         warn!(
             "could not install the pointer paint handler: {}",
@@ -65,16 +66,19 @@ unsafe extern "system" fn pointer_paint_proc(
     _data: usize,
 ) -> LRESULT {
     if message == WM_NCDESTROY {
+        // SAFETY: Windows passed this live window and the ID `bind` registered.
         unsafe {
             RemoveWindowSubclass(window, Some(pointer_paint_proc), id);
         }
     }
+    // SAFETY: These are the unchanged arguments Windows passed to this callback.
     let result = unsafe { DefSubclassProc(window, message, wparam, lparam) };
     match message {
         WM_PAINT => with_turn(|turn| turn.frame_finished(Instant::now())),
         WM_MOUSEMOVE | WM_NCMOUSEMOVE
             if with_turn(|turn| turn.frame_due_after_move(Instant::now())) =>
         unsafe {
+            // SAFETY: Windows calls this callback on the thread that owns `window`.
             dispatch_pending_paint(window);
         },
         _ => {}
@@ -100,8 +104,11 @@ fn with_turn<R>(change: impl FnOnce(&mut PaintTurn) -> R) -> R {
 /// # Safety
 /// Call on the thread that owns `window`.
 unsafe fn dispatch_pending_paint(window: HWND) {
+    // SAFETY: `MSG` is plain data, for which all zeros is a valid value.
     let mut paint: MSG = unsafe { zeroed() };
+    // SAFETY: `paint` is writable, and the caller owns `window` on this thread.
     if unsafe { PeekMessageW(&mut paint, window, WM_PAINT, WM_PAINT, PM_REMOVE) } != 0 {
+        // SAFETY: `PeekMessageW` filled `paint`.
         unsafe {
             DispatchMessageW(&paint);
         }

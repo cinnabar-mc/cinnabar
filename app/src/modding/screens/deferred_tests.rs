@@ -37,6 +37,10 @@ fn install_driver(app: &mut App, hosts: Vec<ModHost>, owner: usize, layout: Scre
         .world_mut()
         .remove_resource::<ModRuntime>()
         .unwrap();
+    // A wall-clock budget could suspend the guest's callback on a slow runner.
+    runtime
+        .hosts
+        .use_scheduling_clock(|| std::time::Duration::ZERO);
     runtime.screens = ScreenState {
         owner: Some(owner),
         layout: Some(layout),

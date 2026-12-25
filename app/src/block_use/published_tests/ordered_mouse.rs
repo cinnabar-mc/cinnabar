@@ -147,7 +147,7 @@ fn ordered_mouse_large_complete_burst_sends_every_actor_attack() {
         .collect();
     // Keep packet admission available so this exercises input retention rather than transport pressure.
     let (network, mut captured) =
-        NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(states.len());
+        NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(states.len() + 1);
     world.insert_resource(network);
     mouse_frame(&mut world, MouseButton::Left, &states);
     assert_eq!(attack_count(&mut captured), 300);
@@ -317,5 +317,7 @@ fn ordered_mouse_unfocused_taps_do_not_replay_after_focus_returns() {
     assert_eq!(attack_count(&mut captured), 1);
 }
 
+#[path = "ordered_mouse/idle.rs"]
+mod idle;
 #[path = "ordered_mouse/ordering.rs"]
 mod ordering;

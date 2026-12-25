@@ -19,7 +19,7 @@ pub(crate) fn shaderpack_actors(world: &World) -> Option<ShaderpackActors<'_>> {
     let buffers = RigBuffers {
         instances: &gpu.instance_buffer,
         vertices: gpu.geometry_vertices.buffer()?,
-        spans: gpu.geometry_span_buffer.as_ref()?,
+        spans: gpu.geometry_spans.buffer()?,
         previous_bones: &gpu.previous_bone_buffer,
         current_bones: &gpu.current_bone_buffer,
     };

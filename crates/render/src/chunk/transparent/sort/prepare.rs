@@ -1,20 +1,20 @@
 use super::groups::spawn_transparent_sort;
-use super::manifest::{build_resident_group, sorted_addresses_are_resident, view_displaces_water};
+use super::manifest::{build_resident_group, sorted_addresses_are_resident};
 use super::state::{
     TransparentOrderedSnapshot, TransparentSortError, TransparentSortResult,
     TransparentSortRuntime, TransparentSortState, TransparentSortWork, ViewSortKey,
 };
 use super::{
     MAX_TRANSPARENT_VIEWS, PackedTransparentDrawRef, ensure_transparent_ref_capacity,
-    transparent_indirect_args, transparent_ref_offset,
+    transparent_ref_offset,
 };
 use crate::chunk::transparent::face_metric::TransparentFaceMetric;
+use crate::chunk::transparent::model::SortViews;
 use crate::chunk::*;
 use crate::queue_writes::ProfiledQueue as _;
 use render_scene::{
     ChunkBiomeTints, ChunkRenderInstance, ChunkTextureAssetIdentity, ChunkTextureAssets,
-    RuntimeStageProfiler, TransparentSortMetrics, TransparentWitnessEvidence,
-    TransparentWitnessRequest, TransparentWitnessStageRecord,
+    RuntimeStageProfiler, TransparentSortMetrics,
 };
 use std::cell::RefCell;
 
@@ -134,26 +134,14 @@ fn write_transparent_refs(
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::chunk) fn prepare_transparent_sorts(
-    views: Query<
-        (
-            Entity,
-            &ExtractedView,
-            &RenderVisibleEntities,
-            Has<render_scene::EnhancedRendering>,
-        ),
-        With<ExtractedCamera>,
-    >,
+    views: SortViews,
     instances: Query<&ChunkRenderInstance>,
-    diagnostic_instances: Query<(Entity, &ChunkRenderInstance)>,
-    allocations: Query<&GpuChunkAllocation>,
     texture_assets: Res<ChunkTextureAssets>,
     biome_tints: Res<ChunkBiomeTints>,
     (render_device, render_queue): (Res<RenderDevice>, Res<RenderQueue>),
     mut arena: ResMut<ChunkGpuArena>,
     mut runtime: ResMut<TransparentSortRuntime>,
     metrics: Res<TransparentSortMetrics>,
-    witness_request: Res<TransparentWitnessRequest>,
-    witness_evidence: Res<TransparentWitnessEvidence>,
     mut upload_budget: ResMut<TransparentUploadBudget>,
     profiler: Option<Res<RuntimeStageProfiler>>,
     pack: render_scene::shaderpack::ShaderPackDrawnViews,
@@ -188,15 +176,13 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
                 let ref_bytes = output.refs.len() as u64
                     * std::mem::size_of::<PackedTransparentDrawRef>() as u64;
                 // A patch may extend the committed slot, so the slot grows before it commits.
-                if ensure_transparent_ref_capacity(
+                ensure_transparent_ref_capacity(
                     &mut arena,
                     &render_device,
                     &render_queue,
                     output.refs.len(),
                     &runtime.state,
-                ) {
-                    runtime.last_indirect_identity = None;
-                }
+                );
                 if output.refs.len() > arena.transparent_slot_refs {
                     return;
                 }
@@ -308,8 +294,7 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
         );
         visible_views.truncate(MAX_TRANSPARENT_VIEWS);
     }
-    let Some((view_entity, view, visible_entities, enhanced)) = visible_views.into_iter().next()
-    else {
+    let Some((view_entity, view)) = visible_views.into_iter().next() else {
         if runtime.view_entity.is_some() {
             runtime.reset_for_view(None);
             clear_active_transparent_metrics(&metrics);
@@ -332,14 +317,10 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
     }
     let texture_identity = texture_assets.identity();
     let tint_identity = biome_tints.table_identity();
-    // Displaced water can overlap itself even when flat, so such views sort all of it.
-    let sort_order_independent = view_displaces_water(enhanced);
-    runtime.direct_order_independent = !sort_order_independent;
     let metric = TransparentFaceMetric::new(camera);
     let arena_view: &ChunkGpuArena = &arena;
     let manifest = runtime.resident_manifest(
         arena_view,
-        sort_order_independent,
         tint_identity,
         metric.camera_chunk(),
         |resident| build_resident_group(resident, &instances, arena_view, &biome_tints),
@@ -359,66 +340,6 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
             return;
         }
     };
-    if witness_request.enabled() {
-        let visible = visible_entities
-            .get::<ChunkRenderInstance>()
-            .into_iter()
-            .flat_map(|class| class.iter_visible())
-            .map(|(entity, _)| *entity)
-            .collect::<BTreeSet<_>>();
-        let committed = runtime.state.committed();
-        let drawn_directly = |key: SubChunkKey| {
-            runtime.direct_order_independent
-                && arena
-                    .transparent_liquids
-                    .get(key)
-                    .is_some_and(|resident| resident.order_independent)
-        };
-        let records = witness_request
-            .keys()
-            .iter()
-            .copied()
-            .map(|required| {
-                let found = diagnostic_instances
-                    .iter()
-                    .find(|(_, instance)| instance.key == required);
-                let (entity, instance) = found.unzip();
-                let allocation = entity.and_then(|entity| allocations.get(entity).ok());
-                TransparentWitnessStageRecord {
-                    key: required,
-                    extracted_visible: entity.is_some_and(|entity| visible.contains(&entity)),
-                    instance_present: instance.is_some(),
-                    liquid_quad_count: instance.map_or(0, |instance| instance.liquid_quads.len()),
-                    instance_generation: instance.map_or(0, |instance| instance.generation),
-                    allocation_present: allocation.is_some(),
-                    liquid_range_len: allocation
-                        .and_then(|allocation| allocation.liquid_range.as_ref())
-                        .map_or(0, |range| range.end.saturating_sub(range.start)),
-                    lighting_range_len: allocation
-                        .and_then(|allocation| allocation.liquid_lighting_range.as_ref())
-                        .map_or(0, |range| range.end.saturating_sub(range.start)),
-                    allocation_matches: instance.zip(allocation).is_some_and(
-                        |(instance, allocation)| {
-                            transparent_allocation_matches(
-                                instance,
-                                allocation,
-                                biome_tints.table_identity(),
-                            )
-                        },
-                    ),
-                    // Water that blends the same in any order is drawn without the sort.
-                    committed_member: committed
-                        .is_some_and(|snapshot| snapshot.key().allocation(required).is_some())
-                        || drawn_directly(required),
-                }
-            })
-            .collect();
-        witness_evidence.record_stage_snapshot(
-            witness_request.revision(),
-            committed.map_or(0, |snapshot| snapshot.generation().get()),
-            records,
-        );
-    }
     let committed_matches = runtime
         .state
         .committed()
@@ -488,15 +409,13 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
     }
 
     let staged_refs = runtime.state.staged_ref_count();
-    if ensure_transparent_ref_capacity(
+    ensure_transparent_ref_capacity(
         &mut arena,
         &render_device,
         &render_queue,
         staged_refs,
         &runtime.state,
-    ) {
-        runtime.last_indirect_identity = None;
-    }
+    );
     if staged_refs > arena.transparent_slot_refs {
         return;
     }
@@ -570,56 +489,4 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
             snapshot.active_slot_age_frames = snapshot.active_slot_age_frames.saturating_add(1);
         }
     });
-    let runtime = &mut *runtime;
-    let state = &runtime.state;
-    let identity = state
-        .committed()
-        .map(|snapshot| (snapshot.buffer_slot(), snapshot.refs().len()));
-    let command = identity.and_then(|identity| {
-        indirect_upload(&mut runtime.last_indirect_identity, identity, || {
-            transparent_indirect_args(state.committed()?, arena.transparent_slot_refs)
-        })
-    });
-    if let Some(command) = command {
-        #[cfg(feature = "tracy")]
-        let _span = bevy::log::info_span!(
-            "terrain.transparent_indirect_write",
-            buffer_slot = identity.expect("command has an identity").0,
-            refs = identity.expect("command has an identity").1
-        )
-        .entered();
-        if crate::gpu_allocation::terrain_write(
-            &render_device,
-            "terrain transparent indirect upload",
-            std::mem::size_of_val(&command) as u64,
-            || {
-                render_queue.profiled_write_buffer(
-                    &arena.transparent_indirect_buffer,
-                    0,
-                    bytemuck::bytes_of(&command),
-                )
-            },
-        )
-        .is_err()
-        {
-            runtime.last_indirect_identity = None;
-        }
-    }
 }
-
-/// Reuses a valid uploaded command until its slot or reference count changes.
-fn indirect_upload(
-    last: &mut Option<(u8, usize)>,
-    identity: (u8, usize),
-    build: impl FnOnce() -> Option<DrawIndexedIndirectArgs>,
-) -> Option<DrawIndexedIndirectArgs> {
-    if *last == Some(identity) {
-        return None;
-    }
-    let command = build()?;
-    *last = Some(identity);
-    Some(command)
-}
-
-#[cfg(test)]
-mod indirect_tests;

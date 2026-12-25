@@ -24,11 +24,12 @@ pub(super) fn armor(
 }
 
 /// Opens a lectern's first observed book before the active screen is selected.
+/// Whether a book opened.
 pub(super) fn open_lectern(
     player_runtime: &player_state::PlayerState,
     runtime: &mut UiRuntime,
     world: Option<client_world::ui_read::InventoryUi<'_>>,
-) {
+) -> bool {
     if runtime.inventory_open()
         && runtime.inventory_ledger(player_runtime).window_kind()
             == Some(protocol::WindowKind::Lectern)
@@ -64,13 +65,15 @@ pub(super) fn open_lectern(
             .and_then(|page| usize::try_from(page).ok())
             .map_or(0, |page| page.min(state.pages.len() - 1));
         runtime.open_book(state);
+        return true;
     }
+    false
 }
 
 /// Logs changed HUD counters once after the frame has been captured.
 pub(super) fn note_diagnostics(runtime: &UiRuntime, presentation: &mut UiPresentationRuntime) {
     let diagnostics = runtime.gameplay_hud().diagnostics();
-    if diagnostics != presentation.last_hud_diagnostics {
+    if diagnostics != presentation.hud.last_hud_diagnostics {
         tracing::debug!(
             skipped_effect_actions = diagnostics.skipped_effect_actions,
             evicted_effects = diagnostics.evicted_effects,
@@ -83,6 +86,6 @@ pub(super) fn note_diagnostics(runtime: &UiRuntime, presentation: &mut UiPresent
             unknown_effect_ids = diagnostics.unknown_effect_ids,
             "gameplay HUD skipped odd remote data"
         );
-        presentation.last_hud_diagnostics = diagnostics;
+        presentation.hud.last_hud_diagnostics = diagnostics;
     }
 }

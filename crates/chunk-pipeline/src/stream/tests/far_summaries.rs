@@ -40,6 +40,29 @@ fn dimension_round_trip_cancels_old_far_summaries() {
     assert_eq!(current[0].column, ChunkKey::new(0, 2, 0));
 }
 
+/// The Overworld and the End are summarised, each in its own form. Nether and custom columns
+/// issue no job even while extraction is still on from the dimension before.
+#[test]
+fn only_dimensions_with_far_terrain_are_summarised() {
+    use far_terrain::TerrainForm;
+    for (dimension, form) in [
+        (protocol::OVERWORLD_DIMENSION_ID, Some(TerrainForm::Ground)),
+        (protocol::NETHER_DIMENSION_ID, None),
+        (protocol::END_DIMENSION_ID, Some(TerrainForm::Islands)),
+        (1000, None),
+    ] {
+        assert_eq!(crate::far_terrain_form(dimension), form);
+        let mut stream = stream(true);
+        let column = ChunkKey::new(dimension, 3, 0);
+        let snapshot = far_terrain::ColumnSnapshot::new(Arc::default(), Vec::new());
+        stream.spawn_far_summaries(vec![(column, snapshot)]);
+        assert_eq!(stream.far_summaries_idle(), form.is_none(), "{dimension}");
+        if form.is_some() {
+            assert_eq!(drain_until(&mut stream, 1)[0].column, column);
+        }
+    }
+}
+
 fn stream(enabled: bool) -> WorldStream {
     let mut stream = WorldStream::new(WorldBootstrap {
         local_player_unique_id: 1,
@@ -98,7 +121,7 @@ fn complete_resent_and_retiring_columns_are_summarised() {
     let first = drain_until(&mut stream, 1);
     assert_eq!(first[0].column, ChunkKey::new(0, 1, 0));
     let decoded = far_terrain::ColumnSummary::decode(&first[0].summary.bytes).unwrap();
-    assert_eq!(decoded.cell(3, 9).height, -4 * 16 + 16);
+    assert_eq!(decoded.spans(3, 9)[0].max_y, -4 * 16 + 15);
 
     stream.submit(2, inline_air_event(1)).unwrap();
     complete_pending_decode_jobs(&mut stream);
@@ -288,5 +311,62 @@ fn final_edit_before_eviction_survives_stream_retirement() {
     });
     assert_eq!(out.len(), 1);
     let summary = far_terrain::ColumnSummary::decode(&out[0].summary.bytes).unwrap();
-    assert_eq!(summary.cell(3, 9).height, -39);
+    assert_eq!(summary.spans(3, 9)[0].max_y, -40);
+}
+
+/// Solved light reaches the summary taken when a column leaves; light still being solved does
+/// not, and open ground is then lit as open.
+#[test]
+fn summaries_take_solved_light_and_estimate_the_rest() {
+    let mut stream = stream(true);
+    let column = ChunkKey::new(0, 1, 0);
+    let above = SubChunkKey::new(0, column.x, -3, column.z);
+    let top_light = |stream: &WorldStream| {
+        let mut summary = far_terrain::SurfaceScan::default();
+        let context = far_terrain::SurfaceContext {
+            air: stream.decode_ids(0).air,
+            assets: Arc::clone(stream.runtime_assets()),
+            mode: NetworkIdMode::Sequential,
+            colours: Arc::new(far_terrain::SurfaceColours::new(stream.runtime_assets())),
+            default_biome: 0,
+            form: far_terrain::TerrainForm::default(),
+        };
+        let snapshot = stream.far_snapshot(column);
+        let slice = snapshot.surface_slice(None, far_terrain::SurfaceSlice::MIN_BYTES);
+        summary.apply(&context, &slice);
+        summary.finish().spans(3, 9)[0].light
+    };
+    stream
+        .submit(1, inline_block_entity_event(1, 7, Vec::new()))
+        .unwrap();
+    complete_pending_decode_jobs(&mut stream);
+    stream
+        .lighting
+        .store
+        .insert_known_air(above, SubChunkLight::uniform(9, 12, 1).unwrap());
+    stream.lighting.jobs.pending.remove(&above);
+    stream.lighting.jobs.in_flight.remove(&above);
+    assert_eq!(top_light(&stream), far_terrain::SpanLight::new(12, 9));
+
+    stream.lighting.store.remove(above);
+    assert_eq!(top_light(&stream), far_terrain::SpanLight::new(15, 0));
+}
+
+/// The palette becomes available once prepared, stays the same object for the same pack and
+/// changes with it.
+#[test]
+fn the_far_palette_follows_the_active_assets() {
+    let mut stream = stream(true);
+    let settled = |stream: &mut WorldStream| {
+        let mut palette = None;
+        test_time::eventually("the pack's far colours", || {
+            palette = stream.far_surface_palette();
+            palette.is_some()
+        });
+        palette.unwrap()
+    };
+    let first = settled(&mut stream);
+    assert!(settled(&mut stream) == first);
+    stream.reload_resource_assets(Arc::new(RuntimeAssets::diagnostic()));
+    assert!(settled(&mut stream) != first);
 }

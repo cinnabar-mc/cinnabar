@@ -41,6 +41,7 @@ engine_variables! {
     FpMeleeSpearUseItemRotationZ => "variable.fp_melee_spear_use_item_rotation_z",
     GlidingSpeedValue => "variable.gliding_speed_value",
     HasTarget => "variable.has_target",
+    HasTrim => "variable.has_trim",
     IsBlinking => "variable.is_blinking",
     IsBlocking => "variable.is_blocking",
     IsBrandishingSpear => "variable.is_brandishing_spear",

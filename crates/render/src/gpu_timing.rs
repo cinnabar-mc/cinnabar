@@ -1,7 +1,7 @@
-//! Nonblocking GPU timing sums elapsed pass latencies, including overlap and gaps, not active work.
+//! Nonblocking GPU timing measures how long each stage had passes running, not active work.
 //! Metal times whole frames with marker command buffers and owned passes with queries; shared
 //! draws stay absent.
-//! Elsewhere, frames that nothing inspects pass by pass record only the whole-frame span. Marks
+//! Frames that nothing inspects pass by pass record only the whole-frame span. Outside Metal, marks
 //! go straight into the encoder where the device allows it; otherwise each is its own pass, and
 //! two per frame cost far less than two per timed node.
 
@@ -23,6 +23,8 @@ mod metal_tests;
 mod nodes;
 mod overdraw;
 mod pass;
+#[cfg(any(target_os = "windows", test))]
+mod queue_pacing;
 pub(crate) mod readback;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -151,6 +153,8 @@ impl Plugin for GpuTimingPlugin {
         memory::install(render_app);
         #[cfg(target_os = "macos")]
         metal_frame::install(render_app);
+        #[cfg(target_os = "windows")]
+        queue_pacing::install(render_app);
         if overdraw::requested() {
             overdraw::install(render_app);
         }
@@ -437,6 +441,9 @@ struct ReadbackSlot {
     frame: u64,
     /// Render schedule that recorded these queries, retained across asynchronous mapping.
     frame_id: u64,
+    /// Input pacing's number for the frame, when it paces this renderer.
+    #[cfg(any(target_os = "windows", test))]
+    paced_frame: Option<u64>,
     graph_coverage: bool,
 }
 
@@ -459,6 +466,9 @@ pub(crate) struct GpuTimestamps {
     frames: u64,
     /// The last decoded frame's number and final timestamp, for [`RuntimeStage::GpuIdle`].
     previous_end: Option<(u64, u64)>,
+    /// The newest decoded frame that input pacing has not consumed.
+    #[cfg(any(target_os = "windows", test))]
+    settled: Option<queue_pacing::SettledFrame>,
 }
 
 impl GpuTimestamps {
@@ -500,6 +510,8 @@ impl GpuTimestamps {
                 stages: [RuntimeStage::GpuFrame; SLOT_SPANS as usize],
                 frame: 0,
                 frame_id: 0,
+                #[cfg(any(target_os = "windows", test))]
+                paced_frame: None,
                 graph_coverage: false,
             }),
             ring: ReadbackRing::default(),
@@ -522,6 +534,8 @@ impl GpuTimestamps {
             health: health::QueryHealth::requested("pass_queries"),
             frames: 0,
             previous_end: None,
+            #[cfg(any(target_os = "windows", test))]
+            settled: None,
         })
     }
 
@@ -584,15 +598,11 @@ impl GpuTimestamps {
             let slot = &self.slots[index];
             match slot.state.load(Ordering::Acquire) {
                 PENDING | WRITTEN | RESOLVED => break,
-                MAPPED => {
+                // A lost device destroys mapped buffers; that readback counts as failed.
+                MAPPED if let Ok(bytes) = slot.buffer.slice(..).get_mapped_range() => {
                     if let Some(health) = &mut self.health {
                         health.readback();
                     }
-                    let bytes = slot
-                        .buffer
-                        .slice(..)
-                        .get_mapped_range()
-                        .expect("readback buffer is mapped");
                     let tick = |query: u32| {
                         let start = query as usize * TIMESTAMP_BYTES as usize;
                         u64::from_le_bytes(
@@ -630,6 +640,10 @@ impl GpuTimestamps {
                         frame = frame.with_idle(ticks_to_duration(first - end, self.period_ns));
                     }
                     self.previous_end = bounds.map(|(_, last)| (slot.frame, last));
+                    #[cfg(any(target_os = "windows", test))]
+                    if let (Some(frame), Some((begin, end))) = (slot.paced_frame, bounds) {
+                        self.settled = Some(queue_pacing::SettledFrame { frame, begin, end });
+                    }
                     #[cfg(feature = "tracy")]
                     tracy::record(&frame);
                     let whole_frame = slot.graph_coverage
@@ -652,6 +666,10 @@ impl GpuTimestamps {
         if let Some(claimed) = self.slots.get_mut(slot as usize) {
             claimed.frame = self.frames;
             claimed.frame_id = frame_id;
+            #[cfg(any(target_os = "windows", test))]
+            {
+                claimed.paced_frame = None;
+            }
         }
         self.frames += 1;
         if let Some(health) = &mut self.health {
@@ -729,11 +747,11 @@ impl GpuTimestamps {
 
     /// Maps submitted copies and retains Metal query slots until their writing submission completes.
     /// A frame that recorded no queries gives its slot back; rendering never waits on the GPU.
-    fn request_readback(&mut self, queue: &RenderQueue) {
+    fn request_readback(&mut self, completion: &crate::device_poll::FrameWork) {
         if cfg!(target_os = "macos") {
             for target in &self.slots {
                 if target.state.load(Ordering::Acquire) == RESOLVED {
-                    map_readback(target);
+                    map_readback(target, completion);
                 }
             }
         }
@@ -759,31 +777,33 @@ impl GpuTimestamps {
         if cfg!(target_os = "macos") {
             target.state.store(PENDING, Ordering::Relaxed);
             let state = target.state.clone();
-            crate::device_poll::on_frame_complete(queue, move || {
+            completion.on_frame_complete(move || {
                 state.store(WRITTEN, Ordering::Release);
             });
         } else {
-            map_readback(target);
+            map_readback(target, completion);
         }
         self.ring.submit(index);
     }
 }
 
 /// Maps a submitted copy and publishes completion only after its bytes are readable.
-fn map_readback(target: &ReadbackSlot) {
+fn map_readback(target: &ReadbackSlot, completion: &crate::device_poll::FrameWork) {
     #[cfg(feature = "tracy")]
     let _zone = bevy::log::info_span!("gpu.timestamps.map_request").entered();
     target.state.store(PENDING, Ordering::Relaxed);
     let state = target.state.clone();
-    target
-        .buffer
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| {
-            state.store(
-                if result.is_ok() { MAPPED } else { FAILED },
-                Ordering::Release,
-            );
-        });
+    let buffer = target.buffer.clone();
+    completion.after_submit(move || {
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                state.store(
+                    if result.is_ok() { MAPPED } else { FAILED },
+                    Ordering::Release,
+                );
+            });
+    });
 }
 
 fn init_gpu_timestamps(
@@ -847,8 +867,11 @@ fn begin_gpu_frame(
     });
 }
 
-fn request_gpu_frame_readback(timestamps: Option<ResMut<GpuTimestamps>>, queue: Res<RenderQueue>) {
+fn request_gpu_frame_readback(
+    timestamps: Option<ResMut<GpuTimestamps>>,
+    completion: crate::device_poll::FrameCompletion,
+) {
     if let Some(mut timestamps) = timestamps {
-        timestamps.request_readback(&queue);
+        timestamps.request_readback(&completion.work());
     }
 }

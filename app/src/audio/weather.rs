@@ -9,7 +9,7 @@ use client_presentation::{
 };
 use launcher::menu::settings_options::SettingId;
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 /// Samples rain on the same completed weather ticks that update the atmosphere.
 #[allow(clippy::too_many_arguments)]
@@ -37,7 +37,7 @@ pub(super) fn drive_rain_audio(
     let fancy = options.0.value(SettingId::GraphicsMode) != 0;
     client_audio::audio::weather::drive_rain_audio(
         clock.session_generation(),
-        world.stream.as_ref(),
+        world.stream(),
         &world.runtime_assets,
         ticks.current_rain_levels(),
         rain_listener(&view, camera.single().ok(), server_camera.as_deref()),

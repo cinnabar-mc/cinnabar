@@ -32,10 +32,10 @@ impl ActorStore {
         let held_item = spawn.held_item.clone();
         let interaction_traits = Self::resolve_actor_interactions(
             &spawn.kind,
-            self.entity_assets.as_deref(),
-            &self.custom_actor_facts,
+            self.facts.entity_assets.as_deref(),
+            &self.facts.custom_actor_facts,
         );
-        let fact = self.resolve_entity_fact(&spawn.kind);
+        let fact = self.facts.entity_fact(&spawn.kind);
         let render_revision = self.allocate_render_revision();
         let mut actor = ActorSnapshot::from_spawn(
             spawn,
@@ -55,8 +55,8 @@ impl ActorStore {
                 .attributes
                 .contains_key(Attribute::Health.wire_name())
             {
-                self.pending_local_health = None;
-                self.pending_local_damage = None;
+                self.vitals.pending_local_health = None;
+                self.vitals.pending_local_damage = None;
             } else {
                 self.apply_pending_local_health(runtime_id);
             }

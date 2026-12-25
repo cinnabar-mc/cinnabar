@@ -142,9 +142,10 @@ fn append_cube_vertices(
     };
     // A solid cube draws down, then up, then its east and west faces, as vanilla does; that
     // decides what a material skipping the depth test shows where the faces overlap.
+    // A flat cube's two faces coincide, so a strict depth test keeps whichever is first.
     let faces: &[usize] = match zero_axes.first() {
         Some(0) => &[3, 2],
-        Some(1) => &[4, 5],
+        Some(1) => &[5, 4],
         Some(2) => &[0, 1],
         _ => &ENTITY_FACE_DRAW_ORDER,
     };

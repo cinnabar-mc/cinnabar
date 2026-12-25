@@ -13,15 +13,18 @@
 use crate::vanilla::{Binding, Button, Control, Reference, Variable};
 use std::sync::Arc;
 
+use crate::Context;
 use crate::bind::{BindState, CollectionItem, ControlLibrary, DataSource, bind_stateful};
 use crate::catalog::Catalog;
 use crate::emit::{DrawNode, RectOut, emit};
-use crate::input::{HitRegion, global_mapping, hit_regions};
+use crate::input::{HitRegion, InputMode, global_mapping, hit_regions};
 use crate::layout::{LayoutEnv, MeasureCache, layout_with};
 use crate::predicate::Scalar;
 use crate::state::{LayoutReport, ViewState};
 use crate::tree::{ControlRef, ResolvedControl};
-use crate::{Context, resolve};
+
+mod templates;
+pub use templates::FormTemplates;
 
 #[cfg(test)]
 #[path = "form/library_tests.rs"]
@@ -172,40 +175,6 @@ pub fn form_factory_id(model: &FormModel) -> Option<&'static str> {
     }
 }
 
-/// Resolves the content factory under the form screen's selected variables.
-fn screen_content(catalog: &Catalog, context: &Context) -> Option<ResolvedControl> {
-    let (namespace, name) = Reference::ServerFormThirdPartyServerScreen
-        .as_str()
-        .split_once('.')?;
-    crate::Resolver::new(catalog).resolve_variable_content(
-        namespace,
-        name,
-        Variable::ScreenContent.as_str(),
-        &context.root_env(catalog),
-    )
-}
-
-/// Where the form screen routes `button.menu_cancel` (Escape), from its own
-/// global mappings, which sit above the content a form renders.
-pub fn form_screen_cancel(catalog: &Catalog) -> Option<String> {
-    let (namespace, name) = Reference::ServerFormThirdPartyServerScreen
-        .as_str()
-        .split_once('.')?;
-    let (screen, _) = crate::merge::flatten_def(catalog, namespace, name, &mut Vec::new())?;
-    screen
-        .props
-        .get("button_mappings")?
-        .as_array()?
-        .iter()
-        .find(|mapping| {
-            mapping["from_button_id"] == Button::MenuCancel.as_str()
-                && mapping["mapping_type"] == "global"
-        })?
-        .get("to_button_id")?
-        .as_str()
-        .map(str::to_owned)
-}
-
 /// The `namespace.name` of the vanilla template a model renders through.
 pub fn form_template(model: &FormModel) -> &'static str {
     match model {
@@ -256,13 +225,16 @@ fn image_bindings(image: Option<&ButtonImage>) -> (&str, &str) {
     }
 }
 
-/// Map a form model onto the `#binding` names its template reads.
-pub fn form_data_source(model: &FormModel) -> DataSource {
+/// Map a form model onto the `#binding` names its template reads, for the input mode of the
+/// `context` the template resolves in.
+pub fn form_data_source(model: &FormModel, context: &Context) -> DataSource {
     let mut data = DataSource::new();
     // Server packs may inherit the shared container-only overlay in form content.
     data.set_global(Binding::IsContainerScreen.as_str(), Scalar::Bool(false));
-    // Forms take pointer input, so gamepad-only chrome (focus outlines) stays hidden.
-    data.set_global(Binding::IsUsingGamepad.as_str(), Scalar::Bool(false));
+    data.set_global(
+        Binding::IsUsingGamepad.as_str(),
+        Scalar::Bool(context.input_mode() == InputMode::Gamepad),
+    );
     match model {
         FormModel::Action(form) => long_form_source(&mut data, form),
         FormModel::Modal(form) => {
@@ -740,52 +712,49 @@ pub fn bind_form(
     catalog: &Catalog,
     context: &Context,
 ) -> Option<ResolvedControl> {
-    bind_form_over(model, catalog, context, &crate::Components::default())
+    bind_form_over(
+        model,
+        catalog,
+        context,
+        &crate::Components::default(),
+        &mut FormTemplates::default(),
+    )
 }
 
-/// [`bind_form`] over what the form's components wrote into their bags.
+/// [`bind_form`] over what the form's components wrote into their bags, reusing
+/// what earlier binds of this catalog and context resolved into `templates`.
 pub fn bind_form_over(
     model: &FormModel,
     catalog: &Catalog,
     context: &Context,
     components: &crate::Components,
+    templates: &mut FormTemplates,
 ) -> Option<ResolvedControl> {
-    let capacity = crate::bind::feed::MAX_FACTORY_ITEMS;
-    let within_capacity = match model {
-        FormModel::Action(form) => form.elements.len() <= capacity,
-        FormModel::Custom(form) => {
-            form.elements.len() <= capacity
-                && form.elements.iter().all(|element| match element {
-                    CustomElement::Dropdown { options, .. }
-                    | CustomElement::MultiSelect { options, .. } => options.len() <= capacity,
-                    _ => true,
-                })
-        }
-        FormModel::Modal(_) => true,
+    // Each element takes at least one node. Dropdown options take none until shown.
+    let elements = match model {
+        FormModel::Action(form) => form.elements.len(),
+        FormModel::Custom(form) => form.elements.len(),
+        FormModel::Modal(_) => 0,
     };
-    if !within_capacity {
+    if elements > crate::resolve::MAX_NODES {
         return None;
     }
-    let context = form_context(model, context);
-    let mut data = form_data_source(model);
+    let template = templates.get(model, catalog, context);
+    let root = template.root.as_ref()?;
+    let mut data = form_data_source(model, &template.context);
     data.set_components(components.clone());
-    // Action and custom forms open through the screen's content factory, so a
-    // pack's screen override applies; the bare template is the fallback.
-    let routed = form_factory_id(model).and_then(|id| {
-        let root = screen_content(catalog, &context)?;
+    if let Some(id) = template.factory_id {
         data.set_factory_id(id);
-        Some(root)
-    });
-    let root = match routed {
-        Some(root) => root,
-        None => resolve(catalog, form_template(model), &context).control?,
-    };
-    let library = CatalogLibrary {
-        catalog,
-        context: &context,
+    }
+    let library = CachedLibrary {
+        library: CatalogLibrary {
+            catalog,
+            context: &template.context,
+        },
+        cache: &template.prototypes,
     };
     let mut state = BindState::new();
-    let (bound, _) = bind_stateful(&Arc::new(root), &data, &library, &mut state);
+    let (bound, _) = bind_stateful(root, &data, &library, &mut state);
     (!state.node_budget_exceeded).then_some(bound)
 }
 

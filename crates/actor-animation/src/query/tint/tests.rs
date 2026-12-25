@@ -1,8 +1,8 @@
 use super::*;
 use crate::{test_actor::TestActor, tests::actor_with_metadata};
 use assets::dye::actor_palette_color;
+use hashbrown::HashMap;
 use protocol::ActorKind;
-use std::collections::HashMap;
 
 const COLOR: u32 = ActorDataKey::ColorIndex.wire_value();
 const NAME: u32 = ActorDataKey::Name.wire_value();

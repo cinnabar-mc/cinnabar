@@ -1,9 +1,4 @@
 use super::UiRuntime;
-use crate::runtime::{
-    shutdown::record_fatal_error,
-    visibility::CaveVisibilityCache,
-    world::{ClientWorld, WorldStreamFramePoll},
-};
 use bevy::{
     camera::Camera,
     prelude::{Camera3d, GlobalTransform, Query, Res, ResMut, Time, With},
@@ -14,6 +9,9 @@ use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use render_scene::{
     ChunkRenderQueue, ChunkUploadAcknowledgements, VisibilityDiagnostics,
     VisibilityDiagnosticsInput,
+};
+use session_world::{
+    ClientWorld, WorldStreamFramePoll, record_fatal_error, visibility::CaveVisibilityCache,
 };
 use ui::{DpiScale, LoadingStage};
 

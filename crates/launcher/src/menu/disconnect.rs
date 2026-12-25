@@ -91,6 +91,7 @@ pub fn body_fallback(key: &'static str) -> &'static str {
     match key {
         bridge::contract::DISCONNECT_KEY_DEVICE_CLOCK => DEVICE_CLOCK_TEXT,
         bridge::contract::DISCONNECT_KEY_LOCAL_WORLD_OFFLINE => LOCAL_WORLD_OFFLINE_TEXT,
+        bridge::contract::DISCONNECT_KEY_LOGIN_UNANSWERED => LOGIN_UNANSWERED_TEXT,
         _ => key,
     }
 }
@@ -103,6 +104,11 @@ const DEVICE_CLOCK_TEXT: &str = concat!(
 const LOCAL_WORLD_OFFLINE_TEXT: &str = concat!(
     "Bedrock Dedicated Server worlds need a network connection, even in single-player. ",
     "Connect to a network, then try again."
+);
+
+const LOGIN_UNANSWERED_TEXT: &str = concat!(
+    "The server accepted the connection but stopped responding before you could join. ",
+    "It may be starting up or having problems. Try again in a few minutes."
 );
 
 /// A server's disconnect text: a known `DisconnectFailReason` name reads as

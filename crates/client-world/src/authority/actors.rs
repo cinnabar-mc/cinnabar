@@ -7,22 +7,10 @@ impl WorldAuthority {
         self.actors.animation_catalog()
     }
 
-    /// Reads the target's component proof without predicting unknown native interactions.
-    pub fn offered_use(
-        &self,
-        runtime_id: u64,
-        equipment: &crate::UseEquipment,
-    ) -> assets::entity::offered_use::OfferedUse {
-        self.actor(runtime_id).map_or(
-            assets::entity::offered_use::OfferedUse::Unresolved,
-            |actor| self.actors.offered_use(actor, equipment),
-        )
-    }
-
     /// Publishes local placement, reanchoring animation only when presentation changes.
     pub fn set_local_actor_presentation_position(&mut self, position: [f32; 3], reanchor: bool) {
         self.actors.set_local_presentation_position(
-            self.local_player_runtime_id,
+            self.local.local_player_runtime_id,
             position,
             reanchor,
         );
@@ -41,12 +29,12 @@ impl WorldAuthority {
     /// Borrows remote players and their retained profile records.
     pub fn render_players(&self) -> Vec<(&ActorSnapshot, Option<&PlayerProfile>)> {
         self.actors
-            .render_players(Some(self.local_player_runtime_id))
+            .render_players(Some(self.local.local_player_runtime_id))
     }
     /// Remote non-spectator players, including those whose appearance is still preparing.
     pub fn present_remote_players(&self) -> impl Iterator<Item = &ActorSnapshot> {
         self.actors
-            .present_players(Some(self.local_player_runtime_id))
+            .present_players(Some(self.local.local_player_runtime_id))
     }
     /// Returns the retained display name for an actor identity.
     pub fn actor_display_name(&self, unique_id: i64) -> Option<std::sync::Arc<str>> {
@@ -121,6 +109,20 @@ impl WorldAuthority {
         self.actors.item_identifier(network_id)
     }
 
+    /// A stack's registered identifier. Per-frame readers that need nothing else use this, since
+    /// [`Self::canonical_item_stack`] hashes and parses the stack's NBT.
+    pub fn stack_identifier(
+        &self,
+        stack: &protocol::NetworkItemStack,
+    ) -> Option<std::sync::Arc<str>> {
+        self.actors.stack_identifier(stack)
+    }
+
+    /// The network id this session's registry gives `identifier`.
+    pub fn item_network_id(&self, identifier: &str) -> Option<i32> {
+        self.actors.item_network_id(identifier)
+    }
+
     /// Reads protection resolved for this numeric item registry entry.
     pub fn item_armour(&self, network_id: i32) -> assets::item::armour::ItemArmour {
         self.actors.item_armour(network_id)
@@ -166,6 +168,10 @@ impl WorldAuthority {
         self.publish_actor_particles();
         self.publish_actor_audio();
     }
+    /// Re-evaluates visuals without a tick if the local view changed since the last advance.
+    pub fn refresh_local_view(&mut self) {
+        self.actors.refresh_local_view();
+    }
 
     fn publish_actor_particles(&mut self) {
         for event in self.actors.take_particle_effects() {
@@ -183,6 +189,10 @@ impl WorldAuthority {
     /// Drains decoded actor status events (hurt, death, taming, totem, ...) for particle and sound consumers.
     pub fn take_actor_status_notices(&mut self) -> Vec<crate::ActorStatusNotice> {
         self.actors.take_status_notices()
+    }
+    /// Drains the sounds and particles actor animations scheduled and passed.
+    pub fn take_actor_clip_effects(&mut self) -> Vec<actor_animation::ActorClipEffects> {
+        self.actors.take_clip_effects()
     }
     /// The newest sequence the actor store applied; it rejects any older sequence, so every
     /// event that advances it must keep wire order with the others.
@@ -241,28 +251,43 @@ impl WorldAuthority {
     pub fn set_actor_animation_view(&mut self, view: Option<actor_animation::ActorAnimationView>) {
         self.actors.set_animation_view(view);
     }
+    /// Selects the attack rules actors animate with: the local rig at once, others at their tick.
+    pub fn set_actor_combat_visuals(&mut self, visuals: render_api::CombatVisuals) {
+        self.actors.set_combat_visuals(visuals);
+    }
     /// Sets the view's world position that camera-relative queries sample per tick.
     pub fn set_actor_camera_position(&mut self, position: [f32; 3]) {
         self.actors.set_camera_position(position);
+    }
+    /// Sets the level's day time that clock-driven queries sample per tick.
+    pub fn set_actor_world_time(&mut self, ticks: Option<i64>) {
+        self.actors.set_world_time(ticks);
+    }
+    /// Sets the login UUID the server lists the local player under; call before its player list.
+    pub fn set_local_player_uuid(&mut self, uuid: Option<[u8; 16]>) {
+        self.actors.set_local_uuid(uuid);
     }
     /// Feeds this frame's client-authored local-player pose into the shared actor rig. Call
     /// before [`Self::advance_actor_interpolation_ticks`] and [`Self::actor_rigs`] so the
     /// third-person body and first-person hand read a driven rig instead of a static fallback.
     pub fn sync_local_player_pose(&mut self, feed: &LocalPlayerFeed) {
-        let missing = self.actors.get(self.local_player_runtime_id).is_none();
+        let missing = self
+            .actors
+            .get(self.local.local_player_runtime_id)
+            .is_none();
         self.actors.sync_local_player(
-            self.local_player_runtime_id,
-            self.local_player_unique_id,
+            self.local.local_player_runtime_id,
+            self.local.local_player_unique_id,
             feed,
         );
-        if missing && let Some(actor) = self.actors.get(self.local_player_runtime_id) {
+        if missing && let Some(actor) = self.actors.get(self.local.local_player_runtime_id) {
             self.publish_local_actor_replacement(actor.spawn_revision);
         }
     }
 
     /// Replaces the local appearance while preserving the server's roster identity.
     pub fn update_local_player_skin(&mut self, skin: protocol::PlayerSkin) -> bool {
-        let Some(actor) = self.actors.get(self.local_player_runtime_id) else {
+        let Some(actor) = self.actors.get(self.local.local_player_runtime_id) else {
             return false;
         };
         let protocol::ActorKind::Player { uuid, .. } = &actor.kind else {
@@ -277,7 +302,8 @@ impl WorldAuthority {
     }
     /// Starts the local arm swing lasting `ticks`, the duration its packet guard used.
     pub fn start_local_player_swing(&mut self, ticks: i32) {
-        self.actors.start_swing(self.local_player_runtime_id, ticks);
+        self.actors
+            .start_swing(self.local.local_player_runtime_id, ticks);
     }
     /// Binds local torso and legs to the current simulation; `None` restores actor-clock motion.
     pub fn set_local_motion_authority(
@@ -285,7 +311,7 @@ impl WorldAuthority {
         authority: Option<(SessionGeneration, PositionAuthorityGeneration)>,
     ) {
         self.actors
-            .set_local_motion_authority(self.local_player_runtime_id, authority);
+            .set_local_motion_authority(self.local.local_player_runtime_id, authority);
     }
     /// Applies completed local torso and leg samples without advancing other actor clocks.
     pub fn sync_local_swing_motion(
@@ -294,16 +320,17 @@ impl WorldAuthority {
         samples: impl IntoIterator<Item = actor_animation::LocalSwingMotionSample>,
     ) {
         self.actors
-            .sync_local_swing_motion(self.local_player_runtime_id, authority, samples);
+            .sync_local_swing_motion(self.local.local_player_runtime_id, authority, samples);
     }
     /// Uses committed local swing samples without re-admitting them on the remote actor clock.
     pub fn sync_local_swing(&mut self, progress: actor_animation::LocalSwingProgress) {
         self.actors
-            .sync_local_swing(self.local_player_runtime_id, progress);
+            .sync_local_swing(self.local.local_player_runtime_id, progress);
     }
     /// Drops the local player's Java equip progress to zero at its next tick.
     pub fn reset_local_java_equip(&mut self) {
-        self.actors.reset_java_equip(self.local_player_runtime_id);
+        self.actors
+            .reset_java_equip(self.local.local_player_runtime_id);
     }
     /// Borrows the current actor with this runtime ID.
     pub fn actor(&self, runtime_id: u64) -> Option<&ActorSnapshot> {
@@ -323,7 +350,7 @@ impl WorldAuthority {
     /// Publishes StartGame's binding of the local player's mode to the world
     /// default, which later default changes then reach.
     pub fn set_local_game_mode_follows_default(&mut self, follows: bool) {
-        self.local_mode_follows_default = follows;
+        self.local.local_mode_follows_default = follows;
     }
 
     /// Publishes the session's level mode before remote players are admitted.
@@ -338,16 +365,24 @@ impl WorldAuthority {
     }
     /// Unique id of the local player's actor.
     pub fn local_player_unique_id(&self) -> i64 {
-        self.local_player_unique_id
+        self.local.local_player_unique_id
     }
     /// Whether the local player is selected to control its current vehicle.
     pub fn local_vehicle_controlled(&self) -> bool {
         self.actors
-            .rider_controls_vehicle(self.local_player_unique_id)
+            .rider_controls_vehicle(self.local.local_player_unique_id)
     }
     /// Seat feet position and body yaw of the local player on its mount, when placed.
     pub fn local_rider_seat_pose(&self) -> Option<([f32; 3], f32)> {
-        self.actors.rider_seat_pose(self.local_player_unique_id)
+        self.actors
+            .rider_seat_pose(self.local.local_player_unique_id)
+    }
+    /// Feet of the local player on its streamed mount's seat as the mount draws `alpha` of the
+    /// way through the actor clock's tick, for the view and picks. The sent position stays
+    /// [`Self::local_rider_seat_pose`].
+    pub fn local_rider_render_seat(&self, alpha: f32) -> Option<crate::Presented<[f32; 3]>> {
+        self.actors
+            .rider_render_seat(self.local.local_player_unique_id, alpha)
     }
     /// Feet and body yaw the local player's seat gives it on its vehicle, were the vehicle's
     /// feet at `vehicle_feet` facing `vehicle_yaw`.
@@ -357,7 +392,7 @@ impl WorldAuthority {
         vehicle_yaw: f32,
     ) -> Option<([f32; 3], f32)> {
         self.actors
-            .rider_seat_on(self.local_player_unique_id, vehicle_feet, vehicle_yaw)
+            .rider_seat_on(self.local.local_player_unique_id, vehicle_feet, vehicle_yaw)
     }
     /// Takes the local player off its vehicle as getting off does on the client: until the
     /// server's links for it change, the player rides nothing for movement, its seat pose,
@@ -365,38 +400,43 @@ impl WorldAuthority {
     /// server's unlink, which still commits as a mount change; any other link from the server
     /// for the player, including the same link sent again, seats it again.
     pub fn leave_local_mount(&mut self) {
-        self.actors.leave_local_vehicle(self.local_player_unique_id);
+        self.actors
+            .leave_local_vehicle(self.local.local_player_unique_id);
     }
     /// Whether the local player got off its mount on the client and waits for the server's
     /// unlink; any server link for it ends this, seating it again unless it unlinks.
     pub fn local_player_left_mount(&self) -> bool {
-        self.actors.left_local_vehicle(self.local_player_unique_id)
+        self.actors
+            .left_local_vehicle(self.local.local_player_unique_id)
     }
     /// Collision bounds of the vehicle the local player got off on the client while movement
     /// still passes through it.
     pub fn local_passed_through_vehicle_bounds(&self) -> Option<crate::ActorCollisionBounds> {
         self.actors
-            .passed_through_bounds(self.local_player_unique_id)
+            .passed_through_bounds(self.local.local_player_unique_id)
     }
     /// Makes movement collide with the vehicle the local player got off again, once the
     /// player no longer overlaps it.
     pub fn release_local_passed_through_vehicle(&mut self) {
         self.actors
-            .release_passed_through(self.local_player_unique_id);
+            .release_passed_through(self.local.local_player_unique_id);
     }
     /// The mount the local player rides as the client shows it.
     pub fn local_mount_unique_id(&self) -> Option<i64> {
-        self.actors.ridden_unique_id(self.local_player_unique_id)
+        self.actors
+            .ridden_unique_id(self.local.local_player_unique_id)
     }
     /// How the local player's seat holds its view, with the vehicle's yaw `alpha` of the way
     /// through the current tick; `None` when the seat does not lock rotation.
     pub fn local_seat_view_lock(&self, alpha: f32) -> Option<crate::SeatViewLock> {
         self.actors
-            .rider_view_lock(self.local_player_unique_id, alpha)
+            .rider_view_lock(self.local.local_player_unique_id, alpha)
     }
     /// The vehicle the local player rides from its controlling seat, which it steers.
     pub fn local_controlled_vehicle(&self) -> Option<&ActorSnapshot> {
-        let vehicle = self.actors.ridden_unique_id(self.local_player_unique_id)?;
+        let vehicle = self
+            .actors
+            .ridden_unique_id(self.local.local_player_unique_id)?;
         self.local_vehicle_controlled()
             .then(|| self.actors.snapshot_by_unique(vehicle))
             .flatten()
@@ -479,6 +519,22 @@ impl WorldAuthority {
     pub fn ropes_into(&self, partial_tick: f32, ropes: &mut Vec<crate::RopeView>) {
         self.actors.ropes_into(partial_tick, ropes);
     }
+    /// Identifies the actor's snapshot and its rig; see [`crate::ActorPresentationRevision`].
+    pub fn actor_presentation_revision(
+        &self,
+        runtime_id: u64,
+    ) -> Option<crate::ActorPresentationRevision> {
+        self.actors.presentation_revision(runtime_id)
+    }
+    /// Advances whenever the camera rotation or position that actor frame samples read changes.
+    pub fn actor_view_revision(&self) -> u64 {
+        self.actors.view_revision()
+    }
+    /// Whether the actor's sampled render visibility may differ between frames that share its
+    /// presentation revision, for instance with the frame fraction or camera.
+    pub fn actor_visibility_reads_frame(&self, runtime_id: u64) -> bool {
+        self.actors.visibility_reads_frame(runtime_id)
+    }
     /// Borrows one actor rig for presentation.
     pub fn actor_rig(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {
         self.actors.actor_rig(runtime_id)
@@ -507,6 +563,13 @@ impl WorldAuthority {
         runtime_id: u64,
     ) -> Option<actor_animation::ActorRenderLayers<'_>> {
         self.actors.actor_ui_layers(runtime_id)
+    }
+    /// The actor posed for a menu portrait, independently of its world pose.
+    pub fn actor_portrait_pose(
+        &self,
+        runtime_id: u64,
+    ) -> Option<actor_animation::ActorPortraitPose> {
+        self.actors.actor_portrait_pose(runtime_id)
     }
     /// Controller layers for a paper doll drawn over the level view.
     pub fn actor_paper_doll_layers(
@@ -627,6 +690,10 @@ impl WorldAuthority {
     pub fn item_use_profile(&self, network_id: i32) -> crate::EffectiveItemUse {
         self.actors.item_use_profile(network_id)
     }
+    /// Resolves a category named by [`protocol::cooldown_category`] that a registered item uses.
+    pub fn use_cooldown_category(&self, name: &str) -> Option<crate::UseCooldownCategory> {
+        self.actors.use_cooldown_category(name)
+    }
     /// Installs effective item-directed attack and kinetic presentation facts.
     pub fn set_item_attack_timings(
         &mut self,
@@ -642,18 +709,6 @@ impl WorldAuthority {
     pub fn actor_armor(&self, runtime_id: u64) -> Option<&ActorArmorSnapshot> {
         self.actors.armor(runtime_id)
     }
-    /// Borrows this actor’s current remote action.
-    pub fn actor_action(&self, runtime_id: u64) -> Option<&RemoteActionSnapshot> {
-        self.actors.action(runtime_id)
-    }
-    /// Borrows the bounded remote action history for this actor.
-    pub fn actor_action_history(&self, runtime_id: u64) -> &[RemoteActionSnapshot] {
-        self.actors.action_history(runtime_id)
-    }
-    /// Returns counters from remote action processing.
-    pub const fn actor_action_stats(&self) -> RemoteActionStats {
-        self.actors.action_stats()
-    }
     /// Counts item stacks still waiting for their registry identity.
     pub fn pending_item_resolution_count(&self) -> usize {
         self.actors.pending_item_resolution_count()
@@ -662,36 +717,46 @@ impl WorldAuthority {
     pub fn painting_actors(&self) -> impl Iterator<Item = &ActorSnapshot> {
         self.actors
             .painting_actors()
-            .filter(|actor| actor.runtime_id != self.local_player_runtime_id)
+            .filter(|actor| actor.runtime_id != self.local.local_player_runtime_id)
     }
 
     /// Shares solid bounds for prediction, excluding the local actor, its current mount and
     /// its own riders.
-    pub fn movement_actor_colliders(&self) -> std::sync::Arc<[crate::ActorCollisionBounds]> {
-        self.actors
-            .movement_collider_snapshot(self.local_player_runtime_id, self.local_player_unique_id)
+    pub fn movement_actor_colliders(&self) -> std::sync::Arc<[crate::ActorCollider]> {
+        self.actors.movement_collider_snapshot(
+            self.local.local_player_runtime_id,
+            self.local.local_player_unique_id,
+        )
     }
 
     /// Every tracked actor except the local player, in no particular order.
     pub fn remote_actors(&self) -> impl Iterator<Item = &ActorSnapshot> {
-        let local = self.local_player_runtime_id;
+        let local = self.local.local_player_runtime_id;
         self.actors
             .actors()
             .filter(move |actor| actor.runtime_id != local)
     }
-    /// Actors the local player's rays may pick: every remote actor except its direct
-    /// passengers. Its own mount is excluded by id.
+    /// Actors the local player's rays may pick.
     pub fn pick_candidates(&self) -> impl Iterator<Item = &ActorSnapshot> {
         self.remote_actors()
-            .filter(|actor| !self.rides_local_player(actor.unique_id))
+            .filter(|actor| self.ride_allows_pick(actor))
     }
-    /// Whether the actor is a direct passenger of the local player.
-    pub fn rides_local_player(&self, unique_id: i64) -> bool {
-        self.actors.rides(unique_id, self.local_player_unique_id)
+    /// Whether no ride hides the actor from the local player's rays, as one does for its mount,
+    /// its direct passengers and the other riders of its mount.
+    pub fn ride_allows_pick(&self, actor: &ActorSnapshot) -> bool {
+        let mount = self.local_mount_unique_id();
+        let ridden = self.actors.ridden_unique_id(actor.unique_id);
+        actor.is_pickable_by_passengers()
+            || (mount != Some(actor.unique_id)
+                && ridden != Some(self.local.local_player_unique_id)
+                && (ridden.is_none() || ridden != mount))
     }
     /// Interaction boxes at the completed simulation pose, before any pending actor ticks.
-    pub fn pick_hit_boxes<'a>(&self, actor: &'a ActorSnapshot) -> crate::ActorHitBoxes<'a> {
-        actor.hit_boxes()
+    pub fn pick_hit_boxes<'a>(
+        &self,
+        actor: &'a ActorSnapshot,
+    ) -> crate::Observed<crate::ActorHitBoxes<'a>> {
+        actor.pick_hit_boxes()
     }
     /// Counts retained actors in this session.
     pub fn actor_count(&self) -> usize {

@@ -25,7 +25,7 @@ pub struct ItemRegistryEntry {
     /// This is evidence only: it neither supplies a fallback nor binds a later
     /// inventory decision to the registry or session generation.
     pub negotiated_max_stack_size: Option<u8>,
-    /// Whether the component payload is the exact canonical empty compound.
+    /// Whether the payload is an empty root compound, whatever its name.
     pub canonical_empty_component_data: bool,
     /// Item tags a component-based entry declares for itself.
     pub item_tags: Arc<[Arc<str>]>,
@@ -38,7 +38,7 @@ pub struct ItemRegistryEntry {
 /// omitted entries remain unsupported gaps and are never renumbered.
 #[must_use]
 pub fn vanilla_item_registry() -> Arc<[ItemRegistryEntry]> {
-    const RETAIL_ITEMS: &str = include_str!("../../data/retail_items_1_26_60.tsv");
+    const RETAIL_ITEMS: &str = include_str!("../../data/retail_items_1_26_70.tsv");
 
     let mut entries = Vec::with_capacity(RETAIL_ITEMS.lines().count());
     for line in RETAIL_ITEMS.lines() {

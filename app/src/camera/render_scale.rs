@@ -14,20 +14,25 @@ use client_state::{PlayerRuntime, RuntimeSettings};
 
 const MIN_RENDER_SCALE: f32 = ui::MIN_RENDER_SCALE_PERCENT as f32 / 100.0;
 
-#[derive(Resource)]
-struct RenderScaleOverride(Option<f32>);
+/// A diagnostic scale for the whole process, shared by the main and render worlds.
+#[derive(Resource, Clone, Copy)]
+pub(super) struct RenderScaleOverride(pub(super) Option<f32>);
 
+/// The view's scale; a request for `1.0` only keeps the native UI target warm.
 #[derive(Component)]
 struct RenderScaleRequest(f32);
 
 /// Resolves the saved setting during extraction while retaining a diagnostic override.
 pub(super) fn install(app: &mut App) {
-    let scale = parse_scale(std::env::var("CINNABAR_RENDER_SCALE").ok().as_deref());
+    let scale = RenderScaleOverride(parse_scale(
+        std::env::var("CINNABAR_RENDER_SCALE").ok().as_deref(),
+    ));
+    app.insert_resource(scale);
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
     render_app
-        .insert_resource(RenderScaleOverride(scale))
+        .insert_resource(scale)
         .add_systems(ExtractSchedule, extract_scale_requests)
         .add_systems(
             Render,
@@ -51,28 +56,38 @@ fn scaled_size(size: UVec2, scale: f32) -> UVec2 {
 }
 
 /// Defers requests alongside camera extraction, before render-world camera creation completes.
+#[allow(clippy::too_many_arguments)] // Both worlds' scale inputs meet at this one extraction.
 fn extract_scale_requests(
     mut commands: Commands,
     scale: Res<RenderScaleOverride>,
     settings: Extract<Option<Res<RuntimeSettings>>>,
+    #[cfg(not(target_arch = "wasm32"))] live: Extract<
+        Option<Res<super::dynamic_resolution::LiveRenderScale>>,
+    >,
     player: Extract<Option<Res<PlayerRuntime>>>,
     owners: Extract<Query<RenderEntity, With<FlyCamera>>>,
     previous: Query<(Entity, &RenderScaleRequest)>,
-    filter: Option<Res<render::RenderScaleSharpen>>,
+    upscaling: Option<Res<render::RenderScaleUpscaling>>,
 ) {
-    let sharpen = settings
+    let mode = settings
         .as_ref()
-        .map_or(ui::DEFAULT_RENDER_SCALE_SHARPEN, |settings| {
-            settings.user_settings_update().1.video.render_scale_sharpen
-        })
-        .then_some(ui::FSR_SHARPNESS_STOPS);
-    if filter.as_ref().map(|filter| filter.0) != Some(sharpen) {
-        commands.insert_resource(render::RenderScaleSharpen(sharpen));
+        .map_or(render_api::UpscalingMode::DEFAULT, |settings| {
+            settings.user_settings_update().1.video.upscaling
+        });
+    if upscaling.is_none_or(|current| current.0 != mode) {
+        commands.insert_resource(render::RenderScaleUpscaling(mode));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let live = live.as_ref().and_then(|live| live.0);
+    #[cfg(target_arch = "wasm32")]
+    let live = None::<u8>;
+    let keep_warm = scale.0.is_none() && live.is_some();
     let scale = scale.0.unwrap_or_else(|| {
-        settings.as_ref().map_or(1.0, |settings| {
-            f32::from(settings.user_settings_update().1.video.render_scale_percent) / 100.0
-        })
+        let saved = settings
+            .as_ref()
+            .map(|settings| settings.user_settings_update().1.video.render_scale_percent);
+        live.or(saved)
+            .map_or(1.0, |percent| f32::from(percent) / 100.0)
     });
     // StartGame identity survives the between-frame world-stream handoff and clears on leave.
     let in_world = player
@@ -83,15 +98,18 @@ fn extract_scale_requests(
     } else {
         1.0
     };
+    let requested = scale < 1.0 || in_world && keep_warm;
     for (entity, _) in &previous {
-        if scale == 1.0 || !owners.iter().any(|owner| owner == entity) {
-            commands
-                .entity(entity)
-                .remove::<(RenderScaleRequest, render::RenderScaleOutput)>();
+        if !requested || !owners.iter().any(|owner| owner == entity) {
+            commands.entity(entity).remove::<(
+                RenderScaleRequest,
+                render::RenderScaleOutput,
+                render::RenderScaleReserve,
+            )>();
         }
     }
     for owner in &owners {
-        if scale < 1.0
+        if requested
             && !previous
                 .get(owner)
                 .is_ok_and(|(_, request)| request.0 == scale)
@@ -112,6 +130,7 @@ fn scale_extracted_camera(
         Has<MainPassResolutionOverride>,
     )>,
     outputs: Query<&render::RenderScaleOutput>,
+    reserves: Query<&render::RenderScaleReserve>,
 ) {
     for (owner, scale) in &owners {
         let Ok((_, camera, view, overridden)) = views.get(owner) else {
@@ -137,14 +156,28 @@ fn scale_extracted_camera(
             .count()
             == 1;
         let (_, mut camera, mut view, _) = views.get_mut(owner).expect("extracted owner exists");
-        if scale.0 == 1.0 || !compatible || !unique {
-            if outputs.contains(owner) {
-                commands.entity(owner).remove::<render::RenderScaleOutput>();
-            }
+        let native = scale.0 == 1.0;
+        if (native || !compatible || !unique) && outputs.contains(owner) {
+            commands.entity(owner).remove::<render::RenderScaleOutput>();
+        }
+        if (!native || !compatible || !unique) && reserves.contains(owner) {
+            commands
+                .entity(owner)
+                .remove::<render::RenderScaleReserve>();
+        }
+        if !compatible || !unique {
             continue;
         }
         let output = camera.physical_target_size.expect("compatible target size");
         if output.min_element() == 0 {
+            continue;
+        }
+        if native {
+            if !reserves.get(owner).is_ok_and(|current| current.0 == output) {
+                commands
+                    .entity(owner)
+                    .insert(render::RenderScaleReserve(output));
+            }
             continue;
         }
         let size = scaled_size(output, scale.0);
@@ -264,6 +297,83 @@ mod tests {
             resized
         );
         assert!(world.get::<render::RenderScaleOutput>(entity).is_none());
+        assert_eq!(
+            world.get::<render::RenderScaleReserve>(entity).unwrap().0,
+            resized
+        );
+
+        world.entity_mut(entity).insert(camera(resized));
+        world.get_mut::<RenderScaleRequest>(entity).unwrap().0 = 0.5;
+        system.run((), &mut world).unwrap();
+        assert!(world.get::<render::RenderScaleOutput>(entity).is_some());
+        assert!(world.get::<render::RenderScaleReserve>(entity).is_none());
+    }
+
+    /// The live percentage stays between the override and the saved choice, which it never edits.
+    #[test]
+    fn extraction_prefers_the_override_then_the_live_percentage_then_the_saved_one() {
+        use super::super::dynamic_resolution::LiveRenderScale;
+        let mut world = World::new();
+        let entity = world.spawn_empty().id();
+        let mut main = MainWorld::default();
+        main.spawn((FlyCamera::default(), RenderEntity::from(entity)));
+        let mut player = PlayerRuntime(player_state::PlayerState::new(1));
+        player.inventory.publish_local_runtime_id(1, 42).unwrap();
+        main.insert_resource(player);
+        let mut settings = RuntimeSettings::default();
+        let mut user = ui::UserSettings::default();
+        user.video.render_scale_percent = 75;
+        let revision = settings.replace_user_settings(user);
+        main.insert_resource(settings);
+        world.insert_resource(main);
+        world.insert_resource(RenderScaleOverride(None));
+        let mut system = IntoSystem::into_system(extract_scale_requests);
+        system.initialize(&mut world);
+        for (scale, live, expected) in [
+            (Some(0.5), Some(57), Some(0.5)),
+            (Some(1.0), Some(57), None),
+            (None, Some(57), Some(0.57)),
+            (None, Some(100), Some(1.0)),
+            (None, None, Some(0.75)),
+        ] {
+            world.resource_mut::<RenderScaleOverride>().0 = scale;
+            world
+                .resource_mut::<MainWorld>()
+                .insert_resource(LiveRenderScale(live));
+            system.run((), &mut world).unwrap();
+            assert_eq!(
+                world
+                    .get::<RenderScaleRequest>(entity)
+                    .map(|request| request.0),
+                expected,
+                "{scale:?} {live:?}"
+            );
+            let settings = world.resource::<MainWorld>().resource::<RuntimeSettings>();
+            let (current, user) = settings.user_settings_update();
+            assert_eq!((current, user.video.render_scale_percent), (revision, 75));
+        }
+    }
+
+    /// A changed setting must reach the renderer without rejoining or resizing.
+    #[test]
+    fn extraction_follows_the_saved_upscaling_mode() {
+        let mut world = World::new();
+        let mut main = MainWorld::default();
+        main.insert_resource(RuntimeSettings::default());
+        world.insert_resource(main);
+        world.insert_resource(RenderScaleOverride(None));
+        let mut system = IntoSystem::into_system(extract_scale_requests);
+        system.initialize(&mut world);
+        for mode in render_api::UpscalingMode::ALL {
+            let mut user = ui::UserSettings::default();
+            user.video.upscaling = mode;
+            world
+                .resource_mut::<MainWorld>()
+                .resource_mut::<RuntimeSettings>()
+                .replace_user_settings(user);
+            system.run((), &mut world).unwrap();
+            assert_eq!(world.resource::<render::RenderScaleUpscaling>().0, mode);
+        }
     }
 
     #[test]
@@ -319,8 +429,8 @@ mod tests {
         system.initialize(&mut world);
         system.run((), &mut world).unwrap();
         assert_eq!(
-            world.resource::<render::RenderScaleSharpen>().0,
-            Some(ui::FSR_SHARPNESS_STOPS),
+            world.resource::<render::RenderScaleUpscaling>().0,
+            render_api::UpscalingMode::DEFAULT,
         );
 
         assert!(world.get::<RenderScaleRequest>(entity).is_none());

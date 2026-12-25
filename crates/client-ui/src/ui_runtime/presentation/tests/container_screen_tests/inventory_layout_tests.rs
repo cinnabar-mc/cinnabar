@@ -196,6 +196,12 @@ fn creative_wide_layout_keeps_only_the_hotbar_under_the_catalog() {
         .build(&player_runtime, &runtime, 5_000, [1280, 720], dpi)
         .unwrap();
     super::super::forms::snapshot::write(&input, "container-creative_wide");
+    let mut tabs: Vec<u8> = presentation.engine_container_tabs().collect();
+    tabs.sort_unstable();
+    assert_eq!(
+        tabs,
+        [0, 1, 2, 3, ui_screens::container_actions::SEARCH_TAB]
+    );
     let frame = presentation.engine_container_frame().unwrap();
     let reached: Vec<InventoryCellHit> = frame
         .hits

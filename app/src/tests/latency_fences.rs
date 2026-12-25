@@ -1,7 +1,7 @@
 //! Reuses the committed-authority harness to check movement/probe ordering.
 
 use super::*;
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use gameplay::movement::MovementSource;
 use sim::{Aabb, CollisionQuery, CollisionWorld, MovementInput, WorldQueryError};
@@ -80,7 +80,7 @@ fn old_input_precedes_probe_reply_and_new_input_follows_it() {
     }
     {
         let mut world = app.world_mut().resource_mut::<ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream
             .submit(
                 1,
@@ -203,7 +203,7 @@ fn correction_before_fenced_probe_applies_this_frame() {
     let corrected = [0.0, 75.0, 0.0];
     {
         let mut world = app.world_mut().resource_mut::<ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream
             .submit(
                 1,
@@ -270,7 +270,7 @@ fn latency_reply_shares_the_frame_that_applies_its_predecessor() {
     }
     {
         let mut world = app.world_mut().resource_mut::<ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream
             .submit(
                 1,

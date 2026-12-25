@@ -212,6 +212,32 @@ fn idle_storage_waits_for_retirement_and_queue_completion_then_restarts_once() {
     );
 }
 
+/// A minimal replacement that cannot be allocated keeps the idle arena and fails no live terrain.
+#[test]
+fn a_failed_idle_replacement_leaves_live_terrain_valid() {
+    let (device, queue, mut arena) = memory_arena(wgpu::Features::empty());
+    let live = crate::gpu_allocation::FailureFlag::new(&device);
+    grow_quads(&mut arena, &device, &queue);
+    let large = arena.quad_buffer.id();
+    release_idle_arena(&mut arena, &device, &queue, false);
+    arena
+        .idle_completion
+        .as_ref()
+        .unwrap()
+        .store(true, Ordering::Release);
+    for site in [
+        "packed chunk indirect commands",
+        "packed chunk indirect offsets",
+    ] {
+        let _failure = crate::gpu_allocation::inject(move |label, _| label == site);
+        assert!(release_idle_arena(&mut arena, &device, &queue, false));
+        assert_eq!(arena.quad_buffer.id(), large, "{site}");
+        assert!(!live.failed(), "{site} invalidated live terrain");
+    }
+    release_idle_arena(&mut arena, &device, &queue, false);
+    assert_ne!(arena.quad_buffer.id(), large);
+}
+
 /// Reconnection invalidates an earlier idle completion signal.
 #[test]
 fn new_work_cancels_idle_release_even_after_an_old_callback_completes() {

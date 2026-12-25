@@ -4,10 +4,10 @@ use assets::{HudTextureRole, RuntimeHudCatalog, hud_source_manifest_sha256};
 use pack_compiler::compile_hud_assets;
 use sha2::{Digest, Sha256};
 
-const SOURCE_MANIFEST: &[u8] = include_bytes!("../../../../assets/hud-source-v2225.json");
+const SOURCE_MANIFEST: &[u8] = include_bytes!("../../../../assets/hud-source-v2259.json");
 
 #[test]
-fn tracked_hud_manifest_is_the_reviewed_protocol_2225_identity() {
+fn tracked_hud_manifest_matches_the_active_target() {
     let canonical = SOURCE_MANIFEST
         .split(|byte| *byte == b'\r')
         .flat_map(|part| part.iter().copied())
@@ -18,13 +18,17 @@ fn tracked_hud_manifest_is_the_reviewed_protocol_2225_identity() {
     );
     let text = std::str::from_utf8(SOURCE_MANIFEST).unwrap();
     let pinned = assets::vanilla_source();
+    let protocol = format!(
+        r#""protocol": {}"#,
+        assets::active_content_registry_protocol()
+    );
     for evidence in [
         pinned.tag.as_ref(),
         pinned.commit.as_ref(),
         pinned.archive.as_ref(),
         pinned.sha256.as_ref(),
         pinned.url.as_ref(),
-        "\"protocol\": 2225",
+        protocol.as_str(),
         "ui/scoreboards.json",
         "ui/hud_screen.json",
         "textures/ui/heart.png",
@@ -43,11 +47,7 @@ fn modified_or_custom_hud_manifest_is_rejected_before_pack_ingestion() {
 
     let error = compile_hud_assets(directory.path(), &modified).unwrap_err();
 
-    assert!(
-        error
-            .to_string()
-            .contains("reviewed protocol-2225 identity")
-    );
+    assert!(error.to_string().contains("reviewed target identity"));
     assert!(!error.to_string().contains("could not be read"));
 }
 

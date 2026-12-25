@@ -33,7 +33,7 @@ impl ActorStore {
                 let offset = death_offset(&mut seed);
                 let position = std::array::from_fn(|axis| actor.position[axis] + offset[axis]);
                 push_effect(
-                    &mut self.particle_effects,
+                    &mut self.notices.particle_effects,
                     self.latest_sequence,
                     self.dimension,
                     SpawnParticleEffectEvent {
@@ -54,7 +54,7 @@ impl ActorStore {
             let offset = death_offset(&mut seed);
             let position = std::array::from_fn(|axis| actor.position[axis] + offset[axis]);
             push_effect(
-                &mut self.particle_effects,
+                &mut self.notices.particle_effects,
                 self.latest_sequence,
                 self.dimension,
                 SpawnParticleEffectEvent {
@@ -69,7 +69,7 @@ impl ActorStore {
     }
 
     pub(crate) fn take_particle_effects(&mut self) -> Vec<crate::CommittedParticleEvent> {
-        self.particle_effects.drain(..).collect()
+        self.notices.particle_effects.drain(..).collect()
     }
 }
 
@@ -89,15 +89,26 @@ pub(super) fn push_effect(
     });
 }
 
+/// The JSON members of an RGBA `variable.color`, without the enclosing braces.
+pub(super) fn color_members(rgba: [u8; 4]) -> String {
+    let [red, green, blue, alpha] = rgba.map(|byte| f32::from(byte) / f32::from(u8::MAX));
+    format!(
+        "\"variable.color.r\":{red},\"variable.color.g\":{green},\"variable.color.b\":{blue},\"variable.color.a\":{alpha}"
+    )
+}
+
+/// Advances a visual-only seed and returns a uniform value in `0.0..1.0`.
+pub(super) fn next_unit(seed: &mut u64) -> f32 {
+    *seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut value = *seed;
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^= value >> 31;
+    (value >> 40) as f32 / (1u32 << 24) as f32
+}
+
 fn death_offset(seed: &mut u64) -> [f32; 3] {
-    let mut next = || {
-        *seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut value = *seed;
-        value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        value ^= value >> 31;
-        (value >> 40) as f32 / (1u32 << 24) as f32 - 0.5
-    };
+    let mut next = || next_unit(seed) - 0.5;
     [next() * 8.0, next() * 4.0 + 2.0, next() * 8.0]
 }
 

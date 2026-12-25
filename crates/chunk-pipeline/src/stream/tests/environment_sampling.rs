@@ -226,7 +226,7 @@ fn camera_environment_context_exposes_palette_biome_and_effective_block_radius()
         ChunkKey::new(0, 0, 0),
         DecodedBiomeColumn::decode(-4, 1, &[1, 84], &RAW_BIOMES),
     );
-    stream.chunk_radius = Some(16);
+    stream.retention.chunk_radius = Some(16);
 
     assert_eq!(stream.camera_biome_id([4.5, -63.5, 4.5]), Some(42));
     assert_eq!(stream.camera_biome_id([16.5, -63.5, 4.5]), None);

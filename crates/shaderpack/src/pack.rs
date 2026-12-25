@@ -117,7 +117,7 @@ impl ShaderPack {
     }
 
     /// Resolves `dimension.properties` under the environment's macros, as Iris does.
-    fn dimensions(&self, environment: &Environment) -> DimensionSelector {
+    pub(crate) fn dimensions(&self, environment: &Environment) -> DimensionSelector {
         let defines = environment.standard_defines().into_iter().collect();
         DimensionSelector::new(&self.source, &defines)
     }

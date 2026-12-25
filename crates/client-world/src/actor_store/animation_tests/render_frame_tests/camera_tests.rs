@@ -1,5 +1,6 @@
 //! Camera, frame-fraction and local swing inputs sampled between completed ticks.
-use std::{borrow::Cow, collections::HashMap, sync::Arc};
+use hashbrown::HashMap;
+use std::{borrow::Cow, sync::Arc};
 
 use assets::{
     CompiledMolangExpression, EntityAnimationChannel, EntityAnimationClip, EntityAnimationProperty,
@@ -956,6 +957,7 @@ fn local_swing_wrap_resamples_controller_weight_without_advancing_tick_state() {
     compiled.controller_animations = vec![assets::EntityControllerAnimation {
         target: assets::EntityControllerAnimationTarget::Clip(0),
         weight: Some(1),
+        alias: None,
     }]
     .into_boxed_slice();
     compiled.rig_geometries[0].animation_count = 0;

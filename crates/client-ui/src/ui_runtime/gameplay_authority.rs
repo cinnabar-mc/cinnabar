@@ -17,6 +17,20 @@ pub(super) const MILLIS_PER_SERVER_TICK: u64 = simulation_clock::TICK_DURATION.a
 /// approximation pending the native comparison gallery.
 const MOUNT_JUMP_CHARGE_FULL_MILLIS: u64 = 500;
 
+/// The local player's displayed values: see [`UiRuntime::local_display`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalDisplay {
+    stats: [Option<BoundedStat>; 4],
+    experience: Option<ui::HudExperience>,
+    gameplay: super::gameplay_hud::LocalValues,
+    alive: Option<bool>,
+    health_available: bool,
+    respawn_ready: bool,
+    hurt_pending: bool,
+    /// Set only while a frame draws from the tick.
+    tick_anchor: Option<(u64, u64)>,
+}
+
 impl UiRuntime {
     pub fn set_hardcore(&mut self, hardcore: bool) {
         self.session.gameplay_hud.set_hardcore(hardcore);
@@ -64,6 +78,31 @@ impl UiRuntime {
         Some(tick.saturating_add(now_millis.saturating_sub(observed) / MILLIS_PER_SERVER_TICK))
     }
 
+    /// [`Self::estimated_server_tick`] at a frame build's clock, which holds until the next tick.
+    pub fn estimated_server_tick_at(
+        &self,
+        clock: &super::presentation::frame_clock::FrameClock,
+    ) -> Option<u64> {
+        let (tick, observed) = self.session.presentation_tick_anchor?;
+        Some(tick.saturating_add(clock.steps_since(observed, MILLIS_PER_SERVER_TICK)))
+    }
+
+    /// [`Self::estimated_server_tick_at`] for drawing only the retained effects and what they
+    /// recolor: it holds until one of them next blinks or expires.
+    pub fn effects_tick_at(
+        &self,
+        clock: &super::presentation::frame_clock::FrameClock,
+    ) -> Option<u64> {
+        let (tick, observed) = self.session.presentation_tick_anchor?;
+        let steps = clock.steps_until(observed, MILLIS_PER_SERVER_TICK, |steps| {
+            let now = tick.saturating_add(steps);
+            let effects = self.gameplay_hud().effects().iter();
+            let next = effects.filter_map(|effect| effect.next_change(now)).min()?;
+            Some(next.saturating_sub(tick))
+        });
+        Some(tick.saturating_add(steps))
+    }
+
     /// Retains specified wire ticks and advances the presentation clock when they lead it.
     /// Zero timestamps leave the last nonzero ordering fence intact.
     pub(super) fn observe_presentation_tick(&mut self, tick: u64, now_millis: u64) -> u64 {
@@ -79,22 +118,25 @@ impl UiRuntime {
     }
 
     /// Drops effects that expired on the estimated session clock.
-    pub fn expire_gameplay_effects(&mut self, now_millis: u64) {
+    /// Whether any effect expired.
+    pub fn expire_gameplay_effects(&mut self, now_millis: u64) -> bool {
         let now_tick = self.estimated_server_tick(now_millis);
-        self.session.gameplay_hud.expire_effects(now_tick);
+        self.session.gameplay_hud.expire_effects(now_tick)
     }
 
     /// Observes the held state of the jump action for the mount jump-charge
     /// ramp. Holding jump while mounted starts the charge clock; releasing
     /// it, or losing the mount, resets the charge to empty.
-    pub fn set_mount_jump_held(&mut self, held: bool, now_millis: u64) {
+    /// Whether the charge clock started or reset.
+    pub fn set_mount_jump_held(&mut self, held: bool, now_millis: u64) -> bool {
         if !held || self.session.gameplay_hud.mount_unique_id().is_none() {
-            self.session.mount_jump_hold_started_millis = None;
-            return;
+            return self.session.mount_jump_hold_started_millis.take().is_some();
         }
         if self.session.mount_jump_hold_started_millis.is_none() {
             self.session.mount_jump_hold_started_millis = Some(now_millis);
+            return true;
         }
+        false
     }
 
     /// The current jump charge in `0.0..=1.0`: a linear ramp over the pinned
@@ -110,14 +152,19 @@ impl UiRuntime {
     /// Publishes the armor bar derived from the authoritative equipped armor
     /// identifiers. `None` means armor equipment is unknown, which clears the
     /// row (fail closed) rather than retaining a stale value.
-    pub fn set_derived_armor(&mut self, points: Option<u16>) {
+    /// Whether the armor stat changed.
+    pub fn set_derived_armor(&mut self, points: Option<u16>) -> bool {
         let armor = points.and_then(|points| BoundedStat::new(points.min(20), 20));
+        if self.session.hud.armor() == armor {
+            return false;
+        }
         self.session.hud.set_stats(
             self.session.hud.health(),
             self.session.hud.hunger(),
             armor,
             self.session.hud.air(),
         );
+        true
     }
 
     /// Current local actor damage state, absent when its session has no player actor.
@@ -131,7 +178,35 @@ impl UiRuntime {
     }
 
     /// Projects actor health and damage; life transitions stay in committed packet order.
-    pub fn publish_local_actor_health(&mut self, actor: Option<&client_world::ActorSnapshot>) {
+    /// Returns whether anything the heart row draws changed. The damage countdown moves on every
+    /// tick after a hit, but only its flash and the health before it draw.
+    pub fn publish_local_actor_health(
+        &mut self,
+        actor: Option<&client_world::ActorSnapshot>,
+    ) -> bool {
+        let before = self.drawn_health();
+        self.project_local_actor_health(actor);
+        before != self.drawn_health()
+    }
+
+    /// The health before the flashing damage, whether health is known, and the health.
+    fn drawn_health(&self) -> (Option<f32>, bool, Option<BoundedStat>) {
+        (
+            self.flashing_damage().map(|damage| damage.previous_health),
+            self.session.local_player_health_available,
+            self.session.hud.health(),
+        )
+    }
+
+    /// The local actor's damage while the heart row flashes it.
+    pub(super) fn flashing_damage(&self) -> Option<client_world::ActorDamageState> {
+        self.session
+            .local_actor_damage
+            .filter(|damage| damage.flash_active())
+    }
+
+    /// Writes the projection [`Self::publish_local_actor_health`] compares.
+    fn project_local_actor_health(&mut self, actor: Option<&client_world::ActorSnapshot>) {
         self.publish_local_actor_damage(actor.map(|actor| actor.status.damage));
         if let Some(health) = actor
             .and_then(|actor| actor.attributes.get("minecraft:health"))
@@ -154,7 +229,7 @@ impl UiRuntime {
     /// Refreshes the selected-item identity clock. Runs before presentation so
     /// the label timer starts when the selection or item identity changes.
     /// Bedrock's HUD tick notices slot changes even between identical items.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn observe_selected_item_identity(
         &mut self,
         player_runtime: &player_state::PlayerState,
@@ -176,47 +251,46 @@ impl UiRuntime {
         &mut self,
         identity: Option<(u8, i32, u32)>,
         now_millis: u64,
-    ) {
-        if identity != self.session.last_selected_identity {
-            self.session.last_selected_identity = identity;
-            if identity.is_some() {
-                self.session.last_selected_identity_change_millis = Some(now_millis);
-            }
+    ) -> bool {
+        if identity == self.session.last_selected_identity {
+            return false;
         }
+        self.session.last_selected_identity = identity;
+        if identity.is_some() {
+            self.session.last_selected_identity_change_millis = Some(now_millis);
+        }
+        true
     }
 
     /// Applies every queued authoritative inventory event to the inventory
     /// ledger and HUD diagnostics. Runs once per frame before presentation; the
     /// queue would otherwise grow without a consumer until the container store
     /// takes over this drain.
-    pub fn drain_pending_inventory(&mut self, player_runtime: &mut player_state::PlayerState) {
-        self.drain_inventory_prefix(player_runtime, None);
-        player_runtime.inventory.finish_drain();
-        self.sample_crafting_observation(player_runtime);
-        self.sync_anvil_name(player_runtime);
+    /// Whether the runtime or the player changed.
+    pub fn drain_pending_inventory(
+        &mut self,
+        player_runtime: &mut player_state::PlayerState,
+    ) -> bool {
+        let mut changed = self.drain_inventory_prefix(player_runtime, None);
+        changed |= player_runtime.inventory.finish_drain();
+        changed | self.sync_anvil_name(player_runtime)
     }
 
-    /// Updates inventory presentation only through the transport prefix before an item event.
+    /// Updates inventory presentation only through the transport prefix before an item event;
+    /// whether any event applied.
     pub(super) fn drain_inventory_prefix(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
         before: Option<u64>,
-    ) {
+    ) -> bool {
+        let mut applied = false;
         while let Some(sequenced) = match before {
             Some(sequence) => player_runtime.inventory.apply_next_before(sequence),
             None => player_runtime.inventory.apply_next(),
         } {
-            let event = match sequenced.event {
-                inventory::InventoryAuthorityEvent::Inventory(event) => event,
-                inventory::InventoryAuthorityEvent::Registry(registry) => {
-                    self.observe_use_on_identity(
-                        player_runtime,
-                        sequenced.session_generation,
-                        sequenced.fifo_sequence,
-                        &inventory::InventoryAuthorityEvent::Registry(registry),
-                    );
-                    continue;
-                }
+            applied = true;
+            let inventory::InventoryAuthorityEvent::Inventory(event) = sequenced.event else {
+                continue;
             };
             let ledger = player_runtime.inventory.ledger();
             self.session.inventory_open = self.session.screen.book.is_some()
@@ -227,13 +301,39 @@ impl UiRuntime {
             }
             self.observe_inventory_window(player_runtime);
             self.session.gameplay_hud.apply_inventory(&event);
-            self.observe_use_on_identity(
-                player_runtime,
-                sequenced.session_generation,
-                sequenced.fifo_sequence,
-                &inventory::InventoryAuthorityEvent::Inventory(event),
-            );
         }
+        applied
+    }
+
+    /// What applying local attributes and metadata can change that a UI frame may draw. Servers
+    /// resend both with only movement values or actor flags in them, and a caller that finds this
+    /// unchanged leaves the UI unmarked.
+    pub fn local_display(&self) -> LocalDisplay {
+        let session = &self.session;
+        LocalDisplay {
+            stats: [
+                session.hud.health(),
+                session.hud.hunger(),
+                session.hud.air(),
+                session.hud.absorption(),
+            ],
+            experience: session.hud.experience(),
+            gameplay: session.gameplay_hud.local_values(),
+            alive: session.last_known_local_player_alive,
+            health_available: session.local_player_health_available,
+            respawn_ready: session.local_player_respawn_ready,
+            hurt_pending: session.hurt_pending,
+            tick_anchor: session
+                .presentation_tick_anchor
+                .filter(|_| self.draws_by_tick()),
+        }
+    }
+
+    /// Whether a frame draws anything from the presentation tick: an effect's blink and expiry,
+    /// or hearts moving at low health. Servers lead the tick by a little on many packets.
+    fn draws_by_tick(&self) -> bool {
+        !self.session.gameplay_hud.effects().is_empty()
+            || super::presentation::hud_layout::low_hearts_move(self)
     }
 
     pub fn apply_local_attributes(
@@ -494,11 +594,28 @@ impl UiRuntime {
         self.session.session_icons = icons;
     }
 
+    /// Replaces the glyph sheets during a session. World entry waits for them only when they
+    /// replace a join's set that never became ready.
     pub fn set_session_glyphs(
         &mut self,
         glyphs: Option<Arc<super::presentation::SessionGlyphSheets>>,
     ) {
+        self.session.entry_awaits_glyphs = !self.entry_glyphs_ready();
         self.session.session_glyphs = glyphs;
+    }
+
+    /// Installs the glyph sheets a join compiled, whose widths world entry waits for.
+    pub fn set_join_glyphs(
+        &mut self,
+        glyphs: Option<Arc<super::presentation::SessionGlyphSheets>>,
+    ) {
+        self.session.entry_awaits_glyphs = true;
+        self.session.session_glyphs = glyphs;
+    }
+
+    /// Whether the world can be entered without text changing width once its glyphs decode.
+    pub fn entry_glyphs_ready(&self) -> bool {
+        !self.session.entry_awaits_glyphs || self.session_glyphs().is_ready()
     }
 
     /// The glyph sheets text draws with: the session's, or the built-in emoticon glyphs when

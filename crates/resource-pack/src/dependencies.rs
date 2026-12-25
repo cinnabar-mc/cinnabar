@@ -19,7 +19,8 @@ pub enum PackDependency {
         prefix: String,
         suffixes: Vec<String>,
     },
-    /// Names and bytes of every file under the prefix, for a subscriber that reads lazily.
+    /// Names and bytes of every file under the prefix in any case, for a subscriber that reads
+    /// lazily.
     Contents(String),
 }
 

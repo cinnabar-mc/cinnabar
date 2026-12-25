@@ -85,7 +85,7 @@ fn crashed_explicit_choice_is_remembered_until_the_setting_changes_or_succeeds()
     changed.refresh_settings(2, true).unwrap();
     assert_eq!(changed.recovery.crashed_choice(), None);
     changed.recovery.recover(&explicit(Backend::Dx12));
-    changed.recovery.succeeded(explicit(Backend::Dx12));
+    changed.recovery.succeeded(explicit(Backend::Dx12), false);
     assert_eq!(changed.recovery.crashed_choice(), None);
 }
 

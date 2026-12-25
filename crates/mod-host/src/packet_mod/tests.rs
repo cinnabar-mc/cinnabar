@@ -335,3 +335,22 @@ fn untrusted_cache_artifacts_cannot_replace_the_selected_source() {
         }
     }
 }
+
+/// A packet component past the frame component ceiling still runs here, so its ID must too.
+#[test]
+fn a_packet_component_larger_than_a_frame_component_keeps_its_declared_id() {
+    use wasm_encoder::{ComponentSection, CustomSection};
+    let mut bytes = packet_mod_component(&core_module(false, "")).unwrap();
+    for (name, data) in [
+        ("padding", vec![0; crate::MAX_COMPONENT_SOURCE_BYTES]),
+        (mod_api::MOD_ID_SECTION, b"example.relay".to_vec()),
+    ] {
+        CustomSection {
+            name: name.into(),
+            data: data.into(),
+        }
+        .append_to_component(&mut bytes);
+    }
+    let compiled = CompiledPacketMod::compile(&bytes, &grants(false)).unwrap();
+    assert_eq!(compiled.id(), Some("example.relay"));
+}

@@ -9,6 +9,11 @@ use {super::*, simulation_clock::TICK_DURATION as ACTOR_TICK_DURATION};
 type PoseValue = fn(&SpearPose) -> f32;
 const MODEL_SCALE: f32 = 40.0;
 
+/// Names of the pose variables, whether completed here or authored by the owner's script.
+pub(super) fn names() -> impl Iterator<Item = &'static str> {
+    VARIABLES.iter().map(|&(name, _)| name)
+}
+
 /// Resolved slots keep the formulas independent from a carrier's symbol ordering.
 #[derive(Debug, Default)]
 pub(super) struct Slots(Vec<(usize, PoseValue)>);
@@ -116,6 +121,11 @@ impl Slots {
     /// Whether this carrier consumes any of the completed spear pose variables.
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Whether [`Self::apply`] writes the persistent variable `slot`.
+    pub(super) fn writes(&self, slot: usize) -> bool {
+        self.0.iter().any(|&(bound, _)| bound == slot)
     }
 
     /// Publishes one sampled pose without advancing any actor or item clocks.

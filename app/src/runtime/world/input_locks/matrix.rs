@@ -207,14 +207,13 @@ fn revokes(lock: ClientInputLock, request: PendingRequest) -> bool {
     use PendingRequest::*;
     match lock {
         ClientInputLock::Camera => matches!(request, LookTail),
-        ClientInputLock::Movement => !matches!(request, LookTail),
-        ClientInputLock::LateralMovement | ClientInputLock::MoveForward => {
-            matches!(request, SprintToggle)
-        }
-        ClientInputLock::Sneak => matches!(request, SneakEdge | SneakToggle | OtherDismount),
-        ClientInputLock::Jump => matches!(request, JumpEdge | ModJump | BoatDismount),
+        ClientInputLock::Movement => matches!(request, ModJump | BoatDismount | OtherDismount),
+        ClientInputLock::Sneak => matches!(request, OtherDismount),
+        ClientInputLock::Jump => matches!(request, ModJump | BoatDismount),
         ClientInputLock::Dismount => matches!(request, BoatDismount | OtherDismount),
-        ClientInputLock::Mount
+        ClientInputLock::LateralMovement
+        | ClientInputLock::MoveForward
+        | ClientInputLock::Mount
         | ClientInputLock::MoveBackward
         | ClientInputLock::MoveLeft
         | ClientInputLock::MoveRight => false,
@@ -222,7 +221,7 @@ fn revokes(lock: ClientInputLock, request: PendingRequest) -> bool {
 }
 
 #[test]
-fn server_input_locks_revoke_every_pending_request_category() {
+fn server_input_locks_revoke_pending_requests_but_keep_buttons_and_toggles() {
     use PendingRequest::*;
     for request in [
         JumpEdge,

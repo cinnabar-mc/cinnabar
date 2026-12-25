@@ -15,13 +15,15 @@ use protocol::{
 };
 use serde_json::Value;
 
-use crate::container_actions::{InventoryCellHit, SEARCH_TAB, Widget};
+use crate::container_actions::{InventoryCellHit, SEARCH_TAB, Widget, inventory_tab_ui};
 use crate::container_source::{ContainerFrame, ContainerSource};
 use ui::IconRef;
 
 /// The controller collection filled by the recipe book. Its cells have a literal pixel size,
 /// draw at most a few pixels past it, and bind only per-index focus and collection details once.
 pub const COLLECTION: &str = "recipe_book";
+/// The toggle name of the item tabs.
+const ITEM_TAB: &str = "navigation_tab";
 /// Cells prepared with the closed inventory, covering ordinary browsing without materializing
 /// an entire large creative catalogue.
 const INITIAL_GRID_WINDOW: usize = 256;
@@ -37,14 +39,37 @@ pub(crate) fn screen_binding(virtualize: bool) -> json_ui::BindState {
     binding
 }
 
-/// Tab labels by screen-state tab; the search tab's label is provisional.
-const TAB_LABELS: [&str; 5] = [
+/// The heading used where no tab names the list.
+const ALL_ITEMS_LABEL: &str = "craftingScreen.tab.allItems";
+/// Labels of the category tabs, by screen-state tab.
+const TAB_LABELS: [&str; 4] = [
     "craftingScreen.tab.construction",
     "craftingScreen.tab.nature",
     "craftingScreen.tab.equipment",
     "craftingScreen.tab.items",
-    "craftingScreen.tab.allItems",
 ];
+
+/// The translation key of the heading over the book's list. As in vanilla, the search tab names
+/// creative's catalog as items and the survival book as recipes, and switches to its craftable
+/// key while the raw filter toggle is on, whatever the mode. Vanilla's craftable list also keeps
+/// recipes whose ingredients are only partly held, drawn disabled, so the heading names the
+/// filter rather than promising every row can be crafted.
+fn tab_label_key(tab: InventoryTab, creative: bool, filtering: bool) -> &'static str {
+    match crate::container_actions::inventory_tab_ui(tab) {
+        Some(SEARCH_TAB) => match (creative, filtering) {
+            (true, false) => ALL_ITEMS_LABEL,
+            (true, true) => "craftingScreen.tab.craftableItems",
+            (false, false) => "craftingScreen.tab.allRecipes",
+            (false, true) => "craftingScreen.tab.craftableRecipes",
+        },
+        Some(index) => TAB_LABELS
+            .get(usize::from(index))
+            .copied()
+            .unwrap_or(ALL_ITEMS_LABEL),
+        None => ALL_ITEMS_LABEL,
+    }
+}
+
 /// The filter toggle's `$toggle_name`.
 const FILTER_TOGGLE: &str = "toggle.enableFiltering";
 /// Cell backgrounds: a plain entry, a folded and an unfolded group head, and
@@ -79,16 +104,7 @@ impl BookEntry<'_> {
         match self {
             Self::Creative { item, .. } => item.stack.clone(),
             Self::Group { group, .. } => group.icon.clone().unwrap_or_default(),
-            Self::Recipe(recipe) => {
-                let output = recipe.recipe.output();
-                NetworkItemStack {
-                    network_id: output.network_id,
-                    metadata: u32::from(output.aux),
-                    count: u16::from(output.count),
-                    block_runtime_id: i32::from_ne_bytes(output.block_runtime_id.to_ne_bytes()),
-                    ..NetworkItemStack::empty()
-                }
-            }
+            Self::Recipe(recipe) => recipe.recipe.output().stack(),
             Self::Furnace(recipe) => crate::furnace_book::output_stack(recipe),
         }
     }
@@ -139,10 +155,7 @@ pub fn book_data(
     let controller = state.inventory;
     let tab = controller.options.left_tab;
     option_bindings(data, controller, creative, shown);
-    let label = crate::container_actions::inventory_tab_ui(tab)
-        .and_then(|tab| TAB_LABELS.get(usize::from(tab)))
-        .copied()
-        .unwrap_or("craftingScreen.tab.allItems");
+    let label = tab_label_key(tab, creative, controller.options.filtering);
     let label = source
         .translation(label)
         .map_or_else(|| label.to_owned(), |text| text.to_string());
@@ -338,13 +351,22 @@ pub(crate) fn book_hit(region: &HitRegion, shown: bool) -> Option<InventoryCellH
     navigation_hit(region.control_name.as_deref()?, group)
 }
 
+/// The item tab `region` opens, if it is one of the recipe book's tabs.
+pub fn item_tab(region: &HitRegion) -> Option<u8> {
+    (region.control_name.as_deref() == Some(ITEM_TAB))
+        .then(|| navigation_tab(region.group_index? as u64))
+        .flatten()
+}
+
+fn navigation_tab(group: u64) -> Option<u8> {
+    inventory_tab_ui(InventoryTab::from_index(i32::try_from(group).ok()?))
+}
+
 /// Converts a navigation radio into the client control that owns its selection.
 fn navigation_hit(control: &str, group: u64) -> Option<InventoryCellHit> {
     match control {
-        "navigation_tab" => {
-            let tab = crate::container_actions::inventory_tab_ui(InventoryTab::from_index(
-                i32::try_from(group).ok()?,
-            ))?;
+        ITEM_TAB => {
+            let tab = navigation_tab(group)?;
             Some(if tab == SEARCH_TAB {
                 InventoryCellHit::CreativeSearch
             } else {

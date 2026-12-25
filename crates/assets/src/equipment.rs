@@ -66,6 +66,9 @@ pub const MAX_EQUIPMENT_CARRIER_BYTES: usize =
 const HEADER_BYTES: usize = 20;
 const HASH_BYTES: usize = 32;
 
+/// Identifier prefix of the pack's dedicated baby armor models, completed by the piece name.
+pub const BABY_ARMOUR_GEOMETRY: &str = "geometry.humanoid.baby.armor.";
+
 /// Material capability used by stack dye presentation.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -161,6 +164,25 @@ pub enum EquipmentCategory {
     Elytra,
     /// A model worn in the separately replicated body slot.
     Body,
+}
+
+impl EquipmentCategory {
+    /// Whether a model of this category draws in a hand. Worn-only models (armor, elytra and
+    /// body equipment) leave a held item to its ordinary item rendering.
+    pub fn draws_in_hand(self) -> bool {
+        matches!(self, Self::Held | Self::ArmorAndHeld { .. } | Self::Shield)
+    }
+
+    /// The category an item draws with once its `minecraft:wearable` armor slot is applied: a
+    /// declared slot routes the model as armor worn there, except that elytra and shields keep
+    /// their specialized models and dual-use models keep their hand branch.
+    pub fn with_wearable_slot(self, wearable: Option<ArmorSlot>) -> Self {
+        match (self, wearable) {
+            (Self::Elytra | Self::Shield, _) | (_, None) => self,
+            (Self::ArmorAndHeld { .. }, Some(slot)) => Self::ArmorAndHeld { slot },
+            (_, Some(slot)) => Self::Armor { slot },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -267,6 +289,7 @@ pub struct RuntimeEquipmentCatalog {
     source_manifest_sha256: [u8; 32],
     entity_blob_sha256: [u8; 32],
     bindings: Arc<[EquipmentBinding]>,
+    items: item_index::ItemIndex,
     textures: Arc<[EquipmentTexture]>,
     texture_paths_sha256: [u8; 32],
     item_use: Arc<[ItemUseDuration]>,
@@ -276,6 +299,7 @@ pub struct RuntimeEquipmentCatalog {
 
 #[path = "equipment/decode.rs"]
 mod decode;
+mod item_index;
 mod session;
 pub(crate) use session::SessionEquipmentEncoding;
 
@@ -297,6 +321,7 @@ impl RuntimeEquipmentCatalog {
         Ok(Self {
             source_manifest_sha256: identity,
             entity_blob_sha256: identity,
+            items: item_index::ItemIndex::new(&bindings),
             bindings: Arc::from(bindings),
             texture_paths_sha256: texture_paths_sha256(&textures),
             textures: Arc::from(textures),
@@ -384,21 +409,6 @@ impl RuntimeEquipmentCatalog {
             .binary_search_by(|texture| texture.identifier.as_ref().cmp(identifier))
             .ok()
             .map(|index| &self.textures[index])
-    }
-
-    #[must_use]
-    pub fn binding(&self, identifier: &str) -> Option<&EquipmentBinding> {
-        self.bindings_for(identifier).last()
-    }
-
-    /// Returns every owner-specific definition of an item in stable definition order.
-    pub fn bindings_for(&self, identifier: &str) -> &[EquipmentBinding] {
-        let start = self
-            .bindings
-            .partition_point(|binding| binding.identifier.as_ref() < identifier);
-        let count = self.bindings[start..]
-            .partition_point(|binding| binding.identifier.as_ref() == identifier);
-        &self.bindings[start..start + count]
     }
 }
 
@@ -930,6 +940,42 @@ mod tests {
         assert!(
             encode_equipment_catalog_with_textures([1; 32], [2; 32], &sample(), &unordered)
                 .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod wearable_category_tests {
+    use super::{ArmorSlot, EquipmentCategory};
+
+    #[test]
+    fn declared_wearable_slot_routes_models_as_armor_there() {
+        let head = Some(ArmorSlot::Helmet);
+        let chest = ArmorSlot::Chestplate;
+        assert_eq!(
+            EquipmentCategory::Held.with_wearable_slot(head),
+            EquipmentCategory::Armor {
+                slot: ArmorSlot::Helmet
+            }
+        );
+        assert_eq!(
+            EquipmentCategory::Armor { slot: chest }.with_wearable_slot(head),
+            EquipmentCategory::Armor {
+                slot: ArmorSlot::Helmet
+            }
+        );
+        assert_eq!(
+            EquipmentCategory::ArmorAndHeld { slot: chest }.with_wearable_slot(head),
+            EquipmentCategory::ArmorAndHeld {
+                slot: ArmorSlot::Helmet
+            }
+        );
+        for kept in [EquipmentCategory::Elytra, EquipmentCategory::Shield] {
+            assert_eq!(kept.with_wearable_slot(head), kept);
+        }
+        assert_eq!(
+            EquipmentCategory::Held.with_wearable_slot(None),
+            EquipmentCategory::Held
         );
     }
 }

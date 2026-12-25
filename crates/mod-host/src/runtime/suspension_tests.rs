@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::interface;
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
@@ -228,6 +229,33 @@ fn world_session_and_revocation_cancel_without_an_overrun() {
         assert_eq!(instance.consecutive_frame_overruns, 0);
         assert_ne!(instance.status, InstanceStatus::Quarantined);
     }
+}
+
+/// A font or pack change never restarts a mod: its suspended callback finishes in the same guest,
+/// and the next one reads the new list.
+#[test]
+fn changed_invisible_effects_keep_a_suspended_guest() {
+    let (mut instance, _ticker, budget) = scheduled(&resumable_source(), 2_000_000);
+    instance.store.data_mut().pressed = true;
+    instance.store.data_mut().grants.player_state = true;
+    instance.set_invisible_effects(&[16]);
+    assert_eq!(
+        instance.run_frame_slice().unwrap(),
+        CallbackOutcome::Suspended
+    );
+    instance.set_invisible_effects(&[16, 23]);
+    assert!(instance.continuation.is_some());
+    assert_eq!(instance.status, InstanceStatus::Running);
+    next_frame(&mut instance, &budget);
+    finish(&mut instance, &budget).unwrap();
+    assert_eq!(instance.label(), Some("ello"));
+    let state = instance.store.data_mut();
+    assert_eq!(
+        crate::runtime::cinnabar::extension::facts::Host::read_invisible_effects(state)
+            .unwrap()
+            .unwrap(),
+        [16, 23]
+    );
 }
 
 #[test]
@@ -578,18 +606,6 @@ fn native_panel(host: &mut crate::ModHost) {
     .unwrap();
 }
 
-/// Derives interface identities from the WIT package instead of repeating its version.
-fn interface(name: &str) -> String {
-    let package = include_str!("../../../mod-api/wit/extension.wit")
-        .lines()
-        .next()
-        .unwrap()
-        .trim_start_matches("package ")
-        .trim_end_matches(';');
-    let (package, version) = package.split_once('@').unwrap();
-    format!("{package}/{name}@{version}")
-}
-
 /// Completes the current continuation through the public frame and lifecycle path.
 fn finish_host(host: &mut crate::ModHost, budget: &crate::CallbackBudget) {
     for _ in 0..256 {
@@ -600,14 +616,6 @@ fn finish_host(host: &mut crate::ModHost, budget: &crate::CallbackBudget) {
         host.frame(false).unwrap();
     }
     panic!("bounded guest did not finish through the public frame path")
-}
-
-/// Asserts the same thread-safety bounds required by the client's resource owner.
-fn resource_traits<T: Send + Sync>() {}
-
-#[test]
-fn suspended_mod_hosts_keep_the_client_resource_thread_safety_contract() {
-    resource_traits::<crate::ModHost>();
 }
 
 #[test]

@@ -38,6 +38,7 @@ mod native;
 mod pack;
 mod placement_cache;
 mod push;
+mod reach;
 mod readiness;
 mod routing;
 mod session;
@@ -114,31 +115,47 @@ pub(super) fn canonical_armor_geometry_identifier(identifier: &str) -> &str {
 /// Body bone index per armor bone; `None` where the body lacks it.
 type ArmorBoneMap = Arc<[Option<usize>]>;
 
-#[derive(Resource)]
-pub struct EquipmentRuntime {
-    shield_patterns: shield::Patterns,
-    trims: trims::Trims,
-    assets: Arc<RuntimeEntityAssets>,
-    catalog: Option<Arc<RuntimeEquipmentCatalog>>,
-    icons: Arc<RuntimeIconCatalog>,
+/// Startup sprite and texture placements, with the active and startup block items.
+struct PlacedArtwork {
     placements: Vec<Option<Placement>>,
     blocks: crate::prepared_actor_artwork::PlacedBlockItems,
     startup_blocks: crate::prepared_actor_artwork::PlacedBlockItems,
     atlas_locations: Vec<Option<ActorArtworkLocation>>,
     texture_locations: BTreeMap<Box<str>, pack::TextureArtwork>,
-    body_bones: BTreeMap<u32, Option<Arc<BodyBones>>>,
+}
+
+/// Bones of the bodies that wear equipment.
+#[derive(Default)]
+struct BodyBoneCaches {
+    /// By body geometry index or pack body key.
+    body: BTreeMap<u32, Option<Arc<BodyBones>>>,
     /// Bones of player skins' own models, by skin rig id.
-    skin_bones: BTreeMap<EntityRigId, Arc<BodyBones>>,
+    skin: BTreeMap<EntityRigId, Arc<BodyBones>>,
+}
+
+/// Worn armor models, how they map onto bodies and how far they draw.
+struct WornGeometry {
     armor_geometry: BTreeMap<Box<str>, Option<Arc<ArmorGeometry>>>,
     external_armor: external_armor::ExternalArmor,
-    armor_maps: BTreeMap<(u32, Box<str>), ArmorBoneMap>,
-    meshes: BTreeMap<MeshKey, Option<EntityRigId>>,
-    pending: Vec<ActorRigGeometry>,
+    /// By body geometry key and armor rig.
+    armor_maps: BTreeMap<(u32, EntityRigId), ArmorBoneMap>,
+    /// Drawn bones of each worn item's possible models, measured once per installed pack.
+    reaches: BTreeMap<Box<str>, reach::BoneReaches>,
+    frame_reaches: reach::FrameReaches,
+    skull_reach: f32, // Farthest any worn head draws from the head bone.
+}
+
+/// Rigs built from block-entity artwork.
+struct BlockEntityRigs {
     /// Worn head geometry and texture location per skull kind.
     skulls: BTreeMap<u8, (EntityRigId, ActorArtworkLocation)>,
     /// Held model rigs, artwork locations and texture-local glint spans.
-    held_block_entities: crate::prepared_actor_artwork::PreparedHeldBlockEntities,
-    startup_held_block_entities: crate::prepared_actor_artwork::PreparedHeldBlockEntities,
+    held: crate::prepared_actor_artwork::PreparedHeldBlockEntities,
+    startup_held: crate::prepared_actor_artwork::PreparedHeldBlockEntities,
+}
+
+/// Item use and attack facts shared with gameplay and animation.
+struct ItemFacts {
     item_use: Arc<BTreeMap<Box<str>, u32>>,
     use_overlays: Arc<BTreeMap<Box<str>, assets::equipment::CompiledItemUseOverlay>>,
     /// The startup catalog's use durations, before session items join them.
@@ -146,32 +163,70 @@ pub struct EquipmentRuntime {
     /// Compiled attack facts with the session's component overrides.
     item_attack: Arc<BTreeMap<Box<str>, protocol::ItemAttackTiming>>,
     base_item_attack: Arc<BTreeMap<Box<str>, protocol::ItemAttackTiming>>,
+}
+
+/// Allocation of startup item mesh ids.
+#[derive(Default)]
+struct MeshSlots {
+    /// Next startup item mesh index; session icons use their own range.
+    next: u32,
+    maps: Option<[EntityRigId; maps::MAP_MESH_COUNT]>,
+    /// Retired pack slots, reused only after replacement geometry is queued.
+    free: Vec<EntityRigId>,
+}
+
+/// Poses retained between frames.
+#[derive(Default)]
+struct PoseCaches {
+    memo: PoseMemo,
+    attachments: placement_cache::PlacementCache,
+    /// Storage for the controllers of the held model being drawn; empty between models.
+    held: Vec<modern::HeldDraw>,
+    /// One armor piece's previous and current poses, refilled per piece.
+    armor: [Vec<RenderBoneTransform>; 2],
+}
+
+/// Attachable and equipment rigs already built or registered.
+struct AttachableRigs {
+    attachables: BTreeMap<AttachableMeshKey, EntityRigId>,
+    /// Whether a worn geometry, by `(from_pack, geometry index)`, has texture meshes.
+    texture_meshes: BTreeMap<(bool, u32), bool>,
+    native: BTreeMap<(u16, u32), EntityRigId>,
+    /// Raster attachables' image-to-rig frame and rest pose under Java's hand, by mesh key.
+    java_rasters: BTreeMap<AttachableMeshKey, Option<JavaRasterFrame>>,
+    /// Render-controller models queued beyond the scene's binding geometries.
+    selected: std::collections::BTreeSet<EntityRigId>,
+    /// Startup equipment meshes returned to the scene for registration.
+    startup: std::collections::BTreeSet<EntityRigId>,
+    selections: pack::PlayerSelections,
+}
+
+#[derive(Resource)]
+pub struct EquipmentRuntime {
+    shield_patterns: shield::Patterns,
+    trims: trims::Trims,
+    assets: Arc<RuntimeEntityAssets>,
+    catalog: Option<Arc<RuntimeEquipmentCatalog>>,
+    icons: Arc<RuntimeIconCatalog>,
+    artwork: PlacedArtwork,
+    bones: BodyBoneCaches,
+    worn: WornGeometry,
+    meshes: BTreeMap<MeshKey, Option<EntityRigId>>,
+    pending: Vec<ActorRigGeometry>,
+    block_entities: BlockEntityRigs,
+    item_facts: ItemFacts,
     /// The session's custom item facts and icon sprites.
     session: session::SessionLayer,
-    /// Next startup item mesh index; session icons use their own range.
-    next_mesh: u32,
-    map_meshes: Option<[EntityRigId; maps::MAP_MESH_COUNT]>,
-    /// Retired pack slots, reused only after replacement geometry is queued.
-    free_meshes: Vec<EntityRigId>,
+    mesh_slots: MeshSlots,
     /// The session's server-pack attachables, consulted before `catalog`.
     pack: Option<PackEquipment>,
     /// `(identifier, reason)` pairs already logged as drawing no layer.
     logged_misses: std::collections::HashSet<(Box<str>, &'static str)>,
-    poses: PoseMemo,
-    attachment_poses: placement_cache::PlacementCache,
+    poses: PoseCaches,
     /// Reused output storage for one actor, bounded by held and worn layer counts.
     layers: Vec<EquipmentPresentation>,
     attachables: actor_animation::AttachablesRuntime,
-    attachable_meshes: BTreeMap<AttachableMeshKey, EntityRigId>,
-    /// Whether a worn geometry, by `(from_pack, geometry index)`, has texture meshes.
-    texture_mesh_geometries: BTreeMap<(bool, u32), bool>,
-    native_meshes: BTreeMap<(u16, u32), EntityRigId>,
-    /// Raster attachables' image-to-rig frame and rest pose under Java's hand, by mesh key.
-    java_rasters: BTreeMap<AttachableMeshKey, Option<JavaRasterFrame>>,
-    /// Render-controller models queued beyond the scene's binding geometries.
-    selected_geometries: std::collections::BTreeSet<EntityRigId>,
-    /// Startup equipment meshes returned to the scene for registration.
-    startup_geometries: std::collections::BTreeSet<EntityRigId>,
+    rigs: AttachableRigs,
     /// The strip frame each held dial (compass or clock) shows this frame.
     dial_frames: inventory::DialFrames,
     /// Whether server-pack held models may replace their ordinary item sprites.
@@ -184,10 +239,11 @@ impl EquipmentRuntime {
         self.show_custom_item_models = enabled;
     }
 
-    /// Releases memoized poses of layers no recent frame drew.
+    /// Forgets the last frame's reaches and releases memoized poses no recent frame drew.
     pub fn begin_frame(&mut self) {
-        self.poses.begin_frame();
-        self.attachment_poses.retain(self.poses.frame);
+        self.worn.frame_reaches.clear();
+        self.poses.memo.begin_frame();
+        self.poses.attachments.retain(self.poses.memo.frame);
     }
 
     /// Places the item atlas and attachable textures on new artwork pages. Returns the runtime,
@@ -258,6 +314,7 @@ impl EquipmentRuntime {
                 }
             }
         }
+        let skull_reach = pending.iter().map(reach::mesh_reach).fold(0.0, f32::max);
         let held_block_entities =
             held_block_entities::build(skull_atlas.as_ref(), &assets, skull_location, &mut artwork);
         pending.extend(held_block_entities.geometries.iter().cloned());
@@ -319,45 +376,55 @@ impl EquipmentRuntime {
             shield_patterns: Default::default(),
             trims: Default::default(),
             attachables: actor_animation::AttachablesRuntime::new(Arc::clone(&assets)),
-            attachable_meshes: BTreeMap::new(),
-            texture_mesh_geometries: BTreeMap::new(),
-            native_meshes: BTreeMap::new(),
-            java_rasters: BTreeMap::new(),
-            selected_geometries: Default::default(),
-            startup_geometries: geometries.iter().copied().map(equipment_rig_id).collect(),
+            rigs: AttachableRigs {
+                attachables: BTreeMap::new(),
+                texture_meshes: BTreeMap::new(),
+                native: BTreeMap::new(),
+                java_rasters: BTreeMap::new(),
+                selected: Default::default(),
+                startup: geometries.iter().copied().map(equipment_rig_id).collect(),
+                selections: Default::default(),
+            },
             dial_frames: Default::default(),
             show_custom_item_models: ui::DEFAULT_SHOW_CUSTOM_ITEM_MODELS,
-            external_armor: external_armor::ExternalArmor::new(catalog.as_deref()),
+            worn: WornGeometry {
+                armor_geometry: BTreeMap::new(),
+                external_armor: external_armor::ExternalArmor::new(catalog.as_deref()),
+                armor_maps: BTreeMap::new(),
+                reaches: BTreeMap::new(),
+                frame_reaches: Default::default(),
+                skull_reach,
+            },
             assets,
             icons,
-            placements: atlas.placements,
-            startup_blocks: blocks.clone(),
-            blocks,
-            atlas_locations: locations[..atlas_layers].to_vec(),
-            texture_locations,
-            body_bones: BTreeMap::new(),
-            skin_bones: BTreeMap::new(),
-            armor_geometry: BTreeMap::new(),
-            armor_maps: BTreeMap::new(),
+            artwork: PlacedArtwork {
+                placements: atlas.placements,
+                startup_blocks: blocks.clone(),
+                blocks,
+                atlas_locations: locations[..atlas_layers].to_vec(),
+                texture_locations,
+            },
+            bones: BodyBoneCaches::default(),
             meshes: BTreeMap::new(),
-            use_overlays,
-            base_item_use: Arc::clone(&item_use),
-            item_use,
-            base_item_attack: Arc::clone(&item_attack),
-            item_attack,
+            item_facts: ItemFacts {
+                use_overlays,
+                base_item_use: Arc::clone(&item_use),
+                item_use,
+                base_item_attack: Arc::clone(&item_attack),
+                item_attack,
+            },
             session: session::SessionLayer::default(),
-            next_mesh: 0,
-            map_meshes: None,
-            free_meshes: Vec::new(),
+            mesh_slots: MeshSlots::default(),
             catalog,
             pending,
-            skulls,
-            startup_held_block_entities: held_block_entities.clone(),
-            held_block_entities,
+            block_entities: BlockEntityRigs {
+                skulls,
+                startup_held: held_block_entities.clone(),
+                held: held_block_entities,
+            },
             pack: None,
             logged_misses: Default::default(),
-            poses: PoseMemo::default(),
-            attachment_poses: placement_cache::PlacementCache::default(),
+            poses: PoseCaches::default(),
             layers: Vec::new(),
         };
         (runtime, artwork, geometries)
@@ -367,17 +434,17 @@ impl EquipmentRuntime {
     pub fn item_use_overlays(
         &self,
     ) -> Arc<BTreeMap<Box<str>, assets::equipment::CompiledItemUseOverlay>> {
-        Arc::clone(&self.use_overlays)
+        Arc::clone(&self.item_facts.use_overlays)
     }
 
     /// Item use durations for the animation runtime's max-duration query.
     pub fn item_use_durations(&self) -> Arc<BTreeMap<Box<str>, u32>> {
-        Arc::clone(&self.item_use)
+        Arc::clone(&self.item_facts.item_use)
     }
 
     /// Item attack facts shared by action admission and actor presentation.
     pub fn item_attack_timings(&self) -> Arc<BTreeMap<Box<str>, protocol::ItemAttackTiming>> {
-        Arc::clone(&self.item_attack)
+        Arc::clone(&self.item_facts.item_attack)
     }
 
     /// Geometries generated since the last call; the actor scene must register them before the
@@ -602,7 +669,8 @@ impl EquipmentRuntime {
 
     /// Bone identities of an armor rig already selected for rendering this frame.
     pub(crate) fn armor_bone_names(&self, rig: EntityRigId) -> Option<&[Box<str>]> {
-        self.armor_geometry
+        self.worn
+            .armor_geometry
             .values()
             .chain(
                 self.pack
@@ -616,12 +684,12 @@ impl EquipmentRuntime {
 
     /// Records the bones of a skin model registered under `rig`, replacing any earlier model.
     pub fn register_skin_rig(&mut self, rig: EntityRigId, names: Vec<Box<str>>) {
-        self.armor_maps.retain(|(body, _), _| *body != rig.0);
-        self.skin_bones.insert(rig, Arc::new(body_bones(names)));
+        self.worn.armor_maps.retain(|(body, _), _| *body != rig.0);
+        self.bones.skin.insert(rig, Arc::new(body_bones(names)));
     }
 
     fn body_bones_for(&mut self, rig: EntityRigId) -> Option<(u32, Arc<BodyBones>)> {
-        if let Some(bones) = self.skin_bones.get(&rig) {
+        if let Some(bones) = self.bones.skin.get(&rig) {
             // Skin rig ids lie far above every catalog geometry index, so they key armor maps.
             return Some((rig.0, Arc::clone(bones)));
         }
@@ -633,7 +701,7 @@ impl EquipmentRuntime {
             .rig_geometries()
             .get(usize::try_from(rig.0).ok()?)?
             .geometry;
-        let entry = self.body_bones.entry(geometry).or_insert_with(|| {
+        let entry = self.bones.body.entry(geometry).or_insert_with(|| {
             Some(Arc::new(body_bones(geometry_bone_names(
                 &self.assets,
                 geometry as usize,
@@ -650,7 +718,7 @@ impl EquipmentRuntime {
         if from_pack {
             return self.pack_armor_geometry_for(identifier);
         }
-        if let Some(entry) = self.armor_geometry.get(identifier) {
+        if let Some(entry) = self.worn.armor_geometry.get(identifier) {
             return entry.clone();
         }
         let canonical = canonical_armor_geometry_identifier(identifier);
@@ -667,7 +735,9 @@ impl EquipmentRuntime {
                     )?,
                 }))
             });
-        self.armor_geometry.insert(identifier.into(), entry.clone());
+        self.worn
+            .armor_geometry
+            .insert(identifier.into(), entry.clone());
         entry
     }
 
@@ -690,13 +760,13 @@ impl EquipmentRuntime {
         &mut self,
         make: impl FnOnce(EntityRigId) -> Option<ActorRigGeometry>,
     ) -> Option<EntityRigId> {
-        let id = self.free_meshes.last().copied().or_else(|| {
-            (self.next_mesh < STARTUP_MESH_ID_CAPACITY as u32)
-                .then(|| item_mesh_rig_id(self.next_mesh))
+        let id = self.mesh_slots.free.last().copied().or_else(|| {
+            (self.mesh_slots.next < STARTUP_MESH_ID_CAPACITY as u32)
+                .then(|| item_mesh_rig_id(self.mesh_slots.next))
         })?;
         let geometry = make(id)?;
-        if self.free_meshes.pop().is_none() {
-            self.next_mesh += 1;
+        if self.mesh_slots.free.pop().is_none() {
+            self.mesh_slots.next += 1;
         }
         self.pending.push(geometry);
         Some(id)
@@ -889,6 +959,7 @@ pub(super) fn layer_presentation(
                 reset_generation: body.input.reset_generation,
             },
             world_from_actor: body.world_from_actor,
+            position_remainder: body.position_remainder,
             texture_layer: location.layer(),
             route: ActorRigRoute::Compiled,
             tint,

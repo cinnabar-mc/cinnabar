@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::packets::{PacketId, SetTime};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::packets::{PacketId, SetTime};
+use bedrock_protocol_1_26_70::wire;
 use bytes::Bytes;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixListener;
@@ -15,7 +15,7 @@ use crate::{Packet, WorldEvent};
 /// Unsupported target-version features are validated and counted in both ingress lanes.
 #[tokio::test]
 async fn unsupported_target_packets_do_not_interrupt_world_events() {
-    use bedrock_protocol_1_26_60::packets::{
+    use bedrock_protocol_1_26_70::packets::{
         ClientboundMatchmakingState, ClientboundPlayAudioContent, ClientboundStonecutterSetRecipe,
         ServerboundCursorItemDrag, ServerboundMatchmakingCancel, ServerboundRegisterAudioContent,
         ServerboundStonecutterSetRecipe, SetPassengerOfBlock,
@@ -145,7 +145,7 @@ async fn accepted_packets_release_the_observers_batch_storage() {
 /// Cache validation reports the original rejected body before returning its recovery event.
 #[tokio::test]
 async fn cache_rejections_are_tapped_before_recovery() {
-    use bedrock_protocol_1_26_60::{packets::ClientCacheMissResponse, types::MissingBlobData};
+    use bedrock_protocol_1_26_70::{packets::ClientCacheMissResponse, types::MissingBlobData};
     let hash = crate::client_blob_hash(b"expected");
     let response = Packet::new(ClientCacheMissResponse {
         missing_blobs: vec![MissingBlobData {
@@ -215,7 +215,7 @@ async fn cache_rejections_are_tapped_before_recovery() {
 /// A rejected boundary keeps its evidence even when ingress continues to an ordinary event.
 #[tokio::test]
 async fn an_unusable_transfer_is_tapped_as_skipped() {
-    use bedrock_protocol_1_26_60::packets::Transfer;
+    use bedrock_protocol_1_26_70::packets::Transfer;
     for cache in [None, Some(crate::ClientBlobCache::default())] {
         let dir = tempfile::tempdir().unwrap();
         let listener = UnixListener::bind(bridge::session_endpoint_path(dir.path())).unwrap();

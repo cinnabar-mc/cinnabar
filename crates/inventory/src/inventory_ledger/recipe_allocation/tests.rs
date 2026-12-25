@@ -2,6 +2,78 @@ use super::*;
 
 mod catalog;
 
+/// The book checks thousands of recipes per click, so an answer must match the exact allocation and
+/// cost nothing for a recipe whose ingredients are known to be missing.
+#[test]
+fn availability_matches_the_exact_allocation_and_remembers_missing_ingredients() {
+    use protocol::test_support::recipes::{
+        CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
+    };
+    let registry = protocol::vanilla_item_registry();
+    let entry = |identifier: &str| {
+        (registry.iter())
+            .find(|entry| entry.identifier.as_ref() == identifier)
+            .unwrap()
+    };
+    let stack = NetworkItemStack::empty();
+    let inputs = RecipeInputs {
+        variants: [("minecraft:stick", 1), ("minecraft:oak_planks", 5)]
+            .into_iter()
+            .map(|(identifier, total)| Variant {
+                stack: &stack,
+                entry: entry(identifier),
+                capacity: 64,
+                sources: vec![(Cell::Cursor, total as u16, 1)],
+                total,
+            })
+            .collect(),
+    };
+    let named = |name: &str| IngredientFixture::named(name, 0);
+    let recipes = [
+        vec![named("minecraft:stick")],
+        vec![named("minecraft:stick"); 2],
+        vec![named("minecraft:stick"), named("minecraft:diamond")],
+        vec![named("minecraft:diamond"); 3],
+        vec![IngredientFixture::tagged("minecraft:planks"); 4],
+        vec![IngredientFixture::named("minecraft:oak_planks", 3)],
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, ingredients)| RecipeFixture {
+        net_id: index as u32 + 1,
+        ..RecipeFixture::shapeless(
+            "test:recipe",
+            ingredients,
+            vec![OutputFixture::new(entry("minecraft:chest").network_id, 1)],
+        )
+    })
+    .collect();
+    let mut catalog = protocol::RecipeCatalog::default();
+    catalog.begin_session(1);
+    assert!(catalog.apply(1, 1, &CraftingDataFixture::clearing(recipes).update()));
+    let recipes = catalog.crafting_handles();
+    let mut held = HeldIngredients::new();
+    let answers: Vec<_> = (recipes.iter())
+        .map(|recipe| inputs.availability(recipe, &mut held))
+        .collect();
+    for (recipe, answer) in recipes.iter().zip(&answers) {
+        let allocation = inputs.allocation(&recipe.ingredient_views());
+        let craftable = allocation.plan(1, false).is_some();
+        assert_eq!(
+            *answer,
+            (craftable, craftable || inputs.holds_any(recipe)),
+            "recipe {}",
+            recipe.network_id()
+        );
+    }
+    assert_eq!(answers[0], (true, true));
+    assert_eq!(answers[1], (false, true));
+    assert_eq!(answers[3], (false, false));
+
+    let (answer, work) = test_alloc::measure(|| inputs.availability(&recipes[3], &mut held));
+    assert_eq!((answer, work.calls), (answers[3], 0));
+}
+
 /// Exhaustively checks all choices for a small fixture without capacity pruning or caching.
 fn exhaustive(
     allocation: &RecipeAllocation<'_>,

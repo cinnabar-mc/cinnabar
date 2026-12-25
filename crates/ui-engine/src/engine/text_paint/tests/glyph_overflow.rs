@@ -107,3 +107,49 @@ fn oversized_bitmap_icons_keep_label_boxes_and_text_baselines() {
         }
     }
 }
+
+/// A label past 1,024 lines measured as `[0, 0]` and drew nothing.
+#[test]
+fn labels_past_a_thousand_lines_measure_and_paint_inside_their_clip() {
+    let font = icon_font();
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
+    let text = ["0"; 1_025].join("\n");
+    let mut cache = TextLayoutCache::new(0, 0);
+    let measure = Measure {
+        layouts: &RefCell::new(&mut cache),
+        font: &font,
+        metrics,
+        px: metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32,
+        translate: &|_| None,
+    };
+    let [width, height] = measure.extent(&text);
+    assert!(width > 0.0);
+    assert!(height > 1_024.0 * f64::from(TEXT_PITCH));
+
+    let json = serde_json::json!({"namespace":"fixture", "screen":{
+        "type":"panel", "size":[300, 100], "clips_children":true, "controls":[{"body":{
+            "type":"label", "text":text, "localize":false,
+            "anchor_from":"top_left", "anchor_to":"top_left"
+        }}]
+    }})
+    .to_string();
+    let (_, nodes) = paint_fixture(&font, metrics, &json);
+    let lines = nodes.iter().find_map(|node| match node.visual() {
+        UiVisual::Text { layout, .. } => Some(layout.line_count()),
+        _ => None,
+    });
+    assert!(lines.is_some_and(|lines| lines > 1_000), "{lines:?}");
+    let mut tree = UiTree::new(nodes).unwrap();
+    tree.layout(
+        rect(0., 0., 1280., 720.).unwrap(),
+        UiScale::default(),
+        SafeArea::ZERO,
+    )
+    .unwrap();
+    let vertices = tree.build_draw_list().unwrap().vertices.len();
+    assert!(vertices > 0, "the visible lines must paint");
+    assert!(
+        vertices < 100 * 2 * 4,
+        "{vertices} vertices for ten visible lines"
+    );
+}

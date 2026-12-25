@@ -21,7 +21,7 @@ use crate::presentation::{
     actors::{ActorRigPresentation, convert_bones, convert_bones_with, lerp_degrees, wrap_degrees},
     equipment::{
         ActorEquipmentInput, EquipmentRuntime, FirstPersonArms, FirstPersonHand, WornItem,
-        java_draws_attachable, remote_input,
+        java_draws_attachable,
     },
 };
 
@@ -232,7 +232,7 @@ impl PoseScratch {
 }
 
 /// Java's body-yaw rig, pose and animated skin layers for a player at the frame, unless
-/// vanilla keeps its posture; `local` holds the client's own equipment.
+/// vanilla keeps its posture.
 pub(super) struct ThirdPerson<'a> {
     pub(super) rig: ActorRigSnapshot<'a>,
     pub(super) bones: Arc<[RenderBoneTransform]>,
@@ -246,11 +246,13 @@ pub(super) struct Posed {
     pub(super) cape: JavaCapeInput,
 }
 
+/// Poses `actor` holding the item named `main`; `local` marks the client's own player.
 pub(super) fn third_person<'a>(
     stream: &WorldStream,
     rig: &ActorRigSnapshot<'a>,
     actor: &ActorSnapshot,
-    local: Option<&ActorEquipmentInput>,
+    main: Option<&str>,
+    local: bool,
     alpha: f32,
     scratch: &mut PoseScratch,
 ) -> Option<ThirdPerson<'a>> {
@@ -269,23 +271,12 @@ pub(super) fn third_person<'a>(
         java_rig.previous_body_yaw = body_yaw;
         java_rig.body_yaw = body_yaw;
     }
-    let head_yaw = head_look(actor, alpha, local.is_some()).0;
+    let head_yaw = head_look(actor, alpha, local).0;
     if let Some(body_yaw) = mounted::body_yaw(stream, actor, head_yaw, alpha) {
         java_rig.previous_body_yaw = body_yaw;
         java_rig.body_yaw = body_yaw;
     }
-    let main = match local {
-        Some(equipment) => equipment.main.clone(),
-        None => remote_input(stream, actor.runtime_id).main,
-    }
-    .map(|item| item.identifier);
-    let pose = java::java_biped(&third_person_input(
-        &java_rig,
-        actor,
-        main.as_deref(),
-        alpha,
-        local.is_some(),
-    ));
+    let pose = java::java_biped(&third_person_input(&java_rig, actor, main, alpha, local));
     let parts = [0, 1, 2, 3, 4, 5];
     let bones = scratch.retargeted(stream, &java_rig, &pose, &parts, alpha)?;
     let skin_layers = if rig.skin_layers.is_empty() {
@@ -746,11 +737,17 @@ pub(super) fn hand_source(
         }
         None => (None, None),
     };
+    let mut items = [main_layer, off_layer];
+    let held_models = super::hand::take_held(&mut items);
     Some(HandSource {
+        models: Vec::new(),
+        held_models,
         visibility: Default::default(),
         presentation: inputs.presentation,
         body,
-        items: [main_layer, off_layer],
+        skins: Vec::new(),
+        hides_empty_hand: false,
+        items,
         maps: Default::default(),
         item_glint: inputs.artwork.item_glint.clone(),
         motion,

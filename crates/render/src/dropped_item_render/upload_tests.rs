@@ -371,6 +371,7 @@ fn hidden_item_catalog_is_prepared_before_visibility() {
         instance: render_model::DroppedItemInstance {
             model: 0,
             world_from_item: render_model::dropped_item_transform([0.0; 3], 0.0, 1.0),
+            position_remainder: [0.0; 3],
             block_level: 15,
             sky_level: 15,
             overlay_rgba8: 0,
@@ -523,6 +524,7 @@ fn cull_modes_follow_models_and_preserve_instance_order_and_mirrored_transforms(
     let make = |model, scale| render_model::DroppedItemInstance {
         model,
         world_from_item: render_model::dropped_item_transform([0.0; 3], 0.0, scale),
+        position_remainder: [0.0; 3],
         block_level: 15,
         sky_level: 15,
         overlay_rgba8: 0,
@@ -626,6 +628,7 @@ fn glinting_copies_carry_the_item_glint_scale_across_their_sprite() {
     let instance = |glint| render_model::DroppedItemInstance {
         model: 0,
         world_from_item: render_model::dropped_item_transform([0.0; 3], 0.0, 1.0),
+        position_remainder: [0.001, 0.002, -0.003],
         block_level: 0,
         sky_level: 15,
         overlay_rgba8: 0,
@@ -633,9 +636,13 @@ fn glinting_copies_carry_the_item_glint_scale_across_their_sprite() {
     };
     assert_eq!(
         glint::pack_instance(&instance(true)).glint,
-        [1.0, 0.0, 0.0, 0.0]
+        [1.0, 0.001, 0.002, -0.003],
+        "the exact position travels beside the glint flag"
     );
-    assert_eq!(glint::pack_instance(&instance(false)).glint, [0.0; 4]);
+    assert_eq!(
+        glint::pack_instance(&instance(false)).glint,
+        [0.0, 0.001, 0.002, -0.003]
+    );
 }
 
 #[test]
@@ -744,6 +751,7 @@ fn occupied_item_frames_retain_staging_and_draw_storage() {
     let instance = render_model::DroppedItemInstance {
         model: 0,
         world_from_item: render_model::dropped_item_transform([0.0; 3], 0.0, 1.0),
+        position_remainder: [0.0; 3],
         block_level: 15,
         sky_level: 15,
         overlay_rgba8: 0,

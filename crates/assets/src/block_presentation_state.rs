@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 use crate::facts::candle::CandleFlames;
 use crate::facts::{BlockProperty, BlockRenderKind, VanillaBlock, block_render_fact};
-use crate::{NetworkIdMode, RegistryRecord};
+use crate::{NetworkIdMode, RegistryRecord, registry::RegistryIdentity};
 
 /// Portal orientation, including a state whose axis is absent or unrecognized.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -121,12 +121,17 @@ pub struct BlockPresentationStates {
 impl BlockPresentationStates {
     /// Builds a fresh generation without retaining source JSON or unrelated blocks.
     pub fn from_records(records: &[RegistryRecord]) -> Self {
+        Self::index(records.iter().map(Into::into))
+    }
+
+    /// Decodes state text only for the admitted identities.
+    fn index<'a>(records: impl Iterator<Item = RegistryIdentity<'a>>) -> Self {
         let mut result = Self::default();
         for record in records {
-            if !admitted(&record.name) {
+            if !admitted(record.name) {
                 continue;
             }
-            let state = BlockPresentationState::decode(&record.name, &record.canonical_state);
+            let state = BlockPresentationState::decode(record.name, record.canonical_state);
             result.sequential.insert(record.sequential_id, state);
             result.hashed.insert(record.network_hash, state);
         }
@@ -147,12 +152,7 @@ impl BlockPresentationStates {
 pub fn pinned_block_presentation_states() -> &'static BlockPresentationStates {
     static STATES: OnceLock<BlockPresentationStates> = OnceLock::new();
     STATES.get_or_init(|| {
-        let records = crate::read_registry_for_protocol(
-            crate::pinned_block_registry_bytes(),
-            crate::active_content_registry_protocol(),
-        )
-        .expect("the pinned block registry must be valid");
-        BlockPresentationStates::from_records(&records)
+        BlockPresentationStates::index(crate::registry::pinned_block_identities().iter().copied())
     })
 }
 

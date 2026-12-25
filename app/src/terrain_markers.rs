@@ -10,7 +10,7 @@ use client_state::{ClientFrameSet, PlayerRuntime};
 use protocol::PlayerGameMode;
 use render_scene::TerrainMarkerLayers;
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 pub(crate) fn configure(app: &mut App) {
     app.init_resource::<TerrainMarkerLayers>()
@@ -24,14 +24,14 @@ fn publish(
 ) {
     let shown = world
         .as_deref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .zip(player.as_deref())
         .map_or(0, |(stream, player)| {
             let held = player
                 .selected_stack()
                 .and_then(|stack| {
                     gameplay::block_use::held_block_store_id(
-                        &client_interaction::movement::world_view::GameplayWorldView(stream),
+                        stream.authority(),
                         stack.block_runtime_id,
                     )
                 })

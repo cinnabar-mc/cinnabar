@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 /// Summarizes a layer's shading features and its definition's raster as the flags these
 /// fixtures assert: cutout, back-face culling, blending, depth writes, emissive weighting,
-/// additive factors, overlay suppression, depth comparisons, channel writes and masked
-/// multitexturing. False optional flags are omitted.
+/// additive factors, overlay suppression, depth comparisons, channel writes, colour masking
+/// and masked multitexturing. False optional flags are omitted.
 pub(super) fn summary(render: &EntityRenderData, layer: &EntityRenderLayer) -> Value {
     let (Some(state), Some(definition)) = (
         layer.material_state,
@@ -46,6 +46,10 @@ pub(super) fn summary(render: &EntityRenderData, layer: &EntityRenderLayer) -> V
             definition.depth_func == EntityMaterialCompare::Equal,
         ),
         (
+            "depth_less_equal",
+            definition.depth_func == EntityMaterialCompare::LessEqual,
+        ),
+        (
             "disable_alpha_write",
             definition.has_state(State::DisableAlphaWrite),
         ),
@@ -53,6 +57,7 @@ pub(super) fn summary(render: &EntityRenderData, layer: &EntityRenderLayer) -> V
             "disable_color_write",
             definition.has_state(State::DisableColorWrite),
         ),
+        ("color_mask", state.color_mask),
         ("masked_multitexture", state.texture_mask),
     ] {
         if enabled {
@@ -532,8 +537,31 @@ fn always_passing_depth_function_is_inherited_and_restored_by_less_equal() {
     );
     assert_eq!(
         state("fixture_marker_tested", Some(&definitions)),
-        json!({"alpha_test":false,"cull":true,"blend":false,"depth_write":true})
+        json!({"alpha_test":false,"cull":true,"blend":false,"depth_write":true,
+            "depth_less_equal":true})
     );
+}
+
+/// Only the materials whose mobs stack textures on one model draw over an equal depth.
+#[test]
+fn layers_at_an_equal_depth_draw_over_the_first_only_where_the_material_says_so() {
+    for (material, over) in [
+        ("entity", false),
+        ("entity_alphatest", false),
+        ("entity_beam_additive", false),
+        ("pig", false),
+        ("iron_golem", true),
+        ("villager_v2", true),
+        ("villager_v2_masked", true),
+        ("zombie_villager_v2", true),
+        ("zombie_villager_v2_masked", true),
+    ] {
+        assert_eq!(
+            state(material, None)["depth_less_equal"] == true,
+            over,
+            "{material}"
+        );
+    }
 }
 
 #[test]
@@ -608,8 +636,14 @@ fn generated_materials_reach_the_carrier_without_fallback() {
             ("disable_overlay", native.disable_overlay),
             ("depth_always", native.depth_always),
             ("depth_equal", native.depth_equal && !native.depth_always),
+            ("depth_less_equal", native.depth_less_equal),
             ("disable_alpha_write", native.disable_alpha_write),
             ("disable_color_write", native.disable_color_write),
+            (
+                "color_mask",
+                assets::facts::pack::rules().material(name)
+                    == Some(assets::facts::pack::MaterialKind::ColorMask),
+            ),
             ("masked_multitexture", native.masked_multitexture),
         ] {
             if enabled {
@@ -619,6 +653,13 @@ fn generated_materials_reach_the_carrier_without_fallback() {
         assert_eq!(state(name, None), expected, "{name}");
     }
     assert!(state("cushion", None).is_null());
+}
+
+#[test]
+fn cat_material_is_a_color_mask_alpha_test() {
+    let cat = state("cat", None);
+    assert_eq!(cat["alpha_test"], true);
+    assert_eq!(cat["color_mask"], true);
 }
 
 #[test]
@@ -660,7 +701,7 @@ fn depth_and_channel_write_states_inherit_and_reset_independently() {
     }
     assert_eq!(
         state("fixture_removed", Some(&definitions)),
-        json!({"alpha_test":false,"cull":true,"blend":false,"depth_write":true})
+        json!({"alpha_test":false,"cull":true,"blend":false,"depth_write":true,"depth_less_equal":true})
     );
     assert_eq!(
         state("fixture_replaced", Some(&definitions)),

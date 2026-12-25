@@ -1,16 +1,21 @@
 use super::*;
 
-/// Creates an ordinary actor with a default collision box and an isolated light store.
-fn fixture() -> WorldStream {
-    let mut stream = WorldStream::new(WorldBootstrap {
-        dimension: 0,
+/// A stream in `dimension` with no actors or light.
+fn empty_stream(dimension: i32) -> WorldStream {
+    WorldStream::new(WorldBootstrap {
+        dimension,
         local_player_runtime_id: 1,
         local_player_unique_id: 1,
         player_position: [0.0; 3],
         world_spawn_position: [0; 3],
         air_network_id: 0,
         block_network_ids_are_hashes: false,
-    });
+    })
+}
+
+/// Creates an ordinary actor with a default collision box and an isolated light store.
+fn fixture() -> WorldStream {
+    let mut stream = empty_stream(0);
     stream
         .submit(
             1,
@@ -129,4 +134,44 @@ fn a_lead_takes_its_leashed_actors_light_rather_than_the_attachment_point() {
         ..lead
     };
     assert_eq!(stream.rope_light(&line), (15, 15));
+}
+
+/// Torches never brighten the ambient light, and the deep band adds almost none.
+#[test]
+fn ambient_brightness_follows_sky_light_and_depth() {
+    let mut stream = empty_stream(0);
+    for (section, block, sky) in [(-4, 14, 0), (-1, 14, 0), (0, 14, 0), (1, 0, 5), (2, 0, 15)] {
+        stream.lighting.store.insert_resident(
+            SubChunkKey::new(0, 0, section, 0),
+            SubChunkLight::uniform(block, sky, 1).unwrap(),
+        );
+    }
+    for (y, brightness) in [
+        (-60.5, 0.035),
+        (-9.5, 0.035),
+        (-9.0, 0.35),
+        (4.5, 0.35),
+        (20.5, 0.85),
+        (40.5, 1.0),
+    ] {
+        let actual = stream.ambient_brightness_at([4.5, y, 4.5]).unwrap();
+        assert!((actual - brightness).abs() < 1e-6, "y {y}: {actual}");
+    }
+    assert_eq!(stream.ambient_brightness_at([4.5, 100.0, 4.5]), None);
+}
+
+#[test]
+fn nether_and_end_have_no_ambient_brightness() {
+    for dimension in [1, 2] {
+        let mut stream = empty_stream(dimension);
+        stream.lighting.store.insert_resident(
+            SubChunkKey::new(dimension, 0, 4, 0),
+            SubChunkLight::uniform(15, 15, 1).unwrap(),
+        );
+        assert_eq!(
+            stream.ambient_brightness_at([4.5, 70.0, 4.5]),
+            Some(0.0),
+            "dimension {dimension}"
+        );
+    }
 }

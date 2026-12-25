@@ -68,7 +68,7 @@ fn assert_pumpkin_cube_fronts(front_count: usize) {
     for record in pumpkins {
         let visual = BlockVisualId(record.sequential_id);
         let held = blocks
-            .carried_cube_tiles(root.path(), visual)
+            .carried_cube_tiles(root.path(), visual, None)
             .unwrap()
             .unwrap();
         let gui = blocks.gui_cube_tiles(root.path(), visual).unwrap().unwrap();

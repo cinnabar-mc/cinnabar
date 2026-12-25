@@ -1,8 +1,9 @@
 //! Worker-owned content interning and unchanged nearest-neighbour cape sampling.
+use hashbrown::HashMap;
 use render_api::{CapeImage, SkinRgba8};
 use render_model::{MAX_RENDERED_PLAYERS, STANDARD_SKIN_BYTES, STANDARD_SKIN_SIDE};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     hash::{BuildHasher, Hash, Hasher},
     sync::Arc,
 };
@@ -142,7 +143,7 @@ mod tests {
         };
         let mut changed = first.clone();
         changed.source.rgba8 = Arc::from([5, 6, 7, 8]);
-        let entries = HashMap::from([(first.clone(), 1), (changed.clone(), 2)]);
+        let entries: HashMap<_, _> = HashMap::from([(first.clone(), 1), (changed.clone(), 2)]);
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[&first], 1);
         assert_eq!(entries[&changed], 2);

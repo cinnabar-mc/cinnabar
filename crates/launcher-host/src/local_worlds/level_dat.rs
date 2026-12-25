@@ -4,9 +4,10 @@ use super::{
     world::{WorldError, failed},
     write_private,
 };
+use bridge::GameMode;
 use launcher::local_worlds::{
     options::{Control, Storage, WorldOption as O},
-    world::World,
+    world::{Difficulty, World},
 };
 use std::{
     fs,
@@ -61,6 +62,32 @@ pub(super) fn configure(world: &World, dir: &Path, fresh: bool) -> Result<(), Wo
 
 /// Produces a complete level-data file while preserving unowned tags and the file version.
 fn configured(world: &World, bytes: &[u8], fresh: bool) -> Option<Vec<u8>> {
+    let (version, fields) = configured_fields(world, bytes, fresh)?;
+    encode(version, fields)
+}
+
+/// Level data for a copy of `world` that leaves this launcher. It also records the game mode and
+/// difficulty, which BDS otherwise takes from its server properties.
+pub(super) fn exported(world: &World, bytes: &[u8], fresh: bool) -> Option<Vec<u8>> {
+    let (version, mut fields) = configured_fields(world, bytes, fresh)?;
+    let game_type: i32 = match world.game_mode {
+        GameMode::Survival => 0,
+        GameMode::Creative => 1,
+        GameMode::Adventure => 2,
+    };
+    let difficulty: i32 = match world.difficulty {
+        Difficulty::Peaceful => 0,
+        Difficulty::Easy => 1,
+        Difficulty::Normal => 2,
+        Difficulty::Hard => 3,
+    };
+    put(&mut fields, "GameType", 3, &game_type.to_le_bytes());
+    put(&mut fields, "Difficulty", 3, &difficulty.to_le_bytes());
+    encode(version, fields)
+}
+
+/// The file version and root fields of `bytes` with `world`'s name and options applied.
+fn configured_fields(world: &World, bytes: &[u8], fresh: bool) -> Option<([u8; 4], Fields)> {
     let version: [u8; 4] = bytes.get(..4)?.try_into().ok()?;
     let size = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) as usize;
     let body = bytes.get(8..)?;
@@ -123,6 +150,11 @@ fn configured(world: &World, bytes: &[u8], fresh: bool) -> Option<Vec<u8>> {
             .saturating_add(6_000);
         put(&mut fields, "Time", 4, &noon.to_le_bytes());
     }
+    Some((version, fields))
+}
+
+/// Writes root fields back as a complete level-data file.
+fn encode(version: [u8; 4], fields: Fields) -> Option<Vec<u8>> {
     let mut body = vec![10, 0, 0];
     for (_, tag) in fields {
         body.extend(tag);

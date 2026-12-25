@@ -1,5 +1,4 @@
 //! Spawner contents use the actor evaluator, artwork pages and draw publication.
-use crate::runtime::world::ClientWorld;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::{Mat4, Projection, Query, Res, ResMut, Resource, Transform, Vec3, With};
 use client_presentation::{
@@ -14,6 +13,7 @@ use client_presentation::{
 use client_world::DisplayActorStore;
 use render_model::spawner::{SpawnerDisplayClock, spawner_actor_transform};
 use render_model::{ActorArtworkPages, ActorCullView, matrix_rows};
+use session_world::ClientWorld;
 use std::sync::{Arc, Weak};
 use world::{BlockEntityKey, BlockEntityNbt, Chunk, ChunkKey, SUB_CHUNK_SIDE};
 
@@ -308,7 +308,7 @@ pub(crate) fn prepare_spawner_actors(
     mut publisher: ResMut<SpawnerDisplayPublisher>,
     camera: Query<(&Transform, &Projection), With<FlyCamera>>,
 ) {
-    let (Some(stream), Some(assets)) = (world.stream.as_ref(), world.entity_assets.as_ref()) else {
+    let (Some(stream), Some(assets)) = (world.stream(), world.entity_assets.as_ref()) else {
         publisher.0 = None;
         return;
     };
@@ -331,14 +331,14 @@ pub(crate) fn prepare_spawner_actors(
         ));
     }
     let pool = publisher.0.as_mut().unwrap();
-    let pack_changed = match (&pool.pack, &world.pack_entities) {
+    let pack_changed = match (&pool.pack, &world.connection.pack_entities) {
         (None, None) => false,
         (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
         _ => true,
     };
     if pack_changed {
         pool.actors
-            .set_pack(world.pack_entities.as_ref().map(|pack| {
+            .set_pack(world.connection.pack_entities.as_ref().map(|pack| {
                 (
                     Arc::clone(&pack.assets),
                     pack.bindings
@@ -347,7 +347,7 @@ pub(crate) fn prepare_spawner_actors(
                         .collect(),
                 )
             }));
-        pool.pack = world.pack_entities.clone();
+        pool.pack = world.connection.pack_entities.clone();
         for column in pool.columns.values_mut() {
             for request in &mut column.displays {
                 request.rigless = false;
@@ -380,6 +380,18 @@ pub(crate) fn prepare_spawner_actors(
         Some(listing) if listing.settled.as_ref() == Some(&inputs) => listing,
         _ => list_spawners(pool, stream.collision_store(), session.1, inputs),
     };
+    // With no spawner listed and no display alive, the rest of the pass only advances the
+    // display store and ages the pose caches; every other step acts on empty lists. Debug and
+    // test builds run the whole pass and check that it published nothing.
+    let idle = listing.requests.is_empty() && pool.actors.is_empty() && pool.spins.is_empty();
+    #[cfg(not(any(test, debug_assertions)))]
+    if idle {
+        pool.listing = Some(listing);
+        pool.actors.advance(step.ticks);
+        pool.poses.begin_frame();
+        pool.layers.begin_frame();
+        return;
+    }
     let mut scratch = std::mem::take(&mut pool.scratch);
     let view = camera
         .single()
@@ -421,7 +433,7 @@ pub(crate) fn prepare_spawner_actors(
             .extend(authority.present_remote_players().filter_map(|actor| {
                 actor
                     .interpolated_position(step.partial_tick)
-                    .map(Vec3::from_array)
+                    .map(|feet| Vec3::from_array(feet.into_inner()))
             }));
         if local.is_some_and(|actor| authority.camera_aim_assist_eligible(actor) == Some(true)) {
             scratch.players.push(feet);
@@ -473,13 +485,17 @@ pub(crate) fn prepare_spawner_actors(
         .retain(|position| scratch.positions.binary_search(&position).is_ok());
     pool.actors.advance(step.ticks);
     let artwork = state.actor_artwork(&artwork.0);
-    pending.extend_entities(display_batch(
-        pool,
-        stream,
-        artwork,
-        step.partial_tick,
-        &scratch.displays,
-    ));
+    let batch = display_batch(pool, stream, artwork, step.partial_tick, &scratch.displays);
+    #[cfg(any(test, debug_assertions))]
+    assert!(
+        !idle
+            || (batch.submissions.is_empty()
+                && batch.skin_layers.is_empty()
+                && pool.actors.is_empty()
+                && pool.spins.is_empty()),
+        "an idle spawner pass must publish and keep nothing"
+    );
+    pending.extend_entities(batch);
     pool.scratch = scratch;
 }
 
