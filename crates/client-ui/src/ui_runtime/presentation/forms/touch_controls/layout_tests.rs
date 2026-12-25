@@ -331,7 +331,7 @@ fn held_utility_choice_paints_pressed_feedback() {
     p.enable_touch_controls(true);
     p.toggle_touch_utilities();
     for held in [false, true, false] {
-        let contacts = if held {
+        p.set_touch_contacts(if held {
             vec![TouchContact {
                 contact_id: 1,
                 activity_sequence: 0,
@@ -341,8 +341,7 @@ fn held_utility_choice_paints_pressed_feedback() {
             }]
         } else {
             vec![]
-        };
-        p.set_touch_feedback(&contacts, (false, false));
+        });
         let mut nodes = Vec::new();
         p.append_touch_controls(
             &runtime,
@@ -467,14 +466,15 @@ fn toggled_touch_buttons_look_held_after_the_finger_lifts() {
             position: [0.5; 2],
             delta: [0.; 2],
         };
-        p.set_touch_feedback(&[finger], (false, false));
+        p.set_touch_contacts(vec![finger]);
         let held = paint_touch(&mut p, &runtime, size);
         assert_ne!(held, idle);
         let toggles = (button == touch::SPRINT, button == touch::SNEAK);
-        assert!(p.set_touch_feedback(&[], toggles));
+        assert!(p.set_touch_toggles(toggles));
+        p.set_touch_contacts(Vec::new());
         assert_eq!(paint_touch(&mut p, &runtime, size), held);
-        assert!(!p.set_touch_feedback(&[], toggles));
-        assert!(p.set_touch_feedback(&[], (false, false)));
+        assert!(!p.set_touch_toggles(toggles));
+        assert!(p.set_touch_toggles((false, false)));
         assert_eq!(paint_touch(&mut p, &runtime, size), idle);
     }
 }

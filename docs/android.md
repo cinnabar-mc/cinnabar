@@ -144,7 +144,8 @@ server streaming, shader packs and performance still need their own acceptance r
 
 Under **Settings > Touch**, enable **Tap to toggle sprint** or **Tap to toggle crouch**
 to keep that button pressed until you tap it again. Both default to hold. Crouch stays
-hold-only while flying.
+hold-only while flying. If **Always Sprint** is on, you can still sprint automatically
+with the sprint button off.
 
 The stick moves, dragging elsewhere turns, and separate fingers hold jump, sneak, sprint,
 attack and use; use also opens a held book. The top-right buttons open pause and the inventory,

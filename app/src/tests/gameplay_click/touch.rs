@@ -253,8 +253,14 @@ fn touch_movement_buttons_toggle_once_per_tap() {
                 } else {
                     app.update();
                 }
-                let flags =
-                    movement_tick(&mut world, app.world().resource::<SemanticInputSnapshot>());
+                let mut input = app.world().resource::<SemanticInputSnapshot>().clone();
+                if event.is_none() {
+                    // A mod steering after lift isn't a physical device change.
+                    semantic_input::finalized::MovementOverlay::default()
+                        .remap(&mut input, Some(([Some(0.25), None], [false; 3])));
+                }
+                let flags = movement_tick(&mut world, &input);
+                assert_ne!(flags.bits() & PlayerInputFlags::PERSIST_SNEAK.bits(), 0);
                 let sneak = on && button == touch::SNEAK;
                 let sprint = on && button == touch::SPRINT;
                 let physics = world.resource::<LocalPhysicsController>();
@@ -272,7 +278,20 @@ fn touch_movement_buttons_toggle_once_per_tap() {
                     (sprint, sneak)
                 );
             }
-            // Also exercise the mobile router that keeps touch selected while idle.
+            if on {
+                app.world_mut()
+                    .resource_mut::<crate::semantic_controls::SemanticInputRuntime>()
+                    .release_all(semantic_input::ReleaseReason::UiFocusTaken);
+                app.update();
+                let input = app.world().resource::<SemanticInputSnapshot>();
+                assert!(input.snapshot().unwrap().authority_released);
+                movement_tick(&mut world, input);
+                assert_eq!(
+                    world.resource::<LocomotionState>().latched_buttons(),
+                    (button == touch::SPRINT, button == touch::SNEAK)
+                );
+            }
+            // Also exercise Android's explicit touch preference.
             if !on {
                 app.insert_resource(client_state::EffectiveGameplayInputMode(
                     semantic_input::InputMode::Touch,

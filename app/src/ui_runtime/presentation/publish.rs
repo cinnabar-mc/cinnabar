@@ -76,6 +76,7 @@ pub(crate) struct PublishExtras<'w, 's> {
     item_use: Res<'w, client_interaction::item_use::ItemUseRuntime>,
     melee: Res<'w, client_interaction::melee::MeleeRuntime>,
     movement: Res<'w, client_interaction::movement::MovementTicker>,
+    locomotion: Option<Res<'w, client_interaction::movement::LocomotionState>>,
     physics: Res<'w, client_interaction::movement::LocalPhysicsController>,
     publication: Option<ResMut<'w, client_runtime::publication::PublicationController>>,
     upload_budget: Option<ResMut<'w, render_scene::ChunkUploadBudget>>,
@@ -140,6 +141,7 @@ pub(crate) fn prepare_ui_runtime(
         item_use,
         melee,
         movement,
+        locomotion,
         physics,
         publication,
         upload_budget,
@@ -259,6 +261,14 @@ pub(crate) fn prepare_ui_runtime(
     client_shell::ui_resources::update(&mut runtime, |runtime| {
         runtime.expire_gameplay_effects(now_millis)
     });
+    if presentation.touch_controls_enabled() {
+        let toggles = locomotion
+            .as_deref()
+            .map_or((false, false), |state| state.latched_buttons());
+        client_shell::ui_resources::update(&mut presentation, |presentation| {
+            presentation.set_touch_toggles(toggles)
+        });
+    }
     let stream = client_world.stream();
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.set_preview_cosmetics(&menu_skin.cosmetics)

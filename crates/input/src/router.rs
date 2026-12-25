@@ -386,7 +386,31 @@ impl SemanticInputRouter {
         }
     }
 
+    /// Test physical input before movement overrides can replace the player's axes or buttons.
+    fn non_touch_devices_idle(&self, frame: &DeviceFrame) -> bool {
+        frame.keyboard_mouse.as_ref().is_none_or(|keyboard| {
+            keyboard.keys.is_empty()
+                && keyboard.mouse_buttons.is_empty()
+                && keyboard.mouse_motion == [0.0; 2]
+                && keyboard.key_edges == Default::default()
+                && keyboard.mouse_edges == Default::default()
+        }) && frame
+            .desktop_events
+            .as_ref()
+            .is_none_or(|events| events.events().is_empty() && !events.overflowed())
+            && evaluate_controller_state(frame.controllers.iter(), &self.settings).is_neutral()
+    }
+
     fn selected_input_mode(&self, frame: &DeviceFrame) -> (InputMode, u64) {
+        // Touch has no idle sample. A connected but neutral device must not take over
+        // when the last finger lifts, even across a UI focus change.
+        if self.input_mode == InputMode::Touch
+            && self.preferred_input_mode != Some(InputMode::KeyboardMouse)
+            && frame.touches.is_empty()
+            && self.non_touch_devices_idle(frame)
+        {
+            return (InputMode::Touch, self.input_activity_sequence);
+        }
         let keyboard = frame
             .keyboard_mouse
             .as_ref()

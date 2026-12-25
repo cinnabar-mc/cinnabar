@@ -274,7 +274,7 @@ pub(crate) fn drive_gameplay_touch_targets(
         state.clear();
         world_touches.forget();
         client_shell::ui_resources::update(&mut presentation, |presentation| {
-            presentation.set_touch_feedback(&[], (false, false))
+            presentation.set_touch_contacts(Vec::new())
                 | presentation.cancel_hud_touch()
                 | presentation.close_touch_utilities()
         });
@@ -374,7 +374,7 @@ pub(crate) fn drive_gameplay_touch_targets(
             }
             state.clear();
             world_touches.forget();
-            presentation.set_touch_feedback(&[], (false, false));
+            presentation.set_touch_contacts(Vec::new());
             presentation.cancel_hud_touch();
             return;
         }
@@ -412,12 +412,9 @@ pub(crate) fn drive_gameplay_touch_targets(
     } else {
         world_touches.forget();
     }
-    let toggles = locomotion
-        .as_deref()
-        .map_or((false, false), |state| state.latched_buttons());
     // Fingers that rest keep the presentation unchanged, so publication may repeat the last frame.
     client_shell::ui_resources::update(&mut presentation, |presentation| {
-        presentation.set_touch_feedback(&held, toggles)
+        presentation.set_touch_contacts(held.clone())
     });
     // The knob draws the finger's own offset; only the routed sample carries its movement.
     let viewport = [window.physical_width(), window.physical_height()].map(|side| side as f32);

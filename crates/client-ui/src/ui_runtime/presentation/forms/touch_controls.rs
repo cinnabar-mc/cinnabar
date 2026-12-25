@@ -193,20 +193,21 @@ impl UiPresentationRuntime {
         state.enabled && state.mode.interacts_by_touch()
     }
 
-    /// Whether the held contacts or the sprint and sneak toggles changed the overlay.
-    pub fn set_touch_feedback(
-        &mut self,
-        contacts: &[TouchContact],
-        (sprint, sneak): (bool, bool),
-    ) -> bool {
-        let state = &mut self.screens.touch;
-        if state.contacts == contacts
-            && state.sprint_toggled == sprint
-            && state.sneak_toggled == sneak
-        {
+    /// Replaces the held contacts. Whether any was added, lifted or moved.
+    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) -> bool {
+        if self.screens.touch.contacts == contacts {
             return false;
         }
-        contacts.clone_into(&mut state.contacts);
+        self.screens.touch.contacts = contacts;
+        true
+    }
+
+    /// Updates the pressed artwork after movement resolves this frame's toggles.
+    pub fn set_touch_toggles(&mut self, (sprint, sneak): (bool, bool)) -> bool {
+        let state = &mut self.screens.touch;
+        if state.sprint_toggled == sprint && state.sneak_toggled == sneak {
+            return false;
+        }
         state.sprint_toggled = sprint;
         state.sneak_toggled = sneak;
         true
@@ -390,7 +391,7 @@ impl UiPresentationRuntime {
             };
             data.set_global(
                 format!("#touch_{name}_pressed"),
-                Scalar::Bool(held || toggled),
+                Scalar::Bool(held || (toggled && state.editor.is_none())),
             );
         }
         for (slot, button) in state.mod_buttons.iter().enumerate() {

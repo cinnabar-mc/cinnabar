@@ -76,7 +76,8 @@ resolution, so a heavy pack is GPU-bound on a phone; its lower quality profiles 
 
 Under **Settings > Touch**, enable **Tap to toggle sprint** or **Tap to toggle crouch**
 to keep that button pressed until you tap it again. Both default to hold. Crouch stays
-hold-only while flying.
+hold-only while flying. If **Always Sprint** is on, you can still sprint automatically
+with the sprint button off.
 
 The same on-screen touch controls as on Android: the stick moves, dragging elsewhere turns,
 and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu fields and chat

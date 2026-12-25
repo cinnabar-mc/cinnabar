@@ -186,3 +186,58 @@ fn gamepad_cannot_be_selected_as_manual_preference() {
     assert!(!router.set_preferred_input_mode(Some(InputMode::GamePad)));
     assert_eq!(router.preferred_input_mode(), Some(InputMode::Touch));
 }
+
+#[test]
+fn lifting_the_last_finger_keeps_touch_until_physical_input() {
+    for gamepad in [false, true] {
+        let mut router = SemanticInputRouter::default();
+        let mut devices = DeviceFrame::default();
+        if gamepad {
+            devices.controllers.push(ControllerFrame {
+                activity_sequence: 1,
+                ..Default::default()
+            });
+        } else {
+            devices.keyboard_mouse = Some(KeyboardMouseFrame {
+                activity_sequence: 1,
+                ..Default::default()
+            });
+        }
+        router.route(devices.clone()).unwrap();
+        router.finalize().unwrap();
+        router
+            .route(DeviceFrame {
+                touches: vec![semantic_input::TouchContact {
+                    contact_id: 1,
+                    activity_sequence: 2,
+                    position: [0.5; 2],
+                    delta: [0.0; 2],
+                    hit_id: Some(semantic_input::touch::SNEAK),
+                }],
+                ..devices.clone()
+            })
+            .unwrap();
+        assert_eq!(router.finalize().unwrap().input_mode, InputMode::Touch);
+
+        for context in [
+            InputContext::Gameplay,
+            InputContext::UiFocused,
+            InputContext::Gameplay,
+        ] {
+            router.set_context(context);
+            router.route(devices.clone()).unwrap();
+            assert_eq!(router.finalize().unwrap().input_mode, InputMode::Touch);
+        }
+        let expected = if let Some(keyboard) = devices.keyboard_mouse.as_mut() {
+            keyboard.activity_sequence = 3;
+            keyboard.mouse_motion = [1.0, 0.0];
+            InputMode::KeyboardMouse
+        } else {
+            devices.controllers[0].activity_sequence = 3;
+            devices.controllers[0].buttons.push(0);
+            InputMode::GamePad
+        };
+        router.route(devices).unwrap();
+        assert_eq!(router.finalize().unwrap().input_mode, expected);
+    }
+}

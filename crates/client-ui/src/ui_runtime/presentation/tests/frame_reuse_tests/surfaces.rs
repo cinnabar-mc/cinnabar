@@ -119,9 +119,9 @@ fn touch_controls_build_only_when_a_contact_changes() {
         ("a moved stick", vec![stick(0.5)]),
         ("a lifted finger", Vec::new()),
     ] {
-        harness.present(|presentation| presentation.set_touch_feedback(&contacts, (false, false)));
+        harness.present(|presentation| presentation.set_touch_contacts(contacts.clone()));
         harness.assert_builds(what);
-        harness.present(|presentation| presentation.set_touch_feedback(&contacts, (false, false)));
+        harness.present(|presentation| presentation.set_touch_contacts(contacts.clone()));
         harness.assert_idles(what);
     }
 }
