@@ -382,7 +382,6 @@ impl WorldStream {
             unknown_block_entities,
         ] = self.block_entity_visuals.counts();
         WorldStreamStats {
-            audio_nondefault_camera_observed: self.authority.audio_nondefault_camera_observed(),
             received_radius_chunks: self.retention.chunk_radius,
             publisher_radius_chunks: self.publisher.radius_chunks,
             resident_sub_chunks: self.residency.resident.len(),

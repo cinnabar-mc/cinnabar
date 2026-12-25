@@ -155,7 +155,6 @@ impl WorldAuthority {
                 });
             }
             WorldEvent::Camera(event) => {
-                self.audio_nondefault_camera_observed = true;
                 let sequence = sequence.expect("sequenced camera events commit through submit");
                 self.push_committed_camera(CommittedCameraEvent { sequence, event });
             }

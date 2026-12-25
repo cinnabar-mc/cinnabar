@@ -33,7 +33,6 @@ mod melee;
 #[cfg(not(target_arch = "wasm32"))]
 mod modding;
 pub mod movement;
-mod named_audio;
 mod ordered_interactions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod startup_feedback;
@@ -53,7 +52,6 @@ pub mod semantic_controls;
 mod server_experiences;
 #[cfg(not(target_arch = "wasm32"))]
 mod session;
-pub mod session_audio;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod session_cleanup_tests;

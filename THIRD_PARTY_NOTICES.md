@@ -154,32 +154,6 @@ the OreUI face bundles. Portions of this software are copyright © 2024 The Free
 (www.freetype.org). All rights reserved. FreeType is used under the FreeType License (FTL);
 see https://freetype.org/license.html.
 
-## Optional outline-font fixtures
-
-The licenses below belong to the dormant `outline-font-assets` path and its explicit
-compatibility fixtures.
-
-- Source: https://github.com/IdreesInc/Monocraft
-- Commit: `e498bf70aeb25b4bdcff1e44d878fb2cb4f7c2a9`
-- License: OFL-1.1
-- Copyright: Copyright (c) 2022, Idrees Hassan
-- Upstream license SHA-256:
-  `f69c147003e052dbc9d96c40a9f73647e72766cfda95a597b94ed827fe25acb1`
-- Full license: `assets/licenses/Monocraft-OFL-1.1.txt`
-
-## Noto Sans CJK SC Regular
-
-- Source: https://github.com/notofonts/noto-cjk
-- Commit: `f8d157532fbfaeda587e826d4cd5b21a49186f7c`
-- Copyright: © 2014-2021 Adobe (http://www.adobe.com/).
-- License: OFL-1.1
-- Exact upstream license SHA-256:
-  `6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2`
-- Full license: `assets/licenses/NotoSansCJK-OFL-1.1.txt`
-- The optional outline-font carrier includes both source fonts' full licenses
-  and copyright notices when that path is used. Source fonts remain
-  unmodified in the local cache; upstream family names identify attribution.
-
 ## PMMP BedrockData
 
 - Source: https://github.com/pmmp/BedrockData

@@ -184,7 +184,6 @@ pub struct WorldAuthority {
     block_events: block_events::BlockEvents,
     map_images: map_data::MapImages,
     pending_sign_edit: Option<SignEditRequest>,
-    audio_nondefault_camera_observed: bool,
     blocks: BlockIdentities,
     runtime_assets: Arc<RuntimeAssets>,
     decode_diagnostics: Arc<crate::ingestion::DecodeDiagnostics>,
@@ -267,7 +266,6 @@ impl WorldAuthority {
             block_events: block_events::BlockEvents::default(),
             map_images: map_data::MapImages::default(),
             pending_sign_edit: None,
-            audio_nondefault_camera_observed: false,
             blocks: BlockIdentities {
                 network_id_mode,
                 air_block_id,
