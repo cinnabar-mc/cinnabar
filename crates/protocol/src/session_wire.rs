@@ -148,6 +148,14 @@ pub struct SessionIdentity {
     pub uuid: String,
 }
 
+impl SessionIdentity {
+    /// The UUID the server lists this player under, or `None` when the core reported none.
+    pub fn player_uuid(&self) -> Option<[u8; 16]> {
+        let uuid = uuid::Uuid::parse_str(&self.uuid).ok()?;
+        (!uuid.is_nil()).then(|| uuid.into_bytes())
+    }
+}
+
 /// One selected pack, read from the cache or received in [`CoreMessage::PackData`] frames.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

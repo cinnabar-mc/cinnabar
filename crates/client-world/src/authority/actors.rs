@@ -263,6 +263,10 @@ impl WorldAuthority {
     pub fn set_actor_world_time(&mut self, ticks: Option<i64>) {
         self.actors.set_world_time(ticks);
     }
+    /// Sets the login UUID the server lists the local player under; call before its player list.
+    pub fn set_local_player_uuid(&mut self, uuid: Option<[u8; 16]>) {
+        self.actors.set_local_uuid(uuid);
+    }
     /// Feeds this frame's client-authored local-player pose into the shared actor rig. Call
     /// before [`Self::advance_actor_interpolation_ticks`] and [`Self::actor_rigs`] so the
     /// third-person body and first-person hand read a driven rig instead of a static fallback.

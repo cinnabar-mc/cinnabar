@@ -448,8 +448,8 @@ closes_when = "All three match native."
 id = "actors-server-skins"
 kind = "unverified"
 gate = "P4.3-RIGS"
-paths = ["crates/client-world/src/actor_store/skin_update.rs", "crates/actor-animation/src/skin_preparation.rs"]
-summary = "Server-modified skins, including standard 64-pixel ones, and received skin transparency lack in-game qualification."
+paths = ["crates/client-world/src/actor_store/player_appearance.rs", "crates/client-world/src/actor_store/skin_update.rs", "crates/actor-animation/src/skin_preparation.rs"]
+summary = "Server-modified skins, including standard 64-pixel ones and those a server gives the local player, and received skin transparency lack in-game qualification."
 closes_when = "Matched in-game captures pass."
 
 [[gap]]
