@@ -368,10 +368,13 @@ pub(crate) fn record(
         return;
     }
     let constant = state.pack.host.constant_stream.clone();
-    let Some((mut render, _)) = open_kind(encoder, state, kind, write_alt, depth) else {
+    let pack = Arc::clone(&state.pack);
+    let Some((mut render, index)) = open_kind(encoder, state, kind, write_alt, depth) else {
         return;
     };
     render.set_vertex_buffer(CONSTANT_VERTEX_BUFFER, constant.slice(..));
+    let geometry = &pack.draws[index];
+    let mut strict = false;
     let actors = &state.actors;
     let parity = state.targets.parity;
     let Some(slots) = actors.slots.get(&kind) else {
@@ -388,6 +391,10 @@ pub(crate) fn record(
         }) else {
             continue;
         };
+        if draw.strict_depth != strict {
+            strict = draw.strict_depth;
+            render.set_pipeline(geometry.layer_pipeline(strict));
+        }
         for (index, group) in slot.groups[parity].iter().enumerate() {
             if let Some(group) = group {
                 render.set_bind_group(index as u32, group, &[]);
@@ -459,7 +466,7 @@ fn record_emulated(
                         base_vertex: 0,
                         instance: 0,
                     },
-                    Some(&slot.groups[state.targets.parity]),
+                    Some((&slot.groups[state.targets.parity], draw.strict_depth)),
                 );
             }
         }

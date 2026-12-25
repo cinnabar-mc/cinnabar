@@ -389,7 +389,6 @@ fn a_requested_sample_count_compiles_before_the_camera_switches_to_it() {
         .request(Some(render_scene::SampleCountRequest {
             samples: Msaa::Sample4,
             hdr: false,
-            enhanced: false,
         }));
     test_time::eventually("requested sample count compiles", || {
         app.update();
@@ -398,7 +397,6 @@ fn a_requested_sample_count_compiles_before_the_camera_switches_to_it() {
             .is_ready(render_scene::SampleCountRequest {
                 samples: Msaa::Sample4,
                 hdr: false,
-                enhanced: false,
             })
     });
     let prepared = created(&app);

@@ -162,6 +162,25 @@ fn local_and_remote_player_rotations_sample_the_same_partial_tick() {
     }
 }
 
+/// A menu portrait faces forward while the world pose keeps looking aside.
+#[test]
+fn portraits_face_forward_without_disturbing_the_world_pose() {
+    let (mut store, mut actors) = fixture(180.0, 0.0);
+    let actor = actors.get_mut(&1).unwrap();
+    actor.yaw = 90.0;
+    actor.head_yaw = 100.0;
+    actor.pitch = 40.0;
+    store.advance_tick(&actors, None, None, true, true, |_| Default::default());
+    let authored = authored_state(&store);
+    let world = store.get(1).unwrap().current.to_vec();
+    assert_angles(world[0].translation_scale, [66.25, 40.0, 33.75]);
+    let portrait = store.portrait_pose(&actors[&1]).unwrap();
+    assert_angles(portrait.pose[0].translation_scale, [0.0; 3]);
+    assert!(!portrait.render.is_empty());
+    assert_eq!(store.get(1).unwrap().current, world);
+    assert_eq!(authored_state(&store), authored);
+}
+
 #[test]
 fn head_yaw_crosses_180_along_the_short_arc() {
     for (from, to, direction) in [(179.0, -179.0, 1.0), (-179.0, 179.0, -1.0)] {

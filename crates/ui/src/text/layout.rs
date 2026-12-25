@@ -47,13 +47,22 @@ pub(super) fn build_layout(
         first_line_origin_64: 0,
         ellipsized: false,
     };
+    let label = request.wrap.chop != WordChop::Glyph;
+    // A label's last break ends its last line without starting another, unless a caret goes there
+    // or a formatting code follows it.
+    let ends_label = |index: usize| {
+        label
+            && !request.wrap.caret_line
+            && index == characters.len()
+            && sources.last() == Some(&request.text.len())
+    };
     let mut space: Option<WrapPoint> = None;
     let mut index = 0usize;
     while let Some(&(codepoint, style)) = characters.get(index) {
         let source = index;
         index += 1;
         if codepoint == '\n' {
-            if !lines.break_line()? {
+            if ends_label(index) || !lines.break_line()? {
                 break;
             }
             space = None;
@@ -65,7 +74,22 @@ pub(super) fn build_layout(
         let glyph = lines.glyph(codepoint, style)?;
         let mut candidate = lines.candidate(&glyph)?;
         if lines.glyphs.len() > lines.line_start && lines.overflows(&candidate)? {
-            if let Some(point) = space.take().filter(|point| point.glyphs > lines.line_start) {
+            let point = space.take().filter(|point| point.glyphs > lines.line_start);
+            if label && codepoint == ' ' {
+                // The space goes with the line it overflows, as do a space it doubles and a newline
+                // right behind it in the source, with no formatting code between them.
+                if let Some(point) = point.filter(|point| point.resume == source) {
+                    lines.truncate(point.glyphs);
+                }
+                let newline = characters.get(index).is_some_and(|next| next.0 == '\n')
+                    && sources[index] == sources[source] + 1;
+                index += usize::from(newline);
+                if ends_label(index) || !lines.break_line()? {
+                    break;
+                }
+                continue;
+            }
+            if let Some(point) = point {
                 // Drop the space and the partial word; the word restarts the next line.
                 lines.truncate(point.glyphs);
                 index = point.resume;
@@ -74,11 +98,8 @@ pub(super) fn build_layout(
                 }
                 continue;
             }
-            if request.wrap.chop != WordChop::Glyph {
-                // A space that overflows ends the line and is consumed.
-                if codepoint != ' ' {
-                    index = lines.chop(source)?;
-                }
+            if label {
+                index = lines.chop(source)?;
                 if !lines.break_line()? {
                     break;
                 }

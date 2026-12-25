@@ -3,7 +3,10 @@
 use crate::gpu_snapshot::Gpu;
 use crate::shader_source;
 use bevy::math::{Mat4, Vec3};
-use render_model::{EntityShadow, EntityShadowParams, SHADOW_VOLUME_VERTICES, shadow_volume_mesh};
+use render_model::{
+    EntityShadow, EntityShadowParams, SHADOW_VOLUME_TOP_Y, SHADOW_VOLUME_VERTICES,
+    shadow_volume_mesh,
+};
 use wgpu::util::DeviceExt;
 
 const SIDE: u32 = 64;
@@ -34,14 +37,21 @@ struct Scene {
 
 /// Looks straight down at the floor from ten blocks above the origin, with -Z up the screen.
 fn scene() -> Scene {
+    scene_from(Vec3::ZERO)
+}
+
+/// As [`scene`], with the eye `remainder` beside its 32-bit position. As in the renderer, only the
+/// projection knows of it.
+fn scene_from(remainder: Vec3) -> Scene {
     let eye = Vec3::new(0.0, FLOOR_Y + 10.0, 0.0);
     let world_from_view =
         glam::camera::rh::view::look_to_mat4(eye, Vec3::NEG_Y, Vec3::NEG_Z).inverse();
-    let clip_from_view = glam::camera::rh::proj::directx::perspective_infinite_reverse(
-        60f32.to_radians(),
-        1.0,
-        0.05,
-    );
+    let clip_from_view =
+        glam::camera::rh::proj::directx::perspective_infinite_reverse(
+            60f32.to_radians(),
+            1.0,
+            0.05,
+        ) * Mat4::from_translation(-world_from_view.inverse().transform_vector3(remainder));
     Scene {
         clip_from_world: clip_from_view * world_from_view.inverse(),
         view_from_clip: clip_from_view.inverse(),
@@ -114,9 +124,8 @@ fn fixture() -> Option<(Gpu, Vec<u32>)> {
 }
 
 /// Draws the floor and shadow union into compatible views of the same colour samples.
-fn render(gpu: &Gpu, casters: &[EntityShadow], samples: u32) -> Vec<u8> {
+fn render(gpu: &Gpu, scene: &Scene, casters: &[EntityShadow], samples: u32) -> Vec<u8> {
     let device = &gpu.device;
-    let scene = scene();
     let size = wgpu::Extent3d {
         width: SIDE,
         height: SIDE,
@@ -304,7 +313,7 @@ fn render(gpu: &Gpu, casters: &[EntityShadow], samples: u32) -> Vec<u8> {
         cache: None,
     });
     let view = init(
-        bytemuck::cast_slice(&view_words(&scene)),
+        bytemuck::cast_slice(&view_words(scene)),
         wgpu::BufferUsages::UNIFORM,
     );
     let mut instances = casters.to_vec();
@@ -481,6 +490,7 @@ fn shadows_darken_the_floor_once_inside_each_footprint() {
     for samples in samples {
         let pixels = render(
             &gpu,
+            &scene(),
             &[
                 caster(0.0, FLOOR_Y, 1.0),
                 // Overlaps the first: the shared floor still darkens once.
@@ -538,7 +548,7 @@ fn a_camera_inside_a_volume_does_not_shade_the_floor() {
         radius: 4.0,
     };
     for samples in samples {
-        let pixels = render(&gpu, &[around_camera], samples);
+        let pixels = render(&gpu, &scene(), &[around_camera], samples);
         assert!(
             (i32::from(at(&pixels, 0.0, 0.0)) - i32::from(FLOOR_BYTE)).abs() <= 1,
             "{samples}x MSAA camera inside volume: {}",
@@ -548,11 +558,40 @@ fn a_camera_inside_a_volume_does_not_shade_the_floor() {
             feet: [0.0, FLOOR_Y, 0.0],
             radius: 1.0,
         };
-        let pixels = render(&gpu, &[around_camera, ordinary], samples);
+        let pixels = render(&gpu, &scene(), &[around_camera, ordinary], samples);
         let shaded = (f32::from(FLOOR_BYTE) * 0.7).round() as i32;
         assert!(
             (i32::from(at(&pixels, 0.0, 0.0)) - shaded).abs() <= 1,
             "{samples}x MSAA another caster still shades the floor"
         );
+    }
+}
+
+/// The eye the picture is drawn from decides whether the camera is inside a volume. Judged by its
+/// 32-bit position, a shadow far from the origin would blink as the camera crosses the edge.
+#[test]
+fn the_exact_eye_decides_whether_the_camera_is_inside_a_volume() {
+    let Some((gpu, samples)) = fixture() else {
+        return;
+    };
+    let shaded = (f32::from(FLOOR_BYTE) * 0.7).round() as i32;
+    let radius = 4.0;
+    // Heights of the 32-bit and the exact eye above the top of a volume that reaches the floor.
+    for (rounded, exact, expected) in [(-0.01, 0.01, shaded), (0.01, -0.01, i32::from(FLOOR_BYTE))]
+    {
+        let scene = scene_from(Vec3::Y * (exact - rounded));
+        let top = scene.eye.y - rounded;
+        let caster = EntityShadow {
+            feet: [0.0, top - SHADOW_VOLUME_TOP_Y * radius, 0.0],
+            radius,
+        };
+        for &samples in &samples {
+            let pixels = render(&gpu, &scene, &[caster], samples);
+            let floor = i32::from(at(&pixels, 0.0, 0.0));
+            assert!(
+                (floor - expected).abs() <= 1,
+                "{samples}x MSAA, exact eye {exact} above the volume: {floor}"
+            );
+        }
     }
 }

@@ -133,26 +133,23 @@ impl LocalPhysicsController {
             input.jumping = physical_jump_held || self.jump.jump_pulse_pending;
             // A Normal-mode MovePlayer ease steps before travel; rendering eases from the
             // position this tick started at.
-            let movement_lerp = self.easing.movement_lerp;
-            let eased_rotation = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
-            if let Some([yaw, pitch]) = eased_rotation.or(rotation_changed.then_some(rotation)) {
-                input.yaw_degrees = f64::from(yaw);
-                input.pitch_degrees = f64::from(pitch);
-                context.pitch = pitch;
-                context.head_yaw = crate::movement::wire_head_yaw(yaw);
-                let (yaw_sin, yaw_cos) = yaw.to_radians().sin_cos();
-                let (pitch_sin, pitch_cos) = pitch.to_radians().sin_cos();
-                context.camera_orientation =
-                    [-yaw_sin * pitch_cos, -pitch_sin, yaw_cos * pitch_cos];
+            let mut movement_lerp = self.easing.movement_lerp;
+            let mut eased_rotation = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
+            if rotation_changed {
+                turn(&mut input, &mut context, rotation);
+            }
+            let unturned = (input.yaw_degrees, input.pitch_degrees, context);
+            if let Some(eased) = eased_rotation {
+                turn(&mut input, &mut context, eased);
             }
             let previous_height = self.easing.network_height;
-            let lerp_entry = movement_lerp.map(|lerp| {
+            let mut lerp_entry = movement_lerp.map(|lerp| {
                 let entry = (state.position, state.velocity);
                 self.easing.movement_lerp = lerp.step(state, &mut self.easing.network_height);
                 entry
             });
             let grounded_before_tick = state.on_ground;
-            let jump_repeated = !input.immobile
+            let mut jump_repeated = !input.immobile
                 && input.jumping
                 && grounded_before_tick
                 && state.jump_delay == 0
@@ -175,6 +172,8 @@ impl LocalPhysicsController {
             let mut before_flight_action = None;
             let mut mode_error = None;
             let previous_modes = self.modes;
+            let previous_speed = movement_speed;
+            let mut live_input = None;
             input.pose_speed_factor = Some(
                 self.modes
                     .pose_speed_factor(sneak_request, self.last_environment.in_water),
@@ -255,17 +254,17 @@ impl LocalPhysicsController {
                 self.vehicle.reset();
                 None
             };
-            let before = riding::before_seat(state.position, seated, self.vehicle.continued());
+            let mut before = riding::before_seat(state.position, seated, self.vehicle.continued());
             // The liquid probe uses the prior tick's pose-adjusted eye anchor.
             // Retain the height with this input so correction replay samples
             // the same material cell instead of the rendered interpolation.
             input.liquid_attach_height = Some(f64::from(self.view.eye_offset.height(1.0)));
-            let entry_velocity = [
+            let mut entry_velocity = [
                 state.velocity.x as f32,
                 state.velocity.y as f32,
                 state.velocity.z as f32,
             ];
-            let predicted = match mode_error {
+            let mut predicted = match mode_error {
                 Some(error) => Err(sim::PredictionError::Simulation(SimulationError::World(
                     error,
                 ))),
@@ -276,6 +275,58 @@ impl LocalPhysicsController {
                     world,
                 ),
             };
+            let held = self
+                .held_controls
+                .as_ref()
+                .filter(|held| {
+                    terrain_wait::is_missing_terrain(&predicted)
+                        && seated.is_none()
+                        && ![input.mode, held.input.mode].contains(&sim::MovementMode::Riding)
+                })
+                .cloned();
+            if let Some(held) = &held {
+                // The held tick still completes, and reports what it waits for.
+                if let Err(sim::PredictionError::Simulation(error)) = &predicted {
+                    frame.blocked_tick_index = Some(tick_index);
+                    frame.blocked = Some(error.clone());
+                }
+                if let Some(previous) = before_flight_action.take() {
+                    state.keep_fall_distance(&previous);
+                }
+                if let Some((position, velocity)) = lerp_entry.take() {
+                    state.set_position(position);
+                    state.velocity = velocity;
+                    before = position;
+                    entry_velocity = [velocity.x as f32, velocity.y as f32, velocity.z as f32];
+                    self.easing.movement_lerp = movement_lerp.take();
+                    self.easing.network_height = previous_height;
+                }
+                eased_rotation = None;
+                (input.yaw_degrees, input.pitch_degrees, context) = unturned;
+                self.modes = previous_modes;
+                movement_speed = previous_speed;
+                // A respawn or reanchor changes only one of the tracker and the held controls.
+                // Replays read the tracker, so it takes the sprint this tick reports.
+                self.modes
+                    .restore_controls(held.input.sprinting, self.modes.sneaking());
+                movement_speed.set_sprinting(held.input.sprinting);
+                start_sprinting = false;
+                refused_sprint = false;
+                flight_request = None;
+                forced_sneak = held.sample.processed.forced_sneak;
+                jump_repeated = false;
+                self.jump.jump_edge_pending = false;
+                self.jump.jump_pulse_pending = false;
+                let mut held_input = held.tick_input(&input);
+                predicted = self.retained.history.predict_with_controls(
+                    state,
+                    held_input,
+                    &self.simulator,
+                    world,
+                );
+                std::mem::swap(&mut input, &mut held_input);
+                live_input = Some(held_input);
+            }
             match predicted {
                 Ok(output) => {
                     self.easing.network_height = self
@@ -287,9 +338,13 @@ impl LocalPhysicsController {
                         rotation_changed = true;
                         self.easing.eased_rotation = Some(eased);
                     }
-                    self.skip_travel_pending = false;
+                    // Only a tick with terrain uses up a teleport's skipped travel.
+                    self.skip_travel_pending &= held.is_some();
                     let result = output.tick_result;
-                    self.last_environment = result.environment;
+                    // A tick without terrain measures nothing, so the last known fluid stands.
+                    if held.is_none() {
+                        self.last_environment = result.environment;
+                    }
                     let launched = input.riptide.is_some()
                         && input.mode != sim::MovementMode::Riding
                         && !input.spectator;
@@ -339,7 +394,7 @@ impl LocalPhysicsController {
                         network_height: self.easing.network_height,
                         input,
                         modes: self.modes,
-                        environment: result.environment,
+                        environment: self.last_environment,
                         climber,
                     };
                     controller.finish_eye(&mut self.view.eye_offset, state);
@@ -426,6 +481,18 @@ impl LocalPhysicsController {
                     if let (Some(seated), Some(sample)) = (seated, frame.samples.last_mut()) {
                         sample.movement = seated.delta;
                     }
+                    let sample = frame
+                        .samples
+                        .last_mut()
+                        .expect("completed tick appended a movement sample");
+                    if let Some((held, live)) = held.as_ref().zip(live_input) {
+                        held.restore(sample, live.yaw_degrees as f32);
+                    } else {
+                        self.held_controls = Some(terrain_wait::HeldControls {
+                            input,
+                            sample: sample.clone(),
+                        });
+                    }
                     while self.retained.sample_history.len() >= retained_ticks {
                         self.retained.sample_history.pop_front();
                     }
@@ -456,6 +523,7 @@ impl LocalPhysicsController {
                     self.input_edges = Default::default();
                     self.jump.jump_pulse_held = self.jump.jump_pulse_pending;
                     self.jump.jump_pulse_pending = false;
+                    input = live_input.unwrap_or(input);
                     input.jump_pressed = false;
                 }
                 Err(error) => {
@@ -517,4 +585,15 @@ impl LocalPhysicsController {
             .saturating_add(frame.dropped_ticks);
         frame
     }
+}
+
+/// Points a tick's body, head and camera along an eased `[yaw, pitch]`.
+fn turn(input: &mut MovementInput, context: &mut PhysicsSampleContext, [yaw, pitch]: [f32; 2]) {
+    input.yaw_degrees = f64::from(yaw);
+    input.pitch_degrees = f64::from(pitch);
+    context.pitch = pitch;
+    context.head_yaw = crate::movement::wire_head_yaw(yaw);
+    let (yaw_sin, yaw_cos) = yaw.to_radians().sin_cos();
+    let (pitch_sin, pitch_cos) = pitch.to_radians().sin_cos();
+    context.camera_orientation = [-yaw_sin * pitch_cos, -pitch_sin, yaw_cos * pitch_cos];
 }

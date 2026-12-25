@@ -27,11 +27,7 @@ fn screens() -> Vec<(&'static str, Screen)> {
             "unpacking",
             Screen::Preparing {
                 step: 1,
-                total: assets::carriers::CARRIERS
-                    .iter()
-                    .filter(|carrier| carrier.installed)
-                    .count()
-                    + 1,
+                total: assets::carriers::CARRIERS.len() + 1,
                 label: crate::prepare::UNPACK_LABEL.into(),
             },
         ),

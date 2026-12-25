@@ -233,7 +233,6 @@ fn live_hud_texture_and_definition_swap_reverts_without_session_change() {
     let pack = super::ServerUiPack {
         item_glint: None,
         blank_effect_icons: Default::default(),
-        splashes: Arc::default(),
         screen_settings: None,
         builtin_screen_catalog: None,
         ui_layers: vec![vec![

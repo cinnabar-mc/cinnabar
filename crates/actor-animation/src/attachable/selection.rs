@@ -146,6 +146,7 @@ impl AttachablesRuntime {
             life_tick: rig.animation_variables.life_tick(),
             finished: (false, false),
             state_time: 0.0,
+            rest_pivots: None,
             bones: &[],
             bone_names: &[],
             camera_read: None,
@@ -183,7 +184,6 @@ impl AttachablesRuntime {
             actor_left: *operations_left,
             world_left: operations_left,
             work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-            transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
             used: 0,
             stack: OperandStack(std::mem::take(&mut self.selection_stack)),
             static_draw: None,
@@ -230,7 +230,8 @@ impl AttachablesRuntime {
         rig.animation_variables
             .copy_to(&self.assets, &self.layout, &mut self.selection_variables);
         rig.animation_variables.sample_spear_to(
-            &self.layout.engine.spear,
+            &self.assets,
+            &self.layout,
             &mut self.selection_variables,
             owner,
             &tick_input,
@@ -248,7 +249,7 @@ impl AttachablesRuntime {
             &tick_input,
         );
         PreparedOwner {
-            input: tick::evaluation_input(tick_input, &context),
+            input: tick_input.evaluated_in(&context),
             context,
             frame_alpha,
         }

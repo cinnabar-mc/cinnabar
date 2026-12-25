@@ -60,7 +60,7 @@ func reportHostedWorld(t *testing.T, local *localworld.Local, world localworld.W
 	t.Helper()
 	if _, err := local.SetLocal(localworld.Status{
 		State: localworld.StateRunning, World: &world,
-		Target: &localworld.ConnectionTarget{Address: "127.0.0.1:" + port, Transport: localworld.TransportRakNet},
+		Target: &localworld.ConnectionTarget{Address: "127.0.0.1:" + port, Transport: localworld.TransportNetherNetHTTP},
 	}); err != nil {
 		t.Fatal(err)
 	}

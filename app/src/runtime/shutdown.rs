@@ -1,12 +1,8 @@
 #[cfg(feature = "acceptance")]
-use crate::runtime::movement_evidence::{MovementEvidenceEmitter, MovementEvidenceIdentitySource};
-#[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 
-#[cfg(feature = "acceptance")]
-use bevy::ecs::system::SystemParam;
 use bevy::{
     prelude::{App, AppExit, Last, Local, MessageReader, MessageWriter, Res, ResMut, Resource},
     window::WindowCloseRequested,
@@ -21,7 +17,7 @@ use client_runtime::shutdown::{ShutdownWatchdog, begin_bounded_shutdown};
 #[cfg(feature = "acceptance")]
 use diagnostics::metrics::TransparentSortMetricsSnapshot;
 #[cfg(feature = "acceptance")]
-use {client_interaction::movement::MovementTicker, session_world::visibility::AppMetrics};
+use session_world::visibility::AppMetrics;
 
 /// The first fatal error behind an error exit, readable after `App::run` consumes the world.
 #[derive(Resource, Clone, Default)]
@@ -61,22 +57,26 @@ impl TerminalCause {
     }
 }
 
-/// Captures the first session failure before an error exit consumes the app world.
+/// Captures the first session failure before an error exit consumes the app world, and logs it:
+/// `App::run` never returns on iOS, and the shutdown watchdog can end any platform before it does.
 fn capture_terminal_cause(
     mut exits: MessageReader<AppExit>,
     fatal_error: Option<Res<FatalError>>,
     cause: Res<TerminalCause>,
+    mut logged: Local<bool>,
 ) {
     if !exits.read().any(AppExit::is_error) {
         return;
     }
-    let Some(error) = fatal_error
+    if let Some(error) = fatal_error
         .and_then(|fatal_error| fatal_error.0.clone())
         .filter(|error| !error.is_empty())
-    else {
-        return;
-    };
-    cause.record(error);
+    {
+        cause.record(error);
+    }
+    if !std::mem::replace(&mut *logged, true) {
+        bevy::log::error!("{}", cause.exit_message());
+    }
 }
 
 /// Ends the app after a terminal GPU error so the crash window names its cause and offers
@@ -140,53 +140,21 @@ pub(crate) fn exit_on_fatal_runtime_error(
     exit.write(exit_status);
 }
 
-#[cfg(feature = "acceptance")]
-#[derive(SystemParam)]
-pub(crate) struct MovementTerminalEvidence<'w> {
-    movement: Res<'w, MovementTicker>,
-    identity_source: Option<Res<'w, MovementEvidenceIdentitySource>>,
-    evidence: ResMut<'w, MovementEvidenceEmitter>,
-}
-
-/// Converts terminal observations into the ordinary network stop and app-exit commands.
+/// Converts a finished timed run into the ordinary network stop and app-exit commands.
 #[cfg(feature = "acceptance")]
 pub(crate) fn finish_acceptance_run(
-    #[cfg(feature = "acceptance")] mut acceptance: ResMut<AcceptanceRun>,
+    mut acceptance: ResMut<AcceptanceRun>,
     fatal_error: Res<FatalError>,
     mut metrics: ResMut<AppMetrics>,
     transparent_sort: Res<TransparentSortMetrics>,
-    terminal_evidence: MovementTerminalEvidence,
     mut network: ResMut<NetworkHandle<PackApplication>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let MovementTerminalEvidence {
-        movement,
-        identity_source,
-        mut evidence,
-    } = terminal_evidence;
-    let terminal = || {
-        let identity = identity_source
-            .as_deref()
-            .and_then(|source| source.for_session(movement.session_generation()).ok());
-        acceptance::finish::TerminalMovementObservation {
-            identity,
-            source: match movement.source() {
-                gameplay::movement::MovementSource::Physics => "Physics",
-                gameplay::movement::MovementSource::FreeCamera => "FreeCamera",
-            },
-            physics_packet_count: movement.sent_physics_packet_count(),
-            free_camera_packet_count: movement.sent_free_camera_packet_count(),
-            pending_count: movement.pending_count(),
-            outbox_reconciliation: movement.outbox_reconciliation().as_str(),
-        }
-    };
     if let Some(status) = acceptance::finish::finish_acceptance_run(
         &mut acceptance,
         fatal_error.0.as_deref(),
         &mut metrics.0,
         TransparentSortMetricsSnapshot::from(transparent_sort.snapshot()),
-        terminal,
-        &mut evidence,
     ) {
         network.shutdown();
         exit.write(status);
@@ -217,6 +185,33 @@ mod tests {
         assert!(app.run().is_error());
         assert!(app.world().get_resource::<FatalError>().is_none());
         assert!(terminal.exit_message().contains(cause));
+    }
+
+    /// iOS keeps updating the app after an error exit, so the log must name the cause by itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn error_exit_logs_its_cause_once_while_the_app_keeps_updating() {
+        let cause = "World startup failed: required item facts carrier is invalid";
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let subscriber = bevy::log::tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(log.as_file().try_clone().unwrap())
+            .finish();
+        let mut app = failing_app(cause, AppExit::error());
+        TerminalCause::install(&mut app);
+        // The subscriber only sees events from this thread.
+        app.edit_schedule(Last, |schedule| {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        });
+        bevy::log::tracing::subscriber::with_default(subscriber, || {
+            bevy::log::tracing::callsite::rebuild_interest_cache();
+            for _ in 0..3 {
+                app.update();
+            }
+        });
+        let logged = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(logged.matches(cause).count(), 1, "{logged}");
     }
 
     /// A later failure during teardown must not replace the one that ended the app.

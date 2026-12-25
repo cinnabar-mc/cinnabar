@@ -334,8 +334,7 @@ pub(crate) fn install_graph(world: &mut World) {
                     .in_set(MaskLabel)
                     .after(Core3dSystems::PostProcess)
                     .before(crate::mod_render::ModPassLabel)
-                    .before(crate::ui_render::UiOverlayLabel)
-                    .before(crate::ui_render::overlay::UiOverlayPostLabel),
+                    .before(crate::ui_render::UiOverlayLabel),
             );
         })
         .is_ok()
@@ -559,7 +558,6 @@ pub(crate) fn prepare(
                 let actor = ActorPipelineKey {
                     msaa: *msaa,
                     hdr: false,
-                    enhanced: false,
                     material: span.material,
                     raster: span.raster,
                 };

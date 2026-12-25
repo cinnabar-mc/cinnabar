@@ -130,6 +130,7 @@ fn warm_commit_restores_history_and_preserves_elapsed_distinctions() {
                 next_reset_generation: &mut generation,
                 stats: &mut stats,
                 starved: None,
+                clip_effects: Vec::new(),
             };
             let mut world = MAX_MOLANG_OPS_PER_WORLD_TICK;
             let failed = run_with(
@@ -169,6 +170,7 @@ fn previous_catalog_tick_becomes_the_first_visible_previous_pose() {
             next_reset_generation: &mut generation,
             stats: &mut stats,
             starved: None,
+            clip_effects: Vec::new(),
         };
         let mut world = MAX_MOLANG_OPS_PER_WORLD_TICK;
         run_with(
@@ -252,6 +254,7 @@ fn admission_is_frozen_and_non_candidates_are_untouched() {
             next_reset_generation: &mut generation,
             stats: &mut stats,
             starved: None,
+            clip_effects: Vec::new(),
         };
         let mut world = MAX_MOLANG_OPS_PER_WORLD_TICK;
         let mut dispatched = 0;
@@ -307,6 +310,7 @@ fn short_histories_and_visible_rigs_are_not_warmed() {
             next_reset_generation: &mut generation,
             stats: &mut stats,
             starved: None,
+            clip_effects: Vec::new(),
         };
         let mut world = MAX_MOLANG_OPS_PER_WORLD_TICK;
         assert!(
@@ -420,6 +424,7 @@ fn elapsed_splits_do_not_double_script_advancement() {
                 next_reset_generation: &mut generation,
                 stats: &mut stats,
                 starved: None,
+                clip_effects: Vec::new(),
             };
             let mut world = MAX_MOLANG_OPS_PER_WORLD_TICK;
             run_with(

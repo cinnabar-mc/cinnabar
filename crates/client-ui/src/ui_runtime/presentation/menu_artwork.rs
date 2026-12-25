@@ -131,7 +131,7 @@ pub(super) struct ArtworkLoader {
     requested: u64,
     ready: Option<Packed>,
     /// The latest request's complete atlas is installed.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     settled: bool,
     gallery: Option<request_cache::GalleryRequest>,
     /// The installed atlas's refs, page-relative, for rebasing.
@@ -154,7 +154,7 @@ impl Default for ArtworkLoader {
             requested: 0,
             relative: HashMap::new(),
             ready: Some(title),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             settled: false,
             gallery: None,
         }
@@ -172,7 +172,7 @@ impl ArtworkLoader {
         self.gallery = None;
         self.requested += 1;
         self.ready = None;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             self.settled = false;
         }
@@ -214,7 +214,7 @@ impl ArtworkLoader {
     /// The admitted atlas, which becomes the installed one.
     pub(super) fn take(&mut self) -> Option<Packed> {
         let packed = self.ready.take()?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             self.settled = packed.complete;
         }
@@ -236,20 +236,30 @@ impl ArtworkLoader {
         });
     }
 
-    /// Blocks until the latest request's complete atlas is ready.
+    /// Blocks until the latest request's complete atlas is ready, or returns if it is installed.
+    /// Panics if the worker hangs or dies first.
     #[cfg(any(test, feature = "test-support"))]
+    #[track_caller]
     pub(super) fn wait(&mut self) {
+        self.wait_within(std::time::Duration::from_secs(30));
+    }
+
+    /// [`Self::wait`] with an explicit bound on each worker result.
+    #[cfg(any(test, feature = "test-support"))]
+    #[track_caller]
+    fn wait_within(&mut self, timeout: std::time::Duration) {
         let done = |ready: &Option<Packed>, requested| {
             ready
                 .as_ref()
                 .is_some_and(|packed| packed.complete && packed.id == requested)
         };
-        while !done(&self.ready, self.requested) {
-            let Ok(packed) = self
-                .results
-                .recv_timeout(std::time::Duration::from_secs(30))
-            else {
-                return;
+        while !self.settled && !done(&self.ready, self.requested) {
+            let packed = match self.results.recv_timeout(timeout) {
+                Ok(packed) => packed,
+                Err(error) => panic!(
+                    "menu artwork request {} never finished ({timeout:?} bound): {error}",
+                    self.requested
+                ),
             };
             if packed.id == self.requested {
                 self.ready = Some(packed);
@@ -722,7 +732,10 @@ fn view_images(
     if !matches!(view.screen, MenuScreen::Play | MenuScreen::Settings) {
         return Vec::new();
     }
-    if matches!(view.local.screen, Screen::Edit | Screen::ConfirmDelete) {
+    if matches!(
+        view.local.screen,
+        Screen::Edit | Screen::ConfirmDelete | Screen::ExportSucceeded
+    ) {
         let edited = view
             .local
             .edited
@@ -828,7 +841,7 @@ fn profile_art(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
     paths
 }
 
-/// The start screen's service art: messaging tile layers, the event badge and the persona head.
+/// The start screen's service art: messaging tile layers and the persona head.
 fn home_art(home: &launcher::menu::MenuHome) -> Vec<String> {
     let mut paths = vec![home.persona_head.clone()];
     if let Some(art) = &home.play_art {
@@ -839,9 +852,6 @@ fn home_art(home: &launcher::menu::MenuHome) -> Vec<String> {
             art.default_foreground.clone(),
             art.hover_foreground.clone(),
         ]);
-    }
-    if let Some(event) = &home.live_event {
-        paths.push(event.badge_path.clone());
     }
     paths
 }

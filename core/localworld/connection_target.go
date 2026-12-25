@@ -6,7 +6,6 @@ import "github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 type Transport string
 
 const (
-	TransportRakNet        Transport = bridgecontract.TransportRakNet
 	TransportNetherNetHTTP Transport = bridgecontract.TransportNetherNet
 	TransportNetherNetLAN  Transport = bridgecontract.TransportNetherNetLan
 )

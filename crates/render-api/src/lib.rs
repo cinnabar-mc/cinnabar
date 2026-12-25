@@ -26,12 +26,12 @@ pub use held_item::{
 };
 pub use pose_generation::PoseGeneration;
 mod skin;
-pub mod sprite_mask;
 pub mod sub_chunk_requests;
 mod ui_backdrop;
 mod ui_coverage_paint;
 pub mod ui_repeat;
 pub mod ui_shadow;
+mod upscaling;
 mod vrr;
 
 pub use ui_backdrop::{UI_BACKDROP_MAX_BLUR_PIXELS, UI_BACKDROP_MAX_FACTOR, UiBackdropPaint};
@@ -55,6 +55,7 @@ pub use skin::{
     MAX_STANDARD_SKIN_SIDE, SkinAnimation, SkinAnimationKind, SkinGeometrySource, SkinRgba8,
     StandardSkin, expand_legacy_skin_rgba8,
 };
+pub use upscaling::UpscalingMode;
 pub use vrr::VrrPreference;
 pub use vsync::VsyncMode;
 

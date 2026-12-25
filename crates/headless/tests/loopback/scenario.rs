@@ -8,7 +8,7 @@ use developer_control::protocol::{
 use serde_json::json;
 use std::{
     io::{BufRead, BufReader},
-    net::UdpSocket,
+    net::TcpListener,
     process::Stdio,
 };
 
@@ -28,7 +28,7 @@ struct Server {
 impl Server {
     fn start(binary: &Path, game_mode: &str) -> Self {
         let data = tempfile::tempdir().unwrap();
-        let probe = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = probe.local_addr().unwrap().port();
         drop(probe);
         let mut process = Process(

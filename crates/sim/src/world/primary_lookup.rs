@@ -1,6 +1,6 @@
 //! Allocation-free single-layer lookups, separate from all-layer collision queries.
 
-use super::{PaletteWorld, SubChunkKey, WorldQueryError};
+use super::{PaletteWorld, SubChunkKey, WorldQueryError, section::SectionCache};
 
 impl PaletteWorld<'_> {
     /// The first-layer runtime id of a loaded block.
@@ -11,6 +11,14 @@ impl PaletteWorld<'_> {
     /// The second-layer runtime id of a loaded block, air where nothing shares its cell.
     pub fn extra_runtime_id(&self, block: [i32; 3]) -> Result<u32, WorldQueryError> {
         self.layer_runtime_id(1, block)
+    }
+
+    /// The runtime id vanilla's liquid lookup reads in a loaded block: the second layer unless
+    /// it is air, then the first.
+    pub fn liquid_runtime_id(&self, block: [i32; 3]) -> Result<u32, WorldQueryError> {
+        Ok(self
+            .layers_at(block, &mut SectionCache::default())?
+            .liquid())
     }
 
     fn layer_runtime_id(&self, layer: usize, [x, y, z]: [i32; 3]) -> Result<u32, WorldQueryError> {

@@ -78,4 +78,4 @@ the complete verification gate is not reported green.
 
 The broader animation gate remains incomplete: fixed-tick Molang sampling,
 controller blend transitions and nonuniform parent scale still have the
-limitations recorded in `plan.md`.
+limitations recorded in [the actor ledger](../evidence/gates/actors.toml).

@@ -33,7 +33,6 @@ fn input_locks_commit_as_controls_without_activating_camera_audio() {
         );
     }
     assert!(authority.take_committed_camera().is_empty());
-    assert!(!authority.audio_nondefault_camera_observed());
 }
 
 #[test]
@@ -97,6 +96,7 @@ pub(super) fn local_health_feed() -> crate::LocalPlayerFeed {
         main_hand: None,
         off_hand: None,
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         held_variants: Default::default(),
         main_hand_metadata: 0,

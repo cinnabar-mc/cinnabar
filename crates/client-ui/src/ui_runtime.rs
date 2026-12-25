@@ -6,7 +6,6 @@ pub mod book_screen;
 mod boss;
 pub mod chat_completion;
 pub mod chat_send;
-pub mod crafting_observation;
 pub mod credits;
 pub mod data_driven;
 mod death;
@@ -27,6 +26,7 @@ pub mod inventory_drag;
 pub mod inventory_ingress;
 
 pub mod command_block;
+pub mod controller_cursor;
 mod food;
 mod furnace_options;
 mod inventory_options;
@@ -50,7 +50,6 @@ pub mod session;
 pub mod session_data;
 pub mod sign_editor;
 mod toast_audio;
-pub mod use_on_identity_evidence;
 
 pub use forms::{
     FORM_HANDOFF_GRACE_MILLIS, FormRespondError, FormTransportError, LocalFormAction,
@@ -679,9 +678,12 @@ impl UiRuntime {
                                     .and_then(|mount| world.container_actor(mount))
                             });
                         let ledger = player_runtime.inventory.ledger_mut();
-                        ledger.request_personal_open(
-                            mount.map_or(runtime_id, |mount| mount.runtime_id),
-                        )
+                        match mount {
+                            Some(mount) => {
+                                ledger.request_mount_open(mount.runtime_id, mount.unique_id)
+                            }
+                            None => ledger.request_personal_open(runtime_id),
+                        }
                     });
         }
         self.session.screen.inventory = None;
@@ -845,19 +847,17 @@ impl UiRuntime {
             && screen.hover.is_none()
             && screen.pointer.is_idle()
             && !screen.text_field_held()
-            && (self.inventory_open() || screen.book.is_none())
+            && (self.inventory_open() || (screen.book.is_none() && screen.controller.is_idle()))
         {
             return false;
         }
         let open = self.inventory_open();
         let screen = &mut self.session.screen;
-        screen.container_close_armed = false;
-        screen.container_scroll_drag = None;
-        screen.hover = None;
-        screen.pointer.reset();
-        screen.cancel_text_field_press();
+        screen.end_gestures();
+        screen.set_hover(None);
         if !open {
             screen.book = None;
+            screen.controller = Default::default();
         }
         self.session.inventory_pointer_gui = None;
         true
@@ -885,6 +885,11 @@ impl UiRuntime {
         let changed = *self.control_settings != *settings;
         self.control_settings = settings;
         changed
+    }
+
+    /// The input mode the player last used.
+    pub const fn input_mode(&self) -> semantic_input::InputMode {
+        self.input_mode
     }
 
     /// Names controls in server text received from now on, and binds server forms, for the

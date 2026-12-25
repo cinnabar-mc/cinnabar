@@ -7,7 +7,6 @@ pub mod engine_input;
 pub mod engine_scroll;
 #[cfg(test)]
 mod settings_tests;
-pub mod shape_probe;
 #[cfg(test)]
 pub mod store_tests;
 pub mod values;
@@ -46,6 +45,10 @@ pub struct ServerFormEntry {
 impl ServerFormEntry {
     pub const fn fifo_sequence(&self) -> u64 {
         self.fifo_sequence
+    }
+    /// The life of the actor an NPC dialogue is bound to.
+    pub const fn npc_actor(&self) -> Option<ActorLifetimeId> {
+        self.npc_actor
     }
     /// Retains a protocol reply or local retirement until the response phase.
     fn dismissal(&self) -> RetainedAnswer {
@@ -160,7 +163,6 @@ impl ServerFormStore {
         session: u64,
         other_ui: bool,
     ) {
-        shape_probe::observe(&event);
         button_images::log(event.form_id, &event.model);
         self.next_revision = self.next_revision.saturating_add(1);
         let identity = ServerFormIdentity {

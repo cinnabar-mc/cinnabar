@@ -15,24 +15,14 @@ mod pack_tests;
 #[cfg(test)]
 mod tests;
 
-/// Leaves item-use and special movement postures on their authored animation path.
-pub(super) fn ordinary(actor: &dyn AnimatedActor, context: &ActorTickContext, swim: f32) -> bool {
+/// Whether the first-person hand keeps its 1.12 placement. Item use and the listed items take
+/// their authored path; no posture moves this hand.
+pub(super) fn first_person(actor: &dyn AnimatedActor, context: &ActorTickContext) -> bool {
     context.combat_visuals == CombatVisuals::Legacy112
         && matches!(actor.kind(), ActorKind::Player { .. })
         && context.attachable.is_none()
         && !actor.is_using_item()
-        && !actor.is_sleeping()
-        && swim <= 0.0
         && !context.main_hand_is_spear
-        && ![
-            ActorFlag::Swimming.wire_value(),
-            ActorFlag::Blocking.wire_value(),
-            ActorFlag::Gliding.wire_value(),
-            ActorFlag::Crawling.wire_value(),
-            ActorFlag::Emoting.wire_value(),
-        ]
-        .into_iter()
-        .any(|flag| query::actor_flag(actor, flag))
         && !context
             .main_hand
             .as_deref()
@@ -41,6 +31,23 @@ pub(super) fn ordinary(actor: &dyn AnimatedActor, context: &ActorTickContext, sw
             .off_hand
             .as_deref()
             .is_some_and(|item| matches!(item, FILLED_MAP | EMPTY_MAP))
+}
+
+/// Leaves item-use and special movement postures on their authored animation path. `Blocking` is
+/// no posture: servers also set it on players without a shield who sneak or ride, and a raised
+/// shield's own pose adds to the swing.
+pub(super) fn ordinary(actor: &dyn AnimatedActor, context: &ActorTickContext, swim: f32) -> bool {
+    first_person(actor, context)
+        && !actor.is_sleeping()
+        && swim <= 0.0
+        && ![
+            ActorFlag::Swimming.wire_value(),
+            ActorFlag::Gliding.wire_value(),
+            ActorFlag::Crawling.wire_value(),
+            ActorFlag::Emoting.wire_value(),
+        ]
+        .into_iter()
+        .any(|flag| query::actor_flag(actor, flag))
 }
 
 /// Attack changes retained by named drivers until their destination skeleton is composed.

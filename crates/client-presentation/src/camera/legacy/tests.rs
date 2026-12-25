@@ -17,6 +17,7 @@ use protocol::ActorStatusKind;
 const WALK_BLOCKS_PER_TICK: f32 = 0.2;
 
 mod damage_shake_tests;
+mod far_from_origin;
 mod hand_motion_tests;
 mod sleep_tests;
 
@@ -112,7 +113,7 @@ fn present(
     view: Res<LocalViewPose>,
     world: Res<TestWorld>,
     server: ResMut<ServerCameraView>,
-    cameras: Query<(&mut Transform, Option<&mut Projection>), With<FlyCamera>>,
+    cameras: Query<crate::camera::presentation::PresentedCamera, With<FlyCamera>>,
 ) {
     crate::camera::presentation::apply_camera_presentation(
         time,
@@ -142,7 +143,7 @@ fn apply(
     world: Res<TestWorld>,
     physics: Res<TestPhysics>,
     actor_fraction: Res<ActorFramePartialTick>,
-    cameras: Query<&mut Transform, With<FlyCamera>>,
+    cameras: Query<(&mut Transform, &mut render_scene::CameraPositionRemainder), With<FlyCamera>>,
 ) {
     crate::camera::actor_effects::apply_actor_damage_camera_rotation(
         settings,

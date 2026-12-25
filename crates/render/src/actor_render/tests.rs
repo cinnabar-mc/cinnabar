@@ -83,7 +83,6 @@ fn dragon_dissolve_depth_and_color_passes_keep_their_distinct_depth_contracts() 
                 ActorPipelineKey {
                     msaa: Msaa::Off,
                     hdr: false,
-                    enhanced: false,
                     material: material as u32,
                     raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                 },
@@ -127,7 +126,6 @@ fn actor_material_states_specialize_culling_blending_and_depth_write_independent
                 ActorPipelineKey {
                     msaa: Msaa::Off,
                     hdr: false,
-                    enhanced: false,
                     material: material.gpu_word(),
                     raster: material.raster(),
                 },
@@ -266,18 +264,6 @@ fn first_generic_only_frame_prepares_after_an_empty_skin_revision() {
     let gpu = world.resource::<ActorGpu>();
     assert_eq!(gpu.instance_count, 1);
     assert_eq!(gpu.artwork.pages.len(), 1);
-    let draw = render_scene::ActorDrawFrame {
-        artwork_identity: gpu.artwork_identity,
-        skin_revision: gpu.skin_revision,
-        geometry_revision: gpu.geometry_revision,
-        frame_generation: gpu.frame_generation,
-        draw_generation: 1,
-        manifest: Arc::clone(&gpu.manifest),
-    };
-    let gate = world
-        .resource::<render_scene::ActorPresentationGate>()
-        .clone();
-    let old = gate.try_reserve_callback(draw).unwrap();
     let mut replacement = world
         .resource::<render_scene::ActorRenderFrame>()
         .artwork
@@ -297,9 +283,6 @@ fn first_generic_only_frame_prepares_after_an_empty_skin_revision() {
     assert_eq!(gpu.artwork_identity, [3; 32]);
     assert_eq!(gpu.artwork.pages.len(), 1);
     assert!(gpu.artwork.page(0).unwrap().bind_group.is_none());
-    let now = std::time::Instant::now();
-    assert!(!gate.publish_reserved(old, now, now));
-    assert!(gate.drain().is_empty());
 
     let mut next = world
         .resource::<render_scene::ActorRenderFrame>()
@@ -491,7 +474,6 @@ fn initial_actor_allocation_failure_still_prepares_actor_pipelines() {
             .draw_variant(
                 Msaa::Off,
                 false,
-                false,
                 assets::EntityRenderMaterial::Default as u32,
                 assets::entity::material::UNAUTHORED_RENDER_STATE
             )
@@ -579,7 +561,6 @@ fn pipeline_descriptor_specializes_and_noop_backend_accepts_the_binding_layout()
                     raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                     msaa,
                     hdr: true,
-                    enhanced: false,
                 },
                 &mut descriptor,
             )
@@ -732,6 +713,7 @@ fn diagnostic_body(runtime_id: u64, texture_layer: u32) -> render_model::ActorRi
             [0.0, 1.0, 0.0, 64.0],
             [0.0, 0.0, 1.0, 0.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer,
         route: ActorRigRoute::Diagnostic,
         tint: 0,

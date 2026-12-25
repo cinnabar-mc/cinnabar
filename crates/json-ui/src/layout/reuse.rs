@@ -232,6 +232,7 @@ fn vacant_hit() -> HitRegion {
         input: crate::input::InputComponent::default(),
         modal_root: None,
         transform: None,
+        anim: None,
     }
 }
 

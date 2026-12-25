@@ -10,9 +10,8 @@ use crate::block_use::produce_block_use;
 use crate::item_use::produce_item_use;
 use crate::melee::{prepare_melee, produce_attacks};
 use crate::movement::advance_local_physics;
-use crate::runtime::movement_evidence::emit_movement_evidence;
 use crate::runtime::shutdown::finish_acceptance_run;
-use crate::runtime::telemetry::send_player_auth_inputs;
+use crate::runtime::telemetry::{discard_completed_movement_evidence, send_player_auth_inputs};
 use crate::runtime::world::{
     camera_environment::update_camera_medium,
     publication::{drive_world_stream, mesh_change_has_publication_permit},
@@ -279,10 +278,14 @@ fn production_client_systems_are_members_of_the_behavioral_sets() {
     assert!(
         schedule_precedes(
             graph,
-            system_node(graph, emit_movement_evidence, "emit_movement_evidence"),
-            system_node(graph, produce_attacks, "produce_attacks"),
+            system_node(
+                graph,
+                discard_completed_movement_evidence,
+                "discard_completed_movement_evidence"
+            ),
+            system_node(graph, send_player_auth_inputs, "send_player_auth_inputs"),
         ),
-        "the exact build/session/PREG/BREG identity marker must precede attack production",
+        "a full evidence queue stops physics, so it must drain before the frame's sends",
     );
     assert!(
         schedule_precedes(
@@ -340,8 +343,8 @@ fn production_client_systems_are_members_of_the_behavioral_sets() {
     }
     assert_system_in_stage(
         graph,
-        emit_movement_evidence,
-        "emit_movement_evidence",
+        discard_completed_movement_evidence,
+        "discard_completed_movement_evidence",
         ClientFrameSet::NetworkSend,
     );
 
@@ -766,7 +769,6 @@ fn production_pipeline_presents_exact_6951_manifest_with_known_air_within_sixtee
         cohort: RenderViewCohort::new(0, [65, 65], 16),
         source_cohort: None,
         target_columns: None,
-        target_keys: Some(Arc::from(expected.keys().copied().collect::<Vec<_>>())),
         manifest: Arc::from(
             expected
                 .iter()

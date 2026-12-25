@@ -1,4 +1,5 @@
 import bevy_render::view::View;
+import render::world_projection::camera_offset_clip;
 
 struct Ribbon {
     start: vec3<f32>,
@@ -34,14 +35,16 @@ fn corner_uv(corner_index: u32) -> vec2<f32> {
 fn lightning_vertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     let ribbon = ribbons[vertex_index / 6u];
     let corner = corner_uv(vertex_index % 6u);
-    let axis = ribbon.end - ribbon.start;
-    let to_camera = view.world_position - (ribbon.start + ribbon.end) * 0.5;
+    let start = ribbon.start - view.world_position;
+    let end = ribbon.end - view.world_position;
+    let axis = end - start;
+    let to_camera = -(start + end) * 0.5;
     let side = normalize(cross(axis, to_camera) + vec3(0.000001, 0.0, 0.0));
-    let base = mix(ribbon.start, ribbon.end, corner.y);
-    let world = base + side * (corner.x * 2.0 - 1.0) * ribbon.half_width;
+    let base = mix(start, end, corner.y);
+    let offset = base + side * (corner.x * 2.0 - 1.0) * ribbon.half_width;
 
     var out: VertexOutput;
-    out.position = view.clip_from_world * vec4(world, 1.0);
+    out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     out.across = corner.x * 2.0 - 1.0;
     out.intensity = ribbon.intensity;
     return out;

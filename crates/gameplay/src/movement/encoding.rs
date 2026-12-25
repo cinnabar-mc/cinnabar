@@ -49,6 +49,12 @@ fn merge_phases(
 
 /// Encodes independent input requests, raw button edges and resulting actor transitions.
 pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -> PlayerInputFlags {
+    // A tick without terrain runs no controls, so nothing it holds starts or stops there.
+    let previous = if sample.input.terrain_wait.is_some() {
+        HeldInput::from(sample)
+    } else {
+        previous
+    };
     let mut flags = direction_flags(sample.input.movement_buttons);
     if sample.processed.spin_started {
         flags |= PlayerInputFlags::START_SPIN_ATTACK;

@@ -7,6 +7,7 @@ use super::{
     java::{JavaCameraState, java_hurt_roll},
 };
 use crate::observations::WorldObservation;
+use render_scene::CameraPositionRemainder;
 use semantic_input::PerspectiveMode;
 
 /// Completes actor camera effects before an explicit rendered-pose override.
@@ -42,7 +43,7 @@ pub fn apply_actor_damage_camera_rotation(
     world: Option<WorldObservation<'_>>,
     partial_tick: f32,
     physics_partial_tick: f32,
-    mut cameras: Query<&mut Transform, With<FlyCamera>>,
+    mut cameras: Query<(&mut Transform, &mut CameraPositionRemainder), With<FlyCamera>>,
 ) {
     hand.legacy_effect = None;
     shake.0 = None;
@@ -81,8 +82,8 @@ pub fn apply_actor_damage_camera_rotation(
             hand.bob.matrix()
         };
         if bob != Mat4::IDENTITY && bob.is_finite() {
-            for mut camera in &mut cameras {
-                *camera = Transform::from_matrix(camera.to_matrix() * bob.inverse());
+            for (mut camera, mut remainder) in &mut cameras {
+                compose_view_effect(&mut camera, &mut remainder, bob.inverse());
             }
         }
         return;
@@ -130,9 +131,9 @@ pub fn apply_actor_damage_camera_rotation(
             sample(false)
         };
         if camera_effect.is_finite() {
-            for mut camera in &mut cameras {
+            for (mut camera, mut remainder) in &mut cameras {
                 // Inverting the selected view effect gives Hurt × Bob × Vbase.
-                *camera = Transform::from_matrix(camera.to_matrix() * camera_effect.inverse());
+                compose_view_effect(&mut camera, &mut remainder, camera_effect.inverse());
             }
         }
         return;
@@ -163,9 +164,22 @@ pub fn apply_actor_damage_camera_rotation(
     if effect == Mat4::IDENTITY || !effect.is_finite() {
         return;
     }
-    for mut camera in &mut cameras {
-        *camera = Transform::from_matrix(camera.to_matrix() * effect);
+    for (mut camera, mut remainder) in &mut cameras {
+        compose_view_effect(&mut camera, &mut remainder, effect);
     }
+}
+
+/// Moves the camera by `effect` in its own frame. The remainder keeps the exact result, so a bob
+/// smaller than a step of the 32-bit position still draws smoothly.
+fn compose_view_effect(
+    camera: &mut Transform,
+    remainder: &mut CameraPositionRemainder,
+    effect: Mat4,
+) {
+    let moved = camera.rotation * (camera.scale * effect.w_axis.truncate());
+    let exact = remainder.exact(camera.translation) + moved.as_dvec3();
+    *camera = Transform::from_matrix(camera.to_matrix() * effect);
+    *remainder = CameraPositionRemainder::new(exact, camera.translation);
 }
 
 /// A mod's camera-frame tilt as a view effect beside the damage shake, so the camera receives
@@ -361,6 +375,24 @@ pub fn collect_death_fov_inputs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bob smaller than a step of the 32-bit position still moves the exact camera.
+    #[test]
+    fn a_small_bob_far_from_the_origin_moves_the_exact_camera() {
+        let exact = bevy::math::DVec3::new(150_000.504, 64.0, -150_000.497);
+        let rotation = Quat::from_rotation_y(0.7);
+        for step in 1..=20 {
+            let bob = Vec3::new(step as f32 * 0.001, 0.0, step as f32 * -0.0005);
+            let mut camera = Transform::from_translation(exact.as_vec3()).with_rotation(rotation);
+            let mut remainder = CameraPositionRemainder::new(exact, camera.translation);
+            compose_view_effect(&mut camera, &mut remainder, Mat4::from_translation(bob));
+            let moved = remainder.exact(camera.translation) - exact;
+            assert!(
+                moved.distance((rotation * bob).as_dvec3()) < 1.0e-6,
+                "{moved}"
+            );
+        }
+    }
 
     /// Zero shake strength keeps ordinary bob; the damage direction turns the shake's axis.
     #[test]

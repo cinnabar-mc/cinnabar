@@ -957,6 +957,7 @@ fn local_swing_wrap_resamples_controller_weight_without_advancing_tick_state() {
     compiled.controller_animations = vec![assets::EntityControllerAnimation {
         target: assets::EntityControllerAnimationTarget::Clip(0),
         weight: Some(1),
+        alias: None,
     }]
     .into_boxed_slice();
     compiled.rig_geometries[0].animation_count = 0;

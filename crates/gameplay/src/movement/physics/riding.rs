@@ -3,7 +3,7 @@
 use sim::{CollisionWorld, MovementInput, PlayerState, Vec3, WorldQueryError};
 
 use crate::movement::ModeIntent;
-use crate::movement::vehicle::{VehicleCorrection, VehiclePrediction};
+use crate::movement::vehicle::{CorrectedSeat, VehicleCorrection, VehiclePrediction};
 
 /// Where seating moved the rider this tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -87,6 +87,11 @@ impl super::LocalPhysicsController {
         self.vehicle.feed(self.tick_alpha())
     }
 
+    /// How far the last predicted tick moved the boat the player steers.
+    pub(in crate::movement) fn predicted_vehicle_travel(&self) -> [f32; 3] {
+        self.vehicle.travel()
+    }
+
     /// Ends render easing at the committed state, for the eye, visual corrections and the
     /// steered boat alike, so a blocked frame shows the rider on its boat.
     pub(super) fn finish_render_interpolation(&mut self) {
@@ -102,13 +107,23 @@ impl super::LocalPhysicsController {
     }
 
     /// Corrects the steered boat's prediction and returns the rider's seat feet on it, which
-    /// the caller snaps the rider to like a teleport.
+    /// the caller snaps the rider to.
     pub fn correct_vehicle(
         &mut self,
         correction: &VehicleCorrection,
         world: &impl CollisionWorld,
-    ) -> Option<[f32; 3]> {
+    ) -> Option<CorrectedSeat> {
         self.vehicle.correct(correction, world)
+    }
+
+    /// Renders a rider just snapped to a corrected seat on from `previous`, its seat one tick
+    /// back, as an ordinary tick does.
+    pub(in crate::movement) fn ease_from_seat(&mut self, previous: [f32; 3]) {
+        self.view.previous_position = Vec3::new(
+            f64::from(previous[0]),
+            f64::from(previous[1]),
+            f64::from(previous[2]),
+        );
     }
 }
 

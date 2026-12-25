@@ -376,7 +376,8 @@ impl PlayerInventoryLedger {
             self.note_unrouted_container();
             return;
         };
-        self.settle_open_request();
+        let cancelled = self.settle_open_request().cancelled
+            && self.controls.mount_target == Some(open.runtime_entity_id);
         if matches!(self.personal, Some(super::PersonalWindow::Open { .. })) {
             return;
         }
@@ -409,6 +410,9 @@ impl PlayerInventoryLedger {
         if let Some(protocol::OpenCells::Named { lengths, .. }) = kind.open_cells() {
             self.confirmed
                 .ensure_storage(lengths.iter().copied().min().unwrap_or(0));
+        }
+        if cancelled {
+            self.request_storage_close();
         }
     }
 

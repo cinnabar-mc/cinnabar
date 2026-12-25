@@ -1,6 +1,7 @@
 import bevy_render::view::View;
 import bevy_render::globals::Globals;
 import render::lighting::{tint_to_linear, tint_to_gamma};
+import render::world_projection::camera_offset_clip;
 
 struct Shape {
     transform: mat4x4<f32>,
@@ -67,9 +68,9 @@ fn shape_vertex(@location(0) vertex: vec4<f32>, @builtin(instance_index) index: 
         if vertex.w!=0.0 { point.z=shape.data.z-shape.data.x; }
     }
     var output:VertexOutput;
-    var world=origin+(shape.transform*vec4(point,0.0)).xyz;
-    if vertex.w<0.0 { world=vec3(0.0); }
-    output.position=view.clip_from_world*vec4(world,1.0);
+    var offset=origin-view.world_position+(shape.transform*vec4(point,0.0)).xyz;
+    if vertex.w<0.0 { offset=-view.world_position; }
+    output.position=camera_offset_clip(view.clip_from_world,view.clip_from_view[3],offset);
     if !visible(shape,origin) { output.position=vec4(2.0,2.0,2.0,1.0); }
     output.color=select(shape.color,vec4(0.0),vertex.w<0.0);
     output.uv=vec2(0.0);
@@ -120,7 +121,8 @@ fn text_vertex(@builtin(vertex_index) vertex:u32,@builtin(instance_index) index:
     @if(!TEXT_GLYPH)
     show=show&&!textured;
     var output:VertexOutput;
-    output.position=view.clip_from_world*vec4(origin+vec3(0.0,bitcast<f32>(record.flags.w),0.0)+(right*local.x+down*local.y)*TEXT_SCALE_VALUE,1.0);
+    let offset=origin-view.world_position+vec3(0.0,bitcast<f32>(record.flags.w),0.0)+(right*local.x+down*local.y)*TEXT_SCALE_VALUE;
+    output.position=camera_offset_clip(view.clip_from_world,view.clip_from_view[3],offset);
     if !show { output.position=vec4(2.0,2.0,2.0,1.0); }
     output.color=record.color;
     if textured { output.color*=shape.color; }

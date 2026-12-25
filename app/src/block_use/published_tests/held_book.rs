@@ -147,6 +147,35 @@ fn look_up(world: &mut World) {
         .unwrap();
 }
 
+/// The server replaces the food a touch hold reserved with a book before the press is read.
+#[test]
+fn a_touch_eating_hold_does_not_open_a_book_that_replaced_its_food() {
+    use crate::semantic_controls::{SemanticInputRuntime, SemanticTouchTargets, TouchFood};
+    let apple = protocol::vanilla_item_registry()
+        .iter()
+        .find(|entry| entry.identifier.as_ref() == "minecraft:golden_apple")
+        .unwrap()
+        .network_id;
+    let food = TouchFood {
+        slot: 0,
+        item: apple,
+    };
+    for food_hold in [None, Some(food)] {
+        let (mut world, mut captured) = fixture();
+        select_book(&mut world);
+        world.insert_resource(SemanticInputRuntime::default());
+        touch_tests::touch_use(&mut world, true);
+        look_up(&mut world);
+        let mut touch = SemanticTouchTargets::default();
+        touch.press(semantic_input::touch::USE);
+        touch.food_hold = food_hold;
+        world.insert_resource(touch);
+        world.run_system_cached(drive_world_inventory_keys).unwrap();
+        assert_eq!(book_open(&world), food_hold.is_none());
+        assert!(food_hold.is_none() || captured.drain().is_empty());
+    }
+}
+
 /// A world tap presses Use a few frames after its finger lifts, once the pick has caught up
 /// with its ray, so the press can land on a frame that carries no raw input at all. The
 /// production registration still lets the book reader see it.

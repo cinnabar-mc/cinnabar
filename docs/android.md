@@ -2,7 +2,9 @@
 
 The Android client is the desktop client built for arm64-v8a Android 8+ devices.
 Auto considers Vulkan first and also supports OpenGL ES 3.2. Select **GLES** in
-**Settings → Video → Display → Advanced → Graphics API** and restart to request it explicitly. GLES requires
+**Settings → Video → Display → Advanced → Graphics API** and restart to request it explicitly.
+If the app crashes while Auto prepares graphics behind the first menu, the next launch tries GLES
+until the app updates or the setting changes. GLES requires
 `GL_OES_texture_view` or `GL_EXT_texture_view` plus sufficient vertex and fragment storage.
 The APK cannot express that choice of drivers as a single install requirement. Startup
 checks the available drivers and reports an error if neither can run the renderer.
@@ -229,10 +231,11 @@ and does not require Minecraft assets or a server download.
 
 Typing sign or book text still needs a hardware keyboard. Featured servers need only
 sign-in, whose code you enter on another device.
+The touch utility menu's emote wheel and player list are untested on a device.
 These stay keyboard, mouse or controller only: dropping the held item from the hotbar, pick
-block, the emote wheel, the player list, perspective, and mod or server Experience key
-bindings. Also missing are Back during gameplay, clipboard, opening links, Microsoft
-sign-in while the app is in the background, touch scrolling in forms and menus outside Settings,
+block, perspective, and mod or server Experience key bindings. Also missing are Back during
+gameplay, clipboard, opening links, Microsoft sign-in while the app is in the background,
+touch scrolling in forms and menus outside Settings,
 and the native touch layouts, remapping and control customization. Device performance, audio
 and suspend/resume are untested. See
-`plan.md`.
+the [platform](evidence/gates/platform.toml) and [rendering](evidence/gates/rendering.toml) ledgers.

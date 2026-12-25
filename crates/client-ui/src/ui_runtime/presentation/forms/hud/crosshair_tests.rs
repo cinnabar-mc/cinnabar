@@ -85,6 +85,7 @@ fn draw(engine: &FormEngine, visible: bool, blend: ui::UiBlendMode) -> (Vec<UiNo
                     hunger_update: None,
                     bounds: None,
                     effect_bounds: None,
+                    cursors: None,
                 }],
             },
         )

@@ -20,7 +20,6 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/catalog"
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 	"github.com/hashimthearab/rust-mcbe/core/internal/joinprofile"
-	"github.com/hashimthearab/rust-mcbe/core/internal/redact"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/p2p"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
@@ -37,75 +36,34 @@ const (
 
 const (
 	friendTargetPrefix = bridgecontract.FriendTargetPrefix
-	rakNetTargetPrefix = bridgecontract.RakNetTargetPrefix
 	realmTargetPrefix  = bridgecontract.RealmTargetPrefix
 	realmCodePrefix    = bridgecontract.RealmCodePrefix
 )
 
-// remoteMaxMTU caps RakNet probes to addressed servers. A 1492-byte probe over a smaller
-// path is fragmented, and anycast fronts can answer the fragments from a backend that never
-// answers Request 2, stalling the dial until the next probe rung, about 2 s later.
-const remoteMaxMTU = 1400
-
-// remoteRakNet dials a server over RakNet without probing it for NetherNet.
-func remoteRakNet() minecraft.RakNet { return minecraft.RakNet{MaxMTU: remoteMaxMTU} }
-
-// rakNetConnectBudget is how long vanilla gives a RakNet connection: 12 offline attempts 500 ms
-// apart, then 10 s for the server to accept the connection request.
-const rakNetConnectBudget = 6*time.Second + 10*time.Second
-
-// dialTransport dials network; a RakNet server that never accepts fails instead of waiting on ctx.
-func dialTransport(ctx context.Context, network minecraft.Network, address string) (net.Conn, error) {
-	return dialTransportWithin(ctx, network, address, rakNetConnectBudget)
-}
-
-// dialTransportWithin applies a connect deadline to RakNet, including probed fallbacks.
-func dialTransportWithin(ctx context.Context, network minecraft.Network, address string, budget time.Duration) (net.Conn, error) {
-	if !minecraft.IsRakNet(network) {
-		return network.DialContext(ctx, address)
-	}
-	budgetDeadline := time.Now().Add(budget)
-	bounded, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-	started := time.Now()
-	dialDone := joinprofile.Stage(ctx, "transport_dial")
-	conn, err := network.DialContext(bounded, address)
-	dialDone()
-	if err == nil {
-		// Separates a transport stall from a login stall when a join hangs.
-		slog.Info("upstream transport connected", "target", redact.Private(address), "elapsed_ms", time.Since(started).Milliseconds())
-	}
-	if err != nil && ctx.Err() == nil && !time.Now().Before(budgetDeadline) {
-		err = fmt.Errorf("proxy: %s did not accept the connection within %s (%w): %w", address, budget, context.DeadlineExceeded, err)
-	}
-	return conn, err
-}
-
 // remoteServerNetwork is the network for a server named by host:port rather than found on the
-// LAN: like vanilla it probes the address for NetherNet HTTP signaling and falls back to RakNet.
-// A nil trust joins any NetherNet server. A nil relay, for signed-out joins, gathers local
-// NetherNet candidates only.
+// LAN: it joins through the NetherNet HTTP signaling a probe of the address finds, and fails when
+// none answers. A nil trust joins any server. A nil relay, for signed-out joins, gathers local
+// candidates only.
 func remoteServerNetwork(logger *slog.Logger, trust minecraft.ServerTrust, relay *joinRelay) addressedServerNetwork {
 	dialer := nethernet.Dialer{Log: logger, AllowIdentitylessServer: true}
 	if relay != nil {
 		dialer.Credentials = relay.Credentials
 	}
-	return addressedServerNetwork{AddressNetwork: minecraft.AddressNetwork{
-		RakNet:      remoteRakNet(),
+	return addressedServerNetwork{NetherNetHTTP: minecraft.NetherNetHTTP{
 		NetherNet:   minecraft.NetherNet{Dialer: dialer},
 		ServerTrust: trust,
 	}, relay: relay}
 }
 
-// addressedServerNetwork presents a self-signed identity on signed-out NetherNet dials, which BDS
-// requires even with online-mode off; signed-in dials present the account's.
+// addressedServerNetwork presents a self-signed identity on signed-out dials, which BDS requires
+// even with online-mode off; signed-in dials present the account's.
 type addressedServerNetwork struct {
-	minecraft.AddressNetwork
+	minecraft.NetherNetHTTP
 	relay *joinRelay // the signed-in account's relay config; nil when signed out
 }
 
 // withLoginClient makes an addressed server's probe report the version, protocol and device that
-// dialer logs in with. A Dialer does this only for a network it selects the transport of itself.
+// dialer logs in with. A Dialer does this only for a network whose endpoint it selects itself.
 func withLoginClient(network minecraft.Network, dialer minecraft.Dialer) minecraft.Network {
 	addressed, ok := network.(addressedServerNetwork)
 	if !ok {
@@ -123,47 +81,48 @@ func withLoginClient(network minecraft.Network, dialer minecraft.Dialer) minecra
 	return addressed
 }
 
-// Select chooses the transport and, when it is NetherNet, starts fetching the relay config so the
-// request overlaps authentication.
+// Select returns the server's network bound to the signaling endpoint a probe finds.
 func (n addressedServerNetwork) Select(ctx context.Context, address string) (minecraft.Network, error) {
+	return n.bind(ctx, address)
+}
+
+// bind probes for the server's signaling endpoint and, once one answers, starts fetching the relay
+// config so the request overlaps authentication.
+func (n addressedServerNetwork) bind(ctx context.Context, address string) (bound minecraft.NetherNetHTTP, err error) {
 	selectionDone := joinprofile.Stage(ctx, "transport_selection")
-	selected, err := n.AddressNetwork.Select(ctx, address)
+	selected, err := n.NetherNetHTTP.Select(ctx, address)
 	selectionDone()
 	if err != nil {
-		return nil, err
+		return bound, err
 	}
-	if minecraft.IsRakNet(selected) {
-		joinprofile.Mark(ctx, "raknet_selected")
-		return selected, nil
+	bound, ok := selected.(minecraft.NetherNetHTTP)
+	if !ok {
+		return bound, fmt.Errorf("proxy: probe of an addressed server selected %T", selected)
 	}
 	joinprofile.Mark(ctx, "nethernet_selected")
 	if n.relay != nil {
 		n.relay.start()
 	}
-	return selected, nil
+	return bound, nil
 }
 
 // DialContext is the signed-out dial.
 func (n addressedServerNetwork) DialContext(ctx context.Context, address string) (net.Conn, error) {
-	selected, err := n.Select(ctx, address)
+	bound, err := n.bind(ctx, address)
 	if err != nil {
 		return nil, err
 	}
-	return dialSignedOut(ctx, selected, address)
+	return dialSignedOut(ctx, bound, address)
 }
 
-// dialSignedOut dials the selected transport, with a self-signed identity when it is NetherNet.
-func dialSignedOut(ctx context.Context, selected minecraft.Network, address string) (net.Conn, error) {
-	dialer, ok := selected.(identityProviderDialer)
-	if !ok {
-		return dialTransport(ctx, selected, address)
-	}
+// dialSignedOut dials network with a self-signed identity.
+func dialSignedOut(ctx context.Context, network minecraft.NetherNetHTTP, address string) (net.Conn, error) {
 	defer joinprofile.Stage(ctx, "transport_dial")()
 	identity, err := selfSignedIdentity(time.Now())
 	if err != nil {
 		return nil, err
 	}
-	return dialer.DialContextIdentityProvider(ctx, address, identity.Token, identity.PrivateKey, identity.Domain)
+	return network.DialContextIdentityProvider(ctx, address, identity.Token, identity.PrivateKey, identity.Domain)
 }
 
 type resolvedUpstreamTarget struct {
@@ -175,7 +134,9 @@ type resolvedUpstreamTarget struct {
 	xbox            interface{ Close() error }
 	local           interface{ Close() error }
 	offline         bool // explicit own-world offline login, never an authentication fallback
-	keylessFallback bool // own loopback BDS may admit an offline login when it has no service keys
+	keylessFallback bool // same-device server may admit an offline login when account services are unavailable
+	hostOffline     bool // offline only because this host accepts no online login; transfers log in online
+	lanFallback     bool // a LAN host that also admits self-signed login when account services fail
 	realm           bool // vanilla words a failed Realm join as its own
 }
 
@@ -210,13 +171,6 @@ func resolveUpstreamTarget(ctx context.Context, address string, account *authcac
 	if address == "" {
 		return nil, errors.New("upstream target is empty")
 	}
-	if hostPort, ok := cutPrefixFold(address, rakNetTargetPrefix); ok {
-		target, err := rakNetTarget(hostPort)
-		if err == nil {
-			target.relay = accountRelay.join()
-		}
-		return target, err
-	}
 	if account == nil {
 		if isStableTarget(address) {
 			return nil, errors.New("authenticated target requires a Microsoft session")
@@ -245,6 +199,9 @@ func resolveUpstreamTarget(ctx context.Context, address string, account *authcac
 		return withRelay(resolveRawNetherNetTarget(resolveContext, address, account, logger, trust, relay))
 	case isRawNetherNetAddress(address):
 		return nil, fmt.Errorf("NetherNet target %q needs its signaling: use %s%s/<id>", address, NetherNetTargetPrefix, NetherNetSignalingJSONRPC)
+	case isLoopbackServer(address):
+		// The same device needs no relay; later transfers still keep the account's.
+		return withRelay(&resolvedUpstreamTarget{address: address, network: remoteServerNetwork(logger, trust, nil), keylessFallback: true}, nil)
 	default:
 		return withRelay(&resolvedUpstreamTarget{address: address, network: remoteServerNetwork(logger, trust, relay)}, nil)
 	}
@@ -361,7 +318,7 @@ func resolveRawNetherNetTarget(_ context.Context, address string, account *authc
 		return nil, err
 	}
 	if signaling == NetherNetSignalingHTTP {
-		return &resolvedUpstreamTarget{address: value, network: httpNetherNetNetwork(logger, trust, relay)}, nil
+		return &resolvedUpstreamTarget{address: value, network: remoteServerNetwork(logger, trust, relay)}, nil
 	}
 	return newNetherNetTarget(value, account, logger), nil
 }
@@ -389,26 +346,6 @@ func parseNetherNetTarget(address string) (string, string, error) {
 	return "", "", fmt.Errorf("invalid NetherNet target %q: want %s%s/<id> or %s%s/<host:port>", address, NetherNetTargetPrefix, NetherNetSignalingJSONRPC, NetherNetTargetPrefix, NetherNetSignalingHTTP)
 }
 
-// httpNetherNetNetwork dials the NetherNet HTTP signaling a probe of the dial address finds and
-// fails, never trying RakNet, when none answers, as vanilla joins a NETHERNET experience
-// assignment. Signed-in joins gather through the account's relay config.
-func httpNetherNetNetwork(logger *slog.Logger, trust minecraft.ServerTrust, relay *joinRelay) minecraft.NetherNetHTTP {
-	dialer := nethernet.Dialer{Log: logger, AllowIdentitylessServer: true}
-	if relay != nil {
-		dialer.Credentials = relay.Credentials
-	}
-	return minecraft.NetherNetHTTP{NetherNet: minecraft.NetherNet{Dialer: dialer}, ServerTrust: trust}
-}
-
-// rakNetTarget joins host:port over RakNet without probing it for NetherNet, as vanilla joins a
-// DEFAULT experience assignment.
-func rakNetTarget(hostPort string) (*resolvedUpstreamTarget, error) {
-	if !isHostPort(hostPort) {
-		return nil, fmt.Errorf("invalid RakNet target %q: want %s<host:port>", hostPort, rakNetTargetPrefix)
-	}
-	return &resolvedUpstreamTarget{address: hostPort, network: remoteRakNet()}, nil
-}
-
 // isHostPort reports whether address is a nonempty host with a port from 1 to 65535.
 func isHostPort(address string) bool {
 	host, port, err := net.SplitHostPort(address)
@@ -416,12 +353,15 @@ func isHostPort(address string) bool {
 	return err == nil && portErr == nil && host != "" && number != 0
 }
 
-// cutPrefixFold returns address after prefix, matched without regard to case.
-func cutPrefixFold(address, prefix string) (string, bool) {
-	if len(address) < len(prefix) || !strings.EqualFold(address[:len(prefix)], prefix) {
-		return "", false
+// isLoopbackServer reports whether host:port names a server on this device. Only the reserved
+// name localhost counts besides loopback IPs, so no lookup can make a remote server look local.
+func isLoopbackServer(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
 	}
-	return address[len(prefix):], true
+	ip := net.ParseIP(host)
+	return strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
 }
 
 // newNetherNetTarget signals over JSON-RPC with the account's Minecraft service token.

@@ -5,8 +5,7 @@ use protocol_ids::{HASHED_AIR_NETWORK_ID, SEQUENTIAL_AIR_NETWORK_ID};
 use crate::ingestion::MAX_ADMITTED_WORLD_EVENTS;
 use crate::{
     ActorArmorSnapshot, ActorEquipmentSnapshot, ActorSnapshot, LocalPlayerFeed, PlayerProfile,
-    RemoteActionSnapshot, RemoteActionStats, ResolvedServerPosition, actor_store::ActorStore,
-    server_position::resolve_server_position,
+    ResolvedServerPosition, actor_store::ActorStore, server_position::resolve_server_position,
 };
 use actor_animation::{ActorAnimationStats, ActorRigSnapshot};
 use assets::{NetworkIdMode, ResolvedBiomeTints, RuntimeAssets, RuntimeEntityAssets};
@@ -39,6 +38,7 @@ mod access;
 pub use access::BlockPaletteIdentity;
 mod actor_lives;
 mod actor_movement;
+mod actor_use;
 mod actors;
 mod biomes;
 mod block_events;
@@ -78,6 +78,7 @@ mod tests;
 #[cfg(test)]
 mod world_spawn_tests;
 pub use actor_lives::{ActorLife, MAX_ACTOR_LIVES};
+pub use actor_use::{ActorUseDecision, ActorUseOutcome};
 pub use biomes::BiomeCommitReport;
 pub use block_events::BlockEventCue;
 pub use combat::{ActorCombatEvidence, ActorCombatKind};
@@ -161,6 +162,7 @@ struct LocalActor {
     latest_movement_correction_tick: Option<u64>,
     /// Logical life state starts unknown and survives synthetic actor replacement.
     local_player_dead: Option<bool>,
+    server_offer: actor_use::ServerOffer,
 }
 
 /// Committed events waiting for their consumers.
@@ -184,7 +186,6 @@ pub struct WorldAuthority {
     block_events: block_events::BlockEvents,
     map_images: map_data::MapImages,
     pending_sign_edit: Option<SignEditRequest>,
-    audio_nondefault_camera_observed: bool,
     blocks: BlockIdentities,
     runtime_assets: Arc<RuntimeAssets>,
     decode_diagnostics: Arc<crate::ingestion::DecodeDiagnostics>,
@@ -192,6 +193,7 @@ pub struct WorldAuthority {
     current_dimension: i32,
     /// The level's default spawn, which compasses point at.
     world_spawn: [i32; 3],
+    base_game_version: Option<[u16; 3]>, // absent for any version
     server: ServerRules,
     dimensions: DimensionRanges,
     form_dimension_epoch: u64,
@@ -267,7 +269,6 @@ impl WorldAuthority {
             block_events: block_events::BlockEvents::default(),
             map_images: map_data::MapImages::default(),
             pending_sign_edit: None,
-            audio_nondefault_camera_observed: false,
             blocks: BlockIdentities {
                 network_id_mode,
                 air_block_id,
@@ -286,6 +287,7 @@ impl WorldAuthority {
             },
             current_dimension: bootstrap.dimension,
             world_spawn: bootstrap.world_spawn_position,
+            base_game_version: None,
             server: ServerRules {
                 server_fog: Arc::from([]),
                 server_policy: ServerPolicy::default(),
@@ -309,6 +311,7 @@ impl WorldAuthority {
                 published_local_actor_revision: 0,
                 latest_movement_correction_tick: None,
                 local_player_dead: None,
+                server_offer: Default::default(),
             },
             resolved_server_position,
             actor_session_id,

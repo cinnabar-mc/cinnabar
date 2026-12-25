@@ -69,7 +69,7 @@ and supported. Treatment toggles are true only when the service's treatment list
 | Dressing Room | classic skin selector | Owner-approved custom layout | OreUI character preview and skin cards; installed starter skins and imported PNGs |
 | Disconnected | `/disconnected` | JSON-UI unless treatment toggle 0x42 (default off) | `disconnect_screen.json` |
 | Send invites | invite screen | JSON-UI (dev override only) | not built |
-| Inventory, trade, containers | `/gameplay/inventory` ... | JSON-UI (dev option only) | Java-styled path (owner exception) |
+| Inventory, trade, containers | `/gameplay/inventory` ... | JSON-UI (dev option only) | JSON-UI container screens |
 | Profile, inbox, message, friends drawer, add friend, screenshots, storage, report | various | **OreUI-only** (no JSON-UI switch) | OreUI for profile, inbox, friends drawer |
 | Achievements | `/achievements` | OreUI, needs Xbox Live | not built |
 
@@ -161,14 +161,14 @@ its typed inputs. The saved-accounts picker, which vanilla lacks, is an OreUI mo
 - Settings: full native option coverage, controller binding glyphs, account management,
   Touch/Party services, and storage subroutes remain incomplete. Runtime
   artwork and shipped Cinnangles font carriers are integrated; locale shaping, hidden-tab
-  animation resumption and matched captures remain open; see `../plan.md`.
+  animation resumption and matched captures remain open; see [the UI ledger](evidence/gates/ui.toml).
 - Bed: text colour and secondary-button theme colours (unrecovered).
 - Death: the carrier owns its gradient, title, reason and button layout. Controller
   timing, death camera, respawn transitions and hardcore variants still need matched
   native captures.
 - Profile: the vanilla card, Overview and Stats layout is implemented. Matched vanilla
   captures, full navigation, screenshot persistence, privacy/offline distinctions and achievement
-  reward/progress metadata remain incomplete; see `profile-parity.md` and `../plan.md`.
+  reward/progress metadata remain incomplete; see `profile-parity.md` and [the UI ledger](evidence/gates/ui.toml).
 - Inbox: matched captures, preference toggles, subscriber variants and rich message templates.
 - Friends drawer: search field (not interactive), tab icons, the People list (only friends
   currently in worlds are known).

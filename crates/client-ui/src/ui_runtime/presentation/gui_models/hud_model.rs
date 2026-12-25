@@ -559,20 +559,18 @@ impl HudModel {
 #[cfg(test)]
 mod tests;
 
-/// Places each skinned control with the palette of the doll model that drew it.
+/// Places each skinned control with the palette of the model that drew it, the first by default.
 pub(in crate::ui_runtime::presentation) fn model_poses(
-    hud: &std::sync::Mutex<HudModel>,
-    screen: &std::sync::Mutex<HudModel>,
+    models: [&std::sync::Mutex<HudModel>; 3],
     draw: &ui::RetainedDraw,
     nodes: &[UiNode],
     dpi: f32,
     viewport: [u32; 2],
 ) -> Arc<[UiModelPose]> {
-    let mut hud = hud.lock().unwrap_or_else(|error| error.into_inner());
-    let mut screen = screen.lock().unwrap_or_else(|error| error.into_inner());
-    let mut poses = std::mem::take(&mut hud.pose_scratch);
+    let mut models = models.map(|model| model.lock().unwrap_or_else(|error| error.into_inner()));
+    let mut poses = std::mem::take(&mut models[0].pose_scratch);
     poses.clear();
-    let mut placed = [0; 2];
+    let mut placed = [0; 3];
     for (index, node) in nodes.iter().enumerate() {
         let (mesh, color) = match node.visual() {
             ui::UiVisual::Mesh(mesh) => (mesh, [255; 4]),
@@ -583,16 +581,15 @@ pub(in crate::ui_runtime::presentation) fn model_poses(
             continue;
         }
         let scope = node.id().get();
-        let (model, slot) = if screen.scopes.contains(&scope) {
-            (&mut *screen, 1)
-        } else {
-            (&mut *hud, 0)
-        };
+        let slot = models
+            .iter()
+            .rposition(|model| model.scopes.contains(&scope))
+            .unwrap_or(0);
         let bounds = draw.node_bounds(index).expect("retained model placement");
-        poses.push(model.pose(placed[slot], node, bounds, color, dpi, viewport));
+        poses.push(models[slot].pose(placed[slot], node, bounds, color, dpi, viewport));
         placed[slot] += 1;
     }
-    let hud = &mut *hud;
+    let hud = &mut *models[0];
     reuse_slice(&mut hud.poses, &mut hud.spare_poses, &poses);
     hud.pose_scratch = poses;
     Arc::clone(&hud.poses)
@@ -711,3 +708,4 @@ fn armor_source(slot: usize) -> Arc<[ActorRigVertex]> {
 }
 
 mod live;
+mod portrait;

@@ -29,8 +29,6 @@ use std::{collections::BTreeMap, ops::Range, sync::Mutex};
 pub(crate) struct UiOverlayLabel;
 #[derive(Debug, Clone, Hash, Eq, PartialEq, SystemSet)]
 pub(crate) struct UiWorldLabel;
-#[derive(Debug, Clone, Hash, Eq, PartialEq, SystemSet)]
-pub(crate) struct UiOverlayPostLabel;
 /// Per-frame draw encoding coverage, not queue completion or presentation.
 /// The optional producer must independently require its prior completion gate.
 #[derive(Default, Resource)]
@@ -116,12 +114,6 @@ pub(crate) fn retained_batch_ranges(
         [Some(batch.first_index..end), None]
     }
 }
-/// Selects the ordinary or enhanced stage for the current camera.
-pub(crate) fn grade_stage<const POST: bool>(
-    view: bevy::render::renderer::ViewQuery<Has<render_scene::EnhancedRendering>>,
-) -> bool {
-    (render_model::enhanced_rendering_enabled() && view.into_inner()) == POST
-}
 
 /// Orders projected UI before hands and the HUD after all world post-processing.
 pub(crate) fn install_overlay_graph(world: &mut World) {
@@ -147,17 +139,7 @@ pub(crate) fn install_overlay_graph(world: &mut World) {
                 )
                 .in_set(UiOverlayLabel)
                 .after(Core3dSystems::PostProcess)
-                .before(bevy::core_pipeline::upscaling::upscaling)
-                .run_if(grade_stage::<false>),
-                crate::gpu_timing::profiled(
-                    ui_overlay,
-                    Some(render_scene::RuntimeStage::GpuUi),
-                    "UiOverlayPostLabel",
-                )
-                .in_set(UiOverlayPostLabel)
-                .after(Core3dSystems::PostProcess)
-                .before(bevy::core_pipeline::upscaling::upscaling)
-                .run_if(grade_stage::<true>),
+                .before(bevy::core_pipeline::upscaling::upscaling),
             ));
         })
         .is_ok();

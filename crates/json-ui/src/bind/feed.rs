@@ -96,6 +96,7 @@ impl<'a> Binder<'a> {
     /// One control per fed item, oldest first: a `control_name` template as
     /// declared, else the item's `control_ids` entry with its own and the
     /// captured variables; an id the factory lacks creates nothing.
+    #[inline(never)]
     pub(super) fn expand_feed(
         &mut self,
         control: &ResolvedControl,
@@ -115,6 +116,7 @@ impl<'a> Binder<'a> {
 
     /// A step slider's marks, in runs sharing a control id. A mark that cannot be created
     /// ends its run, so a huge step count never retries it.
+    #[inline(never)]
     pub(super) fn expand_step_marks(
         &mut self,
         control: &ResolvedControl,
@@ -201,6 +203,7 @@ impl<'a> Binder<'a> {
 
     /// One control per collection item: a bound `#collection_length` decides
     /// the count, else the screen's collection, else the literal length.
+    #[inline(never)]
     pub(super) fn expand_factory(
         &mut self,
         control: &ResolvedControl,

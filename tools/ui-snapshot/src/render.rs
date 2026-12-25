@@ -22,10 +22,8 @@ mod menu_keyboard;
 #[cfg(feature = "test-support")]
 mod npc_dialogue;
 mod panorama;
-mod saturation_overlap;
 #[cfg(feature = "test-support")]
 mod settings_draft;
-mod sprite_outline;
 mod tiled_image;
 #[cfg(feature = "test-support")]
 mod touch_editor;
@@ -143,15 +141,6 @@ fn png_fixture(
     if let Fixture::CrosshairCoverage { fixed } = &fixture {
         return crosshair_coverage::png(state.size, *fixed, resource_pack);
     }
-    if let Fixture::MaskRegression = &fixture {
-        return saturation_overlap::regression_png(state.size);
-    }
-    if let Fixture::SpriteOutline { outline } = &fixture {
-        return sprite_outline::png(state.size, *outline);
-    }
-    if let Fixture::SaturationOverlap { crop, source_alpha } = &fixture {
-        return saturation_overlap::png(state.size, *crop, *source_alpha);
-    }
     if let Fixture::TiledImage { scale } = &fixture {
         return tiled_image::png(state.size, *scale);
     }
@@ -215,9 +204,6 @@ fn png_fixture(
         | Fixture::EditSelection
         | Fixture::ReplayEditor(_)
         | Fixture::CrosshairCoverage { .. }
-        | Fixture::MaskRegression
-        | Fixture::SaturationOverlap { .. }
-        | Fixture::SpriteOutline { .. }
         | Fixture::Toast { .. }
         | Fixture::BackupFont
         | Fixture::CreativeCatalogDelete
@@ -229,7 +215,7 @@ fn png_fixture(
         | Fixture::TouchUtilities(..)
         | Fixture::BedrockHotbar { .. }
         | Fixture::CraftOverlap { .. }
-        | Fixture::CursorDurability
+        | Fixture::CursorDurability { .. }
         | Fixture::FormOverlap
         | Fixture::FormHandoff { .. }
         | Fixture::NpcDialogue
@@ -244,7 +230,7 @@ fn png_fixture(
     #[cfg(feature = "test-support")]
     let craft_icons = matches!(
         &fixture,
-        Fixture::CraftOverlap { .. } | Fixture::CursorDurability
+        Fixture::CraftOverlap { .. } | Fixture::CursorDurability { .. }
     )
     .then(|| crafting::icons(&mut carriers.pages))
     .transpose()?;
@@ -282,11 +268,7 @@ fn png_fixture(
             let engine = json_engine(&carriers)?;
             backup_font::paint(&engine, &mut frame)?;
         }
-        Fixture::SpriteOutline { .. }
-        | Fixture::CrosshairCoverage { .. }
-        | Fixture::MaskRegression
-        | Fixture::SaturationOverlap { .. }
-        | Fixture::TiledImage { .. } => {
+        Fixture::CrosshairCoverage { .. } | Fixture::TiledImage { .. } => {
             unreachable!("asset-free capture returned above")
         }
         #[cfg(feature = "test-support")]
@@ -303,9 +285,15 @@ fn png_fixture(
             unreachable!("specialized capture returned above")
         }
         #[cfg(feature = "test-support")]
-        Fixture::CursorDurability => {
+        Fixture::CursorDurability { controller } => {
             let mut engine = json_engine(&carriers)?;
-            crafting::paint_cursor(&engine, &carriers.lang, &craft_icons.unwrap(), &mut frame)?;
+            crafting::paint_cursor(
+                &engine,
+                &carriers.lang,
+                &craft_icons.unwrap(),
+                controller,
+                &mut frame,
+            )?;
             add_server_pages(&mut engine, &mut carriers.pages);
         }
         #[cfg(feature = "test-support")]

@@ -39,33 +39,6 @@ pub(super) const STATES: &[State] = &[
     asset_free("crosshair-coverage", [640, 240], || {
         Fixture::CrosshairCoverage { fixed: true }
     }),
-    asset_free("sprite-outline-before", [800, 240], || {
-        Fixture::SpriteOutline { outline: false }
-    }),
-    asset_free("sprite-outline", [800, 240], || Fixture::SpriteOutline {
-        outline: true,
-    }),
-    asset_free("saturation-overlap-before", [640, 240], || {
-        Fixture::SaturationOverlap {
-            crop: true,
-            source_alpha: 255,
-        }
-    }),
-    asset_free("saturation-overlap", [640, 240], || {
-        Fixture::SaturationOverlap {
-            crop: false,
-            source_alpha: 255,
-        }
-    }),
-    asset_free("saturation-mask-regressions", [640, 240], || {
-        Fixture::MaskRegression
-    }),
-    asset_free("saturation-translucent-overlap", [640, 240], || {
-        Fixture::SaturationOverlap {
-            crop: false,
-            source_alpha: 64,
-        }
-    }),
     State {
         name: "mod-hud-surface",
         size: SIZE,
@@ -241,7 +214,14 @@ pub(super) const STATES: &[State] = &[
         name: "inventory-cursor-durability",
         size: SIZE,
         gui_scale: GUI_SCALE,
-        fixture: || Fixture::CursorDurability,
+        fixture: || Fixture::CursorDurability { controller: false },
+    },
+    #[cfg(feature = "test-support")]
+    State {
+        name: "inventory-controller-cursor",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || Fixture::CursorDurability { controller: true },
     },
     #[cfg(feature = "test-support")]
     State {
@@ -432,6 +412,12 @@ pub(super) const STATES: &[State] = &[
         fixture: out_of_game::disconnect_local_world_offline,
     },
     State {
+        name: "disconnect-login-unanswered",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: out_of_game::disconnect_login_unanswered,
+    },
+    State {
         name: "connect-failed",
         size: SIZE,
         gui_scale: GUI_SCALE,
@@ -508,6 +494,12 @@ pub(super) const STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: out_of_game::play_worlds_gamepad,
+    },
+    State {
+        name: "play-worlds-lan",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: out_of_game::play_worlds_lan,
     },
     State {
         name: "play-worlds-importing",

@@ -196,7 +196,6 @@ fn table_domain(file: &str) -> &'static str {
         | "item-armour-v2259.json"
         | "item-durability-v2259.json"
         | "default-sprite-bindings-1.26.70.json" => "retail_item",
-        "block-item-routes-v1001.json" | "block-entities-v1001.json" => "legacy_block",
         "block-entities-v2259.json"
         | "block-item-routes-v2259.json"
         | "gui-cube-lighting-v2193.json"
@@ -215,12 +214,7 @@ fn table_domain(file: &str) -> &'static str {
 fn walk(refs: &mut BTreeSet<Reference>, file: &str, value: &Value, path: &str, domain: &str) {
     match value {
         Value::Object(object) => {
-            let state = path.ends_with("/block_state")
-                || path.ends_with("/canonical_state")
-                || (file == "block-entities-v1001.json"
-                    && path.rsplit_once('/').is_some_and(|(parent, index)| {
-                        parent.ends_with("/states") && index.parse::<usize>().is_ok()
-                    }));
+            let state = path.ends_with("/block_state") || path.ends_with("/canonical_state");
             for (key, value) in object {
                 let child = pointer(path, key);
                 let identity_map = matches!(
@@ -244,15 +238,7 @@ fn walk(refs: &mut BTreeSet<Reference>, file: &str, value: &Value, path: &str, d
                     } else {
                         domain
                     };
-                    let key_domain = if state {
-                        if domain == "legacy_block" {
-                            "legacy_property"
-                        } else {
-                            "property"
-                        }
-                    } else {
-                        key_domain
-                    };
+                    let key_domain = if state { "property" } else { key_domain };
                     add(refs, file, &child, key_domain, key);
                 }
                 let child_domain = match key.as_str() {
@@ -306,8 +292,7 @@ fn walk(refs: &mut BTreeSet<Reference>, file: &str, value: &Value, path: &str, d
                     )
                     || (key == "name"
                         && (file == "registry-policy.json"
-                            || file == "block-properties-v2259.json"
-                            || path.contains("/backing_blocks/")));
+                            || file == "block-properties-v2259.json"));
                 if identity_field {
                     if let Some(identifier) = value.as_str() {
                         add(refs, file, &child, child_domain, identifier);
@@ -631,6 +616,24 @@ fn pack_vocabulary_has_the_pinned_projection_fingerprint() {
             ))
         ),
         "e69a3e8cdbdc5ddf7219b2ac450cd6456b3584c7fba132643d085645c6514f82"
+    );
+}
+
+/// The architecture gate reads this text for block names, so a missing one goes unchecked there.
+#[test]
+fn generated_vocabulary_names_every_registry_block() {
+    let names: BTreeSet<_> = include_str!("../../data/vocabulary-v2259.txt")
+        .lines()
+        .collect();
+    let records = registry(&root().join("crates/assets/data/block-registry-v2259.bin"));
+    let missing: BTreeSet<_> = records
+        .iter()
+        .map(|record| record.name.as_ref())
+        .filter(|name| !names.contains(name))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "vocabulary-v2259.txt lacks registry blocks: {missing:?}"
     );
 }
 

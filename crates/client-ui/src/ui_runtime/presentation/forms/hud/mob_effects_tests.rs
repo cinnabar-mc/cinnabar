@@ -110,6 +110,7 @@ fn draw(engine: &FormEngine, effects: usize, size: [u32; 2]) -> (Vec<EffectBound
                     hunger_update: None,
                     bounds: None,
                     effect_bounds: None,
+                    cursors: None,
                 }],
             },
         )

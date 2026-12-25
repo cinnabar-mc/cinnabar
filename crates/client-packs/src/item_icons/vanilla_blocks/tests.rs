@@ -137,7 +137,8 @@ fn hd_carried_sheets_survive_session_publication_without_thumbnails() {
         visual: 1,
     };
     append_routes(&block(false), &compiled, &mut output, &[route]);
-    assert!(output.icons.is_empty());
+    assert_eq!(output.icons.len(), 1, "HD art keeps its thumbnail");
+    output.icons.clear();
     assert!(output.misses.is_empty());
     assert_eq!(output.block_sheets.len(), 1);
     let expected = output.block_sheets[0].rgba8.clone();
@@ -178,4 +179,183 @@ fn full_thumbnail_capacity_does_not_discard_available_carried_sheets() {
     assert_eq!(output.icons.len(), MAX_SESSION_ICONS);
     assert_eq!(output.block_sheets.len(), 1);
     assert_eq!(output.block_sheets[0].metadata, 7);
+}
+
+/// A startup carrier whose only state is a half-height block textured `color`.
+fn shaped_carrier(color: [u8; 4]) -> RuntimeAssets {
+    let quads = assets::BlockFace::ALL.map(|face| {
+        let (corners, uvs) = assets::gui_item::cube_face(face);
+        let mut quad = ModelQuad {
+            positions: corners.map(|[x, y, z]| [x * 256.0, y * 128.0, z * 256.0].map(|v| v as i16)),
+            uvs: uvs.map(|uv| uv.map(|value| (value * 4096.0) as u16)),
+            material: 1,
+            flags: face.model_quad_face_id(),
+        };
+        // Carrier model faces start at their smallest corner.
+        let start = (0..4).min_by_key(|&corner| quad.positions[corner]).unwrap();
+        quad.positions.rotate_left(start);
+        quad.uvs.rotate_left(start);
+        quad
+    });
+    let compiled = assets::CompiledAssets {
+        visuals: Box::new([BlockVisual {
+            faces: [1; 6],
+            flags: assets::BlockFlags::empty(),
+            kind: VisualKind::Model,
+            support: assets::VisualSupport::Exact,
+            contributor_role: assets::ContributorRole::Primary,
+            model_template: 0,
+            animation: NO_ANIMATION,
+            variant: 0,
+            native_material: assets::native_material::NativeMaterialFacts::Unresolved,
+            destroy: assets::compiled::block_destroy::BlockDestroyFacts::Unresolved,
+        }]),
+        light_properties: Box::new([assets::LightProperties::OPAQUE_DARK]),
+        hashed: Box::new([]),
+        materials: Box::new([
+            Material::unvaried(),
+            Material {
+                texture: TextureRef::new(0, 1).unwrap(),
+                ..Material::unvaried()
+            },
+        ]),
+        model_templates: Box::new([ModelTemplate {
+            quad_start: 0,
+            quad_count: quads.len() as u32,
+            flags: 0,
+        }]),
+        model_quads: Box::new(quads),
+        animations: Box::new([]),
+        animation_frames: Box::new([]),
+        texture_pages: Box::new([assets::TexturePage::new(assets::TextureArray {
+            layers: 2,
+            mips: [16, 8, 4, 2, 1]
+                .map(|size: u32| assets::TextureMip {
+                    size,
+                    rgba8: color.repeat((size * size * 2) as usize).into(),
+                })
+                .into(),
+        })]),
+        biomes: assets::CompiledBiomeAssets::diagnostic(),
+        provenance: assets::BlobProvenance {
+            source_manifest_sha256: [1; 32],
+            block_registry_sha256: [2; 32],
+            light_registry_sha256: [3; 32],
+            biome_registry_sha256: [4; 32],
+        },
+    };
+    RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap()
+}
+
+/// A pack that paints the shaped block `color` at `side` px, and `base` with it applied.
+fn apply_pack(
+    base: &RuntimeAssets,
+    side: u32,
+    color: [u8; 4],
+) -> (resource_pack::LayeredPackView, RuntimeAssets) {
+    let keys = assets::material_keys::MaterialKeys::from_entries([(1, "wool_colored_red")])
+        .with_aliases([("wool_colored_red", "textures/blocks/wool_colored_red")]);
+    let pack = super::super::tests::view_with(vec![(
+        "textures/blocks/wool_colored_red.png",
+        block_overlay::test_support::png(side, side, |_, _| color),
+    )]);
+    let compiled = block_overlay::compile_block_overlay(
+        &pack,
+        &protocol::CustomBlocks::default(),
+        false,
+        Some(&keys),
+        2048,
+        Some(base),
+    )
+    .expect("the pack replaces a vanilla texture");
+    let world = base
+        .with_block_overlay(base.visual_count() as u32, &compiled.overlay)
+        .unwrap();
+    (pack, world)
+}
+
+// A pack's carpet, slab or stair art reached the hand and the world but never the slot.
+#[test]
+fn a_pack_texture_redraws_the_startup_thumbnail_of_a_shaped_block() {
+    let base = shaped_carrier([20, 80, 200, 255]);
+    let shown = assets::BlockVisualId(0);
+    let models = [IconBlockModel {
+        sprite: 5,
+        visual: shown,
+        held_sprite: None,
+    }];
+    assert!(
+        thumbnails(&base, &models).is_empty(),
+        "unchanged art keeps its startup thumbnail"
+    );
+    let color = [210, 40, 30, 255];
+    let expected = pack_entity_compiler::world_block_icon(&shaped_carrier(color), shown).unwrap();
+    for side in [16, 256] {
+        let (pack, world) = apply_pack(&base, side, color);
+        let drawn = thumbnails(&world, &models);
+        assert_eq!(
+            drawn[&5].rgba8.as_ref(),
+            expected.rgba8.as_ref(),
+            "{side} px art"
+        );
+
+        let icons = super::super::compile_session_icons(
+            &pack,
+            &[],
+            BlockIcons {
+                thumbnails: drawn,
+                ..Default::default()
+            },
+        )
+        .expect("redrawn thumbnails alone still publish");
+        assert_eq!(icons.block_thumbnails.len(), 1);
+        assert!(
+            icons.icons.is_empty() && icons.block_sheets.is_empty(),
+            "held and dropped blocks keep their model"
+        );
+    }
+}
+
+// A pack redraw replaced the chiseled bookshelf's GUI-only front with a plain side.
+#[test]
+fn a_pack_texture_keeps_the_startup_thumbnail_of_a_block_with_a_gui_sheet() {
+    let shown = assets::BlockVisualId(0);
+    let (_, world) = apply_pack(&shaped_carrier([20, 80, 200, 255]), 16, [210, 40, 30, 255]);
+    let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE;
+    let sprites = [(32, 32), (width, height)].map(|(width, height)| assets::IconSprite {
+        width,
+        height,
+        rgba8: vec![255_u8; usize::from(width) * usize::from(height) * 4].into(),
+    });
+    let models = [IconBlockModel {
+        sprite: 0,
+        visual: shown,
+        held_sprite: None,
+    }];
+    let redrawn = |gui_sheets: &[assets::IconBlockSheet]| {
+        let bytes = assets::encode_icon_catalog_with_gui_cube_sheets(
+            [1; 32],
+            &sprites,
+            &[],
+            &[],
+            &models,
+            &[],
+            gui_sheets,
+        )
+        .unwrap();
+        let icons = RuntimeIconCatalog::decode(&bytes).unwrap();
+        thumbnails(&world, &redrawable_models(&icons))
+    };
+    assert!(
+        redrawn(&[]).contains_key(&0),
+        "without a GUI sheet the pack redraws the thumbnail"
+    );
+    let sheet = assets::IconBlockSheet {
+        visual: shown,
+        sprite: 1,
+    };
+    assert!(
+        redrawn(&[sheet]).is_empty(),
+        "GUI-only art keeps its startup thumbnail"
+    );
 }

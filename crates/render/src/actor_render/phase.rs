@@ -1,5 +1,4 @@
 use super::*;
-use render_scene::{ActorDrawFrame, ActorRuntimeWitness};
 
 /// Camera identity and settings used to select actor render phases.
 type ActorQueueView = (
@@ -8,21 +7,18 @@ type ActorQueueView = (
     &'static ExtractedView,
     &'static bevy::render::camera::ExtractedCamera,
     &'static Msaa,
-    Option<&'static render_scene::EnhancedRendering>,
     bevy::ecs::query::Has<render_scene::shaderpack::ShaderPackRendering>,
 );
 
 #[derive(SystemParam)]
 pub(super) struct QueueActorParams<'w, 's> {
     pipeline: Res<'w, ActorPipeline>,
-    gpu: ResMut<'w, ActorGpu>,
+    gpu: Res<'w, ActorGpu>,
     phases: ResMut<'w, ViewBinnedRenderPhases<Opaque3d>>,
     draw_functions: Res<'w, DrawFunctions<Opaque3d>>,
     transparent_phases: ResMut<'w, ViewSortedRenderPhases<Transparent3d>>,
     transparent_functions: Res<'w, DrawFunctions<Transparent3d>>,
     views: Query<'w, 's, ActorQueueView>,
-    draw_tracker: Res<'w, ActorDrawTracker>,
-    witness: Res<'w, ActorRuntimeWitness>,
 }
 
 /// Phase distance of closing masks: before every drawn distance, so water and other transparency
@@ -41,25 +37,8 @@ fn distance(span: &crate::actor::gpu::ActorDrawSpan, distance: f32) -> f32 {
     }
 }
 
-pub(super) fn queue_actors(
-    mut params: QueueActorParams<'_, '_>,
-
-    mut next_draw_generation: Local<u64>,
-) {
-    params.draw_tracker.clear();
-    params.gpu.queued_draw = None;
-    params
-        .gpu
-        .executed_instances
-        .store(0, std::sync::atomic::Ordering::Relaxed);
-    let view_count = params.views.iter().count();
+pub(super) fn queue_actors(mut params: QueueActorParams<'_, '_>) {
     if params.gpu.instance_count == 0 {
-        params.witness.observe_queue(ActorQueueWitness {
-            prepared_instances: params.gpu.instance_count,
-            bind_group: params.gpu.bind_group.is_some(),
-            view_count,
-            queued: false,
-        });
         return;
     }
     let draw_function = params.draw_functions.read().id::<DrawActorCommands>();
@@ -67,25 +46,19 @@ pub(super) fn queue_actors(
         .transparent_functions
         .read()
         .id::<DrawTransparentActorCommands>();
-    let mut queued = false;
-    let mut intended_view = None;
-    for (view_entity, main_entity, view, extracted_camera, msaa, enhanced, _pack_view) in
-        &params.views
-    {
+    for (view_entity, main_entity, view, extracted_camera, msaa, _pack_view) in &params.views {
         let Some(phase) = params.phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
         let Some(pipeline_id) = params.pipeline.draw_variant(
             *msaa,
             extracted_camera.hdr,
-            enhanced.is_some(),
             assets::EntityRenderMaterial::Default as u32,
             assets::entity::material::UNAUTHORED_RENDER_STATE,
         ) else {
             continue;
         };
 
-        let mut view_queued = false;
         if params
             .gpu
             .spans
@@ -107,7 +80,6 @@ pub(super) fn queue_actors(
                 InputUniformIndex::default(),
                 BinnedRenderPhaseType::NonMesh,
             );
-            view_queued = true;
         }
         if let Some(transparent) = params
             .transparent_phases
@@ -122,7 +94,6 @@ pub(super) fn queue_actors(
                 let Some(pipeline) = params.pipeline.draw_variant(
                     *msaa,
                     extracted_camera.hdr,
-                    enhanced.is_some(),
                     span.material,
                     span.raster,
                 ) else {
@@ -150,41 +121,9 @@ pub(super) fn queue_actors(
                         indexed: false,
                     },
                 );
-                view_queued = true;
             }
         }
-        if !view_queued {
-            continue;
-        }
-        queued = true;
-        intended_view = Some(intended_view.map_or(view_entity.to_bits(), |current: u64| {
-            current.min(view_entity.to_bits())
-        }));
     }
-    if queued {
-        let Some(draw_generation) = next_draw_generation.checked_add(1) else {
-            return;
-        };
-        *next_draw_generation = draw_generation;
-        params.gpu.queued_draw = params.draw_tracker.begin(
-            ActorDrawFrame {
-                artwork_identity: params.gpu.artwork_identity,
-                skin_revision: params.gpu.skin_revision,
-                geometry_revision: params.gpu.geometry_revision,
-                frame_generation: params.gpu.frame_generation,
-                draw_generation,
-                manifest: std::sync::Arc::clone(&params.gpu.main_manifest),
-            },
-            intended_view.expect("queued view exists"),
-            &params.gpu.spans,
-        );
-    }
-    params.witness.observe_queue(ActorQueueWitness {
-        prepared_instances: params.gpu.instance_count,
-        bind_group: params.gpu.bind_group.is_some(),
-        view_count,
-        queued,
-    });
 }
 
 pub(super) type DrawActorCommands = crate::gpu_timing::GpuDrawSpan<
@@ -265,10 +204,9 @@ pub(crate) fn opaque_draws_replace_samples(
     ) else {
         return false;
     };
-    let enhanced = world.get::<render_scene::EnhancedRendering>(view).is_some();
     opaque_spans_replace_samples(
         &gpu.spans,
-        |span| pipeline.draw_variant(*msaa, camera.hdr, enhanced, span.material, span.raster),
+        |span| pipeline.draw_variant(*msaa, camera.hdr, span.material, span.raster),
         replaces,
     )
 }
@@ -296,19 +234,6 @@ impl ActorGpu {
                     .is_some_and(crate::shaderpack::actors::instance_supported)
             })
     }
-
-    /// Captures a queued receipt identity only while every prepared revision and manifest match.
-    /// A mismatch disables acknowledgement; commands must still encode their ordinary draws.
-    pub(super) fn draw_batch(&self, view: u64) -> Option<ActorDrawBatch> {
-        let batch = self.queued_draw.as_ref()?;
-        let draw = batch.frame(view)?;
-        (draw.artwork_identity == self.artwork_identity
-            && draw.skin_revision == self.skin_revision
-            && draw.geometry_revision == self.geometry_revision
-            && draw.frame_generation == self.frame_generation
-            && std::sync::Arc::ptr_eq(&draw.manifest, &self.main_manifest))
-        .then(|| batch.clone())
-    }
 }
 
 pub(crate) struct DrawActors<const SORTED: bool>;
@@ -316,8 +241,6 @@ pub(crate) struct DrawActors<const SORTED: bool>;
 impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
     type Param = (
         SRes<ActorGpu>,
-        SRes<ActorDrawTracker>,
-        SRes<ActorRuntimeWitness>,
         SRes<ActorPipeline>,
         SRes<PipelineCache>,
         crate::shaderpack::native_actors::NativeActorCoverage<'static>,
@@ -327,7 +250,6 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
         Read<ViewUniformOffset>,
         Read<Msaa>,
         Read<ExtractedView>,
-        Option<Read<render_scene::EnhancedRendering>>,
         Read<bevy::render::camera::ExtractedCamera>,
     );
     type ItemQuery = ();
@@ -339,16 +261,14 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
         params: SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let (gpu, tracker, witness, pipeline, cache, coverage) = params;
+        let (gpu, pipeline, cache, coverage) = params;
         let gpu = gpu.into_inner();
         if gpu.instance_count == 0 {
             return RenderCommandResult::Skip;
         }
-        let tracker = tracker.into_inner();
         let pipeline = pipeline.into_inner();
         let cache = cache.into_inner();
         let pack_actors = coverage.actors(view.0);
-        let mut executed_instances = 0;
         let mut bound_page = None;
         let span_indices = if SORTED {
             let PhaseItemExtraIndex::IndirectParametersIndex { range, .. } = item.extra_index()
@@ -372,17 +292,6 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             None
         };
         let span_count = span_indices.map_or(gpu.spans.len(), |indices| indices.len());
-        let mut receipts = gpu
-            .draw_batch(view.0.to_bits())
-            .filter(|_| span_count <= render_model::MAX_ACTOR_RENDER_INSTANCES)
-            .map(|batch| {
-                let mut scratch = gpu
-                    .receipt_scratch
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                scratch.clear();
-                (batch, scratch)
-            });
         for ordinal in 0..span_count {
             let index = span_indices.map_or(ordinal, |indices| indices[ordinal]);
             let span = &gpu.spans[index];
@@ -394,19 +303,13 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             if span.page != 0 && !gpu.artwork_current {
                 continue;
             }
-            let Some(id) = pipeline.draw_variant(
-                *view.2,
-                view.5.hdr,
-                view.4.is_some(),
-                span.material,
-                span.raster,
-            ) else {
+            let Some(id) = pipeline.draw_variant(*view.2, view.4.hdr, span.material, span.raster)
+            else {
                 continue;
             };
             let Some(variant) = cache.get_render_pipeline(id) else {
                 continue;
             };
-            pass.set_render_pipeline(variant);
             if bound_page != Some(span.page) {
                 let Some((frame, artwork)) = gpu.bind_groups(span.page) else {
                     continue;
@@ -415,24 +318,24 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
                 pass.set_bind_group(2, artwork, &[]);
                 bound_page = Some(span.page);
             }
-            pass.draw(0..span.vertex_count, span.first..span.first + span.count);
-            if let Some((_, spans)) = &mut receipts {
-                spans.push(*span);
+            let solid = (!SORTED && gpu.skin_faces.splits(span))
+                .then(|| crate::actor::material::solid_faces(span.material, &span.raster))
+                .flatten()
+                .and_then(|word| pipeline.draw_variant(*view.2, view.4.hdr, word, span.raster))
+                .and_then(|id| cache.get_render_pipeline(id));
+            // A solid pipeline still compiling leaves the whole model to the alpha-tested one.
+            if let Some(solid) = solid {
+                gpu.skin_faces.draw(pass, span, solid, variant);
+            } else {
+                pass.set_render_pipeline(variant);
+                pass.draw(0..span.vertex_count, span.first..span.first + span.count);
             }
-            executed_instances += span.count;
+            #[cfg(any(test, feature = "publication-test-support"))]
+            gpu.executed_instances
+                .fetch_add(span.count, std::sync::atomic::Ordering::Relaxed);
+            #[cfg(test)]
+            gpu.drawn_spans.lock().unwrap().push(*span);
         }
-        if let Some((batch, mut spans)) = receipts {
-            tracker.record_batch(&batch, view.0.to_bits(), &spans);
-            spans.record_usage();
-        }
-        witness.into_inner().observe_draw(ActorDrawWitness {
-            executed: executed_instances != 0,
-            instances: gpu
-                .executed_instances
-                .fetch_add(executed_instances, std::sync::atomic::Ordering::Relaxed)
-                + executed_instances,
-            maximum_vertices: gpu.maximum_vertex_count,
-        });
         RenderCommandResult::Success
     }
 }
@@ -473,7 +376,7 @@ mod replaces_samples_tests {
             let cache = world.resource::<PipelineCache>();
             for span in &spans {
                 pipeline
-                    .prewarm_rasters(cache, (msaa, false, false), [(span.material, span.raster)])
+                    .prewarm_rasters(cache, (msaa, false), [(span.material, span.raster)])
                     .unwrap();
             }
         });
@@ -484,7 +387,7 @@ mod replaces_samples_tests {
         let replaces = |spans: &[ActorDrawSpan]| {
             opaque_spans_replace_samples(
                 spans,
-                |span| pipeline.draw_variant(msaa, false, false, span.material, span.raster),
+                |span| pipeline.draw_variant(msaa, false, span.material, span.raster),
                 |id| crate::scene_target::clear::replaces_samples(cache, id),
             )
         };

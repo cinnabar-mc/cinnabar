@@ -146,6 +146,7 @@ fn geometry_source(profile: &PlayerProfile) -> Option<&Arc<render_api::SkinGeome
 fn same_profile_allocation(a: &PlayerProfile, b: &PlayerProfile) -> bool {
     let PlayerProfile {
         unique_id: a_id,
+        listed_unique_id: _,
         username: a_name,
         verified: a_verified,
         xuid: _,
@@ -153,6 +154,7 @@ fn same_profile_allocation(a: &PlayerProfile, b: &PlayerProfile) -> bool {
     } = a;
     let PlayerProfile {
         unique_id: b_id,
+        listed_unique_id: _,
         username: b_name,
         verified: b_verified,
         xuid: _,

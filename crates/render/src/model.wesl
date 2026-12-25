@@ -1,20 +1,15 @@
 import render::chunk_bindings::{
-    view, chunk_origins, block_textures_page_0, block_textures_page_1, block_textures_page_2,
-    block_textures_page_3, block_textures_page_4, block_sampler, terrain_gamma_page_0,
-    terrain_gamma_page_1, terrain_gamma_page_2, terrain_gamma_page_3, terrain_gamma_page_4,
-    model_sampler, animations, animation_frames,
+    view, chunk_origins, block_sampler, terrain_gamma_page_0, terrain_gamma_page_1,
+    terrain_gamma_page_2, terrain_gamma_page_3, terrain_gamma_page_4, model_sampler, animations,
+    animation_frames,
     clock, model_templates, model_templates_length, geometry_streams, atmosphere,
 };
-import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, material_uv_flags, texture_model_uv, texture_gradient_scale, material_ao_shade, material_uses_overlay_mask, material_mask_varyings, material_mask_reference};
-@if(ENHANCED_SHADOW)
-import render::enhanced::caster::caster_clip;
+import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, material_uv_flags, texture_model_uv, texture_gradient_scale, material_vertex_shade, material_uses_overlay_mask, material_mask_varyings, material_mask_reference};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
-import render::biome_tint::{blended_biome_tint, blended_biome_tint_gamma};
+import render::biome_tint::blended_biome_tint_gamma;
 import render::lighting::{light_ao_factor, light_colour, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_linear, terrain_light_levels};
 @if(ALPHA_TO_COVERAGE)
 import render::lighting::{CutoutSample, cutout_alpha_array, cutout_mix};
-@if(ENHANCED)
-import render::enhanced::view::{sky_illumination, material_class, shade_surface, waved_position};
 
 const MODEL_ALPHA_THRESHOLD: f32 = 0.5;
 
@@ -35,19 +30,10 @@ struct VertexOutput {
     // zw: inverted Cinnabar glow and emissive mask references (zero names none).
     @location(8) @interpolate(flat) visibility: vec4<u32>,
     @location(9) lighting: vec3<f32>,
-    @if(ENHANCED)
-    @location(11) sky_light: f32,
-    @if(ENHANCED)
-    @location(6) ambient_occlusion: f32,
-    @if(!ENHANCED)
     @location(11) native_light_levels: vec2<f32>,
-    @if(!ENHANCED)
     @location(6) native_ao_face: f32,
     @location(10) @interpolate(flat) world_origin: vec3<f32>,
     @location(12) world_position: vec3<f32>,
-    @if(ENHANCED)
-    @location(13) @interpolate(flat) surface_class: u32,
-    @if(!ENHANCED)
     @location(13) @interpolate(flat) tint_gamma: vec3<f32>,
 }
 
@@ -84,17 +70,8 @@ fn invisible_vertex() -> VertexOutput {
     invisible.frame_blend = 0.0;
     invisible.visibility.x = 0u;
     invisible.lighting = vec3(0.0);
-    @if(ENHANCED)
-    invisible.sky_light = 0.0;
-    @if(ENHANCED)
-    invisible.ambient_occlusion = 0.0;
-    @if(ENHANCED)
-    invisible.surface_class = 0u;
-    @if(!ENHANCED)
     invisible.native_light_levels = vec2(0.0);
-    @if(!ENHANCED)
     invisible.native_ao_face = 0.0;
-    @if(!ENHANCED)
     invisible.tint_gamma = vec3(1.0);
     invisible.visibility.y = 0u;
     invisible.world_origin = vec3(0.0);
@@ -255,13 +232,13 @@ fn model_quad(instance_index: u32, metadata_index: u32) -> ModelQuad {
     return model_quad_at(model_ref_index, quad_index, metadata_index);
 }
 
-/// Admits a bare template quad index, or one carrying a partition tile and a non-zero border
-/// inside the draw word, as `PackedModelDrawRef::valid_surface_tile` does on upload.
+/// Admits a bare template quad index, or one carrying a partition rectangle and a non-zero
+/// border inside the draw word, as `PackedModelDrawRef::valid_surface_patch` does on upload.
 fn surface_draw_word_valid(encoded_quad: u32) -> bool {
     return encoded_quad <= SURFACE_QUAD_INDEX_MASK
         || (encoded_quad <= SURFACE_DRAW_WORD_MASK
-            && (encoded_quad >> SURFACE_BORDER_SHIFT) != 0u
-            && ((encoded_quad >> SURFACE_TILE_SHIFT) & SURFACE_TILE_MASK) < SURFACE_TILE_COUNT);
+            && ((encoded_quad >> SURFACE_BORDER_SHIFT) & SURFACE_BORDER_MASK) != 0u
+            && all(surface_patch_tiles(encoded_quad).zw <= vec2<u32>(3u)));
 }
 
 /// Decodes a stable model-ref address and template quad in an origin slot, validating all reads.
@@ -305,7 +282,7 @@ fn model_quad_at(model_ref_index: u32, encoded_quad: u32, metadata_index: u32) -
     quad.valid = 1u;
     quad.template_quad_base = template_quad_words + (quad_start + quad_index) * 12u;
     quad.quad_index = quad_index;
-    quad.surface_patch = encoded_quad >> SURFACE_TILE_SHIFT;
+    quad.surface_patch = encoded_quad & ~SURFACE_QUAD_INDEX_MASK;
     quad.packed_transform = packed_transform;
     quad.lighting_base_index = lighting_base_index;
     quad.block_position = vec3<f32>(
@@ -367,15 +344,22 @@ fn surface_axes(quad: ModelQuad, position: vec3<f32>) -> vec2<f32> {
     return position.xy;
 }
 
+/// First tile (xy) and end tile (zw) of a draw word's rectangle in the face partition.
+fn surface_patch_tiles(encoded_quad: u32) -> vec4<u32> {
+    let tile = (encoded_quad >> SURFACE_TILE_SHIFT) & SURFACE_TILE_MASK;
+    let span = encoded_quad >> SURFACE_SPAN_SHIFT;
+    let start = vec2<u32>(tile % 3u, tile / 3u);
+    return vec4<u32>(start, start + vec2<u32>(span & 3u, (span >> 2u) & 3u) + vec2<u32>(1u));
+}
+
 /// Cropped position of an original corner within the block face.
 fn patch_coordinate(quad: ModelQuad, corner: u32) -> vec2<f32> {
-    let tile = quad.surface_patch & SURFACE_TILE_MASK;
-    let border = f32(quad.surface_patch >> SURFACE_BORDER_REL_SHIFT) / 256.0;
+    let tiles = surface_patch_tiles(quad.surface_patch);
+    let border = f32((quad.surface_patch >> SURFACE_BORDER_SHIFT) & SURFACE_BORDER_MASK) / 256.0;
     let edges = array(0.0, border, 1.0 - border, 1.0);
-    let cell = vec2<u32>(tile % 3u, tile / 3u);
     let original = surface_axes(quad, raw_model_position(quad, corner));
-    return mix(vec2(edges[cell.x], edges[cell.y]),
-        vec2(edges[cell.x + 1u], edges[cell.y + 1u]), original);
+    return mix(vec2(edges[tiles.x], edges[tiles.y]),
+        vec2(edges[tiles.z], edges[tiles.w]), original);
 }
 
 /// Bilinear weights preserve the pack's UV mapping when a face is cropped.
@@ -463,11 +447,37 @@ fn model_quad_normal(quad: ModelQuad) -> vec3<f32> {
     return rotate_model_turn(model_face_normal(quad.quad_flags) + vec3(0.5), quad.rotation) - vec3(0.5);
 }
 
-/// Normal whose face coefficient shades the quad: the shade face `light_sample` carries for a
-/// detail quad that keeps the colour of the cuboid face drawn before it, else `normal`.
-fn model_shade_normal(normal: vec3<f32>, light_sample: u32) -> vec3<f32> {
+/// The quad's normal from its own corners, turned with the model; up for a collapsed quad.
+fn model_corner_normal(quad: ModelQuad) -> vec3<f32> {
+    let origin = raw_model_position(quad, 0u);
+    let face = cross(raw_model_position(quad, 1u) - origin, raw_model_position(quad, 3u) - origin);
+    if (dot(face, face) < 1.0e-10) {
+        return vec3(0.0, 1.0, 0.0);
+    }
+    return rotate_model_turn(normalize(face) + vec3(0.5), quad.rotation) - vec3(0.5);
+}
+
+/// Normal whose face coefficient shades the quad: the corners' normal for a material that dims
+/// by it, the shade face `light_sample` carries for a detail quad that keeps the colour of the
+/// cuboid face drawn before it, else the authored one.
+fn model_shade_normal(quad: ModelQuad, light_sample: u32, material_flags: u32) -> vec3<f32> {
+    if ((material_flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u) {
+        return model_corner_normal(quad);
+    }
     let face = (light_sample >> MODEL_SHADE_FACE_SHIFT) & 7u;
-    return select(normal, model_face_normal(face), face != 0u);
+    if (face != 0u) {
+        return model_face_normal(face);
+    }
+    return model_quad_normal(quad);
+}
+
+/// Ambient occlusion `light_sample` carries: a fraction for a component block, whose faces may
+/// end anywhere between cells, else a count of darkened cells.
+fn model_ambient_occlusion(light_sample: u32, material_flags: u32) -> f32 {
+    if ((material_flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u) {
+        return 1.0 - f32((light_sample >> MODEL_DARKNESS_SHIFT) & 255u) / 255.0;
+    }
+    return material_ambient_occlusion(light_ao_factor((light_sample >> 8u) & 7u), material_flags);
 }
 
 fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
@@ -479,9 +489,7 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     let template_position = model_corner_position(quad, corner);
     let block_position = quad.block_position;
     let local_position = block_position + template_position;
-    let material_id = quad.material_id;
     let quad_flags = quad.quad_flags;
-    let rotation = quad.rotation;
     let is_lily_pad = quad.is_lily_pad != 0u;
     let is_bamboo = quad.is_bamboo != 0u;
     let material = materials(quad.selected_material_id);
@@ -490,9 +498,7 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     var out: VertexOutput;
     let world = vec3<f32>(quad.chunk_origin.xyz) + local_position;
     let camera_offset = section_camera_offset(quad.chunk_origin.xyz, local_position, view.world_position);
-    out.clip_position = camera_offset_clip(view.clip_from_world, view.world_position, camera_offset);
-    @if(ENHANCED_SHADOW)
-    out.clip_position = caster_clip(world, material_id, clamp(template_position.y, 0.0, 1.0));
+    out.clip_position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], camera_offset);
     out.uv = model_corner_uv(quad, material, corner);
     out.textures.x = frame.current;
     out.normal = model_quad_normal(quad);
@@ -501,10 +507,7 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     out.biome_record = u32(quad.chunk_origin.w);
     out.textures.y = frame.next;
     out.frame_blend = frame.blend;
-    @if(!ENHANCED)
     let masks = material_mask_varyings(material);
-    @if(ENHANCED)
-    let masks = vec3(0u);
     out.visibility = model_visibility(
         MODEL_VISIBLE
             | select(0u, MODEL_BOUNDED_TILE, is_bamboo)
@@ -515,168 +518,65 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     // Vanilla uses white top vertices and RGB 0x0f on the reverse
     // plane. Apply it after sampling, without another 8-bit atlas quantization.
     let pad_shade = select(1.0, 15.0 / 255.0, out.normal.y < 0.0);
-    let ao = material_ambient_occlusion(light_ao_factor((light_sample >> 8u) & 7u), material.flags);
-    let dimming = material_face_shade(model_shade_normal(out.normal, light_sample), (light_sample & 2048u) != 0u, material.flags);
-    let terrain_shade = select(material_ao_shade(ao * dimming, material.ao_exponent), pad_shade, is_lily_pad);
+    let ao = model_ambient_occlusion(light_sample, material.flags);
+    let dimming = material_face_shade(model_shade_normal(quad, light_sample, material.flags), (light_sample & 2048u) != 0u, material.flags);
+    let terrain_shade = select(material_vertex_shade(ao, dimming, material.flags, material.ao_exponent), pad_shade, is_lily_pad);
     out.lighting = light_colour(light_sample) * terrain_shade;
-    @if(ENHANCED)
-    out.sky_light = sky_illumination(light_sample);
-    @if(ENHANCED)
-    out.ambient_occlusion = ao;
-    @if(!ENHANCED)
     out.native_light_levels = terrain_light_levels(light_sample);
-    @if(!ENHANCED)
     out.native_ao_face = terrain_shade;
     // Crop the decoded attributes at the same coordinates as geometry and UVs.
     // Keeping these as floats avoids repeating or quantizing a whole-face gradient.
     if (quad.surface_patch != 0u) {
         let point = patch_coordinate(quad, corner);
         out.lighting = vec3(0.0);
-        @if(ENHANCED)
-        out.sky_light = 0.0;
-        @if(ENHANCED)
-        out.ambient_occlusion = 0.0;
-        @if(!ENHANCED)
         out.native_light_levels = vec2(0.0);
-        @if(!ENHANCED)
         out.native_ao_face = 0.0;
         for (var source = 0u; source < 4u; source += 1u) {
             let weight = patch_weight(quad, source, point);
             let sample = model_light_sample(quad, source);
-            let source_ao = material_ambient_occlusion(light_ao_factor((sample >> 8u) & 7u), material.flags);
-            let source_dimming = material_face_shade(model_shade_normal(out.normal, sample), (sample & 2048u) != 0u, material.flags);
-            let source_shade = material_ao_shade(source_ao * source_dimming, material.ao_exponent);
+            let source_ao = model_ambient_occlusion(sample, material.flags);
+            let source_dimming = material_face_shade(model_shade_normal(quad, sample, material.flags), (sample & 2048u) != 0u, material.flags);
+            let source_shade = material_vertex_shade(source_ao, source_dimming, material.flags, material.ao_exponent);
             out.lighting += weight * light_colour(sample) * source_shade;
-            @if(ENHANCED)
-            out.sky_light += weight * sky_illumination(sample);
-            @if(ENHANCED)
-            out.ambient_occlusion += weight * source_ao;
-            @if(!ENHANCED)
             out.native_light_levels += weight * terrain_light_levels(sample);
-            @if(!ENHANCED)
             out.native_ao_face += weight * source_shade;
         }
     }
     out.world_position = world;
     out.world_origin = vec3<f32>(quad.chunk_origin.xyz);
-    @if(!ENHANCED)
     out.tint_gamma = stem_colour(material.flags);
     // Every corner belongs to the same block; keep its exact tint flat across the model.
-    @if(!ENHANCED && !ENHANCED_SHADOW && !OPAQUE_OVERDRAW)
+    @if(!OPAQUE_OVERDRAW)
     let tint_kind = material.flags & 0x30u;
-    @if(!ENHANCED && !ENHANCED_SHADOW && !OPAQUE_OVERDRAW)
+    @if(!OPAQUE_OVERDRAW)
     if (tint_kind != 0u) {
         out.tint_gamma = blended_biome_tint_gamma(tint_kind, material.flags, out.biome_record, block_position, out.world_origin).rgb;
     }
-    @if(ENHANCED)
-    out.surface_class = material_class(material_id);
-    @if(ENHANCED)
-    out.world_position = waved_position(world, out.surface_class, clamp(template_position.y, 0.0, 1.0));
-    @if(ENHANCED)
-    out.clip_position = camera_offset_clip(
-        view.clip_from_world,
-        view.world_position,
-        camera_offset + (out.world_position - world),
-    );
-    @if(ENHANCED)
-    out.normal = template_quad_normal(quad.template_quad_base, rotation);
     return out;
-}
-
-// Decode a rotated model corner for its geometric normal.
-@if(ENHANCED)
-fn template_corner(@if(ENHANCED)
-template_quad_base: u32, @if(ENHANCED)
-corner: u32, @if(ENHANCED)
-transform: u32) -> vec3<f32> {
-    let component = corner * 3u;
-    return rotate_model_turn(vec3<f32>(
-        f32(packed_i16(template_quad_base, component)),
-        f32(packed_i16(template_quad_base, component + 1u)),
-        f32(packed_i16(template_quad_base, component + 2u)),
-    ) / 256.0, transform);
-}
-
-// Counter-clockwise front faces make this cross product point outward.
-@if(ENHANCED)
-fn template_quad_normal(@if(ENHANCED)
-template_quad_base: u32, @if(ENHANCED)
-transform: u32) -> vec3<f32> {
-    let origin = template_corner(template_quad_base, 0u, transform);
-    let face = cross(
-        template_corner(template_quad_base, 1u, transform) - origin,
-        template_corner(template_quad_base, 3u, transform) - origin,
-    );
-    if (dot(face, face) < 1.0e-10) {
-        return vec3(0.0, 1.0, 0.0);
-    }
-    return normalize(face);
 }
 
 // STEM_COLOURS
 
-fn tinted(sampled: vec4<f32>, flags: u32, record: u32, position: vec3<f32>, world_origin: vec3<f32>) -> vec4<f32> {
-    if ((flags & MATERIAL_STEM_FLAG) != 0u) {
-        return vec4(sampled.rgb * tint_to_linear(vec4(stem_colour(flags), 1.0)).rgb, sampled.a);
-    }
-    let tint_kind = flags & 0x30u;
-    if (tint_kind == 0u) { return vec4(sampled.rgb, sampled.a); }
-    let tinted = sampled.rgb * blended_biome_tint(tint_kind, flags, record, position, world_origin).rgb;
-    // Alpha-masked tint: alpha weights the tint and the face stays opaque, as on cube faces.
-    if (material_uses_overlay_mask(flags)) { return vec4(mix(sampled.rgb, tinted, sampled.a), 1.0); }
-    return vec4(tinted, sampled.a);
-}
-
 fn sample_ref(texture_ref: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let layer = texture_layer(texture_ref);
     let page = texture_page(texture_ref);
-    @if(ENHANCED)
-    if (page == 0u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_0, 0));
-        return textureSampleGrad(block_textures_page_0, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
-    }
-    @if(ENHANCED)
-    if (page == 1u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_1, 0));
-        return textureSampleGrad(block_textures_page_1, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
-    }
-    @if(ENHANCED)
-    if (page == 2u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_2, 0));
-        return textureSampleGrad(block_textures_page_2, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
-    }
-    @if(ENHANCED)
-    if (page == 3u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_3, 0));
-        return textureSampleGrad(block_textures_page_3, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
-    }
-    @if(ENHANCED)
-    let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_4, 0));
-    @if(ENHANCED)
-    return textureSampleGrad(block_textures_page_4, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
-    @if(!ENHANCED)
     if (page == 0u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_0, 0));
         return textureSampleGrad(terrain_gamma_page_0, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
     }
-    @if(!ENHANCED)
     if (page == 1u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_1, 0));
         return textureSampleGrad(terrain_gamma_page_1, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
     }
-    @if(!ENHANCED)
     if (page == 2u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_2, 0));
         return textureSampleGrad(terrain_gamma_page_2, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
     }
-    @if(!ENHANCED)
     if (page == 3u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_3, 0));
         return textureSampleGrad(terrain_gamma_page_3, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
     }
-    @if(!ENHANCED)
     let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_4, 0));
-    @if(!ENHANCED)
     return textureSampleGrad(terrain_gamma_page_4, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
 }
 
@@ -687,53 +587,23 @@ fn sample_model_ref(in: VertexOutput, texture_ref: u32, dx: vec2<f32>, dy: vec2<
     }
     let layer = texture_layer(texture_ref);
     let page = texture_page(texture_ref);
-    @if(ENHANCED)
-    if (page == 0u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_0, 0));
-        return textureSampleGrad(block_textures_page_0, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
-    }
-    @if(ENHANCED)
-    if (page == 1u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_1, 0));
-        return textureSampleGrad(block_textures_page_1, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
-    }
-    @if(ENHANCED)
-    if (page == 2u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_2, 0));
-        return textureSampleGrad(block_textures_page_2, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
-    }
-    @if(ENHANCED)
-    if (page == 3u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_3, 0));
-        return textureSampleGrad(block_textures_page_3, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
-    }
-    @if(ENHANCED)
-    let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_4, 0));
-    @if(ENHANCED)
-    return textureSampleGrad(block_textures_page_4, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
-    @if(!ENHANCED)
     if (page == 0u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_0, 0));
         return textureSampleGrad(terrain_gamma_page_0, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
     }
-    @if(!ENHANCED)
     if (page == 1u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_1, 0));
         return textureSampleGrad(terrain_gamma_page_1, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
     }
-    @if(!ENHANCED)
     if (page == 2u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_2, 0));
         return textureSampleGrad(terrain_gamma_page_2, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
     }
-    @if(!ENHANCED)
     if (page == 3u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_3, 0));
         return textureSampleGrad(terrain_gamma_page_3, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
     }
-    @if(!ENHANCED)
     let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_4, 0));
-    @if(!ENHANCED)
     return textureSampleGrad(terrain_gamma_page_4, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
 }
 
@@ -749,53 +619,23 @@ repeat_uv: bool) -> CutoutSample {
     let layer = texture_layer(texture_ref);
     let page = texture_page(texture_ref);
     let coordinate = texture_model_uv(texture_ref, uv);
-    @if(ENHANCED)
-    if (page == 0u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_0, 0));
-        return cutout_alpha_array(block_textures_page_0, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
-    }
-    @if(ENHANCED)
-    if (page == 1u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_1, 0));
-        return cutout_alpha_array(block_textures_page_1, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
-    }
-    @if(ENHANCED)
-    if (page == 2u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_2, 0));
-        return cutout_alpha_array(block_textures_page_2, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
-    }
-    @if(ENHANCED)
-    if (page == 3u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_3, 0));
-        return cutout_alpha_array(block_textures_page_3, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
-    }
-    @if(ENHANCED)
-    let scale = texture_gradient_scale(texture_ref, textureDimensions(block_textures_page_4, 0));
-    @if(ENHANCED)
-    return cutout_alpha_array(block_textures_page_4, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
-    @if(!ENHANCED)
     if (page == 0u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_0, 0));
         return cutout_alpha_array(terrain_gamma_page_0, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
     }
-    @if(!ENHANCED)
     if (page == 1u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_1, 0));
         return cutout_alpha_array(terrain_gamma_page_1, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
     }
-    @if(!ENHANCED)
     if (page == 2u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_2, 0));
         return cutout_alpha_array(terrain_gamma_page_2, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
     }
-    @if(!ENHANCED)
     if (page == 3u) {
         let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_3, 0));
         return cutout_alpha_array(terrain_gamma_page_3, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
     }
-    @if(!ENHANCED)
     let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_4, 0));
-    @if(!ENHANCED)
     return cutout_alpha_array(terrain_gamma_page_4, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
 }
 
@@ -820,21 +660,12 @@ fn distance_fog_amount(world_position: vec3<f32>) -> f32 {
     );
 }
 
-fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
-    return mix(colour, atmosphere.fog_color_start.rgb, distance_fog_amount(world_position));
-}
-
 // Current TopSnow tessellator -> ordinary terrain ->
 // AO/flat lighting. A bounded world model is not an entity material:
 // RenderChunk multiplies atlas/palette, vertex AO and lightmap in gamma RGB.
 // Encode only at our existing Bevy sRGB framebuffer boundary.
-@if(!ENHANCED)
 // Callers supply the UV derivatives from uniform control flow, as browsers require.
-fn ordinary_world_model_gamma_colour(@if(!ENHANCED)
-in: VertexOutput, @if(!ENHANCED)
-sampled_gamma: vec4<f32>, @if(!ENHANCED)
-dx: vec2<f32>, @if(!ENHANCED)
-dy: vec2<f32>) -> vec4<f32> {
+fn ordinary_world_model_gamma_colour(in: VertexOutput, sampled_gamma: vec4<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     // Alpha-masked tint: alpha weights the tint and the face stays opaque, as on cube faces.
     let overlay = material_uses_overlay_mask(in.material_flags);
     let tint_gamma = select(in.tint_gamma, mix(vec3(1.0), in.tint_gamma, sampled_gamma.a), overlay);
@@ -854,12 +685,7 @@ dy: vec2<f32>) -> vec4<f32> {
     return vec4(mix(lit_gamma, atmosphere.fog_gamma.rgb, distance_fog_amount(in.world_position)), select(sampled_gamma.a, 1.0, overlay));
 }
 
-@if(!ENHANCED)
-fn ordinary_world_model_colour(@if(!ENHANCED)
-in: VertexOutput, @if(!ENHANCED)
-sampled_gamma: vec4<f32>, @if(!ENHANCED)
-dx: vec2<f32>, @if(!ENHANCED)
-dy: vec2<f32>) -> vec4<f32> {
+fn ordinary_world_model_colour(in: VertexOutput, sampled_gamma: vec4<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     return tint_to_linear(ordinary_world_model_gamma_colour(in, sampled_gamma, dx, dy));
 }
 
@@ -893,24 +719,9 @@ fn fragment(
     let output_alpha = select(1.0, sampled.a, alpha_cutout);
     @if(OPAQUE_OVERDRAW)
     return vec4(1.0);
-    @if(!OPAQUE_OVERDRAW && ENHANCED)
-    let colour = tinted(sampled, in.material_flags, in.biome_record, in.local_position, in.world_origin);
-    @if(!OPAQUE_OVERDRAW && ENHANCED)
-    let shaded = shade_surface(
-        colour.rgb,
-        in.normal,
-        in.world_position,
-        in.clip_position.xy,
-        in.lighting,
-        in.sky_light,
-        in.ambient_occlusion,
-        in.surface_class,
-    );
-    @if(!OPAQUE_OVERDRAW && ENHANCED)
-    return vec4(apply_distance_fog(shaded, in.world_position), output_alpha);
-    @if(!OPAQUE_OVERDRAW && !ENHANCED)
+    @if(!OPAQUE_OVERDRAW)
     let colour = ordinary_world_model_colour(in, sampled, dx, dy);
-    @if(!OPAQUE_OVERDRAW && !ENHANCED)
+    @if(!OPAQUE_OVERDRAW)
     return vec4(colour.rgb, output_alpha);
 }
 
@@ -932,44 +743,12 @@ fn shade_blend(in: VertexOutput, front_facing: bool, dx: vec2<f32>, dy: vec2<f32
         sampled = mix(sampled, sample_model_ref(in, in.textures.y, dx, dy), in.frame_blend);
     }
     if ((in.material_flags & MATERIAL_CAULDRON_WATER_FLAG) != 0u) {
-        @if(ENHANCED)
-        sampled *= tint_to_linear(CAULDRON_WATER_COLOUR);
-        @if(!ENHANCED)
         sampled *= CAULDRON_WATER_COLOUR;
     }
     // The background is fogged by the same transfer, so preserving source
     // alpha composes to one fog application instead of double-counting it.
-    @if(ENHANCED)
-    let colour = tinted(sampled, in.material_flags, in.biome_record, in.local_position, in.world_origin);
-    @if(ENHANCED)
-    let shaded = shade_surface(
-        colour.rgb,
-        in.normal,
-        in.world_position,
-        in.clip_position.xy,
-        in.lighting,
-        in.sky_light,
-        in.ambient_occlusion,
-        in.surface_class,
-    );
-    @if(ENHANCED)
-    return vec4(apply_distance_fog(shaded, in.world_position), colour.a);
-    @if(!ENHANCED && NATIVE_GAMMA_BLEND)
+    @if(NATIVE_GAMMA_BLEND)
     return ordinary_world_model_gamma_colour(in, sampled, dx, dy);
-    @if(!ENHANCED && !NATIVE_GAMMA_BLEND)
+    @if(!NATIVE_GAMMA_BLEND)
     return ordinary_world_model_colour(in, sampled, dx, dy);
-}
-
-// Alpha-tested terrain depth; opaque texels cast independently of baked light.
-@if(ENHANCED_SHADOW)
-@fragment
-fn fragment_shadow(@if(ENHANCED_SHADOW)
-in: VertexOutput) {
-    let dx = dpdx(in.uv);
-    let dy = dpdy(in.uv);
-    var sampled = sample_model_ref(in, in.textures.x, dx, dy);
-    if (in.frame_blend > 0.0) {
-        sampled = mix(sampled, sample_model_ref(in, in.textures.y, dx, dy), in.frame_blend);
-    }
-    if (in.visibility.x == 0u || ((in.material_flags & MATERIAL_ALPHA_CUTOUT_FLAG) != 0u && sampled.a < MODEL_ALPHA_THRESHOLD)) { discard; }
 }

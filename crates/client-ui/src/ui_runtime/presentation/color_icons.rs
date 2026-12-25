@@ -13,9 +13,6 @@ pub(super) fn prepare(
     refs: &[IconRef],
 ) -> MaskRefs {
     let mut out = MaskRefs::new();
-    let Some(sources) = icons.sources() else {
-        return out;
-    };
     for item in entities.item_visuals() {
         if assets::facts::pack::rules()
             .default_item_tint(&item.key.identifier)
@@ -30,7 +27,8 @@ pub(super) fn prepare(
         let Some(source) = entities.sources().get(texture.source as usize) else {
             continue;
         };
-        if let Some(icon) = sources
+        if let Some(icon) = icons
+            .sources()
             .iter()
             .find(|raw| raw.path.eq_ignore_ascii_case(&source.path))
             .and_then(|raw| refs.get(raw.sprite as usize))

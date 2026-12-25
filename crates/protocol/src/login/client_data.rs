@@ -199,11 +199,17 @@ pub(crate) fn login_client_data(
     claims
 }
 
+/// A LAN world has no host or port to name, so its login reports an empty host and port zero.
+const LAN_SERVER_ADDRESS: &str = ":0";
+
 /// Normalizes login hosts and leaves the resolved featured endpoint to the dialer.
 fn login_server_address(address: &str) -> Cow<'_, str> {
     let address = address.trim();
     if address.starts_with(bridge::contract::GATHERING_TARGET_PREFIX) {
         return Cow::Borrowed("");
+    }
+    if address.starts_with(bridge::contract::LAN_TARGET_PREFIX) {
+        return Cow::Borrowed(LAN_SERVER_ADDRESS);
     }
     if address.is_empty() || address.contains('/') {
         return Cow::Borrowed(address);
@@ -300,6 +306,17 @@ mod tests {
         };
         let claims = login_client_data("Fixture", ClientRandomId::new(1).unwrap(), None, &settings);
         assert_eq!(claims["ServerAddress"], "");
+    }
+
+    /// Leaving the claim empty would make the dialer fill in the network ID.
+    #[test]
+    fn lan_login_reports_an_empty_host_and_port_zero() {
+        let settings = LoginSettings {
+            server_address: format!("{}12345", bridge::contract::LAN_TARGET_PREFIX),
+            ..Default::default()
+        };
+        let claims = login_client_data("Fixture", ClientRandomId::new(1).unwrap(), None, &settings);
+        assert_eq!(claims["ServerAddress"], ":0");
     }
 
     /// Join requests leave device-derived identity to the core and reuse the selected skin model ID.

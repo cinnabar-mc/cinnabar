@@ -5,11 +5,9 @@ use std::{
     sync::Arc,
 };
 
-use assets::SPLASH_RESOURCE_PATH;
 use resource_pack::LayeredPackView;
 
 use super::ServerUiPack;
-use ui_screens::menu_renderers::splashes::{MAX_SPLASH_SOURCE_BYTES, SplashSource};
 
 /// Bound on definition bytes handed to the form engine across the whole stack.
 ///
@@ -44,17 +42,6 @@ pub fn collect_server_ui(view: &LayeredPackView) -> Option<Arc<ServerUiPack>> {
         })
         .map(Arc::new),
         blank_effect_icons: blank_effect_icons(view),
-        splashes: view
-            .read_layers_capped(SPLASH_RESOURCE_PATH, MAX_SPLASH_SOURCE_BYTES)
-            .filter_map(|bytes| {
-                total += bytes.len();
-                (total <= MAX_SERVER_UI_BYTES)
-                    .then(|| pack_runtime::pack_textures::parse_pack_json(&bytes))
-                    .flatten()
-                    .and_then(|root| SplashSource::from_json(&root))
-            })
-            .collect::<Vec<_>>()
-            .into(),
         ..Default::default()
     };
     for layer in view.layers() {

@@ -91,13 +91,17 @@ pub fn air_use_for_stack(
     world: &WorldAuthority,
     projectile_override: Option<Option<assets::item_use::ItemProjectileRole>>,
 ) -> Option<AirUse> {
+    let profile = world.item_use_profile(stack.network_id);
+    // Only a crossbow's use reads the stack's own NBT.
+    if profile.kind != Some(assets::item_use::ItemUseKind::Crossbow) {
+        return classify(profile, false, 0);
+    }
     let canonical = world.canonical_item_stack(stack)?;
     let quick_charge = protocol::item_enchantment_level(
         &stack.extra_data,
         i16::from(Enchantment::QuickCharge.wire_value()),
     )
     .unwrap_or(0);
-    let profile = world.item_use_profile(stack.network_id);
     classify(
         profile,
         projectile_override.map_or(canonical.charged_projectile.is_some(), |projectile| {

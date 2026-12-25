@@ -34,6 +34,7 @@ fn dragging_off_the_attack_button_turns_while_attacking_until_lift() {
             min: [0.7, 0.6],
             max: [0.9, 0.8],
         },
+        can_look: true,
     };
     let mut capture = TouchControlState::default();
     let mut router = SemanticInputRouter::default();

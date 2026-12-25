@@ -5,11 +5,8 @@ package proxy
 import (
 	"context"
 	"encoding/binary"
-	"errors"
 	"log/slog"
 	"net"
-	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
@@ -17,7 +14,6 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 	"github.com/hashimthearab/rust-mcbe/core/internal/joinprofile"
 	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
-	"github.com/sandertv/go-raknet"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"golang.org/x/oauth2"
@@ -79,8 +75,8 @@ func TestDiagnosticDialStagesFollowAddressedNetherNetJoin(t *testing.T) {
 	defer cancel()
 	signedIn := minecraft.Dialer{TokenSource: oauth2.StaticTokenSource(&oauth2.Token{})}
 	network := withDiagnosticDialStages(ctx, remoteServerNetwork(slog.Default(), nil, relay.joinRelay), signedIn)
-	prepared := newPreparedTransport(ctx, network, address)
-	defer prepared.finish(false)
+	prepared := newPreparedTransport(ctx, network.(addressedServerNetwork), address)
+	defer prepared.close()
 	conn, err := prepared.DialContext(ctx, address)
 	if err != nil {
 		t.Fatal(err)
@@ -100,47 +96,6 @@ func TestDiagnosticDialStagesFollowSignedOutJoin(t *testing.T) {
 		"nethernet_gathering_started", "nethernet_gathering_done", "nethernet_answer_accepted", "nethernet_ice_connected",
 		"nethernet_dtls_connected", "network_settings_request")
 	requireNoPrivateData(t, output, address)
-}
-
-// RakNet joins are timed whether a probe chose RakNet or the target asked for it.
-func TestDiagnosticDialStagesFollowSignedOutRakNetJoin(t *testing.T) {
-	listener, err := raknet.ListenConfig{ErrorLog: slog.New(slog.DiscardHandler)}.Listen("127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	go func() {
-		for {
-			if _, err := listener.Accept(); err != nil {
-				return
-			}
-		}
-	}()
-	probed := remoteServerNetwork(slog.Default(), nil, nil)
-	probed.HTTPClient = &http.Client{Transport: authTransport(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New("no HTTP signaling")
-	})}
-	for _, test := range []struct {
-		name     string
-		network  minecraft.Network
-		selected []string
-	}{
-		{"probed", probed, []string{"transport_selection", "raknet_selected"}},
-		{"requested", remoteRakNet(), nil},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			output := signedOutJoinProfile(t, listener.Addr().String(), test.network)
-			requireStages(t, output, slices.Concat([]string{"upstream_dial_started"}, test.selected,
-				[]string{"transport_dial", "network_settings_request"})...)
-			requireNoPrivateData(t, output, listener.Addr().String())
-		})
-	}
-	captureJoinProfile(t)
-	staged := withDiagnosticDialStages(joinprofile.Start(t.Context(), 42), probed, minecraft.Dialer{})
-	selected, err := staged.(diagnosticSelection).Select(t.Context(), listener.Addr().String())
-	if err != nil || !minecraft.IsRakNet(selected) {
-		t.Fatalf("selection = %T, %v; want one still recognized as RakNet", selected, err)
-	}
 }
 
 // signedOutJoinProfile returns what a signed-out join to address over network records until its login.

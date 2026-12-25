@@ -9,15 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"github.com/df-mc/go-nethernet/endpoint"
-	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
@@ -249,7 +248,7 @@ func TestNetherNetTargetsNameTheirSignaling(t *testing.T) {
 func TestConnectAppliesTheJoinedSessionClientData(t *testing.T) {
 	connections := newPreparedConnections("unused.invalid:19132", nil, slog.New(slog.DiscardHandler))
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
-		return &resolvedUpstreamTarget{network: minecraft.RakNet{}, clientData: func(data *login.ClientData) { data.Nonce = "joined-nonce" }}, nil
+		return &resolvedUpstreamTarget{network: minecraft.NetherNetHTTP{}, clientData: func(data *login.ClientData) { data.Nonce = "joined-nonce" }}, nil
 	}
 	var nonce string
 	connections.dialTarget = func(_ context.Context, _ *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
@@ -261,46 +260,6 @@ func TestConnectAppliesTheJoinedSessionClientData(t *testing.T) {
 	}
 	if nonce != "joined-nonce" {
 		t.Fatalf("dialer nonce = %q, want the joined session's", nonce)
-	}
-}
-
-// MTU probes to an addressed server or a transfer hop fit the capped path, so none is fragmented.
-func TestAddressedRakNetProbesFitTheCappedPath(t *testing.T) {
-	server, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer server.Close()
-	address := server.LocalAddr().String()
-	addressed, err := resolveUpstreamTarget(context.Background(), address, nil, slog.Default(), nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	networks := map[string]minecraft.Network{
-		"addressed":    addressed.network,
-		"transfer hop": networkForAddress(&resolvedUpstreamTarget{address: "entry.example:19132"}, address, nil),
-	}
-	for name, network := range networks {
-		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-		dialed := make(chan struct{})
-		go func() {
-			defer close(dialed)
-			if conn, err := network.DialContext(ctx, address); err == nil {
-				_ = conn.Close()
-			}
-		}()
-		buffer := make([]byte, 2048)
-		_ = server.SetReadDeadline(time.Now().Add(time.Second))
-		n, _, err := server.ReadFrom(buffer)
-		cancel()
-		<-dialed
-		if err != nil {
-			t.Fatalf("%s: no MTU probe arrived: %v", name, err)
-		}
-		const openConnectionRequest1 = 0x05
-		if buffer[0] != openConnectionRequest1 || n > remoteMaxMTU-28 {
-			t.Fatalf("%s: first probe id %#x carries %d bytes, want an Open Connection Request 1 of at most %d", name, buffer[0], n, remoteMaxMTU-28)
-		}
 	}
 }
 
@@ -335,93 +294,30 @@ func TestSignedOutAddressedNetherNetDialPresentsAnIdentity(t *testing.T) {
 	_ = conn.Close()
 }
 
-// transportDialerFunc supplies an in-memory socket to the real RakNet dialer.
-type transportDialerFunc func(context.Context, string, string) (net.Conn, error)
-
-// DialContext forwards the dial to the test's socket factory.
-func (dial transportDialerFunc) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	return dial(ctx, network, address)
-}
-
-// A RakNet server that never answers fails under the host's deadline, without OS timer races.
-func TestDialTransportBoundsSilentRakNetServer(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		client, silent := net.Pipe()
-		defer silent.Close()
-		defer client.Close()
-		probed := make(chan int64, 1)
-		go func() {
-			bytes, _ := io.Copy(io.Discard, silent)
-			probed <- bytes
-		}()
-
-		const budget = 200 * time.Millisecond
-		start := time.Now()
-		wantDeadline := start.Add(budget)
-		dialed := false
-		network := minecraft.RakNet{
-			Logger: slog.New(slog.DiscardHandler),
-			UpstreamDialer: transportDialerFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
-				deadline, ok := ctx.Deadline()
-				if !ok || !deadline.Equal(wantDeadline) {
-					t.Fatalf("transport deadline = %v, present = %v, want %v", deadline, ok, wantDeadline)
-				}
-				dialed = true
-				return client, nil
-			}),
-		}
-		conn, err := dialTransportWithin(context.Background(), network, "silent", budget)
-		if conn = usableTransport(conn); conn != nil {
-			_ = conn.Close()
-			t.Fatal("silent server accepted the connection")
-		}
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "did not accept") {
-			t.Fatalf("dial error = %v, want the connect budget to expire", err)
-		}
-		if elapsed := time.Since(start); elapsed != budget {
-			t.Fatalf("dial took %s in virtual time, want %s", elapsed, budget)
-		}
-		if !dialed || <-probed == 0 {
-			t.Fatal("RakNet never probed the silent transport")
-		}
-	})
-}
-
-// A featured server's DEFAULT assignment joins over RakNet without a NetherNet probe, and a
-// NETHERNET assignment joins only through the HTTP signaling a probe finds: when only RakNet
-// answers there, the join fails instead of falling back to it, as vanilla joins them.
-func TestExperienceTargetsKeepTheirTransport(t *testing.T) {
+// An addressed server, a transfer hop and a featured server's NETHERNET assignment join only through
+// the HTTP signaling a probe finds; without one the join fails and tries no other transport.
+func TestAddressedJoinsNeedNetherNetSignaling(t *testing.T) {
+	silent := httptest.NewServer(http.NotFoundHandler())
+	defer silent.Close()
+	address := silent.Listener.Addr().String()
 	logger := slog.New(slog.DiscardHandler)
-	server, err := minecraft.ListenConfig{AuthenticationDisabled: true, ErrorLog: logger}.Listen("raknet", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = server.Close() })
-	address := server.Addr().String()
-
-	rakNet, err := resolveUpstreamTarget(t.Context(), "RakNet/"+address, nil, logger, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := rakNet.network.(minecraft.RakNet); !ok || rakNet.address != address {
-		t.Fatalf("raknet target = %T at %q, want RakNet at %q", rakNet.network, rakNet.address, address)
-	}
-	if _, err := resolveUpstreamTarget(t.Context(), "raknet/host", nil, logger, nil, nil); err == nil {
-		t.Fatal("a RakNet target without a port resolved")
-	}
-
 	account := authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"}), nil)
-	netherNet, err := resolveUpstreamTarget(t.Context(), "nethernet/http/"+address, account, logger, nil, nil)
+	addressed, err := resolveUpstreamTarget(t.Context(), address, nil, logger, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := netherNet.network.(minecraft.NetherNetHTTP); !ok || netherNet.address != address {
-		t.Fatalf("NetherNet HTTP target = %T at %q, want NetherNetHTTP at %q", netherNet.network, netherNet.address, address)
+	assigned, err := resolveUpstreamTarget(t.Context(), "nethernet/http/"+address, account, logger, nil, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	if conn, err := netherNet.network.DialContext(ctx, netherNet.address); err == nil {
-		_ = conn.Close()
-		t.Fatal("a NETHERNET assignment joined the RakNet server at its address")
+	for name, network := range map[string]minecraft.Network{
+		"addressed":    addressed.network,
+		"transfer hop": networkForAddress(&resolvedUpstreamTarget{address: "entry.example:19132"}, address, nil),
+		"assignment":   assigned.network,
+	} {
+		conn, err := network.DialContext(t.Context(), address)
+		if conn != nil || !errors.Is(err, minecraft.ErrNoNetherNetEndpoint) {
+			t.Fatalf("%s: dial = %T, %v; want no signaling endpoint", name, conn, err)
+		}
 	}
 }

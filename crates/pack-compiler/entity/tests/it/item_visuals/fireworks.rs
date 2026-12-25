@@ -27,7 +27,6 @@ fn firework_mask_is_opaque_and_defaults_to_black_without_tinting_shared_items() 
     assert_eq!(apple.rgba8.as_ref(), image.as_raw());
     let raw = icons
         .sources()
-        .unwrap()
         .iter()
         .find(|source| source.path.as_ref() == "textures/items/shared.png")
         .map(|source| &icons.sprites()[source.sprite as usize])

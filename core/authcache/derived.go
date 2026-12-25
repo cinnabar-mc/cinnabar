@@ -76,7 +76,7 @@ func defaultDerivedDeps() derivedDeps {
 // own flight, so one hung request never delays an unrelated credential.
 type Account struct {
 	ctx             context.Context
-	cancel          context.CancelFunc
+	cancel          context.CancelCauseFunc
 	gate            chan struct{}
 	oauthGate       chan struct{} // orders OAuth reads with the binding change each applies
 	publishGate     chan struct{} // serializes bundle publication
@@ -138,7 +138,7 @@ func newAccount(ctx context.Context, path string, oauth oauth2.TokenSource, diag
 	if diagnostics == nil {
 		diagnostics = slog.New(slog.DiscardHandler)
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
 	source := &Account{
 		ctx: ctx, cancel: cancel, gate: make(chan struct{}, 1), oauthGate: make(chan struct{}, 1), publishGate: make(chan struct{}, 1), diagnostics: diagnostics,
 		oauth: oauth, client: clientBinding(), sessionID: uuid.NewString(), deps: deps, xstsTokens: make(map[string]*xsts.Token), http: authHTTPClient,
@@ -150,19 +150,19 @@ func newAccount(ctx context.Context, path string, oauth oauth2.TokenSource, diag
 			source.session = newAccountSession(source, &sisu.SessionConfig{DeviceTokenSource: source.device})
 		}
 	}()
+	if path != "" {
+		if absolute, err := filepath.Abs(path); err == nil {
+			source.path = absolute
+		}
+	}
 	tok, err := source.oauthToken(ctx)
 	if err != nil || tok == nil {
 		return source
 	}
 	source.binding = oauthBinding(tok)
-	if path == "" {
+	if source.path == "" {
 		return source
 	}
-	path, err = filepath.Abs(path)
-	if err != nil {
-		return source
-	}
-	source.path = path
 	binding, client := source.binding, source.client
 	state, fingerprint, err := loadDerivedBundle(source.path)
 	switch {
@@ -554,16 +554,27 @@ func (s *Account) PlayFab(ctx context.Context) (*playfab.Client, error) {
 	return s.playFab(ctx)
 }
 
-// Closed reports whether shutdown, cancellation or a replaced sign-in ended this runtime.
+// Closed reports whether shutdown, cancellation or a replaced or rejected sign-in ended this runtime.
 func (s *Account) Closed() bool { return s.ctx.Err() != nil }
 
-// Context ends when the account is signed out or shut down, as Close begins.
+// WaitRejected waits until this runtime or ctx ends and reports whether the runtime ended because
+// Microsoft rejected its sign-in.
+func (s *Account) WaitRejected(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-s.ctx.Done():
+		return errors.Is(context.Cause(s.ctx), errSignInRejected)
+	}
+}
+
+// Context ends when the account is signed out, rejected or shut down, as Close begins.
 func (s *Account) Context() context.Context { return s.ctx }
 
 // Close cancels account operations, waits for those already running, ends the PlayFab session and
 // refuses further calls.
 func (s *Account) Close() error {
-	s.cancel()
+	s.cancel(nil)
 	s.drain()
 	s.gate <- struct{}{}
 	defer s.unlock()
@@ -734,15 +745,20 @@ func (s *Account) oauthToken(ctx context.Context) (*oauth2.Token, error) {
 	} else {
 		token, err = s.oauth.Token()
 	}
-	if errors.Is(err, errAccountChanged) {
+	if signInEnded(err) {
 		s.closed.Store(true)
-		s.cancel()
+		s.cancel(err)
 		return nil, err
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	return token, err
+}
+
+// signInEnded reports whether err means this account's sign-in can never serve again.
+func signInEnded(err error) bool {
+	return errors.Is(err, errAccountChanged) || errors.Is(err, errSignInRejected)
 }
 
 // currentOAuth returns the OAuth credential and applies its binding: adopt records a rotation the
@@ -759,7 +775,7 @@ func (s *Account) currentOAuth(ctx context.Context, adopt bool) (*oauth2.Token, 
 	defer func() { <-s.oauthGate }()
 	token, err := s.oauthToken(ctx)
 	if err != nil || token == nil {
-		if errors.Is(err, errAccountChanged) {
+		if signInEnded(err) {
 			return nil, err
 		}
 		if ctx.Err() != nil {
