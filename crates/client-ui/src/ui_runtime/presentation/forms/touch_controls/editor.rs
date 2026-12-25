@@ -172,7 +172,6 @@ impl UiPresentationRuntime {
                         // Fixed host previews keep their measured bounds.
                         editor_size: Some([hit.rect.w as f32, hit.rect.h as f32]),
                         width: 1.,
-                        ..Card::default()
                     })
                 })
                 .collect();
@@ -186,7 +185,6 @@ impl UiPresentationRuntime {
                         cards,
                         resizable: true,
                         scale_range: Some(ui::mod_touch::TOUCH_CONTROL_SCALE),
-                        ..Hud::default()
                     })
                     .expect("measured touch controls form a valid layout"),
                 );
@@ -212,9 +210,6 @@ impl UiPresentationRuntime {
                 next,
                 renderers: &mut [],
             },
-            view.settings_options
-                .value(launcher::menu::settings_options::SettingId::ScreenAnimations)
-                != 0,
         );
         let chrome = nodes.split_off(rollback);
         self.append_touch_controls(runtime, nodes, next, metrics, content)?;

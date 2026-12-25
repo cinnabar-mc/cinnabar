@@ -1381,8 +1381,8 @@ Mod presentation:
   sneak intents, control modes, use pulses, view tilt, camera positions, block search, panel pointer
   and wheel).
 - Pending: displayed-frame pacing, complete rendering, populated-world and platform acceptance of
-  JSON-UI HUD surfaces, text metrics, panel previews, portraits, scroll views, motion preferences
-  and saturation overlays.
+  JSON-UI HUD surfaces, text metrics, panel previews, portraits, scroll views and motion
+  preferences.
 - Disabled crosshair inversion is verified in-world on Linux Vulkan only, with a resource-pack
   cursor; other platforms are unverified.
 - Unverified in a displayed client: interactive flight, perspective release, teleport, tilt and

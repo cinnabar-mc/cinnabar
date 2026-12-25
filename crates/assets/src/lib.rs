@@ -282,9 +282,9 @@ pub use texture::{
     rebuild_legacy_terrain_mips,
 };
 pub use ui::{
-    MAX_UI_ATLAS_PAGES, MAX_UI_CARRIER_BYTES, MAX_UI_FILE_BYTES, RuntimeUiAssets,
-    SPLASH_RESOURCE_PATH, TOUCH_LAYOUT, TOUCH_UTILITIES_ICON, UI_CARRIER_VERSION, UI_CREDITS_FILES,
-    UiAtlasPage, UiFile, UiNineSlice, UiSidecar, UiTexturePlacement, encode_ui_catalog,
+    MAX_UI_ATLAS_PAGES, MAX_UI_CARRIER_BYTES, MAX_UI_FILE_BYTES, RuntimeUiAssets, TOUCH_LAYOUT,
+    TOUCH_UTILITIES_ICON, UI_CARRIER_VERSION, UI_CREDITS_FILES, UiAtlasPage, UiFile, UiNineSlice,
+    UiSidecar, UiTexturePlacement, encode_ui_catalog,
 };
 pub use vanilla_refs::{MAX_VANILLA_REFS_BYTES, VanillaEntityRefs, VanillaGeometryFile};
 pub use {beacon_tints::BeaconTintCatalog, effects::EffectDescriptor, glyph_sheet::texel_size_64};
