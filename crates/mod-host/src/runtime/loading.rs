@@ -70,7 +70,7 @@ impl Instance {
 
     /// Compiles a component and checks its imports and callbacks without running guest code.
     pub(crate) fn check(engine: &Engine, bytes: &[u8]) -> Result<()> {
-        let component = Component::new(engine, bytes)?;
+        let component = crate::execution::compile(|| Component::new(engine, bytes))?;
         let mut linker = Linker::new(engine);
         HandledPlayerMod::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut State| state)?;
         super::legacy_input::link(engine, &component, &mut linker)?;

@@ -48,7 +48,26 @@ pub(crate) fn engine_with_policy(policy: EnginePolicy) -> Result<(Engine, EpochT
     metered_engine(policy, true)
 }
 
-/// Keeps server bundles on their synchronous callback contract.
+/// Compiles a mod on a short-lived pool of its own. Wasmtime otherwise hands every function to
+/// the global rayon pool, whose few threads frame work waits on.
+pub(crate) fn compile<T: Send>(program: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    let cores = thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(compile_threads(cores))
+        .thread_name(|index| format!("mod-compile-{index}"))
+        .build()
+        .context("start mod compile workers")?
+        .install(program)
+}
+
+/// Threads that compile one mod: a quarter of the logical processors, leaving the rest to the
+/// running game.
+const fn compile_threads(cores: usize) -> usize {
+    if cores < 8 { 1 } else { cores / 4 }
+}
+
+/// Keeps server bundles on their synchronous callback contract. They compile inside the
+/// contained helper, which has one core and few threads, so they compile serially.
 pub(crate) fn synchronous_engine() -> Result<(Engine, EpochTicker)> {
     metered_engine(EnginePolicy::current(), false)
 }
@@ -59,6 +78,7 @@ fn metered_engine(policy: EnginePolicy, asynchronous: bool) -> Result<(Engine, E
     config
         .wasm_component_model(true)
         .async_support(asynchronous)
+        .parallel_compilation(asynchronous)
         .consume_fuel(true)
         .epoch_interruption(true)
         .wasm_backtrace(policy.backtrace)
@@ -218,6 +238,66 @@ mod tests {
         let ticks = epoch_ticks(LOAD_DEADLINE);
         for _ in 0..=ticks {
             engine.increment_epoch();
+        }
+    }
+
+    /// Holds every thread of the global rayon pool until dropped.
+    struct BusyGlobalPool(Arc<std::sync::Barrier>);
+
+    impl BusyGlobalPool {
+        fn new() -> Self {
+            let barrier = Arc::new(std::sync::Barrier::new(rayon::current_num_threads() + 1));
+            let held = Arc::clone(&barrier);
+            rayon::spawn_broadcast(move |_| {
+                held.wait();
+                held.wait();
+            });
+            barrier.wait();
+            Self(barrier)
+        }
+    }
+
+    impl Drop for BusyGlobalPool {
+        fn drop(&mut self) {
+            self.0.wait();
+        }
+    }
+
+    /// Frame work waits on the global pool, so no compile may queue there.
+    #[test]
+    fn compiles_finish_while_the_global_pool_is_busy() {
+        const COMPONENT: &[u8] = b"(component (core module (func) (func)))";
+        const MODULE: &str = "(module (func) (func))";
+        type Compile = fn() -> Result<()>;
+        let compiles: [(&str, Compile); 3] = [
+            ("personal", || {
+                let source = crate::Source::Component("busy-global-pool.wat".into());
+                crate::compiled::CompiledComponent::get(&source, COMPONENT, COMPONENT).map(drop)
+            }),
+            ("packet", || {
+                let (engine, _ticker) = trusted_engine()?;
+                compile(|| Module::new(&engine, MODULE)).map(drop)
+            }),
+            ("server", || {
+                let (engine, _ticker) = synchronous_engine()?;
+                Module::new(&engine, MODULE).map(drop)
+            }),
+        ];
+        let _busy = BusyGlobalPool::new();
+        for (name, run) in compiles {
+            let compiled = thread::spawn(run);
+            test_time::eventually(&format!("the {name} compile to finish"), || {
+                compiled.is_finished()
+            });
+            compiled.join().unwrap().unwrap();
+        }
+    }
+
+    /// A compile never takes more than a quarter of the machine.
+    #[test]
+    fn compile_threads_leave_most_cores_to_the_game() {
+        for (cores, threads) in [(1, 1), (4, 1), (8, 2), (16, 4), (32, 8)] {
+            assert_eq!(compile_threads(cores), threads, "{cores}");
         }
     }
 
