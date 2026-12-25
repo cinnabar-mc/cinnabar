@@ -67,6 +67,8 @@ fn dpad_direction([column, row]: [u8; 2], moving_forward: bool) -> [f32; 2] {
 pub struct TouchControlRegion {
     pub hit_id: u16,
     pub bounds: TouchBounds,
+    /// Whether dragging a finger that starts here may turn the camera.
+    pub can_look: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -265,7 +267,9 @@ fn sample_contact(contact: &mut CapturedContact) -> Option<TouchContact> {
     let delta = match region.hit_id {
         touch::JOYSTICK => region.bounds.joystick_deflection(contact.position),
         touch::DPAD => contact.dpad,
-        hit_id if touch::is_look_source(hit_id) => std::mem::take(&mut contact.look_delta),
+        hit_id if region.can_look && touch::is_look_source(hit_id) => {
+            std::mem::take(&mut contact.look_delta)
+        }
         _ => [0.0; 2],
     };
     Some(TouchContact {

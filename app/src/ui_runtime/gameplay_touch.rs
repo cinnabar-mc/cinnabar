@@ -446,6 +446,7 @@ mod tests {
                 min: [0.0; 2],
                 max: [1.0; 2],
             },
+            can_look: true,
         })
     }
 
@@ -465,6 +466,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id: touch::ATTACK,
                 bounds,
+                can_look: true,
             })
         ));
         assert!(state.begin(
@@ -474,6 +476,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id: touch::LOOK_SURFACE,
                 bounds,
+                can_look: true,
             })
         ));
         let lifted = state.end(2).unwrap();
@@ -546,6 +549,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id,
                 bounds: TouchBounds { min, max },
+                can_look: true,
             })
         };
         let jump = [0.75, 0.5];
@@ -600,6 +604,7 @@ mod tests {
                     min: [0.0; 2],
                     max: [1.0; 2],
                 },
+                can_look: true,
             })
         };
         let frame = apply_touch_events(
@@ -638,6 +643,7 @@ mod tests {
                         min: [0.0; 2],
                         max: [1.0; 2],
                     },
+                    can_look: true,
                 })
             };
             assert_eq!(
@@ -665,6 +671,7 @@ mod tests {
                         min: [0.; 2],
                         max: [0.5, 1.],
                     },
+                    can_look: true,
                 })
             };
             let mut state = TouchControlState::default();
@@ -720,6 +727,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id,
                 bounds: TouchBounds { min, max },
+                can_look: true,
             })
         };
         let stick = [0.25, 0.5];
@@ -770,6 +778,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id,
                 bounds: TouchBounds { min, max },
+                can_look: true,
             })
         };
         for start in [[0.125, 0.5], [0.375, 0.5], [0.625, 0.5]] {
@@ -802,6 +811,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id,
                 bounds: TouchBounds { min, max },
+                can_look: true,
             })
         };
         let inside = [0.75, 0.5];
@@ -841,6 +851,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id,
                 bounds: TouchBounds { min, max },
+                can_look: true,
             })
         };
 

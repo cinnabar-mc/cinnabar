@@ -127,6 +127,12 @@ impl TouchControls {
     }
 }
 
+/// Whether an overlay control is a button, which takes a finger before the HUD under it does. The
+/// HUD goes before the stick and the look surface.
+fn on_screen_button(control: &TouchControlRegion) -> bool {
+    !matches!(control.hit_id, touch::LOOK_SURFACE | touch::JOYSTICK)
+}
+
 impl UiPresentationRuntime {
     /// Shows the gameplay touch controls; platforms without a touchscreen leave them off.
     pub fn enable_touch_controls(&mut self, enabled: bool) {
@@ -208,6 +214,13 @@ impl UiPresentationRuntime {
         let Ok(point) = UiPoint::new(position[0] * window[0], position[1] * window[1]) else {
             return false;
         };
+        if phase == HudTouchPhase::Down
+            && state
+                .overlay_region(point, position, window)
+                .is_some_and(|control| on_screen_button(&control))
+        {
+            return false;
+        }
         let contact = HudContact {
             finger,
             phase,
@@ -234,9 +247,10 @@ impl UiPresentationRuntime {
         self.screens.hud.cancel_touch()
     }
 
-    /// The control under a normalized `position` in a `window` of logical pixels: a HUD button,
-    /// then an overlay control, whose bounds are the painted rectangle. A HUD area marked
-    /// `prevent_touch_input` takes only fingers that would steer or reach the world.
+    /// The control under a normalized `position` in a `window` of logical pixels: an on-screen
+    /// button, a HUD button, then the stick or the look surface, whose bounds are the painted
+    /// rectangle. A finger that starts on a HUD control marked `prevent_touch_input` never turns
+    /// the camera, and reaches neither the stick nor the world.
     pub fn gameplay_touch_region(
         &self,
         position: [f32; 2],
@@ -255,23 +269,31 @@ impl UiPresentationRuntime {
             let hit = hit_test(&frame.hits, frame.to_virtual(point))?;
             return region_bounds(frame, hit, window, control_id(hit.pressed.as_deref())?);
         }
-        if let Some(frame) = &state.hud
-            && let Some(hit) = press_target(&frame.hits, frame.to_virtual(point))
+        let control = state.overlay_region(point, position, window);
+        let Some(frame) = &state.hud else {
+            return control;
+        };
+        let point = frame.to_virtual(point);
+        let area = frame
+            .hits
+            .iter()
+            .rev()
+            .find(|hit| hit.input.prevent_touch_input && hit.contains(point));
+        let region = if control.as_ref().is_some_and(on_screen_button) {
+            control
+        } else if let Some(hit) = press_target(&frame.hits, point)
             && let Some(action) = HudAction::of(hit)
         {
-            return region_bounds(frame, hit, window, hud_action_id(action));
-        }
-        let control = state.overlay_region(point, position, window);
-        let steers = control
-            .is_none_or(|control| matches!(control.hit_id, touch::LOOK_SURFACE | touch::JOYSTICK));
-        if steers && let Some(frame) = &state.hud {
-            let point = frame.to_virtual(point);
-            let area = |hit: &&HitRegion| hit.input.prevent_touch_input && hit.contains(point);
-            if let Some(hit) = frame.hits.iter().rev().find(area) {
-                return region_bounds(frame, hit, window, touch::HUD_AREA);
-            }
-        }
-        control
+            region_bounds(frame, hit, window, hud_action_id(action))
+        } else if let Some(hit) = area {
+            region_bounds(frame, hit, window, touch::HUD_AREA)
+        } else {
+            return control;
+        };
+        region.map(|region| TouchControlRegion {
+            can_look: area.is_none(),
+            ..region
+        })
     }
 
     pub(in super::super) fn append_touch_controls(
@@ -500,6 +522,7 @@ fn dpad_region(
         TouchControlRegion {
             hit_id: touch::JUMP,
             bounds: centre,
+            ..whole
         }
     } else {
         whole
@@ -582,6 +605,7 @@ fn region_bounds(
             min: normalized(left, top),
             max: normalized(right, bottom),
         },
+        can_look: true,
     })
 }
 

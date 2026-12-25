@@ -78,35 +78,75 @@ fn pressed(presentation: &UiPresentationRuntime) -> usize {
         .count()
 }
 
+/// The window position of the on-screen control `id`.
+fn overlay_center(presentation: &UiPresentationRuntime, id: u16) -> [f32; 2] {
+    let frame = presentation.screens.touch.frame.as_ref().unwrap();
+    center(frame, |hit| control_id(hit.pressed.as_deref()) == Some(id))
+}
+
+/// Only a button without `prevent_touch_input` turns the camera when dragged.
 #[test]
 fn pack_buttons_reach_the_hotbar_controls() {
-    let presentation = button_presentation();
-    for (name, id) in [("seven", touch::HOTBAR_7), ("next", touch::HOTBAR_NEXT)] {
+    let presentation = presentation(&serde_json::json!([
+        {"seven@hud.pack_button":{"$select":"button.slot_7", "offset":[-60,0]}},
+        {"next@hud.pack_button":{"$select":"button.hotbar_inventory_right"}},
+        {"eight@hud.pack_button":{"$select":"button.slot_8", "offset":[60,0],
+            "prevent_touch_input":false}}
+    ]));
+    for (name, id, can_look) in [
+        ("seven", touch::HOTBAR_7, false),
+        ("next", touch::HOTBAR_NEXT, false),
+        ("eight", touch::HOTBAR_8, true),
+    ] {
         let region = presentation
             .gameplay_touch_region(hud_center(&presentation, name), WINDOW)
             .unwrap();
-        assert_eq!(region.hit_id, id, "{name}");
+        assert_eq!((region.hit_id, region.can_look), (id, can_look), "{name}");
     }
 }
 
-/// An area keeps new fingers from steering and from the world, but the on-screen buttons drawn
+/// An on-screen button takes the finger from a pack button or toggle under it, which still
+/// answers everywhere else.
+#[test]
+fn on_screen_buttons_win_over_the_hud_controls_under_them() {
+    let button = serde_json::json!({"cover@hud.pack_button":{
+        "$select":"button.slot_7", "size":["100%","100%"]}});
+    let toggle = serde_json::json!({"cover":{"type":"toggle", "size":["100%","100%"],
+        "toggle_name":"cover", "button_mappings":[{"from_button_id":"button.menu_select",
+            "to_button_id":"button.menu_select", "mapping_type":"pressed"}]}});
+    for cover in [button, toggle] {
+        let mut presentation = presentation(&serde_json::json!([cover]));
+        for id in [touch::JUMP, touch::SNEAK] {
+            let at = overlay_center(&presentation, id);
+            let region = presentation.gameplay_touch_region(at, WINDOW).unwrap();
+            assert_eq!(region.hit_id, id, "{cover}");
+            for phase in [HudTouchPhase::Down, HudTouchPhase::Up] {
+                assert!(!presentation.touch_hud(1, phase, at, WINDOW, 0.), "{cover}");
+            }
+        }
+        let open = [0.5, 0.4];
+        assert!(
+            presentation.touch_hud(1, HudTouchPhase::Down, open, WINDOW, 0.),
+            "{cover}"
+        );
+    }
+}
+
+/// An area keeps new fingers from steering, looking and the world, but the on-screen buttons drawn
 /// over it still answer.
 #[test]
 fn a_pack_area_stops_steering_and_leaves_the_on_screen_buttons() {
     let presentation = presentation(&serde_json::json!([
         {"area":{"type":"input_panel", "size":["100%","100%"], "prevent_touch_input":true}}
     ]));
-    let frame = presentation.screens.touch.frame.as_ref().unwrap();
     for (control, id) in [
         (touch::JUMP, touch::JUMP),
         (touch::SNEAK, touch::SNEAK),
         (touch::JOYSTICK, touch::HUD_AREA),
     ] {
-        let at = center(frame, |hit| {
-            control_id(hit.pressed.as_deref()) == Some(control)
-        });
+        let at = overlay_center(&presentation, control);
         let region = presentation.gameplay_touch_region(at, WINDOW).unwrap();
-        assert_eq!(region.hit_id, id);
+        assert_eq!((region.hit_id, region.can_look), (id, false));
     }
     let world = presentation.gameplay_touch_region([0.5, 0.4], WINDOW);
     assert_eq!(world.unwrap().hit_id, touch::HUD_AREA);

@@ -55,8 +55,9 @@ fn touch_app(mut presentation: UiPresentationRuntime) -> (App, Entity) {
     (app, window)
 }
 
-/// A pack's HUD button selects its slot, and a finger that starts in an area the pack keeps off
-/// the world neither looks, attacks nor picks.
+/// A pack's HUD button selects its slot and turns the camera when dragged only without
+/// `prevent_touch_input`, and a finger that starts in an area the pack keeps off the world neither
+/// looks, attacks nor picks.
 #[test]
 fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
     let mut presentation = client_ui::test_support::mini_engine_presentation();
@@ -72,6 +73,10 @@ fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
                     {"seven":{"type":"button","size":[20,20],"prevent_touch_input":true,
                         "button_mappings":[{"from_button_id":"button.menu_select",
                             "to_button_id":"button.slot_7","mapping_type":"pressed"}]}},
+                    {"eight":{"type":"button","size":[20,20],
+                        "anchor_from":"bottom_middle","anchor_to":"bottom_middle",
+                        "button_mappings":[{"from_button_id":"button.menu_select",
+                            "to_button_id":"button.slot_8","mapping_type":"pressed"}]}},
                     {"area":{"type":"input_panel","size":[20,20],"prevent_touch_input":true,
                         "anchor_from":"top_left","anchor_to":"top_left"}}
                 ]}}"#
@@ -81,16 +86,28 @@ fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
         ..Default::default()
     });
     let (mut app, window) = touch_app(presentation);
-    let button = Vec2::new(640., 360.);
-    touch(&mut app, window, TouchPhase::Started, button);
     let pressed = |app: &App, action| {
         app.world()
             .resource::<SemanticInputSnapshot>()
             .phase(action)
             .pressed
     };
-    assert!(pressed(&app, Action::Hotbar7));
-    touch(&mut app, window, TouchPhase::Ended, button);
+    let look = |app: &App| app.world().resource::<SemanticInputSnapshot>().look_delta();
+    for (button, slot, turns) in [
+        (Vec2::new(640., 360.), Action::Hotbar7, false),
+        (Vec2::new(640., 715.), Action::Hotbar8, true),
+    ] {
+        touch(&mut app, window, TouchPhase::Started, button);
+        assert!(pressed(&app, slot), "{slot:?}");
+        let away = Vec2::new(400., 300.);
+        // The first step passes the drag threshold and the second continues the drag.
+        for position in [button - Vec2::new(60., 0.), away] {
+            touch(&mut app, window, TouchPhase::Moved, position);
+            assert_eq!(look(&app) != [0.; 2], turns, "{slot:?}");
+        }
+        touch(&mut app, window, TouchPhase::Ended, away);
+        assert_eq!(look(&app), [0.; 2], "{slot:?}");
+    }
 
     for (phase, position) in [
         (TouchPhase::Started, Vec2::new(5., 5.)),
@@ -98,8 +115,7 @@ fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
         (TouchPhase::Ended, Vec2::new(400., 300.)),
     ] {
         touch(&mut app, window, phase, position);
-        let look = app.world().resource::<SemanticInputSnapshot>().look_delta();
-        assert_eq!(look, [0.; 2], "{phase:?}");
+        assert_eq!(look(&app), [0.; 2], "{phase:?}");
         assert!(!pressed(&app, Action::Attack) && !pressed(&app, Action::Use));
         assert_eq!(app.world().resource::<FreeformPickPoint>().0, None);
     }
