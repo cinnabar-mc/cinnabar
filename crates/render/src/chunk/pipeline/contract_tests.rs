@@ -32,7 +32,6 @@ fn cutout_cube_offset_does_not_move_adjacent_opaque_models_or_liquids() {
             let key = ChunkPipelineKey {
                 msaa,
                 hdr,
-                enhanced: false,
                 tint_cache: false,
             };
             for (variants, cutout) in [
@@ -78,7 +77,6 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
             let key = ChunkPipelineKey {
                 msaa,
                 hdr,
-                enhanced: false,
                 tint_cache: false,
             };
             for (variants, shader, source, blended) in [
@@ -186,22 +184,6 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
                 assert_eq!(depth.format, CORE_3D_DEPTH_FORMAT);
                 assert_eq!(depth.depth_compare, Some(CompareFunction::GreaterEqual));
                 assert_eq!(depth.depth_write_enabled, Some(true));
-                for definition in descriptor
-                    .vertex
-                    .shader_defs
-                    .iter()
-                    .chain(&fragment_state.shader_defs)
-                {
-                    let name = match definition {
-                        bevy::shader::ShaderDefVal::Bool(name, _)
-                        | bevy::shader::ShaderDefVal::Int(name, _)
-                        | bevy::shader::ShaderDefVal::UInt(name, _) => name,
-                    };
-                    assert!(
-                        name != "ENHANCED" && name != "ENHANCED_SHADOW",
-                        "vanilla specialization must keep Enhanced lighting disabled"
-                    );
-                }
             }
         }
     }
@@ -308,7 +290,6 @@ fn solid_cube_pipeline_culls_back_faces_without_fragment_discards() {
             let key = ChunkPipelineKey {
                 msaa,
                 hdr,
-                enhanced: false,
                 tint_cache: false,
             };
             let solid = pipelines.solid_variants.specialize(&cache, key).unwrap();
@@ -362,7 +343,6 @@ fn cutout_pipeline_warmup_covers_every_sample_count() {
                         WarmView {
                             msaa,
                             hdr,
-                            enhanced: false,
                             shader_pack: false,
                             output: None,
                         },
@@ -372,7 +352,6 @@ fn cutout_pipeline_warmup_covers_every_sample_count() {
                 let key = ChunkPipelineKey {
                     msaa,
                     hdr,
-                    enhanced: false,
                     tint_cache: false,
                 };
                 for variants in [&mut pipelines.variants, &mut pipelines.model_variants] {
@@ -399,7 +378,6 @@ fn tint_cache_key_selects_the_cached_cube_program_only_when_bound() {
     let key = |tint_cache| ChunkPipelineKey {
         msaa: Msaa::Off,
         hdr: false,
-        enhanced: false,
         tint_cache,
     };
     let cached_descriptors = descriptors::build(false, true);
@@ -568,9 +546,6 @@ fn cube_fragments_query_texture_sizes_only_for_rescaled_references() {
         &["PACKED_TERRAIN"][..],
         &["TERRAIN_UNITS"][..],
         &[crate::alpha_coverage::SHADER_DEF][..],
-        &["ENHANCED"][..],
-        &["ENHANCED", crate::alpha_coverage::SHADER_DEF][..],
-        &["ENHANCED_SHADOW"][..],
     ] {
         let source = crate::shader_source::composed(include_str!("../../chunk.wesl"), definitions);
         let module = naga::front::wgsl::parse_str(&source).unwrap();
@@ -615,36 +590,22 @@ fn cube_fragments_query_texture_sizes_only_for_rescaled_references() {
 fn cube_reference_pixels(
     gpu: &crate::gpu_snapshot::Gpu,
     atlas: &wgpu::TextureView,
-    enhanced: bool,
     references: &[u32],
 ) -> Vec<u8> {
-    use crate::material_shader::{
-        NATIVE_LEAF_SAMPLER_BINDING, NATIVE_LEAF_TEXTURE_BINDINGS, SAMPLED_TEXTURE_BINDINGS,
-    };
-    let (definitions, textures): (&[&str], _) = if enhanced {
-        (
-            &[crate::alpha_coverage::SHADER_DEF, "ENHANCED"],
-            SAMPLED_TEXTURE_BINDINGS,
-        )
-    } else {
-        (
-            &[crate::alpha_coverage::SHADER_DEF],
-            NATIVE_LEAF_TEXTURE_BINDINGS,
-        )
-    };
+    use crate::material_shader::{NATIVE_LEAF_SAMPLER_BINDING, NATIVE_LEAF_TEXTURE_BINDINGS};
     let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
         address_mode_u: wgpu::AddressMode::Repeat,
         address_mode_v: wgpu::AddressMode::Repeat,
         ..crate::material_shader::native_leaf_sampler_descriptor()
     });
-    let mut bindings: Vec<_> = textures
+    let mut bindings: Vec<_> = NATIVE_LEAF_TEXTURE_BINDINGS
         .into_iter()
         .map(|binding| wgpu::BindGroupEntry {
             binding,
             resource: wgpu::BindingResource::TextureView(atlas),
         })
         .collect();
-    for binding in std::iter::once(6).chain((!enhanced).then_some(NATIVE_LEAF_SAMPLER_BINDING)) {
+    for binding in [6, NATIVE_LEAF_SAMPLER_BINDING] {
         bindings.push(wgpu::BindGroupEntry {
             binding,
             resource: wgpu::BindingResource::Sampler(&sampler),
@@ -669,7 +630,10 @@ fn cube_reference_pixels(
     return vec4(sampled.rg, cutout.coverage, 1.0);
 }}
 "#,
-        crate::shader_source::standalone(include_str!("../../chunk.wesl"), definitions),
+        crate::shader_source::standalone(
+            include_str!("../../chunk.wesl"),
+            &[crate::alpha_coverage::SHADER_DEF],
+        ),
         references
             .iter()
             .map(|reference| format!("{reference}u"))
@@ -756,19 +720,17 @@ fn page_filling_cube_textures_sample_like_explicitly_sized_ones() {
             .zip(&sized)
             .all(|(left, right)| left != right)
     );
-    for enhanced in [false, true] {
-        let actual = cube_reference_pixels(&gpu, &atlas, enhanced, &filling);
-        let expected = cube_reference_pixels(&gpu, &atlas, enhanced, &sized);
-        let pixels = actual.as_chunks::<4>().0;
+    let actual = cube_reference_pixels(&gpu, &atlas, &filling);
+    let expected = cube_reference_pixels(&gpu, &atlas, &sized);
+    let pixels = actual.as_chunks::<4>().0;
+    assert!(
+        pixels.iter().any(|pixel| pixel != &pixels[0]),
+        "the fixture draws a varied texture"
+    );
+    for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
         assert!(
-            pixels.iter().any(|pixel| pixel != &pixels[0]),
-            "the fixture draws a varied texture"
+            actual.abs_diff(*expected) <= 1,
+            "byte {index}: {actual} instead of {expected}"
         );
-        for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
-            assert!(
-                actual.abs_diff(*expected) <= 1,
-                "Enhanced={enhanced} byte {index}: {actual} instead of {expected}"
-            );
-        }
     }
 }

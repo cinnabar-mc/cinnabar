@@ -481,8 +481,6 @@ fn movement() -> GameplayMovementSnapshot {
         velocity: vector(0.1, -0.08, 0.1),
         on_ground: true,
         jump_held: false,
-        sprint_held: false,
-        sneak_held: false,
         eligible: true,
         knockback_sequence: 1,
     }

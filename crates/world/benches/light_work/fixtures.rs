@@ -1,7 +1,7 @@
 use world::{
     BLOCKS_PER_SUB_CHUNK, BlockPos, BoundaryLightSample, DimensionLightProfile, LightBlockAccess,
-    LightBlockSample, LightBounds, LightChannel, LightProperties, LightReadAccess,
-    LightSolveOutput, SUB_CHUNK_SIDE, SolverLimits,
+    LightBlockSample, LightBounds, LightChannel, LightProperties, LightReadAccess, SUB_CHUNK_SIDE,
+    SolverLimits,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,19 +12,17 @@ pub enum Scene {
     Terrain,
     Sparse,
     Dense,
-    Removal,
     Halo,
 }
 
 impl Scene {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::SkyTop,
         Self::SkyAll,
         Self::Solid,
         Self::Terrain,
         Self::Sparse,
         Self::Dense,
-        Self::Removal,
         Self::Halo,
     ];
 
@@ -36,7 +34,6 @@ impl Scene {
             Self::Terrain => "terrain_caves_filters",
             Self::Sparse => "sparse_emitters",
             Self::Dense => "dense_emitters",
-            Self::Removal => "removed_emitters",
             Self::Halo => "trusted_halo",
         }
     }
@@ -107,9 +104,7 @@ fn sample(scene: Scene, x: i32, y: i32, z: i32, height: i32) -> LightBlockSample
     let side = SUB_CHUNK_SIDE as i32;
     match scene {
         Scene::Solid => resident(0, 15),
-        Scene::Sparse | Scene::Removal
-            if x == side / 2 && z == side / 2 && y % (side * 4) == side / 2 =>
-        {
+        Scene::Sparse if x == side / 2 && z == side / 2 && y % (side * 4) == side / 2 => {
             resident(15, 0)
         }
         Scene::Dense => match ((x * 3) ^ y ^ (z * 5)) & 31 {
@@ -159,20 +154,12 @@ impl LightBlockAccess for Fixture {
     }
 }
 
-pub struct Prior<'a> {
-    pub output: Option<&'a LightSolveOutput>,
-    pub fixture: &'a Fixture,
-}
+/// The trusted light around a fixture's bounds.
+pub struct Halo<'a>(pub &'a Fixture);
 
-impl LightReadAccess for Prior<'_> {
-    fn read_light(&self, dimension: i32, position: BlockPos, channel: LightChannel) -> u8 {
-        self.output
-            .map_or(0, |output| output.read_light(dimension, position, channel))
-    }
-
-    fn has_direct_sky_provenance(&self, dimension: i32, position: BlockPos) -> bool {
-        self.output
-            .is_some_and(|output| output.has_direct_sky_provenance(dimension, position))
+impl LightReadAccess for Halo<'_> {
+    fn read_light(&self, _dimension: i32, _position: BlockPos, _channel: LightChannel) -> u8 {
+        0
     }
 
     fn boundary_light(
@@ -181,14 +168,14 @@ impl LightReadAccess for Prior<'_> {
         position: BlockPos,
         channel: LightChannel,
     ) -> BoundaryLightSample {
-        if self.fixture.scene != Scene::Halo {
+        if self.0.scene != Scene::Halo {
             return BoundaryLightSample::unknown();
         }
-        if channel == LightChannel::Sky && position.y == self.fixture.height as i32 {
+        if channel == LightChannel::Sky && position.y == self.0.height as i32 {
             return BoundaryLightSample::trusted(15, true).unwrap();
         }
         if channel == LightChannel::Block && position.x == -1 {
-            let distance = (position.y - self.fixture.height as i32 / 2).unsigned_abs()
+            let distance = (position.y - self.0.height as i32 / 2).unsigned_abs()
                 + (position.z - SUB_CHUNK_SIDE as i32 / 2).unsigned_abs();
             return BoundaryLightSample::trusted(15_u32.saturating_sub(distance) as u8, false)
                 .unwrap();

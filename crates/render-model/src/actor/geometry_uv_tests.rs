@@ -196,8 +196,9 @@ fn box_uv_planes_keep_matching_v_coordinates_on_their_opposing_faces() {
         let mut vertices = Vec::new();
         append_entity_cube_vertices(&mut vertices, &cube, 0, (16, 16), bone_mirror, 0.0).unwrap();
         assert_eq!(vertices.len(), 12);
-        for vertex in &vertices[..6] {
-            let opposing = vertices[6..]
+        let (down, up) = vertices.split_at(6);
+        for vertex in up {
+            let opposing = down
                 .iter()
                 .find(|opposing| opposing.position == vertex.position)
                 .expect("both authored faces cover the same physical plane");
@@ -316,4 +317,44 @@ fn a_cube_draws_down_then_up_then_its_side_faces() {
         up < position(0, 1.0) && up < position(0, -1.0),
         "{normals:?}"
     );
+}
+
+// A strict depth test keeps the first of a flat cube's coincident faces, so without culling a
+// horizontal plane shows its down face from above too, as vanilla's does.
+#[test]
+fn a_flat_horizontal_cube_draws_its_down_face_first() {
+    let side = |left: f32| {
+        Some(EntityGeometryFaceUv {
+            uv: [left, 0.0].map(scalar),
+            uv_size: Some([4.0, 4.0].map(scalar)),
+        })
+    };
+    for uv in [
+        EntityGeometryUv::Box([0.0, 0.0].map(scalar)),
+        EntityGeometryUv::Faces(EntityGeometryFaceUvs {
+            up: side(4.0),
+            down: side(8.0),
+            ..empty_faces()
+        }),
+    ] {
+        let cube = EntityGeometryCube {
+            origin: [scalar(0.0); 3],
+            size: [4.0, 0.0, 4.0].map(scalar),
+            pivot: [scalar(0.0); 3],
+            rotation: [scalar(0.0); 3],
+            uv,
+            inflate: scalar(0.0),
+            mirror: false,
+        };
+        let mut vertices = Vec::new();
+        append_entity_cube_vertices(&mut vertices, &cube, 0, (64, 64), false, 0.0).unwrap();
+        let faces: Vec<_> = vertices
+            .chunks(6)
+            .map(|face| {
+                let left = face.iter().map(|vertex| vertex.uv[0] * 64.0);
+                (face[0].normal, left.fold(f32::INFINITY, f32::min))
+            })
+            .collect();
+        assert_eq!(faces, [([0.0, -1.0, 0.0], 8.0), ([0.0, 1.0, 0.0], 4.0)]);
+    }
 }

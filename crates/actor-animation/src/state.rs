@@ -1,22 +1,49 @@
 //! Per-rig runtime state and the evaluation budget shared by every pose pass.
 use super::*;
 
-/// Leaves ordinary pose work its allowance after large authored scripts finish.
+/// Operations a rig may spend in one tick: rigs whose scripts and controllers need more than the
+/// ordinary allowance reserve what they can use, up to the world's.
 pub(super) fn molang_tick_budget(assets: &RuntimeEntityAssets, rig_binding: usize) -> usize {
-    let Some(rig) = assets.rig_bindings().get(rig_binding) else {
+    evaluations_budget(assets, rig_binding, 1)
+}
+
+/// The allowance of a rig evaluated several times on one budget. Pose work past the ordinary
+/// allowance spends operations, so it is reserved with them.
+pub(super) fn evaluations_budget(
+    assets: &RuntimeEntityAssets,
+    rig_binding: usize,
+    evaluations: usize,
+) -> usize {
+    #[cfg(test)]
+    if ORDINARY_BUDGET.get() {
         return MAX_MOLANG_OPS_PER_ACTOR_TICK;
-    };
-    let script_ops: usize = [rig.initialize, rig.pre_animation]
-        .into_iter()
-        .flatten()
-        .filter_map(|index| assets.molang_expressions().get(index as usize))
-        .map(|expression| usize::from(expression.op_count))
-        .sum();
-    if script_ops > MAX_MOLANG_OPS_PER_ACTOR_TICK {
-        script_ops + MAX_MOLANG_OPS_PER_ACTOR_TICK
+    }
+    let work = evaluations.saturating_mul(assets.rig_pose_work(rig_binding));
+    let needed = evaluations
+        .saturating_mul(assets.rig_script_ops(rig_binding))
+        .saturating_add(work.saturating_sub(MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK));
+    if needed > MAX_MOLANG_OPS_PER_ACTOR_TICK {
+        needed
+            .saturating_add(MAX_MOLANG_OPS_PER_ACTOR_TICK)
+            .min(MAX_MOLANG_OPS_PER_WORLD_TICK)
     } else {
         MAX_MOLANG_OPS_PER_ACTOR_TICK
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static ORDINARY_BUDGET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Gives every rig on this thread the ordinary allowance, as a script that loops past its reserve
+/// would have.
+#[cfg(test)]
+pub(super) fn with_ordinary_budget<T>(run: impl FnOnce() -> T) -> T {
+    let previous = ORDINARY_BUDGET.replace(true);
+    let result = run();
+    ORDINARY_BUDGET.set(previous);
+    result
 }
 
 #[derive(Debug)]
@@ -109,12 +136,24 @@ pub(super) struct RuntimeBone {
     pub(super) attachable_root: AttachableRootFrame,
 }
 
+impl RuntimeBone {
+    /// The bone this one is composed on. A bone bound to an owner bone starts its own frame.
+    pub(super) fn frame_parent(&self) -> Option<usize> {
+        self.parent
+            .filter(|_| matches!(self.attachable_root, AttachableRootFrame::Actor))
+    }
+}
+
+/// What an attachable bone hangs from: its own parent chain, or a bone of its owner.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) enum AttachableRootFrame {
     #[default]
     Actor,
     MatchingOwnerName,
+    /// The rendered slot's bone.
     BindingExpression,
+    /// Another owner bone that the binding names.
+    BindingTarget,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -184,7 +223,6 @@ pub(super) struct EvalBudget<'a> {
     pub(super) actor_left: usize,
     pub(super) world_left: &'a mut usize,
     pub(super) work_left: usize,
-    pub(super) transitions_left: usize,
     pub(super) used: usize,
     /// Operand stack lent to each expression run, so runs reuse one allocation.
     pub(super) stack: OperandStack,
@@ -206,20 +244,13 @@ impl EvalBudget<'_> {
         Ok(())
     }
 
+    /// Work past the ordinary allowance spends operations, so the world's limit bounds it too.
     pub(super) fn charge_work(&mut self) -> Result<(), EvalError> {
         if self.work_left == 0 {
-            return Err(EvalError::ActorBudget);
+            return self.charge();
         }
         self.work_left -= 1;
         Ok(())
-    }
-
-    pub(super) fn take_transition(&mut self) -> bool {
-        if self.transitions_left == 0 {
-            return false;
-        }
-        self.transitions_left -= 1;
-        true
     }
 }
 

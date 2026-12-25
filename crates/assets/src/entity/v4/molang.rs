@@ -19,8 +19,9 @@ pub const MAX_MOLANG_LOOP_DEPTH: usize = 8;
 /// Most iterations one `loop` runs: the publicly documented limit, kept as a Cinnabar bound
 /// although the reference client enforces none, so a long loop cannot freeze an actor.
 pub const MAX_MOLANG_LOOP_ITERATIONS: u32 = 1_024;
-/// Most arguments one query call may pass.
-pub const MAX_MOLANG_QUERY_ARGUMENTS: u8 = 16;
+/// Most arguments one query call may pass. Add-ons name every weapon they add in one
+/// `query.is_item_name_any` call.
+pub const MAX_MOLANG_QUERY_ARGUMENTS: u8 = 240;
 
 /// One instruction of a compiled Molang program. Jump targets are op offsets inside the same
 /// program; the program length addresses its end, where exactly one value must remain.

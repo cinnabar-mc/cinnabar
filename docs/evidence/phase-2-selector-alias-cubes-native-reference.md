@@ -31,8 +31,8 @@ No Mojang assets or screenshots are tracked by this manifest.
 
 ## Reproduction commands
 
-These commands record the original run. Its coverage manifest, invisible allowlist and
-`visualcoverage` tool have since been removed and remain in Git history.
+These commands record the original run. Its generator mode, coverage manifest, biome registry,
+invisible allowlist and `visualcoverage` tool have since been removed and remain in Git history.
 
 ```powershell
 go test ./tools/registrygen -run ReviewedSelectorAliasCube -count=1

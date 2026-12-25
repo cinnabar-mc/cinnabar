@@ -15,7 +15,7 @@ fn multisampled_views_prepare_performance_actor_materials_before_switching() {
     for (material, raster) in prewarm_materials() {
         assert!(
             pipeline
-                .draw_variant(Msaa::Off, false, false, material, raster)
+                .draw_variant(Msaa::Off, false, material, raster)
                 .is_some()
         );
         if super::super::motion::eligible(material, &raster) {
@@ -24,7 +24,6 @@ fn multisampled_views_prepare_performance_actor_materials_before_switching() {
                     .motion_variant(ActorPipelineKey {
                         msaa: Msaa::Off,
                         hdr: false,
-                        enhanced: false,
                         material,
                         raster,
                     })
@@ -57,12 +56,12 @@ fn the_boat_water_hole_prepares_the_pipeline_its_closing_draw_uses() {
     world.init_resource::<ActorPipeline>();
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         let cache = world.resource::<PipelineCache>();
-        pipeline.prewarm(cache, Msaa::Off, false, false).unwrap();
+        pipeline.prewarm(cache, Msaa::Off, false).unwrap();
         let word = assets::EntityRenderMaterial::Default.word(Some(Default::default()))
             | crate::actor::material::CLOSING_MASK;
         assert!(
             pipeline
-                .draw_variant(Msaa::Off, false, false, word, hole)
+                .draw_variant(Msaa::Off, false, word, hole)
                 .is_some()
         );
     });
@@ -75,18 +74,17 @@ fn readiness_polls_each_raster_contract_once_and_observes_reload() {
     world.init_resource::<ActorPipeline>();
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         let cache = world.resource::<PipelineCache>();
-        let view = (Msaa::Off, false, false);
+        let view = (Msaa::Off, false);
         assert!(!pipeline.ready_with(view, |_| panic!("unrequested view has no pipelines")));
-        pipeline.prewarm(cache, view.0, view.1, view.2).unwrap();
+        pipeline.prewarm(cache, view.0, view.1).unwrap();
         let expected: HashSet<_> = prewarm_materials()
             .flat_map(|(material, raster)| {
-                let color = pipeline.draw_variant(view.0, view.1, view.2, material, raster);
+                let color = pipeline.draw_variant(view.0, view.1, material, raster);
                 let motion = super::super::motion::eligible(material, &raster)
                     .then(|| {
                         pipeline.motion_variant(ActorPipelineKey {
                             msaa: view.0,
                             hdr: view.1,
-                            enhanced: view.2,
                             material,
                             raster,
                         })
@@ -113,7 +111,7 @@ fn readiness_polls_each_raster_contract_once_and_observes_reload() {
             assert!(!pipeline.ready_with(view, |id| id != missing));
             assert!(pipeline.ready_with(view, |_| true));
         }
-        assert!(!pipeline.ready_with((Msaa::Sample4, false, false), |_| true));
+        assert!(!pipeline.ready_with((Msaa::Sample4, false), |_| true));
     });
 }
 
@@ -125,7 +123,7 @@ fn authored_rasters_skip_motion_pipelines_without_device_support() {
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         let cache = world.resource::<PipelineCache>();
         pipeline.motion_supported = false;
-        let view = (Msaa::Off, false, false);
+        let view = (Msaa::Off, false);
         let (material, raster) = prewarm_materials()
             .find(|(material, raster)| super::super::motion::eligible(*material, raster))
             .expect("a built-in raster is motion eligible");
@@ -135,13 +133,12 @@ fn authored_rasters_skip_motion_pipelines_without_device_support() {
         let key = ActorPipelineKey {
             msaa: view.0,
             hdr: view.1,
-            enhanced: view.2,
             material,
             raster,
         };
         assert!(pipeline.motion_variant(key).is_none());
         let color = pipeline
-            .draw_variant(view.0, view.1, view.2, material, raster)
+            .draw_variant(view.0, view.1, material, raster)
             .unwrap();
         // Session rasters wait on their colour pipeline alone.
         assert_eq!(pipeline.session_prewarmed[&view], [color]);
@@ -156,13 +153,12 @@ fn prewarming_compiles_one_pipeline_per_native_contract() {
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         let cache = world.resource::<PipelineCache>();
         for msaa in [Msaa::Off, Msaa::Sample4] {
-            let view = (msaa, false, false);
-            pipeline.prewarm(cache, view.0, view.1, view.2).unwrap();
+            let view = (msaa, false);
+            pipeline.prewarm(cache, view.0, view.1).unwrap();
             let keys: Vec<_> = prewarm_materials()
                 .map(|(material, raster)| ActorPipelineKey {
                     msaa,
                     hdr: false,
-                    enhanced: false,
                     material,
                     raster,
                 })
@@ -181,7 +177,7 @@ fn prewarming_compiles_one_pipeline_per_native_contract() {
             );
             assert!(draws.len() < keys.len());
             let allocated = test_alloc::thread_allocations();
-            pipeline.prewarm(cache, view.0, view.1, view.2).unwrap();
+            pipeline.prewarm(cache, view.0, view.1).unwrap();
             assert_eq!(
                 test_alloc::thread_allocations(),
                 allocated,
@@ -241,11 +237,11 @@ fn glint_worn_and_dyed_native_draws_find_prewarmed_pipelines() {
             },
         ];
         for msaa in [Msaa::Off, Msaa::Sample4] {
-            pipeline.prewarm(cache, msaa, false, false).unwrap();
+            pipeline.prewarm(cache, msaa, false).unwrap();
             for draw in draws {
                 assert!(
                     pipeline
-                        .draw_variant(msaa, false, false, draw.gpu_word(), draw.raster())
+                        .draw_variant(msaa, false, draw.gpu_word(), draw.raster())
                         .is_some(),
                     "{msaa:?} {draw:?}"
                 );
@@ -298,7 +294,7 @@ fn a_sessions_dyed_alpha_tested_layer_is_prewarmed_under_msaa() {
     let pipeline = world.resource::<ActorPipeline>();
     assert!(
         pipeline
-            .draw_variant(Msaa::Sample4, hdr, false, dyed.gpu_word(), raster)
+            .draw_variant(Msaa::Sample4, hdr, dyed.gpu_word(), raster)
             .is_some()
     );
 }
@@ -528,14 +524,12 @@ fn authored_session_rasters_keep_native_pipelines_when_msaa_changes() {
         let pipeline = world.resource::<ActorPipeline>();
         assert!(
             pipeline
-                .draw_variant(msaa, hdr, false, authored.gpu_word(), authored.raster())
+                .draw_variant(msaa, hdr, authored.gpu_word(), authored.raster())
                 .is_some()
         );
         for (material, raster) in prewarm_materials() {
             assert!(
-                pipeline
-                    .draw_variant(msaa, hdr, false, material, raster)
-                    .is_some(),
+                pipeline.draw_variant(msaa, hdr, material, raster).is_some(),
                 "native draw at {msaa:?}: {material}, {raster:?}"
             );
             if pipeline.motion_supported && super::super::motion::eligible(material, &raster) {
@@ -544,7 +538,6 @@ fn authored_session_rasters_keep_native_pipelines_when_msaa_changes() {
                         .motion_variant(ActorPipelineKey {
                             msaa,
                             hdr,
-                            enhanced: false,
                             material,
                             raster,
                         })
@@ -552,11 +545,11 @@ fn authored_session_rasters_keep_native_pipelines_when_msaa_changes() {
                 );
             }
         }
-        assert!(pipeline.ready_with((msaa, hdr, false), |_| true));
+        assert!(pipeline.ready_with((msaa, hdr), |_| true));
         world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
             assert!(
                 pipeline
-                    .prewarm(world.resource::<PipelineCache>(), msaa, hdr, false)
+                    .prewarm(world.resource::<PipelineCache>(), msaa, hdr)
                     .is_some()
             );
         });

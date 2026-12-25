@@ -297,7 +297,7 @@ pub fn drive_consume_audio(
     let admitted = stream.zip(ui).filter(|_| using).and_then(|(stream, _)| {
         let stack = player_runtime.selected_stack()?;
         let profile = stream.authority().item_use_profile(stack.network_id);
-        let identifier = stream.authority().canonical_item_stack(stack)?.identifier?;
+        let identifier = stream.authority().stack_identifier(stack)?;
         Some((
             identifier,
             consume_event(profile.consumption)?,

@@ -43,7 +43,7 @@ review = "Skybox tranche: https://github.com/cinnabar-mc/cinnabar/pull/632"
 witness = "Retained-pack offline GPU views and both Video setting states inspected."
 performance = "Raster byte, dimension and allocation bounds remain; texture-cache regressions cover stable frames."
 open = [
-    "HDR/KTX skyboxes, enhanced rendering and broader atmosphere acceptance",
+    "HDR/KTX skyboxes and broader atmosphere acceptance",
     "full phase review",
     "current-server full-client acceptance",
     "live frame and join budgets",
@@ -54,17 +54,13 @@ id = "P3-MOVEMENT"
 phase = 3
 title = "Movement and correction"
 status = "open"
-paths = [
-    "docs/superpowers/plans/2026-07-17-phase-3-movement-controls-camera.md",
-    "docs/evidence/phase-3-movement-controls-camera.md",
-]
-built = "Plan tasks 8-14; deterministic integration advanced."
-tests = "282/282 cinnabar library tests, strict all-target/all-feature Clippy and 5/5 Phase 3 evidence validator tests green. Frame-clock tests cover 20 Hz tick flush at 60/120 Hz FIFO and uncapped, and manual recording clock preservation."
+built = "Authority-gated fixed-tick physics with correction replay and snap, driven by semantic input; deterministic integration advanced."
+tests = "282/282 cinnabar library tests, strict all-target/all-feature Clippy green. Frame-clock tests cover 20 Hz tick flush at 60/120 Hz FIFO and uncapped, and manual recording clock preservation."
 open = [
     "independent review of the final integration commit",
     "local BDS, Lunar, Zeqa, LBSG and matching native runs, including live movement cadence",
-    "bounded live JSON performance records",
-    "normal Physics enable and binding live evidence",
+    "live performance captures",
+    "normal Physics enable and live evidence",
 ]
 
 [[gate.area]]
@@ -115,8 +111,7 @@ id = "P3.4-INPUT-CAMERA"
 phase = 3
 title = "Input and camera"
 status = "open"
-paths = ["docs/superpowers/plans/2026-07-17-phase-3-movement-controls-camera.md"]
-built = "Plan tasks 8-10 and 12-14; deterministic code and validator present."
+built = "Semantic keyboard, mouse, gamepad and touch input; first-person, rear and front cameras with collision; a shared interaction origin and local-avatar visibility."
 tests = "Green in the 282-test client suite: atomic interaction identity/reset, eleven-stage production schedule membership and order, semantic device barriers, all perspectives and camera collision, movement/jump/use/look touch targets."
 open = [
     "independent review of the final integration commit",
@@ -396,11 +391,11 @@ phase = 5
 title = "Combined parity and performance"
 status = "open"
 built = "Bamboo geometry, column transforms, sampling and overlay consumers."
-tests = "All twelve bamboo states, offset admission in both ID spaces, source-pixel mip selection, opaque/cutout consumers and populated Metal rendering graph."
-witness = "Fresh Vanilla and bounded Enhanced bamboo gallery, selection and timed breaking captures, attached to the change."
+tests = "All twelve bamboo states, offset admission in both ID spaces, source-pixel mip selection and opaque/cutout consumers."
+witness = "Fresh Vanilla bamboo gallery, selection and timed breaking captures, attached to the change."
 open = [
     "wider parity and performance work",
-    "displayed-frame performance: hidden debug captures are not acceptance, and ordinary Enhanced stays disabled",
+    "displayed-frame performance: hidden debug captures are not acceptance",
 ]
 
 [[gate.area]]
@@ -481,12 +476,6 @@ title = "Local worlds"
 paths = ["docs/local-worlds.md"]
 built = "Creation and import use BDS only. Legacy Dragonfly saves are listed and editable but cannot open."
 open = ["Android export and conversion", "settings, offline-play and platform acceptance"]
-
-[[area]]
-title = "Frame interpolation backend"
-built = "Optional `render/frame-generation` optical flow and camera/depth interpolation for native-sized SDR colour; production rendering and Video settings do not use it."
-tests = "Synthetic GPU fixtures: block and camera motion, cut detection, explicit history resets, invalid inputs and depth at 10% resolution."
-open = ["composition, presented-frame pacing, measured latency, hardware performance and in-world visuals"]
 
 [[area]]
 title = "Browser host composition"

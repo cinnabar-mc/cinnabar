@@ -156,7 +156,6 @@ pub(crate) fn drive_world_stream(
         #[cfg(feature = "acceptance")]
         if let Some(latency) = acceptance.acknowledge_mutation(
             acknowledgement.key,
-            acknowledgement.token.generation,
             acknowledgement.token.dirty_since,
             acknowledgement.applied_at,
             mutation_cohort,

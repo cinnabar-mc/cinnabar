@@ -123,8 +123,6 @@ impl Category {
                 "cpal",
                 "symphonia",
                 "cinnabar::audio",
-                "cinnabar::named_audio",
-                "cinnabar::session_audio",
             ],
             Self::Input => &[
                 "semantic_input",

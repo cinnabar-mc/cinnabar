@@ -557,68 +557,6 @@ fn closed_chat_draws_no_screen_and_hits_nothing() {
     );
 }
 
-/// Local-only: writes `chat_screen.png` when `CINNABAR_FORM_SNAPSHOT_DIR` is set.
-#[test]
-fn chat_screen_snapshot() {
-    let mut player_runtime = player_state::PlayerState::new(1);
-
-    let Some(mut presentation) =
-        engine_presentation_with(super::super::forms::pack_harness::font())
-    else {
-        eprintln!(
-            "skipping chat_screen_snapshot: fixture unavailable; requires installed local carriers (make assets)"
-        );
-        return;
-    };
-    let mut runtime = gameplay_runtime(&mut player_runtime);
-    for sequence in 1..=12 {
-        chat(
-            &mut player_runtime,
-            &mut runtime,
-            sequence,
-            &format!("<Steve> message number {sequence}"),
-        );
-    }
-    presentation.set_native_chat_fixture(true).unwrap();
-    runtime.open_chat(&mut player_runtime);
-    runtime.insert_chat_text("hello world").unwrap();
-    let input = presentation
-        .build(
-            &player_runtime,
-            &runtime,
-            0,
-            [1280, 720],
-            DpiScale::new(1.0).unwrap(),
-        )
-        .unwrap();
-    super::super::forms::snapshot::write(&input, "before-chat_history");
-    presentation.set_native_chat_fixture(false).unwrap();
-    presentation.set_server_ui_pack(&Default::default());
-    let input = presentation
-        .build(
-            &player_runtime,
-            &runtime,
-            0,
-            [1280, 720],
-            DpiScale::new(1.0).unwrap(),
-        )
-        .unwrap();
-    super::super::forms::snapshot::write(&input, "chat_history");
-    runtime.close_chat();
-    runtime.open_chat(&mut player_runtime);
-    suggestions(&mut player_runtime, &mut runtime, 3);
-    let input = presentation
-        .build(
-            &player_runtime,
-            &runtime,
-            0,
-            [1280, 720],
-            DpiScale::new(1.0).unwrap(),
-        )
-        .unwrap();
-    super::super::forms::snapshot::write(&input, "chat_screen");
-}
-
 /// The real carrier supplies the gear, popup and persisted controls without a network session.
 #[test]
 fn chat_settings_popup_routes_native_controls_and_retains_the_draft() {

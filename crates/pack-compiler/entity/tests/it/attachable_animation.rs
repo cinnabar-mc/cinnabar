@@ -433,6 +433,6 @@ fn existing_attachable_fixture_keeps_compiled_bytes() {
     digest.update(equipment);
     assert_eq!(
         format!("{:x}", digest.finalize()),
-        "b22035a48df597aa925ac51f786d99485cbf65778433dc279b9666a4d0a71ca1"
+        "3af67ea42a8adfc206252410c5b0d19992ae1a0d963db52d8bed29e156e28523"
     );
 }

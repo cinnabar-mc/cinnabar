@@ -175,7 +175,7 @@ type resolvedUpstreamTarget struct {
 	xbox            interface{ Close() error }
 	local           interface{ Close() error }
 	offline         bool // explicit own-world offline login, never an authentication fallback
-	keylessFallback bool // own loopback BDS may admit an offline login when it has no service keys
+	keylessFallback bool // same-device server may admit an offline login when account services are unavailable
 	realm           bool // vanilla words a failed Realm join as its own
 }
 
@@ -245,6 +245,9 @@ func resolveUpstreamTarget(ctx context.Context, address string, account *authcac
 		return withRelay(resolveRawNetherNetTarget(resolveContext, address, account, logger, trust, relay))
 	case isRawNetherNetAddress(address):
 		return nil, fmt.Errorf("NetherNet target %q needs its signaling: use %s%s/<id>", address, NetherNetTargetPrefix, NetherNetSignalingJSONRPC)
+	case isLoopbackServer(address):
+		// The same device needs no relay; later transfers still keep the account's.
+		return withRelay(&resolvedUpstreamTarget{address: address, network: remoteServerNetwork(logger, trust, nil), keylessFallback: true}, nil)
 	default:
 		return withRelay(&resolvedUpstreamTarget{address: address, network: remoteServerNetwork(logger, trust, relay)}, nil)
 	}
@@ -414,6 +417,17 @@ func isHostPort(address string) bool {
 	host, port, err := net.SplitHostPort(address)
 	number, portErr := strconv.ParseUint(port, 10, 16)
 	return err == nil && portErr == nil && host != "" && number != 0
+}
+
+// isLoopbackServer reports whether host:port names a server on this device. Only the reserved
+// name localhost counts besides loopback IPs, so no lookup can make a remote server look local.
+func isLoopbackServer(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
 }
 
 // cutPrefixFold returns address after prefix, matched without regard to case.

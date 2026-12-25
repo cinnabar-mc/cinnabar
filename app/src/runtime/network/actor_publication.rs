@@ -200,7 +200,7 @@ pub(crate) fn advance_actor_frame(
             menu.as_deref(),
             ui_presentation
                 .as_deref()
-                .map(|presentation| &presentation.0),
+                .map(|presentation| &*presentation.0),
         );
         #[cfg(target_arch = "wasm32")]
         let renders_game =
@@ -486,7 +486,7 @@ pub(crate) fn prepare_actor_render_frame(
                 ))
             })
         },
-        icons.as_deref().map(|icons| &icons.0),
+        icons.as_deref().map(|icons| &*icons.0),
         params,
     );
     bevy::log::trace!(

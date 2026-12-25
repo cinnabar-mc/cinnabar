@@ -276,9 +276,9 @@ mod tests {
     fn releasing_captures_drops_every_finger_and_only_back_drops_the_held_button() {
         for back in [false, true] {
             let mut world = World::new();
-            world.insert_resource(UiPresentationResource(
+            world.insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-            ));
+            )));
             let mut presentation = world.resource_mut::<UiPresentationResource>();
             let mut menu = MenuRuntime::new(true, 2, "Player".into());
             menu.nav.pointer_down = true;
@@ -331,9 +331,9 @@ mod tests {
                 1,
             )))
             .insert_resource(menu)
-            .insert_resource(UiPresentationResource(
+            .insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-            ))
+            )))
             .add_systems(Update, drive_menu_input);
         app.world_mut().spawn((
             Window {

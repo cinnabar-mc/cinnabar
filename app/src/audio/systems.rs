@@ -7,8 +7,13 @@ use client_audio::audio::{
     systems::{IngestState, UiSoundCue, ambience::AmbientState},
 };
 use client_audio::audio_ingress::SequencedAudioEvent;
+use client_audio::named_audio::AudioDevice;
+use client_shell::ui_resources::UiRuntimeResource;
+use launcher::menu::audio_output::{
+    HELP_URL, OutageNotice, UNAVAILABLE_MESSAGE, UNAVAILABLE_TITLE,
+};
 use render_scene::{ParticleSimulation, RuntimeStage, RuntimeStageProfiler};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 use {
     super::predicted::{
         drive_actor_audio, drive_attack_cues, drive_block_cues, drive_consume_audio,
@@ -16,7 +21,10 @@ use {
     client_audio::audio::AudioEngine,
 };
 use {
-    crate::particles::ParticleInbox,
+    crate::{
+        particles::ParticleInbox,
+        runtime::world::{publication::drive_world_stream, reconcile_world_stream_before_physics},
+    },
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     client_presentation::local_player::LocalViewPose,
     session_world::ClientWorld,
@@ -48,11 +56,18 @@ pub(crate) fn configure(app: &mut App) {
             .after(client_state::ClientFrameSet::Camera)
             .after(client_state::ModCameraInputSet),
     )
-        // A late session end precedes these, and its restart can wait for the end of the frame.
         .chain_ignore_deferred()
-        .after_ignore_deferred(crate::named_audio::drain_live_named_audio);
+        // Sounds see every event and every change of stream this frame makes.
+        .after(reconcile_world_stream_before_physics)
+        .after(drive_world_stream);
     #[cfg(not(target_arch = "wasm32"))]
-    let systems = systems.after(crate::ui_runtime::drive_world_inventory_keys);
+    let systems = systems
+        .after(crate::local_player::publish_local_player_frame)
+        .after(crate::session::drive_session)
+        // The restart a late session end defers can wait for the end of the frame.
+        .after_ignore_deferred(crate::session::follow_server_transfer)
+        .after_ignore_deferred(crate::session::recover_session_failure)
+        .after(crate::ui_runtime::drive_world_inventory_keys);
     app.add_plugins(client_audio::ClientAudioPlugin)
         .add_systems(Update, systems);
 }
@@ -145,7 +160,7 @@ pub(crate) fn drive_ambience(
     collisions: Option<Res<PhysicsCollisionRegistries>>,
     view: Res<LocalViewPose>,
     player_runtime: Option<Res<client_state::PlayerRuntime>>,
-    ui: Option<Res<client_shell::ui_resources::UiRuntimeResource>>,
+    ui: Option<Res<UiRuntimeResource>>,
     engine: ResMut<AudioEngine>,
     state: Local<AmbientState>,
     profiler: Option<Res<RuntimeStageProfiler>>,
@@ -210,8 +225,8 @@ pub(crate) fn drive_weather_and_particles(
 pub(crate) fn pump_audio(
     time: Res<Time>,
     real_time: Res<Time<Real>>,
-    ui: Option<ResMut<client_shell::ui_resources::UiRuntimeResource>>,
-    mut outage: Local<launcher::menu::audio_output::OutageNotice>,
+    ui: Option<ResMut<UiRuntimeResource>>,
+    mut outage: Local<OutageNotice>,
     view: Res<LocalViewPose>,
     camera: bevy::prelude::Query<
         &bevy::prelude::Transform,
@@ -220,17 +235,12 @@ pub(crate) fn pump_audio(
     server_camera: Option<Res<client_presentation::camera::ServerCameraView>>,
     settings: Res<AudioSettings>,
     engine: ResMut<AudioEngine>,
-    mut device: Option<bevy::prelude::NonSendMut<client_audio::named_audio::AudioDevice>>,
+    mut device: Option<bevy::prelude::NonSendMut<AudioDevice>>,
     profiler: Option<Res<RuntimeStageProfiler>>,
     #[cfg(not(target_arch = "wasm32"))] mut mods: Option<ResMut<crate::modding::ModRuntime>>,
 ) {
     if let (Some(device), Some(ui)) = (device.as_deref_mut(), ui) {
-        crate::named_audio::notify_audio_output_unavailable(
-            device,
-            ui,
-            real_time.elapsed(),
-            &mut outage,
-        );
+        notify_audio_output_unavailable(device, ui, real_time.elapsed(), &mut outage);
     }
     let _timer = profiler
         .as_deref()
@@ -259,6 +269,31 @@ pub(crate) fn pump_audio(
         return;
     }
     client_audio::audio::systems::pump_audio(time, listener, settings, engine, device);
+}
+
+/// Raises the "No audio" toast once each time the sound output stays unopenable, in menus
+/// and in game, and logs where the step-by-step fixes are. `now` is the real time since
+/// startup that stamps the toast; `ui` is only written, and so only marked changed, when the
+/// toast is raised.
+fn notify_audio_output_unavailable(
+    device: &mut AudioDevice,
+    mut ui: ResMut<UiRuntimeResource>,
+    now: std::time::Duration,
+    notice: &mut OutageNotice,
+) {
+    if !notice.observe(device.output_unavailable()) {
+        return;
+    }
+    bevy::log::warn!(
+        help = HELP_URL,
+        "sound output still unavailable; showing the No audio toast"
+    );
+    let now_millis = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
+    ui.0.push_client_toast(
+        Arc::from(UNAVAILABLE_TITLE),
+        Arc::from(UNAVAILABLE_MESSAGE),
+        now_millis,
+    );
 }
 
 #[cfg(test)]

@@ -63,7 +63,9 @@ pub fn prepare_join_with(
     // Packs that together exceed the stack bounds are left to the reload, which reports it.
     let stack = bases
         .globals
-        .and_then(|globals| resource_pack::ValidatedPackStack::compose(globals, &server).ok())
+        .and_then(|globals| {
+            resource_pack::ValidatedPackStack::compose_session(globals, &server).ok()
+        })
         .map_or_else(|| Arc::clone(&server), Arc::new);
     let composed = !Arc::ptr_eq(&stack, &server);
     let packs = preparation.prepare_application(
