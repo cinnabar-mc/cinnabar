@@ -51,7 +51,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `render_through_walls` | Through walls | Elevated drawing and protected world observations |
 | `render_material` | Drawing materials | Procedural drawing materials |
 | `render_post` | Post effects | Scene post effects over retained drawing and masks |
-| `terrain` | Terrain | All loaded terrain: `terrain.read-region` and `terrain.find-blocks` near the player, `terrain.list-columns` and `terrain.read-column` at any distance with biomes and block entities; `gameplay.read-frame` and `gameplay.read-camera` |
+| `terrain` | Terrain | All loaded terrain: `terrain.read-region`, `terrain.read-region-light` and `terrain.find-blocks` near the player, `terrain.list-columns` and `terrain.read-column` at any distance with biomes and block entities; `gameplay.read-frame` and `gameplay.read-camera` |
 | `screen` | Screens | A `player-mod` package's overlay and view beside container screens |
 | `items` | Items | Reading the session's items (`player-mod` packages) |
 | `recipes` | Recipes | Reading the session's recipes (`player-mod` packages) |

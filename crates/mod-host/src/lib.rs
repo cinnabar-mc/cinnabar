@@ -97,16 +97,18 @@ pub use runtime::cinnabar::extension::terrain::{
     ColumnQuery as TerrainColumnQuery, ColumnResult as TerrainColumnResult,
     ColumnSection as TerrainColumnSection, ColumnState as TerrainColumnState,
     ColumnSummary as TerrainColumnSummary, Geometry as TerrainGeometry,
-    PackedStorage as TerrainPackedStorage, Physics as TerrainPhysics,
-    PhysicsFlags as TerrainPhysicsFlags, Position as TerrainPosition,
+    LightChannels as TerrainLightChannels, LightColumn as TerrainLightColumn,
+    LightQuery as TerrainLightQuery, LightReadResult as TerrainLightReadResult,
+    LightRegion as TerrainLightRegion, PackedStorage as TerrainPackedStorage,
+    Physics as TerrainPhysics, PhysicsFlags as TerrainPhysicsFlags, Position as TerrainPosition,
     ReadError as TerrainReadError, ReadResult as TerrainReadResult, Region as TerrainRegion,
     RegionQuery as TerrainQuery, ResolvedShape as TerrainShape,
     ShapeBinding as TerrainShapeBinding, ShapeOverride as TerrainShapeOverride,
     Stamp as TerrainStamp, SurfaceResponse as TerrainSurfaceResponse,
 };
 pub use terrain::{
-    TerrainCheck, TerrainDescriptors, TerrainMetadata, TerrainRefresh, TerrainScheduler,
-    TerrainSource, terrain_query_size, terrain_region_bytes,
+    TerrainCheck, TerrainDescriptors, TerrainMetadata, TerrainRefresh, TerrainRequest,
+    TerrainSample, TerrainScheduler, TerrainSource, terrain_query_size, terrain_region_bytes,
 };
 pub use terrain_columns::{
     ColumnAnswer, ColumnBudget, ColumnCheck, ColumnRequest, ColumnScheduler, ColumnSource,

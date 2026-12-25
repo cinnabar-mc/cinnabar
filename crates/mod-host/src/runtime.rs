@@ -703,8 +703,8 @@ impl Instance {
         &mut self,
         index: usize,
         refresh: impl FnOnce(
-            &crate::TerrainQuery,
-            Option<&crate::TerrainRegion>,
+            &crate::TerrainRequest,
+            Option<&crate::TerrainSample>,
         ) -> crate::TerrainRefresh,
     ) {
         self.store.data_mut().terrain.refresh(index, refresh);

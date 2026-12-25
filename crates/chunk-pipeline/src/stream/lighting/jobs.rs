@@ -546,6 +546,9 @@ impl WorldStream {
                 light_revision,
                 mask: direct_sky,
             };
+            if !self.lighting.sections.has_solve(completion.key) {
+                self.lighting.store.confirm_light(completion.key);
+            }
             self.lighting.sections.record_solve(
                 completion.key,
                 completion.identity.block_generation,

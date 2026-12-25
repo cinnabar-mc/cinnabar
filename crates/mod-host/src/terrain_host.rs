@@ -1,10 +1,10 @@
 use super::{State, cinnabar};
-use crate::terrain::Sample;
+use crate::terrain::SubscriptionState;
 use crate::terrain_columns::SharedAnswer;
 use crate::{
     ColumnAnswer, ColumnRequest, TerrainColumnArea, TerrainColumnList, TerrainColumnQuery,
-    TerrainColumnResult, TerrainPosition, TerrainQuery, TerrainReadError, TerrainReadResult,
-    TerrainRegion, TerrainStamp,
+    TerrainColumnResult, TerrainLightQuery, TerrainLightReadResult, TerrainPosition, TerrainQuery,
+    TerrainReadError, TerrainReadResult, TerrainRequest, TerrainSample, TerrainStamp,
 };
 use anyhow::{Result, bail};
 use std::sync::Arc;
@@ -17,6 +17,54 @@ impl State {
             bail!("terrain read budget exhausted");
         }
         Ok(())
+    }
+
+    /// Spends one terrain call, even if admission fails, then returns the world of a gameplay frame.
+    fn terrain_world(&mut self) -> Result<Result<&crate::WorldObservation, TerrainReadError>> {
+        self.charge_terrain_call()?;
+        if !self.grants.terrain {
+            return Ok(Err(TerrainReadError::Denied));
+        }
+        let (Some(_), Some(world)) = (&self.snapshot, &self.player_state.world) else {
+            return Ok(Err(TerrainReadError::Unavailable));
+        };
+        Ok(Ok(world))
+    }
+
+    /// Stages the subscription and exposes only samples from the observed world.
+    fn read_terrain(
+        &mut self,
+        query: TerrainRequest,
+    ) -> Result<Result<Option<&TerrainSample>, TerrainReadError>> {
+        let world = match self.terrain_world()? {
+            Ok(world) => world,
+            Err(error) => return Ok(Err(error)),
+        };
+        let (x, y, z) = world.position;
+        let scope = (world.session, world.dimension);
+        if let Err(error) = crate::terrain_query_size(&query, [x, y, z]) {
+            return Ok(Err(error));
+        }
+        if !self.terrain.pending_queries.contains(&query) {
+            if self.terrain.subscriptions_full() {
+                return Ok(Err(TerrainReadError::BudgetExhausted));
+            }
+            self.terrain.pending_queries.push(query);
+        }
+        let sample = self
+            .terrain
+            .subscriptions
+            .iter()
+            .find(|(candidate, _)| *candidate == query)
+            .map(|(_, sample)| sample);
+        Ok(match sample {
+            Some(SubscriptionState::Failed(error)) => Err(*error),
+            Some(SubscriptionState::Ready(region)) => {
+                let stamp = region.stamp();
+                Ok(((stamp.session, stamp.dimension) == scope).then_some(region.as_ref()))
+            }
+            _ => Ok(None),
+        })
     }
 
     /// Subscribes one column request and returns its latest answer in the current world; none
@@ -97,44 +145,33 @@ impl cinnabar::extension::terrain::Host for State {
         query: TerrainQuery,
         after: Option<TerrainStamp>,
     ) -> Result<Result<TerrainReadResult, TerrainReadError>> {
-        self.charge_terrain_call()?;
-        if !self.grants.terrain {
-            return Ok(Err(TerrainReadError::Denied));
-        }
-        // Admission and sampling both measure from the observed feet of the terrain session.
-        let (Some(_), Some(world)) = (&self.snapshot, &self.player_state.world) else {
-            return Ok(Err(TerrainReadError::Unavailable));
-        };
-        let (x, y, z) = world.position;
-        let scope = (world.session, world.dimension);
-        if let Err(error) = crate::terrain_query_size(&query, [x, y, z]) {
-            return Ok(Err(error));
-        }
-        if !self.terrain.pending_queries.contains(&query) {
-            if self.terrain.subscriptions_full() {
-                return Ok(Err(TerrainReadError::BudgetExhausted));
-            }
-            self.terrain.pending_queries.push(query);
-        }
-        let sample = self
-            .terrain
-            .subscriptions
-            .iter()
-            .find(|(candidate, _)| *candidate == query)
-            .map(|(_, sample)| sample);
-        Ok(match sample {
-            Some(Sample::Failed(error)) => Err(*error),
-            Some(Sample::Region(region))
-                if (region.stamp.session, region.stamp.dimension) == scope =>
-            {
-                Ok(if after == Some(region.stamp) {
+        Ok(self
+            .read_terrain(TerrainRequest::Blocks(query))?
+            .map(|sample| match sample {
+                Some(TerrainSample::Blocks(region)) if after == Some(region.stamp) => {
                     TerrainReadResult::Unchanged(region.stamp)
-                } else {
-                    TerrainReadResult::Changed(TerrainRegion::clone(region))
-                })
-            }
-            _ => Ok(TerrainReadResult::Pending),
-        })
+                }
+                Some(TerrainSample::Blocks(region)) => TerrainReadResult::Changed(region.clone()),
+                _ => TerrainReadResult::Pending,
+            }))
+    }
+
+    fn read_region_light(
+        &mut self,
+        query: TerrainLightQuery,
+        after: Option<TerrainStamp>,
+    ) -> Result<Result<TerrainLightReadResult, TerrainReadError>> {
+        Ok(self
+            .read_terrain(TerrainRequest::Light(query))?
+            .map(|sample| match sample {
+                Some(TerrainSample::Light(region)) if after == Some(region.stamp) => {
+                    TerrainLightReadResult::Unchanged(region.stamp)
+                }
+                Some(TerrainSample::Light(region)) => {
+                    TerrainLightReadResult::Changed(region.clone())
+                }
+                _ => TerrainLightReadResult::Pending,
+            }))
     }
 
     /// Subscribes a search and returns its latest answer in the current world: matching loaded
@@ -145,12 +182,9 @@ impl cinnabar::extension::terrain::Host for State {
         range: f32,
         limit: u32,
     ) -> Result<Result<Vec<TerrainPosition>, TerrainReadError>> {
-        self.charge_terrain_call()?;
-        if !self.grants.terrain {
-            return Ok(Err(TerrainReadError::Denied));
-        }
-        let (Some(_), Some(world)) = (&self.snapshot, &self.player_state.world) else {
-            return Ok(Err(TerrainReadError::Unavailable));
+        let world = match self.terrain_world()? {
+            Ok(world) => world,
+            Err(error) => return Ok(Err(error)),
         };
         let scope = (world.session, world.dimension);
         let search = match crate::BlockSearch::admit(identifiers, range, limit) {
@@ -229,8 +263,8 @@ mod column_tests;
 pub(super) mod tests {
     use super::*;
     use crate::{
-        GameplaySnapshot, GameplayVector3, ModGrants, TerrainGeometry, TerrainPosition,
-        TerrainRefresh, TerrainRegion,
+        GameplaySnapshot, GameplayVector3, ModGrants, TerrainGeometry, TerrainLightChannels,
+        TerrainLightRegion, TerrainPosition, TerrainRefresh, TerrainRegion,
     };
     use cinnabar::extension::terrain::Host as _;
     pub(super) fn state(grants: ModGrants) -> State {
@@ -307,8 +341,8 @@ pub(super) mod tests {
             geometry: TerrainGeometry::COLLISION,
         }
     }
-    fn region(session: u64, dimension: i32) -> TerrainRegion {
-        TerrainRegion {
+    fn blocks(session: u64, dimension: i32) -> TerrainRefresh {
+        TerrainRefresh::Replace(std::sync::Arc::new(TerrainSample::Blocks(TerrainRegion {
             stamp: TerrainStamp {
                 session,
                 dimension,
@@ -323,7 +357,7 @@ pub(super) mod tests {
             shape_offsets: vec![0, 0],
             shape_boxes: vec![],
             overrides: vec![],
-        }
+        })))
     }
     /// Commits the staged query, then supplies `refresh` for it as the next frame would.
     fn sample(value: &mut State, refresh: TerrainRefresh) {
@@ -340,6 +374,97 @@ pub(super) mod tests {
         );
         assert!(value.terrain.pending_queries.is_empty());
     }
+
+    /// Light reads need a channel and share the grant and subscription limit with blocks.
+    #[test]
+    fn light_admission_is_bounded() {
+        let mut value = state(ModGrants::default());
+        let mut light = TerrainLightQuery {
+            min: query(0).min,
+            max: query(0).max,
+            channels: TerrainLightChannels::empty(),
+        };
+        assert_eq!(
+            value.read_region_light(light, None).unwrap(),
+            Err(TerrainReadError::Denied)
+        );
+        value.grants.terrain = true;
+        assert_eq!(
+            value.read_region_light(light, None).unwrap(),
+            Err(TerrainReadError::InvalidQuery)
+        );
+        light.channels = TerrainLightChannels::BLOCK;
+        for _ in 0..2 {
+            assert_eq!(
+                value.read_region_light(light, None).unwrap(),
+                Ok(TerrainLightReadResult::Pending)
+            );
+        }
+        for x in 0..mod_api::MAX_TERRAIN_QUERIES as i32 - 1 {
+            value.read_region(query(x), None).unwrap().unwrap();
+        }
+        light.channels = TerrainLightChannels::SKY;
+        assert_eq!(
+            value.read_region_light(light, None).unwrap(),
+            Err(TerrainReadError::BudgetExhausted)
+        );
+    }
+
+    /// A light replacement leaves the matching block query's stamp and payload intact.
+    #[test]
+    fn light_and_blocks_keep_independent_stamps() {
+        let mut value = state(ModGrants {
+            terrain: true,
+            ..Default::default()
+        });
+        let light = TerrainLightQuery {
+            min: query(0).min,
+            max: query(0).max,
+            channels: TerrainLightChannels::BLOCK,
+        };
+        let solved = |level| {
+            TerrainRefresh::Replace(std::sync::Arc::new(TerrainSample::Light(
+                TerrainLightRegion {
+                    stamp: TerrainStamp {
+                        session: 1,
+                        dimension: 0,
+                        registry: 0,
+                        revision: 0,
+                    },
+                    chunks: vec![],
+                    sky_light: vec![],
+                    block_light: vec![level],
+                },
+            )))
+        };
+        value.read_region(query(0), None).unwrap().unwrap();
+        value.read_region_light(light, None).unwrap().unwrap();
+        value.terrain.commit();
+        value.terrain.refresh(0, |_, _| blocks(1, 0));
+        value.terrain.refresh(1, |_, _| solved(255));
+        value.terrain.begin_frame();
+        let Ok(TerrainReadResult::Changed(blocks)) = value.read_region(query(0), None).unwrap()
+        else {
+            panic!("expected blocks")
+        };
+        let Ok(TerrainLightReadResult::Changed(first)) =
+            value.read_region_light(light, Some(blocks.stamp)).unwrap()
+        else {
+            panic!("expected light")
+        };
+        assert_eq!(first.block_light, [255]);
+        value.terrain.commit();
+        value.terrain.refresh(1, |_, _| solved(0));
+        value.terrain.begin_frame();
+        assert_eq!(
+            value.read_region(query(0), Some(blocks.stamp)).unwrap(),
+            Ok(TerrainReadResult::Unchanged(blocks.stamp))
+        );
+        assert!(
+            matches!(value.read_region_light(light, Some(first.stamp)).unwrap(),
+            Ok(TerrainLightReadResult::Changed(next)) if next.block_light == [0] && next.stamp != first.stamp)
+        );
+    }
     #[test]
     fn reads_deduplicate_and_deliver_changed_then_unchanged() {
         let mut value = state(ModGrants {
@@ -353,7 +478,7 @@ pub(super) mod tests {
             );
         }
         assert_eq!(value.terrain.pending_queries.len(), 1);
-        sample(&mut value, TerrainRefresh::Replace(Box::new(region(1, 0))));
+        sample(&mut value, blocks(1, 0));
         let Ok(TerrainReadResult::Changed(first)) = value.read_region(query(0), None).unwrap()
         else {
             panic!("a sample was supplied");
@@ -362,7 +487,7 @@ pub(super) mod tests {
             value.read_region(query(0), Some(first.stamp)).unwrap(),
             Ok(TerrainReadResult::Unchanged(first.stamp))
         );
-        sample(&mut value, TerrainRefresh::Replace(Box::new(region(1, 0))));
+        sample(&mut value, blocks(1, 0));
         assert!(matches!(
             value.read_region(query(0), Some(first.stamp)).unwrap(),
             Ok(TerrainReadResult::Changed(next)) if next.stamp.revision > first.stamp.revision
@@ -420,7 +545,10 @@ pub(super) mod tests {
             query.max.y = y + 1;
             let read = value.read_region(query, None).unwrap();
             assert_eq!(read.is_ok(), admitted, "{y}");
-            assert_eq!(crate::terrain_query_size(&query, feet).is_ok(), admitted);
+            assert_eq!(
+                crate::terrain_query_size(&TerrainRequest::Blocks(query), feet).is_ok(),
+                admitted
+            );
             value.terrain.begin_frame();
         }
     }
@@ -440,10 +568,7 @@ pub(super) mod tests {
         });
         value.read_region(query(0), None).unwrap().unwrap();
         for (session, dimension, delivered) in [(7, 2, true), (1, 2, false), (7, 0, false)] {
-            sample(
-                &mut value,
-                TerrainRefresh::Replace(Box::new(region(session, dimension))),
-            );
+            sample(&mut value, blocks(session, dimension));
             let result = value.read_region(query(0), None).unwrap().unwrap();
             assert_eq!(
                 matches!(result, TerrainReadResult::Changed(_)),

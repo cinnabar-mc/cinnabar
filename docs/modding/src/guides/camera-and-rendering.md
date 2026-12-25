@@ -79,7 +79,9 @@ The `terrain` interface reads loaded terrain under the `terrain` grant: regions 
 
 The region's cells are indexed `((x * size-z) + z) * size-y + y` relative to the minimum; the `loaded` bitfield marks known cells, `states` holds a palette index per layer slot (65535 means no layer, never air), and the palette carries each block's runtime id, identifier, canonical state, tags, physics and shape bindings. Shape 0 is known-empty; a shape binding may be `not-requested`, `fixed` or `per-cell`, and a resolved shape may be `unavailable` when the facts a geometry would need are missing.
 
-`find_blocks` returns positions of loaded blocks matching 1 to `MAX_FOUND_BLOCK_IDENTIFIERS` (8) namespaced identifiers, nearest first. A search is a subscription too: a new search returns nothing, and results fill in as loaded terrain is scanned between frames. Searches and region queries share the query budget and the callback's terrain call budget.
+`read_region_light` takes the same bounds and a choice of sky light, block light or both. Keep a separate stamp for this [light subscription](../appendix/terrain.md#light-reads) so relighting can update the map without copying block data. Each requested channel uses the region's cell order and reports 0–15 or 255 for unknown light.
+
+`find_blocks` returns positions of loaded blocks matching 1 to `MAX_FOUND_BLOCK_IDENTIFIERS` (8) namespaced identifiers, nearest first. A new search returns nothing, and results fill in as loaded terrain is scanned between frames. Searches, block regions and light regions share the query budget and the callback's terrain call budget.
 
 `list_columns` and `read_column` suit mods that map or export the world. They copy a column's packed blocks, state names, biomes and block entities, work at any distance and keep working while a screen is open. They share the same query and call budgets; [Terrain reads](../appendix/terrain.md#whole-columns) covers their paging and limits.
 
