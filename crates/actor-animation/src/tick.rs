@@ -528,7 +528,6 @@ pub(super) fn evaluate_state(
         samples_swing_poses: false,
         selection_effects: evaluation::MolangEffects::default(),
         retained_pose_effects: evaluation::MolangEffects::default(),
-        clip_event_effects: evaluation::MolangEffects::default(),
         motion: super::render_frame::motion_endpoint::MotionEndpointState {
             variables: variables.clone(),
             sampling: state.motion_sampling.clone(),
@@ -552,6 +551,7 @@ pub(super) fn evaluate_state(
             controllers: Vec::new(),
             journal: controller::ControllerJournal::default(),
             server_effects: evaluation::MolangEffects::default(),
+            clip_event_effects: evaluation::MolangEffects::default(),
         },
         previous_motion: None,
         motion_poses: None,
@@ -603,14 +603,13 @@ pub(super) fn evaluate_state(
             runtime.blend_from = None;
         }
     }
+    let mut previous_clocks = replay.map_or(&state.clips.clocks, |replay| &replay.clocks);
     // Lifetime clocks survive a reset; only a resetting rig copies them out.
     let reset_clocks: super::clock::ClipClocks;
-    let previous_clocks = if reset {
-        reset_clocks = state.clips.clocks.lifetime();
-        &reset_clocks
-    } else {
-        replay.map_or(&state.clips.clocks, |replay| &replay.clocks)
-    };
+    if reset {
+        reset_clocks = previous_clocks.lifetime();
+        previous_clocks = &reset_clocks;
+    }
     let retain_selection = render_frame.is_some();
     let mut journal = controller::ControllerJournal::new(retain_selection);
     let selection_capture = render_frame.as_ref().map(|_| variables.begin_effects());
@@ -662,7 +661,7 @@ pub(super) fn evaluate_state(
         previous_clocks.clone()
     };
     // A held rig catches up silently, and a replayed culled tick already queued its effects.
-    let silent = state.culled && (replay.is_some() || !state.clips.ran_culled);
+    let silent = state.clips.held || (state.culled && replay.is_some());
     if pass == EvaluationPass::Effects {
         let clip_effects = super::clip_events::play(
             &evaluator,
@@ -746,7 +745,8 @@ pub(super) fn evaluate_state(
             budget,
         )?;
         if let Some(capture) = capture {
-            render_frame.as_mut().unwrap().clip_event_effects = variables.finish_effects(capture);
+            render_frame.as_mut().unwrap().motion.clip_event_effects =
+                variables.finish_effects(capture);
         }
     }
     let mut pose = vec![BoneTransform::default(); state.posed_bones().len()];

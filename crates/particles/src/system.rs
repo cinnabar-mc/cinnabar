@@ -410,9 +410,10 @@ impl ParticleSystem {
 
     /// Queues a sound beside the ones particle events raise, dropping the oldest past the bound.
     pub fn push_sound(&mut self, sound: ParticleSound) {
-        let excess = (self.sounds.len() + 1).saturating_sub(MAX_QUEUED_SOUNDS);
-        self.sounds.drain(..excess);
-        self.sounds.push(sound);
+        self.accept_outputs(Outputs {
+            sounds: [sound].into(),
+            ..Outputs::default()
+        });
     }
 
     /// Advances every emitter by `dt` seconds against `world`.

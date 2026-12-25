@@ -22,9 +22,11 @@ pub struct ActorClipEffects {
     pub until: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct ClipSpan {
     key: (u32, u64, Basis),
+    /// Loop ends its evaluation passed before this span.
+    pass: usize,
     after: f32,
     until: f32,
 }
@@ -84,7 +86,8 @@ pub(super) fn play(
                 *evaluator
             }
         };
-        for (after, until) in passed(clip, before, weighted.time, restarts as usize) {
+        let passes = passed(clip, before, weighted.time, restarts as usize);
+        for (pass, (after, until)) in passes.enumerate() {
             let mut effects = false;
             for event in schedule.events.iter().filter(|event| {
                 let time = event.time_seconds.get();
@@ -98,7 +101,12 @@ pub(super) fn play(
                 }
             }
             if effects && !silent {
-                spans.push(ClipSpan { key, after, until });
+                spans.push(ClipSpan {
+                    key,
+                    pass,
+                    after,
+                    until,
+                });
             }
         }
     }
@@ -140,8 +148,8 @@ pub(super) struct PendingSpan {
 #[derive(Debug, Default)]
 pub(super) struct ClipPlayback {
     pub(super) clocks: super::clock::ClipClocks,
-    /// The culled rig keeps running its scripts, clocks and effects; false while it is held.
-    pub(super) ran_culled: bool,
+    /// Held out of view since its last committed tick, so the effects it missed stay unplayed.
+    pub(super) held: bool,
     /// Effects this tick already queued, so a replacing evaluation adds only new ones.
     queued: Vec<ClipSpan>,
 }
@@ -158,9 +166,17 @@ pub(super) fn commit(
     if !replaces {
         clips.queued.clear();
     }
-    for span in spans {
-        if replaces && clips.queued.contains(&span) {
-            continue;
+    for mut span in spans {
+        if replaces {
+            // Both evaluations start from the same clocks, so equal passes start together.
+            span.after = clips
+                .queued
+                .iter()
+                .filter(|queued| queued.key == span.key && queued.pass == span.pass)
+                .fold(span.after, |after, queued| after.max(queued.until));
+            if span.after >= span.until {
+                continue;
+            }
         }
         clips.queued.push(span);
         pending.push(PendingSpan {

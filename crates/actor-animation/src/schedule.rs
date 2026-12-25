@@ -297,7 +297,7 @@ impl ActorAnimationStore {
                             }
                             // Nothing below reads a held rig, so it settles without a full context.
                             None => {
-                                state.clips.ran_culled &= refresh_view;
+                                state.clips.held |= !refresh_view;
                                 hold_culled(state, &context, !refresh_view, completed_tick);
                                 continue;
                             }
@@ -684,7 +684,7 @@ fn evaluate_job(
         EvaluationPass::Effects
     } else if job.refresh_view
         // Back in view, a rig poses a tick whose scripts and effects already ran.
-        || (job.state.clips.ran_culled && job.state.replay_at(catalogs.tick).is_some())
+        || (job.state.culled && job.state.replay_at(catalogs.tick).is_some())
     {
         EvaluationPass::Replay
     } else {
@@ -828,8 +828,6 @@ impl Ledger<'_> {
         let effects_only = job.runs_effects_only();
         let state = &mut *job.state;
         if effects_only {
-            // A rig that was held stays so until a tick of it commits.
-            state.clips.ran_culled |= !state.culled;
             hold_culled(state, &job.context, true, self.tick);
         } else {
             state.query_context.clone_from(&job.context);
@@ -885,7 +883,7 @@ impl Ledger<'_> {
         let view_changed = job.view_changed;
         // A rig back in view starts from its new pose, not the one it held.
         let resumed = std::mem::take(&mut state.culled);
-        state.clips.ran_culled = false;
+        state.clips.held = false;
         clip_events::commit(
             &mut state.clips,
             (job.lifetime, state.pack, state.rig_binding),

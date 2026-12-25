@@ -61,7 +61,7 @@ mod rig;
 use rig::{validate_controller_nesting, validate_rig_payload};
 #[path = "v4/schedule.rs"]
 mod schedule;
-pub use schedule::{EntityClipEvent, EntityClipSchedule, EntityOffscreenUpdate};
+pub use schedule::{EntityClipEvent, EntityClipSchedule, EntityOffscreenUpdate, timeline_key_time};
 #[path = "v4/molang.rs"]
 mod molang;
 #[path = "v4/molang_math.rs"]

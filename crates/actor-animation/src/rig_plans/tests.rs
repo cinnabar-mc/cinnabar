@@ -39,7 +39,13 @@ fn controller_catalog() -> Arc<RuntimeEntityAssets> {
 
 /// The item attachable with a one-state controller that plays its only clip.
 pub(crate) fn controller_compiled() -> CompiledEntityAssets {
-    let mut compiled = crate::test_support::compiled_fixture();
+    with_controller(crate::test_support::compiled_fixture())
+}
+
+/// Adds a one-state controller that plays the fixture's only clip.
+pub(crate) fn with_controller(mut compiled: CompiledEntityAssets) -> CompiledEntityAssets {
+    // Symbols are ordered by kind, and controllers follow animations.
+    let controller = compiled.animation_clips[0].symbol + 1;
     let mut sources = compiled.sources.into_vec();
     sources.insert(
         0,
@@ -55,7 +61,7 @@ pub(crate) fn controller_compiled() -> CompiledEntityAssets {
         symbol.source_index += 1;
     }
     symbols.insert(
-        2,
+        controller as usize,
         EntityAssetSymbol {
             mount_equipment: assets::entity::mount::MountEquipment::Unresolved,
             kind: EntityAssetKind::AnimationController,
@@ -67,13 +73,14 @@ pub(crate) fn controller_compiled() -> CompiledEntityAssets {
     compiled.symbols = symbols.into();
     compiled.geometries[0].source_index += 1;
     compiled.animation_clips[0].source += 1;
-    compiled.rig_bindings[0].entity_symbol += 1;
+    let entity = &mut compiled.rig_bindings[0].entity_symbol;
+    *entity += u32::from(*entity >= controller);
     *compiled.rig_bindings[0].render_controller.as_mut().unwrap() += 1;
     for candidate in &mut compiled.render.candidates {
         candidate.source += 1;
     }
     compiled.controllers = vec![EntityAnimationController {
-        symbol: 2,
+        symbol: controller,
         first_state: 0,
         state_count: 1,
         initial_state: 0,

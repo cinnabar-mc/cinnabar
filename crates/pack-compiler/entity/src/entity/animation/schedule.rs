@@ -1,7 +1,9 @@
-use assets::{EntityClipEvent, EntityClipSchedule, EntityGeometryScalar};
+use assets::{
+    EntityClipEvent, EntityClipSchedule, EntityGeometryScalar, entity::timeline_key_time,
+};
 use serde_json::{Map, Value};
 
-use super::{super::molang::MolangCompiler, clip::timeline_key_time};
+use super::super::molang::MolangCompiler;
 
 /// Fields naming effects by alias, resolved against the playing entity by the session.
 const EFFECT_FIELDS: [&str; 2] = ["particle_effects", "sound_effects"];

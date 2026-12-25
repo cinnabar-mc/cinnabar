@@ -506,11 +506,18 @@ impl ActorAnimationStore {
         if sampled_local.is_none() && frame.retained_pose_effects.apply(&mut variables).is_err() {
             return Some(fallback());
         }
-        if frame.clip_event_effects.apply(&mut variables).is_err() {
+        // Scheduled scripts run after the bones, so their writes replace the pose's.
+        let scheduled = &frame.motion.clip_event_effects;
+        let applied = match endpoints.as_mut() {
+            Some((previous, current)) => previous_motion
+                .clip_event_effects
+                .apply(&mut previous.variables)
+                .and_then(|()| scheduled.apply(&mut current.variables))
+                .map(|()| current.variables.publish_writes(&mut variables)),
+            None => scheduled.apply(&mut variables),
+        };
+        if applied.is_err() {
             return Some(fallback());
-        }
-        if let Some((_, current)) = &endpoints {
-            current.variables.publish_writes(&mut variables);
         }
         let render_rig = render::RenderRig {
             binding: state.rig_binding,

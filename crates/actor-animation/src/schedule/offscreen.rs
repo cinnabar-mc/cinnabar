@@ -98,7 +98,7 @@ impl Ledger<'_> {
     /// returns to view can still pose that tick without running its scripts and effects again.
     pub(super) fn commit_effects(&mut self, job: &mut TickJob<'_>, mut evaluated: EvaluatedState) {
         let state = &mut *job.state;
-        state.clips.ran_culled = true;
+        state.clips.held = false;
         clip_events::commit(
             &mut state.clips,
             (job.lifetime, state.pack, state.rig_binding),

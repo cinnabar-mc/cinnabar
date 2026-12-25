@@ -71,7 +71,7 @@ pub use v4::{
     MAX_MOLANG_OPS_PER_EXPRESSION, MAX_MOLANG_QUERY_ARGUMENTS, MAX_MOLANG_STACK_DEPTH,
     MAX_MOLANG_STRING_BYTES, MolangBranch, MolangCall, MolangCollection, MolangCollectionItem,
     MolangEaseCurve, MolangEaseMode, MolangFunction, MolangOp, MolangSymbol, MolangSymbolKind,
-    entity_render_pattern_matches, molang_call, molang_program_stack,
+    entity_render_pattern_matches, molang_call, molang_program_stack, timeline_key_time,
 };
 
 pub const ENTITY_BLOB_MAGIC: [u8; 8] = *b"MCBEENT3";

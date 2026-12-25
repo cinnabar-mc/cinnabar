@@ -384,11 +384,12 @@ fn elapsed_time(evaluator: &Evaluator<'_>, started_tick: u64, basis: Basis) -> f
     (tick as f32 + alpha) * ACTOR_TICK_DURATION.as_secs_f32()
 }
 
-/// How many ends of a looping clip unwrapped `time` lies beyond.
+/// How many passes of a looping clip [`wrapped_time`] took off `time`. Counted from its remainder,
+/// because a rounded quotient can land on the other side of a loop end.
 pub(super) fn loop_ends(clip: &assets::EntityAnimationClip, time: f32) -> f32 {
     let length = clip.length_seconds.get();
     if clip.loop_mode == EntityAnimationLoop::Loop && length > 0.0 && time > length {
-        ((time / length).ceil() - 1.0).max(1.0)
+        ((time - time % length) / length).round()
     } else {
         0.0
     }

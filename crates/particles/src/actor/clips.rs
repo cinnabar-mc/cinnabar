@@ -1,5 +1,6 @@
 //! Sounds and particles animations schedule, resolved against each client entity.
 use super::{ActorEffect, ActorEffectBindings, EffectReference, locator, name, name_str};
+use assets::{EntityGeometryScalar, entity::timeline_key_time};
 use serde_json::Value;
 
 #[derive(Clone, Debug)]
@@ -100,15 +101,16 @@ impl ActorEffectBindings {
     }
 }
 
-/// Reads an animation's timed effects; a time holds one effect or a list.
+/// Reads an animation's timed effects under the times its compiled schedule keeps; a time holds
+/// one effect or a list.
 fn scheduled(value: &Value) -> impl Iterator<Item = (f32, &Value)> {
     value
         .as_object()
         .into_iter()
         .flatten()
-        .filter_map(|(time, effects)| {
-            let time = time.trim().parse::<f32>().ok()?;
-            time.is_finite().then_some((time, effects))
+        .filter_map(|(key, effects)| {
+            let time = timeline_key_time(key).and_then(EntityGeometryScalar::new)?;
+            Some((time.get(), effects))
         })
         .flat_map(|(time, effects)| {
             let effects = match effects {
@@ -163,6 +165,16 @@ mod tests {
         assert_eq!(played(&bindings, 0.25, 1.0), ["test:flash - false"]);
         assert!(played(&bindings, 0.5, 1.0).is_empty());
         assert_eq!(bindings.unsupported, 0);
+    }
+
+    /// The compiled schedule skips such a key, so its effect must not ride on another one's span.
+    #[test]
+    fn a_time_the_compiler_ignores_plays_nothing() {
+        let mut bindings = bindings();
+        let shot = serde_json::json!({"effect":"shot"});
+        bindings.insert_animations(&serde_json::json!({"animations":{"animation.fire":{
+            "sound_effects":{"0.1":shot,"1e-1":shot,"+0.1":shot," 0.1":shot,".1":shot}}}}));
+        assert_eq!(played(&bindings, -1.0, 1.0), ["gun.shot"]);
     }
 
     #[test]

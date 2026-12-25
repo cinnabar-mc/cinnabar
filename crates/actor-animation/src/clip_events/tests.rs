@@ -96,6 +96,22 @@ impl Scene {
         (0..count).map(|_| self.tick(None)).collect()
     }
 
+    fn runtime_id(&self) -> u64 {
+        *self.actors.keys().next().unwrap()
+    }
+
+    /// Advances one tick as the local actor, which keeps what a refresh replays it from.
+    fn local_tick(&mut self) {
+        self.store
+            .advance_tick(&self.actors, None, None, true, false, local_context);
+    }
+
+    /// Evaluates the completed local tick again.
+    fn refresh(&mut self) {
+        self.store
+            .refresh_local_view(&self.actors, self.runtime_id(), local_context);
+    }
+
     fn state(&self) -> &ActorRigState {
         self.store.rigs.iter().next().unwrap().1
     }
@@ -112,19 +128,46 @@ impl Scene {
     }
 }
 
-/// Gives the only animation the start delay `ops` compute.
-fn delay_by(compiled: &mut CompiledEntityAssets, ops: &[MolangOp]) {
+fn local_context(_: &crate::test_actor::TestActor) -> ActorTickContext {
+    ActorTickContext {
+        is_local: true,
+        ..ActorTickContext::default()
+    }
+}
+
+/// Appends the expression `ops` compute and returns its index.
+fn expression(compiled: &mut CompiledEntityAssets, ops: &[MolangOp]) -> u32 {
     let mut all = compiled.molang_ops.to_vec();
     let mut expressions = compiled.molang_expressions.to_vec();
-    compiled.clip_schedules[0].start_delay = Some(expressions.len() as u32);
+    let index = expressions.len() as u32;
     expressions.push(CompiledMolangExpression {
         first_op: all.len() as u32,
         op_count: ops.len() as u16,
-        max_stack: ops.len().min(2) as u8,
+        max_stack: assets::molang_program_stack(ops).unwrap(),
     });
     all.extend_from_slice(ops);
     compiled.molang_ops = all.into();
     compiled.molang_expressions = expressions.into();
+    index
+}
+
+/// Gives the only animation the start delay `ops` compute.
+fn delay_by(compiled: &mut CompiledEntityAssets, ops: &[MolangOp]) {
+    compiled.clip_schedules[0].start_delay = Some(expression(compiled, ops));
+}
+
+/// Stops the entity from playing its animation directly.
+fn unbind_animation(compiled: &mut CompiledEntityAssets) {
+    compiled.rig_animations = Box::new([]);
+    compiled.rig_geometries[0].animation_count = 0;
+}
+
+/// How many of `spans` make an effect at `time` due.
+fn due(spans: &[ActorClipEffects], time: f32) -> usize {
+    spans
+        .iter()
+        .filter(|span| span.after < time && time <= span.until)
+        .count()
 }
 
 #[test]
@@ -137,6 +180,39 @@ fn a_loop_passes_each_event_once_per_repetition() {
     );
     assert_eq!(scene.ticks(6), [1, 0, 0, 1, 0, 1]);
     assert_eq!(scene.scripts_run(), 3.0);
+}
+
+/// Elapsed time lands on a loop end or a rounding step beside it, and either way that loop must
+/// finish once: the ticks here cover whole loops of lengths on and off the tick grid.
+#[test]
+fn a_controller_clip_passes_each_event_once_per_loop_through_every_loop_end() {
+    for (length, ticks, loops) in [
+        (0.5, 10, 1),
+        (0.7, 14, 1),
+        (1.0, 20, 1),
+        (0.125, 5, 2),
+        (5.0 / 24.0, 25, 6),
+    ] {
+        for effect in [0.04, length - 0.01] {
+            let mut scene = Scene::configured(
+                EntityAnimationLoop::Loop,
+                length,
+                [0.0, 0.0, effect],
+                EntityOffscreenUpdate::Hold,
+                |compiled| {
+                    *compiled = crate::rig_plans::tests::with_controller(compiled.clone());
+                    unbind_animation(compiled);
+                },
+            );
+            for repeat in 0..4 {
+                assert_eq!(
+                    scene.ticks(ticks).iter().sum::<usize>(),
+                    loops,
+                    "effect at {effect} of {length}, repeat {repeat}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -224,19 +300,107 @@ fn a_replacing_evaluation_repeats_no_effect() {
         [0.0, 0.0, 0.04],
         EntityOffscreenUpdate::Hold,
     );
-    let runtime_id = *scene.actors.keys().next().unwrap();
-    let context = |_: &crate::test_actor::TestActor| ActorTickContext {
-        is_local: true,
-        ..ActorTickContext::default()
-    };
-    scene
-        .store
-        .advance_tick(&scene.actors, None, None, true, false, context);
-    scene
-        .store
-        .refresh_local_view(&scene.actors, runtime_id, context);
+    scene.local_tick();
+    scene.refresh();
     assert_eq!(scene.store.take_clip_effects().len(), 1);
     assert_eq!(scene.scripts_run(), 1.0);
+}
+
+/// An authored clock can read inputs that change within the tick, so the evaluations' spans
+/// overlap without being equal.
+#[test]
+fn a_replacing_evaluation_with_a_later_clock_adds_only_the_effects_it_newly_passes() {
+    let mut scene = Scene::configured(
+        EntityAnimationLoop::HoldOnLastFrame,
+        1.0,
+        [0.0, 0.0, 0.1],
+        EntityOffscreenUpdate::Hold,
+        |compiled| {
+            compiled.molang_symbols[6].identifier = "variable.attack_time".into();
+            let update = expression(
+                compiled,
+                &[
+                    MolangOp::Push(scalar(0.125)),
+                    MolangOp::LoadVariable(6),
+                    MolangOp::Add,
+                ],
+            );
+            compiled.animation_clips[0].anim_time_update = Some(update);
+            let mut events = compiled.clip_schedules[0].events.to_vec();
+            events.push(EntityClipEvent {
+                time_seconds: scalar(0.5),
+                script: None,
+            });
+            compiled.clip_schedules[0].events = events.into();
+        },
+    );
+    scene.local_tick();
+    for swing in [0.5, 0.25, 0.75] {
+        let progress = LocalSwingProgress {
+            bedrock: [swing; 2],
+            java: [swing; 2],
+            frame_alpha: None,
+        };
+        scene.store.sync_local_swing(scene.runtime_id(), progress);
+        scene.refresh();
+    }
+    let spans = scene.store.take_clip_effects();
+    assert_eq!([0.1, 0.5].map(|time| due(&spans, time)), [1, 1]);
+}
+
+/// A server animation's clock outlives an actor reset, so the replay must also take the clock
+/// from before the tick, or its script counts as run while the script's write is replaced.
+#[test]
+fn a_replaced_reset_tick_keeps_the_writes_of_a_server_animation() {
+    let mut scene = Scene::configured(
+        EntityAnimationLoop::HoldOnLastFrame,
+        1.0,
+        [0.0, 0.12, 0.12],
+        EntityOffscreenUpdate::Hold,
+        unbind_animation,
+    );
+    scene.local_tick();
+    let request = scene
+        .store
+        .prepare_server_animation(&protocol::ActorActionEvent {
+            actor_runtime_ids: Arc::from([scene.runtime_id()]),
+            kind: protocol::ActorActionKind::Custom {
+                animation: "animation.item".into(),
+                controller: "fixture.server".into(),
+                next_state: "".into(),
+                stop_expression: "".into(),
+                stop_expression_version: 0,
+            },
+            data: 0.0,
+            swing_source: None,
+        })
+        .unwrap();
+    scene
+        .store
+        .start_server_animation(scene.runtime_id(), request);
+    for _ in 0..2 {
+        scene.local_tick();
+    }
+    assert_eq!(scene.scripts_run(), 0.0);
+    scene.store.mark_reset(scene.runtime_id());
+    scene.local_tick();
+    assert_eq!(scene.scripts_run(), 1.0);
+    scene.refresh();
+    assert_eq!(scene.scripts_run(), 1.0);
+    assert_eq!(due(&scene.store.take_clip_effects(), 0.12), 1);
+}
+
+#[test]
+fn clearing_the_actors_drops_the_effects_they_queued() {
+    let mut scene = Scene::new(
+        EntityAnimationLoop::HoldOnLastFrame,
+        0.12,
+        [0.0, 0.0, 0.04],
+        EntityOffscreenUpdate::Hold,
+    );
+    scene.local_tick();
+    scene.store.clear();
+    assert!(scene.store.take_clip_effects().is_empty());
 }
 
 #[test]
@@ -312,6 +476,28 @@ fn a_rig_back_in_range_catches_up_on_scripts_alone() {
             assert_eq!(scene.scripts_run(), 1.0);
         }
     }
+}
+
+/// A failed warm-up is not retried, but the rig still owes its missed scripts to the next tick
+/// that evaluates, and must not play the effects it missed there.
+#[test]
+fn a_rig_whose_warm_up_and_first_tick_fail_still_catches_up_silently() {
+    let mut scene = Scene::new(
+        EntityAnimationLoop::HoldOnLastFrame,
+        1.0,
+        [0.0, 0.12, 0.12],
+        EntityOffscreenUpdate::Hold,
+    );
+    let away = [None, Some(&HIDDEN), Some(&HIDDEN)];
+    assert_eq!(away.map(|view| scene.tick(view)), [0; 3]);
+    // Enough to start both evaluations, but not to finish the script either.
+    scene.store.schedule.world_budget = 4;
+    assert_eq!(scene.tick(None), 0);
+    assert!(!scene.state().culled);
+    assert_eq!(scene.scripts_run(), 0.0);
+    scene.store.schedule.world_budget = MAX_MOLANG_OPS_PER_WORLD_TICK;
+    assert_eq!(scene.tick(None), 0);
+    assert_eq!(scene.scripts_run(), 1.0);
 }
 
 /// Effects alone out of view must not evaluate the bones, yet play what a visible rig plays and
