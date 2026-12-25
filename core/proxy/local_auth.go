@@ -56,8 +56,38 @@ const loopbackAccountWait = 10 * time.Second
 // errAccountWait ends a same-device login whose account authentication took too long.
 var errAccountWait = errors.New("proxy: account authentication timed out for a server on this device")
 
+// accountLogin is one account login to a same-device server. Its state settles once: either the
+// login reaches the server or the wait for its authentication is abandoned.
+type accountLogin struct {
+	minecraft.Network
+	state atomic.Uint32
+}
+
+const (
+	accountAuthenticating uint32 = iota
+	accountReachedServer
+	accountAbandoned
+)
+
+// Select claims the login for the server, unless it was abandoned. The Dialer calls it once, when
+// authentication is done.
+func (l *accountLogin) Select(ctx context.Context, address string) (minecraft.Network, error) {
+	if !l.state.CompareAndSwap(accountAuthenticating, accountReachedServer) {
+		return nil, context.Canceled
+	}
+	if server, ok := l.Network.(addressedServerNetwork); ok { // a redial has no prepared transport
+		return server.Select(ctx, address)
+	}
+	return l.Network, nil
+}
+
+// abandon gives up on authentication; it reports false once the login has reached the server.
+func (l *accountLogin) abandon() bool {
+	return l.state.CompareAndSwap(accountAuthenticating, accountAbandoned)
+}
+
 // dialLoopbackAccount dials an addressed same-device server with the account. Its error records
-// whether authentication failed, or outlasted wait, before the login reached the server.
+// whether authentication failed, or outlasted wait, before the last login reached the server.
 func dialLoopbackAccount(
 	ctx context.Context,
 	network minecraft.Network,
@@ -67,22 +97,21 @@ func dialLoopbackAccount(
 ) (upstreamSession, error) {
 	beforeTransport := false
 	upstream, err := dialMinecraftUpstream(ctx, network, address, func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
+		// A redial on a fresh transport authenticates again, so every dial is its own login.
 		return dialWithPreparedTransport(ctx, network, address, func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
-			prepared, ok := network.(*preparedTransport)
-			if !ok {
-				return dial(ctx, network, address)
-			}
+			attempt := &accountLogin{Network: network}
 			ctx, cancel := context.WithCancelCause(ctx)
 			defer cancel(nil)
 			timer := time.AfterFunc(wait, func() {
-				if prepared.abandon() {
+				if attempt.abandon() {
 					cancel(errAccountWait)
 				}
 			})
 			defer timer.Stop()
-			connection, err := dial(ctx, prepared, address)
-			beforeTransport = err != nil && (prepared.abandoned.Load() || !prepared.claimed.Load())
-			if err != nil && prepared.abandoned.Load() {
+			connection, err := dial(ctx, attempt, address)
+			state := attempt.state.Load()
+			beforeTransport = state != accountReachedServer
+			if err != nil && state == accountAbandoned {
 				err = errors.Join(errAccountWait, err)
 			}
 			return connection, err

@@ -24,7 +24,6 @@ type preparedTransport struct {
 	cancel    context.CancelFunc
 	done      chan struct{}
 	claimed   atomic.Bool
-	abandoned atomic.Bool // authentication never reached the transport in time
 	handedOff atomic.Bool
 	disposed  atomic.Bool
 	conn      net.Conn
@@ -128,15 +127,6 @@ func (prepared *preparedTransport) claim(ctx context.Context, address string) er
 		}
 		return prepared.err
 	}
-}
-
-// abandon gives up on a login that has not claimed the transport; it reports false once one has.
-func (prepared *preparedTransport) abandon() bool {
-	if !prepared.claimed.CompareAndSwap(false, true) {
-		return false
-	}
-	prepared.abandoned.Store(true)
-	return true
 }
 
 func (prepared *preparedTransport) handOff(ctx context.Context, address string) (net.Conn, error) {

@@ -509,7 +509,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				return upstream, err
 			}
 			if target.keylessFallback && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
-				return dialLoopbackAccount(ctx, network, address, connections.loopbackAccountWait, attempt.DialContextNetwork)
+				return dialLoopbackAccount(ctx, withLoginClient(network, attempt), address, connections.loopbackAccountWait, attempt.DialContextNetwork)
 			}
 			return dialMinecraftUpstream(ctx, network, address, dial)
 		})
