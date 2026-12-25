@@ -34,8 +34,6 @@ mod actor_command;
 mod audio_bank_command;
 #[path = "assetc/audio_command.rs"]
 mod audio_command;
-#[path = "assetc/audio_pcm_command.rs"]
-mod audio_pcm_command;
 #[path = "assetc/block_entity_command.rs"]
 mod block_entity_command;
 #[path = "assetc/cli.rs"]
@@ -76,7 +74,6 @@ mod vocabulary_command;
 
 use audio_bank_command::compile_audio_bank_command;
 use audio_command::compile_audio_assets_command;
-use audio_pcm_command::compile_audio_pcm_command;
 use cli::{Cli, Command};
 use equipment_command::compile_equipment_assets_command;
 use hud_command::compile_hud_assets_command;
@@ -396,32 +393,6 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
         Command::AudioBank { pack, out, report } => {
             compile_audio_bank_command(&pack, &out, &report)?;
         }
-        Command::AudioPcmAssets {
-            pack,
-            catalog,
-            source_manifest,
-            out,
-            report,
-        } => {
-            compile_audio_pcm_command(&pack, &catalog, &source_manifest, &out, &report)?;
-        }
-        Command::OutlineFontAssets {
-            font,
-            fallback_font,
-            primary_only,
-            source_manifest,
-            out,
-            report,
-        } => {
-            compile_outline_font_assets_command(
-                &font,
-                fallback_font.as_deref(),
-                primary_only,
-                &source_manifest,
-                &out,
-                &report,
-            )?;
-        }
         Command::Compile {
             pack,
             source_manifest,
@@ -567,26 +538,7 @@ fn compile_font_assets_command(
     if compiled.report.source_manifest_sha256 != source_manifest_sha256 {
         return Err(FontCompileError::SourceManifestMismatch.into());
     }
-    write_compiled_font_assets(source, source_manifest_sha256, compiled, out, report, &[])
-}
-
-fn compile_outline_font_assets_command(
-    font: &Path,
-    fallback: Option<&Path>,
-    primary_only: bool,
-    source_manifest: &Path,
-    out: &Path,
-    report: &Path,
-) -> Result<(), Box<dyn std::error::Error>> {
-    font_command::compile(font, fallback, primary_only, source_manifest, out, report)
-}
-
-fn required_u32(value: &serde_json::Value, field: &str) -> Result<u32, Box<dyn std::error::Error>> {
-    value
-        .get(field)
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or_else(|| format!("font rasterization field '{field}' is invalid").into())
+    write_compiled_font_assets(source, source_manifest_sha256, compiled, out, report)
 }
 
 fn write_compiled_font_assets(
@@ -595,7 +547,6 @@ fn write_compiled_font_assets(
     compiled: pack_font_compiler::CompiledFontCarrier,
     out: &Path,
     report: &Path,
-    sidecars: &[(&Path, &[u8])],
 ) -> Result<(), Box<dyn std::error::Error>> {
     if compiled.report.source_manifest_sha256 != source_manifest_sha256 {
         return Err(FontCompileError::SourceManifestMismatch.into());
@@ -619,12 +570,7 @@ fn write_compiled_font_assets(
         })?;
     report_bytes.push(b'\n');
     validate_output_bundle(out, report)?;
-    let mut outputs = vec![
-        (out, compiled.bytes.as_ref()),
-        (report, report_bytes.as_slice()),
-    ];
-    outputs.extend_from_slice(sidecars);
-    write_output_bundle(&outputs)?;
+    write_output_bundle(&[(out, &compiled.bytes), (report, &report_bytes)])?;
     println!(
         "compiled {} bitmap-font glyphs across {} pages to {} and {}",
         report_data.counts.glyphs,

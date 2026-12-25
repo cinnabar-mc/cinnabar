@@ -163,8 +163,6 @@ pub(super) fn install(
         .init_session_resource::<client_presentation::environment::EnvironmentContext>()
         .init_resource::<client_presentation::environment::EnvironmentProfileRoute>()
         .insert_resource(movement)
-        .init_resource::<client_audio::session_audio::SessionAudioCatalog>()
-        .insert_resource(client_audio::named_audio::NamedAudio::new(None))
         .insert_resource(client_audio::audio::AudioEngine::new(audio))
         .insert_non_send(output)
         .insert_resource(PhysicsAuthorityGate::ProductionEnabled)

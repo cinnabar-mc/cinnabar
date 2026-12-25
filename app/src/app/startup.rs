@@ -15,8 +15,7 @@ use assets::carriers::startup::{
     LoadedIconAssets, LoadedLangAssets, select_asset_path_from_environment,
 };
 use assets::{
-    RuntimeActorCatalog, RuntimeAudioCatalog, RuntimeAudioPcm, RuntimeBlockEntityAssets,
-    RuntimeEquipmentCatalog, RuntimeParticleAssets,
+    RuntimeActorCatalog, RuntimeBlockEntityAssets, RuntimeEquipmentCatalog, RuntimeParticleAssets,
 };
 use client_interaction::movement::PhysicsCollisionRegistries;
 use client_ui::ui_runtime::json_ui_assets::LoadedUiAssets;
@@ -40,7 +39,7 @@ pub(super) struct StartupCarriers {
     pub(super) hud: Result<LoadedHudAssets, AssetStartupError>,
     pub(super) icons: Result<LoadedIconAssets, AssetStartupError>,
     pub(super) lang: Result<LoadedLangAssets, AssetStartupError>,
-    pub(super) audio: Result<AudioCarriers>,
+    pub(super) audio: Result<Option<client_audio::audio::SoundBank>>,
     pub(super) block_entities: Option<Arc<RuntimeBlockEntityAssets>>,
     pub(super) particles: Option<Arc<RuntimeParticleAssets>>,
     pub(super) ui: Result<PreparingJsonUi>,
@@ -88,12 +87,6 @@ impl CoreCarriers {
             base_equipment: self.equipment.clone(),
         }
     }
-}
-
-pub(super) struct AudioCarriers {
-    pub(super) catalog: Option<Arc<RuntimeAudioCatalog>>,
-    pub(super) pcm: Option<Arc<RuntimeAudioPcm>>,
-    pub(super) sound_bank: Option<client_audio::audio::SoundBank>,
 }
 
 /// Startup carriers loaded before `run`, with the paths they were read from.
@@ -272,13 +265,13 @@ fn finish_core(assets: LoadedAssets, times: &LoadTimes) -> Result<CoreCarriers, 
     })
 }
 
-/// The sound-definition catalog, then the PCM carrier and sound bank bound to it. Absent
-/// carriers degrade to silence; a present-but-invalid catalog or PCM carrier fails startup.
-fn load_audio(world: &Path, times: &LoadTimes) -> Result<AudioCarriers> {
-    let loaded = match times.time("audio", || asset_startup::load_audio_assets(world)) {
+/// The sound bank, bound to the sound-definition catalog. Absent carriers degrade to silence;
+/// a present-but-invalid catalog fails startup.
+fn load_audio(world: &Path, times: &LoadTimes) -> Result<Option<client_audio::audio::SoundBank>> {
+    let catalog = match times.time("audio", || asset_startup::load_audio_assets(world)) {
         Ok(Some(loaded)) => {
             bevy::log::info!("{}", loaded.startup_summary());
-            Some(loaded)
+            Some(loaded.into_runtime())
         }
         Ok(None) => {
             bevy::log::warn!(
@@ -292,18 +285,9 @@ fn load_audio(world: &Path, times: &LoadTimes) -> Result<AudioCarriers> {
                 .context("load optional pinned sound-definition carrier");
         }
     };
-    let pcm = times
-        .time("pcm", || {
-            asset_startup::load_audio_pcm_assets(world, loaded.as_ref())
-        })
-        .context("load optional reviewed finite PCM carrier")?;
-    let catalog = loaded.map(|loaded| loaded.into_runtime());
     // Never fatal: absence or damage leaves playback silent.
     let sound_bank = match times.time("sound bank", || {
-        client_audio::audio::SoundBank::open(
-            &client_audio::audio::sound_bank_path(world),
-            catalog.clone(),
-        )
+        client_audio::audio::SoundBank::open(&client_audio::audio::sound_bank_path(world), catalog)
     }) {
         Ok(Some(mut bank)) => {
             times.time("sound prewarm queue", || bank.prewarm_common());
@@ -321,11 +305,7 @@ fn load_audio(world: &Path, times: &LoadTimes) -> Result<AudioCarriers> {
             None
         }
     };
-    Ok(AudioCarriers {
-        catalog,
-        pcm,
-        sound_bank,
-    })
+    Ok(sound_bank)
 }
 
 /// The pinned physics registry, bound against the world carrier's block registry.
@@ -454,7 +434,6 @@ mod carrier_tests {
                 "item-facts",
                 "lang",
                 "particle",
-                "pcm",
                 "physics",
                 "sound bank",
                 "ui",
@@ -462,6 +441,14 @@ mod carrier_tests {
                 "world",
             ]
         );
+    }
+
+    /// Older development builds left a PCM sample beside the sound catalog.
+    #[test]
+    fn a_leftover_pcm_sample_does_not_stop_startup() {
+        let directory = Directory::new("leftover-pcm");
+        fs::write(directory.0.join("vanilla-v1.mcbepcm"), b"stale").unwrap();
+        assert!(directory.load(&LoadTimes::default()).audio.is_ok());
     }
 
     #[test]

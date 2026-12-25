@@ -56,7 +56,6 @@ use {
             self, update_atmosphere_frame, update_lightning, update_precipitation_scene,
             update_seasonal_foliage,
         },
-        local_player::publish_local_player_frame,
         present_mode::{PresentModeRuntime, apply_present_mode},
         runtime::{
             network::receive_network_events,
@@ -148,36 +147,12 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
                 .before(drain_inventory_authority)
                 .before(ClientFrameSet::Physics),
         )
-        // The session-audio reader consumes exactly what the world-stream
-        // writer above produced. It drops messages left without a stream, so it
-        // must observe every system that can remove or replace the active
-        // stream in this frame. What follows a late teardown ignores its
-        // deferred restart, which the end of the frame applies.
-        .add_systems(
-            Update,
-            crate::session_audio::drain_sequenced_audio_into_session
-                .after(reconcile_world_stream_before_physics)
-                .after(drive_session)
-                .after_ignore_deferred(follow_server_transfer)
-                .after_ignore_deferred(recover_session_failure),
-        )
-
         .add_systems(
             Update,
             crate::far_terrain::feed_far_terrain
                 .after(drive_world_stream)
                 .before(ChunkRenderApplySet)
                 .in_set(ClientFrameSet::WorldPublication),
-        )
-        .add_systems(
-            Update,
-            crate::named_audio::drain_live_named_audio
-                .after(publish_local_player_frame)
-                .after(drive_world_stream)
-                .after(reconcile_world_stream_before_physics)
-                .after(drive_session)
-                .after_ignore_deferred(follow_server_transfer)
-                .after_ignore_deferred(recover_session_failure),
         )
         .add_systems(
             Update,
@@ -388,21 +363,14 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         layout.vanilla_pack_dir(),
         args.gui_scale,
     )?);
-    let startup::AudioCarriers {
-        catalog: audio_catalog,
-        pcm,
-        sound_bank,
-    } = carriers.audio?;
+    let sound_bank = carriers.audio?;
     let audio_device = render_scene::startup_timing::measure("audio_device", || {
-        if pcm.is_some() || sound_bank.is_some() {
+        if sound_bank.is_some() {
             client_audio::named_audio::AudioDevice::open_default_once()
         } else {
             client_audio::named_audio::AudioDevice::disabled()
         }
     });
-    // The full engine supersedes the single-sample named path when a bank is present.
-    let named_audio =
-        client_audio::named_audio::NamedAudio::new(if sound_bank.is_some() { None } else { pcm });
     let audio_engine = client_audio::audio::AudioEngine::new(sound_bank);
     let (atmosphere_runtime, atmosphere_identity) = menu_assets.atmosphere.into_parts();
     let atmosphere_assets = AtmosphereTextureAssets::new(atmosphere_runtime, atmosphere_identity);
@@ -663,10 +631,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     })
     .insert_resource(local_player_skin)
     .insert_resource(menu.with_vsync_override(vsync_override))
-    .insert_resource(client_audio::session_audio::SessionAudioCatalog(
-        audio_catalog,
-    ))
-    .insert_resource(named_audio)
     .insert_resource(audio_engine)
     .insert_non_send(audio_device)
     .insert_resource(LocalPhysicsController::default())
