@@ -13,7 +13,7 @@ fn cube_and_cropped_model_faces_preserve_exponents_before_light_interpolation() 
     let coordinates = &production[production.find("fn surface_axes(").unwrap()
         ..production.find("/// Template-space position").unwrap()];
     let lighting_start = production
-        .find("    let ao = material_ambient_occlusion(")
+        .find("    let ao = model_ambient_occlusion(")
         .unwrap();
     let lighting = &production[lighting_start..][..production[lighting_start..]
         .find("    out.world_position = world;")
@@ -151,6 +151,8 @@ fn model_light_sample(quad: ModelQuad, corner: u32) -> u32 {
 fn light_ao_factor(value: u32) -> f32 { return array(0.2, 0.4, 0.6, 0.9)[value]; }
 /// Leaves sample occlusion enabled for the exponent witness.
 fn material_ambient_occlusion(ao: f32, flags: u32) -> f32 { return ao; }
+/// Reads the model's occlusion values as the cube block does.
+fn model_ambient_occlusion(sample: u32, flags: u32) -> f32 { return light_ao_factor(sample >> 8u); }
 /// Supplies the outward normal of this axis-aligned face.
 fn model_shade_normal(quad: ModelQuad, sample: u32, flags: u32) -> vec3<f32> { return vec3(0.0, 0.0, -1.0); }
 /// Supplies a non-unit face coefficient so it must be exponentiated too.

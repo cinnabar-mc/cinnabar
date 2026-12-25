@@ -558,6 +558,13 @@ summary = "Inset cuboid faces pick the nearest ambient-occlusion corner instead 
 closes_when = "Inset faces interpolate as native and inherited quads match."
 
 [[gap]]
+id = "world-component-block-light"
+kind = "defect"
+paths = ["crates/meshing/src/lighting/component.rs", "crates/meshing/src/chunk/opaque.rs"]
+summary = "Whole-cube component blocks keep the ordinary corner light instead of the component average, leaves enclosed by leaves still pass light to component models, and neither has a matched native frame."
+closes_when = "Cubes take the component average and a native frame of component models matches."
+
+[[gap]]
 id = "world-top-light-admission"
 kind = "defect"
 paths = ["crates/meshing/src/lighting.rs"]

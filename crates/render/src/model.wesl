@@ -4,7 +4,7 @@ import render::chunk_bindings::{
     animation_frames,
     clock, model_templates, model_templates_length, geometry_streams, atmosphere,
 };
-import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, material_uv_flags, texture_model_uv, texture_gradient_scale, material_ao_shade, material_uses_overlay_mask, material_mask_varyings, material_mask_reference};
+import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, material_uv_flags, texture_model_uv, texture_gradient_scale, material_vertex_shade, material_uses_overlay_mask, material_mask_varyings, material_mask_reference};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
 import render::biome_tint::blended_biome_tint_gamma;
 import render::lighting::{light_ao_factor, light_colour, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_linear, terrain_light_levels};
@@ -457,18 +457,27 @@ fn model_corner_normal(quad: ModelQuad) -> vec3<f32> {
     return rotate_model_turn(normalize(face) + vec3(0.5), quad.rotation) - vec3(0.5);
 }
 
-/// Normal whose face coefficient shades the quad: the shade face `light_sample` carries for a
-/// detail quad that keeps the colour of the cuboid face drawn before it, the corners' normal
-/// for a material that dims by it, else the authored one.
+/// Normal whose face coefficient shades the quad: the corners' normal for a material that dims
+/// by it, the shade face `light_sample` carries for a detail quad that keeps the colour of the
+/// cuboid face drawn before it, else the authored one.
 fn model_shade_normal(quad: ModelQuad, light_sample: u32, material_flags: u32) -> vec3<f32> {
+    if ((material_flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u) {
+        return model_corner_normal(quad);
+    }
     let face = (light_sample >> MODEL_SHADE_FACE_SHIFT) & 7u;
     if (face != 0u) {
         return model_face_normal(face);
     }
-    if ((material_flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u) {
-        return model_corner_normal(quad);
-    }
     return model_quad_normal(quad);
+}
+
+/// Ambient occlusion `light_sample` carries: a fraction for a component block, whose faces may
+/// end anywhere between cells, else a count of darkened cells.
+fn model_ambient_occlusion(light_sample: u32, material_flags: u32) -> f32 {
+    if ((material_flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u) {
+        return 1.0 - f32((light_sample >> MODEL_DARKNESS_SHIFT) & 255u) / 255.0;
+    }
+    return material_ambient_occlusion(light_ao_factor((light_sample >> 8u) & 7u), material_flags);
 }
 
 fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
@@ -509,9 +518,9 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     // Vanilla uses white top vertices and RGB 0x0f on the reverse
     // plane. Apply it after sampling, without another 8-bit atlas quantization.
     let pad_shade = select(1.0, 15.0 / 255.0, out.normal.y < 0.0);
-    let ao = material_ambient_occlusion(light_ao_factor((light_sample >> 8u) & 7u), material.flags);
+    let ao = model_ambient_occlusion(light_sample, material.flags);
     let dimming = material_face_shade(model_shade_normal(quad, light_sample, material.flags), (light_sample & 2048u) != 0u, material.flags);
-    let terrain_shade = select(material_ao_shade(ao * dimming, material.ao_exponent), pad_shade, is_lily_pad);
+    let terrain_shade = select(material_vertex_shade(ao, dimming, material.flags, material.ao_exponent), pad_shade, is_lily_pad);
     out.lighting = light_colour(light_sample) * terrain_shade;
     out.native_light_levels = terrain_light_levels(light_sample);
     out.native_ao_face = terrain_shade;
@@ -525,9 +534,9 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
         for (var source = 0u; source < 4u; source += 1u) {
             let weight = patch_weight(quad, source, point);
             let sample = model_light_sample(quad, source);
-            let source_ao = material_ambient_occlusion(light_ao_factor((sample >> 8u) & 7u), material.flags);
+            let source_ao = model_ambient_occlusion(sample, material.flags);
             let source_dimming = material_face_shade(model_shade_normal(quad, sample, material.flags), (sample & 2048u) != 0u, material.flags);
-            let source_shade = material_ao_shade(source_ao * source_dimming, material.ao_exponent);
+            let source_shade = material_vertex_shade(source_ao, source_dimming, material.flags, material.ao_exponent);
             out.lighting += weight * light_colour(sample) * source_shade;
             out.native_light_levels += weight * terrain_light_levels(sample);
             out.native_ao_face += weight * source_shade;
