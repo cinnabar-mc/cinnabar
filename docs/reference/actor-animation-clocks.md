@@ -11,7 +11,7 @@ broader vanilla actor-animation parity gate: ordinary actors still evaluate Mola
 on fixed simulation ticks and interpolate completed bone poses. Vanilla instead
 samples interpolated motion queries while applying the animation at render time.
 These procedures differ for nonlinear bone expressions, including the cosine used
-by walking legs. Start/loop delays, independent instances of a shared clip, and
+by walking legs. Loop delays, independent instances of a shared clip, and
 specialized motion multipliers also remain incomplete; see [plan.md](../../plan.md).
 
 ## Vanilla rules
@@ -71,6 +71,30 @@ Clip plus entry tick and player kind still do not represent every independent
 vanilla animation-player instance. Controller clips without an authored update
 retain the elapsed-tick path; their complete zero-weight pause and render-time
 behavior remain incomplete.
+
+## Start delays and scheduled effects
+
+Vanilla evaluates `start_delay` when an animation starts, raises a negative result to
+zero, and counts it down before the clock runs. Cinnabar draws the delay on the first
+tick the animation has weight and keeps it beside the clip clocks, so a random delay
+holds until the next start. An actor reset or a new controller state draws again.
+`loop_delay`, which vanilla evaluates at each loop end, is not applied yet.
+
+Events with a time after the previous clip time and up to the current one fire once. A
+loop end resets the previous time, so an event at zero fires again. Vanilla fires
+particles, then sounds, then the timeline.
+
+Two description scripts decide what continues out of view. Any nonzero Molang number sets
+them, and the vanilla pack writes `"1.0"`.
+
+| Script | Out of view |
+| --- | --- |
+| Neither | Cinnabar holds the pose, scripts and clocks. |
+| `should_update_effects_offscreen` | Scripts, controllers, clocks and scheduled effects run; bones are not evaluated. |
+| `should_update_bones_and_effects_offscreen` | The whole rig updates as in view. |
+
+An effects-only rig keeps the inputs of its last tick. When it returns to view it poses
+that tick from them, so its first frame blends without running a script or effect twice.
 
 ## Motion inputs and render interpolation
 

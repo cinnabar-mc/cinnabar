@@ -57,7 +57,8 @@ use rig_map::RigMap;
 mod state;
 use state::{
     ActorRigState, ActorTickInput, AttachableRootFrame, ControllerState, EvalBudget, EvalError,
-    EvaluatedState, OperandStack, RuntimeBone, evaluations_budget, molang_tick_budget,
+    EvaluatedState, EvaluationPass, OperandStack, RuntimeBone, evaluations_budget,
+    molang_tick_budget,
 };
 mod store;
 pub use store::ActorAnimationStore;

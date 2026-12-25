@@ -414,9 +414,10 @@ pub(super) fn evaluate_state(
     context: &ActorTickContext,
     tick: u64,
     budget: &mut EvalBudget<'_>,
-    advance_clocks: bool,
+    pass: EvaluationPass,
     inheritance: Option<EvaluationInheritance<'_>>,
 ) -> Result<EvaluatedState, EvalError> {
+    let advance_clocks = pass != EvaluationPass::Replay;
     let replay = (!advance_clocks).then(|| state.replay_at(tick)).flatten();
     let topology = replay.filter(|replay| replay.geometry == state.geometry_binding);
     let reset = topology.map_or(state.reset_pending, |replay| replay.reset);
@@ -501,10 +502,11 @@ pub(super) fn evaluate_state(
             || state.samples_camera_poses
             || state.samples_swing_poses
     });
-    let mut render_frame = (state.samples_render_frames
-        || samples_motion
-        || (state.samples_swing_poses
-            && (state.local_swing.is_some() || state.remote_swing().is_some())))
+    let mut render_frame = (pass != EvaluationPass::Effects
+        && (state.samples_render_frames
+            || samples_motion
+            || (state.samples_swing_poses
+                && (state.local_swing.is_some() || state.remote_swing().is_some()))))
     .then(|| super::render_frame::FrameState {
         cache: Default::default(),
         previous_rotation: if context.is_local_first_person {
@@ -650,6 +652,32 @@ pub(super) fn evaluate_state(
         super::clock::sample(&evaluator, previous_clocks, &mut weighted_clips, budget)?;
         previous_clocks.clone()
     };
+    if pass == EvaluationPass::Effects {
+        let clip_effects = super::clip_events::play(
+            &evaluator,
+            &mut variables,
+            &mut clip_clocks,
+            &weighted_clips,
+            false,
+            budget,
+        )?;
+        return Ok(EvaluatedState {
+            pose: Vec::new(),
+            head_angles: None,
+            skin_layers: Vec::new(),
+            render: None,
+            visibility: state.visibility,
+            scale,
+            held_item_scale,
+            controllers,
+            server_animations,
+            clip_clocks,
+            clip_effects,
+            variables,
+            render_frame: None,
+            replays: false,
+        });
+    }
     if let Some(capture) = selection_capture {
         render_frame.as_mut().unwrap().selection_effects = variables.finish_effects(capture);
     }
@@ -704,7 +732,7 @@ pub(super) fn evaluate_state(
             &mut variables,
             &mut clip_clocks,
             &weighted_clips,
-            state.culled,
+            state.culled && !state.clips.ran_culled,
             budget,
         )?;
         if let Some(capture) = capture {
@@ -803,6 +831,7 @@ pub(super) fn evaluate_state(
         clip_effects,
         variables,
         render_frame,
+        replays: replay.is_some(),
     })
 }
 
@@ -853,7 +882,10 @@ pub(super) fn apply_engine_variables(
         .as_ref()
         .and_then(|_| crate::consumables::consume_animation(context.main_hand_consumption))
         .map_or((0.0, 0.0), |_| {
-            use_item_progress(input.item_use_ticks, context.main_hand_max_use_ticks)
+            crate::consumables::use_item_progress(
+                input.item_use_ticks,
+                context.main_hand_max_use_ticks,
+            )
         });
     variables.set(engine.use_item_startup_progress, startup);
     variables.set(engine.use_item_interval_progress, interval);
@@ -902,33 +934,6 @@ pub(super) fn apply_engine_variables(
             variables.set(Some(slot), frame[axis]);
         }
     }
-}
-
-/// Remaining use ticks above which the arm is still rising to the mouth.
-const USE_ITEM_STARTUP_REMAINING: u32 = 25;
-/// Remaining-tick period of one eat or drink bob.
-const USE_ITEM_INTERVAL_TICKS: u32 = 4;
-
-/// The `variable.use_item_startup_progress` and `variable.use_item_interval_progress` an eat or
-/// drink use publishes on its `use_ticks`-th (one-based) tick of a `max_ticks` use; both are zero
-/// while nothing is in use. An undeclared duration uses the default consumable duration.
-pub(super) fn use_item_progress(use_ticks: u32, max_ticks: u32) -> (f32, f32) {
-    if use_ticks == 0 {
-        return (0.0, 0.0);
-    }
-    let max_ticks = if max_ticks == 0 {
-        assets::item_use::DEFAULT_CONSUME_USE_TICKS
-    } else {
-        max_ticks
-    };
-    let remaining = max_ticks.saturating_sub(use_ticks - 1);
-    if remaining >= USE_ITEM_STARTUP_REMAINING {
-        let span = max_ticks.saturating_sub(USE_ITEM_STARTUP_REMAINING).max(1) as f32;
-        let startup = 1.0 - (remaining - USE_ITEM_STARTUP_REMAINING) as f32 / span;
-        return (startup, 0.0);
-    }
-    let interval = (remaining % USE_ITEM_INTERVAL_TICKS) as f32 / USE_ITEM_INTERVAL_TICKS as f32;
-    (1.0, interval)
 }
 
 /// Uses the authored rotation factor when the pack leaves its item-specific factor unassigned.

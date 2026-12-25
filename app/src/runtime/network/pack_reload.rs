@@ -506,6 +506,7 @@ impl PackReload {
                                     prepare_environment(
                                         &view,
                                         base,
+                                        entity_context.vanilla_refs.as_deref(),
                                         changes.atmosphere,
                                         changes.particles,
                                     )

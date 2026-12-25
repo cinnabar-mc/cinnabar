@@ -61,7 +61,7 @@ mod rig;
 use rig::{validate_controller_nesting, validate_rig_payload};
 #[path = "v4/schedule.rs"]
 mod schedule;
-pub use schedule::{EntityClipEvent, EntityClipSchedule};
+pub use schedule::{EntityClipEvent, EntityClipSchedule, EntityOffscreenUpdate};
 #[path = "v4/molang.rs"]
 mod molang;
 #[path = "v4/molang_math.rs"]
@@ -278,9 +278,9 @@ pub struct EntityRigBinding {
     /// Optional held-item visibility expression, evaluated in the actor render context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hide_held_items: Option<u32>,
-    /// The description keeps its animations and effects updating while it is out of view.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub updates_offscreen: bool,
+    /// What the description keeps updating while it is out of view.
+    #[serde(default, skip_serializing_if = "EntityOffscreenUpdate::holds")]
+    pub offscreen: EntityOffscreenUpdate,
 }
 
 impl EntityRigBinding {
@@ -294,7 +294,7 @@ impl EntityRigBinding {
             geometry_count: _,
             fallback: _,
             scale: _,
-            updates_offscreen: _,
+            offscreen: _,
             initialize,
             pre_animation,
             item_condition,

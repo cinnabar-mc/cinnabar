@@ -1,6 +1,9 @@
 use super::*;
 use crate::test_support::{counting_random_compiled, scalar};
-use assets::{EntityClipEvent, EntityClipSchedule, MolangOp};
+use assets::{
+    CompiledEntityAssets, CompiledMolangExpression, EntityClipEvent, EntityClipSchedule,
+    EntityOffscreenUpdate, MolangFunction, MolangOp,
+};
 
 const HIDDEN: ActorAnimationView = ActorAnimationView {
     planes: [[0.0, 0.0, 0.0, -1.0]; 6],
@@ -20,12 +23,22 @@ impl Scene {
     fn new(
         loop_mode: EntityAnimationLoop,
         length: f32,
+        times: [f32; 3],
+        offscreen: EntityOffscreenUpdate,
+    ) -> Self {
+        Self::configured(loop_mode, length, times, offscreen, |_| {})
+    }
+
+    fn configured(
+        loop_mode: EntityAnimationLoop,
+        length: f32,
         [start_delay, script, effect]: [f32; 3],
-        updates_offscreen: bool,
+        offscreen: EntityOffscreenUpdate,
+        configure: impl FnOnce(&mut CompiledEntityAssets),
     ) -> Self {
         let mut compiled = counting_random_compiled("minecraft:test");
         compiled.rig_bindings[0].pre_animation = None;
-        compiled.rig_bindings[0].updates_offscreen = updates_offscreen;
+        compiled.rig_bindings[0].offscreen = offscreen;
         compiled.animation_clips[0].loop_mode = loop_mode;
         compiled.animation_clips[0].length_seconds = scalar(length);
         compiled.animation_keyframes[0].expressions = [None; 3];
@@ -43,10 +56,14 @@ impl Scene {
         events.sort_by(|left, right| left.time_seconds.get().total_cmp(&right.time_seconds.get()));
         compiled.clip_schedules = Box::new([EntityClipSchedule {
             animation: compiled.animation_clips[0].symbol,
-            start_delay: scalar(start_delay),
+            start_delay: None,
             events: events.into(),
         }]);
         assert!(matches!(compiled.molang_ops[3], MolangOp::StoreVariable(7)));
+        if start_delay > 0.0 {
+            delay_by(&mut compiled, &[MolangOp::Push(scalar(start_delay))]);
+        }
+        configure(&mut compiled);
         let assets = Arc::new(
             RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
         );
@@ -72,24 +89,57 @@ impl Scene {
         (0..count).map(|_| self.tick(None)).collect()
     }
 
+    fn state(&self) -> &ActorRigState {
+        self.store.rigs.iter().next().unwrap().1
+    }
+
     fn scripts_run(&self) -> f32 {
         let assets = self.store.assets.as_ref().unwrap();
         let slot = self.store.layout.named_slot(assets, "variable.counter");
-        let state = self.store.rigs.iter().next().unwrap().1;
-        state.variables.get(slot).unwrap_or(0.0)
+        self.state().variables.get(slot).unwrap_or(0.0)
     }
+
+    /// The start delay the only animation drew.
+    fn delay(&self) -> f32 {
+        *self.state().clips.clocks.delays.values().next().unwrap()
+    }
+}
+
+/// Gives the only animation the start delay `ops` compute.
+fn delay_by(compiled: &mut CompiledEntityAssets, ops: &[MolangOp]) {
+    let mut all = compiled.molang_ops.to_vec();
+    let mut expressions = compiled.molang_expressions.to_vec();
+    compiled.clip_schedules[0].start_delay = Some(expressions.len() as u32);
+    expressions.push(CompiledMolangExpression {
+        first_op: all.len() as u32,
+        op_count: ops.len() as u16,
+        max_stack: ops.len().min(2) as u8,
+    });
+    all.extend_from_slice(ops);
+    compiled.molang_ops = all.into();
+    compiled.molang_expressions = expressions.into();
 }
 
 #[test]
 fn a_loop_passes_each_event_once_per_repetition() {
-    let mut scene = Scene::new(EntityAnimationLoop::Loop, 0.12, [0.0, 0.0, 0.04], false);
+    let mut scene = Scene::new(
+        EntityAnimationLoop::Loop,
+        0.12,
+        [0.0, 0.0, 0.04],
+        EntityOffscreenUpdate::Hold,
+    );
     assert_eq!(scene.ticks(6), [1, 0, 0, 1, 0, 1]);
     assert_eq!(scene.scripts_run(), 3.0);
 }
 
 #[test]
 fn a_loop_shorter_than_a_tick_still_plays_every_tick() {
-    let mut scene = Scene::new(EntityAnimationLoop::Loop, 0.025, [0.0; 3], false);
+    let mut scene = Scene::new(
+        EntityAnimationLoop::Loop,
+        0.025,
+        [0.0; 3],
+        EntityOffscreenUpdate::Hold,
+    );
     assert!(scene.ticks(6).into_iter().all(|played| played > 0));
 }
 
@@ -100,7 +150,12 @@ fn an_animation_that_plays_once_never_reaches_its_own_end() {
         (EntityAnimationLoop::Once, 0.12, [0; 5]),
         (EntityAnimationLoop::HoldOnLastFrame, 0.12, [0, 0, 1, 0, 0]),
     ] {
-        let mut scene = Scene::new(loop_mode, 0.12, [0.0, 0.0, effect], false);
+        let mut scene = Scene::new(
+            loop_mode,
+            0.12,
+            [0.0, 0.0, effect],
+            EntityOffscreenUpdate::Hold,
+        );
         assert_eq!(scene.ticks(5), expected, "{loop_mode:?} at {effect}");
         assert_eq!(scene.scripts_run(), 1.0);
     }
@@ -112,12 +167,46 @@ fn a_start_delay_postpones_every_event() {
         EntityAnimationLoop::HoldOnLastFrame,
         0.12,
         [0.12, 0.0, 0.04],
-        false,
+        EntityOffscreenUpdate::Hold,
     );
     assert_eq!(scene.ticks(2), [0, 0]);
     assert_eq!(scene.scripts_run(), 0.0);
     assert_eq!(scene.ticks(3), [0, 1, 0]);
     assert_eq!(scene.scripts_run(), 1.0);
+}
+
+/// A random delay is drawn when the animation starts, not on every tick it waits.
+#[test]
+fn a_random_start_delay_holds_until_the_animation_starts_again() {
+    let mut scene = Scene::configured(
+        EntityAnimationLoop::HoldOnLastFrame,
+        0.12,
+        [0.0, 0.0, 0.04],
+        EntityOffscreenUpdate::Hold,
+        |compiled| {
+            delay_by(
+                compiled,
+                &[
+                    MolangOp::Push(scalar(0.1)),
+                    MolangOp::Push(scalar(0.3)),
+                    MolangOp::Call(MolangFunction::Random),
+                ],
+            );
+        },
+    );
+    let mut started = scene.ticks(1);
+    let delay = scene.delay();
+    assert!((0.1..=0.3).contains(&delay));
+    started.extend(scene.ticks(11));
+    assert_eq!(scene.delay(), delay);
+    assert_eq!(started.iter().sum::<usize>(), 1);
+    assert_eq!(started[..2], [0, 0]);
+
+    let runtime_id = *scene.actors.keys().next().unwrap();
+    scene.store.mark_reset(runtime_id);
+    let restarted = scene.ticks(12);
+    assert_ne!(scene.delay(), delay);
+    assert_eq!(restarted.iter().sum::<usize>(), 1);
 }
 
 #[test]
@@ -126,7 +215,7 @@ fn a_replacing_evaluation_repeats_no_effect() {
         EntityAnimationLoop::HoldOnLastFrame,
         0.12,
         [0.0, 0.0, 0.04],
-        false,
+        EntityOffscreenUpdate::Hold,
     );
     let runtime_id = *scene.actors.keys().next().unwrap();
     let context = |_: &crate::test_actor::TestActor| ActorTickContext {
@@ -149,7 +238,7 @@ fn effects_name_their_entity_and_animation() {
         EntityAnimationLoop::HoldOnLastFrame,
         0.12,
         [0.0, 0.0, 0.04],
-        false,
+        EntityOffscreenUpdate::Hold,
     );
     scene
         .store
@@ -164,19 +253,61 @@ fn effects_name_their_entity_and_animation() {
 
 #[test]
 fn only_rigs_that_update_offscreen_play_effects_out_of_view() {
-    for (updates_offscreen, expected) in [(false, [0, 0, 0, 0]), (true, [0, 0, 1, 0])] {
+    for (offscreen, expected) in [
+        (EntityOffscreenUpdate::Hold, [0, 0, 0, 0]),
+        (EntityOffscreenUpdate::Effects, [0, 0, 1, 0]),
+        (EntityOffscreenUpdate::BonesAndEffects, [0, 0, 1, 0]),
+    ] {
         let mut scene = Scene::new(
             EntityAnimationLoop::HoldOnLastFrame,
             1.0,
             [0.0, 0.0, 0.12],
-            updates_offscreen,
+            offscreen,
         );
         let views = [None, Some(&HIDDEN), Some(&HIDDEN), None];
         assert_eq!(
             views.map(|view| scene.tick(view)),
             expected,
-            "updates_offscreen: {updates_offscreen}"
+            "{offscreen:?}"
         );
         assert_eq!(scene.scripts_run(), 1.0);
     }
+}
+
+/// Effects alone out of view must not evaluate the bones, yet play what a visible rig plays and
+/// blend back in from the tick before.
+#[test]
+fn an_effects_only_rig_holds_its_pose_out_of_view_and_rejoins_a_visible_one() {
+    let scene = || {
+        Scene::configured(
+            EntityAnimationLoop::Loop,
+            0.12,
+            [0.0, 0.0, 0.04],
+            EntityOffscreenUpdate::Effects,
+            // The bone poses the count of scripts run.
+            |compiled| compiled.animation_keyframes[0].expressions = [Some(1), None, None],
+        )
+    };
+    let (mut visible, mut away) = (scene(), scene());
+    let mut held: Vec<BoneTransform> = Vec::new();
+    for tick in 0..12 {
+        let hidden = (3..9).contains(&tick);
+        let before = [&visible, &away].map(|scene| scene.store.stats().evaluated_molang_ops);
+        let played = [visible.tick(None), away.tick(hidden.then_some(&HIDDEN))];
+        assert_eq!(played[0], played[1], "effects at tick {tick}");
+        assert_eq!(visible.scripts_run(), away.scripts_run(), "tick {tick}");
+        let ops = [&visible, &away].map(|scene| scene.store.stats().evaluated_molang_ops);
+        let state = away.state();
+        assert_eq!(state.culled, hidden);
+        if hidden {
+            assert!(ops[1] - before[1] < ops[0] - before[0], "tick {tick}");
+            assert_eq!(state.current, held, "tick {tick}");
+            assert_eq!(state.previous, held, "tick {tick}");
+        } else {
+            assert_eq!(state.current, visible.state().current, "tick {tick}");
+            assert_eq!(state.previous, visible.state().previous, "tick {tick}");
+            held.clone_from(&state.current);
+        }
+    }
+    assert_ne!(visible.state().current, visible.state().rest);
 }

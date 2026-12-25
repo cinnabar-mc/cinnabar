@@ -566,6 +566,15 @@ Equipment and attachables:
   - Incomplete, with no matched retail comparison: every reference to an animation controller shares
     one state (native: one each), and a tick chains up to `MAX_CONTROLLER_TRANSITIONS_PER_TICK`
     transitions until it re-enters a state (native: at most one per frame).
+  - Effects animations schedule, incomplete, with no matched retail comparison of the
+    [offscreen flags, start delays and event order](docs/reference/actor-animation-clocks.md#start-delays-and-scheduled-effects):
+    `loop_delay` is ignored; a start delay runs on while its animation has no weight (native: pauses);
+    times fall on ticks (native: frames), scripts run before particles and sounds (native: after), and
+    a loop plays at most `MAX_CLIP_RESTARTS_PER_TICK` restarts a tick; offscreen flags read queries and
+    variables as zero (native: evaluated live). Timeline commands and entity events are skipped. Held
+    and worn models play no sounds or particles, and neither do vanilla's own animations and
+    controllers unless a pack ships them. An entity no pack changes takes effect names from every
+    vanilla version of it, not just the loaded one.
   - The graphics-mode, pack-setting and bone-orientation queries read their idle zero: there are no
     pack settings or bone transform readback yet. Loop-heavy scripts, rigs exceeding the shared
     world budget and hardware frame-work acceptance are incomplete. The large-script per-actor

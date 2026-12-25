@@ -635,7 +635,7 @@ pub(super) fn carrier_v4_fixture() -> CompiledEntityAssetsV4 {
             scale_expressions: None,
             held_item_scale: None,
             hide_held_items: None,
-            updates_offscreen: false,
+            offscreen: Default::default(),
         }]
         .into_boxed_slice(),
         rig_geometries: vec![EntityRigGeometryBinding {

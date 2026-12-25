@@ -82,7 +82,11 @@ pub(super) fn evaluate(
         evaluation_context,
         tick,
         budget,
-        advance_clocks || initialize_replay,
+        if advance_clocks || initialize_replay {
+            EvaluationPass::Tick
+        } else {
+            EvaluationPass::Replay
+        },
         None,
     );
     let pose = match result {

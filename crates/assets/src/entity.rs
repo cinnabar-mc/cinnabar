@@ -56,10 +56,11 @@ pub use v4::{
     EntityAnimationKeyframe, EntityAnimationLoop, EntityAnimationProperty, EntityAssetSummary,
     EntityClipEvent, EntityClipSchedule, EntityControllerAnimation,
     EntityControllerAnimationTarget, EntityControllerState, EntityControllerTransition,
-    EntityMaterialMasks, EntityRenderCandidate, EntityRenderData, EntityRenderExpressions,
-    EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial, EntityRenderMaterialSelection,
-    EntityRenderMaterialState, EntityRenderSlot, EntityRenderVisibility, EntityRigAnimationBinding,
-    EntityRigBinding, EntityRigControllerBinding, EntityRigFallback, EntityRigGeometryBinding,
+    EntityMaterialMasks, EntityOffscreenUpdate, EntityRenderCandidate, EntityRenderData,
+    EntityRenderExpressions, EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial,
+    EntityRenderMaterialSelection, EntityRenderMaterialState, EntityRenderSlot,
+    EntityRenderVisibility, EntityRigAnimationBinding, EntityRigBinding,
+    EntityRigControllerBinding, EntityRigFallback, EntityRigGeometryBinding,
     MAX_ENTITY_ANIMATION_ENTRIES, MAX_ENTITY_CONTROLLER_ANIMATIONS, MAX_ENTITY_CONTROLLER_NESTING,
     MAX_ENTITY_CONTROLLER_STATES, MAX_ENTITY_CONTROLLER_TRANSITIONS, MAX_ENTITY_CONTROLLERS,
     MAX_ENTITY_RENDER_CANDIDATES, MAX_ENTITY_RENDER_LAYERS, MAX_ENTITY_RENDER_PATTERN_BYTES,
@@ -97,6 +98,8 @@ pub const MAX_ENTITY_ASSET_SYMBOLS: usize = 65_536;
 pub const MAX_ENTITY_DEPENDENCIES: usize = 8_192;
 /// Most transitions one controller follows in a tick.
 pub const MAX_CONTROLLER_TRANSITIONS_PER_TICK: usize = 8;
+/// Loop ends of one animation an evaluation plays out; a shorter loop drops the rest.
+pub const MAX_CLIP_RESTARTS_PER_TICK: usize = 3;
 pub const MAX_ENTITY_ASSET_PATH_BYTES: usize = 512;
 pub const MAX_ENTITY_IDENTIFIER_BYTES: usize = 512;
 pub const MAX_ENTITY_SOURCE_BYTES: usize = 8 * 1024 * 1024;

@@ -7,6 +7,8 @@ use std::sync::{Condvar, Mutex, PoisonError};
 
 use super::*;
 
+mod offscreen;
+use offscreen::{initially_admitted, out_of_view};
 mod warmups;
 
 /// What a rig does this tick once its motion has advanced.
@@ -16,6 +18,10 @@ enum Step {
     Hold,
     GeometryOnly,
     Evaluate {
+        pack: bool,
+    },
+    /// Scripts, clocks and scheduled effects beside a held pose.
+    Effects {
         pack: bool,
     },
 }
@@ -280,10 +286,15 @@ impl ActorAnimationStore {
                 };
                 match catalog {
                     None => Step::Hold,
-                    // Nothing below reads a culled rig, so it settles without a full context.
-                    Some(catalog) if culled(view, exempt, state, actor, catalog) => {
-                        hold_culled(state, &context, !refresh_view, completed_tick);
-                        continue;
+                    Some(catalog) if out_of_view(view, exempt, state, actor, catalog) => {
+                        match offscreen::step(state, catalog).filter(|_| !refresh_view) {
+                            Some(step) => step,
+                            // Nothing below reads a held rig, so it settles without a full context.
+                            None => {
+                                hold_culled(state, &context, !refresh_view, completed_tick);
+                                continue;
+                            }
+                        }
                     }
                     Some(_) => Step::Evaluate { pack: state.pack },
                 }
@@ -416,7 +427,15 @@ impl Default for TestSchedule {
 
 impl TickJob<'_> {
     const fn evaluates(&self) -> bool {
+        self.poses() || self.runs_effects_only()
+    }
+
+    const fn poses(&self) -> bool {
         matches!(self.step, Step::Evaluate { .. })
+    }
+
+    const fn runs_effects_only(&self) -> bool {
+        matches!(self.step, Step::Effects { .. })
     }
 
     /// Returns the full allowance a worker must reserve for this rig's catalog.
@@ -436,81 +455,6 @@ impl TickJob<'_> {
             evaluations_budget(assets, self.state.rig_binding, evaluations)
         })
     }
-}
-
-/// Selects only unresolved poses that the current animation view can admit.
-fn initially_admitted(
-    state: &ActorRigState,
-    actor: &dyn AnimatedActor,
-    view: Option<&ActorAnimationView>,
-    exempt: Option<u64>,
-    vanilla: Option<&RuntimeEntityAssets>,
-    pack: Option<&PackCatalog>,
-) -> bool {
-    if state.initialized || state.fallback == EntityRigFallback::GeometryOnly {
-        return false;
-    }
-    let catalog = if state.pack {
-        pack.map(|pack| &*pack.assets)
-    } else {
-        vanilla
-    };
-    catalog.is_some_and(|catalog| !culled(view, exempt, state, actor, catalog))
-}
-
-/// A box enclosing any view, for a controller model without authored visible bounds; finite so
-/// plane tests stay well defined.
-const UNBOUNDED_MODEL: assets::SkinGeometryBounds = assets::SkinGeometryBounds {
-    center: [0.0; 3],
-    half_extents: [1.0e6; 3],
-};
-
-/// Whether the rig sits outside the animation view on both of its last two positions.
-fn culled(
-    view: Option<&ActorAnimationView>,
-    exempt: Option<u64>,
-    state: &ActorRigState,
-    actor: &dyn AnimatedActor,
-    assets: &RuntimeEntityAssets,
-) -> bool {
-    let Some(view) = view.filter(|_| exempt != Some(actor.runtime_id())) else {
-        return false;
-    };
-    if assets
-        .rig_bindings()
-        .get(state.rig_binding)
-        .is_some_and(|binding| binding.updates_offscreen)
-    {
-        return false;
-    }
-    let scale = model_scale(state, assets) * actor.render_scale();
-    let player = matches!(actor.kind(), ActorKind::Player { .. });
-    let base = assets.rig_geometries().get(state.geometry_binding);
-    let mut bounds = if let Some(skin) = state.skin_skeleton() {
-        skin.prepared.geometry.visible_bounds.unwrap_or_default()
-    } else {
-        base.and_then(|binding| assets.geometry_visible_bounds(binding.geometry as usize))
-            .unwrap_or_default()
-    };
-    // A player's rig keeps its default model while its controllers draw other models beside it,
-    // so any of those reaching into view keeps it animating. A model without authored bounds
-    // passes the frustum test, but the player distance limit still applies.
-    if player {
-        for &geometry in state
-            .layer_skeletons
-            .keys()
-            .filter(|&&geometry| base.is_none_or(|base| base.geometry != geometry))
-        {
-            bounds = bounds.union(
-                assets
-                    .geometry_visible_bounds(geometry as usize)
-                    .unwrap_or(UNBOUNDED_MODEL),
-            );
-        }
-    }
-    let bounds = crate::actor_culling_bounds(bounds, actor, scale);
-    !view.admits(actor.position(), scale, player, bounds)
-        && !view.admits(actor.previous_position(), scale, player, bounds)
 }
 
 /// Returning rigs' warm-ups spend at most this fraction of the tick's remaining world budget.
@@ -709,7 +653,7 @@ fn evaluate_job(
     catalogs: Catalogs<'_>,
     world_left: &mut usize,
 ) -> Evaluation {
-    let Step::Evaluate { pack } = job.step else {
+    let (Step::Evaluate { pack } | Step::Effects { pack }) = job.step else {
         unreachable!("only evaluating rigs run");
     };
     let Some((assets, layout)) = (if pack {
@@ -720,6 +664,16 @@ fn evaluate_job(
         unreachable!("an evaluating rig's catalog was present when it was scheduled");
     };
     let actor_left = job.molang_budget(catalogs);
+    let pass = if job.runs_effects_only() {
+        EvaluationPass::Effects
+    } else if job.refresh_view
+        // Back in view, a rig poses a tick whose scripts and effects already ran.
+        || (job.state.clips.ran_culled && job.state.replay_at(catalogs.tick).is_some())
+    {
+        EvaluationPass::Replay
+    } else {
+        EvaluationPass::Tick
+    };
     let (state, actor, context) = (&mut *job.state, job.actor, &job.context);
     let mut budget = EvalBudget {
         actor_left,
@@ -729,8 +683,10 @@ fn evaluate_job(
         stack: OperandStack::lease(),
         static_draw: None,
     };
-    if job.refresh_view {
-        geometry::reselect_geometry_replay(
+    match pass {
+        // The held pose keeps the bones it was made for.
+        EvaluationPass::Effects => {}
+        EvaluationPass::Replay => geometry::reselect_geometry_replay(
             assets,
             layout,
             state,
@@ -738,9 +694,10 @@ fn evaluate_job(
             context,
             &mut budget,
             catalogs.tick,
-        );
-    } else {
-        geometry::reselect_geometry(assets, layout, state, actor, context, &mut budget);
+        ),
+        EvaluationPass::Tick => {
+            geometry::reselect_geometry(assets, layout, state, actor, context, &mut budget);
+        }
     }
     state.refresh_skin_drivers();
     let result = evaluate_state(
@@ -751,7 +708,7 @@ fn evaluate_job(
         context,
         catalogs.tick,
         &mut budget,
-        !job.refresh_view,
+        pass,
         None,
     );
     if catalogs.exempt == Some(actor.runtime_id()) {
@@ -852,8 +809,14 @@ impl Ledger<'_> {
     }
 
     fn apply(&mut self, job: &mut TickJob<'_>) {
+        let effects_only = job.runs_effects_only();
         let state = &mut *job.state;
-        state.query_context.clone_from(&job.context);
+        if effects_only {
+            hold_culled(state, &job.context, true, self.tick);
+            state.clips.ran_culled = true;
+        } else {
+            state.query_context.clone_from(&job.context);
+        }
         match job.step {
             Step::Hold => {}
             Step::GeometryOnly => {
@@ -867,7 +830,7 @@ impl Ledger<'_> {
                 }
                 state.completed_tick = self.tick;
             }
-            Step::Evaluate { .. } => {
+            Step::Evaluate { .. } | Step::Effects { .. } => {
                 let Some(Evaluation { result, used }) = job.outcome.take() else {
                     self.starve(job.lifetime);
                     // A frozen tick holds the pose instead of replaying the last change.
@@ -879,6 +842,7 @@ impl Ledger<'_> {
                 self.stats.evaluated_molang_ops =
                     self.stats.evaluated_molang_ops.saturating_add(used as u64);
                 match result {
+                    Ok(evaluated) if effects_only => self.commit_effects(job, evaluated),
                     Ok(evaluated) => self.commit(job, evaluated),
                     Err(error) => {
                         match error {
@@ -904,11 +868,12 @@ impl Ledger<'_> {
         let view_changed = job.view_changed;
         // A rig back in view starts from its new pose, not the one it held.
         let resumed = std::mem::take(&mut state.culled);
+        state.clips.ran_culled = false;
         clip_events::commit(
             &mut state.clips,
             (job.lifetime, state.pack, state.rig_binding),
             std::mem::take(&mut evaluated.clip_effects),
-            !self.advance_history,
+            !self.advance_history || evaluated.replays,
             &mut self.clip_effects,
         );
         replay::Replay::commit(

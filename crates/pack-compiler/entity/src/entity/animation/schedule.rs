@@ -14,16 +14,18 @@ pub(super) fn compile(
     molang: &mut MolangCompiler,
 ) -> (Option<EntityClipSchedule>, usize) {
     let mut dropped = 0;
-    let authored_delay = match definition.get("start_delay") {
-        Some(Value::String(text)) => MolangCompiler::evaluate_default(text),
-        Some(Value::Number(number)) => number.as_f64().map(|seconds| seconds as f32),
-        Some(Value::Null) | None => Some(0.0),
-        Some(_) => None,
+    let start_delay = match definition.get("start_delay") {
+        Some(Value::Null) | None => None,
+        Some(value) => {
+            let compiled = match value {
+                Value::String(text) => molang.compile(text).ok(),
+                Value::Number(number) => molang.compile(&number.to_string()).ok(),
+                _ => None,
+            };
+            dropped += usize::from(compiled.is_none());
+            compiled
+        }
     };
-    dropped += usize::from(authored_delay.is_none());
-    let start_delay = authored_delay
-        .and_then(|seconds| EntityGeometryScalar::new(seconds.max(0.0)))
-        .unwrap_or(EntityGeometryScalar::ZERO);
     let mut events = Vec::new();
     for (time, value) in timeline(definition, "timeline") {
         let Some(statements) = client_statements(value) else {
@@ -48,7 +50,7 @@ pub(super) fn compile(
     events.extend(effect_times.into_iter().map(|time| event(time, None)));
     // Stable, so each time keeps its script ahead of its effects.
     events.sort_by(|left, right| left.time_seconds.get().total_cmp(&right.time_seconds.get()));
-    let schedule = (start_delay.get() > 0.0 || !events.is_empty()).then(|| EntityClipSchedule {
+    let schedule = (start_delay.is_some() || !events.is_empty()).then(|| EntityClipSchedule {
         animation,
         start_delay,
         events: events.into(),
@@ -117,7 +119,7 @@ mod tests {
         let schedule = schedule.unwrap();
         assert_eq!(dropped, 0);
         assert_eq!(schedule.animation, 4);
-        assert_eq!(schedule.start_delay.get(), 0.0425);
+        assert!(schedule.start_delay.is_some());
         let events = schedule
             .events
             .iter()
@@ -133,6 +135,16 @@ mod tests {
                 (10.0, false)
             ]
         );
+    }
+
+    #[test]
+    fn a_random_start_delay_stays_an_expression() {
+        let (schedule, dropped) =
+            compile_json(serde_json::json!({"start_delay": "math.random(10, 20)"}));
+        assert_eq!(dropped, 0);
+        assert!(schedule.unwrap().start_delay.is_some());
+        let (schedule, dropped) = compile_json(serde_json::json!({"start_delay": [1.0]}));
+        assert_eq!((schedule, dropped), (None, 1));
     }
 
     #[test]

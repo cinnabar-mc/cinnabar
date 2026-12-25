@@ -75,10 +75,12 @@ impl ActorAnimationStore {
                 || frame.needs_walk_sampling()
                 || frame.samples_local_walk(state))
                 && (!state.culled
-                    || state.samples_camera_poses
-                    || state.held_item_scale.is_some()
-                    || state.visibility.hide_held_items.is_some()
-                    || frame.samples_rig_scale(actor))
+                    // Scripts that ran on no longer match the held frame.
+                    || (!state.clips.ran_culled
+                        && (state.samples_camera_poses
+                            || state.held_item_scale.is_some()
+                            || state.visibility.hide_held_items.is_some()
+                            || frame.samples_rig_scale(actor))))
                 && !state.reset_pending
         }) else {
             return Some(completed());

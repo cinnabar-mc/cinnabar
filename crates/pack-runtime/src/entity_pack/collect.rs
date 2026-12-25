@@ -138,6 +138,11 @@ pub fn collect_files(
     collect_files_reporting(view, vanilla, vanilla_pack_dir).0
 }
 
+/// Each client entity definition the stack's layers load, merged over vanilla's.
+pub fn client_entities(view: &LayeredPackView, vanilla: Option<&VanillaEntityRefs>) -> Vec<Value> {
+    entities::entity_documents(view, &entities::VanillaEntities::new(view, vanilla, None))
+}
+
 /// One `(pack-relative path, bytes)` file entity compilation reads.
 pub type CollectedFile = (Box<str>, Vec<u8>);
 

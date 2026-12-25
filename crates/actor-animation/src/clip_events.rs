@@ -4,13 +4,11 @@ use super::{
     tick::WeightedClip,
     *,
 };
+use assets::entity::MAX_CLIP_RESTARTS_PER_TICK;
 use std::collections::BTreeSet;
 
 /// Occurrences that wait for a host which stopped presenting frames; later ones are dropped.
 const MAX_PENDING_CLIP_EFFECTS: usize = 1024;
-
-/// Loop ends one evaluation plays out; a loop shorter than a frame restarts once per frame.
-const MAX_RESTARTS: usize = 3;
 
 /// An animation that passed scheduled sounds or particles: those with a time in
 /// `(after, until]` are due once.
@@ -122,7 +120,7 @@ fn passed(
     } else {
         time
     };
-    let restarts = restarts.min(MAX_RESTARTS);
+    let restarts = restarts.min(MAX_CLIP_RESTARTS_PER_TICK);
     (0..=restarts).map(move |pass| {
         (
             if pass == 0 { before } else { -1.0 },
@@ -143,6 +141,8 @@ pub(super) struct PendingSpan {
 #[derive(Debug, Default)]
 pub(super) struct ClipPlayback {
     pub(super) clocks: super::clock::ClipClocks,
+    /// The rig's scripts, clocks and effects kept running while it was culled.
+    pub(super) ran_culled: bool,
     /// Effects this tick already queued, so a replacing evaluation adds only new ones.
     queued: Vec<ClipSpan>,
 }
