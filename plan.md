@@ -526,6 +526,8 @@ Equipment and attachables:
 - Confirmed incomplete: a pack's attachable art is decoded at join, while native queues each texture
   when first requested, with no native count limit found. Art past Cinnabar's 1 GiB per-pack ceiling
   is counted, logged and left out until deferred loading exists.
+- Molang constants support packed property arithmetic through 2^24 in magnitude. The literal
+  limit beyond that range and matched retail behavior remain unverified.
 - Native's animation schema skips only an unmatched member; matching that for members other than
   timeline keys is incomplete.
 - Render controllers, incomplete: when only non-body models pass, the player still draws its skin

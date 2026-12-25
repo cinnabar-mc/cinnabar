@@ -182,7 +182,12 @@ impl EntityGeometryScalar {
 
     #[must_use]
     pub fn new(value: f32) -> Option<Self> {
-        if !value.is_finite() || value.abs() > MAX_ENTITY_GEOMETRY_SCALAR {
+        Self::bounded(value, MAX_ENTITY_GEOMETRY_SCALAR)
+    }
+
+    /// Stores finite scalars in the caller's domain with a single representation for zero.
+    fn bounded(value: f32, limit: f32) -> Option<Self> {
+        if !value.is_finite() || value.abs() > limit {
             return None;
         }
         Some(Self(if value == 0.0 { 0 } else { value.to_bits() }))
