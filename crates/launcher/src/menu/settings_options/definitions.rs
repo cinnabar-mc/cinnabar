@@ -149,6 +149,28 @@ pub const FAR_TERRAIN_CHOICES: &[SettingChoice] = &{
     choices
 };
 
+/// Upscaling choices derived from [`render_api::UpscalingMode::ALL`]; each radio index is the
+/// mode's persisted value.
+const UPSCALING_CHOICES: &[SettingChoice] = &{
+    let modes = render_api::UpscalingMode::ALL;
+    let mut choices = [upscaling_choice(modes[0]); render_api::UpscalingMode::ALL.len()];
+    let mut index = 0;
+    while index < choices.len() {
+        assert!(modes[index] as usize == index);
+        choices[index] = upscaling_choice(modes[index]);
+        index += 1;
+    }
+    choices
+};
+
+/// Derives each upscaling radio choice from the persisted mode contract.
+const fn upscaling_choice(mode: render_api::UpscalingMode) -> SettingChoice {
+    SettingChoice {
+        name: mode.binding(),
+        label: mode.label(),
+    }
+}
+
 pub const MOTION_BLUR_CHOICES: &[SettingChoice] = &[
     SettingChoice {
         name: "motion_blur_radio_off",
@@ -615,7 +637,7 @@ settings! {
         [(SettingPanel::AccessibilityUi, 2), (SettingPanel::VideoHud, 0)], [SettingsGroup::Video, SettingsGroup::Accessibility], None, None;
     RenderResolution => "render_resolution", slider("Render Resolution", ui::MIN_RENDER_SCALE_PERCENT as i32, ui::MAX_RENDER_SCALE_PERCENT as i32, ui::DEFAULT_RENDER_SCALE_PERCENT as i32),
         [(SettingPanel::VideoPerformance, 4)], [SettingsGroup::Video], None, None;
-    RenderScaleSharpen => "render_scale_sharpen", toggle("FSR Sharpness", ui::DEFAULT_RENDER_SCALE_SHARPEN),
+    Upscaling => "render_scale_sharpen", dropdown("Upscaling", UPSCALING_CHOICES, render_api::UpscalingMode::DEFAULT as i32),
         [(SettingPanel::VideoPerformance, 5)], [SettingsGroup::Video], None, None;
     DynamicResolution => "dynamic_resolution", toggle("Dynamic Resolution", false),
         [(SettingPanel::VideoPerformance, 6)], [SettingsGroup::Video], None, None;

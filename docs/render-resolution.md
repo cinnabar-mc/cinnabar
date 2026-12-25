@@ -17,9 +17,22 @@ It moves in 5% steps, never drops below 50%, uses 100% instead of 95%, and is at
 most 75% on Android. Installs from before this default keep 100% (75% on Android).
 Reset returns the setting to the automatic value.
 
-Upscaling uses FSR1 EASU. **FSR Sharpness** enables its RCAS sharpening pass;
-Off skips RCAS. Bilinear filtering covers pending or failed FSR pipelines.
-Upscaling pipelines compile only when scaling or Dynamic Resolution is enabled; none run at 100%.
+## Upscaling
+
+**Settings > Video > Performance > Upscaling** chooses how the world is enlarged to the output:
+
+| Choice | Saved value | Work per output pixel |
+| --- | --- | --- |
+| **Fast** (default) | 2 | One hardware bilinear sample |
+| **FSR1** | 0 | FSR1 EASU: 12 gathers and 1 sample |
+| **FSR1 + Sharpness** | 1 | EASU, then FSR1 RCAS: 5 more loads in a second pass |
+
+FSR1's cost follows the output size, not the world size, so on high-DPI displays it can cost more
+than the smaller world saves. The setting replaced **FSR Sharpness** under the same saved key,
+`render_scale_sharpen`; a saved Off (0) or On (1) keeps its FSR1 mode.
+
+Bilinear filtering covers pending or failed FSR pipelines. Upscaling pipelines compile only when
+scaling or Dynamic Resolution is enabled; none run at 100%.
 
 ## Dynamic Resolution
 
