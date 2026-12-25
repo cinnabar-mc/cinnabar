@@ -538,19 +538,24 @@ fn armor_color_slot(context: &ActorTickContext, slot: Option<f32>, channel: Opti
     }
 }
 
-/// Tests admitted tag masks for the slot named by this Molang query.
+/// Reads the pinned mask and the server-defined tag names of the requested hand.
 fn equipped_item_any_tag(context: &ActorTickContext, arguments: &[MolangValue]) -> bool {
     let Some(MolangValue::String(slot)) = arguments.first() else {
         return false;
     };
-    let fact = match slot.as_ref() {
-        "slot.weapon.mainhand" => &context.held_item_facts[0],
-        "slot.weapon.offhand" => &context.held_item_facts[1],
+    let hand = match slot.as_ref() {
+        "slot.weapon.mainhand" => 0,
+        "slot.weapon.offhand" => 1,
         _ => return false,
     };
     let facts = assets::facts::ItemFacts::builtin().expect("valid pinned item facts");
     arguments.iter().skip(1).any(|argument| match argument {
-        MolangValue::String(name) => facts.tag(name).is_some_and(|tag| fact.tags.contains(tag)),
+        MolangValue::String(name) => match facts.tag(name) {
+            Some(tag) => context.held_item_facts[hand].tags.contains(tag),
+            None => context.held_custom_tags[hand]
+                .as_ref()
+                .is_some_and(|tags| tags.contains(name)),
+        },
         _ => false,
     })
 }

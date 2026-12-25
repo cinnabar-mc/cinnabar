@@ -566,6 +566,8 @@ Equipment and attachables:
   - Incomplete, with no matched retail comparison: every reference to an animation controller shares
     one state (native: one each), and a tick chains up to `MAX_CONTROLLER_TRANSITIONS_PER_TICK`
     transitions until it re-enters a state (native: at most one per frame).
+  - The equipped-item tag query reads custom session tags for both hands. Other equipment
+    slots and comparison with retail on server-defined items remain open.
   - The graphics-mode, pack-setting and bone-orientation queries read their idle zero: there are no
     pack settings or bone transform readback yet. Loop-heavy scripts, rigs exceeding the shared
     world budget and hardware frame-work acceptance are incomplete. The large-script per-actor
