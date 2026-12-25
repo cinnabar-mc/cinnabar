@@ -206,5 +206,8 @@ pub struct View {
     pub page: Page,
     pub device: Device,
     pub installing: Option<PackId>,
+    /// For each [`PackId`], the library entry whose bytes are its release; a file that only
+    /// shares the name is not one.
+    pub installed: [Option<u16>; PackId::ALL.len()],
     pub preview: Option<Preview>,
 }

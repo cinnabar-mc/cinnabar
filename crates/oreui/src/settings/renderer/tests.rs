@@ -605,11 +605,14 @@ fn a_local_pack_with_the_published_name_does_not_pass_for_the_pinned_release() {
     view.shader_catalog.page = Page::Detail(Category::All, id);
     let compare = MenuAction::ShaderCatalog(Action::Compare(0, view.shader_packs_revision));
 
-    view.shader_packs = Arc::from([release.published_filename.to_owned()]);
-    let (actions, _) = controls(&view);
-    assert!(actions.contains(&install) && !actions.contains(&compare));
+    for name in [release.published_filename, release.filename] {
+        view.shader_packs = Arc::from([name.to_owned()]);
+        let (actions, _) = controls(&view);
+        assert!(actions.contains(&install) && !actions.contains(&compare));
+    }
 
-    view.shader_packs = Arc::from([release.filename.to_owned()]);
+    view.shader_packs = Arc::from(["Renamed.zip".to_owned()]);
+    view.shader_catalog.installed[id as usize] = Some(0);
     let (actions, _) = controls(&view);
     assert!(!actions.contains(&install) && actions.contains(&compare));
 }

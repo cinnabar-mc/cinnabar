@@ -86,6 +86,7 @@ fn the_reload_key_only_reloads_a_selected_pack() {
                 packs: packs.clone(),
                 cache: packs.join("cache"),
                 discovered: Vec::new(),
+                releases_unread: false,
             }),
             shader_pack_revision: 0,
         })
@@ -162,6 +163,7 @@ fn a_reload_relists_packs_and_loads_the_selected_pack_again_under_a_new_revision
                 packs: packs.clone(),
                 cache: packs.join("cache"),
                 discovered: Vec::new(),
+                releases_unread: false,
             }),
             shader_pack_revision: 0,
         })

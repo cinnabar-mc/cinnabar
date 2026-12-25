@@ -4,7 +4,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use bevy::prelude::*;
-use launcher::install_layout::InstallLayout;
+use launcher::{install_layout::InstallLayout, menu::shader_catalog::PackId};
 use render_scene::shaderpack::ShaderPackRequest;
 use ui::RenderMode;
 
@@ -91,6 +91,8 @@ pub(super) struct ShaderPackDirs {
     cache: PathBuf,
     /// `(name, path to open)` of each discovered pack, in picker order.
     discovered: Vec<(String, PathBuf)>,
+    /// Listed on the frame, so a worker still has to find the catalog releases among them.
+    releases_unread: bool,
 }
 
 impl ShaderPackDirs {
@@ -100,6 +102,15 @@ impl ShaderPackDirs {
             packs: layout.shader_packs_dir(),
             cache: layout.shader_pack_cache_dir(),
             discovered: Vec::new(),
+            releases_unread: false,
+        }
+    }
+
+    /// Replaces the listed packs, telling the menu when they changed.
+    fn list(&mut self, discovered: Vec<(String, PathBuf)>, menu: &mut MenuRuntime) {
+        if self.discovered != discovered {
+            menu.sync_shader_packs(discovered.iter().map(|(name, _)| name.clone()).collect());
+            self.discovered = discovered;
         }
     }
 
@@ -125,6 +136,36 @@ fn discover(dir: &Path) -> Vec<(String, PathBuf)> {
         .into_iter()
         .map(|pack| (pack.name, pack.path))
         .collect()
+}
+
+/// The pack folder as a worker found it.
+struct Listing {
+    /// `(name, path to open)` of each pack, in picker order.
+    packs: Vec<(String, PathBuf)>,
+    /// The listed name of each catalog release found intact.
+    releases: Vec<(PackId, String)>,
+}
+
+impl Listing {
+    /// Lists `dir` and checks which packs are catalog releases. Blocking file work: run it off
+    /// the frame.
+    fn read(dir: &Path) -> Self {
+        let packs = discover(dir);
+        let releases = packs
+            .iter()
+            .filter_map(|(name, path)| {
+                let release = launcher_host::shader_catalog::installed_release(path)?;
+                Some((release, name.clone()))
+            })
+            .collect();
+        Self { packs, releases }
+    }
+
+    /// Publishes the packs and releases to the menu.
+    fn publish(self, dirs: &mut ShaderPackDirs, menu: &mut MenuRuntime) {
+        dirs.list(self.packs, menu);
+        menu.sync_shader_releases(&self.releases);
+    }
 }
 
 /// Where Iris saves the options of the pack at `entry` (its zip or folder in the pack folder).
@@ -170,16 +211,14 @@ pub(super) fn selected_pack(
     })
 }
 
-/// Re-lists the shader-pack folder into the menu's picker when the install layout is known.
+/// Re-lists the shader-pack folder into the menu's picker when the install layout is known. A
+/// worker then finds the catalog releases, since that reads whole archives.
 pub(super) fn refresh(config: &mut RenderModeConfig, menu: &mut MenuRuntime) {
     let Some(dirs) = config.shader_packs.as_mut() else {
         return;
     };
-    let discovered = discover(&dirs.packs);
-    if dirs.discovered != discovered {
-        menu.sync_shader_packs(discovered.iter().map(|(name, _)| name.clone()).collect());
-        dirs.discovered = discovered;
-    }
+    dirs.list(discover(&dirs.packs), menu);
+    dirs.releases_unread = true;
 }
 
 /// Re-lists packs when Shaders opens, and again when the window regains focus on it so

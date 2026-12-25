@@ -19,6 +19,7 @@ fn config(launch: Option<PathBuf>) -> RenderModeConfig {
             packs: packs(),
             cache: cache(),
             discovered: vec![("Nested".to_owned(), packs().join("Nested").join("Inner"))],
+            releases_unread: false,
         }),
         shader_pack_revision: 0,
     }
@@ -185,6 +186,7 @@ fn only_opening_shaders_lists_packs_added_while_running() {
         packs: directory.path().to_path_buf(),
         cache: cache(),
         discovered: Vec::new(),
+        releases_unread: false,
     });
     let mut app = App::new();
     app.insert_resource(config)
@@ -232,6 +234,7 @@ fn regaining_focus_on_shaders_lists_packs_copied_in_meanwhile() {
         packs: directory.path().to_path_buf(),
         cache: cache(),
         discovered: Vec::new(),
+        releases_unread: false,
     });
     let mut app = App::new();
     app.insert_resource(config)

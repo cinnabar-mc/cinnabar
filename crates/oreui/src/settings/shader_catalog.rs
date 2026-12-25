@@ -88,24 +88,21 @@ fn detail(content: &mut Content<'_, '_>, category: Category, id: PackId) -> Resu
             content,
             &format!("Release {} · {}", release.version, release.license),
         )?;
-        let installed = view
-            .shader_packs
-            .iter()
-            .position(|name| name == release.filename);
+        let installed = view.shader_catalog.installed[id as usize];
         let installing = view.shader_catalog.installing == Some(id);
         let text = if installed.is_some() {
-            "File in library".to_owned()
+            "Installed"
         } else if installing {
-            "Downloading…".to_owned()
+            "Downloading…"
         } else {
-            "Install shader".to_owned()
+            "Install shader"
         };
         let can_install = installed.is_none() && !view.shader_pack_importing;
         resources::actions(
             content,
             &[
                 (
-                    &text,
+                    text,
                     Variant::Primary,
                     can_install.then_some(MenuAction::ShaderCatalog(Action::Install(id))),
                 ),
@@ -114,7 +111,7 @@ fn detail(content: &mut Content<'_, '_>, category: Category, id: PackId) -> Resu
             ],
         )?;
         content.y += content.canvas.r(1.2);
-        if let Some(index) = installed.and_then(|index| u16::try_from(index).ok()) {
+        if let Some(index) = installed {
             compare_button(content, index)?;
         } else {
             resources::caption(

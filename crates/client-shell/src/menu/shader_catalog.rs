@@ -36,13 +36,8 @@ impl MenuRuntime {
             }
             Action::Install(pack)
                 if self.renderer.shader_pack_import == PackImport::Idle
-                    && pack.pack().release.is_some_and(|release| {
-                        !self
-                            .renderer
-                            .shader_packs
-                            .iter()
-                            .any(|name| name == release.filename)
-                    }) =>
+                    && pack.pack().release.is_some()
+                    && state.view.installed[pack as usize].is_none() =>
             {
                 self.renderer.shader_pack_import = PackImport::Running;
                 state.view.installing = Some(pack);
@@ -88,6 +83,23 @@ impl MenuRuntime {
     pub fn finish_shader_catalog_install(&mut self) {
         self.finish_shader_pack_import();
         self.renderer.shader_catalog.view.installing = None;
+    }
+
+    /// Points each catalog release at the library entry a worker found to hold it.
+    pub fn sync_shader_releases(&mut self, releases: &[(PackId, String)]) {
+        let packs = &self.renderer.shader_packs;
+        let mut installed = [None; PackId::ALL.len()];
+        for (id, name) in releases {
+            let index = packs.iter().position(|pack| pack == name);
+            installed[*id as usize] = index.and_then(|index| u16::try_from(index).ok());
+        }
+        self.renderer.shader_catalog.view.installed = installed;
+    }
+
+    /// Drops what points into a library list that was just replaced.
+    pub(super) fn forget_shader_library(&mut self) {
+        self.clear_shader_preview();
+        self.renderer.shader_catalog.view.installed = Default::default();
     }
 
     /// Reports the renderer's baseline capability for the current GPU.
@@ -161,5 +173,32 @@ mod tests {
         menu.activate_focused();
         assert!(menu.view().shader_catalog.preview.unwrap().after);
         assert_eq!(menu.view().focused_action, Some(after));
+    }
+
+    /// A pack that only shares the release's file name neither blocks nor passes for it.
+    #[test]
+    fn only_a_verified_release_blocks_its_installation() {
+        let pack = PackId::Makeup;
+        let filename = pack.pack().release.unwrap().filename;
+        let mut menu = MenuRuntime::new(true, 2, "Steve".into());
+        menu.activate(MenuAction::Navigate(launcher::menu::MenuScreen::Settings));
+        menu.activate(MenuAction::SettingsShaders);
+        menu.sync_shader_packs(vec!["Dusk.zip".into(), filename.into()]);
+        let install = MenuAction::ShaderCatalog(Action::Install(pack));
+        menu.activate(install);
+        assert_eq!(menu.take_shader_catalog_install(), Some(pack));
+        menu.finish_shader_catalog_install();
+
+        menu.sync_shader_releases(&[(pack, filename.into())]);
+        assert_eq!(menu.view().shader_catalog.installed[pack as usize], Some(1));
+        menu.activate(install);
+        assert_eq!(menu.take_shader_catalog_install(), None);
+
+        menu.sync_shader_packs(vec![filename.into()]);
+        assert_eq!(
+            menu.view().shader_catalog.installed[pack as usize],
+            None,
+            "an index into the old list is not kept"
+        );
     }
 }

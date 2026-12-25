@@ -103,7 +103,7 @@ impl MenuRuntime {
     pub fn sync_shader_packs(&mut self, mut names: Vec<String>) {
         names.truncate(usize::from(u16::MAX));
         if self.renderer.shader_packs[..] != names[..] {
-            self.clear_shader_preview();
+            self.forget_shader_library();
             self.renderer.shader_packs = names.into();
             self.renderer.shader_packs_revision += 1;
             if matches!(
