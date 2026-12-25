@@ -220,6 +220,7 @@ impl ActorAnimationStore {
             ordered.rotate_left(first);
         }
         let mut jobs = Vec::with_capacity(ordered.len());
+        let mut offscreen_jobs = Vec::new();
         for (lifetime, state) in ordered {
             let Some(owned) = actors.get(&lifetime.runtime_id) else {
                 continue;
@@ -274,6 +275,7 @@ impl ActorAnimationStore {
             let view_changed = state
                 .view_context
                 .is_some_and(|old| old != context.is_local_first_person);
+            let mut queue = &mut jobs;
             let step = if !evaluate || context.appearance_pending {
                 Step::Hold
             } else if state.fallback == EntityRigFallback::GeometryOnly {
@@ -287,10 +289,15 @@ impl ActorAnimationStore {
                 match catalog {
                     None => Step::Hold,
                     Some(catalog) if out_of_view(view, exempt, state, actor, catalog) => {
-                        match offscreen::step(state, catalog).filter(|_| !refresh_view) {
-                            Some(step) => step,
+                        match offscreen::step(view, state, actor, catalog).filter(|_| !refresh_view)
+                        {
+                            Some(step) => {
+                                queue = &mut offscreen_jobs;
+                                step
+                            }
                             // Nothing below reads a held rig, so it settles without a full context.
                             None => {
+                                state.clips.ran_culled &= refresh_view;
                                 hold_culled(state, &context, !refresh_view, completed_tick);
                                 continue;
                             }
@@ -299,7 +306,7 @@ impl ActorAnimationStore {
                     Some(_) => Step::Evaluate { pack: state.pack },
                 }
             };
-            jobs.push(TickJob {
+            queue.push(TickJob {
                 lifetime,
                 state,
                 actor,
@@ -311,6 +318,9 @@ impl ActorAnimationStore {
                 outcome: None,
             });
         }
+        // Rigs in view spend the world budget first, and only they warm up.
+        let in_view = jobs.len();
+        jobs.append(&mut offscreen_jobs);
         let catalogs = OwnedCatalogs {
             vanilla: (Arc::clone(&assets), Arc::clone(layout)),
             pack: pack
@@ -332,7 +342,13 @@ impl ActorAnimationStore {
         let warm_failed = if refresh_view {
             Vec::new()
         } else {
-            warmups::run(&mut jobs, &catalogs, &mut ledger, &mut world_left, parallel)
+            warmups::run(
+                &mut jobs[..in_view],
+                &catalogs,
+                &mut ledger,
+                &mut world_left,
+                parallel,
+            )
         };
         let mut next = 0;
         while next < jobs.len() {
@@ -812,8 +828,9 @@ impl Ledger<'_> {
         let effects_only = job.runs_effects_only();
         let state = &mut *job.state;
         if effects_only {
+            // A rig that was held stays so until a tick of it commits.
+            state.clips.ran_culled |= !state.culled;
             hold_culled(state, &job.context, true, self.tick);
-            state.clips.ran_culled = true;
         } else {
             state.query_context.clone_from(&job.context);
         }
@@ -873,7 +890,7 @@ impl Ledger<'_> {
             &mut state.clips,
             (job.lifetime, state.pack, state.rig_binding),
             std::mem::take(&mut evaluated.clip_effects),
-            !self.advance_history || evaluated.replays,
+            !self.advance_history,
             &mut self.clip_effects,
         );
         replay::Replay::commit(

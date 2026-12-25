@@ -658,13 +658,15 @@ pub(super) fn evaluate_state(
         super::clock::sample(&evaluator, previous_clocks, &mut weighted_clips, budget)?;
         previous_clocks.clone()
     };
+    // A held rig catches up silently, and a replayed culled tick already queued its effects.
+    let silent = state.culled && (replay.is_some() || !state.clips.ran_culled);
     if pass == EvaluationPass::Effects {
         let clip_effects = super::clip_events::play(
             &evaluator,
             &mut variables,
             &mut clip_clocks,
             &weighted_clips,
-            false,
+            silent,
             budget,
         )?;
         return Ok(EvaluatedState {
@@ -681,7 +683,6 @@ pub(super) fn evaluate_state(
             clip_effects,
             variables,
             render_frame: None,
-            replays: false,
         });
     }
     if let Some(capture) = selection_capture {
@@ -738,7 +739,7 @@ pub(super) fn evaluate_state(
             &mut variables,
             &mut clip_clocks,
             &weighted_clips,
-            state.culled && !state.clips.ran_culled,
+            silent,
             budget,
         )?;
         if let Some(capture) = capture {
@@ -837,7 +838,6 @@ pub(super) fn evaluate_state(
         clip_effects,
         variables,
         render_frame,
-        replays: replay.is_some(),
     })
 }
 

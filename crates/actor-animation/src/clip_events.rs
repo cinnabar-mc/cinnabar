@@ -30,14 +30,13 @@ pub(super) struct ClipSpan {
 }
 
 /// Runs the scripts each playing animation passed since its last evaluation, and returns the
-/// spans whose sounds and particles the host owes. A rig returning to view catches up on its
-/// scripts only.
+/// spans whose sounds and particles the host owes: none for a `silent` run.
 pub(super) fn play(
     evaluator: &Evaluator<'_>,
     variables: &mut MolangVariables,
     clocks: &mut ClipClocks,
     clips: &[WeightedClip],
-    resumed: bool,
+    silent: bool,
     budget: &mut EvalBudget<'_>,
 ) -> Result<Vec<ClipSpan>, EvalError> {
     let mut spans = Vec::new();
@@ -98,7 +97,7 @@ pub(super) fn play(
                     None => effects = true,
                 }
             }
-            if effects && !resumed {
+            if effects && !silent {
                 spans.push(ClipSpan { key, after, until });
             }
         }
@@ -141,7 +140,7 @@ pub(super) struct PendingSpan {
 #[derive(Debug, Default)]
 pub(super) struct ClipPlayback {
     pub(super) clocks: super::clock::ClipClocks,
-    /// The rig's scripts, clocks and effects kept running while it was culled.
+    /// The culled rig keeps running its scripts, clocks and effects; false while it is held.
     pub(super) ran_culled: bool,
     /// Effects this tick already queued, so a replacing evaluation adds only new ones.
     queued: Vec<ClipSpan>,

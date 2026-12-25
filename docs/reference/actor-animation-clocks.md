@@ -93,6 +93,10 @@ them, and the vanilla pack writes `"1.0"`.
 | `should_update_effects_offscreen` | Scripts, controllers, clocks and scheduled effects run; bones are not evaluated. |
 | `should_update_bones_and_effects_offscreen` | The whole rig updates as in view. |
 
+Both apply only within the animation range; Cinnabar holds any rig beyond it. A rig that was
+held runs the scripts it missed but plays none of the effects. Rigs in view take the shared
+script budget before those out of view.
+
 An effects-only rig keeps the inputs of its last tick. When it returns to view it poses
 that tick from them, so its first frame blends without running a script or effect twice.
 

@@ -70,8 +70,18 @@ pub(super) fn out_of_view(
         && !view.admits(actor.previous_position(), scale, player, bounds)
 }
 
-/// What a rig outside the view still evaluates; `None` holds all of it.
-pub(super) fn step(state: &ActorRigState, assets: &RuntimeEntityAssets) -> Option<Step> {
+/// What a rig outside the view still evaluates; `None` holds all of it, as it does for every rig
+/// beyond the view's range.
+pub(super) fn step(
+    view: Option<&ActorAnimationView>,
+    state: &ActorRigState,
+    actor: &dyn AnimatedActor,
+    assets: &RuntimeEntityAssets,
+) -> Option<Step> {
+    let player = matches!(actor.kind(), ActorKind::Player { .. });
+    if !view?.in_range(actor.position(), player) {
+        return None;
+    }
     let pack = state.pack;
     match assets.rig_bindings().get(state.rig_binding)?.offscreen {
         EntityOffscreenUpdate::Hold => None,
@@ -88,6 +98,7 @@ impl Ledger<'_> {
     /// returns to view can still pose that tick without running its scripts and effects again.
     pub(super) fn commit_effects(&mut self, job: &mut TickJob<'_>, mut evaluated: EvaluatedState) {
         let state = &mut *job.state;
+        state.clips.ran_culled = true;
         clip_events::commit(
             &mut state.clips,
             (job.lifetime, state.pack, state.rig_binding),
@@ -96,6 +107,8 @@ impl Ledger<'_> {
             &mut self.clip_effects,
         );
         replay::Replay::commit(state, &mut evaluated, &job.context, self.tick, false, true);
+        // Scripts that ran on no longer match the held frame.
+        state.render_frame = None;
         if state.reset_pending {
             state.reset_pending = false;
             state.reset_generation = self.take_reset_generation();

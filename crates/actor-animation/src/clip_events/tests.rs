@@ -5,11 +5,18 @@ use assets::{
     EntityOffscreenUpdate, MolangFunction, MolangOp,
 };
 
+/// A camera near the rig that faces away from it.
 const HIDDEN: ActorAnimationView = ActorAnimationView {
     planes: [[0.0, 0.0, 0.0, -1.0]; 6],
-    camera: [1000.0; 3],
-    player_distance: 0.0,
-    entity_radius: 0.0,
+    camera: [10.0; 3],
+    player_distance: 100.0,
+    entity_radius: 100.0,
+};
+
+const OUT_OF_RANGE: ActorAnimationView = ActorAnimationView {
+    player_distance: 1.0,
+    entity_radius: 1.0,
+    ..HIDDEN
 };
 
 /// A rig whose only animation runs a counting script at `script` and schedules an effect at
@@ -252,11 +259,13 @@ fn effects_name_their_entity_and_animation() {
 }
 
 #[test]
-fn only_rigs_that_update_offscreen_play_effects_out_of_view() {
-    for (offscreen, expected) in [
-        (EntityOffscreenUpdate::Hold, [0, 0, 0, 0]),
-        (EntityOffscreenUpdate::Effects, [0, 0, 1, 0]),
-        (EntityOffscreenUpdate::BonesAndEffects, [0, 0, 1, 0]),
+fn only_rigs_in_range_that_update_offscreen_play_effects_out_of_view() {
+    for (offscreen, away, expected) in [
+        (EntityOffscreenUpdate::Hold, HIDDEN, [0, 0, 0, 0]),
+        (EntityOffscreenUpdate::Effects, HIDDEN, [0, 0, 1, 0]),
+        (EntityOffscreenUpdate::BonesAndEffects, HIDDEN, [0, 0, 1, 0]),
+        (EntityOffscreenUpdate::Effects, OUT_OF_RANGE, [0; 4]),
+        (EntityOffscreenUpdate::BonesAndEffects, OUT_OF_RANGE, [0; 4]),
     ] {
         let mut scene = Scene::new(
             EntityAnimationLoop::HoldOnLastFrame,
@@ -264,13 +273,44 @@ fn only_rigs_that_update_offscreen_play_effects_out_of_view() {
             [0.0, 0.0, 0.12],
             offscreen,
         );
-        let views = [None, Some(&HIDDEN), Some(&HIDDEN), None];
+        let views = [None, Some(&away), Some(&away), None];
         assert_eq!(
             views.map(|view| scene.tick(view)),
             expected,
-            "{offscreen:?}"
+            "{offscreen:?}, radius {}",
+            away.entity_radius
         );
         assert_eq!(scene.scripts_run(), 1.0);
+    }
+}
+
+/// Effects missed beyond the range must not all play at once when the rig is back in range, even
+/// if its first tick there finds no budget or is replayed on returning to view.
+#[test]
+fn a_rig_back_in_range_catches_up_on_scripts_alone() {
+    for offscreen in [
+        EntityOffscreenUpdate::Effects,
+        EntityOffscreenUpdate::BonesAndEffects,
+    ] {
+        for starved in [false, true] {
+            let mut scene = Scene::new(
+                EntityAnimationLoop::HoldOnLastFrame,
+                1.0,
+                [0.0, 0.12, 0.12],
+                offscreen,
+            );
+            let away = [None, Some(&HIDDEN), Some(&OUT_OF_RANGE)];
+            assert_eq!(away.map(|view| scene.tick(view)), [0; 3]);
+            assert_eq!(scene.scripts_run(), 0.0);
+            if starved {
+                scene.store.schedule.world_budget = 0;
+            }
+            let first = scene.tick(Some(&HIDDEN));
+            scene.store.schedule.world_budget = MAX_MOLANG_OPS_PER_WORLD_TICK;
+            let back = [Some(&HIDDEN), None].map(|view| scene.tick(view));
+            assert_eq!((first, back), (0, [0; 2]), "{offscreen:?}, {starved}");
+            assert_eq!(scene.scripts_run(), 1.0);
+        }
     }
 }
 

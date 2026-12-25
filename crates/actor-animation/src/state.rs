@@ -223,8 +223,6 @@ pub(super) struct EvaluatedState {
     pub(super) clip_effects: Vec<clip_events::ClipSpan>,
     pub(super) variables: MolangVariables,
     pub(super) render_frame: Option<render_frame::FrameState>,
-    /// Repeats a tick that already committed its scripts and effects.
-    pub(super) replays: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
