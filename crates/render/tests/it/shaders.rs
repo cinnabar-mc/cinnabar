@@ -10,6 +10,11 @@ use crate::ui_shader;
 
 /// Resolve the vanilla shader for standalone validation.
 fn standalone(source: &str) -> String {
+    standalone_with(source, &[])
+}
+
+/// Resolves the vanilla shader with pipeline `definitions` enabled.
+fn standalone_with(source: &str, definitions: &[&str]) -> String {
     let shader = shader_safety::from_actor_wesl(
         source,
         "standalone.wesl",
@@ -19,7 +24,7 @@ fn standalone(source: &str) -> String {
     let bevy::shader::Source::Wesl(source) = shader.source else {
         panic!("checked constructor must produce WESL");
     };
-    shader_source::standalone(&source, &[])
+    shader_source::standalone(&source, definitions)
 }
 
 /// Checks emitted sampling and gradient order for divergent fragments.
@@ -88,11 +93,17 @@ fn assert_explicit_fragment_samples(source: &str, entry_name: &str) {
 
 #[test]
 fn divergent_fragments_keep_explicit_gradients_before_rejection() {
-    for (raw, entry_name) in [
-        (include_str!("../../src/actor.wesl"), "actor_colour"),
-        (include_str!("../../src/hand_rig.wesl"), "hand_fragment"),
+    let actor = include_str!("../../src/actor.wesl");
+    for (raw, entry_name, definitions) in [
+        (actor, "actor_colour", &[][..]),
+        (actor, "actor_colour", &["ALPHA_TO_COVERAGE"][..]),
+        (
+            include_str!("../../src/hand_rig.wesl"),
+            "hand_fragment",
+            &[][..],
+        ),
     ] {
-        assert_explicit_fragment_samples(&standalone(raw), entry_name);
+        assert_explicit_fragment_samples(&standalone_with(raw, definitions), entry_name);
     }
     let shader = shader_safety::from_block_entity_wesl(
         include_str!("../../src/block_entity/block_entity.wesl"),
