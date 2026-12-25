@@ -4,11 +4,12 @@ use super::drop_swing::DropSwing;
 use crate::ui_runtime::input_owner::InputOwner;
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::input::gamepad::Gamepad;
-use bevy::prelude::{KeyCode, Local, Query, Res, ResMut, Single, With};
+use bevy::prelude::{KeyCode, Local, MessageReader, Query, Res, ResMut, Single, With};
 use bevy::window::PrimaryWindow;
 use bevy::{
     input::{
         ButtonState,
+        keyboard::KeyboardInput,
         mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
     },
     prelude::{ButtonInput, MouseButton, Time},
@@ -17,8 +18,9 @@ use bevy::{
 };
 use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
-use client_shell::menu::settings_options::control_bindings::binding_keyboard_key;
-use client_shell::menu::settings_options::control_bindings::{binding_gamepad, binding_pressed};
+use client_shell::menu::settings_options::control_bindings::{
+    binding_gamepad, binding_key, binding_keyboard_key, binding_mouse, binding_pressed,
+};
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::interaction::dispatch_inventory_key;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
@@ -84,6 +86,7 @@ pub(crate) fn drive_world_inventory_keys(
     gamepads: Query<&Gamepad>,
     window: Single<&Window, With<PrimaryWindow>>,
     keys: Res<ButtonInput<KeyCode>>,
+    keyboard: Option<MessageReader<KeyboardInput>>,
     mouse: Res<ButtonInput<MouseButton>>,
     menu: Option<Res<client_shell::menu::MenuRuntime>>,
     presentation: Option<Res<UiPresentationResource>>,
@@ -94,10 +97,21 @@ pub(crate) fn drive_world_inventory_keys(
     book: HeldBookUse,
     mut movement: Option<ResMut<client_interaction::movement::MovementTicker>>,
 ) {
+    // A screen resets held keys, so an OS repeat can look like a new button edge.
+    let mut swap_key = false;
+    if let Some(mut keyboard) = keyboard {
+        for event in keyboard.read() {
+            swap_key |= event.state == ButtonState::Pressed
+                && !event.repeat
+                && keys.just_pressed(event.key_code)
+                && binding_key(menu.as_deref(), BindingId::SwapOffhand, event.key_code);
+        }
+    }
     if emote_input.is_some_and(|consumed| consumed.0) {
         return;
     }
-    let swap = binding_pressed(menu.as_deref(), BindingId::SwapOffhand, &keys, &mouse)
+    let swap = swap_key
+        || binding_mouse(menu.as_deref(), BindingId::SwapOffhand, &mouse)
         || binding_gamepad(menu.as_deref(), BindingId::SwapOffhand, &gamepads);
     let drop = binding_pressed(menu.as_deref(), BindingId::Drop, &keys, &mouse)
         || binding_gamepad(menu.as_deref(), BindingId::Drop, &gamepads);

@@ -190,6 +190,19 @@ impl SettingsOptions {
 
     /// Reads the persisted device binding, falling back to the gameplay router's defaults.
     pub fn key_control(&self, index: usize) -> Option<PhysicalControl> {
+        let control = self.row_control(index)?;
+        let gamepad = index >= GAMEPAD_OFFSET;
+        // Imported layouts can bypass remapping. Never drop an item on a swap press.
+        if BindingId::Drop.row(gamepad) == Some(index)
+            && self.row_control(BindingId::SwapOffhand.row(gamepad)?) == Some(control)
+        {
+            return None;
+        }
+        Some(control)
+    }
+
+    /// Resolves one row before checking for a shared Drop and Swap control.
+    fn row_control(&self, index: usize) -> Option<PhysicalControl> {
         let (name, action, fallback) = self.binding(index)?;
         if self.keys.get(name) == Some(&UNBOUND_CONTROL) {
             return None;
@@ -198,7 +211,7 @@ impl SettingsOptions {
             return None;
         }
         // Layouts saved before a yielding row existed can hold its default on another action.
-        if row_yields(name)
+        if row_id(name).is_some_and(|id| id.definition().yields_control())
             && !self.keys.contains_key(name)
             && fallback.is_some_and(|default| self.saved_rows_on(default).next().is_some())
         {
@@ -265,11 +278,15 @@ impl SettingsOptions {
         let Some(code) = encode_control(self.swap_gamepad_control(control)) else {
             return false;
         };
+        let gamepad = index >= GAMEPAD_OFFSET;
+        let assigning_swap = BindingId::SwapOffhand.row(gamepad) == Some(index);
         let taken: Vec<_> = BINDINGS
             .iter()
-            .filter(|definition| definition.yields_control())
-            .filter_map(|definition| definition.id.row(index >= GAMEPAD_OFFSET))
-            .filter(|row| *row != index && self.key_control(*row) == Some(control))
+            .filter(|definition| {
+                definition.yields_control() || assigning_swap && definition.id == BindingId::Drop
+            })
+            .filter_map(|definition| definition.id.row(gamepad))
+            .filter(|row| *row != index && self.row_control(*row) == Some(control))
             .filter_map(|row| Some(self.binding(row)?.0))
             .collect();
         let active_defaults = self.active_late_defaults();
@@ -332,10 +349,9 @@ impl SettingsOptions {
             *control = Self::default().key_control(index);
         }
         let previous = self.keys.remove(name);
-        let displaced = match fallback {
-            Some(default) if row_yields(name) => self.unassign_saved_rows_on(default),
-            _ => Vec::new(),
-        };
+        let displaced = fallback
+            .map(|default| self.unassign_saved_rows_on(name, default))
+            .unwrap_or_default();
         let inserted_defaults = self.preserve_late_defaults(active_defaults);
         if self.controls().is_err() {
             for name in inserted_defaults.into_iter().flatten() {
@@ -350,11 +366,21 @@ impl SettingsOptions {
         true
     }
 
-    /// Unassigns the saved rows holding `control`, as vanilla's row reset does for its restored
-    /// key, and returns their previous entries.
-    fn unassign_saved_rows_on(&mut self, control: PhysicalControl) -> Vec<(String, u16)> {
+    /// Returns the displaced entries so a refused reset can restore them.
+    fn unassign_saved_rows_on(
+        &mut self,
+        name: &str,
+        control: PhysicalControl,
+    ) -> Vec<(String, u16)> {
+        let reset = row_id(name);
+        let take_all = reset.is_some_and(|id| id.definition().yields_control());
         let displaced: Vec<_> = self
             .saved_rows_on(control)
+            .filter(|(other, _)| {
+                take_all
+                    || reset == Some(BindingId::Drop)
+                        && row_id(other) == Some(BindingId::SwapOffhand)
+            })
             .map(|(name, code)| (name.clone(), code))
             .collect();
         for (name, _) in &displaced {
@@ -447,10 +473,9 @@ fn default_controls(index: usize, action: Option<Action>) -> impl Iterator<Item 
         .map(|binding| binding.chord.control)
 }
 
-/// Whether the row saved as `name` gives up its control to another row that takes it.
-fn row_yields(name: &str) -> bool {
+/// Returns the common binding ID for either device's saved name.
+fn row_id(name: &str) -> Option<BindingId> {
     BindingId::from_name(name.strip_prefix(GAMEPAD_KEY_PREFIX).unwrap_or(name))
-        .is_some_and(|id| id.definition().yields_control())
 }
 
 /// Persisted names of the gamepad rows, [`GAMEPAD_KEY_PREFIX`] before each row's name, in row order.
@@ -722,6 +747,50 @@ mod tests {
             assert_eq!(loaded.key_control(inventory), None);
             assert!(loaded.stored_bindings_valid());
         }
+    }
+
+    #[test]
+    fn swap_displaces_drop_until_drop_takes_its_control_back() {
+        for gamepad in [false, true] {
+            let swap = BindingId::SwapOffhand.row(gamepad).unwrap();
+            let drop = BindingId::Drop.row(gamepad).unwrap();
+            let other = BindingId::Drop.row(!gamepad).unwrap();
+            let mut settings = SettingsOptions::default();
+            let control = settings.key_control(drop).unwrap();
+            let untouched = settings.key_control(other);
+            assert!(settings.remap(swap, control));
+            let mut loaded =
+                SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+            assert_eq!(loaded.key_control(swap), Some(control));
+            assert_eq!(loaded.key_control(drop), None);
+            assert_eq!(loaded.key_control(other), untouched);
+            assert!(loaded.reset_key(swap));
+            assert_eq!(loaded.key_control(drop), None);
+            assert!(loaded.remap(swap, control));
+            assert!(loaded.reset_key(drop));
+            assert_eq!(loaded.key_control(drop), Some(control));
+            assert_eq!(loaded.key_control(swap), None);
+        }
+    }
+
+    #[test]
+    fn saved_duplicate_drop_and_swap_bindings_only_swap() {
+        let mut settings = SettingsOptions::default();
+        let mouse = PhysicalControl::MouseButton(5);
+        for id in [BindingId::Drop, BindingId::SwapOffhand] {
+            settings
+                .keys
+                .insert(id.name().into(), encode_control(mouse).unwrap());
+        }
+        let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(
+            loaded.named_key_control(BindingId::SwapOffhand),
+            Some(mouse)
+        );
+        assert_eq!(loaded.named_key_control(BindingId::Drop), None);
+        assert!(loaded.remap(BindingId::Drop.row(false).unwrap(), mouse));
+        assert_eq!(loaded.named_key_control(BindingId::Drop), Some(mouse));
+        assert_eq!(loaded.named_key_control(BindingId::SwapOffhand), None);
     }
 
     /// Resetting another action leaves a Menu Cancel the player already gave up unassigned.
