@@ -454,6 +454,7 @@ Vehicles:
 - Boats: rendered BDS acceptance covers straight and turning rows only. Whether vanilla sends the
   paddling input flags from the keyboard, and how it handles server motion of a predicted boat, are
   unverified. Open: horse prediction and boat-to-boat collision.
+- Vehicle corrections ease the drawn boat, mounted eye and picks, not the heading. Unverified on the retail client.
 - Boat hulls' depth-only water box, incomplete: vanilla drops it while the block above the boat is
   liquid. A shader pack that draws water still shows it in the hull. Authored hulls get no box,
   unverified against vanilla. Depth-tested mod highlights leave out the parts of the hull and riders
