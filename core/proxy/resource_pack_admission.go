@@ -21,7 +21,6 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
-	"github.com/sandertv/gophertunnel/minecraft/service"
 	"golang.org/x/oauth2"
 )
 
@@ -720,18 +719,12 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 		return nil, err
 	}
 	packAdmission.observeOffer(upstream)
-	// The login that connected decides: a keyless retry that transfers restores the
-	// account on the remote hop, which the outer token source no longer reflects.
-	var managedChatTokens service.TokenSource
-	if connections.account != nil && (tokenSource != nil || target.accountDialed) {
-		managedChatTokens = connections.account
-	}
 	result = &preparedConnection{
 		upstream:      upstream,
 		releaseTarget: target.close,
 		packAdmission: packAdmission,
 		packStack:     packStack,
-		managedChat:   captureManagedChat(upstream, managedChatTokens, connections.httpClient, connections.logger),
+		managedChat:   captureManagedChat(upstream, target.loginTokens, connections.httpClient, connections.logger),
 	}
 	return result, nil
 }

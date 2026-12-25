@@ -31,6 +31,7 @@ const managedChatUserAgent = "libhttpclient/1.0.0.0"
 
 const (
 	maxManagedChatResponseBytes = 64 << 10
+	maxPendingManagedChat       = 32
 	managedChatSignTimeout      = 10 * time.Second
 )
 
@@ -70,11 +71,8 @@ func (s *managedChatSigner) SignManagedChat(ctx context.Context, roomID, message
 	ctx, cancel := context.WithTimeout(ctx, managedChatSignTimeout)
 	defer cancel()
 
-	body, err := json.Marshal(managedChatSignRequest{
-		RoomID:    roomID,
-		MessageID: uuid.NewString(),
-		Message:   message,
-	})
+	request := managedChatSignRequest{RoomID: roomID, MessageID: uuid.NewString(), Message: message}
+	body, err := json.Marshal(request)
 	if err != nil {
 		return protocol.SignedChat{}, fmt.Errorf("managed chat: encode sign request: %w", err)
 	}
@@ -123,20 +121,22 @@ func (s *managedChatSigner) SignManagedChat(ctx context.Context, roomID, message
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return protocol.SignedChat{}, fmt.Errorf("managed chat: decode sign response: %w", err)
 	}
-	if decoded.Result == nil || !decoded.Result.valid() {
-		return protocol.SignedChat{}, errors.New("managed chat: invalid sign response")
+	if decoded.Result == nil || decoded.Result.RoomID != request.RoomID || decoded.Result.MessageID != request.MessageID {
+		return protocol.SignedChat{}, errors.New("managed chat: sign response does not match request")
 	}
-	return decoded.Result.protocol(), nil
+	signed := decoded.Result.protocol()
+	if !validSignedChat(signed) {
+		return protocol.SignedChat{}, errors.New("managed chat: incomplete signature")
+	}
+	return signed, nil
 }
 
-// contextTokenInvalidator is implemented by sources that can end a rejected
-// token's eviction as soon as the signing context does.
+// contextTokenInvalidator allows the caller to stop waiting for disk persistence.
 type contextTokenInvalidator interface {
 	InvalidateServiceTokenContext(context.Context, *service.Token)
 }
 
-// invalidateServiceToken evicts a token the service refused, preferring the
-// context-aware path so signing teardown never waits on account bookkeeping.
+// invalidateServiceToken prefers a source that respects the signing deadline.
 func (s *managedChatSigner) invalidateServiceToken(ctx context.Context, token *service.Token) {
 	if invalidator, ok := s.src.(contextTokenInvalidator); ok {
 		invalidator.InvalidateServiceTokenContext(ctx, token)
@@ -166,11 +166,6 @@ type managedChatSignResult struct {
 	Signature    string `json:"signature"`
 	KeyID        string `json:"kid"`
 	AuthorName   string `json:"authorName"`
-}
-
-func (r managedChatSignResult) valid() bool {
-	return r.KeyID != "" && r.XUID != "" && r.RoomID != "" && r.MessageID != "" &&
-		r.ScanText != "" && r.RedactedText != "" && r.Signature != "" && r.AuthorName != ""
 }
 
 func (r managedChatSignResult) protocol() protocol.SignedChat {
@@ -242,32 +237,26 @@ func warnManagedChatUnavailable(logger *slog.Logger, reason string) {
 	logger.Warn("managed chat unavailable; outbound chat will use legacy text", "reason", reason)
 }
 
-type managedChatRequest struct {
-	text packet.Text
+type managedChatEntry struct {
+	text   packet.Text
+	signed *protocol.SignedChat
 }
 
-type managedChatOutcome struct {
-	signed   *protocol.SignedChat
-	fallback *packet.Text
-}
-
-// managedChatQueue signs outbound chat asynchronously in FIFO order. Enqueue
-// never blocks the relay pump, and the pump writes completed outcomes between
-// forwarded batches, so signing latency cannot hold up movement packets or
-// split an inbound batch.
+// A single worker signs the FIFO's next entry. Only the pump writes to the relay.
 type managedChatQueue struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	cfg    *managedChatConfig
 	logger *slog.Logger
 
-	mu       sync.Mutex
-	closed   bool
-	requests []managedChatRequest
-	outcomes []managedChatOutcome
-	wake     chan struct{}
-	ready    chan struct{}
-	done     chan struct{}
+	mu         sync.Mutex
+	closed     bool
+	pending    []managedChatEntry
+	completed  int                // ready prefix of pending, including failed signatures
+	cancelSign context.CancelFunc // nil after overflow discards the worker's in-flight result
+	wake       chan struct{}
+	ready      chan struct{}
+	done       chan struct{}
 }
 
 func newManagedChatQueue(ctx context.Context, cfg *managedChatConfig) *managedChatQueue {
@@ -292,13 +281,13 @@ func newManagedChatQueue(ctx context.Context, cfg *managedChatConfig) *managedCh
 func (q *managedChatQueue) run() {
 	defer close(q.done)
 	for {
-		req, ok := q.nextRequest()
-		if !ok {
+		ctx, message := q.nextRequest()
+		if ctx == nil {
 			return
 		}
-		signed, err := q.cfg.signer.SignManagedChat(q.ctx, q.cfg.roomID, req.text.Message)
-		if q.ctx.Err() != nil {
-			return
+		signed, err := q.cfg.signer.SignManagedChat(ctx, q.cfg.roomID, message)
+		if ctx.Err() != nil {
+			continue
 		}
 		if err == nil && !validSignedChat(signed) {
 			err = errors.New("managed chat service returned an incomplete signature")
@@ -306,54 +295,56 @@ func (q *managedChatQueue) run() {
 		if err == nil && signed.SenderID != q.cfg.identity.XUID {
 			err = errors.New("managed chat service signed a different sender than the upstream identity")
 		}
-		var outcome managedChatOutcome
 		if err != nil {
 			q.logger.Warn("outbound chat signing failed; forwarding legacy text", "error", redact.Error(err))
-			fallback := new(packet.Text)
-			*fallback = req.text
-			outcome.fallback = fallback
+			q.publish(nil)
 		} else {
-			outcome.signed = &signed
+			q.publish(&signed)
 		}
-		q.publish(outcome)
 	}
 }
 
+// A scan that needs no redaction has empty RedactedText.
 func validSignedChat(signed protocol.SignedChat) bool {
 	return signed.KeyID != "" && signed.SenderID != "" && signed.MessageID != "" &&
-		signed.ScanText != "" && signed.RedactedText != "" && signed.AuthorName != "" && signed.Signature != ""
+		signed.ScanText != "" && signed.AuthorName != "" && signed.Signature != ""
 }
 
-func (q *managedChatQueue) nextRequest() (managedChatRequest, bool) {
+// nextRequest leaves the in-flight message in the FIFO for overload fallback.
+func (q *managedChatQueue) nextRequest() (context.Context, string) {
 	for {
 		q.mu.Lock()
-		if q.closed {
+		if q.closed || q.ctx.Err() != nil {
 			q.mu.Unlock()
-			return managedChatRequest{}, false
+			return nil, ""
 		}
-		if len(q.requests) != 0 {
-			req := q.requests[0]
-			q.requests[0] = managedChatRequest{}
-			q.requests = q.requests[1:]
+		if q.completed < len(q.pending) {
+			message := q.pending[q.completed].text.Message
+			ctx, cancel := context.WithCancel(q.ctx)
+			q.cancelSign = cancel
 			q.mu.Unlock()
-			return req, true
+			return ctx, message
 		}
 		q.mu.Unlock()
 		select {
 		case <-q.wake:
 		case <-q.ctx.Done():
-			return managedChatRequest{}, false
+			return nil, ""
 		}
 	}
 }
 
-func (q *managedChatQueue) publish(outcome managedChatOutcome) {
+// publish ignores a late signature if the pump already sent its fallback.
+func (q *managedChatQueue) publish(signed *protocol.SignedChat) {
 	q.mu.Lock()
-	if q.closed {
+	if q.closed || q.cancelSign == nil {
 		q.mu.Unlock()
 		return
 	}
-	q.outcomes = append(q.outcomes, outcome)
+	q.cancelSign()
+	q.cancelSign = nil
+	q.pending[q.completed].signed = signed
+	q.completed++
 	q.mu.Unlock()
 	select {
 	case q.ready <- struct{}{}:
@@ -361,32 +352,40 @@ func (q *managedChatQueue) publish(outcome managedChatOutcome) {
 	}
 }
 
-// enqueue accepts text for asynchronous signing. It reports false once the
-// queue is closed, leaving the caller to forward the legacy packet.
-func (q *managedChatQueue) enqueue(text *packet.Text) bool {
+// enqueue returns the whole FIFO on overflow so legacy text cannot overtake earlier chat.
+func (q *managedChatQueue) enqueue(text *packet.Text) []managedChatEntry {
 	q.mu.Lock()
+	defer q.mu.Unlock()
+	entry := managedChatEntry{text: *text}
 	if q.closed {
-		q.mu.Unlock()
-		return false
+		return []managedChatEntry{entry}
 	}
-	q.requests = append(q.requests, managedChatRequest{text: *text})
-	q.mu.Unlock()
+	if len(q.pending) >= maxPendingManagedChat {
+		if q.cancelSign != nil {
+			q.cancelSign()
+			q.cancelSign = nil
+		}
+		batch := append(q.pending, entry)
+		q.pending = nil
+		q.completed = 0
+		return batch
+	}
+	q.pending = append(q.pending, entry)
 	select {
 	case q.wake <- struct{}{}:
 	default:
 	}
-	return true
+	return nil
 }
 
-func (q *managedChatQueue) takeReady() []managedChatOutcome {
+// takeReady hands completed entries to the pump without sharing writable slots.
+func (q *managedChatQueue) takeReady() []managedChatEntry {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if len(q.outcomes) == 0 {
-		return nil
-	}
-	outcomes := q.outcomes
-	q.outcomes = nil
-	return outcomes
+	ready := q.pending[:q.completed:q.completed]
+	q.pending = q.pending[q.completed:]
+	q.completed = 0
+	return ready
 }
 
 // stop ends signing, cancelling a request still in flight and dropping queued
@@ -395,7 +394,7 @@ func (q *managedChatQueue) stop() {
 	q.mu.Lock()
 	if !q.closed {
 		q.closed = true
-		q.requests = nil
+		q.pending = q.pending[:q.completed]
 		q.mu.Unlock()
 		q.cancel()
 	} else {
@@ -407,7 +406,8 @@ func (q *managedChatQueue) stop() {
 func (q *managedChatQueue) close() {
 	q.stop()
 	q.mu.Lock()
-	q.outcomes = nil
+	q.pending = nil
+	q.completed = 0
 	q.mu.Unlock()
 }
 
@@ -437,10 +437,31 @@ func forwardPacketWithManagedChat(
 		return destination.WritePacketRaw(raw.Data)
 	}
 	for _, value := range raw.Decoded {
-		if text, ok := value.(*packet.Text); ok && text.TextType == packet.TextTypeChat && queue.enqueue(text) {
+		if text, ok := value.(*packet.Text); ok && text.TextType == packet.TextTypeChat {
+			overflow := queue.enqueue(text)
+			if err := queue.write(destination, overflow); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := destination.WritePacket(normalizeUpstreamIdentity(value, identity)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// write leaves the flush to the pump so overflow cannot split a source batch.
+func (q *managedChatQueue) write(destination packetSession, entries []managedChatEntry) error {
+	for i := range entries {
+		entry := &entries[i]
+		var value packet.Packet
+		if entry.signed != nil {
+			value = &packet.Chat{SignedChat: *entry.signed}
+		} else {
+			value = normalizeUpstreamIdentity(&entry.text, q.cfg.identity)
+		}
+		if err := destination.WritePacket(value); err != nil {
 			return err
 		}
 	}
@@ -453,16 +474,8 @@ func flushManagedChat(queue *managedChatQueue, reader *packetReader, fromDownstr
 	if len(outcomes) == 0 {
 		return nil
 	}
-	for _, outcome := range outcomes {
-		var value packet.Packet
-		if outcome.signed != nil {
-			value = &packet.Chat{SignedChat: *outcome.signed}
-		} else {
-			value = normalizeUpstreamIdentity(outcome.fallback, queue.cfg.identity)
-		}
-		if err := reader.destination.WritePacket(value); err != nil {
-			return attributeRelayError(err, fromDownstream)
-		}
+	if err := queue.write(reader.destination, outcomes); err != nil {
+		return attributeRelayError(err, fromDownstream)
 	}
 	return reader.Flush()
 }

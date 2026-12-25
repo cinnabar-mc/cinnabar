@@ -12,6 +12,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"github.com/sandertv/gophertunnel/minecraft/service"
 	"golang.org/x/oauth2"
 )
 
@@ -124,7 +125,7 @@ func localHopDialer(target *resolvedUpstreamTarget, address string, dialer minec
 	if (target.keylessFallback || target.hostOffline || target.lanFallback) && !strings.EqualFold(address, target.address) && dialer.TokenSource == nil && account != nil {
 		dialer.TokenSource = account
 		dialer.IdentityData = login.IdentityData{}
-		target.accountDialed = true
 	}
+	target.loginTokens, _ = dialer.TokenSource.(service.TokenSource)
 	return dialer
 }

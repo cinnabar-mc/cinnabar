@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -170,11 +171,12 @@ func managedChatResponse(body string) *http.Response {
 	}
 }
 
-func managedChatResult(fields map[string]string) string {
+// managedChatResult echoes the request IDs unless a test overrides them.
+func managedChatResult(request managedChatSignRequest, fields map[string]string) string {
 	result := map[string]string{
-		"roomId":       "room-id",
+		"roomId":       request.RoomID,
 		"xuid":         "2535",
-		"messageId":    "message-id",
+		"messageId":    request.MessageID,
 		"scanText":     "scan-text",
 		"redactedText": "redacted-text",
 		"signature":    "signature",
@@ -189,6 +191,17 @@ func managedChatResult(fields map[string]string) string {
 		panic(err)
 	}
 	return string(data)
+}
+
+// managedChatReply makes a successful HTTP response with the given field overrides.
+func managedChatReply(fields map[string]string) roundTripFunc {
+	return func(req *http.Request) (*http.Response, error) {
+		var request managedChatSignRequest
+		if err := json.NewDecoder(req.Body).Decode(&request); err != nil {
+			return nil, err
+		}
+		return managedChatResponse(managedChatResult(request, fields)), nil
+	}
 }
 
 func TestManagedChatSignerRequestAndResponse(t *testing.T) {
@@ -215,8 +228,13 @@ func TestManagedChatSignerRequestAndResponse(t *testing.T) {
 			contentTyp: r.Header.Get("Content-Type"),
 			body:       body,
 		}
+		var request managedChatSignRequest
+		if err := json.Unmarshal(body, &request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(managedChatResult(nil)))
+		_, _ = w.Write([]byte(managedChatResult(request, nil)))
 	}))
 	defer server.Close()
 
@@ -227,18 +245,6 @@ func TestManagedChatSignerRequestAndResponse(t *testing.T) {
 	got, err := signer.SignManagedChat(context.Background(), "room-id", "hello world")
 	if err != nil {
 		t.Fatalf("SignManagedChat() error = %v", err)
-	}
-	want := protocol.SignedChat{
-		KeyID:        "kid",
-		SenderID:     "2535",
-		MessageID:    "message-id",
-		ScanText:     "scan-text",
-		RedactedText: "redacted-text",
-		AuthorName:   "Upstream Player",
-		Signature:    "signature",
-	}
-	if got != want {
-		t.Fatalf("SignManagedChat() = %#v, want %#v", got, want)
 	}
 	request := <-requests
 	if request.method != http.MethodPost || request.path != "/api/v1.0/chat/sign" {
@@ -270,6 +276,18 @@ func TestManagedChatSignerRequestAndResponse(t *testing.T) {
 	if _, err := uuid.Parse(body.MessageID); err != nil {
 		t.Fatalf("messageId = %q, want a UUID: %v", body.MessageID, err)
 	}
+	want := protocol.SignedChat{
+		KeyID:        "kid",
+		SenderID:     "2535",
+		MessageID:    body.MessageID,
+		ScanText:     "scan-text",
+		RedactedText: "redacted-text",
+		AuthorName:   "Upstream Player",
+		Signature:    "signature",
+	}
+	if got != want {
+		t.Fatalf("SignManagedChat() = %#v, want %#v", got, want)
+	}
 	if calls, invalidated := source.state(); calls != 1 || len(invalidated) != 0 {
 		t.Fatalf("token source = %d calls, %d invalidations; want 1 call, 0 invalidations", calls, len(invalidated))
 	}
@@ -277,24 +295,21 @@ func TestManagedChatSignerRequestAndResponse(t *testing.T) {
 
 func TestManagedChatSignerRejectsInvalidRequestsAndResponses(t *testing.T) {
 	validToken := &service.Token{AuthorizationHeader: "Bearer upstream-token"}
-	baseFields := map[string]string{
-		"roomId":       "room-id",
-		"xuid":         "2535",
-		"messageId":    "message-id",
-		"scanText":     "scan-text",
-		"redactedText": "redacted-text",
-		"signature":    "signature",
-		"kid":          "kid",
-		"authorName":   "Upstream Player",
-	}
-	for _, field := range []string{"roomId", "xuid", "messageId", "scanText", "redactedText", "signature", "kid", "authorName"} {
+	for _, field := range []string{"roomId", "xuid", "messageId", "scanText", "signature", "kid", "authorName"} {
 		t.Run("empty-"+field, func(t *testing.T) {
 			source := &testManagedChatTokenSource{token: validToken}
-			signer := newManagedChatSigner(source, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-				return managedChatResponse(managedChatResult(map[string]string{field: ""})), nil
-			})})
+			signer := newManagedChatSigner(source, &http.Client{Transport: managedChatReply(map[string]string{field: ""})})
 			if _, err := signer.SignManagedChat(context.Background(), "room-id", "hello"); err == nil {
 				t.Fatalf("empty %s was accepted", field)
+			}
+		})
+	}
+	for _, field := range []string{"roomId", "messageId"} {
+		t.Run("mismatched-"+field, func(t *testing.T) {
+			source := &testManagedChatTokenSource{token: validToken}
+			signer := newManagedChatSigner(source, &http.Client{Transport: managedChatReply(map[string]string{field: uuid.NewString()})})
+			if _, err := signer.SignManagedChat(context.Background(), "room-id", "hello"); err == nil {
+				t.Fatalf("accepted a signature for a different %s", field)
 			}
 		})
 	}
@@ -416,7 +431,7 @@ func TestManagedChatSignerRejectsInvalidRequestsAndResponses(t *testing.T) {
 		requests := 0
 		signer := newManagedChatSigner(source, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			requests++
-			return managedChatResponse(managedChatResult(nil)), nil
+			return nil, errors.New("unexpected HTTP request")
 		})})
 		if _, err := signer.SignManagedChat(context.Background(), "room-id", "hello"); err == nil || !strings.Contains(err.Error(), "token unavailable") {
 			t.Fatalf("SignManagedChat() error = %v", err)
@@ -430,7 +445,7 @@ func TestManagedChatSignerRejectsInvalidRequestsAndResponses(t *testing.T) {
 		requests := 0
 		signer := newManagedChatSigner(source, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			requests++
-			return managedChatResponse(managedChatResult(nil)), nil
+			return nil, errors.New("unexpected HTTP request")
 		})})
 		if _, err := signer.SignManagedChat(context.Background(), "room-id", "hello"); err == nil {
 			t.Fatal("nil service token was accepted")
@@ -477,19 +492,30 @@ func TestManagedChatSignerRejectsInvalidRequestsAndResponses(t *testing.T) {
 			t.Fatal("nil signer was accepted")
 		}
 	})
-	t.Run("valid-response-baseline", func(t *testing.T) {
-		source := &testManagedChatTokenSource{token: validToken}
-		signer := newManagedChatSigner(source, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-			return managedChatResponse(managedChatResult(baseFields)), nil
-		})})
-		got, err := signer.SignManagedChat(context.Background(), "room-id", "hello")
-		if err != nil {
-			t.Fatalf("baseline response failed: %v", err)
-		}
-		if got.MessageID != "message-id" || got.ScanText != "scan-text" || got.RedactedText != "redacted-text" || got.Signature != "signature" || got.KeyID != "kid" || got.SenderID != "2535" {
-			t.Fatalf("baseline SignedChat = %#v", got)
-		}
+}
+
+func TestRelayManagedChatAcceptsEmptyRedaction(t *testing.T) {
+	source := &testManagedChatTokenSource{token: &service.Token{AuthorizationHeader: "Bearer token"}}
+	signer := newManagedChatSigner(source, &http.Client{Transport: managedChatReply(map[string]string{"redactedText": ""})})
+	down, up := newFakeDownstream(nil), newFakeUpstream(nil)
+	t.Cleanup(func() { _ = down.Close(); _ = up.Close() })
+	up.identity = testManagedChatIdentity
+	down.useBatchReads = true
+	down.batchReads <- batchResult{packets: []packet.Packet{&packet.Text{TextType: packet.TextTypeChat, Message: "hello"}}}
+	done := runManagedChatPump(t, down, up, testManagedChatConfig(signer, up.identity))
+	testwait.Eventually(t, testwait.DefaultTimeout, "unredacted chat forwarded", func() bool {
+		return len(up.flushedBatches()) > 0
 	})
+	if err := endManagedChatPump(t, down, done); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	got := up.written()
+	if len(got) != 1 {
+		t.Fatalf("forwarded %d packets, want one signed chat", len(got))
+	}
+	if chat, ok := got[0].(*packet.Chat); !ok || chat.SignedChat.RedactedText != "" || chat.SignedChat.Signature != "signature" {
+		t.Fatalf("unredacted chat = %#v, want a signed packet with no redaction", got[0])
+	}
 }
 
 func TestCaptureManagedChat(t *testing.T) {
@@ -615,6 +641,13 @@ func TestPreparedConnectCapturesManagedChatOnlyForAuthenticatedUpstream(t *testi
 			connections := newPreparedConnections("unused.invalid:19132", account, logger)
 			defer connections.shutdown()
 			connections.httpClient = &http.Client{}
+			loginAccount := account
+			if tt.wantCanSign {
+				_ = account.Close()
+				loginAccount = authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "renewed"}), nil)
+				defer loginAccount.Close()
+				connections.currentAccount = func() *authcache.Account { return loginAccount }
+			}
 			connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
 				return &resolvedUpstreamTarget{
 					address:         "upstream.invalid:19132",
@@ -626,7 +659,8 @@ func TestPreparedConnectCapturesManagedChatOnlyForAuthenticatedUpstream(t *testi
 				return nil, nil
 			}
 			dials := 0
-			connections.dialTarget = func(_ context.Context, _ *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
+			connections.dialTarget = func(_ context.Context, target *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
+				dialer = localHopDialer(target, target.address, dialer, accountTokenSource(connections.joinAccount()))
 				dials++
 				if dials == 1 && (dialer.TokenSource != nil) != tt.wantInitialToken {
 					t.Errorf("first dial token source present = %t, want %t", dialer.TokenSource != nil, tt.wantInitialToken)
@@ -642,6 +676,10 @@ func TestPreparedConnectCapturesManagedChatOnlyForAuthenticatedUpstream(t *testi
 				if tt.keylessFallback && dials == 1 {
 					return nil, &localBDSLoginError{err: &minecraft.DisconnectPacketError{Reason: packet.DisconnectReasonHostWithoutKeys}}
 				}
+				if tt.wantCanSign && dialer.TokenSource != loginAccount {
+					t.Fatal("login did not use the renewed account")
+				}
+				connections.currentAccount = func() *authcache.Account { return nil }
 				up := newFakeUpstream(nil)
 				t.Cleanup(func() { _ = up.Close() })
 				up.data = minecraft.GameData{ManagedChatEnabled: tt.managed, LevelID: "room-id"}
@@ -667,6 +705,9 @@ func TestPreparedConnectCapturesManagedChatOnlyForAuthenticatedUpstream(t *testi
 			}
 			if prepared.managedChat.canSign() != tt.wantCanSign {
 				t.Fatalf("prepared Managed Chat canSign = %t, want %t (config %#v)", prepared.managedChat.canSign(), tt.wantCanSign, prepared.managedChat)
+			}
+			if tt.wantCanSign && prepared.managedChat.signer.(*managedChatSigner).src != loginAccount {
+				t.Fatal("chat signer lost the account that authenticated the join")
 			}
 			if tt.wantReason == "" {
 				if logs.Len() != 0 {
@@ -695,6 +736,8 @@ func TestPreparedConnectSignsManagedChatAfterKeylessRetryTransfer(t *testing.T) 
 	connections.captureResourcePackStack = func(upstreamSession, func(*resource.Pack) bool) (*selectedResourcePackStack, error) {
 		return nil, nil
 	}
+	renewed := authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "renewed"}), nil)
+	defer renewed.Close()
 	attempts := 0
 	connections.dialTarget = func(ctx context.Context, target *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
 		attempts++
@@ -702,16 +745,18 @@ func TestPreparedConnectSignsManagedChatAfterKeylessRetryTransfer(t *testing.T) 
 			return nil, &localBDSLoginError{err: &minecraft.DisconnectPacketError{Reason: packet.DisconnectReasonHostWithoutKeys}}
 		}
 		return dialFollowingTransfers(ctx, target.address, logger, func(_ context.Context, address string) (upstreamSession, error) {
-			attempt := localHopDialer(target, address, dialer, accountTokenSource(connections.account))
+			attempt := localHopDialer(target, address, dialer, accountTokenSource(connections.joinAccount()))
 			if address == target.address {
 				if attempt.TokenSource != nil {
 					t.Error("the local retry retained the account token source")
 				}
+				connections.currentAccount = func() *authcache.Account { return renewed }
 				return nil, &minecraft.TransferError{Address: "remote.example", Port: 19132}
 			}
-			if attempt.TokenSource != account {
+			if attempt.TokenSource != renewed {
 				t.Fatal("the transferred hop did not restore the account")
 			}
+			connections.currentAccount = func() *authcache.Account { return nil }
 			up := newFakeUpstream(nil)
 			t.Cleanup(func() { _ = up.Close() })
 			up.data = minecraft.GameData{ManagedChatEnabled: true, LevelID: "room-id"}
@@ -729,6 +774,9 @@ func TestPreparedConnectSignsManagedChatAfterKeylessRetryTransfer(t *testing.T) 
 	}
 	if prepared.managedChat == nil || !prepared.managedChat.canSign() {
 		t.Fatalf("prepared Managed Chat = %#v, want a signer for the restored account", prepared.managedChat)
+	}
+	if prepared.managedChat.signer.(*managedChatSigner).src != renewed {
+		t.Fatal("chat signer lost the account that authenticated the transfer")
 	}
 }
 
@@ -1003,6 +1051,97 @@ func TestRelayManagedChatSignsQueuedChatInOrder(t *testing.T) {
 		if !bytes.Equal(before[i], encodeTestPacket(originals[i])) {
 			t.Fatalf("received chat %d was mutated", i)
 		}
+	}
+}
+
+// A ready signature stays ahead of fallback text even when the pump has yet to flush it.
+func TestManagedChatOverflowKeepsCompletedSignature(t *testing.T) {
+	up := newFakeUpstream(nil)
+	defer up.Close()
+	signer := &testManagedChatSigner{sign: func(ctx context.Context, _ string, message string) (protocol.SignedChat, error) {
+		if message != "first" {
+			<-ctx.Done()
+			return protocol.SignedChat{}, ctx.Err()
+		}
+		return testSignedChat(message, testManagedChatIdentity.XUID), nil
+	}}
+	queue := newManagedChatQueue(t.Context(), testManagedChatConfig(signer, testManagedChatIdentity))
+	defer queue.close()
+	queue.enqueue(&packet.Text{TextType: packet.TextTypeChat, Message: "first"})
+	select {
+	case <-queue.ready:
+	case <-time.After(testwait.DefaultTimeout):
+		t.Fatal("first signature never completed")
+	}
+	for i := range maxPendingManagedChat {
+		text := &packet.Text{TextType: packet.TextTypeChat, Message: strconv.Itoa(i)}
+		if err := queue.write(up, queue.enqueue(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := up.written()
+	if len(got) != maxPendingManagedChat+1 {
+		t.Fatalf("overflow delivered %d packets", len(got))
+	}
+	if chat, ok := got[0].(*packet.Chat); !ok || chat.SignedChat != testSignedChat("first", testManagedChatIdentity.XUID) {
+		t.Fatalf("overflow lost the ready signature: %#v", got[0])
+	}
+}
+
+// A stalled signer cannot hold up movement or let a later fallback overtake its backlog.
+func TestRelayManagedChatOverloadPreservesOrder(t *testing.T) {
+	down, up := newFakeDownstream(nil), newFakeUpstream(nil)
+	t.Cleanup(func() { _ = down.Close(); _ = up.Close() })
+	down.useBatchReads = true
+	up.identity = testManagedChatIdentity
+	started := make(chan struct{})
+	signer := &testManagedChatSigner{sign: func(ctx context.Context, _ string, message string) (protocol.SignedChat, error) {
+		if message == "0" {
+			close(started)
+			<-ctx.Done()
+		}
+		return testSignedChat(message, up.identity.XUID), nil
+	}}
+	done := runManagedChatPump(t, down, up, testManagedChatConfig(signer, up.identity))
+	chat := func(i int) *packet.Text {
+		return &packet.Text{TextType: packet.TextTypeChat, Message: strconv.Itoa(i), SourceName: "local", XUID: "9999"}
+	}
+	down.batchReads <- batchResult{packets: []packet.Packet{chat(0)}}
+	select {
+	case <-started:
+	case <-time.After(testwait.DefaultTimeout):
+		t.Fatal("signer did not start")
+	}
+	var batch []packet.Packet
+	for i := 1; i <= maxPendingManagedChat; i++ {
+		batch = append(batch, chat(i))
+	}
+	move := &packet.MovePlayer{EntityRuntimeID: 42}
+	down.batchReads <- batchResult{packets: append(batch, move)}
+	testwait.Eventually(t, testwait.DefaultTimeout, "movement forwarded during overload", func() bool {
+		return len(up.flushedBatches()) != 0
+	})
+	got := up.flushedBatches()
+	if len(got) != 1 || len(got[0]) != maxPendingManagedChat+2 || got[0][len(got[0])-1] != move {
+		t.Fatalf("expected the backlog and movement together, got %d packets in %d batches", len(up.written()), len(got))
+	}
+	for i, value := range got[0][:maxPendingManagedChat+1] {
+		text, ok := value.(*packet.Text)
+		if !ok || text.Message != strconv.Itoa(i) || text.SourceName != up.identity.DisplayName || text.XUID != up.identity.XUID {
+			t.Fatalf("fallback %d = %#v, want normalized text in FIFO order", i, value)
+		}
+	}
+	down.batchReads <- batchResult{packets: []packet.Packet{chat(maxPendingManagedChat + 1)}}
+	testwait.Eventually(t, testwait.DefaultTimeout, "signing resumed", func() bool {
+		return managedChatPackets(up.flushedBatches()) > 0
+	})
+	if err := endManagedChatPump(t, down, done); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	written := up.written()
+	last, ok := written[len(written)-1].(*packet.Chat)
+	if !ok || last.SignedChat != testSignedChat(strconv.Itoa(maxPendingManagedChat+1), up.identity.XUID) || len(written) != maxPendingManagedChat+3 {
+		t.Fatal("the cancelled signature was delivered or signing did not resume")
 	}
 }
 

@@ -4,4 +4,6 @@ The core relays each inbound Bedrock network batch as one outbound batch, as Lun
 
 The Rust client forms those batches as vanilla does: everything a frame queues leaves as one batch when the frame's update ends (`NetworkHandle::flush_frame`), written by a task that never waits on inbound decoding.
 
-Outbound Managed Chat is the exception on the relayed path: when the upstream enables Managed Chat and the join used the signed-in account, the downstream-to-upstream pump decodes authored chat `Text` and signs it as the upstream account off the pump, so signing latency never delays movement or splits an inbound batch. Ready signature and fallback outcomes are written together and flushed as one outbound batch, separate from the forwarded source batch. When the source ends, a signature still in flight is cancelled and only outcomes that had already reached the pump are flushed.
+On managed sessions a worker signs outbound chat with the account used by the final login hop. The pump normally flushes completed signatures and legacy text fallbacks together between source batches. When the source ends, it cancels pending work and flushes only completed entries.
+
+If the signing queue fills, the pump writes its contents and the triggering message in order within the current source batch. It keeps completed signatures, cancels the in-flight request and sends unsigned entries as legacy text with the upstream identity. Movement never waits for the Chat Service.

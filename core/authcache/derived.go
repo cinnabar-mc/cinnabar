@@ -504,9 +504,7 @@ func (s *Account) InvalidateServiceToken(rejected *service.Token) {
 	s.InvalidateServiceTokenContext(ctx, rejected)
 }
 
-// InvalidateServiceTokenContext drops a service token a service refused and persists the
-// eviction, ending its waits when ctx does. A context that ends first leaves the token
-// cached for the next request to have refused, rather than holding the caller up.
+// InvalidateServiceTokenContext evicts the refused token in memory even if ctx ends during persistence.
 func (s *Account) InvalidateServiceTokenContext(ctx context.Context, rejected *service.Token) {
 	if rejected == nil {
 		return
@@ -515,23 +513,24 @@ func (s *Account) InvalidateServiceTokenContext(ctx context.Context, rejected *s
 		return
 	}
 	defer s.end()
-	ctx, cancel := s.operationContext(ctx)
-	defer cancel()
-	if err := s.reload(ctx); err != nil {
-		return
-	}
-	if err := s.lock(ctx); err != nil {
+	// A cancelled request must still fence the token before another caller can reuse it.
+	if err := s.lock(s.ctx); err != nil {
 		return
 	}
 	s.rejectedService = rejected
 	// The native source only ever caches s.service, so dropping both evicts the rejected token.
-	if s.service != nil && s.service.AuthorizationHeader == rejected.AuthorizationHeader {
+	if s.rejectedServiceLocked(s.service) {
 		s.service = nil
 		s.services = nil
 		s.serviceGen++
 	}
 	s.unlock()
 	s.diagnostic("invalidate", "service", "rejected")
+	ctx, cancel := s.operationContext(ctx)
+	defer cancel()
+	if err := s.reload(ctx); err != nil {
+		return
+	}
 	s.publish(ctx)
 }
 
