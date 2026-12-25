@@ -1217,9 +1217,12 @@ Graphics startup:
 - Adreno GLES skips robust buffer access to avoid a driver link assertion, and the wgpu GLES backend
   emits no shader bounds checks, so an out-of-range buffer index in vertex pulling or a shader pack
   is undefined behavior. Verify GLES startup and water and lava rendering on the device that
-  reported it. Closing the app during its first load can keep Auto on GLES until the next update,
-  and the EGL backend can panic after a failed swap or when another thread holds its context past 6
-  s.
+  reported it. The EGL backend can panic after a failed swap or when another thread holds its
+  context past 6 s.
+- Android Auto's switch to GLES after a crash while world pipelines compile behind the menu is
+  unverified on phones: a Vulkan driver crash there, then closing the app and a low-memory kill
+  during loading, neither of which should switch. Android 8 to 10 report no exit cause, so two
+  unfinished startups in a row select GLES there; verify those too.
 - Opt-in Windows OpenGL is unverified on hardware, both presentation and in-world. [Linux
   OpenGL](https://github.com/cinnabar-mc/cinnabar/issues/3345) needs window surface recovery.
 - Particle atlas tile update retries, open: low-memory desktop GPU acceptance.
