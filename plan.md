@@ -292,6 +292,12 @@ Render Resolution and `HardwareTier`-sized Video presets, incomplete:
   together with the remaining terrain publication and remesh qualification.
   - Whether the game clears a server fog stack on a dimension change or respawn is unverified; it
     lasts until the next stack or session.
+  - Powder snow fog and the removed freezing overlay lack a side-by-side comparison with the retail
+    client. Missing: the blend between media as the camera crosses a block boundary, near-plane
+    sampling, spectators in lava, and scaling water, lava and powder snow fog color by
+    `0.5 + 0.5 * block brightness`. Clouds draw through the fog, server fog is ignored in custom
+    dimensions whose camera biome has no visual profile, and shader packs always get the default
+    powder snow `fogColor`.
   - Vanilla dynamic light (default off, on in Quality and Ultra) is a lightmap-based prototype. Its
     strength/radius curve (2-8 blocks) is an incomplete approximation pending a version-matched
     behavior reference. Source color is fixed, nothing occludes or shadows it, the first-person hand
