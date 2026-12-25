@@ -521,7 +521,8 @@ func buildRegistrygen(t *testing.T) string {
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", binary, ".")
+	// A race-enabled program sleeps for a second as it exits, in every case below.
+	build := exec.Command("go", "build", "-race=false", "-o", binary, ".")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build registrygen: %v\n%s", err, output)
 	}
