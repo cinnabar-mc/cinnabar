@@ -176,7 +176,10 @@ fn a_worn_skin_plays_its_own_clip_wherever_the_player_uses_the_name() {
     }]
     .into();
     for compiled in [clip, controller, animated_controller, animated_clip] {
-        assert_eq!(poses(compiled, &[Some(ZOMBIE_ARMS)]), [posed.clone()]);
+        assert_eq!(
+            poses(compiled, &[Some(ZOMBIE_ARMS)]),
+            std::slice::from_ref(&posed)
+        );
     }
 }
 
