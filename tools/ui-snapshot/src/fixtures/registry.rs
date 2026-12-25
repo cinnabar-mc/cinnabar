@@ -412,6 +412,12 @@ pub(super) const STATES: &[State] = &[
         fixture: out_of_game::disconnect_local_world_offline,
     },
     State {
+        name: "disconnect-login-unanswered",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: out_of_game::disconnect_login_unanswered,
+    },
+    State {
         name: "connect-failed",
         size: SIZE,
         gui_scale: GUI_SCALE,
@@ -488,6 +494,12 @@ pub(super) const STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: out_of_game::play_worlds_gamepad,
+    },
+    State {
+        name: "play-worlds-lan",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: out_of_game::play_worlds_lan,
     },
     State {
         name: "play-worlds-importing",

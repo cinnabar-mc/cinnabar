@@ -96,7 +96,7 @@ mod render_bounds;
 mod render_scale;
 mod strict_webgpu;
 pub use render_scale::{
-    RenderScaleOutput, RenderScaleReserve, RenderScaleSharpen, RenderScaleSystems,
+    RenderScaleOutput, RenderScaleReserve, RenderScaleSystems, RenderScaleUpscaling,
 };
 
 mod runtime_profile_phases;
@@ -135,6 +135,8 @@ mod upload_allocation_tests;
 mod upload_staging;
 
 mod viewmodel_render;
+mod world_projection;
+pub use world_projection::ExactCameraPositionPlugin;
 
 pub use hand_rig_render::HandRigRenderPlugin;
 pub use particle_render::ParticleRenderPlugin;

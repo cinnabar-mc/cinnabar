@@ -1,6 +1,6 @@
 //! Optional pinned sound-definition carrier loading.
 //!
-//! Per the VPA-017 owner decision this carrier binds optionally: absence
+//! By owner decision this carrier binds optionally: absence
 //! selects a bounded empty-catalog fallback with a one-time startup notice,
 //! while a present-but-oversized, malformed, or stale-provenance carrier is a
 //! fatal, actionable error naming the exact path and rebuild command. It is

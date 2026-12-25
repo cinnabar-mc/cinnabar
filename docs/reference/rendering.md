@@ -46,10 +46,15 @@ space. The last ordinary hand-rig draw resolves color directly and discards its 
 without that draw resolve at the end of the main pass. No pass reconstructs MSAA color from a
 resolved image. Single sampling uses one final raw transfer into the post-processing image.
 
+A plain alpha-tested player skin draws its wholly opaque faces first, through a pipeline without
+`discard` or alpha to coverage, so tile-based GPUs reject the surfaces they hide before shading.
+Faces with any other visible texel follow through the alpha test, and faces with none are not drawn.
+
 Shadows read the original depth samples and use an overlap stencil to multiply each covered
 sample once. Hi-Z directly reduces the original depth samples to their conservative reverse-Z
 minimum. Single-sample depth is created only for a post effect that requests it.
 
 The Mac capture validates Cinnabar's Metal path, not a native macOS retail Bedrock release.
 No matching vanilla comparison or console/mobile hardware capture is implied by those results.
-See `plan.md` for remaining platform, image and performance gates.
+See [the rendering ledger](../evidence/gates/rendering.toml) for remaining platform, image and
+performance gates.

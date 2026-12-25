@@ -7,18 +7,6 @@ impl WorldAuthority {
         self.actors.animation_catalog()
     }
 
-    /// Reads the target's component proof without predicting unknown native interactions.
-    pub fn offered_use(
-        &self,
-        runtime_id: u64,
-        equipment: &crate::UseEquipment,
-    ) -> assets::entity::offered_use::OfferedUse {
-        self.actor(runtime_id).map_or(
-            assets::entity::offered_use::OfferedUse::Unresolved,
-            |actor| self.actors.offered_use(actor, equipment),
-        )
-    }
-
     /// Publishes local placement, reanchoring animation only when presentation changes.
     pub fn set_local_actor_presentation_position(&mut self, position: [f32; 3], reanchor: bool) {
         self.actors.set_local_presentation_position(
@@ -271,6 +259,14 @@ impl WorldAuthority {
     pub fn set_actor_camera_position(&mut self, position: [f32; 3]) {
         self.actors.set_camera_position(position);
     }
+    /// Sets the level's day time that clock-driven queries sample per tick.
+    pub fn set_actor_world_time(&mut self, ticks: Option<i64>) {
+        self.actors.set_world_time(ticks);
+    }
+    /// Sets the login UUID the server lists the local player under; call before its player list.
+    pub fn set_local_player_uuid(&mut self, uuid: Option<[u8; 16]>) {
+        self.actors.set_local_uuid(uuid);
+    }
     /// Feeds this frame's client-authored local-player pose into the shared actor rig. Call
     /// before [`Self::advance_actor_interpolation_ticks`] and [`Self::actor_rigs`] so the
     /// third-person body and first-person hand read a driven rig instead of a static fallback.
@@ -380,6 +376,13 @@ impl WorldAuthority {
     pub fn local_rider_seat_pose(&self) -> Option<([f32; 3], f32)> {
         self.actors
             .rider_seat_pose(self.local.local_player_unique_id)
+    }
+    /// Feet of the local player on its streamed mount's seat as the mount draws `alpha` of the
+    /// way through the actor clock's tick, for the view and picks. The sent position stays
+    /// [`Self::local_rider_seat_pose`].
+    pub fn local_rider_render_seat(&self, alpha: f32) -> Option<crate::Presented<[f32; 3]>> {
+        self.actors
+            .rider_render_seat(self.local.local_player_unique_id, alpha)
     }
     /// Feet and body yaw the local player's seat gives it on its vehicle, were the vehicle's
     /// feet at `vehicle_feet` facing `vehicle_yaw`.
@@ -560,6 +563,13 @@ impl WorldAuthority {
         runtime_id: u64,
     ) -> Option<actor_animation::ActorRenderLayers<'_>> {
         self.actors.actor_ui_layers(runtime_id)
+    }
+    /// The actor posed for a menu portrait, independently of its world pose.
+    pub fn actor_portrait_pose(
+        &self,
+        runtime_id: u64,
+    ) -> Option<actor_animation::ActorPortraitPose> {
+        self.actors.actor_portrait_pose(runtime_id)
     }
     /// Controller layers for a paper doll drawn over the level view.
     pub fn actor_paper_doll_layers(

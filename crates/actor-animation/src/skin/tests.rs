@@ -126,7 +126,7 @@ fn an_equal_source_update_becomes_the_next_unchanged_pointer_fast_path() {
         store.rigs[&lifetime].current, before,
         "equal source replacement preserves pose history"
     );
-    let model = store.rigs[&lifetime].skin.as_ref().unwrap();
+    let model = store.rigs[&lifetime].skin.model.as_ref().unwrap();
     assert!(
         Arc::ptr_eq(model.source(), &replacement),
         "accept equal replacement once so later ticks do not compare its bytes again"
@@ -261,6 +261,7 @@ fn legacy_attack_targets_preserve_custom_skin_and_persona_geometry() {
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &state.bones,
         bone_names: &state.bone_names,
         camera_read: None,

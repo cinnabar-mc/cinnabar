@@ -33,7 +33,7 @@ fn missing_personal_open_ack_keeps_the_cursor_return_owned() {
         assert_eq!(ledger.displayed_stack(0).map(|stack| stack.count), Some(32));
         assert!(ledger.cursor_stack().is_none());
         assert!(!ledger.resync_required());
-        assert_eq!(ledger.personal_inventory_desired_open(), reopen || late_ack);
+        assert_eq!(ledger.personal_inventory_desired_open(), reopen);
     }
 }
 

@@ -590,6 +590,38 @@ fn full_stick_turns_at_the_vanilla_rate_whatever_the_frame_rate() {
     }
 }
 
+/// The saved Controller Sensitivity slider sets how fast a held stick turns.
+#[test]
+fn controller_sensitivity_slider_sets_the_stick_turn_rate() {
+    use launcher::menu::settings_options::{SettingId, SettingsOptions};
+    for (percent, yaw, pitch) in [
+        (0, 0.306, 0.437),
+        (50, 13.263, 18.947),
+        (100, 26.705, 38.150),
+    ] {
+        let mut options = SettingsOptions::default();
+        options.set(SettingId::ControllerSensitivity.index(), percent);
+        let controls = options.user_settings().controls;
+        for (axes, expected) in [
+            ([1.0, 0.0], Vec2::new(yaw, 0.0)),
+            ([0.0, 1.0], Vec2::new(0.0, pitch)),
+        ] {
+            let turned = degrees_in_a_tenth_second(&controls, 6, |sequence| DeviceFrame {
+                controllers: vec![semantic_input::ControllerFrame {
+                    activity_sequence: sequence,
+                    axes: [0.0, 0.0, axes[0], axes[1], 0.0, 0.0, 0.0, 0.0],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            assert!(
+                (turned - expected).length() < 0.02,
+                "{axes:?} at {percent}% turned {turned}, expected {expected}"
+            );
+        }
+    }
+}
+
 /// Touch look follows the drag distance alone, apart from the controller's timed turn.
 #[test]
 fn touch_drag_turns_by_distance_whatever_the_frame_rate() {

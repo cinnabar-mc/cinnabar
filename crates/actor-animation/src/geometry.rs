@@ -91,6 +91,7 @@ pub(super) fn resolve_binding(
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
         camera_read: None,
@@ -152,7 +153,10 @@ pub(super) fn resolve_binding(
         may_use_occlusion_bypass_material: plan.occlusion_bypass,
         scale: None,
         held_item_scale: None,
-        layer_skeletons: plan.skeletons.iter().cloned().collect(),
+        layer_models: rest_pivots::LayerModels {
+            skeletons: plan.skeletons.iter().cloned().collect(),
+            rest_pivots: Arc::clone(&plan.rest_pivots),
+        },
         controllers,
         server_animations: Vec::new(),
         previous: current.clone(),
@@ -183,8 +187,7 @@ pub(super) fn resolve_binding(
             attack_time: 0.0,
             arm_height: 0.0,
         }; 2],
-        skin: None,
-        skin_layers: Vec::new(),
+        skin: Default::default(),
         variables,
         replay: None,
         complete_spear_variables: super::spear::needs_completion(
@@ -561,8 +564,9 @@ fn reselect_geometry_with_checkpoint(
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
-        bones: &state.bones,
-        bone_names: &state.bone_names,
+        rest_pivots: Some(&state.layer_models.rest_pivots),
+        bones: state.posed_bones(),
+        bone_names: state.posed_bone_names(),
         camera_read: None,
     };
     let replay = match mode {
@@ -625,6 +629,7 @@ fn reselect_geometry_with_checkpoint(
     state.bone_names = bone_names;
     state.channel_bindings = Arc::clone(&plan.channels);
     state.attachment_bindings = Arc::clone(&plan.attachments);
+    state.layer_models.rest_pivots = Arc::clone(&plan.rest_pivots);
     state.controllers = controllers;
     state.head_rotation = HeadRotation::rest(actor, &state.bones, &state.bone_names);
     state.reset_to_skeleton(pose);

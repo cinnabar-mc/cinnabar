@@ -4,7 +4,7 @@ import render::chunk_bindings::{
     animation_frames,
     clock, model_templates, model_templates_length, geometry_streams, atmosphere,
 };
-import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, material_uv_flags, texture_model_uv, texture_gradient_scale, material_ao_shade, material_uses_overlay_mask, material_mask_varyings, material_mask_reference};
+import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, material_uv_flags, texture_model_uv, texture_gradient_scale, material_vertex_shade, material_uses_overlay_mask, material_mask_varyings, material_mask_reference};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
 import render::biome_tint::blended_biome_tint_gamma;
 import render::lighting::{light_ao_factor, light_colour, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_linear, terrain_light_levels};
@@ -232,13 +232,13 @@ fn model_quad(instance_index: u32, metadata_index: u32) -> ModelQuad {
     return model_quad_at(model_ref_index, quad_index, metadata_index);
 }
 
-/// Admits a bare template quad index, or one carrying a partition tile and a non-zero border
-/// inside the draw word, as `PackedModelDrawRef::valid_surface_tile` does on upload.
+/// Admits a bare template quad index, or one carrying a partition rectangle and a non-zero
+/// border inside the draw word, as `PackedModelDrawRef::valid_surface_patch` does on upload.
 fn surface_draw_word_valid(encoded_quad: u32) -> bool {
     return encoded_quad <= SURFACE_QUAD_INDEX_MASK
         || (encoded_quad <= SURFACE_DRAW_WORD_MASK
-            && (encoded_quad >> SURFACE_BORDER_SHIFT) != 0u
-            && ((encoded_quad >> SURFACE_TILE_SHIFT) & SURFACE_TILE_MASK) < SURFACE_TILE_COUNT);
+            && ((encoded_quad >> SURFACE_BORDER_SHIFT) & SURFACE_BORDER_MASK) != 0u
+            && all(surface_patch_tiles(encoded_quad).zw <= vec2<u32>(3u)));
 }
 
 /// Decodes a stable model-ref address and template quad in an origin slot, validating all reads.
@@ -282,7 +282,7 @@ fn model_quad_at(model_ref_index: u32, encoded_quad: u32, metadata_index: u32) -
     quad.valid = 1u;
     quad.template_quad_base = template_quad_words + (quad_start + quad_index) * 12u;
     quad.quad_index = quad_index;
-    quad.surface_patch = encoded_quad >> SURFACE_TILE_SHIFT;
+    quad.surface_patch = encoded_quad & ~SURFACE_QUAD_INDEX_MASK;
     quad.packed_transform = packed_transform;
     quad.lighting_base_index = lighting_base_index;
     quad.block_position = vec3<f32>(
@@ -344,15 +344,22 @@ fn surface_axes(quad: ModelQuad, position: vec3<f32>) -> vec2<f32> {
     return position.xy;
 }
 
+/// First tile (xy) and end tile (zw) of a draw word's rectangle in the face partition.
+fn surface_patch_tiles(encoded_quad: u32) -> vec4<u32> {
+    let tile = (encoded_quad >> SURFACE_TILE_SHIFT) & SURFACE_TILE_MASK;
+    let span = encoded_quad >> SURFACE_SPAN_SHIFT;
+    let start = vec2<u32>(tile % 3u, tile / 3u);
+    return vec4<u32>(start, start + vec2<u32>(span & 3u, (span >> 2u) & 3u) + vec2<u32>(1u));
+}
+
 /// Cropped position of an original corner within the block face.
 fn patch_coordinate(quad: ModelQuad, corner: u32) -> vec2<f32> {
-    let tile = quad.surface_patch & SURFACE_TILE_MASK;
-    let border = f32(quad.surface_patch >> SURFACE_BORDER_REL_SHIFT) / 256.0;
+    let tiles = surface_patch_tiles(quad.surface_patch);
+    let border = f32((quad.surface_patch >> SURFACE_BORDER_SHIFT) & SURFACE_BORDER_MASK) / 256.0;
     let edges = array(0.0, border, 1.0 - border, 1.0);
-    let cell = vec2<u32>(tile % 3u, tile / 3u);
     let original = surface_axes(quad, raw_model_position(quad, corner));
-    return mix(vec2(edges[cell.x], edges[cell.y]),
-        vec2(edges[cell.x + 1u], edges[cell.y + 1u]), original);
+    return mix(vec2(edges[tiles.x], edges[tiles.y]),
+        vec2(edges[tiles.z], edges[tiles.w]), original);
 }
 
 /// Bilinear weights preserve the pack's UV mapping when a face is cropped.
@@ -450,18 +457,27 @@ fn model_corner_normal(quad: ModelQuad) -> vec3<f32> {
     return rotate_model_turn(normalize(face) + vec3(0.5), quad.rotation) - vec3(0.5);
 }
 
-/// Normal whose face coefficient shades the quad: the shade face `light_sample` carries for a
-/// detail quad that keeps the colour of the cuboid face drawn before it, the corners' normal
-/// for a material that dims by it, else the authored one.
+/// Normal whose face coefficient shades the quad: the corners' normal for a material that dims
+/// by it, the shade face `light_sample` carries for a detail quad that keeps the colour of the
+/// cuboid face drawn before it, else the authored one.
 fn model_shade_normal(quad: ModelQuad, light_sample: u32, material_flags: u32) -> vec3<f32> {
+    if ((material_flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u) {
+        return model_corner_normal(quad);
+    }
     let face = (light_sample >> MODEL_SHADE_FACE_SHIFT) & 7u;
     if (face != 0u) {
         return model_face_normal(face);
     }
-    if ((material_flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u) {
-        return model_corner_normal(quad);
-    }
     return model_quad_normal(quad);
+}
+
+/// Ambient occlusion `light_sample` carries: a fraction for a component block, whose faces may
+/// end anywhere between cells, else a count of darkened cells.
+fn model_ambient_occlusion(light_sample: u32, material_flags: u32) -> f32 {
+    if ((material_flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u) {
+        return 1.0 - f32((light_sample >> MODEL_DARKNESS_SHIFT) & 255u) / 255.0;
+    }
+    return material_ambient_occlusion(light_ao_factor((light_sample >> 8u) & 7u), material_flags);
 }
 
 fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
@@ -482,7 +498,7 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     var out: VertexOutput;
     let world = vec3<f32>(quad.chunk_origin.xyz) + local_position;
     let camera_offset = section_camera_offset(quad.chunk_origin.xyz, local_position, view.world_position);
-    out.clip_position = camera_offset_clip(view.clip_from_world, view.world_position, camera_offset);
+    out.clip_position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], camera_offset);
     out.uv = model_corner_uv(quad, material, corner);
     out.textures.x = frame.current;
     out.normal = model_quad_normal(quad);
@@ -502,9 +518,9 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     // Vanilla uses white top vertices and RGB 0x0f on the reverse
     // plane. Apply it after sampling, without another 8-bit atlas quantization.
     let pad_shade = select(1.0, 15.0 / 255.0, out.normal.y < 0.0);
-    let ao = material_ambient_occlusion(light_ao_factor((light_sample >> 8u) & 7u), material.flags);
+    let ao = model_ambient_occlusion(light_sample, material.flags);
     let dimming = material_face_shade(model_shade_normal(quad, light_sample, material.flags), (light_sample & 2048u) != 0u, material.flags);
-    let terrain_shade = select(material_ao_shade(ao * dimming, material.ao_exponent), pad_shade, is_lily_pad);
+    let terrain_shade = select(material_vertex_shade(ao, dimming, material.flags, material.ao_exponent), pad_shade, is_lily_pad);
     out.lighting = light_colour(light_sample) * terrain_shade;
     out.native_light_levels = terrain_light_levels(light_sample);
     out.native_ao_face = terrain_shade;
@@ -518,9 +534,9 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
         for (var source = 0u; source < 4u; source += 1u) {
             let weight = patch_weight(quad, source, point);
             let sample = model_light_sample(quad, source);
-            let source_ao = material_ambient_occlusion(light_ao_factor((sample >> 8u) & 7u), material.flags);
+            let source_ao = model_ambient_occlusion(sample, material.flags);
             let source_dimming = material_face_shade(model_shade_normal(quad, sample, material.flags), (sample & 2048u) != 0u, material.flags);
-            let source_shade = material_ao_shade(source_ao * source_dimming, material.ao_exponent);
+            let source_shade = material_vertex_shade(source_ao, source_dimming, material.flags, material.ao_exponent);
             out.lighting += weight * light_colour(sample) * source_shade;
             out.native_light_levels += weight * terrain_light_levels(sample);
             out.native_ao_face += weight * source_shade;

@@ -27,6 +27,12 @@ pub fn custom_key_label(name: &str) -> Option<&'static str> {
     BindingId::from_name(name)?.definition().label
 }
 
+/// Whether the row saved as `name` may hold `control`. Menus act on Menu Cancel before they
+/// hit-test a press, so on the left button it would leave nothing clickable.
+pub(super) fn row_accepts(name: &str, control: PhysicalControl) -> bool {
+    name != BindingId::MenuCancel.name() || control != PhysicalControl::MouseButton(1)
+}
+
 /// An edit to one action's keyboard and mouse row, as the Controls settings make it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum KeyBindingChange {
@@ -253,7 +259,7 @@ impl SettingsOptions {
         let Some((name, _, _)) = self.binding(index) else {
             return false;
         };
-        if is_gamepad(control) != (index >= GAMEPAD_OFFSET) {
+        if is_gamepad(control) != (index >= GAMEPAD_OFFSET) || !row_accepts(name, control) {
             return false;
         }
         let Some(code) = encode_control(self.swap_gamepad_control(control)) else {

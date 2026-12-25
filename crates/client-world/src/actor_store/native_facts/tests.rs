@@ -47,11 +47,7 @@ fn custom_entities_inherit_native_class_shadow_offsets_and_effect_membership() {
     .enumerate()
     {
         assert_ne!(facts.get(base).class_key, 0);
-        let expected = EntityFact {
-            // A custom base supplies class facts, but cannot verify its interaction resolver.
-            actor_use_resolver: assets::entity::offered_use::ActorUseResolver::Unresolved,
-            ..facts.get(base)
-        };
+        let expected = facts.get(base);
         let identifier = custom(base);
         for late in [false, true] {
             let mut store = ActorStore::new(1, 0);
@@ -121,6 +117,35 @@ fn custom_entities_inherit_native_class_shadow_offsets_and_effect_membership() {
             assert!(store.facts.custom_actor_facts.is_empty());
         }
     }
+}
+
+/// A server may omit the vanilla namespace or append an init event, in spawns and in the
+/// identifier registry.
+#[test]
+fn unqualified_identifiers_resolve_as_their_vanilla_class() {
+    let facts = EntityFacts::pinned();
+    let mut store = ActorStore::new(1, 0);
+    for (id, (sent, full)) in (1..).zip([
+        ("villager_v2", "minecraft:villager_v2"),
+        ("armor_stand", "minecraft:armor_stand"),
+        ("minecraft:cow<minecraft:entity_born>", "minecraft:cow"),
+    ]) {
+        assert_ne!(facts.get(full).class_key, 0);
+        store.apply(1, id, spawn(sent, id));
+        assert_eq!(store.actors[&id].entity_fact, facts.get(full), "{sent}");
+    }
+    admit_base(&mut store, "villager_v2", "minecraft:cow");
+    assert!(store.facts.custom_actor_facts.is_empty());
+    assert_eq!(
+        store.actors[&1].entity_fact,
+        facts.get("minecraft:villager_v2")
+    );
+    store.apply(1, 4, spawn("fixture:clerk", 4));
+    admit_base(&mut store, "fixture:clerk", "villager_v2");
+    assert_eq!(
+        store.actors[&4].entity_fact,
+        facts.get("minecraft:villager_v2")
+    );
 }
 
 #[test]

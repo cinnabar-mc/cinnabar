@@ -1,7 +1,8 @@
 import bevy_render::view::View;
-import render::actor_rig::{BoneMatrix, transform_point, posed_point, posed_normal, placed_point, placed_normal};
+import render::actor_rig::{BoneMatrix, transform_point, transform_direction, posed_point, posed_normal, placed_point, placed_normal};
 import render::glint::glint_layer_uvs;
-import render::lighting::{actor_lighting, actor_distance_fog, actor_light_colour, point_lit_actor_light_colour, tint_to_gamma, tint_to_linear};
+import render::lighting::{actor_lighting, actor_distance_fog, point_light_actor_gain, point_lit_actor_light_colour, tint_to_gamma, tint_to_linear};
+import render::world_projection::camera_offset_clip;
 @if(ALPHA_TO_COVERAGE)
 import render::lighting::{CutoutSample, cutout_alpha_array_region};
 
@@ -255,20 +256,30 @@ fn actor_vertex(
         instance_row(instance_base, 1u),
         instance_row(instance_base, 2u),
     );
-    let placed = vec4(placed_point(placement, posed), 1.0);
-    var world = placed;
+    // Subtracting the camera before adding the posed point keeps both exact far from the origin.
+    let origin = vec3(placement.row_0.w, placement.row_1.w, placement.row_2.w) - view.world_position;
+    let remainder = vec3(
+        word_f32(instance_base + 40u),
+        word_f32(instance_base + 41u),
+        word_f32(instance_base + 42u),
+    );
+    var offset = transform_direction(placement, posed) + (origin + remainder);
     var world_normal = placed_normal(placement, bone_normal);
+    // A hand's layer is placed in the camera's space.
+    let in_hand = placed_point(placement, posed);
     if (material_class.w != 0u) {
         let world_from_hand = BoneMatrix(material_class.world_from_hand[0], material_class.world_from_hand[1], material_class.world_from_hand[2]);
-        world = vec4(placed_point(world_from_hand, placed.xyz), 1.0);
+        offset = placed_point(world_from_hand, in_hand) - view.world_position;
         world_normal = placed_normal(world_from_hand, world_normal);
     }
     @if(ACTOR_MASK)
-    { world = vec4(world.xyz + mask_displacement.xyz, 1.0); }
-    out.position = view.clip_from_world * world;
+    { offset = offset + mask_displacement.xyz; }
+    out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     if (material_class.w != 0u) {
-        // World coordinates far from spawn are too coarse to hold a hand's detail.
-        out.position = view.clip_from_view * placed * material_class.clip_scale;
+        // World coordinates far from spawn are too coarse to hold a hand's detail. The hand hangs
+        // from the eye, the point without clip x, y or w, wherever the projection puts it.
+        let eye = view.view_from_clip[2];
+        out.position = view.clip_from_view * vec4(in_hand + eye.xyz / eye.w, 1.0) * material_class.clip_scale;
     }
     @if(ACTOR_MOTION)
     {
@@ -280,7 +291,7 @@ fn actor_vertex(
             out.previous_clip = motion.previous_clip_from_actor * vec4(previous_rendered, 1.0);
         }
     }
-    out.world_position = world.xyz;
+    out.world_position = view.world_position + offset;
     @if(!ACTOR_MOTION)
     out.world_normal = world_normal;
     out.native_lighting = actor_lighting(out.light, world_normal, out.overlay.a) * light_color_multiplier;
@@ -391,6 +402,9 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     if (!authored && !color_mask_material && !multitexture_material && material == ACTOR_MATERIAL_DEFAULT && ((material_class.x == 0u && color.a < 0.1) || (material_class.x == 1u && color.a == 0.0))) {
         discard;
     }
+    // Zero alpha covers no sample, so nothing is written. `discard` would not stop shading on Metal.
+    @if(ALPHA_TO_COVERAGE)
+    if (coverage <= 0.0) { return vec4(0.0); }
     // Materials that compose a second texture never dye the base; MASKED_MULTITEXTURE has
     // already composed its clothes over it above.
     let second_texture_material = multitexture_material || masked_multitexture;
@@ -450,9 +464,7 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     }
     var point_lit_native_lighting = native_lighting;
     if ((input.light & ACTOR_LIGHT_WORLD_FLAG) != 0u) {
-        let vanilla_light = actor_light_colour(input.light);
-        let dynamic_light = point_lit_actor_light_colour(input.light, input.world_position);
-        point_lit_native_lighting *= dynamic_light / max(vanilla_light, vec3(0.0001));
+        point_lit_native_lighting *= point_light_actor_gain(input.light, input.world_position);
     }
     let lighting = mix(select(point_lit_native_lighting, mix(vec3(1.0), point_lit_native_lighting, color.a), emissive), vec3(1.0), unlit);
     var lit_gamma = mix(color.rgb, overlay.rgb, overlay.a) * lighting + glow;

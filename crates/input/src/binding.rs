@@ -348,8 +348,8 @@ fn default_bindings() -> Vec<ActionBinding> {
         (LookLeft, 2, Negative),
         (LookUp, 3, Positive),
         (LookDown, 3, Negative),
-        (Attack, 4, Positive),
-        (Use, 5, Positive),
+        (Use, 4, Positive),
+        (Attack, 5, Positive),
     ] {
         bind(
             &mut bindings,

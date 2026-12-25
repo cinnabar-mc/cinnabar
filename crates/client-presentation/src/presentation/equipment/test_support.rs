@@ -213,6 +213,7 @@ fn fixture_body(runtime: &mut EquipmentRuntime) -> ActorRigSubmission {
             reset_generation: 1,
         },
         world_from_actor: [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: ActorRigRoute::Compiled,
         tint: 0,

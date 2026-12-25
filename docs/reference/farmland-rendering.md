@@ -92,7 +92,7 @@ opt-in compiler tests are ignored in that run. The corrected client and carriers
 were then relaunched on macOS Metal (Apple M3 Pro, 1280x720 content, scale 1).
 The user manually tested the farmland and wheat fixes and approved them on
 October 4, 2026. Exact version-matched native gallery and two-frame packed-model
-presentation acceptance remain open in `plan.md`.
+presentation acceptance remain open in [the world ledger](../evidence/gates/world.toml).
 
 The final integration syncs the latest remote `dev` changes. Further tests after
 that sync are skipped at the user's explicit request; the test and lint results

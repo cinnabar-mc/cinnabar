@@ -8,6 +8,7 @@ use crate::presentation::{
     skin_layers::ActorLayerCache,
     skin_rig::SkinRigCache,
 };
+use actor_animation::{ActorRenderLayers, SharedRenderLayers};
 
 /// Sampled actor poses used by equipment, capes and skin layers.
 pub(super) struct LayerPoses<'a> {
@@ -110,14 +111,14 @@ pub(super) fn attach(
     let mut layers_of = |runtime_id| {
         let render_frame = render_frame.as_mut()?;
         let layers = if local_coverage && runtime_id == local_runtime_id {
-            Arc::new(stream?.authority().actor_ui_layers(runtime_id)?)
+            SharedRenderLayers::from(stream?.authority().actor_ui_layers(runtime_id)?)
         } else {
             render_frame.layers_with_skin(runtime_id)?
         };
         let Some(pose) = poses.emote(runtime_id) else {
             return Some(layers);
         };
-        Some(Arc::new(actor_animation::ActorRenderLayers {
+        Some(SharedRenderLayers::from(ActorRenderLayers {
             render: std::borrow::Cow::Borrowed(pose.render.as_slice()),
             // Composing controller layers reads no persona layers.
             skin: std::borrow::Cow::Borrowed(&[]),

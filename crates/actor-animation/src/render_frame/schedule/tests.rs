@@ -403,6 +403,7 @@ fn add_controller(compiled: &mut CompiledEntityAssets) {
         EntityControllerAnimation {
             target: EntityControllerAnimationTarget::Clip(0),
             weight: Some(2),
+            alias: None,
         };
         2
     ]

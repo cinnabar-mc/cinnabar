@@ -472,7 +472,7 @@ impl MenuRuntime {
                             .map(A::Difficulty),
                         );
                         if editing {
-                            actions.push(A::Delete);
+                            actions.extend([A::Delete, A::Export]);
                         }
                     }
                     Tab::Advanced if !editing => {
@@ -509,7 +509,7 @@ impl MenuRuntime {
             Screen::Templates => Some(vec![MenuAction::LocalWorld(A::BeginCreate)]),
             Screen::ConfirmDelete => local(&[A::Back, A::ConfirmDelete]),
             Screen::Eula => local(&[A::AcceptEula, A::ViewEula, A::Back]),
-            Screen::Error => local(&[A::Back]),
+            Screen::ExportSucceeded | Screen::Error => local(&[A::Back]),
         }
     }
 

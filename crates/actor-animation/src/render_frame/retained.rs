@@ -106,7 +106,7 @@ impl Key {
                 .shows_fire()
                 .then(|| (evaluator.actor.is_on_fire(), evaluator.actor.on_fire_time())),
             skin,
-            skin_tick: (skin && !state.skin_layers.is_empty()).then_some(evaluator.life_tick),
+            skin_tick: (skin && !state.skin.layers.is_empty()).then_some(evaluator.life_tick),
         }
     }
 }
@@ -134,7 +134,7 @@ impl Output {
             skin: self
                 .skin
                 .as_ref()
-                .map_or(Cow::Borrowed(state.skin_layers.as_slice()), |skin| {
+                .map_or(Cow::Borrowed(state.skin.layers.as_slice()), |skin| {
                     Cow::Owned(skin.clone())
                 }),
             held_item_scale: self.scale,

@@ -1,7 +1,7 @@
 use super::*;
 
 /// Sends a player movement update with the actor's network origin restored.
-fn move_to(store: &mut ActorStore, sequence: u64, feet: [f32; 3], teleport: bool) {
+pub(super) fn move_to(store: &mut ActorStore, sequence: u64, feet: [f32; 3], teleport: bool) {
     let mut position = feet;
     position[1] += store.get(1).unwrap().network_position_offset();
     assert_eq!(

@@ -1,4 +1,6 @@
-use glam::{Mat4, Vec3};
+use crate::dropped_item::ROUNDING_ALLOWANCE;
+use glam::{Mat4, Vec3, Vec4};
+
 pub const MAX_ACTOR_RENDER_DISTANCE_BLOCKS: f32 = 192.0;
 
 /// Vanilla gathers non-player render candidates no farther than this from the camera on any
@@ -21,6 +23,26 @@ impl ActorCullView {
         let distance = (Vec3::from_array(feet) + Vec3::Y).distance_squared(self.camera_position);
         distance.partial_cmp(&(self.max_distance * self.max_distance))
             != Some(std::cmp::Ordering::Greater)
+    }
+
+    /// Whether the box from `low` to `high` may be in view. Far from the origin 32-bit positions are
+    /// coarse and drawing moves both the box and the eye by what rounding took, so only a box
+    /// outside by more than rounding explains is out of view.
+    pub fn may_see_box(&self, low: Vec3, high: Vec3) -> bool {
+        let [x, y, z, w] = [0, 1, 2, 3].map(|row| self.clip_from_world.row(row));
+        let magnitude = low.abs().max(high.abs()).extend(1.0) * ROUNDING_ALLOWANCE;
+        let beyond = |plane: Vec4, rounding: Vec4| {
+            let farthest = Vec3::select(plane.truncate().cmpge(Vec3::ZERO), high, low);
+            plane.dot(farthest.extend(1.0)) < -rounding.dot(magnitude)
+        };
+        let [ax, ay, az, aw] = [x, y, z, w].map(Vec4::abs);
+        !(beyond(w + x, aw + ax)
+            || beyond(w - x, aw + ax)
+            || beyond(w + y, aw + ay)
+            || beyond(w - y, aw + ay)
+            || beyond(z, az)
+            || beyond(w - z, aw + az)
+            || beyond(w, aw))
     }
 
     /// Whether the view can safely reject an actor using distance or clip bounds.

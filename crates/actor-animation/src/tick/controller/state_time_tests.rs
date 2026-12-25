@@ -85,6 +85,7 @@ fn playback(blending: bool) -> (Vec<WeightedClip>, f32) {
     compiled.controller_animations = [EntityControllerAnimation {
         target: EntityControllerAnimationTarget::Clip(0),
         weight: Some(0),
+        alias: None,
     }; 2]
         .into();
     let assets = Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap());
@@ -108,6 +109,7 @@ fn playback(blending: bool) -> (Vec<WeightedClip>, f32) {
         life_tick: 13,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
         camera_read: None,
@@ -136,6 +138,7 @@ fn playback(blending: bool) -> (Vec<WeightedClip>, f32) {
         variables: &mut variables,
         controllers: &mut runtime,
         clip_clocks: &Default::default(),
+        skin: &Default::default(),
         clips: &mut clips,
         budget: &mut budget,
         journal: &mut ControllerJournal::default(),

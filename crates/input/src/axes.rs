@@ -93,8 +93,11 @@ pub fn radial_deadzone(value: [f32; 2], deadzone: f32) -> [f32; 2] {
     ]
 }
 
+/// The strongest touch movement. Only the stick's vector may exceed unit length, because its raw
+/// and analogue packet fields carry the whole curve.
 pub(crate) fn merged_touch_movement(frame: &DeviceFrame) -> [f32; 2] {
     let mut movement = [0.0_f32; 2];
+    let mut from_stick = false;
     for contact in &frame.touches {
         let candidate = match contact.hit_id {
             Some(crate::touch::JOYSTICK | crate::touch::DPAD) => contact.delta,
@@ -106,9 +109,14 @@ pub(crate) fn merged_touch_movement(frame: &DeviceFrame) -> [f32; 2] {
         };
         if candidate[0].hypot(candidate[1]) > movement[0].hypot(movement[1]) {
             movement = candidate;
+            from_stick = contact.hit_id == Some(crate::touch::JOYSTICK);
         }
     }
-    clamp_movement_vector(movement)
+    if from_stick {
+        movement
+    } else {
+        clamp_movement_vector(movement)
+    }
 }
 
 pub(crate) fn touch_dpad_direction(frame: &DeviceFrame) -> Option<[f32; 2]> {

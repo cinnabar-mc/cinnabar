@@ -1,4 +1,4 @@
-use crate::controls::Controls;
+use crate::{controls::Controls, interact::Interactions};
 use anyhow::{Result, ensure};
 use client_session::{NetworkHandle, PacketSendError};
 use client_world::{CommittedControlEvent, LocalPlayerFacts, WorldAuthority};
@@ -178,13 +178,14 @@ impl Motion {
         );
     }
 
-    /// Sends the oldest unsent input, after any eating progress due on its tick.
+    /// Sends the oldest unsent input, after any eating progress and hover report due on its
+    /// tick.
     pub fn flush(
         &mut self,
         net: &NetworkHandle<usize>,
-        authority: &WorldAuthority,
+        authority: &mut WorldAuthority,
         player: &PlayerState,
-        item_use: &mut ItemUseRuntime,
+        interactions: &mut Interactions,
     ) -> Result<()> {
         let context = PhysicsTickEvidenceContext {
             fifo_sequence: self.sequence,
@@ -204,6 +205,10 @@ impl Motion {
         let animation = using
             .as_ref()
             .and_then(|using| progress_animation(player, authority, using));
+        let Interactions {
+            item_use, hover, ..
+        } = interactions;
+        let runtime_id = authority.local_player_runtime_id();
         match flush_player_auth_inputs_guarded(
             &mut self.ticker,
             1,
@@ -211,11 +216,14 @@ impl Motion {
             |identity, packet, guard, _| {
                 item_use.send_progress_tick(
                     identity.tick.get(),
-                    authority.local_player_runtime_id(),
+                    runtime_id,
                     using.as_ref(),
                     animation,
                     |packet| net.send_inventory_packet(packet),
                 )?;
+                hover.send_tick(identity, authority, |packet| {
+                    net.send_inventory_packet(packet)
+                })?;
                 net.send_physics_packet(identity, packet, guard)
             },
         ) {

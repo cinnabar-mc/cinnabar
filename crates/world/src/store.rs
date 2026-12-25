@@ -21,7 +21,7 @@ mod revised;
 use self::column_map::ColumnMap;
 use self::helpers::*;
 pub use self::level_chunk::{
-    DecodedLevelChunk, DimensionSlots, InlineDecodeWork, decode_column_tail,
+    DecodedLevelChunk, DimensionSlots, InlineDecodeWork, MAX_COLUMN_SUB_CHUNKS, decode_column_tail,
 };
 use self::revised::{Revised, next_content_revision};
 

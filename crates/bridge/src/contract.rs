@@ -140,6 +140,9 @@ pub const REALM_CODE_PREFIX: &str = "realm/";
 /// Prefix for a friend world target.
 pub const FRIEND_TARGET_PREFIX: &str = "friend_xuid/";
 
+/// Prefix for a LAN world target, followed by its NetherNet network ID.
+pub const LAN_TARGET_PREFIX: &str = "lan/";
+
 /// Prefix for an experience target.
 pub const GATHERING_TARGET_PREFIX: &str = "gathering/";
 
@@ -220,6 +223,9 @@ pub const METHOD_LOCAL_WORLD: &str = "local_world.v1";
 
 /// Control method for world invite.
 pub const METHOD_WORLD_INVITE: &str = "world_invite.v1";
+
+/// Control method for LAN worlds.
+pub const METHOD_LAN_WORLDS: &str = "lan_worlds.v1";
 
 /// Control error code for parse error.
 pub const RPC_PARSE_ERROR: i64 = -32700;
@@ -374,6 +380,9 @@ pub const DISCONNECT_KEY_DEVICE_CLOCK: &str = "cinnabar.disconnect.deviceClock";
 /// Core disconnect message: The local Bedrock Dedicated Server world cannot be reached without a network connection.
 pub const DISCONNECT_KEY_LOCAL_WORLD_OFFLINE: &str = "cinnabar.disconnect.localWorldOffline";
 
+/// Core disconnect message: The server accepted the connection but stopped answering before the login finished.
+pub const DISCONNECT_KEY_LOGIN_UNANSWERED: &str = "cinnabar.disconnect.loginUnanswered";
+
 /// Inbox category names in display order.
 pub const INBOX_CATEGORIES: [&str; 4] = ["News", "Realms", "Invites", "Feedback"];
 
@@ -389,7 +398,7 @@ pub const MESSAGE_EVENT_TYPES: [&str; 7] = [
 ];
 
 /// Every lang key the core sends as a whole disconnect message.
-pub const CORE_DISCONNECT_KEYS: [&str; 9] = [
+pub const CORE_DISCONNECT_KEYS: [&str; 10] = [
     "disconnectionScreen.cantConnect",
     "disconnectionScreen.cantConnectToRealm",
     "disconnectionScreen.resourcePack",
@@ -399,6 +408,7 @@ pub const CORE_DISCONNECT_KEYS: [&str; 9] = [
     "disconnectionScreen.invalidName",
     "cinnabar.disconnect.deviceClock",
     "cinnabar.disconnect.localWorldOffline",
+    "cinnabar.disconnect.loginUnanswered",
 ];
 
 /// A safe relay refusal code; unrecognized codes use the generic refusal.
@@ -553,6 +563,9 @@ pub enum ConnectTarget {
     /// A featured experience's ID, from a `gathering/<id>` featured server address.
     #[serde(rename = "gathering")]
     Gathering(String),
+    /// A LAN world's NetherNet network ID, from a `lan/<network id>` address.
+    #[serde(rename = "lan")]
+    Lan(String),
 }
 
 /// Sign-in state of the core.
@@ -697,4 +710,25 @@ pub struct CinnabarModLibrary {
     pub xuid: String,
     /// Whole library snapshot with no granting authority.
     pub mods: Vec<CinnabarModEntry>,
+}
+
+/// One world found on the local network, as the Worlds tab lists it.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct LanWorld {
+    /// Menu address that joins it, `lan/<network id>`.
+    pub address: String,
+    /// World name.
+    pub level_name: String,
+    /// Host's name, usually its player name.
+    pub server_name: String,
+    /// Advertised game mode, such as Survival.
+    pub game_mode: String,
+    /// Whether the world is hardcore.
+    pub hardcore: bool,
+    /// Players in the world.
+    pub players: u32,
+    /// Player limit.
+    pub max_players: u32,
+    /// Game version the host advertises.
+    pub version: String,
 }

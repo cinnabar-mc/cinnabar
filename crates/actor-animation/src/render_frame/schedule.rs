@@ -74,7 +74,8 @@ impl<'a> ActorRenderFrame<'a> {
                 });
                 None
             };
-            self.sampled_layers.insert(id, layers.map(Arc::new));
+            self.sampled_layers
+                .insert(id, layers.map(SharedRenderLayers::from));
         }
         let mut next = 0;
         while next < samples.len() {
@@ -116,7 +117,7 @@ impl<'a> ActorRenderFrame<'a> {
         }
         for sample in samples {
             self.sampled_layers
-                .insert(sample.id, sample.layers.map(Arc::new));
+                .insert(sample.id, sample.layers.map(SharedRenderLayers::from));
         }
     }
 

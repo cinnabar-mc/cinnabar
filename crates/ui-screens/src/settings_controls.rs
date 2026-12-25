@@ -229,6 +229,7 @@ mod tests {
                 collections: Vec::new(),
                 modal_root: None,
                 transform: None,
+                anim: None,
             };
             let actions = slider_actions(&options, &region).unwrap();
             let edit = |value| MenuAction::SettingsOption(index as u16, value);

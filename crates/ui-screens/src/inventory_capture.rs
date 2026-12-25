@@ -17,7 +17,7 @@ impl Default for InventoryIcons {
 }
 
 /// The active crafting grid's icons in row-major order plus the previewed
-/// output of its unique recipe.
+/// output of its matching recipe.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CraftingFrame {
     pub icons: [Option<IconRef>; 9],

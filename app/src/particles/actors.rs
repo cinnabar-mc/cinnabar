@@ -1,6 +1,8 @@
 use std::{borrow::Cow, collections::HashMap};
 
-use actor_animation::{ActorClipEffects, ActorRenderFrame, ActorRigSnapshot, RenderTextureLayer};
+use actor_animation::{
+    ActorClipEffects, ActorQueryArgument, ActorRenderFrame, ActorRigSnapshot, RenderTextureLayer,
+};
 use chunk_pipeline::WorldStream;
 use particles::{
     ParticleSound, ParticleSystem, SpawnRequest,
@@ -89,7 +91,8 @@ pub(super) fn queue_actor_particles(
                 effect_index: index as u16,
             };
             if system.actor_emitters.admit(key)
-                && let Some(request) = spawn_request(frame, actor, &effect, state.entered_tick)
+                && let Some(request) =
+                    spawn_request(frame, system, actor, &effect, state.entered_tick)
             {
                 queue.push(ActorParticleCommand::Start(key, Box::new(request)));
             }
@@ -103,30 +106,33 @@ pub(super) fn queue_actor_particles(
 /// Places an authored effect on its actor; `None` until its locator can be placed.
 fn spawn_request(
     frame: &mut ActorParticleFrame<'_>,
+    system: &ParticleSystem,
     actor: &client_world::ActorSnapshot,
     effect: &ActorEffect<'_>,
     entered_tick: u64,
 ) -> Option<SpawnRequest> {
     let alpha = frame.alpha;
     let sample = frame.sample(actor.runtime_id);
-    let transform = client_presentation::presentation::actors::actor_emitter_transform(
-        actor,
-        sample.rig.as_ref(),
-        &sample.layers,
-        effect.locator,
-        alpha,
-    )?;
-    let query_names = effect
+    let (transform, position_remainder) =
+        client_presentation::presentation::actors::actor_emitter_transform(
+            actor,
+            sample.rig.as_ref(),
+            &sample.layers,
+            effect.locator,
+            alpha,
+        )?;
+    let queries: std::collections::BTreeSet<_> = effect
         .initialization
         .into_iter()
-        .flat_map(|script| script.query_names())
-        .map(Into::into)
+        .flat_map(|script| script.queries())
+        .chain(system.actor_queries(effect.identifier))
+        .cloned()
         .collect();
     let attachment = particles::actor::ActorAttachment {
         runtime_id: actor.runtime_id,
         spawn_revision: actor.spawn_revision,
         locator: effect.locator.map(Into::into),
-        queries: query_names,
+        queries: queries.into_iter().collect(),
         entered_tick,
         world_offset: [0.0; 3],
     };
@@ -138,6 +144,7 @@ fn spawn_request(
     Some(SpawnRequest {
         effect: effect.identifier.to_owned(),
         position: transform.position,
+        position_remainder,
         basis: effect.bound.then_some(transform.basis),
         initialization: effect.initialization.cloned(),
         queries,
@@ -174,7 +181,7 @@ pub(super) fn play_clip_effects(
             match effect {
                 ClipEffect::Particle(effect) => {
                     if system.has_effect(effect.identifier) {
-                        requests.extend(spawn_request(frame, actor, &effect, 0));
+                        requests.extend(spawn_request(frame, system, actor, &effect, 0));
                     }
                 }
                 ClipEffect::Sound { name, locator } => {
@@ -211,7 +218,7 @@ fn sound_position(
         locator,
         alpha,
     )
-    .map_or(actor.position, |transform| transform.position)
+    .map_or(actor.position, |(transform, _)| transform.position)
 }
 
 /// Applies queued starts and stops and records each spawn attempt.
@@ -239,6 +246,21 @@ fn actor_queries(
 ) -> particles::Queries {
     let context = rig.map(|rig| rig.particle_queries(actor, alpha, attachment.entered_tick));
     let query = |name| context.as_ref().map_or(0.0, |context| context.query(name));
+    let actor_query = |query: &particles::ActorQuery| {
+        let arguments: Vec<_> = query
+            .arguments
+            .iter()
+            .map(|argument| match argument {
+                particles::QueryArgument::Number(bits) => {
+                    ActorQueryArgument::Number(f32::from_bits(*bits))
+                }
+                particles::QueryArgument::Text(text) => ActorQueryArgument::Text(text),
+            })
+            .collect();
+        context
+            .as_ref()
+            .map_or(0.0, |context| context.query_with(&query.name, &arguments))
+    };
     particles::Queries {
         is_in_water: query("is_in_water"),
         is_in_water_or_rain: query("is_in_water_or_rain"),
@@ -251,7 +273,7 @@ fn actor_queries(
                 attachment
                     .queries
                     .iter()
-                    .map(|name| (name.clone(), query(name.as_ref())))
+                    .map(|query| (query.clone(), actor_query(query)))
                     .collect(),
             )
         }),
@@ -274,7 +296,7 @@ pub(super) fn follow_actor_particles(
             return ActorAttachmentUpdate::Removed;
         }
         let sample = frame.sample(actor.runtime_id);
-        let Some(mut transform) =
+        let Some((transform, position_remainder)) =
             client_presentation::presentation::actors::actor_emitter_transform(
                 actor,
                 sample.rig.as_ref(),
@@ -285,11 +307,10 @@ pub(super) fn follow_actor_particles(
         else {
             return ActorAttachmentUpdate::Pending;
         };
-        transform.position =
-            std::array::from_fn(|axis| transform.position[axis] + attachment.world_offset[axis]);
-        ActorAttachmentUpdate::Placed(
+        ActorAttachmentUpdate::Placed {
             transform,
-            actor_queries(actor, sample.rig.as_ref(), attachment, alpha),
-        )
+            position_remainder,
+            queries: actor_queries(actor, sample.rig.as_ref(), attachment, alpha),
+        }
     });
 }

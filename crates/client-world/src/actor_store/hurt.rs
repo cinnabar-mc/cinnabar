@@ -285,6 +285,16 @@ impl ActorStore {
         let Some(actor) = self.actors.get_mut(&event.runtime_id) else {
             return ActorApplyResult::MissingActor;
         };
+        // Nothing plays or draws a stack size, so it must not use up the bounded notices.
+        if event.kind == ActorStatusKind::UpdateStackSize {
+            if actor.entity_fact.native_class == NativeEntityClass::Item
+                && let Some(lifetime) = self.lifetime(event.runtime_id)
+            {
+                // Bedrock reads only the payload's low byte.
+                self.items.set_dropped_count(lifetime, event.data as u8);
+            }
+            return ActorApplyResult::Updated;
+        }
         if self.notices.status_notices.len() < MAX_STATUS_NOTICES {
             self.notices.status_notices.push(ActorStatusNotice {
                 runtime_id: event.runtime_id,

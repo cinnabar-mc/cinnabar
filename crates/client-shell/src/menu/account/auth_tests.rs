@@ -19,6 +19,27 @@ fn retry_waits_for_helper_cleanup_with_a_preparing_prompt() {
     fs::remove_dir_all(directory).unwrap();
 }
 
+/// A recheck drops the helper a queued restart waits on, so the restart must go with it.
+#[test]
+fn a_recheck_drops_a_queued_restart_and_starts_nothing_behind_a_hidden_menu() {
+    use crate::menu::MenuRuntime;
+    let (child, directory) = event_child_holding(&[]);
+    let supervisor = supervisor(child, AuthState::Failed("Try again.".into()), true);
+    let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
+    menu.nav.visible = false;
+    menu.account.auth_process = Some(supervisor);
+    menu.start_sign_in();
+    assert!(menu.account.auth_restart_requested);
+
+    menu.recheck_saved_sign_in();
+    menu.poll_catalog(true);
+    assert!(!menu.account.auth_restart_requested);
+    assert!(menu.account.auth_process.is_none());
+    assert_eq!(menu.current_auth().as_ref(), &AuthState::SignedOut);
+    drop(menu);
+    fs::remove_dir_all(directory).unwrap();
+}
+
 #[test]
 fn a_failed_prompt_survives_stale_core_status_until_explicit_cancel() {
     use {crate::menu::MenuRuntime, launcher::menu::MenuAction};

@@ -3,6 +3,7 @@ pub mod actor;
 pub mod aim_assist;
 pub mod atmosphere;
 pub mod block_entity;
+pub mod camera_remainder;
 pub mod chunk;
 pub mod cloud_config;
 pub mod cloud_visibility;
@@ -59,6 +60,7 @@ pub use block_entity::{
     BlockEntityFrameResource, BlockEntitySceneResource, BlockSelectionFrameResource,
     CulledItemPlacementsResource, StaticItemPlacementsResource,
 };
+pub use camera_remainder::CameraPositionRemainder;
 pub use chunk::api::{
     ChunkUploadAcknowledgement, ChunkUploadAcknowledgements, ChunkUploadBudget,
     ChunkUploadPriority, ChunkUploadToken, PresentedFrameAck, PresentedFrameGate, RenderViewCohort,

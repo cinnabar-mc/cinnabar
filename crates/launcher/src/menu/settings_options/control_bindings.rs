@@ -6,6 +6,7 @@ use super::SettingId;
 use super::bindings::EXTRA_KEYS;
 #[cfg(test)]
 use super::bindings::{EXTRA_GAMEPAD, GAMEPAD_BINDINGS};
+use super::keybindings::row_accepts;
 use semantic_input::{AxisDirection, PhysicalControl};
 
 /// Persisted empty assignment; an absent entry instead selects the default binding.
@@ -98,10 +99,12 @@ impl super::SettingsOptions {
             }
             let code = match control {
                 None => UNBOUND_CONTROL,
-                Some(control) if !is_gamepad(*control) => match encode_control(*control) {
-                    Some(code) => code,
-                    None => continue,
-                },
+                Some(control) if !is_gamepad(*control) && row_accepts(name, *control) => {
+                    match encode_control(*control) {
+                        Some(code) => code,
+                        None => continue,
+                    }
+                }
                 _ => continue,
             };
             candidate.keys.insert(name.clone(), code);

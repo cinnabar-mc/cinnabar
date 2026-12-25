@@ -35,7 +35,7 @@ mod posture;
 mod terrain_wait;
 pub(in crate::movement) use posture::ClimberFlags;
 mod timeline;
-mod visual_correction;
+pub(in crate::movement) mod visual_correction;
 
 #[cfg(test)]
 mod fall_tests;
@@ -181,7 +181,7 @@ pub struct PhysicsMovementSample {
     pub horizontal_collision: bool,
     pub vertical_collision: bool,
     pub jump_repeated: bool,
-    /// Processed movement states this tick (VPA-011): what the simulator
+    /// Processed movement states this tick: what the simulator
     /// acted on, as opposed to which buttons are held. The outbound
     /// `PlayerAuthInput` processed flag families derive from this snapshot.
     pub processed: ProcessedMovementState,
@@ -550,15 +550,41 @@ impl LocalPhysicsController {
         (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0) as f32
     }
 
-    /// The interpolated actor origin, independent of the camera's stance offset.
+    /// The interpolated actor origin, independent of the camera's stance offset. A steered
+    /// boat's correction offset carries its rider.
     #[must_use]
     pub fn render_feet_position(&self) -> Option<[f32; 3]> {
         let state = self.state.as_ref()?;
         let alpha = (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0);
         let feet = self.view.previous_position
             + (state.position - self.view.previous_position) * alpha
-            + self.view.visual_correction.offset(alpha as f32);
+            + self.view.visual_correction.offset(alpha as f32)
+            + self.vehicle.visual_offset(alpha as f32);
         Some([feet.x as f32, feet.y as f32, feet.z as f32])
+    }
+
+    /// [`Self::render_eye_position`] before 32-bit rounding, for drawing only. Picks, packets and
+    /// ticks keep the rounded position, whose steps become visible far from the origin.
+    #[must_use]
+    pub fn exact_render_eye_position(&self) -> Option<[f64; 3]> {
+        let mut feet = self.exact_render_feet_position()?;
+        feet[1] += f64::from(self.view.eye_offset.height(self.tick_alpha()));
+        Some(feet)
+    }
+
+    /// [`Self::render_feet_position`] before 32-bit rounding, for drawing only.
+    #[must_use]
+    pub fn exact_render_feet_position(&self) -> Option<[f64; 3]> {
+        let (from, to) = (self.view.previous_position, self.state.as_ref()?.position);
+        let alpha = (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0);
+        let correction = self.view.visual_correction.offset(alpha as f32)
+            + self.vehicle.visual_offset(alpha as f32);
+        // `sim::Vec3` arithmetic rounds each result to 32 bits, so this works on its components.
+        Some([
+            from.x + (to.x - from.x) * alpha + correction.x,
+            from.y + (to.y - from.y) * alpha + correction.y,
+            from.z + (to.z - from.z) * alpha + correction.z,
+        ])
     }
 
     #[must_use]
@@ -566,8 +592,8 @@ impl LocalPhysicsController {
         self.state.as_ref()
     }
 
-    /// The player's width and height: the size the server last gave it, or a standing
-    /// player's.
+    /// The player's width and height before the server's scale: the size the server last gave
+    /// it, or a standing player's.
     #[must_use]
     pub fn body_size(&self) -> [f32; 2] {
         self.prediction_sync_size()
