@@ -105,6 +105,13 @@ pub(super) struct LayerSkeleton {
     pub(super) channels: Arc<pose::ChannelBindings>,
 }
 
+impl LayerSkeleton {
+    /// The skeleton's bones and their lowercase names.
+    pub(super) fn rest(&self) -> (&[RuntimeBone], &[Box<str>]) {
+        (&self.bones, &self.names)
+    }
+}
+
 pub(super) fn bind_attachable_bones(
     state: &mut ActorRigState,
     geometry: u32,
@@ -112,7 +119,7 @@ pub(super) fn bind_attachable_bones(
     owner: crate::attachment::OwnerSkeleton<'_>,
 ) {
     attachable::bind_bones(&mut state.bones, &state.bone_names, geometry, bound, owner);
-    for (&geometry, skeleton) in &mut state.layer_skeletons {
+    for (&geometry, skeleton) in &mut state.layer_models.skeletons {
         if let Some(skeleton) = skeleton {
             let skeleton = Arc::make_mut(skeleton);
             attachable::bind_bones(&mut skeleton.bones, &skeleton.names, geometry, bound, owner);

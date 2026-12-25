@@ -206,6 +206,8 @@ fn selected_candidate_and_preview_restore_do_not_mutate_shared_templates() {
     )
     .expect("changed candidate has a checkpoint");
     assert_eq!(state.geometry_binding, 1);
+    let rest_pivots = |state: &ActorRigState| Arc::clone(&state.layer_models.rest_pivots);
+    assert!(Arc::ptr_eq(&rest_pivots(&state), &selected.rest_pivots));
     assert_eq!(
         budget.used, 2,
         "condition evaluation still runs on a cache hit"
@@ -224,6 +226,7 @@ fn selected_candidate_and_preview_restore_do_not_mutate_shared_templates() {
     checkpoint.restore(&mut state);
     assert_eq!(state.geometry_binding, 0);
     assert_eq!(state.current.as_slice(), original.rest.as_ref());
+    assert!(Arc::ptr_eq(&rest_pivots(&state), &original.rest_pivots));
     assert!(matches!(
         state.bones[0].attachable_root,
         AttachableRootFrame::Actor

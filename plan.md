@@ -556,6 +556,9 @@ Equipment and attachables:
   controller at compilation; the UI paperdoll draws only the body. How native substitutes a skin's
   model for controllers other than the body is unverified, and version-matched in-game acceptance is
   missing.
+- Rest pivots read by `query.get_default_bone_pivot`, incomplete: the last distinct model an entity's
+  render controllers name answers. The order within one controller isn't predictable, so authored
+  order stands in, and a bone that model lacks comes from an earlier one where native reads 0.
 - Pack models in first person, incomplete: a held model draws at most 16 render controllers per hand
   (`HELD_OVERLAY_LAYERS`), further ones being logged and left out, and the native limit is
   unverified. Arms, and the first layer of a shield with a banner, ignore their controller's

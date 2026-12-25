@@ -108,6 +108,7 @@ fn playback(blending: bool) -> (Vec<WeightedClip>, f32) {
         life_tick: 13,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
         camera_read: None,

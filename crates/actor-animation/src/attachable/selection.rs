@@ -146,6 +146,7 @@ impl AttachablesRuntime {
             life_tick: rig.animation_variables.life_tick(),
             finished: (false, false),
             state_time: 0.0,
+            rest_pivots: None,
             bones: &[],
             bone_names: &[],
             camera_read: None,

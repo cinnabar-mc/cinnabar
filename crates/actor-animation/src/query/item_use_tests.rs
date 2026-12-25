@@ -46,6 +46,7 @@ fn remaining_with_off_hand(
             finished: (false, false),
             state_time: 0.0,
             swell_amount: None,
+            rest_pivots: None,
             bones: &[],
             bone_names: &[],
         },
