@@ -46,7 +46,6 @@ pub mod viewmodel;
 pub mod visibility_diagnostics;
 pub mod weather;
 pub use actor::pipeline_readiness::ActorPipelineReadiness;
-pub use actor::witness::{ActorMainWitness, ActorRuntimeWitness};
 pub use actor::{ActorRenderFrame, ActorRenderScene};
 pub use aim_assist::{AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture};
 pub use atmosphere::{
@@ -69,14 +68,9 @@ pub use chunk::biome_tints::{
     BiomeTint, ChunkBiomeTints, MATERIAL_UV_REFLECT_U, MATERIAL_UV_REFLECT_V,
     MATERIAL_UV_ROTATE_90, MATERIAL_UV_ROTATE_180, MATERIAL_UV_ROTATE_270,
 };
-pub use chunk::frame_evidence::{MAX_MODEL_WITNESS_KEYS, MAX_TRANSPARENT_WITNESS_KEYS};
 pub use chunk::instance::ChunkRenderInstance;
 pub use chunk::instance_changes::ChunkInstanceChanges;
 pub use chunk::metrics::{ModelWorkloadMetrics, TransparentSortMetrics};
-pub use chunk::model_witness::{
-    ModelWitnessEvent, ModelWitnessEvidence, ModelWitnessFrameAck, ModelWitnessManifestRecord,
-    ModelWitnessRequest, ModelWitnessRequestError,
-};
 pub use chunk::queue::{ChunkRenderQueue, ChunkRenderQueueLimits};
 pub use chunk::schedule::ChunkRenderApplySet;
 pub use chunk::texture_reload::{ChunkTexturePreparation, ChunkTextureReload};
@@ -87,15 +81,8 @@ pub use chunk::textures::{
     plan_texture_mip_uploads, plan_texture_page_bindings, select_animation_frames,
     texture_asset_needs_rebuild,
 };
-pub use chunk::transparent_witness::{
-    TransparentWitnessEvent, TransparentWitnessEvidence, TransparentWitnessIncompleteEvent,
-    TransparentWitnessRequest, TransparentWitnessRequestError, TransparentWitnessStageEvent,
-    TransparentWitnessStageRecord,
-};
 pub use cloud_config::{
-    CloudCalibrationError, CloudCalibrationHarness, CloudCalibrationRecord, CloudCalibrationReport,
-    CloudCoverageSemantics, CloudMatchingView, CloudRenderConfig, adjusted_cloud_distance_blocks,
-    adjusted_player_render_distance_blocks,
+    CloudRenderConfig, adjusted_cloud_distance_blocks, adjusted_player_render_distance_blocks,
 };
 pub use cloud_visibility::{CloudDistanceChunks, CloudVisibility};
 pub use dropped_item::{DroppedItemRepublish, DroppedItemScene};

@@ -122,11 +122,7 @@ use meshing::sections::MeshSections;
 use meshing::types::*;
 use request_queue::RequestQueue;
 
-pub use diagnostics::{
-    BuildProfileIdentity, CohortManifestIdentity, MAX_LOCAL_RESET_DISPATCH_EVIDENCE,
-    PresentModeIdentity, PresentationSnapshot, PublicationSnapshot, PublicationStageCounters,
-    RequestClass, RequestClassDepth, RequestQueueEvidence, StageDurations, SubChunkOutcomeCounters,
-};
+pub use diagnostics::{PublicationStageCounters, SubChunkOutcomeCounters};
 #[cfg(feature = "publication-test-support")]
 pub use publication_test_support::{PublicationFixtureIdentity, PublicationFixtureSnapshot};
 use render_api::PublicationAllowance;
@@ -351,9 +347,9 @@ use model::{
 pub use block_cracks::MAX_ACTIVE_BLOCK_CRACKS;
 use client_world::{ActiveBlockCrack, BlockCrackSnapshot, BlockCrackStatus};
 pub use model::{
-    CohortProgress, ForcedRemeshManifest, ForcedRemeshManifestState, PendingSubChunkRequest,
-    SubChunkRequestBatch, ViewCohortStatus, WorldMeshChange, WorldStreamFatalError,
-    WorldStreamNormalizationStats, WorldStreamPoll, WorldStreamStats,
+    CohortProgress, PendingSubChunkRequest, SubChunkRequestBatch, ViewCohortStatus,
+    WorldMeshChange, WorldStreamFatalError, WorldStreamNormalizationStats, WorldStreamPoll,
+    WorldStreamStats,
 };
 
 /// Settings and tables every mesh job captures.

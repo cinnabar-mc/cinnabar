@@ -19,8 +19,6 @@ pub mod pbr;
 mod ui;
 mod weather_textures;
 
-pub use animation::AnimationInventory;
-
 pub use atmosphere::{
     AtmosphereCompileOptions, compile_atmosphere_assets, compile_atmosphere_assets_with_options,
 };
@@ -33,10 +31,7 @@ pub use audio_bank::{
     AudioBankCompileError, AudioBankCompileReport, CompiledAudioBank, compile_audio_bank,
 };
 pub use biome::compile_biome_assets;
-pub use compiler::{
-    compile_pack, compile_pack_with_biomes, compile_pack_with_material_keys,
-    inspect_animation_inventory,
-};
+pub use compiler::{compile_pack, compile_pack_with_biomes, compile_pack_with_material_keys};
 pub use hud::{CompiledHudCarrier, HudCompileError, HudCompileReport, compile_hud_assets};
 pub use lang::{
     CompiledLangCarrier, LangCompileError, LangCompileReport, compile_lang_assets,

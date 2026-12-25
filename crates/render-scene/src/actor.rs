@@ -12,13 +12,6 @@ use render_api::SkinRgba8;
 pub mod pipeline_readiness;
 pub use pipeline_readiness::ActorPipelineReadiness;
 
-#[path = "actor/witness.rs"]
-pub mod witness;
-
-pub use witness::{
-    ActorDrawWitness, ActorMainWitness, ActorPrepareWitness, ActorQueueWitness, ActorRuntimeWitness,
-};
-
 #[derive(Debug, Clone, Resource, ExtractResource)]
 #[extract_app(bevy::render::RenderApp)]
 pub struct ActorRenderFrame {
@@ -47,11 +40,6 @@ impl ActorRenderFrame {
             .map(|resident| &resident.skin)
     }
 
-    /// Texture bytes the player skin arrays allocate.
-    #[must_use]
-    pub fn skin_bytes(&self) -> usize {
-        self.skins.allocated_bytes()
-    }
     /// The artwork page each rig instance samples; 0 is the player-skin array.
     #[must_use]
     pub fn instance_pages(&self) -> &[ActorArtworkPageId] {

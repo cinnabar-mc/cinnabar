@@ -105,7 +105,7 @@ mod tests {
     fn source_pins_fail_before_outline_parsing() {
         let directory = tempfile::tempdir().unwrap();
         let font = directory.path().join("source.otf");
-        fs::write(&font, b"fake font").unwrap();
+        std::fs::write(&font, b"fake font").unwrap();
         let digest = hex(&Sha256::digest(b"fake font"));
         assert!(verified(&font, &source(9, &digest)).is_ok());
         assert!(verified(&font, &source(9, &"00".repeat(32))).is_err());

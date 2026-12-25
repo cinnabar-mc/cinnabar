@@ -112,7 +112,7 @@ impl Recipe {
     }
 
     /// The shaped, name-only, fits-in-two-by-two domain the manual craft
-    /// builder and passive observations were written for.
+    /// builder was written for.
     pub fn is_personal_named(&self) -> bool {
         !self.shapeless
             && self.width <= 2

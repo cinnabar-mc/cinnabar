@@ -207,7 +207,7 @@ launcher-host = { path = "../crates/launcher-host", features = ["test-support"] 
 launcher = { path = "../crates/launcher", features = ["test-support"] }
 test-time = { path = "../crates/test-time" }
 wit-component.workspace = true
-acceptance = { path = "../crates/acceptance", features = ["test-support"] }
+acceptance = { path = "../crates/acceptance" }
 client-presentation = { path = "../crates/client-presentation", features = ["test-support"] }
 gameplay = { path = "../crates/gameplay", features = ["test-support"] }
 client-session = { path = "../crates/client-session", features = ["test-support"] }

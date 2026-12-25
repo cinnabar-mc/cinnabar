@@ -491,8 +491,7 @@ forbidden_transitive_dependencies = ["app", "cinnabar", "gameplay", "client-sess
 [[crates]]
 name = "acceptance"
 path = "crates/acceptance"
-test_support_features = ["test-support"]
-allowed_dependencies = ["client-audio", "chunk-pipeline", "client-presentation", "client-world", "diagnostics", "protocol", "render-scene", "world"]
+allowed_dependencies = ["chunk-pipeline", "client-presentation", "client-world", "diagnostics", "protocol", "render-scene", "world"]
 forbidden_transitive_dependencies = ["render", "app", "cinnabar", "gameplay", "client-session", "asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler"]
 
 [[crates]]
@@ -878,30 +877,6 @@ producer = "crates/assets/src/carriers/startup/markers.rs"
 consumer = "crates/assets/src/carriers/startup.rs"
 
 [[markers]]
-literal = "CINNABAR_USE_ON_IDENTITY_EVIDENCE"
-kind = "environment_variable"
-producer = "crates/client-ui/src/diagnostic_markers.rs"
-consumer = "crates/client-ui/src/ui_runtime/use_on_identity_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_AUDIO_WIRE_EVIDENCE"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/audio_wire.rs"
-
-[[markers]]
-literal = "CINNABAR_FORM_SHAPE_PROBE"
-kind = "environment_variable"
-producer = "crates/client-ui/src/diagnostic_markers.rs"
-consumer = "crates/client-ui/src/ui_runtime/forms/shape_probe.rs"
-
-[[markers]]
-literal = "CINNABAR_CRAFT_OBSERVATION"
-kind = "environment_variable"
-producer = "crates/client-ui/src/diagnostic_markers.rs"
-consumer = "crates/client-ui/src/ui_runtime/crafting_observation.rs"
-
-[[markers]]
 literal = "CINNABAR_LOG"
 kind = "environment_variable"
 producer = "crates/diagnostics/src/markers.rs"
@@ -951,11 +926,6 @@ consumer = "crates/diagnostics/src/session.rs"
 
 [[markers]]
 literal = "CINNABAR_ERROR_COUNTERS"
-kind = "log_only"
-producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
-literal = "CINNABAR_FAST_TRANSFER_PACKET_TRACE"
 kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
 
@@ -1734,16 +1704,6 @@ reason = "JSON-UI renderer property key, not an actor identity."
 path = "crates/client-ui/src/ui_runtime/presentation/player_preview/controller.rs"
 literal = "rotation"
 reason = "JSON-UI renderer property key, not an actor identity."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/use_on_identity_evidence.rs"
-literal = "minecraft:stone"
-reason = "Opt-in acceptance fixture names the pinned stone target and its explicit diagnostic selector."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/use_on_identity_evidence.rs"
-literal = "stone"
-reason = "Opt-in acceptance fixture names the pinned stone target and its explicit diagnostic selector."
 
 [[identifier_literal_exceptions]]
 path = "crates/experience-runtime/src/callback.rs"

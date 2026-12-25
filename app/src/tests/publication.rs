@@ -754,7 +754,6 @@ fn production_pipeline_presents_exact_6951_manifest_with_known_air_within_sixtee
         cohort: RenderViewCohort::new(0, [65, 65], 16),
         source_cohort: None,
         target_columns: None,
-        target_keys: Some(Arc::from(expected.keys().copied().collect::<Vec<_>>())),
         manifest: Arc::from(
             expected
                 .iter()

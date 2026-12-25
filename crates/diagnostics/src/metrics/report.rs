@@ -2,7 +2,7 @@ use std::{fs, io, path::Path};
 
 use serde::Serialize;
 
-use super::{AssetMetrics, ExactFullViewProof, TeleportProof};
+use super::AssetMetrics;
 
 /// Bounds on FPS from the mean duration of the slowest one percent of frames.
 /// The histogram's bucket width limits precision; this is not reciprocal p99.
@@ -49,10 +49,6 @@ pub struct MetricsReport {
     pub max_decode_ms: f64,
     pub max_mesh_ms: f64,
     pub max_remesh_ms: f64,
-    pub teleport_settle_ms: Option<f64>,
-    pub forced_full_view_remesh_ms: Option<f64>,
-    pub teleport_proof: Option<TeleportProof>,
-    pub forced_full_view_remesh_proof: Option<ExactFullViewProof>,
     pub max_mutation_to_visible_ms: f64,
     pub decode_error_count: u64,
     pub rendered_sub_chunks: usize,

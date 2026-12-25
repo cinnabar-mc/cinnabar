@@ -3,7 +3,6 @@ use bevy::prelude::IntoScheduleConfigs;
 use bevy::render::GpuResourceAppExt;
 use bevy::render::render_phase::AddRenderCommand;
 use bevy::render::render_resource::ShaderType;
-use render_scene::actor::{ActorDrawWitness, ActorPrepareWitness, ActorQueueWitness};
 
 use std::mem::size_of;
 mod artwork;
@@ -67,10 +66,7 @@ use bevy::{
     },
 };
 use render_model::ActorRigVertex;
-use {
-    render_model::ActorGpuInstance,
-    render_scene::{ActorRenderFrame, ActorRuntimeWitness},
-};
+use {render_model::ActorGpuInstance, render_scene::ActorRenderFrame};
 
 const ACTOR_SHADER_HANDLE: Handle<Shader> = uuid_handle!("09d34708-6fd4-4c65-b27e-ce22f172cc73");
 const ACTOR_RIG_SHADER_HANDLE: Handle<Shader> =
@@ -115,8 +111,7 @@ struct ActorRenderInstalled;
 
 fn install_actor_render(app: &mut App) {
     app.init_resource::<ActorRenderFrame>()
-        .init_resource::<render_scene::ActorPipelineReadiness>()
-        .init_resource::<ActorRuntimeWitness>();
+        .init_resource::<render_scene::ActorPipelineReadiness>();
     crate::lighting::install(app);
     crate::upload_staging::install(app);
     let Some(render_app) = app.get_sub_app(RenderApp) else {
@@ -128,7 +123,6 @@ fn install_actor_render(app: &mut App) {
     {
         return;
     }
-    let runtime_witness = app.world().resource::<ActorRuntimeWitness>().clone();
     let pipeline_readiness = app
         .world()
         .resource::<render_scene::ActorPipelineReadiness>()
@@ -151,7 +145,6 @@ fn install_actor_render(app: &mut App) {
     crate::world_passes::install(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
         .insert_resource(ActorRenderInstalled)
-        .insert_resource(runtime_witness)
         .insert_resource(pipeline_readiness)
         .init_gpu_resource::<ActorPipeline>()
         .add_render_command::<Opaque3d, DrawActorCommands>()
@@ -194,6 +187,7 @@ pub(crate) struct ActorGpu {
     instances: std::sync::Arc<[ActorGpuInstance]>,
     /// Equal-depth overlays share the native depth surface with their producing layers.
     pack_depth_dependency: bool,
+    #[cfg(any(test, feature = "publication-test-support"))]
     executed_instances: std::sync::atomic::AtomicU32,
     /// Spans the current frame's commands drew, so fixtures can tell partial draws apart.
     #[cfg(test)]
@@ -208,7 +202,6 @@ pub(crate) struct ActorGpu {
     geometry_vertices: crate::actor::gpu::SegmentedVertexBuffer,
     geometry_spans: crate::actor::gpu::SpanBuffer,
     instance_count: u32,
-    maximum_vertex_count: u32,
     skins: GpuSkinArrays,
     sampler: Sampler,
     glint_sampler: Sampler,
@@ -293,6 +286,7 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         sorted: dissolve::SortedDraws::default(),
         instances: std::sync::Arc::from([]),
         pack_depth_dependency: false,
+        #[cfg(any(test, feature = "publication-test-support"))]
         executed_instances: std::sync::atomic::AtomicU32::new(0),
         #[cfg(test)]
         drawn_spans: default(),
@@ -315,7 +309,6 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         geometry_vertices: default(),
         geometry_spans: default(),
         instance_count: 0,
-        maximum_vertex_count: 0,
         skins: GpuSkinArrays::new(render_device)?,
         glint_sampler: gpu_allocation::checked(render_device, "actor glint sampler", 0, || {
             render_device.create_sampler(&SamplerDescriptor {
@@ -342,11 +335,12 @@ fn prepare_actor_resources(
     frame: Res<ActorRenderFrame>,
     uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<ActorGpu>,
-    witness: Res<ActorRuntimeWitness>,
     raw_views: Option<Res<crate::actor::gpu::ArtworkRawViews>>,
 ) {
     // Queueing is skipped while the world is hidden, so it cannot reset these.
-    *gpu.executed_instances.get_mut() = 0;
+    #[cfg(any(test, feature = "publication-test-support"))]
+    gpu.executed_instances
+        .store(0, std::sync::atomic::Ordering::Relaxed);
     #[cfg(test)]
     gpu.drawn_spans.get_mut().unwrap().clear();
     gpu.bones.begin_frame();
@@ -409,7 +403,6 @@ fn prepare_actor_resources(
                 })
             })
             .flatten();
-        structurally_valid &= prepared.is_some();
         if let Some(prepared) = prepared {
             #[cfg(feature = "tracy")]
             let _span = bevy::log::info_span!(
@@ -465,7 +458,6 @@ fn prepare_actor_resources(
             #[cfg(feature = "tracy")]
             drop(_span);
             gpu.instance_count = rig.instances.len() as u32;
-            gpu.maximum_vertex_count = rig.maximum_vertex_count;
             draw_spans(
                 &mut gpu.spans,
                 &frame.instance_pages,
@@ -513,7 +505,6 @@ fn prepare_actor_resources(
         } else {
             gpu.bones.clear();
             gpu.instance_count = 0;
-            gpu.maximum_vertex_count = 0;
             gpu.manifest = std::sync::Arc::from([]);
             gpu.spans.clear();
             gpu.mask_spans.clear();
@@ -531,15 +522,6 @@ fn prepare_actor_resources(
             gpu.instance_count = 0;
             gpu.skin_revision = frame.skin_revision;
             gpu.artwork.player_bind_group = None;
-            witness.observe_prepare(ActorPrepareWitness {
-                input_instances: rig.instances.len(),
-                input_manifest: rig.manifest.len(),
-                skin_bytes: frame.skin_bytes(),
-                skin_plan: false,
-                valid: structurally_valid,
-                prepared_instances: gpu.instance_count,
-                maximum_vertices: gpu.maximum_vertex_count,
-            });
             return;
         }
         let views_changed = gpu
@@ -556,15 +538,6 @@ fn prepare_actor_resources(
         }
         gpu.skin_revision = frame.skin_revision;
     }
-    witness.observe_prepare(ActorPrepareWitness {
-        input_instances: rig.instances.len(),
-        input_manifest: rig.manifest.len(),
-        skin_bytes: frame.skin_bytes(),
-        skin_plan: skins_resident,
-        valid: structurally_valid,
-        prepared_instances: gpu.instance_count,
-        maximum_vertices: gpu.maximum_vertex_count,
-    });
 }
 
 #[cfg(test)]

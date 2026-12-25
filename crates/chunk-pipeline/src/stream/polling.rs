@@ -97,11 +97,6 @@ impl WorldStream {
         }
         if camera_position.iter().all(|value| value.is_finite()) {
             self.priority.last_camera_position = camera_position;
-            self.requests.last_player_chunk = Some(ChunkKey::new(
-                self.authority.current_dimension(),
-                floor_to_i32(camera_position[0]).div_euclid(16),
-                floor_to_i32(camera_position[2]).div_euclid(16),
-            ));
         }
         let intake_deadline = self.budget.poll_deadline;
         let workers_first = std::mem::replace(&mut self.budget.worker_service_due, true);

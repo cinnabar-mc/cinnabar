@@ -134,12 +134,7 @@ pub(super) fn validate_command_outputs(command: &Command) -> Result<(), AssetErr
             ]);
             outputs.push(out);
         }
-        AnimationInventory {
-            source_manifest,
-            out,
-            ..
-        }
-        | OreuiIconsAssets {
+        OreuiIconsAssets {
             source_manifest,
             out,
         } => {

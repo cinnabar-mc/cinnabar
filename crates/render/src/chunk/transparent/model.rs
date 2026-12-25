@@ -635,7 +635,7 @@ fn scan_visible_models(
 }
 
 /// Extracted cameras that have a visible-entity list to sort for.
-type SortViews<'w, 's> = Query<
+pub(super) type SortViews<'w, 's> = Query<
     'w,
     's,
     (Entity, &'static ExtractedView),

@@ -132,23 +132,6 @@ fn production_sounds_follow_their_event_writers_and_every_stream_change() {
         ),
         "sounds must run after actor-synchronized event writes"
     );
-    #[cfg(feature = "acceptance")]
-    {
-        let recorder = system_node(
-            graph,
-            crate::acceptance::audio_wire::observe_audio_wire,
-            "observe_audio_wire",
-        );
-        for (set, label) in stream_changes {
-            assert!(
-                graph
-                    .dependency()
-                    .graph()
-                    .contains_edge(set_node(set, label), recorder),
-                "the audio wire recorder must run after {label}"
-            );
-        }
-    }
 }
 
 fn system_node<M>(

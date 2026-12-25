@@ -5,7 +5,7 @@
 )]
 
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{self, Read},
     path::Path,
 };
@@ -17,8 +17,8 @@ use assets::{
 };
 use clap::Parser;
 use pack_compiler::{
-    AnimationInventory, AtmosphereCompileOptions, compile_atmosphere_assets_with_options,
-    compile_pack_with_material_keys, inspect_animation_inventory,
+    AtmosphereCompileOptions, compile_atmosphere_assets_with_options,
+    compile_pack_with_material_keys,
 };
 use pack_entity_compiler::{
     CompileReferenceOutcome, compile_entity_assets_with_behavior_report,
@@ -85,21 +85,6 @@ use ui_command::compile_ui_assets_command;
 
 const MAX_REGISTRY_FILE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_SOURCE_MANIFEST_BYTES: usize = 1024 * 1024;
-
-#[derive(Serialize)]
-struct AnimationInventoryReport {
-    schema: u32,
-    source_manifest_sha256: Box<str>,
-    canonical_pack_path: Box<str>,
-    limits: AnimationInventoryLimits,
-    inventory: AnimationInventory,
-}
-
-#[derive(Serialize)]
-struct AnimationInventoryLimits {
-    max_layers_per_page: u32,
-    max_pages: u32,
-}
 
 #[derive(Serialize)]
 struct AtmosphereReport {
@@ -516,60 +501,6 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             accept_eula,
         } => {
             vanilla_pack_command::acquire(&source_manifest, &std::env::current_dir()?, accept_eula)?
-        }
-        Command::AnimationInventory {
-            pack,
-            source_manifest,
-            max_layers_per_page,
-            max_pages,
-            out,
-        } => {
-            let canonical_pack = fs::canonicalize(&pack).map_err(|source| AssetError::Io {
-                path: pack.clone(),
-                source,
-            })?;
-            let manifest_bytes = read_bounded_with_limit(
-                &source_manifest,
-                MAX_SOURCE_MANIFEST_BYTES,
-                "source manifest",
-            )?;
-            serde_json::from_slice::<serde_json::Value>(&manifest_bytes).map_err(|source| {
-                AssetError::Json {
-                    path: source_manifest.clone(),
-                    source,
-                }
-            })?;
-            let source_manifest_sha256 = format!("{:x}", Sha256::digest(&manifest_bytes));
-            let inventory =
-                inspect_animation_inventory(&canonical_pack, max_layers_per_page, max_pages)?;
-            let report = AnimationInventoryReport {
-                schema: 1,
-                source_manifest_sha256: source_manifest_sha256.into_boxed_str(),
-                canonical_pack_path: canonical_pack
-                    .to_string_lossy()
-                    .into_owned()
-                    .into_boxed_str(),
-                limits: AnimationInventoryLimits {
-                    max_layers_per_page,
-                    max_pages,
-                },
-                inventory,
-            };
-            let mut bytes =
-                serde_json::to_vec_pretty(&report).map_err(|source| AssetError::Json {
-                    path: out.clone(),
-                    source,
-                })?;
-            bytes.push(b'\n');
-            write_blob_atomic(&out, &bytes)?;
-            println!(
-                "inspected {} reachable animations, {} physical frames, {} deduplicated layers across {} pages to {}",
-                report.inventory.reachable_animations,
-                report.inventory.physical_animation_frames,
-                report.inventory.deduplicated_layers,
-                report.inventory.pages,
-                out.display()
-            );
         }
     }
     Ok(())

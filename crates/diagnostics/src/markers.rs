@@ -1,10 +1,8 @@
 use render_model::{VisibilityKeyDelta, VisibilityKeyDigest};
 
 pub const ACCEPTANCE_RUNTIME_METADATA: &str = "CINNABAR_ACCEPTANCE_RUNTIME_METADATA";
-pub const AUDIO_WIRE_EVIDENCE: &str = "CINNABAR_AUDIO_WIRE_EVIDENCE";
 pub const BUILD_COMMIT: &str = "CINNABAR_BUILD_COMMIT";
 pub const ERROR_COUNTERS: &str = "CINNABAR_ERROR_COUNTERS";
-pub const FAST_TRANSFER_PACKET_TRACE: &str = "CINNABAR_FAST_TRANSFER_PACKET_TRACE";
 /// Log filter spec layered over the defaults and `RUST_LOG`; see `crate::logging`.
 pub const LOG: &str = "CINNABAR_LOG";
 /// `1` also writes each log event as JSON Lines beside the session log.
@@ -25,10 +23,7 @@ pub const WORLD_READY: &str = "CINNABAR_WORLD_READY";
 pub const WORLD_SERVICE: &str = "CINNABAR_WORLD_SERVICE";
 
 #[cfg(test)]
-use client_ui::diagnostic_markers::{
-    CRAFT_OBSERVATION, FAST_TRANSFER_ACTION, FORM_SHAPE_PROBE, LOADING_MILESTONE,
-    USE_ON_IDENTITY_EVIDENCE,
-};
+use client_ui::diagnostic_markers::{FAST_TRANSFER_ACTION, LOADING_MILESTONE};
 
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,19 +42,8 @@ pub const EXPECTATIONS: &[(&str, MarkerContract)] = &[
         assets::carriers::startup::markers::ASSETS,
         MarkerContract::EnvironmentVariable,
     ),
-    (AUDIO_WIRE_EVIDENCE, MarkerContract::EnvironmentVariable),
-    (FORM_SHAPE_PROBE, MarkerContract::EnvironmentVariable),
-    (CRAFT_OBSERVATION, MarkerContract::EnvironmentVariable),
-    (
-        USE_ON_IDENTITY_EVIDENCE,
-        MarkerContract::EnvironmentVariable,
-    ),
     (ERROR_COUNTERS, MarkerContract::LogOnlyDiagnostic),
     (FAST_TRANSFER_ACTION, MarkerContract::LogOnlyDiagnostic),
-    (
-        FAST_TRANSFER_PACKET_TRACE,
-        MarkerContract::LogOnlyDiagnostic,
-    ),
     (LOADING_MILESTONE, MarkerContract::LogOnlyDiagnostic),
     (LOG, MarkerContract::EnvironmentVariable),
     (LOG_JSON, MarkerContract::EnvironmentVariable),
@@ -166,8 +150,8 @@ mod tests {
         .filter(|value| value.starts_with(protocol_prefix))
         .collect::<BTreeSet<_>>();
         assert_eq!(names, declarations);
-        assert!(EXPECTATIONS.contains(&(CRAFT_OBSERVATION, MarkerContract::EnvironmentVariable)));
-        assert!(EXPECTATIONS.contains(&(FORM_SHAPE_PROBE, MarkerContract::EnvironmentVariable)));
+        assert!(EXPECTATIONS.contains(&(WORLD_READY, MarkerContract::LogOnlyDiagnostic)));
+        assert!(EXPECTATIONS.contains(&(LOG, MarkerContract::EnvironmentVariable)));
         assert!(names.iter().all(|name| name.starts_with(protocol_prefix)));
     }
 }

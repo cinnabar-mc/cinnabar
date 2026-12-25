@@ -89,7 +89,6 @@ pub fn prepare_actor_test_frame(frame: ActorRenderFrame) -> Vec<PreparedActorDra
     world.insert_resource(queue);
     world.insert_resource(frame);
     world.init_resource::<ActorPipeline>();
-    world.init_resource::<ActorRuntimeWitness>();
     world.init_resource::<ViewUniforms>();
     world.init_resource::<FrameCount>();
     let view = world.spawn_empty().id();

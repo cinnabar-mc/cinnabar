@@ -24,14 +24,11 @@ version = "0.4.1"
 dependencies = [
  "bevy",
  "chunk-pipeline",
- "client-audio",
  "client-presentation",
  "client-world",
  "diagnostics",
  "protocol",
  "render-scene",
- "serde",
- "serde_json",
  "world",
 ]
 
@@ -7519,7 +7516,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
- "web-time",
  "xxhash-rust",
  "zeroize",
 ]

@@ -188,18 +188,6 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
                 .chain()
                 .in_set(ClientFrameSet::UiPublication),
         );
-    // The recorder drops messages left without a stream, so it follows every system that can
-    // remove or replace the stream this frame. The restart a late teardown defers can wait for
-    // the end of the frame.
-    #[cfg(feature = "acceptance")]
-    app.add_systems(
-        Update,
-        crate::acceptance::audio_wire::observe_audio_wire
-            .after(reconcile_world_stream_before_physics)
-            .after(drive_session)
-            .after_ignore_deferred(follow_server_transfer)
-            .after_ignore_deferred(recover_session_failure),
-    );
     #[cfg(feature = "tracy")]
     app.init_resource::<crate::tracy::PhysicsEnd>().add_systems(
         Update,
@@ -296,8 +284,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     launcher_host::lifecycle::children::install_exit_hooks(|| {
         diagnostics::console::flush_before_exit();
     });
-    UiRuntime::configure_crafting_observation(args.address.as_deref());
-    render_scene::ViewmodelCompletionGate::configure_observation(args.address.as_deref());
     let layout = InstallLayout::discover().context("resolve install and user runtime layout")?;
     let replay_directory = layout.user_data_root.join(crate::replay::DIRECTORY);
     let global_pack_root = layout.global_resource_packs_dir();

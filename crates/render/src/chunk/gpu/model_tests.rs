@@ -131,48 +131,6 @@ fn partitioned_model_draw_absolutization_preserves_both_exact_routes() {
 }
 
 #[test]
-fn production_model_witness_counts_refs_not_exact_draw_records() {
-    let now = Instant::now();
-    let key = SubChunkKey::new(0, 65, 0, 65);
-    let entity = Entity::from_bits(1 << 32 | 81);
-    let mut allocation = retirement_test_allocation();
-    allocation.gpu.key = key;
-    allocation.gpu.generation = 9;
-    allocation.gpu.model_range = Some(0..8);
-    allocation.gpu.model_lighting_range = Some(8..20);
-    allocation.gpu.model_draw_range = Some(20..40);
-    allocation.model_range = allocation.gpu.model_range.clone();
-    allocation.model_lighting_range = allocation.gpu.model_lighting_range.clone();
-    allocation.model_draw_range = allocation.gpu.model_draw_range.clone();
-
-    let model_ref_count = model_ref_count_for_witness(&allocation.gpu);
-    let model_draw_count = allocation.gpu.model_draw_range.as_ref().unwrap().len() / 2;
-    assert_eq!(model_ref_count, 2);
-    assert_eq!(model_draw_count, 10);
-
-    let identity = FrameAllocationIdentity {
-        entity,
-        key,
-        generation: 9,
-    };
-    let request = ModelWitnessRequest::try_new(7, [0x81; 32], vec![key]).unwrap();
-    let probe = FrameProbe::begin_with_model_witness(
-        target_expectation(now, [(key, 9)]),
-        [FrameInstanceIdentity {
-            entity,
-            key,
-            generation: 9,
-        }],
-        [(identity, allocation.expected_streams(), model_ref_count)],
-        request,
-    );
-    assert!(probe.record_direct_streams(entity, identity, ChunkStreamMask::MODEL));
-    let witness = probe.complete().model_witness.unwrap();
-    assert_eq!(witness.total_model_ref_count, 2);
-    assert_eq!(witness.manifest[0].model_ref_count, 2);
-}
-
-#[test]
 fn model_workload_counts_refs_and_exact_draws() {
     let mut first = retirement_test_allocation().gpu;
     first.model_range = Some(0..8);

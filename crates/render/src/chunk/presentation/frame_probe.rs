@@ -1,7 +1,6 @@
 use crate::chunk::*;
 use render_scene::{
-    ModelWitnessRequest, PresentedFrameGate, TargetRenderExpectation, TransparentSortMetrics,
-    TransparentWitnessEvidence, TransparentWitnessRequest, VisibilityDiagnostics,
+    PresentedFrameGate, TargetRenderExpectation, TransparentSortMetrics, VisibilityDiagnostics,
 };
 use std::sync::{
     MutexGuard,
@@ -23,23 +22,17 @@ pub(in crate::chunk) struct FrameAllocationIdentity {
 }
 
 pub(in crate::chunk) trait IntoFrameAllocationEvidence {
-    fn into_evidence(self) -> (FrameAllocationIdentity, ChunkStreamMask, usize);
+    fn into_evidence(self) -> (FrameAllocationIdentity, ChunkStreamMask);
 }
 
 impl IntoFrameAllocationEvidence for FrameAllocationIdentity {
-    fn into_evidence(self) -> (FrameAllocationIdentity, ChunkStreamMask, usize) {
-        (self, ChunkStreamMask::CUBE, 0)
+    fn into_evidence(self) -> (FrameAllocationIdentity, ChunkStreamMask) {
+        (self, ChunkStreamMask::CUBE)
     }
 }
 
 impl IntoFrameAllocationEvidence for (FrameAllocationIdentity, ChunkStreamMask) {
-    fn into_evidence(self) -> (FrameAllocationIdentity, ChunkStreamMask, usize) {
-        (self.0, self.1, 0)
-    }
-}
-
-impl IntoFrameAllocationEvidence for (FrameAllocationIdentity, ChunkStreamMask, usize) {
-    fn into_evidence(self) -> (FrameAllocationIdentity, ChunkStreamMask, usize) {
+    fn into_evidence(self) -> (FrameAllocationIdentity, ChunkStreamMask) {
         self
     }
 }
@@ -49,8 +42,6 @@ pub(in crate::chunk) struct FrameProbe {
     pub(in crate::chunk) frame_sequence: u64,
     pub(in crate::chunk) eligible: HashMap<Entity, (FrameAllocationIdentity, ChunkStreamMask)>,
     pub(in crate::chunk) expected_streams: BTreeMap<(SubChunkKey, u64), ChunkStreamMask>,
-    pub(in crate::chunk) model_request: ModelWitnessRequest,
-    pub(in crate::chunk) model_allocations: BTreeMap<(SubChunkKey, u64), (ChunkStreamMask, usize)>,
     pub(in crate::chunk) allocation_manifest: BTreeSet<(SubChunkKey, u64)>,
     pub(in crate::chunk) visible_allocation_manifest: Mutex<BTreeSet<(SubChunkKey, u64)>>,
     pub(in crate::chunk) target_allocation_count: usize,
@@ -64,72 +55,20 @@ pub(in crate::chunk) struct FrameProbe {
 }
 
 impl FrameProbe {
-    #[cfg(test)]
     pub(in crate::chunk) fn begin(
         expectation: TargetRenderExpectation,
         instances: impl IntoIterator<Item = FrameInstanceIdentity>,
         allocations: impl IntoIterator<Item = impl IntoFrameAllocationEvidence>,
     ) -> Self {
-        Self::begin_with_model_witness(
-            expectation,
-            instances,
-            allocations,
-            ModelWitnessRequest::default(),
-        )
-    }
-
-    pub(in crate::chunk) fn begin_with_model_witness(
-        expectation: TargetRenderExpectation,
-        instances: impl IntoIterator<Item = FrameInstanceIdentity>,
-        allocations: impl IntoIterator<Item = impl IntoFrameAllocationEvidence>,
-        model_request: ModelWitnessRequest,
-    ) -> Self {
-        let model_target_keys = model_request.enabled().then(|| {
-            model_request
-                .keys()
-                .iter()
-                .copied()
-                .collect::<BTreeSet<_>>()
-        });
-        let expectation_target_keys = expectation
-            .target_keys
-            .as_ref()
-            .map(|keys| keys.iter().copied().collect::<BTreeSet<_>>());
         let target_columns = expectation
             .target_columns
             .as_ref()
             .map(|columns| columns.iter().copied().collect::<BTreeSet<_>>());
-        debug_assert!(expectation_target_keys.is_none() || target_columns.is_none());
-        let target_keys = if target_columns.is_some() {
-            None
-        } else {
-            expectation_target_keys
-                .as_ref()
-                .or(model_target_keys.as_ref())
-        };
-        let is_scoped_instance =
-            |key: SubChunkKey| target_keys.is_none_or(|target_keys| target_keys.contains(&key));
         let is_target = |key: SubChunkKey| {
-            target_keys.map_or_else(
-                || {
-                    target_columns.as_ref().map_or_else(
-                        || expectation.cohort.contains(key),
-                        |target_columns| target_columns.contains(&key.chunk()),
-                    )
-                },
-                |target_keys| target_keys.contains(&key),
-            )
-        };
-        let is_foreign = |key: SubChunkKey| {
             target_columns.as_ref().map_or_else(
-                || !expectation.cohort.contains(key),
-                |target_columns| !target_columns.contains(&key.chunk()),
+                || expectation.cohort.contains(key),
+                |target_columns| target_columns.contains(&key.chunk()),
             )
-        };
-        let is_model_target = |key: SubChunkKey| {
-            model_target_keys
-                .as_ref()
-                .is_some_and(|target_keys| target_keys.contains(&key))
         };
         let expected = expectation
             .manifest
@@ -143,17 +82,15 @@ impl FrameProbe {
         let source_instances = instances
             .values()
             .filter(|instance| {
-                is_scoped_instance(instance.key)
-                    && expectation
-                        .source_cohort
-                        .is_some_and(|source| source.contains(instance.key))
+                expectation
+                    .source_cohort
+                    .is_some_and(|source| source.contains(instance.key))
             })
             .count();
         let foreign_instances = instances
             .values()
             .filter(|instance| {
-                is_scoped_instance(instance.key)
-                    && is_foreign(instance.key)
+                !is_target(instance.key)
                     && expectation
                         .source_cohort
                         .is_none_or(|source| !source.contains(instance.key))
@@ -182,22 +119,17 @@ impl FrameProbe {
             .collect::<BTreeSet<_>>();
         let mut eligible = HashMap::new();
         let mut expected_streams_by_identity = BTreeMap::new();
-        let mut model_allocations = BTreeMap::new();
         let mut allocation_manifest = BTreeSet::new();
         let mut target_allocation_count = 0;
         let mut orphan_allocations = 0;
         for allocation in allocations {
-            let (allocation, expected_streams, model_ref_count) = allocation.into_evidence();
+            let (allocation, expected_streams) = allocation.into_evidence();
             let Some(instance) = instances.get(&allocation.entity) else {
-                if is_scoped_instance(allocation.key) {
-                    orphan_allocations += 1;
-                }
+                orphan_allocations += 1;
                 continue;
             };
             if instance.key != allocation.key || instance.generation != allocation.generation {
-                if target_keys.is_none() || is_target(instance.key) || is_target(allocation.key) {
-                    stale_entities.insert(allocation.entity);
-                }
+                stale_entities.insert(allocation.entity);
                 continue;
             }
             if is_target(allocation.key) {
@@ -207,13 +139,6 @@ impl FrameProbe {
             let identity = (allocation.key, allocation.generation);
             let mask = expected_streams_by_identity.entry(identity).or_default();
             *mask = *mask | expected_streams;
-            if is_model_target(allocation.key) {
-                let model = model_allocations
-                    .entry(identity)
-                    .or_insert((ChunkStreamMask::default(), 0));
-                model.0 = model.0 | expected_streams;
-                model.1 = model.1.max(model_ref_count);
-            }
             eligible.insert(allocation.entity, (allocation, expected_streams));
         }
         Self {
@@ -221,8 +146,6 @@ impl FrameProbe {
             frame_sequence: 0,
             eligible,
             expected_streams: expected_streams_by_identity,
-            model_request,
-            model_allocations,
             allocation_manifest,
             visible_allocation_manifest: Mutex::new(BTreeSet::new()),
             target_allocation_count,
@@ -354,28 +277,6 @@ impl FrameProbe {
             .drawn
             .into_inner()
             .unwrap_or_else(|poison| poison.into_inner());
-        let model_witness = self.model_request.enabled().then(|| {
-            let expected = self.expectation.manifest.as_ref();
-            let allocations = self
-                .model_allocations
-                .iter()
-                .map(|(&(key, generation), &(streams, model_ref_count))| {
-                    (key, generation, streams, model_ref_count)
-                })
-                .collect::<Vec<_>>();
-            let drawn = drawn_streams
-                .iter()
-                .map(|(&(key, generation), &streams)| (key, generation, streams))
-                .collect::<Vec<_>>();
-            evaluate_model_witness_frame(
-                &self.model_request,
-                self.frame_sequence,
-                self.expectation.view_generation,
-                expected,
-                &allocations,
-                &drawn,
-            )
-        });
         let drawn = drawn_streams
             .into_iter()
             .filter_map(|(identity, drawn)| {
@@ -406,7 +307,6 @@ impl FrameProbe {
             stale_generation_instances: self.stale_generation_instances,
             orphan_allocations: self.orphan_allocations,
             transparent_sort_generation,
-            model_witness,
         }
     }
 }
@@ -579,8 +479,6 @@ pub(in crate::chunk) fn submit_presented_frame_probe(
     transparent_runtime: Res<TransparentSortRuntime>,
     mut arena: ResMut<ChunkGpuArena>,
     retirement_fence: Res<TransparentRetirementFence>,
-    witness_request: Res<TransparentWitnessRequest>,
-    witness_evidence: Res<TransparentWitnessEvidence>,
     visibility_probe: Res<ActiveVisibilityFrameProbe>,
     visibility_completion_fence: Res<VisibilityCompletionFence>,
     visibility_diagnostics: Res<VisibilityDiagnostics>,
@@ -603,30 +501,9 @@ pub(in crate::chunk) fn submit_presented_frame_probe(
     .then_some(transparent_snapshot.encoded_generation);
     let retirement_epoch =
         arm_transparent_retirements(&mut arena, &transparent_runtime.state, &retirement_fence);
-    let witness_generation = transparent_runtime
-        .state
-        .committed()
-        .map_or(0, |snapshot| snapshot.generation().get());
-    let witness_missing = transparent_view_missing_witness_keys(
-        transparent_runtime
-            .state
-            .committed()
-            .map(TransparentOrderedSnapshot::key),
-        &witness_request,
-        |key| {
-            transparent_runtime.view_entity.is_some()
-                && arena
-                    .transparent_liquids
-                    .get(key)
-                    .is_some_and(|resident| resident.order_independent)
-        },
-    );
-    let witness_token =
-        witness_evidence.try_reserve_missing(&witness_request, witness_generation, witness_missing);
     if completed_probe.is_none()
         && transparent_generation.is_none()
         && retirement_epoch.is_none()
-        && witness_token.is_none()
         && visibility_snapshot.is_none()
     {
         return;
@@ -636,7 +513,6 @@ pub(in crate::chunk) fn submit_presented_frame_probe(
     let callback_metrics = transparent_metrics.clone();
     let callback_transparent_fence = transparent_fence.clone();
     let callback_retirement_fence = retirement_fence.clone();
-    let callback_witness_evidence = witness_evidence.clone();
     let callback_visibility_diagnostics = visibility_diagnostics.clone();
     let callback_visibility_completion_fence = visibility_completion_fence.clone();
     completion.on_frame_complete(move || {
@@ -665,9 +541,6 @@ pub(in crate::chunk) fn submit_presented_frame_probe(
         }
         if let Some(epoch) = retirement_epoch {
             callback_retirement_fence.complete(epoch);
-        }
-        if let Some(token) = witness_token {
-            callback_witness_evidence.complete(token);
         }
     });
 }

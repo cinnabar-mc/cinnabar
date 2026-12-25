@@ -45,7 +45,6 @@ pub struct ViewCohortStatus {
     pub foreign_loaded: usize,
     pub foreign_requested: usize,
     pub foreign_resident: usize,
-    pub source_leftover: usize,
     pub resident_count: usize,
     pub resident_hash: u64,
     pub known_air_count: usize,
@@ -101,7 +100,6 @@ impl ViewCohortStatus {
             && self.foreign_loaded == 0
             && self.foreign_requested == 0
             && self.foreign_resident == 0
-            && self.source_leftover == 0
     }
 }
 
@@ -318,27 +316,6 @@ pub enum WorldMeshChange {
     },
 }
 
-/// Exact generations dirtied together for the forced full-view remesh gate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ForcedRemeshManifest {
-    pub started_at: Instant,
-    pub entries: Arc<[(SubChunkKey, u64)]>,
-}
-
-impl ForcedRemeshManifest {
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ForcedRemeshManifestState {
-    Pending,
-    Complete,
-    Invalid,
-}
-
 impl WorldMeshChange {
     #[must_use]
     pub const fn key(&self) -> SubChunkKey {
@@ -447,6 +424,7 @@ impl MeshChangeQueue {
         self.changes.len()
     }
 
+    #[cfg(any(test, feature = "benchmark-support"))]
     pub(super) fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }
