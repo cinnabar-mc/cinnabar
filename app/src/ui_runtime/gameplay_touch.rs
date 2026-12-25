@@ -235,6 +235,7 @@ pub(crate) fn drive_gameplay_touch_targets(
     mut state: Local<TouchControlState>,
     mut mod_button_epoch: Local<u64>,
     world: Option<Res<session_world::ClientWorld>>,
+    locomotion: Option<Res<client_interaction::movement::LocomotionState>>,
     mut world_touches: WorldTouchContext,
 ) {
     targets.release_all();
@@ -389,16 +390,20 @@ pub(crate) fn drive_gameplay_touch_targets(
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.set_touch_contacts(held.clone())
     });
+    // The knob draws the finger's own offset; only the routed sample carries its movement.
+    let viewport = [window.physical_width(), window.physical_height()].map(|side| side as f32);
+    let sprint_button = locomotion.is_some_and(|state| state.sprint_button_down());
+    let routed = |sample| state.shape_stick(scale_touch_look(sample), viewport, sprint_button);
     for sample in held
         .iter()
         .filter(|sample| !sample.hit_id.is_some_and(completes_on_release))
         .cloned()
-        .map(scale_touch_look)
+        .map(routed)
     {
         targets.set_sample(&sample);
     }
     // A lifted contact whose id already carries a new press routes as that press instead.
-    for sample in lifted.into_iter().map(scale_touch_look) {
+    for sample in lifted.into_iter().map(routed) {
         if !held
             .iter()
             .any(|other| other.contact_id == sample.contact_id)

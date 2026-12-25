@@ -413,6 +413,22 @@ summary = "The touch flight-height toggle and touch descend are missing."
 closes_when = "Both controls work."
 
 [[gap]]
+id = "movement-touch-sprint-latch"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/gameplay/src/movement/control_modes.rs", "crates/input/src/touch_controls.rs"]
+summary = "The touch sprint button works only while held instead of staying on until the stick finger lifts, and Easy Sprint, which sprints once the finger passes 1.05 stick radii, is missing."
+closes_when = "Both follow vanilla."
+
+[[gap]]
+id = "movement-touch-stick-acceptance"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/input/src/touch_controls.rs", "crates/input/src/router.rs"]
+summary = "Stick movement and sprint steering lack a retail phone packet comparison, the stick cannot float to the finger, and a second normalization can change a vector's last bit."
+closes_when = "Matched drags on a retail phone send the same vectors and flags."
+
+[[gap]]
 id = "movement-touch-control-modes"
 kind = "provisional"
 gate = "P3.4-INPUT-CAMERA"

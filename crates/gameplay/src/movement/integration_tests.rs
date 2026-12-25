@@ -163,6 +163,7 @@ include!("integration_tests/frame_speed.rs");
 mod mod_sprint_controls;
 mod sample_time;
 mod sprint_hold;
+mod touch_sprint_button;
 include!("integration_tests/dismount.rs");
 include!("integration_tests/dismount_placement.rs");
 include!("integration_tests/immobile.rs");

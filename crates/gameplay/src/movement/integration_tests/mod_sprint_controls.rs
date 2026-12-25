@@ -1,16 +1,16 @@
 use super::*;
 
 /// One local player driven through whole gameplay frames.
-struct Player {
-    physics: LocalPhysicsController,
-    ticker: MovementTicker,
-    locals: super::super::LocomotionState,
+pub(super) struct Player {
+    pub(super) physics: LocalPhysicsController,
+    pub(super) ticker: MovementTicker,
+    pub(super) locals: super::super::LocomotionState,
     effects: super::super::LocalMovementEffectTimeline,
     speed: super::super::LocalMovementSpeedAuthority,
 }
 
 impl Player {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let (physics, ticker) = walked_physics(0);
         Self {
             physics,
@@ -22,7 +22,7 @@ impl Player {
     }
 
     /// Advances one frame and reports the completed tick's processed sprint state.
-    fn step(&mut self, frame: super::super::PhysicsFrameInput) -> bool {
+    pub(super) fn step(&mut self, frame: super::super::PhysicsFrameInput) -> bool {
         assert!(self.locals.advance(
             frame,
             &mut self.physics,
