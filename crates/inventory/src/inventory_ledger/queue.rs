@@ -41,6 +41,8 @@ pub(super) struct PendingRequest {
     pub(super) storage_generation: Option<u64>,
     pub(super) personal_generation: Option<u64>,
     pub(super) storage_identity: Option<ContainerIdentity>,
+    /// The bundle this request changes, as it leaves it.
+    pub(super) bundle: Option<super::bundles::BundlePrediction>,
     /// The offer whose remaining use this purchase reserves until settlement.
     pub(super) trade_purchase: Option<u32>,
     /// A split must end with distinct settled stack ids on surviving halves.
@@ -463,6 +465,9 @@ impl PlayerInventoryLedger {
             return;
         }
         for container in containers.iter() {
+            if self.settle_bundle(request, container) {
+                continue;
+            }
             if matches!(
                 project_container_cell(&container.container, 0),
                 Some(CanonicalCell::GenericStorage { .. })

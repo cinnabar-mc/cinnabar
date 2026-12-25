@@ -1,9 +1,21 @@
 use std::sync::Arc;
 
-use protocol::{ContainerIdentity, InventoryContentEvent, InventoryEvent};
+use protocol::{
+    ContainerIdentity, InventoryAuthority, InventoryContentEvent, InventoryEvent,
+    InventorySlotEvent, ItemRegistryEvent, ItemStackResponseEvent, SlotIdentity, StackResponse,
+    StackResponseSlot, StackResponseStatus,
+};
 
 use super::*;
+use crate::inventory_ledger::{PERSONAL_INVENTORY_WINDOW_TYPE, PLAYER_INVENTORY_SLOT_COUNT};
 use crate::{InventoryIngressError, InventorySession};
+
+const BUNDLE: i32 = 6;
+const DIRT: i32 = 7;
+/// Stacks to 16, so each one weighs four times a dirt block.
+const PEARL: i32 = 8;
+/// The slot [`open_bundle`] keeps bundle 7 in.
+const TARGET: InventoryTarget = InventoryTarget::Player(0);
 
 /// Addresses a retained bundle without assigning a legacy window.
 fn dynamic(id: u32) -> ContainerIdentity {
@@ -14,18 +26,33 @@ fn dynamic(id: u32) -> ContainerIdentity {
     }
 }
 
-/// Registers the storage component required to admit new dynamic container keys.
-fn storage_registry() -> protocol::ItemRegistryEvent {
-    let mut registry = protocol::test_support::items::component_item_registry(
-        "fixture:bundle",
-        6,
-        protocol::ITEM_DEFAULT_MAX_STACK_SIZE,
-        0,
-    );
-    let entry = &mut Arc::make_mut(&mut registry.entries)[0];
-    let components = entry.components.get_or_insert_with(Default::default);
-    Arc::make_mut(components).storage_container = true;
-    registry
+/// Registers a bundle with vanilla's weights beside items that stack to 64 and to 16.
+fn storage_registry() -> ItemRegistryEvent {
+    let mut entries: Vec<_> = [
+        ("fixture:bundle", BUNDLE, 64),
+        ("fixture:dirt", DIRT, 64),
+        ("fixture:pearl", PEARL, 16),
+    ]
+    .into_iter()
+    .flat_map(|(identifier, network_id, max_stack_size)| {
+        protocol::test_support::items::component_item_registry(
+            identifier,
+            network_id as i16,
+            max_stack_size,
+            0,
+        )
+        .entries
+        .to_vec()
+    })
+    .collect();
+    let components = entries[0].components.get_or_insert_with(Default::default);
+    let components = Arc::make_mut(components);
+    components.storage_container = true;
+    components.storage_weight_limit = Some(64);
+    components.storage_weight_modifier = Some(4);
+    ItemRegistryEvent {
+        entries: entries.into(),
+    }
 }
 
 /// Creates a ledger with the negotiated item definition needed by its storage descriptors.
@@ -35,25 +62,130 @@ fn bundle_ledger() -> PlayerInventoryLedger {
     ledger
 }
 
+fn stack(network_id: i32, stack_network_id: i32, count: u16) -> NetworkItemStack {
+    NetworkItemStack {
+        network_id,
+        stack_network_id,
+        count,
+        ..Default::default()
+    }
+}
+
+/// A bundle whose contents are dynamic container `id`.
+fn bundle_item(stack_network_id: i32, id: i32) -> NetworkItemStack {
+    let mut extra_data = vec![255, 255, 1, 10, 0, 0, 3, 9, 0];
+    extra_data.extend(b"bundle_id");
+    extra_data.extend(id.to_le_bytes());
+    extra_data.push(0);
+    NetworkItemStack {
+        extra_data: Arc::from(extra_data),
+        ..stack(BUNDLE, stack_network_id, 1)
+    }
+}
+
 /// Restates one bundle with a known stack identity.
 fn content(id: u32) -> InventoryEvent {
+    holding(id, vec![stack(BUNDLE, 81, 3)])
+}
+
+/// Restates every slot of one bundle.
+fn holding(id: u32, slots: Vec<NetworkItemStack>) -> InventoryEvent {
     InventoryEvent::Content(InventoryContentEvent {
         container: ContainerIdentity {
             window_id: Some(protocol::DYNAMIC_STORAGE_WINDOW_ID),
             ..dynamic(id)
         },
-        slots: Arc::from([NetworkItemStack {
-            network_id: 6,
-            stack_network_id: 81,
-            count: 3,
-            ..Default::default()
-        }]),
-        storage_item: NetworkItemStack {
-            network_id: 6,
-            stack_network_id: 90,
-            count: 1,
-            ..Default::default()
+        slots: Arc::from(slots),
+        storage_item: stack(BUNDLE, 90, 1),
+    })
+}
+
+/// Opens the player inventory on bundle 7 holding `contents`, with `held` on the cursor.
+fn open_bundle(contents: Vec<NetworkItemStack>, held: NetworkItemStack) -> PlayerInventoryLedger {
+    let mut ledger = PlayerInventoryLedger::default();
+    ledger.begin_session(1);
+    ledger.apply(&InventoryEvent::Authority(InventoryAuthority::Server));
+    ledger.apply_registry(&storage_registry());
+    let mut slots = vec![NetworkItemStack::empty(); PLAYER_INVENTORY_SLOT_COUNT];
+    slots[0] = bundle_item(90, 7);
+    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity::window(protocol::PLAYER_INVENTORY_WINDOW_ID),
+        slots: Arc::from(slots),
+        storage_item: NetworkItemStack::empty(),
+    }));
+    assert!(ledger.request_personal_open(42));
+    assert!(ledger.mark_transport_enqueued(0));
+    ledger.apply(&InventoryEvent::Open(protocol::ContainerOpenEvent {
+        container: ContainerIdentity::window(2),
+        window_type: PERSONAL_INVENTORY_WINDOW_TYPE,
+        position: [0, 64, 0],
+        runtime_entity_id: -1,
+    }));
+    ledger.apply(&holding(7, contents));
+    ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
+            container: ContainerIdentity::window(protocol::UI_INVENTORY_WINDOW_ID),
+            slot: 0,
         },
+        stack: held,
+        storage_item: None,
+    }));
+    ledger
+}
+
+/// The items bundle 7 shows, without their stack ids.
+fn shown(ledger: &PlayerInventoryLedger) -> Vec<(i32, u16)> {
+    ledger
+        .bundle_contents(7)
+        .unwrap()
+        .iter()
+        .map(|stack| (stack.network_id, stack.count))
+        .collect()
+}
+
+/// Every queued request, after checking that the batch encodes.
+fn queued(ledger: &PlayerInventoryLedger) -> Vec<(i32, Vec<StackRequestAction>)> {
+    assert!(ledger.pending_batch().unwrap().is_some());
+    ledger
+        .queue
+        .iter()
+        .map(|request| (request.request_id, request.actions.clone()))
+        .collect()
+}
+
+fn cursor(stack_network_id: i32) -> StackRequestSlot {
+    request_slot(Cell::Cursor, stack_network_id, None).unwrap()
+}
+
+/// Answers a request with `(container, slot, count, stack id)` corrections.
+fn answer(
+    request_id: i32,
+    status: StackResponseStatus,
+    corrections: &[(ContainerIdentity, u8, u8, i32)],
+) -> InventoryEvent {
+    let containers: Vec<_> = corrections
+        .iter()
+        .map(
+            |&(container, slot, count, item_stack_id)| StackResponseContainer {
+                container,
+                slots: Arc::from([StackResponseSlot {
+                    slot,
+                    hotbar_slot: slot,
+                    count,
+                    item_stack_id,
+                    custom_name: Arc::from(""),
+                    filtered_custom_name: Arc::from(""),
+                    durability_correction: 0,
+                }]),
+            },
+        )
+        .collect();
+    InventoryEvent::Response(ItemStackResponseEvent {
+        responses: Arc::from([StackResponse {
+            status,
+            request_id,
+            containers: Arc::from(containers),
+        }]),
     })
 }
 
@@ -68,19 +200,9 @@ fn container_registry_cleanup_removes_only_the_matching_bundle() {
     ledger.apply(&content(7));
     ledger.apply(&content(8));
     let other = ledger.bundle_contents(8).unwrap().to_vec();
-    let mut extra_data = vec![255, 255, 1, 10, 0, 0, 3, 9, 0];
-    extra_data.extend(b"bundle_id");
-    extra_data.extend(7_i32.to_le_bytes());
-    extra_data.push(0);
-    let player = NetworkItemStack {
-        network_id: 6,
-        stack_network_id: 90,
-        count: 1,
-        extra_data: Arc::from(extra_data),
-        ..Default::default()
-    };
-    ledger.apply(&InventoryEvent::Slot(protocol::InventorySlotEvent {
-        identity: protocol::SlotIdentity {
+    let player = bundle_item(90, 7);
+    ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
             container: ContainerIdentity::window(protocol::PLAYER_INVENTORY_WINDOW_ID),
             slot: 0,
         },
@@ -183,4 +305,201 @@ fn container_registry_cleanup_obeys_session_fifo_and_rejects_stale_sessions() {
         Err(InventoryIngressError::WrongSession { .. })
     ));
     assert!(session.ledger().bundle_contents(7).is_some());
+}
+
+/// Appending every insert left matching items in separate slots.
+#[test]
+fn insert_merges_into_the_first_matching_stack_and_moves_it_last() {
+    let other_variant = NetworkItemStack {
+        metadata: 1,
+        ..stack(DIRT, 83, 1)
+    };
+    let mut ledger = open_bundle(
+        vec![stack(DIRT, 81, 10), stack(PEARL, 82, 2), other_variant],
+        stack(DIRT, 60, 4),
+    );
+    let id = ledger.begin_bundle_insert(TARGET).unwrap();
+    let actions = vec![
+        StackRequestAction::Take {
+            amount: 4,
+            source: cursor(60),
+            destination: dynamic_slot(7, 0, 81),
+        },
+        StackRequestAction::Swap {
+            source: dynamic_slot(7, 0, id),
+            destination: dynamic_slot(7, 1, 82),
+        },
+        StackRequestAction::Swap {
+            source: dynamic_slot(7, 1, id),
+            destination: dynamic_slot(7, 2, 83),
+        },
+    ];
+    assert_eq!(queued(&ledger), vec![(id, actions)]);
+    assert_eq!(shown(&ledger), [(PEARL, 2), (DIRT, 1), (DIRT, 14)]);
+    assert!(ledger.cursor_stack().is_none());
+}
+
+#[test]
+fn insert_without_a_match_takes_the_slot_after_the_last_stack() {
+    let mut ledger = open_bundle(vec![stack(DIRT, 81, 10)], stack(PEARL, 60, 2));
+    let id = ledger.begin_bundle_insert(TARGET).unwrap();
+    let action = StackRequestAction::Take {
+        amount: 2,
+        source: cursor(60),
+        destination: dynamic_slot(7, 1, 0),
+    };
+    assert_eq!(queued(&ledger), vec![(id, vec![action])]);
+    assert_eq!(shown(&ledger), [(DIRT, 10), (PEARL, 2)]);
+}
+
+/// Sending the whole held stack past the limit made the server refuse all of it.
+#[test]
+fn insert_takes_only_what_the_weight_limit_allows() {
+    // 40 dirt and 4 pearls weigh 56, which leaves room for 8 more dirt.
+    let mut ledger = open_bundle(
+        vec![stack(DIRT, 81, 40), stack(PEARL, 82, 4)],
+        stack(DIRT, 60, 30),
+    );
+    ledger.begin_bundle_insert(TARGET).unwrap();
+    assert_eq!(shown(&ledger), [(PEARL, 4), (DIRT, 48)]);
+    assert_eq!(ledger.cursor_stack().unwrap().count, 22);
+
+    // A full bundle takes nothing, nor does one with less room than a single pearl needs.
+    for count in [64, 61] {
+        let mut ledger = open_bundle(vec![stack(DIRT, 81, count)], stack(PEARL, 60, 1));
+        assert_eq!(
+            ledger.begin_bundle_insert(TARGET),
+            Err(InventoryGestureError::InvalidRequest)
+        );
+        assert!(ledger.queue.is_empty());
+    }
+}
+
+#[test]
+fn nested_bundles_add_their_modifier_and_their_contents() {
+    // The nested bundle weighs 4 and holds 40 dirt, which leaves room for 20.
+    let mut ledger = open_bundle(vec![bundle_item(91, 8)], stack(DIRT, 60, 64));
+    ledger.apply(&holding(8, vec![stack(DIRT, 84, 40)]));
+    ledger.begin_bundle_insert(TARGET).unwrap();
+    assert_eq!(ledger.cursor_stack().unwrap().count, 44);
+
+    // A server can name a bundle inside itself; it still counts once.
+    let mut looped = open_bundle(vec![bundle_item(91, 7)], stack(DIRT, 60, 64));
+    looped.begin_bundle_insert(TARGET).unwrap();
+    assert_eq!(looped.cursor_stack().unwrap().count, 4);
+}
+
+/// Bundles split by earlier inserts are repaired, one request per move, before the insert.
+#[test]
+fn insert_first_merges_split_stacks_and_then_closes_gaps() {
+    let mut ledger = open_bundle(
+        vec![
+            stack(DIRT, 81, 5),
+            NetworkItemStack::empty(),
+            stack(PEARL, 82, 1),
+            stack(DIRT, 83, 6),
+        ],
+        stack(PEARL, 60, 2),
+    );
+    let insert = ledger.begin_bundle_insert(TARGET).unwrap();
+    let (merge, close_gap) = (insert + 4, insert + 2);
+    assert_eq!(
+        queued(&ledger),
+        vec![
+            (
+                merge,
+                vec![StackRequestAction::Place {
+                    amount: 6,
+                    source: dynamic_slot(7, 3, 83),
+                    destination: dynamic_slot(7, 0, 81),
+                }]
+            ),
+            (
+                close_gap,
+                vec![StackRequestAction::Place {
+                    amount: 1,
+                    source: dynamic_slot(7, 2, 82),
+                    destination: dynamic_slot(7, 1, 0),
+                }]
+            ),
+            (
+                insert,
+                vec![StackRequestAction::Take {
+                    amount: 2,
+                    source: cursor(60),
+                    destination: dynamic_slot(7, 1, close_gap),
+                }]
+            ),
+        ]
+    );
+    assert_eq!(shown(&ledger), [(DIRT, 11), (PEARL, 3)]);
+}
+
+/// A gesture made before the last is answered must not aim at slots that one already changed.
+#[test]
+fn gestures_build_on_unanswered_ones_and_settle_to_their_responses() {
+    let cursor_container = ContainerIdentity {
+        window_id: None,
+        slot_type: Some(protocol::CONTAINER_NAME_CURSOR),
+        dynamic_id: None,
+    };
+    let mut ledger = open_bundle(
+        vec![stack(PEARL, 82, 1), stack(DIRT, 81, 3)],
+        NetworkItemStack::empty(),
+    );
+    let extract = ledger.begin_bundle_extract(TARGET).unwrap();
+    assert_eq!(shown(&ledger), [(PEARL, 1)]);
+    let insert = ledger.begin_bundle_insert(TARGET).unwrap();
+    assert_eq!(
+        ledger.newest_action(),
+        Some(StackRequestAction::Take {
+            amount: 3,
+            source: cursor(extract),
+            destination: dynamic_slot(7, 1, extract),
+        })
+    );
+    assert!(ledger.mark_transport_enqueued(0));
+    assert!(ledger.mark_transport_enqueued(0));
+
+    ledger.apply(&answer(
+        extract,
+        StackResponseStatus::Accepted,
+        &[(cursor_container, 0, 3, 81), (dynamic(7), 1, 0, 0)],
+    ));
+    assert_eq!(ledger.bundles[&7], [stack(PEARL, 82, 1)]);
+    assert_eq!(shown(&ledger), [(PEARL, 1), (DIRT, 3)]);
+    ledger.apply(&answer(
+        insert,
+        StackResponseStatus::Accepted,
+        &[(cursor_container, 0, 0, 0), (dynamic(7), 1, 3, 84)],
+    ));
+    assert_eq!(
+        ledger.bundle_contents(7).unwrap(),
+        [stack(PEARL, 82, 1), stack(DIRT, 84, 3)]
+    );
+    assert!(ledger.cursor_stack().is_none());
+}
+
+#[test]
+fn a_rejected_insert_restores_the_bundle_and_the_held_stack() {
+    let mut ledger = open_bundle(vec![stack(DIRT, 81, 3)], stack(DIRT, 60, 4));
+    let id = ledger.begin_bundle_insert(TARGET).unwrap();
+    assert!(ledger.mark_transport_enqueued(0));
+    assert_eq!(shown(&ledger), [(DIRT, 7)]);
+    ledger.apply(&answer(id, StackResponseStatus::Rejected, &[]));
+    assert_eq!(ledger.bundle_contents(7).unwrap(), [stack(DIRT, 81, 3)]);
+    assert_eq!(ledger.cursor_stack(), Some(&stack(DIRT, 60, 4)));
+}
+
+/// The encoder refuses these ids, and queuing an unencodable request panics when it is sent.
+#[test]
+fn insert_refuses_to_name_a_stack_the_server_has_not_identified() {
+    for unidentified in [0, -99_999] {
+        let mut ledger = open_bundle(vec![stack(DIRT, unidentified, 1)], stack(DIRT, 60, 1));
+        assert_eq!(
+            ledger.begin_bundle_insert(TARGET),
+            Err(InventoryGestureError::AwaitingIdentity)
+        );
+        assert!(ledger.queue.is_empty());
+    }
 }
