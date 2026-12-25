@@ -134,9 +134,9 @@ fn repeated_source_bounds_remain_in_original_image_units_across_pages() {
 }
 
 #[test]
-fn full_native_sheet_table_still_prepares_source_outline() {
+fn a_full_native_sheet_table_still_places_the_fitted_sprite() {
     use crate::{atlas::ServerAtlas, sources::ImageWork};
-    let path = "textures/ui/hunger_outline";
+    let path = "textures/ui/wide_sprite";
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(512, 9, image::Rgba([255; 4]))
         .write_to(&mut png, image::ImageFormat::Png)
@@ -152,11 +152,6 @@ fn full_native_sheet_table_still_prepares_source_outline() {
     assert!(
         atlas.placement(path).is_some(),
         "the ordinary sprite remains drawable"
-    );
-    atlas.prepare_outline(path, [18; 2]);
-    assert!(
-        atlas.original_outline(path, [18; 2]).is_some(),
-        "GPU page admission must not suppress CPU outlines"
     );
     assert_eq!(atlas.native.pages().len(), MAX_UI_NATIVE_SHEET_PAGES);
 }

@@ -403,7 +403,6 @@ fn damage_clear_warmup_and_drawing_reuse_one_pipeline() {
                     WarmView {
                         msaa,
                         hdr,
-                        enhanced: false,
                         shader_pack: false,
                         output: None,
                     },

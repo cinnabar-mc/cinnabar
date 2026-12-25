@@ -346,7 +346,9 @@ fn compile_selected(
     }
     // With no budget skips, omission only removes the file's own entries. Otherwise
     // it can admit a larger file that displaces several later sources.
-    let excess_symbols = symbols.len().saturating_sub(MAX_ENTITY_ASSET_SYMBOLS);
+    let excess_symbols = symbols
+        .len()
+        .saturating_sub(assets::MAX_ENTITY_ASSET_SYMBOLS);
     *can_isolate = skipped.over_budget > 0
         || selected
             .iter()

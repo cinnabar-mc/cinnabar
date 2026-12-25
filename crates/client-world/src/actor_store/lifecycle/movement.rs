@@ -145,9 +145,6 @@ impl ActorStore {
         }
         if movement.teleported {
             self.animation.mark_reset(movement.runtime_id);
-            if let Some(lifetime) = self.lifetime(movement.runtime_id) {
-                self.actions.reset_on_teleport(lifetime);
-            }
         }
         ActorApplyResult::Updated
     }

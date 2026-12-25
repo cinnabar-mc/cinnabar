@@ -183,6 +183,36 @@ fn settings_focus_includes_offscreen_edits_and_reveals_the_selected_control() {
 }
 
 #[test]
+fn each_section_reset_is_reachable_and_routes_to_its_own_group() {
+    let size = [1280.0, 720.0];
+    for (section, group) in [
+        ("video_forced_index", SettingsGroup::Video),
+        ("accessibility_forced_index", SettingsGroup::Accessibility),
+        ("sound_forced_index", SettingsGroup::Audio),
+    ] {
+        let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+        let mut view = settings_view(section);
+        let action = MenuAction::SettingsResetGroup(group);
+        present(&mut presentation, &view, size);
+        assert!(
+            presentation
+                .visible_menu_actions()
+                .any(|target| target == action),
+            "{section} offers its reset to keyboard navigation"
+        );
+        view.focused_action = Some(action);
+        present(&mut presentation, &view, size);
+        let bounds = presentation
+            .menu
+            .menu_hit_targets
+            .iter()
+            .find_map(|(target, bounds)| (*target == action).then_some(*bounds))
+            .unwrap_or_else(|| panic!("{section} reveals its focused reset"));
+        assert_eq!(presentation.hit_test_menu(centre(bounds)), Some(action));
+    }
+}
+
+#[test]
 fn command_macro_focus_reveals_the_entire_validation_error() {
     for size in [[1280.0, 720.0], [800.0, 450.0]] {
         for slot in [0, launcher::menu::settings_options::COMMAND_MACRO_COUNT - 1] {

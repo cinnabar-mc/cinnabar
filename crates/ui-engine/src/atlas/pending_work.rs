@@ -118,7 +118,6 @@ impl ServerAtlas {
     pub fn image_work_in_flight(&self) -> bool {
         self.decodes.jobs.in_flight()
             || self.native.in_flight()
-            || self.outlines.in_flight()
             || self.fallbacks.local_reads.in_flight()
             || self
                 .pack

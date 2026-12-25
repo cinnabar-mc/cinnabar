@@ -42,9 +42,9 @@ fn input_app() -> App {
         .insert_resource(PlayerRuntime(player_state::PlayerState::new(1)))
         .insert_resource(menu)
         .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ))
+        )))
         .add_systems(
             Update,
             (

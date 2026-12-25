@@ -309,13 +309,16 @@ pub fn on_idle_world_cores<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     }
 }
 
-pub(super) static WORKERS: LazyLock<WorldPool> = LazyLock::new(|| {
+pub(super) static WORKERS: LazyLock<WorldPool> = LazyLock::new(|| WorldPool::new(pool_size()));
+
+/// The size [`WORKERS`] has on this machine, without starting it.
+pub(super) fn pool_size() -> PoolSize {
     #[cfg(not(target_arch = "wasm32"))]
     let cores = logical_cores();
     #[cfg(target_arch = "wasm32")]
     let cores = 1;
-    WorldPool::new(PoolSize::for_cores(cores))
-});
+    PoolSize::for_cores(cores)
+}
 
 impl WorldPool {
     /// Submits detached work to the executor driven by the browser host.

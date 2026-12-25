@@ -96,7 +96,6 @@ fn covered_pixel(device: &RenderDevice, queue: &RenderQueue, range: Range<f32>) 
             ActorPipelineKey {
                 msaa: Msaa::Off,
                 hdr: false,
-                enhanced: false,
                 material: assets::EntityRenderMaterial::Default as u32,
                 raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
             },

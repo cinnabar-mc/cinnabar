@@ -649,6 +649,44 @@ fn many_file_collection_is_identical_on_one_and_four_threads() {
 }
 
 #[test]
+fn merged_animations_beyond_the_source_bound_reach_the_compiler_in_admissible_files() {
+    let filler = "x".repeat(1024 * 1024);
+    let files = (0..12)
+        .map(|index| {
+            (
+                format!("animations/pack_{index}.json"),
+                json!({"animations":{format!("animation.fixture.{index}"):{"f":filler}}})
+                    .to_string()
+                    .into_bytes(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let entries = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect::<Vec<_>>();
+    let view = resource_pack::LayeredPackView::new(crate::test_support::stack(&entries));
+    let mut names = Vec::new();
+    for (path, bytes) in super::collect_files(&view, None, None) {
+        if path.starts_with("animations/") {
+            assert!(
+                bytes.len() <= assets::MAX_ENTITY_SOURCE_BYTES,
+                "{path} is {} bytes, so the compiler skips it as oversized",
+                bytes.len()
+            );
+            let root: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            names.extend(root["animations"].as_object().unwrap().keys().cloned());
+        }
+    }
+    names.sort();
+    let mut expected = (0..12)
+        .map(|index| format!("animation.fixture.{index}"))
+        .collect::<Vec<_>>();
+    expected.sort();
+    assert_eq!(names, expected);
+}
+
+#[test]
 fn superseded_definition_documents_are_released_between_batches() {
     let files = (0..64).map(|index| (
         format!("animations/model_{index:03}.json"),

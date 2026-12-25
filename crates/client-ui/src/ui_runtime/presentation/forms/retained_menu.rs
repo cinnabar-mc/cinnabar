@@ -45,13 +45,6 @@ impl UiPresentationRuntime {
                 && !view.mods.library.update_progress.is_empty())
             && view.disconnect_message.is_none()
             && !view.auth_state.awaiting_browser()
-            && !(view.screen == MenuScreen::Home
-                && view
-                    .feeds
-                    .home
-                    .live_event
-                    .as_ref()
-                    .is_some_and(|event| event.countdown))
             && !(view.screen == MenuScreen::Home && self.preview.player_preview_icon.is_some())
             && self.loading_stage.is_none()
             && !runtime.session.chat_focused

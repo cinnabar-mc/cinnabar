@@ -56,12 +56,13 @@ pub enum DiskEvent {
         region: RegionPos,
         columns: Vec<(ColumnPos, Versioned)>,
     },
-    /// These column versions reached the region file, or were dropped if it could not be
-    /// written; a read asked for afterwards sees them.
+    /// These column versions reached the region file, where a read asked for afterwards sees
+    /// them, or were dropped if it could not be `saved`.
     Written {
         namespace: NamespaceKey,
         region: RegionPos,
         columns: Vec<(ColumnPos, u64)>,
+        saved: bool,
     },
     /// The epoch whose cached terrain matches the probes, or a new one, for the caller's
     /// world-entry token.
@@ -312,11 +313,12 @@ impl Worker {
                     .iter()
                     .map(|(slot, column)| (region.column(*slot), column.version))
                     .collect();
-                self.write(namespace, region, columns);
+                let saved = self.write(namespace, region, columns);
                 Some(DiskEvent::Written {
                     namespace,
                     region,
                     columns: written,
+                    saved,
                 })
             }
             Command::Load { namespace, region } => {
@@ -380,23 +382,25 @@ impl Worker {
             .join(region.file_name())
     }
 
+    /// Merges `columns` into their region file; false leaves the file as it was.
     fn write(
         &mut self,
         namespace: NamespaceKey,
         region: RegionPos,
         columns: Vec<(u16, Versioned)>,
-    ) {
+    ) -> bool {
         let path = self.region_path(namespace, region);
         let mut merged = read_region(&path).unwrap_or_default();
         merged.extend(columns);
         let bytes = encode_region(&merged);
         if let Err(error) = write_atomic(&path, &bytes) {
             tracing::warn!(server = %namespace.server, %error, "far-terrain region write failed");
-            return;
+            return false;
         }
         self.index()
             .record(path, namespace.server, bytes.len() as u64);
         self.enforce_caps();
+        true
     }
 
     fn load(&mut self, namespace: NamespaceKey, region: RegionPos) -> Vec<(ColumnPos, Versioned)> {

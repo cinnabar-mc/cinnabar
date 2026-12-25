@@ -239,7 +239,7 @@ fn repeated_registry_declaration_retains_its_populated_definition() {
 }
 
 #[test]
-fn unnamed_empty_component_data_is_canonical() {
+fn empty_component_data_is_canonical() {
     let canonical =
         normalize(registry_entry(empty_compound(), false, ItemVersion::Legacy)).unwrap();
     assert!(canonical.canonical_empty_component_data);
@@ -251,7 +251,7 @@ fn unnamed_empty_component_data_is_canonical() {
         ItemVersion::Legacy,
     ))
     .unwrap();
-    assert!(!named_empty_root.canonical_empty_component_data);
+    assert!(named_empty_root.canonical_empty_component_data);
     assert_eq!(named_empty_root.negotiated_max_stack_size, None);
 
     let builtins = vanilla_item_registry();
@@ -264,51 +264,41 @@ fn unnamed_empty_component_data_is_canonical() {
     );
 }
 
+/// The root name must not make an empty definition look declared, nor hide real content.
 #[test]
-fn named_empty_placeholder_requires_a_matching_unversioned_builtin() {
-    let builtin = "minecraft:netherite_boots";
-    let named_compound = |name, fields: &[Vec<u8>]| Nbt(compound_tag(name, fields).into());
-    let mut placeholder = registry_entry(named_compound(builtin, &[]), false, ItemVersion::None);
-    placeholder.item_name = builtin.into();
-    let entry = normalize(placeholder.clone()).unwrap();
-    let digest: [u8; 32] = Sha256::digest(&placeholder.item_component_data.0).into();
-    assert!(entry.canonical_empty_component_data);
-    assert_eq!(entry.component_digest, digest);
-    assert!(entry.components.is_none());
-
-    for item in [
-        ItemData {
-            item_component_data: named_compound("other", &[]),
-            ..placeholder.clone()
-        },
-        ItemData {
-            item_name: "test:custom".into(),
-            item_component_data: named_compound("test:custom", &[]),
-            ..placeholder.clone()
-        },
-        ItemData {
-            is_component_based: true,
-            ..placeholder.clone()
-        },
-        ItemData {
-            item_version: ItemVersion::Legacy,
-            ..placeholder.clone()
-        },
-        ItemData {
-            item_version: ItemVersion::DataDriven,
-            ..placeholder.clone()
-        },
-        ItemData {
-            item_version: ItemVersion::Unknown(9),
-            ..placeholder.clone()
-        },
-        ItemData {
-            item_component_data: named_compound(builtin, &[int_tag("unrelated", 1)]),
-            ..placeholder
-        },
+fn only_root_entries_make_a_definition_nonempty() {
+    let builtin = "minecraft:arrow";
+    let named_compound = |name: &str, fields: &[Vec<u8>]| Nbt(compound_tag(name, fields).into());
+    for (item_name, root_name) in [
+        (builtin, builtin),
+        (builtin, "other"),
+        ("test:custom", "test:custom"),
     ] {
-        let entry = normalize(item).unwrap();
-        assert!(!entry.canonical_empty_component_data, "{entry:?}");
+        for component_based in [false, true] {
+            for version in [
+                ItemVersion::None,
+                ItemVersion::Legacy,
+                ItemVersion::DataDriven,
+                ItemVersion::Unknown(9),
+            ] {
+                let item = |component_data| ItemData {
+                    item_name: item_name.into(),
+                    ..registry_entry(component_data, component_based, version)
+                };
+                let empty = named_compound(root_name, &[]);
+                let digest: [u8; 32] = Sha256::digest(&empty.0).into();
+                let entry = normalize(item(empty)).unwrap();
+                assert!(entry.canonical_empty_component_data, "{entry:?}");
+                assert_eq!(entry.component_digest, digest);
+                assert!(entry.components.is_none());
+                assert_eq!(entry.negotiated_max_stack_size, None);
+
+                for content in [int_tag("unrelated", 1), compound_tag("components", &[])] {
+                    let entry = normalize(item(named_compound(root_name, &[content]))).unwrap();
+                    assert!(!entry.canonical_empty_component_data, "{entry:?}");
+                }
+            }
+        }
     }
 }
 

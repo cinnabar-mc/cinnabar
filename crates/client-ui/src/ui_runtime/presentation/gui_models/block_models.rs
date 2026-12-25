@@ -14,6 +14,9 @@ use ui::UiMesh;
 
 use super::{atlas::Atlas, item_gui};
 
+/// Largest tile side copied into the shared model atlas; larger ones keep the thumbnail.
+const MAX_ATLAS_TILE_SIDE: usize = 128;
+
 /// One block state's shape and the world tables it indexes.
 struct Shape<'a> {
     render_kind: assets::facts::BlockRenderKind,
@@ -28,7 +31,7 @@ struct Shape<'a> {
 
 /// The world state's GUI quads over their full-resolution tiles. `None` keeps the thumbnail: an
 /// unknown state, unsupported material lighting or translucency, a UV wrapping past its tile,
-/// or a full atlas.
+/// an oversized tile or a full atlas.
 pub(super) fn mesh(
     world: &RuntimeAssets,
     visual: BlockVisualId,
@@ -85,6 +88,9 @@ fn shaped(shape: &Shape<'_>, atlas: &mut Atlas) -> Option<Arc<UiMesh>> {
             shape.pages.get(page as usize).map(|page| &page.texture)
         })
         .ok()?;
+        if side > MAX_ATLAS_TILE_SIDE {
+            return None;
+        }
         // Blend-flagged art that is only opaque or cut out (the anvil's) draws like cutout.
         if !covered
             && blend

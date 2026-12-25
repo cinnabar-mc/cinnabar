@@ -218,15 +218,15 @@ fn contact(
     } else {
         track.forward
     };
-    let right = [forward[1], -forward[0]];
+    let left = [forward[1], -forward[0]];
     let (trigger, lateral, radius) = match cue {
         Cue::Step(side) => (CosmeticTrigger::Step, side, 0.5),
         Cue::Land => (CosmeticTrigger::Landing, 0.0, 1.0),
     };
     let mut point = [
-        feet[0] + right[0] * lateral,
+        feet[0] + left[0] * lateral,
         feet[1],
-        feet[2] + right[1] * lateral,
+        feet[2] + left[1] * lateral,
     ];
     // A rotated square's AABB is conservative; suppress marks at ledges or uneven steps.
     let extent = radius * (forward[0].abs() + forward[1].abs());
@@ -237,10 +237,11 @@ fn contact(
     if world.fluid(point.map(|v| v.floor() as i32)) != Fluid::None {
         return;
     }
+    // Right-handed with -Z leading, so a flat decal's top edge points along the walk.
     let basis = [
-        [right[0], 0.0, right[1]],
+        [-left[0], 0.0, -left[1]],
         [0.0, 1.0, 0.0],
-        [forward[0], 0.0, forward[1]],
+        [-forward[0], 0.0, -forward[1]],
     ];
     for (index, effect) in hats::rig(wearer.item).emitters().iter().enumerate() {
         if effect.trigger != trigger || rejected.contains(&effect.identifier) {

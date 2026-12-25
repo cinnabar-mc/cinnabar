@@ -42,7 +42,7 @@ fn pane_fixture() -> (RuntimeAssets, RuntimeEntityAssets, Arc<RuntimeIconCatalog
         assets::MODEL_TEMPLATE_FLAG_PANE,
     );
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_blocks(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             entities.source_manifest_sha256(),
             &[assets::IconSprite {
                 width: 16,
@@ -60,6 +60,8 @@ fn pane_fixture() -> (RuntimeAssets, RuntimeEntityAssets, Arc<RuntimeIconCatalog
                 visual: assets::BlockVisualId(1),
                 held_sprite: None,
             }],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -378,7 +380,7 @@ fn full_model_atlas_reuses_resident_held_face_sheets() {
             .into(),
     });
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_blocks(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             entities.source_manifest_sha256(),
             &sprites,
             original.entries(),
@@ -391,6 +393,8 @@ fn full_model_atlas_reuses_resident_held_face_sheets() {
                 visual: assets::BlockVisualId(1),
                 held_sprite: None,
             }],
+            &[],
+            &[],
         )
         .unwrap(),
     )

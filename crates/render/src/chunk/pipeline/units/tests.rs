@@ -21,7 +21,7 @@ fn capture_legacy(
     *capture = default();
     let functions = functions.read();
     let view = views.iter().next().unwrap();
-    let camera = pipeline::solid::solid_cull_camera(view, false);
+    let camera = pipeline::solid::solid_cull_camera(view);
     for phase in phases.0.values() {
         for ((key, _), bin) in &phase.non_mesh_items {
             let stream = match pipeline::opaque::timing_category(&functions, key.draw_function) {

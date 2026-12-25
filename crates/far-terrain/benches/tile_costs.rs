@@ -12,9 +12,9 @@ use std::{
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use far_terrain::{
     COLUMN_SIDE, ColumnPos, ColumnSpan, ColumnSummary, FarTiles, MaterialId, NearMask, SpanKind,
-    SummaryStore, SurfaceColumn, SurfacePalette, SurfaceResolver, TileGrid, TileKey, TileView,
-    Versioned,
-    config::{LEVEL_COUNT, TILE_REBUILD_INTERVAL},
+    SummaryStore, SurfaceColumn, SurfacePalette, SurfaceResolver, TileBuild, TileGrid, TileKey,
+    TileView, Versioned,
+    config::{LEVEL_COUNT, MAX_TILE_BUILDS, TILE_REBUILD_INTERVAL},
     mesh_tile, select_tiles,
 };
 
@@ -69,6 +69,20 @@ impl Drop for UpdatingTile {
     }
 }
 
+/// Tiles built on their own thread, so an update times only its owner's share.
+fn threaded_tiles() -> FarTiles {
+    let (queue, builds) = std::sync::mpsc::channel::<TileBuild>();
+    std::thread::spawn(move || {
+        for build in builds {
+            let (results, tile) = build.run();
+            let _ = results.send(tile);
+        }
+    });
+    FarTiles::new(MAX_TILE_BUILDS, move |build| {
+        let _ = queue.send(build);
+    })
+}
+
 /// Isolates a fully cached coarsest tile after the rest of its ring has settled empty.
 fn updating_tile() -> UpdatingTile {
     let width = TileKey {
@@ -88,7 +102,7 @@ fn updating_tile() -> UpdatingTile {
     assert!(keys.iter().all(|key| key.level == LEVEL_COUNT - 1));
     let key = keys[0];
     let now = Instant::now();
-    let mut tiles = FarTiles::default();
+    let mut tiles = threaded_tiles();
     tiles.set_view(view);
     let mut store = SummaryStore::new(usize::MAX);
     // Each readiness probe needs a decoded summary, even when its terrain is empty.

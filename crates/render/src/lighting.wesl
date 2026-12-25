@@ -284,8 +284,15 @@ fn material_ambient_occlusion(ao: f32, flags: u32) -> f32 {
     return select(ao, 1.0, (flags & MATERIAL_DISABLE_AO_FLAG) != 0u);
 }
 
+// Vanilla coefficient of a component block's face, whose normal may leave the block axes.
+fn normal_shade(normal: vec3<f32>) -> f32 {
+    return length(normal * vec3(0.6, select(0.5, 1.0, normal.y > 0.0), 0.8));
+}
+
 fn material_face_shade(normal: vec3<f32>, emitting: bool, flags: u32) -> f32 {
-    return select(face_shade(normal, emitting), 1.0, (flags & MATERIAL_DISABLE_FACE_DIMMING_FLAG) != 0u);
+    if (flags & MATERIAL_DISABLE_FACE_DIMMING_FLAG) != 0u { return 1.0; }
+    if (flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u { return normal_shade(normal); }
+    return face_shade(normal, emitting);
 }
 
 struct WorldAtmosphere {

@@ -316,7 +316,7 @@ fn actual_missing_current_view_coverage_revokes_prior_completion() {
     // completion are insufficient, including a pipeline/resource-loss frame.
     world.run_system_once(submit_completion).unwrap();
     assert!(!gate.completed(token));
-    assert_eq!(gate.rejection_count(), 1);
+    assert!(gate.rejected(token));
 }
 
 #[test]

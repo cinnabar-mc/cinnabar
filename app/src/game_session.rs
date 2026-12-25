@@ -91,8 +91,6 @@ impl EndingSession<'_> {
 
     /// Stops gameplay authority and drops the server's facts. Repeating it changes nothing.
     fn quiesce(&mut self, cause: &EndCause) {
-        UiRuntime::retire_crafting_observation();
-        render_scene::ViewmodelCompletionGate::retire_observation();
         self.resource_packs.clear_current();
         // A join from the menu has no server layers to end, so it must not recompile the globals.
         if let Some(reload) = self.pack_reload.as_mut()

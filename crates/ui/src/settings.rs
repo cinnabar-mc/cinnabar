@@ -367,27 +367,25 @@ impl Default for GameplaySettings {
     }
 }
 
-/// World rendering path. `Enhanced` and `ShaderPack` are opt-in custom looks that never
-/// count toward vanilla parity.
+/// World rendering path. `ShaderPack` is an opt-in custom look that never counts toward vanilla
+/// parity.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub enum RenderMode {
     #[default]
     Vanilla,
-    Enhanced,
     /// The selected Java (OptiFine/Iris) shader pack.
     ShaderPack,
 }
 
 impl RenderMode {
     /// Every mode, in settings order.
-    pub const ALL: [Self; 3] = [Self::Vanilla, Self::Enhanced, Self::ShaderPack];
+    pub const ALL: [Self; 2] = [Self::Vanilla, Self::ShaderPack];
 
     #[must_use]
     /// Stable persisted spelling of this mode.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Vanilla => "vanilla",
-            Self::Enhanced => "enhanced",
             Self::ShaderPack => "shaderpack",
         }
     }
@@ -398,15 +396,6 @@ impl RenderMode {
         Self::ALL
             .into_iter()
             .find(|mode| value.trim().eq_ignore_ascii_case(mode.as_str()))
-    }
-
-    #[must_use]
-    /// The Enhanced switch: Enhanced turns it off to Vanilla; any other mode turns it on.
-    pub const fn toggled(self) -> Self {
-        match self {
-            Self::Vanilla | Self::ShaderPack => Self::Enhanced,
-            Self::Enhanced => Self::Vanilla,
-        }
     }
 }
 
@@ -433,11 +422,7 @@ mod tests {
         for mode in RenderMode::ALL {
             assert_eq!(RenderMode::parse(mode.as_str()), Some(mode));
         }
-        for mode in [RenderMode::Vanilla, RenderMode::Enhanced] {
-            assert_eq!(mode.toggled().toggled(), mode);
-        }
-        assert_eq!(RenderMode::ShaderPack.toggled(), RenderMode::Enhanced);
-        assert_eq!(RenderMode::parse(" ENHANCED "), Some(RenderMode::Enhanced));
+        assert_eq!(RenderMode::parse(" VANILLA "), Some(RenderMode::Vanilla));
         assert_eq!(
             RenderMode::parse("ShaderPack"),
             Some(RenderMode::ShaderPack)
