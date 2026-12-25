@@ -1409,6 +1409,8 @@ Experimental Java shader packs (Iris/OptiFine format) ship in every client chann
 - DX12 uses integer-backed fused dot accumulation. Non-finite samples on D3D12 are unchecked,
   because its CI adapter returned NaN for an infinite operand, and subnormal operands are only
   checked up to flushing. Open: hardware DX12 pack acceptance.
+- Dimension changes reuse the GPU programs built for each shader folder, without load toasts, until
+  the pack, options or reload revision changes. Open: live dimension and server-transfer acceptance.
 - Android can add only `.zip` packs, because folder packs need a folder picker.
 - Zero-cost acceptance while Off is incomplete: matched feature-off versus feature-on/no-pack
   startup, frame-time, memory and visual acceptance on hardware Vulkan, Metal and DX12. A
