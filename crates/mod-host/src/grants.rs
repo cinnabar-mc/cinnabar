@@ -1,5 +1,7 @@
 //! Explicit capability grants and their permission controls, declared together.
 
+use serde::de::{Error as _, MapAccess, Visitor};
+
 /// A permission derived from a field of [`ModGrants`].
 pub struct Capability {
     pub name: &'static str,
@@ -216,15 +218,35 @@ grants! {
 /// Grants earlier versions wrote into saved mod lists and this one no longer has.
 const RETIRED_GRANTS: [&str; 1] = ["packet_delay"];
 
-/// Reads one saved entry's grants, dropping retired names and still rejecting unknown ones.
+/// Drops retired grants from saved lists and rejects unknown or repeated names.
 pub fn saved_grants<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<ModGrants, D::Error> {
-    let mut saved = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
-    if let Some(grants) = saved.as_object_mut() {
-        grants.retain(|name, _| !RETIRED_GRANTS.contains(&name.as_str()));
+    deserializer.deserialize_map(SavedGrants)
+}
+
+struct SavedGrants;
+
+impl<'de> Visitor<'de> for SavedGrants {
+    type Value = ModGrants;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a saved grants object")
     }
-    serde_json::from_value(saved).map_err(serde::de::Error::custom)
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ModGrants, A::Error> {
+        let mut grants = serde_json::Map::new();
+        while let Some(name) = map.next_key::<String>()? {
+            if grants.contains_key(&name) {
+                return Err(A::Error::custom(format_args!("duplicate grant `{name}`")));
+            }
+            grants.insert(name, map.next_value()?);
+        }
+        for name in RETIRED_GRANTS {
+            grants.remove(name);
+        }
+        serde_json::from_value(serde_json::Value::Object(grants)).map_err(A::Error::custom)
+    }
 }
 
 impl ModGrants {
@@ -266,6 +288,19 @@ impl ModGrants {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_grants_reject_duplicate_permissions_before_migration() {
+        for json in [
+            r#"{"camera":false,"packet_delay":true,"camera":true}"#,
+            r#"{"commands":[],"commands":["ability"]}"#,
+            r#"{"packet_delay":false,"packet_delay":true}"#,
+        ] {
+            let error = saved_grants(&mut serde_json::Deserializer::from_str(json)).unwrap_err();
+            assert!(error.to_string().contains("duplicate grant"), "{error}");
+        }
+    }
+
     #[test]
     fn signed_grant_subsets_compare_every_capability_and_command_value() {
         let ceiling = ModGrants {
