@@ -524,7 +524,10 @@ impl ActorSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerProfile {
+    /// The spawned entity ID when the player's actor is known, otherwise the listed one.
     pub unique_id: i64,
+    /// The entity ID the player list sent, which player locations are cleared by.
+    pub listed_unique_id: i64,
     pub username: std::sync::Arc<str>,
     pub verified: bool,
     /// Decimal Xbox user ID, empty when the server sent none.

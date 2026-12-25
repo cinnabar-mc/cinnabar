@@ -811,9 +811,11 @@ Chat and HUD text:
     retail comparison is unverified.
 - [ ] `P5.2-HUD` — Close received text, titles, actionbar, toasts, survival/status HUD and lifecycle
   behavior without leaking UI-owned input into movement.
-  - Locator bar: distance-dependent icons, legacy color selection, tracked-actor fallback behavior,
-    XP/anvil/enchanting timing and exact projection are provisional and incomplete pending
-    native-reference and rendered-frame acceptance.
+  - Locator bar: distance-dependent icons, legacy color selection, XP/anvil/enchanting timing and
+    exact projection are provisional and incomplete pending native-reference and rendered-frame
+    acceptance. Leaving the player list clears that player's location. Incomplete: a tracked waypoint
+    whose actor unloads falls back to the last server-sent position, where vanilla keeps the last
+    live one; and a matched retail comparison of players leaving or changing dimension.
   - Vignette: its ambient light reads the sky light at the camera, where vanilla averages the drawn
     chunks that sky light reaches; it fills its control, where vanilla fills the screen; and what
     advances vanilla's sleep value is unverified. These and the retail visual comparison are
