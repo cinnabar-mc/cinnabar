@@ -7795,7 +7795,14 @@
       "MyceliumSide": "mycelium_side",
       "ResinClump": "resin_clump",
       "PowderSnow": "powder_snow",
-      "StrawBed": "straw_bed"
+      "StrawBed": "straw_bed",
+      "IcicleTop": "icicle_top",
+      "IcicleSide": "icicle_side",
+      "IcicleTip": "icicle_tip",
+      "IcicleFrustum": "icicle_frustrum",
+      "IcicleMiddle": "icicle_middle",
+      "IcicleBase": "icicle_base",
+      "IcicleTipMerge": "icicle_tip_merge"
     },
     "alpha_textures": [
       "BambooFenceGate",

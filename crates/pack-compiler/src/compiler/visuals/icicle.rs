@@ -4,19 +4,18 @@ use super::context::{
     ModelStorage, RuleInputs, diagnostic_visual, push_model_template, set_model_visual,
 };
 use super::dispatcher::CompileRuleResult;
-use assets::facts::{BlockProperty, PropertyDomain, pack::PackBlock as B};
+use assets::facts::pack::{PackBlock as B, PackTexture as T};
+use assets::facts::{BlockProperty, PropertyDomain};
 use pack_compile_input::pack::MISSING_TILE_TEXTURE_KEY;
 use {super::super::*, assets::BlockFace};
 
-const TOP_KEY: &str = "icicle_top";
-const SIDE_KEY: &str = "icicle_side";
 /// Crossed art in the thickness property's domain order: tip, frustum, middle, base and merge.
-const CROSS_KEYS: [&str; 5] = [
-    "icicle_tip",
-    "icicle_frustrum",
-    "icicle_middle",
-    "icicle_base",
-    "icicle_tip_merge",
+const CROSS_TEXTURES: [T; 5] = [
+    T::IcicleTip,
+    T::IcicleFrustum,
+    T::IcicleMiddle,
+    T::IcicleBase,
+    T::IcicleTipMerge,
 ];
 
 const FULL: i16 = 256;
@@ -86,10 +85,10 @@ fn descriptor(pack: &PackSources, key: &str) -> Option<(Descriptor, Box<str>)> {
 pub(in crate::compiler) fn material_descriptors(
     pack: &PackSources,
 ) -> Option<Vec<(Descriptor, Box<str>)>> {
-    [TOP_KEY, SIDE_KEY]
+    [T::IcicleTop, T::IcicleSide]
         .into_iter()
-        .chain(CROSS_KEYS)
-        .map(|key| descriptor(pack, key))
+        .chain(CROSS_TEXTURES)
+        .map(|texture| descriptor(pack, texture.key()))
         .collect()
 }
 

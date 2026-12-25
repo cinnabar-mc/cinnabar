@@ -21,8 +21,9 @@ the [workspace map](docs/architecture/workspace.md) explains code ownership.
 
 1. Resolve confirmed terrain, actor, movement and UI gaps with version-matched evidence. Bedrock
    26.70 terrain parity is incomplete for disc presses. Ice crystals and icicles project through
-   reviewed twins; their retail rendering and interaction acceptance is incomplete, and icicles'
-   liquid-flow material is unverified. Brittle ice needs a movement parity check.
+   reviewed twins; their retail rendering and interaction acceptance is incomplete.
+   Unverified against retail Bedrock: icicles' liquid-flow material and their random horizontal
+   offset, which is inherited from pointed dripstone. Brittle ice needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
    - Vulkan has no GPU admission, unlike Metal and DX12. Open on hardware: displayed cadence, input
      latency, surface-reconfiguration stalls, macOS automatic VRR and fullscreen VSync-off cadence.

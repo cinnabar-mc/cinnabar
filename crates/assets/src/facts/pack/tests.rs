@@ -396,6 +396,13 @@ fn pack_rules_preserve_typed_texture_and_block_requests() {
         (PackTexture::MyceliumSide, "mycelium_side"),
         (PackTexture::ResinClump, "resin_clump"),
         (PackTexture::PowderSnow, "powder_snow"),
+        (PackTexture::IcicleTop, "icicle_top"),
+        (PackTexture::IcicleSide, "icicle_side"),
+        (PackTexture::IcicleTip, "icicle_tip"),
+        (PackTexture::IcicleFrustum, "icicle_frustrum"),
+        (PackTexture::IcicleMiddle, "icicle_middle"),
+        (PackTexture::IcicleBase, "icicle_base"),
+        (PackTexture::IcicleTipMerge, "icicle_tip_merge"),
     ] {
         assert_eq!(slot.key(), old);
     }
