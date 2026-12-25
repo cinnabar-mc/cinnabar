@@ -1,9 +1,12 @@
 use std::sync::Arc;
 
+use protocol::test_support::recipes::{
+    CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
+};
 use protocol::{
     ContainerIdentity, InventoryAuthority, InventoryContentEvent, InventoryEvent,
-    InventorySlotEvent, ItemRegistryEvent, ItemStackResponseEvent, SlotIdentity, StackResponse,
-    StackResponseSlot, StackResponseStatus,
+    InventorySlotEvent, ItemRegistryEvent, ItemStackResponseEvent, RecipeCatalog, SlotIdentity,
+    StackResponse, StackResponseSlot, StackResponseStatus,
 };
 
 use super::*;
@@ -25,6 +28,15 @@ const CURSOR: ContainerIdentity = ContainerIdentity {
     slot_type: Some(protocol::CONTAINER_NAME_CURSOR),
     dynamic_id: None,
 };
+
+/// The crafting grid as a response names it.
+const GRID: ContainerIdentity = ContainerIdentity {
+    window_id: None,
+    slot_type: Some(protocol::CONTAINER_NAME_CRAFT_INPUT),
+    dynamic_id: None,
+};
+/// UI slots a vanilla server sends, spelled out so a stale shared count fails here.
+const SERVER_UI_SLOTS: usize = 57;
 
 /// Addresses a retained bundle without assigning a legacy window.
 fn dynamic(id: u32) -> ContainerIdentity {
@@ -109,16 +121,62 @@ fn holding(id: u32, slots: Vec<NetworkItemStack>) -> InventoryEvent {
     })
 }
 
-/// Restates the cursor.
-fn holding_cursor(stack: NetworkItemStack) -> InventoryEvent {
+/// Restates one slot of a fixed window.
+fn window_slot(window_id: i32, slot: u16, stack: NetworkItemStack) -> InventoryEvent {
     InventoryEvent::Slot(InventorySlotEvent {
         identity: SlotIdentity {
-            container: ContainerIdentity::window(protocol::UI_INVENTORY_WINDOW_ID),
-            slot: 0,
+            container: ContainerIdentity::window(window_id),
+            slot,
         },
         stack,
         storage_item: None,
     })
+}
+
+/// Restates the cursor.
+fn holding_cursor(stack: NetworkItemStack) -> InventoryEvent {
+    window_slot(protocol::UI_INVENTORY_WINDOW_ID, 0, stack)
+}
+
+/// Registers the held bundle as a vanilla server does the tick after answering: it gives the
+/// stack contents and a new id, and only the full UI contents say so.
+fn register_held(ledger: &mut PlayerInventoryLedger, registered: NetworkItemStack) {
+    let mut slots = vec![NetworkItemStack::empty(); SERVER_UI_SLOTS];
+    slots[0] = registered;
+    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity::window(protocol::UI_INVENTORY_WINDOW_ID),
+        slots: Arc::from(slots),
+        storage_item: NetworkItemStack::empty(),
+    }));
+}
+
+/// Checks that the held stack goes into empty slot 20, and swaps with the dirt this puts in
+/// slot 1, under `stack_network_id`.
+fn assert_held_moves_as(ledger: &mut PlayerInventoryLedger, stack_network_id: i32) {
+    ledger.apply(&window_slot(
+        protocol::PLAYER_INVENTORY_WINDOW_ID,
+        1,
+        stack(DIRT, 70, 5),
+    ));
+    let slot = |slot, id| request_slot(Cell::Inventory(slot), id, None).unwrap();
+    let mut swapped = ledger.clone();
+    swapped.begin_click(1).unwrap();
+    assert_eq!(
+        swapped.newest_action(),
+        Some(StackRequestAction::Swap {
+            source: cursor(stack_network_id),
+            destination: slot(1, 70),
+        })
+    );
+    ledger.begin_click(20).unwrap();
+    assert_eq!(
+        ledger.newest_action(),
+        Some(StackRequestAction::Place {
+            amount: 1,
+            source: cursor(stack_network_id),
+            destination: slot(20, 0),
+        })
+    );
 }
 
 /// Opens the player inventory on bundle 7 holding `contents`, with `held` on the cursor.
@@ -628,6 +686,56 @@ fn insert_refuses_to_name_a_stack_the_server_has_not_identified() {
         );
         assert!(ledger.queue.is_empty());
     }
+}
+
+/// A nested bundle is unregistered after a reload. Moving it under the answered id made the
+/// server refuse every place and swap.
+#[test]
+fn an_extracted_bundle_moves_under_the_id_its_registration_gave_it() {
+    let mut ledger = open_bundle(vec![stack(BUNDLE, 33, 1)], NetworkItemStack::empty());
+    let extract = ledger.begin_bundle_extract(TARGET, None).unwrap();
+    assert!(ledger.mark_transport_enqueued(0));
+    ledger.apply(&answer(
+        extract,
+        StackResponseStatus::Accepted,
+        &[(dynamic(7), 0, 0, 0), (CURSOR, 0, 1, 33)],
+    ));
+    register_held(&mut ledger, bundle_item(35, 8));
+    assert_eq!(ledger.cursor_stack(), Some(&bundle_item(35, 8)));
+    assert_held_moves_as(&mut ledger, 35);
+}
+
+/// A crafted bundle is registered only once it is held, so it was stuck the same way.
+#[test]
+fn a_crafted_bundle_moves_under_the_id_its_registration_gave_it() {
+    let mut fixture = RecipeFixture::shaped(
+        "test:bundle",
+        1,
+        1,
+        vec![IngredientFixture::named("fixture:dirt", 0)],
+        vec![OutputFixture::new(BUNDLE, 1)],
+    );
+    fixture.net_id = 77;
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    assert!(catalog.apply(1, 1, &CraftingDataFixture::clearing(vec![fixture]).update()));
+
+    let mut ledger = open_bundle(Vec::new(), NetworkItemStack::empty());
+    ledger.apply(&window_slot(
+        protocol::UI_INVENTORY_WINDOW_ID,
+        28,
+        stack(DIRT, 60, 1),
+    ));
+    let craft = ledger.begin_craft(&catalog.recipe(77).unwrap(), 1).unwrap();
+    assert!(ledger.mark_transport_enqueued(0));
+    ledger.apply(&answer(
+        craft,
+        StackResponseStatus::Accepted,
+        &[(GRID, 28, 0, 0), (CURSOR, 0, 1, 13)],
+    ));
+    register_held(&mut ledger, bundle_item(14, 8));
+    assert_eq!(ledger.cursor_stack(), Some(&bundle_item(14, 8)));
+    assert_held_moves_as(&mut ledger, 14);
 }
 
 #[test]
