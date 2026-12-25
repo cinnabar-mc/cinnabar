@@ -1,4 +1,4 @@
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::ActorUseAction;
 use protocol::test_support::transactions::{TransactionBody, observe_transaction};
@@ -27,8 +27,8 @@ fn spawn_kind(world: &mut World, z: f32, kind: protocol::ActorKind) {
 /// Commits new actor geometry without changing the already retained frame observation.
 pub(super) fn spawn_without_pick(world: &mut World, z: f32, kind: protocol::ActorKind) {
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
             .submit(
@@ -254,8 +254,8 @@ fn throw_at_entity_in_session(
         };
         let live = protocol::ItemRegistryEvent { entries: [].into() };
         {
-            let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let mut client = world.resource_mut::<session_world::ClientWorld>();
+            let stream = client.stream_mut().unwrap();
             assert!(stream.seed_item_registry(startup.clone()));
             let sequence = stream.committed_sequence() + 1;
             stream
@@ -437,8 +437,8 @@ fn native_startup_then_empty_live_registry_still_throws_after_actor_interact() {
 /// Removes the fixture chest so the eye ray reaches actors beyond it.
 pub(super) fn clear_line(world: &mut World) {
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     world.resource_mut::<BlockUseRuntime>().clear_picks();
@@ -449,11 +449,10 @@ pub(super) fn clear_line(world: &mut World) {
 
 /// The fixture actor's intercept and its distance from the eye along the full mouse pick ray.
 pub(super) fn ray_hit(world: &World) -> ([f32; 3], f64) {
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let authority = client.stream.as_ref().unwrap().authority();
+    let client = world.resource::<session_world::ClientWorld>();
+    let authority = client.stream().unwrap().authority();
     let hit = gameplay::melee::pick_actor(
         authority.remote_actors(),
-        None,
         [4.5, 2.5, 8.5],
         [0.0, 0.0, -1.0],
         gameplay::mining::survival_reach(protocol::PlayerInputMode::Mouse),
@@ -510,31 +509,32 @@ fn a_retained_actor_hit_keeps_the_strict_radius_adjusted_reach_cap() {
     }
 }
 
+/// Commits the removal of the fixture actor.
+pub(super) fn remove(world: &mut World) {
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client.stream_mut().unwrap();
+    let sequence = stream.committed_sequence() + 1;
+    stream
+        .submit(
+            sequence,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Remove(protocol::ActorRemoveEvent {
+                dimension: 0,
+                unique_id: 99,
+            })),
+        )
+        .unwrap();
+    test_time::eventually("old picked actor removed", || {
+        stream.poll([4.5, 2.620_01, 8.5], 0);
+        stream.committed_sequence() >= sequence
+    });
+}
+
 /// A runtime ID reused after removal cannot inherit an earlier actor's saved point.
 #[test]
 fn a_retained_actor_pick_cannot_target_a_replacement_lifetime() {
     let (mut world, mut captured) = fixture();
     spawn(&mut world, 7.5);
-    {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
-        let sequence = stream.committed_sequence() + 1;
-        stream
-            .submit(
-                sequence,
-                protocol::WorldEvent::Actor(protocol::ActorEvent::Remove(
-                    protocol::ActorRemoveEvent {
-                        dimension: 0,
-                        unique_id: 99,
-                    },
-                )),
-            )
-            .unwrap();
-        test_time::eventually("old picked actor removed", || {
-            stream.poll([4.5, 2.620_01, 8.5], 0);
-            stream.committed_sequence() >= sequence
-        });
-    }
+    remove(&mut world);
     spawn_without_pick(
         &mut world,
         1.5,

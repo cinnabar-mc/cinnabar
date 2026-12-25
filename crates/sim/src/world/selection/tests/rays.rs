@@ -74,6 +74,7 @@ fn camera_visibility_respects_compiled_pick_context() {
                         is_solid: false,
                         blocked_faces: 0,
                         allowed_faces: 63,
+                        stairs: false,
                         liquid_depth: Some(depth),
                     },
                 );
@@ -299,6 +300,7 @@ fn add_aim_liquid_halo(registry: &mut CollisionRegistry) {
             is_solid: false,
             blocked_faces: 0,
             allowed_faces: 63,
+            stairs: false,
             liquid_depth: Some(1),
         },
     );

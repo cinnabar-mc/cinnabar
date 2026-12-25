@@ -55,6 +55,7 @@ impl RawMouseReports for WindowsRawMouse {
 
 /// Applies one raw input registration change for this process.
 fn register(device: RAWINPUTDEVICE) -> bool {
+    // SAFETY: The pointer, count and size describe one live device record.
     unsafe { RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0 }
 }
 
@@ -62,7 +63,7 @@ fn register(device: RAWINPUTDEVICE) -> bool {
 fn registered_mouse() -> Option<RAWINPUTDEVICE> {
     let size = size_of::<RAWINPUTDEVICE>() as u32;
     let mut count = 0;
-    // A null buffer reports the number of registrations.
+    // SAFETY: A null buffer only reports the number of registrations.
     unsafe { GetRegisteredRawInputDevices(null_mut(), &mut count, size) };
     if count == 0 {
         return None;
@@ -74,6 +75,7 @@ fn registered_mouse() -> Option<RAWINPUTDEVICE> {
         hwndTarget: null_mut(),
     };
     let mut devices = vec![empty; count as usize];
+    // SAFETY: `devices` holds `count` writable records of the given size.
     let written = unsafe { GetRegisteredRawInputDevices(devices.as_mut_ptr(), &mut count, size) };
     if written == u32::MAX {
         return None;

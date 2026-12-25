@@ -7,7 +7,6 @@ pub mod engine_input;
 pub mod engine_scroll;
 #[cfg(test)]
 mod settings_tests;
-pub mod shape_probe;
 #[cfg(test)]
 pub mod store_tests;
 pub mod values;
@@ -160,7 +159,6 @@ impl ServerFormStore {
         session: u64,
         other_ui: bool,
     ) {
-        shape_probe::observe(&event);
         button_images::log(event.form_id, &event.model);
         self.next_revision = self.next_revision.saturating_add(1);
         let identity = ServerFormIdentity {
@@ -306,29 +304,31 @@ impl ServerFormStore {
         &mut self.engine
     }
     /// Retires an active NPC through its closing protocol when another menu takes ownership.
-    /// Ordinary forms retain one busy response per rejected request.
-    pub fn reject_active_busy(&mut self) {
+    /// Ordinary forms retain one busy response per rejected request. Whether a form was up.
+    pub fn reject_active_busy(&mut self) -> bool {
         if self.handoff_deadline_millis.take().is_some() {
             // The answer is already retained in `pending`; a menu taking the screen must not
             // manufacture a second busy response for the form kept visible during handoff.
             self.active = None;
             self.engine = FormEngineState::default();
-            return;
+            return true;
         }
-        if let Some(entry) = self.active.take() {
-            if entry.kind == FormKind::NpcDialogue {
-                self.pending.push_back(PendingFormResponse {
-                    identity: entry.identity,
-                    answer: entry.dismissal(),
-                });
-                self.engine = FormEngineState::default();
-                return;
-            }
+        let Some(entry) = self.active.take() else {
+            return false;
+        };
+        if entry.kind == FormKind::NpcDialogue {
+            self.pending.push_back(PendingFormResponse {
+                identity: entry.identity,
+                answer: entry.dismissal(),
+            });
+            self.engine = FormEngineState::default();
+        } else {
             self.busy.push_back(PendingFormResponse {
                 identity: entry.identity,
                 answer: RetainedAnswer::Busy,
             });
         }
+        true
     }
     pub fn respond(
         &mut self,

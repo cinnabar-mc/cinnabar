@@ -36,6 +36,25 @@ fn title_reset_clears_text_and_restores_vanilla_durations() {
     assert_eq!(hud.durations(), TitleDurations::default());
 }
 
+#[test]
+fn a_clear_leaves_the_title_texts_for_pack_bindings_until_the_next_title() {
+    let mut hud = HudStore::default();
+    hud.set_subtitle(Arc::from("subtitle"), 1, 0);
+    hud.set_title(Arc::from("title"), 2, 0);
+
+    hud.clear_titles();
+    hud.reset_titles();
+
+    assert!(hud.title().is_none());
+    assert_eq!(
+        [hud.title_text(), hud.subtitle_text()],
+        ["title", "subtitle"]
+    );
+
+    hud.set_title(Arc::from("next"), 3, 0);
+    assert_eq!([hud.title_text(), hud.subtitle_text()], ["next", ""]);
+}
+
 // Vanilla clears its queued title message after each title or subtitle, and a new title
 // replaces the shown title message whole, so a subtitle never carries over to a later title.
 #[test]

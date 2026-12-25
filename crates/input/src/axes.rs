@@ -1,6 +1,6 @@
 use crate::{
     Action, DeviceFrame, MAX_LOOK_DELTA_PER_FRAME, MouseAxis, TouchAxis, TouchControlKind,
-    TouchControlLayout,
+    TouchControlLayout, touch,
 };
 
 pub(crate) fn touch_control_strength(
@@ -17,19 +17,32 @@ pub(crate) fn touch_control_strength(
             .iter()
             .any(|contact| contact.hit_id == Some(hit_id)) as u8
             as f32,
-        TouchControlKind::LookAxis(axis) => frame
-            .touches
-            .iter()
-            .filter(|contact| {
-                contact.hit_id == Some(hit_id)
-                    || matches!(
-                        contact.hit_id,
-                        Some(crate::touch::LOOK_SURFACE | crate::touch::ATTACK)
-                    )
-            })
-            .map(|contact| touch_axis_strength(contact.delta, axis))
-            .sum::<f32>()
-            .clamp(0.0, MAX_LOOK_DELTA_PER_FRAME),
+        TouchControlKind::LookAxis(axis) => {
+            let is_button = |id| {
+                touch_layout
+                    .control(id)
+                    .is_some_and(|control| control.kind == TouchControlKind::Button)
+            };
+            let has_surface = frame
+                .touches
+                .iter()
+                .any(|contact| contact.hit_id == Some(touch::LOOK_SURFACE))
+                && is_button(touch::LOOK_SURFACE);
+            frame
+                .touches
+                .iter()
+                .filter(|contact| match contact.hit_id {
+                    Some(touch::LOOK_SURFACE) if has_surface => true,
+                    Some(id) => {
+                        id == hit_id
+                            || (!has_surface && touch::is_drag_look_button(id) && is_button(id))
+                    }
+                    None => false,
+                })
+                .map(|contact| touch_axis_strength(contact.delta, axis))
+                .sum::<f32>()
+                .clamp(0.0, MAX_LOOK_DELTA_PER_FRAME)
+        }
     }
 }
 
@@ -65,7 +78,8 @@ pub(crate) fn directional_axis(value: f32, positive: bool) -> f32 {
     }
 }
 
-pub(crate) fn radial_deadzone(value: [f32; 2], deadzone: f32) -> [f32; 2] {
+/// A stick's deflection with the rest zone removed and the remaining travel stretched to `1`.
+pub fn radial_deadzone(value: [f32; 2], deadzone: f32) -> [f32; 2] {
     let value = [value[0].clamp(-1.0, 1.0), value[1].clamp(-1.0, 1.0)];
     let magnitude = value[0].hypot(value[1]);
     if magnitude <= deadzone || magnitude == 0.0 {
@@ -95,6 +109,14 @@ pub(crate) fn merged_touch_movement(frame: &DeviceFrame) -> [f32; 2] {
         }
     }
     clamp_movement_vector(movement)
+}
+
+pub(crate) fn touch_dpad_direction(frame: &DeviceFrame) -> Option<[f32; 2]> {
+    frame
+        .touches
+        .iter()
+        .find(|contact| contact.hit_id == Some(crate::touch::DPAD))
+        .map(|contact| contact.delta)
 }
 
 pub(crate) fn synthesize_directions(

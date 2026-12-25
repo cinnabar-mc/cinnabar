@@ -12,7 +12,7 @@ fn pending_menu() -> MenuRuntime {
     menu.activate(MenuAction::SettingsSection(
         SettingSection::GlobalTexturePack.definition().index,
     ));
-    menu.global_resources = Arc::new(Snapshot {
+    menu.content.global_resources = Arc::new(Snapshot {
         applied_selection: Some(vec![resource_pack::ActivePack {
             id: "11111111-1111-1111-1111-111111111111".parse().unwrap(),
             subpack: String::new(),
@@ -27,7 +27,7 @@ fn pending_menu() -> MenuRuntime {
 fn leaving_global_resources_sends_the_apply_button_command_once_when_available() {
     let mut button = pending_menu();
     button.activate(MenuAction::GlobalResources(Action::Apply));
-    assert_eq!(button.global_resource_actions, [Action::Apply]);
+    assert_eq!(button.content.global_resource_actions, [Action::Apply]);
     let routes: &[fn(&mut MenuRuntime)] = &[
         |menu| menu.activate(MenuAction::AddBack),
         |menu| menu.go_back(),
@@ -51,7 +51,7 @@ fn leaving_global_resources_sends_the_apply_button_command_once_when_available()
     for (route, leave) in routes.iter().enumerate() {
         for (state, enabled) in [(0, true), (1, false), (2, false), (3, false)] {
             let mut menu = pending_menu();
-            let snapshot = Arc::make_mut(&mut menu.global_resources);
+            let snapshot = Arc::make_mut(&mut menu.content.global_resources);
             match state {
                 1 => snapshot.busy = true,
                 2 => snapshot.applied_selection = Some(snapshot.selection.clone()),
@@ -61,9 +61,9 @@ fn leaving_global_resources_sends_the_apply_button_command_once_when_available()
             leave(&mut menu);
             menu.activate(MenuAction::Navigate(MenuScreen::Home));
             assert_eq!(
-                menu.global_resource_actions,
+                menu.content.global_resource_actions,
                 if enabled {
-                    button.global_resource_actions.clone()
+                    button.content.global_resource_actions.clone()
                 } else {
                     Vec::new()
                 },
@@ -80,8 +80,11 @@ fn staying_in_global_resources_does_not_apply() {
     menu.activate(MenuAction::SettingsSection(
         SettingSection::GlobalTexturePack.definition().index,
     ));
-    Arc::make_mut(&mut menu.global_resources).settings = Some(0);
+    Arc::make_mut(&mut menu.content.global_resources).settings = Some(0);
     menu.activate(MenuAction::AddBack);
     assert_eq!(menu.scene(), Some(MenuScreen::Settings));
-    assert_eq!(menu.global_resource_actions, [Action::CloseSettings]);
+    assert_eq!(
+        menu.content.global_resource_actions,
+        [Action::CloseSettings]
+    );
 }

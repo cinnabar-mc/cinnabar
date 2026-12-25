@@ -189,7 +189,7 @@ fn pickup_visuals_end_on_dimension_reset_and_do_not_capture_reused_collectors() 
         "new collector lifetime cannot inherit the flight"
     );
     store.reset_dimension(1, 6, 1);
-    assert!(store.pickup_visuals.is_empty());
+    assert!(store.notices.pickup_visuals.is_empty());
     assert!(store.dropped_items(0.0).is_empty());
 }
 

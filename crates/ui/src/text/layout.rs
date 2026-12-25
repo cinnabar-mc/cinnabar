@@ -5,9 +5,9 @@
 use assets::{CompiledFontCatalog, GlyphMetrics};
 
 use super::{
-    FIXED_POINT_DENOMINATOR, GlyphQuad, LineRows, MAX_GLYPHS_PER_LAYOUT, MAX_WRAP_LINES,
-    REPLACEMENT_CODEPOINT, TEXT_BOLD_OFFSET_64, TextError, TextLayout, TextLayoutKey,
-    TextLayoutRequest, TextLineAlign, TextStyle, WordChop, invisible, line_metrics::LineMetrics,
+    FIXED_POINT_DENOMINATOR, GlyphQuad, LineRows, MAX_WRAP_LINES, REPLACEMENT_CODEPOINT,
+    TEXT_BOLD_OFFSET_64, TextError, TextLayout, TextLayoutKey, TextLayoutRequest, TextLineAlign,
+    TextStyle, WordChop, invisible, line_metrics::LineMetrics,
     parse::parse_bedrock_text_with_sources, units::Units,
 };
 
@@ -18,7 +18,7 @@ pub(super) fn build_layout(
 ) -> Result<TextLayout, TextError> {
     let (spans, sources) = parse_bedrock_text_with_sources(
         request.text,
-        crate::UiLimits::MAX_TEXT_BYTES,
+        crate::UiLimits::MAX_LAYOUT_TEXT_BYTES,
         request.style,
     )?;
     let characters: Vec<(char, TextStyle)> = spans
@@ -30,12 +30,6 @@ pub(super) fn build_layout(
         })
         .collect();
     let glyph_count = characters.iter().filter(|(c, _)| *c != '\n').count();
-    if glyph_count > MAX_GLYPHS_PER_LAYOUT {
-        return Err(TextError::GlyphLimitExceeded {
-            actual: glyph_count,
-            limit: MAX_GLYPHS_PER_LAYOUT,
-        });
-    }
     let scale_1024 = i64::from(key.scale_1024);
     let metrics = LineMetrics::new(request)?;
     let mut lines = Lines {
@@ -53,13 +47,22 @@ pub(super) fn build_layout(
         first_line_origin_64: 0,
         ellipsized: false,
     };
+    let label = request.wrap.chop != WordChop::Glyph;
+    // A label's last break ends its last line without starting another, unless a caret goes there
+    // or a formatting code follows it.
+    let ends_label = |index: usize| {
+        label
+            && !request.wrap.caret_line
+            && index == characters.len()
+            && sources.last() == Some(&request.text.len())
+    };
     let mut space: Option<WrapPoint> = None;
     let mut index = 0usize;
     while let Some(&(codepoint, style)) = characters.get(index) {
         let source = index;
         index += 1;
         if codepoint == '\n' {
-            if !lines.break_line()? {
+            if ends_label(index) || !lines.break_line()? {
                 break;
             }
             space = None;
@@ -71,7 +74,22 @@ pub(super) fn build_layout(
         let glyph = lines.glyph(codepoint, style)?;
         let mut candidate = lines.candidate(&glyph)?;
         if lines.glyphs.len() > lines.line_start && lines.overflows(&candidate)? {
-            if let Some(point) = space.take().filter(|point| point.glyphs > lines.line_start) {
+            let point = space.take().filter(|point| point.glyphs > lines.line_start);
+            if label && codepoint == ' ' {
+                // The space goes with the line it overflows, as do a space it doubles and a newline
+                // right behind it in the source, with no formatting code between them.
+                if let Some(point) = point.filter(|point| point.resume == source) {
+                    lines.truncate(point.glyphs);
+                }
+                let newline = characters.get(index).is_some_and(|next| next.0 == '\n')
+                    && sources[index] == sources[source] + 1;
+                index += usize::from(newline);
+                if ends_label(index) || !lines.break_line()? {
+                    break;
+                }
+                continue;
+            }
+            if let Some(point) = point {
                 // Drop the space and the partial word; the word restarts the next line.
                 lines.truncate(point.glyphs);
                 index = point.resume;
@@ -80,11 +98,8 @@ pub(super) fn build_layout(
                 }
                 continue;
             }
-            if request.wrap.chop != WordChop::Glyph {
-                // A space that overflows ends the line and is consumed.
-                if codepoint != ' ' {
-                    index = lines.chop(source)?;
-                }
+            if label {
+                index = lines.chop(source)?;
                 if !lines.break_line()? {
                     break;
                 }
@@ -366,27 +381,17 @@ impl Lines<'_> {
     /// End the line; `false` when the line limit stops the text here, after
     /// ending the last line in `...`.
     fn break_line(&mut self) -> Result<bool, TextError> {
-        if self
+        let max_lines = self
             .request
             .wrap
             .max_lines
-            .is_some_and(|max| self.line + 1 >= usize::from(max))
-        {
+            .map_or(MAX_WRAP_LINES, usize::from);
+        if self.line + 1 >= max_lines {
             self.ellipsize()?;
             return Ok(false);
         }
         self.finish_line()?;
-        let next = self
-            .line
-            .checked_add(1)
-            .ok_or(TextError::FixedPointOverflow)?;
-        if next + 1 > MAX_WRAP_LINES {
-            return Err(TextError::WrapLineLimitExceeded {
-                actual: next + 1,
-                limit: MAX_WRAP_LINES,
-            });
-        }
-        self.line = next;
+        self.line += 1;
         self.line_start = self.glyphs.len();
         self.min_64 = 0;
         self.max_64 = 0;

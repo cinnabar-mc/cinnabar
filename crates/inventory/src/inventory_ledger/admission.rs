@@ -37,6 +37,7 @@ impl PlayerInventoryLedger {
         self.admit(event);
         self.refold();
         self.reconcile_personal();
+        self.forget_settled_recovery();
     }
 
     fn admit(&mut self, event: &InventoryEvent) {

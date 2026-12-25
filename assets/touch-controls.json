@@ -605,7 +605,7 @@
           ],
           "controls": [
             {
-              "utilities@cinnabar_touch.menu_button": {
+              "utilities@cinnabar_touch.utilities_button": {
                 "$control": "cinnabar.touch.utilities",
                 "layer": 30
               }
@@ -716,6 +716,7 @@
   },
   "utility_button": {
     "type": "button",
+    "$texture|default": "textures/gui/gui",
     "size": [
       18,
       18
@@ -733,7 +734,7 @@
       {
         "art": {
           "type": "image",
-          "texture": "textures/gui/gui",
+          "texture": "$texture",
           "uv": "$uv",
           "uv_size": [
             18,
@@ -781,6 +782,13 @@
     "$uv": [
       200,
       64
+    ]
+  },
+  "utilities_button@cinnabar_touch.utility_button": {
+    "$texture": "textures/ui/cinnabar_touch_utilities",
+    "$uv": [
+      0,
+      0
     ]
   },
   "utility_idle": {

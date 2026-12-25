@@ -15,6 +15,8 @@ use crate::{
     AdmissionError,
     container::ContainerEntry,
     crypto::ContentKey,
+    manifest::Version,
+    parser::validate_archive_parts,
     read_cache::{CachedEntry, ReadCache},
 };
 
@@ -172,6 +174,27 @@ impl ValidatedPack {
             })
     }
 
+    /// Whether `installed` is a copy of this offered pack: the same UUID and numeric version.
+    /// An encrypted offer has none, since how vanilla treats a plain copy of one is unverified.
+    fn is_installed_as(&self, installed: &Self) -> bool {
+        self.keys.is_empty()
+            && self.pack_id == installed.pack_id
+            && Version::parse(&self.version)
+                .is_some_and(|offered| Version::parse(&installed.version) == Some(offered))
+    }
+
+    /// This pack read through `sub_pack_name`; `None` when it cannot be admitted that way.
+    fn with_sub_pack(&self, sub_pack_name: &str) -> Option<Self> {
+        if *self.sub_pack_name == *sub_pack_name {
+            return Some(self.clone());
+        }
+        let version = Version::parse(&self.version)?;
+        let archive = self.archive_bytes().as_ref().clone();
+        validate_archive_parts(self.pack_id, version, sub_pack_name, archive, None, None)
+            .ok()
+            .map(|(pack, _)| pack)
+    }
+
     pub(crate) fn entry(&self, path: &str) -> Option<&EntryIndex> {
         self.files.get(path).or_else(|| {
             let exact = self.folded.get(path.to_ascii_lowercase().as_str())?;
@@ -245,6 +268,20 @@ impl ValidatedPack {
             .iter()
             .map(Box::as_ref)
             .filter(|path| path.starts_with(prefix))
+            .collect()
+    }
+
+    /// [`Self::files_under`] with the prefix matched as reads match paths, ignoring ASCII case.
+    #[must_use]
+    pub fn files_under_any_case<'a>(&'a self, prefix: &str) -> Box<[&'a str]> {
+        self.file_order
+            .iter()
+            .map(Box::as_ref)
+            .filter(|path: &&str| {
+                path.as_bytes()
+                    .get(..prefix.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+            })
             .collect()
     }
 }
@@ -357,13 +394,63 @@ impl ValidatedPackStack {
         })
     }
 
-    /// `upper` reading from the copies of its archives that `self` holds as its top layers, as
-    /// a stack composed over `upper`, or one with the same contents, does.
+    /// Layers a server's packs over the player's. A player's pack that is an installed copy of an
+    /// offered one takes that pack's place in the server's order, as vanilla applies the copy it
+    /// has instead of downloading the offer. Every other server pack stays above the player's.
+    pub fn compose_session(player: &Self, server: &Self) -> Result<Self, AdmissionError> {
+        let copy_of = |offered: &ValidatedPack| {
+            let mut packs = player.packs.iter();
+            packs.find(|pack| offered.is_installed_as(pack))
+        };
+        if !server
+            .packs
+            .iter()
+            .any(|offered| copy_of(offered).is_some())
+        {
+            return Self::compose(player, server);
+        }
+        let mut placed = Vec::new();
+        let packs = server.packs.iter().map(|offered| {
+            let copy = copy_of(offered).and_then(|copy| {
+                let selected = copy.with_sub_pack(&offered.sub_pack_name)?;
+                placed.push(copy.pack_id);
+                Some(selected)
+            });
+            copy.unwrap_or_else(|| offered.clone())
+        });
+        let server = Self {
+            packs: packs.collect(),
+            rejections: server.rejections.clone(),
+            fingerprint: OnceLock::new(),
+        };
+        let below = player.packs.iter();
+        let player = Self {
+            packs: below
+                .filter(|pack| !placed.contains(&pack.pack_id))
+                .cloned()
+                .collect(),
+            rejections: player.rejections.clone(),
+            fingerprint: OnceLock::new(),
+        };
+        Self::compose(&player, &server)
+    }
+
+    /// `upper` reading from the copies of its archives that `self`, a stack composed over
+    /// `upper` or one with the same contents, holds as its top layers. A layer where `self` holds
+    /// the player's copy keeps `upper`'s own.
     #[must_use]
     pub fn top_layers_of(&self, upper: &Self) -> Self {
         let start = self.packs.len().saturating_sub(upper.packs.len());
+        let layers = self.packs[start..].iter().zip(&upper.packs);
         Self {
-            packs: self.packs[start..].into(),
+            packs: layers
+                .map(|(held, own)| {
+                    let same = held.same_index(own)
+                        && held.content_hash.get(&held.archive_bytes())
+                            == own.content_hash.get(&own.archive_bytes());
+                    if same { held } else { own }.clone()
+                })
+                .collect(),
             rejections: upper.rejections.clone(),
             fingerprint: upper.fingerprint.clone(),
         }

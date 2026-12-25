@@ -211,3 +211,52 @@ fn retained_semantics_keep_hotbar_hits_during_idle_and_text_updates() {
         }
     }
 }
+
+// A server's latched titles must not reach the next session, even on the same catalog.
+#[test]
+fn a_new_session_starts_hud_and_crosshair_bindings_afresh() {
+    use crate::ui_runtime::presentation::dynamic_textures::observe_session;
+    let mut catalog = Catalog::default();
+    catalog.overlay_text(
+        "ui/latch.json",
+        r##"{"namespace":"latch","root":{"type":"label","text":"#text","size":["default","default"],
+            "bindings":[{"binding_name":"#title","binding_name_override":"#text",
+                "binding_condition":"visibility_changed"}]}}"##,
+    );
+    let catalog = Arc::new(catalog);
+    let shown = |screen: &mut CachedScreen, title: &str| {
+        let mut data = DataSource::new();
+        data.set_global("#title", json_ui::Scalar::Text(title.into()));
+        let env = json_ui::LayoutEnv {
+            text: &Metrics(""),
+            textures: &Metrics(""),
+        };
+        let render = screen
+            .render(
+                "latch.root",
+                &catalog,
+                &Context::desktop(),
+                Arc::new(data),
+                ([480.0, 270.0], 1.0, [0; 3]),
+                &env,
+            )
+            .unwrap();
+        match &render.nodes[0].draw {
+            json_ui::Draw::Text { text, .. } => text.clone(),
+            other => panic!("expected the label's text, drew {other:?}"),
+        }
+    };
+    let mut presentation =
+        UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    for (session, title, expected) in [
+        (1, "first", "first"),
+        (1, "second", "first"),
+        (2, "second", "second"),
+    ] {
+        observe_session(&mut presentation, session);
+        let screens = &mut presentation.screens.hud;
+        for screen in [&mut screens.hud, &mut screens.crosshair] {
+            assert_eq!(shown(screen, title), expected, "session {session}");
+        }
+    }
+}

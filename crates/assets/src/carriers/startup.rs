@@ -114,10 +114,8 @@ pub struct LoadedFontAssets {
 
 mod actor_carrier;
 mod audio_carrier;
-mod audio_pcm_carrier;
 mod equipment_carrier;
 pub use actor_carrier::{ACTOR_ASSETS_FILENAME, actor_asset_path, require_actor_assets};
-pub use audio_pcm_carrier::load_audio_pcm_assets;
 pub use equipment_carrier::{equipment_asset_path, load_optional_equipment_assets};
 mod item_facts_carrier;
 pub use item_facts_carrier::require_item_facts;

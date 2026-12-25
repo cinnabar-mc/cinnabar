@@ -83,7 +83,7 @@ impl WorldStream {
         let center_x = floor_to_i32(position[0]).div_euclid(SIDE as i32);
         let center_z = floor_to_i32(position[2]).div_euclid(SIDE as i32);
         CLIENT_TICKING_OFFSETS.iter().all(|offset| {
-            self.loaded_columns.contains(&ChunkKey::new(
+            self.residency.loaded_columns.contains(&ChunkKey::new(
                 dimension,
                 center_x + offset[0],
                 center_z + offset[1],
@@ -103,7 +103,7 @@ impl WorldStream {
         CLIENT_TICKING_OFFSETS
             .iter()
             .map(|offset| ChunkKey::new(dimension, center_x + offset[0], center_z + offset[1]))
-            .filter(|column| !self.loaded_columns.contains(column))
+            .filter(|column| !self.residency.loaded_columns.contains(column))
             .collect()
     }
 
@@ -115,7 +115,7 @@ impl WorldStream {
         if self.authority.dimension_range(dimension).is_some() {
             return self.authority.dimension_transfer_area_ready(position);
         }
-        let Some(position) = self.transfer_probe_position(position) else {
+        let Some(position) = self.authority.dimension_transfer_probe_position(position) else {
             return false;
         };
         let side = SIDE as i32;
@@ -127,7 +127,7 @@ impl WorldStream {
             for z in minimum[2]..=maximum[2] {
                 for y in minimum[1]..=maximum[1] {
                     let key = SubChunkKey::new(dimension, x, y, z);
-                    if !self.known_air.contains(&key)
+                    if !self.residency.known_air.contains(&key)
                         && !self.authority.terrain().is_sub_chunk_loaded(key)
                     {
                         return false;
@@ -158,28 +158,8 @@ impl WorldStream {
             }) {
                 return true;
             }
-            self.known_air.contains(&key) || (self.light_is_current(key) && self.is_mesh_clean(key))
+            self.residency.known_air.contains(&key)
+                || (self.light_is_current(key) && self.is_mesh_clean(key))
         })
-    }
-
-    pub(super) fn transfer_probe_position(&self, mut position: [f32; 3]) -> Option<[f32; 3]> {
-        if position.iter().any(|component| !component.is_finite()) {
-            return None;
-        }
-        let dimension = self.authority.current_dimension();
-        let range = self.authority.dimension_range(dimension);
-        let side = SIDE as i32;
-        if let Some(range) = range {
-            let minimum_y = range.base_sub_chunk_y * side;
-            let maximum_y = minimum_y + range.sub_chunk_count as i32 * side;
-            // Native checks the truncated signed 16-bit Y, but retains the
-            // fractional coordinate when that check admits it.
-            let checked_y = i32::from(position[1] as i32 as i16);
-            if checked_y < minimum_y || checked_y >= maximum_y {
-                position[1] = world::dimension_loading_fallback_y(dimension) as f32;
-            }
-        }
-        // Unadvertised dimensions retain their actual destination Y.
-        Some(position)
     }
 }

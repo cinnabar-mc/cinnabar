@@ -66,9 +66,9 @@ pub use self::events::{
     ActorBlockSyncMessage, ActorMotionEvent, ActorPropertySyncEvent, BiomeDefinitionEvent,
     BiomeDefinitionsEvent, BlockEntityUpdateEvent, BlockEventEvent, BlockUpdateEvent,
     CLASSIC_OVERWORLD_RANGE, ChangeDimensionEvent, ChunkResyncEvent, DaylightCycleUpdateEvent,
-    DimensionRange, GameRulesEvent, LEGACY_OVERWORLD_RANGE, LevelChunkEvent, LevelChunkMode,
-    MAP_IMAGE_SIDE, MAX_ACTOR_PROPERTY_SYNC_BYTES, MODERN_OVERWORLD_RANGE, MapDataEvent,
-    MovePlayerEvent, MovePlayerMode, MovementCorrectionSubject, MovementEffectEvent,
+    DimensionRange, END_DIMENSION_ID, GameRulesEvent, LEGACY_OVERWORLD_RANGE, LevelChunkEvent,
+    LevelChunkMode, MAP_IMAGE_SIDE, MAX_ACTOR_PROPERTY_SYNC_BYTES, MODERN_OVERWORLD_RANGE,
+    MapDataEvent, MovePlayerEvent, MovePlayerMode, MovementCorrectionSubject, MovementEffectEvent,
     MovementEffectKind, NETHER_DIMENSION_ID, OVERWORLD_DIMENSION_ID, OpenCommandBlockEvent,
     OpenSignEvent, PLAYER_NETWORK_OFFSET, PlayerMovementCorrectionEvent, PublisherUpdateEvent,
     RespawnEvent, STANDING_PLAYER_EYE_HEIGHT, SetTimeEvent, SubChunkBatchEvent, SubChunkEntryEvent,
@@ -262,9 +262,7 @@ impl From<ActorPacketError> for WorldPacketError {
             &error,
             ActorPacketError::InvalidAbsoluteMoveRuntimeId
                 | ActorPacketError::InvalidAbsoluteMoveLength { .. }
-                | ActorPacketError::Item(
-                    ItemPacketError::InvalidItemNbt | ItemPacketError::MalformedWire
-                )
+                | ActorPacketError::Item(ItemPacketError::MalformedWire)
         ) {
             Self::Wire(WorldWireError::Actor(error))
         } else {
@@ -288,12 +286,7 @@ impl From<ItemPacketError> for WorldPacketError {
 
 impl From<InventoryPacketError> for WorldPacketError {
     fn from(error: InventoryPacketError) -> Self {
-        if matches!(
-            error,
-            InventoryPacketError::MalformedWire
-                | InventoryPacketError::InvalidItemNbt
-                | InventoryPacketError::InvalidItemExtra
-        ) {
+        if matches!(error, InventoryPacketError::MalformedWire) {
             Self::Wire(WorldWireError::Inventory(error))
         } else {
             Self::Inventory(error)
@@ -360,6 +353,7 @@ world_packets! {
         WorldEvent::Abilities(crate::permissions::normalize_abilities(packet.data))
     },
     Text(packet) => WorldEvent::Ui(normalize_text(packet)?),
+    Chat(packet) => WorldEvent::Ui(crate::ui::normalize_chat(packet)?),
     DeathInfo(packet) => WorldEvent::Ui(crate::ui::normalize_death_info(packet)?),
     CommandOutput(packet) => WorldEvent::Ui(crate::ui::normalize_command_output(packet)?),
     SetTitle(packet) => WorldEvent::Ui(normalize_title(*packet)?),
@@ -698,6 +692,7 @@ world_packets! {
         };
         event
     },
+    PlayerStartItemCooldown(packet) => WorldEvent::ItemCooldown(packet.into()),
     PrimitiveShapes(packet) => {
         WorldEvent::PrimitiveShapes(crate::primitive_shapes::normalize(packet))
     },

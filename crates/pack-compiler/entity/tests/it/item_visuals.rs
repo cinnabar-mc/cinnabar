@@ -214,7 +214,6 @@ fn leather_tga_atlas_sources_keep_their_opaque_untinted_trim() {
     assert_eq!(sprite.rgba8[7], 255);
     let raw = icons
         .sources()
-        .unwrap()
         .iter()
         .find(|source| source.path.as_ref() == "textures/items/leather_helmet.tga")
         .map(|source| &icons.sprites()[source.sprite as usize])
@@ -663,7 +662,6 @@ fn legacy_icon_routes_bind_identifiers_to_their_atlas_variants() {
             .unwrap();
     let donor = icons
         .sources()
-        .unwrap()
         .iter()
         .find(|source| source.path.as_ref() == "textures/items/sword_4.png")
         .map(|source| &icons.sprites()[source.sprite as usize])
@@ -744,4 +742,29 @@ fn filled_map_default_icon_keeps_the_pack_atlas_pixels() {
     .unwrap()
     .into_rgba8();
     assert_eq!(decoded.as_raw(), &expected);
+}
+
+#[test]
+fn ice_crystal_uses_the_item_atlas_override() {
+    let pack = item_pack(false);
+    write(
+        pack.path(),
+        "textures/item_texture.json",
+        br#"{"texture_data":{"ice_crystal":{"textures":"textures/items/ice_override"}}}"#,
+    );
+    write(
+        pack.path(),
+        "textures/items/ice_override.png",
+        b"ice-sprite",
+    );
+    let compiled = compile_entity_assets(pack.path(), MANIFEST).unwrap();
+    let ItemVisualDefinitionRoute::Sprite { texture } =
+        visual(&compiled.item_visuals, "minecraft:ice_crystal", 0).route
+    else {
+        panic!("ice crystal lost its item icon");
+    };
+    assert_eq!(
+        compiled.sources[texture.source as usize].path.as_ref(),
+        "textures/items/ice_override.png"
+    );
 }

@@ -1,11 +1,9 @@
 //! Nonblocking, session-owned preparation of immutable player appearances.
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+use hashbrown::HashMap;
+use std::sync::{
+    Arc, Mutex, Weak,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
 };
 
 use assets::RuntimeEntityAssets;

@@ -1,24 +1,27 @@
 use std::time::Instant;
 
 use far_terrain::{
-    ColumnPos, ColumnSummary, FACE_UP, FarTiles, NearMask, SummaryStore, SurfaceCell, TileGrid,
-    TileKey, TileView, config::TILE_CELLS, mesh_tile, select_tiles,
+    ColumnPos, ColumnSummary, FarTiles, MaterialId, NearMask, SummaryStore, TileKey, TileView,
+    config::MAX_TILE_BUILDS, select_tiles,
 };
 
 fn flat(height: i16) -> ColumnSummary {
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(SurfaceCell {
-        height,
-        rgb: [10, 200, 30],
-        water_depth: 0,
-    });
-    summary
+    ColumnSummary::flat(height, MaterialId::UNKNOWN)
+}
+
+/// Tiles built as they are dispatched, for the next update to collect.
+fn inline_tiles() -> FarTiles {
+    FarTiles::new(MAX_TILE_BUILDS, |build| {
+        let (results, tile) = build.run();
+        let _ = results.send(tile);
+    })
 }
 
 fn view() -> TileView {
     TileView {
         centre: [8.0, 8.0],
         near_blocks: 15.0 * 16.0,
+        settled_blocks: 15.0 * 16.0,
         skip_blocks: 15.0 * 16.0,
         far_blocks: 64.0 * 16.0,
     }
@@ -165,67 +168,16 @@ fn tiles_between_the_skipped_disc_and_the_near_edge_are_finest() {
     }
 }
 
-/// A flat tile is one top per column at level 0, plus skirts; no quad leaves its column.
+/// Built tiles appear once their build finishes, and a column change rebuilds its tile.
 #[test]
-fn flat_level_zero_tiles_merge_within_columns() {
-    let key = TileKey {
-        level: 0,
-        x: 0,
-        z: 0,
-    };
-    let columns: Vec<_> = key.columns().map(|pos| (pos, flat(70))).collect();
-    let mesh = mesh_tile(&TileGrid::build(key, &columns));
-    let tops: Vec<_> = mesh
-        .quads
-        .iter()
-        .filter(|q| q[0] >> 28 == FACE_UP)
-        .collect();
-    assert_eq!(tops.len(), 16);
-    for quad in &mesh.quads {
-        let (x, z) = (quad[0] & 127, (quad[0] >> 7) & 127);
-        let (w, l) = ((quad[0] >> 14) & 127, (quad[0] >> 21) & 127);
-        assert!(
-            x % 16 + w <= 16 && z % 16 + l <= 16,
-            "quad crosses a column: {quad:?}"
-        );
-    }
-    let skirts = mesh.quads.len() - tops.len();
-    assert_eq!(skirts, 16, "four columns of skirt on each edge");
-    assert_eq!(mesh.colours.len(), TILE_CELLS * TILE_CELLS * 4);
-    assert_eq!(&mesh.colours[..4], &[10, 200, 30, 0]);
-}
-
-/// Coarse cells keep ridges: a single tall column raises its whole 16-block cell.
-#[test]
-fn coarse_cells_lean_toward_their_highest_blocks() {
-    let key = TileKey {
-        level: 4,
-        x: 0,
-        z: 0,
-    };
-    let mut summary = flat(60);
-    summary.cells_mut()[0].height = 100;
-    let grid = TileGrid::build(key, &[(ColumnPos::new(0, 0), summary)]);
-    let cell = grid.cell(0, 0);
-    assert!(cell.height > 60 && cell.height < 100, "{}", cell.height);
-    assert!(grid.cell(1, 0).is_empty());
-    let mesh = mesh_tile(&grid);
-    assert_eq!(
-        mesh.quads.iter().filter(|q| q[0] >> 28 == FACE_UP).count(),
-        1
-    );
-}
-
-/// Built tiles appear once their worker finishes, and a column change rebuilds its tile.
-#[test]
-fn tiles_build_on_workers_and_rebuild_on_change() {
+fn tiles_build_and_rebuild_on_change() {
     let mut store = SummaryStore::new(usize::MAX);
     for x in -40..40 {
         for z in -40..40 {
             store.admit(ColumnPos::new(x, z), &flat(64));
         }
     }
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(view());
     let now = Instant::now();
     test_time::eventually("far tiles build", || {
@@ -253,30 +205,6 @@ fn tiles_build_on_workers_and_rebuild_on_change() {
     });
 }
 
-/// A mostly-water coarse cell stays at sea level even with an island in it.
-#[test]
-fn coarse_water_cells_keep_the_sea_level() {
-    let key = TileKey {
-        level: 4,
-        x: 0,
-        z: 0,
-    };
-    let mut summary = ColumnSummary::default();
-    summary.cells_mut().fill(SurfaceCell {
-        height: 63,
-        rgb: [20, 60, 200],
-        water_depth: 6,
-    });
-    summary.cells_mut()[0] = SurfaceCell {
-        height: 90,
-        rgb: [30, 140, 40],
-        water_depth: 0,
-    };
-    let grid = TileGrid::build(key, &[(ColumnPos::new(0, 0), summary)]);
-    assert_eq!(grid.cell(0, 0).height, 63);
-    assert!(grid.cell(0, 0).water_depth > 0);
-}
-
 // Blocks of a level-2 tile of the coarse `near_growth` view that the grown view splits into
 // finest tiles.
 const SPLIT_FAR: (i32, i32) = (-270, -100); // Past the grown near edge.
@@ -294,6 +222,7 @@ fn near_growth() -> (SummaryStore, TileView, TileView) {
     let coarse = TileView {
         centre: [8.0, 8.0],
         near_blocks: 0.0,
+        settled_blocks: 0.0,
         skip_blocks: 0.0,
         far_blocks: 304.0,
     };
@@ -318,7 +247,7 @@ fn replaced_coarse_tiles_stay_until_covered_or_near() {
             .map(|mesh| mesh.key.level)
             .collect()
     };
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(coarse);
     let now = Instant::now();
     test_time::eventually("coarse tiles build", || {
@@ -356,10 +285,11 @@ fn retired_tiles_never_overlap() {
     let wide = TileView {
         centre: [8.0, 8.0],
         near_blocks: 32.0,
+        settled_blocks: 32.0,
         skip_blocks: 32.0,
         far_blocks: 1200.0,
     };
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(wide);
     let now = Instant::now();
     test_time::eventually("tiles build", || {
@@ -373,6 +303,7 @@ fn retired_tiles_never_overlap() {
     });
     tiles.set_view(TileView {
         near_blocks: 0.0,
+        settled_blocks: 0.0,
         skip_blocks: 0.0,
         ..wide
     });
@@ -396,7 +327,7 @@ fn tiles_report_ready_columns() {
             store.admit(ColumnPos::new(x, z), &flat(64));
         }
     }
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(view());
     let column = ColumnPos::new(20, 0);
     assert!(!tiles.ready(column));
@@ -433,31 +364,6 @@ fn near_mask_ignores_columns_past_its_limit() {
     }
 }
 
-/// Edge skirts reach down to the lowest surface just outside the tile, so a lower neighbour
-/// never shows a crack under them.
-#[test]
-fn skirts_reach_a_lower_neighbour() {
-    let key = TileKey {
-        level: 0,
-        x: 0,
-        z: 0,
-    };
-    let inside: Vec<(ColumnPos, ColumnSummary)> = (0..4)
-        .flat_map(|x| (0..4).map(move |z| (ColumnPos::new(x, z), flat(64))))
-        .collect();
-    let alone = mesh_tile(&TileGrid::build(key, &inside));
-    let mut with_ring = inside.clone();
-    with_ring.push((ColumnPos::new(-1, 0), flat(10)));
-    let beside_valley = mesh_tile(&TileGrid::build(key, &with_ring));
-    assert!(beside_valley.min_y <= 10 - far_terrain::config::SKIRT_DEPTH_BLOCKS);
-    assert!(alone.min_y > beside_valley.min_y);
-    assert_eq!(
-        TileGrid::build(key, &with_ring).cell(0, 0),
-        TileGrid::build(key, &inside).cell(0, 0),
-        "outside columns do not enter the cells"
-    );
-}
-
 /// A column is reported ready only once its tile is drawn, not while a retained coarser
 /// mesh still hides it.
 #[test]
@@ -469,7 +375,7 @@ fn hidden_replacements_are_not_ready() {
             .iter()
             .any(|mesh| mesh.key.level == 2 && contains(mesh.key, SPLIT_FAR.0, SPLIT_FAR.1))
     };
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(coarse);
     let now = Instant::now();
     test_time::eventually("the coarse tile builds", || {
@@ -488,19 +394,20 @@ fn hidden_replacements_are_not_ready() {
     });
 }
 
-/// A change just outside a tile rebuilds it too, as its skirts reach that column's surface.
+/// A change just outside a tile rebuilds it too, as its edge faces depend on that column.
 #[test]
-fn changes_in_the_skirt_ring_rebuild_the_neighbour() {
+fn changes_in_the_outer_ring_rebuild_the_neighbour() {
     let mut store = SummaryStore::new(usize::MAX);
     for x in -20..20 {
         for z in -20..20 {
             store.admit(ColumnPos::new(x, z), &flat(64));
         }
     }
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(TileView {
         centre: [8.0, 8.0],
         near_blocks: 160.0,
+        settled_blocks: 160.0,
         skip_blocks: 0.0,
         far_blocks: 64.0,
     });
@@ -526,7 +433,7 @@ fn warm_joins_draw_nothing_far_inside_the_near_radius() {
         }
     }
     let (centre, near_radius, horizon) = ([0, 0], 8, 32);
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     let mut drawn = Vec::new();
     let now = Instant::now();
     let mut far_tiles_seen = false;
@@ -541,7 +448,7 @@ fn warm_joins_draw_nothing_far_inside_the_near_radius() {
         }
         let mask = NearMask::around(centre, horizon, near_radius, drawn.iter().copied());
         tiles.set_view(TileView::around(centre, &mask, near_radius, horizon));
-        // Builds finish on workers; wait until this view's far terrain is drawn.
+        // Builds take several updates; wait until this view's far terrain is drawn.
         test_time::eventually("this frame's far tiles build", || {
             tiles.update(&mut store, now);
             tiles.ready(ColumnPos::new(20, 0))

@@ -1,8 +1,8 @@
 use super::super::{test_actor::TestActor, tests::actor_with_metadata, tick};
 use super::*;
+use hashbrown::HashMap;
 use protocol::ActorMetadataValue;
 use protocol_ids::{ActorDataKey, ActorFlag};
-use std::collections::HashMap;
 
 fn engine() -> EngineSlots {
     EngineSlots {

@@ -246,6 +246,15 @@ fn uniform_biome_tint_gamma(tint_kind: u32, material_flags: u32, record: u32) ->
     return vec4(tint_to_gamma(tint_domain_colour(tint, tint_kind, material_flags, vec3(0))).rgb, 1.0);
 }
 
+// `blended_biome_tint_gamma` for every record except mixed ones, which return untinted.
+fn positional_uniform_tint_gamma(tint_kind: u32, material_flags: u32, record: u32, local_position: vec3<f32>, world_origin: vec3<f32>) -> vec4<f32> {
+    let block_position = clamp(vec3<i32>(floor(local_position)), vec3(0), vec3(BIOME_QUERY_SIDE - 1)) + vec3<i32>(world_origin);
+    var index = 0u;
+    if (biome_record_span_valid(record, BIOME_DESCRIPTOR_WORDS) && biome_descriptor_valid(biome_records[record])) { index = biome_records[record + 1u]; }
+    if (index == 0xffffffffu) { return vec4(1.0); }
+    return tint_to_gamma(tint_domain_colour(index, tint_kind, material_flags, block_position));
+}
+
 // The last two position-independent gamma tints of one blend, keyed by their raw tint index.
 // Validity flags are `0u` or `1u`, since Mali drivers reject bools inside structs.
 struct GammaMemo {

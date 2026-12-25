@@ -408,7 +408,7 @@ fn switching_to_touch_shows_touch_controls_before_gameplay_sampling() {
     .unwrap();
     presentation.enable_touch_controls(false);
     app.insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation));
+        .insert_resource(UiPresentationResource(Box::new(presentation)));
 
     app.world_mut().write_message(gameplay_touch_start(6));
     app.update();

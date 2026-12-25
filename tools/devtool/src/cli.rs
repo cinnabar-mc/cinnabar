@@ -145,7 +145,9 @@ fn verify_affected(
 fn ci_plan(changed_refs: &[&str], packages: &[Package]) -> Result<(), DevtoolError> {
     let plan = plan_ci(changed_refs, packages);
     eprintln!("selection: {:?}", plan.selection);
+    let budgeted = crate::instruction_budgets::budgeted_packages(Path::new("."))?;
     print!("{}", plan.outputs(packages));
+    println!("perf={}", plan.affects_budgets(&budgeted));
     Ok(())
 }
 

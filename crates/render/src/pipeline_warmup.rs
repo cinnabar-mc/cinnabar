@@ -31,7 +31,6 @@ use bevy::{
 pub(crate) struct WarmView {
     pub msaa: Msaa,
     pub hdr: bool,
-    pub enhanced: bool,
     pub shader_pack: bool,
     /// The surface or image format the view finally writes; absent until its target exists.
     pub output: Option<TextureFormat>,
@@ -213,6 +212,7 @@ fn install(app: &mut App) -> Option<&mut SubApp> {
                 )
                     .chain()
                     .after(RenderSystems::Prepare)
+                    .before(crate::swap_chain::AcquisitionTimers::LateStart)
                     .before(RenderSystems::Render),
             )
             .add_systems(ExtractSchedule, extract_sample_request)
@@ -230,7 +230,6 @@ type ViewKeys<'w, 's> = Query<
         &'static bevy::render::camera::ExtractedCamera,
         &'static Msaa,
         Option<&'static ViewTarget>,
-        Option<&'static render_scene::EnhancedRendering>,
         Has<render_scene::shaderpack::ShaderPackRendering>,
         Has<Camera3d>,
     ),
@@ -274,17 +273,16 @@ fn collect_views(
     let Ok((views, preflight)) = inputs.get(world) else {
         return;
     };
-    for (camera, msaa, target, enhanced, shader_pack, world_camera) in &views {
+    for (camera, msaa, target, shader_pack, world_camera) in &views {
         let key = WarmView {
             msaa: *msaa,
             hdr: camera.hdr,
-            enhanced: enhanced.is_some(),
             shader_pack,
             output: target.and_then(ViewTarget::out_texture_view_format),
         };
         let request = preflight.requested();
         let requested = requested_sample_mode(
-            request.and_then(|request| request.for_view(camera.hdr, enhanced.is_some())),
+            request.and_then(|request| request.for_view(camera.hdr)),
             world_camera,
             shader_pack,
         );

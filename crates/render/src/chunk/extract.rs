@@ -17,11 +17,10 @@ pub(in crate::chunk) fn install_chunk_extraction(app: &mut App) {
             ExtractResourcePlugin::<render_scene::chunk::capacity::ChunkArenaCapacityHint>::default(
             ),
             ExtractResourcePlugin::<ChunkGpuRemovalQueue>::default(),
+            ExtractResourcePlugin::<visibility::fog::FogCulledViews>::default(),
             ExtractResourcePlugin::<
                 crate::dropped_item_render::terrain_items::ImmediateTerrainMeshPublications,
             >::default(),
-            ExtractResourcePlugin::<TransparentWitnessRequest>::default(),
-            ExtractResourcePlugin::<ModelWitnessRequest>::default(),
             ExtractResourcePlugin::<VisibilityDiagnosticsInput>::default(),
         ));
     app.init_resource::<ChunkInstanceChanges>();

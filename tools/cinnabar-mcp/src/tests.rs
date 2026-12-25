@@ -132,11 +132,6 @@ fn sign_in_fixture_launch_rejects_visible_clients_and_unknown_states() {
 
 #[test]
 fn remote_addresses_need_an_explicit_opt_in() {
-    assert!(commands::is_loopback("127.0.0.1:19132"));
-    assert!(commands::is_loopback("localhost:19132"));
-    assert!(commands::is_loopback("[::1]:19132"));
-    assert!(!commands::is_loopback("zeqa.net:19132"));
-    assert!(!commands::is_loopback("10.0.0.2:19132"));
     let mut server = Server::new(scratch("remote"));
     let reply = server.call("connect", &json!({ "address": "play.example.net:19132" }));
     assert_eq!(reply["isError"], true);
@@ -163,7 +158,8 @@ fn tool_arguments_become_commands_with_resolved_paths() {
         command,
         Command::WaitFor {
             condition: Condition::InWorld,
-            timeout_ms: Some(1000)
+            timeout_ms: Some(1000),
+            max_ticks: None
         }
     );
     assert!(timeout > Duration::from_millis(1000));

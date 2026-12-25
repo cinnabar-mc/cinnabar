@@ -15,7 +15,7 @@ use bridge::{BridgeError, ConnectTarget, MAX_FRAME_LEN};
 
 mod pack_cache;
 mod pack_receiver;
-pub use pack_receiver::HandoffPackReceiver;
+pub use pack_receiver::{HandoffArchive, HandoffPackReceiver};
 mod server;
 pub use pack_cache::CachedArchive;
 pub use server::{
@@ -77,7 +77,7 @@ pub fn encode_batch<P: AsRef<[u8]>>(
     Ok(frame.freeze())
 }
 
-/// The first byte of a Bedrock game batch as RakNet frames it; Batch frames replace it with their kind.
+/// The first byte of a Bedrock game batch frame; Batch frames replace it with their kind.
 const BEDROCK_BATCH_PREFIX: u8 = 0xfe;
 
 /// Returns the Batch frame for an uncompressed Bedrock batch framed as `0xfe` then length-prefixed packets.

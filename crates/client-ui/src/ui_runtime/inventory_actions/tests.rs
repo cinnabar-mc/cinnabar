@@ -286,8 +286,18 @@ fn survival_empty_recipe_book_hit_keeps_the_cursor_selection() {
     assert_eq!(player.inventory.ledger().pending_request_count(), 0);
 }
 
-#[test]
-fn interleaved_creative_items_emit_each_group_head_once() {
+/// Creative on the Construction tab before the item registry arrives. Its groups are `(name, icon
+/// network id)`. Each entry of `items` is an item's group; creative and item network ids count up
+/// from 1.
+fn unregistered_construction_tab(
+    groups: &[(&str, Option<i32>)],
+    items: &[u32],
+) -> (UiRuntime, player_state::PlayerState) {
+    let stack = |network_id| NetworkItemStack {
+        network_id,
+        count: 1,
+        ..NetworkItemStack::empty()
+    };
     let mut runtime = UiRuntime::new(1);
     let mut player = player_state::PlayerState::new(1);
     player
@@ -296,66 +306,196 @@ fn interleaved_creative_items_emit_each_group_head_once() {
     runtime
         .inventory_ledger_mut(&mut player)
         .apply(&InventoryEvent::Creative(protocol::CreativeContentEvent {
-            groups: Arc::from([
-                protocol::CreativeGroup {
+            groups: groups
+                .iter()
+                .map(|(name, icon)| protocol::CreativeGroup {
                     category: protocol::CreativeCategory::Construction,
-                    name: "itemGroup.name.stairs".into(),
-                    icon: None,
-                },
-                protocol::CreativeGroup {
-                    category: protocol::CreativeCategory::Construction,
-                    name: "itemGroup.name.fence".into(),
-                    icon: None,
-                },
-            ]),
-            items: Arc::from([
-                protocol::CreativeItem {
-                    creative_network_id: 1,
-                    group: 0,
-                    stack: NetworkItemStack::empty(),
-                },
-                protocol::CreativeItem {
-                    creative_network_id: 2,
-                    group: 1,
-                    stack: NetworkItemStack::empty(),
-                },
-                protocol::CreativeItem {
-                    creative_network_id: 3,
-                    group: 0,
-                    stack: NetworkItemStack::empty(),
-                },
-                protocol::CreativeItem {
-                    creative_network_id: 4,
-                    group: 1,
-                    stack: NetworkItemStack::empty(),
-                },
-            ]),
+                    name: (*name).into(),
+                    icon: icon.map(stack),
+                })
+                .collect(),
+            items: (1..)
+                .zip(items)
+                .map(|(id, group)| protocol::CreativeItem {
+                    creative_network_id: id,
+                    group: *group,
+                    stack: stack(id as i32),
+                })
+                .collect(),
             skipped: 0,
         }));
     runtime.screen_state_mut().select_tab(0);
+    (runtime, player)
+}
 
-    let entries = super::recipe_book_entries(&player, &runtime);
-    let headings: Vec<u32> = entries
+/// Installs an item registry of network ids 1 to `last`.
+fn register_items(runtime: &mut UiRuntime, player: &mut player_state::PlayerState, last: i32) {
+    runtime
+        .inventory_ledger_mut(player)
+        .apply_registry(&ItemRegistryEvent {
+            entries: (1..=last)
+                .map(|id| ItemRegistryEntry {
+                    identifier: format!("fixture:item_{id}").into(),
+                    network_id: id,
+                    component_based: false,
+                    version: ItemRegistryVersion::None,
+                    components: None,
+                    component_digest: [0; 32],
+                    negotiated_max_stack_size: None,
+                    canonical_empty_component_data: true,
+                    item_tags: Arc::from([]),
+                })
+                .collect(),
+        });
+}
+
+/// [`unregistered_construction_tab`] with every listed item registered.
+fn construction_tab(
+    groups: &[(&str, Option<i32>)],
+    items: &[u32],
+) -> (UiRuntime, player_state::PlayerState) {
+    let (mut runtime, mut player) = unregistered_construction_tab(groups, items);
+    register_items(&mut runtime, &mut player, items.len() as i32);
+    (runtime, player)
+}
+
+/// One listed row of the creative book.
+#[derive(Debug, Eq, PartialEq)]
+enum Row {
+    /// A group head, by group index.
+    Head(u32),
+    /// A plain item, by creative network id.
+    Item(u32),
+    /// An item under an expanded head, by creative network id.
+    Grouped(u32),
+}
+
+fn creative_rows(runtime: &UiRuntime, player: &player_state::PlayerState) -> Vec<Row> {
+    super::recipe_book_entries(player, runtime)
         .iter()
-        .filter_map(|entry| match entry {
-            ui_screens::recipe_book::BookEntry::Group { index, .. } => Some(*index),
-            _ => None,
+        .map(|entry| match entry {
+            BookEntry::Group { index, .. } => Row::Head(*index),
+            BookEntry::Creative { item, grouped } if *grouped => {
+                Row::Grouped(item.creative_network_id)
+            }
+            BookEntry::Creative { item, .. } => Row::Item(item.creative_network_id),
+            BookEntry::Recipe(_) | BookEntry::Furnace(_) => panic!("creative lists the catalog"),
         })
-        .collect();
-    assert_eq!(headings, [0, 1]);
-    assert_eq!(entries.len(), 2);
+        .collect()
+}
 
+#[test]
+fn interleaved_creative_items_emit_each_group_head_once() {
+    let (mut runtime, player) = construction_tab(
+        &[
+            ("itemGroup.name.stairs", Some(1)),
+            ("itemGroup.name.fence", Some(2)),
+        ],
+        &[0, 1, 0, 1],
+    );
+    assert_eq!(
+        creative_rows(&runtime, &player),
+        [Row::Head(0), Row::Head(1)]
+    );
     runtime.screen_state_mut().creative_expanded.insert(0);
-    let entries = super::recipe_book_entries(&player, &runtime);
-    assert_eq!(entries.len(), 4);
-    assert!(matches!(
-        entries[1],
-        ui_screens::recipe_book::BookEntry::Creative { grouped: true, .. }
-    ));
-    assert!(matches!(
-        entries[2],
-        ui_screens::recipe_book::BookEntry::Creative { grouped: true, .. }
-    ));
+    assert_eq!(
+        creative_rows(&runtime, &player),
+        [Row::Head(0), Row::Grouped(1), Row::Grouped(3), Row::Head(1)]
+    );
+}
+
+/// Servers may name the groups that hold ungrouped items; without an icon they stay ungrouped.
+#[test]
+fn an_iconless_group_lists_its_items_flat_and_never_shows_its_name() {
+    let (mut runtime, player) = construction_tab(
+        &[
+            ("itemGroup.name.glassPane", Some(1)),
+            ("anon24", None),
+            ("itemGroup.name.slab", Some(5)),
+        ],
+        &[0, 0, 1, 1, 2, 2],
+    );
+    runtime.screen_state_mut().creative_expanded.insert(1);
+    assert_eq!(
+        creative_rows(&runtime, &player),
+        [Row::Head(0), Row::Item(3), Row::Item(4), Row::Head(2)]
+    );
+    for index in [1, 2] {
+        let (stack, name) =
+            crate::ui_runtime::presentation::forms::recipe_book_hover(&player, &runtime, index)
+                .unwrap();
+        assert_eq!(stack.network_id, i32::from(index) + 2);
+        assert_eq!(name, None);
+    }
+}
+
+/// An item registered after the vanilla catalog still lists beside the rest of its group.
+#[test]
+fn ungrouped_items_list_in_group_order() {
+    let (runtime, player) = construction_tab(
+        &[("", None), ("itemGroup.name.slab", Some(2))],
+        &[0, 1, 1, 0],
+    );
+    assert_eq!(
+        creative_rows(&runtime, &player),
+        [Row::Item(1), Row::Item(4), Row::Head(1)]
+    );
+}
+
+#[test]
+fn a_named_group_of_one_item_lists_it_without_a_head() {
+    let (mut runtime, player) = construction_tab(&[("itemGroup.name.wool", Some(1))], &[0]);
+    assert_eq!(creative_rows(&runtime, &player), [Row::Item(1)]);
+    runtime.screen_state_mut().creative_expanded.insert(0);
+    assert_eq!(creative_rows(&runtime, &player), [Row::Item(1)]);
+}
+
+/// An icon outside the item registry draws nothing, so its group must not fold behind it. Before
+/// the registry arrives that is every icon.
+#[test]
+fn a_group_lists_flat_until_the_registry_has_its_icon() {
+    let (mut runtime, mut player) = unregistered_construction_tab(
+        &[
+            ("itemGroup.name.wool", Some(1)),
+            ("itemGroup.name.slab", Some(32_767)),
+        ],
+        &[0, 0, 1, 1],
+    );
+    assert_eq!(
+        creative_rows(&runtime, &player),
+        [Row::Item(1), Row::Item(2), Row::Item(3), Row::Item(4)]
+    );
+    register_items(&mut runtime, &mut player, 4);
+    assert_eq!(
+        creative_rows(&runtime, &player),
+        [Row::Head(0), Row::Item(3), Row::Item(4)]
+    );
+}
+
+#[test]
+fn a_group_of_several_items_folds_under_its_icon_and_translated_name() {
+    let (mut runtime, mut player) =
+        construction_tab(&[("itemGroup.name.planks", Some(2))], &[0, 0]);
+    let entries = [assets::LangEntry {
+        key: "itemGroup.name.planks".into(),
+        value: "Planks".into(),
+    }];
+    let lang = assets::encode_lang_catalog([11; 32], [12; 32], &entries).unwrap();
+    let lang = assets::RuntimeLangCatalog::decode(&lang).unwrap();
+    runtime.set_active_language(Some(Arc::new(lang)));
+    assert_eq!(creative_rows(&runtime, &player), [Row::Head(0)]);
+    let (icon, name) =
+        crate::ui_runtime::presentation::forms::recipe_book_hover(&player, &runtime, 0).unwrap();
+    assert_eq!(icon.network_id, 2);
+    assert_eq!(name.as_deref(), Some("Planks"));
+
+    runtime
+        .click_hit(&mut player, InventoryCellHit::RecipeBook(0))
+        .unwrap();
+    assert_eq!(
+        creative_rows(&runtime, &player),
+        [Row::Head(0), Row::Grouped(1), Row::Grouped(2)]
+    );
 }
 
 #[test]

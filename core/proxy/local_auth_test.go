@@ -18,7 +18,8 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// Only a launcher-owned BDS without verification keys may retry with local identity.
+// Only a server on this device may retry with local identity, once, when account services fail
+// before the login reaches it or when it lacks verification keys.
 func TestLocalBDSKeylessLoginRetry(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {

@@ -15,7 +15,7 @@ fn stream() -> WorldStream {
 /// A stream whose next slice has retention maintenance to run.
 fn stream_with_work() -> WorldStream {
     let mut stream = stream();
-    stream.retention_due = true;
+    stream.retention.retention_due = true;
     stream
 }
 
@@ -40,15 +40,16 @@ fn stream_with_completed_columns() -> WorldStream {
             )
             .unwrap();
     }
-    while let Some(queued) = stream.pending_decode.pop_front() {
-        stream.in_flight_decode_jobs += 1;
+    while let Some(queued) = stream.decode.pending_decode.pop_front() {
+        stream.decode.in_flight_decode_jobs += 1;
         stream
+            .decode
             .decode_tx
             .send(queued.job.run(queued.queued_at))
             .unwrap();
     }
     for _ in 0..2 {
-        let completion = stream.decode_rx.try_recv().unwrap();
+        let completion = stream.decode.decode_rx.try_recv().unwrap();
         stream.accept_decode_completion(completion);
     }
     stream
@@ -59,16 +60,16 @@ fn reclaim_after_poll_work(stream: WorldStream, busy: Duration, commit: bool) ->
     let mut service = WorldStreamService::spawn().unwrap();
     let shared = Arc::clone(&service.shared);
     let turns = shared.turns.lock().unwrap();
-    let since = Instant::now() - stream.poll_budget - busy;
+    let since = Instant::now() - stream.budget.poll_budget - busy;
     service.launch(stream, [0.0; 3], 0);
     {
         let mut slot = shared.slot();
         let lent = slot.lent.as_mut().unwrap();
         if commit {
-            lent.stream.service_yield = Some(Arc::clone(&shared.yield_request));
-            lent.stream.frame_deadline = Some(Instant::now() - Duration::from_secs(1));
+            lent.stream.budget.service_yield = Some(Arc::clone(&shared.yield_request));
+            lent.stream.budget.frame_deadline = Some(Instant::now() - Duration::from_secs(1));
             lent.report = lent.stream.poll([0.0; 3], 0);
-            lent.stream.service_yield = None;
+            lent.stream.budget.service_yield = None;
         }
         lent.serving_since = Some(since);
         lent.busy = busy;
@@ -91,7 +92,7 @@ fn busy_service_without_commits_keeps_foreground_intake() {
     assert_eq!(serviced.report.commit_steps, 0);
     assert_eq!(serviced.busy, commit_budget::WORLD_POLL_BUDGET);
     let mut stream = serviced.stream;
-    stream.frame_deadline = Some(Instant::now());
+    stream.budget.frame_deadline = Some(Instant::now());
     let report = stream.poll([0.0; 3], 0);
     assert_eq!(report.commit_steps, 1);
     assert_eq!(stream.committed_sequence(), 1);
@@ -111,7 +112,7 @@ fn committed_service_time_preserves_the_foreground_offload_threshold() {
         assert_eq!(serviced.busy, busy);
         assert_eq!(serviced.report.commit_steps, 1);
         let mut stream = serviced.stream;
-        stream.frame_deadline = Some(Instant::now());
+        stream.budget.frame_deadline = Some(Instant::now());
         let report = stream.poll([0.0; 3], 0);
         let expected = usize::from(busy < budget);
         assert_eq!(
@@ -129,11 +130,11 @@ fn committed_service_time_preserves_the_foreground_offload_threshold() {
             "only the guaranteed commit may run"
         );
         assert_eq!(
-            stream.decode_rx.len(),
+            stream.decode.decode_rx.len(),
             0,
             "the service and frame each accept one decode result"
         );
-        assert!(!stream.known_air.is_empty() || expected == 0);
+        assert!(!stream.residency.known_air.is_empty() || expected == 0);
     }
 }
 
@@ -141,7 +142,7 @@ fn committed_service_time_preserves_the_foreground_offload_threshold() {
 #[test]
 fn reclaim_resumes_a_poll_panic_without_returning_the_stream() {
     let mut stream = stream_with_completed_columns();
-    let witness = Arc::clone(&stream.admitted_mesh_jobs);
+    let witness = Arc::clone(&stream.mesh.admitted_mesh_jobs);
     stream.observe_commits(|_| panic!("service commit failed"));
     let mut service = WorldStreamService::spawn().unwrap();
     service.launch(stream, [0.0; 3], 0);
@@ -192,7 +193,7 @@ fn the_service_polls_a_lent_stream_until_reclaimed() {
             .is_some_and(|lent| lent.serving_since.is_some())
     });
     let serviced = service.reclaim().expect("the lent stream comes back");
-    assert!(serviced.stream.between_frames_service);
+    assert!(serviced.stream.budget.between_frames_service);
     service.launch(serviced.stream, [0.0; 3], 0);
     assert!(service.reclaim().is_some());
 }
@@ -209,12 +210,12 @@ fn an_idle_loan_does_not_wake_the_service() {
     assert!(service.is_servicing());
     let serviced = service.reclaim().expect("the lent stream comes back");
     assert_eq!(serviced.held, Duration::ZERO);
-    assert_eq!(serviced.stream.service_poll_time, Duration::ZERO);
+    assert_eq!(serviced.stream.budget.service_poll_time, Duration::ZERO);
     assert_eq!(serviced.report, WorldStreamPoll::default());
 
     // Work that appears later wakes the same service on its next loan.
     let mut stream = serviced.stream;
-    stream.retention_due = true;
+    stream.retention.retention_due = true;
     service.launch(stream, [0.0; 3], 0);
     assert_eq!(service.wakes, 1);
     let shared = Arc::clone(&service.shared);
@@ -263,5 +264,5 @@ fn idle_wait_returns_for_a_queued_result_after_its_doorbell_is_drained() {
         waiter.is_finished()
     });
     waiter.join().unwrap();
-    assert_eq!(stream.decode_rx.len(), 2);
+    assert_eq!(stream.decode.decode_rx.len(), 2);
 }

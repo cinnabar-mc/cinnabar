@@ -34,7 +34,7 @@ const FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
 /// Reads only the explicit raster-diagnostic opt-in flag.
 pub(super) fn requested() -> bool {
-    env_compat::var_os("CINNABAR_OPAQUE_LAYERS").is_some_and(|value| value == "1")
+    std::env::var_os("CINNABAR_OPAQUE_LAYERS").is_some_and(|value| value == "1")
 }
 
 /// Installs no resources, draws or systems until the caller has accepted the diagnostic cost.

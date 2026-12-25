@@ -19,11 +19,12 @@ use bevy::{prelude::*, render::render_resource::TextureFormat, time::TimeUpdateS
 use developer_control::{
     clock::{FixedStepClock, RealTimePacer},
     protocol::RecordSettings,
-    recorder::{Frame, FrameSink, PixelLayout, Recorder, Summary, VideoSettings},
+    recorder::{Frame, FrameSink, Recorder, Summary, VideoSettings},
     server::Reply,
     wav::{WavWriter, samples_for_frame},
 };
 use serde_json::{Value, json};
+use video_encode::PixelLayout;
 
 use client_audio::named_audio::{AudioDevice, CAPTURE_CHANNELS, CaptureMixer};
 
@@ -103,11 +104,17 @@ impl Recording {
 struct FixedClock(FixedStepClock);
 
 pub(super) fn configure(app: &mut App) {
-    app.add_systems(
+    app.init_resource::<FrameTicks>().add_systems(
         Last,
-        (record_frame, step_fixed_clock)
-            .chain()
-            .before(FrameCaptureSet),
+        (
+            (record_frame, step_fixed_clock)
+                .chain()
+                .before(FrameCaptureSet),
+            super::screen_samples::sample_frame
+                .before(FrameCaptureSet)
+                .before(bevy::diagnostic::update_frame_count),
+            record_frame_tick.before(bevy::diagnostic::update_frame_count),
+        ),
     );
 }
 
@@ -126,13 +133,61 @@ fn step_fixed_clock(
     }
 }
 
-/// Saves the next rendered frame as a PNG, replying once it is on disk.
+/// How many recent frames keep their movement tick: far more than a readback takes to arrive.
+const TRACKED_FRAMES: usize = 256;
+
+/// The last movement tick each recent frame drew, by its `frame_count`, shared with screenshot
+/// replies that learn their frame only once the readback arrives.
+#[derive(Resource, Clone, Default)]
+struct FrameTicks(Arc<Mutex<VecDeque<(u32, u64)>>>);
+
+impl FrameTicks {
+    fn tick(&self, frame: u32) -> Option<u64> {
+        let ticks = self.0.lock().ok()?;
+        ticks
+            .iter()
+            .rev()
+            .find(|(drawn, _)| *drawn == frame)
+            .map(|(_, tick)| *tick)
+    }
+}
+
+fn record_frame_tick(
+    ticks: Res<FrameTicks>,
+    frame: Res<bevy::diagnostic::FrameCount>,
+    movement: Res<client_interaction::movement::MovementTicker>,
+) {
+    let Ok(mut ticks) = ticks.0.lock() else {
+        return;
+    };
+    if ticks.len() == TRACKED_FRAMES {
+        ticks.pop_front();
+    }
+    ticks.push_back((frame.0, movement.completed_tick()));
+}
+
+/// Saves the frame that serves this request as a PNG, replying once it is on disk. The reply
+/// names that frame by the `frame_count` `state` reports during it and the last movement tick it
+/// drew; when the renderer cannot capture right away, a later frame serves the request.
 pub(super) fn screenshot(world: &mut World, path: PathBuf, reply: Reply) {
-    world.resource_mut::<FrameCapture>().request(move |image| {
-        let image = image.clone();
+    let ticks = world.resource::<FrameTicks>().clone();
+    let mut capture = world.resource_mut::<FrameCapture>();
+    capture.request_captured(move |captured| {
+        let image = captured.image.clone();
+        let frame_count = captured.frame_count;
+        let client_tick = ticks.tick(frame_count);
         std::thread::spawn(move || {
-            let outcome =
-                crate::hud_tools::write_png(image, &path).map(|_| json!({ "path": path }));
+            let outcome = client_tick
+                .ok_or_else(|| format!("frame {frame_count} is too old to name its tick"))
+                .and_then(|client_tick| {
+                    crate::hud_tools::write_png(image, &path).map(|_| {
+                        json!({
+                            "path": path,
+                            "frame_count": frame_count,
+                            "client_tick": client_tick,
+                        })
+                    })
+                });
             reply.send(outcome);
         });
     });
@@ -487,6 +542,7 @@ mod tests {
     use std::time::Duration;
 
     use bevy::{
+        diagnostic::FrameCount,
         prelude::*,
         render::{
             render_resource::TextureFormat,
@@ -494,49 +550,98 @@ mod tests {
         },
         time::TimePlugin,
     };
+    use client_interaction::movement::MovementTicker;
     use developer_control::clock::FixedStepClock;
 
     use super::{FixedClock, step_fixed_clock};
 
-    #[test]
-    fn concurrent_captures_share_one_readback() {
+    fn capture_app() -> App {
         let mut app = App::new();
-        app.add_plugins(TimePlugin);
+        app.add_plugins((TimePlugin, bevy::diagnostic::FrameCountPlugin))
+            .init_resource::<MovementTicker>();
         super::configure(&mut app);
         crate::hud_tools::configure_frame_capture(&mut app);
-        let dir = std::env::temp_dir().join(format!("cinnabar-capture-{}", std::process::id()));
-        let mut replies = Vec::new();
-        for name in ["a.png", "b.png"] {
-            let (reply, outcome) = developer_control::server::Reply::channel();
-            super::screenshot(app.world_mut(), dir.join(name), reply);
-            replies.push(outcome);
-        }
+        app
+    }
+
+    /// Runs one frame whose movement has completed `tick`; returns the `frame_count` `state`
+    /// reports during it.
+    fn run_frame(app: &mut App, tick: u64) -> u32 {
+        app.world_mut()
+            .resource_mut::<MovementTicker>()
+            .reset(1, tick, [0.0; 3]);
+        let frame = app.world().resource::<FrameCount>().0;
         app.update();
-        let mut shots = app.world_mut().query::<(Entity, &Screenshot)>();
-        let entities: Vec<Entity> = shots.iter(app.world()).map(|(entity, _)| entity).collect();
+        frame
+    }
+
+    /// Delivers the one pending readback as captured on `frame`.
+    fn deliver(app: &mut App, frame: u32) {
+        let mut shots = app.world_mut().query_filtered::<Entity, With<Screenshot>>();
+        let entities: Vec<Entity> = shots.iter(app.world()).collect();
         assert_eq!(entities.len(), 1, "one frame, one readback");
-        let image = Image::new_fill(
-            bevy::render::render_resource::Extent3d {
-                width: 2,
-                height: 2,
-                depth_or_array_layers: 1,
-            },
-            bevy::render::render_resource::TextureDimension::D2,
-            &[255, 0, 0, 255],
-            TextureFormat::Rgba8UnormSrgb,
-            default(),
-        );
+        deliver_image(app, entities[0], frame, red_image());
+    }
+
+    fn deliver_image(app: &mut App, entity: Entity, frame: u32, image: Image) {
         app.world_mut().trigger(ScreenshotCaptured {
-            entity: entities[0],
+            entity,
+            frame_count: frame,
             image,
         });
-        for outcome in replies {
-            let saved = outcome
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap()
-                .unwrap();
-            assert!(std::path::Path::new(saved["path"].as_str().unwrap()).is_file());
+        app.world_mut().entity_mut(entity).despawn();
+    }
+
+    fn request(app: &mut App, path: std::path::PathBuf) -> crossbeam_channel::Receiver<Outcome> {
+        let (reply, outcome) = developer_control::server::Reply::channel();
+        super::screenshot(app.world_mut(), path, reply);
+        outcome
+    }
+
+    fn saved(outcome: &crossbeam_channel::Receiver<Outcome>) -> serde_json::Value {
+        let saved = outcome
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert!(std::path::Path::new(saved["path"].as_str().unwrap()).is_file());
+        saved
+    }
+
+    #[test]
+    fn concurrent_captures_share_one_readback() {
+        let mut app = capture_app();
+        let dir = std::env::temp_dir().join(format!("cinnabar-capture-{}", std::process::id()));
+        let mut frames = Vec::new();
+        for (tick, names) in [(40, ["a.png", "b.png"]), (41, ["c.png", "d.png"])] {
+            let replies: Vec<_> = names
+                .iter()
+                .map(|name| request(&mut app, dir.join(name)))
+                .collect();
+            let frame = run_frame(&mut app, tick);
+            deliver(&mut app, frame);
+            for outcome in &replies {
+                let saved = saved(outcome);
+                assert_eq!(saved["frame_count"].as_u64(), Some(u64::from(frame)));
+                assert_eq!(saved["client_tick"].as_u64(), Some(tick));
+            }
+            frames.push(frame);
         }
+        assert!(frames[1] > frames[0], "later frames count up");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_deferred_capture_reports_the_frame_it_was_captured_on() {
+        let mut app = capture_app();
+        let dir = std::env::temp_dir().join(format!("cinnabar-deferred-{}", std::process::id()));
+        let outcome = request(&mut app, dir.join("deferred.png"));
+        let requested = run_frame(&mut app, 40);
+        let captured = run_frame(&mut app, 41);
+        assert_ne!(requested, captured);
+        deliver(&mut app, captured);
+        let saved = saved(&outcome);
+        assert_eq!(saved["frame_count"].as_u64(), Some(u64::from(captured)));
+        assert_eq!(saved["client_tick"].as_u64(), Some(41));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -567,6 +672,8 @@ mod tests {
 
     type Outcome = Result<serde_json::Value, String>;
 
+    mod screen_samples;
+
     /// Captures `rounds` frames while the encoder is stalled, requesting a screenshot into
     /// `dir` with the last; yields the screenshot's outcome receiver once requested and, after
     /// the encoder is released, the recording's final reply and parked count. Runs on its own
@@ -588,7 +695,7 @@ mod tests {
                 developer_control::recorder::VideoSettings {
                     path: std::path::PathBuf::from("stalled.mp4"),
                     fps: 10,
-                    codec: developer_control::recorder::Codec::H264,
+                    codec: video_encode::Codec::H264,
                 },
                 move |settings, frames, _| {
                     let _ = gate.recv();
@@ -603,23 +710,14 @@ mod tests {
             .unwrap();
             let mut recording =
                 super::Recording::new(recorder, 10, fixed_clock, None, Duration::ZERO);
-            let mut app = App::new();
-            crate::hud_tools::configure_frame_capture(&mut app);
+            let mut app = capture_app();
             for round in 0..rounds {
                 super::capture_frame(app.world_mut(), &mut recording, 1);
                 if round + 1 == rounds {
-                    let (reply, outcome) = developer_control::server::Reply::channel();
-                    super::screenshot(app.world_mut(), dir.join("stalled.png"), reply);
-                    let _ = shot_tx.send(outcome);
+                    let _ = shot_tx.send(request(&mut app, dir.join("stalled.png")));
                 }
-                app.update();
-                let mut shots = app.world_mut().query_filtered::<Entity, With<Screenshot>>();
-                let entity = shots.single(app.world()).unwrap();
-                app.world_mut().trigger(ScreenshotCaptured {
-                    entity,
-                    image: red_image(),
-                });
-                app.world_mut().entity_mut(entity).despawn();
+                let frame = run_frame(&mut app, round);
+                deliver(&mut app, frame);
             }
             let parked = recording.delivery.parked.lock().unwrap().len();
             drop(release);
@@ -646,7 +744,7 @@ mod tests {
             developer_control::recorder::VideoSettings {
                 path: std::path::PathBuf::from("ordered.mp4"),
                 fps: 10,
-                codec: developer_control::recorder::Codec::H264,
+                codec: video_encode::Codec::H264,
             },
             move |settings, frames, _| {
                 let _ = gate.recv();

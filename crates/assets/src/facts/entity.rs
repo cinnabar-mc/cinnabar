@@ -67,6 +67,7 @@ pub enum NativeEntityClass {
     AreaEffectCloud,
     Shulker,
     ThrownTrident,
+    HappyGhast,
 }
 
 impl NativeEntityClass {

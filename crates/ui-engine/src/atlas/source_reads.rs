@@ -142,6 +142,12 @@ impl SourceReads {
         state.pending.is_some() && state.receiver.is_empty() && state.retry.is_none()
     }
 
+    /// Whether a full worker queue refused the last job, which the next collection submits again.
+    #[cfg(test)]
+    pub(super) fn refused(&self) -> bool {
+        self.state.borrow().retry.is_some()
+    }
+
     /// Delivers readiness once and retries a request deferred by another pack's queue occupancy.
     pub(super) fn collect(&self) -> Option<Completed> {
         let mut state = self.state.borrow_mut();

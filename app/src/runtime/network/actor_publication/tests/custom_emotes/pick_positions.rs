@@ -14,17 +14,19 @@ struct PickedBox(Option<([f32; 3], [f32; 3])>);
 
 /// Captures the completed interaction box before live actor ticks advance.
 fn capture_pick_box(world: Res<ClientWorld>, mut predicted: ResMut<PickedBox>) {
-    let authority = world.stream.as_ref().unwrap().authority();
-    predicted.0 = authority.pick_hit_boxes(authority.actor(2).unwrap()).next();
+    let authority = world.stream().unwrap().authority();
+    predicted.0 = authority
+        .pick_hit_boxes(authority.actor(2).unwrap())
+        .into_inner()
+        .next();
 }
 
 /// Casts a melee pick along +Z from between the actor's old and current-tick positions.
 fn pick_ahead(world: Res<ClientWorld>, mut picked: ResMut<Picked>) {
-    let authority = world.stream.as_ref().unwrap().authority();
+    let authority = world.stream().unwrap().authority();
     picked.0 = gameplay::melee::pick_actor_by(
         authority.remote_actors(),
         |actor| authority.pick_hit_boxes(actor),
-        None,
         [2.0, 65.0, 1.5],
         [0.0, 0.0, 1.0],
         3.0,
@@ -71,7 +73,6 @@ fn production(app: &mut App) -> (bevy::ecs::schedule::Schedule, World) {
     world.init_resource::<client_interaction::movement::LocalMovementEffectTimeline>();
     world.init_resource::<client_interaction::melee::SwingTracker>();
     world.init_resource::<render_scene::ActorRenderFrame>();
-    world.init_resource::<render_scene::ActorRuntimeWitness>();
     (schedule, world)
 }
 
@@ -87,7 +88,7 @@ fn production_melee_waits_for_completed_remote_actor_steps() {
     world.init_resource::<Picked>();
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream
             .submit(3, move_actor(2, [2.0, 64.0, 9.0], 0.0))
             .unwrap();
@@ -127,7 +128,7 @@ fn stalled_frame_keeps_completed_pick_boxes_and_caps_live_ticks() {
     .unwrap();
     let (initial_tick, initial_box) = {
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let mut hitbox = world::NbtCompound::default();
         for axis in ["X", "Y", "Z"] {
             hitbox.insert(format!("Max{axis}"), world::NbtValue::Float(1.0));
@@ -177,7 +178,7 @@ fn stalled_frame_keeps_completed_pick_boxes_and_caps_live_ticks() {
     schedule.run(&mut world);
 
     let client = world.resource::<ClientWorld>();
-    let authority = client.stream.as_ref().unwrap().authority();
+    let authority = client.stream().unwrap().authority();
     let actor = authority.actor(2).unwrap();
     assert_eq!(
         authority.actor_rig(2).unwrap().completed_tick - initial_tick,
@@ -196,7 +197,7 @@ fn pick_prediction_keeps_multi_tick_animation_inputs() {
     let advance = |predict: bool| {
         let mut world = fixture();
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream
             .submit(
                 3,
@@ -292,7 +293,7 @@ fn new_session_keeps_the_first_frame_tick_remainder() {
 fn pick_prediction_reuses_its_buffer_across_frames() {
     let mut world = fixture();
     let mut client = world.resource_mut::<ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     let mut hitbox = world::NbtCompound::default();
     for axis in ["X", "Y", "Z"] {
         hitbox.insert(format!("Max{axis}"), world::NbtValue::Float(1.0));
@@ -345,8 +346,7 @@ fn remote_actor_motion_keeps_its_clock_when_local_ticks_differ() {
     world.init_resource::<PickedBox>();
     let anchor = world
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .resolved_server_position()
@@ -356,7 +356,7 @@ fn remote_actor_motion_keeps_its_clock_when_local_ticks_differ() {
     world.insert_resource(physics);
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream
             .submit(3, move_actor(2, [2.0, 64.0, 9.0], 0.0))
             .unwrap();
@@ -378,8 +378,7 @@ fn remote_actor_motion_keeps_its_clock_when_local_ticks_differ() {
         }
         let before = world
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority()
             .actor(2)
@@ -391,13 +390,7 @@ fn remote_actor_motion_keeps_its_clock_when_local_ticks_differ() {
             .advance_by(Duration::from_millis(millis));
         schedule.run(&mut world);
         let client = world.resource::<ClientWorld>();
-        let actor = client
-            .stream
-            .as_ref()
-            .unwrap()
-            .authority()
-            .actor(2)
-            .unwrap();
+        let actor = client.stream().unwrap().authority().actor(2).unwrap();
         assert!(
             (actor.position[2] - expected_z).abs() < 1e-4,
             "remote position {:?} after {millis} ms and {local_ticks} local ticks",
@@ -416,7 +409,7 @@ fn remote_actor_motion_clamps_unowned_frame_time() {
     world.insert_resource(client_interaction::movement::LocalPhysicsController::default());
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream
             .submit(3, move_actor(2, [2.0, 64.0, 9.0], 0.0))
             .unwrap();
@@ -427,13 +420,7 @@ fn remote_actor_motion_clamps_unowned_frame_time() {
         .advance_by(simulation_clock::MAX_FRAME_ELAPSED + simulation_clock::TICK_DURATION);
     schedule.run(&mut world);
     let client = world.resource::<ClientWorld>();
-    let actor = client
-        .stream
-        .as_ref()
-        .unwrap()
-        .authority()
-        .actor(2)
-        .unwrap();
+    let actor = client.stream().unwrap().authority().actor(2).unwrap();
     assert!(
         (actor.position[2] - 6.0).abs() < 1e-4,
         "the admitted interval must advance two interpolation steps: {:?}",

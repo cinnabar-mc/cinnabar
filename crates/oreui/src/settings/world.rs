@@ -130,13 +130,15 @@ fn option(
     };
     let current = world.world.options.get(id);
     match id.definition().control {
-        Control::Toggle => content.boolean(
-            title,
-            description,
-            current != 0,
-            settings(Action::Option(id, 1 - current)),
-            enabled,
-        ),
+        Control::Toggle => content
+            .boolean(
+                title,
+                description,
+                current != 0,
+                settings(Action::Option(id, 1 - current)),
+                enabled,
+            )
+            .map(drop),
         Control::Choice(choices) => {
             let choices: Vec<_> = choices
                 .iter()
@@ -175,7 +177,7 @@ fn option(
 fn value(content: &mut Content<'_, '_>, title: &str, value: &str) -> Result<(), PaintError> {
     let [left, right] = content.inset();
     let b = content.row(title, value, right - left, None, 0.0)?;
-    content.texts(b, title, value, right - left, 0.0)
+    content.texts(b, title, value, right - left, 0.0).map(drop)
 }
 
 /// A row of side-by-side choices, the current one selected.

@@ -122,15 +122,15 @@ fn falling_sync_respects_render_notification_flags_without_delaying_collision_up
 }
 
 fn acknowledge_current(stream: &mut WorldStream, key: SubChunkKey) {
-    let dirty = stream.revisions.dirty(key).unwrap();
-    stream.mesh_jobs.pending.remove(&key);
+    let dirty = stream.mesh.revisions.dirty(key).unwrap();
+    stream.mesh.mesh_jobs.pending.remove(&key);
     stream.acknowledge_mesh_upload(key, dirty.revision, dirty.since, Instant::now());
 }
 
 #[test]
 fn falling_landing_updates_collision_before_mesh_and_hides_only_after_current_upload() {
     let (mut stream, key) = fixture();
-    let old_generation = stream.applied_mesh_generations[&key];
+    let old_generation = stream.mesh.sections.applied_generation(key).unwrap();
     synced_update(&mut stream, 3, 0, 99, 2);
     assert_eq!(
         stream
@@ -145,7 +145,7 @@ fn falling_landing_updates_collision_before_mesh_and_hides_only_after_current_up
         1,
         "actor bridges the unpublished terrain mesh"
     );
-    let dirty = stream.revisions.dirty(key).unwrap();
+    let dirty = stream.mesh.revisions.dirty(key).unwrap();
     stream.acknowledge_mesh_upload(key, old_generation, dirty.since, Instant::now());
     assert_eq!(
         stream.authority().block_entities(1.0).len(),
@@ -172,7 +172,7 @@ fn falling_landing_noop_uses_the_clean_published_terrain() {
     assert_eq!(stream.authority().block_entities(1.0).len(), 1);
     synced_update(&mut stream, 4, 0, 99, 2);
     assert!(
-        stream.revisions.dirty(key).is_none(),
+        stream.mesh.revisions.dirty(key).is_none(),
         "unchanged published terrain needs no rebuild"
     );
     assert!(stream.authority().block_entities(1.0).is_empty());
@@ -182,7 +182,7 @@ fn falling_landing_noop_uses_the_clean_published_terrain() {
 fn falling_landing_releases_on_a_newer_coalesced_mesh_upload() {
     let (mut stream, key) = fixture();
     synced_update(&mut stream, 3, 0, 99, 2);
-    let replaced = stream.revisions.dirty(key).unwrap();
+    let replaced = stream.mesh.revisions.dirty(key).unwrap();
     stream.mark_dirty_exact(key, Instant::now());
     stream.acknowledge_mesh_upload(key, replaced.revision, replaced.since, Instant::now());
     assert_eq!(stream.authority().block_entities(1.0).len(), 1);
@@ -232,7 +232,7 @@ fn falling_sync_for_extra_storage_does_not_change_actor_visibility() {
 #[test]
 fn falling_sync_for_unpublished_noop_air_waits_for_empty_mesh_ack() {
     let (mut stream, key) = fixture();
-    stream.applied_mesh_generations.remove(&key);
+    stream.mesh.sections.retire(key);
     synced_update(
         &mut stream,
         3,
@@ -251,7 +251,7 @@ fn falling_sync_for_unpublished_noop_air_waits_for_empty_mesh_ack() {
         1,
     );
     assert!(
-        stream.revisions.dirty(key).is_none(),
+        stream.mesh.revisions.dirty(key).is_none(),
         "empty acknowledged terrain stays clean"
     );
     assert_eq!(stream.authority().block_entities(1.0).len(), 1);

@@ -211,9 +211,10 @@ pub fn cgroup_limits_hold() -> bool {
 /// thread and the threads it then creates; [`ensure_single_threaded`] checks that.
 #[cfg(target_os = "linux")]
 pub fn lock_down() -> Result<()> {
-    // SAFETY: plain prctl calls on constant arguments.
     ensure!(
+        // SAFETY: a plain prctl call on constant arguments.
         unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } == 0
+            // SAFETY: a plain prctl query.
             && unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) } == 0,
         "the helper cannot make itself undumpable"
     );
@@ -231,14 +232,14 @@ pub fn lock_down() -> Result<()> {
             rlim_cur: 0,
             rlim_max: 0,
         };
-        // SAFETY: getrlimit fills the struct.
         ensure!(
+            // SAFETY: getrlimit fills the struct.
             unsafe { libc::getrlimit(resource, &mut limit) } == 0 && limit.rlim_max <= value,
             "the helper runs without its resource limits"
         );
     }
-    // SAFETY: plain prctl queries.
     ensure!(
+        // SAFETY: a plain prctl query.
         unsafe { libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) } == 1,
         "the helper may gain privileges"
     );

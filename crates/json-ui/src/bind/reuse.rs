@@ -13,12 +13,13 @@ use super::data::DataSource;
 use super::declarations::Declaration;
 use super::native::Native;
 use super::source::Src;
-use super::spec::{Kind, ViewScope};
+use super::spec::{Binding, Kind, ViewScope};
 use super::state::{KEY_ROOT, KeyMap, Retained, key_hash};
 use super::{Binder, Node, Scope, output};
 use crate::component::Components;
 use crate::tree::{Properties, ResolvedControl};
 
+mod carry;
 #[cfg(test)]
 mod tests;
 
@@ -78,24 +79,6 @@ impl Reads {
             self.0.insert(at, hash);
         }
     }
-
-    /// Whether any changed key is among these reads.
-    fn meets(&self, changes: &Changes) -> bool {
-        changes
-            .0
-            .iter()
-            .any(|hash| self.0.binary_search(hash).is_ok())
-    }
-}
-
-impl Below {
-    /// Whether any control in the subtree reads a changed key.
-    fn meets(&self, changes: &Changes) -> bool {
-        changes
-            .0
-            .iter()
-            .any(|hash| self.0.binary_search(hash).is_ok())
-    }
 }
 
 impl Changes {
@@ -143,10 +126,14 @@ pub(super) struct Track {
     pub(super) dirty: bool,
     /// The subtree holds a control whose children wait to be built.
     pub(super) deferred_below: bool,
+    /// The subtree holds children built while hidden.
+    pub(super) hidden_below: bool,
     /// The subtree holds a view binding.
     pub(super) views_below: bool,
     /// A visibility-scheduled binding awaits the next refresh in this subtree.
     pub(super) visibility_pending: bool,
+    /// Whether every ancestor showed its contents when the last bind settled.
+    shown_above: bool,
     /// Properties of the last bake.
     baked: Option<Properties>,
     /// The source before a bound grid patched it, which a reuse compares.
@@ -323,43 +310,37 @@ impl Scope {
             && self.retained_parent == other.retained_parent
             && self.retained_incarnation == other.retained_incarnation
             && self.layout_key == other.layout_key
+            && (Arc::ptr_eq(&self.shown_names, &other.shown_names)
+                || self.shown_names == other.shown_names)
             && self.incarnation == other.incarnation
+            && self.shown == other.shown
             && (Arc::ptr_eq(&self.expansions, &other.expansions)
                 || self.expansions == other.expansions)
     }
 }
 
 impl Binder<'_> {
-    /// Whether `previous`, the last bind's control at this key, stands for
-    /// rebuilding `src` under `scope`.
-    pub(super) fn reusable(&self, previous: &Node, src: &Src, scope: &Scope) -> bool {
-        let Some(changes) = &self.changes else {
-            return false;
-        };
-        let track = &previous.track;
-        !self.published_dirty.contains_key(&previous.key)
-            && (track.stable || track.prepared)
-            && !track.below.meets(changes)
-            && track.source(&previous.src).same(src)
-            && previous.scope.same(scope)
-            // A factory's creations are hoisted to its parent, which rebuilds them.
-            && !track.hoisted
-            && self.created + track.count <= self.state.node_limit()
+    /// Returns a control already placed this bind to the pool, so rebuilding it reaches the
+    /// same keys and counts against the budget once.
+    pub(super) fn recycle(&mut self, node: Node) {
+        self.unplace(&node);
+        self.pool.insert(node.key, node);
     }
 
-    /// Move `previous` over unchanged, as rebuilding it would leave it.
-    pub(super) fn reuse(&mut self, mut previous: Node) -> Node {
-        if previous.track.prepared {
-            finish_preparation(&mut previous);
+    /// Gives back the keys and budget `node`'s subtree took.
+    fn unplace(&mut self, node: &Node) {
+        self.created = self.created.saturating_sub(1);
+        let key = super::sibling_key(&node.src, node.scope.parent_key);
+        self.keys.remove(&key);
+        for child in &node.children {
+            self.unplace(child);
         }
-        self.created += previous.track.count;
-        self.state.scroll_observed |= previous.track.scroll;
-        previous
     }
 
-    /// The memory a rebuilt control continues from, and what it was; its
-    /// children wait in the pool for their own rebuild or reuse.
-    pub(super) fn replace(&mut self, previous: Node) -> (Option<Retained>, Box<Prior>) {
+    /// The memory a rebuilt control continues from, and what it was when the last
+    /// bind ended, if it existed; its children wait in the pool for their own
+    /// rebuild or reuse.
+    pub(super) fn replace(&mut self, previous: Node) -> (Option<Retained>, Option<Box<Prior>>) {
         let Node {
             src,
             own,
@@ -371,28 +352,42 @@ impl Binder<'_> {
             track,
             ..
         } = previous;
-        let keys = children.iter().map(|child| child.key).collect();
+        let keys = track
+            .touched_children
+            .unwrap_or_else(|| children.iter().map(|child| child.key).collect());
+        self.pool.reserve(children.len());
         for child in children {
             self.pool.insert(child.key, child);
         }
-        let prior = Box::new(Prior {
-            src,
-            retained,
-            own: if retained { own.clone() } else { Bag::new() },
-            native: if retained {
-                native.clone()
-            } else {
-                Native::default()
-            },
-            memory: if retained {
-                memory.clone()
-            } else {
-                Retained::default()
-            },
-            deferred: deferred.is_some(),
-            children: keys,
-            baked: track.baked,
-        });
+        let prior = if track.fresh {
+            // Built earlier this bind: patches still address what that build replaced, and
+            // views that fired over its bag fire again over the rebuilt one.
+            memory.views = track
+                .prior
+                .as_ref()
+                .map(|prior| prior.memory.views.clone())
+                .unwrap_or_default();
+            track.prior
+        } else {
+            Some(Box::new(Prior {
+                src,
+                retained,
+                own: if retained { own.clone() } else { Bag::new() },
+                native: if retained {
+                    native.clone()
+                } else {
+                    Native::default()
+                },
+                memory: if retained {
+                    memory.clone()
+                } else {
+                    Retained::default()
+                },
+                deferred: deferred.is_some(),
+                children: keys,
+                baked: track.baked,
+            }))
+        };
         let continued = retained.then(|| {
             memory.bag = own;
             memory.native = native.props;
@@ -542,14 +537,24 @@ fn finish_preparation(node: &mut Node) {
 }
 
 /// Settle the bind's bookkeeping bottom-up: counts, reads, fixed points and
-/// what changed. Returns whether the subtree changed.
-pub(super) fn finish(node: &mut Node, binder: &Binder<'_>) -> bool {
+/// what changed. `shown_above` is whether every ancestor ended the bind showing
+/// its contents. Returns whether the subtree changed.
+pub(super) fn finish(node: &mut Node, binder: &Binder<'_>, shown_above: bool) -> bool {
+    if node.track.quiet() && node.track.shown_above == shown_above {
+        return false;
+    }
     let mut dirty = node.track.fresh || node.track.touched;
+    let moved = node.track.shown_above != shown_above;
+    if dirty || moved {
+        node.track.shown_above = shown_above;
+        node.memory.hidden = !(shown_above && node.native.visible(node.src.get()));
+    }
+    let shown_below = shown_above && node.scope.shows_contents(&node.src, &node.native);
     for child in &mut node.children {
-        dirty |= finish(child, binder);
+        dirty |= finish(child, binder, shown_below);
     }
     node.track.dirty = dirty;
-    if !dirty {
+    if !dirty && !moved {
         return false;
     }
     if node.track.fresh {
@@ -557,17 +562,20 @@ pub(super) fn finish(node: &mut Node, binder: &Binder<'_>) -> bool {
     } else if node.track.touched {
         node.track.settled = false;
     }
+    let pending = visibility_pending(node);
     let track = &mut node.track;
     track.count = 1;
     let mut below = track.reads.0.clone();
     track.scroll = track.observes_scroll;
-    // A grid whose cell count a view sets expands only after views settle, so
-    // it rebuilds every bind rather than keep cells for a stale count.
-    track.stable = track.settled && !super::grid::grid_awaits_views(node.src.get(), &node.bindings);
-    let visible = node.native.visible(node.src.get());
-    track.visibility_pending = node.memory.seen.values().any(|seen| *seen != visible);
-    track.stable &= !track.visibility_pending;
+    // A grid whose cell count a view or a cycler sets expands only after views settle,
+    // so it rebuilds every bind rather than keep cells for a stale count.
+    track.stable = track.settled
+        && !super::grid::grid_awaits_views(node.src.get(), &node.bindings)
+        && crate::component::page_target(node.src.get()).is_none();
+    track.visibility_pending = pending;
+    track.stable &= !pending;
     track.deferred_below = node.deferred.is_some();
+    track.hidden_below = node.built_hidden.is_some();
     track.views_below = node
         .bindings
         .iter()
@@ -578,13 +586,23 @@ pub(super) fn finish(node: &mut Node, binder: &Binder<'_>) -> bool {
         track.scroll |= child.track.scroll;
         track.stable &= child.track.stable;
         track.deferred_below |= child.track.deferred_below;
+        track.hidden_below |= child.track.hidden_below;
         track.views_below |= child.track.views_below;
         track.visibility_pending |= child.track.visibility_pending;
     }
     below.sort_unstable();
     below.dedup();
     track.below = Below(below.into());
-    true
+    dirty
+}
+
+/// Whether one of `node`'s own bindings awaits the visibility the last bind left.
+fn visibility_pending(node: &Node) -> bool {
+    let visible = !node.memory.hidden;
+    // Settling can run out of rounds before rebuilding what a view showed.
+    let revealed = visible && !node.scope.shown;
+    node.memory.seen.values().any(|seen| *seen != visible)
+        || (revealed && node.bindings.iter().any(Binding::uses_visibility))
 }
 
 /// Whether an ordinary refresh can leave this control's retained state unchanged.
@@ -787,6 +805,8 @@ fn same_template(old: &Src, new: &Src) -> bool {
 /// The retained memory of `node`'s subtree, for controls dropped from the tree.
 pub(super) fn dormant(node: Node, generation: u64, out: &mut KeyMap<Retained>) {
     let Node {
+        src,
+        scope,
         key,
         own,
         native,
@@ -804,14 +824,19 @@ pub(super) fn dormant(node: Node, generation: u64, out: &mut KeyMap<Retained>) {
         memory.native = native.props;
         memory.generation = generation;
         memory.deferred = deferred.is_some();
+        memory.hidden = true;
+        memory.declare(src.get(), &scope);
         out.insert(key, memory);
     }
 }
 
-/// Every retained live control's key with whether its subtree waits hidden.
-pub(super) fn live(node: &Node, out: &mut KeyMap<(bool, Option<u64>)>) {
-    if node.retained {
-        out.insert(node.key, (node.deferred.is_some(), node.scope.incarnation));
+/// Fills each key in `out` that a retained live control has with whether its subtree waits hidden
+/// and its incarnation.
+pub(super) fn live(node: &Node, out: &mut KeyMap<Option<(bool, Option<u64>)>>) {
+    if node.retained
+        && let Some(found) = out.get_mut(&node.key)
+    {
+        *found = Some((node.deferred.is_some(), node.scope.incarnation));
     }
     for child in &node.children {
         live(child, out);

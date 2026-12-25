@@ -156,7 +156,8 @@ fn local_jump_walk_samples_physics_between_actor_ticks() {
         player: true,
         yaw: 0.0,
         head_yaw: 0.0,
-        on_fire: false,
+        hurt_or_burning: false,
+        jumping: false,
         actor_walk: false,
     });
     let completed = store.completed_tick;
@@ -166,6 +167,7 @@ fn local_jump_walk_samples_physics_between_actor_ticks() {
             tick: 100,
             delta: [0.3, 0.2, 0.0],
             yaw: 0.0,
+            jumping: false,
             progress: LocalSwingProgress {
                 frame_alpha: Some(physics_alpha),
                 ..Default::default()

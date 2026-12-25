@@ -79,7 +79,22 @@ fn commands_parse_from_their_wire_form() {
             .unwrap(),
         Command::WaitFor {
             condition: Condition::ChunksLoaded { radius: 4 },
-            timeout_ms: None
+            timeout_ms: None,
+            max_ticks: None
+        }
+    );
+    assert_eq!(
+        parse(json!({
+            "cmd": "wait_for", "condition": { "item": { "matches": "stone" } }, "max_ticks": 40
+        }))
+        .unwrap(),
+        Command::WaitFor {
+            condition: Condition::Item {
+                matches: "stone".into(),
+                count: 1
+            },
+            timeout_ms: None,
+            max_ticks: Some(40)
         }
     );
     assert_eq!(parse(json!({ "cmd": "quit" })).unwrap(), Command::Quit);
@@ -262,4 +277,34 @@ fn inventory_clicks_round_trip_through_the_request_line() {
     let request = Request::parse(&line).unwrap();
     assert_eq!(request.id, json!(7));
     assert_eq!(request.command().unwrap(), command);
+}
+
+/// Every answer keeps its shape on the wire, and one without a form to check is refused.
+#[test]
+fn form_answers_round_trip_and_name_their_form() {
+    for (answer, wire) in [
+        (
+            FormAnswer::Button { index: 1 },
+            json!({ "button": { "index": 1 } }),
+        ),
+        (
+            FormAnswer::Confirm { accept: false },
+            json!({ "confirm": { "accept": false } }),
+        ),
+        (
+            FormAnswer::Submit {
+                values: vec![Value::Null, json!(true), json!([0, 2])],
+            },
+            json!({ "submit": { "values": [null, true, [0, 2]] } }),
+        ),
+        (FormAnswer::Close, json!("close")),
+    ] {
+        let command = Command::FormRespond { form_id: 7, answer };
+        let sent = json!({ "cmd": "form_respond", "form_id": 7, "answer": wire });
+        assert_eq!(parse(sent).unwrap(), command);
+        let line = request_line(7, "t", &command);
+        assert_eq!(Request::parse(&line).unwrap().command().unwrap(), command);
+    }
+    assert!(parse(json!({ "cmd": "form_respond", "answer": "close" })).is_err());
+    assert!(parse(json!({ "cmd": "form_respond", "form_id": 7 })).is_err());
 }

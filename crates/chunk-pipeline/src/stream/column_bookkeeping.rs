@@ -220,6 +220,47 @@ impl<T: ColumnOwned> ColumnQueue<T> {
             self.remove(position);
         }
     }
+    /// Iterates one column's payloads in dispatch order.
+    pub(super) fn column(&self, column: ChunkKey) -> impl Iterator<Item = &T> {
+        self.columns
+            .get(&column)
+            .into_iter()
+            .flatten()
+            .map(|position| self.entries.get(position).expect("an indexed entry"))
+    }
+    /// Offers one column's payloads in order until `update` accepts one; it must not change the
+    /// owning column.
+    pub(super) fn update_column(
+        &mut self,
+        column: ChunkKey,
+        mut update: impl FnMut(&mut T) -> bool,
+    ) -> bool {
+        let Some(positions) = self.columns.get(&column) else {
+            return false;
+        };
+        let entries = &mut self.entries;
+        positions
+            .iter()
+            .any(|position| update(entries.get_mut(position).expect("an indexed entry")))
+    }
+    /// Edits one column's payloads, removing those `keep` rejects; it must not change the owning
+    /// column.
+    pub(super) fn retain_column(&mut self, column: ChunkKey, mut keep: impl FnMut(&mut T) -> bool) {
+        let Some(positions) = self.columns.get_mut(&column) else {
+            return;
+        };
+        let entries = &mut self.entries;
+        positions.retain(|position| {
+            let kept = keep(entries.get_mut(position).expect("an indexed entry"));
+            if !kept {
+                entries.remove(position);
+            }
+            kept
+        });
+        if positions.is_empty() {
+            self.columns.remove(&column);
+        }
+    }
     /// Removes only this column's payloads and leaves reservations and order intact.
     pub(super) fn remove_column(&mut self, column: ChunkKey) -> Vec<T> {
         let positions = self.columns.remove(&column).unwrap_or_default();

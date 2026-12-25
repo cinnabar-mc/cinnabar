@@ -11,6 +11,8 @@ pub(crate) struct FaceAllocator {
     capacity: u32,
     /// Faces in `free`.
     free_faces: u32,
+    /// No free range is longer than this, so a request that cannot fit is refused unscanned.
+    longest: u32,
 }
 
 impl FaceAllocator {
@@ -20,6 +22,7 @@ impl FaceAllocator {
             free: BTreeMap::new(),
             capacity,
             free_faces: 0,
+            longest: 0,
         };
         faces.release(0..capacity);
         faces
@@ -39,7 +42,14 @@ impl FaceAllocator {
         if len == 0 {
             return Some(0..0);
         }
-        let (&start, &end) = self.free.iter().find(|(start, end)| *end - *start >= len)?;
+        if len > self.longest {
+            return None;
+        }
+        let Some((&start, &end)) = self.free.iter().find(|(start, end)| *end - *start >= len)
+        else {
+            self.longest = len - 1;
+            return None;
+        };
         self.free.remove(&start);
         if end - start > len {
             self.free.insert(start + len, end);
@@ -88,6 +98,7 @@ impl FaceAllocator {
             end = after_end;
         }
         self.free.insert(start, end);
+        self.longest = self.longest.max(end - start);
     }
 }
 
@@ -126,5 +137,46 @@ mod tests {
         assert_eq!(faces.allocate(3), Some(0..3));
         assert_eq!(faces.allocate(4), Some(6..10));
         assert_eq!(faces.used(), 10);
+    }
+
+    /// The bound on the longest free range must never refuse a request that some range holds.
+    #[test]
+    fn requests_are_refused_exactly_when_no_free_range_holds_them() {
+        let mut faces = FaceAllocator::new(200);
+        let mut taken: Vec<Range<u32>> = Vec::new();
+        let mut seed = 7_u32;
+        let mut next = |below: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % below
+        };
+        let mut refused = 0;
+        for _ in 0..4_000 {
+            if taken.is_empty() || next(5) < 3 {
+                let len = next(60) + 1;
+                let fits = faces.free.iter().any(|(start, end)| end - start >= len);
+                let range = faces.allocate(len);
+                assert_eq!(range.is_some(), fits, "a request for {len} faces");
+                refused += u32::from(!fits);
+                taken.extend(range);
+            } else {
+                let freed = taken.swap_remove(next(taken.len() as u32) as usize);
+                faces.release(freed);
+            }
+        }
+        assert!(refused > 100, "the pattern fragments the arena");
+    }
+
+    /// Eviction asks again after every victim, so a repeated misfit must not scan the holes.
+    #[test]
+    fn a_misfit_lowers_the_bound_until_a_release_opens_a_longer_range() {
+        let mut faces = FaceAllocator::new(10);
+        let ranges: Vec<_> = (0..5).map(|_| faces.allocate(2).unwrap()).collect();
+        faces.release(ranges[0].clone());
+        faces.release(ranges[2].clone());
+        assert_eq!(faces.allocate(4), None);
+        assert_eq!(faces.longest, 3, "larger requests are refused unscanned");
+        faces.release(ranges[1].clone());
+        assert_eq!(faces.longest, 6);
+        assert_eq!(faces.allocate(4), Some(0..4));
     }
 }

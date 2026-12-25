@@ -127,7 +127,7 @@ impl CrashSummary {
     /// the player's own home directory become `[redacted]`. Text escaped too deeply to redact
     /// safely drops the log and packet sections, and failing that everything but the title.
     pub(super) fn issue_markdown(&self) -> String {
-        let home = home();
+        let home = redact::home();
         redacted(&self.markdown(true), home.as_deref())
             .or_else(|_| redacted(&self.markdown(false), home.as_deref()))
             .unwrap_or_else(|_| format!("### {}\n", self.title()))
@@ -174,21 +174,12 @@ impl CrashSummary {
     }
 }
 
-/// The player's home directory, which Copy report never includes.
-fn home() -> Option<String> {
-    std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .ok()
-        .filter(|home| !home.is_empty())
-}
-
 /// `text` redacted by the shared rules, after learning private values from it and the player's
-/// home directory, which may lie outside the folders the rules recognise.
+/// home directory.
 fn redacted(text: &str, home: Option<&str>) -> Result<String, redact::Error> {
     let mut learned = redact::Learned::default();
-    if let Some(home) = home.map(|home| home.trim_end_matches(['/', '\\']))
-        && !home.is_empty()
-    {
-        learned.value(home);
+    if let Some(home) = home {
+        learned.home(home);
     }
     learned.text(text)?;
     learned.redactor().text(text)
@@ -421,7 +412,7 @@ mod tests {
 
     #[test]
     fn copy_report_never_contains_the_home_directory() {
-        let Some(home) = home() else {
+        let Some(home) = redact::home() else {
             eprintln!("skipping: no home directory variable is set");
             return;
         };

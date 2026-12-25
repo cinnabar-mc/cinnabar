@@ -195,6 +195,7 @@ fn memoized_gates_keep_the_budget_fallback_the_expression_cache_decides() {
             sample(41, 0.75, true),
         ]
     };
+    let run = |memo| crate::state::with_ordinary_budget(|| run(memo));
     let reference = run(false);
     assert!(!reference[1].hides_body(), "the shape reaches both gates");
     assert!(reference[3].hides_body(), "the shape exhausts the budget");
@@ -383,6 +384,7 @@ fn over_budget_gates_keep_visibility_frame_dependent() {
         assert_eq!(store.presentation_revision(1), revision);
         (store.visibility_reads_frame(&actor), samples)
     };
+    let check = |heavy| crate::state::with_ordinary_budget(|| check(heavy));
     let (light, _) = check(false);
     assert!(
         !light,
@@ -454,6 +456,7 @@ fn gates_reserve_over_the_budget_keeps_visibility_frame_dependent() {
         assert_eq!(store.presentation_revision(1), revision);
         store.visibility_reads_frame(&actor)
     };
+    let check = |heavy| crate::state::with_ordinary_budget(|| check(heavy));
     assert!(
         !check(false),
         "an affordable gates reserve proves independence"

@@ -4,7 +4,7 @@ use crate::presentation::actors::ActorPresentationBatch;
 use bevy::prelude::Resource;
 use cosmetics::Item;
 use render_model::{
-    ACTOR_LAYER_BODY, ActorEmitterTransform, ActorMaterial, ActorRigRoute, MAX_RENDERED_PLAYERS,
+    ACTOR_LAYER_BODY, ActorEmitterTransform, ActorMaterial, ActorRigRoute,
     hats::{self, HatPoseCache},
 };
 use std::{collections::HashMap, sync::Arc};
@@ -242,6 +242,8 @@ impl HatState {
             self.attachments.clear();
             return;
         };
+        // Built for the first companion and shared by the rest.
+        let mut terrain = None;
         self.textures.clear();
         if self.local.is_empty() && items.is_empty() {
             self.attachments.clear();
@@ -328,13 +330,20 @@ impl HatState {
                     let Some(collisions) = frame.collisions else {
                         continue;
                     };
+                    let world = terrain.get_or_insert_with(|| {
+                        sim::PaletteWorld::new(
+                            stream.collision_store(),
+                            collisions.registry(stream.network_id_mode()),
+                            stream.current_dimension(),
+                            Default::default(),
+                        )
+                    });
                     let Some(frame) = attachment.companion.advance(
                         item,
                         &body,
                         actor.head_yaw,
                         self.seconds,
-                        stream,
-                        collisions,
+                        world,
                     ) else {
                         continue;
                     };
@@ -359,11 +368,9 @@ impl HatState {
                 let texture_layer = if let Some(layer) = self.textures.get(&item) {
                     *layer
                 } else {
-                    if batch.skin_layers.len() >= MAX_RENDERED_PLAYERS {
+                    let Some(layer) = batch.admit_skin(model.world_pixels().clone()) else {
                         continue;
-                    }
-                    let layer = batch.skin_layers.len() as u32;
-                    batch.skin_layers.push(model.world_pixels().clone());
+                    };
                     self.textures.insert(item, layer);
                     layer
                 };

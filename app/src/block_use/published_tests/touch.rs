@@ -82,7 +82,7 @@ fn touch_block_hold_respects_the_selected_foods_appetite_requirement() {
                 ui::DpiScale::new(1.0).unwrap(),
             )
             .unwrap();
-        world.insert_resource(UiPresentationResource(presentation));
+        world.insert_resource(UiPresentationResource(Box::new(presentation)));
         world.init_resource::<SemanticTouchTargets>();
         world.init_resource::<Touches>();
         world.init_resource::<Messages<TouchInput>>();
@@ -137,7 +137,7 @@ fn touch_food_fixture(already_eating: bool) -> (World, client_session::CapturedP
     };
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         assert!(stream.seed_item_registry(registry.clone()));
         stream.set_item_use_durations(std::sync::Arc::new(std::collections::BTreeMap::from([(
             Box::from("minecraft:golden_apple"),

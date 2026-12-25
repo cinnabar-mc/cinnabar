@@ -151,6 +151,26 @@ pub(crate) fn semantic_rejection(error: &wire::DecodeError) -> Option<UiPacketEr
 /// packets pass.
 pub(crate) fn validate_ui_packet(packet: &packets::Packet) -> Result<(), UiPacketError> {
     match packet {
+        packets::Packet::Chat(packet) => {
+            // Only the fields the chat feed presents are checked; the signing
+            // material and room route below are not displayed.
+            utf8(&packet.signed_chat.scan_text, "chat.scan_text")?;
+            utf8(&packet.signed_chat.redacted_text, "chat.redacted_text")?;
+            utf8(&packet.signed_chat.author_name, "chat.author_name")?;
+            utf8(&packet.signed_chat.sender_id, "chat.sender_id")?;
+            let formatting = packet.formatting.iter().flat_map(|formatting| {
+                [
+                    &formatting.name_prefix,
+                    &formatting.name_postfix,
+                    &formatting.message_prefix,
+                    &formatting.message_postfix,
+                ]
+            });
+            for part in formatting.flatten() {
+                utf8(part, "chat.formatting")?;
+            }
+            Ok(())
+        }
         packets::Packet::Text(packet) => {
             match &packet.body {
                 TextData::MessageOnly {

@@ -179,6 +179,15 @@ fn decode_image_file(
 
 /// Returns normalized image filenames in the same order used by the pack decoder.
 pub fn texture_image_paths(path: &str) -> Vec<String> {
+    texture_image_candidates(path, true)
+}
+
+/// As [`texture_image_paths`], optionally without the extensionless literal
+/// fallback. Texture-set shadowing uses the narrower list so that a stored
+/// extensionless file can never hide a lower pack's texture set (and then
+/// lose to that pack's suffixed image): the fallback only resolves a path
+/// when no texture set or suffixed image anywhere in the stack claims it.
+fn texture_image_candidates(path: &str, literal_fallback: bool) -> Vec<String> {
     let path = path.trim().trim_start_matches("./");
     // Vanilla's loader also tries the literal path, so a pack path that already
     // names its image (`textures/items/gem.png`) resolves.
@@ -187,6 +196,7 @@ pub fn texture_image_paths(path: &str) -> Vec<String> {
             .into_iter()
             .find(|(known, _)| extension.eq_ignore_ascii_case(known))
     });
+    let literal_first = named.is_some();
     named
         .into_iter()
         .map(|_| path.to_owned())
@@ -195,13 +205,18 @@ pub fn texture_image_paths(path: &str) -> Vec<String> {
                 .into_iter()
                 .map(|(extension, _)| format!("{path}.{extension}")),
         )
+        // A path without a known image extension may itself name the stored
+        // file: some packs ship the image under the extensionless name their
+        // catalogs reference. Suffixed images keep priority, as before.
+        .chain((literal_fallback && !literal_first).then(|| path.to_owned()))
         .collect()
 }
 
 /// The `texture_set.json` for `path` from the highest layer holding either it or a plain image
 /// of that name, validated, with its owning pack layer. Within one layer the definition wins.
 /// A higher plain image, or a missing or invalid definition, yields `None`, and callers use the
-/// plain image instead.
+/// plain image instead. An extensionless literal file does not count as a plain image here:
+/// it must not shadow a lower pack's set that the plain-image fallback would then lose to.
 pub(crate) fn texture_set_definition<'a>(
     view: &'a LayeredPackView,
     path: &str,
@@ -212,7 +227,9 @@ pub(crate) fn texture_set_definition<'a>(
     TextureSetDefinition,
 )> {
     let source = format!("{}.texture_set.json", normalize_texture_path(path));
-    let images = texture_image_paths(path);
+    // The extensionless literal fallback does not shadow texture sets; see
+    // `texture_image_candidates`.
+    let images = texture_image_candidates(path, false);
     let (index, layer) = view.layers().rev().enumerate().find(|(_, layer)| {
         layer.file_size(&source).is_some()
             || images.iter().any(|image| layer.file_size(image).is_some())

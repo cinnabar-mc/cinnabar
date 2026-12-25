@@ -23,6 +23,9 @@ pub const OVERWORLD_DIMENSION_ID: i32 = 0;
 /// Native vanilla Nether dimension identifier.
 pub const NETHER_DIMENSION_ID: i32 = 1;
 
+/// Native vanilla End dimension identifier.
+pub const END_DIMENSION_ID: i32 = 2;
+
 /// Vertical sub-chunk span for one dimension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DimensionRange {
@@ -39,7 +42,7 @@ pub const fn vanilla_dimension_range(dimension: i32) -> Option<DimensionRange> {
             base_sub_chunk_y: 0,
             sub_chunk_count: 8,
         }),
-        2 => Some(DimensionRange {
+        END_DIMENSION_ID => Some(DimensionRange {
             base_sub_chunk_y: 0,
             sub_chunk_count: 16,
         }),
@@ -80,6 +83,18 @@ pub enum LevelChunkMode {
     Inline { count: usize },
     LimitedRequests { highest: u16 },
     LimitlessRequests,
+}
+
+impl LevelChunkMode {
+    /// Request count and whether sections above it are known air. Inline columns need no request.
+    #[must_use]
+    pub fn requests(self, height: usize) -> Option<(usize, bool)> {
+        match self {
+            Self::LimitedRequests { highest } => Some((usize::from(highest).min(height), true)),
+            Self::LimitlessRequests => Some((height, false)),
+            Self::Inline { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -564,5 +579,6 @@ pub enum WorldEvent {
     Inventory(InventoryEvent),
     ItemActor(ItemActorEvent),
     Particle(crate::ParticleEvent),
-    PrimitiveShapes(crate::PrimitiveShapesEvent),
+    PrimitiveShapes(render_api::primitive_shapes::PrimitiveShapesEvent),
+    ItemCooldown(crate::ItemCooldownEvent),
 }

@@ -120,7 +120,8 @@ fn ui_vertex(
     @location(5) model_light: f32,
     @location(6) overlay_color: vec4<f32>,
     @location(7) atlas_offset: vec2<f32>,
-    @builtin(instance_index) texture_page: u32,
+    @location(8) texture_layer: u32,
+    @builtin(instance_index) palette_base: u32,
 ) -> UiVertexOutput {
     var point = position;
     var light = model_light;
@@ -131,8 +132,7 @@ fn ui_vertex(
     var model_styles = style_flags;
     var cull_back_faces = 0u;
     if (style_flags & UI_STYLE_MODEL_VERTEX) != 0u {
-        let base = (texture_page >> UI_MODEL_LAYER_BITS) - 1u;
-        let bone = ui_model_bones[base + u32(position.w) - 1u];
+        let bone = ui_model_bones[palette_base + u32(position.w) - 1u];
         point = bone.screen * vec4<f32>(position.xyz, 1.0);
         let normal = vec3<f32>(dot(bone.normal_x.xyz, overlay_color.xyz), dot(bone.normal_y.xyz, overlay_color.xyz), dot(bone.normal_z.xyz, overlay_color.xyz));
         if dot(normal, normal) > 0.0 {
@@ -159,7 +159,7 @@ fn ui_vertex(
     // Pages, vertex colours and the UI layer all stay sRGB-encoded: vanilla UI
     // blends in gamma space, and the layer composites over the scene after.
     output.color = model_color;
-    output.texture_page = texture_page & (MAX_UI_TEXTURE_LAYERS - 1u);
+    output.texture_page = texture_layer;
     output.style_flags = model_styles;
     output.alpha_cutoff = alpha_cutoff;
     output.model_light = light;

@@ -66,7 +66,7 @@ pub(super) fn read(reader: &mut Reader<'_>) -> Result<CompiledBlockShapes, Asset
     let blocked_faces = reader.read_u8("blocked faces")?;
     let allowed_faces = reader.read_u8("allowed faces")?;
     let depth = reader.read_u8("liquid depth")?;
-    if flow_bits & !7 != 0
+    if flow_bits & !15 != 0
         || blocked_faces & !0x3f != 0
         || allowed_faces & !0x3f != 0
         || (depth != u8::MAX && depth > 15)
@@ -79,6 +79,7 @@ pub(super) fn read(reader: &mut Reader<'_>) -> Result<CompiledBlockShapes, Asset
             is_solid: flow_bits & 4 != 0,
             blocked_faces,
             allowed_faces,
+            stairs: flow_bits & 8 != 0,
             liquid_depth: (depth != u8::MAX).then_some(depth),
         })
     } else {
@@ -184,7 +185,9 @@ pub(super) fn write(bytes: &mut Vec<u8>, shapes: &CompiledBlockShapes) -> Result
     let flow = shapes.flow;
     bytes.extend([
         flow.map_or(0, |flow| {
-            1 | (u8::from(flow.blocks_motion) << 1) | (u8::from(flow.is_solid) << 2)
+            1 | (u8::from(flow.blocks_motion) << 1)
+                | (u8::from(flow.is_solid) << 2)
+                | (u8::from(flow.stairs) << 3)
         }),
         flow.map_or(0, |flow| flow.blocked_faces),
         flow.map_or(0, |flow| flow.allowed_faces),

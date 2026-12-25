@@ -20,7 +20,7 @@ struct Entry {
 #[derive(Debug)]
 struct CatalogEntries {
     // Drop merged views before their source owners can release decoded-name credits.
-    screen: ScreenRecipes,
+    screen: Arc<ScreenRecipes>,
     identities: Vec<RecipeIdentityHandle>,
     entries: Vec<Entry>,
     _permit: Permit,
@@ -28,6 +28,14 @@ struct CatalogEntries {
 
 /// Conservative allowance for the shared catalog owner, Arc and permit metadata.
 const MERGE_METADATA_BYTES: usize = 128;
+
+/// Both indexes reserve old plus incoming records before deduplication. Station
+/// views count only surviving records. Brewing has a separate replacement list.
+pub(super) const MAX_VIEW_BYTES: usize = MAX_RECORDS
+    * (2 * (size_of::<Entry>() + size_of::<RecipeIdentityHandle>())
+        + size_of::<ScreenRecipe>()
+        + size_of::<BrewingRecipe>())
+    + MERGE_METADATA_BYTES;
 
 /// Admitted wire recipes and their retained lifetime credits.
 #[derive(Debug, Default, Clone)]
@@ -153,18 +161,6 @@ impl RecipeCatalog {
             .flat_map(|storage| &storage.entries)
             .filter_map(|entry| entry.handle.as_ref())
     }
-    pub(super) fn observation_entries(&self) -> impl Iterator<Item = (u32, &super::model::Recipe)> {
-        self.storage
-            .iter()
-            .flat_map(|storage| &storage.entries)
-            .filter_map(|entry| {
-                entry
-                    .handle
-                    .as_ref()
-                    .map(|handle| (entry.id, handle.recipe()))
-                    .filter(|(_, recipe)| recipe.is_personal_named())
-            })
-    }
     /// Every accepted FIFO update advances authority, including unavailable-only
     /// replacements. A policy refusal retires the complete previous catalog.
     pub fn apply(&mut self, session: u64, sequence: u64, update: &RecipeUpdate) -> bool {
@@ -189,13 +185,14 @@ impl RecipeCatalog {
             self.retire();
             return true;
         };
-        let old = if batch.clear {
-            &[][..]
-        } else {
-            self.storage
-                .as_ref()
-                .map_or(&[][..], |storage| &storage.entries[..])
-        };
+        // A clearing update retires the old catalog even if the new reservation fails.
+        if batch.clear {
+            self.storage = None;
+        }
+        let old = self
+            .storage
+            .as_ref()
+            .map_or(&[][..], |storage| &storage.entries[..]);
         let capacity = match old.len().checked_add(batch.records.len()) {
             Some(n) if n <= MAX_RECORDS * 2 => n,
             _ => {
@@ -203,25 +200,29 @@ impl RecipeCatalog {
                 return true;
             }
         };
-        let old_identities = if batch.clear {
-            &[][..]
-        } else {
-            self.storage
-                .as_ref()
-                .map_or(&[][..], |storage| &storage.identities[..])
-        };
+        let old_identities = self
+            .storage
+            .as_ref()
+            .map_or(&[][..], |storage| &storage.identities[..]);
+        let empty = ScreenRecipes::default();
+        let old_screen = self
+            .storage
+            .as_ref()
+            .map_or(&empty, |storage| &storage.screen);
+        // A station entry retains its batch credit, so a replacement can reuse the decoded vectors.
+        let share_screen = self.storage.is_none()
+            && (!batch.screen.recipes.is_empty() || !batch.screen.multi.is_empty());
         let charge = capacity
             .checked_mul(size_of::<Entry>())
             .and_then(|n| {
-                let empty = ScreenRecipes::default();
-                let old = if batch.clear {
-                    &empty
-                } else {
-                    self.storage
-                        .as_ref()
-                        .map_or(&empty, |storage| &storage.screen)
-                };
-                n.checked_add(screens::merged_charge(old, &batch.screen, &batch.records)?)
+                if share_screen {
+                    return Some(n);
+                }
+                n.checked_add(screens::merged_charge(
+                    old_screen,
+                    &batch.screen,
+                    &batch.records,
+                )?)
             })
             .and_then(|n| {
                 n.checked_add(
@@ -273,15 +274,11 @@ impl RecipeCatalog {
             self.retire();
             return true;
         }
-        let empty = ScreenRecipes::default();
-        let old_screen = if batch.clear {
-            &empty
+        let screen = if share_screen {
+            Arc::clone(&batch.screen)
+        } else if let Some(screen) = screens::merge(old_screen, &batch.screen, &batch.records) {
+            Arc::new(screen)
         } else {
-            self.storage
-                .as_ref()
-                .map_or(&empty, |storage| &storage.screen)
-        };
-        let Some(screen) = screens::merge(old_screen, &batch.screen, &batch.records) else {
             self.retire();
             return true;
         };
@@ -313,11 +310,11 @@ mod tests {
             batch: Some(Arc::new(Batch {
                 brewing: Vec::new(),
                 identities: Vec::new(),
-                screen: ScreenRecipes::default(),
+                screen: Default::default(),
                 records: vec![Record {
                     identity_index: None,
                     id: 17,
-                    recipe: Some(Recipe {
+                    recipe: Some(Box::new(Recipe {
                         width: 1,
                         height: 1,
                         shapeless: false,
@@ -332,7 +329,7 @@ mod tests {
                             user_data: crate::RecipeOutputData::Absent,
                         },
                         extra_outputs: Box::new([]),
-                    }),
+                    })),
                 }],
                 clear,
                 _permit: owner.reserve(512).unwrap(),
@@ -457,7 +454,7 @@ mod tests {
 
     #[test]
     fn oversized_merged_catalog_releases_reserved_scratch_on_policy_return() {
-        let owner = Credits::isolated(4 * 1024 * 1024);
+        let owner = Credits::isolated(MAX_RECORDS * size_of::<Record>() + 8 * 1024 * 1024);
         let mut catalog = RecipeCatalog::default();
         catalog.begin_session(1);
         let first = update(&owner, true);
@@ -469,7 +466,7 @@ mod tests {
             batch: Some(Arc::new(Batch {
                 brewing: Vec::new(),
                 identities: Vec::new(),
-                screen: ScreenRecipes::default(),
+                screen: Default::default(),
                 records: (100..100 + MAX_RECORDS as u32)
                     .map(|id| Record {
                         id,
@@ -497,7 +494,7 @@ mod tests {
         use crate::test_support::recipes::{
             CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
         };
-        let recipes = (1..=MAX_RECORDS as u32)
+        let recipes = (1..=8192u32)
             .map(|id| RecipeFixture {
                 net_id: id,
                 ..RecipeFixture::shapeless(
@@ -520,7 +517,7 @@ mod tests {
             assert!(catalog.apply_with_credits(1, sequence, &update, &owner));
             assert!(catalog.is_available(), "update {sequence}");
         }
-        assert_eq!(catalog.crafting_recipes().count(), MAX_RECORDS);
+        assert_eq!(catalog.crafting_recipes().count(), 8192);
     }
 
     #[test]

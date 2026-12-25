@@ -234,3 +234,39 @@ fn flight_survives_landing_and_a_ground_double_tap_jumps_before_taking_off() {
         previous = sample;
     }
 }
+
+/// Vanilla's flying ability changes after the toggle tick's travel, though its controls already act.
+#[test]
+fn a_local_flight_toggle_reaches_travel_one_tick_after_its_controls() {
+    let mut physics = grounded_controller();
+    let intent = abilities(1, false);
+    let mut hover = take_off(&mut physics, intent, 4);
+    for _ in 0..8 {
+        hover = tick(&mut physics, 0.0, UP, intent);
+    }
+    assert!(hover.movement[1].abs() < 0.01, "hovering before the stop");
+    for jump in [HELD, UP] {
+        tick(&mut physics, 0.0, jump, intent);
+    }
+    let before = physics.state().unwrap().velocity.y as f32;
+    let stopped = tick(&mut physics, 0.0, HELD, intent);
+    assert_eq!(stopped.processed.mode, MovementMode::Walking);
+    let after = physics.state().unwrap().velocity.y as f32;
+    assert!((after - before * 0.6).abs() < 1.0e-6, "{before} -> {after}");
+    tick(&mut physics, 0.0, UP, intent);
+    let fell = physics.state().unwrap().velocity.y as f32;
+    assert!(
+        (fell - (after - 0.08) * 0.98).abs() < 1.0e-6,
+        "{after} -> {fell}"
+    );
+    tick(&mut physics, 0.0, HELD, intent);
+    tick(&mut physics, 0.0, UP, intent);
+    let before = physics.state().unwrap().velocity.y as f32;
+    let started = tick(&mut physics, 0.0, HELD, intent);
+    assert_eq!(started.processed.mode, MovementMode::Flying);
+    let after = physics.state().unwrap().velocity.y as f32;
+    assert!(
+        (after - (before + 0.15 - 0.08) * 0.98).abs() < 1.0e-6,
+        "{before} -> {after}"
+    );
+}

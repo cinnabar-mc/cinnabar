@@ -17,13 +17,9 @@ pub(super) fn actor_camera_rotation(rotation: bevy::math::Quat) -> [f32; 2] {
 /// Captures the close-item presentation heading at its first visible position.
 pub(super) fn dropped_item_camera(
     position: [f32; 3],
-    view: &crate::local_player::LocalViewPose,
-    settings: &crate::camera::CameraSettingsAuthority,
+    rotation: bevy::math::Quat,
 ) -> ([f32; 3], f32) {
-    (
-        position,
-        actor_camera_rotation(view.camera_rotation(settings))[1],
-    )
+    (position, actor_camera_rotation(rotation)[1])
 }
 
 /// The camera's frustum widened by the guard band, with the render distances.
@@ -58,6 +54,17 @@ pub(super) fn animation_view(
             player_distance: MAX_ACTOR_RENDER_DISTANCE_BLOCKS,
             entity_radius: render_model::ACTOR_CANDIDATE_RADIUS_BLOCKS,
         })
+}
+
+/// Stops animating non-players past the drawn entity distance; players are unaffected.
+pub(super) fn limit_entities(
+    view: actor_animation::ActorAnimationView,
+    distance: render_api::EntityDistance,
+) -> actor_animation::ActorAnimationView {
+    actor_animation::ActorAnimationView {
+        entity_radius: distance.scale(view.entity_radius),
+        ..view
+    }
 }
 
 /// The last animation view with the camera it was built from; an unchanged camera reuses it.
