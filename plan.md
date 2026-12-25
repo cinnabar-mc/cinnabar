@@ -375,8 +375,7 @@ entry/exit, flight, swimming/gliding, liquid correction and scaffolding descent.
 
 Local physics matches one 1.26.70 recording's positions, deltas and move vectors: flat walking,
 sprinting, sneaking, low openings, ledges, still water, creative flight, teleports, knockback,
-corrections, attacking and mining. Another covers teleports into late chunks; flying, gliding,
-swimming, riding, respawning or walking into missing ones is unverified.
+corrections, attacking and mining.
 
 Movement and collision:
 
@@ -384,6 +383,11 @@ Movement and collision:
   riptide, climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction,
   air drag and bounciness attributes, a full session of matched input packets, and the raw jump and
   sneak flags under a server input lock.
+- Waiting for late chunks, incomplete: a correction holds the waiting ticks already recorded instead
+  of checking their chunks again, and any unloaded chunk a tick queries starts a wait, not only the
+  player's own column. An earlier revision matched a 1.26.70 recording of teleports by phase.
+  Unverified: this revision's packets byte for byte, dimension changes, corrections around a wait,
+  and flying, gliding, swimming, riding, respawning or walking into missing chunks.
 - Auto-steps ignore ceilings above the starting head along the path. A retail packet comparison is
   outstanding.
 - Ejection and pushes out of overlapped blocks: only a teleport into one block has a retail packet

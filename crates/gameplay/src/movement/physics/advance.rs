@@ -336,7 +336,10 @@ impl LocalPhysicsController {
                     // Only a tick with terrain uses up a teleport's skipped travel.
                     self.skip_travel_pending &= held.is_some();
                     let result = output.tick_result;
-                    self.last_environment = result.environment;
+                    // A tick without terrain measures nothing, so the last known fluid stands.
+                    if held.is_none() {
+                        self.last_environment = result.environment;
+                    }
                     let launched = input.riptide.is_some()
                         && input.mode != sim::MovementMode::Riding
                         && !input.spectator;
@@ -386,7 +389,7 @@ impl LocalPhysicsController {
                         network_height: self.easing.network_height,
                         input,
                         modes: self.modes,
-                        environment: result.environment,
+                        environment: self.last_environment,
                         climber,
                     };
                     controller.finish_eye(&mut self.view.eye_offset, state);

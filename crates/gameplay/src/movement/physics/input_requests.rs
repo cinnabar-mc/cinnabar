@@ -13,7 +13,8 @@ impl LocalPhysicsController {
         self.jump.jump_pulse_scope = scope;
     }
 
-    /// Queues one ordinary jump input for the next successful fixed tick.
+    /// Queues one ordinary jump input for the next successful fixed tick; one without terrain
+    /// drops it.
     pub fn request_jump_pulse(&mut self) {
         if self.jump.jump_pulse_scope.is_some() && self.is_active() {
             self.jump.jump_pulse_pending = true;

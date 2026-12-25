@@ -1,7 +1,8 @@
 use std::cell::Cell;
 
 use super::*;
-use crate::movement::{MovementSource, MovementTicker, encoding};
+use crate::movement::integration_tests::evidence_context;
+use crate::movement::{MovementSource, MovementTicker, encoding, flush_player_auth_inputs};
 use protocol::PlayerInputFlags;
 use semantic_input::{ActionPhase, MovementButtons};
 
@@ -31,6 +32,29 @@ impl CollisionWorld for Ground {
             identity: WorldCollisionIdentity::new(sim::CollisionRegistry::new().identity(), [])
                 .unwrap(),
         })
+    }
+}
+
+/// [`Ground`] under still water.
+#[derive(Default)]
+struct Pool(Ground);
+
+impl CollisionWorld for Pool {
+    fn collision_boxes(
+        &self,
+        query: sim::Aabb,
+    ) -> Result<sim::CollisionQuery<Vec<sim::Aabb>>, sim::WorldQueryError> {
+        self.0.collision_boxes(query)
+    }
+
+    fn block_physics(
+        &self,
+        block: [i32; 3],
+    ) -> Result<sim::BlockPhysicsSample, sim::WorldQueryError> {
+        let mut sample = self.0.block_physics(block)?;
+        sample.layers[0].fluid_height_blocks = 1.0;
+        sample.layers[0].flags = sim::BlockPhysicsFlags::WATER;
+        Ok(sample)
     }
 }
 
@@ -76,7 +100,7 @@ fn jumping() -> (MovementInput, PhysicsSampleContext) {
 fn tick(
     physics: &mut LocalPhysicsController,
     (input, context): (MovementInput, PhysicsSampleContext),
-    world: &Ground,
+    world: &impl CollisionWorld,
 ) -> Option<PhysicsMovementSample> {
     physics
         .advance_with_context_and_effects(
@@ -96,7 +120,7 @@ fn correct(
     position: [f32; 3],
     tick: u64,
     on_ground: bool,
-    world: &Ground,
+    world: &impl CollisionWorld,
 ) {
     physics
         .apply_correction(
@@ -111,6 +135,31 @@ fn correct(
             world,
         )
         .unwrap();
+}
+
+/// Corrects `tick` and checks that the ticks replayed after it report the controls they held live,
+/// and that the posture the server left stands.
+fn assert_correction_keeps_posture(
+    physics: &mut LocalPhysicsController,
+    tick: u64,
+    world: &Ground,
+) {
+    let observe = |physics: &LocalPhysicsController| {
+        let controls: Vec<_> = (tick + 1..=physics.state().unwrap().tick)
+            .map(|tick| physics.sample_at(tick).unwrap())
+            .map(|sample| (sample.input, sample.processed))
+            .collect();
+        (
+            controls,
+            physics.pose_flags(),
+            physics.modes.sprinting(),
+            physics.latest_movement_speed(),
+        )
+    };
+    let live = observe(physics);
+    let [x, y, z] = physics.sample_at(tick).unwrap().position;
+    correct(physics, [x, y + 1.0, z], tick, false, world);
+    assert_eq!(observe(physics), live);
 }
 
 /// Walks forward on the ground, then teleports above terrain that has not arrived. Also
@@ -379,6 +428,69 @@ fn corrections_replay_waiting_ticks_with_their_held_controls() {
     assert_eq!(flags.bits() & edges.bits(), 0);
 }
 
+/// A glide the server ends during the wait stays ended through a correction, although the waiting
+/// ticks still report it.
+#[test]
+fn corrections_keep_a_glide_the_server_ended_while_waiting() {
+    let world = Ground::default();
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position([0.5, 60.0 + PLAYER_NETWORK_OFFSET, 0.5], 100, false);
+    let glide = |(input, mut context): (MovementInput, PhysicsSampleContext),
+                 physics: &mut LocalPhysicsController| {
+        context.mode_intent.elytra_ready = true;
+        tick(physics, (input, context), &world).unwrap().processed
+    };
+    glide(idle(), &mut physics);
+    let gliding = glide(jumping(), &mut physics);
+    assert_eq!(gliding.mode, sim::MovementMode::Gliding);
+    world.missing.set(true);
+    glide(idle(), &mut physics);
+    let ended = client_world::MovementFlagUpdate {
+        gliding: Some(false),
+        ..Default::default()
+    };
+    assert_eq!(physics.apply_server_movement_flags(103, ended), None);
+    for _ in 0..2 {
+        assert_eq!(glide(idle(), &mut physics).mode, gliding.mode);
+    }
+    assert_eq!(physics.mode(), sim::MovementMode::Walking);
+    assert_correction_keeps_posture(&mut physics, 102, &world);
+    world.missing.set(false);
+    let resumed = glide(idle(), &mut physics);
+    assert_eq!(resumed.mode, sim::MovementMode::Walking);
+}
+
+/// An unstamped sprint stop during the wait outlives a correction, with the speed it selected.
+#[test]
+fn corrections_keep_a_sprint_the_server_stopped_while_waiting() {
+    let world = Ground::default();
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position([0.5, PLAYER_NETWORK_OFFSET, 0.5], 100, true);
+    let (mut input, mut context) = walking(0.0);
+    input.sprinting = true;
+    context.input.sprint_down = true;
+    for _ in 0..5 {
+        tick(&mut physics, (input, context), &world).unwrap();
+    }
+    assert!(physics.modes.sprinting());
+    world.missing.set(true);
+    tick(&mut physics, (input, context), &world).unwrap();
+    let stopped = client_world::MovementFlagUpdate {
+        sprinting: Some(false),
+        ..Default::default()
+    };
+    assert_eq!(physics.apply_server_movement_flags(0, stopped), None);
+    context.input.server_sprinting = physics.unrecorded_live_sprinting();
+    assert_eq!(context.input.server_sprinting, Some(false));
+    for _ in 0..2 {
+        let waited = tick(&mut physics, (input, context), &world).unwrap();
+        assert!(waited.processed.sprinting);
+        context.input.server_sprinting = None;
+    }
+    assert!(!physics.modes.sprinting());
+    assert_correction_keeps_posture(&mut physics, 105, &world);
+}
+
 /// A server move's ease and the turn it brings wait for terrain, live and in a replay.
 #[test]
 fn a_server_ease_waits_for_terrain() {
@@ -421,7 +533,8 @@ fn corrections_keep_the_jump_a_wait_interrupted() {
     assert!(physics.sample_at(104).unwrap().processed.jump_arc_active);
 }
 
-/// A correction inside the wait still skips the teleport's travel on the tick after it.
+/// A correction inside the wait still skips the teleport's travel on the tick after it. It holds
+/// the recorded waiting ticks although their chunks are here now, which is provisional.
 #[test]
 fn corrections_replay_the_skipped_travel_after_the_wait() {
     let (mut physics, world) = teleported();
@@ -436,6 +549,70 @@ fn corrections_replay_the_skipped_travel_after_the_wait() {
     correct(&mut physics, position, 107, false, &world);
     assert_eq!(physics.sample_at(109).unwrap().velocity, [0.0; 3]);
     assert_eq!(physics.sample_at(110).unwrap().velocity[1], -0.0784);
+}
+
+/// The first tick with terrain still knows the water around the body, which exempts its controls
+/// from the sneaking slowdown, live and after a correction.
+#[test]
+fn a_wait_in_water_keeps_the_controls_unslowed() {
+    for corrected in [false, true] {
+        let world = Pool::default();
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position([0.5, 8.0 + PLAYER_NETWORK_OFFSET, 0.5], 100, false);
+        let (mut input, context) = walking(0.0);
+        input.sneaking = true;
+        tick(&mut physics, (input, context), &world).unwrap();
+        let swum = tick(&mut physics, (input, context), &world).unwrap();
+        assert_eq!(swum.move_vector, [0.0, 1.0]);
+        world.0.missing.set(true);
+        for _ in 0..3 {
+            tick(&mut physics, (input, context), &world).unwrap();
+        }
+        if corrected {
+            correct(&mut physics, swum.position, swum.tick, false, &world);
+        }
+        assert!(physics.in_water());
+        world.0.missing.set(false);
+        let resumed = tick(&mut physics, (input, context), &world).unwrap();
+        assert_eq!(resumed.move_vector, [0.0, 1.0], "corrected {corrected}");
+    }
+}
+
+/// The receipts of waiting ticks do not retire a released trident's launch, which runs once on
+/// the first tick with terrain.
+#[test]
+fn a_riptide_launch_outlives_the_receipts_of_waiting_ticks() {
+    let world = Ground::default();
+    let origin = [0.5, 8.0 + PLAYER_NETWORK_OFFSET, 0.5];
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position(origin, 100, false);
+    let mut ticker = MovementTicker::default();
+    ticker.reset(7, 100, origin);
+    ticker.set_source(MovementSource::Physics);
+    for (missing, launches) in [
+        (false, false),
+        (true, false),
+        (true, false),
+        (false, true),
+        (false, false),
+    ] {
+        world.missing.set(missing);
+        ticker.settle_riptide_input(&mut physics);
+        let sample = tick(&mut physics, idle(), &world).unwrap();
+        let completed = sample.tick;
+        assert_eq!(sample.processed.spin_started, launches, "tick {completed}");
+        ticker.enqueue_completed_physics(sample).unwrap();
+        let mut receipt = None;
+        flush_player_auth_inputs(&mut ticker, 1, Some(evidence_context()), |identity, _| {
+            receipt = Some(identity);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+        assert!(ticker.acknowledge_physics_send(receipt.unwrap()));
+        if completed == 101 {
+            ticker.request_riptide(&mut physics, 3, [0.0; 2]);
+        }
+    }
 }
 
 /// Before any tick has read its controls there is nothing to hold, so none is sent.

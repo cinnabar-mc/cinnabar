@@ -111,11 +111,12 @@ impl ControllerFrame {
         if let Some(on_ground) = self.server_ground {
             state.on_ground = on_ground;
         }
+        if let Some(sprinting) = self.server_sprinting {
+            modes.restore_controls(sprinting, modes.sneaking());
+        }
         if input.terrain_wait {
-            // The live tick held its controls and its ease, whatever the device asked for.
+            // The live tick held its controls and its ease, and kept the server's posture.
             self.grounded_before_tick = state.on_ground;
-            modes.restore_mode(input.mode);
-            modes.restore_controls(input.sprinting, input.sneaking);
             self.record_entry(state, modes, input);
             return Ok(());
         }
@@ -124,9 +125,6 @@ impl ControllerFrame {
         }
         input.no_clip = self.intent.no_clip;
         let previous_sprinting = input.sprinting;
-        if let Some(sprinting) = self.server_sprinting {
-            modes.restore_controls(sprinting, modes.sneaking());
-        }
         self.grounded_before_tick = state.on_ground;
         self.jump_repeated = !input.immobile
             && !self.jump_edge
@@ -254,6 +252,22 @@ impl ControllerFrame {
         modes.record_controls(*input, self.sneak_down);
         self.record_entry(state, modes, input);
         Ok(())
+    }
+
+    /// Retains what this tick measured around the body. A tick without terrain measured nothing,
+    /// so it keeps the environment `before` it.
+    pub(super) fn finish_environment(
+        &mut self,
+        measured: sim::MovementEnvironment,
+        before: sim::MovementEnvironment,
+        climber: Option<ClimberFlags>,
+    ) {
+        self.environment = if self.input.terrain_wait {
+            before
+        } else {
+            measured
+        };
+        self.climber = ClimberFlags::after_tick(&self.input, &measured, climber);
     }
 
     /// Retains the body, modes and input this tick starts with.
