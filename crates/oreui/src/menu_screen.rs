@@ -186,7 +186,7 @@ impl OreUiScreen {
             hits: editor.hits,
             focus,
             focus_targets: editor.focus_targets,
-            focus_landmarks: editor.focus_landmarks,
+            focus_landmarks: editor.landmarks.regions,
             spots: editor.spots,
         })
     }
@@ -232,10 +232,10 @@ impl Screen for OreUiScreen {
         canvas.title_artwork = title_artwork;
         canvas.slider_tracks = geometry.slider_tracks;
         canvas.focus_targets = geometry.focus_targets;
-        canvas.focus_landmarks = geometry.focus_landmarks;
+        canvas.landmarks.regions = geometry.focus_landmarks;
         canvas.slider_tracks.clear();
         canvas.focus_targets.clear();
-        canvas.focus_landmarks.clear();
+        canvas.landmarks.regions.clear();
         self.transitions.begin_frame(
             view.settings.control_activation,
             view.settings.control_activation_navigation,
@@ -422,7 +422,7 @@ impl Screen for OreUiScreen {
             geometry: MenuGeometry {
                 slider_tracks: canvas.slider_tracks,
                 focus_targets: canvas.focus_targets,
-                focus_landmarks: canvas.focus_landmarks,
+                focus_landmarks: canvas.landmarks.regions,
             },
             scrolls: canvas.scrolls,
             spots: canvas.spots,

@@ -83,7 +83,7 @@ fn render_input_carries_the_physical_safe_area_insets() {
 }
 
 /// Returns each full-window layer's first color after checking its corners and all foreground clips.
-fn window_backdrops(input: &render_model::UiRenderInput) -> Vec<[u8; 4]> {
+pub(super) fn window_backdrops(input: &render_model::UiRenderInput) -> Vec<[u8; 4]> {
     let [width, height] = input.viewport_size;
     let [left, top, right, bottom] = input.safe_area;
     let window = render_model::UiScissor::new(0, 0, width, height);

@@ -208,7 +208,7 @@ impl Effects {
             let alpha = overlay.alpha.retarget(0.0, EXIT_SECONDS, seconds());
             if alpha > 0.0 {
                 let node = UiNode::new(UiNodeId::new(allocate(next, 1)?), None, bounds)
-                    .with_viewport_clip(super::super::window_clip(window)?)
+                    .with_viewport_clip(super::super::clip::window_clip(window)?)
                     .with_visual(UiVisual::Solid {
                         texture_page: overlay.page,
                         color: [0, 0, 0, alpha.round() as u8],
