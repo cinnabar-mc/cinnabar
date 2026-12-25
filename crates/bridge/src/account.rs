@@ -220,7 +220,7 @@ struct HomeBody {
     home: Home,
 }
 
-/// One server's RakNet pong; `online` is false when it did not answer.
+/// One server's status; `online` is false when it did not answer.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 pub struct ServerPing {
     #[serde(default)]
@@ -583,10 +583,10 @@ mod tests {
             encoded,
             serde_json::json!({"jsonrpc":"2.0","id":1,"method":"connect.v1","params":{"kind":"realm","value":"42"}})
         );
-        let raknet = serde_json::to_value(ConnectTarget::RakNet("a:1".into()));
+        let server = serde_json::to_value(ConnectTarget::Server("a:1".into()));
         assert_eq!(
-            raknet.expect("encode"),
-            serde_json::json!({"kind":"raknet","value":"a:1"})
+            server.expect("encode"),
+            serde_json::json!({"kind":"server","value":"a:1"})
         );
         let friend = serde_json::to_value(ConnectTarget::Friend("9".into()));
         assert_eq!(

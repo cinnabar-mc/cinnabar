@@ -71,7 +71,7 @@ func TestLocalWorldReportsReachTheWorlds(t *testing.T) {
 
 func TestLocalWorldParamValidation(t *testing.T) {
 	dir := startWorlds(t, &stubWorlds{})
-	for _, params := range []string{"", `{"state":5}`, `{"state":"idle","bogus":1}`, `{"state":"running","target":{"address":"a","transport":"raknet","port":1}}`} {
+	for _, params := range []string{"", `{"state":5}`, `{"state":"idle","bogus":1}`, `{"state":"running","target":{"address":"a","transport":"nethernet","port":1}}`} {
 		assertRPCError(t, call(t, dir, methodLocalWorld, params), -32602)
 	}
 }

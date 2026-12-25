@@ -20,7 +20,7 @@ func TestNetherNetAsksEachSTUNServerFromOneSocket(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	apis := map[string]*webrtc.API{
 		"addressed server":   remoteServerNetwork(logger, nil, nil).NetherNet.Dialer.API,
-		"HTTP signaling":     httpNetherNetNetwork(logger, nil, nil).NetherNet.Dialer.API,
+		"web relay":          peerFilteredAPI(allowAnyPeer),
 		"JSON-RPC signaling": scopedNetherNetNetwork{logger: logger}.transport().Dialer.API,
 		"friend host":        friendNetwork(nil, logger).ListenConfig.API,
 		"local server":       localNetherNetAPI(),

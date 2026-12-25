@@ -451,8 +451,8 @@ type preparedConnections struct {
 	connectPrepared             func(context.Context, dialerDownstream) (*preparedConnection, error)
 	resolveTarget               func(context.Context) (*resolvedUpstreamTarget, error)
 	httpClient                  *http.Client          // nil keeps the native pack downloader
-	addressNetwork              minecraft.Network     // nil keeps native transfer probing
-	serverTrust                 minecraft.ServerTrust // decides transfer hops to addressed NetherNet servers
+	addressNetwork              minecraft.Network     // joins transfer hops; nil uses remoteServerNetwork
+	serverTrust                 minecraft.ServerTrust // decides transfer hops to addressed servers
 	loopbackAccountWait         time.Duration
 	dialTarget                  func(context.Context, *resolvedUpstreamTarget, minecraft.Dialer) (upstreamSession, error)
 	captureResourcePackStack    func(upstreamSession, func(*resource.Pack) bool) (*selectedResourcePackStack, error)

@@ -138,7 +138,7 @@ Never bundled or committed. `bds/` beside the worlds dir holds `<version>/` buil
 
 The launcher reports the open world to the core with `local_world.v1`: `state` (`idle`, `starting`,
 `running`, `stopping`, `failed`), `world` (`id`, `name`, `game_mode`, `backend`), `target` while running
-(`address`, `transport` = `raknet` | `nethernet` | `nethernet-lan`, `lan_address`, `level_name`) and a path-free
+(`address`, `transport` = `nethernet` | `nethernet-lan`, `lan_address`, `level_name`) and a path-free
 `error` while failed. The menu treats a world as ready only once the core has acknowledged the running server's exact route. A session waits while the world starts, fails while it stops or has failed, and falls
 through to other routes only when idle. A world that begins opening clears any `connect.v1` selection and
 pending transfer. When multiplayer is enabled, the core hosts a running BDS world to Xbox friends
