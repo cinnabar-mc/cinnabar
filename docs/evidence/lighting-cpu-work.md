@@ -58,19 +58,17 @@ Uniform 24-section sky allocates 100,864 bytes per independent result, down from
 153,600. Packed channel allocations are eliminated; the result still owns its
 provenance, section handles and map. Existing scratch-retention checks still pass.
 
-[All aggregates](lighting-cpu-work.csv) include p50, nearest-rank p99, maximum,
-individual-pass medians, allocation bytes, queue work and fingerprints. Tail samples
-remain unqualified: 24-section fresh sky p99 rose from 21.876 to 22.396 ms, and its
-maximum from 21.946 to 23.676 ms. The one-section retained-terrain maximum also rose.
-Their causes are unattributed; no scheduler trace was available. Median savings do
+Tail samples remain unqualified: 24-section fresh sky p99 rose from 21.876 to 22.396 ms,
+and its maximum from 21.946 to 23.676 ms. The one-section retained-terrain maximum also
+rose. Their causes are unattributed; no scheduler trace was available. Median savings do
 not establish a tail-latency or live hitch improvement.
 
 A separate, uncommitted composition with the indexed caches and coalesced queues of
 #349 (`b49bbf4f4`) passed that branch's 45 focused tests and matched all 14 24-section
 fingerprints. A second ABBA comparison measured another 9.0–34.0% median reduction
 relative to #349 alone: top-sky retained 23.224 → 17.180 ms; retained terrain
-20.776 → 15.577 ms. The CSV labels this diagnostic `pr349`. It is complementary work,
-not included in this PR; composing the changed support helper requires preserving
+20.776 → 15.577 ms. It is complementary work, not included in this PR; composing the
+changed support helper requires preserving
 #349's indexed cache reads. One fresh-terrain maximum worsened in this comparison too.
 
 ## Reproduction and limits

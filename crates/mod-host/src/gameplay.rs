@@ -241,8 +241,7 @@ pub(super) fn validate_facts(facts: &GameplayFacts) -> Result<()> {
             && camera.pitch.is_finite())
             && facts
                 .damage_shake
-                .is_none_or(|shake| shake.roll.is_finite() && shake.pitch.is_finite())
-            && facts.relayed_position.as_ref().is_none_or(finite),
+                .is_none_or(|shake| shake.roll.is_finite() && shake.pitch.is_finite()),
         "invalid gameplay facts"
     );
     Ok(())
@@ -342,7 +341,14 @@ impl cinnabar::extension::gameplay::Host for State {
     fn read_movement(
         &mut self,
     ) -> Result<Result<Option<cinnabar::extension::gameplay::MovementSnapshot>, String>> {
-        Ok(read_movement(self)?.map(|value| value.map(Into::into)))
+        self.gameplay_reads += 1;
+        if self.gameplay_reads > MAX_IMPORT_WRITES {
+            bail!("gameplay read budget exhausted");
+        }
+        if !self.grants.movement {
+            return Ok(Err("movement capability denied".into()));
+        }
+        Ok(Ok(self.motion.snapshot.map(Into::into)))
     }
 
     fn cancel_jump(&mut self) -> Result<Result<(), String>> {
@@ -370,33 +376,6 @@ impl cinnabar::extension::gameplay::Host for State {
             ));
         }
         self.motion.pending_jump = true;
-        Ok(Ok(()))
-    }
-
-    /// The feet position the client last relayed to the server, in a connected world.
-    fn read_relayed_position(&mut self) -> Result<Result<Option<GameplayVector3>, String>> {
-        self.packet_delay_writes += 1;
-        if self.packet_delay_writes > MAX_IMPORT_WRITES {
-            bail!("packet delay import budget exhausted");
-        }
-        if !self.grants.packet_delay {
-            return Ok(Err("packet delay capability denied".into()));
-        }
-        Ok(Ok(self.gameplay_facts.relayed_position))
-    }
-
-    fn set_packet_delay(&mut self, delay_ms: u32) -> Result<Result<(), String>> {
-        self.packet_delay_writes += 1;
-        if self.packet_delay_writes > MAX_IMPORT_WRITES {
-            bail!("packet delay import budget exhausted");
-        }
-        if !self.grants.packet_delay {
-            return Ok(Err("packet delay capability denied".into()));
-        }
-        if delay_ms > mod_api::MAX_PACKET_DELAY_MS {
-            return Ok(Err("packet delay exceeds the capability limit".into()));
-        }
-        self.pending_packet_delay = Some(delay_ms);
         Ok(Ok(()))
     }
 
@@ -610,20 +589,6 @@ impl cinnabar::extension::gameplay::Host for State {
         self.pending_camera = Some(next);
         Ok(Ok(()))
     }
-}
-
-/// Reads walking facts with the same authority and allowance for every guest generation.
-pub(super) fn read_movement(
-    state: &mut State,
-) -> Result<Result<Option<GameplayMovementSnapshot>, String>> {
-    state.gameplay_reads += 1;
-    if state.gameplay_reads > MAX_IMPORT_WRITES {
-        bail!("gameplay read budget exhausted");
-    }
-    if !state.grants.movement {
-        return Ok(Err("movement capability denied".into()));
-    }
-    Ok(Ok(state.motion.snapshot))
 }
 
 #[cfg(test)]

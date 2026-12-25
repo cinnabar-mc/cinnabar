@@ -63,3 +63,48 @@ fn prepended_fallbacks_resolve_before_the_chain_and_share_its_glyph_tables() {
         assert!(Arc::ptr_eq(&face.glyphs, &primary.glyphs));
     }
 }
+
+/// A bitmap font holds its space as a full-size transparent cell, and a one-texel dot is ink.
+#[test]
+fn a_face_draws_only_the_characters_with_visible_texels() {
+    let bitmap = |replacement: [u16; 4]| {
+        let mut pixels = vec![[255u8, 255, 255, 0]; 16 * 16];
+        pixels[8 + 15 * 16][3] = 1;
+        let pixels: Vec<u8> = pixels.into_iter().flatten().collect();
+        let page = FontTexturePage {
+            source_path: "font/bitmap.png".into(),
+            source_bytes: 1,
+            source_sha256: [4; 32],
+            pixels_sha256: Sha256::digest(&pixels).into(),
+            width: 16,
+            height: 16,
+            pixels: FontPixels::Rgba8(pixels.into()),
+        };
+        let glyphs = [
+            (' ', [0, 0, 8, 8]),
+            ('.', [8, 15, 9, 16]),
+            ('A', [8, 8, 16, 16]),
+            ('\u{a0}', [0, 8, 8, 16]),
+            (char::REPLACEMENT_CHARACTER, replacement),
+        ]
+        .map(|(codepoint, uv)| GlyphMetrics {
+            codepoint,
+            page: 0,
+            uv,
+            bearing: [0, -8],
+            advance_64: 512,
+        });
+        let bytes = encode_font_catalog([4; 32], &glyphs, &[page]).unwrap();
+        CompiledFontCatalog::decode(&bytes, [4; 32]).unwrap()
+    };
+    let face = bitmap([8, 8, 16, 16]);
+    for face in [face.clone(), face.with_coverage_pages()] {
+        for blank in [' ', '\u{a0}'] {
+            assert!(!face.draws(blank), "{blank:?}");
+        }
+        for inked in ['.', 'A', '\u{2002}'] {
+            assert!(face.draws(inked), "{inked:?}");
+        }
+    }
+    assert!(!bitmap([0, 0, 8, 8]).draws('\u{2002}'));
+}

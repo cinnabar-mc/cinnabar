@@ -228,6 +228,32 @@ mod tests {
         assert!(app.world().resource::<MenuRuntime>().is_visible());
     }
 
+    /// With this file loaded, every click used to go back instead of reaching the menu.
+    #[test]
+    fn a_saved_left_button_menu_cancel_does_not_turn_clicks_into_back() {
+        let mut menu = MenuRuntime::new(true, 2, "Player".into());
+        menu.preferences.settings_options = std::sync::Arc::new(
+            launcher::menu::settings_options::SettingsOptions::decode(
+                br#"{"keys":{"key.menuCancel":257}}"#,
+            )
+            .unwrap(),
+        );
+        menu.show_world();
+        menu.open_pause();
+        menu.activate(MenuAction::PauseSettings);
+        let mut app = harness(menu);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        let menu = app.world().resource::<MenuRuntime>();
+        assert_eq!(menu.screen(), MenuScreen::Settings);
+        assert!(
+            menu.nav.pointer_down,
+            "the menu's own pointer sees the press"
+        );
+    }
+
     #[test]
     fn chat_settings_back_consumes_same_frame_enter_without_reopening_home() {
         use bevy::input::keyboard::{Key, NativeKey};
@@ -276,9 +302,9 @@ mod tests {
     fn releasing_captures_drops_every_finger_and_only_back_drops_the_held_button() {
         for back in [false, true] {
             let mut world = World::new();
-            world.insert_resource(UiPresentationResource(
+            world.insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-            ));
+            )));
             let mut presentation = world.resource_mut::<UiPresentationResource>();
             let mut menu = MenuRuntime::new(true, 2, "Player".into());
             menu.nav.pointer_down = true;
@@ -331,9 +357,9 @@ mod tests {
                 1,
             )))
             .insert_resource(menu)
-            .insert_resource(UiPresentationResource(
+            .insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-            ))
+            )))
             .add_systems(Update, drive_menu_input);
         app.world_mut().spawn((
             Window {

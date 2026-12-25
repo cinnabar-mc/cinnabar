@@ -105,6 +105,8 @@ pub(super) struct PreparedDrop {
     model: u32,
     position: [f32; 3],
     transforms: [[[f32; 4]; 3]; MAX_DROPPED_ITEM_COPIES],
+    /// What 32-bit rounding took from each transform's position.
+    remainders: [[f32; 3]; MAX_DROPPED_ITEM_COPIES],
     visible: bool,
     copies: usize,
 }
@@ -125,6 +127,7 @@ impl DropPreparation<'_> {
                 model,
                 position: self.view.position,
                 transforms: [[[0.0; 4]; 3]; MAX_DROPPED_ITEM_COPIES],
+                remainders: [[0.0; 3]; MAX_DROPPED_ITEM_COPIES],
                 visible: false,
                 copies: 0,
             });
@@ -137,27 +140,34 @@ impl DropPreparation<'_> {
             pose.bob(self.view.age_ticks, self.view.bob_phase, shape) * self.view.bob_multiplier;
         let yaw = pose.yaw(self.view.yaw_radians);
         let mut transforms = [[[0.0; 4]; 3]; MAX_DROPPED_ITEM_COPIES];
+        let mut remainders = [[0.0; 3]; MAX_DROPPED_ITEM_COPIES];
         let count = if shape == DroppedItemShape::Shield {
             1
         } else {
             usize::from(self.view.copy_count).min(MAX_DROPPED_ITEM_COPIES)
         };
-        for (rows, offset) in transforms
+        for ((rows, remainder), offset) in transforms
             .iter_mut()
+            .zip(&mut remainders)
             .zip(&self.view.copy_offsets)
             .take(count)
         {
-            *rows = native_dropped_item_transform(
-                position,
-                yaw,
-                if shape == DroppedItemShape::Shield {
-                    [0.0; 3]
-                } else {
-                    *offset
-                },
-                self.view.render_scale,
-                shape,
-            );
+            let offset = if shape == DroppedItemShape::Shield {
+                [0.0; 3]
+            } else {
+                *offset
+            };
+            let placed = |origin| {
+                let scale = self.view.render_scale;
+                native_dropped_item_transform(origin, yaw, offset, scale, shape)
+            };
+            *rows = placed(position);
+            // The copy's offset turns with the item, so it rounds apart from the position.
+            let turned = placed([0.0; 3]);
+            *remainder = std::array::from_fn(|axis| {
+                let exact = f64::from(position[axis]) + f64::from(turned[axis][3]);
+                (exact - f64::from(rows[axis][3])) as f32 + self.view.position_remainder[axis]
+            });
         }
         let hidden = self.valid_inputs()
             && self
@@ -174,6 +184,7 @@ impl DropPreparation<'_> {
             model,
             position,
             transforms,
+            remainders,
             visible: !hidden,
             copies: count,
         })
@@ -219,6 +230,7 @@ impl PreparedDrop {
             model,
             position,
             transforms,
+            remainders,
             visible,
             copies,
         } = self;
@@ -226,10 +238,13 @@ impl PreparedDrop {
             return;
         }
         let (block_level, sky_level) = light(position);
-        for world_from_item in transforms.into_iter().take(copies) {
+        for (world_from_item, position_remainder) in
+            transforms.into_iter().zip(remainders).take(copies)
+        {
             instances.push(DroppedItemInstance {
                 model,
                 world_from_item,
+                position_remainder,
                 block_level: u32::from(block_level),
                 sky_level: u32::from(sky_level),
                 overlay_rgba8: 0,

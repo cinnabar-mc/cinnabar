@@ -84,6 +84,7 @@ pub fn compile_session_icons(
         block_models,
         misses: block_misses,
         declared: _,
+        thumbnails: mut block_thumbnails,
     } = block_icons;
     let block_rendered = block_icons
         .iter()
@@ -164,9 +165,24 @@ pub fn compile_session_icons(
     // Equipment staging admits block sheets after every icon under the same cap.
     let pin_limit = MAX_SESSION_ICONS.saturating_sub(block_sheets.len());
     vanilla::pin(&mut icons, &mut retained_bytes, &keyed, pin_limit);
-    (!icons.is_empty() || !block_sheets.is_empty() || !misses.is_empty()).then(|| {
+    block_thumbnails.retain(|_, icon| {
+        let fits = icon.rgba8.len() <= MAX_SUBSCRIBER_BYTES.saturating_sub(retained_bytes);
+        retained_bytes += if fits { icon.rgba8.len() } else { 0 };
+        fits
+    });
+    (!icons.is_empty()
+        || !block_sheets.is_empty()
+        || !block_thumbnails.is_empty()
+        || !misses.is_empty())
+    .then(|| {
         Arc::new(SessionIcons {
             icons,
+            block_thumbnails,
+            // Pack icons draw each texel solid or not at all; leather alpha masks its dye instead.
+            cut_out: keyed
+                .into_iter()
+                .filter(|identifier| !assets::facts::pack::leather_item(identifier))
+                .collect(),
             block_material_flags,
             block_models: block_models
                 .into_iter()
@@ -260,6 +276,8 @@ pub struct BlockIcons {
     pub misses: Vec<(Arc<str>, Box<str>)>,
     /// Items that declare an icon of their own, drawn as the block only when it has no image.
     pub declared: HashSet<Arc<str>>,
+    /// See [`SessionIcons::block_thumbnails`].
+    pub thumbnails: BTreeMap<u32, SessionIcon>,
 }
 
 impl BlockIcons {
@@ -406,6 +424,9 @@ pub(super) fn custom_block_icons_with_tint(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod hd_page_tests;
 
 #[cfg(test)]
 mod capture_tests;

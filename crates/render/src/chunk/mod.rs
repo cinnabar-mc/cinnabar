@@ -1,8 +1,7 @@
 use bevy::prelude::IntoScheduleConfigs;
 use bevy::render::render_resource::ShaderType;
 use render_scene::chunk::{
-    biome_record_byte_len, biome_record_is_fallback, chunk_origin, evaluate_model_witness_frame,
-    pending_upload_byte_len,
+    biome_record_byte_len, biome_record_is_fallback, chunk_origin, pending_upload_byte_len,
 };
 use render_scene::visibility_diagnostics::hash_f32_words;
 use std::{
@@ -37,9 +36,9 @@ use bevy::{
     mesh::Mesh,
     prelude::{
         App, BevyError, Camera3d, Changed, Color, Commands, Component, Entity, ExtractSchedule,
-        FromWorld, GlobalTransform, Has, InheritedVisibility, Last, Local, Mat4, Msaa, ParamSet,
-        Plugin, Query, RemovedComponents, Res, ResMut, Resource, Result, Schedule, SubApp,
-        SystemSet, Time, Update, Vec3, Visibility, With, World, default,
+        FromWorld, GlobalTransform, InheritedVisibility, Last, Local, Mat4, Msaa, ParamSet, Plugin,
+        Query, RemovedComponents, Res, ResMut, Resource, Result, Schedule, SubApp, SystemSet, Time,
+        Update, Vec3, Visibility, With, World, default,
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
@@ -99,8 +98,6 @@ pub(crate) mod blocks;
 mod bounds;
 mod constants;
 mod draw;
-#[cfg(feature = "enhanced")]
-pub(crate) mod enhanced;
 mod extract;
 mod gpu;
 mod gpu_cull;
@@ -167,7 +164,7 @@ use gpu::layout::{
 };
 #[cfg(test)]
 use gpu::layout::{ArenaGrowthError, plan_arena_growth};
-#[cfg(any(test, feature = "enhanced"))]
+#[cfg(test)]
 use gpu::types::direct_stream_addresses;
 use gpu::types::{
     ArenaAllocation, ChunkDepthLiquidIndirectBatches, ChunkDrawMode, ChunkIndirectBatch,
@@ -176,15 +173,12 @@ use gpu::types::{
     cube_stream_drawable, cutout_indirect_command, depth_liquid_direct_draw_command,
     depth_liquid_mdi_draw_command, diagnostic_draw_mode, direct_draws_required,
     extracted_camera_identity, gpu_chunk_origin, metadata_base_vertex, model_direct_draw_command,
-    model_mdi_draw_command, model_ref_count_for_witness, opaque_allocation_is_drawable,
-    select_chunk_draw_mode, solid_indirect_commands, stamp_liquid_metadata_index,
-    summarize_model_workload, transparent_liquid_direct_draw_command,
-    transparent_model_direct_draw_command,
+    model_mdi_draw_command, opaque_allocation_is_drawable, select_chunk_draw_mode,
+    solid_indirect_commands, stamp_liquid_metadata_index, summarize_model_workload,
+    transparent_liquid_direct_draw_command, transparent_model_direct_draw_command,
 };
 #[cfg(test)]
 use gpu::types::{StreamAddresses, cube_lighting_record_address, mdi_stream_addresses};
-#[cfg(feature = "enhanced")]
-use gpu::types::{cube_stream_addresses_valid, shared_stream_ranges_disjoint};
 #[cfg(test)]
 use gpu::upload::model_validation::validate_partitioned_model_streams;
 #[cfg(test)]
@@ -238,9 +232,7 @@ use render_scene::chunk::biome_tints::ChunkBiomeTints;
 #[cfg(feature = "publication-test-support")]
 pub use visibility::benchmark::ChunkVisibilityBenchmark;
 
-use render_scene::chunk::model_witness::ModelWitnessRequest;
 use render_scene::chunk::textures::{ChunkAnimationClock, ChunkTextureAssets, TexturePageBinding};
-use render_scene::chunk::transparent_witness::TransparentWitnessRequest;
 use transparent::face_metric::{FaceOrderClass, TransparentFaceMetric};
 use transparent::model::{
     TransparentModelAddressIdentity, TransparentModelAllocationIdentity,
@@ -266,7 +258,7 @@ use transparent::retirement::{
     arm_transparent_retirements, record_encoded_transparent_generation,
     record_gpu_completed_transparent_generation, transparent_allocation_is_exact,
     transparent_resident_allocation_contains, transparent_snapshot_references_allocation,
-    transparent_snapshot_references_resident_allocation, transparent_view_missing_witness_keys,
+    transparent_snapshot_references_resident_allocation,
 };
 pub use transparent::sort::{
     DEFAULT_TRANSPARENT_UPLOAD_REFS_PER_FRAME, MAX_TRANSPARENT_DRAW_REFS, MAX_TRANSPARENT_VIEWS,
@@ -281,7 +273,7 @@ use transparent::sort::{
     build_transparent_group, changed_ref_spans, ensure_transparent_ref_capacity,
     plan_transparent_slot, prepare_transparent_sorts, transparent_draw_range_args,
     transparent_indirect_args, transparent_ref_buffer, transparent_ref_offset,
-    transparent_snapshot_addresses_are_resident, view_displaces_water,
+    transparent_snapshot_addresses_are_resident,
 };
 #[cfg(test)]
 use transparent::sort::{

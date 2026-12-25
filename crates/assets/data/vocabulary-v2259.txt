@@ -23,6 +23,7 @@ candles
 cauldron_liquid
 chemistry_table_type
 chisel_type
+cinnabar:reserved
 cluster_count
 color
 color_bit

@@ -302,7 +302,6 @@ fn ordinary_views_do_not_warm_shader_pack_label_variants() {
     let view = WarmView {
         msaa: Msaa::Off,
         hdr: true,
-        enhanced: false,
         shader_pack: false,
         output: None,
     };

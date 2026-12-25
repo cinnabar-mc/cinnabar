@@ -19,7 +19,7 @@ use world::{
     DecodedLevelChunk, DimensionLightProfile, DimensionSlots, EmptyLight, LightBlockAccess,
     LightBlockSample, LightBounds, LightChannel, LightProperties, LightSolverScratch,
     PreparedSubChunkMutation, RawBiomeIds, RawBlockIds, SolverLimits, SubChunk, SubChunkKey,
-    solve_light, solve_light_with_scratch,
+    solve_light_full_with_scratch,
 };
 
 const IDS: RawBlockIds = RawBlockIds { air: 0 };
@@ -347,14 +347,26 @@ fn light_benches(c: &mut Criterion) {
         ),
     ] {
         let fixture = LightFixture { bounds, source };
-        let output = solve_light(&fixture, &EmptyLight, bounds, 73, profile, limits)
-            .expect("valid light solve fixture");
+        let solve = |fixture: &LightFixture, scratch: &mut LightSolverScratch| {
+            solve_light_full_with_scratch(
+                fixture,
+                &EmptyLight,
+                bounds,
+                73,
+                profile,
+                limits,
+                scratch,
+            )
+            .expect("valid light solve fixture")
+        };
+        let output = solve(&fixture, &mut LightSolverScratch::default());
         assert_eq!(output.sub_chunks().len(), 1);
         assert_eq!(
             output.sub_chunks()[&SubChunkKey::new(0, 0, 0, 0)].generation(),
             73
         );
-        assert!(output.stats().increase_dequeued > 0);
+        // Direct sky fills its columns without the queue; only the source spreads.
+        assert_eq!(output.stats().increase_dequeued > 0, source.is_some());
         for x in 0_i32..16 {
             for y in 0_i32..16 {
                 for z in 0_i32..16 {
@@ -378,10 +390,10 @@ fn light_benches(c: &mut Criterion) {
                 // Fresh solves from EmptyLight include solver allocation, packing and
                 // destruction of the owned output, not fixture setup or validation.
                 b.iter(|| {
-                    drop(black_box(
-                        solve_light(black_box(fixture), &EmptyLight, bounds, 73, profile, limits)
-                            .expect("light solve"),
-                    ));
+                    drop(black_box(solve(
+                        black_box(fixture),
+                        &mut LightSolverScratch::default(),
+                    )));
                 });
             },
         );
@@ -390,32 +402,10 @@ fn light_benches(c: &mut Criterion) {
             &fixture,
             |b, fixture| {
                 let mut scratch = LightSolverScratch::default();
-                drop(
-                    solve_light_with_scratch(
-                        fixture,
-                        &EmptyLight,
-                        bounds,
-                        73,
-                        profile,
-                        limits,
-                        &mut scratch,
-                    )
-                    .expect("warm light solve"),
-                );
+                drop(solve(fixture, &mut scratch));
                 // Each solve still samples new input and packs an independently owned output.
                 b.iter(|| {
-                    drop(black_box(
-                        solve_light_with_scratch(
-                            black_box(fixture),
-                            &EmptyLight,
-                            bounds,
-                            73,
-                            profile,
-                            limits,
-                            &mut scratch,
-                        )
-                        .expect("light solve"),
-                    ));
+                    drop(black_box(solve(black_box(fixture), &mut scratch)));
                 });
             },
         );

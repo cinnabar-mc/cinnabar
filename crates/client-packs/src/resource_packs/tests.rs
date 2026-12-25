@@ -192,6 +192,69 @@ fn ui_glint_uses_the_winning_raster_and_restores_the_lower_pack_on_removal() {
     assert!(malformed.is_none());
 }
 
+/// Only a pack image without one visible pixel blanks an effect's icon, judged on the file the
+/// HUD draws: a `.png` before a `.tga`, at any size it accepts, and never a texture set.
+#[test]
+fn transparent_effect_icons_are_blank() {
+    let encode = |width, alpha, format| {
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        let mut image = image::RgbaImage::from_pixel(width, 18, image::Rgba([9, 9, 9, 0]));
+        image.put_pixel(17, 17, image::Rgba([9, 9, 9, alpha]));
+        image.write_to(&mut encoded, format).unwrap();
+        encoded.into_inner()
+    };
+    let [clear, faint] = [0, 1].map(|alpha| encode(18, alpha, image::ImageFormat::Png));
+    let [clear_tga, faint_tga] = [0, 1].map(|alpha| encode(18, alpha, image::ImageFormat::Tga));
+    let wide = encode(2048, 0, image::ImageFormat::Png);
+    let blank = |files: &[(&str, &[u8])]| {
+        let pack = super::collect_server_ui(&files_pack(files)).unwrap();
+        pack.blank_effect_icons.iter().copied().collect::<Vec<_>>()
+    };
+    let png = "textures/ui/night_vision_effect.png";
+    let tga = "textures/ui/night_vision_effect.tga";
+    let set = "textures/ui/night_vision_effect.texture_set.json";
+    let clear_set = br#"{"format_version":"1.16.100","minecraft:texture_set":{"color":[0,0,0,0]}}"#;
+    assert_eq!(
+        blank(&[(png, &clear), ("textures/ui/speed_effect.png", &faint)]),
+        [16]
+    );
+    assert_eq!(blank(&[(tga, &clear_tga)]), [16]);
+    assert_eq!(blank(&[(png, &wide)]), [16]);
+    assert_eq!(blank(&[(png, &clear), (tga, &faint_tga)]), [16]);
+    assert!(blank(&[(png, &faint), (tga, &clear_tga)]).is_empty());
+    assert!(blank(&[(tga, &faint_tga), (set, clear_set)]).is_empty());
+    assert!(blank(&[(png, b"invalid image"), (tga, &clear_tga)]).is_empty());
+    assert!(blank(&[("textures/ui/other.png", &clear)]).is_empty());
+    for unindexed in [
+        "textures/ui/night_vision_effect.PNG",
+        "textures/ui/Night_Vision_Effect.png",
+    ] {
+        assert!(blank(&[(unindexed, &clear)]).is_empty(), "{unindexed}");
+    }
+    // The HUD may pass over a large file for a lower pack's, so the effect is never called blank.
+    // No read returns a file over the largest limit at all.
+    let limits = [
+        resource_pack::MAX_PACK_TEXTURE_BYTES,
+        resource_pack::MAX_FILE_BYTES,
+    ];
+    for (upper, lower, limit) in [
+        (&faint, &clear, limits[0]),
+        (&clear, &faint, limits[0]),
+        (&clear, &clear, limits[1]),
+    ] {
+        let mut large = upper.clone();
+        large.resize(limit as usize + 1, 0);
+        let stack =
+            resource_pack::validate_handoff(protocol::ResourcePackHandoff::from_archives(vec![
+                archive(2, &[(png, &large)]),
+                archive(1, &[(png, lower)]),
+            ]));
+        let view = resource_pack::LayeredPackView::new(stack);
+        let pack = super::collect_server_ui(&view).unwrap();
+        assert!(pack.blank_effect_icons.is_empty());
+    }
+}
+
 #[test]
 fn ui_index_loads_custom_paths_and_extensions() {
     let path = "custom/inventory.uidx";
@@ -300,40 +363,6 @@ fn ui_index_in_higher_pack_selects_lower_at_prefixed_document() {
     let view = resource_pack::LayeredPackView::tracked(stack);
     let pack = super::collect_server_ui(&view).unwrap();
     assert!(pack.ui_layers[0].iter().any(|(name, _)| name == path));
-}
-
-#[test]
-fn root_splashes_load_without_ui_definitions_and_track_removal() {
-    use assets::SPLASH_RESOURCE_PATH;
-    use ui_screens::menu_renderers::splashes::select_splash;
-    let lower = archive(1, &[(SPLASH_RESOURCE_PATH, br#"{"splashes":["lower"]}"#)]);
-    let upper = archive(
-        2,
-        &[(
-            SPLASH_RESOURCE_PATH,
-            br#"{"canMerge":true,"splashes":["upper"]}"#,
-        )],
-    );
-    let stack =
-        resource_pack::validate_handoff(protocol::ResourcePackHandoff::from_archives(vec![
-            upper, lower,
-        ]));
-    let view = resource_pack::LayeredPackView::tracked(stack);
-    let pack = super::collect_server_ui(&view).unwrap();
-    assert_eq!(select_splash(pack.splashes.iter(), 0), Some("lower"));
-    assert_eq!(select_splash(pack.splashes.iter(), 1), Some("upper"));
-    assert!(!pack.is_empty());
-    let dependencies = [(
-        pack_runtime::reload_diff::Subscriber::Ui,
-        view.dependencies().unwrap().snapshot(),
-    )]
-    .into();
-    let removed = resource_pack::validate_handoff(protocol::ResourcePackHandoff::default());
-    let admission = resource_pack::PackAdmission::Validated(view.shared_stack());
-    assert!(
-        pack_runtime::reload_diff::Changes::between(&removed, Some((&admission, &dependencies))).ui
-    );
-    assert!(super::collect_server_ui(&resource_pack::LayeredPackView::new(removed)).is_none());
 }
 
 #[test]

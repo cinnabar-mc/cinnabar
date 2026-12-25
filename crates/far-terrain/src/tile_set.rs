@@ -27,11 +27,47 @@ struct Tile {
     last_build: Option<Instant>,
 }
 
-struct Built {
+/// A finished tile mesh on its way back to its [`FarTiles`].
+pub struct BuiltTile {
     key: TileKey,
     token: u64,
     mesh: TileMesh,
 }
+
+/// One tile mesh to build, handed to the executor its [`FarTiles`] was made with.
+pub struct TileBuild {
+    key: TileKey,
+    token: u64,
+    columns: Vec<(ColumnPos, EncodedSummary)>,
+    palette: SurfacePalette,
+    form: TerrainForm,
+    results: Sender<BuiltTile>,
+}
+
+impl TileBuild {
+    /// Builds the mesh, returning it with the channel to send it on.
+    #[must_use]
+    pub fn run(self) -> (Sender<BuiltTile>, BuiltTile) {
+        let mut resolver = SurfaceResolver::new(&self.palette).with_form(self.form);
+        let surfaces: Vec<(ColumnPos, SurfaceColumn)> = self
+            .columns
+            .into_iter()
+            .filter_map(|(pos, encoded)| {
+                let summary = ColumnSummary::decode(&encoded.bytes).ok()?;
+                (summary.content_hash() == encoded.hash).then(|| (pos, resolver.column(&summary)))
+            })
+            .collect();
+        let built = BuiltTile {
+            key: self.key,
+            token: self.token,
+            mesh: mesh_tile(&TileGrid::build(self.key, &surfaces)),
+        };
+        (self.results, built)
+    }
+}
+
+/// Runs a tile build later or on another thread, then sends its result.
+type Executor = Box<dyn Fn(TileBuild) + Send + Sync>;
 
 /// A tile snapshot gathered across updates, including the columns just outside its edges.
 struct Gathering {
@@ -84,16 +120,21 @@ pub struct FarTiles {
     retired: Vec<Arc<TileMesh>>,
     next_token: u64,
     in_flight: usize,
-    tx: Sender<Built>,
-    rx: Receiver<Built>,
+    max_builds: usize,
+    executor: Executor,
+    tx: Sender<BuiltTile>,
+    rx: Receiver<BuiltTile>,
     revision: u64,
     /// Reused each update so an idle frame allocates nothing.
     due: Vec<TileKey>,
     gathering: Option<Gathering>,
 }
 
-impl Default for FarTiles {
-    fn default() -> Self {
+impl FarTiles {
+    /// No tiles yet; `executor` runs their builds, at most `max_builds` of them and never more
+    /// than [`MAX_TILE_BUILDS`] at once.
+    #[must_use]
+    pub fn new(max_builds: usize, executor: impl Fn(TileBuild) + Send + Sync + 'static) -> Self {
         let (tx, rx) = unbounded();
         Self {
             view: None,
@@ -106,6 +147,8 @@ impl Default for FarTiles {
             retired: Vec::new(),
             next_token: 0,
             in_flight: 0,
+            max_builds: max_builds.clamp(1, MAX_TILE_BUILDS),
+            executor: Box::new(executor),
             tx,
             rx,
             revision: 0,
@@ -113,9 +156,7 @@ impl Default for FarTiles {
             gathering: None,
         }
     }
-}
 
-impl FarTiles {
     /// Reads later builds' columns as terrain of `form`; set it while no tile is selected, as
     /// on entering a dimension.
     pub fn set_form(&mut self, form: TerrainForm) {
@@ -288,28 +329,32 @@ impl FarTiles {
         if !self.gather(store, &mut budget) {
             return self.revision != before;
         }
-        let mut due = std::mem::take(&mut self.due);
-        due.extend(
-            self.selected
-                .iter()
-                .filter(|(_, tile)| {
-                    tile.building.is_none()
-                        && (tile.mesh.is_none()
-                            || tile.dirty
-                                && tile.last_build.is_none_or(|last| {
-                                    now.saturating_duration_since(last) >= TILE_REBUILD_INTERVAL
-                                }))
-                })
-                .map(|(key, _)| *key)
-                .take(MAX_TILE_BUILDS.saturating_sub(self.in_flight)),
-        );
-        for key in due.drain(..) {
-            self.start_gather(key, now);
-            if !self.gather(store, &mut budget) {
-                break;
+        if self.in_flight < self.max_builds {
+            let mut due = std::mem::take(&mut self.due);
+            due.extend(
+                self.selected
+                    .iter()
+                    .filter(|(_, tile)| {
+                        tile.building.is_none()
+                            && (tile.mesh.is_none()
+                                || tile.dirty
+                                    && tile.last_build.is_none_or(|last| {
+                                        now.saturating_duration_since(last) >= TILE_REBUILD_INTERVAL
+                                    }))
+                    })
+                    .map(|(key, _)| *key),
+            );
+            for key in due.drain(..) {
+                if self.in_flight >= self.max_builds {
+                    break;
+                }
+                self.start_gather(key, now);
+                if !self.gather(store, &mut budget) {
+                    break;
+                }
             }
+            self.due = due;
         }
-        self.due = due;
         // Builds of empty tiles finish here, and may be the last a retired tile waited for.
         if self.revision != before {
             self.retire_covered();
@@ -426,36 +471,27 @@ impl FarTiles {
             ..
         } = self.gathering.take().expect("gathering exists");
         if columns.is_empty() {
-            self.accept_mesh(Built {
+            self.accept_mesh(BuiltTile {
                 key,
                 token,
                 mesh: TileMesh::empty(key),
             });
-            self.retire_covered();
             return true;
         }
         self.in_flight += 1;
-        let tx = self.tx.clone();
-        let palette = self.palette.clone();
-        let form = self.form;
-        rayon::spawn(move || {
-            let mut resolver = SurfaceResolver::new(&palette).with_form(form);
-            let surfaces: Vec<(ColumnPos, SurfaceColumn)> = columns
-                .into_iter()
-                .filter_map(|(pos, encoded)| {
-                    let summary = ColumnSummary::decode(&encoded.bytes).ok()?;
-                    (summary.content_hash() == encoded.hash)
-                        .then(|| (pos, resolver.column(&summary)))
-                })
-                .collect();
-            let mesh = mesh_tile(&TileGrid::build(key, &surfaces));
-            let _ = tx.send(Built { key, token, mesh });
+        (self.executor)(TileBuild {
+            key,
+            token,
+            columns,
+            palette: self.palette.clone(),
+            form: self.form,
+            results: self.tx.clone(),
         });
         true
     }
 
     /// Installs a current build while retaining any visible coverage its evidence would lose.
-    fn accept_mesh(&mut self, built: Built) {
+    fn accept_mesh(&mut self, built: BuiltTile) {
         let Some(tile) = self.selected.get_mut(&built.key) else {
             return;
         };

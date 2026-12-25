@@ -241,7 +241,6 @@ impl UiPresentationRuntime {
         let pack = self.gui_models.pack_equipment.source.clone();
         let base = self.preview.equipment_catalog.clone();
         let show_custom_item_models = self.preview.player_preview_gear.show_custom_item_models;
-        self.gui_models.wearing_elytra = false;
         let selected: [_; 4] = std::array::from_fn(|slot| {
             let (identifier, _, enchanted, _) = armor[slot]?;
             let mut budget = actor_animation::MAX_MOLANG_OPS_PER_ACTOR_TICK;
@@ -275,6 +274,7 @@ impl UiPresentationRuntime {
                 Some(*texture)
             }),
         );
+        let mut elytra = None;
         let armor = std::array::from_fn(|slot| {
             let selection = selected[slot].as_ref()?;
             // A supplied image that could not fit the GUI atlas retains base artwork.
@@ -293,9 +293,9 @@ impl UiPresentationRuntime {
                 let (binding, preview, path) = resolved[slot].as_ref()?;
                 (*binding, preview.clone(), *path)
             };
-            if slot == assets::ArmorSlot::Chestplate as usize {
-                self.gui_models.wearing_elytra =
-                    binding.category == assets::EquipmentCategory::Elytra;
+            if let Some(worn) = equipment::PreviewElytra::worn(slot, binding, selection) {
+                elytra = Some(worn);
+                return None;
             }
             let (identifier, _, _, trim) = armor[slot]?;
             Some(
@@ -340,6 +340,7 @@ impl UiPresentationRuntime {
         });
         self.preview.player_preview_gear = PreviewEquipment {
             armor,
+            elytra,
             armor_glint: [false; 4],
             held,
             hands: hands.map(|hand| hand.map(|(hand, _)| hand)),

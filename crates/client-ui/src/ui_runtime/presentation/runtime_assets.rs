@@ -136,6 +136,7 @@ impl UiPresentationRuntime {
 
     /// Installs the latest requested art set's complete atlas.
     #[cfg(any(test, feature = "test-support"))]
+    #[track_caller]
     pub fn finish_menu_artwork(&mut self) {
         self.menu.menu_artwork_loader.wait();
         self.rebuild_dynamic_textures();

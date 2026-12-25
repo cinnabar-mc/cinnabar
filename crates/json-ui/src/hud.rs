@@ -294,6 +294,14 @@ impl HudBindings {
         data.set_global("#hud_propagate_alpha", Scalar::Bool(true));
         std::sync::Arc::clone(&self.data)
     }
+
+    /// Binds over what the HUD's own controls wrote into their bags, such as a toggle's state.
+    pub fn set_components(&mut self, components: &crate::Components) -> std::sync::Arc<DataSource> {
+        if !self.data.components.same_bindings(components) {
+            std::sync::Arc::make_mut(&mut self.data).set_components(components.clone());
+        }
+        std::sync::Arc::clone(&self.data)
+    }
 }
 
 /// Names owned by a component, derived from the bindings it actually writes.

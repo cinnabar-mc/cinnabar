@@ -93,6 +93,7 @@ fn submission(
             [0.0, 1.0, 0.0, 64.0],
             [0.0, 0.0, 1.0, layer as f32],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: u32::from(layer),
         route: ActorRigRoute::Compiled,
         tint: 0,
@@ -289,6 +290,7 @@ fn reference(
         let instance_index = instances.len() as u32;
         instances.push(ActorGpuInstance {
             world_from_actor: submission.world_from_actor,
+            position_remainder: submission.position_remainder,
             previous_bone_base,
             current_bone_base,
             geometry_id: geometry_index,
@@ -520,4 +522,46 @@ fn intern_raster(
             rasters.len() as u32 - 1
         }
     }
+}
+
+/// A solid layer draws before the alpha-tested ones listed ahead of it; blended layers keep
+/// their place after them.
+#[test]
+fn untested_layers_draw_before_alpha_tested_ones() {
+    let material = |alpha_test, blend| {
+        let mut raster = assets::entity::material::UNAUTHORED_RENDER_STATE;
+        raster.blend = blend;
+        ActorMaterial {
+            state: Some(assets::EntityRenderMaterialState {
+                alpha_test,
+                ..Default::default()
+            }),
+            render_state: Some(raster),
+            ..Default::default()
+        }
+    };
+    let layers = [
+        material(true, None),
+        material(false, Some(render_api::render_state::BlendState::ALPHA)),
+        material(false, None),
+        ActorMaterial::default(),
+    ];
+    let mut builder = ActorRigFrameBuilder::new(geometries()).unwrap();
+    let frame = builder.build(
+        1.0,
+        None,
+        layers.into_iter().enumerate().map(|(layer, material)| {
+            let bones = pose(7, 4);
+            ActorRigSubmission {
+                material,
+                ..submission(1, layer as u8, 3, [bones.clone(), bones])
+            }
+        }),
+    );
+    let drawn: Vec<_> = frame
+        .manifest
+        .iter()
+        .map(|entry| entry.identity.layer)
+        .collect();
+    assert_eq!(drawn, [2, 0, 1, 3]);
 }

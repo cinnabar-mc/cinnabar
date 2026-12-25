@@ -1,6 +1,10 @@
 //! Publishes screen ownership and menu-configured controls to gameplay.
 use bevy::prelude::{ButtonInput, Gamepad, KeyCode, MouseButton, Query, Res, ResMut};
 use client_state::{GameplayScreenControls, PlayerRuntime, ScreenFocus};
+use client_ui::ui_runtime::{
+    presentation::forms::scene_policy::MenuScene,
+    scene_stack::{Scene, SceneHost},
+};
 use semantic_input::InputMode;
 
 use super::{MenuRuntime, settings_options::control_bindings};
@@ -15,6 +19,7 @@ pub fn publish_screen_focus(
     presentation: Option<Res<UiPresentationResource>>,
     mut focus: ResMut<ScreenFocus>,
 ) {
+    let menu_scene = menu.as_deref().map(|menu| menu as &dyn MenuScene);
     *focus = ScreenFocus {
         menu_visible: menu.as_deref().is_some_and(MenuRuntime::is_visible),
         ui_focused: ui.as_deref().is_some_and(|ui| ui.ui_focused(&player)),
@@ -22,15 +27,12 @@ pub fn publish_screen_focus(
             &player,
             ui.as_deref().map(|ui| &ui.0),
             menu.as_deref(),
-            presentation.as_deref().map(|presentation| &presentation.0),
+            presentation.as_deref().map(|presentation| &*presentation.0),
         ),
-        steals_mouse: ui.as_deref().map(|ui| {
-            ui.steals_mouse(
-                &player,
-                menu.as_deref().map(|menu| {
-                    menu as &dyn client_ui::ui_runtime::presentation::forms::scene_policy::MenuScene
-                }),
-            )
+        steals_mouse: ui.as_deref().map(|ui| ui.steals_mouse(&player, menu_scene)),
+        draws_cursor: ui.as_deref().is_some_and(|ui| {
+            ui.screen_state().controller.position().is_some()
+                && ui.input_scene(&player, SceneHost::of(menu_scene, ui)) == Scene::Container
         }),
     };
 }

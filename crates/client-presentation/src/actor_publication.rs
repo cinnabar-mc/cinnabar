@@ -165,6 +165,7 @@ pub const HAND_FOV_DEGREES: f32 = 70.0;
 #[derive(SystemParam)]
 pub struct ActorFramePublication<'w, 's> {
     time: Res<'w, Time<Real>>,
+    world_clock: Option<Res<'w, crate::environment::WorldClock>>,
     actor_style: Option<Res<'w, ActorPresentationStyle>>,
     state: ResMut<'w, ActorFrameState>,
     /// Paces remote pose samples; counts rendered frames, not time.
@@ -352,7 +353,7 @@ pub fn prepare_actor_render_frame(
         bodies::apply_local_coverage_pose(&mut bodies, stream, &mut state.coverage_poses);
     }
     let visibility = params.presentation.local_visibility.snapshot().copied();
-    let (local_visible, local) = bodies::place_local(
+    let (local_visible, mut local) = bodies::place_local(
         &mut bodies,
         stream,
         visibility,
@@ -361,6 +362,9 @@ pub fn prepare_actor_render_frame(
         params.equipment.as_deref_mut(),
         &mut new_geometries,
     );
+    if let (Some(local), Some(visibility)) = (&mut local, visibility) {
+        local.submission.position_remainder = view.feet_remainder(visibility.feet()).to_array();
+    }
     let local_flame_feet = flames::LocalFlameFeet::capture(local.as_ref(), visibility);
     let camera_position = cull_view.map(|view| view.camera_position.to_array());
     // Remote bodies passed frame-model admission before bounded skin registration.
@@ -389,7 +393,7 @@ pub fn prepare_actor_render_frame(
     if let Some(stream) = stream {
         crate::presentation::actors::light_bodies(&mut batch, stream);
     }
-    let selected_count = bodies
+    bodies
         .occlusion
         .record_selection(&batch, bodies.local_runtime_id);
     drop(placement);
@@ -534,13 +538,6 @@ pub fn prepare_actor_render_frame(
     params.prepared.0 = Some(commit::PendingActorPublication::new(
         batch,
         step.partial_tick,
-        visibility,
-        local_visible,
-        (
-            stream.map(|stream| stream.authority().actor_session_id()),
-            bodies.local_runtime_id,
-        ),
-        selected_count,
         bodies.unrigged_actors,
     ));
     if let Some(pending) = params.prepared.0.as_mut() {
@@ -603,6 +600,19 @@ pub fn prepare_actor_render_frame(
         ),
     );
     let hand_source = hand_source.filter(|_| !input.hide_hand);
+    let model_fov = hand_source
+        .as_ref()
+        .zip(hand_camera_fov)
+        .zip(params.prepared.0.as_mut())
+        .and_then(|((source, fov), pending)| {
+            let glint = params.glint_settings.as_deref();
+            source
+                .append_models(&mut pending.batch, hand_light, (step.partial_tick, glint))
+                .then_some(fov)
+        });
+    if params.hand_scene.model_layers() != model_fov {
+        params.hand_scene.set_model_layers(model_fov);
+    }
     let retained_source = hand_keyed.as_ref().is_some_and(|keyed| keyed.retained);
     publish_hand_rig(
         &mut params.hand_builder.0,

@@ -36,6 +36,8 @@ pub struct DroppedItemView {
     /// Native interpolated ItemActor origin (not collision feet), including pickup
     /// flight, before renderer bob/lift.
     pub position: [f32; 3],
+    /// What 32-bit rounding took from `position`, for drawing only.
+    pub position_remainder: [f32; 3],
     pub age_ticks: f32,
     pub bob_phase: f32,
     /// Bob/lift contribution remaining while the item flies to its collector.
@@ -102,6 +104,7 @@ impl ActorStore {
         // The copied actor starts at its current origin, independently of frame interpolation.
         view.position = item.position;
         view.position[1] += ITEM_ACTOR_NETWORK_OFFSET;
+        view.position_remainder = [0.0; 3];
         let Some(collector) = self.actors.get(&collector_runtime_id) else {
             return;
         };
@@ -198,6 +201,7 @@ impl ActorStore {
             runtime_id: actor.runtime_id,
             spawn_revision: actor.spawn_revision,
             position,
+            position_remainder: actor.interpolated_position_remainder(alpha),
             age_ticks: ticks,
             bob_phase: phase((
                 self.session_id,

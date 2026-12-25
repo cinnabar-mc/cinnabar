@@ -2,11 +2,19 @@ use std::time::Instant;
 
 use far_terrain::{
     ColumnPos, ColumnSummary, FarTiles, MaterialId, NearMask, SummaryStore, TileKey, TileView,
-    select_tiles,
+    config::MAX_TILE_BUILDS, select_tiles,
 };
 
 fn flat(height: i16) -> ColumnSummary {
     ColumnSummary::flat(height, MaterialId::UNKNOWN)
+}
+
+/// Tiles built as they are dispatched, for the next update to collect.
+fn inline_tiles() -> FarTiles {
+    FarTiles::new(MAX_TILE_BUILDS, |build| {
+        let (results, tile) = build.run();
+        let _ = results.send(tile);
+    })
 }
 
 fn view() -> TileView {
@@ -160,16 +168,16 @@ fn tiles_between_the_skipped_disc_and_the_near_edge_are_finest() {
     }
 }
 
-/// Built tiles appear once their worker finishes, and a column change rebuilds its tile.
+/// Built tiles appear once their build finishes, and a column change rebuilds its tile.
 #[test]
-fn tiles_build_on_workers_and_rebuild_on_change() {
+fn tiles_build_and_rebuild_on_change() {
     let mut store = SummaryStore::new(usize::MAX);
     for x in -40..40 {
         for z in -40..40 {
             store.admit(ColumnPos::new(x, z), &flat(64));
         }
     }
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(view());
     let now = Instant::now();
     test_time::eventually("far tiles build", || {
@@ -239,7 +247,7 @@ fn replaced_coarse_tiles_stay_until_covered_or_near() {
             .map(|mesh| mesh.key.level)
             .collect()
     };
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(coarse);
     let now = Instant::now();
     test_time::eventually("coarse tiles build", || {
@@ -281,7 +289,7 @@ fn retired_tiles_never_overlap() {
         skip_blocks: 32.0,
         far_blocks: 1200.0,
     };
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(wide);
     let now = Instant::now();
     test_time::eventually("tiles build", || {
@@ -319,7 +327,7 @@ fn tiles_report_ready_columns() {
             store.admit(ColumnPos::new(x, z), &flat(64));
         }
     }
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(view());
     let column = ColumnPos::new(20, 0);
     assert!(!tiles.ready(column));
@@ -367,7 +375,7 @@ fn hidden_replacements_are_not_ready() {
             .iter()
             .any(|mesh| mesh.key.level == 2 && contains(mesh.key, SPLIT_FAR.0, SPLIT_FAR.1))
     };
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(coarse);
     let now = Instant::now();
     test_time::eventually("the coarse tile builds", || {
@@ -395,7 +403,7 @@ fn changes_in_the_outer_ring_rebuild_the_neighbour() {
             store.admit(ColumnPos::new(x, z), &flat(64));
         }
     }
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(TileView {
         centre: [8.0, 8.0],
         near_blocks: 160.0,
@@ -425,7 +433,7 @@ fn warm_joins_draw_nothing_far_inside_the_near_radius() {
         }
     }
     let (centre, near_radius, horizon) = ([0, 0], 8, 32);
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     let mut drawn = Vec::new();
     let now = Instant::now();
     let mut far_tiles_seen = false;
@@ -440,7 +448,7 @@ fn warm_joins_draw_nothing_far_inside_the_near_radius() {
         }
         let mask = NearMask::around(centre, horizon, near_radius, drawn.iter().copied());
         tiles.set_view(TileView::around(centre, &mask, near_radius, horizon));
-        // Builds finish on workers; wait until this view's far terrain is drawn.
+        // Builds take several updates; wait until this view's far terrain is drawn.
         test_time::eventually("this frame's far tiles build", || {
             tiles.update(&mut store, now);
             tiles.ready(ColumnPos::new(20, 0))

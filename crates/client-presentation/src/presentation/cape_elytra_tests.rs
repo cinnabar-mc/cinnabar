@@ -47,6 +47,7 @@ fn batch() -> ActorPresentationBatch {
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: ActorRigRoute::Compiled,
         tint: 0,
@@ -88,6 +89,7 @@ fn batch() -> ActorPresentationBatch {
 fn profile(has_cape: bool) -> PlayerProfile {
     PlayerProfile {
         unique_id: 2,
+        listed_unique_id: 2,
         username: "cape-test".into(),
         verified: true,
         xuid: "".into(),

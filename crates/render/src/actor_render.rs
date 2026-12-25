@@ -3,15 +3,13 @@ use bevy::prelude::IntoScheduleConfigs;
 use bevy::render::GpuResourceAppExt;
 use bevy::render::render_phase::AddRenderCommand;
 use bevy::render::render_resource::ShaderType;
-use render_scene::actor::{
-    ActorDrawWitness, ActorPrepareWitness, ActorQueueWitness, ActorSubmitWitness,
-};
 
 use std::mem::size_of;
 mod artwork;
 pub(crate) mod bindings;
 mod bones;
 mod dissolve;
+pub(crate) mod hand_layers;
 pub(crate) mod masks;
 pub(crate) mod motion;
 pub(crate) mod phase;
@@ -19,10 +17,11 @@ pub(crate) mod pipeline;
 #[cfg(feature = "publication-test-support")]
 pub(crate) mod publication_test_support;
 pub(crate) mod shaderpack_source;
+mod skin_faces;
 mod skins;
 use crate::gpu_allocation;
 use artwork::{GpuArtwork, draw_spans};
-use bindings::prepare_actor_bind_group;
+use bindings::{MaterialClass, prepare_actor_bind_group};
 use phase::{DrawActorCommands, DrawTransparentActorCommands, queue_actors};
 use pipeline::*;
 use skins::GpuSkinArrays;
@@ -40,8 +39,8 @@ use bevy::{
         },
     },
     prelude::{
-        App, Assets, BevyError, Commands, Entity, FromWorld, Handle, Local, Msaa, Plugin, Query,
-        Res, ResMut, Resource, Result, Shader, Vec3, World, default,
+        App, Assets, BevyError, Commands, Entity, FromWorld, Handle, Msaa, Plugin, Query, Res,
+        ResMut, Resource, Result, Shader, Vec3, World, default,
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
@@ -69,13 +68,11 @@ use bevy::{
     },
 };
 use render_model::ActorRigVertex;
-use {
-    crate::actor::gpu::{ActorDrawBatch, ActorDrawTracker},
-    render_model::ActorGpuInstance,
-    render_scene::{ActorPresentationGate, ActorRenderFrame, ActorRuntimeWitness},
-};
+use {render_model::ActorGpuInstance, render_scene::ActorRenderFrame};
 
 const ACTOR_SHADER_HANDLE: Handle<Shader> = uuid_handle!("09d34708-6fd4-4c65-b27e-ce22f172cc73");
+const ACTOR_SOLID_SHADER_HANDLE: Handle<Shader> =
+    uuid_handle!("1a1e7940-9824-4402-b0bd-00e934943ae2");
 const ACTOR_RIG_SHADER_HANDLE: Handle<Shader> =
     uuid_handle!("5b1f0c6e-2f4e-4c55-9a43-7c1d2e8b9f30");
 
@@ -118,9 +115,7 @@ struct ActorRenderInstalled;
 
 fn install_actor_render(app: &mut App) {
     app.init_resource::<ActorRenderFrame>()
-        .init_resource::<ActorPresentationGate>()
-        .init_resource::<render_scene::ActorPipelineReadiness>()
-        .init_resource::<ActorRuntimeWitness>();
+        .init_resource::<render_scene::ActorPipelineReadiness>();
     crate::lighting::install(app);
     crate::upload_staging::install(app);
     let Some(render_app) = app.get_sub_app(RenderApp) else {
@@ -132,8 +127,6 @@ fn install_actor_render(app: &mut App) {
     {
         return;
     }
-    let presentation_gate = app.world().resource::<ActorPresentationGate>().clone();
-    let runtime_witness = app.world().resource::<ActorRuntimeWitness>().clone();
     let pipeline_readiness = app
         .world()
         .resource::<render_scene::ActorPipelineReadiness>()
@@ -148,6 +141,14 @@ fn install_actor_render(app: &mut App) {
         render_model::ACTOR_GPU_INSTANCE_WORDS,
         render_model::ACTOR_RIG_VERTEX_WORDS
     );
+    load_internal_asset!(
+        app,
+        ACTOR_SOLID_SHADER_HANDLE,
+        "actor_solid.wesl",
+        crate::shader_safety::from_actor_wesl,
+        render_model::ACTOR_GPU_INSTANCE_WORDS,
+        render_model::ACTOR_RIG_VERTEX_WORDS
+    );
     crate::nametag_render::install_nametag_render(app);
     crate::pipeline_warmup::register_pending::<render_scene::ActorPipelineReadiness>(app);
     crate::install_opaque_phase_reset(app.sub_app_mut(RenderApp));
@@ -156,11 +157,9 @@ fn install_actor_render(app: &mut App) {
     crate::world_passes::install(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
         .insert_resource(ActorRenderInstalled)
-        .insert_resource(presentation_gate)
-        .insert_resource(runtime_witness)
         .insert_resource(pipeline_readiness)
         .init_gpu_resource::<ActorPipeline>()
-        .init_resource::<ActorDrawTracker>()
+        .init_resource::<hand_layers::HandLayers>()
         .add_render_command::<Opaque3d, DrawActorCommands>()
         .add_render_command::<Transparent3d, DrawTransparentActorCommands>()
         .add_systems(RenderStartup, init_actor_gpu)
@@ -170,11 +169,12 @@ fn install_actor_render(app: &mut App) {
                 prepare_actor_resources
                     .in_set(RenderSystems::Queue)
                     .before(queue_actors),
-                prepare_actor_bind_group.in_set(RenderSystems::PrepareBindGroups),
+                (prepare_actor_bind_group, hand_layers::prepare)
+                    .chain()
+                    .in_set(RenderSystems::PrepareBindGroups),
                 queue_actors
                     .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
-                submit_actor_presented_frame.in_set(crate::device_poll::FrameSubmissions),
             )
                 .run_if(bevy::ecs::schedule::common_conditions::resource_exists::<ActorGpu>),
         )
@@ -197,14 +197,18 @@ pub(crate) struct ActorGpu {
     multitexture_material: Buffer,
     spans: Vec<crate::actor::gpu::ActorDrawSpan>,
     mask_spans: Vec<crate::actor::gpu::ActorDrawSpan>,
+    /// The local player's model layers, drawn with the first-person hand only.
+    hand_spans: Vec<crate::actor::gpu::ActorDrawSpan>,
     main_manifest: std::sync::Arc<[render_model::ActorDrawManifestEntry]>,
     sorted: dissolve::SortedDraws,
     instances: std::sync::Arc<[ActorGpuInstance]>,
     /// Equal-depth overlays share the native depth surface with their producing layers.
     pack_depth_dependency: bool,
+    #[cfg(any(test, feature = "publication-test-support"))]
     executed_instances: std::sync::atomic::AtomicU32,
-    /// The immutable draw identity installed by the current queue pass.
-    queued_draw: Option<ActorDrawBatch>,
+    /// Spans the current frame's commands drew, so fixtures can tell partial draws apart.
+    #[cfg(test)]
+    drawn_spans: std::sync::Mutex<Vec<crate::actor::gpu::ActorDrawSpan>>,
     artwork_identity: [u8; 32],
     artwork_current: bool,
     instance_buffer: Buffer,
@@ -212,12 +216,11 @@ pub(crate) struct ActorGpu {
     current_bone_buffer: Buffer,
     current_bone_offset: u64,
     bones: bones::BoneResidency,
-    receipt_scratch: std::sync::Mutex<render_model::FrameScratch<crate::actor::gpu::ActorDrawSpan>>,
     geometry_vertices: crate::actor::gpu::SegmentedVertexBuffer,
     geometry_spans: crate::actor::gpu::SpanBuffer,
     instance_count: u32,
-    maximum_vertex_count: u32,
     skins: GpuSkinArrays,
+    skin_faces: skin_faces::SkinFaceDraws,
     sampler: Sampler,
     glint_sampler: Sampler,
     /// The frame's buffers; [`GpuArtwork`] holds the artwork groups drawn with it.
@@ -278,31 +281,34 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
             render_device,
             render_queue,
             "unchanged player material class",
-            bytemuck::cast_slice(&[0u32; 4]),
+            bytemuck::bytes_of(&MaterialClass::default()),
             BufferUsages::UNIFORM,
         )?,
         neutral_material: gpu_allocation::buffer_with_data(
             render_device,
             render_queue,
             "neutral binary-alpha material class",
-            bytemuck::cast_slice(&[1u32, 0, 0, 0]),
+            bytemuck::bytes_of(&MaterialClass::NEUTRAL),
             BufferUsages::UNIFORM,
         )?,
         multitexture_material: gpu_allocation::buffer_with_data(
             render_device,
             render_queue,
             "native actor three-sampler material",
-            bytemuck::cast_slice(&[0u32, 0, 1, 0]),
+            bytemuck::bytes_of(&MaterialClass::MULTITEXTURE),
             BufferUsages::UNIFORM,
         )?,
         spans: Vec::new(),
         mask_spans: Vec::new(),
+        hand_spans: Vec::new(),
         main_manifest: std::sync::Arc::from([]),
         sorted: dissolve::SortedDraws::default(),
         instances: std::sync::Arc::from([]),
         pack_depth_dependency: false,
+        #[cfg(any(test, feature = "publication-test-support"))]
         executed_instances: std::sync::atomic::AtomicU32::new(0),
-        queued_draw: None,
+        #[cfg(test)]
+        drawn_spans: default(),
         artwork_identity: [0; 32],
         artwork_current: false,
         instance_buffer: gpu_allocation::buffer(
@@ -319,12 +325,11 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         current_bone_buffer,
         current_bone_offset,
         bones: bones::BoneResidency::default(),
-        receipt_scratch: default(),
         geometry_vertices: default(),
         geometry_spans: default(),
         instance_count: 0,
-        maximum_vertex_count: 0,
         skins: GpuSkinArrays::new(render_device)?,
+        skin_faces: default(),
         glint_sampler: gpu_allocation::checked(render_device, "actor glint sampler", 0, || {
             render_device.create_sampler(&SamplerDescriptor {
                 label: Some("repeat actor glint sampler"),
@@ -346,34 +351,24 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn prepare_actor_resources(
     frame: Res<ActorRenderFrame>,
     uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<ActorGpu>,
-    witness: Res<ActorRuntimeWitness>,
-    gate: Res<ActorPresentationGate>,
-    tracker: Res<ActorDrawTracker>,
     raw_views: Option<Res<crate::actor::gpu::ArtworkRawViews>>,
 ) {
-    // Preparation can replace any part of the queued identity, even before queue runs.
-    gpu.queued_draw = None;
+    // Queueing is skipped while the world is hidden, so it cannot reset these.
+    #[cfg(any(test, feature = "publication-test-support"))]
+    gpu.executed_instances
+        .store(0, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    gpu.drawn_spans.get_mut().unwrap().clear();
     gpu.bones.begin_frame();
-    {
-        let mut receipts = gpu
-            .receipt_scratch
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        receipts.clear();
-        receipts.finish_frame();
-    }
     let raw_views = crate::actor::gpu::ArtworkRawViews::current(raw_views);
     gpu.artwork.set_raw_views(raw_views);
     gpu.skins.set_raw_views(raw_views);
     if gpu.skins.failed(&frame.skins) {
         gpu.instance_count = 0;
-        gate.clear();
-        tracker.clear();
         return;
     }
     let rig = &frame.rig;
@@ -385,8 +380,6 @@ fn prepare_actor_resources(
     );
     gpu.artwork_current = artwork_valid;
     if gpu.artwork_identity != frame.artwork.identity() {
-        gate.clear();
-        tracker.clear();
         gpu.artwork_identity = frame.artwork.identity();
         gpu.frame_generation = u64::MAX;
     }
@@ -400,8 +393,6 @@ fn prepare_actor_resources(
         && skins_resident
         && frame.instance_pages.len() == rig.instances.len();
     if gpu.geometry_revision != rig.geometry_revision {
-        gate.clear();
-        tracker.clear();
         gpu.frame_generation = u64::MAX;
         // A new skin model or item mesh uploads only its own vertices and spans; resident bones
         // do not depend on geometry, and bindings follow only replaced buffers.
@@ -420,30 +411,6 @@ fn prepare_actor_resources(
     }
     structurally_valid &= gpu.geometry_ready;
     if gpu.frame_generation != rig.frame_generation {
-        let lifetime_changed = gpu.manifest.len() != rig.manifest.len()
-            || gpu
-                .manifest
-                .iter()
-                .zip(rig.manifest.iter())
-                .any(|(old, new)| {
-                    let old = old.identity;
-                    let new = new.identity;
-                    (
-                        old.session_id,
-                        old.dimension,
-                        old.runtime_id,
-                        old.spawn_revision,
-                    ) != (
-                        new.session_id,
-                        new.dimension,
-                        new.runtime_id,
-                        new.spawn_revision,
-                    )
-                });
-        if lifetime_changed {
-            gate.clear();
-            tracker.clear();
-        }
         let prepared = structurally_valid
             .then(|| {
                 gpu.bones.prepare(rig, |instances| {
@@ -456,7 +423,6 @@ fn prepare_actor_resources(
                 })
             })
             .flatten();
-        structurally_valid &= prepared.is_some();
         if let Some(prepared) = prepared {
             #[cfg(feature = "tracy")]
             let _span = bevy::log::info_span!(
@@ -507,14 +473,11 @@ fn prepare_actor_resources(
                 gpu.bones.clear();
                 gpu.instance_count = 0;
                 gpu.frame_generation = rig.frame_generation;
-                gate.clear();
-                tracker.clear();
                 return;
             }
             #[cfg(feature = "tracy")]
             drop(_span);
             gpu.instance_count = rig.instances.len() as u32;
-            gpu.maximum_vertex_count = rig.maximum_vertex_count;
             draw_spans(
                 &mut gpu.spans,
                 &frame.instance_pages,
@@ -524,7 +487,8 @@ fn prepare_actor_resources(
                 prepared.manifest.iter().map(|entry| entry.identity.layer),
             );
             gpu.mask_spans.clear();
-            if frame.mask_only_runtime_ids.is_empty() {
+            gpu.hand_spans = hand_layers::split_spans(&mut gpu.spans, &prepared.manifest);
+            if frame.mask_only_runtime_ids.is_empty() && frame.main_pass_instance_count.is_none() {
                 gpu.main_manifest = std::sync::Arc::clone(&prepared.manifest);
             } else {
                 gpu.mask_spans = gpu.spans.clone();
@@ -554,45 +518,35 @@ fn prepare_actor_resources(
             gpu.instances = prepared.instances;
             let ActorGpu {
                 sorted,
+                skin_faces,
                 spans,
                 manifest,
+                instances,
                 ..
             } = &mut *gpu;
             sorted.prepare(spans, manifest);
+            skin_faces.prepare(&frame, instances, &uploads.device, &uploads.queue);
         } else {
             gpu.bones.clear();
             gpu.instance_count = 0;
-            gpu.maximum_vertex_count = 0;
             gpu.manifest = std::sync::Arc::from([]);
             gpu.spans.clear();
             gpu.mask_spans.clear();
+            gpu.hand_spans.clear();
             gpu.main_manifest = std::sync::Arc::from([]);
             gpu.sorted.prepare(&[], &[]);
             gpu.instances = std::sync::Arc::from([]);
             {
                 gpu.pack_depth_dependency = false;
             }
-            gate.clear();
-            tracker.clear();
         }
         gpu.frame_generation = rig.frame_generation;
     }
     if gpu.skin_revision != frame.skin_revision || !gpu.skins.is_synced(&frame.skins) {
-        gate.clear();
-        tracker.clear();
         if !skins_resident {
             gpu.instance_count = 0;
             gpu.skin_revision = frame.skin_revision;
             gpu.artwork.player_bind_group = None;
-            witness.observe_prepare(ActorPrepareWitness {
-                input_instances: rig.instances.len(),
-                input_manifest: rig.manifest.len(),
-                skin_bytes: frame.skin_bytes(),
-                skin_plan: false,
-                valid: structurally_valid,
-                prepared_instances: gpu.instance_count,
-                maximum_vertices: gpu.maximum_vertex_count,
-            });
             return;
         }
         let views_changed = gpu
@@ -609,63 +563,6 @@ fn prepare_actor_resources(
         }
         gpu.skin_revision = frame.skin_revision;
     }
-    witness.observe_prepare(ActorPrepareWitness {
-        input_instances: rig.instances.len(),
-        input_manifest: rig.manifest.len(),
-        skin_bytes: frame.skin_bytes(),
-        skin_plan: skins_resident,
-        valid: structurally_valid,
-        prepared_instances: gpu.instance_count,
-        maximum_vertices: gpu.maximum_vertex_count,
-    });
-}
-
-fn submit_actor_presented_frame(
-    completion: crate::device_poll::FrameCompletion,
-    tracker: Res<ActorDrawTracker>,
-    gate: Res<ActorPresentationGate>,
-    witness: Res<ActorRuntimeWitness>,
-) {
-    let Some(draw) = tracker.take_drawn() else {
-        witness.observe_submit(ActorSubmitWitness {
-            drawn_frame: false,
-            exact: false,
-            reserved: false,
-            acknowledged: false,
-        });
-        return;
-    };
-    let exact = draw.is_exact();
-    let Some(token) = gate.try_reserve_callback(draw) else {
-        witness.observe_submit(ActorSubmitWitness {
-            drawn_frame: true,
-            exact,
-            reserved: false,
-            acknowledged: false,
-        });
-        return;
-    };
-    witness.observe_submit(ActorSubmitWitness {
-        drawn_frame: true,
-        exact,
-        reserved: true,
-        acknowledged: false,
-    });
-    let present_returned_at = web_time::Instant::now();
-    let callback_gate = gate.clone();
-    let callback_witness = witness.clone();
-    completion.on_frame_complete(move || {
-        #[cfg(feature = "tracy")]
-        let _span = bevy::log::info_span!("actor.completion_callback").entered();
-        let acknowledged =
-            callback_gate.publish_reserved(token, present_returned_at, web_time::Instant::now());
-        callback_witness.observe_submit(ActorSubmitWitness {
-            drawn_frame: true,
-            exact: true,
-            reserved: true,
-            acknowledged,
-        });
-    });
 }
 
 #[cfg(test)]

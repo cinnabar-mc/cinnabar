@@ -39,6 +39,16 @@ pub fn full_detail_label(value: i32, chunks: &dyn Fn(i32) -> String) -> String {
 }
 
 impl SettingsOptions {
+    /// Before schema 4 the fixed caps ended at 240, so any higher saved value meant Unlimited.
+    pub(super) fn keep_unlimited_frame_rate(&mut self) {
+        const OLD_MAX_FIXED_FRAME_RATE: i32 = 240;
+        if let Some(value) = self.values.get_mut(SettingId::MaxFramerate.name())
+            && *value > OLD_MAX_FIXED_FRAME_RATE
+        {
+            *value = FRAME_RATE_UNLIMITED;
+        }
+    }
+
     /// Builds the existing subsystem settings from the controller's saved values.
     pub fn user_settings(&self) -> ui::UserSettings {
         let mut settings = ui::UserSettings {
@@ -62,7 +72,8 @@ impl SettingsOptions {
             render_api::VrrPreference::from_value(self.value(super::VRR_OPTION.id));
         settings.video.anti_aliasing_samples = self.value(SettingId::Msaa) as u32;
         settings.video.render_scale_percent = self.value(SettingId::RenderResolution) as u8;
-        settings.video.render_scale_sharpen = self.value(SettingId::RenderScaleSharpen) != 0;
+        settings.video.upscaling =
+            render_api::UpscalingMode::from_value(self.value(SettingId::Upscaling));
         settings.video.dynamic_resolution = self.value(SettingId::DynamicResolution) != 0;
         settings.video.motion_blur =
             ui::MotionBlurQuality::from_index(self.value(MOTION_BLUR_OPTION.id));

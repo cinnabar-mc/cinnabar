@@ -1,12 +1,12 @@
 use bevy::{
     ecs::system::SystemParam,
-    prelude::{Entity, Local, Res, ResMut, Single, Transform, Vec3, With},
+    prelude::{Local, Res, ResMut, Single, Vec3, With},
 };
 use simulation_clock::identity::SessionGeneration;
 
 use {
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
-    client_presentation::camera::{CameraSettingsAuthority, FlyCamera},
+    client_presentation::camera::{CameraSettingsAuthority, FlyCamera, PlacedCamera},
     client_presentation::environment::WorldClock,
     session_world::ClientWorld,
 };
@@ -50,7 +50,7 @@ pub(crate) fn resolve_camera_pose(
     view: Res<LocalViewPose>,
     published: ResMut<CameraPose>,
     publication: CameraPublicationContext,
-    camera_transform: Single<(Entity, &mut Transform), With<FlyCamera>>,
+    camera: Single<PlacedCamera, With<FlyCamera>>,
 ) {
     let CameraPublicationContext {
         clock,
@@ -73,7 +73,7 @@ pub(crate) fn resolve_camera_pose(
         view,
         published,
         observed,
-        camera_transform,
+        camera,
     );
 }
 

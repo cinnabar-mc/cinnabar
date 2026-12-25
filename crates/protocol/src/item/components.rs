@@ -34,6 +34,12 @@ pub struct ItemComponents {
     pub repairable_declared: bool,
     /// Both storage components required to register a dynamic item container are present.
     pub storage_container: bool,
+    /// The most weight a storage item holds, from `minecraft:storage_weight_limit`.
+    pub storage_weight_limit: Option<u32>,
+    /// What a storage item weighs inside another, besides its own contents.
+    pub storage_weight_modifier: Option<u32>,
+    /// Stacks a storage item's tooltip lists, from `minecraft:bundle_interaction`.
+    pub storage_viewable_slots: Option<u32>,
     /// Attack and kinetic presentation facts, when this item declares them.
     pub attack: Option<super::ItemAttackTiming>,
     /// `minecraft:shooter` draw facts, when declared.
@@ -76,6 +82,11 @@ pub struct ItemComponents {
     /// `use_animation` by name (`eat`, `drink`, `bow`...); the legacy enum maps 1 and 2.
     pub use_animation: Option<Arc<str>>,
     pub use_duration_ticks: Option<u32>,
+    /// Whether `minecraft:interact_button` supplies text, present only when it takes the
+    /// interact button.
+    pub interact_text: Option<bool>,
+    /// Whether `minecraft:throwable` is declared.
+    pub throwable: bool,
     /// Whether `minecraft:food` is declared.
     pub food: bool,
     /// Present only when a food component declares finite numeric nutrition facts.
@@ -288,6 +299,18 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
         storage_container: ["minecraft:storage_item", "minecraft:storage_weight_limit"]
             .into_iter()
             .all(|name| component(name).is_some_and(|value| matches!(value, Nbt::Compound(_)))),
+        storage_weight_limit: count(
+            component("minecraft:storage_weight_limit")
+                .and_then(|limit| limit.field("max_weight_limit")),
+        ),
+        storage_weight_modifier: count(
+            component("minecraft:storage_weight_modifier")
+                .and_then(|modifier| modifier.field("weight_in_storage_item")),
+        ),
+        storage_viewable_slots: count(
+            component("minecraft:bundle_interaction")
+                .and_then(|interaction| interaction.field("num_viewable_slots")),
+        ),
         attack: super::attack::parse_attack(components),
         shooter: super::shooter::parse_shooter(component("minecraft:shooter")),
         render_offsets: super::render_offsets::parse_render_offsets(component(
@@ -344,6 +367,17 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
             }
         }),
         use_duration_ticks,
+        interact_text: component("minecraft:interact_button")
+            .filter(|button| {
+                matches!(button.field("requires_interact"), Some(Nbt::Byte(value)) if value != 0)
+            })
+            .map(|button| {
+                button
+                    .field("interact_text")
+                    .and_then(Nbt::as_str)
+                    .is_some_and(|text| !text.is_empty())
+            }),
+        throwable: component("minecraft:throwable").is_some(),
         food: component("minecraft:food").is_some(),
         food_properties: food_properties(component("minecraft:food")),
         wearable_slot: text(

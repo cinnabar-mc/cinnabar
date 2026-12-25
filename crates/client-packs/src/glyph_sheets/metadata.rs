@@ -128,6 +128,7 @@ pub(super) fn outline(view: &LayeredPackView, path: &str, size: f32) -> Option<V
             return None;
         }
         let (metrics, pixels) = font.rasterize(codepoint, size);
+        let draw_size_64 = drawn_size([metrics.width, metrics.height], scale, &pixels);
         cells.push(CellGlyph {
             authored: true,
             codepoint,
@@ -143,11 +144,28 @@ pub(super) fn outline(view: &LayeredPackView, path: &str, size: f32) -> Option<V
             advance_64: (metrics.advance_width * scale)
                 .round()
                 .clamp(0.0, i16::MAX as f32) as i16,
-            draw_size_64: [
-                (metrics.width as f32 * scale).round() as u32,
-                (metrics.height as f32 * scale).round() as u32,
-            ],
+            draw_size_64,
         });
     }
     Some(cells)
+}
+
+/// The size an outline raster draws at, empty when no pixel of it is visible.
+fn drawn_size([width, height]: [usize; 2], scale: f32, coverage: &[u8]) -> [u32; 2] {
+    if coverage.iter().all(|&alpha| alpha == 0) {
+        return [0; 2];
+    }
+    [width, height].map(|side| (side as f32 * scale).round() as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drawn_size;
+
+    #[test]
+    fn an_outline_without_a_visible_pixel_draws_nothing() {
+        assert_eq!(drawn_size([2, 1], 64.0, &[0, 0]), [0, 0]);
+        assert_eq!(drawn_size([2, 1], 64.0, &[0, 1]), [128, 64]);
+        assert_eq!(drawn_size([0, 0], 64.0, &[]), [0, 0]);
+    }
 }

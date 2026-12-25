@@ -1,27 +1,27 @@
-//! OreUI owns launcher flows; session screens keep their existing renderers.
+//! OreUI owns every menu route except invites and a disconnect over the session, which draw through
+//! vanilla's screens so resource packs restyle them.
 
 use std::sync::Arc;
 
-use json_ui::{HitRegion, ViewState};
+use json_ui::ViewState;
 use ui::{UiNode, UiRect};
 
-use super::super::{UiPresentationError, UiPresentationRuntime, menu, rect};
+use super::super::{UiPresentationError, UiPresentationRuntime, rect};
 use super::menu_sounds::MenuSounds;
 use super::preview_renderer::PreviewRenderer;
 use crate::ui_runtime::UiRuntime;
-use launcher::menu::{MenuAction, MenuField, MenuView, flow::MenuInputOwner};
-use ui_engine::caret::TextSpot;
+use launcher::menu::{MenuAction, MenuScreen, MenuView, flow::MenuInputOwner};
 use ui_engine::engine::{self, screen::PaintFrame};
 use ui_engine::frame::EngineFrame;
 use ui_engine::scroll::ScrollArea;
 use ui_engine::text_metrics::TextMetrics;
 use ui_screens::menu_renderers::MenuRenderer;
 use ui_screens::menu_screens;
-use ui_screens::regions::{segments, window_rect};
+use ui_screens::regions::window_rect;
 
 const MODAL_POPUP: &str = "popup_dialog.modal_dialog_popup";
 
-/// Keeps native modal ownership identical in the normal and fallback menu routes.
+/// Whether OreUI draws `dialog` itself, in a session too.
 fn has_native_dialog(dialog: Option<launcher::menu::MenuDialog>) -> bool {
     matches!(
         dialog,
@@ -31,6 +31,19 @@ fn has_native_dialog(dialog: Option<launcher::menu::MenuDialog>) -> bool {
                 | launcher::menu::MenuDialog::MinecraftImport
         )
     )
+}
+
+/// OreUI's route for a session screen the active pack left unpaintable: the pause menu for an
+/// invite, and the launcher's own disconnect or progress, so the player always has a way out.
+fn oreui_stand_in(view: &MenuView) -> MenuView {
+    let mut stand_in = view.clone();
+    if view.disconnect_message.is_some() {
+        stand_in.over_world = false;
+        stand_in.screen = MenuScreen::Home;
+    } else {
+        stand_in.screen = MenuScreen::Pause;
+    }
+    stand_in
 }
 
 /// A menu frame's hit targets and, for hover next frame, their region keys.
@@ -62,7 +75,6 @@ impl UiPresentationRuntime {
         {
             self.preview.menu_preview.revoke_capture();
         }
-        self.menu.settings_slider_drag_targets.clear();
         self.projections.menu_focus_context = None;
         self.projections.menu_focus.clear();
         self.projections.menu_focus_geometry.clear();
@@ -73,7 +85,7 @@ impl UiPresentationRuntime {
             return Ok(Vec::new());
         };
         self.begin_menu_caret(Arc::make_mut(&mut view));
-        if view.screen == launcher::menu::MenuScreen::Death {
+        if view.screen == MenuScreen::Death {
             Arc::make_mut(&mut view).death_reason = runtime.death_reason().to_owned();
         }
         let shown = view.as_ref();
@@ -85,62 +97,13 @@ impl UiPresentationRuntime {
             .menu_scrolls
             .begin_page(shown.settings.section, oreui::SETTINGS_SIDEBAR_SCROLL_KEY);
         self.menu.menu_scrolls.clear_areas();
-        let drawn = if shown.visible && shown.touch_editor_open {
+        let result = if !shown.visible {
+            Ok(Vec::new())
+        } else if shown.touch_editor_open {
             self.append_touch_editor(runtime, shown, nodes, next, metrics, [width, height])
-                .map(|()| Some(Vec::new()))
-        } else if shown.visible {
-            self.append_engine_menu(runtime, shown, nodes, next, metrics, width, height)
+                .map(|()| Vec::new())
         } else {
-            Ok(Some(Vec::new()))
-        };
-        let result = match drawn {
-            Ok(Some(hits)) => Ok(hits),
-            Err(error) if shown.out_of_game() => Err(error),
-            Ok(None) | Err(_) => {
-                let owned_dialog = has_native_dialog(shown.dialog);
-                let fallback = owned_dialog.then(|| {
-                    let mut view = shown.clone();
-                    view.dialog = None;
-                    view
-                });
-                let product_title = self.mod_menu_title().map(str::to_owned);
-                menu::append_menu_nodes(
-                    fallback.as_ref().unwrap_or(shown),
-                    nodes,
-                    next,
-                    &mut self.text.layouts,
-                    &self.text.font,
-                    metrics,
-                    self.images.solid_texture_page,
-                    width,
-                    height,
-                    self.safe_area,
-                    &mut self.menu.menu_scrolls,
-                    product_title.as_deref(),
-                )
-                .map(|hits| {
-                    // The programmatic fallback has no trust or join popup, so vanilla's draws over it.
-                    if shown.server_trust_prompt().is_none()
-                        && shown.join_request_prompt().is_none()
-                        && !owned_dialog
-                    {
-                        return hits;
-                    }
-                    let state = ViewState::default();
-                    let popup = self.append_dialog(
-                        runtime,
-                        shown,
-                        &state,
-                        nodes,
-                        next,
-                        metrics,
-                        [width, height],
-                    );
-                    let (hits, keys) = popup.unwrap_or((hits, Vec::new()));
-                    self.screens.menu_keys = keys;
-                    hits
-                })
-            }
+            self.append_visible_menu(runtime, shown, nodes, next, metrics, [width, height])
         };
         if shown.popup_open() {
             self.preview.menu_preview.control = None;
@@ -153,79 +116,95 @@ impl UiPresentationRuntime {
         result
     }
 
-    /// `Ok(None)` when the engine has no screen for this state.
-    #[allow(clippy::too_many_arguments)]
-    fn append_engine_menu(
+    /// Draws `view` through its owner. A session screen that cannot paint must not fail the frame:
+    /// the last one would stay up with its stale controls.
+    fn append_visible_menu(
         &mut self,
         runtime: &UiRuntime,
         view: &MenuView,
         nodes: &mut Vec<UiNode>,
         next: &mut u32,
         metrics: TextMetrics,
-        width: f32,
-        height: f32,
-    ) -> Result<Option<Vec<(MenuAction, UiRect)>>, UiPresentationError> {
-        if !view.out_of_game()
-            && self.engine.is_none()
-            && !matches!(
-                view.screen,
-                launcher::menu::MenuScreen::DressingRoom | launcher::menu::MenuScreen::Death
-            )
-        {
-            return Ok(None);
+        size: [f32; 2],
+    ) -> Result<Vec<(MenuAction, UiRect)>, UiPresentationError> {
+        if let Some(hits) = self.append_oreui_menu(runtime, view, nodes, next, metrics, size)? {
+            return Ok(hits);
         }
-        // OreUI routes draw through the native canvas.
+        if let Some(hits) = self.append_session_screen(runtime, view, nodes, next, metrics, size) {
+            return Ok(hits);
+        }
+        let stand_in = oreui_stand_in(view);
+        let hits = self.append_oreui_menu(runtime, &stand_in, nodes, next, metrics, size)?;
+        Ok(hits.unwrap_or_default())
+    }
+
+    /// Draws an OreUI route and the popup over it; `None` when OreUI does not own `view`.
+    fn append_oreui_menu(
+        &mut self,
+        runtime: &UiRuntime,
+        view: &MenuView,
+        nodes: &mut Vec<UiNode>,
+        next: &mut u32,
+        metrics: TextMetrics,
+        size: [f32; 2],
+    ) -> Result<Option<Vec<(MenuAction, UiRect)>>, UiPresentationError> {
         let portrait = [
             &view.feeds.profile.picture_path,
             &view.feeds.home.persona_head,
         ]
         .into_iter()
         .find_map(|path| self.menu.menu_artwork.refs.get(path).copied());
-        if let Some(mut hits) = self.append_oreui_screen(
+        let Some(mut hits) =
+            self.append_oreui_screen(view, nodes, next, metrics, size, portrait, &|key| {
+                runtime.translation(key)
+            })?
+        else {
+            return Ok(None);
+        };
+        let mut keys = Vec::new();
+        let popup = self.append_dialog(
+            runtime,
             view,
+            &ViewState::default(),
             nodes,
             next,
             metrics,
-            [width, height],
-            portrait,
-            &|key| runtime.translation(key),
-        )? {
-            let mut keys = Vec::new();
-            let popup = self.append_dialog(
-                runtime,
-                view,
-                &ViewState::default(),
-                nodes,
-                next,
-                metrics,
-                [width, height],
-            );
-            if let Some(popup) = popup {
-                (hits, keys) = popup;
-                self.projections.oreui_slider_tracks.clear();
-                self.projections.oreui_settings_input = false;
-                self.projections.menu_focus_geometry.clear();
-                self.projections.menu_focus_landmarks.clear();
-            }
-            if view.dialog.is_some() {
-                if !view.out_of_game() || has_native_dialog(view.dialog) {
-                    self.projections.menu_focus.clear();
-                }
-                self.projections.menu_focus_geometry.clear();
-                self.projections.menu_focus_landmarks.clear();
-                self.projections.oreui_slider_tracks.clear();
-                self.projections.oreui_settings_input = false;
-            }
-            self.screens.menu_keys = keys;
-            return Ok(Some(hits));
+            size,
+        );
+        if let Some(popup) = popup {
+            (hits, keys) = popup;
+            self.projections.oreui_slider_tracks.clear();
+            self.projections.oreui_settings_input = false;
+            self.projections.menu_focus_geometry.clear();
+            self.projections.menu_focus_landmarks.clear();
         }
-        let Some(renderer) = self.engine.as_deref() else {
-            return Ok(None);
-        };
+        if view.dialog.is_some() {
+            if !view.out_of_game() || has_native_dialog(view.dialog) {
+                self.projections.menu_focus.clear();
+            }
+            self.projections.menu_focus_geometry.clear();
+            self.projections.menu_focus_landmarks.clear();
+            self.projections.oreui_slider_tracks.clear();
+            self.projections.oreui_settings_input = false;
+        }
+        self.screens.menu_keys = keys;
+        Ok(Some(hits))
+    }
+
+    /// Draws the vanilla screen a session menu opens and the popup over it; `None`, with nothing
+    /// drawn, when the engine or the active pack cannot paint it.
+    fn append_session_screen(
+        &mut self,
+        runtime: &UiRuntime,
+        view: &MenuView,
+        nodes: &mut Vec<UiNode>,
+        next: &mut u32,
+        metrics: TextMetrics,
+        [width, height]: [f32; 2],
+    ) -> Option<Vec<(MenuAction, UiRect)>> {
+        let renderer = self.engine.as_deref()?;
         let translate = |key: &str| runtime.translation(key);
-        let Some(screen) = menu_screens::screen_data(view, &translate, unix_seconds()) else {
-            return Ok(None);
-        };
+        let screen = menu_screens::screen_data(view, &translate)?;
         // Last frame's region keys carry the launcher's hover/press/focus.
         let key_of = |action: Option<MenuAction>| {
             let action = action?;
@@ -246,170 +225,110 @@ impl UiPresentationRuntime {
             scroll,
             hovered: key_of(view.hovered).or_else(|| key_of(view.focused_action)),
             pressed: key_of(view.pressed),
-            focused: view.field.and_then(|field| {
-                key_of(Some(match field {
-                    launcher::menu::MenuField::Name => MenuAction::AddName,
-                    launcher::menu::MenuField::Address => MenuAction::AddAddress,
-                    launcher::menu::MenuField::Port => MenuAction::AddPort,
-                    // Drawn by the OreUI create and edit screens, not JSON-UI.
-                    launcher::menu::MenuField::WorldName
-                    | launcher::menu::MenuField::WorldSeed
-                    | launcher::menu::MenuField::WorldOption(_)
-                    | launcher::menu::MenuField::FriendQuery
-                    | launcher::menu::MenuField::StorageQuery
-                    | launcher::menu::MenuField::SettingsQuery
-                    | launcher::menu::MenuField::SkinName
-                    | launcher::menu::MenuField::RealmCode
-                    | launcher::menu::MenuField::MacroCommand(_) => {
-                        return None;
-                    }
-                }))
-            }),
             ..ViewState::default()
         };
-        // The launcher's editor selection; its shared caret state owns blink and placement.
-        let edit = match view.field {
-            Some(
-                launcher::menu::MenuField::Name
-                | launcher::menu::MenuField::Address
-                | launcher::menu::MenuField::Port,
-            ) => Some(engine::host_edit::Feedback::new(view.caret.selection)),
-            _ => None,
-        };
-        let rollback = (nodes.len(), *next);
-        // A popup draws over its screen and alone takes the input, so only the last frame's regions count.
-        let mut layers = Vec::new();
-        let mut layer = Some(&screen);
-        while let Some(current) = layer {
-            layers.push(current);
-            layer = current.overlay.as_deref();
+        // A popup alone takes the input and may hide the screen it covers.
+        if !renderer
+            .scene_settings(screen.reference, &screen.context)
+            .renders(!view.popup_open())
+        {
+            let (hits, keys) =
+                self.append_dialog(runtime, view, &state, nodes, next, metrics, [width, height])?;
+            self.screens.menu_keys = keys;
+            return Some(hits);
         }
-        let mut drawn = None;
+        let art = engine::ScreenArt {
+            pointer: self.preview.menu_preview.pointer.map(|point| {
+                let gui_pixel = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+                [
+                    (point.x() - self.safe_area.left()) / gui_pixel,
+                    (point.y() - self.safe_area.top()) / gui_pixel,
+                ]
+            }),
+            images: Some(&self.menu.menu_artwork.refs),
+            clocks: Some(&self.time.scene_clock),
+            ..engine::ScreenArt::default()
+        };
+        let mut menu = MenuRenderer {
+            // The gamerpic, else the rendered persona head.
+            portrait: [
+                launcher::menu::profile::current_picture(view).unwrap_or_default(),
+                &view.feeds.home.persona_head,
+            ]
+            .into_iter()
+            .find_map(|path| self.menu.menu_artwork.refs.get(path).copied()),
+        };
         let preview_view = std::cell::Cell::new(None);
         let preview_control = std::cell::Cell::new(None);
-        let top = layers.len() - 1;
-        for (index, layer) in layers.into_iter().enumerate() {
-            if !renderer
-                .scene_settings(layer.reference, &layer.context)
-                .renders(
-                    index == top
-                        && (!view.popup_open()
-                            || view.dialog == Some(launcher::menu::MenuDialog::DeathQuit)),
-                )
-            {
-                continue;
+        let mut preview = PreviewRenderer {
+            preview: self.hud.hud_frame.player_preview,
+            view: Some(&preview_view),
+            control: Some(&preview_control),
+            rotation: self.preview.menu_preview.rotation(),
+        };
+        let rollback = (nodes.len(), *next);
+        let mut paint_frame = PaintFrame {
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
+            metrics,
+            solid_page: self.images.solid_texture_page,
+            safe_area: self.safe_area,
+            content: [width, height],
+            translate: &translate,
+            language: runtime.text_generation(),
+            now: self.time.clock.seconds(),
+            nodes: &mut *nodes,
+            next: &mut *next,
+            renderers: &mut [&mut menu, &mut preview],
+        };
+        let frame = match renderer.render_screen(
+            screen.reference,
+            &screen.data,
+            &screen.context,
+            &state,
+            art,
+            &mut paint_frame,
+        ) {
+            Ok(Some(frame)) => frame,
+            failed => {
+                nodes.truncate(rollback.0);
+                *next = rollback.1;
+                self.screens
+                    .paint_failures
+                    .log_undrawn(screen.reference, failed.err());
+                return None;
             }
-            let art = engine::ScreenArt {
-                edit,
-                pointer: self.preview.menu_preview.pointer.map(|point| {
-                    let gui_pixel = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
-                    [
-                        (point.x() - self.safe_area.left()) / gui_pixel,
-                        (point.y() - self.safe_area.top()) / gui_pixel,
-                    ]
-                }),
-                images: Some(&self.menu.menu_artwork.refs),
-                clocks: Some(&self.time.scene_clock),
-                ..engine::ScreenArt::default()
-            };
-            let mut menu = MenuRenderer {
-                splash: self
-                    .screens
-                    .splash
-                    .get_or_init(|| {
-                        ui_screens::menu_renderers::pick_splash(
-                            renderer.assets(),
-                            &translate,
-                            &self.screens.splash_sources,
-                            splash_seed(),
-                        )
-                    })
-                    .as_deref(),
-                // The gamerpic, else the rendered persona head.
-                portrait: [
-                    launcher::menu::profile::current_picture(view).unwrap_or_default(),
-                    &view.feeds.home.persona_head,
-                ]
-                .into_iter()
-                .find_map(|path| self.menu.menu_artwork.refs.get(path).copied()),
-                now: self.time.clock.seconds(),
-                splash_epoch: &self.screens.splash_epoch,
-            };
-            let mut preview = PreviewRenderer {
-                preview: self.hud.hud_frame.player_preview,
-                view: Some(&preview_view),
-                control: Some(&preview_control),
-                rotation: self.preview.menu_preview.rotation(),
-            };
-            let mut paint_frame = PaintFrame {
-                layouts: &mut self.text.layouts,
-                font: &self.text.font,
-                metrics,
-                solid_page: self.images.solid_texture_page,
-                safe_area: self.safe_area,
-                content: [width, height],
-                translate: &translate,
-                language: runtime.text_generation(),
-                now: self.time.clock.seconds(),
-                nodes: &mut *nodes,
-                next: &mut *next,
-                renderers: &mut [&mut menu, &mut preview],
-            };
-            match renderer.render_screen(
-                layer.reference,
-                &layer.data,
-                &layer.context,
-                &state,
-                art,
-                &mut paint_frame,
-            ) {
-                Ok(Some(frame)) => drawn = Some(frame),
-                Ok(None) | Err(_) => {
-                    nodes.truncate(rollback.0);
-                    *next = rollback.1;
-                    return Ok(None);
-                }
-            }
-        }
+        };
         if let Some(view) = preview_view.get() {
             self.preview.player_preview_view = view;
         }
-        let Some(frame) = drawn else {
-            if let Some((hits, keys)) =
-                self.append_dialog(runtime, view, &state, nodes, next, metrics, [width, height])
-            {
-                self.screens.menu_keys = keys;
-                return Ok(Some(hits));
-            }
-            return Ok(None);
-        };
+        let origin = [self.safe_area.left(), self.safe_area.top()];
         if !view.popup_open()
             && let Some(mut control) = preview_control.get()
-        {
-            let origin = [self.safe_area.left(), self.safe_area.top()];
-            control.bounds = rect(
+            && let Ok(bounds) = rect(
                 control.bounds.min().x() + origin[0],
                 control.bounds.min().y() + origin[1],
                 control.bounds.max().x() + origin[0],
                 control.bounds.max().y() + origin[1],
-            )?;
-            if let Some(bounds) = frame.hits.iter().rev().find_map(|region| {
-                (region.enabled && region.widget.gesture.as_deref() == Some("button.turn_doll"))
-                    .then(|| window_rect(region, frame.scale, origin))
-                    .flatten()
-            }) {
-                control.bounds = bounds;
-            }
+            )
+        {
+            control.bounds = frame
+                .hits
+                .iter()
+                .rev()
+                .find_map(|region| {
+                    (region.enabled && region.widget.gesture.as_deref() == Some("button.turn_doll"))
+                        .then(|| window_rect(region, frame.scale, origin))
+                        .flatten()
+                })
+                .unwrap_or(bounds);
             self.preview.menu_preview.control = Some(control);
         }
         let mut hits = Vec::new();
         let mut keys = Vec::new();
         for region in json_ui::focus_order(&frame.hits) {
-            let actions = ui_screens::global_resources::slider_actions(view, region)
-                .or_else(|| menu_screens::slider_actions(view, region))
-                .unwrap_or_else(|| menu_screens::action_for(view, region).into_iter().collect());
-            self.projections.menu_focus.extend(actions.iter().copied());
-            for action in actions {
+            if let Some(action) = menu_screens::action_for(view, region) {
+                self.projections.menu_focus.push(action);
                 keys.push((action, region.key.clone()));
             }
         }
@@ -419,44 +338,21 @@ impl UiPresentationRuntime {
         self.menu
             .menu_scrolls
             .reveal_engine_focus(view.focused_action, focused_key, &frame);
-        let mut sounds = Vec::new();
-        let mut spots = Vec::new();
-        let origin = [self.safe_area.left(), self.safe_area.top()];
         self.menu
             .menu_scrolls
             .set_areas(scroll_areas(&frame, origin));
+        let mut sounds = Vec::new();
         for region in frame.hits.iter().filter(|region| region.enabled) {
-            if let Some(actions) = ui_screens::global_resources::slider_actions(view, region)
-                .or_else(|| menu_screens::slider_actions(view, region))
+            if let Some(action) = menu_screens::action_for(view, region)
+                && let Some(bounds) = window_rect(region, frame.scale, origin)
             {
-                let mut track = region.clone();
-                track.clip = track.rect;
-                self.menu.settings_slider_drag_targets.extend(
-                    segments(&track, actions.len(), frame.scale, origin)
-                        .into_iter()
-                        .map(|(step, bounds)| (actions[step], bounds)),
-                );
-                for (step, bounds) in segments(region, actions.len(), frame.scale, origin) {
-                    hits.push((actions[step], bounds));
-                    if !region.takes_focus() {
-                        keys.push((actions[step], region.key.clone()));
-                    }
-                }
-                continue;
-            }
-            let Some(action) = menu_screens::action_for(view, region) else {
-                continue;
-            };
-            if let Some(bounds) = window_rect(region, frame.scale, origin) {
                 hits.push((action, bounds));
                 if !keys.iter().any(|(candidate, _)| *candidate == action) {
                     keys.push((action, region.key.clone()));
                 }
                 sounds.extend(region.sound.clone().map(|sound| (action, sound)));
-                spots.extend(text_spot(&frame, region, action, bounds, metrics));
             }
         }
-        self.add_menu_text_spots(spots);
         self.screens.menu_sounds = MenuSounds::Declared(sounds);
         // An owned dialog or the join's trust question takes all input over its screen.
         if let Some(popup) =
@@ -466,7 +362,7 @@ impl UiPresentationRuntime {
             self.projections.menu_focus = hits.iter().map(|(action, _)| *action).collect();
         }
         self.screens.menu_keys = keys;
-        Ok(Some(hits))
+        Some(hits)
     }
 }
 
@@ -507,9 +403,12 @@ impl UiPresentationRuntime {
             };
             return Some(match drawn {
                 Ok(hits) => (hits, Vec::new()),
-                Err(_) => {
+                Err(error) => {
                     nodes.truncate(rollback.0);
                     *next = rollback.1;
+                    self.screens
+                        .paint_failures
+                        .log(&format!("{owner:?}"), &error);
                     (Vec::new(), Vec::new())
                 }
             });
@@ -528,9 +427,12 @@ impl UiPresentationRuntime {
             return Some(
                 match self.append_oreui_popup(view, &popup, nodes, next, metrics, [width, height]) {
                     Ok(hits) => (hits, Vec::new()),
-                    Err(_) => {
+                    Err(error) => {
                         nodes.truncate(rollback.0);
                         *next = rollback.1;
+                        self.screens
+                            .paint_failures
+                            .log(&format!("{owner:?}"), &error);
                         (Vec::new(), Vec::new())
                     }
                 },
@@ -584,9 +486,12 @@ impl UiPresentationRuntime {
         );
         let popup = match popup {
             Ok(Some(popup)) => popup,
-            _ => {
+            failed => {
                 nodes.truncate(rollback.0);
                 *next = rollback.1;
+                self.screens
+                    .paint_failures
+                    .log_undrawn(reference, failed.err());
                 self.menu.menu_scrolls.set_areas(Vec::new());
                 return Some((Vec::new(), Vec::new()));
             }
@@ -618,46 +523,6 @@ impl UiPresentationRuntime {
         self.screens.menu_sounds = MenuSounds::Declared(sounds);
         Some((hits, keys))
     }
-}
-
-/// Wall-clock seconds since the Unix epoch, which live-event countdowns run to.
-pub(super) fn unix_seconds() -> i64 {
-    web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
-}
-
-/// A seed that picks this launch's splash from the wall clock's sub-second nanoseconds.
-fn splash_seed() -> usize {
-    web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.subsec_nanos() as usize)
-}
-
-/// Where a launcher text box's region drew its text, for placing a pressed caret.
-fn text_spot(
-    frame: &EngineFrame,
-    region: &HitRegion,
-    action: MenuAction,
-    bounds: UiRect,
-    metrics: TextMetrics,
-) -> Option<TextSpot<MenuField>> {
-    let field = action.text_field()?;
-    let text = frame
-        .edit_texts
-        .iter()
-        .find(|text| text.key == region.key)?;
-    Some(TextSpot {
-        layout: None,
-        field,
-        bounds,
-        left: text.left,
-        factor: text.scale,
-        effect_scale_1024: text.effect_scale_1024,
-        font: text.font.clone(),
-        letter_spacing_64: 0,
-        metrics,
-    })
 }
 
 /// The frame's scroll views in window-logical pixels, offsets in virtual px.

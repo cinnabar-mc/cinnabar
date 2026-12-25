@@ -158,6 +158,9 @@ func (server *sessionServer) serveConnWithPacks(ctx context.Context, raw net.Con
 	defer cancel(nil)
 	session := newSessionConn(framed)
 	defer func() { _ = session.Close() }()
+	if joinprofile.Active(sessionCtx) {
+		session.transferWritten = func() { joinprofile.Mark(sessionCtx, "transfer_written") }
+	}
 
 	plan, prepared, err := server.prepare(sessionCtx, cancel, session, downstream, request.Target)
 	if err != nil {

@@ -1,13 +1,11 @@
 //! Old guest record shapes and host-only physical gates; current imports drop these fields.
 
-mod controls;
-
 use super::{State, cinnabar::extension::gameplay};
 use anyhow::Result;
 use wasmtime::{
     Engine, StoreContextMut,
     component::{
-        Component, ComponentType, Lift, Linker, Lower,
+        Component, Linker,
         types::{ComponentItem, Type},
     },
 };
@@ -24,24 +22,16 @@ pub struct Snapshot {
     pub frame_seconds: f32,
 }
 
-/// Host walking observation retaining physical gates for old guests and jump admission.
-#[derive(Clone, Copy, Debug, PartialEq, ComponentType, Lower, Lift)]
-#[component(record)]
+/// Host walking observation; the physical jump hold gates pulses and never reaches guests.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MovementSnapshot {
     pub session: u64,
     pub dimension: i32,
     pub tick: u64,
     pub velocity: gameplay::Vector3,
-    #[component(name = "on-ground")]
     pub on_ground: bool,
-    #[component(name = "jump-held")]
     pub jump_held: bool,
-    #[component(name = "sprint-held")]
-    pub sprint_held: bool,
-    #[component(name = "sneak-held")]
-    pub sneak_held: bool,
     pub eligible: bool,
-    #[component(name = "knockback-sequence")]
     pub knockback_sequence: u64,
 }
 
@@ -100,31 +90,13 @@ fn requires_axes(item: Option<ComponentItem>) -> bool {
         .any(|field| field.name == "right" && matches!(field.ty, Type::Float32))
 }
 
-/// Detects the old result record; typed wrappers still reject every other signature mismatch.
-fn has_field(item: Option<ComponentItem>, name: &str) -> bool {
-    let Some(ComponentItem::ComponentFunc(func)) = item else {
-        return false;
-    };
-    let Some(Type::Result(result)) = func.results().next() else {
-        return false;
-    };
-    let Some(Type::Option(option)) = result.ok() else {
-        return false;
-    };
-    let Type::Record(record) = option.ty() else {
-        return false;
-    };
-    record.fields().any(|field| field.name == name)
-}
-
-/// Replaces the gameplay imports only for a built component that requested an old movement
-/// record. Replacing any import drops the rest, so all of them are linked again here.
+/// Replaces the gameplay imports only for a built component whose movement override requires
+/// both axes. Replacing any import drops the rest, so all of them are linked again here.
 pub(super) fn link(
     engine: &Engine,
     component: &Component,
     linker: &mut Linker<State>,
 ) -> Result<()> {
-    controls::link(engine, component, linker)?;
     for (name, item) in component.component_type().imports(engine) {
         if !name.starts_with("cinnabar:extension/gameplay@") {
             continue;
@@ -132,9 +104,7 @@ pub(super) fn link(
         let ComponentItem::ComponentInstance(instance) = item else {
             continue;
         };
-        let held = has_field(instance.get_export(engine, "read-movement"), "jump-held");
-        let axes = requires_axes(instance.get_export(engine, "set-movement-input"));
-        if !(held || axes) {
+        if !requires_axes(instance.get_export(engine, "set-movement-input")) {
             continue;
         }
         linker.allow_shadowing(true);
@@ -158,36 +128,21 @@ pub(super) fn link(
         forward!("read-block-target", read_block_target);
         forward!("set-block-mining-target", set_block_mining_target, point: Option<gameplay::Vector3>);
         forward!("break-blocks", break_blocks, positions: Vec<gameplay::BlockPosition>);
-        forward!("set-packet-delay", set_packet_delay, delay: u32);
-        forward!("read-relayed-position", read_relayed_position);
         forward!("read-camera", read_camera);
         forward!("set-camera-rig", set_camera_rig, rig: Option<gameplay::CameraRig>);
         forward!("request-command", request_command, command: String);
         forward!("read-frame", read_frame);
-        if held {
-            imports.func_wrap(
-                "read-movement",
-                |mut store: StoreContextMut<'_, State>, (): ()| {
-                    Ok((super::gameplay::read_movement(store.data_mut())?,))
-                },
-            )?;
-        } else {
-            forward!("read-movement", read_movement);
-        }
-        if axes {
-            imports.func_wrap(
-                "set-movement-input",
-                |mut store: StoreContextMut<'_, State>,
-                 (input,): (Option<gameplay::MovementInput>,)| {
-                    Ok((gameplay::Host::set_movement_input(
-                        store.data_mut(),
-                        input.map(Into::into),
-                    )?,))
-                },
-            )?;
-        } else {
-            forward!("set-movement-input", set_movement_input, input: Option<gameplay::MovementOverride>);
-        }
+        forward!("read-movement", read_movement);
+        imports.func_wrap(
+            "set-movement-input",
+            |mut store: StoreContextMut<'_, State>,
+             (input,): (Option<gameplay::MovementInput>,)| {
+                Ok((gameplay::Host::set_movement_input(
+                    store.data_mut(),
+                    input.map(Into::into),
+                )?,))
+            },
+        )?;
         linker.allow_shadowing(false);
     }
     Ok(())

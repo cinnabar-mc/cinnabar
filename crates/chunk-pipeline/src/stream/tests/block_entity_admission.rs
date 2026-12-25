@@ -1,7 +1,16 @@
 use super::*;
 
+/// How many block entities the first six columns retain.
+fn retained_block_entities(stream: &WorldStream) -> usize {
+    let terrain = stream.authority.terrain();
+    (0..6)
+        .filter_map(|x| terrain.chunk(ChunkKey::new(0, x, 0)))
+        .map(|chunk| chunk.block_entities().len())
+        .sum()
+}
+
 #[test]
-fn block_entity_visual_diagnostics_preserve_zero_remesh_live_updates() {
+fn live_block_entity_updates_remesh_nothing() {
     let mut stream = block_entity_visual_stream();
     let routes = [
         ("Barrel", "minecraft:barrel"),
@@ -41,11 +50,7 @@ fn block_entity_visual_diagnostics_preserve_zero_remesh_live_updates() {
     sequence += 1;
     complete_pending_decode_jobs(&mut stream);
 
-    let stats = stream.stats();
-    assert_eq!(stats.adjudicated_static_block_entities, 4);
-    assert_eq!(stats.adjudicated_logical_block_entities, 2);
-    assert_eq!(stats.deferred_block_entities, 0);
-    assert_eq!(stats.unknown_block_entities, 0);
+    assert_eq!(retained_block_entities(&stream), 6);
 
     let revision_before = stream.mesh.revisions.next_revision;
     let pending_before = stream.mesh.mesh_jobs.pending.len();
@@ -79,8 +84,7 @@ fn block_entity_visual_diagnostics_preserve_zero_remesh_live_updates() {
     assert_eq!(stream.mesh.revisions.next_revision, revision_before);
     assert_eq!(stream.mesh.mesh_jobs.pending.len(), pending_before);
     assert_eq!(stream.mesh.mesh_changes.len(), changes_before);
-    assert_eq!(stream.stats().adjudicated_static_block_entities, 4);
-    assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
+    assert_eq!(retained_block_entities(&stream), 6);
 
     let retained = stream.authority.terrain().block_entity(BlockEntityKey::new(
         0,
@@ -112,12 +116,11 @@ fn block_entity_visual_diagnostics_preserve_zero_remesh_live_updates() {
             ))
             .unwrap()
     ));
-    assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
     assert_eq!(stream.mesh.revisions.next_revision, revision_before);
 }
 
 #[test]
-fn block_entity_visual_diagnostics_preserve_zero_churn_inline_nbt_replacements() {
+fn inline_block_entity_nbt_replacements_relight_and_remesh_nothing() {
     let mut stream = block_entity_visual_stream();
     let mut cases = [
         ("Barrel", "minecraft:barrel"),
@@ -150,8 +153,7 @@ fn block_entity_visual_diagnostics_preserve_zero_churn_inline_nbt_replacements()
         sequence += 1;
         complete_pending_decode_jobs(&mut stream);
     }
-    assert_eq!(stream.stats().adjudicated_static_block_entities, 4);
-    assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
+    assert_eq!(retained_block_entities(&stream), 6);
 
     let mesh_revision_before = stream.mesh.revisions.next_revision;
     let block_generation_before = stream.lighting.next_block_generation;
@@ -198,8 +200,7 @@ fn block_entity_visual_diagnostics_preserve_zero_churn_inline_nbt_replacements()
     assert_eq!(stream.mesh.mesh_jobs.pending.len(), pending_mesh_before);
     assert_eq!(stream.lighting.jobs.pending.len(), pending_light_before);
     assert_eq!(stream.mesh.mesh_changes.len(), mesh_changes_before);
-    assert_eq!(stream.stats().adjudicated_static_block_entities, 4);
-    assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
+    assert_eq!(retained_block_entities(&stream), 6);
     for (chunk_x, (_, _, _, replacement)) in cases.iter().enumerate() {
         let position = [chunk_x as i32 * 16 + 1, -63, 2];
         let retained = stream
@@ -217,7 +218,7 @@ fn block_entity_visual_diagnostics_preserve_zero_churn_inline_nbt_replacements()
 }
 
 #[test]
-fn block_entity_visual_diagnostics_preserve_zero_remesh_request_mode_nbt_replacements() {
+fn request_mode_block_entity_nbt_replacements_remesh_nothing() {
     let mut stream = block_entity_visual_stream();
     let mut cases = [
         ("Barrel", "minecraft:barrel"),
@@ -263,8 +264,7 @@ fn block_entity_visual_diagnostics_preserve_zero_remesh_request_mode_nbt_replace
         sequence += 1;
         complete_pending_decode_jobs(&mut stream);
     }
-    assert_eq!(stream.stats().adjudicated_static_block_entities, 4);
-    assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
+    assert_eq!(retained_block_entities(&stream), 6);
 
     let revision_before = stream.mesh.revisions.next_revision;
     let pending_before = stream.mesh.mesh_jobs.pending.len();
@@ -296,8 +296,7 @@ fn block_entity_visual_diagnostics_preserve_zero_remesh_request_mode_nbt_replace
     assert_eq!(stream.mesh.revisions.next_revision, revision_before);
     assert_eq!(stream.mesh.mesh_jobs.pending.len(), pending_before);
     assert_eq!(stream.mesh.mesh_changes.len(), changes_before);
-    assert_eq!(stream.stats().adjudicated_static_block_entities, 4);
-    assert_eq!(stream.stats().adjudicated_logical_block_entities, 2);
+    assert_eq!(retained_block_entities(&stream), 6);
     for (chunk_x, (_, _, _, replacement)) in cases.iter().enumerate() {
         let position = [chunk_x as i32 * 16 + 1, -63, 2];
         let retained = stream
@@ -386,7 +385,7 @@ fn block_entity_request_mode_changed_backing_dirties_and_replaces_preserved_colu
         )
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
-    assert_eq!(stream.stats().adjudicated_static_block_entities, 1);
+    assert_eq!(retained_block_entities(&stream), 1);
     let revision_before = stream.mesh.revisions.next_revision;
     let block_generation_before = stream.lighting.next_block_generation;
 
@@ -416,11 +415,11 @@ fn block_entity_request_mode_changed_backing_dirties_and_replaces_preserved_colu
             .and_then(|sub_chunk| sub_chunk.runtime_id(0, 1, 1, 2)),
         Some(replacement_id)
     );
-    assert_eq!(stream.stats().adjudicated_static_block_entities, 1);
+    assert_eq!(retained_block_entities(&stream), 1);
 }
 
 #[test]
-fn block_entity_visual_diagnostics_follow_request_eviction_and_dimension_lifecycle() {
+fn block_entities_follow_request_eviction_and_dimension_lifecycle() {
     let mut stream = block_entity_visual_stream();
     let position = [1, -63, 2];
     let key = BlockEntityKey::new(0, position[0], position[1], position[2]);
@@ -440,7 +439,6 @@ fn block_entity_visual_diagnostics_follow_request_eviction_and_dimension_lifecyc
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
     assert!(stream.authority.terrain().block_entity(key).is_some());
-    assert_eq!(stream.stats().adjudicated_logical_block_entities, 0);
     assert_eq!(stream.take_requests().len(), 1);
 
     let mut payload = vec![9, 1, (-4_i8) as u8, 1];
@@ -462,13 +460,10 @@ fn block_entity_visual_diagnostics_follow_request_eviction_and_dimension_lifecyc
         )
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
-    assert_eq!(stream.stats().adjudicated_logical_block_entities, 1);
+    assert_eq!(retained_block_entities(&stream), 1);
 
     stream.evict_column(ChunkKey::new(0, 0, 0));
-    assert_eq!(stream.stats().adjudicated_static_block_entities, 0);
-    assert_eq!(stream.stats().adjudicated_logical_block_entities, 0);
-    assert_eq!(stream.stats().deferred_block_entities, 0);
-    assert_eq!(stream.stats().unknown_block_entities, 0);
+    assert_eq!(retained_block_entities(&stream), 0);
 
     let position = [17, -63, 2];
     stream
@@ -482,35 +477,10 @@ fn block_entity_visual_diagnostics_follow_request_eviction_and_dimension_lifecyc
         )
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
-    assert_eq!(stream.stats().adjudicated_static_block_entities, 1);
-    let deferred_position = [33, -63, 2];
+    assert_eq!(retained_block_entities(&stream), 1);
     stream
         .submit(
             4,
-            inline_block_entity_event(
-                2,
-                block_entity_runtime_id("minecraft:beacon"),
-                block_entity_nbt("Beacon", deferred_position),
-            ),
-        )
-        .unwrap();
-    let unknown_position = [49, -63, 2];
-    stream
-        .submit(
-            5,
-            inline_block_entity_event(
-                3,
-                block_entity_runtime_id("minecraft:noteblock"),
-                block_entity_nbt("Barrel", unknown_position),
-            ),
-        )
-        .unwrap();
-    complete_pending_decode_jobs(&mut stream);
-    assert_eq!(stream.stats().deferred_block_entities, 1);
-    assert_eq!(stream.stats().unknown_block_entities, 1);
-    stream
-        .submit(
-            6,
             WorldEvent::ChangeDimension(ChangeDimensionEvent {
                 dimension: 1,
                 position: [0.0; 3],
@@ -518,14 +488,7 @@ fn block_entity_visual_diagnostics_follow_request_eviction_and_dimension_lifecyc
             }),
         )
         .unwrap();
-    assert_eq!(stream.stats().adjudicated_static_block_entities, 0);
-    assert_eq!(stream.stats().adjudicated_logical_block_entities, 0);
-    assert_eq!(stream.stats().deferred_block_entities, 0);
-    assert_eq!(stream.stats().unknown_block_entities, 0);
-
-    let replacement = block_entity_visual_stream();
-    assert_eq!(replacement.stats().adjudicated_static_block_entities, 0);
-    assert_eq!(replacement.stats().adjudicated_logical_block_entities, 0);
+    assert_eq!(retained_block_entities(&stream), 0);
 }
 
 #[test]

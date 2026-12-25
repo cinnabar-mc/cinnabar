@@ -44,6 +44,17 @@ impl Preparation {
                 globals: self.globals.as_deref(),
             },
         );
+        let compiled = prepared.iter().flatten();
+        // A refused or cancelled compile returns no stack, but may have read a kept one.
+        let kept = client_packs::resource_packs::compiled_stacks().stacks();
+        client_packs::resource_packs::reuse::release_reads(
+            compiled
+                // The compiled stack lacks a server pack the player's own copy replaced.
+                .flat_map(|packs| [&packs.admission, &packs.server])
+                .filter_map(|admission| admission.stack())
+                .chain(kept.iter().map(Arc::as_ref))
+                .chain(self.globals.as_deref()),
+        );
         drop(compilation);
         if preparation.has_applied_packs() && prepared.is_some() {
             bevy::log::info!(

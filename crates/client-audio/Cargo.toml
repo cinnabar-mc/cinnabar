@@ -13,7 +13,6 @@ test-support = ["dep:test-time"]
 
 [dependencies]
 pack-json = { path = "../pack-json" }
-simulation-clock = { path = "../simulation-clock" }
 anyhow.workspace = true
 assets = { path = "../assets" }
 bevy.workspace = true
@@ -30,9 +29,7 @@ protocol-ids = { path = "../protocol-ids" }
 resource-pack = { path = "../resource-pack" }
 rodio = { version = "=0.20.1", default-features = false }
 serde_json = "1"
-session-scope = { path = "../session-scope" }
 tokio.workspace = true
-sha2.workspace = true
 sim = { path = "../sim" }
 test-time = { path = "../test-time", optional = true }
 world = { path = "../world" }
@@ -49,6 +46,7 @@ web-sys = { version = "0.3.104", features = ["AudioContext", "AudioContextState"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
+simulation-clock = { path = "../simulation-clock" }
 test-alloc = { path = "../test-alloc" }
 test-time = { path = "../test-time" }
 zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"] }

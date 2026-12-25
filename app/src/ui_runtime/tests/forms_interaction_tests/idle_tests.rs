@@ -47,7 +47,7 @@ fn idle_app(
         .init_resource::<session_world::ClientWorld>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(menu)
         .add_systems(
             Update,

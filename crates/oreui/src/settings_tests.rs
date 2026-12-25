@@ -568,6 +568,7 @@ fn settings_choice_rows_select_their_own_values() {
     for (section, name) in [
         ("video_forced_index", "graphics_mode"),
         ("video_forced_index", "third_person"),
+        ("video_forced_index", "render_scale_sharpen"),
         ("accessibility_forced_index", "toast_notification_duration"),
         ("cinnabar_chat_index", "chat_message_duration"),
         ("keyboard_and_mouse_forced_index", "macro_modifier"),
@@ -650,6 +651,7 @@ fn settings_sliders_reach_both_limits_and_choose_the_nearest_stop() {
         ("video_forced_index", "gamma"),
         ("video_forced_index", "nametag_background_opacity"),
         ("video_forced_index", "field_of_view"),
+        ("video_forced_index", "max_framerate"),
         (
             "keyboard_and_mouse_forced_index",
             "keyboard_mouse_sensitivity",
@@ -1037,17 +1039,36 @@ fn video_render_resolution_slider_edits_every_integer_percentage() {
     }
 }
 
+/// The caption beside the frame-rate slider names its highest cap, then Unlimited.
 #[test]
-fn enhanced_video_keeps_render_resolution_editable() {
-    use launcher::menu::settings_options::SettingId;
+fn max_framerate_slider_captions_the_top_cap_and_unlimited() {
+    use launcher::menu::settings_options::{FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE, SettingId};
+    let index = SettingId::MaxFramerate.index();
     let size = [1280.0, 720.0];
     let mut view = settings_view("video_forced_index");
-    view.settings.video_tab = VideoTab::Performance;
-    let index = SettingId::RenderResolution.index();
-    view.render_mode = ui::RenderMode::Enhanced;
     let offsets = centered_option(&view, index, size);
-    let frame = paint(&view, size, offsets);
-    assert!(frame.hits.iter().any(|(action, _)| matches!(action,
-        MenuAction::SettingsOption(at, _) if usize::from(*at) == index
-    )));
+    for (value, caption) in [
+        (MAX_FIXED_FRAME_RATE, MAX_FIXED_FRAME_RATE.to_string()),
+        (FRAME_RATE_UNLIMITED, "Unlimited".to_owned()),
+    ] {
+        Arc::make_mut(&mut view.settings_options).set(index, value);
+        let (_, _, nodes) = super::review_tests::paint(offsets.clone(), |canvas| {
+            settings::draw(
+                canvas,
+                &view,
+                size,
+                &|_| None,
+                None,
+                &mut Default::default(),
+            )
+            .unwrap();
+        });
+        assert!(
+            nodes.iter().any(|node| matches!(node.visual(),
+                ui::UiVisual::Text { layout, .. }
+                    if layout.glyphs().iter().map(|glyph| glyph.codepoint).collect::<String>() == caption
+            )),
+            "{caption}"
+        );
+    }
 }

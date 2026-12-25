@@ -151,6 +151,12 @@ impl ModHost {
         }
     }
 
+    /// Supplies the effects that show nothing to `facts.read-invisible-effects`, as IDs in
+    /// any order.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        self.instance.set_invisible_effects(effects);
+    }
+
     /// Returns the committed visual override without entering the guest.
     pub fn time_override(&self) -> Option<u32> {
         self.instance.time_override()

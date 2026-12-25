@@ -7,18 +7,6 @@ impl WorldAuthority {
         self.actors.animation_catalog()
     }
 
-    /// Reads the target's component proof without predicting unknown native interactions.
-    pub fn offered_use(
-        &self,
-        runtime_id: u64,
-        equipment: &crate::UseEquipment,
-    ) -> assets::entity::offered_use::OfferedUse {
-        self.actor(runtime_id).map_or(
-            assets::entity::offered_use::OfferedUse::Unresolved,
-            |actor| self.actors.offered_use(actor, equipment),
-        )
-    }
-
     /// Publishes local placement, reanchoring animation only when presentation changes.
     pub fn set_local_actor_presentation_position(&mut self, position: [f32; 3], reanchor: bool) {
         self.actors.set_local_presentation_position(
@@ -121,6 +109,15 @@ impl WorldAuthority {
         self.actors.item_identifier(network_id)
     }
 
+    /// A stack's registered identifier. Per-frame readers that need nothing else use this, since
+    /// [`Self::canonical_item_stack`] hashes and parses the stack's NBT.
+    pub fn stack_identifier(
+        &self,
+        stack: &protocol::NetworkItemStack,
+    ) -> Option<std::sync::Arc<str>> {
+        self.actors.stack_identifier(stack)
+    }
+
     /// The network id this session's registry gives `identifier`.
     pub fn item_network_id(&self, identifier: &str) -> Option<i32> {
         self.actors.item_network_id(identifier)
@@ -193,6 +190,10 @@ impl WorldAuthority {
     pub fn take_actor_status_notices(&mut self) -> Vec<crate::ActorStatusNotice> {
         self.actors.take_status_notices()
     }
+    /// Drains the sounds and particles actor animations scheduled and passed.
+    pub fn take_actor_clip_effects(&mut self) -> Vec<actor_animation::ActorClipEffects> {
+        self.actors.take_clip_effects()
+    }
     /// The newest sequence the actor store applied; it rejects any older sequence, so every
     /// event that advances it must keep wire order with the others.
     #[must_use]
@@ -257,6 +258,14 @@ impl WorldAuthority {
     /// Sets the view's world position that camera-relative queries sample per tick.
     pub fn set_actor_camera_position(&mut self, position: [f32; 3]) {
         self.actors.set_camera_position(position);
+    }
+    /// Sets the level's day time that clock-driven queries sample per tick.
+    pub fn set_actor_world_time(&mut self, ticks: Option<i64>) {
+        self.actors.set_world_time(ticks);
+    }
+    /// Sets the login UUID the server lists the local player under; call before its player list.
+    pub fn set_local_player_uuid(&mut self, uuid: Option<[u8; 16]>) {
+        self.actors.set_local_uuid(uuid);
     }
     /// Feeds this frame's client-authored local-player pose into the shared actor rig. Call
     /// before [`Self::advance_actor_interpolation_ticks`] and [`Self::actor_rigs`] so the
@@ -367,6 +376,13 @@ impl WorldAuthority {
     pub fn local_rider_seat_pose(&self) -> Option<([f32; 3], f32)> {
         self.actors
             .rider_seat_pose(self.local.local_player_unique_id)
+    }
+    /// Feet of the local player on its streamed mount's seat as the mount draws `alpha` of the
+    /// way through the actor clock's tick, for the view and picks. The sent position stays
+    /// [`Self::local_rider_seat_pose`].
+    pub fn local_rider_render_seat(&self, alpha: f32) -> Option<crate::Presented<[f32; 3]>> {
+        self.actors
+            .rider_render_seat(self.local.local_player_unique_id, alpha)
     }
     /// Feet and body yaw the local player's seat gives it on its vehicle, were the vehicle's
     /// feet at `vehicle_feet` facing `vehicle_yaw`.
@@ -548,6 +564,13 @@ impl WorldAuthority {
     ) -> Option<actor_animation::ActorRenderLayers<'_>> {
         self.actors.actor_ui_layers(runtime_id)
     }
+    /// The actor posed for a menu portrait, independently of its world pose.
+    pub fn actor_portrait_pose(
+        &self,
+        runtime_id: u64,
+    ) -> Option<actor_animation::ActorPortraitPose> {
+        self.actors.actor_portrait_pose(runtime_id)
+    }
     /// Controller layers for a paper doll drawn over the level view.
     pub fn actor_paper_doll_layers(
         &self,
@@ -685,18 +708,6 @@ impl WorldAuthority {
     /// Borrows the armor resolved for this actor.
     pub fn actor_armor(&self, runtime_id: u64) -> Option<&ActorArmorSnapshot> {
         self.actors.armor(runtime_id)
-    }
-    /// Borrows this actor’s current remote action.
-    pub fn actor_action(&self, runtime_id: u64) -> Option<&RemoteActionSnapshot> {
-        self.actors.action(runtime_id)
-    }
-    /// Borrows the bounded remote action history for this actor.
-    pub fn actor_action_history(&self, runtime_id: u64) -> &[RemoteActionSnapshot] {
-        self.actors.action_history(runtime_id)
-    }
-    /// Returns counters from remote action processing.
-    pub const fn actor_action_stats(&self) -> RemoteActionStats {
-        self.actors.action_stats()
     }
     /// Counts item stacks still waiting for their registry identity.
     pub fn pending_item_resolution_count(&self) -> usize {

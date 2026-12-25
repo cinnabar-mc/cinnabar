@@ -132,7 +132,7 @@ fn resolution_controls_are_adjacent() {
         &rows[at..at + 3],
         &[
             SettingId::RenderResolution,
-            SettingId::RenderScaleSharpen,
+            SettingId::Upscaling,
             SettingId::DynamicResolution
         ]
     );
@@ -549,6 +549,52 @@ fn menu_cancel_defaults_to_mouse_back_under_its_vanilla_name() {
     assert_eq!(reloaded.named_key_control(BindingId::MenuCancel), None);
 }
 
+/// Only Menu Cancel refuses the button that clicks menus, and it keeps the control it had.
+#[test]
+fn menu_cancel_refuses_the_left_button() {
+    let left = semantic_input::PhysicalControl::MouseButton(1);
+    let right = semantic_input::PhysicalControl::MouseButton(2);
+    let mut options = SettingsOptions::default();
+    let cancel = BindingId::MenuCancel.row(false).unwrap();
+    assert!(options.remap(cancel, right));
+    let before = options.clone();
+    assert!(!options.remap(cancel, left));
+    assert_eq!(options, before);
+    assert!(options.remap(BindingId::Inventory.row(false).unwrap(), left));
+}
+
+/// A settings file that already locks the player out of menus recovers on load, for good.
+#[test]
+fn a_saved_left_button_menu_cancel_recovers_on_load() {
+    let left = semantic_input::PhysicalControl::MouseButton(1);
+    let back = semantic_input::PhysicalControl::MouseButton(4);
+    let root = crate::test_support::scratch("menu-cancel-left-button").user_config_root;
+    let path = root.join(super::SETTINGS_FILE);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        &path,
+        br#"{"keys":{"key.menuCancel":257,"key.inventory":257}}"#,
+    )
+    .unwrap();
+    let loaded = SettingsOptions::load(&path);
+    assert_eq!(loaded.named_key_control(BindingId::MenuCancel), Some(back));
+    assert_eq!(loaded.named_key_control(BindingId::Inventory), Some(left));
+    loaded.save(&path).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(saved["keys"].get(BindingId::MenuCancel.name()).is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The recovered default does not take its button from an action the player saved on it.
+#[test]
+fn a_recovered_menu_cancel_leaves_its_default_to_another_saved_action() {
+    let back = semantic_input::PhysicalControl::MouseButton(4);
+    let loaded =
+        SettingsOptions::decode(br#"{"keys":{"key.menuCancel":257,"key.hotbar.4":260}}"#).unwrap();
+    assert_eq!(loaded.named_key_control(BindingId::MenuCancel), None);
+    assert_eq!(loaded.named_key_control(BindingId::Hotbar4), Some(back));
+}
+
 /// Iris's reload key defaults to R and remaps like other client controls.
 #[test]
 fn reload_shaders_defaults_to_r_and_remaps() {
@@ -623,4 +669,22 @@ fn custom_pack_hotbar_defaults_on_persists_and_sits_in_global_resources() {
         .map(|row| row.id)
         .collect();
     assert_eq!(rows, [SettingId::CustomPackHotbar]);
+}
+
+/// Opening the plain inventory is opt-in, so the inventory stays vanilla until the player asks.
+#[test]
+fn plain_inventory_defaults_off_persists_and_resets_with_the_accessibility_group() {
+    let id = SettingId::OpenPlainInventory;
+    let mut settings = SettingsOptions::default();
+    assert_eq!(settings.value(id), 0);
+    settings.set(id.index(), 1);
+    settings = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert_eq!(settings.value(id), 1);
+    assert!(
+        SettingPanel::AccessibilityGameplay
+            .options()
+            .any(|row| row.id == id)
+    );
+    settings.reset_group(SettingsGroup::Accessibility);
+    assert_eq!(settings.value(id), 0);
 }

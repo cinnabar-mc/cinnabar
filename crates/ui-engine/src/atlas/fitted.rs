@@ -125,6 +125,12 @@ impl FittedDecodes {
         self.pending.is_some() && self.receiver.is_empty() && self.retry.is_none()
     }
 
+    /// Whether a full worker queue refused the last job, which the next collection submits again.
+    #[cfg(test)]
+    pub(super) fn refused(&self) -> bool {
+        self.retry.is_some()
+    }
+
     /// Admits one source without decoding inline or retaining later misses on backpressure.
     pub(super) fn request(&mut self, key: &str, source: &Source) {
         self.request_to(key, source, None, worker().map(super::jobs::Worker::sender));

@@ -45,6 +45,8 @@ pub(super) struct Inputs {
     duration: u32,
     off_hand_duration: u32,
     frame: u32,
+    /// The owner's native brandish, which raises the stock trident.
+    brandishing: Value,
     enchanted: Value,
     trimmed: Value,
     /// Native tint that colour-mask layers inherit.
@@ -59,7 +61,7 @@ impl Inputs {
         input: AttachableAnimationInput<'_>,
     ) -> Self {
         let inherited = rig.animation_variables;
-        let variable = |wanted: V| {
+        let published = |wanted: V| {
             input
                 .owner_variables
                 .iter()
@@ -71,8 +73,8 @@ impl Inputs {
                         .value(wanted.name())
                         .map(|value| Value::from_molang(&value))
                 })
-                .unwrap_or(Value::Number(0.0f32.to_bits()))
         };
+        let variable = |wanted: V| published(wanted).unwrap_or(Value::Number(0.0f32.to_bits()));
         Self {
             first_person: input.first_person,
             off_hand: input.off_hand,
@@ -92,6 +94,19 @@ impl Inputs {
                 .owner_context()
                 .map_or(0, |context| context.off_hand_max_use_ticks),
             frame: input.animation_frame,
+            brandishing: published(V::IsBrandishingSpear).unwrap_or_else(|| {
+                // An owner that publishes none leaves the item to evaluate the native pose.
+                let main_hand = input.owner_main_hand.is_some() || !(input.worn || input.off_hand);
+                let brandishing = main_hand
+                    && inherited.owner_context().is_some_and(|context| {
+                        let input = ActorTickInput {
+                            item_use_ticks: input.use_elapsed_ticks.unwrap_or(0),
+                            ..Default::default()
+                        };
+                        brandish::brandish_held(owner, context, &input).0
+                    });
+                Value::Number(f32::from(brandishing).to_bits())
+            }),
             enchanted: variable(V::IsEnchanted),
             trimmed: variable(V::HasTrim),
             color: query::tint::default_render_color(owner, rig.completed_tick).map(f32::to_bits),
@@ -132,7 +147,9 @@ pub(super) fn expression_ops(
 
 /// Whether a variable is a script input that `Inputs` captures by value.
 fn is_captured_variable(name: &str) -> bool {
-    name == V::IsEnchanted.name() || name == V::HasTrim.name()
+    [V::IsBrandishingSpear, V::IsEnchanted, V::HasTrim]
+        .iter()
+        .any(|variable| variable.name() == name)
 }
 
 /// Allows only expressions whose external reads are represented by `Inputs`.
@@ -153,10 +170,14 @@ pub(crate) fn expression_is_static(
             .get(index as usize)
             .map(|symbol| &*symbol.identifier)
     };
+    // Cached states are keyed by owner, so `context.owning_entity` never changes for one.
     let context = |name: &str| {
         matches!(
             name,
-            "context.is_first_person" | "context.item_slot" | "context.is_paperdoll"
+            "context.is_first_person"
+                | "context.item_slot"
+                | "context.is_paperdoll"
+                | "context.owning_entity"
         )
     };
     ops.iter().all(|op| match *op {
@@ -199,7 +220,6 @@ pub(crate) fn expression_is_static(
         | MolangOp::Coalesce(_)
         | MolangOp::ForEachStart(_)
         | MolangOp::ForEachNext(_)
-        | MolangOp::Arrow(_)
         | MolangOp::LoopStart(_)
         | MolangOp::LoopNext(_)
         | MolangOp::LoopBreak(_) => false,
@@ -214,7 +234,8 @@ fn writes_are_unconditional(ops: &[MolangOp]) -> bool {
         let skipped = match *op {
             MolangOp::Jump(target)
             | MolangOp::JumpIfFalse(target)
-            | MolangOp::JumpIfTrue(target) => {
+            | MolangOp::JumpIfTrue(target)
+            | MolangOp::Arrow(target) => {
                 let target = target as usize;
                 if target <= index || target > ops.len() {
                     return false;
@@ -258,7 +279,7 @@ pub(super) fn eligible(
     state: &ActorRigState,
     previous: &[ControllerState],
 ) -> bool {
-    clocks_are_timeless(assets, &state.clip_clocks)
+    clocks_are_timeless(assets, &state.clips.clocks)
         && state.server_animations.is_empty()
         && state.controllers.len() == previous.len()
         && state

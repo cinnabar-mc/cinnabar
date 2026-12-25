@@ -203,6 +203,25 @@ fn every_section_reaches_the_text() {
     assert!(!text.contains(PLACEHOLDER), "{text}");
 }
 
+/// Overlapping Metal pass times can total far more than the frame, so the line must say so.
+#[test]
+fn gpu_passes_are_marked_overlapping_only_on_metal() {
+    let mut report = report([32.0, 6.0, 5.0, 31.0]);
+    report.recent.as_mut().unwrap().gpu_passes = vec![
+        ("gpu_ui".into(), ms(29.81)),
+        ("gpu_opaque".into(), ms(19.93)),
+    ];
+    for (metal, heading) in [
+        (true, "GPU passes (last timed frame, overlapping on Metal)"),
+        (false, "GPU passes (last timed frame)"),
+    ] {
+        report.hardware.chosen.as_mut().unwrap().metal = metal;
+        let text = report.text(None);
+        let expected = format!("\n{heading}: gpu_ui 29.81 ms, gpu_opaque 19.93 ms\n");
+        assert!(text.contains(&expected), "missing {expected:?} in:\n{text}");
+    }
+}
+
 /// The map ends the report, with nested stages indented and unnamed time always shown.
 #[test]
 fn the_frame_map_lists_each_lane_under_the_limiting_one() {

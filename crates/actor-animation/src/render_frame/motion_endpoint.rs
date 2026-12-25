@@ -16,6 +16,8 @@ pub(crate) struct MotionEndpointState {
     pub controllers: Vec<ControllerState>,
     pub journal: tick::controller::ControllerJournal,
     pub server_effects: evaluation::MolangEffects,
+    /// Writes of the scripts this tick's animations scheduled, which only the tick runs.
+    pub clip_event_effects: evaluation::MolangEffects,
 }
 
 pub(super) struct MotionEndpoint<'a> {
@@ -26,6 +28,11 @@ pub(super) struct MotionEndpoint<'a> {
 }
 
 impl MotionEndpointState {
+    /// Whether scripts beyond the rig's own wrote variables that the baseline lacks.
+    pub(super) fn has_script_writes(&self) -> bool {
+        !self.server_effects.is_empty() || !self.clip_event_effects.is_empty()
+    }
+
     /// Replays an endpoint with frame rotation, swelling and swing, retaining its other inputs.
     /// A `camera` context replaces the tick's camera and resamples camera-weighted clips.
     #[allow(clippy::too_many_arguments)]

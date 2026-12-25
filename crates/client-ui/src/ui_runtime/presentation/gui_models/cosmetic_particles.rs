@@ -163,7 +163,7 @@ impl PreviewParticles {
         });
         for &(key @ (item, index), transform) in &self.placements {
             if let Some(&id) = self.live.get(&key) {
-                system.set_transform(id, transform.position, transform.basis);
+                system.set_transform(id, transform.position, [0.0; 3], transform.basis);
                 continue;
             }
             let emitter = &hats::rig(item).emitters()[index];
@@ -305,7 +305,7 @@ fn particle_mesh(draw: &particles::DrawLists, page: u16, side: u32) -> Option<Ar
                             },
                     )
                     .expect("UI particle styles fit vertex flags"),
-                    alpha_test: instance.axis_x[3] > 0.5,
+                    alpha_test: instance.is_alpha_tested(),
                 });
             }
         }

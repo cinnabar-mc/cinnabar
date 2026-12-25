@@ -10,41 +10,23 @@ pub(super) const OBFUSCATION_STEP_MILLIS: u64 = 10;
 
 impl UiPresentationRuntime {
     /// The Java-look surfaces outside the engine HUD, over the safe HUD geometry.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Player authority is borrowed separately from UI state."
-    )]
     fn append_java_hud(
-        &mut self,
+        &self,
         player_runtime: &player_state::PlayerState,
-        runtime: &UiRuntime,
         nodes: &mut Vec<UiNode>,
         next_id: &mut u32,
         geometry: Option<HudGeometry>,
-        container: bool,
     ) -> Result<(), UiPresentationError> {
-        let (Some(hud_textures), Some(geometry)) = (self.hud.hud_textures.as_ref(), geometry)
-        else {
+        let Some(geometry) = geometry else {
             return Ok(());
         };
-        HudLayout::new(
+        HudLayout {
             nodes,
             next_id,
-            hud_textures,
-            &mut self.text.layouts,
-            &self.text.font,
-            self.images.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             geometry,
-        )
-        .and_then(|mut layout| {
-            layout.append(
-                player_runtime,
-                runtime,
-                &self.hud.hud_frame,
-                &self.time.clock,
-                container,
-            )
-        })
+        }
+        .append(player_runtime, &self.hud.hud_frame, &self.time.clock)
     }
 
     /// Builds the frame from its retained UI authority.
@@ -66,7 +48,6 @@ impl UiPresentationRuntime {
         });
         self.hud.hud_painted = [false; 2];
         self.hud.hud_elements.hide_all();
-        self.hud.hud_frame.mount_equipment = runtime.screen_state().mount_equipment;
         #[cfg(feature = "tracy")]
         let _build_span = tracing::info_span!("ui.build").entered();
         dynamic_textures::observe_session(self, runtime.session_id());
@@ -146,22 +127,23 @@ impl UiPresentationRuntime {
             let open: Vec<Scene> = stack.scenes().iter().map(|scene| scene.key).collect();
             let clock = &self.time.clock;
             self.time.scene_clocks.observe(&open, || clock.seconds());
+            // As in vanilla, a screen opened with the setting off appears in place. One still
+            // entering when it goes off loses its clocks, which settles it.
+            let animated = self.gameplay_settings().value(SettingId::ScreenAnimations) != 0;
             let mut menu_hit_targets = Vec::new();
             // The HUD's own player doll keeps its pose while a screen shows another one.
+            let mut crosshair_nodes = 0..0;
             let mut hud_nodes = 0..0;
             for scene in &scenes {
-                self.time.scene_clock = self.time.scene_clocks.clocks(*scene);
+                self.time.scene_clock = if animated && scene.plays_entrance() {
+                    self.time.scene_clocks.clocks(*scene)
+                } else {
+                    Default::default()
+                };
                 let (nodes, next) = (&mut nodes, &mut next_id);
                 match scene {
                     Scene::Gameplay => {
-                        self.append_java_hud(
-                            player_runtime,
-                            runtime,
-                            nodes,
-                            next,
-                            hud_geometry,
-                            false,
-                        )?;
+                        self.append_java_hud(player_runtime, nodes, next, hud_geometry)?;
                         self.prewarm_engine_inventory(
                             player_runtime,
                             runtime,
@@ -189,6 +171,7 @@ impl UiPresentationRuntime {
                             crosshair,
                         )?;
                         if crosshair {
+                            crosshair_nodes = hud_start..nodes.len();
                             // The reticle follows the world viewport, outside safe-area layout.
                             for node in &mut nodes[hud_start..] {
                                 if node.parent().is_none() {
@@ -206,6 +189,11 @@ impl UiPresentationRuntime {
                             }
                         } else {
                             hud_nodes = hud_start..nodes.len();
+                            self.hide_cancelled_crosshair(
+                                metrics,
+                                [logical_width, logical_height],
+                                &mut nodes[std::mem::take(&mut crosshair_nodes)],
+                            );
                             self.append_mod_hud(
                                 player_runtime,
                                 runtime,
@@ -244,14 +232,6 @@ impl UiPresentationRuntime {
                         )?;
                     }
                     Scene::Container => {
-                        self.append_java_hud(
-                            player_runtime,
-                            runtime,
-                            nodes,
-                            next,
-                            hud_geometry,
-                            true,
-                        )?;
                         let container_start = nodes.len();
                         self.append_container_scene(
                             player_runtime,
@@ -259,9 +239,8 @@ impl UiPresentationRuntime {
                             nodes,
                             next,
                             metrics,
-                            content_width,
-                            content_height,
-                        )?;
+                            content,
+                        );
                         self.append_mod_screens(
                             player_runtime,
                             runtime,
@@ -489,10 +468,7 @@ impl UiPresentationRuntime {
                 &nodes,
                 frame,
                 (viewport, render_viewport),
-                (
-                    effects,
-                    (&self.gui_models.hud_model, &self.gui_models.screen_model),
-                ),
+                (effects, self.gui_models.skinned_models()),
             )
             .inspect_err(|_| self.publication.last_frame = None)?;
             if redrawn.is_none() {
@@ -525,8 +501,7 @@ impl UiPresentationRuntime {
                 RetainedDraw::build(&nodes, viewport, UiScale::default(), safe_area, effects)
                     .map_err(UiPresentationError::Tree)?;
             let models = super::gui_models::hud_model::model_poses(
-                &self.gui_models.hud_model,
-                &self.gui_models.screen_model,
+                self.gui_models.skinned_models(),
                 &draw,
                 &nodes,
                 dpi_scale.get(),
@@ -601,8 +576,7 @@ impl UiPresentationRuntime {
         let (physical_size, dpi_scale, _) = last.frame;
         let mut input = previous.clone();
         input.models = super::gui_models::hud_model::model_poses(
-            &self.gui_models.hud_model,
-            &self.gui_models.screen_model,
+            self.gui_models.skinned_models(),
             &last.draw,
             &last.nodes,
             dpi_scale,
@@ -667,12 +641,9 @@ fn redraw_changed(
     nodes: &[UiNode],
     frame: ([u32; 2], f32, SafeArea),
     (viewport, render_viewport): (UiRect, UiRenderViewport),
-    (effects, (hud_model, screen_model)): (
+    (effects, models): (
         TextEffects<'_>,
-        (
-            &std::sync::Mutex<super::gui_models::hud_model::HudModel>,
-            &std::sync::Mutex<super::gui_models::hud_model::HudModel>,
-        ),
+        [&std::sync::Mutex<super::gui_models::hud_model::HudModel>; 3],
     ),
 ) -> Result<Option<Redraw>, UiPresentationError> {
     let (Some(last), Some(previous)) = (last, previous) else {
@@ -692,8 +663,7 @@ fn redraw_changed(
         return Ok(None);
     };
     let model_poses = super::gui_models::hud_model::model_poses(
-        hud_model,
-        screen_model,
+        models,
         &last.draw,
         nodes,
         render_viewport.dpi_scale.get(),

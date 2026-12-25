@@ -12,7 +12,7 @@ pub use declarations::{
     declarations_snapshot,
 };
 pub mod helper;
-pub use grants::{Capability, ModGrants};
+pub use grants::{Capability, ModGrants, saved_grants};
 mod action_filter;
 mod handlers;
 pub use runtime::cinnabar::extension::sound_handling::{Position as SoundPosition, SoundContext};
@@ -107,8 +107,6 @@ pub struct GameplayFacts {
     /// The player's own cycled perspective, before mod and presentation overrides, while a
     /// world streams outside a dimension transfer.
     pub perspective: Option<mod_api::native_camera::Perspective>,
-    /// The local feet position last relayed to the server, in a connected world.
-    pub relayed_position: Option<GameplayVector3>,
     /// A physical binding holds the use control.
     pub use_held: bool,
     /// Current physical attack control, before mod outputs.

@@ -149,6 +149,28 @@ pub const FAR_TERRAIN_CHOICES: &[SettingChoice] = &{
     choices
 };
 
+/// Upscaling choices derived from [`render_api::UpscalingMode::ALL`]; each radio index is the
+/// mode's persisted value.
+const UPSCALING_CHOICES: &[SettingChoice] = &{
+    let modes = render_api::UpscalingMode::ALL;
+    let mut choices = [upscaling_choice(modes[0]); render_api::UpscalingMode::ALL.len()];
+    let mut index = 0;
+    while index < choices.len() {
+        assert!(modes[index] as usize == index);
+        choices[index] = upscaling_choice(modes[index]);
+        index += 1;
+    }
+    choices
+};
+
+/// Derives each upscaling radio choice from the persisted mode contract.
+const fn upscaling_choice(mode: render_api::UpscalingMode) -> SettingChoice {
+    SettingChoice {
+        name: mode.binding(),
+        label: mode.label(),
+    }
+}
+
 pub const MOTION_BLUR_CHOICES: &[SettingChoice] = &[
     SettingChoice {
         name: "motion_blur_radio_off",
@@ -246,8 +268,9 @@ pub const MOUSE_SENSITIVITY_OPTION: SettingDefinition =
 /// Lowest selectable frame-rate cap, in frames per second.
 pub const MIN_FIXED_FRAME_RATE: i32 = 1;
 /// Highest selectable frame-rate cap, in frames per second.
-pub const MAX_FIXED_FRAME_RATE: i32 = 240;
-/// Unlimited follows the numeric caps on the frame-rate slider.
+pub const MAX_FIXED_FRAME_RATE: i32 = 480;
+/// Unlimited follows the numeric caps on the frame-rate slider. Settings files store this number,
+/// so moving it needs a schema migration.
 pub const FRAME_RATE_UNLIMITED: i32 = MAX_FIXED_FRAME_RATE + 1;
 
 /// Supplies the common persisted fields; the registry adds section and reset membership.
@@ -376,7 +399,7 @@ const fn host(id: SettingId, label: &'static str) -> SettingDefinition {
     }
 }
 
-// Defaults remain provisional where documented in plan.md.
+// Defaults are provisional until confirmed (`docs/evidence/gates/ui.toml`).
 macro_rules! settings {
     ($($id:ident => $name:literal, $kind:ident($($arg:expr),*),
         [$($placement:expr),*], [$($reset:expr),*], $volume:expr, $label:expr;)+) => {
@@ -614,7 +637,7 @@ settings! {
         [(SettingPanel::AccessibilityUi, 2), (SettingPanel::VideoHud, 0)], [SettingsGroup::Video, SettingsGroup::Accessibility], None, None;
     RenderResolution => "render_resolution", slider("Render Resolution", ui::MIN_RENDER_SCALE_PERCENT as i32, ui::MAX_RENDER_SCALE_PERCENT as i32, ui::DEFAULT_RENDER_SCALE_PERCENT as i32),
         [(SettingPanel::VideoPerformance, 4)], [SettingsGroup::Video], None, None;
-    RenderScaleSharpen => "render_scale_sharpen", toggle("FSR Sharpness", ui::DEFAULT_RENDER_SCALE_SHARPEN),
+    Upscaling => "render_scale_sharpen", dropdown("Upscaling", UPSCALING_CHOICES, render_api::UpscalingMode::DEFAULT as i32),
         [(SettingPanel::VideoPerformance, 5)], [SettingsGroup::Video], None, None;
     DynamicResolution => "dynamic_resolution", toggle("Dynamic Resolution", false),
         [(SettingPanel::VideoPerformance, 6)], [SettingsGroup::Video], None, None;
@@ -638,5 +661,7 @@ settings! {
         [(SettingPanel::GlobalResources, 0)], [], None, None;
     BorderlessFullscreen => "borderless_fullscreen", toggle("options.borderlessFullscreen", false),
         [(SettingPanel::VideoDisplay, 1)], [SettingsGroup::Video], None, None;
+    OpenPlainInventory => "open_plain_inventory", toggle("Open Plain Inventory", false),
+        [(SettingPanel::AccessibilityGameplay, 5)], [SettingsGroup::Accessibility], None, None;
 
 }

@@ -5,7 +5,7 @@ use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 
 /// Presentation owners that must be ready before the event loop starts.
 pub(in crate::app) struct Interface {
-    pub presentation: UiPresentationRuntime,
+    pub presentation: Box<UiPresentationRuntime>,
     pub catalog: client_packs::resource_packs::ui_catalog::PackUiCatalog,
     pub block_entity_font: Arc<assets::RuntimeFontCatalog>,
 }
@@ -96,6 +96,7 @@ fn prepare(
                 hud.into_runtime(),
                 icons.into_runtime(),
             )
+            .map(Box::new)
         })
         .context("prepare bounded font, HUD, and item-icon texture arrays for UI rendering")?;
         render_scene::startup_timing::measure("interface_json_ui", || {

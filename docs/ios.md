@@ -42,6 +42,10 @@ python packaging/ios/add-assets.py path/to/Cinnabar-<version>-unsigned.ipa
 This writes `Cinnabar-<version>-assets.ipa` beside the input (`--out` picks another path,
 `--local` another `.local` directory). The assets stay on your machine and device.
 
+Run both from a checkout of the IPA's own commit, which starts the app's `client.log`. Assets from
+another commit can fail the startup checks, and the app then closes just after the menu appears;
+the log's `fatal runtime error` line names the file to rebuild.
+
 ## Sideload from Windows
 
 Either tool signs the IPA with your Apple ID. A free Apple ID signs it for 7 days; sideload it

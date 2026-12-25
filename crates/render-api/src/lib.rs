@@ -26,12 +26,12 @@ pub use held_item::{
 };
 pub use pose_generation::PoseGeneration;
 mod skin;
-pub mod sprite_mask;
 pub mod sub_chunk_requests;
 mod ui_backdrop;
 mod ui_coverage_paint;
 pub mod ui_repeat;
 pub mod ui_shadow;
+mod upscaling;
 mod vrr;
 
 pub use ui_backdrop::{UI_BACKDROP_MAX_BLUR_PIXELS, UI_BACKDROP_MAX_FACTOR, UiBackdropPaint};
@@ -55,11 +55,15 @@ pub use skin::{
     MAX_STANDARD_SKIN_SIDE, SkinAnimation, SkinAnimationKind, SkinGeometrySource, SkinRgba8,
     StandardSkin, expand_legacy_skin_rgba8,
 };
+pub use upscaling::UpscalingMode;
 pub use vrr::VrrPreference;
 pub use vsync::VsyncMode;
 
 /// Largest render distance the client offers and requests; the server grant still bounds streaming.
 pub const MAX_VIEW_RADIUS_CHUNKS: i32 = 255;
+
+/// The farthest view distance vanilla offers any device, however much memory it has.
+pub const MAX_DEVICE_VIEW_DISTANCE_CHUNKS: u8 = 96;
 /// Hidden terrain is culled unless the player disables the optimization.
 pub const DEFAULT_CHUNK_OCCLUSION_CULLING: bool = true;
 /// Retention radius before the server grants one, so an unbounded maximum never pins old terrain.
