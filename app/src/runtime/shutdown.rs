@@ -1,12 +1,8 @@
 #[cfg(feature = "acceptance")]
-use crate::runtime::movement_evidence::{MovementEvidenceEmitter, MovementEvidenceIdentitySource};
-#[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 
-#[cfg(feature = "acceptance")]
-use bevy::ecs::system::SystemParam;
 use bevy::{
     prelude::{App, AppExit, Last, Local, MessageReader, MessageWriter, Res, ResMut, Resource},
     window::WindowCloseRequested,
@@ -21,7 +17,7 @@ use client_runtime::shutdown::{ShutdownWatchdog, begin_bounded_shutdown};
 #[cfg(feature = "acceptance")]
 use diagnostics::metrics::TransparentSortMetricsSnapshot;
 #[cfg(feature = "acceptance")]
-use {client_interaction::movement::MovementTicker, session_world::visibility::AppMetrics};
+use session_world::visibility::AppMetrics;
 
 /// The first fatal error behind an error exit, readable after `App::run` consumes the world.
 #[derive(Resource, Clone, Default)]
@@ -140,53 +136,21 @@ pub(crate) fn exit_on_fatal_runtime_error(
     exit.write(exit_status);
 }
 
-#[cfg(feature = "acceptance")]
-#[derive(SystemParam)]
-pub(crate) struct MovementTerminalEvidence<'w> {
-    movement: Res<'w, MovementTicker>,
-    identity_source: Option<Res<'w, MovementEvidenceIdentitySource>>,
-    evidence: ResMut<'w, MovementEvidenceEmitter>,
-}
-
-/// Converts terminal observations into the ordinary network stop and app-exit commands.
+/// Converts a finished timed run into the ordinary network stop and app-exit commands.
 #[cfg(feature = "acceptance")]
 pub(crate) fn finish_acceptance_run(
-    #[cfg(feature = "acceptance")] mut acceptance: ResMut<AcceptanceRun>,
+    mut acceptance: ResMut<AcceptanceRun>,
     fatal_error: Res<FatalError>,
     mut metrics: ResMut<AppMetrics>,
     transparent_sort: Res<TransparentSortMetrics>,
-    terminal_evidence: MovementTerminalEvidence,
     mut network: ResMut<NetworkHandle<PackApplication>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let MovementTerminalEvidence {
-        movement,
-        identity_source,
-        mut evidence,
-    } = terminal_evidence;
-    let terminal = || {
-        let identity = identity_source
-            .as_deref()
-            .and_then(|source| source.for_session(movement.session_generation()).ok());
-        acceptance::finish::TerminalMovementObservation {
-            identity,
-            source: match movement.source() {
-                gameplay::movement::MovementSource::Physics => "Physics",
-                gameplay::movement::MovementSource::FreeCamera => "FreeCamera",
-            },
-            physics_packet_count: movement.sent_physics_packet_count(),
-            free_camera_packet_count: movement.sent_free_camera_packet_count(),
-            pending_count: movement.pending_count(),
-            outbox_reconciliation: movement.outbox_reconciliation().as_str(),
-        }
-    };
     if let Some(status) = acceptance::finish::finish_acceptance_run(
         &mut acceptance,
         fatal_error.0.as_deref(),
         &mut metrics.0,
         TransparentSortMetricsSnapshot::from(transparent_sort.snapshot()),
-        terminal,
-        &mut evidence,
     ) {
         network.shutdown();
         exit.write(status);

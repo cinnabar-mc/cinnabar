@@ -7,7 +7,6 @@ pub mod engine_input;
 pub mod engine_scroll;
 #[cfg(test)]
 mod settings_tests;
-pub mod shape_probe;
 #[cfg(test)]
 pub mod store_tests;
 pub mod values;
@@ -160,7 +159,6 @@ impl ServerFormStore {
         session: u64,
         other_ui: bool,
     ) {
-        shape_probe::observe(&event);
         button_images::log(event.form_id, &event.model);
         self.next_revision = self.next_revision.saturating_add(1);
         let identity = ServerFormIdentity {

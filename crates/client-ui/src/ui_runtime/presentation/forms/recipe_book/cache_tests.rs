@@ -141,27 +141,33 @@ fn prewarmed_recipe_rows_follow_saved_tab_before_controller_capture() {
             left_tab: tab,
             ..Default::default()
         });
-        runtime
-            .inventory_ledger_mut(&mut player)
-            .apply(&protocol::InventoryEvent::Creative(CreativeContentEvent {
-                groups: Arc::from([CreativeGroup {
-                    category: CreativeCategory::Construction,
-                    name: "Building blocks".into(),
-                    icon: None,
-                }]),
-                items: (1..=2)
-                    .map(|id| protocol::CreativeItem {
-                        creative_network_id: id,
-                        stack: protocol::NetworkItemStack {
-                            network_id: id as i32,
-                            count: 1,
-                            ..protocol::NetworkItemStack::empty()
-                        },
-                        group: 0,
-                    })
-                    .collect(),
-                skipped: 0,
-            }));
+        let ledger = runtime.inventory_ledger_mut(&mut player);
+        ledger.apply_registry(&protocol::ItemRegistryEvent {
+            entries: protocol::vanilla_item_registry(),
+        });
+        ledger.apply(&protocol::InventoryEvent::Creative(CreativeContentEvent {
+            groups: Arc::from([CreativeGroup {
+                category: CreativeCategory::Construction,
+                name: "Building blocks".into(),
+                icon: Some(protocol::NetworkItemStack {
+                    network_id: 1,
+                    count: 1,
+                    ..protocol::NetworkItemStack::empty()
+                }),
+            }]),
+            items: (1..=2)
+                .map(|id| protocol::CreativeItem {
+                    creative_network_id: id,
+                    stack: protocol::NetworkItemStack {
+                        network_id: id as i32,
+                        count: 1,
+                        ..protocol::NetworkItemStack::empty()
+                    },
+                    group: 0,
+                })
+                .collect(),
+            skipped: 0,
+        }));
         assert!(runtime.screen_state().inventory.is_none());
         let frame = HudFrame::default();
         let mut cache = None;

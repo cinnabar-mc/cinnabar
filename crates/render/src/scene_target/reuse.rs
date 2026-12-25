@@ -12,12 +12,12 @@ use bevy::{
         view::ViewTarget,
     },
 };
-use render_scene::{CameraMotionBlur, EnhancedRendering};
+use render_scene::CameraMotionBlur;
 use wgpu::DownlevelFlags;
 
-/// Effects that sample the resolved scene while drawing into scene colour, or clear scene colour
-/// after resolving it. A view with any of them keeps scene colour of its own.
-pub(super) type SeparateColourEffects = (Has<Smaa>, Has<CameraMotionBlur>, Has<EnhancedRendering>);
+/// Effects that sample the resolved scene while drawing into scene colour. A view with any of them
+/// keeps scene colour of its own.
+pub(super) type SeparateColourEffects = (Has<Smaa>, Has<CameraMotionBlur>);
 
 /// One of Bevy's two main textures, with the encoded view that Bevy does not create.
 #[derive(Clone)]
@@ -47,11 +47,11 @@ pub(super) fn allowed(
     target: &ViewTarget,
     flags: DownlevelFlags,
     samples: u32,
-    effects: (bool, bool, bool),
+    effects: (bool, bool),
 ) -> bool {
     let usage = target.main_texture().usage();
     samples == 1
-        && effects == (false, false, false)
+        && effects == (false, false)
         && matches!(
             target.main_texture_format(),
             TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb

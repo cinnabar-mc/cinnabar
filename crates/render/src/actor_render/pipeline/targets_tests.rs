@@ -29,8 +29,8 @@ fn unrepresentable_target_state_draws_with_the_unauthored_pipeline_and_counts_on
     world.init_resource::<ActorPipeline>();
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         let cache = world.resource::<PipelineCache>();
-        let view = (Msaa::Off, false, false);
-        pipeline.prewarm(cache, view.0, view.1, view.2).unwrap();
+        let view = (Msaa::Off, false);
+        pipeline.prewarm(cache, view.0, view.1).unwrap();
         // From here no target format blends on this adapter.
         pipeline
             .targets
@@ -42,7 +42,6 @@ fn unrepresentable_target_state_draws_with_the_unauthored_pipeline_and_counts_on
             .draw_variant(
                 view.0,
                 view.1,
-                view.2,
                 assets::EntityRenderMaterial::Default as u32,
                 assets::entity::material::UNAUTHORED_RENDER_STATE,
             )
@@ -53,7 +52,7 @@ fn unrepresentable_target_state_draws_with_the_unauthored_pipeline_and_counts_on
                 .expect("an unrepresentable material never fails preparation");
         }
         assert_eq!(
-            pipeline.draw_variant(view.0, view.1, view.2, AUTHORED, blended()),
+            pipeline.draw_variant(view.0, view.1, AUTHORED, blended()),
             Some(unauthored)
         );
         assert_eq!(pipeline.targets.fallback_count(), 1, "counted once");
@@ -67,13 +66,13 @@ fn a_material_pipeline_that_fails_to_compile_falls_back_without_stalling_readine
     world.init_resource::<ActorPipeline>();
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         let cache = world.resource::<PipelineCache>();
-        let view = (Msaa::Off, false, false);
-        pipeline.prewarm(cache, view.0, view.1, view.2).unwrap();
+        let view = (Msaa::Off, false);
+        pipeline.prewarm(cache, view.0, view.1).unwrap();
         pipeline
             .prewarm_rasters(cache, view, [(AUTHORED, blended())])
             .unwrap();
         let failed = pipeline
-            .draw_variant(view.0, view.1, view.2, AUTHORED, blended())
+            .draw_variant(view.0, view.1, AUTHORED, blended())
             .unwrap();
         let unauthored = pipeline
             .request_draw(
@@ -81,7 +80,6 @@ fn a_material_pipeline_that_fails_to_compile_falls_back_without_stalling_readine
                 ActorPipelineKey {
                     msaa: view.0,
                     hdr: view.1,
-                    enhanced: view.2,
                     material: assets::EntityRenderMaterial::Default as u32,
                     raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                 },
@@ -90,7 +88,7 @@ fn a_material_pipeline_that_fails_to_compile_falls_back_without_stalling_readine
         assert_ne!(failed, unauthored);
         pipeline.settle_failures(cache, |id| Some(id == failed));
         assert_eq!(
-            pipeline.draw_variant(view.0, view.1, view.2, AUTHORED, blended()),
+            pipeline.draw_variant(view.0, view.1, AUTHORED, blended()),
             Some(unauthored)
         );
         assert!(
@@ -125,7 +123,6 @@ fn an_unrepresentable_unauthored_contract_still_requests_its_own_pipelines() {
         let unauthored = ActorPipelineKey {
             msaa: Msaa::Sample4,
             hdr: false,
-            enhanced: false,
             material: assets::EntityRenderMaterial::Default as u32,
             raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
         };

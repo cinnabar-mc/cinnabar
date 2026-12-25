@@ -18,7 +18,7 @@
     "build-v1-rust-Linux-X64-perf-ci-": 3500000000,
     "build-v1-rust-Linux-X64-preflight-ci-": 2000000000,
     "build-v1-rust-Linux-X64-go-fixtures-ci-": 2500000000,
-    "build-v1-rust-Windows-X64-ci-": 3500000000,
+    "build-v1-rust-Windows-X64-ci-": 4000000000,
     "build-v1-go-Linux-X64-ci-": 2000000000,
     "build-v1-go-Windows-X64-ci-": 2000000000,
     "build-v1-go-macOS-ARM64-ci-": 2000000000

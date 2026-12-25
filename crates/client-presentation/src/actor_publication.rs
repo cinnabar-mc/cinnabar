@@ -389,7 +389,7 @@ pub fn prepare_actor_render_frame(
     if let Some(stream) = stream {
         crate::presentation::actors::light_bodies(&mut batch, stream);
     }
-    let selected_count = bodies
+    bodies
         .occlusion
         .record_selection(&batch, bodies.local_runtime_id);
     drop(placement);
@@ -534,13 +534,6 @@ pub fn prepare_actor_render_frame(
     params.prepared.0 = Some(commit::PendingActorPublication::new(
         batch,
         step.partial_tick,
-        visibility,
-        local_visible,
-        (
-            stream.map(|stream| stream.authority().actor_session_id()),
-            bodies.local_runtime_id,
-        ),
-        selected_count,
         bodies.unrigged_actors,
     ));
     if let Some(pending) = params.prepared.0.as_mut() {
