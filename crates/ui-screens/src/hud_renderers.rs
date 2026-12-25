@@ -200,8 +200,8 @@ pub struct HudRenderer<'a> {
 /// One cursor control that reached painting.
 #[derive(Clone, Debug)]
 pub struct PaintedCursor {
-    /// The point its art is centered on, in logical pixels.
-    pub center: [f32; 2],
+    /// Its control's size, in GUI pixels.
+    pub size: [f32; 2],
     /// The ids of the nodes that drew it.
     pub nodes: Range<u32>,
 }
@@ -238,7 +238,7 @@ impl CustomRenderer for HudRenderer<'_> {
         {
             let [left, top, right, bottom] = node.dest;
             cursors.borrow_mut().push(PaintedCursor {
-                center: [(left + right) * 0.5, (top + bottom) * 0.5],
+                size: [right - left, bottom - top].map(|side| side / canvas.px()),
                 nodes: first..canvas.next_id(),
             });
         }

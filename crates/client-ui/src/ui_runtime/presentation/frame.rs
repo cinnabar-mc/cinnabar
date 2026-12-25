@@ -210,10 +210,7 @@ impl UiPresentationRuntime {
                             hud_nodes = hud_start..nodes.len();
                             self.hide_cancelled_crosshair(
                                 metrics,
-                                [
-                                    logical_width - content_width,
-                                    logical_height - content_height,
-                                ],
+                                [logical_width, logical_height],
                                 &mut nodes[std::mem::take(&mut crosshair_nodes)],
                             );
                             self.append_mod_hud(

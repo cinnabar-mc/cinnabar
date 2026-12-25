@@ -68,17 +68,18 @@ pub(in crate::ui_runtime::presentation) fn prepare(catalog: &Arc<Catalog>) -> BT
 
 impl UiPresentationRuntime {
     /// Hides this frame's crosshair, painted as `nodes`, where the HUD just painted a pack
-    /// cursor over it. `margins` is how much larger the overlay's area is than the HUD's, in
-    /// logical pixels.
+    /// cursor over it. `screen` is the window's size in logical pixels.
     pub(in super::super) fn hide_cancelled_crosshair(
-        &self,
+        &mut self,
         metrics: TextMetrics,
-        margins: [f32; 2],
+        screen: [f32; 2],
         nodes: &mut [UiNode],
     ) {
-        if self.hud.hud_painted == [true; 2] {
-            let px = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
-            self.screens.hud.hide_cancelled_cursors(margins, px, nodes);
+        let px = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+        if self.hud.hud_painted == [true; 2]
+            && self.screens.hud.hide_cancelled_cursors(screen, px, nodes)
+        {
+            self.hud.hud_elements.cancel_crosshair();
         }
     }
 

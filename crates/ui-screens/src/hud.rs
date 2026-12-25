@@ -478,16 +478,21 @@ impl HudScreens {
     }
 
     /// Blanks, in the crosshair overlay's painted `nodes`, each cursor the HUD's last paint put a
-    /// pack cursor over. `margins` is how much larger the overlay's area is than the HUD's, in
-    /// logical pixels, and `px` a GUI pixel's logical size.
-    pub fn hide_cancelled_cursors(&self, margins: [f32; 2], px: f32, nodes: &mut [ui::UiNode]) {
+    /// pack cursor over, and returns whether that left none. `screen` is the window's size in
+    /// logical pixels, and `px` a GUI pixel's.
+    pub fn hide_cancelled_cursors(
+        &self,
+        screen: [f32; 2],
+        px: f32,
+        nodes: &mut [ui::UiNode],
+    ) -> bool {
         pack_cursor::blank_cancelled(
             &self.hud_paint.cursors,
             &self.crosshair_paint.cursors,
-            margins.map(|margin| margin * 0.5),
-            px * 0.5,
+            screen,
+            px,
             nodes,
-        );
+        )
     }
 
     /// Whether the HUD screen's, or the crosshair overlay's, last paint reused its previous

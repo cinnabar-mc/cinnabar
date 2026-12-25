@@ -1,4 +1,4 @@
-//! HUD cursors a pack switches with server text hide only the crosshair under them.
+//! HUD cursors a pack switches with server text hide only the crosshair their art repeats.
 
 use serde_json::{Value, json};
 use ui::{DpiScale, SafeArea, TextLayoutCache, UiNode, UiVisual};
@@ -13,10 +13,9 @@ fn cursor(size: f64, offset: f64, bindings: Value) -> Value {
         "offset":[offset, 0], "bindings":bindings})
 }
 
-/// The crosshair overlay's painted visuals under a HUD of `controls`, once the server's title
-/// is `title`. The overlay also holds a label of the pack's own.
-fn overlay(controls: &Value, title: &str) -> Vec<UiVisual> {
-    let engine = crisp_tests::engine_with_screens(
+/// An engine whose HUD holds `controls`, under a crosshair overlay with a label of the pack's own.
+fn engine(controls: &Value) -> FormEngine {
+    crisp_tests::engine_with_screens(
         &json!({"namespace":"hud", "hud_screen":{"type":"screen", "controls":controls}})
             .to_string(),
         &json!({"namespace":"hud_crosshair", "hud_crosshair_screen":{"type":"screen", "controls":[
@@ -24,7 +23,13 @@ fn overlay(controls: &Value, title: &str) -> Vec<UiVisual> {
             {"aim":{"type":"label", "text":"02"}}
         ]}})
         .to_string(),
-    );
+    )
+}
+
+/// The painted visuals of the crosshair overlay and of the HUD of `controls` over it, once the
+/// server's title is `title`.
+fn paint(controls: &Value, title: &str) -> [Vec<UiVisual>; 2] {
+    let engine = engine(controls);
     let model = HudModel {
         title_text: Some(title.to_owned()),
         ..Default::default()
@@ -85,17 +90,31 @@ fn overlay(controls: &Value, title: &str) -> Vec<UiVisual> {
         }
     }
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
-    screens.hide_cancelled_cursors([0.0; 2], px, &mut nodes[..overlay_end]);
-    nodes[..overlay_end]
+    let hid_all = screens.hide_cancelled_cursors([1280.0, 720.0], px, &mut nodes[..overlay_end]);
+    let (overlay, hud) = nodes.split_at(overlay_end);
+    let painted = [overlay, hud].map(|nodes| {
+        let visuals = nodes.iter().map(|node| node.visual().clone());
+        visuals.collect::<Vec<_>>()
+    });
+    assert_eq!(hid_all, !holds_crosshair(&painted[0]));
+    painted
+}
+
+fn holds_crosshair(visuals: &[UiVisual]) -> bool {
+    visuals
         .iter()
-        .map(|node| node.visual().clone())
-        .collect()
+        .any(|visual| matches!(visual, UiVisual::InvertedSprite { .. }))
 }
 
 fn shows_crosshair(controls: &Value, title: &str) -> bool {
-    overlay(controls, title)
+    holds_crosshair(&paint(controls, title)[0])
+}
+
+fn labels(visuals: &[UiVisual]) -> usize {
+    visuals
         .iter()
-        .any(|visual| matches!(visual, UiVisual::InvertedSprite { .. }))
+        .filter(|visual| matches!(visual, UiVisual::Text { .. }))
+        .count()
 }
 
 /// Shows a cursor while the title is `hide`, straight from the controller's value.
@@ -166,30 +185,100 @@ fn a_cursor_whose_visibility_no_server_text_decides_leaves_the_crosshair() {
     }
 }
 
+// Bedrock draws the art at a place that depends on the control's size alone.
 #[test]
-fn a_cursor_of_any_size_cancels_the_crosshair_it_is_centered_on() {
-    for size in [0.0, 8.0, 16.0, 32.0] {
-        for (offset, shown) in [(0.0, false), (6.0, true)] {
-            let controls = json!([{"cursor":cursor(size, offset, while_hide())}]);
-            assert_eq!(
-                shows_crosshair(&controls, "hide"),
-                shown,
-                "size={size}, offset={offset}"
-            );
-        }
+fn a_cursor_with_the_crosshairs_size_hides_it_wherever_its_control_is() {
+    let corner = json!([{"corner":{"type":"panel", "size":[40, 40],
+        "anchor_from":"top_left", "anchor_to":"top_left",
+        "controls":[{"cursor":cursor(16.0, 0.0, while_hide())}]}}]);
+    let moved = |offset| json!([{"cursor":cursor(16.0, offset, while_hide())}]);
+    for controls in [moved(0.0), moved(6.0), moved(-200.0), corner] {
+        assert!(!shows_crosshair(&controls, "hide"), "{controls}");
     }
+}
+
+#[test]
+fn a_centered_cursor_whose_size_moves_its_art_leaves_the_crosshair() {
+    // The GUI is 640 by 360 here, so a side of 15 starts on the same whole pixel as 16.
+    for (size, shown) in [
+        (0.0, true),
+        (8.0, true),
+        (15.0, false),
+        (16.0, false),
+        (17.0, true),
+        (32.0, true),
+    ] {
+        let controls = json!([{"cursor":cursor(size, 0.0, while_hide())}]);
+        assert_eq!(shows_crosshair(&controls, "hide"), shown, "size={size}");
+    }
+}
+
+#[test]
+fn the_art_starts_from_a_window_rounded_up_to_whole_gui_pixels() {
+    let painted = |size| {
+        [PaintedCursor {
+            size: [size, 16.0],
+            nodes: 0..0,
+        }]
+    };
+    // 1280 pixels are 426.67 GUI pixels at scale 3, where only 427 starts both on one pixel.
+    for (px, hidden) in [(2.0, false), (3.0, true)] {
+        assert_eq!(
+            pack_cursor::blank_cancelled(
+                &painted(17.0),
+                &painted(16.0),
+                [1280.0, 720.0],
+                px,
+                &mut []
+            ),
+            hidden,
+            "px={px}"
+        );
+    }
+}
+
+#[test]
+fn a_second_pack_cursor_brings_the_crosshair_back() {
+    let controls = json!([
+        {"first":cursor(16.0, 0.0, while_hide())},
+        {"second":cursor(16.0, 40.0, while_hide())}
+    ]);
+    assert!(shows_crosshair(&controls, "hide"));
 }
 
 #[test]
 fn hiding_the_crosshair_keeps_the_rest_of_a_pack_overlay() {
     let controls = json!([{"cursor":cursor(16.0, 0.0, while_hide())}]);
-    let labels = |title| {
-        overlay(&controls, title)
-            .into_iter()
-            .filter(|visual| matches!(visual, UiVisual::Text { .. }))
-            .count()
-    };
     assert!(!shows_crosshair(&controls, "hide"));
-    assert_eq!(labels("show"), 1);
-    assert_eq!(labels("hide"), 1);
+    for title in ["show", "hide"] {
+        assert_eq!(labels(&paint(&controls, title)[0]), 1, "{title}");
+    }
+}
+
+#[test]
+fn a_fixed_cursor_keeps_its_children() {
+    let mut fixed = cursor(16.0, 0.0, json!([]));
+    fixed["controls"] = json!([{"aim":{"type":"label", "text":"02"}}]);
+    let [overlay, hud] = paint(&json!([{"cursor":fixed}]), "hide");
+    assert!(holds_crosshair(&overlay));
+    assert_eq!(labels(&hud), 1);
+}
+
+// Prepared trees are shared with later resolves, and copying one stalls the frame.
+#[test]
+fn only_a_hud_with_a_cursor_copies_its_shared_tree() {
+    for (controls, copies) in [
+        (json!([{"aim":{"type":"label", "text":"02"}}]), false),
+        (json!([{"cursor":cursor(16.0, 0.0, json!([]))}]), true),
+    ] {
+        let resolved = json_ui::resolve(
+            engine(&controls).catalog(),
+            Reference::HudHudScreen.as_str(),
+            &Context::desktop(),
+        );
+        let shared = Arc::new(resolved.control.unwrap());
+        let mut tree = Arc::clone(&shared);
+        pack_cursor::drop_fixed(&mut tree);
+        assert_eq!(Arc::ptr_eq(&tree, &shared), !copies, "{controls}");
+    }
 }

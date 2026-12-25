@@ -817,6 +817,13 @@ Chat and HUD text:
     chunks that sky light reaches; it fills its control, where vanilla fills the screen; and what
     advances vanilla's sleep value is unverified. These and the retail visual comparison are
     incomplete.
+  - Pack cursors in the HUD hide the crosshair when both would draw their art at the same place,
+    which the control's size decides and its position does not. Only cursors that title, subtitle or
+    action-bar text switches count. Incomplete: Bedrock draws every pack cursor, so an always-on one
+    hides the crosshair there but not here, and one whose size moves its art adds a second crosshair
+    that Cinnabar does not draw. Retail was compared only with a title-switched cursor of the
+    crosshair's size; other sizes, off-center or clipped controls, always-on cursors, and the
+    subtitle and action-bar switches are unverified.
   - Open: native [toast audio](docs/reference/toast-audio.md) timing and matched live achievement
     notification acceptance.
   - Input tokens and emoticons: only the 16 Xbox and 3 mouse emoticons are listed, drawn with

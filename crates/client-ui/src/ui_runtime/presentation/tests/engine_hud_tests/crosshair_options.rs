@@ -205,8 +205,8 @@ fn legacy_hud_cursor_does_not_invert_the_crosshair_twice() {
     }
 }
 
-/// Whether the crosshair is on screen after each server title, with a pack cursor in the HUD
-/// that shows unless the title holds `pack.show`.
+/// Whether the crosshair is on screen after each server title, as mods must also read it, with a
+/// pack cursor in the HUD that shows unless the title holds `pack.show`.
 fn crosshair_after_titles(titles: &[&str]) -> Option<Vec<bool>> {
     let mut presentation = engine_presentation()?;
     let mut player = player_state::PlayerState::new(1);
@@ -253,14 +253,17 @@ fn crosshair_after_titles(titles: &[&str]) -> Option<Vec<bool>> {
                 title => runtime.session.hud.set_title(Arc::from(title), sequence, 0),
             }
             build(&player, &mut presentation, &runtime, 0);
-            presentation
+            let shown = presentation
                 .publication
                 .last_frame
                 .as_ref()
                 .unwrap()
                 .nodes
                 .iter()
-                .any(|node| matches!(node.visual(), ui::UiVisual::InvertedSprite { .. }))
+                .any(|node| matches!(node.visual(), ui::UiVisual::InvertedSprite { .. }));
+            let element = ui::mod_hud::VanillaElement::Crosshair.index();
+            assert_eq!(presentation.hud_elements().1[element].visible, shown);
+            shown
         })
         .collect();
     Some(shown)
