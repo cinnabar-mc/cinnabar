@@ -531,10 +531,7 @@ impl LocalPhysicsController {
             let Some(frame_input) = self.retained.history.input_at(result.tick) else {
                 return Err(PhysicsCorrectionError::NotRetained { tick: result.tick });
             };
-            if frame_input.immobile
-                || frame_input.terrain_wait
-                || frame_input.mode == sim::MovementMode::Riding
-            {
+            if frame_input.immobile || frame_input.mode == sim::MovementMode::Riding {
                 jump_fold = ReplayJumpArcFold::seed(true, false, false);
             }
             let (initiated, arc_active) = jump_fold.step(output.jump_initiated, result.on_ground);

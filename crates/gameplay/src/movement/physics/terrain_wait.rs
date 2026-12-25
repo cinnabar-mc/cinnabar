@@ -2,9 +2,9 @@
 //!
 //! A teleport can land in chunks that have not arrived. Vanilla neither simulates the player
 //! there nor stops its input: every tick still sends the held position and the kept velocity.
-//! The processed controls and the analogue stick stay as the last simulated tick left them,
-//! while the raw buttons, raw stick, head and aim keep following the device. The jump delay and
-//! a teleport's skipped travel wait for the first tick with terrain.
+//! The processed controls, the analogue stick and the camera orientation stay as the last
+//! simulated tick left them, while the raw buttons, raw stick, head and aim keep following the
+//! device. The jump delay and a teleport's skipped travel wait for the first tick with terrain.
 
 use super::*;
 
@@ -35,8 +35,10 @@ impl HeldControls {
         sample.input = held.input.held_through_terrain_wait(
             sample.input,
             [sample.pitch, live_yaw],
+            sample.camera_orientation,
             sample.analogue_move_vector,
         );
+        sample.camera_orientation = held.camera_orientation;
         sample.pitch = held.pitch;
         sample.yaw = held.yaw;
         sample.jumping = held.jumping;
@@ -104,6 +106,13 @@ impl PhysicsMovementSample {
         self.input
             .terrain_wait
             .map_or([self.pitch, self.yaw], |wait| wait.facing)
+    }
+
+    /// The device's camera direction, which differs from the held one on a tick without terrain.
+    pub(in crate::movement) fn live_camera_orientation(&self) -> [f32; 3] {
+        self.input
+            .terrain_wait
+            .map_or(self.camera_orientation, |wait| wait.camera_orientation)
     }
 
     /// The device's analogue stick, which differs from the held one on a tick without terrain.

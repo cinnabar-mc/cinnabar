@@ -90,6 +90,29 @@ fn tick(
         .pop()
 }
 
+/// Corrects the retained `tick` to `position` and replays the ticks after it.
+fn correct(
+    physics: &mut LocalPhysicsController,
+    position: [f32; 3],
+    tick: u64,
+    on_ground: bool,
+    world: &Ground,
+) {
+    physics
+        .apply_correction(
+            crate::movement::PhysicsAnchor {
+                network_position: position,
+                tick,
+                on_ground,
+                velocity: None,
+            },
+            PhysicsCorrectionMode::ReplayIfRetained,
+            None,
+            world,
+        )
+        .unwrap();
+}
+
 /// Walks forward on the ground, then teleports above terrain that has not arrived. Also
 /// returns the last sample before the teleport.
 fn teleported_after(
@@ -193,6 +216,31 @@ fn missing_terrain_holds_the_analogue_vector_and_not_the_aim() {
     }
 }
 
+/// Turning while waiting moves aim assist but not the camera orientation on the wire, which
+/// follows the device again once a tick has terrain.
+#[test]
+fn missing_terrain_holds_the_camera_orientation_and_not_the_aim() {
+    let held = [0.0, 0.0, 1.0];
+    let (input, mut context) = walking(0.0);
+    context.camera_orientation = held;
+    let (mut physics, world, _) = teleported_after((input, context));
+    let mut ticker = MovementTicker::default();
+    ticker.reset(7, 105, physics.network_position().unwrap());
+    ticker.set_source(MovementSource::Physics);
+    let (west, down) = ([-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]);
+    for (missing, live, wire) in [(true, west, held), (true, down, held), (false, down, down)] {
+        world.missing.set(missing);
+        let (input, mut context) = idle();
+        context.camera_orientation = live;
+        let sample = tick(&mut physics, (input, context), &world).unwrap();
+        let aim = physics.aim_poses_after(None, sample.tick).last().unwrap();
+        assert_eq!((aim.0, aim.2), (sample.tick, live));
+        ticker.enqueue_completed_physics(sample).unwrap();
+        let snapshot = *ticker.pending_snapshots().last().unwrap();
+        assert_eq!(snapshot.camera_orientation, wire);
+    }
+}
+
 /// A teleport's skipped travel waits for the terrain: the first tick with it reads the controls
 /// in place, and the next one travels.
 #[test]
@@ -290,25 +338,87 @@ fn corrections_replay_waiting_ticks_in_place() {
         tick(&mut physics, idle(), &world).unwrap();
     }
     let position = [8.5, 6.0 + PLAYER_NETWORK_OFFSET, 8.5];
-    physics
-        .apply_correction(
-            crate::movement::PhysicsAnchor {
-                network_position: position,
-                tick: 108,
-                on_ground: false,
-                velocity: None,
-            },
-            PhysicsCorrectionMode::ReplayIfRetained,
-            None,
-            &world,
-        )
-        .unwrap();
+    correct(&mut physics, position, 108, false, &world);
     assert_eq!(physics.network_position(), Some(position));
     let sample = physics.sample_at(111).unwrap();
     assert_eq!(
         (sample.position, sample.move_vector),
         (position, [0.0, 1.0])
     );
+}
+
+/// Replayed waiting ticks keep the held sprint and move vector after the device lets go of sprint
+/// and presses sneak, so the next tick reports no sprint edge.
+#[test]
+fn corrections_replay_waiting_ticks_with_their_held_controls() {
+    let (mut input, mut context) = walking(0.0);
+    input.sprinting = true;
+    context.input.sprint_down = true;
+    let (mut physics, world, walked) = teleported_after((input, context));
+    assert!(walked.processed.sprinting);
+    let (mut input, mut context) = walking(0.0);
+    input.sneaking = true;
+    context.input.sneak = HELD;
+    context.input.sneak_down = true;
+    for _ in 0..6 {
+        let waited = tick(&mut physics, (input, context), &world).unwrap();
+        assert!(waited.processed.sprinting);
+    }
+    let position = [8.5, 6.0 + PLAYER_NETWORK_OFFSET, 8.5];
+    correct(&mut physics, position, 108, false, &world);
+    for replayed in 109..=111 {
+        let sample = physics.sample_at(replayed).unwrap();
+        assert!(sample.sprinting && sample.processed.sprinting);
+        assert!(!sample.processed.sneaking);
+        assert_eq!(sample.move_vector, walked.move_vector);
+    }
+    let previous = physics.sample_at(111).unwrap().into();
+    let next = tick(&mut physics, (input, context), &world).unwrap();
+    let edges = PlayerInputFlags::START_SPRINTING | PlayerInputFlags::STOP_SPRINTING;
+    let flags = encoding::input_flags(&next, previous);
+    assert_eq!(flags.bits() & edges.bits(), 0);
+}
+
+/// A server move's ease and the turn it brings wait for terrain, live and in a replay.
+#[test]
+fn a_server_ease_waits_for_terrain() {
+    let world = Ground::default();
+    let mut physics = LocalPhysicsController::default();
+    let start = [0.5, PLAYER_NETWORK_OFFSET, 0.5];
+    physics.reanchor_network_position(start, 100, true);
+    tick(&mut physics, idle(), &world).unwrap();
+    let target = [3.5, PLAYER_NETWORK_OFFSET, 0.5];
+    assert!(physics.start_server_movement_lerp(target, true, Default::default(), &world));
+    physics.set_server_movement_lerp_rotation([90.0, 30.0]);
+    world.missing.set(true);
+    for _ in 0..3 {
+        let waited = tick(&mut physics, idle(), &world).unwrap();
+        assert_eq!(waited.position, start);
+        assert_eq!((waited.live_facing(), waited.head_yaw), ([0.0; 2], 0.0));
+        assert_eq!(physics.render_feet_position(), Some([0.5, 0.0, 0.5]));
+    }
+    correct(&mut physics, start, 102, true, &world);
+    assert_eq!(physics.network_position(), Some(start));
+    world.missing.set(false);
+    let eased = [(); 3].map(|()| tick(&mut physics, idle(), &world).unwrap().position[0]);
+    assert_eq!(eased, [1.5, 2.5, 3.5]);
+}
+
+/// A jump that meets missing terrain is still in progress after a correction inside the wait.
+#[test]
+fn corrections_keep_the_jump_a_wait_interrupted() {
+    let world = Ground::default();
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position([0.5, PLAYER_NETWORK_OFFSET, 0.5], 100, true);
+    let takeoff = tick(&mut physics, jumping(), &world).unwrap();
+    assert!(takeoff.processed.jump_initiated);
+    world.missing.set(true);
+    for _ in 0..3 {
+        let waited = tick(&mut physics, jumping(), &world).unwrap();
+        assert!(waited.processed.jump_arc_active);
+    }
+    correct(&mut physics, takeoff.position, 102, false, &world);
+    assert!(physics.sample_at(104).unwrap().processed.jump_arc_active);
 }
 
 /// A correction inside the wait still skips the teleport's travel on the tick after it.
@@ -322,19 +432,8 @@ fn corrections_replay_the_skipped_travel_after_the_wait() {
     for _ in 0..2 {
         tick(&mut physics, idle(), &world).unwrap();
     }
-    physics
-        .apply_correction(
-            crate::movement::PhysicsAnchor {
-                network_position: [8.5, 6.0 + PLAYER_NETWORK_OFFSET, 8.5],
-                tick: 107,
-                on_ground: false,
-                velocity: None,
-            },
-            PhysicsCorrectionMode::ReplayIfRetained,
-            None,
-            &world,
-        )
-        .unwrap();
+    let position = [8.5, 6.0 + PLAYER_NETWORK_OFFSET, 8.5];
+    correct(&mut physics, position, 107, false, &world);
     assert_eq!(physics.sample_at(109).unwrap().velocity, [0.0; 3]);
     assert_eq!(physics.sample_at(110).unwrap().velocity[1], -0.0784);
 }

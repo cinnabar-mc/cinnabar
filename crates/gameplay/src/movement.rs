@@ -444,6 +444,7 @@ impl MovementTicker {
             || ![completed.pitch, completed.yaw, completed.head_yaw]
                 .into_iter()
                 .chain(completed.live_facing())
+                .chain(completed.live_camera_orientation())
                 .chain(completed.live_analogue_move_vector())
                 .all(f32::is_finite)
         {

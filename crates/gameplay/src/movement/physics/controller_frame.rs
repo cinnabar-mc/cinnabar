@@ -87,7 +87,8 @@ impl ControllerFrame {
     }
 
     /// Re-evaluates pose, jump edges and ride placement from the corrected pre-tick state,
-    /// stepping the ease this frame retained or, without one, `movement_lerp`.
+    /// stepping the ease this frame retained or, without one, `movement_lerp`. A tick without
+    /// terrain keeps its input and steps nothing.
     pub(super) fn prepare(
         &mut self,
         modes: &mut ModeTracker,
@@ -110,6 +111,14 @@ impl ControllerFrame {
         if let Some(on_ground) = self.server_ground {
             state.on_ground = on_ground;
         }
+        if input.terrain_wait {
+            // The live tick held its controls and its ease, whatever the device asked for.
+            self.grounded_before_tick = state.on_ground;
+            modes.restore_mode(input.mode);
+            modes.restore_controls(input.sprinting, input.sneaking);
+            self.record_entry(state, modes, input);
+            return Ok(());
+        }
         if let Some(lerp) = self.movement_lerp.or(*movement_lerp) {
             *movement_lerp = lerp.step(state, &mut self.network_height);
         }
@@ -120,7 +129,6 @@ impl ControllerFrame {
         }
         self.grounded_before_tick = state.on_ground;
         self.jump_repeated = !input.immobile
-            && !input.terrain_wait
             && !self.jump_edge
             && input.jumping
             && state.on_ground
@@ -173,25 +181,10 @@ impl ControllerFrame {
             jump_down: self.jump_down,
             spinning: state.spins_through(input),
         };
-        // Without terrain the live tick kept its controls instead of selecting a mode.
-        let choice = (!input.terrain_wait).then(|| modes.select(self.intent, observed, world));
+        let choice = modes.select(self.intent, observed, world);
         let choice = match choice {
-            Some(Ok(choice)) => choice,
-            None => {
-                *modes = previous_modes;
-                super::super::locomotion::ModeChoice {
-                    mode: input.mode,
-                    travel_mode: input.travel_mode,
-                    sneaking: input.sneaking,
-                    forced_sneak: self.forced_sneak,
-                    sprinting: input.sprinting,
-                    start_sprinting: false,
-                    refused_sprint: false,
-                    flight_request: None,
-                    glide_ascent: false,
-                }
-            }
-            Some(Err(_)) if input.immobile => {
+            Ok(choice) => choice,
+            Err(_) if input.immobile => {
                 *modes = previous_modes;
                 super::super::locomotion::ModeChoice {
                     mode: modes.mode(),
@@ -205,7 +198,7 @@ impl ControllerFrame {
                     glide_ascent: false,
                 }
             }
-            Some(Err(error)) => return Err(error.into()),
+            Err(error) => return Err(error.into()),
         };
         self.refused_sprint = choice.refused_sprint;
         self.start_sprinting = choice.start_sprinting && self.sprint_override != Some(false);
@@ -259,6 +252,12 @@ impl ControllerFrame {
             state.position = seat;
         }
         modes.record_controls(*input, self.sneak_down);
+        self.record_entry(state, modes, input);
+        Ok(())
+    }
+
+    /// Retains the body, modes and input this tick starts with.
+    fn record_entry(&mut self, state: &PlayerState, modes: &ModeTracker, input: &MovementInput) {
         self.entry_velocity = [
             state.velocity.x as f32,
             state.velocity.y as f32,
@@ -267,6 +266,5 @@ impl ControllerFrame {
         self.position_before_tick = state.position;
         self.modes = *modes;
         self.input = *input;
-        Ok(())
     }
 }

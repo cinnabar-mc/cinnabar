@@ -43,17 +43,20 @@ pub struct TerrainWaitInput {
     descend: bool,
     /// Live pitch and yaw, which aim follows while the body keeps its own.
     pub(super) facing: [f32; 2],
+    /// Live camera direction, which aim assist follows.
+    pub(super) camera_orientation: [f32; 3],
     /// Live analogue stick, which the raw move vector follows.
     pub(super) analogue_move_vector: [f32; 2],
 }
 
 impl TickInput {
-    /// This tick's controls over the raw buttons, `facing` and analogue stick that `live`
-    /// observed without terrain.
+    /// This tick's controls over the raw buttons, `facing`, camera and analogue stick that
+    /// `live` observed without terrain.
     pub(super) fn held_through_terrain_wait(
         self,
         live: Self,
         facing: [f32; 2],
+        camera_orientation: [f32; 3],
         analogue_move_vector: [f32; 2],
     ) -> Self {
         Self {
@@ -71,6 +74,7 @@ impl TickInput {
                 ascend: self.ascend_slow_down(),
                 descend: self.descend_slow_down(),
                 facing,
+                camera_orientation,
                 analogue_move_vector,
             }),
             ..self

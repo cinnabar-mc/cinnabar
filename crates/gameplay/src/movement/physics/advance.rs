@@ -135,15 +135,12 @@ impl LocalPhysicsController {
             // position this tick started at.
             let mut movement_lerp = self.easing.movement_lerp;
             let mut eased_rotation = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
-            if let Some([yaw, pitch]) = eased_rotation.or(rotation_changed.then_some(rotation)) {
-                input.yaw_degrees = f64::from(yaw);
-                input.pitch_degrees = f64::from(pitch);
-                context.pitch = pitch;
-                context.head_yaw = crate::movement::wire_head_yaw(yaw);
-                let (yaw_sin, yaw_cos) = yaw.to_radians().sin_cos();
-                let (pitch_sin, pitch_cos) = pitch.to_radians().sin_cos();
-                context.camera_orientation =
-                    [-yaw_sin * pitch_cos, -pitch_sin, yaw_cos * pitch_cos];
+            if rotation_changed {
+                turn(&mut input, &mut context, rotation);
+            }
+            let unturned = (input.yaw_degrees, input.pitch_degrees, context);
+            if let Some(eased) = eased_rotation {
+                turn(&mut input, &mut context, eased);
             }
             let previous_height = self.easing.network_height;
             let mut lerp_entry = movement_lerp.map(|lerp| {
@@ -257,12 +254,12 @@ impl LocalPhysicsController {
                 self.vehicle.reset();
                 None
             };
-            let before = riding::before_seat(state.position, seated, self.vehicle.continued());
+            let mut before = riding::before_seat(state.position, seated, self.vehicle.continued());
             // The liquid probe uses the prior tick's pose-adjusted eye anchor.
             // Retain the height with this input so correction replay samples
             // the same material cell instead of the rendered interpolation.
             input.liquid_attach_height = Some(f64::from(self.view.eye_offset.height(1.0)));
-            let entry_velocity = [
+            let mut entry_velocity = [
                 state.velocity.x as f32,
                 state.velocity.y as f32,
                 state.velocity.z as f32,
@@ -299,10 +296,13 @@ impl LocalPhysicsController {
                 if let Some((position, velocity)) = lerp_entry.take() {
                     state.set_position(position);
                     state.velocity = velocity;
+                    before = position;
+                    entry_velocity = [velocity.x as f32, velocity.y as f32, velocity.z as f32];
                     self.easing.movement_lerp = movement_lerp.take();
                     self.easing.network_height = previous_height;
                 }
                 eased_rotation = None;
+                (input.yaw_degrees, input.pitch_degrees, context) = unturned;
                 self.modes = previous_modes;
                 movement_speed = previous_speed;
                 start_sprinting = false;
@@ -577,4 +577,15 @@ impl LocalPhysicsController {
             .saturating_add(frame.dropped_ticks);
         frame
     }
+}
+
+/// Points a tick's body, head and camera along an eased `[yaw, pitch]`.
+fn turn(input: &mut MovementInput, context: &mut PhysicsSampleContext, [yaw, pitch]: [f32; 2]) {
+    input.yaw_degrees = f64::from(yaw);
+    input.pitch_degrees = f64::from(pitch);
+    context.pitch = pitch;
+    context.head_yaw = crate::movement::wire_head_yaw(yaw);
+    let (yaw_sin, yaw_cos) = yaw.to_radians().sin_cos();
+    let (pitch_sin, pitch_cos) = pitch.to_radians().sin_cos();
+    context.camera_orientation = [-yaw_sin * pitch_cos, -pitch_sin, yaw_cos * pitch_cos];
 }
