@@ -267,17 +267,6 @@ impl LocalPhysicsController {
                 state.velocity.y as f32,
                 state.velocity.z as f32,
             ];
-            // The first tick with terrain again only reads the controls: probe a copy, since
-            // only the next tick travels.
-            if self.terrain.waiting
-                && mode_error.is_none()
-                && self
-                    .simulator
-                    .tick_with_controls(&mut state.clone(), input, world)
-                    .is_ok()
-            {
-                input.terrain_wait = Some(sim::TerrainWait::Resuming);
-            }
             let mut predicted = match mode_error {
                 Some(error) => Err(sim::PredictionError::Simulation(SimulationError::World(
                     error,
@@ -290,14 +279,14 @@ impl LocalPhysicsController {
                 ),
             };
             let held = self
-                .terrain
-                .controls
-                .clone()
-                .filter(|_| terrain_wait::is_missing_terrain(&predicted))
+                .held_controls
+                .as_ref()
                 .filter(|held| {
-                    seated.is_none()
+                    terrain_wait::is_missing_terrain(&predicted)
+                        && seated.is_none()
                         && ![input.mode, held.input.mode].contains(&sim::MovementMode::Riding)
-                });
+                })
+                .cloned();
             if let Some(held) = &held {
                 // The held tick still completes, and reports what it waits for.
                 if let Err(sim::PredictionError::Simulation(error)) = &predicted {
@@ -323,7 +312,7 @@ impl LocalPhysicsController {
                 jump_repeated = false;
                 self.jump.jump_edge_pending = false;
                 self.jump.jump_pulse_pending = false;
-                let mut held_input = held.tick_input(input.effects);
+                let mut held_input = held.tick_input(&input);
                 predicted = self.retained.history.predict_with_controls(
                     state,
                     held_input,
@@ -344,7 +333,8 @@ impl LocalPhysicsController {
                         rotation_changed = true;
                         self.easing.eased_rotation = Some(eased);
                     }
-                    self.skip_travel_pending = false;
+                    // Only a tick with terrain uses up a teleport's skipped travel.
+                    self.skip_travel_pending &= held.is_some();
                     let result = output.tick_result;
                     self.last_environment = result.environment;
                     let launched = input.riptide.is_some()
@@ -487,11 +477,10 @@ impl LocalPhysicsController {
                         .samples
                         .last_mut()
                         .expect("completed tick appended a movement sample");
-                    self.terrain.waiting = held.is_some();
-                    if let Some(held) = &held {
-                        held.restore(sample);
+                    if let Some((held, live)) = held.as_ref().zip(live_input) {
+                        held.restore(sample, live.yaw_degrees as f32);
                     } else {
-                        self.terrain.controls = Some(terrain_wait::HeldControls {
+                        self.held_controls = Some(terrain_wait::HeldControls {
                             input,
                             sample: sample.clone(),
                         });
@@ -527,7 +516,6 @@ impl LocalPhysicsController {
                     self.jump.jump_pulse_held = self.jump.jump_pulse_pending;
                     self.jump.jump_pulse_pending = false;
                     input = live_input.unwrap_or(input);
-                    input.terrain_wait = None;
                     input.jump_pressed = false;
                 }
                 Err(error) => {

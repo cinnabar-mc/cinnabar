@@ -2,21 +2,13 @@
 //!
 //! A teleport can land in chunks that have not arrived. Vanilla neither simulates the player
 //! there nor stops its input: every tick still sends the held position and the kept velocity.
-//! The processed controls stay as the last simulated tick left them, while the raw buttons,
-//! raw stick and head keep following the device. The first tick with terrain reads the
-//! controls again and the next one travels.
+//! The processed controls and the analogue stick stay as the last simulated tick left them,
+//! while the raw buttons, raw stick, head and aim keep following the device. The jump delay and
+//! a teleport's skipped travel wait for the first tick with terrain.
 
 use super::*;
 
-/// The wait state and the controls it keeps.
-#[derive(Debug, Clone, Default)]
-pub(super) struct TerrainHold {
-    /// The last tick ran without terrain, so the next one with terrain only resumes.
-    pub waiting: bool,
-    /// Inputs and completed sample of the last tick that read its controls.
-    pub controls: Option<HeldControls>,
-}
-
+/// Inputs and completed sample of the last tick that read its controls, or neutral ones.
 #[derive(Debug, Clone)]
 pub(super) struct HeldControls {
     pub input: MovementInput,
@@ -24,29 +16,35 @@ pub(super) struct HeldControls {
 }
 
 impl HeldControls {
-    /// The simulator input of a tick without terrain. Its effects still run down.
-    pub(super) fn tick_input(&self, effects: sim::MovementEffects) -> MovementInput {
+    /// The simulator input of a tick without terrain. The effects `live` captured still run
+    /// down, and its skipped travel is recorded for replay.
+    pub(super) fn tick_input(&self, live: &MovementInput) -> MovementInput {
         MovementInput {
-            terrain_wait: Some(sim::TerrainWait::Missing),
-            effects,
+            terrain_wait: true,
+            effects: live.effects,
+            skip_travel: live.skip_travel,
             jump_pressed: false,
             riptide: None,
-            skip_travel: false,
             ..self.input
         }
     }
 
-    /// Restores the kept controls on a completed sample, leaving its raw buttons and head live.
-    pub(super) fn restore(&self, sample: &mut PhysicsMovementSample) {
+    /// Restores the kept controls on a completed sample, leaving its device state live.
+    pub(super) fn restore(&self, sample: &mut PhysicsMovementSample, live_yaw: f32) {
         let held = &self.sample;
+        sample.input = held.input.held_through_terrain_wait(
+            sample.input,
+            [sample.pitch, live_yaw],
+            sample.analogue_move_vector,
+        );
         sample.pitch = held.pitch;
         sample.yaw = held.yaw;
         sample.jumping = held.jumping;
         sample.sneaking = held.sneaking;
         sample.sprinting = held.sprinting;
         sample.move_vector = held.move_vector;
+        sample.analogue_move_vector = held.analogue_move_vector;
         sample.jump_repeated = false;
-        sample.input = held.input.held_through_terrain_wait(sample.input);
         sample.processed = ProcessedMovementState {
             vehicle: sample.processed.vehicle,
             jump_initiated: false,
@@ -55,6 +53,64 @@ impl HeldControls {
             refused_sprint: false,
             ..held.processed
         };
+    }
+}
+
+impl LocalPhysicsController {
+    /// Keeps `sample`, whose controls are neutral, for ticks that still miss their terrain.
+    pub(super) fn hold_neutral_controls(&mut self, sample: PhysicsMovementSample) {
+        // Collision authority belongs to the body, so it outlives the controls.
+        let body = self
+            .held_controls
+            .as_ref()
+            .map(|held| held.input)
+            .unwrap_or_default();
+        self.held_controls = Some(HeldControls {
+            input: MovementInput {
+                yaw_degrees: f64::from(sample.yaw),
+                pitch_degrees: f64::from(sample.pitch),
+                sneak_profile: self.modes.sneak_profile(),
+                no_clip: body.no_clip,
+                spectator: body.spectator,
+                ..MovementInput::default()
+            },
+            sample,
+        });
+    }
+
+    /// Lets go of the kept controls when the life that held them ends.
+    pub(in crate::movement) fn release_held_controls(&mut self) {
+        let Some(held) = &self.held_controls else {
+            return;
+        };
+        let sample = PhysicsMovementSample {
+            move_vector: [0.0; 2],
+            analogue_move_vector: [0.0; 2],
+            jumping: false,
+            sneaking: false,
+            input: Default::default(),
+            sprinting: false,
+            jump_repeated: false,
+            processed: ProcessedMovementState::default(),
+            ..held.sample.clone()
+        };
+        self.hold_neutral_controls(sample);
+    }
+}
+
+impl PhysicsMovementSample {
+    /// The device's pitch and yaw, which differ from the body's on a tick without terrain.
+    pub(in crate::movement) fn live_facing(&self) -> [f32; 2] {
+        self.input
+            .terrain_wait
+            .map_or([self.pitch, self.yaw], |wait| wait.facing)
+    }
+
+    /// The device's analogue stick, which differs from the held one on a tick without terrain.
+    pub(in crate::movement) fn live_analogue_move_vector(&self) -> [f32; 2] {
+        self.input
+            .terrain_wait
+            .map_or(self.analogue_move_vector, |wait| wait.analogue_move_vector)
     }
 }
 

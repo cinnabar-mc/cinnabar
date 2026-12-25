@@ -84,6 +84,87 @@ fn loading_and_spawn_search_share_stationary_ticks_but_differ_in_wire_admission(
     assert_ne!(physics.network_position(), Some(position));
 }
 
+/// A player that dies with its controls held respawns over missing terrain with them let go,
+/// even when the respawn lands before any held tick.
+#[test]
+fn respawning_without_terrain_sends_none_of_the_controls_held_at_death() {
+    let held = semantic_input::ActionPhase {
+        pressed: true,
+        held: true,
+        released: false,
+    };
+    let mut sprinting = speed_frame(held);
+    sprinting.analogue_movement = [0.0; 2];
+    let mut sneaking = speed_frame(Default::default());
+    sneaking.sneak = held;
+    for (walk, start) in [
+        (sprinting, PlayerInputFlags::START_SPRINTING),
+        (sneaking, PlayerInputFlags::START_SNEAKING),
+    ] {
+        for hold_frames in [0, 2] {
+            let world = DeferredCollisionWorld::default();
+            world.set_available();
+            let (mut physics, mut ticker) = walked_physics(0);
+            let mut locals = super::LocomotionState::default();
+            let mut speed = super::LocalMovementSpeedAuthority::default();
+            let mut effects = super::LocalMovementEffectTimeline::default();
+            let mut advance = |frame: super::PhysicsFrameInput,
+                               physics: &mut LocalPhysicsController,
+                               ticker: &mut MovementTicker| {
+                assert!(locals.advance(frame, physics, ticker, &mut effects, &mut speed, &world));
+            };
+            advance(walk.clone(), &mut physics, &mut ticker);
+            let alive = ticker.pending_snapshots()[0];
+            assert_ne!(alive.flags.bits() & start.bits(), 0);
+            assert_ne!(alive.move_vector, [0.0; 2]);
+
+            ticker.begin_respawn_search(&mut physics);
+            for _ in 0..hold_frames {
+                let mut dead = walk.clone();
+                dead.hold = Some(super::PhysicsFrameHold {
+                    registry: sim::CollisionRegistry::new().identity(),
+                    withhold_input: true,
+                });
+                advance(dead, &mut physics, &mut ticker);
+            }
+            world.available.set(false);
+            ticker.discard_respawn_actions(&mut physics);
+            let tick = ticker.completed_tick();
+            reconcile_candidate_physics_correction(
+                &mut ticker,
+                &mut physics,
+                [32.5, 2.620_01, 32.5],
+                tick,
+                false,
+                PhysicsCorrectionMode::Snap,
+                &world,
+            )
+            .unwrap();
+            for _ in 0..3 {
+                advance(walk.clone(), &mut physics, &mut ticker);
+            }
+            let waiting = ticker.pending_snapshots();
+            assert!(!waiting.is_empty());
+            let controls = PlayerInputFlags::UP
+                | PlayerInputFlags::START_SPRINTING
+                | PlayerInputFlags::STOP_SPRINTING
+                | PlayerInputFlags::SPRINTING
+                | PlayerInputFlags::SPRINT_DOWN
+                | PlayerInputFlags::START_SNEAKING
+                | PlayerInputFlags::STOP_SNEAKING
+                | PlayerInputFlags::SNEAKING
+                | PlayerInputFlags::SNEAK_DOWN;
+            for snapshot in waiting {
+                assert_eq!(snapshot.position, [32.5, 2.620_01, 32.5]);
+                assert_eq!(snapshot.move_vector, [0.0; 2]);
+                assert_eq!(snapshot.analogue_move_vector, [0.0; 2]);
+                assert_eq!(snapshot.raw_move_vector, [0.0, 1.0]);
+                assert_eq!(snapshot.flags.bits() & controls.bits(), 0);
+            }
+        }
+    }
+}
+
 #[test]
 fn gameplay_frame_applies_local_sprint_modifier_once() {
     let (mut physics, mut ticker) = walked_physics(0);

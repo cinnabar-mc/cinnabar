@@ -442,10 +442,10 @@ mode entry/exit, flight, swimming/gliding, liquid correction and scaffolding des
 case with current code and evidence before calling it a missing implementation. Near-contact
 collision fixes do not establish complete collision-engine parity.
 
-Evidence so far: local physics replays one recorded 1.26.70 session with identical positions, deltas
-and move vectors, covering flat walking and sprinting, sneaking, low openings, ledges, still water,
-creative flight, teleports, knockback, position corrections, and moving while attacking and mining.
-A separate retail recording covers teleports into chunks that arrive late.
+Local physics matches one 1.26.70 recording's positions, deltas and move vectors: flat walking,
+sprinting, sneaking, low openings, ledges, still water, creative flight, teleports, knockback,
+corrections, attacking and mining. Another covers teleports into late chunks; flying, gliding,
+swimming, riding, respawning or walking into missing ones is unverified.
 
 Movement and collision:
 
@@ -464,8 +464,8 @@ Movement and collision:
 - Lava's pull on a submerged player whose gravity the server cleared is unverified. Movement speed
   attributes above 32 are ignored to keep collision queries bounded; vanilla's limit is not
   confirmed.
-- Water currents: a custom block's `minecraft:liquid_detection` component is not read, and
-  `red_shrub` is assumed to let water past like other plants.
+- Water currents ignore a custom block's `minecraft:liquid_detection` and assume `red_shrub` lets
+  water past like other plants.
 - Unverified: the tick a crawl resizes the player, lifts by a piston whose arm block arrives a tick
   after it moves, and the position change when farmland is trampled.
 - Live strict-server acceptance of the surface-exit and wet-jump [sprint
@@ -476,8 +476,7 @@ Movement and collision:
   the same tick's stop check is unverified.
 - Rockets carrying an owner in actor data are hidden as attached; that mapping is inferred because
   the native query body was not readable.
-- First-tick terrain seeding, coordinate/query recovery and broader custom geometry remain
-  incomplete.
+- Incomplete: first-tick terrain seeding, coordinate/query recovery and broader custom geometry.
 
 Local presentation:
 

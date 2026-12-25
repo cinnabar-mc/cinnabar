@@ -41,15 +41,17 @@ pub(super) fn tick(
     })
 }
 
-/// Completes a tick without terrain: only the tick advances, and the velocity is kept.
+/// Completes a tick without terrain: only the tick advances, so the velocity and the jump delay
+/// wait for the next tick that simulates the body.
 pub(super) fn wait_for_terrain(
     state: &mut PlayerState,
     controls: ProcessedControls,
     registry: CollisionRegistryIdentity,
 ) -> Result<ControlledTickResult, SimulationError> {
-    let velocity = state.velocity;
+    let (velocity, jump_delay) = (state.velocity, state.jump_delay);
     let mut output = tick(state, MovementMode::Walking, controls, registry)?;
     state.velocity = velocity;
+    state.jump_delay = jump_delay;
     output.tick_result.velocity = velocity;
     Ok(output)
 }

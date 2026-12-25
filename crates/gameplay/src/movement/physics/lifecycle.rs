@@ -7,7 +7,7 @@ impl LocalPhysicsController {
     pub fn deactivate(&mut self) {
         self.prediction_sync.clear();
         self.vehicle.reset();
-        self.terrain = Default::default();
+        self.held_controls = None;
         self.posture.sync_state.reset();
         self.posture.sync_pending.clear();
         self.state = None;

@@ -310,6 +310,7 @@ impl LocalPhysicsController {
         let mut baselines = Vec::new();
         // The item-use bit the last replayed word carries.
         let mut replayed_using: Option<bool> = None;
+        let mut travel_still_skipped = false;
         let boosts = self.boosts.clone();
         let pending_climber = self.posture.pending_climber.clone();
         let mut effective_climber = anchor_controller.climber;
@@ -398,9 +399,10 @@ impl LocalPhysicsController {
                     let environment = previous.map_or(anchor_controller.environment, |output| {
                         output.tick_result.environment
                     });
-                    // Only the frame a rewind starts from keeps its captured travel suppression.
+                    // The frame a rewind starts from keeps its captured travel suppression, and
+                    // ticks without terrain pass theirs on to the first one that has it.
                     if frame.tick != tick + 1 {
-                        frame.input.skip_travel = false;
+                        frame.input.skip_travel = travel_still_skipped;
                     }
                     frame.prepare_speed(&mut movement_speed, modes.sprinting());
                     frame.network_height = network_height;
@@ -412,6 +414,7 @@ impl LocalPhysicsController {
                         &mut movement_lerp,
                         world,
                     )?;
+                    travel_still_skipped = input.skip_travel && input.terrain_wait;
                     frame.finish_speed(&mut movement_speed, input);
                     network_height = frame.network_height;
                     Ok(())
@@ -529,7 +532,7 @@ impl LocalPhysicsController {
                 return Err(PhysicsCorrectionError::NotRetained { tick: result.tick });
             };
             if frame_input.immobile
-                || frame_input.terrain_wait.is_some()
+                || frame_input.terrain_wait
                 || frame_input.mode == sim::MovementMode::Riding
             {
                 jump_fold = ReplayJumpArcFold::seed(true, false, false);

@@ -39,7 +39,7 @@ pub use boat::{
 pub use controls::{ControlledTickResult, ProcessedControls, sneak_factor};
 pub use effects::{MovementEffects, VerticalPhysics};
 pub use environment::MAX_BLOCK_SAMPLES_PER_TICK;
-pub use input::{MovementInput, TerrainWait};
+pub use input::MovementInput;
 pub use mode::{
     MovementMode, SNEAKING_HEIGHT_CHANGE_VERSION, SneakProfile, crawls_in_low_spaces, pose_fits,
 };
@@ -194,7 +194,7 @@ impl Simulator {
         state::validate(state)?;
         input::validate(input)?;
         let controls = controls::process(input);
-        if input.terrain_wait.is_some() {
+        if input.terrain_wait {
             return immobile::wait_for_terrain(state, controls, world.registry_identity());
         }
         if input.immobile {

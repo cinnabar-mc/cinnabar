@@ -352,7 +352,7 @@ pub struct LocalPhysicsController {
     state: Option<PlayerState>,
     view: ViewOffsets,
     clock: FrameClock,
-    /// A snapped server teleport suppresses travel on the next completed tick.
+    /// A server teleport suppresses travel on the next completed tick that has terrain.
     skip_travel_pending: bool,
     jump: JumpState,
     input_edges: super::input_state::PendingInputEdges,
@@ -371,7 +371,9 @@ pub struct LocalPhysicsController {
     modes: ModeTracker,
     last_environment: sim::MovementEnvironment,
     dimension_waiting: bool,
-    terrain: terrain_wait::TerrainHold,
+    /// What a tick without terrain sends for its controls: those of the last tick that read
+    /// them, or neutral ones after a hold or death.
+    held_controls: Option<terrain_wait::HeldControls>,
     pub(super) prediction_sync: super::prediction_sync::PredictionSyncCountdown,
     /// The steered boat's prediction.
     vehicle: super::vehicle::VehiclePrediction,
@@ -443,7 +445,7 @@ impl Default for LocalPhysicsController {
             modes: ModeTracker::default(),
             last_environment: sim::MovementEnvironment::default(),
             dimension_waiting: false,
-            terrain: Default::default(),
+            held_controls: None,
             prediction_sync: Default::default(),
             vehicle: Default::default(),
         }

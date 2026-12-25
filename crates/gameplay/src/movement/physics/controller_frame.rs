@@ -72,7 +72,7 @@ impl ControllerFrame {
     /// Advances the pose eye once after a successful tick and retains its interpolation state.
     pub(super) fn finish_eye(&mut self, eye: &mut eye::LocalEyeOffset, state: &PlayerState) {
         // A body waiting for terrain keeps its pose, so the camera stands still.
-        if self.input.terrain_wait.is_some() {
+        if self.input.terrain_wait {
             eye.finish_interpolation();
             self.eye_offset = *eye;
             return;
@@ -120,7 +120,7 @@ impl ControllerFrame {
         }
         self.grounded_before_tick = state.on_ground;
         self.jump_repeated = !input.immobile
-            && input.terrain_wait.is_none()
+            && !input.terrain_wait
             && !self.jump_edge
             && input.jumping
             && state.on_ground
@@ -174,8 +174,7 @@ impl ControllerFrame {
             spinning: state.spins_through(input),
         };
         // Without terrain the live tick kept its controls instead of selecting a mode.
-        let kept = input.terrain_wait == Some(sim::TerrainWait::Missing);
-        let choice = (!kept).then(|| modes.select(self.intent, observed, world));
+        let choice = (!input.terrain_wait).then(|| modes.select(self.intent, observed, world));
         let choice = match choice {
             Some(Ok(choice)) => choice,
             None => {

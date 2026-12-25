@@ -79,7 +79,7 @@ pub(super) fn finish_tick(
     result: &mut TickResult,
 ) -> Result<(), WorldQueryError> {
     result.environment.climber_unsampled = true;
-    if input.terrain_wait.is_some() {
+    if input.terrain_wait {
         return Ok(());
     }
     if input.spectator {

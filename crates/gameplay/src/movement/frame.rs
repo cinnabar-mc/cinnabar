@@ -583,7 +583,7 @@ impl LocomotionState {
                         fly_up_slow,
                         fly_down_slow,
                         locks: facts.input_locks,
-                        held_slow_controls: None,
+                        terrain_wait: None,
                         sprint_down: controlled.sprint_down,
                         sneak_down: input.sneaking,
                         // A gamepad's sneak control is vanilla's toggle-sneak

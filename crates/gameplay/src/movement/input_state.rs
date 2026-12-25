@@ -3,7 +3,7 @@
 use semantic_input::{ActionPhase, MovementButtons};
 
 /// Requests and server control updates retained through fixed ticks, replay and send retries.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TickInput {
     pub movement_buttons: MovementButtons,
     pub jump: ActionPhase,
@@ -30,21 +30,32 @@ pub struct TickInput {
     pub server_pose_flags: Option<super::PoseFlags>,
     /// Riptide spin this tick started with, after server flag writes.
     pub server_spinning: Option<bool>,
-    /// Slow controls a tick without terrain keeps while its raw buttons change.
-    pub held_slow_controls: Option<HeldSlowControls>,
+    /// Set on a tick without terrain, whose device moves on while its controls are held.
+    pub terrain_wait: Option<TerrainWaitInput>,
 }
 
-/// The processed jump and flight controls, apart from their raw buttons.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HeldSlowControls {
+/// Held controls and live device state that a tick without terrain cannot read from its sample.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TerrainWaitInput {
+    /// Held jump and slow flight controls, whose raw buttons stay live.
     jump: bool,
     ascend: bool,
     descend: bool,
+    /// Live pitch and yaw, which aim follows while the body keeps its own.
+    pub(super) facing: [f32; 2],
+    /// Live analogue stick, which the raw move vector follows.
+    pub(super) analogue_move_vector: [f32; 2],
 }
 
 impl TickInput {
-    /// This tick's controls over the raw buttons `live` observed without terrain.
-    pub(super) fn held_through_terrain_wait(self, live: Self) -> Self {
+    /// This tick's controls over the raw buttons, `facing` and analogue stick that `live`
+    /// observed without terrain.
+    pub(super) fn held_through_terrain_wait(
+        self,
+        live: Self,
+        facing: [f32; 2],
+        analogue_move_vector: [f32; 2],
+    ) -> Self {
         Self {
             jump: live.jump,
             sneak: live.sneak,
@@ -55,10 +66,12 @@ impl TickInput {
             server_mode: None,
             server_pose_flags: None,
             server_spinning: None,
-            held_slow_controls: Some(HeldSlowControls {
+            terrain_wait: Some(TerrainWaitInput {
                 jump: self.jump_down(),
                 ascend: self.ascend_slow_down(),
                 descend: self.descend_slow_down(),
+                facing,
+                analogue_move_vector,
             }),
             ..self
         }
@@ -71,7 +84,7 @@ impl TickInput {
 
     /// The held jump control, which a jump lock masks.
     pub(super) fn jump_down(&self) -> bool {
-        self.held_slow_controls.map_or(
+        self.terrain_wait.map_or(
             self.jump.held && !self.locks.blocks(protocol::ClientInputLock::Jump),
             |held| held.jump,
         )
@@ -79,7 +92,7 @@ impl TickInput {
 
     /// The held slow-ascend control, which a jump lock masks.
     pub(super) fn ascend_slow_down(&self) -> bool {
-        self.held_slow_controls.map_or(
+        self.terrain_wait.map_or(
             self.fly_up_slow.held && !self.locks.blocks(protocol::ClientInputLock::Jump),
             |held| held.ascend,
         )
@@ -87,7 +100,7 @@ impl TickInput {
 
     /// The held slow-descend control, which a sneak lock masks.
     pub(super) fn descend_slow_down(&self) -> bool {
-        self.held_slow_controls.map_or(
+        self.terrain_wait.map_or(
             self.fly_down_slow.held && !self.locks.blocks(protocol::ClientInputLock::Sneak),
             |held| held.descend,
         )

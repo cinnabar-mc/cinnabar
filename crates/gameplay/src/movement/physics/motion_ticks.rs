@@ -64,7 +64,7 @@ impl CompletedMotionTick {
                 walks: sample.vertical_collision
                     && !sample.processed.sneaking
                     && !frame.input.immobile
-                    && frame.input.terrain_wait.is_none()
+                    && !frame.input.terrain_wait
                     && !frame.input.skip_travel
                     && !matches!(
                         sample.processed.mode,
