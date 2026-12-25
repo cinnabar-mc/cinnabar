@@ -7,8 +7,6 @@ use render_scene::{ChunkBiomeTints, ChunkRenderInstance, ChunkTextureAssets};
 pub(in crate::chunk) struct ResourceView {
     pub(super) entity: Entity,
     pub(super) transform: GlobalTransform,
-    /// Whether the view displaces water, so flat water must be sorted too.
-    pub(super) sort_order_independent: bool,
 }
 
 /// Sorts every resident that needs order, as the live sort does, so camera movement cannot
@@ -44,7 +42,6 @@ fn prepare_generation(
     let translation = view.transform.translation();
     let selection = select_sorted_residents(
         &world.resource::<ChunkGpuArena>().transparent_liquids,
-        view.sort_order_independent,
         world.resource::<ChunkBiomeTints>().table_identity(),
         TransparentFaceMetric::new(translation).camera_chunk(),
         MAX_TRANSPARENT_DRAW_REFS,
@@ -142,12 +139,10 @@ fn prepare_generation(
     validate_transparent_sort_ref_count(groups.iter().map(|group| group.centroids.len()).sum())
         .ok()?;
     liquids.view_entity = Some(view.entity);
-    liquids.direct_order_independent = !view.sort_order_independent;
     // The live manifest starts from these inputs instead of rebuilding each one.
     liquids.seed_manifest(
         Arc::clone(&key.sorted_allocations),
         groups.clone().into(),
-        view.sort_order_independent,
         tints.table_identity(),
     );
     let generation = liquids.state.request(&key);
@@ -175,16 +170,7 @@ fn prepare_generation(
         );
         liquids.state.acknowledge_upload();
     }
-    let snapshot = liquids.state.committed()?;
-    queue.profiled_write_buffer(
-        &arena.transparent_indirect_buffer,
-        0,
-        bytemuck::bytes_of(&transparent_indirect_args(
-            snapshot,
-            arena.transparent_slot_refs,
-        )?),
-    );
-    liquids.last_indirect_identity = Some((snapshot.buffer_slot(), snapshot.refs().len()));
+    transparent_indirect_args(liquids.state.committed()?, arena.transparent_slot_refs)?;
     model_manifest.sort_by_key(|entry| (entry.key, entry.draw_range.start));
     let model_address = TransparentModelAddressIdentity {
         revision: 0,

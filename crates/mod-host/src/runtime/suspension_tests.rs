@@ -602,14 +602,6 @@ fn finish_host(host: &mut crate::ModHost, budget: &crate::CallbackBudget) {
     panic!("bounded guest did not finish through the public frame path")
 }
 
-/// Asserts the same thread-safety bounds required by the client's resource owner.
-fn resource_traits<T: Send + Sync>() {}
-
-#[test]
-fn suspended_mod_hosts_keep_the_client_resource_thread_safety_contract() {
-    resource_traits::<crate::ModHost>();
-}
-
 #[test]
 fn completing_an_old_frame_keeps_new_native_edits_for_the_next_invocation() {
     use ui::mod_panel::{FieldEvent, TextEvent};

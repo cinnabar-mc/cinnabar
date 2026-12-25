@@ -25,6 +25,8 @@ use owner::Owner;
 struct Sentinel {
     #[serde(default)]
     owner: Option<Owner>,
+    #[serde(default)]
+    environment_override: bool,
     #[serde(flatten)]
     attempt: Attempt,
 }
@@ -72,6 +74,12 @@ pub struct StartupGuard {
     pending: Option<Attempt>,
     completed: Option<Attempt>,
     retried: bool,
+    environment_override: bool,
+}
+
+/// Whether a client has started its renderer with this data root before.
+pub fn has_started(root: &Path) -> bool {
+    root.join(CHOICE_FILE).exists()
 }
 
 impl StartupGuard {
@@ -86,16 +94,15 @@ impl StartupGuard {
         fs::create_dir_all(root)?;
         let lock = lease(root)?;
         let owner = Owner::current()?;
-        let mut interrupted =
-            load::<Sentinel>(&root.join(SENTINEL_FILE))?.map(|sentinel| sentinel.attempt);
+        let mut interrupted = load::<Sentinel>(&root.join(SENTINEL_FILE))?;
         let mut recovery = Self::saved(root)?;
         if recovery.version != version {
             recovery.reset();
             recovery.version = version.to_owned();
             interrupted = None;
         }
-        if let Some(attempt) = &interrupted {
-            recovery.recover(attempt);
+        if let Some(sentinel) = &interrupted {
+            recovery.recover_attempt(&sentinel.attempt, sentinel.environment_override);
         }
         save(&root.join(CHOICE_FILE), &recovery)?;
         if root.join(SENTINEL_FILE).exists() {
@@ -107,10 +114,11 @@ impl StartupGuard {
             lock: Some(lock),
             owner,
             recovery,
-            interrupted,
+            interrupted: interrupted.map(|sentinel| sentinel.attempt),
             pending: None,
             completed: None,
             retried: false,
+            environment_override: false,
         })
     }
 
@@ -145,6 +153,11 @@ impl StartupGuard {
         Ok(())
     }
 
+    /// Keeps failures of this launch's forced backend out of saved Video and Auto exclusions.
+    pub fn use_environment_override(&mut self) {
+        self.environment_override = true;
+    }
+
     /// Flushes the next operation to disk before the caller enters a native driver.
     pub fn begin(&mut self, attempt: Attempt) -> Result<()> {
         let _active = termination::active()?;
@@ -153,6 +166,7 @@ impl StartupGuard {
             &self.root.join(SENTINEL_FILE),
             &Sentinel {
                 owner: Some(self.owner.clone()),
+                environment_override: self.environment_override,
                 attempt: attempt.clone(),
             },
         )?;
@@ -191,7 +205,7 @@ impl StartupGuard {
             return Ok(());
         };
         self.require_lease()?;
-        self.recovery.succeeded(attempt);
+        self.recovery.succeeded(attempt, self.environment_override);
         save(&self.root.join(CHOICE_FILE), &self.recovery)?;
         fs::remove_file(self.root.join(SENTINEL_FILE))
             .context("clear renderer startup sentinel")?;

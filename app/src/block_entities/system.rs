@@ -6,19 +6,18 @@ use std::{path::Path, sync::Arc};
 
 use assets::{RuntimeBlockEntityAssets, RuntimeFontCatalog};
 use bevy::prelude::{
-    App, Mat4, Projection, Query, Real, Res, ResMut, Resource, Time, Transform, Update, Vec3, With,
+    App, Has, Mat4, Projection, Query, Real, Res, ResMut, Resource, Time, Transform, Update, Vec3,
+    With,
 };
+use render_model::{
+    AtlasRect, BellModel, BlockEntityKind, BlockEntityLight, BlockEntityScene,
+    BlockEntitySubmission, ConduitModel, CrackShape, CrackShapeCache, FramedMap, SceneClock,
+    SignFace, SignModel, StaticItemPlacement, item_frame_block_transform,
+    item_frame_item_transform, matrix_rows,
+};
+use session_scope::{SessionScopeExt, SessionScoped};
 use ui::TextLayoutCache;
 use world::{ChunkKey, SUB_CHUNK_SIDE, SubChunkKey};
-use {
-    render_model::{
-        AtlasRect, BellModel, BlockEntityKind, BlockEntityLight, BlockEntityScene,
-        BlockEntitySubmission, ConduitModel, CrackShape, CrackShapeCache, FramedMap, SceneClock,
-        SignFace, SignModel, StaticItemPlacement, item_frame_block_transform,
-        item_frame_item_transform, matrix_rows,
-    },
-    render_scene::AtmosphereFrame,
-};
 
 use super::{
     books,
@@ -30,11 +29,9 @@ use super::{
 };
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::{
-        telemetry::camera_sub_chunk_key, visibility::CaveVisibilityCache, world::ClientWorld,
-    },
     client_interaction::movement::PhysicsCollisionRegistries,
     client_presentation::{actor_publication::ActorFramePartialTick, local_player::LocalViewPose},
+    session_world::{ClientWorld, camera_sub_chunk_key, visibility::CaveVisibilityCache},
 };
 
 const BLOCK_ENTITY_ASSETS_FILENAME: &str = assets::carriers::BLOCK_ENTITY.output;
@@ -56,6 +53,8 @@ pub(super) mod columns;
 mod crystal_beams;
 mod culling;
 mod dragon_death;
+#[cfg(test)]
+mod held_culling_tests;
 mod loyalty_ropes;
 mod maps;
 mod placement;
@@ -149,11 +148,26 @@ pub(crate) struct BlockEntityRuntime {
     submissions: Vec<BlockEntitySubmission>,
 }
 
+impl SessionScoped for BlockEntityRuntime {
+    /// Text layouts are keyed by their content and beacon tints are pinned, so both stay valid.
+    fn next_session(&mut self) -> Self {
+        let no_tints = assets::BeaconTintCatalog::from_records(&[]);
+        let mut next = Self::with_beacon_tints(std::mem::replace(&mut self.beacon_tints, no_tints));
+        std::mem::swap(&mut next.layouts, &mut self.layouts);
+        next
+    }
+}
+
 impl BlockEntityRuntime {
     pub(crate) fn new() -> Self {
+        Self::with_beacon_tints(assets::BeaconTintCatalog::pinned())
+    }
+
+    /// Takes the catalog because indexing every pinned state is too slow for a session change.
+    fn with_beacon_tints(beacon_tints: assets::BeaconTintCatalog) -> Self {
         Self {
             lids: ContainerLids::default(),
-            beacon_tints: assets::BeaconTintCatalog::pinned(),
+            beacon_tints,
             columns: HashMap::new(),
             rescans: columns::RescanOrder::default(),
             settled: None,
@@ -197,18 +211,8 @@ impl BlockEntityRuntime {
         if self.session == session {
             return;
         }
+        *self = self.next_session();
         self.session = session;
-        self.beam_source = None;
-        self.lids = ContainerLids::default();
-        self.missing_maps.clear();
-        self.columns.clear();
-        self.settled = None;
-        self.rescans = columns::RescanOrder::default();
-        self.blocks.clear();
-        self.shapes.clear();
-        self.bell_rings.clear();
-        self.piston_motions.clear();
-        self.books = books::TableBooks::default();
     }
 }
 
@@ -225,7 +229,7 @@ impl BlockEntityRuntime {
 
 pub(crate) fn configure(app: &mut App, font: Arc<RuntimeFontCatalog>) {
     app.insert_resource(BlockEntityFont(font))
-        .insert_resource(BlockEntityRuntime::new())
+        .insert_session_resource(BlockEntityRuntime::new())
         .add_systems(
             Update,
             (
@@ -238,49 +242,14 @@ pub(crate) fn configure(app: &mut App, font: Arc<RuntimeFontCatalog>) {
         );
 }
 
-/// Brightness per light level, matching the terrain lighting curve.
-const LIGHT_CURVE: [f32; 16] = [
-    0.0,
-    0.017_543_86,
-    0.037_037_037,
-    0.058_823_53,
-    0.083_333_336,
-    0.111_111_11,
-    0.142_857_15,
-    0.179_487_18,
-    0.222_222_22,
-    0.272_727_28,
-    0.333_333_34,
-    0.407_407_4,
-    0.5,
-    0.619_047_64,
-    0.777_777_8,
-    1.0,
-];
-/// Lowest sky-light transfer at night, as in terrain lighting.
-const NIGHT_SKY_TRANSFER_FLOOR: f32 = 0.083_333_336;
-
-/// Light multiplier from retained block/sky levels and the current daylight transfer.
-fn light_factor(block: u8, sky: u8, daylight: f32) -> f32 {
-    let curve = |level: u8| LIGHT_CURVE[usize::from(level.min(15))];
-    let transfer = daylight.clamp(0.0, 1.0).max(NIGHT_SKY_TRANSFER_FLOOR);
-    curve(block).max(curve(sky) * transfer)
-}
-
-fn model_light(kind: &BlockEntityKind, block: u8, sky: u8, daylight: f32) -> BlockEntityLight {
-    // Vanilla lights a skull with the world light at its block position,
-    // through mob_head's ordinary entity material. The enchanting table's book is an entity
-    // model lit the same way, so the table's own glow lights it at night (provisional).
-    if matches!(
-        kind,
-        BlockEntityKind::Skull(_)
-            | BlockEntityKind::Chalkboard(_)
-            | BlockEntityKind::EnchantTable { .. }
-            | BlockEntityKind::PistonArm(_)
-    ) {
-        BlockEntityLight::Actor { block, sky }
-    } else {
-        light_factor(block, sky, daylight).into()
+/// Light coordinates for a block entity drawn through the native entity material.
+fn model_light(kind: &BlockEntityKind, block: u8, sky: u8) -> BlockEntityLight {
+    match kind {
+        // Portal surfaces are drawn unlit; the primary palette never submits them here.
+        BlockEntityKind::EndPortal | BlockEntityKind::EndGateway => 1.0.into(),
+        // Every other world block entity samples the shared environment lightmap, so
+        // night vision, brightness, darkness and colored light reach it like terrain.
+        _ => BlockEntityLight::Actor { block, sky },
     }
 }
 
@@ -335,26 +304,38 @@ fn portal_kind(
 pub(crate) fn update_block_entity_scene(
     client_world: Res<ClientWorld>,
     actor_partial_tick: Res<ActorFramePartialTick>,
-    camera: Query<(&Transform, &Projection), With<client_presentation::camera::FlyCamera>>,
+    camera: Query<
+        (
+            &Transform,
+            &Projection,
+            Has<render_scene::shaderpack::ShaderPackRendering>,
+        ),
+        With<client_presentation::camera::FlyCamera>,
+    >,
     collisions: Res<PhysicsCollisionRegistries>,
     view: Res<LocalViewPose>,
     ui: Res<UiRuntimeResource>,
-    atmosphere: Res<AtmosphereFrame>,
     time: Res<Time<Real>>,
     font: Res<BlockEntityFont>,
     mut runtime: ResMut<BlockEntityRuntime>,
     mut scene: ResMut<render_scene::BlockEntitySceneResource>,
     mut frame: ResMut<render_scene::BlockEntityFrameResource>,
     mut placements: ResMut<render_scene::StaticItemPlacementsResource>,
+    mut culled_placements: ResMut<render_scene::CulledItemPlacementsResource>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
     cave: Option<Res<CaveVisibilityCache>>,
+    settings: Option<Res<client_presentation::camera::CameraSettingsAuthority>>,
 ) {
     let camera = camera.single().ok();
+    let entity_distance = settings
+        .map(|settings| settings.actor_distance())
+        .unwrap_or_default();
     if !scene.has_assets() {
         dragon_death::update_without_atlas(
-            client_world.stream.as_ref(),
+            client_world.stream(),
             actor_partial_tick.0,
-            camera.map(|(transform, _)| transform.translation),
+            camera.map(|(transform, ..)| transform.translation),
+            entity_distance,
             &mut scene,
             &mut frame,
         );
@@ -368,9 +349,10 @@ pub(crate) fn update_block_entity_scene(
     let clock = SceneClock {
         ticks: now_seconds * TICKS_PER_SECOND,
     };
-    let Some(stream) = client_world.stream.as_ref() else {
+    let Some(stream) = client_world.stream() else {
         runtime.bind_session(None);
         placements.0.0.clear();
+        culled_placements.begin(None);
         frame.0 = scene.update(clock, &[], &[]).clone();
         return;
     };
@@ -394,14 +376,15 @@ pub(crate) fn update_block_entity_scene(
     let mode = stream.network_id_mode();
     let eye = view.eye_translation();
     let delta = time.delta_secs();
-    let daylight = atmosphere.daylight();
-    let camera_position = camera.map(|(transform, _)| transform.translation);
-    let clip_from_world = camera.map(|(transform, projection)| {
+    let camera_position = camera.map(|(transform, ..)| transform.translation);
+    // A shader pack draws the same models into its shadow map, where unseen ones still cast.
+    let culled_camera = camera.filter(|&(.., shader_pack)| !shader_pack);
+    let clip_from_world = culled_camera.map(|(transform, projection, _)| {
         projection.get_clip_from_view() * transform.to_matrix().inverse()
     });
     let culling = cave
         .as_deref()
-        .zip(camera_position)
+        .zip(culled_camera.map(|(transform, ..)| transform.translation))
         .map(|(cave, position)| {
             culling::CaveCulling::new(
                 cave,
@@ -412,9 +395,9 @@ pub(crate) fn update_block_entity_scene(
         });
     let mut work = culling::BlockEntityWork::default();
     let mut occlusion_budget = meshing::occlusion::OcclusionBudget::default();
-    let occlusion_eye = camera
+    let occlusion_eye = culled_camera
         .zip(clip_from_world)
-        .and_then(|((transform, _), matrix)| {
+        .and_then(|((transform, ..), matrix)| {
             let eye = transform.translation.to_array();
             render_model::visibility_bounds::perspective_supports_occlusion(
                 matrix,
@@ -468,6 +451,7 @@ pub(crate) fn update_block_entity_scene(
     let mut scans = std::mem::take(&mut runtime.columns);
     let mut held = std::mem::take(&mut placements.0.0);
     held.clear();
+    culled_placements.begin(clip_from_world);
     runtime.lids.begin();
     let mut rescans_left = columns::MAX_COLUMN_RESCANS_PER_FRAME;
     let eye_column = [eye.x, eye.z].map(|axis| (axis / SUB_CHUNK_SIDE as f32).floor() as i32);
@@ -562,13 +546,16 @@ pub(crate) fn update_block_entity_scene(
             };
             settled &= scan.is_current(chunk);
             scan.seen_frame = frame_stamp;
-            let before_portals = submissions.len();
-            portals::submit(&mut submissions, &scan.portals, eye, daylight, |position| {
-                stream.light_level_at(position)
-            });
-            let portals = (submissions.len() - before_portals) as u32;
-            work.candidates += portals;
-            work.prepared += portals;
+            portals::submit(
+                &mut submissions,
+                &scan.portals,
+                eye,
+                |kind, block| {
+                    let bounds = culling::kind_bounds(&scene, kind, block);
+                    work.admit(culling.as_ref(), clip_from_world, bounds)
+                },
+                |position| stream.light_level_at(position),
+            );
             let mut full = false;
             for entity in &scan.entities {
                 if submissions.len() >= MAX_SUBMISSIONS {
@@ -584,10 +571,10 @@ pub(crate) fn update_block_entity_scene(
                     continue;
                 }
                 // Hidden entities keep animations, map requests and canvases without geometry.
-                let mut hidden =
-                    !work.admit(culling.as_ref(), clip_from_world, template, [x, y, z]);
+                let bounds = culling::bounds(&scene, template, [x, y, z]);
+                let mut hidden = !work.admit(culling.as_ref(), clip_from_world, bounds);
                 if !hidden
-                    && let Some((low, high)) = culling::bounds(template, [x, y, z])
+                    && let Some(bounds) = bounds.filter(|bounds| bounds.occludable)
                     && let Some(eye) = occlusion_eye
                     && let Some(cave) = cave.as_deref()
                 {
@@ -596,8 +583,8 @@ pub(crate) fn update_block_entity_scene(
                     hidden = stream.terrain_hides_box(
                         &mut occlusion_budget,
                         eye,
-                        low,
-                        high,
+                        bounds.low,
+                        bounds.high,
                         |_, key| cave.is_visible(key) && cave.rendered.contains_key(&key),
                     );
                     work.prepared -= u32::from(hidden);
@@ -611,7 +598,10 @@ pub(crate) fn update_block_entity_scene(
                     font: &font.0,
                     readers: &readers,
                 };
-                let kind = if let &Template::Beacon { levels_reported } = template {
+                let first_held = held.len();
+                let kind = if hidden && matches!(template, Template::Beacon { .. }) {
+                    None
+                } else if let &Template::Beacon { levels_reported } = template {
                     beacon::kind(
                         &mut scan.beacons,
                         entity.key,
@@ -636,6 +626,9 @@ pub(crate) fn update_block_entity_scene(
                         hidden,
                     )
                 };
+                if hidden && let Some(bounds) = bounds {
+                    culled_placements.cull(first_held..held.len(), bounds.low, bounds.high);
+                }
                 if let Some(kind) = kind {
                     // Stateless portal surfaces are admitted from the primary palette above.
                     // A missing or stale NBT record must never add or remove their geometry.
@@ -653,7 +646,7 @@ pub(crate) fn update_block_entity_scene(
                         let sample = piston_arms::light_sample(&kind, [x, y, z])
                             .unwrap_or(center.to_array());
                         let (block_light, sky_light) = stream.light_level_at(sample);
-                        model_light(&kind, block_light, sky_light, daylight)
+                        model_light(&kind, block_light, sky_light)
                     };
                     submissions.push(BlockEntitySubmission {
                         block: [x, y, z],
@@ -685,27 +678,35 @@ pub(crate) fn update_block_entity_scene(
     });
     #[cfg(feature = "tracy")]
     let before_global = submissions.len();
+    // An effect drawn from an entity hides with it.
+    let near = |owner| owner_is_near(owner, camera_position, entity_distance);
+    let mut beams = stream.authority().crystal_beams(actor_partial_tick.0);
+    beams.retain(|beam| near(beam.owner_position));
     crystal_beams::submit(
         &mut submissions,
-        stream.authority().crystal_beams(actor_partial_tick.0),
+        beams,
         camera_position,
         |runtime_id, owner_position| {
             let actor = stream.authority().actor(runtime_id)?;
             stream.solved_light_at(actor.brightness_sample_position(owner_position))
         },
     );
+    let mut ropes = stream.authority().loyalty_ropes(actor_partial_tick.0);
+    ropes.retain(|rope| near(rope.trident));
     loyalty_ropes::submit(
         &mut submissions,
-        stream.authority().loyalty_ropes(actor_partial_tick.0),
+        ropes,
         camera_position,
         |runtime_id, trident| {
             let actor = stream.authority().actor(runtime_id)?;
             stream.solved_light_at(actor.brightness_sample_position(trident))
         },
     );
+    let mut rays = stream.authority().dragon_death_rays(actor_partial_tick.0);
+    rays.retain(|ray| near(ray.owner_position));
     dragon_death::submit(
         &mut submissions,
-        stream.authority().dragon_death_rays(actor_partial_tick.0),
+        rays,
         camera_position,
         |runtime_id, owner_position| {
             let actor = stream.authority().actor(runtime_id)?;
@@ -732,6 +733,21 @@ pub(crate) fn update_block_entity_scene(
     );
     submissions.clear();
     runtime.submissions = submissions;
+}
+
+/// Whether the Entity Distance setting draws the entity at `owner`; always without a camera.
+fn owner_is_near(
+    owner: [f32; 3],
+    camera: Option<Vec3>,
+    distance: render_api::EntityDistance,
+) -> bool {
+    camera.is_none_or(|camera| {
+        client_presentation::presentation::actors::within_entity_distance(
+            owner,
+            camera.to_array(),
+            distance,
+        )
+    })
 }
 
 struct FrameContext<'a> {
@@ -771,7 +787,7 @@ const CAMPFIRE_ITEM_SCALE: f32 = 0.375;
 
 /// Applies per-frame state (lid openness, sign canvases, viewer yaw) to a template; a `hidden`
 /// one still advances its book, lid, ring and map request and keeps its text and map canvases
-/// resident, but prepares no geometry.
+/// and held-item artwork resident, but prepares no geometry.
 fn resolve(
     template: &Template,
     position: [i32; 3],
@@ -865,9 +881,6 @@ fn resolve(
                     maps::map_canvas(&image.pixels)
                 })
             });
-            if hidden {
-                return None;
-            }
             model.map = map.map(|image| FramedMap {
                 image,
                 rotation_degrees,
@@ -888,12 +901,9 @@ fn resolve(
                 ));
                 held.push(placement);
             }
-            Some(BlockEntityKind::ItemFrame(model))
+            (!hidden).then_some(BlockEntityKind::ItemFrame(model))
         }
         Template::FlowerPot { plant } => {
-            if hidden {
-                return None;
-            }
             let id = context.collisions.block_state_runtime_id(
                 assets::NetworkIdMode::Sequential,
                 assets::facts::BlockStateIdentity::Named(&plant.identifier),
@@ -918,9 +928,6 @@ fn resolve(
             None
         }
         Template::Campfire { yaw_degrees, items } => {
-            if hidden {
-                return None;
-            }
             let base = render_model::block_matrix(position, [0.5, 0.0, 0.5], *yaw_degrees);
             for (item, [x, z]) in items.iter().zip(CAMPFIRE_SLOTS) {
                 let Some(item) = item else {
@@ -940,7 +947,6 @@ fn resolve(
                 let spec = spec.as_ref()?;
                 let rect: AtlasRect = scene.text_rect(spec.cache_key(), || {
                     sign_text::rasterize(spec, context.font, &mut runtime.layouts)
-                        .unwrap_or_default()
                 })?;
                 Some(SignFace {
                     rect,

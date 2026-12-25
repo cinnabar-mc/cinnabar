@@ -10,6 +10,17 @@ use crate::ActorRigVertex;
 
 /// Ordinary held-sprite depth after normalizing the longer side to one model unit.
 const HELD_SPRITE_DEPTH: f32 = 1.0 / 16.0;
+/// Corners of the box holding every [`held_sprite_vertices`] mesh, whatever its pixels.
+pub const HELD_SPRITE_BOUNDS: [[f32; 3]; 2] = [[-1.0, 0.0, -HELD_SPRITE_DEPTH], [0.0, 1.0, 0.0]];
+
+/// Texels fainter than this are holes in item sprites drawn in the world.
+pub const HELD_SPRITE_MINIMUM_ALPHA: u8 = 2;
+
+/// The alpha a cutout draws: solid from `minimum_alpha` up, a hole below it.
+#[must_use]
+pub const fn cut_out_alpha(alpha: u8, minimum_alpha: u8) -> u8 {
+    if alpha >= minimum_alpha { u8::MAX } else { 0 }
+}
 
 /// Counts slab faces and exposed texel edges without allocating geometry.
 pub(crate) fn sprite_vertex_count(
@@ -192,7 +203,7 @@ pub fn held_sprite_vertices(
 ) -> Option<Vec<ActorRigVertex>> {
     let texel = 1.0 / width.max(height) as f32;
     let offset = [width as f32 * texel * 0.5, height as f32 * texel * 0.5];
-    let mut vertices = sprite_vertices(width, height, rgba8, uv_rect, 2)?;
+    let mut vertices = sprite_vertices(width, height, rgba8, uv_rect, HELD_SPRITE_MINIMUM_ALPHA)?;
     for vertex in &mut vertices {
         let [x, y, z] = vertex.position;
         vertex.position = [

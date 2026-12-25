@@ -1,21 +1,21 @@
 //! Wire-truth harness for the pinned `.bin` fixtures.
 //!
 //! Every fixture under `crates/protocol/fixtures/` is produced by
-//! `tools/fixturegen` through the pinned gophertunnel (Bedrock 1.26.60 /
-//! protocol 2225). The bytes are the authority: this file only asserts that the
+//! `tools/fixturegen` through the pinned gophertunnel (Bedrock 1.26.70 /
+//! protocol 2259). The bytes are the authority: this file only asserts that the
 //! generated packet shapes decode to the values those bytes carry and
 //! re-encode to the identical bytes.
 
-use bedrock_protocol_1_26_60::enums::{
+use bedrock_protocol_1_26_70::enums::{
     InputData, InputMode, ItemUseInventoryTransactionTriggerType, LevelGameType,
     NewInteractionModel, PacketCompressionAlgorithm, PlayerPermission,
     PlayerPositionModeComponentPositionMode,
 };
-use bedrock_protocol_1_26_60::packets::{self, PacketId};
-use bedrock_protocol_1_26_60::types::{
+use bedrock_protocol_1_26_70::packets::{self, PacketId};
+use bedrock_protocol_1_26_70::types::{
     ActorRuntimeID, ActorUniqueID, BlockPos, ChunkPos, DimensionType, PlayerInputTick,
 };
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::wire;
 use bytes::{BufMut, Bytes, BytesMut};
 use protocol::{
     GAME_VERSION, PROTOCOL_VERSION, PlayerAuthInputSnapshot, PlayerInputFlags, PlayerInputMode,
@@ -114,13 +114,13 @@ fn start_game_fixture_decodes_and_round_trips_exactly() {
             assert_eq!(settings.spawn_settings.dimension.0, 0);
             assert_eq!(
                 settings.default_spawn_block_position,
-                bedrock_protocol_1_26_60::types::BlockPosition {
+                bedrock_protocol_1_26_70::types::BlockPosition {
                     x: wire::ZigZag32(8),
                     y: wire::ZigZag32(64),
                     z: wire::ZigZag32(-8)
                 }
             );
-            assert_eq!(settings.base_game_version, "1.26.60");
+            assert_eq!(settings.base_game_version, protocol::GAME_VERSION);
 
             // 1.26.40 wire changes carried by this fixture.
             //
@@ -145,7 +145,7 @@ fn start_game_fixture_decodes_and_round_trips_exactly() {
                 "00000000-0000-0000-0000-000000000001"
             );
             assert!(start.enable_item_stack_net_manager);
-            assert_eq!(start.server_version, "1.26.60");
+            assert_eq!(start.server_version, protocol::GAME_VERSION);
             assert!(start.block_network_ids_are_hashes);
         }
         other => panic!("unexpected variant: {:?}", other.id()),
@@ -472,8 +472,8 @@ fn fixture_block_actions() -> protocol::BlockActions {
 
 #[test]
 fn player_auth_input_block_actions_fixture_decodes_and_round_trips_exactly() {
-    use bedrock_protocol_1_26_60::enums::PlayerActionType;
-    use bedrock_protocol_1_26_60::types::PlayerBlockActionData;
+    use bedrock_protocol_1_26_70::enums::PlayerActionType;
+    use bedrock_protocol_1_26_70::types::PlayerBlockActionData;
 
     let fixture = decode_one(PLAYER_AUTH_INPUT_BLOCK_ACTIONS, PacketId::PlayerAuthInput);
     let packets::Packet::PlayerAuthInput(input) = &*fixture.data else {
@@ -534,7 +534,7 @@ fn player_auth_input_builder_embeds_block_actions_byte_exactly() {
 
 #[test]
 fn player_auth_input_break_block_fixture_decodes_and_round_trips_exactly() {
-    use bedrock_protocol_1_26_60::enums::{
+    use bedrock_protocol_1_26_70::enums::{
         ItemUseInventoryTransactionActionType, ItemUseInventoryTransactionClientCooldownState,
         ItemUseInventoryTransactionPredictedResult, ItemUseInventoryTransactionTriggerType,
     };

@@ -48,7 +48,7 @@ mod tests {
         let digest: [u8; 32] = Sha256::digest(memberships.as_bytes()).into();
         assert_eq!(
             hex(&digest),
-            "6d29cac293368b245adeab4c82820d8874251b7d3464131391fb58ad1f9f62b4"
+            "1716aa9f011e2f9256a95513d0c5dcc7fc89e191d045dcda5c00fcddc4e55b38"
         );
         let source = header
             .split_once("source_lock_sha256=")
@@ -58,7 +58,7 @@ mod tests {
             .next()
             .unwrap();
         let manifest: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../assets/block-projection-v2225.json"
+            "../../../../../assets/block-projection-v2259.json"
         ))
         .unwrap();
         assert_eq!(

@@ -60,12 +60,12 @@ impl WorldStream {
         if completed {
             self.requests.requested.remove(&chunk);
             if self.requests.collision_failures.contains(&chunk) {
-                self.loaded_columns.remove(&chunk);
+                self.unload_column(chunk);
                 return;
             }
-            self.loaded_columns.insert(chunk);
+            self.residency.loaded_columns.insert(chunk);
             if self.authority.mark_chunk_loaded(chunk).is_err() {
-                self.loaded_columns.remove(&chunk);
+                self.unload_column(chunk);
                 self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
             } else {
                 self.note_far_column_complete(chunk);
@@ -151,54 +151,43 @@ impl WorldStream {
                 );
                 true
             }
-            RetrySchedule::EncodingFailure => true,
+            RetrySchedule::NotExpected => true,
         }
     }
-    pub(super) fn enqueue_exact_retry(&mut self, key: SubChunkKey) -> bool {
-        let Some(pending) = self
-            .requests
-            .requested
-            .get(&key.chunk())
-            .and_then(|column| column.get(&key.y))
-        else {
-            return false;
-        };
-        let request = PendingSubChunkRequest::new(key.chunk(), key.y, 1, pending.demand)
-            .expect("one requested slot is a valid range");
+    /// Queues one retry intent; the caller has checked outbound capacity.
+    fn push_outbound_retry(&mut self, request: PendingSubChunkRequest) {
         self.stats.publication_stages.requests_constructed = self
             .stats
             .publication_stages
             .requests_constructed
             .saturating_add(1);
-        self.place_outbound_request(None, request, true)
+        self.requests.queue.push_ready(request, true);
     }
+    /// Asks for one expected slot again, sharing its column's unsent retry when there is one.
     pub(super) fn try_schedule_exact_retry(&mut self, key: SubChunkKey) -> RetrySchedule {
+        let Some(demand) = self.requests.demand(key) else {
+            return RetrySchedule::NotExpected;
+        };
         if !self.requests.deferred_retries.is_empty()
             && self.requests.queue.len() < OUTBOUND_REQUEST_CAPACITY
         {
             self.pump_deferred_retries();
         }
-        if !self.requests.deferred_retries.is_empty() {
-            if self.requests.deferred_retries.len() >= DEFERRED_RETRY_CAPACITY {
-                return RetrySchedule::CapacityFull;
-            }
-            self.requests.deferred_retries.push_back(key);
-            self.requests.deferred_retry_set.insert(key);
+        if self.requests.merge_retry(key, demand) {
             return RetrySchedule::Scheduled;
         }
-        if self.requests.queue.len() < OUTBOUND_REQUEST_CAPACITY {
-            return if self.enqueue_exact_retry(key) {
-                RetrySchedule::Scheduled
-            } else {
-                RetrySchedule::EncodingFailure
-            };
+        let request = PendingSubChunkRequest::new(key.chunk(), key.y, 1, demand)
+            .expect("one requested slot is a valid range");
+        if self.requests.deferred_retries.is_empty()
+            && self.requests.queue.len() < OUTBOUND_REQUEST_CAPACITY
+        {
+            self.push_outbound_retry(request);
+        } else if self.requests.deferred_retries.len() < DEFERRED_RETRY_CAPACITY {
+            self.requests.deferred_retries.push_back(request);
+        } else {
+            return RetrySchedule::CapacityFull;
         }
-        if self.requests.deferred_retries.len() < DEFERRED_RETRY_CAPACITY {
-            self.requests.deferred_retries.push_back(key);
-            self.requests.deferred_retry_set.insert(key);
-            return RetrySchedule::Scheduled;
-        }
-        RetrySchedule::CapacityFull
+        RetrySchedule::Scheduled
     }
     pub(super) fn record_retry_scheduled(&mut self, key: SubChunkKey) {
         let pending = self
@@ -257,7 +246,7 @@ impl WorldStream {
                     self.record_retry_scheduled(key);
                 }
                 RetrySchedule::CapacityFull => break,
-                RetrySchedule::EncodingFailure => {
+                RetrySchedule::NotExpected => {
                     self.requests.disarm_deadline(key);
                     self.stats.sub_chunk_timeouts = self.stats.sub_chunk_timeouts.saturating_add(1);
                     self.stats.publication_outcomes.timed_out =
@@ -275,15 +264,11 @@ impl WorldStream {
             && (checked == 0 || !self.poll_budget_exhausted())
         {
             checked += 1;
-            let Some(key) = self.requests.deferred_retries.pop_front() else {
+            let Some(request) = self.requests.deferred_retries.pop_front() else {
                 break;
             };
-            self.requests.deferred_retry_set.remove(&key);
-            if !self.requests.is_expected(key) {
-                continue;
-            }
-            if !self.enqueue_exact_retry(key) {
-                self.complete_requested_sub_chunk(key, false);
+            if self.requests.is_live(&request) {
+                self.push_outbound_retry(request);
             }
         }
     }
@@ -303,7 +288,7 @@ impl WorldStream {
     }
 
     /// Visits recovery columns under the poll budget, resuming after the last visited column.
-    /// Each column has at most one dimension's slots; due slots share exact request ranges.
+    /// Each column has at most one dimension's slots; due slots share exact height masks.
     pub(super) fn request_due_sub_chunk_recoveries(&mut self, now: Instant) {
         use std::ops::Bound::{Excluded, Unbounded};
 
@@ -364,18 +349,9 @@ impl WorldStream {
             let Some(request) = self.requests.deferred_recovery.pop_front() else {
                 break;
             };
-            let has_expected = (0..request.count).any(|offset| {
-                self.requests.is_expected(SubChunkKey::from_chunk(
-                    request.chunk,
-                    request
-                        .base_sub_chunk_y
-                        .saturating_add(i32::try_from(offset).unwrap_or(i32::MAX)),
-                ))
-            });
-            if !has_expected {
-                continue;
+            if self.requests.is_live(&request) {
+                self.requests.queue.push_ready(request, true);
             }
-            self.requests.queue.push_ready(request, true);
         }
     }
 }

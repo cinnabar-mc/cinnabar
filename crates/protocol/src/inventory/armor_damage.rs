@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::packets::PlayerArmorDamage;
+use bedrock_protocol_1_26_70::packets::PlayerArmorDamage;
 
 use super::InventoryEvent;
 
@@ -43,9 +43,9 @@ pub(crate) fn normalize_armor_damage(packet: PlayerArmorDamage) -> InventoryEven
 
 #[cfg(test)]
 mod tests {
-    use bedrock_protocol_1_26_60::enums::LegacyArmorSlot;
-    use bedrock_protocol_1_26_60::types::ArmorSlotAndDamagePair;
-    use bedrock_protocol_1_26_60::wire;
+    use bedrock_protocol_1_26_70::enums::LegacyArmorSlot;
+    use bedrock_protocol_1_26_70::types::ArmorSlotAndDamagePair;
+    use bedrock_protocol_1_26_70::wire;
 
     use super::*;
 

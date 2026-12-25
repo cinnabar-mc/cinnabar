@@ -1,8 +1,8 @@
 //! Local server-requested swings retain their source until transport accepts the echo.
 
 use super::SwingTracker;
-use crate::{BatchSendError, movement::MiningEffects};
-use protocol::SwingSource;
+use crate::movement::MiningEffects;
+use protocol::{BatchSendError, SwingSource};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 use std::collections::VecDeque;
 

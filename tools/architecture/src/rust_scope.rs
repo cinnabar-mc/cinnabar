@@ -5,6 +5,8 @@ use std::{
 
 use syn::punctuated::Punctuated;
 
+use crate::{paths::normal_path, policy::Policy};
+
 /// Test files and test-only directories, including `foo_tests/` helper modules, by repository-relative path.
 pub(super) fn is_rust_test(relative: &str) -> bool {
     let name = relative.rsplit('/').next().unwrap_or("");
@@ -15,6 +17,15 @@ pub(super) fn is_rust_test(relative: &str) -> bool {
             .rev()
             .skip(1)
             .any(|dir| dir == "tests" || dir.ends_with("_tests"))
+}
+
+/// Every feature a crate registers as compiling test support only.
+pub(super) fn support_features(policy: &Policy) -> BTreeSet<String> {
+    policy
+        .crate_rules
+        .iter()
+        .flat_map(|rule| rule.test_support_features.iter().cloned())
+        .collect()
 }
 
 /// Recognizes test entry attributes and cfg predicates that require `test` or a registered test-support feature.
@@ -33,7 +44,7 @@ pub(super) fn marks_test_scope(attributes: &[syn::Attribute], features: &BTreeSe
 }
 
 /// Recognizes `test` or a test-support feature, conjunctions containing one, and disjunctions of only those.
-fn requires_test(meta: &syn::Meta, features: &BTreeSet<String>) -> bool {
+pub(super) fn requires_test(meta: &syn::Meta, features: &BTreeSet<String>) -> bool {
     match meta {
         syn::Meta::Path(path) => path.is_ident("test"),
         syn::Meta::NameValue(pair) => {
@@ -116,17 +127,25 @@ impl ModulePaths {
 
     /// Returns an existing out-of-line module file, including explicit `path` attributes.
     pub(super) fn resolve(&self, module: &syn::ItemMod) -> Option<PathBuf> {
+        self.candidates(module)
+            .into_iter()
+            .find(|path| path.is_file())
+            .map(|path| path.canonicalize().unwrap_or(path))
+    }
+
+    /// Lists the files an out-of-line module may live in, whether or not they exist.
+    pub(super) fn candidates(&self, module: &syn::ItemMod) -> Vec<PathBuf> {
         let explicit = module.attrs.iter().find_map(|attribute| {
             if attribute.path().is_ident("path")
                 && let syn::Meta::NameValue(value) = &attribute.meta
                 && let syn::Expr::Lit(literal) = &value.value
                 && let syn::Lit::Str(path) = &literal.lit
             {
-                return Some(self.path_dir.join(path.value()));
+                return Some(normal_path(&self.path_dir.join(path.value())));
             }
             None
         });
-        let candidates = match explicit {
+        match explicit {
             Some(path) => vec![path],
             None => vec![
                 self.module_dir.join(format!("{}.rs", module.ident)),
@@ -134,11 +153,7 @@ impl ModulePaths {
                     .join(module.ident.to_string())
                     .join("mod.rs"),
             ],
-        };
-        candidates
-            .into_iter()
-            .find(|path| path.is_file())
-            .map(|path| path.canonicalize().unwrap_or(path))
+        }
     }
 }
 

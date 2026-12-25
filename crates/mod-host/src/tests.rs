@@ -55,6 +55,7 @@ mod prepared_settings;
 mod render;
 mod screens;
 mod security;
+mod server_policy;
 mod terrain;
 mod touch;
 mod world;

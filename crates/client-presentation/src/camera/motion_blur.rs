@@ -4,7 +4,7 @@ use bevy::{prelude::*, render::render_resource::TextureUsages};
 use render_scene::CameraMotionBlur;
 use semantic_input::PerspectiveMode;
 
-use super::{CameraRig, CameraSettingsAuthority, FlyCamera, ServerCameraView};
+use super::{CameraRig, CameraSettingsAuthority, FlyCamera, ServerCameraView, SpectatorCamera};
 use crate::local_player::LocalViewPose;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -14,6 +14,7 @@ struct CameraAnchor {
     perspective: PerspectiveMode,
     rig: Option<CameraRig>,
     death_rotation: Option<Quat>,
+    watched: SpectatorCamera,
 }
 
 /// Tracks the camera anchors consumed by the rendered pose, independently of gameplay prediction.
@@ -24,11 +25,13 @@ pub struct MotionBlurHistory {
 }
 
 /// Only the world camera receives exposure; viewmodel and UI cameras keep their own unfiltered passes.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_camera_motion_blur(
     mut commands: Commands,
     settings: Res<CameraSettingsAuthority>,
     view: Res<LocalViewPose>,
     server: Res<ServerCameraView>,
+    spectator: Option<Res<SpectatorCamera>>,
     time: Option<Res<Time<Real>>>,
     mut history: Local<MotionBlurHistory>,
     mut cameras: Query<(Entity, &mut Camera3d, Option<&mut CameraMotionBlur>), With<FlyCamera>>,
@@ -49,6 +52,7 @@ pub fn apply_camera_motion_blur(
         perspective: settings.perspective(),
         rig: settings.rig(),
         death_rotation: settings.death_rotation(),
+        watched: spectator.map_or_else(SpectatorCamera::default, |view| *view),
     };
     let reanchored = history.previous != Some(anchor);
     if reanchored {
@@ -175,6 +179,27 @@ mod tests {
         app.update();
         assert_eq!(blur(&app, camera).exposure_seconds, 0.0);
         assert_ne!(blur(&app, camera).reset_epoch, reanchored.reset_epoch);
+    }
+
+    #[test]
+    fn entering_teleporting_and_leaving_a_watched_view_reset_blur_once() {
+        let (mut app, camera) = app();
+        select(&mut app, ui::MotionBlurQuality::Medium);
+        app.update();
+        app.update();
+        let target = Some(actor_animation::ActorLifetimeId {
+            session_id: 1,
+            dimension: 0,
+            runtime_id: 2,
+            spawn_revision: 1,
+        });
+        for (target, teleports) in [(target, 0), (target, 1), (target, 2), (None, 0)] {
+            app.insert_resource(SpectatorCamera { target, teleports });
+            app.update();
+            assert_eq!(blur(&app, camera).exposure_seconds, 0.0);
+            app.update();
+            assert!(blur(&app, camera).exposure_seconds > 0.0);
+        }
     }
 
     #[test]

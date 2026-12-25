@@ -96,7 +96,8 @@ fn source_with_definitions(gamma: bool, definitions: &[&str]) -> String {
     shader_source::standalone(&actor, &definitions)
         .replace("@group(1) @binding(0)", "@group(0) @binding(20)")
         .replace("@group(1) @binding(1)", "@group(0) @binding(21)")
-        .replace("@group(3) @binding(0)", "@group(0) @binding(22)")
+        .replace("@group(2) @binding(", "@group(0) @binding(")
+        .replace("@group(3) @binding(1)", "@group(0) @binding(22)")
 }
 
 pub(crate) fn raster(
@@ -423,9 +424,15 @@ fn raster_batch_in_scene(
         mag_filter: wgpu::FilterMode::Nearest,
         ..Default::default()
     });
-    let class = gpu.buffer(&[0.0; 4], wgpu::BufferUsages::UNIFORM);
+    let class = gpu.words(
+        state
+            .actor_class
+            .as_deref()
+            .unwrap_or(&[0; render::ACTOR_MATERIAL_CLASS_WORDS]),
+        wgpu::BufferUsages::UNIFORM,
+    );
     let lightmap = gpu.lightmap(&[1.0; 256 * 4]);
-    let mut atmosphere = [0.0; 32];
+    let mut atmosphere = [0.0; 40];
     atmosphere[19] = 1000.0;
     atmosphere[20] = 1001.0;
     let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);

@@ -367,7 +367,7 @@ fn inventory_options_search_focus_does_not_follow_into_a_book_reader() {
             String::new(),
         ));
         runtime.observe_inventory_window(&player);
-        runtime.observe_inventory_search_focus(&player, true);
+        runtime.observe_inventory_search_focus(&player);
         assert!(!runtime.screen_state().search_focused);
         assert_eq!(runtime.screen_state().text_focused(), editable);
         assert_eq!(runtime.screen_state().search, "");
@@ -461,6 +461,9 @@ fn snapshot_category(player: &player_state::PlayerState, runtime: &UiRuntime, na
     let Some(folder) = std::env::var_os("CINNABAR_FORM_SNAPSHOT_DIR") else {
         return;
     };
+    let Some(carrier) = ui_engine::test_support::carrier() else {
+        return;
+    };
     std::fs::create_dir_all(folder).unwrap();
     let icons = assets::encode_icon_catalog(
         [8; 32],
@@ -482,6 +485,7 @@ fn snapshot_category(player: &player_state::PlayerState, runtime: &UiRuntime, na
         Arc::new(assets::RuntimeIconCatalog::decode(&icons).unwrap()),
     )
     .unwrap();
+    presentation.enable_json_ui_inline(carrier).unwrap();
     let input = presentation
         .build(
             player,
@@ -497,7 +501,7 @@ fn snapshot_category(player: &player_state::PlayerState, runtime: &UiRuntime, na
 #[test]
 fn inventory_options_adoption_resets_list_offsets() {
     use super::super::inventory_actions::visible_creative_entries;
-    use super::super::presentation::screens::GRID_COLUMNS;
+    use super::super::screen_state::GRID_COLUMNS;
 
     for update_while_open in [false, true] {
         let mut player = player_state::PlayerState::new(1);

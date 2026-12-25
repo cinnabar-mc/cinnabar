@@ -35,8 +35,8 @@ pub(super) struct PendingRequest {
     pub(super) timed_out: bool,
     /// Surfaces a timed-out request still needs a complete refresh of.
     pub(super) awaiting_refresh: Vec<CellSurface>,
-    /// Whether those surfaces still refuse gestures; a recovery window lifts this.
-    pub(super) refresh_gates: bool,
+    /// The awaited surfaces that still refuse gestures; each one's recovery window lifts it.
+    pub(super) refresh_gates: Vec<CellSurface>,
     pub(super) session_generation: u64,
     pub(super) storage_generation: Option<u64>,
     pub(super) personal_generation: Option<u64>,
@@ -733,14 +733,9 @@ impl PlayerInventoryLedger {
                 }
                 continue;
             }
-            match surface {
-                CellSurface::Player => self.player_resync_required = false,
-                CellSurface::Cursor => self.cursor_resync_required = false,
-                CellSurface::Armor => self.armor_resync_required = false,
-                CellSurface::Offhand => self.offhand_resync_required = false,
-                CellSurface::Crafting => self.crafting_resync_required = false,
-                // The window the request addressed is gone or replaced.
-                CellSurface::Storage => {}
+            // The storage window the request addressed is gone or replaced.
+            if surface != CellSurface::Storage {
+                self.set_surface_recovering(surface, false);
             }
         }
     }
@@ -796,9 +791,9 @@ impl PlayerInventoryLedger {
                 && overdue(request)
             {
                 request.timed_out = true;
-                request.refresh_gates = true;
                 request.awaiting_refresh = request.touched().map(Cell::surface).collect();
                 request.awaiting_refresh.dedup();
+                request.refresh_gates = request.awaiting_refresh.clone();
                 changed = true;
             }
         }
@@ -810,11 +805,7 @@ impl PlayerInventoryLedger {
     /// Records a complete refresh of `surface`, retiring timed-out requests
     /// once every surface they touched has been refreshed.
     pub(super) fn surface_refreshed(&mut self, surface: CellSurface) {
-        self.abandoned.retain_mut(|abandoned| {
-            abandoned.touched.retain(|touched| *touched != surface);
-            abandoned.recovering.retain(|owned| *owned != surface);
-            !abandoned.touched.is_empty()
-        });
+        self.release_surface_gates(surface);
         for request in &mut self.queue {
             request
                 .awaiting_refresh
@@ -827,11 +818,23 @@ impl PlayerInventoryLedger {
         }
     }
 
+    /// Stops abandoned and timed-out requests refusing gestures on `surface`.
+    pub(super) fn release_surface_gates(&mut self, surface: CellSurface) {
+        self.abandoned.retain_mut(|abandoned| {
+            abandoned.touched.retain(|touched| *touched != surface);
+            abandoned.recovering.retain(|owned| *owned != surface);
+            !abandoned.touched.is_empty()
+        });
+        for request in &mut self.queue {
+            request.refresh_gates.retain(|gated| *gated != surface);
+        }
+    }
+
     /// Whether a timed-out request still leaves `surface` unverified.
     pub(super) fn surface_awaiting_refresh(&self, surface: CellSurface) -> bool {
         self.queue
             .iter()
-            .any(|request| request.refresh_gates && request.awaiting_refresh.contains(&surface))
+            .any(|request| request.refresh_gates.contains(&surface))
     }
 }
 

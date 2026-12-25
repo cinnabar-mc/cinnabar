@@ -41,11 +41,11 @@ fn offline_actor_frames_publish_and_advance_the_synthetic_actor() {
     );
     let mut scene = render_scene::ActorRenderScene::with_runtime_entity_assets(&entities).unwrap();
     scene.configure_artwork(artwork.clone());
-    let mut client = crate::runtime::world::ClientWorld::new_with_entity_assets(
+    let mut client = session_world::ClientWorld::new_with_entity_assets(
         Arc::new(assets::RuntimeAssets::diagnostic()),
         Arc::clone(&entities),
     );
-    client.stream = Some(stream);
+    client.set_stream(stream);
     let mut world = crate::tests::actor_frame_allocations::actor_frame_world(
         client,
         scene,
@@ -60,14 +60,8 @@ fn offline_actor_frames_publish_and_advance_the_synthetic_actor() {
     prepare_offline_actor_frame(&mut world);
     world.run_system_cached(publish_actor_render_frame).unwrap();
     let (before_tick, before_pose) = {
-        let client = world.resource::<crate::runtime::world::ClientWorld>();
-        let rig = client
-            .stream
-            .as_ref()
-            .unwrap()
-            .authority()
-            .actor_rig(42)
-            .unwrap();
+        let client = world.resource::<session_world::ClientWorld>();
+        let rig = client.stream().unwrap().authority().actor_rig(42).unwrap();
         (rig.completed_tick, rig.current.to_vec())
     };
     world
@@ -80,14 +74,8 @@ fn offline_actor_frames_publish_and_advance_the_synthetic_actor() {
         1,
         "offline reports must publish their submitted actor"
     );
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let rig = client
-        .stream
-        .as_ref()
-        .unwrap()
-        .authority()
-        .actor_rig(42)
-        .unwrap();
+    let client = world.resource::<session_world::ClientWorld>();
+    let rig = client.stream().unwrap().authority().actor_rig(42).unwrap();
     assert_eq!(
         rig.completed_tick,
         before_tick + 1,

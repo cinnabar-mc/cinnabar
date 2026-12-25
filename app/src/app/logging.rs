@@ -68,7 +68,7 @@ fn verbose_setting_spec(verbose: bool, environment_chose: bool) -> Option<&'stat
 /// Whether `CINNABAR_LOG` or `RUST_LOG` is set to a non-empty filter.
 fn environment_chose_filter() -> bool {
     let set = |value: Option<std::ffi::OsString>| value.is_some_and(|value| !value.is_empty());
-    set(env_compat::var_os(diagnostics::markers::LOG)) || set(std::env::var_os("RUST_LOG"))
+    set(std::env::var_os(diagnostics::markers::LOG)) || set(std::env::var_os("RUST_LOG"))
 }
 
 /// Applies the Verbose logging setting to the installed filter, unless the environment chose

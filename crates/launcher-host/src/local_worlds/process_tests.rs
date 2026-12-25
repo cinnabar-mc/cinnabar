@@ -52,6 +52,7 @@ done
             |line| line.trim() == "ready",
             "console fixture".into(),
             None,
+            SAVE_BUDGET,
         )
         .expect("spawn");
         await_ready(spawned, test_time::DEFAULT_TIMEOUT, &Cancel::never()).expect("ready")
@@ -113,6 +114,7 @@ fn launch_recorded(
         Command::new(binary),
         Launch {
             address: String::new(),
+            save_budget: SAVE_BUDGET,
             timeout,
             ready: |line| line.trim() == "ready",
             label: "hook fixture".into(),
@@ -121,6 +123,27 @@ fn launch_recorded(
         cancel,
     );
     (launched, endings)
+}
+
+#[cfg(unix)]
+#[test]
+fn scratch_cancellation_interrupts_an_unfinished_cache_write() {
+    let dir = scratch();
+    let path = dir.path().join("producer");
+    write_script(
+        &path,
+        b"#!/bin/sh\necho ready\nwhile IFS= read -r line; do :; done\n",
+    );
+    let (launched, endings) = launch_recorded(&path, test_time::DEFAULT_TIMEOUT, &Cancel::never());
+    let process = launched.unwrap();
+    let (handle, cancel) = crate::local_worlds::cancel_pair();
+    process.request_stop();
+    drop(handle);
+    assert!(matches!(
+        process.stop_scratch(&cancel),
+        Err(WorldError::Cancelled)
+    ));
+    assert_eq!(*lock(&endings), [Ending::Cancelled]);
 }
 
 /// Each launch reports its ending once, before its exit is observable or its failed launch returns.

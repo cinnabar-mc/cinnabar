@@ -15,24 +15,50 @@ impl CompiledFontCatalog {
         }
     }
 
-    /// A face with only this face's private-use glyphs, on the same pages and drawn the same
-    /// way, without named faces, size alternatives, kerning or a fallback.
-    pub fn private_use_subset(&self) -> Self {
+    /// Whether this face, or with `fallback` its chain, counts `ch` as its own character rather
+    /// than only holding a glyph for it.
+    pub fn covers(&self, ch: char, fallback: bool) -> bool {
+        std::iter::successors(Some(self), |face| {
+            face.fallback.as_deref().filter(|_| fallback)
+        })
+        .any(|face| face.glyph(ch).is_some() && !face.uncounted.contains(&ch))
+    }
+
+    /// Draws `characters` as before without counting them as covered: blank sheet cells, or
+    /// glyphs another face lends.
+    pub fn with_uncounted(mut self, characters: BTreeSet<char>) -> Self {
+        let mut hash = Sha256::new();
+        hash.update(self.identity.carrier_sha256);
+        hash.update(b"uncounted characters");
+        for &character in &characters {
+            hash.update(u32::from(character).to_le_bytes());
+        }
+        self.identity.carrier_sha256 = hash.finalize().into();
+        self.uncounted = Arc::new(characters);
+        self
+    }
+
+    /// A face with only the glyphs `keep` selects, on the same pages and drawn the same way,
+    /// without named faces, size alternatives, kerning or a fallback.
+    pub fn subset(&self, keep: impl Fn(char) -> bool) -> Self {
         let glyphs: Arc<[GlyphMetrics]> = self
             .glyphs
             .iter()
-            .filter(|glyph| crate::is_private_use_glyph(glyph.codepoint))
+            .filter(|glyph| keep(glyph.codepoint))
             .copied()
             .collect();
         let draw_sizes_64 = self
             .draw_sizes_64
             .iter()
-            .filter(|(codepoint, _)| crate::is_private_use_glyph(**codepoint))
+            .filter(|(codepoint, _)| keep(**codepoint))
             .map(|(codepoint, size)| (*codepoint, *size))
             .collect();
         let mut hash = Sha256::new();
         hash.update(self.identity.carrier_sha256);
-        hash.update(b"private-use subset");
+        hash.update(b"subset");
+        for glyph in glyphs.iter() {
+            hash.update(u32::from(glyph.codepoint).to_le_bytes());
+        }
         Self {
             identity: FontCatalogIdentity {
                 carrier_sha256: hash.finalize().into(),
@@ -48,46 +74,36 @@ impl CompiledFontCatalog {
             line_metrics: self.line_metrics,
             kerning_64: Arc::default(),
             fallback: None,
+            uncounted: Arc::clone(&self.uncounted),
         }
     }
 
-    /// This face with `last(face)` appended to the end of its fallback chain and to each size
-    /// alternative's; `last` receives the face it will serve and may decline with `None`.
-    /// Appended glyphs must index pages every served face shares.
-    pub fn with_last_fallback(&self, last: &impl Fn(&Self) -> Option<Arc<Self>>) -> Self {
+    /// This face, and each size alternative, consulting `first(face)` before its existing
+    /// fallback chain; `first` may decline with `None`, and its face's own fallback is replaced.
+    /// Inserted glyphs must index pages every served face shares.
+    pub fn with_first_fallback(&self, first: &impl Fn(&Self) -> Option<Arc<Self>>) -> Self {
         let mut result = self.clone();
-        if let Some(face) = last(self) {
-            result.append_fallback(face);
-        }
+        result.prepend_fallback(first);
         if !result.sizes.is_empty() {
-            let sizes = Arc::make_mut(&mut result.sizes);
-            for alternative in sizes.values_mut() {
-                if let Some(face) = last(alternative) {
-                    alternative.append_fallback(face);
-                }
+            for alternative in Arc::make_mut(&mut result.sizes).values_mut() {
+                alternative.prepend_fallback(first);
             }
         }
         result
     }
 
-    /// Ends this face's fallback chain with `face` and changes its identity with it.
-    fn append_fallback(&mut self, face: Arc<Self>) {
-        fn chained(
-            current: &CompiledFontCatalog,
-            face: Arc<CompiledFontCatalog>,
-        ) -> Arc<CompiledFontCatalog> {
-            let mut current = current.clone();
-            current.append_fallback(face);
-            Arc::new(current)
-        }
+    /// Puts `first(self)` ahead of this face's fallback chain and changes its identity with it.
+    fn prepend_fallback(&mut self, first: &impl Fn(&Self) -> Option<Arc<Self>>) {
+        let Some(face) = first(&*self) else {
+            return;
+        };
+        let mut face = Arc::unwrap_or_clone(face);
+        face.fallback = self.fallback.take();
         let mut hash = Sha256::new();
         hash.update(self.identity.carrier_sha256);
-        hash.update(b"appended fallback");
+        hash.update(b"prepended fallback");
         hash.update(face.identity.carrier_sha256);
         self.identity.carrier_sha256 = hash.finalize().into();
-        self.fallback = Some(match &self.fallback {
-            Some(next) => chained(next, face),
-            None => face,
-        });
+        self.fallback = Some(Arc::new(face));
     }
 }

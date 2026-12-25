@@ -150,7 +150,7 @@ fn voxel_classes_match_each_voxels_answer() {
 }
 
 /// Observes every palette scratch allocation so warm jobs must keep their backing storage.
-fn palette_buffers(scratch: &PaletteScratch) -> [(usize, usize); 8] {
+fn palette_buffers(scratch: &PaletteScratch) -> [(usize, usize); 9] {
     [
         (
             scratch.entries.as_ptr() as usize,
@@ -175,6 +175,10 @@ fn palette_buffers(scratch: &PaletteScratch) -> [(usize, usize); 8] {
         (
             scratch.decoded.model_candidates.as_ptr() as usize,
             scratch.decoded.model_candidates.capacity(),
+        ),
+        (
+            scratch.decoded.model_entries.as_ptr() as usize,
+            scratch.decoded.model_entries.capacity(),
         ),
         (
             scratch.indices.as_ptr() as usize,
@@ -229,6 +233,7 @@ fn warm_palette_jobs_keep_allocations_and_replace_poisoned_answers() {
         scratch.decoded.entries.fill(ResolvedPaletteEntry::AIR);
         scratch.decoded.shelters.fill(false);
         scratch.decoded.model_candidates.fill(true);
+        scratch.decoded.model_entries.fill([None, None]);
     }
 }
 
@@ -245,6 +250,10 @@ fn palette_scratch_discards_every_oversized_buffer() {
         .resize(oversized, ResolvedPaletteEntry::AIR);
     scratch.decoded.shelters.resize(oversized, false);
     scratch.decoded.model_candidates.resize(oversized, false);
+    scratch
+        .decoded
+        .model_entries
+        .resize(oversized, [None, None]);
     scratch.indices.resize(oversized, 0);
     scratch.answer_of.resize(oversized, 0);
     scratch.reset();
@@ -254,4 +263,98 @@ fn palette_scratch_discards_every_oversized_buffer() {
             .iter()
             .all(|&(_, capacity)| capacity == 0)
     );
+}
+
+/// Every role and flag pairing a palette entry can carry, with the kinds that change how a lone
+/// entry resolves.
+fn entry_kinds() -> Vec<ResolvedPaletteEntry> {
+    let mut entries = Vec::new();
+    for contributor_role in [
+        ContributorRole::Primary,
+        ContributorRole::LiquidAdditional,
+        ContributorRole::Air,
+    ] {
+        for flags in [
+            BlockFlags::empty(),
+            BlockFlags::AIR,
+            BlockFlags::CUBE_GEOMETRY,
+            BlockFlags::OCCLUDES_FULL_FACE,
+            BlockFlags::OCCLUDES_FULL_FACE | BlockFlags::CUBE_GEOMETRY,
+            BlockFlags::OCCLUDES_FULL_FACE | BlockFlags::AIR,
+        ] {
+            for kind in [VisualKind::Cube, VisualKind::Liquid, VisualKind::Cross] {
+                entries.push(ResolvedPaletteEntry {
+                    contributor_role,
+                    flags,
+                    kind,
+                    ..ResolvedPaletteEntry::DIAGNOSTIC
+                });
+            }
+        }
+    }
+    entries
+}
+
+// Indices past the resolved entries answer as a truncated storage does: a diagnostic that hides
+// nothing.
+#[test]
+fn occluding_rows_match_each_voxels_answer() {
+    let layered = mixed_section();
+    let single = {
+        let values = std::array::from_fn(|linear| (linear as u32 * 7 + linear as u32 / 13) % 5);
+        world::SubChunk::from_runtime_ids(&values)
+    };
+    let kinds = entry_kinds();
+    let visuals = RuntimeAssets::diagnostic();
+    for section in [&single, &layered] {
+        for first in 0..kinds.len() {
+            for resolved in 0..=5 {
+                let mut facts = PaletteFacts::new(
+                    BlockClassifier::new(0),
+                    &visuals,
+                    NetworkIdMode::Sequential,
+                    section,
+                );
+                let mut entries = kinds.iter().copied().cycle().skip(first).step_by(7);
+                facts.scratch.entries.clear();
+                facts.scratch.offsets = vec![0];
+                for _ in section.storages() {
+                    facts
+                        .scratch
+                        .entries
+                        .extend(entries.by_ref().take(resolved));
+                    let end = facts.scratch.entries.len();
+                    facts.scratch.offsets.push(end);
+                }
+                for plane in [0, 9, SIDE - 1] {
+                    for axis in 0..3 {
+                        let coordinate = |u, v| match axis {
+                            0 => [plane, v, u],
+                            1 => [u, plane, v],
+                            _ => [u, v, plane],
+                        };
+                        let every = facts.occluding_rows([u16::MAX; SIDE], coordinate);
+                        let wanted = std::array::from_fn(|v| 0x9d2b_u16.rotate_left(v as u32));
+                        assert_eq!(
+                            facts.occluding_rows(wanted, coordinate),
+                            std::array::from_fn(|v| every[v] & wanted[v])
+                        );
+                        for (v, row) in every.into_iter().enumerate() {
+                            for u in 0..SIDE {
+                                let [x, y, z] = coordinate(u, v);
+                                assert_eq!(
+                                    row & (1 << u) != 0,
+                                    facts
+                                        .at(x, y, z)
+                                        .flags
+                                        .contains(BlockFlags::OCCLUDES_FULL_FACE),
+                                    "{resolved} entries from {first}, voxel {x},{y},{z}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

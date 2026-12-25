@@ -1,4 +1,4 @@
-use protocol::{ChatPacketError, Packet};
+use protocol::{ChatPacketError, FastTransferAction, Packet};
 use semantic_input::KeyboardKey;
 use ui::{ChatClipboard, UiAction};
 
@@ -8,18 +8,21 @@ use inventory::inventory_ledger::CellGesture;
 use inventory::inventory_ledger::{DropSource, InventoryGestureError};
 use ui_screens::container_actions::InventoryCellHit;
 
-/// Admits every ready inventory packet in queue order, stopping at the first
-/// transport refusal. Returns whether anything was admitted.
+/// Retires timed-out requests and admits every ready inventory packet in queue order, stopping
+/// at the first transport refusal; whether either the runtime or the player changed. An error
+/// may follow changes.
 pub fn flush_inventory_send<E>(
     player_runtime: &mut player_state::PlayerState,
     runtime: &mut UiRuntime,
     now_millis: u64,
     send: impl FnMut(Packet) -> Result<(), E>,
 ) -> Result<bool, E> {
-    runtime.poll_inventory_timeout(player_runtime, now_millis);
+    let timed_out = runtime.poll_inventory_timeout(player_runtime, now_millis);
+    let ready = player_runtime.inventory.inventory_send_ready();
     player_runtime
         .inventory
         .flush_pending_inventory_send(now_millis, send)
+        .map(|admitted| admitted || ready || timed_out)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,8 +31,6 @@ pub enum ChatFlushError<E> {
     Transport(E),
     SessionChanged { expected: u64, actual: u64 },
 }
-
-pub use protocol::FastTransferAction;
 
 /// Hands queued messages to the transport in FIFO order, each in the frame it was queued.
 /// A transfer command waits for earlier sends to be acknowledged and holds back later ones.
@@ -94,18 +95,36 @@ impl InventoryKeys {
     /// Bounds one frame's buffered presses.
     const MAX_PRESSES: usize = 16;
 
-    /// Tracks each physical modifier independently across suppressed gameplay frames.
-    pub fn track_modifier(&mut self, key: KeyboardKey, pressed: bool) {
+    /// Tracks each physical modifier independently across suppressed gameplay frames; whether
+    /// `key` changed one.
+    pub fn track_modifier(&mut self, key: KeyboardKey, pressed: bool) -> bool {
         let index = match key {
             KeyboardKey::ShiftLeft => 0,
             KeyboardKey::ShiftRight => 1,
             KeyboardKey::ControlLeft => 2,
             KeyboardKey::ControlRight => 3,
-            _ => return,
+            _ => return false,
         };
+        let before = (self.modifier_sides, self.shift, self.control);
         self.modifier_sides[index] = pressed;
         self.shift = self.modifier_sides[0] || self.modifier_sides[1];
         self.control = self.modifier_sides[2] || self.modifier_sides[3];
+        before != (self.modifier_sides, self.shift, self.control)
+    }
+
+    /// Whether a press waits for [`Self::take_frame`].
+    pub fn has_presses(&self) -> bool {
+        !self.presses.is_empty()
+    }
+
+    /// The held Shift and Control state.
+    pub const fn modifiers(&self) -> (bool, bool) {
+        (self.shift, self.control)
+    }
+
+    /// Whether [`Self::release_modifiers`] would change nothing.
+    pub fn modifiers_released(&self) -> bool {
+        self.modifier_sides == [false; 4] && !self.shift && !self.control
     }
 
     /// Releases every tracked modifier, for when key releases can no longer be observed.

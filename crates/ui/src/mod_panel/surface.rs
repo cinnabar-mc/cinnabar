@@ -39,7 +39,7 @@ pub const SCROLL_TRACK_ACTION: &str = "mod.scroll_track";
 pub const MAX_SURFACE_BYTES: usize = 192 * 1024;
 pub const MAX_SURFACE_NODES: usize = 4096;
 /// Bindings and transitions one panel surface retains.
-pub const MAX_SURFACE_BINDINGS: usize = 256;
+pub const MAX_SURFACE_BINDINGS: usize = 384;
 /// Bindings and transitions one HUD surface retains; a full HUD has many live rows.
 pub const MAX_HUD_SURFACE_BINDINGS: usize = 512;
 pub(crate) const MAX_BINDING_NAME_BYTES: usize = 96;

@@ -1,5 +1,5 @@
 use super::*;
-use assets::{EntityAssetKind, MolangSymbol, MolangSymbolKind};
+use assets::{MolangSymbol, MolangSymbolKind};
 use protocol_ids::{ActorDataKey, ActorFlag};
 
 /// The initialized pose and part-visibility fixture.
@@ -16,38 +16,7 @@ fn assets() -> Arc<RuntimeEntityAssets> {
 
 /// Selects a second geometry with its own matching animation channel.
 fn alternate_geometry_assets() -> Arc<RuntimeEntityAssets> {
-    let mut compiled = compiled_assets();
-    let mut geometry = compiled.geometries[0].clone();
-    geometry.identifier = "geometry.layer".into();
-    let mut symbols = compiled.symbols.into_vec();
-    symbols.insert(
-        2,
-        assets::EntityAssetSymbol {
-            kind: EntityAssetKind::Geometry,
-            identifier: geometry.identifier.clone(),
-            source_index: geometry.source_index,
-            dependencies: Box::new([]),
-            mount_equipment: assets::entity::mount::MountEquipment::Unresolved,
-        },
-    );
-    compiled.symbols = symbols.into();
-    compiled.geometries = vec![compiled.geometries[0].clone(), geometry].into();
-    *compiled.rig_bindings[0].render_controller.as_mut().unwrap() += 1;
-    compiled.animation_clips[0].symbol += 1;
-    let mut clip = compiled.animation_clips[0];
-    clip.geometry = Some(1);
-    clip.first_channel = 1;
-    compiled.animation_clips = vec![compiled.animation_clips[0], clip].into();
-    let mut channel = compiled.animation_channels[0].clone();
-    channel.first_keyframe = 1;
-    compiled.animation_channels = vec![compiled.animation_channels[0].clone(), channel].into();
-    compiled.animation_keyframes = compiled.animation_keyframes.repeat(2).into();
-    compiled.render.layers[0].geometry_count = 1;
-    compiled.render.geometries = vec![assets::EntityRenderGeometry {
-        condition: None,
-        geometry: 1,
-    }]
-    .into();
+    let compiled = add_layer_geometry(compiled_assets());
     Arc::new(RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap())
 }
 

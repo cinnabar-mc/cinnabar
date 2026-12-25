@@ -16,6 +16,9 @@ mod legacy_combat_tests;
 #[path = "runtime/worn_texture_tests.rs"]
 mod worn_texture_tests;
 
+#[path = "runtime/baby_armour_tests.rs"]
+mod baby_armour_tests;
+
 use std::sync::Arc;
 
 use bevy::math::{Quat, Vec3};
@@ -59,7 +62,7 @@ fn armor_bones_follow_same_named_body_bones_and_hide_when_unmatched() {
         bone([2.0; 3], 1.0),
         bone([3.0; 3], 1.0),
     ];
-    let pose = remap_pose(&map, &body);
+    let pose: Vec<_> = remap_pose(&map, &body).collect();
     assert_eq!(pose[0], body[1]);
     assert_eq!(pose[1], body[2]);
     assert_eq!(pose[2], hidden_bone());

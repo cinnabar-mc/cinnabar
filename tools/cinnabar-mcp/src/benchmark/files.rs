@@ -1,7 +1,45 @@
 //! Stable fixture copying and input identities; links are rejected rather than followed.
 
 use sha2::{Digest, Sha256};
-use std::{io::Read, path::Path};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+/// Resolves links like `canonicalize`, without the verbatim prefix Windows adds and some child
+/// processes cannot open.
+pub(super) fn canonical(path: &Path) -> Result<PathBuf, String> {
+    path.canonicalize()
+        .map(without_verbatim_prefix)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Rewrites `\\?\C:\dir` and `\\?\UNC\host\share` to their ordinary spellings.
+pub(super) fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(rest) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) else {
+        return path;
+    };
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        PathBuf::from(format!(r"\\{share}"))
+    } else if rest.as_bytes().get(1) == Some(&b':') {
+        PathBuf::from(rest)
+    } else {
+        path
+    }
+}
+
+/// Resolves a plan's executable, adding the platform `suffix` when only that file exists.
+pub(super) fn executable(base: &Path, path: &Path, suffix: &str) -> PathBuf {
+    let direct = base.join(path);
+    let mut suffixed = direct.clone().into_os_string();
+    suffixed.push(suffix);
+    let suffixed = PathBuf::from(suffixed);
+    if !direct.is_file() && suffixed.is_file() {
+        suffixed
+    } else {
+        direct
+    }
+}
 
 /// Decodes a local JSON input with its path in any error.
 pub(super) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {

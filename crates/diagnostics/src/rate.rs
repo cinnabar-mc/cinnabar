@@ -87,6 +87,37 @@ impl<T: Moment> LogBudget<T> {
     }
 }
 
+/// How often [`ChangedLine`] repeats a line that has not changed.
+const UNCHANGED_REPEAT: Duration = Duration::from_secs(60);
+
+/// Admits a line that differs from the last admitted one, and an unchanged line once a minute, so
+/// the end of a long log still holds the current state.
+#[derive(Debug, Clone)]
+pub struct ChangedLine<T = Instant> {
+    last: String,
+    repeat: LogBudget<T>,
+}
+
+impl<T: Moment> Default for ChangedLine<T> {
+    fn default() -> Self {
+        Self {
+            last: String::new(),
+            repeat: LogBudget::new(UNCHANGED_REPEAT),
+        }
+    }
+}
+
+impl<T: Moment> ChangedLine<T> {
+    /// Whether to write `line` at `now`.
+    pub fn admit(&mut self, line: &str, now: T) -> bool {
+        if self.last != line {
+            line.clone_into(&mut self.last);
+            self.repeat.reset();
+        }
+        self.repeat.admit(now).is_some()
+    }
+}
+
 /// Returns `true` exactly once for `flag`: on the first call, from any thread.
 pub fn first(flag: &AtomicBool) -> bool {
     !flag.swap(true, Ordering::Relaxed)

@@ -1,4 +1,4 @@
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::wire;
 
 use crate::raw_packet::RawPacket;
 
@@ -35,7 +35,7 @@ pub(super) fn decode_empty_mob_equipment(
     let extra_len =
         usize::try_from(body.read_var_u32().map_err(|_| malformed())?).unwrap_or(usize::MAX);
     body.take(extra_len).map_err(|_| malformed())?;
-    contradictory_shape |= block_runtime_id != 0 || extra_len != 0;
+    contradictory_shape |= block_runtime_id != 0 || extra_len > crate::MAX_ITEM_EXTRA_BYTES;
     let inventory_slot = body.read_u8().map_err(|_| malformed())?;
     let selected_slot = body.read_u8().map_err(|_| malformed())?;
     // The container ID is a plain byte in 1.26.40 rather than a named enum.

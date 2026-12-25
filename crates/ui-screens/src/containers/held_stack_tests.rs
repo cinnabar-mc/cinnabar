@@ -9,9 +9,9 @@ use ui_engine::{
     text_metrics::TextMetrics,
 };
 
-struct Offline;
+pub(super) struct Offline;
 impl RemoteSource for Offline {
-    /// Cursor decoration tests never request network artwork.
+    /// Container tests never request network artwork.
     fn state(&self, _: &str) -> RemoteImage {
         RemoteImage::Failed
     }

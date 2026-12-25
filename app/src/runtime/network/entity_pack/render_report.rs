@@ -77,7 +77,7 @@ pub(super) struct LocalPack {
 }
 
 pub(super) fn compile_local_pack(pack: &Path) -> LocalPack {
-    let view = super::super::local_pack::local_pack_view_at(pack).unwrap();
+    let view = client_packs::local_pack::local_pack_view_at(pack).unwrap();
     let refs = std::fs::read("../.local/assets/compiled/vanilla-v1.vanillarefs.json")
         .ok()
         .and_then(|bytes| assets::VanillaEntityRefs::from_json(&bytes));
@@ -380,7 +380,7 @@ fn measure_pages(
         assets::RuntimeActorCatalog::decode(&read("vanilla-v1.mcbeact"), &entities).unwrap();
     let equipment = assets::RuntimeEquipmentCatalog::decode(&read("vanilla-v1.mcbeeqp")).ok();
     let icons = assets::RuntimeIconCatalog::decode(&read("vanilla-v1.mcbeico")).unwrap();
-    let world = std::fs::read(dir.join("vanilla-v2225.mcbea"))
+    let world = std::fs::read(dir.join("vanilla-v2259.mcbea"))
         .ok()
         .and_then(|bytes| RuntimeAssets::decode(&bytes).ok());
     let block_entities = std::fs::read(dir.join("vanilla-v1.mcbeben"))

@@ -373,9 +373,10 @@ fn replay_rewrite_preserves_the_flag_bit_on_a_flagged_pending_sample() {
     assert_eq!(frame.samples.len(), 3);
 
     let mut ticker = armed_session_ticker(true);
-    for sample in frame.samples {
-        ticker.enqueue_completed_physics(sample).unwrap();
-    }
+    let mut samples = frame.samples.into_iter();
+    ticker
+        .enqueue_completed_physics(samples.next().unwrap())
+        .unwrap();
 
     // Confirm tick 101 so the later correction has a retained confirmation.
     let mut confirmed = None;
@@ -395,6 +396,9 @@ fn replay_rewrite_preserves_the_flag_bit_on_a_flagged_pending_sample() {
     // the flag and stays staged (unacknowledged). Budget-limited to one so
     // exactly one packet leaves.
     ticker.note_server_teleport(ServerTeleportKind::CorrectionSnap);
+    for sample in samples {
+        ticker.enqueue_completed_physics(sample).unwrap();
+    }
     let mut flagged_packets = Vec::new();
     flush_player_auth_inputs(
         &mut ticker,
@@ -423,7 +427,7 @@ fn replay_rewrite_preserves_the_flag_bit_on_a_flagged_pending_sample() {
     .unwrap();
     assert!(matches!(outcome, PhysicsCorrectionOutcome::Replayed { .. }));
 
-    let still_pending = &ticker.pending_sends;
+    let still_pending = &ticker.queues.pending_sends;
     let flagged_tick = still_pending
         .iter()
         .find(|pending| pending.identity.tick.get() == 102)
@@ -543,4 +547,24 @@ fn review_expiry_removes_acknowledgement_from_a_restored_retry() {
     })
     .unwrap();
     assert!(retried);
+}
+
+#[test]
+fn each_teleport_is_acknowledged_by_the_first_input_after_it() {
+    let mut ticker = armed_session_ticker(false);
+    let mut acknowledged = Vec::new();
+    for tick in 101..=105 {
+        ticker
+            .enqueue_completed_physics(completed_sample(tick, [1.0, 2.0, 3.0]))
+            .unwrap();
+        if matches!(tick, 101 | 103) {
+            ticker.note_server_teleport(ServerTeleportKind::MovePlayer);
+            ticker.note_server_teleport(ServerTeleportKind::MovePlayer);
+        }
+    }
+    for packet in flush_capturing(&mut ticker, None) {
+        acknowledged.push(carries_handled_teleport(&packet));
+    }
+    assert_eq!(acknowledged, [false, true, false, true, false]);
+    assert_eq!(ticker.pending_teleport_ack_admitted_ticks(), None);
 }

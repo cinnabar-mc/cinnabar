@@ -384,8 +384,10 @@ fn model_tint_pixels_match_fragment_biome_reference() {
     );
     let templates = gpu.words(&template_words(), storage);
     let geometry = gpu.words(&geometry_words(), storage);
-    let mut atmosphere = [0.0; 36];
-    atmosphere[16..19].copy_from_slice(&[0.24, 0.31, 0.47]);
+    let mut atmosphere = [0.0; 40];
+    let fog = [0.24, 0.31, 0.47];
+    atmosphere[16..19].copy_from_slice(&fog);
+    atmosphere[36..39].copy_from_slice(&render_model::celestial::rgb_to_gamma(fog));
     atmosphere[19] = 4.0;
     atmosphere[20] = 180.0;
     let atmosphere = gpu.buffer(&atmosphere, uniform);
@@ -530,7 +532,7 @@ const RASTER_VERTEX: &str = r#"
 "#;
 
 const REFERENCE_COLOUR: &str = r#"
-// Resolves each fragment's tint at its owning block before lighting and fog.
+// Resolves each fragment's tint at its owning block and encodes the fog colour per fragment.
 fn ordinary_world_model_gamma_colour(in: VertexOutput, sampled_gamma: vec4<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     var tint_gamma = vec3(1.0);
     let tint_kind = in.material_flags & 0x30u;

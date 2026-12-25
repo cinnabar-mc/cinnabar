@@ -32,7 +32,7 @@ fn device_loss_survives_orderly_exit_before_or_after_presentation() {
                 assert_eq!(next.recovery.failed_backends(), [Backend::Dx12]);
                 assert_eq!(
                     launcher::graphics_backend::candidates(
-                        launcher::graphics_backend::Platform::Windows.backends(),
+                        launcher::graphics_backend::Platform::Windows.automatic_backends(),
                         launcher::graphics_backend::Platform::Windows.backends(),
                         None,
                         None,
@@ -153,4 +153,74 @@ fn device_loss_after_controlled_shutdown_does_not_change_recovery() {
         next.recovery.working.as_ref().unwrap().backend,
         Backend::Dx12
     );
+}
+
+#[test]
+fn failed_environment_override_preserves_video_crash_history() {
+    for saved in [None, Some(Backend::Vulkan), Some(Backend::Gl)] {
+        for (presented, lost) in [(false, false), (false, true), (true, true)] {
+            let root = tempfile::tempdir().unwrap();
+            if let Some(backend) = saved {
+                let mut first = StartupGuard::open(root.path()).unwrap();
+                first.begin(attempt(backend, true)).unwrap();
+            }
+            let mut forced = StartupGuard::open(root.path()).unwrap();
+            forced.use_environment_override();
+            forced.begin(attempt(Backend::Gl, true)).unwrap();
+            if presented {
+                forced.presented().unwrap();
+            }
+            if lost {
+                forced.device_lost().unwrap();
+            }
+            drop(forced);
+
+            let mut next = StartupGuard::open(root.path()).unwrap();
+            assert_eq!(next.recovery.crashed_choice(), saved);
+            assert!(next.recovery.failed_backends().is_empty());
+            assert!(next.recovery.working.is_none());
+            next.begin(attempt(Backend::Vulkan, true)).unwrap();
+            drop(next);
+            let retry = StartupGuard::open(root.path()).unwrap();
+            assert_eq!(retry.recovery.crashed_choice(), Some(Backend::Vulkan));
+        }
+    }
+}
+
+#[test]
+fn forced_presentation_preserves_automatic_exclusions_until_a_normal_success() {
+    let root = tempfile::tempdir().unwrap();
+    let mut first = StartupGuard::open(root.path()).unwrap();
+    first.begin(attempt(Backend::Vulkan, false)).unwrap();
+    drop(first);
+
+    let mut forced = StartupGuard::open(root.path()).unwrap();
+    forced.use_environment_override();
+    forced.begin(attempt(Backend::Vulkan, true)).unwrap();
+    forced.presented().unwrap();
+    assert_eq!(forced.recovery.failed_backends(), [Backend::Vulkan]);
+    forced.device_lost().unwrap();
+
+    let mut normal = StartupGuard::open(root.path()).unwrap();
+    assert_eq!(normal.recovery.failed_backends(), [Backend::Vulkan]);
+    normal.begin(attempt(Backend::Vulkan, true)).unwrap();
+    normal.presented().unwrap();
+    assert!(normal.recovery.failed_backends().is_empty());
+}
+
+#[test]
+fn failed_recovery_update_keeps_the_rejected_choice_through_shutdown() {
+    let root = tempfile::tempdir().unwrap();
+    let mut guard = StartupGuard::open(root.path()).unwrap();
+    guard.begin(attempt(Backend::Gl, true)).unwrap();
+    let choice = root.path().join(CHOICE_FILE);
+    let saved = fs::read(&choice).unwrap();
+    fs::write(&choice, b"{").unwrap();
+    assert!(guard.device_lost().is_err());
+    guard.cancel().unwrap();
+    fs::write(choice, saved).unwrap();
+
+    let next = StartupGuard::open(root.path()).unwrap();
+    assert_eq!(next.recovery.crashed_choice(), Some(Backend::Gl));
+    assert!(next.recovery.failed_backends().is_empty());
 }

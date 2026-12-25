@@ -299,6 +299,98 @@ fn compare_cull_paths(vertex: &str, tolerance: usize, boxes: bool, samples: u32)
     assert!(occluded_any, "the wall must occlude some sub-chunks");
 }
 
+/// CPU-planned commands draw the direct path's pixels without wgpu's indirect validation, whose
+/// DX12 pass would otherwise patch the index builtins.
+#[test]
+fn planned_indirect_commands_rasterise_like_direct_draws_without_validation() {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    descriptor
+        .flags
+        .remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+    let name = "planned terrain indirect raster";
+    let Some((gpu, adapter)) = Gpu::for_fixture_on(
+        name,
+        &wgpu::Instance::new(descriptor),
+        wgpu::Features::empty(),
+        wgpu::Limits::default(),
+    ) else {
+        return;
+    };
+    if !adapter
+        .get_downlevel_capabilities()
+        .flags
+        .contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+    {
+        eprintln!("skipping {name}: missing indirect execution fixture");
+        return;
+    }
+    let terrain = terrain();
+    let camera = camera(Vec3::new(8.25, 72.5, 8.75), Vec3::new(10.0, 70.0, -40.0));
+    let eye = camera.eye.as_dvec3().to_array();
+    let color = wgpu::TextureFormat::Rgba8Unorm;
+    let raster = Raster::through(&gpu, &terrain, &camera, true, color, "vertex");
+    let draws = [CullStream::Solid, CullStream::Cutout].map(|stream| {
+        let draws = (0..terrain.chunks.len())
+            .flat_map(|slot| slot_draws(&terrain, slot, eye, stream))
+            .collect::<Vec<_>>();
+        (stream, draws)
+    });
+    assert!(
+        draws
+            .iter()
+            .all(|(_, draws)| draws.iter().any(|draw| draw[3] != 0 && draw[4] != 0)),
+        "both streams exercise base vertices and first instances"
+    );
+
+    // One buffer holds every stream, as production lays its batches out.
+    let (args, offsets): (Vec<_>, Vec<_>) = (0..)
+        .zip(draws.iter().flat_map(|(_, draws)| draws))
+        .map(|(draw, &args)| model::offset_args(draw, args))
+        .unzip();
+    let args = gpu.words(args.as_flattened(), wgpu::BufferUsages::INDIRECT);
+    let offsets = gpu.words(
+        offsets.as_flattened().as_flattened(),
+        wgpu::BufferUsages::VERTEX,
+    );
+    let pixels = |indirect: bool| {
+        let target = Target::new(&gpu, color, 1);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = target.pass(&mut encoder, true);
+            let mut first = 0;
+            for (stream, draws) in &draws {
+                if indirect {
+                    raster.bind(&mut pass, *stream, &offsets);
+                    pass.multi_draw_indexed_indirect(
+                        &args,
+                        first * u64::from(ARGS_WORDS) * 4,
+                        draws.len() as u32,
+                    );
+                } else {
+                    raster.draw(&mut pass, *stream, draws);
+                }
+                first += draws.len() as u64;
+            }
+        }
+        gpu.queue.submit([encoder.finish()]);
+        read_texture(&gpu, &target.color, 0)
+    };
+    let direct = pixels(false);
+    assert!(
+        direct
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel != &direct[..4]),
+        "the camera sees terrain"
+    );
+    assert!(
+        direct == pixels(true),
+        "planned commands moved pixels on {:?}",
+        gpu.backend
+    );
+}
+
 #[test]
 fn gpu_culled_terrain_rasterises_exactly_like_the_cpu_culled_path() {
     compare_cull_paths("unsealed_vertex", 0, false, 1);

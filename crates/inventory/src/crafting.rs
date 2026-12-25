@@ -1,8 +1,8 @@
 //! Crafting-table recipe identification for a player's 2x2 or 3x3 grid.
 //!
-//! Shaped recipes match their exact orientation inside the occupied bounding
-//! box (or its mirror when the recipe allows); shapeless recipes match a
-//! one-to-one cell assignment.
+//! Shaped recipes match their full extent at any offset in the grid (or its
+//! mirror when the recipe allows); shapeless recipes match a one-to-one cell
+//! assignment.
 
 use protocol::{
     MAX_RECIPE_INGREDIENTS as MAX_INGREDIENTS, RecipeCatalog, RecipeDefinition as Recipe,
@@ -25,8 +25,9 @@ pub enum CraftGridMatch {
     NoMatch,
     Ambiguous,
     Unique(RecipeHandle),
-    /// A banner applied to the current shield through its advertised special recipe.
-    Shield(crate::inventory_ledger::ShieldCraft),
+    /// A banner applied to a shield, or two damaged copies of one item repaired into one,
+    /// through the advertised special recipe.
+    Special(crate::inventory_ledger::SpecialCraft),
 }
 
 /// Whether a decoded ingredient view accepts an item and its declared tags.
@@ -64,7 +65,7 @@ pub fn screen_ingredient_accepts(
 }
 
 /// Apply the existing tag-or-name matching rule to one decoded descriptor.
-fn accepts_name(
+pub(crate) fn accepts_name(
     name: &str,
     tag: bool,
     aux: u16,
@@ -170,53 +171,45 @@ pub(crate) fn match_crafting_grid_where(
     }
 }
 
-/// Match a shaped recipe against the grid's occupied bounds.
+/// Match a shaped recipe's full extent, empty edges included, at any offset on a 3x3 bench.
+/// Cells beyond a smaller grid are empty, but a recipe larger than the grid never matches.
 fn shaped_matches(
     recipe: &Recipe,
     width: u8,
     grid: &[Option<CraftGridItem<'_>>],
     mirrored: bool,
 ) -> bool {
+    const BENCH: usize = 3;
     let width = usize::from(width);
-    let occupied = || {
-        grid.iter()
-            .enumerate()
-            .filter(|(_, cell)| cell.is_some())
-            .map(|(index, _)| (index / width, index % width))
-    };
-    let (Some(top), Some(left)) = (
-        occupied().map(|(row, _)| row).min(),
-        occupied().map(|(_, column)| column).min(),
-    ) else {
-        return false;
-    };
-    let bottom = occupied().map(|(row, _)| row).max().unwrap_or(top);
-    let right = occupied().map(|(_, column)| column).max().unwrap_or(left);
-    let (rows, columns) = (
-        usize::from(recipe.dimensions().1),
-        usize::from(recipe.dimensions().0),
-    );
-    // Leading or trailing empty recipe rows/columns cannot be represented by
-    // a bounding box, so the recipe's own extent must match it exactly.
-    if bottom - top + 1 != rows || right - left + 1 != columns {
+    let (columns, rows) = recipe.dimensions();
+    let (columns, rows) = (usize::from(columns), usize::from(rows));
+    if columns > width || rows > width {
         return false;
     }
-    (0..rows).all(|row| {
-        (0..columns).all(|column| {
-            let source = if mirrored {
-                columns - 1 - column
-            } else {
-                column
-            };
-            let expected = recipe.ingredients()[row * columns + source].as_ref();
-            let cell = grid[(top + row) * width + left + column].as_ref();
-            match (expected, cell) {
-                (None, None) => true,
-                (Some(ingredient), Some(item)) => accepts(ingredient, item, 1),
-                _ => false,
-            }
+    if grid.iter().flatten().count() != recipe.ingredients().iter().flatten().count() {
+        return false;
+    }
+    let fits_at = |top: usize, left: usize| {
+        (0..rows).all(|row| {
+            (0..columns).all(|column| {
+                let source = if mirrored {
+                    columns - 1 - column
+                } else {
+                    column
+                };
+                let (y, x) = (top + row, left + column);
+                let cell = (y < width && x < width)
+                    .then(|| grid[y * width + x].as_ref())
+                    .flatten();
+                match (&recipe.ingredients()[row * columns + source], cell) {
+                    (None, None) => true,
+                    (Some(ingredient), Some(item)) => accepts(ingredient, item, 1),
+                    _ => false,
+                }
+            })
         })
-    })
+    };
+    (0..=BENCH - rows).any(|top| (0..=BENCH - columns).any(|left| fits_at(top, left)))
 }
 
 /// Match each shapeless ingredient to a distinct occupied grid cell.

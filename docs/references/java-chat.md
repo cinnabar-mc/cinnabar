@@ -7,11 +7,18 @@ paste, navigate sent history, and complete commands. The owner selected built-in
 chat over server layouts. Its screen, suggestions and HUD history retain their
 geometry and style; other server HUD widgets still use the pack stack.
 
+HUD and focused-history rows are 9 GUI px per line, with 1 px above and below
+7 px capitals, so opening chat leaves its lines in place. At whole font sizes and
+the default line spacing, row edges land on whole physical pixels at every GUI
+scale and display scale, so translucent backgrounds meet without overlapping.
+Fractional font sizes or spacing can still overlap by one pixel, because images
+round their size up.
+
 The focused history ends at the same bottom offset as HUD chat. The input bar
 and history share the pack's chat width. Focused history does not fade or give
 way to autocomplete; suggestions overlay it immediately above the input.
 
-Video settings expose **Chat Position** with **Bottom** (the existing default)
+Chat settings expose **Chat Position** with **Bottom** (the existing default)
 and **Top**. The saved preference moves HUD notifications and focused history.
 Top notifications reserve the native position and days-played label heights.
 The editor, suggestions, server HUD widgets and built-in chat priority retain

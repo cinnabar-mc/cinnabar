@@ -62,7 +62,7 @@ fn predicted_block_split_restacks_by_request_and_slot_before_reply() {
 }
 
 #[test]
-fn plain_block_variants_match_aux_and_runtime_instead_of_requiring_zero() {
+fn block_stacks_merge_across_runtime_ids_but_not_metadata() {
     let variant = |id| NetworkItemStack {
         metadata: 2,
         ..block(id, 8)
@@ -71,30 +71,38 @@ fn plain_block_variants_match_aux_and_runtime_instead_of_requiring_zero() {
     ledger.begin_click(0).unwrap();
     assert_eq!(ledger.displayed_stack(0).unwrap().count, 16);
     assert!(super::super::registry::plain_stack(&variant(60)));
-    for target in [
-        NetworkItemStack {
-            metadata: 1,
-            ..block(60, 8)
-        },
-        NetworkItemStack {
-            block_runtime_id: 4322,
-            ..block(60, 8)
-        },
-    ] {
-        let mut ledger = player_ledger(Some(dirt_registry()), target.clone(), block(61, 8));
-        ledger.begin_click(0).unwrap();
-        assert!(matches!(
-            ledger.newest_action(),
-            Some(StackRequestAction::Swap { .. })
-        ));
-        assert_eq!(
-            ledger.cursor_stack(),
-            Some(&NetworkItemStack {
-                stack_network_id: -3,
-                ..target
-            })
-        );
-    }
+
+    let turned = NetworkItemStack {
+        block_runtime_id: 4322,
+        ..block(60, 8)
+    };
+    let mut ledger = player_ledger(Some(dirt_registry()), turned, block(61, 8));
+    ledger.begin_click(0).unwrap();
+    assert!(matches!(
+        ledger.newest_action(),
+        Some(StackRequestAction::Place { amount: 8, .. })
+    ));
+    let merged = ledger.displayed_stack(0).unwrap();
+    assert_eq!((merged.count, merged.block_runtime_id), (16, 4322));
+    assert!(ledger.cursor_stack().is_none());
+
+    let other_metadata = NetworkItemStack {
+        metadata: 1,
+        ..block(60, 8)
+    };
+    let mut ledger = player_ledger(Some(dirt_registry()), other_metadata.clone(), block(61, 8));
+    ledger.begin_click(0).unwrap();
+    assert!(matches!(
+        ledger.newest_action(),
+        Some(StackRequestAction::Swap { .. })
+    ));
+    assert_eq!(
+        ledger.cursor_stack(),
+        Some(&NetworkItemStack {
+            stack_network_id: -3,
+            ..other_metadata
+        })
+    );
 }
 
 #[test]

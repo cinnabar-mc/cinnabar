@@ -114,8 +114,8 @@ fn mining_hold_preserves_block_reach_with_an_actor_reach_override() {
     let (mut world, _) = unpublished_attack_fixture(-30.0);
     item_use_tests::hold_snowball(&mut world);
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let block = stream
             .collision_store()
             .sub_chunk_ref(world::SubChunkKey::new(0, 0, 0, 0))
@@ -159,8 +159,8 @@ fn directed_mining_requires_physical_attack_and_preserves_the_presented_ray() {
             .unwrap()
             .sequential_id;
         {
-            let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let mut client = world.resource_mut::<session_world::ClientWorld>();
+            let stream = client.stream_mut().unwrap();
             let sequence = stream.committed_sequence() + 1;
             let mut updates = vec![protocol::BlockUpdateEvent {
                 dimension: 0,
@@ -274,9 +274,8 @@ fn directed_mining_preserves_actor_and_item_directed_attack_ownership() {
         if piercing {
             item_use_tests::hold_air_item(&mut world, "fixture:piercing", 1, [].into());
             world
-                .resource_mut::<crate::runtime::world::ClientWorld>()
-                .stream
-                .as_mut()
+                .resource_mut::<session_world::ClientWorld>()
+                .stream_mut()
                 .unwrap()
                 .set_item_attack_timings(std::sync::Arc::new(
                     [(
@@ -317,8 +316,8 @@ fn explicit_break_batch_sends_once_and_leaves_terrain_to_the_server() {
     item_use_tests::hold_snowball(&mut world);
     let cells = [[4, 2, 6], [5, 2, 6]];
     let scope = {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let stone = assets::read_registry_for_protocol(
             assets::pinned_block_registry_bytes(),
             assets::active_content_registry_protocol(),
@@ -340,8 +339,8 @@ fn explicit_break_batch_sends_once_and_leaves_terrain_to_the_server() {
         ..Default::default()
     });
     let is_air = |world: &World, cell: [i32; 3]| {
-        let client = world.resource::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_ref().unwrap();
+        let client = world.resource::<session_world::ClientWorld>();
+        let stream = client.stream().unwrap();
         let registries = world.resource::<PhysicsCollisionRegistries>();
         sim::PaletteWorld::new(
             stream.collision_store(),
@@ -365,8 +364,8 @@ fn explicit_break_batch_sends_once_and_leaves_terrain_to_the_server() {
     assert_eq!(sent, cells);
     // An accepted break arrives as a server update; the unanswered cell stays solid.
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let air = stream.air_block_id();
         let sequence = stream.committed_sequence() + 1;
         stream
@@ -395,9 +394,8 @@ fn explicit_break_batch_discards_stale_scope_focus_loss_and_denied_modes() {
         let (mut world, _) = unpublished_attack_fixture(-30.0);
         item_use_tests::hold_snowball(&mut world);
         let stream = world
-            .resource::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_ref()
+            .resource::<session_world::ClientWorld>()
+            .stream()
             .unwrap();
         let mut scope = (
             stream.authority().actor_session_id(),
@@ -421,8 +419,8 @@ fn explicit_break_batch_discards_stale_scope_focus_loss_and_denied_modes() {
         });
         frame(&mut world, 102);
         assert!(world.resource::<ModInteraction>().block_breaks.is_empty());
-        let client = world.resource::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_ref().unwrap();
+        let client = world.resource::<session_world::ClientWorld>();
+        let stream = client.stream().unwrap();
         let registries = world.resource::<PhysicsCollisionRegistries>();
         let view = sim::PaletteWorld::new(
             stream.collision_store(),

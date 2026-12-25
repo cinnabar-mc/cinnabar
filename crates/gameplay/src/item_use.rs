@@ -3,13 +3,14 @@
 //! Vanilla item use handles build actions, rearms after air use, and sends use
 //! and release transactions.
 //! Extraction retains the accepted-use timing and transport rollback rules unchanged.
-use crate::{BatchSendError, melee::SwingTracker, mining::FrozenMiningSelection};
-use protocol::{HeldItemRequest, PredictedSlotChange, VerifiedNetworkItemStack};
+use crate::{melee::SwingTracker, mining::FrozenMiningSelection};
+use protocol::{BatchSendError, HeldItemRequest, PredictedSlotChange, VerifiedNetworkItemStack};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 mod admission;
 pub mod classify;
 mod crossbow;
 mod progress;
+pub mod selection;
 mod server_flag;
 mod use_on;
 pub use admission::step_and_send;
@@ -54,7 +55,7 @@ pub struct RiptideFacing {
 }
 
 /// An admitted launch carrying the same facing as its preceding action input.
-/// Movement still validates the raw level against its collision-query budget.
+/// Movement skips level zero and a facing that is not finite.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RiptideLaunch {
     pub level: u8,
@@ -76,6 +77,21 @@ struct PredictedStack {
     /// The server's stack when the throw was predicted.
     server: VerifiedNetworkItemStack,
     stack: VerifiedNetworkItemStack,
+}
+
+/// A ledger-verified right-click armor equip the owner may apply immediately.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArmorEquip {
+    /// The source hotbar slot.
+    pub slot: u8,
+    /// The source slot's authoritative revision when the ledger verified the swap.
+    pub revision: u64,
+    /// The held armor stack in `slot`.
+    pub from: VerifiedNetworkItemStack,
+    /// The destination armor container slot: `0` head through `3` feet or `4` body.
+    pub armor_slot: u8,
+    /// The armor worn in `armor_slot`, or an empty stack.
+    pub worn: VerifiedNetworkItemStack,
 }
 
 /// One unsent tick's view of the use input and the selected stack.
@@ -160,11 +176,18 @@ pub struct ItemUseRuntime {
     reported_using_item: Option<bool>,
     session: Option<u64>,
     rearm_millis: Option<u64>,
-    /// Cooldown category and the tick it ends.
-    cooldowns: Vec<(client_world::UseCooldownCategory, u64)>,
+    /// Cooldown category, the tick it ends and its whole length.
+    cooldowns: Vec<(client_world::UseCooldownCategory, u64, u32)>,
     predicted: Option<PredictedStack>,
     /// The admitted throw change and its source revision, until the inventory ledger takes it.
     inventory_change: Option<(u8, u64, PredictedSlotChange)>,
+    /// The ledger's verified armor equip for the current frame.
+    armor_equip: Option<ArmorEquip>,
+    /// Whether the selected stack is armor the server may equip, even when the
+    /// ledger cannot show the swap yet.
+    armor_use: bool,
+    /// The admitted armor equip and its source revision, until the inventory ledger takes it.
+    armor_change: Option<(u64, protocol::ArmorEquipChange)>,
     /// The use button has stayed down since a press no block interaction consumed.
     repeat_armed: bool,
     /// Real release authority, separate from speculative queued button lookahead.
@@ -268,9 +291,9 @@ impl ItemUseRuntime {
         }
         self.cooldowns
             .iter()
-            .find(|(category, _)| *category == cooldown.category)
-            .map_or(0.0, |(_, until)| {
-                (until.saturating_sub(tick) as f32 / cooldown.ticks as f32).min(1.0)
+            .find(|(category, ..)| *category == cooldown.category)
+            .map_or(0.0, |(_, until, ticks)| {
+                (until.saturating_sub(tick) as f32 / *ticks as f32).min(1.0)
             })
     }
     /// Predicted crossbow charge for one authoritative inventory revision.
@@ -420,12 +443,32 @@ impl ItemUseRuntime {
         self.brush_effects_until = 0;
         self.predicted = None;
         self.inventory_change = None;
+        self.armor_equip = None;
+        self.armor_use = false;
+        self.armor_change = None;
         self.crossbows.clear();
     }
 
     /// Takes an admitted throw's inventory change once, including nonempty remainders.
     pub fn take_inventory_change(&mut self) -> Option<(u8, u64, PredictedSlotChange)> {
         self.inventory_change.take()
+    }
+
+    /// Observes the ledger's armor equip facts for the current selection,
+    /// replacing any earlier plan.
+    ///
+    /// `equip` is present when the swap can be shown immediately; `armor_use`
+    /// also covers armor whose swap the ledger refuses to predict, so a held
+    /// button never repeats the server-side equip.
+    pub fn observe_armor_equip(&mut self, equip: Option<ArmorEquip>, armor_use: bool) {
+        self.armor_equip = equip;
+        self.armor_use = armor_use;
+    }
+
+    /// Takes an admitted armor equip and its source revision once, after its
+    /// click-air transaction was sent.
+    pub fn take_armor_change(&mut self) -> Option<(u64, protocol::ArmorEquipChange)> {
+        self.armor_change.take()
     }
 
     /// Whether a press or observed release still awaits packet admission.
@@ -477,7 +520,7 @@ impl ItemUseRuntime {
                         .as_ref()
                         .is_none_or(|selection| selection.item.block_runtime_id() == 0));
         }
-        self.cooldowns.retain(|(_, until)| frame.tick < *until);
+        self.cooldowns.retain(|(_, until, _)| frame.tick < *until);
         self.observe_use_button(frame.held);
         let release = std::mem::take(&mut self.release);
         let completed = self.end_use(frame, &mut outcome, release);
@@ -613,7 +656,7 @@ impl ItemUseRuntime {
             || (!pressed
                 && (frame.target_takes_use
                     || !self.repeat_armed
-                    || air_use.is_some_and(|air_use| !air_use.repeats_while_held())))
+                    || !air_use.is_some_and(AirUse::repeats_while_held)))
         {
             return;
         }
@@ -624,6 +667,32 @@ impl ItemUseRuntime {
         let Some(legacy_request_id) = protocol::next_legacy_request_id() else {
             return;
         };
+        // The server equips armor even when the ledger could not predict the
+        // swap, so both paths must disarm the held repeat.
+        let equips_armor = self.armor_use && air_use.is_none();
+        // A held button must not swap an equipped piece back; only a fresh press equips.
+        let armor_change = self
+            .armor_equip
+            .as_ref()
+            .filter(|equip| {
+                pressed
+                    && air_use.is_none()
+                    && equip.slot == selection.slot
+                    && Some(equip.revision) == frame.inventory_revision
+                    && equip.from == selection.item
+            })
+            .map(|equip| {
+                (
+                    equip.revision,
+                    protocol::ArmorEquipChange {
+                        legacy_request_id,
+                        slot: equip.slot,
+                        armor_slot: equip.armor_slot,
+                        from: equip.from.clone(),
+                        to: equip.worn.clone(),
+                    },
+                )
+            });
         self.last_air_use = Some((frame.tick, selection.slot));
         self.rearm_millis = Some(frame.now_millis.saturating_add(USE_REARM_MILLIS));
         let cooldown = air_use.and_then(AirUse::cooldown);
@@ -683,7 +752,13 @@ impl ItemUseRuntime {
                 .inventory_revision
                 .map(|revision| (selection.slot, revision, change.clone()))
         });
-        if let Ok(packet) = protocol::click_air_packet(held_request(&selection, frame), change) {
+        let packet = match &armor_change {
+            Some((_, change)) => {
+                protocol::click_air_equip_packet(held_request(&selection, frame), change.clone())
+            }
+            None => protocol::click_air_packet(held_request(&selection, frame), change),
+        };
+        if let Ok(packet) = packet {
             outcome.packets.push(packet);
             outcome.used = true;
             outcome.started = active_use.is_some();
@@ -704,6 +779,13 @@ impl ItemUseRuntime {
             if inventory_change.is_some() {
                 self.inventory_change = inventory_change;
             }
+            if armor_change.is_some() || equips_armor {
+                // One equip per press; a held button must not swap the pieces back.
+                self.repeat_armed = false;
+            }
+            if let Some(change) = armor_change {
+                self.armor_change = Some(change);
+            }
             if matches!(air_use, Some(AirUse::Instant { .. })) {
                 self.crossbows
                     .predict(&selection, frame.inventory_revision, None);
@@ -718,6 +800,11 @@ impl ItemUseRuntime {
                 .selection
                 .as_ref()
                 .is_some_and(|selection| self.last_air_use == Some((frame.tick, selection.slot)))
+    }
+
+    /// Wall-clock end of the delay the last air use put on the next action.
+    pub const fn rearm_millis(&self) -> Option<u64> {
+        self.rearm_millis
     }
 
     /// The client's use rearm delay after an air use, which only a pulse skips.
@@ -749,7 +836,9 @@ impl ItemUseRuntime {
     }
 
     fn on_cooldown(&self, category: client_world::UseCooldownCategory) -> bool {
-        self.cooldowns.iter().any(|(active, _)| *active == category)
+        self.cooldowns
+            .iter()
+            .any(|(active, ..)| *active == category)
     }
 }
 

@@ -35,7 +35,7 @@ impl WorldAuthority {
     pub(super) fn resolve_actor_teleport(&self, movement: &mut ActorMoveEvent) {
         if movement.player_mode.is_some()
             || movement.position_origin != ActorPositionOrigin::NetworkOffset
-            || movement.runtime_id == self.local_player_runtime_id
+            || movement.runtime_id == self.local.local_player_runtime_id
             || movement.dimension != self.current_dimension
         {
             return;

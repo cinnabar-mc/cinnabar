@@ -142,9 +142,9 @@ pub(super) fn run(root: &Path, release: bool) -> Result<()> {
     let user = root.join(".local/client");
     let server = local_server()?;
     seed_client_cache(&server, &world, &user.join("data"))?;
-    let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
-    let address = socket.local_addr()?.to_string();
-    drop(socket);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?.to_string();
+    drop(listener);
     let mut server = ServerChild(
         Command::new(server)
             .arg("-addr")
