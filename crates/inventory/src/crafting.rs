@@ -145,8 +145,8 @@ pub(crate) fn match_crafting_grid_where(
 
 /// Bedrock's preference among matching recipes: lowest priority, then recipe ID in byte order.
 /// Its sort is unstable, so a large catalog of mixed priorities can still order a tie differently.
-fn craft_order(handle: &RecipeHandle) -> (i32, Option<&str>) {
-    let id = handle.identity().map(|identity| identity.identifier());
+fn craft_order(handle: &RecipeHandle) -> (i32, Option<&[u8]>) {
+    let id = handle.identity().map(|identity| identity.id_bytes());
     (handle.recipe().priority(), id)
 }
 

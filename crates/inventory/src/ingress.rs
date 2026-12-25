@@ -243,14 +243,14 @@ impl InventorySession {
         matched
     }
 
-    /// Crafts the grid's unique recipe once into the cursor.
+    /// Crafts the grid's matching recipe once into the cursor.
     pub fn begin_crafting(
         &mut self,
     ) -> Result<i32, super::inventory_ledger::InventoryGestureError> {
         self.begin_crafting_into(super::inventory_ledger::CraftSink::Cursor)
     }
 
-    /// Crafts the grid's unique recipe once into `sink`.
+    /// Crafts the grid's matching recipe once into `sink`.
     pub fn begin_crafting_into(
         &mut self,
         sink: super::inventory_ledger::CraftSink,
@@ -277,7 +277,7 @@ impl InventorySession {
         }
     }
 
-    /// Crafts the grid's unique recipe as many times as it fits, shift-click style.
+    /// Crafts the grid's matching recipe as many times as it fits, shift-click style.
     pub fn begin_crafting_all(
         &mut self,
     ) -> Result<i32, super::inventory_ledger::InventoryGestureError> {

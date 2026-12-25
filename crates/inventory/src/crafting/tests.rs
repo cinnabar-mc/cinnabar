@@ -402,8 +402,10 @@ fn mirror_flag_allows_the_horizontal_mirror_only() {
 #[test]
 fn lowest_priority_wins_among_matches() {
     let mut generic = recipe(1, 1, false, &[Some("a:x")]);
+    generic.recipe_id = "test:b".into();
     generic.priority = -1;
     let mut specific = recipe(0, 0, true, &[Some("a:x")]);
+    specific.recipe_id = "test:a".into();
     specific.priority = 2;
     specific.results[0].network_id = 10;
     let catalog = catalog(vec![specific, generic]);
@@ -458,6 +460,28 @@ fn tied_recipe_ids_compare_in_byte_order_after_priority() {
         (("test:b", 0), ("test:a", 1)),
     ] {
         let catalog = catalog(vec![tied(loser.0, loser.1), tied(winner.0, winner.1)]);
+        assert_eq!(
+            unique_id(match_crafting_grid(&catalog, 2, &grid)),
+            Some(2),
+            "{winner:?} before {loser:?}"
+        );
+    }
+}
+
+/// Binary recipe IDs, which need not be UTF-8, compare by their raw bytes too.
+#[test]
+fn tied_binary_recipe_ids_compare_in_byte_order() {
+    let grid = [item("a:x"), None, None, None];
+    let tied = |recipe_id: [u8; 4]| RecipeFixture {
+        recipe_id: recipe_id.into(),
+        ..recipe(1, 1, false, &[Some("a:x")])
+    };
+    for (winner, loser) in [
+        ([0, 0, 0, 0x7f], [0, 0, 0, 0x80]),
+        ([0, 0, 0, 0x80], [0, 0, 0, 0x81]),
+        ([0, 0, 0, 0xff], [0, 0, 1, 0]),
+    ] {
+        let catalog = catalog(vec![tied(loser), tied(winner)]);
         assert_eq!(
             unique_id(match_crafting_grid(&catalog, 2, &grid)),
             Some(2),

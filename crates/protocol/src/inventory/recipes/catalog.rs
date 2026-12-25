@@ -130,10 +130,11 @@ impl RecipeCatalog {
     /// Resolves one exact eligible name. Cross-tag ambiguity remains unsupported.
     pub fn resolve_unlock_identifier(&self, name: &str) -> Option<RecipeIdentityHandle> {
         let identities = &self.storage.as_ref()?.identities;
-        let start = identities.partition_point(|entry| entry.identity().identifier() < name);
+        let name = name.as_bytes();
+        let start = identities.partition_point(|entry| entry.identity().id_bytes() < name);
         let mut matches = identities[start..]
             .iter()
-            .take_while(|entry| entry.identity().identifier() == name)
+            .take_while(|entry| entry.identity().id_bytes() == name)
             .filter(|entry| entry.identity().accepts_unlocks());
         let first = matches.next()?;
         matches.next().is_none().then(|| first.clone())
