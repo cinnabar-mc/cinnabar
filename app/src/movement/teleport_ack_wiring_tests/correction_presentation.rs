@@ -93,7 +93,9 @@ fn vehicle_resolution_follows_move_commit_order_before_controls_drain() {
         ticker.reset(7, 100, initial);
         ticker.set_source(MovementSource::Physics);
         let mut app = wiring_app(ticker, physics);
-        app.world_mut().resource_mut::<ClientWorld>().stream = Some(grounded_stream(initial));
+        app.world_mut()
+            .resource_mut::<ClientWorld>()
+            .set_stream(grounded_stream(initial));
         submit(
             &mut app,
             3,
@@ -120,8 +122,7 @@ fn vehicle_resolution_follows_move_commit_order_before_controls_drain() {
         assert!(
             app.world()
                 .resource::<ClientWorld>()
-                .stream
-                .as_ref()
+                .stream()
                 .unwrap()
                 .authority()
                 .actor(77)
@@ -148,12 +149,7 @@ fn vehicle_resolution_follows_move_commit_order_before_controls_drain() {
         for (sequence, event) in (4..).zip(events) {
             submit(&mut app, sequence, event);
         }
-        let stream = app
-            .world()
-            .resource::<ClientWorld>()
-            .stream
-            .as_ref()
-            .unwrap();
+        let stream = app.world().resource::<ClientWorld>().stream().unwrap();
         assert_eq!(stream.committed_sequence(), 5);
         assert!(stream.authority().actor(77).is_none());
 
@@ -178,7 +174,9 @@ fn pending_transport_correction_keeps_the_presented_view_without_advancing_autho
     ticker.reset(7, 100, initial);
     ticker.set_source(MovementSource::Physics);
     let mut app = wiring_app(ticker, physics);
-    app.world_mut().resource_mut::<ClientWorld>().stream = Some(grounded_stream(initial));
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(grounded_stream(initial));
     app.insert_resource(client_presentation::camera::AutoFly::new(false))
         .init_resource::<client_state::SemanticInputSnapshot>()
         .add_systems(
@@ -237,7 +235,7 @@ fn pending_transport_correction_keeps_the_presented_view_without_advancing_autho
             yaw: 0.0,
             subject: MovementCorrectionSubject::Player,
             on_ground: true,
-            tick,
+            tick: tick - 1,
             vehicle_angular_velocity: None,
         }),
     );
@@ -249,15 +247,14 @@ fn pending_transport_correction_keeps_the_presented_view_without_advancing_autho
     let physics = app.world().resource::<LocalPhysicsController>();
     let ticker = app.world().resource::<MovementTicker>();
     assert!(!ticker.can_advance_physics_frame());
-    assert_eq!(ticker.pending_count(), 1);
+    assert_eq!(ticker.pending_count(), 2);
     assert_eq!(physics.state().unwrap().tick, tick);
     assert!((physics.tick_alpha() - 0.5).abs() < 1e-6);
     assert_eq!(physics.state().unwrap().position.x, f64::from(position[0]));
     assert_eq!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .resolved_server_position()
             .position,

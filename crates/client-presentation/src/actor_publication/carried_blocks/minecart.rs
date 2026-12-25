@@ -1,6 +1,8 @@
 //! Minecart display metadata and constructor-owned default contents.
 
-use super::{CarriedBlockId, HashMap, OnceLock};
+use std::collections::HashMap;
+
+use super::{CarriedBlockId, OnceLock};
 use assets::facts::entity::{EntityFacts, NativeEntityClass};
 use assets::facts::{BlockRenderKind, block_render_fact};
 use client_world::ActorSnapshot;

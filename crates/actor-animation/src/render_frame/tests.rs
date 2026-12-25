@@ -22,12 +22,50 @@ impl AnimatedActors for Snapshots<'_> {
     }
 }
 
+/// Draws a one-clip rig's layer on a second geometry, whose copy of the clip reads keyframe 1.
+pub(crate) fn add_layer_geometry(
+    mut compiled: assets::CompiledEntityAssets,
+) -> assets::CompiledEntityAssets {
+    let mut geometry = compiled.geometries[0].clone();
+    geometry.identifier = "geometry.layer".into();
+    let mut symbols = compiled.symbols.into_vec();
+    symbols.insert(
+        2,
+        assets::EntityAssetSymbol {
+            kind: assets::EntityAssetKind::Geometry,
+            identifier: geometry.identifier.clone(),
+            source_index: geometry.source_index,
+            dependencies: Box::new([]),
+            mount_equipment: assets::entity::mount::MountEquipment::Unresolved,
+        },
+    );
+    compiled.symbols = symbols.into();
+    compiled.geometries = vec![compiled.geometries[0].clone(), geometry].into();
+    *compiled.rig_bindings[0].render_controller.as_mut().unwrap() += 1;
+    compiled.animation_clips[0].symbol += 1;
+    let mut clip = compiled.animation_clips[0];
+    clip.geometry = Some(1);
+    clip.first_channel = 1;
+    compiled.animation_clips = vec![compiled.animation_clips[0], clip].into();
+    let mut channel = compiled.animation_channels[0].clone();
+    channel.first_keyframe = 1;
+    compiled.animation_channels = vec![compiled.animation_channels[0].clone(), channel].into();
+    compiled.animation_keyframes = compiled.animation_keyframes.repeat(2).into();
+    compiled.render.layers[0].geometry_count = 1;
+    compiled.render.geometries = vec![assets::EntityRenderGeometry {
+        condition: None,
+        geometry: 1,
+    }]
+    .into();
+    compiled
+}
+
 /// Captures only authored VM/controller/clock state that render evaluation must not commit.
 fn authored_state(store: &ActorAnimationStore) -> String {
     let state = store.rigs.values().next().unwrap();
     format!(
         "{:?}",
-        (&state.variables, &state.controllers, &state.clip_clocks)
+        (&state.variables, &state.controllers, &state.clips.clocks)
     )
 }
 

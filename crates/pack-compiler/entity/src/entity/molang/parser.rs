@@ -7,7 +7,9 @@ mod bounds;
 use bounds::bounded;
 
 /// Bounds parser nesting and the depth of recursively owned expression trees.
-pub(super) const MAX_PARSE_DEPTH: usize = 48;
+///
+/// Add-ons with dozens of items nest one conditional, or chain one `||` term, per item.
+pub(super) const MAX_PARSE_DEPTH: usize = 128;
 
 /// Where a named value lives.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

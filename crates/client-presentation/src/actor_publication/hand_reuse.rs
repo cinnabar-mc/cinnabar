@@ -152,18 +152,19 @@ impl ReuseKey {
 
     /// Whether `source`, freshly built from these inputs, reads nothing that changes between
     /// frames with an equal key: no held item or map, the bare legacy arm, a still swing and
-    /// equip, and visibility gates independent of the frame fraction and camera.
+    /// equip, and visibility gates independent of the frame fraction and camera. A pack's
+    /// controllers may hide any bone by either.
     pub(super) fn reusable(&self, stream: &WorldStream, source: &HandSource) -> bool {
         let runtime_id = self.presentation.submission.input.identity.runtime_id;
         self.hands_empty
             && !self.java_mode
             && source.items.iter().all(Option::is_none)
             && source.maps.paper.iter().all(Option::is_none)
+            && !source.draws_models()
             && source.body_camera.is_some()
-            && stream
-                .authority()
-                .actor_rig(runtime_id)
-                .is_some_and(|rig| rig.hand[0] == rig.hand[1])
+            && stream.authority().actor_rig(runtime_id).is_some_and(|rig| {
+                rig.hand[0] == rig.hand[1] && !rig.render.iter().any(|layer| layer.pack)
+            })
             && !stream.authority().actor_visibility_reads_frame(runtime_id)
     }
 }
@@ -243,8 +244,11 @@ pub(super) fn same_output(reused: &HandSource, fresh: &HandSource) -> bool {
     reused.presentation == fresh.presentation
         && reused.visibility == fresh.visibility
         && reused.body == fresh.body
+        && reused.skins == fresh.skins
         && reused.items.iter().chain(&fresh.items).all(Option::is_none)
         && reused.maps.paper == fresh.maps.paper
+        && reused.models == fresh.models
+        && reused.held_models == fresh.held_models
         && reused.motion == fresh.motion
         && reused.body_camera == fresh.body_camera
         && reused.item_glint.as_ref().map(|glint| &glint.rgba8)

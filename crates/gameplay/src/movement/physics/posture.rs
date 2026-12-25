@@ -329,9 +329,12 @@ impl SyncState {
         self.resize()
     }
 
-    /// Whether the accepted sneak bit requests a crouching walking size.
+    /// Whether the accepted sneak bit requests a crouching upright size.
     fn sneaking_pose(&self) -> bool {
-        self.previous_mode == sim::MovementMode::Walking && self.flags.sneaking.unwrap_or(false)
+        matches!(
+            self.previous_mode,
+            sim::MovementMode::Walking | sim::MovementMode::Flying
+        ) && self.flags.sneaking.unwrap_or(false)
     }
 
     /// A pose change replaces an explicit request; unchanged poses retain its dimensions.
@@ -361,7 +364,7 @@ impl SyncState {
 impl LocalPhysicsController {
     /// Returns the live contact flags after accepted writes and completed local producers.
     pub(in crate::movement) fn prediction_sync_climber(&self) -> Option<ClimberFlags> {
-        self.live_climber
+        self.posture.live_climber
     }
 
     /// Returns accepted pose flags independently of flight and mount travel.
@@ -375,13 +378,14 @@ impl LocalPhysicsController {
         flags: client_world::MovementFlagUpdate,
         dimensions: client_world::ExplicitDimensions,
     ) {
-        self.sync_state.replace_actor(flags, dimensions);
+        self.posture.sync_state.replace_actor(flags, dimensions);
         self.replace_climber_authority(flags);
-        self.sync_pending
+        self.posture
+            .sync_pending
             .push(ServerWrite::Replacement(flags, dimensions));
-        self.live_posture = Default::default();
-        self.server_control_flags = None;
-        self.server_flags.replace_actor();
+        self.posture.live_posture = Default::default();
+        self.posture.server_control_flags = None;
+        self.posture.server_flags.replace_actor();
         self.write_server_using_item(flags.using_item.unwrap_or(false));
         if let Some(state) = self.state.as_mut() {
             state.spin_attack_ticks = flags.spinning.unwrap_or(false).then_some(0);
@@ -395,8 +399,8 @@ impl LocalPhysicsController {
     /// Records one sparse server flag write without replacing prior replay actions.
     pub(super) fn note_server_flags(&mut self, flags: client_world::MovementFlagUpdate) {
         if flags != client_world::MovementFlagUpdate::default() {
-            self.sync_state.apply_flags(flags);
-            self.sync_pending.push(ServerWrite::Flags(flags));
+            self.posture.sync_state.apply_flags(flags);
+            self.posture.sync_pending.push(ServerWrite::Flags(flags));
         }
     }
 
@@ -410,14 +414,14 @@ impl LocalPhysicsController {
     pub(in crate::movement) fn prediction_sync_posture(&self) -> Option<(bool, bool)> {
         let (sneaking, sprinting) = self.latest_sneak_sprint()?;
         Some((
-            self.live_posture.sneaking.unwrap_or(sneaking),
-            self.live_posture.sprinting.unwrap_or(sprinting),
+            self.posture.live_posture.sneaking.unwrap_or(sneaking),
+            self.posture.live_posture.sprinting.unwrap_or(sprinting),
         ))
     }
 
     /// Returns the current accepted writes, including newer server changes.
     pub(in crate::movement) fn prediction_sync_flags(&self) -> client_world::MovementFlagUpdate {
-        let mut flags = self.sync_state.flags;
+        let mut flags = self.posture.sync_state.flags;
         flags.extended_flags = self.prediction_sync_climber().map(ClimberFlags::word);
         if let Some(state) = self.state.as_ref() {
             let poses = self.pose_flags();
@@ -431,25 +435,27 @@ impl LocalPhysicsController {
 
     /// Records a server dimension write before any later local resize is evaluated.
     pub(crate) fn note_server_dimensions(&mut self, dimensions: client_world::ExplicitDimensions) {
-        if self.sync_state.apply_dimensions(dimensions) {
-            self.sync_pending.push(ServerWrite::Dimensions(dimensions));
+        if self.posture.sync_state.apply_dimensions(dimensions) {
+            self.posture
+                .sync_pending
+                .push(ServerWrite::Dimensions(dimensions));
         }
     }
 
     /// Whether a newer explicit dimension request still owns the reported size.
     pub(in crate::movement) fn prediction_sync_explicit_size(&self) -> bool {
-        self.sync_state.explicit_size
+        self.posture.sync_state.explicit_size
     }
 
     /// Returns the unscaled size after accepted server and completed local writes.
     pub(in crate::movement) fn prediction_sync_size(&self) -> Option<[f32; 2]> {
-        self.sync_state.size
+        self.posture.sync_state.size
     }
 
     /// Uses the current accepted local size for walking posture observations.
     #[cfg(test)]
     pub(in crate::movement) fn prediction_sync_walking_height(&self) -> Option<f32> {
-        self.sync_state.size.map(|size| size[1])
+        self.posture.sync_state.size.map(|size| size[1])
     }
 }
 
@@ -462,11 +468,10 @@ fn moving_between(before: Vec3, after: Vec3) -> bool {
 }
 
 impl LocalPhysicsController {
-    /// Sets the level's sneaking profile until the next StartGame replaces it.
+    /// Sets the level's pose rules until the next StartGame replaces it.
     pub fn set_base_game_version(&mut self, version: protocol::BaseGameVersion) {
-        let profile = sim::SneakProfile::for_base_game_version(version.version());
-        self.modes.set_sneak_profile(profile);
-        self.sync_state.sneak_profile = profile;
+        self.modes.set_base_game_version(version.version());
+        self.posture.sync_state.sneak_profile = self.modes.sneak_profile();
     }
 
     /// Returns the level's sneaking dimensions for queries outside the tick.
@@ -513,7 +518,7 @@ mod tests {
             )
             .samples
             .remove(0);
-        assert!(physics.sync_state.explicit_size);
+        assert!(physics.posture.sync_state.explicit_size);
         let start = client_world::MovementFlagUpdate {
             gliding: Some(true),
             ..Default::default()
@@ -573,8 +578,8 @@ mod tests {
     #[test]
     fn replayed_glide_start_and_immediate_stop_match_live_sync_state() {
         assert_eq!(
-            stopped_glide(true).sync_state,
-            stopped_glide(false).sync_state
+            stopped_glide(true).posture.sync_state,
+            stopped_glide(false).posture.sync_state
         );
     }
 
@@ -622,7 +627,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let live = physics.sync_state;
+        let live = physics.posture.sync_state;
         assert_eq!(live.size, Some([sim::PLAYER_WIDTH as f32; 2]));
         physics
             .apply_correction(
@@ -637,7 +642,7 @@ mod tests {
                 &OpenWorld,
             )
             .unwrap();
-        assert_eq!(physics.sync_state, live);
+        assert_eq!(physics.posture.sync_state, live);
     }
 
     #[test]
@@ -671,7 +676,7 @@ mod tests {
                 if !dimensions_first {
                     physics.note_server_dimensions(dimensions);
                 }
-                let live = physics.sync_state;
+                let live = physics.posture.sync_state;
                 assert_eq!(live.explicit_size, !dimensions_first);
                 for _ in 0..2 {
                     physics
@@ -688,7 +693,7 @@ mod tests {
                         )
                         .unwrap();
                     assert_eq!(
-                        physics.sync_state, live,
+                        physics.posture.sync_state, live,
                         "retained {retained}, dimensions first {dimensions_first}"
                     );
                 }
@@ -750,7 +755,7 @@ mod tests {
                         MovementInput::default(),
                         &OpenWorld,
                     );
-                    let live = physics.sync_state;
+                    let live = physics.posture.sync_state;
                     physics
                         .apply_correction(
                             crate::movement::PhysicsAnchor {
@@ -764,7 +769,7 @@ mod tests {
                             &OpenWorld,
                         )
                         .unwrap();
-                    assert_eq!(physics.sync_state, live);
+                    assert_eq!(physics.posture.sync_state, live);
                 }
             }
         }
@@ -816,7 +821,7 @@ mod tests {
                 },
                 &OpenWorld,
             );
-            let live = physics.sync_state;
+            let live = physics.posture.sync_state;
             assert_eq!(live.explicit_size, !dimensions_first);
             assert_eq!(
                 live.size,
@@ -843,7 +848,7 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(
-                physics.sync_state, live,
+                physics.posture.sync_state, live,
                 "dimensions first: {dimensions_first}"
             );
         }

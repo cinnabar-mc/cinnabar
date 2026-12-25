@@ -75,8 +75,8 @@ fn knockback_fixture(
     }
     write_movement(&mut world, frame.samples);
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     actor_boxes(

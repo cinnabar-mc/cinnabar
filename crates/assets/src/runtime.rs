@@ -158,7 +158,7 @@ pub struct RuntimeAssets {
     provenance: BlobProvenance,
     /// Sorted base visual ids whose face art a session overlay changed.
     retextured_visuals: Box<[u32]>,
-    /// Server texture-set maps of the applied block overlay, for the Enhanced renderer.
+    /// Server texture-set maps of the applied block overlay.
     server_enhanced: Option<std::sync::Arc<crate::texture::EnhancedTextureAssets>>,
     missing: AtomicU64,
 }
@@ -216,6 +216,31 @@ impl RuntimeAssets {
             retextured_visuals: Box::new([]),
             server_enhanced: None,
             missing: AtomicU64::new(0),
+        }
+    }
+
+    /// Knows exactly the pinned registry's network ids, for clients that never draw.
+    /// Every visual and light property stays diagnostic.
+    #[must_use]
+    pub fn registry_only() -> Self {
+        let records = crate::registry::pinned_block_identities();
+        let mut hashes = records
+            .iter()
+            .map(|record| (record.network_hash, record.sequential_id))
+            .collect::<Box<[_]>>();
+        hashes.sort_unstable();
+        Self {
+            visuals: records
+                .iter()
+                .map(|record| BlockVisual::diagnostic(record.flags, record.contributor_role))
+                .collect(),
+            light_properties: vec![LightProperties::OPAQUE_DARK; records.len()].into(),
+            hashed: hashed_ids::HashedIds::new(hashes),
+            provenance: BlobProvenance {
+                block_registry_sha256: crate::pinned_world_provenance().block_registry_sha256,
+                ..BlobProvenance::ZEROED
+            },
+            ..Self::diagnostic()
         }
     }
 
@@ -380,6 +405,11 @@ impl RuntimeAssets {
     #[must_use]
     pub fn sequential_id_for_hash(&self, network_hash: u32) -> Option<u32> {
         self.hashed.get(network_hash)
+    }
+
+    /// Every network hash the registry names with its sequential ID, in ascending hash order.
+    pub fn network_hashes(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.hashed.entries().iter().copied()
     }
 
     /// Returns the unique network identity marked as air by the validated

@@ -113,9 +113,9 @@ fn session_with_result_data(
     (player, runtime, output)
 }
 
-/// Hovering a fallback recipe-book entry shows its result with the server's item data.
+/// Hovering a recipe widget shows its result with the server's item data.
 #[test]
-fn the_fallback_recipe_book_hover_keeps_the_result_item_data() {
+fn the_recipe_widget_hover_keeps_the_result_item_data() {
     let named = protocol::edit_item_extra(
         &[],
         &protocol::ItemNbtEdit {
@@ -132,7 +132,7 @@ fn the_fallback_recipe_book_hover_keeps_the_result_item_data() {
 }
 
 #[test]
-fn a_secondary_click_crafts_from_engine_and_fallback_recipe_books() {
+fn a_secondary_click_crafts_from_a_recipe_cell_or_widget() {
     for workbench in [false, true] {
         for hit in [
             InventoryCellHit::RecipeBook(0),

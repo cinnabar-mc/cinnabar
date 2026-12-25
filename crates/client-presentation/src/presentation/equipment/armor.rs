@@ -27,14 +27,12 @@ pub(super) fn bone_map(armor_names: &[Box<str>], body_names: &[Box<str>]) -> Vec
 pub(super) fn remap_pose(
     map: &[Option<usize>],
     body: &[RenderBoneTransform],
-) -> Vec<RenderBoneTransform> {
-    map.iter()
-        .map(|index| {
-            index
-                .and_then(|index| body.get(index).copied())
-                .unwrap_or_else(hidden_bone)
-        })
-        .collect()
+) -> impl Iterator<Item = RenderBoneTransform> {
+    map.iter().map(move |index| {
+        index
+            .and_then(|index| body.get(index).copied())
+            .unwrap_or_else(hidden_bone)
+    })
 }
 
 /// Packs a 24-bit RGB dye into the instance tint word (`0xAABBGGRR`, alpha marks it enabled).

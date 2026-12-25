@@ -280,7 +280,9 @@ pub(super) fn build(
         emitters,
         cloth,
         wind: definition.wind,
+        reach: f32::INFINITY,
     };
+    rig.reach = rig.measured_reach();
     rig.rest_vertices = rig.preview_vertices(rig.preview_motion(0.0)).into();
     let clearance = super::companion::clearance::build(&rig);
     if let Some(companion) = &mut rig.companion {
@@ -306,6 +308,36 @@ pub(super) fn emissive_raster(rgba8: &[u8]) -> Arc<[u8]> {
 }
 
 impl HatRig {
+    /// Sums each joint chain's lengths, which wind bending and rest rotations never change.
+    fn measured_reach(&self) -> f32 {
+        if self.companion.is_some()
+            || self.cloth.is_some()
+            || self.playback.is_some()
+            || !self.emitters.is_empty()
+        {
+            return f32::INFINITY;
+        }
+        let pivots = &self.geometry.bone_pivots;
+        let mut chains = vec![0.0_f32; self.parents.len()];
+        for (index, parent) in self.parents.iter().enumerate() {
+            if index != self.head
+                && let Some(parent) = *parent
+            {
+                let link = Vec3::from_array(pivots[index]) - Vec3::from_array(pivots[parent]);
+                chains[index] = chains[parent] + link.length();
+            }
+        }
+        let drawn = self
+            .geometry
+            .bone_reaches()
+            .into_iter()
+            .zip(chains)
+            .filter(|(reach, _)| *reach > 0.0)
+            .map(|(reach, chain)| reach + chain)
+            .fold(0.0, f32::max);
+        Vec3::from_array(self.offset).length() + drawn
+    }
+
     /// Whether the world draws this item fullbright from [`Self::world_pixels`].
     pub fn emissive(&self) -> bool {
         self.world_pixels.is_some()

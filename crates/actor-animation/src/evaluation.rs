@@ -99,6 +99,11 @@ pub(super) struct VariableLayout {
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 pub(super) struct PresentationReads {
     pub frame: bool,
+    /// The part of `frame` that advances even for an actor standing still.
+    pub time: bool,
+    /// The parts of `frame` that move only while the actor walks or turns.
+    pub walk: bool,
+    pub rotation: bool,
     pub camera: bool,
     pub swing: bool,
 }
@@ -433,6 +438,8 @@ pub(super) struct Evaluator<'a> {
     /// The posed skeleton's bones and lowercase names, for bone queries.
     pub(super) bones: &'a [RuntimeBone],
     pub(super) bone_names: &'a [Box<str>],
+    /// Set when an expression reads the camera, for callers that reuse results across frames.
+    pub(super) camera_read: Option<&'a std::cell::Cell<bool>>,
 }
 
 impl Evaluator<'_> {
@@ -569,6 +576,11 @@ impl Evaluator<'_> {
         let Some(binding) = binding else {
             return MolangValue::Number(0.0);
         };
+        if let Some(read) = self.camera_read
+            && binding.descriptor().sampling == assets::MolangQuerySampling::Camera
+        {
+            read.set(true);
+        }
         let inputs = query::QueryInputs {
             actor: self.actor,
             input: self.input,

@@ -22,7 +22,7 @@ fn stream() -> WorldStream {
 
 /// Whether non-air data has pending geometry or a withdrawal in this column.
 fn meshing(stream: &WorldStream, x: i32) -> bool {
-    stream.mesh_jobs.pending.keys().any(|key| {
+    stream.mesh.mesh_jobs.pending.keys().any(|key| {
         key.chunk() == ChunkKey::new(0, x, 0)
             && stream.terrain_removal_kind(*key) != render_api::TerrainRemovalKind::Empty
     })
@@ -54,7 +54,7 @@ fn far_columns_mesh_only_inside_the_full_detail_radius() {
     stream.set_full_detail_radius(Some(6));
     assert!(meshing(&stream, 5), "a wider radius promotes it");
 
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
     stream.set_full_detail_radius(Some(1));
     assert!(meshing(&stream, 5), "a narrower one queues its removal");
     assert!(!stream.wants_mesh(ChunkKey::new(0, 5, 0)));
@@ -83,20 +83,22 @@ fn drawn(stream: &WorldStream, x: i32) -> bool {
 fn upload(stream: &mut WorldStream, x: i32) -> Vec<SubChunkKey> {
     let column = ChunkKey::new(0, x, 0);
     let keys: Vec<SubChunkKey> = stream
+        .residency
         .resident
         .column(column)
-        .chain(stream.known_air.column(column))
+        .chain(stream.residency.known_air.column(column))
         .copied()
         .collect();
     let now = Instant::now();
     let mut acknowledged = Vec::new();
     for key in keys {
         if let Some((revision, since)) = stream
+            .mesh
             .revisions
             .dirty(key)
             .map(|dirty| (dirty.revision, dirty.since))
         {
-            stream.mesh_jobs.pending.remove(&key);
+            stream.mesh.mesh_jobs.pending.remove(&key);
             stream.acknowledge_mesh_upload(key, revision, since, now);
             acknowledged.push(key);
         }
@@ -126,7 +128,7 @@ fn a_new_limit_hands_columns_meshed_without_one_to_far_terrain() {
         stream.drain_far_summaries(&mut Vec::new());
         stream.far_handoffs().any(|column| column == five)
     });
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
     stream.finish_far_handoff(five);
     assert!(!drawn(&stream, 5), "far terrain takes the column back");
     assert!(!stream.wants_mesh(five));
@@ -164,6 +166,7 @@ fn changes_past_full_detail_refresh_the_summary() {
     stream.dispatch_far_summaries();
     assert!(stream.far_terrain.pending.is_empty());
     let key = *stream
+        .residency
         .resident
         .column(ChunkKey::new(0, 5, 0))
         .next()
@@ -178,8 +181,13 @@ fn lifting_the_limit_meshes_partial_columns() {
     let mut stream = stream();
     stream.set_full_detail_radius(Some(1));
     let key = SubChunkKey::from_chunk(ChunkKey::new(0, 7, 0), 0);
-    stream.resident.insert(key);
-    assert!(!stream.loaded_columns.contains(&ChunkKey::new(0, 7, 0)));
+    stream.residency.resident.insert(key);
+    assert!(
+        !stream
+            .residency
+            .loaded_columns
+            .contains(&ChunkKey::new(0, 7, 0))
+    );
 
     stream.set_full_detail_radius(None);
     assert!(meshing(&stream, 7));
@@ -190,9 +198,9 @@ fn lifting_the_limit_meshes_partial_columns() {
 fn interrupted_detail_scan_converges_on_the_latest_player_grid() {
     let mut stream = stream();
     stream.set_full_detail_radius(Some(16));
-    stream.between_frames_service = true;
-    stream.local_player_chunk = Some(ChunkKey::new(0, 100, 0));
-    stream.frame_deadline = Some(Instant::now());
+    stream.budget.between_frames_service = true;
+    stream.retention.local_player_chunk = Some(ChunkKey::new(0, 100, 0));
+    stream.budget.frame_deadline = Some(Instant::now());
     let first = stream.poll([1600.0, 0.0, 0.0], 0);
     assert!(first.maintenance_items > 0);
     assert!(
@@ -200,15 +208,15 @@ fn interrupted_detail_scan_converges_on_the_latest_player_grid() {
         "a teleport resumes across polls"
     );
 
-    stream.local_player_chunk = Some(ChunkKey::new(0, -100, 0));
-    stream.service_yield = Some(Arc::new(AtomicBool::new(true)));
-    let before = stream.maintenance_items;
+    stream.retention.local_player_chunk = Some(ChunkKey::new(0, -100, 0));
+    stream.budget.service_yield = Some(Arc::new(AtomicBool::new(true)));
+    let before = stream.budget.maintenance_items;
     stream.poll([-1600.0, 0.0, 0.0], 0);
     assert_eq!(
-        stream.maintenance_items, before,
+        stream.budget.maintenance_items, before,
         "reclaim runs no new maintenance"
     );
-    stream.service_yield = None;
+    stream.budget.service_yield = None;
     test_time::eventually("the replacement detail grid", || {
         stream.poll([-1600.0, 0.0, 0.0], 0);
         !stream.has_pending_full_detail()
@@ -227,9 +235,9 @@ fn serviced_radius_changes_preserve_the_far_handoff() {
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
     upload(&mut stream, 5);
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     stream.set_full_detail_radius(Some(1));
-    stream.frame_deadline = Some(Instant::now());
+    stream.budget.frame_deadline = Some(Instant::now());
     stream.poll([0.0; 3], 0);
     assert!(
         drawn(&stream, 5),
@@ -266,7 +274,7 @@ fn paused_initial_limit_keeps_existing_columns_active() {
         .submit(1, inline_block_entity_event(2, 7, Vec::new()))
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     stream.set_full_detail_radius(Some(1));
     assert!(stream.wants_mesh(ChunkKey::new(0, 2, 0)));
     stream
@@ -284,8 +292,9 @@ fn paused_initial_limit_keeps_existing_columns_active() {
         !stream.wants_mesh(ChunkKey::new(0, 3, 0)),
         "new arrivals use the base radius"
     );
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
     let keys: Vec<_> = stream
+        .residency
         .resident
         .column(ChunkKey::new(0, 2, 0))
         .copied()
@@ -308,7 +317,7 @@ fn paused_initial_limit_keeps_existing_columns_active() {
 fn interrupted_unlimited_transition_does_not_promote_new_outer_columns() {
     let mut stream = stream();
     stream.set_full_detail_radius(Some(4));
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     stream.set_full_detail_radius(None);
     stream.set_full_detail_radius(Some(1));
     stream
@@ -331,9 +340,9 @@ fn initial_detail_scan_drops_membership_from_a_retired_dimension() {
         .submit(1, inline_block_entity_event(5, 7, Vec::new()))
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     stream.set_full_detail_radius(Some(16));
-    stream.frame_deadline = Some(Instant::now());
+    stream.budget.frame_deadline = Some(Instant::now());
     stream.poll([0.0; 3], 0);
     stream
         .submit(
@@ -379,8 +388,8 @@ fn covered_columns_always_keep_a_drawer() {
     }
     // The Far Terrain setting and the requested render distance decide it as the app does,
     // so Auto crosses its threshold back and forth as the render distance changes.
-    use render_api::far_terrain::{DeviceTier, FarTerrainMode};
-    let tier = DeviceTier::Mid;
+    use render_api::{HardwareTier, far_terrain::FarTerrainMode};
+    let tier = HardwareTier::Mid;
     let mut mode = FarTerrainMode::On;
     let mut render = 64;
     let mut far_on = true;
@@ -416,7 +425,7 @@ fn covered_columns_always_keep_a_drawer() {
                 }
             }
             2 => {
-                let key = stream.resident.column(column).next().copied();
+                let key = stream.residency.resident.column(column).next().copied();
                 if let Some(key) = key {
                     stream.mark_changed_sources([key], Instant::now());
                 }
@@ -457,16 +466,17 @@ fn covered_columns_always_keep_a_drawer() {
         }
         for x in 0..COLUMNS {
             let column = ChunkKey::new(0, x, 0);
-            if !stream.loaded_columns.contains(&column)
-                || stream.resident.column(column).next().is_none()
+            if !stream.residency.loaded_columns.contains(&column)
+                || stream.residency.resident.column(column).next().is_none()
             {
                 covered.remove(&column);
                 continue;
             }
             let near = stream
+                .residency
                 .resident
                 .column(column)
-                .chain(stream.known_air.column(column))
+                .chain(stream.residency.known_air.column(column))
                 .all(|key| on_screen.get(key).copied().unwrap_or(false));
             assert!(
                 near || !drawn(&stream, x),
@@ -526,7 +536,7 @@ fn evicting_mid_hand_over_withdraws_meshes() {
     upload(&mut stream, 5);
     stream.set_full_detail_radius(Some(1));
     assert!(drawn(&stream, 5));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
     stream.evict_column(ChunkKey::new(0, 5, 0));
     assert!(meshing(&stream, 5), "its removal is queued");
     assert!(!drawn(&stream, 5));
@@ -547,20 +557,20 @@ fn interrupted_restoration_refreshes_pending_promotions() {
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
     assert!(
-        stream.resident.column(far).next().is_some(),
+        stream.residency.resident.column(far).next().is_some(),
         "the far column is retained"
     );
     assert!(!meshing(&stream, far.x));
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     stream.set_full_detail_radius(None);
-    stream.service_yield = Some(Arc::new(AtomicBool::new(true)));
+    stream.budget.service_yield = Some(Arc::new(AtomicBool::new(true)));
     stream.poll([0.0; 3], 0);
     assert!(
         !meshing(&stream, far.x),
         "restoration has not reached the far column"
     );
     stream.set_full_detail_radius(Some(radius));
-    stream.service_yield = None;
+    stream.budget.service_yield = None;
     test_time::eventually("the wider replacement radius", || {
         stream.poll([0.0; 3], 0);
         !stream.has_pending_full_detail()
@@ -588,7 +598,7 @@ fn interrupted_restoration_hands_off_newly_published_outer_meshes() {
                 .unwrap();
             complete_pending_decode_jobs(&mut stream);
         }
-        stream.between_frames_service = true;
+        stream.budget.between_frames_service = true;
         stream.set_full_detail_radius(None);
         if arriving {
             stream
@@ -596,7 +606,7 @@ fn interrupted_restoration_hands_off_newly_published_outer_meshes() {
                 .unwrap();
             complete_pending_decode_jobs(&mut stream);
         } else {
-            let keys: Vec<_> = stream.resident.column(far).copied().collect();
+            let keys: Vec<_> = stream.residency.resident.column(far).copied().collect();
             assert!(!keys.is_empty(), "retained far data");
             stream.mark_changed_sources(keys, Instant::now());
         }
@@ -624,7 +634,7 @@ fn interrupted_restoration_hands_off_newly_published_outer_meshes() {
             stream.drain_far_summaries(&mut Vec::new());
             stream.far_handoffs().any(|column| column == far)
         });
-        stream.mesh_jobs.pending.clear();
+        stream.mesh.mesh_jobs.pending.clear();
         stream.finish_far_handoff(far);
         assert!(!drawn(&stream, far.x));
         assert!(!stream.wants_mesh(far));
@@ -645,9 +655,9 @@ fn interrupted_restoration_keeps_drawn_hysteresis_columns_active() {
         .submit(1, inline_block_entity_event(far.x, 7, Vec::new()))
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     stream.set_full_detail_radius(None);
-    let keys: Vec<_> = stream.resident.column(far).copied().collect();
+    let keys: Vec<_> = stream.residency.resident.column(far).copied().collect();
     let key = *keys.first().expect("retained far data");
     stream.mark_changed_sources(keys, Instant::now());
     assert!(!upload(&mut stream, far.x).is_empty());
@@ -662,7 +672,7 @@ fn interrupted_restoration_keeps_drawn_hysteresis_columns_active() {
         "drawn geometry in the band remains live"
     );
     assert!(drawn(&stream, far.x));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
     stream.mark_changed_sources([key], Instant::now());
     assert!(
         meshing(&stream, far.x),
@@ -685,8 +695,8 @@ fn interrupted_restoration_repromotes_a_drawn_handoff() {
         stream.wants_mesh(far),
         "near geometry waits for far coverage"
     );
-    stream.mesh_jobs.pending.clear();
-    stream.between_frames_service = true;
+    stream.mesh.mesh_jobs.pending.clear();
+    stream.budget.between_frames_service = true;
     stream.set_full_detail_radius(None);
     stream.set_full_detail_radius(Some(6));
     test_time::eventually("the renewed near membership", || {
@@ -717,13 +727,13 @@ fn complete_eviction_preserves_pending_membership_epoch() {
     let mut stream = stream();
     let column = ChunkKey::new(0, 2, 0);
     let key = SubChunkKey::from_chunk(column, 0);
-    stream.resident.insert(key);
-    stream.between_frames_service = true;
+    stream.residency.resident.insert(key);
+    stream.budget.between_frames_service = true;
     stream.set_full_detail_radius(Some(1));
     assert!(stream.wants_mesh(column));
     stream.evict_columns(BTreeSet::from([column]));
-    assert!(stream.resident.is_empty());
-    stream.resident.insert(key);
+    assert!(stream.residency.resident.is_empty());
+    stream.residency.resident.insert(key);
     assert!(
         !stream.wants_mesh(column),
         "a new arrival is outside the base radius"
@@ -749,16 +759,16 @@ fn interrupted_initial_limit_restoration_refreshes_demoted_columns() {
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
     assert!(
-        stream.resident.column(far).next().is_some(),
+        stream.residency.resident.column(far).next().is_some(),
         "the far column is retained"
     );
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     stream.set_full_detail_radius(Some(16));
-    stream.frame_deadline = Some(Instant::now());
+    stream.budget.frame_deadline = Some(Instant::now());
     stream.poll([0.0; 3], 0);
     assert!(stream.has_pending_full_detail());
     assert!(!stream.wants_mesh(far));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
     stream.set_full_detail_radius(None);
     stream.set_full_detail_radius(Some(radius));
     test_time::eventually("the replacement of an unfinished first limit", || {

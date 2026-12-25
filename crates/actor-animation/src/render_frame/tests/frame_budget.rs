@@ -235,6 +235,7 @@ fn distant_players_reuse_animation_layers_between_frames() {
     assert!(held[0] > 0 && held[4] > 0 && held[8] > 0);
     assert_eq!(held[1..4], [0; 3]);
     assert_eq!(held[5..8], [0; 3]);
-    assert!(sample(0.95, 5.0, true) > 0);
+    assert_eq!(sample(0.95, 5.0, true), 0);
+    assert!(sample(0.95, 5.0, false) > 0);
     assert_eq!(store.frame_fallbacks(), 0);
 }

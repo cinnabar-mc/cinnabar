@@ -28,9 +28,9 @@ use launcher_host::accounts::{Operation, operation_job, remember};
 
 impl MenuRuntime {
     pub(super) fn account_change_pending(&self) -> bool {
-        self.feeds.account_adding
-            || self.accounts.operation.is_some()
-            || self.accounts.work.is_some()
+        self.catalog.feeds.account_adding
+            || self.account.accounts.operation.is_some()
+            || self.account.accounts.work.is_some()
     }
 
     fn account_store(&self) -> AccountStore {
@@ -42,9 +42,9 @@ impl MenuRuntime {
             return;
         }
         self.reload_accounts();
-        self.dialog = Some(MenuDialog::Accounts);
-        self.focused = 0;
-        self.feeds.account_error = None;
+        self.nav.dialog = Some(MenuDialog::Accounts);
+        self.nav.focused = 0;
+        self.catalog.feeds.account_error = None;
     }
 
     /// Presents a signed-in launcher with placeholder accounts, or restores the saved ones.
@@ -54,8 +54,8 @@ impl MenuRuntime {
     pub fn set_presentation_accounts(&mut self, enabled: bool) -> bool {
         if enabled
             && (self.account_change_pending()
-                || self.auth_restart_requested
-                || self.auth_process.as_ref().is_some_and(|process| {
+                || self.account.auth_restart_requested
+                || self.account.auth_process.as_ref().is_some_and(|process| {
                     matches!(
                         process.state(),
                         AuthState::Checking
@@ -67,15 +67,15 @@ impl MenuRuntime {
         {
             return false;
         }
-        self.presentation_accounts = enabled;
-        self.feeds.account_error = None;
+        self.account.presentation_accounts = enabled;
+        self.catalog.feeds.account_error = None;
         self.reload_accounts();
         true
     }
 
     /// The feeds the UI sees; presentation mode shows the selected placeholder's loaded profile.
     pub(super) fn presented_feeds(&self) -> launcher::menu::view::MenuFeeds {
-        let mut feeds = self.feeds.clone();
+        let mut feeds = self.catalog.feeds.clone();
         if let std::borrow::Cow::Owned(profile) = self.presented_profile() {
             feeds.profile = profile;
         }
@@ -86,12 +86,17 @@ impl MenuRuntime {
     pub(super) fn presented_profile(
         &self,
     ) -> std::borrow::Cow<'_, launcher::menu::view::MenuProfile> {
-        if !self.presentation_accounts {
-            return std::borrow::Cow::Borrowed(&self.feeds.profile);
+        if !self.account.presentation_accounts {
+            return std::borrow::Cow::Borrowed(&self.catalog.feeds.profile);
         }
         std::borrow::Cow::Owned(launcher::menu::view::MenuProfile {
             loaded: true,
-            xuid: self.feeds.account_active_id.clone().unwrap_or_default(),
+            xuid: self
+                .catalog
+                .feeds
+                .account_active_id
+                .clone()
+                .unwrap_or_default(),
             gamertag: self.presented_display_name(),
             statistics_loaded: true,
             achievements_loaded: true,
@@ -105,24 +110,28 @@ impl MenuRuntime {
 
     /// The selected placeholder's name in presentation mode, otherwise the live display name.
     pub(super) fn presented_display_name(&self) -> String {
-        self.presentation_accounts
-            .then_some(self.feeds.account_active_id.as_deref())
+        self.account
+            .presentation_accounts
+            .then_some(self.catalog.feeds.account_active_id.as_deref())
             .flatten()
             .and_then(|active| PRESENTATION_ACCOUNTS.iter().find(|(id, _)| *id == active))
-            .map_or_else(|| self.display_name.clone(), |(_, name)| (*name).to_owned())
+            .map_or_else(
+                || self.account.display_name.clone(),
+                |(_, name)| (*name).to_owned(),
+            )
     }
 
     /// Account actions only change the in-memory presentation while it is shown.
     pub(super) fn presentation_blocks(&mut self, action: MenuAction) -> bool {
-        if !self.presentation_accounts {
+        if !self.account.presentation_accounts {
             return false;
         }
         match action {
             MenuAction::SwitchAccount(index) => {
-                if let Some(account) = self.feeds.accounts.get(index) {
-                    self.feeds.account_active_id = Some(account.id.clone());
+                if let Some(account) = self.catalog.feeds.accounts.get(index) {
+                    self.catalog.feeds.account_active_id = Some(account.id.clone());
                 }
-                self.dialog = None;
+                self.nav.dialog = None;
                 true
             }
             MenuAction::StartSignIn
@@ -137,8 +146,8 @@ impl MenuRuntime {
     }
 
     fn reload_accounts(&mut self) {
-        if self.presentation_accounts {
-            self.feeds.accounts = PRESENTATION_ACCOUNTS
+        if self.account.presentation_accounts {
+            self.catalog.feeds.accounts = PRESENTATION_ACCOUNTS
                 .iter()
                 .map(|(id, gamertag)| AccountProfile {
                     id: (*id).into(),
@@ -147,57 +156,60 @@ impl MenuRuntime {
                 })
                 .collect();
             let shown = self
+                .catalog
                 .feeds
                 .account_active_id
                 .as_deref()
                 .is_some_and(|active| PRESENTATION_ACCOUNTS.iter().any(|(id, _)| *id == active));
             if !shown {
-                self.feeds.account_active_id = Some(PRESENTATION_ACCOUNTS[0].0.into());
+                self.catalog.feeds.account_active_id = Some(PRESENTATION_ACCOUNTS[0].0.into());
             }
             return;
         }
-        self.feeds.license_account = self.layout.license_cache().is_file();
+        self.catalog.feeds.license_account = self.layout.license_cache().is_file();
         let store = self.account_store();
         match store.list() {
             Ok(accounts) => {
-                self.feeds.accounts = accounts;
-                self.feeds.account_active_id = self
+                self.catalog.feeds.accounts = accounts;
+                self.catalog.feeds.account_active_id = self
                     .layout
                     .auth_cache()
                     .is_file()
                     .then(|| store.active_id().ok().flatten())
                     .flatten();
             }
-            Err(_) => self.feeds.account_error = Some("Could not load saved accounts.".into()),
+            Err(_) => {
+                self.catalog.feeds.account_error = Some("Could not load saved accounts.".into())
+            }
         }
     }
 
     pub(super) fn add_account(&mut self) {
         if self.over_world()
             || self.is_connecting()
-            || self.feeds.account_adding
-            || self.accounts.work.is_some()
-            || self.accounts.operation.is_some()
+            || self.catalog.feeds.account_adding
+            || self.account.accounts.work.is_some()
+            || self.account.accounts.operation.is_some()
         {
             return;
         }
-        self.dialog = Some(MenuDialog::Accounts);
-        if self.accounts.remember.is_some()
+        self.nav.dialog = Some(MenuDialog::Accounts);
+        if self.account.accounts.remember.is_some()
             || (self.layout.auth_cache().is_file()
-                && self.feeds.account_active_id.is_none()
+                && self.catalog.feeds.account_active_id.is_none()
                 && matches!(
                     self.current_auth().as_ref(),
                     AuthState::Authenticated | AuthState::Checking
                 ))
         {
-            self.feeds.account_error =
+            self.catalog.feeds.account_error =
                 Some("Your Xbox profile is loading. Try again shortly.".into());
-            self.feeds.profile_refresh_requested = true;
+            self.catalog.feeds.profile_refresh_requested = true;
             return;
         }
-        self.feeds.account_error = None;
-        self.feeds.account_adding = true;
-        self.accounts.pending_ready = false;
+        self.catalog.feeds.account_error = None;
+        self.catalog.feeds.account_adding = true;
+        self.account.accounts.pending_ready = false;
         // Each Add account drops an abandoned attempt's credentials. Its sign-in resumes an
         // unexpired saved prompt, so a code the player approved before the phone ended the
         // client still completes.
@@ -208,28 +220,28 @@ impl MenuRuntime {
     pub(super) fn switch_account(&mut self, index: usize) {
         if self.over_world()
             || self.is_connecting()
-            || self.feeds.account_adding
-            || self.accounts.work.is_some()
-            || self.accounts.operation.is_some()
+            || self.catalog.feeds.account_adding
+            || self.account.accounts.work.is_some()
+            || self.account.accounts.operation.is_some()
         {
             return;
         }
-        let Some(account) = self.feeds.accounts.get(index) else {
+        let Some(account) = self.catalog.feeds.accounts.get(index) else {
             return;
         };
-        if self.feeds.account_active_id.as_deref() == Some(&account.id) {
-            self.dialog = None;
+        if self.catalog.feeds.account_active_id.as_deref() == Some(&account.id) {
+            self.nav.dialog = None;
             return;
         }
-        if self.accounts.remember.is_some() {
-            self.feeds.account_error =
+        if self.account.accounts.remember.is_some() {
+            self.catalog.feeds.account_error =
                 Some("Your Xbox profile is loading. Try again shortly.".into());
             return;
         }
-        self.sign_in_cancelled = false;
-        self.accounts.operation = Some(Operation::Switch(account.id.clone()));
-        self.retry_target = None;
-        self.focused = 0;
+        self.account.sign_in_cancelled = false;
+        self.account.accounts.operation = Some(Operation::Switch(account.id.clone()));
+        self.play.retry_target = None;
+        self.nav.focused = 0;
     }
 
     /// Forgets the ownership account, or reports why it stays; a running check holds its lock.
@@ -238,7 +250,7 @@ impl MenuRuntime {
             &self.layout.license_cache(),
             &self.layout.ownership_pass_file(),
         );
-        self.feeds.account_error = match removed {
+        self.catalog.feeds.account_error = match removed {
             Ok(()) => None,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 Some("Cinnabar is checking ownership with this account. Try again shortly.".into())
@@ -248,16 +260,16 @@ impl MenuRuntime {
                 Some("Could not remove the ownership account.".into())
             }
         };
-        self.feeds.license_account = self.layout.license_cache().is_file();
-        self.dialog = Some(MenuDialog::Accounts);
-        self.focused = 0;
+        self.catalog.feeds.license_account = self.layout.license_cache().is_file();
+        self.nav.dialog = Some(MenuDialog::Accounts);
+        self.nav.focused = 0;
     }
 
     pub(super) fn dismiss_accounts(&mut self) {
-        if self.dialog == Some(MenuDialog::Accounts) && self.feeds.account_adding {
+        if self.nav.dialog == Some(MenuDialog::Accounts) && self.catalog.feeds.account_adding {
             self.cancel_add_account();
         }
-        self.dialog = None;
+        self.nav.dialog = None;
         if self.sign_in_focus().is_some() {
             self.focus_sign_in_prompt();
         }
@@ -265,61 +277,65 @@ impl MenuRuntime {
 
     pub(super) fn cancel_add_account(&mut self) {
         self.stop_sign_in();
-        self.accounts.operation = Some(Operation::Restore);
+        self.account.accounts.operation = Some(Operation::Restore);
     }
 
     pub fn poll_accounts(&mut self) {
         if self.external.is_some() {
             return;
         }
-        if let Some(receiver) = &self.accounts.work {
+        if let Some(receiver) = &self.account.accounts.work {
             match receiver.try_recv() {
                 Ok((success, signed_out)) => {
-                    self.accounts.work = None;
+                    self.account.accounts.work = None;
                     self.finish_account_operation(success, signed_out);
                 }
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                    self.accounts.work = None;
+                    self.account.accounts.work = None;
                     self.finish_account_operation(false, false);
                 }
                 Err(crossbeam_channel::TryRecvError::Empty) => {}
             }
             return;
         }
-        if let Some(receiver) = &self.accounts.remember {
+        if let Some(receiver) = &self.account.accounts.remember {
             let result = receiver.try_recv();
             if !matches!(result, Err(crossbeam_channel::TryRecvError::Empty)) {
                 let success = result.unwrap_or(false);
-                self.accounts.remember = None;
+                self.account.accounts.remember = None;
                 if !success {
-                    self.accounts.remembered = None;
-                    self.accounts.remember_retry =
+                    self.account.accounts.remembered = None;
+                    self.account.accounts.remember_retry =
                         Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
                 } else {
                     self.reload_accounts();
                 }
             }
         }
-        if self.accounts.operation.is_some() {
+        if self.account.accounts.operation.is_some() {
             return;
         }
-        if self.feeds.account_adding {
-            match self.auth_process.as_ref().map(|p| p.state()) {
-                Some(AuthState::Authenticated) if !self.accounts.pending_ready => {
-                    self.accounts.pending_ready = true;
-                    self.feeds.profile = Default::default();
-                    self.control_auth = None;
+        if self.catalog.feeds.account_adding {
+            match self.account.auth_process.as_ref().map(|p| p.state()) {
+                Some(AuthState::Authenticated) if !self.account.accounts.pending_ready => {
+                    self.account.accounts.pending_ready = true;
+                    self.catalog.feeds.profile = Default::default();
+                    self.account.control_auth = None;
                 }
                 None if !matches!(self.current_auth().as_ref(), AuthState::Failed(_)) => {
-                    self.feeds.account_error = Some("Sign-in did not complete. Try again.".into());
-                    self.accounts.operation = Some(Operation::Restore);
+                    self.catalog.feeds.account_error =
+                        Some("Sign-in did not complete. Try again.".into());
+                    self.account.accounts.operation = Some(Operation::Restore);
                 }
                 _ => {}
             }
         }
-        let profile = &self.feeds.profile;
-        if self.feeds.account_adding && self.accounts.pending_ready && profile.unavailable {
-            self.feeds.account_error = Some("Xbox profile unavailable. Retrying…".into());
+        let profile = &self.catalog.feeds.profile;
+        if self.catalog.feeds.account_adding
+            && self.account.accounts.pending_ready
+            && profile.unavailable
+        {
+            self.catalog.feeds.account_error = Some("Xbox profile unavailable. Retrying…".into());
         }
         if !profile.loaded || profile.xuid.is_empty() || profile.gamertag.is_empty() {
             return;
@@ -328,9 +344,9 @@ impl MenuRuntime {
             profile.xuid.clone(),
             (!profile.picture_path.is_empty()).then(|| profile.picture_path.clone()),
         );
-        if self.feeds.account_adding {
-            if self.accounts.pending_ready && self.accounts.operation.is_none() {
-                self.accounts.operation = Some(Operation::Commit(AccountProfile {
+        if self.catalog.feeds.account_adding {
+            if self.account.accounts.pending_ready && self.account.accounts.operation.is_none() {
+                self.account.accounts.operation = Some(Operation::Commit(AccountProfile {
                     id: profile.xuid.clone(),
                     gamertag: profile.gamertag.clone(),
                     picture_path: (!profile.picture_path.is_empty())
@@ -338,64 +354,66 @@ impl MenuRuntime {
                 }));
             }
         } else if self
+            .account
             .accounts
             .remember_retry
             .is_none_or(|retry| std::time::Instant::now() >= retry)
-            && self.accounts.remember.is_none()
-            && self.accounts.remembered.as_ref() != Some(&identity)
+            && self.account.accounts.remember.is_none()
+            && self.account.accounts.remembered.as_ref() != Some(&identity)
             && let Some(receiver) = remember(self.account_store(), profile.clone())
         {
-            self.accounts.remembered = Some(identity);
-            self.accounts.remember = Some(receiver);
+            self.account.accounts.remembered = Some(identity);
+            self.account.accounts.remember = Some(receiver);
         }
     }
 
     /// Runs only after the core releases its active credential cache.
     pub(super) fn account_operation_job(&mut self) -> impl FnOnce() + Send + 'static {
         let operation = self
+            .account
             .accounts
             .operation
             .take()
             .expect("queued account operation");
         let store = self.account_store();
         let (job, receiver) = operation_job(store, operation);
-        self.accounts.work = Some(receiver);
+        self.account.accounts.work = Some(receiver);
         job
     }
 
     fn finish_account_operation(&mut self, success: bool, signed_out: bool) {
         if !success {
-            self.feeds.account_error = Some("Could not switch accounts. Try again.".into());
+            self.catalog.feeds.account_error = Some("Could not switch accounts. Try again.".into());
         }
-        self.feeds.account_adding = false;
-        self.accounts.pending_ready = false;
-        self.accounts.remembered = None;
-        self.feeds.profile = Default::default();
-        self.feeds.home = Default::default();
-        self.feeds.inbox_state = Default::default();
-        self.feeds.selected_realm = None;
-        self.feeds.details.clear();
-        self.realms.replace(Vec::new());
-        self.friends.replace(Vec::new());
-        self.catalog_started = false;
-        self.control_auth = None;
+        self.catalog.feeds.account_adding = false;
+        self.account.accounts.pending_ready = false;
+        self.account.accounts.remembered = None;
+        self.catalog.feeds.profile = Default::default();
+        self.catalog.feeds.home = Default::default();
+        self.catalog.feeds.inbox_state = Default::default();
+        self.catalog.feeds.selected_realm = None;
+        self.catalog.feeds.details.clear();
+        self.catalog.realms.replace(Vec::new());
+        self.catalog.friends.replace(Vec::new());
+        self.catalog.catalog_started = false;
+        self.account.control_auth = None;
         self.reload_accounts();
         if !signed_out {
             if self.layout.auth_cache().is_file() {
-                let cancelled = self.sign_in_cancelled;
+                let cancelled = self.account.sign_in_cancelled;
                 self.start_cached_sign_in();
                 if cancelled {
-                    self.sign_in_cancelled = true;
+                    self.account.sign_in_cancelled = true;
                 }
-            } else if self.sign_in_requested {
+            } else if self.account.sign_in_requested {
                 self.start_sign_in();
             } else {
-                self.auth_process = None;
-                self.auth_restart_requested = false;
+                self.account.auth_process = None;
+                self.account.auth_restart_requested = false;
             }
         }
-        if self.dialog.is_some() {
-            self.dialog = Some(MenuDialog::Accounts);
+        if self.nav.dialog.is_some() {
+            self.nav.dialog = Some(MenuDialog::Accounts);
         }
     }
 }
@@ -411,9 +429,9 @@ mod tests {
     #[test]
     fn presentation_accounts_never_sign_in_or_queue_store_changes() {
         let mut menu = MenuRuntime::new(true, 2, "First".into());
-        menu.feeds.account_adding = true;
+        menu.catalog.feeds.account_adding = true;
         assert!(!menu.set_presentation_accounts(true));
-        menu.feeds.account_adding = false;
+        menu.catalog.feeds.account_adding = false;
         let cache = menu.layout.auth_cache();
         std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
         std::fs::write(&cache, b"{}").unwrap();
@@ -422,29 +440,32 @@ mod tests {
             "a signed-in install is refused"
         );
         std::fs::remove_file(&cache).unwrap();
-        menu.auth_restart_requested = true;
+        menu.account.auth_restart_requested = true;
         assert!(
             !menu.set_presentation_accounts(true),
             "a queued sign-in is refused"
         );
-        menu.auth_restart_requested = false;
+        menu.account.auth_restart_requested = false;
         assert!(menu.set_presentation_accounts(true));
         assert_eq!(menu.view().auth_state, AuthState::Authenticated);
         menu.activate(MenuAction::OpenAccounts);
-        assert_eq!(menu.dialog, Some(MenuDialog::Accounts));
-        assert_eq!(menu.feeds.accounts.len(), PRESENTATION_ACCOUNTS.len());
+        assert_eq!(menu.nav.dialog, Some(MenuDialog::Accounts));
+        assert_eq!(
+            menu.catalog.feeds.accounts.len(),
+            PRESENTATION_ACCOUNTS.len()
+        );
         menu.activate(MenuAction::AddAccount);
         menu.activate(MenuAction::StartSignIn);
         menu.activate(MenuAction::SignOut);
         menu.activate(MenuAction::CancelSignIn);
-        assert!(menu.auth_process.is_none());
-        assert!(menu.accounts.operation.is_none());
-        assert!(!menu.feeds.account_adding && !menu.sign_out_requested);
+        assert!(menu.account.auth_process.is_none());
+        assert!(menu.account.accounts.operation.is_none());
+        assert!(!menu.catalog.feeds.account_adding && !menu.account.sign_out_requested);
         menu.activate(MenuAction::SwitchAccount(2));
-        assert!(menu.accounts.operation.is_none());
+        assert!(menu.account.accounts.operation.is_none());
         menu.activate(MenuAction::OpenAccounts);
         assert_eq!(
-            menu.feeds.account_active_id.as_deref(),
+            menu.catalog.feeds.account_active_id.as_deref(),
             Some(PRESENTATION_ACCOUNTS[2].0)
         );
         let view = menu.view();
@@ -452,7 +473,7 @@ mod tests {
         assert!(view.feeds.profile.loaded);
         assert_eq!(view.feeds.profile.gamertag, PRESENTATION_ACCOUNTS[2].1);
         assert!(
-            menu.feeds.profile.gamertag.is_empty(),
+            menu.catalog.feeds.profile.gamertag.is_empty(),
             "the live profile is untouched"
         );
         menu.activate(MenuAction::Navigate(launcher::menu::MenuScreen::Profile));
@@ -462,7 +483,7 @@ mod tests {
         menu.set_presentation_accounts(false);
         assert_eq!(menu.view().display_name, "First");
         assert_ne!(menu.view().auth_state, AuthState::Authenticated);
-        assert!(menu.feeds.accounts.iter().all(|account| {
+        assert!(menu.catalog.feeds.accounts.iter().all(|account| {
             PRESENTATION_ACCOUNTS
                 .iter()
                 .all(|(id, _)| account.id != *id)
@@ -472,61 +493,66 @@ mod tests {
     #[test]
     fn account_picker_queues_switch_without_replacing_live_credentials() {
         let mut menu = MenuRuntime::new(true, 2, "First".into());
-        menu.feeds.accounts = vec![AccountProfile {
+        menu.catalog.feeds.accounts = vec![AccountProfile {
             id: "42".into(),
             gamertag: "Second".into(),
             picture_path: None,
         }];
-        menu.feeds.account_active_id = Some("41".into());
-        menu.dialog = Some(MenuDialog::Accounts);
+        menu.catalog.feeds.account_active_id = Some("41".into());
+        menu.nav.dialog = Some(MenuDialog::Accounts);
         menu.activate(MenuAction::SwitchAccount(0));
-        assert!(matches!(&menu.accounts.operation, Some(Operation::Switch(id)) if id == "42"));
-        assert_eq!(menu.feeds.account_active_id.as_deref(), Some("41"));
+        assert!(
+            matches!(&menu.account.accounts.operation, Some(Operation::Switch(id)) if id == "42")
+        );
+        assert_eq!(menu.catalog.feeds.account_active_id.as_deref(), Some("41"));
         assert!(menu.focus_actions().contains(&MenuAction::AddAccount));
     }
 
     #[test]
     fn dismissing_an_add_account_flow_restores_instead_of_signing_out() {
         let mut menu = MenuRuntime::new(true, 2, "First".into());
-        menu.feeds.account_active_id = Some("41".into());
-        menu.feeds.account_adding = true;
-        menu.dialog = Some(MenuDialog::Accounts);
+        menu.catalog.feeds.account_active_id = Some("41".into());
+        menu.catalog.feeds.account_adding = true;
+        menu.nav.dialog = Some(MenuDialog::Accounts);
         menu.go_back();
-        assert!(menu.dialog.is_none());
-        assert!(matches!(menu.accounts.operation, Some(Operation::Restore)));
-        assert!(!menu.sign_out_requested);
-        assert_eq!(menu.feeds.account_active_id.as_deref(), Some("41"));
+        assert!(menu.nav.dialog.is_none());
+        assert!(matches!(
+            menu.account.accounts.operation,
+            Some(Operation::Restore)
+        ));
+        assert!(!menu.account.sign_out_requested);
+        assert_eq!(menu.catalog.feeds.account_active_id.as_deref(), Some("41"));
     }
 
     #[test]
     fn back_cancels_add_account_without_restarting_a_signed_out_flow() {
         let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-        menu.feeds.account_adding = true;
-        menu.dialog = Some(MenuDialog::Accounts);
+        menu.catalog.feeds.account_adding = true;
+        menu.nav.dialog = Some(MenuDialog::Accounts);
         menu.apply_control_auth(AuthState::AwaitingCode {
             uri: "https://example.invalid".into(),
             code: "TEST-CODE".into(),
         });
         menu.go_back();
-        assert!(menu.dialog.is_none());
+        assert!(menu.nav.dialog.is_none());
         menu.account_operation_job()();
         menu.poll_accounts();
-        assert!(!menu.sign_in_requested);
-        assert!(menu.sign_in_cancelled);
+        assert!(!menu.account.sign_in_requested);
+        assert!(menu.account.sign_in_cancelled);
         assert_eq!(menu.current_auth().as_ref(), &AuthState::SignedOut);
-        assert!(menu.auth_process.is_none());
+        assert!(menu.account.auth_process.is_none());
     }
 
     #[test]
     fn joining_waits_until_the_selected_accounts_credentials_are_active() {
         let mut menu = MenuRuntime::new(true, 2, "First".into());
-        menu.accounts.operation = Some(Operation::Switch("2".into()));
+        menu.account.accounts.operation = Some(Operation::Switch("2".into()));
         menu.request_connect("example.invalid".into());
-        assert!(menu.intents.join.is_none());
+        assert!(menu.play.intents.join.is_none());
         assert!(!menu.is_connecting());
-        menu.accounts.operation = None;
+        menu.account.accounts.operation = None;
         menu.request_connect("example.invalid".into());
-        assert!(menu.intents.join.is_some());
+        assert!(menu.play.intents.join.is_some());
     }
 
     #[test]
@@ -538,18 +564,23 @@ mod tests {
             unread: true,
             ..Default::default()
         };
-        menu.feeds.home.inbox = vec![item.clone()];
-        menu.feeds
+        menu.catalog.feeds.home.inbox = vec![item.clone()];
+        menu.catalog
+            .feeds
             .activate_inbox(launcher::menu::inbox::Action::Delete(0));
-        menu.feeds
+        menu.catalog
+            .feeds
             .activate_inbox(launcher::menu::inbox::Action::ConfirmDelete);
-        assert!(!menu.feeds.inbox_state.pending.is_empty());
+        assert!(!menu.catalog.feeds.inbox_state.pending.is_empty());
         menu.finish_account_operation(true, true);
-        menu.feeds.home.inbox = vec![item];
-        menu.feeds.inbox_state.reconcile(&mut menu.feeds.home);
-        assert_eq!(menu.feeds.home.inbox.len(), 1);
-        assert!(menu.feeds.home.inbox[0].unread);
-        assert!(menu.feeds.inbox_state.pending.is_empty());
+        menu.catalog.feeds.home.inbox = vec![item];
+        menu.catalog
+            .feeds
+            .inbox_state
+            .reconcile(&mut menu.catalog.feeds.home);
+        assert_eq!(menu.catalog.feeds.home.inbox.len(), 1);
+        assert!(menu.catalog.feeds.home.inbox[0].unread);
+        assert!(menu.catalog.feeds.inbox_state.pending.is_empty());
     }
 
     #[test]
@@ -557,7 +588,7 @@ mod tests {
         let mut menu = MenuRuntime::new(true, 2, "First".into());
         menu.set_visible(false);
         menu.open_pause();
-        menu.feeds.accounts = vec![AccountProfile {
+        menu.catalog.feeds.accounts = vec![AccountProfile {
             id: "42".into(),
             gamertag: "Second".into(),
             picture_path: None,
@@ -565,9 +596,9 @@ mod tests {
         menu.open_accounts();
         menu.add_account();
         menu.switch_account(0);
-        assert!(menu.dialog.is_none());
-        assert!(!menu.feeds.account_adding);
-        assert!(menu.accounts.operation.is_none());
+        assert!(menu.nav.dialog.is_none());
+        assert!(!menu.catalog.feeds.account_adding);
+        assert!(menu.account.accounts.operation.is_none());
     }
 
     #[test]
@@ -581,9 +612,9 @@ mod tests {
         assert_eq!(store.remember_current("2", "Second", None).unwrap().id, "2");
 
         menu.open_accounts();
-        assert_eq!(menu.dialog, Some(MenuDialog::Accounts));
+        assert_eq!(menu.nav.dialog, Some(MenuDialog::Accounts));
         menu.finish_account_operation(true, false);
-        assert!(!menu.sign_in_requested);
+        assert!(!menu.account.sign_in_requested);
         assert!(!menu.view().sign_in_prompt_open());
     }
 
@@ -594,11 +625,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(menu.layout.auth_cache(), r#"{"token":"first"}"#).unwrap();
         menu.apply_control_auth(AuthState::Checking);
-        assert_eq!(menu.feeds.account_active_id, None);
+        assert_eq!(menu.catalog.feeds.account_active_id, None);
 
         menu.add_account();
-        assert!(!menu.feeds.account_adding);
-        assert!(menu.feeds.account_error.is_some());
-        assert!(menu.feeds.profile_refresh_requested);
+        assert!(!menu.catalog.feeds.account_adding);
+        assert!(menu.catalog.feeds.account_error.is_some());
+        assert!(menu.catalog.feeds.profile_refresh_requested);
     }
 }

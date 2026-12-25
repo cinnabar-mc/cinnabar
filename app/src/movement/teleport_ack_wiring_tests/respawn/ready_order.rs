@@ -32,7 +32,7 @@ fn respawn_ready_responses_follow_distinct_controls_before_latency() {
         app.update();
         if unavailable {
             assert!(captured.drain().is_empty());
-            assert!(app.world().resource::<ClientWorld>().respawn.input_held());
+            assert!(app.world().resource::<ClientWorld>().respawn_holds_input());
             app.insert_resource(network.take().unwrap());
             app.update();
         }
@@ -45,7 +45,7 @@ fn respawn_ready_responses_follow_distinct_controls_before_latency() {
             ],
             "distinct ready messages must complete before the later latency control",
         );
-        assert!(!app.world().resource::<ClientWorld>().respawn.input_held());
+        assert!(!app.world().resource::<ClientWorld>().respawn_holds_input());
     }
 }
 
@@ -93,10 +93,10 @@ fn ready_before_initial_zero_health_keeps_input_available_until_a_new_death() {
         submit(&mut app, 2, health(0));
         app.update();
         assert_eq!(captured.drain(), [protocol::respawn_ready_packet(1)]);
-        assert!(!app.world().resource::<ClientWorld>().respawn.input_held());
+        assert!(!app.world().resource::<ClientWorld>().respawn_holds_input());
         submit(&mut app, 3, health(20));
         submit(&mut app, 4, health(0));
         app.update();
-        assert!(app.world().resource::<ClientWorld>().respawn.input_held());
+        assert!(app.world().resource::<ClientWorld>().respawn_holds_input());
     }
 }

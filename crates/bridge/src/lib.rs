@@ -55,7 +55,7 @@ pub async fn connect_session(socket_dir: &Path) -> anyhow::Result<(FramedReader,
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use account::{
-    Events, FeaturedGame, FeaturedServer, Friend, Home, Inbox, LiveEvent, Message, MessageButton,
+    Events, FeaturedGame, FeaturedServer, Friend, Home, Inbox, Message, MessageButton,
     MessageImage, Profile, Realm, RealmMembership, ServerDisconnect, ServerPing, ServerTrustPrompt,
     account_status, answer_server_trust, connect_target, home, leave_realm, list_featured_servers,
     list_featured_servers_with_counts, list_friends, list_people, list_realms, ping_servers,
@@ -97,6 +97,9 @@ pub fn control_endpoint_path(socket_dir: &Path) -> std::path::PathBuf {
 /// How long a freshly spawned core has to publish its bridge endpoint.
 pub const CORE_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The file in a user's data directory holding the server keys the core trusts.
+pub const SERVER_TRUST_FILE: &str = "trusted_server_public_keys.json";
+
 /// Returns every endpoint the core publishes in `socket_dir`, for cleanup after a lost core.
 #[must_use]
 #[cfg(not(target_arch = "wasm32"))]
@@ -107,15 +110,11 @@ pub fn core_endpoint_paths(socket_dir: &Path) -> [PathBuf; 2] {
     ]
 }
 
-/// Applies the bridge transport's platform-specific endpoint readiness rule.
+/// Whether the core serves its session endpoint in `directory`. Its control endpoint, when
+/// enabled, is up before that.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn bridge_endpoint_exists(directory: &Path) -> bool {
-    let endpoint = session_endpoint_path(directory);
-    if cfg!(windows) {
-        endpoint.is_file()
-    } else {
-        endpoint.exists()
-    }
+    endpoint::is_ready(&session_endpoint_path(directory))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

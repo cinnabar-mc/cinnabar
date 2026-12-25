@@ -117,7 +117,7 @@ fn drive(
             _ => info!("dropped world files import from the Worlds tab only"),
         }
     }
-    for action in std::mem::take(&mut menu.global_resource_actions) {
+    for action in std::mem::take(&mut menu.content.global_resource_actions) {
         let revision = worker.snapshot.revision;
         worker.send(worker::Command::Action { action, revision });
     }
@@ -195,5 +195,5 @@ fn drive(
         Overlay::Plain => {}
     }
     *published = Some(overlay.into());
-    menu.global_resources = Arc::new(snapshot);
+    menu.content.global_resources = Arc::new(snapshot);
 }

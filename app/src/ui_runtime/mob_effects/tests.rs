@@ -404,7 +404,7 @@ fn touching_the_effect_art_opens_the_list_and_blocks_gameplay() {
         })
         .expect("the active effect paints a touch target");
     h.app
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_message::<TouchInput>()
         .init_resource::<Touches>()
         .add_systems(PreUpdate, touch_screen_input_system);

@@ -446,7 +446,7 @@ fn authored_state(store: &ActorAnimationStore) -> String {
             .map(|state| (
                 &state.variables,
                 &state.controllers,
-                &state.clip_clocks,
+                &state.clips.clocks,
                 &state.current,
             ))
             .collect::<Vec<_>>()

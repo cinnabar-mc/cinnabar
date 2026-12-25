@@ -138,7 +138,7 @@ fn cached_output_matches_uncached_wrapping_fallback_effects_and_ellipsis() {
                     wrap: TextWrap {
                         align: TextLineAlign::Center,
                         letter_spacing_64: 1,
-                        line_padding_64: 2,
+                        line_padding_65536: 2 * 1_024,
                         allow_visual_overflow: true,
                         max_lines: Some(3),
                         device_scale_65536: 65536,
@@ -272,4 +272,28 @@ fn failures_and_counter_overflow_leave_retention_intact() {
         &first,
         &cache.layout(request("A", &font)).unwrap()
     ));
+}
+
+/// Long labels share the byte cap: they evict each other, and one over the cap is not retained.
+#[test]
+fn long_labels_never_retain_more_than_the_byte_cap() {
+    let font = font();
+    let cap = 8 * 1024 * 1024;
+    let mut cache = TextLayoutCache::new(1_024, cap);
+    for index in 0..8 {
+        let text = format!("{index} {}", "rule ".repeat(8 * 1024));
+        let layout = cache.layout(request(&text, &font)).unwrap();
+        assert!(Arc::ptr_eq(
+            &layout,
+            &cache.layout(request(&text, &font)).unwrap()
+        ));
+        assert!(cache.retained_bytes() <= cap);
+    }
+    assert!(cache.len() < 8, "older long labels must be evicted");
+
+    let before = cache.retained_bytes();
+    let giant = "A".repeat(crate::UiLimits::MAX_LAYOUT_TEXT_BYTES);
+    let layout = cache.layout(request(&giant, &font)).unwrap();
+    assert_eq!(layout.glyphs().len(), giant.len());
+    assert_eq!(cache.retained_bytes(), before);
 }

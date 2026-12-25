@@ -21,7 +21,7 @@ fn witness_pixel_offset(cell: usize) -> usize {
     (side / 2 * side + (cell * 2 + 1) * side / (2 * (CASE_COUNT + 1))) * 4
 }
 
-/// Decodes the reference fog colour before the production shader restores gamma RGB.
+/// Decodes the reference fog colour for the uniform's linear channels.
 fn linear(value: f32) -> f32 {
     if value <= 0.04045 {
         value / 12.92
@@ -87,8 +87,9 @@ fn snow_and_other_world_models_use_native_terrain_colour_at_day_and_night() {
             .map(|_| [light[0], light[1], light[2], 1.0]);
         let lightmap = gpu.lightmap(bytemuck::cast_slice(&table));
         let fog = [0.5, 0.6, 0.7];
-        let mut atmosphere = [0.0; 36];
+        let mut atmosphere = [0.0; 40];
         atmosphere[16..19].copy_from_slice(&fog.map(linear));
+        atmosphere[36..39].copy_from_slice(&fog);
         atmosphere[20] = 100.0;
         let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);
         let mut words = Vec::new();

@@ -150,11 +150,15 @@ bindings! {
     ReloadShaders => "key.reloadShaders", None, Some(DeviceRow::Extra(11, Some(PhysicalControl::KeyboardUsage(0x15)))), None,
         None, false, Some("Reload Shaders");
     // Vanilla 1.26.70 defaults to F and the controller's X.
-    SwapOffhand => "key.swapOffhand", None, Some(DeviceRow::Extra(12, Some(PhysicalControl::KeyboardUsage(0x09)))), Some(DeviceRow::Extra(5, Some(PhysicalControl::GamepadButton(3)))),
+    SwapOffhand => "key.swapOffhand", None, Some(DeviceRow::Extra(12, Some(PhysicalControl::KeyboardUsage(0x09)))), Some(DeviceRow::Extra(7, Some(PhysicalControl::GamepadButton(3)))),
         None, true, None;
     CycleItemLeft => "key.cycleItemLeft", Some(Action::HotbarPrevious), None, Some(DeviceRow::Action(6)),
         None, false, None;
     CycleItemRight => "key.cycleItemRight", Some(Action::HotbarNext), None, Some(DeviceRow::Action(7)),
+        None, false, None;
+    FlyDownSlow => "key.flyDownSlow", Some(Action::FlyDownSlow), None, Some(DeviceRow::Extra(5, Some(PhysicalControl::GamepadButton(9)))),
+        None, false, None;
+    FlyUpSlow => "key.flyUpSlow", Some(Action::FlyUpSlow), None, Some(DeviceRow::Extra(6, None)),
         None, false, None;
 }
 

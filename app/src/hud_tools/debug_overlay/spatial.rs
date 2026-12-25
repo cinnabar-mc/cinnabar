@@ -100,8 +100,8 @@ impl DebugContext<'_, '_> {
             stream.collision_store(),
             collisions.registry(stream.network_id_mode()),
             stream.current_dimension(),
-            crate::interaction_authority::pick_context(
-                stream,
+            gameplay::interaction_authority::pick_context(
+                stream.authority(),
                 collisions,
                 self.player
                     .as_ref()

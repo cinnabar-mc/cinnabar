@@ -1,6 +1,5 @@
 //! Blocks actor renderers draw with their bodies, published with the world's block models.
 
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use assets::facts::{BlockProperty, PropertyDomain, pack::PackBlock};
@@ -45,17 +44,14 @@ fn carried_light(body_light: Option<(u8, u8)>) -> (u8, u8) {
 
 /// The wire block runtime id an actor's native renderer draws as carried: only endermen draw
 /// their synced carried block. Air is returned as synced; the caller skips it.
-fn carried_block_runtime_id(
-    kind: &ActorKind,
-    metadata: &HashMap<u32, ActorMetadataValue>,
-) -> Option<u32> {
+fn carried_block_runtime_id(kind: &ActorKind, carried: Option<&ActorMetadataValue>) -> Option<u32> {
     let ActorKind::Entity { identifier } = kind else {
         return None;
     };
     if identifier.as_ref() != assets::facts::entity::ENDERMAN_IDENTIFIER {
         return None;
     }
-    match metadata.get(&ActorDataKey::CarryBlockRuntimeID.wire_value())? {
+    match carried? {
         ActorMetadataValue::Int(id) => Some(u32::from_ne_bytes(id.to_ne_bytes())),
         _ => None,
     }
@@ -127,7 +123,12 @@ pub(super) fn carried_blocks_for(
                 )
             } else {
                 (
-                    CarriedBlockId::Wire(carried_block_runtime_id(&actor.kind, &actor.metadata)?),
+                    CarriedBlockId::Wire(carried_block_runtime_id(
+                        &actor.kind,
+                        actor
+                            .metadata
+                            .get(&ActorDataKey::CarryBlockRuntimeID.wire_value()),
+                    )?),
                     render_model::dropped_item::enderman_carried_block_transform(
                         body.world_from_actor,
                         actor.render_scale(),

@@ -40,8 +40,8 @@ mod statue;
 
 pub use artwork::{BlockEntityArtworkPreparer, PreparedBlockEntityArtwork};
 pub use atlas::{
-    AtlasRect, BlockEntityAtlas, MAP_CELL, MIN_DYNAMIC_ATLAS_WIDTH, TEXT_CELL, TEXT_SLOT_COUNT,
-    TextureRef,
+    AtlasRect, BlockEntityAtlas, DynamicCanvas, MAP_CELL, MIN_DYNAMIC_ATLAS_WIDTH, TEXT_CELL,
+    TEXT_SLOT_COUNT, TextureRef,
 };
 pub use banner::{BannerLayer, BannerModel, BannerMount};
 pub use beam::BeaconModel;
@@ -66,7 +66,10 @@ pub use held::{
     ChestVariantKey, HeldBlockEntity, HeldBlockEntityModel, PreparedHeldBlockModels,
     held_block_entity_model,
 };
-pub use items::{StaticItemPlacement, StaticItemPlacements, matrix_rows};
+pub use items::{
+    ITEM_HOLDER_REACH_BLOCKS, PLACED_ITEM_REACH, StaticItemPlacement, StaticItemPlacements,
+    matrix_rows,
+};
 pub use loyalty_rope::LoyaltyRopeModel;
 pub use mesh::{
     BLOCK_ENTITY_VERTEX_WORDS, BlockEntityVertex, Facing, MAX_BLOCK_ENTITY_VERTICES,
@@ -77,7 +80,8 @@ pub use piston::PistonArmModel;
 pub use pot::{DecoratedPotModel, sherd_pattern};
 pub use scene::{
     BLOCK_ENTITY_REACH_BLOCKS, BlockEntityAtlasImage, BlockEntityFrame, BlockEntityKind,
-    BlockEntityLight, BlockEntityScene, BlockEntitySubmission, CrackInstance, SceneClock,
+    BlockEntityLight, BlockEntityScene, BlockEntitySubmission, CrackInstance, SceneClock, WorldBox,
+    beacon_beam_box, block_reach_box,
 };
 pub use selection::{BLOCK_SELECTION_VERTICES_PER_EDGE, BlockSelectionFrame, BlockSelectionTarget};
 pub use shulker::ShulkerModel;

@@ -41,6 +41,8 @@ impl PlayerInputFlags {
     /// Processed vertical controls read by authoritative flight simulation.
     pub const WANT_UP: Self = Self(1 << 16);
     pub const WANT_DOWN: Self = Self(1 << 17);
+    pub const WANT_DOWN_SLOW: Self = Self(1 << 18);
+    pub const WANT_UP_SLOW: Self = Self(1 << 19);
     pub const SPRINTING: Self = Self(1 << 20);
     /// The toggle-sneak control is physically held.
     pub const SNEAK_TOGGLE_DOWN: Self = Self(1 << 23);
@@ -81,6 +83,7 @@ impl PlayerInputFlags {
     pub const IN_CLIENT_PREDICTED_VEHICLE: Self = Self(1 << 45);
     pub const PADDLING_LEFT: Self = Self(1 << 46);
     pub const PADDLING_RIGHT: Self = Self(1 << 47);
+    pub const BLOCK_BREAKING_DELAY_ENABLED: Self = Self(1 << 48);
     pub const HORIZONTAL_COLLISION: Self = Self(1 << 49);
     pub const VERTICAL_COLLISION: Self = Self(1 << 50);
     pub const DOWN_LEFT: Self = Self(1 << 51);
@@ -300,7 +303,8 @@ pub fn player_auth_input_with_mining_request(
             PlayerInputMode::Touch => InputMode::Touch,
             PlayerInputMode::GamePad => InputMode::GamePad,
         },
-        play_mode: ClientPlayMode::Normal,
+        // Vanilla reports the screen mode once the world is shown, on every tick after that.
+        play_mode: ClientPlayMode::Screen,
         // 1.26.40 agrees with gophertunnel here, which writes the interaction
         // model with io.Varint32 (zigzag) in packet/player_auth_input.go. The
         // protocol-1001 code sent Unknown(-1) because the generated definition
@@ -464,6 +468,8 @@ mod locomotion_flag_tests {
             (PlayerInputFlags::DESCEND, "Descend"),
             (PlayerInputFlags::WANT_UP, "WantUp"),
             (PlayerInputFlags::WANT_DOWN, "WantDown"),
+            (PlayerInputFlags::WANT_DOWN_SLOW, "WantDownSlow"),
+            (PlayerInputFlags::WANT_UP_SLOW, "WantUpSlow"),
             (PlayerInputFlags::START_SWIMMING, "StartSwimming"),
             (PlayerInputFlags::STOP_SWIMMING, "StopSwimming"),
             (PlayerInputFlags::START_GLIDING, "StartGliding"),
@@ -472,6 +478,10 @@ mod locomotion_flag_tests {
             (PlayerInputFlags::STOP_CRAWLING, "StopCrawling"),
             (PlayerInputFlags::START_FLYING, "StartFlying"),
             (PlayerInputFlags::STOP_FLYING, "StopFlying"),
+            (
+                PlayerInputFlags::BLOCK_BREAKING_DELAY_ENABLED,
+                "BlockBreakingDelayEnabled",
+            ),
             (PlayerInputFlags::START_USING_ITEM, "StartUsingItem"),
             (PlayerInputFlags::SWAP_OFFHAND, "SwapOffhand"),
             (PlayerInputFlags::START_SPIN_ATTACK, "StartSpinAttack"),

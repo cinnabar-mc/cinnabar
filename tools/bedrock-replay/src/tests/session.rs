@@ -124,7 +124,8 @@ async fn session_round_trip_preserves_packets_packs_reports_and_shutdown() {
                     receiver.accept(index, &data).unwrap();
                 }
                 let archives = receiver.into_archives().unwrap();
-                assert_eq!(archives, packs[..pack_count]);
+                let received: Vec<_> = archives.iter().map(|archive| archive.to_vec()).collect();
+                assert_eq!(received, packs[..pack_count]);
                 if pack_count == 2 {
                     let stack =
                         resource_pack::validate_handoff(ResourcePackHandoff::from_archives(

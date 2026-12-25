@@ -71,17 +71,3 @@ fn other_players_add_the_open_chat_button() {
         .collect();
     assert_eq!(hits, [BedHit::LeaveBed, BedHit::OpenChat]);
 }
-
-/// Local-only: writes `bed_screen.png` when `CINNABAR_FORM_SNAPSHOT_DIR` is set.
-#[test]
-fn bed_screen_snapshot() {
-    let player_runtime = player_state::PlayerState::new(1);
-
-    let font = super::super::forms::pack_harness::font();
-    let mut presentation = UiPresentationRuntime::with_hud(font, fixture_hud()).unwrap();
-    let mut runtime = UiRuntime::new(1);
-    runtime.refresh_raw_text_identities(|_| None, vec![Arc::from("Me"), Arc::from("Alex")]);
-    asleep(&mut presentation, &mut runtime);
-    let input = build(&player_runtime, &mut presentation, &runtime, 1_000 + 3_000);
-    super::super::forms::snapshot::write(&input, "bed_screen");
-}

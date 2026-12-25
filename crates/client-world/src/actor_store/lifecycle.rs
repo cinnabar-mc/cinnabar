@@ -79,8 +79,7 @@ impl ActorStore {
             actor_animation::ActorAnimationStore::with_assets(catalog),
             crate::item::ItemStateStore::with_assets(std::sync::Arc::clone(&entity_assets)),
         );
-        store.entity_assets = Some(std::sync::Arc::clone(&entity_assets));
-        store.actions = crate::action::RemoteActionStore::with_assets(entity_assets);
+        store.facts.entity_assets = Some(entity_assets);
         store
     }
     /// Starts fresh actor state around the caller's prepared evaluator and item storage.
@@ -98,76 +97,98 @@ impl ActorStore {
             dimension,
             latest_sequence: 0,
             max_actors,
-            max_players,
-            max_player_skin_bytes,
-            retained_player_skin_bytes: 0,
-            ignored_movement_components: 0,
-            actor_identifier_skips: 0,
-            painting_motive_fallbacks: 0,
-            player_game_mode_skips: 0,
-            world_default_game_mode: None,
-            entity_assets: None,
-            custom_actor_facts: HashMap::new(),
+            roster: PlayerRoster {
+                max_players,
+                max_player_skin_bytes,
+                retained_player_skin_bytes: 0,
+                players: HashMap::new(),
+                unlisted_players: HashMap::new(),
+                ready_appearances: Default::default(),
+            },
+            skips: IngestSkips {
+                ignored_movement_components: 0,
+                actor_identifier_skips: 0,
+                painting_motive_fallbacks: 0,
+                player_game_mode_skips: 0,
+            },
+            facts: ActorFacts {
+                world_default_game_mode: None,
+                entity_assets: None,
+                custom_actor_facts: HashMap::new(),
+                air_block_network_id: None,
+                property_registry: Default::default(),
+            },
             actors: Default::default(),
             hitbox_budget: Default::default(),
             effect_members: Default::default(),
-            unique_to_runtime: FastHashMap::new(),
-            rider_to_ridden: FastHashMap::new(),
-            vehicle_riders: FastHashMap::new(),
-            tick_links: Default::default(),
-            max_actor_links: max_actors.min(MAX_TRACKED_ACTOR_LINKS),
-            players: HashMap::new(),
-            unlisted_players: HashMap::new(),
+            unique_to_runtime: HashMap::new(),
+            riding: Riding {
+                rider_to_ridden: HashMap::new(),
+                vehicle_riders: HashMap::new(),
+                tick_links: Default::default(),
+                max_actor_links: max_actors.min(MAX_TRACKED_ACTOR_LINKS),
+                local_vehicle: Default::default(),
+                seat_bindings: HashMap::new(),
+                seat_bases: HashMap::new(),
+                scratch: Default::default(),
+            },
             animation,
-            ready_appearances: Default::default(),
             items,
-            actions: crate::action::RemoteActionStore::diagnostic(),
+            actions_this_tick: 0,
             remote_state_excluded_runtime_id: None,
             local_unique_id: None,
-            air_block_network_id: None,
-            local_vehicle: Default::default(),
-            pending_local_health: None,
-            pending_local_actor: None,
-            local_actor_revision: 0,
+            vitals: LocalVitals {
+                pending_local_health: None,
+                pending_local_damage: None,
+                local_health_skips: 0,
+                pending_local_death: Vec::new(),
+                local_player_spawned: false,
+                local_knockback: None,
+            },
+            local_feed: LocalActorFeed {
+                pending_local_actor: None,
+                local_actor_revision: 0,
+                local_server_swings: Vec::new(),
+                local_first_person: false,
+                local_view_dirty: false,
+                local_view_bobbing: true,
+                local_flying: false,
+            },
             render_spawn_revision: 0,
-            local_server_swings: Vec::new(),
-            pending_local_damage: None,
-            local_health_skips: 0,
-            pending_local_death: Vec::new(),
-            local_player_spawned: false,
-            synthetic_local_uuid: None,
-            synthetic_local_skin: None,
-            local_skin_fingerprints: Default::default(),
-            synthetic_local_skin_pending: false,
-            synthetic_local_revision: 0,
-            local_first_person: false,
-            local_view_dirty: false,
+            synthetic: SyntheticLocalProfile {
+                synthetic_local_uuid: None,
+                synthetic_local_skin: None,
+                local_skin_fingerprints: Default::default(),
+                synthetic_local_skin_pending: false,
+                synthetic_local_revision: 0,
+            },
             pick_states: Vec::new(),
             picks_ahead: false,
-            local_view_bobbing: true,
-            local_flying: false,
-            local_hands: [None, None],
-            local_equipment_count: 0,
-            local_held_network_ids: [0; 2],
-            local_main_metadata: 0,
-            local_held_variants: Default::default(),
-            local_main_stack_id: None,
-            local_main_slot: 0,
-            local_item_use: LocalItemUse::Unpredicted,
-            local_bedrock_swing_ticks: actor_animation::ACTOR_SWING_TICKS,
-            local_java_swing_ticks: actor_animation::ACTOR_SWING_TICKS,
-            view_revision: tracked_actors::ViewStamp(tracked_actors::next_revision()),
-            camera_rotation: [0.0; 2],
-            camera_position: [0.0; 3],
-            animation_view: None,
-            seat_bindings: FastHashMap::new(),
-            seat_bases: HashMap::new(),
-            property_registry: Default::default(),
-            local_knockback: None,
-            status_notices: Vec::new(),
-            pickup_visuals: Vec::new(),
-            particle_effects: Default::default(),
-            synchronized_audio: Default::default(),
+            hands: LocalHands {
+                local_hands: [None, None],
+                local_equipment_count: 0,
+                local_held_network_ids: [0; 2],
+                local_main_metadata: 0,
+                local_held_variants: Default::default(),
+                local_main_stack_id: None,
+                local_main_slot: 0,
+                local_item_use: LocalItemUse::Unpredicted,
+                local_bedrock_swing_ticks: actor_animation::ACTOR_SWING_TICKS,
+                local_java_swing_ticks: actor_animation::ACTOR_SWING_TICKS,
+            },
+            view: ActorView {
+                view_revision: tracked_actors::ViewStamp(tracked_actors::next_revision()),
+                camera_rotation: [0.0; 2],
+                camera_position: [0.0; 3],
+                animation_view: None,
+                combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
+            },
+            notices: ActorNotices {
+                status_notices: Vec::new(),
+                pickup_visuals: Vec::new(),
+                particle_effects: Default::default(),
+                synchronized_audio: Default::default(),
+            },
         }
     }
 
@@ -180,8 +201,12 @@ impl ActorStore {
     pub(super) fn restart_display(self, session_id: u64, dimension: i32) -> Self {
         let Self {
             max_actors,
-            max_players,
-            max_player_skin_bytes,
+            roster:
+                PlayerRoster {
+                    max_players,
+                    max_player_skin_bytes,
+                    ..
+                },
             animation,
             mut items,
             ..
@@ -201,7 +226,7 @@ impl ActorStore {
 
     /// Arm swings the server sent for the local player since the last call.
     pub(crate) fn take_local_server_swings(&mut self) -> Vec<Option<std::sync::Arc<str>>> {
-        std::mem::take(&mut self.local_server_swings)
+        std::mem::take(&mut self.local_feed.local_server_swings)
     }
 
     /// Names the local player before its actor exists, so riding links treat it as a player
@@ -212,7 +237,7 @@ impl ActorStore {
 
     /// Records how this session's block metadata encodes air.
     pub(crate) fn set_air_block_network_id(&mut self, network_id: Option<u32>) {
-        self.air_block_network_id = network_id;
+        self.facts.air_block_network_id = network_id;
     }
 
     pub(crate) fn exclude_remote_state_for(&mut self, runtime_id: u64) {
@@ -220,7 +245,6 @@ impl ActorStore {
         self.items.set_persistent_armor_runtime(runtime_id);
         if let Some(lifetime) = self.lifetime(runtime_id) {
             self.items.remove(lifetime);
-            self.actions.remove(lifetime);
         }
     }
 
@@ -267,22 +291,23 @@ impl ActorStore {
             return;
         }
         self.local_unique_id = Some(unique_id);
-        self.local_view_dirty |= self.local_first_person != feed.first_person;
-        self.local_first_person = feed.first_person;
-        self.local_view_bobbing = feed.view_bobbing;
-        self.local_flying = feed.flying;
-        self.local_hands = [feed.main_hand.clone(), feed.off_hand.clone()];
-        self.local_view_dirty |= self.local_equipment_count != feed.equipment_count;
-        self.local_equipment_count = feed.equipment_count;
-        self.local_held_network_ids = feed.held_network_ids;
-        self.local_main_metadata = feed.main_hand_metadata;
-        self.local_held_variants = feed.held_variants;
-        self.local_main_stack_id = feed.main_hand_stack_id.filter(|id| *id > 0);
-        self.local_main_slot = feed.main_hand_slot;
-        self.local_view_dirty |= self.local_item_use != feed.item_use;
-        self.local_item_use = feed.item_use;
-        self.local_bedrock_swing_ticks = feed.bedrock_swing_ticks;
-        self.local_java_swing_ticks = feed.java_swing_ticks;
+        self.local_feed.local_view_dirty |= self.local_feed.local_first_person != feed.first_person;
+        self.local_feed.local_first_person = feed.first_person;
+        self.local_feed.local_view_bobbing = feed.view_bobbing;
+        self.local_feed.local_flying = feed.flying;
+        self.hands.local_hands = [feed.main_hand.clone(), feed.off_hand.clone()];
+        self.local_feed.local_view_dirty |=
+            self.hands.local_equipment_count != feed.equipment_count;
+        self.hands.local_equipment_count = feed.equipment_count;
+        self.hands.local_held_network_ids = feed.held_network_ids;
+        self.hands.local_main_metadata = feed.main_hand_metadata;
+        self.hands.local_held_variants = feed.held_variants;
+        self.hands.local_main_stack_id = feed.main_hand_stack_id.filter(|id| *id > 0);
+        self.hands.local_main_slot = feed.main_hand_slot;
+        self.local_feed.local_view_dirty |= self.hands.local_item_use != feed.item_use;
+        self.hands.local_item_use = feed.item_use;
+        self.hands.local_bedrock_swing_ticks = feed.bedrock_swing_ticks;
+        self.hands.local_java_swing_ticks = feed.java_swing_ticks;
         let pose = ActorPose {
             y_origin: Default::default(),
             position: feed.position,
@@ -294,7 +319,7 @@ impl ActorStore {
         // A seat that locks rotation draws the body at the facing the caller sampled for this
         // frame rather than easing between ticked headings.
         let locked_facing = self.rider_view_lock(unique_id, 1.0).map(|_| feed.yaw);
-        let next_revision = self.synthetic_local_revision.saturating_add(1);
+        let next_revision = self.synthetic.synthetic_local_revision.saturating_add(1);
         let mut view_dirty = false;
         // An unchanged feed keeps the actor's movement and presentation revisions.
         let synced = self.actors.update(runtime_id, |actor| {
@@ -356,9 +381,9 @@ impl ActorStore {
             (changed, changed)
         });
         if let Some(changed) = synced {
-            self.local_view_dirty |= view_dirty;
+            self.local_feed.local_view_dirty |= view_dirty;
             if changed {
-                self.synthetic_local_revision = next_revision;
+                self.synthetic.synthetic_local_revision = next_revision;
             }
             if feed.teleported {
                 self.animation.mark_reset(runtime_id);
@@ -368,20 +393,20 @@ impl ActorStore {
             }
             return;
         }
-        self.synthetic_local_revision = next_revision;
+        self.synthetic.synthetic_local_revision = next_revision;
         let revision = next_revision.max(1);
         let mut actor = ActorSnapshot::local_player(
             unique_id,
             runtime_id,
             (
-                self.local_actor_revision,
+                self.local_feed.local_actor_revision,
                 revision,
                 self.allocate_render_revision(),
             ),
             uuid,
             username,
             feed,
-            self.pending_local_actor.take(),
+            self.local_feed.pending_local_actor.take(),
         );
         actor.player_game_mode = feed.game_mode.map(protocol::GameModeUpdate::Explicit);
         self.unique_to_runtime.insert(unique_id, runtime_id);
@@ -402,23 +427,24 @@ impl ActorStore {
         unique_id: i64,
         feed: &LocalPlayerFeed,
     ) -> ([u8; 16], std::sync::Arc<str>) {
-        let synthetic = self.synthetic_local_uuid;
+        let synthetic = self.synthetic.synthetic_local_uuid;
         if !feed.prefer_client_skin
             && let Some((uuid, username)) = self
+                .roster
                 .players
                 .iter()
-                .chain(self.unlisted_players.iter())
+                .chain(self.roster.unlisted_players.iter())
                 .find(|(uuid, profile)| Some(**uuid) != synthetic && profile.unique_id == unique_id)
                 .map(|(uuid, profile)| (*uuid, std::sync::Arc::clone(&profile.username)))
         {
-            if let Some(stale) = self.synthetic_local_uuid.take()
+            if let Some(stale) = self.synthetic.synthetic_local_uuid.take()
                 && stale != uuid
             {
                 self.remove_profile(&stale);
             }
-            self.synthetic_local_skin = None;
-            self.local_skin_fingerprints.clear();
-            self.synthetic_local_skin_pending = false;
+            self.synthetic.synthetic_local_skin = None;
+            self.synthetic.local_skin_fingerprints.clear();
+            self.synthetic.synthetic_local_skin_pending = false;
             return (uuid, username);
         }
         let uuid = if feed.prefer_client_skin {
@@ -426,17 +452,21 @@ impl ActorStore {
         } else {
             feed.uuid
         };
-        let skin_fingerprint = self.local_skin_fingerprints.fingerprint(&feed.skin);
+        let skin_fingerprint = self
+            .synthetic
+            .local_skin_fingerprints
+            .fingerprint(&feed.skin);
         let stale = match self
+            .roster
             .players
             .get(&uuid)
-            .or_else(|| self.unlisted_players.get(&uuid))
+            .or_else(|| self.roster.unlisted_players.get(&uuid))
         {
             Some(profile) => {
                 profile.unique_id != unique_id
                     || synthetic != Some(uuid)
-                    || self.synthetic_local_skin != Some(skin_fingerprint)
-                    || self.synthetic_local_skin_pending
+                    || self.synthetic.synthetic_local_skin != Some(skin_fingerprint)
+                    || self.synthetic.synthetic_local_skin_pending
             }
             None => true,
         };
@@ -445,6 +475,7 @@ impl ActorStore {
                 uuid,
                 PlayerProfile {
                     unique_id,
+                    listed_unique_id: unique_id,
                     username: std::sync::Arc::clone(&feed.username),
                     verified: false,
                     xuid: "".into(),
@@ -452,57 +483,58 @@ impl ActorStore {
                 },
                 None,
             );
-            self.synthetic_local_skin_pending = self
+            self.synthetic.synthetic_local_skin_pending = self
+                .roster
                 .players
                 .get(&uuid)
-                .or_else(|| self.unlisted_players.get(&uuid))
+                .or_else(|| self.roster.unlisted_players.get(&uuid))
                 .is_none_or(|profile| profile.skin != feed.skin);
         }
-        self.synthetic_local_uuid = Some(uuid);
-        self.synthetic_local_skin = Some(skin_fingerprint);
+        self.synthetic.synthetic_local_uuid = Some(uuid);
+        self.synthetic.synthetic_local_skin = Some(skin_fingerprint);
         (uuid, std::sync::Arc::clone(&feed.username))
     }
 
     #[cfg(test)]
     pub(crate) fn begin_session(&mut self, session_id: u64, dimension: i32) {
         self.session_id = session_id;
-        self.pending_local_health = None;
-        self.pending_local_death.clear();
-        self.pending_local_damage = None;
-        self.local_health_skips = 0;
-        self.local_player_spawned = false;
-        self.local_flying = false;
+        self.vitals.pending_local_health = None;
+        self.vitals.pending_local_death.clear();
+        self.vitals.pending_local_damage = None;
+        self.vitals.local_health_skips = 0;
+        self.vitals.local_player_spawned = false;
+        self.local_feed.local_flying = false;
         self.picks_ahead = false;
         self.dimension = dimension;
         self.latest_sequence = 0;
-        self.custom_actor_facts.clear();
-        self.actor_identifier_skips = 0;
-        self.player_game_mode_skips = 0;
-        self.world_default_game_mode = None;
+        self.facts.custom_actor_facts.clear();
+        self.skips.actor_identifier_skips = 0;
+        self.skips.player_game_mode_skips = 0;
+        self.facts.world_default_game_mode = None;
         self.actors.clear();
-        self.pending_local_actor = None;
-        self.local_actor_revision = 0;
-        self.seat_bindings.clear();
-        self.seat_bases.clear();
+        self.local_feed.pending_local_actor = None;
+        self.local_feed.local_actor_revision = 0;
+        self.riding.seat_bindings.clear();
+        self.riding.seat_bases.clear();
         self.effect_members = Default::default();
         self.unique_to_runtime.clear();
         self.clear_links();
-        self.players.clear();
-        self.unlisted_players.clear();
-        self.synthetic_local_uuid = None;
-        self.synthetic_local_skin = None;
-        self.local_skin_fingerprints.clear();
-        self.synthetic_local_skin_pending = false;
-        self.retained_player_skin_bytes = 0;
+        self.roster.players.clear();
+        self.roster.unlisted_players.clear();
+        self.synthetic.synthetic_local_uuid = None;
+        self.synthetic.synthetic_local_skin = None;
+        self.synthetic.local_skin_fingerprints.clear();
+        self.synthetic.synthetic_local_skin_pending = false;
+        self.roster.retained_player_skin_bytes = 0;
         self.animation.clear();
-        self.ready_appearances = Default::default();
+        self.roster.ready_appearances = Default::default();
         self.items.clear();
-        self.actions.clear();
-        self.local_server_swings.clear();
-        self.status_notices.clear();
-        self.pickup_visuals.clear();
-        self.particle_effects.clear();
-        self.synchronized_audio.clear();
+        self.actions_this_tick = 0;
+        self.local_feed.local_server_swings.clear();
+        self.notices.status_notices.clear();
+        self.notices.pickup_visuals.clear();
+        self.notices.particle_effects.clear();
+        self.notices.synchronized_audio.clear();
     }
     pub(crate) fn reset_dimension(
         &mut self,
@@ -515,46 +547,46 @@ impl ActorStore {
             return guard;
         }
         self.dimension = dimension;
-        self.local_server_swings.clear();
-        self.local_flying = false;
+        self.local_feed.local_server_swings.clear();
+        self.local_feed.local_flying = false;
         self.retain_local_death();
-        self.pending_local_health = self
+        self.vitals.pending_local_health = self
             .remote_state_excluded_runtime_id
             .and_then(|runtime_id| self.actors.get(&runtime_id))
             .and_then(|actor| actor.attributes.get(Attribute::Health.wire_name()))
             .cloned()
-            .or_else(|| self.pending_local_health.take());
-        self.pending_local_damage = self
+            .or_else(|| self.vitals.pending_local_health.take());
+        self.vitals.pending_local_damage = self
             .remote_state_excluded_runtime_id
             .and_then(|runtime_id| self.actors.get(&runtime_id))
             .map(|actor| super::local_health::PendingLocalDamage {
                 damage: actor.status.damage,
                 hurt_time: actor.status.hurt_time,
             })
-            .or_else(|| self.pending_local_damage.take());
+            .or_else(|| self.vitals.pending_local_damage.take());
         self.actors.clear();
         self.replace_local_actor_lifetime(sequence);
-        self.seat_bindings.clear();
+        self.riding.seat_bindings.clear();
         self.effect_members = Default::default();
         self.unique_to_runtime.clear();
         self.clear_links();
         // The real player list survives a dimension change, but the synthetic local profile is
         // tied to the cleared actor and is re-inserted on the next pose feed.
-        if let Some(uuid) = self.synthetic_local_uuid.take() {
+        if let Some(uuid) = self.synthetic.synthetic_local_uuid.take() {
             self.remove_profile(&uuid);
         }
-        self.synthetic_local_skin = None;
-        self.local_skin_fingerprints.clear();
-        self.synthetic_local_skin_pending = false;
+        self.synthetic.synthetic_local_skin = None;
+        self.synthetic.local_skin_fingerprints.clear();
+        self.synthetic.synthetic_local_skin_pending = false;
         self.prune_unlisted_players();
         self.animation.clear();
-        self.ready_appearances = Default::default();
+        self.roster.ready_appearances = Default::default();
         self.items.clear_actor_state();
-        self.actions.clear();
-        self.status_notices.clear();
-        self.pickup_visuals.clear();
-        self.particle_effects.clear();
-        self.synchronized_audio.clear();
+        self.actions_this_tick = 0;
+        self.notices.status_notices.clear();
+        self.notices.pickup_visuals.clear();
+        self.notices.particle_effects.clear();
+        self.notices.synchronized_audio.clear();
         ActorApplyResult::Reset
     }
     /// Applies an event when the caller has no terrain admission constraint.
@@ -680,6 +712,7 @@ impl ActorStore {
                                 *uuid,
                                 PlayerProfile {
                                     unique_id: *unique_id,
+                                    listed_unique_id: *unique_id,
                                     username: username.clone(),
                                     verified: *verified,
                                     xuid: xuid.clone(),
@@ -688,8 +721,8 @@ impl ActorStore {
                                 spawned.as_ref(),
                             );
                             capacity_rejected |= !admitted;
-                            if admitted && self.synthetic_local_uuid == Some(*uuid) {
-                                self.synthetic_local_uuid = None;
+                            if admitted && self.synthetic.synthetic_local_uuid == Some(*uuid) {
+                                self.synthetic.synthetic_local_uuid = None;
                             }
                         }
                         PlayerListEntry::Remove { uuid } => {
@@ -699,14 +732,15 @@ impl ActorStore {
                 }
                 if capacity_rejected {
                     tracing::debug!(
-                        players = self.players.len(),
+                        players = self.roster.players.len(),
                         "Cinnabar world roster capacity rejected"
                     );
                     ActorApplyResult::CapacityRejected
                 } else {
                     tracing::debug!(
-                        players = self.players.len(),
+                        players = self.roster.players.len(),
                         identities = self
+                            .roster
                             .players
                             .values()
                             .filter(|profile| !profile.xuid.is_empty())
@@ -783,11 +817,6 @@ impl ActorStore {
         &mut self,
         assets: Option<(std::sync::Arc<assets::RuntimeEntityAssets>, Vec<u32>)>,
     ) {
-        self.actions.set_pack(
-            assets
-                .as_ref()
-                .map(|(catalog, _)| std::sync::Arc::clone(catalog)),
-        );
         self.animation.set_pack(assets);
         // Cinnabar live reload also rebinds actors already present in the world.
         for actor in self.actors.values() {
@@ -854,7 +883,9 @@ impl ActorStore {
                     if self.remote_state_excluded_runtime_id == Some(runtime_id)
                         && matches!(action.kind, protocol::ActorActionKind::SwingArm)
                     {
-                        self.local_server_swings.push(action.swing_source.clone());
+                        self.local_feed
+                            .local_server_swings
+                            .push(action.swing_source.clone());
                     }
                     if (self.remote_state_excluded_runtime_id == Some(runtime_id)
                         && !matches!(action.kind, protocol::ActorActionKind::Custom { .. }))
@@ -865,47 +896,34 @@ impl ActorStore {
                     let Some(actor) = self.actors.get(&runtime_id) else {
                         continue;
                     };
-                    let rig = self.animation.get(runtime_id).map(|snapshot| snapshot.rig);
-                    targets.push((self.lifetime_for(actor), rig));
+                    targets.push((runtime_id, actor.status.swing_effects));
                 }
                 if targets.is_empty() {
                     return ActorApplyResult::MissingActor;
                 }
-                if !self.actions.can_accept(targets.len()) {
+                let admitted = self.actions_this_tick + targets.len();
+                if admitted > MAX_ACTION_EVENTS_PER_TICK {
                     return ActorApplyResult::CapacityRejected;
                 }
+                if !action.data.is_finite() {
+                    return ActorApplyResult::MissingActor;
+                }
+                self.actions_this_tick = admitted;
                 let prepared = self.animation.prepare_server_animation(&action);
-                let mut accepted = false;
-                for (lifetime, rig) in targets {
-                    let source_tick = ActorSourceTick::IngressSequence(sequence);
-                    let applied = self
-                        .actions
-                        .apply(lifetime, rig, sequence, source_tick, &action);
-                    if applied && matches!(action.kind, protocol::ActorActionKind::SwingArm) {
-                        let effects = self
-                            .actors
-                            .get(&lifetime.runtime_id)
-                            .map(|actor| actor.status.swing_effects)
-                            .unwrap_or_default();
+                for (runtime_id, effects) in targets {
+                    if matches!(action.kind, protocol::ActorActionKind::SwingArm) {
                         self.animation.start_swing(
-                            lifetime.runtime_id,
-                            effects.bedrock_ticks(render_api::DEFAULT_COMBAT_VISUALS),
+                            runtime_id,
+                            effects.bedrock_ticks(self.view.combat_visuals),
                             effects.ticks(),
                         );
                     }
-                    if applied && let Some(request) = prepared.as_ref() {
-                        self.animation.start_server_animation(
-                            lifetime.runtime_id,
-                            std::sync::Arc::clone(request),
-                        );
+                    if let Some(request) = prepared.as_ref() {
+                        self.animation
+                            .start_server_animation(runtime_id, std::sync::Arc::clone(request));
                     }
-                    accepted |= applied;
                 }
-                if accepted {
-                    ActorApplyResult::Updated
-                } else {
-                    ActorApplyResult::MissingActor
-                }
+                ActorApplyResult::Updated
             }
         }
     }

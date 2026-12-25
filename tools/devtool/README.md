@@ -36,6 +36,13 @@ The output includes the page, bindings, runtime carriers and canonical delivery
 manifest; it must stay outside `web/site` and must not already exist. See
 [relay setup](../../docs/web-relay.md) for HTTPS hosting and current limitations.
 
+## Performance budgets
+
+`cargo run -p devtool --locked -- instruction-budgets` counts every `instruction_budget_*` test
+under Callgrind and checks it against `instruction-budgets/<package>.json`. See
+[performance budgets](../../docs/benchmarks.md#performance-budgets) for the limits, adding a budget
+and accepting an increase with `perf-accepted: <reason>`.
+
 ## Startup acceptance
 
 `cargo run --locked -p devtool -- startup --client target/release/cinnabar --runs 100 --cache warm --out startup.json`

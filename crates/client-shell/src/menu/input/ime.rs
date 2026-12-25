@@ -52,7 +52,7 @@ fn text_owner(
                 || runtime.credits().owns_input()
                 || runtime.data_driven_ui().owns_input()
         });
-        return (!blocked && !menu.is_connecting() && menu.field.is_some())
+        return (!blocked && !menu.is_connecting() && menu.text.field.is_some())
             .then_some(TextOwner::Menu);
     }
     if !mobile {
@@ -113,7 +113,7 @@ pub fn drive_window_ime(
     let Ok((entity, mut window)) = windows.single_mut() else {
         return;
     };
-    let view = presentation.as_ref().map(|view| &view.0);
+    let view = presentation.as_ref().map(|view| &*view.0);
     let ui = runtime.as_ref().map(|ui| &ui.0);
     let scene = match (player.as_deref(), ui) {
         (Some(player), Some(ui)) => ui.input_scene(player, SceneHost::of(Some(&*menu), ui)),
@@ -150,7 +150,7 @@ pub fn drive_window_ime(
             window.ime_enabled = enabled;
         }
         if owner == Some(TextOwner::Menu)
-            && let Some(position) = menu.field.and_then(|field| {
+            && let Some(position) = menu.text.field.and_then(|field| {
                 presentation
                     .as_ref()
                     .and_then(|presentation| presentation.menu_ime_position(field))
@@ -163,7 +163,7 @@ pub fn drive_window_ime(
         }
     }
     let retapped = match owner {
-        Some(TextOwner::Menu) => *activation != menu.field_activation,
+        Some(TextOwner::Menu) => *activation != menu.text.field_activation,
         // The sign itself is the editor for the lifetime of this screen.
         Some(TextOwner::Game(Scene::SignEditor, _)) => {
             pointer.is_some_and(|pointer| pointer.tapped)
@@ -176,7 +176,7 @@ pub fn drive_window_ime(
     {
         requests.show(entity);
     }
-    *activation = menu.field_activation;
+    *activation = menu.text.field_activation;
     *owned = owner;
     if let Some(messages) = messages.as_deref() {
         for event in cursor.read(messages) {

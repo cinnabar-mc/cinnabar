@@ -30,7 +30,7 @@ impl EquipmentRuntime {
 
     /// Registers two static planes once; pixel updates change only their image binding.
     pub(crate) fn map_meshes(&mut self) -> [EntityRigId; MAP_MESH_COUNT] {
-        if let Some(meshes) = self.map_meshes {
+        if let Some(meshes) = self.mesh_slots.maps {
             return meshes;
         }
         let meshes =
@@ -58,7 +58,7 @@ impl EquipmentRuntime {
                 ActorRigGeometry::new(id, vertices, vec![[0.0; 3]]).expect("finite map planes"),
             );
         }
-        self.map_meshes = Some(meshes);
+        self.mesh_slots.maps = Some(meshes);
         meshes
     }
 }

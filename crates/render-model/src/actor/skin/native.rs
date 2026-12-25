@@ -1,7 +1,7 @@
 //! Native-sized immutable skin pixels avoid repeated expansion before actor selection.
 use super::{
-    ActorSkinPixels, CLASSIC_SKIN_SIDE, MAX_RENDERED_PLAYERS, STANDARD_SKIN_BYTES,
-    STANDARD_SKIN_SIDE, validated_skin_shape,
+    ActorSkinPixels, CLASSIC_SKIN_SIDE, MAX_PLAYER_SKIN_SLOTS, MAX_RENDERED_PLAYERS,
+    STANDARD_SKIN_BYTES, STANDARD_SKIN_SIDE, validated_skin_shape,
 };
 use render_api::SkinRgba8;
 use std::{
@@ -18,6 +18,13 @@ pub const SKIN_CLASS_SIDES: [usize; 4] = [
 ];
 /// Pixel storage stays within the largest admitted player array.
 pub const PLAYER_SKIN_BUDGET_BYTES: usize = MAX_RENDERED_PLAYERS * STANDARD_SKIN_BYTES;
+
+/// Whether one frame may draw `skins` distinct textures of `bytes` source pixels in total.
+/// Native storage never exceeds the source size, so an accepted set always fits the arrays.
+#[must_use]
+pub const fn player_skins_fit(skins: usize, bytes: usize) -> bool {
+    skins <= MAX_PLAYER_SKIN_SLOTS && bytes <= PLAYER_SKIN_BUDGET_BYTES
+}
 /// Source keys and expanded pixels for the draw cap plus the local first-person hand.
 const LEGACY_CACHE_BYTES: usize =
     (MAX_RENDERED_PLAYERS + 1) * (STANDARD_SKIN_BYTES + STANDARD_SKIN_BYTES / 2);

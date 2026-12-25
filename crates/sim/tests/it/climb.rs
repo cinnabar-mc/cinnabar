@@ -95,6 +95,94 @@ fn ladder_ascend_descend_and_sneak_hold_use_climb_velocity_clamps() {
     assert_eq!(held.movement.y, 0.0);
 }
 
+fn flooded_ladder() -> ClimbWorld {
+    ClimbWorld {
+        flags: BlockPhysicsFlags::from_bits(
+            BlockPhysicsFlags::CLIMBABLE.bits() | BlockPhysicsFlags::WATER.bits(),
+        )
+        .unwrap(),
+    }
+}
+
+/// The climb jump replaces the liquid ascent whatever travel follows it.
+#[test]
+fn a_held_jump_climbs_a_flooded_ladder_at_the_ladder_speed() {
+    for mode in [sim::MovementMode::Walking, sim::MovementMode::Swimming] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
+        let tick = Simulator::default()
+            .tick(
+                &mut state,
+                MovementInput {
+                    jumping: true,
+                    mode,
+                    ..MovementInput::default()
+                },
+                &flooded_ladder(),
+            )
+            .unwrap();
+        assert_eq!(tick.movement.y as f32, 0.2_f32, "{mode:?}");
+    }
+}
+
+/// Only ground and air travel limit a fall on a climbable block.
+#[test]
+fn a_flooded_ladder_neither_limits_nor_holds_a_fall() {
+    for sneak_control in [false, true] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
+        state.velocity.y = -1.0;
+        let tick = Simulator::default()
+            .tick(
+                &mut state,
+                MovementInput {
+                    sneak_control: Some(sneak_control),
+                    ..MovementInput::default()
+                },
+                &flooded_ladder(),
+            )
+            .unwrap();
+        let sink = if sneak_control { -0.04_f32 } else { 0.0 };
+        assert_eq!(tick.movement.y as f32, -1.0_f32 + sink);
+    }
+}
+
+#[test]
+fn the_ladder_hold_follows_the_sneak_control() {
+    let world = ClimbWorld {
+        flags: BlockPhysicsFlags::CLIMBABLE,
+    };
+    for (sneaking, sneak_control, expected) in [(true, false, -0.2_f32), (false, true, 0.0)] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
+        state.velocity.y = -1.0;
+        let tick = Simulator::default()
+            .tick(
+                &mut state,
+                MovementInput {
+                    sneaking,
+                    sneak_control: Some(sneak_control),
+                    ..MovementInput::default()
+                },
+                &world,
+            )
+            .unwrap();
+        assert_eq!(tick.movement.y as f32, expected);
+    }
+}
+
+/// A wall climb leaves its speed in the velocity, so a later impulse still wins.
+#[test]
+fn a_retained_wall_collision_keeps_a_knockback_on_a_ladder() {
+    let world = ClimbWorld {
+        flags: BlockPhysicsFlags::CLIMBABLE,
+    };
+    let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
+    state.collisions.x = true;
+    state.velocity.y = f64::from(0.4_f32);
+    let tick = Simulator::default()
+        .tick(&mut state, MovementInput::default(), &world)
+        .unwrap();
+    assert_eq!(tick.movement.y as f32, 0.4_f32);
+}
+
 /// A held jump inside supported scaffolding ascends at the scaffold speed, not the ladder one.
 #[test]
 fn scaffolding_ascends_at_its_own_speed() {

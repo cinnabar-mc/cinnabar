@@ -10,12 +10,10 @@ pub(crate) struct DropSwing<'w> {
     network: Option<
         Res<
             'w,
-            client_runtime::network::NetworkHandle<
-                crate::runtime::network::resource_packs::PackApplication,
-            >,
+            client_runtime::network::NetworkHandle<client_packs::resource_packs::PackApplication>,
         >,
     >,
-    client_world: Option<Res<'w, crate::runtime::world::ClientWorld>>,
+    client_world: Option<Res<'w, session_world::ClientWorld>>,
 }
 
 impl DropSwing<'_> {
@@ -35,7 +33,7 @@ impl DropSwing<'_> {
         ) else {
             return;
         };
-        let (Some(state), Some(stream)) = (movement.build_action_state(), &client_world.stream)
+        let (Some(state), Some(stream)) = (movement.build_action_state(), client_world.stream())
         else {
             return;
         };

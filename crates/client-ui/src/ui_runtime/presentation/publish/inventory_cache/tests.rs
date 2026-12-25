@@ -135,11 +135,13 @@ fn canonical_registry_arrival_and_replacement_invalidate_without_slot_writes() {
     assert!(unknown.contents.unwrap().inventory_icons.0[0].is_none());
     assert!(unknown.item_names.unwrap().is_empty());
     let revision = presentation
+        .hud
         .inventory_preparation_revision
         .load(std::sync::atomic::Ordering::Relaxed);
     assert!(stream.seed_item_registry(registry("fixture:one")));
     let one = capture(&mut cache, &player, &runtime, &presentation, &stream);
     let ready_revision = presentation
+        .hud
         .inventory_preparation_revision
         .load(std::sync::atomic::Ordering::Relaxed);
     assert_ne!(ready_revision, revision);
@@ -150,6 +152,7 @@ fn canonical_registry_arrival_and_replacement_invalidate_without_slot_writes() {
     assert!(unchanged.contents.is_none() && unchanged.decorations.is_none());
     assert_eq!(
         presentation
+            .hud
             .inventory_preparation_revision
             .load(std::sync::atomic::Ordering::Relaxed),
         ready_revision

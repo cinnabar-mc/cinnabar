@@ -9,6 +9,8 @@ use super::*;
 pub struct PoseConversions {
     entries: bevy::platform::collections::HashMap<u64, PoseEntry>,
     presentations: bevy::platform::collections::HashMap<u64, PresentationEntry>,
+    /// Each body's latest frame sample.
+    sampled: bevy::platform::collections::HashMap<u64, SampledPose>,
     scratch: Vec<RenderBoneTransform>,
     frame: u64,
     builds: u64,
@@ -125,6 +127,15 @@ struct PoseEntry {
 
 type RenderPose = Arc<[RenderBoneTransform]>;
 
+/// One body's sampled endpoints, previous then current, and their conversions.
+#[derive(Debug)]
+struct SampledPose {
+    /// Held so their addresses keep naming these poses.
+    sources: [Arc<[actor_animation::BoneTransform]>; 2],
+    bones: [RenderPose; 2],
+    used: u64,
+}
+
 /// Frames a rig may go undrawn before its conversions are released.
 const POSE_RETENTION_FRAMES: u64 = 120;
 
@@ -136,6 +147,47 @@ impl PoseConversions {
             .retain(|_, entry| entry.used + POSE_RETENTION_FRAMES >= frame);
         self.presentations
             .retain(|_, entry| entry.used + POSE_RETENTION_FRAMES >= frame);
+        self.sampled
+            .retain(|_, entry| entry.used + POSE_RETENTION_FRAMES >= frame);
+    }
+
+    /// Converts a body's sampled previous and current poses; `None` if any bone is not finite.
+    /// A pose the sampler hands back again keeps its conversion's allocation, so equipment
+    /// placement and bone matrices keyed by it are reused too.
+    pub(crate) fn convert_sampled(
+        &mut self,
+        runtime_id: u64,
+        sources: [&Arc<[actor_animation::BoneTransform]>; 2],
+    ) -> Option<[RenderPose; 2]> {
+        let known = self.sampled.get(&runtime_id);
+        let convert = |source: &Arc<[actor_animation::BoneTransform]>| {
+            known
+                .and_then(|known| {
+                    let index = known
+                        .sources
+                        .iter()
+                        .position(|old| Arc::ptr_eq(old, source))?;
+                    Some(Arc::clone(&known.bones[index]))
+                })
+                .or_else(|| convert_bones(source))
+        };
+        let [previous, current] = sources;
+        let current_bones = convert(current)?;
+        let previous_bones = if Arc::ptr_eq(previous, current) {
+            Arc::clone(&current_bones)
+        } else {
+            convert(previous)?
+        };
+        let bones = [previous_bones, current_bones];
+        self.sampled.insert(
+            runtime_id,
+            SampledPose {
+                sources: sources.map(Arc::clone),
+                bones: bones.clone(),
+                used: self.frame,
+            },
+        );
+        Some(bones)
     }
 
     /// Tick presentations built rather than reused.

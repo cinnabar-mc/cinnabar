@@ -56,6 +56,26 @@ fn unchanged_frame_inputs_run_no_layer_bytecode() {
     assert_eq!(evaluation::take_expression_work().iter().sum::<usize>(), 0);
 }
 
+/// The body, its equipment and its layers read one sample; none of them copies its poses.
+#[test]
+fn every_consumer_of_a_frame_shares_one_sample() {
+    let (store, actor) = fixture();
+    let actors = HashMap::from([(actor.runtime_id, actor)]);
+    let frame = |alpha| ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], alpha);
+    let mut first = frame(0.25);
+    let body = first.layers_with_skin(1).unwrap();
+    assert!(matches!(body.render, Cow::Owned(_)), "sampled this frame");
+    let remaining = first.remaining_ops();
+    for _ in 0..3 {
+        assert!(Arc::ptr_eq(&body, &first.layers_with_skin(1).unwrap()));
+    }
+    assert_eq!(first.remaining_ops(), remaining);
+    let mut later = frame(0.75);
+    let later = later.layers_with_skin(1).unwrap();
+    assert!(!Arc::ptr_eq(&body, &later));
+    assert_ne!(later.render[1].color, body.render[1].color);
+}
+
 #[test]
 fn changed_fraction_evaluates_only_its_dependent_layer() {
     let (store, actor) = fixture();
@@ -134,6 +154,19 @@ fn render_only_swing_retains_both_completed_body_poses() {
 
 /// Walk and attack queries feed separate axes while the layer reads the current frame fraction.
 fn moving_fixture() -> (ActorAnimationStore, HashMap<u64, TestActor>) {
+    moving_fixture_tinted_by("query.frame_alpha")
+}
+
+/// A walking player whose layer colour is the value of `query`.
+fn moving_fixture_tinted_by(query: &str) -> (ActorAnimationStore, HashMap<u64, TestActor>) {
+    moving_fixture_with(query, |_| {})
+}
+
+/// A walking player whose layer colour is the value of `query`, with `edit` applied to its assets.
+fn moving_fixture_with(
+    query: &str,
+    edit: impl FnOnce(&mut assets::CompiledEntityAssets),
+) -> (ActorAnimationStore, HashMap<u64, TestActor>) {
     let actor = TestActor {
         kind: ActorKind::Player {
             uuid: [1; 16],
@@ -147,6 +180,12 @@ fn moving_fixture() -> (ActorAnimationStore, HashMap<u64, TestActor>) {
     compiled.rig_bindings[0].pre_animation = None;
     compiled.molang_symbols[4].identifier = "query.modified_distance_moved".into();
     compiled.molang_symbols[7].identifier = "variable.attack_time".into();
+    let tint = compiled
+        .molang_symbols
+        .iter_mut()
+        .find(|symbol| symbol.identifier.as_ref() == "query.frame_alpha")
+        .unwrap();
+    tint.identifier = query.into();
     let mut ops = compiled.molang_ops.to_vec();
     ops[9] = MolangOp::LoadQuery(4);
     compiled.molang_ops = ops.into();
@@ -162,6 +201,7 @@ fn moving_fixture() -> (ActorAnimationStore, HashMap<u64, TestActor>) {
     compiled.molang_expressions = expressions.into();
     compiled.animation_keyframes[0].expressions = [Some(1), Some(4), None];
     compiled.render.layers[0].color = Some([3; 4]);
+    edit(&mut compiled);
     let assets = Arc::new(
         RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
     );
@@ -350,6 +390,153 @@ fn remote_animation_windows_expire_from_the_original_sample_and_respect_live_cha
 }
 
 #[test]
+fn a_turning_camera_resamples_only_remote_players_whose_layers_read_it() {
+    let sample = |store: &ActorAnimationStore, actors: &HashMap<u64, TestActor>, camera, alpha| {
+        let tracked = Snapshots(actors, 1);
+        let (rotation, position) = camera;
+        let mut frame = ActorRenderFrame::new(store, &tracked, rotation, position, alpha);
+        frame.sample_remote_players(&[1]);
+        let layers = frame.layers_with_skin(1).unwrap();
+        layers.render[0].clone()
+    };
+    let still = ([0.0; 2], [0.0, 0.0, 60.0]);
+    let moved = ([5.0, 30.0], [0.0, 0.0, 61.0]);
+    for (query, reads_camera) in [
+        ("query.frame_alpha", false),
+        ("query.distance_from_camera", true),
+    ] {
+        let (mut store, actors) = moving_fixture_tinted_by(query);
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            ActorTickContext::default()
+        });
+        let first = sample(&store, &actors, still, 0.1);
+        evaluation::take_expression_work();
+        assert_eq!(sample(&store, &actors, still, 0.2), first);
+        assert_eq!(evaluation::take_expression_work().iter().sum::<usize>(), 0);
+        let turned = sample(&store, &actors, moved, 0.3);
+        let work = evaluation::take_expression_work().iter().sum::<usize>();
+        assert_eq!(work > 0, reads_camera, "{query}");
+        assert_eq!(turned != first, reads_camera, "{query}");
+        if reads_camera {
+            let exact = cache::uncached(|| sample(&store, &actors, moved, 0.3));
+            assert_eq!(turned, exact, "{query}");
+        }
+        assert_eq!(store.frame_fallbacks(), 0);
+    }
+}
+
+/// Samples remote player 1 through a frame at `camera`, returning its first layer.
+fn remote_layer(
+    store: &ActorAnimationStore,
+    actors: &HashMap<u64, TestActor>,
+    (rotation, position): ([f32; 2], [f32; 3]),
+    alpha: f32,
+) -> RenderTextureLayer {
+    let tracked = Snapshots(actors, 1);
+    let mut frame = ActorRenderFrame::new(store, &tracked, rotation, position, alpha);
+    frame.sample_remote_players(&[1]);
+    frame.layers_with_skin(1).unwrap().render[0].clone()
+}
+
+/// Moves the frame-fraction tint to the next query slot so `query.distance_from_camera` can
+/// take its ordered place.
+fn camera_symbol_before_tint(compiled: &mut assets::CompiledEntityAssets) {
+    let mut symbols = compiled.molang_symbols.to_vec();
+    symbols[1].identifier = "query.distance_from_camera".into();
+    symbols[2].identifier = "query.frame_alpha".into();
+    compiled.molang_symbols = symbols.into();
+    let mut ops = compiled.molang_ops.to_vec();
+    ops[11] = MolangOp::LoadQuery(2);
+    compiled.molang_ops = ops.into();
+}
+
+#[test]
+fn an_unevaluated_camera_colour_keeps_remote_layers_while_turning() {
+    let (mut store, actors) = moving_fixture_with("query.frame_alpha", |compiled| {
+        camera_symbol_before_tint(compiled);
+        let mut expressions = compiled.molang_expressions.to_vec();
+        let hurt = expressions.len() as u32;
+        expressions.push(assets::CompiledMolangExpression {
+            first_op: compiled.molang_ops.len() as u32,
+            op_count: 1,
+            max_stack: 1,
+        });
+        let mut ops = compiled.molang_ops.to_vec();
+        ops.push(MolangOp::LoadQuery(1));
+        compiled.molang_ops = ops.into();
+        compiled.molang_expressions = expressions.into();
+        compiled.render.layers[0].hurt_color = Some([hurt; 4]);
+    });
+    store.advance_tick(&actors, None, None, true, false, |_| {
+        ActorTickContext::default()
+    });
+    let first = remote_layer(&store, &actors, ([0.0; 2], [0.0, 0.0, 60.0]), 0.1);
+    evaluation::take_expression_work();
+    let turned = remote_layer(&store, &actors, ([5.0, 30.0], [0.0, 0.0, 61.0]), 0.2);
+    assert_eq!(evaluation::take_expression_work().iter().sum::<usize>(), 0);
+    assert_eq!(turned, first);
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
+#[test]
+fn an_untaken_camera_branch_keeps_remote_layers_while_turning() {
+    let (mut store, actors) = moving_fixture_with("query.frame_alpha", |compiled| {
+        camera_symbol_before_tint(compiled);
+        let mut expressions = compiled.molang_expressions.to_vec();
+        let colour = expressions.len() as u32;
+        let program = [
+            MolangOp::LoadQuery(2),
+            MolangOp::Push(crate::test_support::scalar(0.9)),
+            MolangOp::Less,
+            MolangOp::JumpIfFalse(6),
+            MolangOp::LoadQuery(2),
+            MolangOp::Jump(7),
+            MolangOp::LoadQuery(1),
+        ];
+        expressions.push(assets::CompiledMolangExpression {
+            first_op: compiled.molang_ops.len() as u32,
+            op_count: program.len() as u16,
+            max_stack: 2,
+        });
+        let mut ops = compiled.molang_ops.to_vec();
+        ops.extend(program);
+        compiled.molang_ops = ops.into();
+        compiled.molang_expressions = expressions.into();
+        compiled.render.layers[0].color = Some([colour; 4]);
+    });
+    store.advance_tick(&actors, None, None, true, false, |_| {
+        ActorTickContext::default()
+    });
+    let first = remote_layer(&store, &actors, ([0.0; 2], [0.0, 0.0, 60.0]), 0.1);
+    evaluation::take_expression_work();
+    let turned = remote_layer(&store, &actors, ([5.0, 30.0], [0.0, 0.0, 61.0]), 0.2);
+    assert_eq!(evaluation::take_expression_work().iter().sum::<usize>(), 0);
+    assert_eq!(turned, first);
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
+#[test]
+fn a_turn_after_a_reused_camera_pose_resamples_remote_bones() {
+    let (mut store, actors) = moving_fixture_with("query.frame_alpha", |compiled| {
+        camera_symbol_before_tint(compiled);
+        let mut ops = compiled.molang_ops.to_vec();
+        ops[9] = MolangOp::LoadQuery(1);
+        compiled.molang_ops = ops.into();
+    });
+    store.advance_tick(&actors, None, None, true, false, |_| {
+        ActorTickContext::default()
+    });
+    let tick_camera = ([0.0; 2], [0.0; 3]);
+    let turned_camera = ([5.0, 30.0], [0.0, 0.0, 61.0]);
+    let first = remote_layer(&store, &actors, tick_camera, 0.0);
+    let turned = remote_layer(&store, &actors, turned_camera, 0.1);
+    let exact = cache::uncached(|| remote_layer(&store, &actors, turned_camera, 0.1));
+    assert_ne!(exact.pose, first.pose);
+    assert_eq!(turned, exact);
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
+#[test]
 fn remote_batch_keeps_local_riding_and_swinging_players_at_frame_rate() {
     for (local, riding, swinging) in [
         (true, false, false),
@@ -377,5 +564,139 @@ fn remote_batch_keeps_local_riding_and_swinging_players_at_frame_rate() {
             frame.sample_remote_players(&[1]);
             assert_eq!(frame.layers_with_skin(1).unwrap().render[0].color[0], alpha);
         }
+    }
+}
+
+/// Position of the setup script [`setup_fixture`] adds.
+const SETUP: usize = 5;
+
+/// The moving player with a setup script storing query symbol `read` for the bone and tint.
+fn setup_fixture(read: u32) -> (ActorAnimationStore, HashMap<u64, TestActor>) {
+    moving_fixture_with("query.frame_alpha", |compiled| {
+        let mut expressions = compiled.molang_expressions.to_vec();
+        assert_eq!(expressions.len(), SETUP);
+        expressions.push(assets::CompiledMolangExpression {
+            first_op: compiled.molang_ops.len() as u32,
+            op_count: 3,
+            max_stack: 1,
+        });
+        let mut ops = compiled.molang_ops.to_vec();
+        ops.extend([
+            MolangOp::LoadQuery(read),
+            MolangOp::StoreVariable(5),
+            MolangOp::Push(crate::test_support::scalar(0.0)),
+        ]);
+        compiled.molang_ops = ops.into();
+        compiled.molang_expressions = expressions.into();
+        compiled.rig_bindings[0].pre_animation = Some(SETUP as u32);
+        compiled.animation_keyframes[0].expressions = [Some(2), Some(4), None];
+        compiled.render.layers[0].color = Some([2, 3, 3, 3]);
+    })
+}
+
+/// Walks the player `step` blocks and completes the tick.
+fn walk(store: &mut ActorAnimationStore, actors: &mut HashMap<u64, TestActor>, step: f32) {
+    let actor = actors.get_mut(&1).unwrap();
+    actor.previous_position = actor.position;
+    actor.position[0] += step;
+    store.advance_tick(actors, None, None, true, false, |_| {
+        ActorTickContext::default()
+    });
+}
+
+/// A stride moves with every fraction, so recording what the script read could never pay off.
+#[test]
+fn a_walking_setup_script_is_never_recorded_and_matches_an_uncached_sample() {
+    let (mut store, mut actors) = setup_fixture(4);
+    for tick in 0..9 {
+        if tick % 4 == 3 {
+            store.start_swing(1, 6, 6);
+        }
+        walk(&mut store, &mut actors, 0.1 + tick as f32 * 0.01);
+        if tick < 2 {
+            continue;
+        }
+        let authored = authored_state(&store);
+        evaluation::frame_cache::take_recorded();
+        let mut strides = Vec::new();
+        for alpha in [0.2, 0.4, 0.6, 0.8] {
+            let cached = sample(&store, &actors[&1], alpha);
+            assert_eq!(
+                evaluation::frame_cache::take_recorded(),
+                0,
+                "tick {tick}, fraction {alpha}"
+            );
+            assert_eq!(
+                cached,
+                cache::uncached(|| sample(&store, &actors[&1], alpha)),
+                "tick {tick}, fraction {alpha}"
+            );
+            strides.push(cached[0].color[0]);
+        }
+        assert!(
+            strides.windows(2).all(|pair| pair[0] < pair[1]),
+            "the stride stays smooth between ticks: {strides:?}"
+        );
+        assert_eq!(authored_state(&store), authored);
+    }
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
+/// Standing still leaves the stride alone, so the script's recorded result replays all tick.
+#[test]
+fn a_still_setup_script_replays_its_recorded_result() {
+    let (mut store, mut actors) = setup_fixture(4);
+    for _ in 0..3 {
+        walk(&mut store, &mut actors, 0.0);
+    }
+    sample(&store, &actors[&1], 0.2);
+    evaluation::frame_cache::take_recorded();
+    evaluation::take_expression_work();
+    for alpha in [0.4, 0.6, 0.8] {
+        let cached = sample(&store, &actors[&1], alpha);
+        let work = evaluation::take_expression_work();
+        assert_eq!(work.get(SETUP).copied().unwrap_or(0), 0);
+        assert_eq!(evaluation::frame_cache::take_recorded(), 0);
+        assert_eq!(
+            cached,
+            cache::uncached(|| sample(&store, &actors[&1], alpha))
+        );
+        evaluation::take_expression_work();
+    }
+}
+
+/// Stock players' setup reads a clock that advances even for a player standing still.
+#[test]
+fn a_clock_reading_setup_script_is_never_recorded() {
+    let (mut store, mut actors) = setup_fixture(1);
+    for _ in 0..3 {
+        walk(&mut store, &mut actors, 0.0);
+    }
+    evaluation::frame_cache::take_recorded();
+    for alpha in [0.2, 0.4, 0.6] {
+        let cached = sample(&store, &actors[&1], alpha);
+        assert_eq!(evaluation::frame_cache::take_recorded(), 0);
+        assert_eq!(cached[0].color[0], alpha);
+        assert_eq!(
+            cached,
+            cache::uncached(|| sample(&store, &actors[&1], alpha))
+        );
+    }
+}
+
+/// Frames of a tick run the same expressions in the same order, so none is searched for again.
+#[test]
+fn a_repeated_expression_order_is_never_searched() {
+    let (mut store, mut actors) = setup_fixture(4);
+    for tick in 0..4 {
+        walk(&mut store, &mut actors, 0.1 + tick as f32 * 0.01);
+    }
+    for alpha in [0.2, 0.3] {
+        sample(&store, &actors[&1], alpha);
+    }
+    evaluation::frame_cache::take_searches();
+    for alpha in [0.4, 0.6, 0.8] {
+        sample(&store, &actors[&1], alpha);
+        assert_eq!(evaluation::frame_cache::take_searches(), 0);
     }
 }

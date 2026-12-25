@@ -2,22 +2,55 @@ use super::*;
 use world::{SUB_CHUNK_SIDE, SubChunkKey};
 
 impl WorldAuthority {
-    /// Tests the surrounding area using the dimension's loading Y for out-of-range anchors.
-    pub fn dimension_transfer_area_ready(&self, mut position: [f32; 3]) -> bool {
+    /// Moves the session into `change`'s dimension and queues the control that moves the player.
+    /// The caller drops the old dimension's terrain.
+    pub fn commit_dimension_change(
+        &mut self,
+        sequence: u64,
+        change: ChangeDimensionEvent,
+    ) -> ResolvedServerPosition {
+        self.reset_dimension(sequence, change.dimension);
+        let resolved = self.resolve_position(sequence, change.position);
+        self.push_committed_control(CommittedControlEvent::ChangeDimension {
+            sequence,
+            change,
+            resolved,
+        });
+        resolved
+    }
+
+    /// Returns where to probe destination terrain, or `None` for a non-finite position.
+    /// Y outside the dimension's height becomes its loading Y; unknown heights keep the actual Y.
+    #[must_use]
+    pub fn dimension_transfer_probe_position(&self, mut position: [f32; 3]) -> Option<[f32; 3]> {
         if !position.into_iter().all(f32::is_finite) {
-            return false;
+            return None;
         }
+        let dimension = self.current_dimension();
+        if let Some(range) = self.dimension_range(dimension) {
+            let side = SUB_CHUNK_SIDE as i32;
+            let minimum_y = range.base_sub_chunk_y * side;
+            let maximum_y = minimum_y + range.sub_chunk_count as i32 * side;
+            // Native checks the truncated signed 16-bit Y, but retains the
+            // fractional coordinate when that check admits it.
+            let checked_y = i32::from(position[1] as i32 as i16);
+            if checked_y < minimum_y || checked_y >= maximum_y {
+                position[1] = world::dimension_loading_fallback_y(dimension) as f32;
+            }
+        }
+        Some(position)
+    }
+
+    /// Tests the surrounding area using the dimension's loading Y for out-of-range anchors.
+    pub fn dimension_transfer_area_ready(&self, position: [f32; 3]) -> bool {
+        let Some(position) = self.dimension_transfer_probe_position(position) else {
+            return false;
+        };
         let dimension = self.current_dimension();
         let Some(range) = self.dimension_range(dimension) else {
             return false;
         };
         let side = SUB_CHUNK_SIDE as i32;
-        let minimum_y = range.base_sub_chunk_y * side;
-        let maximum_y = minimum_y + (range.sub_chunk_count as i32) * side;
-        let anchor_y = i32::from((position[1] as i32) as i16);
-        if anchor_y < minimum_y || anchor_y >= maximum_y {
-            position[1] = world::dimension_loading_fallback_y(dimension) as f32;
-        }
         let lower = position.map(|value| ((value - side as f32).floor() as i32).div_euclid(side));
         let upper = position.map(|value| ((value + side as f32).floor() as i32).div_euclid(side));
         let lower_y = lower[1].max(range.base_sub_chunk_y);
@@ -65,6 +98,21 @@ mod tests {
             [0.0; 3],
             None,
         )
+    }
+
+    #[test]
+    fn probe_position_replaces_only_a_y_outside_known_heights() {
+        let mut authority = authority();
+        let probe = |authority: &WorldAuthority, y| {
+            authority.dimension_transfer_probe_position([0.5, y, -0.5])
+        };
+        assert_eq!(probe(&authority, -0.5), Some([0.5, -0.5, -0.5]));
+        assert_eq!(probe(&authority, 4000.0), Some([0.5, 0.0, -0.5]));
+        assert_eq!(probe(&authority, f32::INFINITY), None);
+        authority.reset_dimension(1, 2);
+        assert_eq!(probe(&authority, -1.0), Some([0.5, 50.0, -0.5]));
+        authority.reset_dimension(2, 42);
+        assert_eq!(probe(&authority, 4000.0), Some([0.5, 4000.0, -0.5]));
     }
 
     #[test]

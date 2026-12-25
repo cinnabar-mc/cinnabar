@@ -154,14 +154,30 @@ impl NametagAtlasRect {
 }
 
 /// This frame's complete labels in draw order, with depth selection on each record.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct NametagScene {
     pub records: Vec<NametagRecord>,
     /// Whole-label boundaries and admission priority, independent of draw order.
     pub labels: Vec<NametagLabel>,
     /// All live cells, sharing unchanged pixels across publications.
     pub atlas: Arc<[NametagAtlasRect]>,
+    /// Advances whenever `atlas` changes, so one source's equal revisions hold equal cells.
     pub atlas_revision: u64,
+}
+
+impl PartialEq for NametagScene {
+    /// Compares the atlas by revision, never walking its cells.
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            records,
+            labels,
+            atlas: _,
+            atlas_revision,
+        } = self;
+        *atlas_revision == other.atlas_revision
+            && *records == other.records
+            && *labels == other.labels
+    }
 }
 
 /// A complete label's contiguous records and unlifted camera depth.
@@ -175,6 +191,38 @@ pub struct NametagLabel {
 mod tests {
     use super::*;
     use glam::{EulerRot, Quat, Vec3};
+
+    /// A steady frame costs one revision comparison however many cells the atlas holds.
+    #[test]
+    fn scenes_compare_the_atlas_revision_and_not_its_cells() {
+        let scene = |cells: usize, atlas_revision| NametagScene {
+            atlas: vec![
+                NametagAtlasRect {
+                    cell: [0, 0, 1, 1],
+                    rgba8: Arc::from([0; 4]),
+                };
+                cells
+            ]
+            .into(),
+            atlas_revision,
+            ..Default::default()
+        };
+        assert_eq!(scene(1, 7), scene(2, 7));
+        assert_ne!(scene(1, 7), scene(1, 8));
+        let record = NametagScene {
+            records: vec![NametagRecord::default()],
+            ..scene(1, 7)
+        };
+        assert_ne!(record, scene(1, 7));
+        let label = NametagScene {
+            labels: vec![NametagLabel {
+                records: 0..0,
+                view_depth: 1.0,
+            }],
+            ..scene(1, 7)
+        };
+        assert_ne!(label, scene(1, 7));
+    }
 
     #[test]
     fn tag_plane_matches_the_camera_at_center_and_frustum_edges() {

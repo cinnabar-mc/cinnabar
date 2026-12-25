@@ -154,7 +154,8 @@ fn paint(physical: [u32; 2], scale: f32, named: bool) -> ([u32; 4], [u32; 4], f3
     );
     let bytes = encode_ui_catalog([2; 32], &[page], &[placement], &[sidecar], &[]).unwrap();
     let assets = Arc::new(RuntimeUiAssets::decode(&bytes).unwrap());
-    let (textures, first_page) = pages::with_ui_pages(&presentation.textures, &assets).unwrap();
+    let (textures, first_page) =
+        pages::with_ui_pages(&presentation.images.textures, &assets).unwrap();
     let catalog = catalog(scale, if named { "alternative" } else { "default" });
     let engine = FormEngine::new(
         assets,
@@ -172,10 +173,10 @@ fn paint(physical: [u32; 2], scale: f32, named: bool) -> ([u32; 4], [u32; 4], f3
         .draw(
             ScreenArt::default(),
             &mut PaintFrame {
-                layouts: &mut presentation.layouts,
+                layouts: &mut presentation.text.layouts,
                 font: &font,
                 metrics,
-                solid_page: presentation.solid_texture_page,
+                solid_page: presentation.images.solid_texture_page,
                 safe_area: SafeArea::ZERO,
                 content: physical.map(|side| side as f32),
                 translate: &|_| None,
