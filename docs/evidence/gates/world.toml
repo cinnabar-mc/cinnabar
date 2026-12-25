@@ -1,0 +1,701 @@
+# Terrain, blocks, block entities and chunk streaming. Fields and rules: docs/roadmap.md.
+
+[[gate]]
+id = "P2.5-NATIVE-BIOME"
+phase = 2
+title = "Native biome tint"
+status = "open"
+paths = ["crates/world/src/biome.rs", "crates/meshing/src/biome.rs", "crates/render/tests/it/biome_shader.rs"]
+built = "Packed biome storage and tint preparation."
+tests = "Biome shader coverage; no full-gate run recorded."
+open = ["full native qualification"]
+
+[[gate]]
+id = "P2-CHUNK-PUBLICATION"
+phase = 2
+title = "Chunk publication and streaming"
+status = "open"
+built = "Bounded request origin, FIFO grouping, transport membership, deferred-mesh promotion, contended mailbox deferral, coalesced light notifications and stalled cached-terrain recovery."
+tests = "Authored for CI in protocol, stream, transport and app: paused publication, later collection, backpressure, shutdown and service notification; settled dependencies, stale light, priority and bounded deferred-mesh work; cache deadlines for idle input, cancellation, full-column payload retention, shared-hash retries, ordering and resets; reclaim progress, full intake windows, bounded worker continuation and foreground handoff credit."
+performance = "Whole-output light and valid provenance equality reuses boundary evidence only while prior identities match; changed outputs keep their scans. Workers finalize shared geometry streams, and publication and extraction keep their allocations; pointer-identity and upload-byte regressions are authored for CI."
+open = [
+    "CI execution and full publication qualification",
+    "independent review",
+    "full camera writer phase, global request discovery, native retry policy and later client versions",
+    "saturated-producer, live join, streaming and hardware budgets",
+]
+
+[[area]]
+title = "Flowerbed stem tint"
+built = "Wildflower and pink-petal stems keep biome grass tint independently of petal colours and sprite names."
+tests = "Every registered state passes the original-art compiler and carrier roundtrip; the focused crate check passes."
+witness = "Rebuilt-carrier local BDS rendering passes against the official client."
+open = ["broader terrain parity and hardware performance"]
+
+[[area]]
+title = "Command-block terrain materials"
+built = "Facing and conditional panels, oriented side arrows and animation strips."
+tests = "Every registered variant, boundary culling and carrier roundtrips; render-fact, exact regeneration and focused compile checks pass."
+witness = "Local BDS frames and animation phases pass against the official Android reference."
+open = ["broader pack/platform parity and hardware performance", "the command-block editor"]
+
+[[area]]
+title = "Source-water retention"
+built = "Primary updates and predictions share generated per-state liquid-containment facts."
+tests = "Both ID formats, ordered layer overrides, solid-block and bucket-removal controls, and malformed cells; focused checks pass."
+witness = "Local BDS own/observed placements, fence breaking and bucket removal pass against the official Android client."
+open = [
+    "flowing/falling water, custom block capabilities, broader parity and hardware performance",
+    "two unattributed installed-creeper tests in the broader suite",
+]
+
+[[area]]
+title = "Liquid surfaces beneath opaque roofs"
+built = "Lowered water and lava tops stay visible below solid blocks, with shared side insets."
+tests = "Owning meshing regressions and the focused crate check pass."
+witness = "Matched local BDS frames reproduce the missing tops and verify the fix against the official Android client."
+open = ["broader liquid parity and hardware performance"]
+
+[[area]]
+title = "Single-cell palette edits"
+built = "Edits patch storage in canonical palette order with bounded physical slots; last-use removal and width shrink defer word packing."
+tests = "Regression tests and benchmark fixtures; unrun."
+open = [
+    "broader lazy compaction",
+    "output verification, consumer-cadence, retained-memory and measured performance evidence",
+]
+
+[[area]]
+title = "Persistent chunk blobs"
+paths = ["crates/client-runtime", "crates/protocol"]
+built = "Verified chunk blobs persist through a bounded background store."
+tests = "`client-runtime` and `protocol`: restart, corruption, miss reporting and memory pressure."
+open = ["rendered, live-join and broader parity acceptance"]
+
+[[area]]
+title = "End rods"
+tests = "Six facing states, separate shaft/base sprite mapping and an original-art GPU fixture."
+open = ["exhaustive residual-family, world-join and hardware performance gates"]
+
+[[area]]
+title = "Crops"
+built = "Farmland crops, fruit stems, pitcher crops, torchflowers and berry bushes keep stage artwork and geometry."
+tests = "Compiler: all eight growth states in both network-ID modes."
+open = [
+    "exact native-client crop comparison, sub-unit geometry and atlas-edge UV calibration",
+    "full crop presentation parity",
+]
+
+[[area]]
+title = "Trapdoors"
+tests = "Compiler: edge sprite rows, facing/top-half artwork, opened cap texture ownership and malformed selectors across registered poses with 16/32 pixel textures."
+open = ["rendered/input acceptance and broader graphics parity"]
+
+[[area]]
+title = "Levers"
+built = "The base keeps the cobblestone-wall top material independently of the handle."
+tests = "Separate base/handle geometry, eight mounts, both power states, 16/32-pixel sprite regions and neighboring controls pass with the focused crate check; the previous model fails the missing-part test."
+open = ["rendered/native interaction acceptance"]
+
+[[area]]
+title = "Far terrain"
+built = "Code complete; default Off in Video settings. Covers fades, stored light, translucent layers, the End and opted-in shader packs; the Nether has none."
+tests = "Extraction, partial solid/empty coarsening, horizon changes, per-sample fade coverage, lifetimes, admission, mesh, seam, layer and shader decoding; unrun."
+open = [
+    "output and transfer timing",
+    "owner-approved rendered comparisons of the transitions",
+    "matched on/off hardware profiles at 32+ chunks on UHD 620 and Metal",
+    "a hitch-free flight at 128 blocks per second",
+    "a retail Bedrock comparison",
+    "a live capture under an opted-in shader pack",
+]
+
+[[area]]
+title = "Inherited block overlay geometry"
+built = "Overlays resolve legacy geometry inheritance through the shared pack compiler, rejecting missing parents, cycles and excess depth."
+open = ["open gap world-beam-and-overlay-acceptance"]
+
+[[area]]
+title = "Cached beacon beam sections"
+built = "Typed color sections invalidate with blocks, NBT, dimension bounds or block assets; top-layer beacons extend to open sky."
+open = ["open gap world-beam-and-overlay-acceptance"]
+
+[[area]]
+title = "Active block-entity artwork"
+built = "The pack transaction builds the atlas on its worker; invalid overrides keep the validated startup tile."
+open = ["open gap world-beam-and-overlay-acceptance"]
+
+[[area]]
+title = "Generated block-entity routing"
+built = "Generated backing and renderer table; unsupported and provisional routes stay explicit. Chalkboards keep supplied geometry and artwork."
+open = ["remaining renderer and live acceptance", "chalkboard text and native visual acceptance"]
+
+# Whole-world acceptance
+[[gap]]
+id = "world-sustained-streaming-run"
+kind = "unverified"
+paths = ["crates/acceptance", "docs/agents/live-testing.md"]
+summary = "No sustained streamed-world run has joined, moved at speed and broken and placed blocks while remeshing, with frame and mutation latency qualified."
+closes_when = "A recorded run meets the live-testing frame, streaming and mutation budgets."
+
+[[gap]]
+id = "world-custom-dimension-transfer"
+kind = "unverified"
+paths = ["crates/client-world/src/authority/dimension_ranges.rs", "crates/protocol/src/dimension.rs"]
+summary = "Transfers between custom dimensions have no live acceptance."
+closes_when = "A live server transfer through custom dimensions renders and plays correctly."
+
+[[gap]]
+id = "world-legacy-dimension-range"
+kind = "defect"
+paths = ["crates/client-world/src/authority/dimension_ranges.rs"]
+summary = "Without an overworld definition, Overworld, Flat and Void keep Y -64..320, so vanilla's 0..256 choices behind a level flag and a base-game-version gate are missing."
+closes_when = "Both gates select vanilla's range, with regression tests."
+
+[[gap]]
+id = "world-legacy-state-upgrades"
+kind = "defect"
+paths = ["crates/protocol/src/world", "crates/world/src/block_state_identity.rs"]
+summary = "Persistent legacy-state upgrades, default-state reconciliation, unknown-property handling and decoding of legacy states without a retained block are incomplete."
+closes_when = "Each legacy and unknown state resolves as the version-matched client resolves it, with fixtures."
+
+# Biomes
+[[gap]]
+id = "world-biome-tint-qualification"
+kind = "unverified"
+gate = "P2.5-NATIVE-BIOME"
+paths = ["crates/meshing/src/biome.rs", "crates/world/src/biome.rs", "crates/render/src/biome_tint.wesl"]
+summary = "Biome palettes and grass, foliage and water tinting are not qualified against native output, including colours at negative coordinates and on initial join."
+closes_when = "Matched retail captures agree while packed storage and the shared quad contract are kept."
+
+[[gap]]
+id = "world-biome-blend-kernel"
+kind = "provisional"
+gate = "P2.5-NATIVE-BIOME"
+paths = ["crates/meshing/src/biome.rs", "crates/meshing/src/biome_lattice.rs"]
+summary = "The biome blend radius and kernel are provisional."
+closes_when = "Version-matched evidence confirms or replaces them across abrupt and diagonal boundaries, special foliage, custom biomes, missing neighbours, replacement, teleport and eviction, with GPU output and cost checked."
+
+[[gap]]
+id = "world-biome-particle-tint-fallback"
+kind = "defect"
+gate = "P2.5-NATIVE-BIOME"
+paths = ["crates/particles/src/world.rs"]
+summary = "Terrain particles use the dimension's biome until their column is published."
+closes_when = "Particles take their column's tint as native does."
+
+[[gap]]
+id = "world-biome-altitude-temperature"
+kind = "defect"
+gate = "P2.5-NATIVE-BIOME"
+paths = ["crates/assets/src/biome.rs"]
+summary = "Seasonal foliage uses the biome's base temperature; the altitude and regional temperature path is missing."
+closes_when = "Positional temperature drives seasonal foliage as in native, with tests."
+
+# Chunk publication and streaming
+[[gap]]
+id = "world-publication-frame-qualification"
+kind = "unmeasured"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/publication.rs", "crates/render-scene/src/terrain_publication.rs"]
+summary = "Initial publication, steady streaming and full-view remesh are unmeasured against the frame, join and streaming budgets, including dirty-to-visible latency, burst frames and saturated producers."
+closes_when = "Hardware captures with matched output attribute decode, light readiness, queue wait, worker time, upload, submission and present latency within budget."
+
+[[gap]]
+id = "world-mesh-worker-memory"
+kind = "unmeasured"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/workers.rs", "crates/meshing/src/output_memory.rs"]
+summary = "Meshing workers' allocation, idle memory and return-to-flight cost have no hardware measurement."
+closes_when = "Hardware captures record all three."
+
+[[gap]]
+id = "world-sub-chunk-request-limits"
+kind = "provisional"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/requests.rs", "crates/protocol/src/world/requests.rs"]
+summary = "Terrain requests carry at most 1,024 positions because common server software disconnects above that; splitting, retry timing and radius limits are unverified against retail."
+closes_when = "A version-matched capture confirms or replaces the split, retry, deadline and radius rules."
+
+[[gap]]
+id = "world-blob-reply-ordering"
+kind = "unverified"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/protocol/src/blob_cache/resolver.rs"]
+summary = "Newer SubChunk terrain replaces an older reply still waiting for blobs, where vanilla discards the second reply; how vanilla orders block updates and full columns behind missing bodies is unverified."
+closes_when = "A side-by-side retail run fixes the order of replies, block updates and full columns."
+
+[[gap]]
+id = "world-blob-miss-recovery"
+kind = "provisional"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/protocol/src/blob_cache/resolver.rs", "crates/chunk-pipeline/src/stream/retries.rs"]
+summary = "The blob-cache miss and recovery interval is our own liveness policy, and a permanently missing full-column body is not recovered."
+closes_when = "An exact-version transcript sets miss timeout, retry and duplicate handling, and sustained high-speed flight recovers on hardware."
+
+[[gap]]
+id = "world-cold-loading-completion"
+kind = "provisional"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/service.rs", "crates/client-world/src/ingestion"]
+summary = "On a cold first column the one-shot loading completion can be sent after the recovery interval while presentation and movement still wait for terrain, and a stalled reader or writer can initialize early."
+closes_when = "Retail timing for loading completion is captured and matched."
+
+[[gap]]
+id = "world-sparse-startup"
+kind = "unverified"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/cohort.rs"]
+summary = "Startup without a publisher update is verified only for an empty world."
+closes_when = "A server that starts sparsely passes server-form and gameplay acceptance."
+
+[[gap]]
+id = "world-sparse-terrain-loading-screen"
+kind = "defect"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/cohort.rs", "crates/ui-screens/src/loading_screen.rs"]
+summary = "Sparse startup terrain can leave the loading screen open."
+closes_when = "Every joined sparse server releases the loading screen, with a regression test."
+
+[[gap]]
+id = "world-low-memory-generation-recovery"
+kind = "unverified"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/lighting", "crates/render/src/chunk/recovery.rs"]
+summary = "Recovery of failed terrain generations under low memory has no native acceptance."
+closes_when = "A low-memory device recovers terrain without a restart."
+
+[[gap]]
+id = "world-moving-band-artifacts"
+kind = "unverified"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/render/src/chunk/visibility.rs", "crates/render-scene/src/visibility_diagnostics.rs"]
+summary = "Moving bands and static under camera motion are unclassified."
+closes_when = "Resident, frustum, submitted and GPU-completed identities and matched FIFO/Immediate releases explain them; culling changes only where a missing draw is proven."
+
+[[gap]]
+id = "world-mesh-neighbour-readiness"
+kind = "provisional"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/residency.rs", "crates/world/src/mesh_neighbourhood.rs"]
+summary = "Mesh readiness falls back to a full-neighbour quiet-time timeout that is not native behaviour, so slow delivery can mesh a chunk before the next ring reaches it."
+closes_when = "Eligible horizontal columns alone decide readiness, with slow-delivery and seam coverage."
+
+[[gap]]
+id = "world-publisher-retention"
+kind = "unverified"
+gate = "P2-CHUNK-PUBLICATION"
+paths = ["crates/chunk-pipeline/src/stream/residency.rs", "crates/chunk-pipeline/src/stream/cohort.rs"]
+summary = "Publisher membership and retention lack acceptance: edge columns, saved positions, partial columns and publisher moves far from the player are unmeasured."
+closes_when = "FIFO-committed announcements and epoch identity pass live acceptance, with raw-radius classification kept apart from confirmed player interest."
+
+[[gap]]
+id = "world-blob-persistence-live"
+kind = "unverified"
+paths = ["crates/client-runtime/src/blob_cache.rs", "crates/client-runtime/src/blob_cache/disk"]
+summary = "Persistent chunk blobs lack rendered live-join acceptance, and their trim and flush timing is unmeasured against native."
+closes_when = "A live restart and rejoin renders from the store, and native trimming and flushing are captured."
+
+[[gap]]
+id = "world-palette-edit-compaction"
+kind = "unmeasured"
+paths = ["crates/world/src/palette"]
+summary = "Single-cell palette edits lack broader lazy compaction and any output, cadence, retained-memory or timing evidence."
+closes_when = "The benchmark fixtures run with output verified and memory recorded."
+
+# Far terrain
+[[gap]]
+id = "world-far-terrain-captures"
+kind = "unverified"
+paths = ["crates/far-terrain", "docs/reference/shader-pack-far-terrain.md"]
+summary = "Far terrain has no owner-approved captures of its transitions, both layers or End islands, no retail comparison in the Overworld or End, and no live capture under an opted-in shader pack."
+closes_when = "Those captures are approved, and a pack that has not opted in shows no frame-cost change."
+
+[[gap]]
+id = "world-far-terrain-hardware"
+kind = "unmeasured"
+paths = ["crates/far-terrain/src/budget.rs", "crates/far-terrain/benches"]
+summary = "Far terrain has no on/off profiles at 32+ chunks; tier ceilings come from tile counts, not captures."
+closes_when = "UHD 620 and Metal profiles record quads, frame cost and tier budgets, and a 128 blocks-per-second flight is hitch-free."
+
+[[gap]]
+id = "world-far-terrain-limits"
+kind = "defect"
+paths = ["crates/far-terrain/src/extract.rs", "crates/far-terrain/src/disk.rs"]
+summary = "Far terrain omits the Nether, custom dimensions, caves buried over 32 blocks and Java dh_* programs; old caches draw ice and glass solid; far water hides more of its bed than near water; seasonal snow waits for a reload; light is an estimate until a lit column is summarised again."
+closes_when = "Each limit is removed or accepted by the owner."
+
+# Block states and models
+[[gap]]
+id = "world-residual-family-inventory"
+kind = "defect"
+paths = ["crates/pack-compiler/src/compiler/visuals/fallback.rs", "tools/registrygen"]
+summary = "Pinned block states without an exact rule fall back to provisional geometry and materials."
+closes_when = "Every non-air state has an accepted visual with zero diagnostic or fallback counters and current resource cost."
+
+[[gap]]
+id = "world-gallery-pages"
+kind = "unverified"
+paths = ["tools/registrygen", "docs/phase-2-family-inventory.md"]
+summary = "The exact-state GPU gallery is not complete for the pinned inventory."
+closes_when = "Every page, derived from the current inventory without support fixtures, has exact palette readback and a matched native view."
+
+[[gap]]
+id = "world-static-model-qualification"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals", "crates/render/src/liquid.wesl"]
+summary = "Static and non-cube models, blended blocks and flipbooks are not qualified against native presentation and animation."
+closes_when = "Matched native views pass, and unsupported states are named before new work starts."
+
+[[gap]]
+id = "world-fixed-gallery-poses"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/shelf.rs", "crates/pack-compiler/src/compiler/visuals/bookshelf.rs", "crates/pack-compiler/src/compiler/visuals/resin_clump.rs", "crates/pack-compiler/src/compiler/visuals/selector_alias.rs"]
+summary = "Chiseled bookshelves, resin clumps, selector-alias cubes (axes, TNT, deprecated states), cactus, cake and farmland lack matched native views in representative states and angles."
+closes_when = "Matched views of the fixed-state captures pass, including two-frame packed-model presentation."
+
+[[gap]]
+id = "world-opaque-texture-slice"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/facing_cube.rs"]
+summary = "The opaque texture slice lacks matched native views, including furnaces, blast furnaces and smokers, and runtime replacement-pack acceptance."
+closes_when = "Native views and a runtime replacement pack pass, with full-view remesh, memory and steady-CPU measurements."
+
+[[gap]]
+id = "world-cutout-leaves"
+kind = "unverified"
+paths = ["crates/meshing/src/chunk/leaves.rs", "crates/pack-compiler/src/compiler/visuals/surfaces.rs"]
+summary = "Cutout cubes and leaves lack matched-background and replacement-pack acceptance."
+closes_when = "Both pass with occlusion, cave connectivity, packed quads and coverage-preserving mips kept."
+
+[[gap]]
+id = "world-slab-stair-poses"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/slabs.rs", "crates/pack-compiler/src/compiler/visuals/stairs.rs"]
+summary = "Fixed slab and stair gallery poses lack matched native views and a clean mutation-to-visible run."
+closes_when = "Every pose matches and the run meets its budget."
+
+[[gap]]
+id = "world-directional-cubes"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/facing_cube.rs", "crates/pack-compiler/src/compiler/visuals/dispatcher.rs"]
+summary = "Face mapping of furnaces, looms, stonecutters, pumpkins, observers, crafters, dispensers, droppers, pistons, jigsaws and vaults has no native-server captures."
+closes_when = "Captures of every facing match retail."
+
+[[gap]]
+id = "world-compact-templates"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/panes.rs", "crates/pack-compiler/src/compiler/visuals/fences.rs", "crates/pack-compiler/src/compiler/visuals/gates.rs", "crates/meshing/src/connectivity.rs"]
+summary = "Compact templates for slabs, stairs, attached faces, doors, trapdoors, panes, fences, gates, chests and signs are not qualified; culling and connectivity stay conservative."
+closes_when = "Exact face coverage is verified separately and culling matches it."
+
+[[gap]]
+id = "world-fence-wall-presentation"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/fences.rs", "crates/pack-compiler/src/compiler/visuals/walls.rs", "crates/pack-compiler/src/compiler/visuals/gates.rs"]
+summary = "Acacia inventory-fence sampling, world wall material, lighting and gallery, and native wall and gate inventory parity are unverified."
+closes_when = "Matched world and inventory frames pass."
+
+[[gap]]
+id = "world-bamboo-fences"
+kind = "defect"
+paths = ["crates/pack-compiler/src/compiler/visuals/bamboo.rs", "crates/pack-compiler/src/compiler/visuals/fences.rs"]
+summary = "World bamboo fence rails omit the outer end faces; the quarter-turn of turned rail and slat tops, compositing bytes and replacement packs are unverified."
+closes_when = "The end faces draw and matched native frames pass."
+
+[[gap]]
+id = "world-thin-panes"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/panes.rs"]
+summary = "Glass-pane rails stay unculled and one-sided, and native's blend-layer backface state is unread."
+closes_when = "The native state is read and a side-by-side render matches."
+
+[[gap]]
+id = "world-paired-doors"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/doors.rs", "crates/gameplay/src/placement_doors.rs"]
+summary = "Paired doors lack presentation and interaction acceptance: state resolution, cross-subchunk neighbours, missing pairs, highlights, cracks, directional artwork and hand-use prediction."
+closes_when = "Native-server toggles, picks and replacement artwork match."
+
+[[gap]]
+id = "world-trapdoor-barrel"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/trapdoor.rs", "crates/pack-compiler/src/compiler/visuals/barrel.rs"]
+summary = "Barrels and trapdoors lack visual acceptance of facing and open states, grain, carried items, edge UVs and texture resolutions."
+closes_when = "Matched frames pass with replacement materials."
+
+[[gap]]
+id = "world-crop-presentation"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/cross.rs", "crates/pack-compiler/src/compiler/visuals/pitcher_crop.rs", "crates/pack-compiler/src/compiler/visuals/stem.rs"]
+summary = "Crops lack a native comparison, sub-unit sprite geometry, atlas-edge UV calibration and torchflower positional variation."
+closes_when = "A version-matched gallery passes for every growth state."
+
+[[gap]]
+id = "world-nether-wart"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/cross.rs", "crates/pack-compiler/src/compiler/tests/crops.rs"]
+summary = "Nether-wart geometry and stage selection are unverified."
+closes_when = "A matched native gallery passes, separately from other crops."
+
+[[gap]]
+id = "world-terrain-array-variants"
+kind = "defect"
+paths = ["crates/pack-compiler/src/compiler/visuals", "crates/pack-compiler/input/src/pack/block.rs"]
+summary = "Copper bulbs, cocoa, eggs, nether wart and other block classes with open terrain arrays still draw entry zero."
+closes_when = "Each class's variant source is verified and selected."
+
+[[gap]]
+id = "world-crossed-emissive-layer"
+kind = "defect"
+paths = ["crates/pack-compiler/src/compiler/visuals/crystals.rs", "crates/assets/src/runtime.rs"]
+summary = "The full-brightness second crossed layer of open eyeblossoms and firefly bushes is not drawn, because model quads carry no fixed light; eyeblossoms and pitcher plants have no native render."
+closes_when = "The second layer draws and a side-by-side render matches."
+
+[[gap]]
+id = "world-vine-multiface"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/vine.rs", "crates/pack-compiler/src/compiler/visuals/multiface.rs"]
+summary = "Vines lack attachment-mask, neighbour, connectivity and UV acceptance, and glow lichen and sculk vein are not adjudicated."
+closes_when = "Each family passes its own native comparison."
+
+[[gap]]
+id = "world-leaf-litter"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/leaf_litter.rs"]
+summary = "Leaf litter has no matched native visual or replacement-pack qualification."
+closes_when = "Both pass."
+
+[[gap]]
+id = "world-coral-tripwire"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/coral.rs", "crates/pack-compiler/src/compiler/visuals/tripwire_hook.rs"]
+summary = "Coral fans and tripwire hooks lack native placement and rendered acceptance."
+closes_when = "Floor, wall, facing, attachment and signal states match, with replacement artwork."
+
+[[gap]]
+id = "world-shelf-tables"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/shelf.rs"]
+summary = "Shelves follow the 26.30 tables; the 1.26.60 client's are unread, and poses, powered states, pack pixels and live replacement packs lack a native gallery."
+closes_when = "The current tables are read and the gallery passes."
+
+[[gap]]
+id = "world-scaffolding-foot-ring"
+kind = "provisional"
+paths = ["crates/pack-compiler/src/compiler/visuals/scaffolding.rs"]
+summary = "The scaffolding foot ring uses the fire top-support fallback or scaffolding below, and its culling has no native comparison."
+closes_when = "The native block property drives the ring and culling matches."
+
+[[gap]]
+id = "world-chorus-connections"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/chorus.rs"]
+summary = "Chorus arms follow neighbours as in 26.30; whether the 1.26.60 client reads the connection states instead is unverified."
+closes_when = "The current rule is read and matched."
+
+[[gap]]
+id = "world-sculk-tendrils"
+kind = "defect"
+paths = ["crates/pack-compiler/src/compiler/visuals/sculk.rs"]
+summary = "Sculk tendrils ignore the dimmer inactive and cooldown colour, and calibrated sensors keep a provisional shape without tendrils, crystal or facing-mapped faces."
+closes_when = "Both draw as native in every phase."
+
+[[gap]]
+id = "world-locked-repeater"
+kind = "defect"
+paths = ["crates/pack-compiler/src/compiler/visuals/diode.rs"]
+summary = "A locked repeater keeps its delay torch instead of drawing the lock bar."
+closes_when = "A neighbour check draws the bar."
+
+[[gap]]
+id = "world-hopper-geometry"
+kind = "provisional"
+paths = ["crates/pack-compiler/src/compiler/visuals/hopper.rs"]
+summary = "Hopper geometry is a provisional fallback."
+closes_when = "Matched dimensions, lighting and replacement packs pass."
+
+[[gap]]
+id = "world-end-rods"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/end_rod.rs"]
+summary = "End-rod outlines in the final frame and third-person held items are unqualified."
+closes_when = "Matched frames pass."
+
+[[gap]]
+id = "world-beacon-model"
+kind = "provisional"
+paths = ["crates/pack-compiler/src/compiler/visuals/beacon.rs"]
+summary = "Beacon base, core and shell are provisional, the base's 0.1-pixel offset rounds to the model grid, and world, replacement-pack and carried-item captures are missing."
+closes_when = "Finer coordinates are stored and matched captures pass."
+
+[[gap]]
+id = "world-straw-beds"
+kind = "unverified"
+paths = ["crates/render-model/src/block_entity/bed.rs"]
+summary = "Straw beds lack native-gallery, replacement-pack, sleeping and breaking-crack acceptance."
+closes_when = "Each passes against retail."
+
+[[gap]]
+id = "world-candle-presentation"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/candle.rs", "crates/pack-compiler/src/compiler/visuals/candle_cake.rs"]
+summary = "Candles and candle cakes lack native-world acceptance of their models, smoke and flame placement."
+closes_when = "A matched native view passes."
+
+[[gap]]
+id = "world-invisible-blocks"
+kind = "unverified"
+paths = ["app/src/presentation", "crates/particles/src/world.rs"]
+summary = "Barriers, light blocks and structure voids are unverified: the main-hand held check, level-renderer options and services that gate them, the near-chunk limit, sprite size and alpha cutoff."
+closes_when = "A native frame comparison passes and each gate is identified."
+
+[[gap]]
+id = "world-detail-quad-shading"
+kind = "defect"
+paths = ["crates/meshing/src/lighting.rs", "crates/meshing/src/chunk/models.rs"]
+summary = "Inset cuboid faces pick the nearest ambient-occlusion corner instead of interpolating across the face, so detail quads such as bamboo leaves, lantern handles, wicks, sea pickle caps and brewing-stand panels can inherit light that differs from native."
+closes_when = "Inset faces interpolate as native and inherited quads match."
+
+[[gap]]
+id = "world-top-light-admission"
+kind = "defect"
+paths = ["crates/meshing/src/lighting.rs"]
+summary = "Top-face light keeps the old admission; native averages four samples admitted by a per-block property that lighting inputs do not carry."
+closes_when = "The property is carried and top light matches."
+
+[[gap]]
+id = "world-liquid-surfaces"
+kind = "unverified"
+paths = ["crates/meshing/src/liquid.rs", "crates/render/src/liquid.wesl"]
+summary = "Flowing and falling water and lava are unverified: surface weighting, UV flow and scroll, custom blocks that hold liquid, and flipbooks."
+closes_when = "A state gallery across seams, falls and waterlogging matches frame by frame."
+
+[[gap]]
+id = "world-fire-admission"
+kind = "provisional"
+paths = ["crates/pack-compiler/src/compiler/visuals/fire_admission.rs", "docs/reference/block-fire.md"]
+summary = "Fire's cube top-support fallback and flammability admission are provisional; 1/256 coordinate rounding and the final material are unmatched, and world fire's crackle and soul-fire smoke are missing."
+closes_when = "Admission is complete and a target-version live comparison passes."
+
+[[gap]]
+id = "world-plane-insets"
+kind = "provisional"
+paths = ["crates/pack-compiler/src/compiler/visuals/ladders.rs", "crates/pack-compiler/src/compiler/visuals/rails.rs"]
+summary = "The ladder wall inset and rail plane height are unmeasured."
+closes_when = "Native values replace them."
+
+[[gap]]
+id = "world-ice-block-states"
+kind = "defect"
+paths = ["crates/pack-compiler/src/compiler/visuals/crystals.rs", "crates/asset-compiler/src/block_shapes"]
+summary = "Disc presses and icicles stay reserved because their 26.70 geometry is unverified, and ice crystals borrow the amethyst-cluster shape."
+closes_when = "Their collision, selection, rendering and interaction match 26.70 retail."
+
+[[gap]]
+id = "world-brittle-ice-movement"
+kind = "unverified"
+paths = ["crates/sim/src/simulator/environment.rs"]
+summary = "Brittle ice has no movement parity check."
+closes_when = "A matched movement recording passes."
+
+[[gap]]
+id = "world-fire-wire-connections"
+kind = "defect"
+paths = ["crates/asset-compiler/src/block_shapes", "crates/pack-compiler/src/compiler/visuals/redstone_wire.rs"]
+summary = "Fire and wire connection states have empty collision and no selection or connection-rendering acceptance."
+closes_when = "Collision, selection and connections match retail."
+
+[[gap]]
+id = "world-reserved-state-art"
+kind = "defect"
+paths = ["crates/pack-compiler/input/src/pack/block.rs"]
+summary = "Reserved states, including education blocks such as underwater TNT, draw full missing_tile cubes even in packs that describe them."
+closes_when = "Packs that describe a reserved state draw its art."
+
+# Pistons and moving blocks
+[[gap]]
+id = "world-piston-corrections"
+kind = "unverified"
+paths = ["crates/sim/src/simulator/piston.rs", "crates/render-model/src/block_entity/piston.rs"]
+summary = "Unverified for pistons: whether vanilla draws BDS's correction of a lifted player, the tick order of arm updates against the player's move, pushes while immobile or riding, chunk-resend lifetime and camera collision with arms."
+closes_when = "A matched recording settles each."
+
+[[gap]]
+id = "world-moving-block-collision"
+kind = "provisional"
+paths = ["crates/sim/src/world/moving_block.rs"]
+summary = "Moved-block collision, carrying, pushing and slime bounce have no matched recording, and a carried block collides as one box around its shapes."
+closes_when = "A recording matches and native boxes replace the bound."
+
+[[gap]]
+id = "world-moving-block-gaps"
+kind = "defect"
+paths = ["crates/sim/src/world/moving_block.rs", "crates/render-model/src/block_entity/piston.rs"]
+summary = "Missing: the teleport that starts a push of more than half a block plus half the player's height, camera collision with moved blocks, and MovingBlock rendering."
+closes_when = "All three match native."
+
+[[gap]]
+id = "world-piston-face-uvs"
+kind = "defect"
+paths = ["crates/render-model/src/block_entity/piston.rs"]
+summary = "The piston body's up and down faces keep a separate UV table, unreconciled with the shared flips for cropped spans."
+closes_when = "One table draws every span."
+
+# Placement acceptance in the world
+[[gap]]
+id = "world-chest-break-particles"
+kind = "unverified"
+paths = ["crates/render-model/src/block_entity/chest.rs", "app/src/particles"]
+summary = "Chest particles, custom destruction overrides and in-world mining particles lack matched captures."
+closes_when = "Matched captures pass."
+
+# Block entities
+[[gap]]
+id = "world-block-entity-routes"
+kind = "defect"
+paths = ["crates/render-model/src/block_entity/mod.rs"]
+summary = "Not every registered block entity has an accepted renderer route, NBT variant and final witness."
+closes_when = "Every route closes with a gallery, chunk NBT, live updates, required variants and explicit GPU or no-draw evidence."
+
+[[gap]]
+id = "world-block-entity-carrier"
+kind = "provisional"
+paths = ["crates/render-model/src/block_entity/mod.rs", "crates/render/src/block_entity"]
+summary = "The block-entity carrier and render pass are provisional across families, updates, animation and item contents."
+closes_when = "Banner and spawner visuals and frame costs, standing on an opening shulker lid and actor displacement timing match retail."
+
+[[gap]]
+id = "world-block-entity-dimensions"
+kind = "provisional"
+paths = ["crates/render-model/src/block_entity/chest.rs", "crates/render-model/src/block_entity/conduit.rs", "crates/render-model/src/block_entity/beam.rs", "crates/assets/src/block_entity_geometry/heads.rs"]
+summary = "Chest hinge and latch, lid speed, conduit frames and eye, beacon-beam radii and scroll, skull scale and the dragon jaw use unmeasured values."
+closes_when = "Native measurements replace them."
+
+[[gap]]
+id = "world-sign-geometry"
+kind = "provisional"
+paths = ["crates/render-model/src/block_entity/sign.rs", "app/src/block_entities/sign_text.rs"]
+summary = "Standing and hanging sign boards, posts, supports, UVs and text placement are provisional."
+closes_when = "Exact geometry is established and a static-sign gallery passes."
+
+[[gap]]
+id = "world-chalkboards"
+kind = "defect"
+paths = ["crates/render-model/src/block_entity/chalkboard.rs"]
+summary = "Chalkboards lack per-face UV overrides, default-pack coverage, text, editing, placement and interaction, native galleries and Windows resource checks."
+closes_when = "Each works and matches the native gallery."
+
+[[gap]]
+id = "world-bells"
+kind = "unverified"
+paths = ["crates/render-model/src/block_entity/bell.rs"]
+summary = "A bell's appearance, frame render layer and the server update that starts a ring are unverified."
+closes_when = "A native comparison settles each."
+
+[[gap]]
+id = "world-beam-and-overlay-acceptance"
+kind = "unverified"
+paths = ["crates/render-model/src/block_entity/beam.rs", "crates/block-overlay/src/compiler/geometry_inputs.rs", "app/src/block_entities.rs"]
+summary = "Cached beacon beams, active block-entity artwork and inherited overlay geometry lack native and full-frame acceptance."
+closes_when = "Matched frames pass and frame cost is recorded."

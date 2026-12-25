@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeSet,
+    fs,
     path::{Component, Path},
 };
 
@@ -26,14 +27,16 @@ const REQUIRED_COMPLETION_IDS: &[&str] = &[
     "P5.8-SETTINGS",
 ];
 
-/// Acceptance evidence for every completion ID, and for work that advances none.
-#[derive(Debug, Deserialize)]
+/// One domain's acceptance evidence and live gaps, or every domain's once aggregated.
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Ledger {
-    #[serde(rename = "gate")]
+    #[serde(default, rename = "gate")]
     gates: Vec<Gate>,
     #[serde(default, rename = "area")]
     areas: Vec<Area>,
+    #[serde(default, rename = "gap")]
+    gaps: Vec<Gap>,
 }
 
 /// One phase requirement. An absent evidence field means none is recorded.
@@ -71,6 +74,35 @@ struct Area {
     open: Vec<String>,
 }
 
+/// Missing behavior or evidence, deleted by the change that closes it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Gap {
+    /// `<domain>-<slug>`, unique across every domain.
+    id: String,
+    #[serde(rename = "kind")]
+    _kind: GapKind,
+    /// The completion ID this gap keeps open.
+    gate: Option<String>,
+    paths: Vec<String>,
+    summary: String,
+    closes_when: String,
+}
+
+/// Validated by deserialization alone.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum GapKind {
+    /// Behavior known to be missing or wrong.
+    Defect,
+    /// An approximation or bound of our own.
+    Provisional,
+    /// Implemented without a matching retail comparison or acceptance run.
+    Unverified,
+    /// A budget without a hardware capture.
+    Unmeasured,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Status {
@@ -80,7 +112,8 @@ enum Status {
     Complete,
 }
 
-/// Requires every completion ID exactly once in its roadmap phase and once in a valid ledger.
+/// Requires every completion ID exactly once in its roadmap phase and once across valid domain
+/// ledgers, each linked from the roadmap.
 pub(super) fn check_completion_plan(
     root: &Path,
     policy: &Policy,
@@ -90,22 +123,77 @@ pub(super) fn check_completion_plan(
         return Ok(());
     };
     let roadmap = read(&root.join(&plan.roadmap))?;
-    let ledger = read(&root.join(&plan.ledger))?;
     diagnostics.extend(
         roadmap_failures(&roadmap)
             .into_iter()
             .map(|failure| format!("{}: {failure}", plan.roadmap)),
     );
-    let failures = match toml::from_str::<Ledger>(&ledger) {
-        Ok(ledger) => ledger_failures(root, &ledger),
-        Err(error) => vec![error.to_string()],
-    };
+    let mut ledger = Ledger::default();
+    for domain in domains(&root.join(&plan.ledger))? {
+        let path = format!("{}/{domain}.toml", plan.ledger);
+        if !links_to(&roadmap, &plan.roadmap, &path) {
+            diagnostics.push(format!("{}: does not link `{path}`", plan.roadmap));
+        }
+        match toml::from_str::<Ledger>(&read(&root.join(&path))?) {
+            Ok(found) => {
+                diagnostics.extend(
+                    misnamed_gaps(&domain, &found.gaps).map(|failure| format!("{path}: {failure}")),
+                );
+                ledger.gates.extend(found.gates);
+                ledger.areas.extend(found.areas);
+                ledger.gaps.extend(found.gaps);
+            }
+            Err(error) => {
+                diagnostics.push(format!("{path}: {}", error.to_string().trim_end()));
+            }
+        }
+    }
     diagnostics.extend(
-        failures
+        ledger_failures(root, &ledger)
             .into_iter()
-            .map(|failure| format!("{}: {}", plan.ledger, failure.trim_end())),
+            .map(|failure| format!("{}: {failure}", plan.ledger)),
     );
     Ok(())
+}
+
+/// The sorted names of the `<domain>.toml` files in `directory`.
+fn domains(directory: &Path) -> Result<Vec<String>, ArchitectureError> {
+    let failed = |source| ArchitectureError::Read {
+        path: directory.to_path_buf(),
+        source,
+    };
+    let mut domains = Vec::new();
+    for entry in fs::read_dir(directory).map_err(failed)? {
+        let name = entry.map_err(failed)?.file_name();
+        if let Some(domain) = name.to_string_lossy().strip_suffix(".toml") {
+            domains.push(domain.to_owned());
+        }
+    }
+    domains.sort();
+    Ok(domains)
+}
+
+/// Whether the roadmap has an inline Markdown link to `path`, relative to its own directory.
+fn links_to(roadmap: &str, roadmap_path: &str, path: &str) -> bool {
+    let directory = roadmap_path
+        .rsplit_once('/')
+        .map_or("", |(directory, _)| directory);
+    let relative = path
+        .strip_prefix(directory)
+        .map_or(path, |path| path.trim_start_matches('/'));
+    roadmap.contains(&format!("]({relative})"))
+}
+
+/// Gap IDs that do not name the domain file holding them.
+fn misnamed_gaps<'a>(domain: &'a str, gaps: &'a [Gap]) -> impl Iterator<Item = String> + 'a {
+    gaps.iter()
+        .filter(move |gap| {
+            gap.id
+                .strip_prefix(domain)
+                .and_then(|rest| rest.strip_prefix('-'))
+                .is_none_or(str::is_empty)
+        })
+        .map(move |gap| format!("gap `{}` must be named `{domain}-<slug>`", gap.id))
 }
 
 fn roadmap_failures(roadmap: &str) -> Vec<String> {
@@ -145,8 +233,9 @@ fn ledger_failures(root: &Path, ledger: &Ledger) -> Vec<String> {
         }
     }
     for gate in &ledger.gates {
-        check_gate(root, gate, &mut failures);
+        check_gate(root, gate, &ledger.gaps, &mut failures);
     }
+    check_gaps(root, &ledger.gaps, &mut failures);
     let mut titles = BTreeSet::new();
     let nested = ledger.gates.iter().flat_map(|gate| &gate.areas);
     for area in nested.chain(&ledger.areas) {
@@ -169,8 +258,29 @@ fn ledger_failures(root: &Path, ledger: &Ledger) -> Vec<String> {
     failures
 }
 
-/// Checks a gate's phase, and that its status agrees with its evidence and open items.
-fn check_gate(root: &Path, gate: &Gate, failures: &mut Vec<String>) {
+/// Checks each gap's identity, gate, paths and text.
+fn check_gaps(root: &Path, gaps: &[Gap], failures: &mut Vec<String>) {
+    let mut ids = BTreeSet::new();
+    for gap in gaps {
+        let entry = format!("gap `{}`", gap.id);
+        if !ids.insert(&gap.id) {
+            failures.push(format!("{entry} is listed more than once"));
+        }
+        if let Some(gate) = &gap.gate
+            && !REQUIRED_COMPLETION_IDS.contains(&gate.as_str())
+        {
+            failures.push(format!("{entry}: unknown completion ID {gate}"));
+        }
+        if gap.paths.is_empty() {
+            failures.push(format!("{entry}: needs a path"));
+        }
+        let texts = [&gap.summary, &gap.closes_when].into_iter();
+        check_entry(root, &entry, &gap.paths, texts, failures);
+    }
+}
+
+/// Checks a gate's phase, and that its status agrees with its evidence, open items and gaps.
+fn check_gate(root: &Path, gate: &Gate, gaps: &[Gap], failures: &mut Vec<String>) {
     let id = gate.id.as_str();
     if !REQUIRED_COMPLETION_IDS.contains(&id) {
         failures.push(format!("{id}: unknown completion ID"));
@@ -182,15 +292,25 @@ fn check_gate(root: &Path, gate: &Gate, failures: &mut Vec<String>) {
         ));
     }
     let evidence = [&gate.tests, &gate.review, &gate.witness, &gate.performance];
+    let gaps = gaps
+        .iter()
+        .filter(|gap| gap.gate.as_deref() == Some(id))
+        .map(|gap| gap.id.as_str())
+        .collect::<Vec<_>>();
     let has_open = !gate.open.is_empty() || gate.areas.iter().any(|area| !area.open.is_empty());
     match gate.status {
+        Status::Complete if !gaps.is_empty() => {
+            failures.push(format!("{id}: complete, but still has {}", gaps.join(", ")));
+        }
         Status::Complete if has_open || evidence.iter().any(|field| field.is_none()) => {
             failures.push(format!(
                 "{id}: complete needs tests, review, witness and performance, and no open item"
             ));
         }
-        Status::Open | Status::Partial if !has_open => {
-            failures.push(format!("{id}: an unfinished gate needs an open item"));
+        Status::Open | Status::Partial if !has_open && gaps.is_empty() => {
+            failures.push(format!(
+                "{id}: an unfinished gate needs an open item or gap"
+            ));
         }
         Status::Open | Status::Partial | Status::Complete => {}
     }
@@ -300,10 +420,12 @@ mod tests {
 
     use super::*;
 
-    /// Runs the check on a valid roadmap and ledger after `edit` changes them.
+    /// Runs the check on a valid roadmap and `gates/world.toml` after `edit` changes them, with a
+    /// valid gate-free `gates/ui.toml` beside it.
     fn diagnostics(edit: impl Fn(&mut String, &mut String)) -> Vec<String> {
         let root = tempfile::tempdir().unwrap();
-        let (mut roadmap, mut ledger) = (String::new(), String::new());
+        let mut roadmap = "[World](gates/world.toml)\n[UI](gates/ui.toml)\n".to_owned();
+        let mut ledger = String::new();
         for phase in 2..=5 {
             roadmap.push_str(&format!("## Phase {phase}\n"));
             for id in REQUIRED_COMPLETION_IDS {
@@ -313,12 +435,19 @@ mod tests {
                 }
             }
         }
+        ledger.push_str(&gap("world-gap", "gate = \"P3-MOVEMENT\"\n"));
         edit(&mut roadmap, &mut ledger);
-        fs::write(root.path().join("plan.md"), roadmap).unwrap();
-        fs::write(root.path().join("gates.toml"), ledger).unwrap();
-        fs::write(root.path().join("evidence.md"), "").unwrap();
+        fs::create_dir_all(root.path().join("docs/gates")).unwrap();
+        for (path, text) in [
+            ("docs/roadmap.md", roadmap),
+            ("docs/gates/world.toml", ledger),
+            ("docs/gates/ui.toml", gap("ui-gap", "")),
+            ("evidence.md", String::new()),
+        ] {
+            fs::write(root.path().join(path), text).unwrap();
+        }
         let policy = toml::from_str::<Policy>(
-            "production_rust_max = 1\nmodule_root_max = 1\npowershell_max = 1\ntest_max = 1\n[completion_plan]\nroadmap = 'plan.md'\nledger = 'gates.toml'",
+            "production_rust_max = 1\nmodule_root_max = 1\npowershell_max = 1\ntest_max = 1\n[completion_plan]\nroadmap = 'docs/roadmap.md'\nledger = 'docs/gates'",
         )
         .unwrap();
         let mut diagnostics = Vec::new();
@@ -334,6 +463,13 @@ mod tests {
         )
     }
 
+    /// A valid gap; `gate` is empty or its `gate` line.
+    fn gap(id: &str, gate: &str) -> String {
+        format!(
+            "[[gap]]\nid = \"{id}\"\nkind = \"defect\"\n{gate}paths = [\"evidence.md\"]\nsummary = \"Wrong.\"\ncloses_when = \"Right.\"\n"
+        )
+    }
+
     /// Requires `edit` of the ledger to report `problem` against the ledger.
     fn assert_ledger_problem(problem: &str, edit: impl Fn(&mut String)) {
         let found = diagnostics(|_, ledger| {
@@ -344,7 +480,7 @@ mod tests {
         assert!(
             found
                 .iter()
-                .any(|line| line.starts_with("gates.toml: ") && line.contains(problem)),
+                .any(|line| line.starts_with("docs/gates") && line.contains(problem)),
             "{problem}: {found:?}"
         );
     }
@@ -389,7 +525,7 @@ mod tests {
             ("evidence.md", "absent.md", "path `absent.md` is not in"),
             ("evidence.md", ".", "path `.` is not in"),
             ("evidence.md", "/", "path `/` is not in"),
-            ("[\"live run\"]", "[]", "needs an open item"),
+            ("[\"live run\"]", "[]", "needs an open item or gap"),
             ("live run", "", "has blank text"),
             // Keeping both sides of a conflicting edit must not pass.
             ("phase = 2", "phase = 2\nphase = 2", "duplicate key"),
@@ -422,6 +558,70 @@ mod tests {
             close(ledger);
             *ledger = ledger.replacen("area\"\n", "area\"\nopen = [\"live run\"]\n", 1);
         });
+        assert_ledger_problem(
+            "P2.5-NATIVE-BIOME: complete, but still has world-gap",
+            |ledger| {
+                close(ledger);
+                *ledger = ledger.replace("gate = \"P3-MOVEMENT\"", "gate = \"P2.5-NATIVE-BIOME\"");
+            },
+        );
+    }
+
+    /// Each edit breaks one line of `world-gap`.
+    #[test]
+    fn each_broken_gap_field_is_reported() {
+        let valid = gap("world-gap", "gate = \"P3-MOVEMENT\"\n");
+        for (from, to, problem) in [
+            (
+                "world-gap",
+                "ui-gap",
+                "gap `ui-gap` must be named `world-<slug>`",
+            ),
+            (
+                "world-gap",
+                "ui-gap",
+                "gap `ui-gap` is listed more than once",
+            ),
+            ("world-gap", "world-", "gap `world-` must be named"),
+            ("\"defect\"", "\"bug\"", "unknown variant `bug`"),
+            ("kind = \"defect\"\n", "", "missing field `kind`"),
+            ("P3-MOVEMENT", "P3-OLD", "unknown completion ID P3-OLD"),
+            ("[\"evidence.md\"]", "[]", "gap `world-gap`: needs a path"),
+            ("evidence.md", "absent.md", "path `absent.md` is not in"),
+            ("Wrong.", " ", "gap `world-gap`: has blank text"),
+            ("Right.", "", "gap `world-gap`: has blank text"),
+            (
+                "closes_when = \"Right.\"\n",
+                "",
+                "missing field `closes_when`",
+            ),
+            ("kind =", "note = \"n\"\nkind =", "unknown field `note`"),
+        ] {
+            assert_ledger_problem(problem, |ledger| {
+                *ledger = ledger.replace(&valid, &valid.replacen(from, to, 1));
+            });
+        }
+    }
+
+    #[test]
+    fn a_gap_alone_keeps_an_unfinished_gate_open() {
+        assert_eq!(
+            diagnostics(|_, ledger| {
+                let gate = gate("P3-MOVEMENT");
+                *ledger = ledger.replace(&gate, &gate.replace("[\"live run\"]", "[]"));
+            }),
+            [""; 0]
+        );
+    }
+
+    #[test]
+    fn a_domain_ledger_the_roadmap_does_not_link_is_reported() {
+        assert_eq!(
+            diagnostics(|roadmap, _| {
+                *roadmap = roadmap.replace("[UI](gates/ui.toml)", "`gates/ui.toml`");
+            }),
+            ["docs/roadmap.md: does not link `docs/gates/ui.toml`"]
+        );
     }
 
     #[test]
@@ -431,8 +631,8 @@ mod tests {
                 *roadmap = roadmap.replace("`P3-MOVEMENT`", "`P3-MOVEMENT-OLD`");
             }),
             [
-                "plan.md: P3-MOVEMENT: exact roadmap tags=0, phase 3 tags=0",
-                "plan.md: P3-MOVEMENT-OLD: unknown completion ID",
+                "docs/roadmap.md: P3-MOVEMENT: exact roadmap tags=0, phase 3 tags=0",
+                "docs/roadmap.md: P3-MOVEMENT-OLD: unknown completion ID",
             ]
         );
     }
@@ -447,7 +647,7 @@ mod tests {
                     1,
                 );
             }),
-            ["plan.md: P3-MOVEMENT: exact roadmap tags=1, phase 3 tags=0"]
+            ["docs/roadmap.md: P3-MOVEMENT: exact roadmap tags=1, phase 3 tags=0"]
         );
     }
 }

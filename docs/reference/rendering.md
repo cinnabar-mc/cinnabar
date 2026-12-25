@@ -52,4 +52,5 @@ minimum. Single-sample depth is created only for a post effect that requests it.
 
 The Mac capture validates Cinnabar's Metal path, not a native macOS retail Bedrock release.
 No matching vanilla comparison or console/mobile hardware capture is implied by those results.
-See `plan.md` for remaining platform, image and performance gates.
+See [the rendering ledger](../evidence/gates/rendering.toml) for remaining platform, image and
+performance gates.

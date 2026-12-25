@@ -237,4 +237,4 @@ bindings. Also missing are Back during gameplay, clipboard, opening links, Micro
 sign-in while the app is in the background, touch scrolling in forms and menus outside Settings,
 and the native touch layouts, remapping and control customization. Device performance, audio
 and suspend/resume are untested. See
-`plan.md`.
+the [platform](evidence/gates/platform.toml) and [rendering](evidence/gates/rendering.toml) ledgers.

@@ -1,0 +1,181 @@
+# Mod host, mod presentation and server experiences. Fields and rules: docs/roadmap.md.
+
+[[area]]
+title = "Retained mod drawing"
+built = "Validated shared geometry, the generic unlit renderer, actor root attachment, client parts, celestial anchoring and one bundle allocation ledger."
+witness = "Headless planet/star-cube rendering and F9 teardown cover the developer path."
+open = ["bone attachment, native output captures and hardware budgets"]
+
+[[area]]
+title = "Mod materials, SDK and masks"
+built = "Bounded procedural materials, SDK shape builders and presets, and outlines, halos and custom effects over admitted actor masks."
+tests = "Lifecycle, shader layout and GPU timing pass; native Metal fixtures cover animated presets, line joins and scaled geometry."
+open = [
+    "legacy compatibility paths stay until retained presets preserve their coverage and placement",
+    "TypeScript packaging and renderer acceptance",
+    "in-world rendering and ordering, resolution transitions and hardware budgets",
+]
+
+# Mod host
+[[gap]]
+id = "mod-api-extension-isolation"
+kind = "defect"
+paths = ["crates/mod-host/src/runtime.rs", "crates/client-extensions/src/modding.rs"]
+summary = "Mods and server experiences lack isolation, reload, reorder and removal, consent, screen-transition and media qualification; shared and element blur and route exits are unmeasured."
+closes_when = "Each passes in a populated world."
+
+[[gap]]
+id = "mod-api-callback-scheduling"
+kind = "unverified"
+paths = ["crates/mod-host/src/callback_budget.rs", "crates/mod-host/src/runtime/suspension.rs"]
+summary = "Live overrun recovery, suspension pacing and slow devices are unqualified, and the regressions have not run."
+closes_when = "Each passes on a slow device."
+
+[[gap]]
+id = "mod-api-packet-mods"
+kind = "unverified"
+paths = ["crates/mod-host/src/packet_mod.rs"]
+summary = "Packet mods that read world data disable the blob cache on both login legs, and new grants need a reconnect; live servers are unqualified."
+closes_when = "A live server passes with both rules."
+
+[[gap]]
+id = "mod-api-raw-input-overflow"
+kind = "defect"
+paths = ["crates/mod-host/src/runtime/input_host.rs"]
+summary = "Held-key lists stop at 64, so overflow can differ from native gates; wheel observations and chord reservations lack device acceptance."
+closes_when = "Overflow matches and devices pass."
+
+[[gap]]
+id = "mod-api-interaction-capabilities"
+kind = "unverified"
+paths = ["crates/mod-host/src/gameplay.rs", "crates/mod-host/src/action_filter.rs"]
+summary = "Action filtering, click caps, weather overrides, reach requests, crosshair mining holds, sprint and sneak intents, control modes, use pulses, view tilt, camera positions, block search and panel input lack populated-world acceptance."
+closes_when = "Each passes in a live world."
+
+[[gap]]
+id = "mod-api-arrow-presentation-facts"
+kind = "provisional"
+paths = ["crates/mod-host/src/presentation.rs"]
+summary = "Tipped-arrow facts report the potion's durations until the native arrow duration is referenced, and presentation parameters lack displayed-client acceptance."
+closes_when = "Native durations replace them and acceptance passes."
+
+[[gap]]
+id = "mod-api-server-policy"
+kind = "defect"
+paths = ["crates/client-extensions/src/modding/server_policy.rs", "crates/mod-host/src/runtime/server_policy.rs"]
+summary = "The player sees no policy or reason, the official mod ignores the disabled-module lists, no author command embeds a mod ID, and live servers are unaccepted."
+closes_when = "Each works against a live server."
+
+[[gap]]
+id = "mod-api-mod-updates"
+kind = "unverified"
+paths = ["crates/launcher-host/src/mod_updates.rs"]
+summary = "Mod updates lack live published-catalogue and reload acceptance."
+closes_when = "A live update passes."
+
+[[gap]]
+id = "mod-api-custom-material-compatibility"
+kind = "defect"
+paths = ["crates/mod-render/src/retained.rs"]
+summary = "Legacy paths stay until retained presets cover them; TypeScript packaging and renderer acceptance are missing."
+closes_when = "The legacy paths are deleted with coverage kept."
+
+# Mod presentation
+[[gap]]
+id = "mod-api-face-coverage-rules"
+kind = "unverified"
+paths = ["crates/mod-render/src/material.rs"]
+summary = "render_material face-coverage rules are verified headless only, without pack reloads or performance."
+closes_when = "Displayed runs pass."
+
+[[gap]]
+id = "mod-api-json-ui-surfaces"
+kind = "unverified"
+paths = ["crates/mod-ui/src/hud_surface.rs"]
+summary = "Mod HUD surfaces, text metrics, previews, portraits, scroll views and motion preferences lack displayed-frame, populated-world and platform acceptance."
+closes_when = "Each platform passes."
+
+[[gap]]
+id = "mod-api-crosshair-inversion"
+kind = "unverified"
+paths = ["crates/mod-ui/src/mod_hud.rs"]
+summary = "Disabled crosshair inversion is verified only on Linux Vulkan with a pack cursor."
+closes_when = "Other platforms pass."
+
+[[gap]]
+id = "mod-api-detached-views"
+kind = "unverified"
+paths = ["crates/mod-host/src/camera.rs"]
+summary = "Detached views, perspective release, teleport, tilt and hurt-view effects lack displayed-client acceptance."
+closes_when = "An interactive run passes."
+
+[[gap]]
+id = "mod-api-world-drawing"
+kind = "unverified"
+paths = ["crates/mod-render/src/retained/entities.rs", "crates/mod-host/src/drawing.rs"]
+summary = "World drawing has headless captures only; bone attachment, silhouettes, full-block highlights, ordering, resolution changes, clips and block grids lack platform and hardware acceptance."
+closes_when = "Displayed captures pass within budget."
+
+[[gap]]
+id = "mod-api-blur-and-masks"
+kind = "unmeasured"
+paths = ["crates/mod-render/src/masks.rs"]
+summary = "Backdrop and element blur, masks and procedural materials lack GPU checks and frame budgets."
+closes_when = "Hardware runs pass."
+
+[[gap]]
+id = "mod-api-guest-memory-transfers"
+kind = "unverified"
+paths = ["crates/mod-host/src/runtime/world_lifecycle.rs"]
+summary = "Guest memory and HUD surfaces kept across dimension transfers, and server-day HUD rows, lack live acceptance."
+closes_when = "A live transfer passes."
+
+[[gap]]
+id = "mod-api-cell-overlays"
+kind = "defect"
+paths = ["tools/localserver/experience"]
+summary = "Text overlays in cells, such as AE2 monitor amounts, are missing, and headless and vanilla-client captures of overlays are outstanding."
+closes_when = "Text draws and the host draws alone in vanilla."
+
+# Server experiences
+[[gap]]
+id = "mod-api-client-part-helper"
+kind = "defect"
+paths = ["tools/localserver/cinnabarext"]
+summary = "The Dragonfly helper lacks cold-client bundle hosting, generated Go message bindings and multi-client transfer qualification."
+closes_when = "Each works."
+
+[[gap]]
+id = "mod-api-experience-worlds"
+kind = "defect"
+paths = ["crates/experience-runtime/src/load.rs", "tools/localserver/experience"]
+summary = "Experience worlds lack the shared-ID ship sample, live seats and links, mixed clients, client epoch receipts, rendered readiness, crash recovery and live transfers."
+closes_when = "Each passes live."
+
+[[gap]]
+id = "mod-api-container-focus-range"
+kind = "provisional"
+paths = ["tools/localserver/experience/limits.go"]
+summary = "A block container's focus range uses one provisional value; native's ranges differ by input and game mode."
+closes_when = "Native ranges replace it."
+
+[[gap]]
+id = "mod-api-helper-sandbox"
+kind = "defect"
+paths = ["crates/mod-host/src/helper/restricted.rs"]
+summary = "The helper sandbox runs only on Linux with delegated controllers, leaves CPU unbounded without the cpu controller, leaks metadata, inotify and robust lists, awaits security review and is not called by the client."
+closes_when = "A reviewed sandbox runs on each platform."
+
+[[gap]]
+id = "mod-api-paired-projects"
+kind = "defect"
+paths = ["docs/modding/src/appendix/paired-projects.md"]
+summary = "devtool mod projects lack a full rendered loop, server-helper delivery and personal-renderer ports."
+closes_when = "Each works end to end."
+
+[[gap]]
+id = "mod-api-marketplace-launch"
+kind = "defect"
+paths = ["docs/marketplace.md", "crates/launcher-host/src/marketplace.rs"]
+summary = "Marketplace entry points stay hidden; a first send that fails is not retried until an account change or restart, and production and real-domain acceptance are missing."
+closes_when = "Production passes and failures retry."
