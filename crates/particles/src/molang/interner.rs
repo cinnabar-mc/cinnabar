@@ -38,9 +38,10 @@ impl Interner {
         Some(slot)
     }
 
-    /// Records a query the scripts sharing these names read from the emitter's actor.
+    /// Records a query the scripts sharing these names read from the emitter's actor. All are
+    /// kept, since a missing one reads 0; the size of the scripts' source bounds them.
     pub(super) fn require(&mut self, query: &ActorQuery) {
-        if self.queries.len() < MAX_VARIABLES && !self.queries.contains(query) {
+        if !self.queries.contains(query) {
             self.queries.insert(query.clone());
         }
     }

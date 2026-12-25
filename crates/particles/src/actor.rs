@@ -214,9 +214,10 @@ pub struct ActorAttachment {
 impl ActorAttachment {
     /// Adds the queries an effect's own scripts read to those its host already answers.
     pub(crate) fn require(&mut self, queries: &std::collections::BTreeSet<crate::ActorQuery>) {
+        let known: std::collections::BTreeSet<_> = self.queries.iter().collect();
         let missing: Vec<_> = queries
             .iter()
-            .filter(|query| !self.queries.contains(query))
+            .filter(|query| !known.contains(query))
             .cloned()
             .collect();
         if !missing.is_empty() {
