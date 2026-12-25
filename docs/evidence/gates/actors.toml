@@ -751,6 +751,14 @@ summary = "Structure voids have no icon, statue item poses are incomplete, legac
 closes_when = "Each matches the client."
 
 [[gap]]
+id = "actors-pack-block-icons"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-packs/src/item_icons/vanilla_blocks.rs"]
+summary = "Packs do not restyle the slot icons of flat, biome-tinted, directional, transparent-cube or block-entity block items, and a restyled slab, stair or other shaped block draws a 32-pixel thumbnail instead of native GUI geometry."
+closes_when = "Every block item's slot shows the active pack's art at native resolution."
+
+[[gap]]
 id = "actors-ice-items"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"
