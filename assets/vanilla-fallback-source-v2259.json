@@ -18,7 +18,7 @@
   },
   "registry": {
     "path": "crates/assets/data/block-registry-v2259.bin",
-    "sha256": "fecd3729eae12330883c977a89239732ff914a1dcdd5a2b058fc29176d6d62d9"
+    "sha256": "06148d240ab54565e0f99aaceac174a893df8549d5b71cc45de22786d7f84dbe"
   },
   "legacy_registry": {
     "path": "crates/assets/data/block-registry-v1001.bin",

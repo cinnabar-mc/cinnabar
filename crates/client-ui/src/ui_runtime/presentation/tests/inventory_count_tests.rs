@@ -465,11 +465,11 @@ fn creative_boots_group_shows_only_its_heading_and_member_shows_stats() {
             name: "Boots".into(),
             icon: Some(boots.clone()),
         }]),
-        items: Arc::from([protocol::CreativeItem {
-            creative_network_id: 1,
+        items: Arc::from([1, 2].map(|id| protocol::CreativeItem {
+            creative_network_id: id,
             group: 0,
-            stack: boots,
-        }]),
+            stack: boots.clone(),
+        })),
         skipped: 0,
     }));
     runtime.screen_state_mut().select_tab(2);

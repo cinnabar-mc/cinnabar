@@ -235,6 +235,9 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
 - [ ] Select terrain-array entries for the remaining block classes. The families in the input
   crate's open-array check (copper bulbs, cocoa, eggs, nether wart and others) still draw entry zero
   until each class's variant source is verified.
+- [ ] Draw the second crossed layer of open eyeblossoms (the orange eyes) and firefly bushes at its
+  fixed full brightness; model quads carry no fixed light, so only the first layer draws. Placed
+  eyeblossoms and pitcher plants have no side-by-side native render yet.
 - [ ] Close all fixed slab/stair gallery poses with matched native views and a clean
   mutation-to-visible/performance run. Isolate backend/presentation faults from geometry; do not
   mask them with speculative renderer changes.
@@ -742,6 +745,8 @@ Inventory sessions:
 - Stack merging ignores block runtime IDs. Incomplete: vanilla keeps a few block items, such as
   slabs and leaves, apart by block data, while Cinnabar separates them only by metadata. A
   version-matched retail packet comparison remains open.
+- Creative group heads (named groups of several items with a registered icon) and tab order have no
+  matched retail capture.
 
 Chat and HUD text:
 

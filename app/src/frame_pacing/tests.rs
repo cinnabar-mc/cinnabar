@@ -112,6 +112,17 @@ fn the_saved_cap_paces_a_focused_window_and_a_launch_cap_outranks_it() {
     assert_eq!(pacing(&app).rate, None);
 }
 
+/// Nothing between the saved setting and the pacer lowers the slider's highest cap.
+#[test]
+fn the_highest_saved_cap_reaches_the_pacer() {
+    use launcher::menu::settings_options::{MAX_FIXED_FRAME_RATE, SettingId, SettingsOptions};
+    let mut options = SettingsOptions::default();
+    options.set(SettingId::MaxFramerate.index(), MAX_FIXED_FRAME_RATE);
+    let limit = options.user_settings().video.frame_rate_limit;
+    let (app, _) = pacing_app((None, false), limit);
+    assert_eq!(pacing(&app).rate, hz(MAX_FIXED_FRAME_RATE as u32));
+}
+
 #[test]
 fn background_windows_slow_down_without_spinning_and_recover() {
     let (mut app, window) = pacing_app((None, false), FrameRateLimit::Unlimited);
@@ -360,7 +371,7 @@ fn display_link_rate(app: &App, window: Entity) -> Option<FrameRate> {
 #[test]
 fn synchronized_native_refresh_requests_the_reported_rate_without_a_sixty_hz_ceiling() {
     let (mut app, window) = pacing_app((None, false), FrameRateLimit::Unlimited);
-    for rate in [60, 120, 144, 240] {
+    for rate in [60, 120, 144, 240, 480] {
         app.world_mut().resource_mut::<DisplayRefresh>().0.refresh = hz(rate);
         app.update();
         assert_eq!(display_link_rate(&app, window), hz(rate));

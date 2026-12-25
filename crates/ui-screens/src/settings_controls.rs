@@ -165,6 +165,29 @@ mod tests {
 
     use super::*;
 
+    /// Unlimited sits at the end of the slider, one step past the highest cap.
+    #[test]
+    fn max_framerate_slider_binds_the_top_cap_and_unlimited() {
+        use launcher::menu::settings_options::{FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE};
+        let option = SettingId::MaxFramerate.definition();
+        let position =
+            |value: i32| f64::from(value - option.min) / f64::from(option.max - option.min);
+        let mut options = SettingsOptions::default();
+        for (value, shown) in [
+            (MAX_FIXED_FRAME_RATE, MAX_FIXED_FRAME_RATE.to_string()),
+            (FRAME_RATE_UNLIMITED, "options.framerateLimit.max".into()),
+        ] {
+            options.set(option.id.index(), value);
+            let mut actual = DataSource::default();
+            bind_values(&options, None, &mut actual, &str::to_owned);
+            let mut expected = actual.clone();
+            expected.set_global("#max_framerate", Scalar::Num(position(value)));
+            expected.set_global("#max_framerate_text_value", Scalar::Text(shown));
+            assert_eq!(actual, expected);
+        }
+        assert_eq!(position(FRAME_RATE_UNLIMITED), 1.0);
+    }
+
     // The chat popup's sliders split into one hit per value from the option's lowest to highest.
     #[test]
     fn sliders_split_into_their_settings_values() {
