@@ -60,7 +60,7 @@ pub use settings::{
     MAX_TOUCH_CONTROLS_OPACITY_PERCENT, MIN_FOV_DEGREES, MIN_RECOMMENDED_RENDER_SCALE_PERCENT,
     MIN_RENDER_DISTANCE_CHUNKS, MIN_RENDER_SCALE_PERCENT, MIN_TOUCH_CONTROLS_OPACITY_PERCENT,
     MOTION_BLUR_REFERENCE_FPS, MotionBlurQuality, RenderDistanceDefaults, RenderDistanceDevice,
-    RenderMode, SmaaMode, UserSettings, VideoSettings, ViewBobbing,
+    RenderMode, SmaaMode, UserSettings, VideoSettings, ViewBobbing, device_view_distance_chunks,
     recommended_render_scale_percent,
 };
 pub use text::{

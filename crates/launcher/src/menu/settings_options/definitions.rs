@@ -661,5 +661,7 @@ settings! {
         [(SettingPanel::GlobalResources, 0)], [], None, None;
     BorderlessFullscreen => "borderless_fullscreen", toggle("options.borderlessFullscreen", false),
         [(SettingPanel::VideoDisplay, 1)], [SettingsGroup::Video], None, None;
+    OpenPlainInventory => "open_plain_inventory", toggle("Open Plain Inventory", false),
+        [(SettingPanel::AccessibilityGameplay, 5)], [SettingsGroup::Accessibility], None, None;
 
 }

@@ -122,7 +122,6 @@ pub(super) fn render() -> String {
     section!("Requests and camera",
         mod_api::MAX_CAMERA_DELTA_RADIANS => "Accumulated rotation per axis per callback, in radians.",
         mod_api::MAX_ENTITY_REACH_BLOCKS => "Local actor attack reach in blocks.",
-        mod_api::MAX_PACKET_DELAY_MS => "Post-login application packet delay in milliseconds.",
         mod_api::MAX_INVENTORY_REQUESTS => "Inventory requests per callback.",
         mod_api::MAX_RIG_SIDE_BLOCKS => "Absolute rig side offset in blocks.",
         mod_api::MAX_RIG_VERTICAL_BLOCKS => "Absolute rig vertical offset in blocks.",

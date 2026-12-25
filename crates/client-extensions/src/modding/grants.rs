@@ -23,8 +23,6 @@ const ENTITIES_ENV: &str = "CINNABAR_MOD_ENTITIES";
 const INVENTORY_ENV: &str = "CINNABAR_MOD_INVENTORY";
 /// Comma-separated command names the selected component may request.
 const COMMANDS_ENV: &str = "CINNABAR_MOD_COMMANDS";
-const PACKET_DELAY_ENV: &str = "CINNABAR_MOD_PACKET_DELAY";
-const PACKET_DELAY_VISUAL_ENV: &str = "CINNABAR_MOD_PACKET_DELAY_VISUAL";
 const CHAT_ENV: &str = "CINNABAR_MOD_CHAT";
 
 /// A packet mod component or core module selected on its own; it gets the packets grant.
@@ -83,8 +81,6 @@ pub fn environment_grants() -> ModGrants {
                     .collect()
             })
             .unwrap_or_default(),
-        packet_delay: std::env::var(PACKET_DELAY_ENV).is_ok_and(|value| value == "1")
-            || std::env::var(PACKET_DELAY_VISUAL_ENV).is_ok_and(|value| value == "1"),
         chat: std::env::var(CHAT_ENV).is_ok_and(|value| value == "1"),
         ..ModGrants::default()
     }

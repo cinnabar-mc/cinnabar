@@ -62,6 +62,13 @@ summary = "Windows device authentication and other platform registrations are mi
 closes_when = "Each platform signs in with its own registration."
 
 [[gap]]
+id = "networking-login-max-view-distance"
+kind = "unverified"
+paths = ["crates/protocol/src/login/client_data.rs", "crates/ui/src/settings/render_distance.rs", "crates/protocol/src/settings.rs"]
+summary = "Login MaxViewDistance lacks a live comparison with version-matched retail clients across platforms, including selections above the device maximum and unknown RAM."
+closes_when = "Both clients report the larger of the selected distance and the device maximum at login (the selected distance if RAM is unknown), while RequestChunkRadius caps its advertised maximum at 28 chunks."
+
+[[gap]]
 id = "networking-offline-identity"
 kind = "unverified"
 paths = ["core/authcache/offline_identity.go"]

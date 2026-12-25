@@ -394,6 +394,7 @@ type preparedConnection struct {
 	releaseTarget func() error
 	packAdmission *resourcePackAdmissionTelemetry
 	packStack     *selectedResourcePackStack
+	managedChat   *managedChatConfig
 
 	closeOnce sync.Once
 	closeErr  error
@@ -723,6 +724,7 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 		releaseTarget: target.close,
 		packAdmission: packAdmission,
 		packStack:     packStack,
+		managedChat:   captureManagedChat(upstream, target.loginTokens, connections.httpClient, connections.logger),
 	}
 	return result, nil
 }
@@ -829,7 +831,7 @@ func (connections *preparedConnections) shutdown() error {
 func servePreparedConnection(ctx context.Context, downstream downstreamSession, prepared *preparedConnection) (err error) {
 	prepared.downstream = downstream
 	defer func() { err = errors.Join(err, prepared.close()) }()
-	return relayPackets(ctx, downstream, prepared.upstream, func() { _ = prepared.close() }, prepared.packetDelay)
+	return relayPacketsWithManagedChat(ctx, downstream, prepared.upstream, func() { _ = prepared.close() }, prepared.managedChat, prepared.packetDelay)
 }
 
 // finish stops progress once the dial has returned.

@@ -84,6 +84,7 @@ pub const DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT: u8 = MAX_TOUCH_CONTROLS_OPACIT
 mod render_distance;
 pub use render_distance::{
     MIN_RENDER_DISTANCE_CHUNKS, RenderDistanceDefaults, RenderDistanceDevice,
+    device_view_distance_chunks,
 };
 /// Sample counts represented by the rendering backend's camera settings.
 pub const ANTI_ALIASING_SAMPLE_COUNTS: [u32; 4] = [1, 2, 4, 8];
