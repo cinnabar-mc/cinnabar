@@ -469,6 +469,14 @@ summary = "Importing a skin pack refuses skins that declare `animations` and ign
 closes_when = "Both import, and other players receive the animations."
 
 [[gap]]
+id = "actors-skin-pack-limits"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/launcher/src/skin_import.rs", "crates/client-shell/src/player_skin/catalog.rs"]
+summary = "The skin library stops at `MAX_IMPORTED_SKINS`, and every custom-model skin in a pack counts the whole geometry file toward the import size limit; retail's loader has no skin count limit and keeps only each skin's own model. Each custom-model skin also holds its own copy of that file in memory, with no library-wide budget, so a full library's worst case grows with the skin cap."
+closes_when = "Skins load on demand and identical geometry is stored once."
+
+[[gap]]
 id = "actors-skin-patch-fields"
 kind = "defect"
 gate = "P4.3-RIGS"

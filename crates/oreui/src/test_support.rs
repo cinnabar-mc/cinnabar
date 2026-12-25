@@ -77,6 +77,7 @@ pub fn settings_icon_images() -> OreUiImages {
 
 /// The dressing room over `count` skins: the starters first, then imported ones.
 pub fn dressing_room_view(count: usize) -> MenuView {
+    let rgba8: render_api::SkinRgba8 = vec![255; render_api::CLASSIC_SKIN_SIDE.pow(2) * 4].into();
     let mut view = MenuView::new(true, "Fixture".into());
     view.screen = launcher::menu::MenuScreen::DressingRoom;
     view.dressing_room = Arc::new(DressingRoomView {
@@ -97,7 +98,7 @@ pub fn dressing_room_view(count: usize) -> MenuView {
                 skin: render_api::StandardSkin {
                     width: render_api::CLASSIC_SKIN_SIDE as u32,
                     height: render_api::CLASSIC_SKIN_SIDE as u32,
-                    rgba8: vec![255; render_api::CLASSIC_SKIN_SIDE.pow(2) * 4].into(),
+                    rgba8: rgba8.clone(),
                     cape: None,
                     geometry: None,
                 },
