@@ -545,6 +545,11 @@ impl WorldStream {
         self.authority.set_base_game_version(version);
     }
 
+    /// Sets the login UUID the server lists the local player under; call before its player list.
+    pub fn set_local_player_uuid(&mut self, uuid: Option<[u8; 16]>) {
+        self.authority.set_local_player_uuid(uuid);
+    }
+
     /// Commits what a sent use on an actor changes locally.
     pub fn commit_actor_use(&mut self, sent: client_world::ActorUseDecision) {
         self.authority.commit_actor_use(sent);
