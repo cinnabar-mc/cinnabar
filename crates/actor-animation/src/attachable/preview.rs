@@ -65,13 +65,19 @@ impl AttachableState {
         binding: usize,
     ) -> Option<AttachableRigSnapshot<'_>> {
         let state = &self.rig;
-        let (pose, render, scale) = match &self.preview {
+        let (pose, render, scale, visibility) = match &self.preview {
             Some(preview) => (
                 &preview.evaluated.pose,
                 preview.evaluated.render.as_deref()?,
                 preview.evaluated.scale,
+                preview.evaluated.visibility,
             ),
-            None => (&state.current, state.render.as_slice(), state.scale),
+            None => (
+                &state.current,
+                state.render.as_slice(),
+                state.scale,
+                state.visibility,
+            ),
         };
         Some(AttachableRigSnapshot {
             geometry: assets
@@ -81,6 +87,7 @@ impl AttachableState {
             pose,
             bone_names: &state.bone_names,
             render,
+            visibility,
             scale: scale.map_or(assets.rig_bindings()[binding].scale.get(), |s| s[0]),
             axis_scale: scale.map_or([1.0; 3], |s| [s[1], s[2], s[3]]),
             bones: &state.bones,

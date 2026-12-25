@@ -33,7 +33,7 @@ mod held_block_entities;
 mod java;
 mod maps;
 mod modern;
-pub(crate) use modern::HeldSelection;
+pub(crate) use modern::{HeldSelection, Undrawn};
 mod native;
 mod pack;
 mod placement_cache;

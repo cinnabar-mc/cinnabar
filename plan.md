@@ -553,6 +553,8 @@ Equipment and attachables:
   material and colour. The player's skin on a pack's own model is not drawn. Under a shader pack, a
   hand with pack models draws natively, without the pack's hand programs. There is no retail
   side-by-side comparison of these models, their controllers or a line cast from a pack's rod.
+  A hidden offhand stays hidden while equipping from an empty hand. The timing of arm and
+  offhand visibility during that transition awaits a matched retail comparison.
 
 - [ ] `P4.3-RIGS` — Close bounded asset admission, Molang/controllers, protocol-driven poses,
   skeletal rendering and distinct tick/frame interpolation with native evidence.

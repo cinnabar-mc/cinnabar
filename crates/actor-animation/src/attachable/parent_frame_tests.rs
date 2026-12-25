@@ -25,6 +25,27 @@ fn skeleton(specs: &[(&str, Option<usize>, bool)]) -> render::LayerSkeleton {
 }
 
 #[test]
+fn only_inactive_controllers_hide_an_empty_attachable() {
+    use crate::ControllerActivity::*;
+    let mut snapshot = AttachableRigSnapshot {
+        geometry: 0,
+        pose: &[],
+        bone_names: &[],
+        render: &[],
+        visibility: Default::default(),
+        scale: 1.0,
+        axis_scale: [1.0; 3],
+        bones: &[],
+        layer_skeletons: &BTreeMap::new(),
+        bound: &BoundBones::slot_only(AttachableAnimationInput::default()),
+    };
+    for activity in [NotEvaluated, NoControllers, Active, ActiveNoDraw, Inactive] {
+        snapshot.visibility.controllers = activity;
+        assert_eq!(snapshot.hides_model(), activity == Inactive);
+    }
+}
+
+#[test]
 fn selected_geometry_descendants_inherit_their_own_root_parent_frame() {
     let primary = skeleton(&[
         ("unbound", None, false),
@@ -46,6 +67,7 @@ fn selected_geometry_descendants_inherit_their_own_root_parent_frame() {
         pose: &[],
         bone_names: &primary.names,
         render: &[],
+        visibility: Default::default(),
         scale: 1.0,
         axis_scale: [1.0; 3],
         bones: &primary.bones,
@@ -104,6 +126,7 @@ fn nested_bones_leave_their_parents_for_the_owner_bones_they_match() {
         pose: &[],
         bone_names: &skeleton.names,
         render: &[],
+        visibility: Default::default(),
         scale: 1.0,
         axis_scale: [1.0; 3],
         bones: &skeleton.bones,
