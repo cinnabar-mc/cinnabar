@@ -1,6 +1,6 @@
 //! Respawn-anchor block use before the held block item's placement fallback.
 
-use super::UseSurroundings;
+use assets::{facts::BlockFact, registry::BlockTraits};
 
 /// Glowstone always uses the anchor: below full charge it charges; at full charge
 /// it activates. A charged anchor also accepts other items or an empty hand.
@@ -10,18 +10,12 @@ use super::UseSurroundings;
 /// successful interaction predicts no block or inventory change.
 /// The Nether's non-glowstone retry at an already-selected spawn needs spawn
 /// authority that the client does not yet retain; the server resolves it.
-pub(super) fn uses_block(surroundings: &UseSurroundings) -> bool {
-    if surroundings
-        .held
-        .traits
-        .contains(assets::registry::BlockTraits::GLOWSTONE)
-    {
+pub(super) fn uses_block(held: BlockFact, clicked_state: Option<&str>) -> bool {
+    if held.traits.contains(BlockTraits::GLOWSTONE) {
         return true;
     }
-    let Some(state) = surroundings
-        .clicked_canonical_state
-        .as_deref()
-        .and_then(|state| serde_json::from_str::<serde_json::Value>(state).ok())
+    let Some(state) =
+        clicked_state.and_then(|state| serde_json::from_str::<serde_json::Value>(state).ok())
     else {
         return false;
     };

@@ -82,15 +82,13 @@ pub(crate) fn collect_raw_input(
     events: Option<Res<bevy::prelude::Messages<bevy::window::WindowEvent>>>,
     mut cursor: bevy::prelude::Local<bevy::ecs::message::MessageCursor<bevy::window::WindowEvent>>,
 ) {
-    let wheel_enabled = settings
-        .is_none_or(|settings| {
-            settings
-                .user_settings_update()
-                .1
-                .gameplay
-                .mouse_wheel_hotbar_scrolling
-        })
-        && screen_focus.is_none_or(|focus| !focus.absorbs_input);
+    let wheel_enabled = settings.is_none_or(|settings| {
+        settings
+            .user_settings_update()
+            .1
+            .gameplay
+            .mouse_wheel_hotbar_scrolling
+    }) && screen_focus.is_none_or(|focus| !focus.absorbs_input);
     let now = time.map_or(std::time::Duration::ZERO, |clock| clock.elapsed());
     let mode = inputs.effective_mode.as_ref().map(|m| m.0);
     // Only KeyboardMouse frames publish ordered desktop events. Other modes must leave the

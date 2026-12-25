@@ -39,13 +39,13 @@ impl WorldStream {
             self.describe_block(&mut out, key, local, &ids);
             let stored = self.solved_light_at(position.map(|v| v as f32));
             let current = self.light_is_current(key);
-            let direct = self.lighting.direct_sky.get(&key);
+            let direct = self.lighting.sections.direct_sky(key);
             let _ = write!(
                 out,
                 " stored_block_sky={stored:?} solved_block_sky={:?} solve_current={current} light_generation={:?} block_generation={:?} direct_generation={:?} direct_sky={:?} pending={} in_flight={}; ",
                 stored.filter(|_| current),
                 self.lighting.store.light(key).map(|l| l.generation()),
-                self.lighting.block_generations.get(&key),
+                self.lighting.sections.block_generation(key),
                 direct.map(|d| d.light_revision),
                 direct.map(|d| d.mask.get(local[0], local[1], local[2])),
                 self.lighting.jobs.pending.contains_key(&key),
@@ -77,7 +77,7 @@ impl WorldStream {
         ids: &DecodeIds,
     ) {
         let sub_chunk = self.authority.terrain().sub_chunk(key);
-        let air = self.known_air.contains(&key)
+        let air = self.residency.known_air.contains(&key)
             || sub_chunk.as_ref().is_some_and(|s| s.has_no_storages());
         if air {
             let identity = self.light_diagnostics.identities.describe(ids, ids.air);
@@ -152,7 +152,7 @@ impl WorldStream {
         for y in sections.iter().take(MAX_SECTIONS) {
             let key = SubChunkKey::from_chunk(column, *y);
             let source = arrival.and_then(|a| a.sections.get(y));
-            let presence = if self.known_air.contains(&key) {
+            let presence = if self.residency.known_air.contains(&key) {
                 "known-air"
             } else if self.authority.terrain().sub_chunk(key).is_some() {
                 "resident"

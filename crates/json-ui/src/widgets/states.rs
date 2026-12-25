@@ -63,15 +63,24 @@ pub(crate) fn state_index(state: &ViewState, key: &str) -> u8 {
 }
 
 /// Whether this control has component-managed visual states: a scroll role only when it
-/// names one of [`scrollbar::STATE_PROPERTIES`].
+/// names one of [`scrollbar::STATE_PROPERTIES`], any control when it holds a tooltip trigger.
 pub(crate) fn has_state_targets(control: &ResolvedControl) -> bool {
-    match control.control_type.as_deref() {
-        Some("button" | "edit_box" | "toggle" | "dropdown" | "slider" | "selection_wheel") => true,
+    let own = match control.control_type.as_deref() {
+        Some(
+            "button"
+            | "edit_box"
+            | "toggle"
+            | "dropdown"
+            | "slider"
+            | "selection_wheel"
+            | "grid_page_indicator",
+        ) => true,
         Some(kind) if scrollbar::STATE_TYPES.contains(&kind) => scrollbar::STATE_PROPERTIES
             .iter()
             .any(|property| prop_str(control, property).is_some()),
         _ => false,
-    }
+    };
+    own || crate::component::holds_trigger(control)
 }
 
 /// Named visual targets and the interaction states under which each shows.
@@ -82,15 +91,33 @@ pub(crate) fn state_targets(
     if !has_state_targets(control) {
         return Vec::new();
     }
-    if control.control_type.as_deref() == Some("selection_wheel") {
-        return crate::component::wheel_visibility(control)
+    let constant = |(control, shown)| StateTarget {
+        control,
+        mask: if shown { u8::MAX } else { 0 },
+    };
+    let mut targets: Vec<StateTarget<'_>> = match control.control_type.as_deref() {
+        Some("selection_wheel") => crate::component::wheel_visibility(control)
             .into_iter()
-            .map(|(control, shown)| StateTarget {
-                control,
-                mask: if shown { u8::MAX } else { 0 },
-            })
-            .collect();
+            .map(constant)
+            .collect(),
+        Some("grid_page_indicator") => crate::component::page_visibility(control)
+            .into_iter()
+            .map(constant)
+            .collect(),
+        _ => interaction_targets(control, ancestor_locked),
+    };
+    for popup in crate::component::popup_visibility(control)
+        .into_iter()
+        .map(constant)
+    {
+        targets.retain(|known| !std::ptr::eq(known.control, popup.control));
+        targets.push(popup);
     }
+    targets
+}
+
+/// The targets hover, press and focus show or hide.
+fn interaction_targets(control: &ResolvedControl, ancestor_locked: bool) -> Vec<StateTarget<'_>> {
     let mut targets: Vec<StateTarget<'_>> = Vec::new();
     let mut resolved = Vec::new();
     for index in 0..8u8 {
@@ -117,6 +144,7 @@ pub(crate) fn state_targets(
 pub(crate) fn rest_hidden_children(control: &ResolvedControl) -> Vec<&str> {
     writes(control, 0, false, &mut Vec::new())
         .into_iter()
+        .chain(crate::component::popup_visibility(control))
         .filter(|(target, shown)| {
             !shown
                 && control
@@ -159,7 +187,7 @@ fn writes<'a>(
     let mut out: Vec<(&'static str, bool)> = Vec::new();
     match control.control_type.as_deref().unwrap_or("") {
         "button" | "edit_box" => {
-            let selected = bound_bool(control, "#text_edit_selected") == Some(true)
+            let selected = bound_bool(control, crate::component::TEXT_EDIT_SELECTED) == Some(true)
                 || (control.control_type.as_deref() == Some("edit_box") && focused);
             if locked {
                 let has_locked = prop_str(control, "locked_control").is_some();
@@ -254,7 +282,10 @@ fn resolve<'a>(
 }
 
 /// The first descendant of `control` named `name`, breadth first.
-fn descendant<'a>(control: &'a ResolvedControl, name: &str) -> Option<&'a ResolvedControl> {
+pub(crate) fn descendant<'a>(
+    control: &'a ResolvedControl,
+    name: &str,
+) -> Option<&'a ResolvedControl> {
     let mut queue: VecDeque<&ResolvedControl> = control.children.iter().collect();
     while let Some(next) = queue.pop_front() {
         if next.name == name {

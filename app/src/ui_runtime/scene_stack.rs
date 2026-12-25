@@ -1,5 +1,4 @@
 //! Ordered app adapter for UI scene retirement.
-use crate::runtime::world::ClientWorld;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Local, Real, Res, ResMut, Time},
@@ -8,6 +7,7 @@ use client_interaction::block_use::BlockUseRuntime;
 use client_interaction::movement::LocalPhysicsController;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::ui_runtime::presentation::forms::scene_policy::MenuScene;
+use session_world::ClientWorld;
 use {client_shell::menu::MenuRuntime, client_state::PlayerRuntime};
 
 /// World and interaction facts used to retire distant entity storage.
@@ -35,7 +35,7 @@ pub(crate) fn close_scenes_on_player_hurt(
     } = storage;
     let session = runtime.session_id();
     let generation = player_runtime.inventory.ledger().storage_generation();
-    let stream = world.as_deref().and_then(|world| world.stream.as_ref());
+    let stream = world.as_deref().and_then(|world| world.stream());
     let window_actor = stream.and_then(|stream| {
         stream
             .authority()
@@ -78,8 +78,10 @@ pub(crate) fn close_scenes_on_player_hurt(
             actor_position,
         );
     }
-    runtime.close_scenes_on_player_hurt(
-        &mut player_runtime,
-        menu.as_deref().map(|menu| menu as &dyn MenuScene),
-    );
+    if runtime.hurt_pending() {
+        runtime.close_scenes_on_player_hurt(
+            &mut player_runtime,
+            menu.as_deref().map(|menu| menu as &dyn MenuScene),
+        );
+    }
 }

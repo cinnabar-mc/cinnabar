@@ -7,9 +7,9 @@ import (
 	"sync"
 )
 
-// v2225EducationStateCount counts supported names in the independently pinned source palette.
-var v2225EducationStateCount = sync.OnceValue(func() int {
-	states, err := readV2225BlockStates()
+// v2259EducationStateCount counts supported names in the independently pinned source palette.
+var v2259EducationStateCount = sync.OnceValue(func() int {
+	states, err := readV2259BlockStates()
 	if err != nil {
 		panic(err)
 	}

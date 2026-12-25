@@ -45,6 +45,7 @@ fn painted(player: &player_state::PlayerState, runtime: &UiRuntime) -> HudPaint 
         player,
         runtime,
         &HudFrame::default(),
+        &crate::ui_runtime::presentation::frame_clock::FrameClock::default(),
         None,
         &Default::default(),
     )
@@ -90,10 +91,8 @@ fn damage_hearts_draw_previous_and_current_health_on_the_actor_clock() {
     let much_later = capture(
         &player,
         &runtime,
-        &HudFrame {
-            now_millis: 90_000,
-            ..Default::default()
-        },
+        &HudFrame::default(),
+        &crate::ui_runtime::presentation::frame_clock::FrameClock::new(90_000),
         None,
         &Default::default(),
     )
@@ -285,4 +284,27 @@ fn captured_hunger_has_row_artwork() {
         .set_stats(None, ui::BoundedStat::new(20, 20), None, None);
     let hunger = hunger(&runtime, None);
     assert!(hunger.sprites.is_some());
+}
+
+/// Simple graphics and a missing world draw no vignette; sleep lightens an active one.
+#[test]
+fn captured_vignette_follows_graphics_mode_brightness_and_sleep() {
+    use launcher::menu::settings_options::{SettingId, SettingsOptions};
+    let (player, runtime) = absorbed(0.0, 20.0);
+    let light = |frame: &HudFrame, options: &SettingsOptions, now: u64| {
+        let clock = crate::ui_runtime::presentation::frame_clock::FrameClock::new(now);
+        capture(&player, &runtime, frame, &clock, None, options).vignette
+    };
+    let fancy = SettingsOptions::default();
+    let mut simple = SettingsOptions::default();
+    assert!(simple.set(SettingId::GraphicsMode.index(), 0));
+    let mut frame = HudFrame::default();
+    assert_eq!(light(&frame, &fancy, 0), None);
+    frame.ambient_brightness = Some(0.25);
+    assert_eq!(light(&frame, &simple, 0), None);
+    assert_eq!(light(&frame, &fancy, 0), Some(0.25));
+    frame.sleep.observe(true, 1_000);
+    assert_eq!(light(&frame, &fancy, 1_000), Some(0.25));
+    let asleep = light(&frame, &fancy, 4_000).unwrap();
+    assert!((asleep - 0.95).abs() < 1e-6);
 }

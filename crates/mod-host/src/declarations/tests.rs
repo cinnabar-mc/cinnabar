@@ -347,3 +347,55 @@ fn revision_updates_disable_legacy_fallback_even_when_invalid_or_duplicated() {
         assert!(metadata.update_url.is_none());
     }
 }
+
+/// Servers address mods by this ID, so only explicit stable identities produce one.
+#[test]
+fn a_stable_id_comes_only_from_one_valid_declaration_or_the_official_package() {
+    let base = named(&wat::parse_str("(component)").unwrap(), "example.display");
+    assert_eq!(read(&base).id, None, "a display name is not an identity");
+    let longest = "a".repeat(mod_api::MAX_MOD_ID_BYTES);
+    for (data, expected) in [
+        ("example.zoom", Some("example.zoom")),
+        ("Example:zoom_2-x", Some("Example:zoom_2-x")),
+        (longest.as_str(), Some(longest.as_str())),
+        (&format!("{longest}a"), None),
+        ("", None),
+        ("example zoom", None),
+        ("exämple", None),
+    ] {
+        let mut bytes = base.clone();
+        section(&mut bytes, mod_api::MOD_ID_SECTION, data.as_bytes());
+        assert_eq!(read(&bytes).id.as_deref(), expected, "{data:?}");
+        section(&mut bytes, mod_api::MOD_ID_SECTION, data.as_bytes());
+        assert_eq!(read(&bytes).id, None, "a duplicate names nothing");
+    }
+    let official = serde_json::json!({
+        "source": "https://github.com/example/mod/releases/latest/download/mod.wasm",
+        "package": ui::mod_metadata::OFFICIAL_UPDATE_PACKAGE,
+        "api_revision": "a".repeat(40), "revision": "a".repeat(40),
+    });
+    let mut bytes = base;
+    section(
+        &mut bytes,
+        mod_api::REVISION_UPDATE_SECTION,
+        official.to_string().as_bytes(),
+    );
+    section(&mut bytes, mod_api::MOD_ID_SECTION, b"example.zoom");
+    assert_eq!(
+        read(&bytes).id.as_deref(),
+        Some(ui::mod_metadata::OFFICIAL_UPDATE_PACKAGE)
+    );
+}
+
+#[test]
+fn a_signed_identity_replaces_the_declared_one() {
+    let mut bytes = wat::parse_str(crate::tests::fixture("", "Hello")).unwrap();
+    section(&mut bytes, mod_api::MOD_ID_SECTION, b"example.zoom");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("other.name.wasm");
+    std::fs::write(&path, &bytes).unwrap();
+    let mut host = crate::ModHost::load(&path).unwrap();
+    assert_eq!(host.id(), Some("example.zoom"));
+    host.set_signed_id(Some("signed-slug".into()));
+    assert_eq!(host.id(), Some("signed-slug"));
+}

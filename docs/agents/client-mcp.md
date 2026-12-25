@@ -1,12 +1,20 @@
 # Driving and recording the client (cinnabar-mcp)
 
+## Angle conventions (read before aiming)
+
+- `state.rotation`, `input.look` and `camera_path` use Bedrock view degrees: yaw 0 faces +Z (south), +90 faces -X (west); pitch is **positive looking down**. The client clamps the pitch of `input.look` and `look_at`, never of `camera_path`.
+- `state.view_tilt.pitch_degrees` is an **additive picture tilt**, **positive up**. It never reaches packets; never use it as aim.
+- Prefer `look_at` with an actor `unique_id` or a world `position`; it resolves the sign for you. The [renderer-free client](../../crates/headless/README.md) rejects it as unsupported, so send `input.look` there.
+- `state.aim_forward` is the exact forward vector of `state.rotation`, not the quantized ray picks follow. See the [full reference](../reference/angle-conventions.md).
+
 `tools/cinnabar-mcp` is a stdio MCP server that launches a client built with
 `cargo build -p cinnabar --features developer-control` and drives
 it over a loopback, token-authenticated endpoint written under `.local/developer-control/`. The tool
 schemas document every argument. Agents drive the client only through this endpoint, headless
 (`headless: true`); never with OS-level input or window automation.
 
-- `connect` with `local_server` runs `make local-server`'s binary on a free loopback port. Remote
+- `connect` with `local_server` runs `make local-server`'s binary on a free loopback port. The client
+  trusts servers on this machine without asking. Remote
   joins need `allow_remote`, since they sign in with the configured account; ask the owner first.
   The local server accepts `/give <item> [count] [data]`, `/fly`, `/speed`, `/tp`, `/weather` and
   `/time set <ticks|noon|midnight|…>` (frozen until `/time cycle`) for captures.
@@ -57,19 +65,37 @@ schemas document every argument. Agents drive the client only through this endpo
   station's. `wait_for` `inventory_settled` waits for the server's answers. Like the player's
   input, the commands refuse while another screen (a form, sign editor, menu or a mod's view)
   is in front.
+- `form_respond` answers a server form in the [renderer-free client](../../crates/headless/README.md)
+  only; here, click the targets `state.form.hits` reports.
 - `record_start` needs `ffmpeg` on PATH. Its default fixed clock steps game time exactly 1/fps per
   rendered frame, so it suits the local showcase server; record remote servers with
   `fixed_clock: false`. Audio is captured to a WAV and muxed in. A real-time recording never
   waits for a lagging encoder: frames it has no room for are dropped and repeat the previous
   frame, and `record_stop` reports them as `dropped_frames`. A fixed-clock recording instead
   holds the game until the encoder catches up. Screenshots answer during either.
+- A `screenshot` reply also names the frame its pixels show: `frame_count` is the counter `state`
+  reports during that frame, so screenshots served on one frame share it, and `client_tick` is the
+  last movement tick simulated before the frame was drawn; outside a world it is 0 or the last
+  session's tick. A window that cannot be captured yet, such as a minimized one, serves the
+  request on a later frame, and the reply names that frame.
+- In a hidden client with an active movement session, the developer-control socket accepts
+  `sample_screen` with `rect: [left, top, right, bottom]`
+  in whole percentages, `min_delta` in 8-bit color levels, and `ticks` from 1 to 120. An optional
+  `input` object uses the same fields as the input command. It applies in the update that starts
+  sampling. The clip includes that update's frame even if movement catches up past
+  `end_tick` before rendering, then every subsequent frame through the inclusive end tick.
+  The reply includes `start_tick`, `end_tick` and each frame's `frame_count`, `client_tick` and
+  `dominant_rgb` counts for pixels where that channel exceeds both others by at least
+  `min_delta`. Separate frames can share a tick.
+  The command uses the live render cadence and saves no PNGs. A rewind while sampling, a missed
+  readback, or a window that cannot complete within eight seconds yields an error.
 
 ```json
 { "mcpServers": { "cinnabar": { "command": "target/debug/cinnabar-mcp", "args": ["--repo", "."] } } }
 ```
 
 Keep default features enabled for client MCP builds so acceptance evidence remains available.
-`make package-binaries` excludes the acceptance harness and developer control.
+`make package-binaries` excludes acceptance runs and developer control.
 
 ## Join timing logs
 

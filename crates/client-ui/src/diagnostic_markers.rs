@@ -1,7 +1,4 @@
-//! Identifiers for existing opt-in UI observations.
+//! Identifiers for UI log markers.
 
-pub const USE_ON_IDENTITY_EVIDENCE: &str = "CINNABAR_USE_ON_IDENTITY_EVIDENCE";
-pub const FORM_SHAPE_PROBE: &str = "CINNABAR_FORM_SHAPE_PROBE";
-pub const CRAFT_OBSERVATION: &str = "CINNABAR_CRAFT_OBSERVATION";
 pub const FAST_TRANSFER_ACTION: &str = "CINNABAR_FAST_TRANSFER_ACTION";
 pub const LOADING_MILESTONE: &str = "CINNABAR_LOADING_MILESTONE";

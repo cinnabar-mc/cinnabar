@@ -1,88 +1,119 @@
-//! The client's mirror of the server's DDUI data stores, with the update counters both sides
-//! use to order concurrent writes.
+//! Groups the server's flat variables into the trees that script screens read.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::{DataPrimitive, DataStoreChange, DataStoreUpdate, DataValue, PathError};
 
-/// Named data stores, each a set of properties the server publishes and the UI reads.
 #[derive(Debug, Clone, Default)]
 pub struct DataStores {
     stores: HashMap<Arc<str>, HashMap<Arc<str>, Property>>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct Property {
     value: DataValue,
-    /// Increments each time the server replaces the whole property.
-    update_count: u32,
-    /// The last counter seen or sent for each path written inside the property.
-    path_counts: HashMap<Arc<str>, u32>,
+    counts: HashMap<Arc<str>, u32>,
 }
 
-/// What applying one server change did; everything but `Applied` leaves the stores unchanged.
+impl Default for Property {
+    fn default() -> Self {
+        Self {
+            value: DataValue::Map(BTreeMap::new()),
+            counts: HashMap::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreApply {
     Applied,
-    /// A path update for a store or property the client does not hold.
     UnknownProperty,
-    /// A path update written against an older or newer replacement of its property.
-    StaleProperty,
+    StaleVariable,
     InvalidPath(PathError),
 }
 
+/// Splits a qualified script variable into its namespace, screen instance and member path.
+fn address(name: &str) -> Result<(&str, &str, &str), StoreApply> {
+    let (store, rest) = name
+        .split_once('.')
+        .ok_or(StoreApply::InvalidPath(PathError::Syntax))?;
+    let (property, path) = rest.split_once('.').unwrap_or((rest, ""));
+    if store.is_empty() || property.is_empty() {
+        return Err(StoreApply::InvalidPath(PathError::Syntax));
+    }
+    Ok((store, property, path))
+}
+
 impl DataStores {
-    /// Applies one server change.
-    ///
-    /// A replacement overwrites the property and adopts its counter. A path update applies only
-    /// when it was written against the property's current replacement; its path counter is
-    /// adopted whenever it applies. A removal drops the whole store.
+    /// Applies one definition, update or removal to its addressed variable.
     pub fn apply(&mut self, change: DataStoreChange) -> StoreApply {
-        match change {
-            DataStoreChange::Replace {
-                store,
-                property,
-                update_count,
-                value,
-            } => {
-                let entry = self
-                    .stores
-                    .entry(store)
-                    .or_default()
-                    .entry(property)
-                    .or_default();
-                entry.value = value;
-                entry.update_count = update_count;
-                StoreApply::Applied
-            }
-            DataStoreChange::Update(update) => {
-                let Some(entry) = self
-                    .stores
-                    .get_mut(&update.store)
-                    .and_then(|properties| properties.get_mut(&update.property))
-                else {
-                    return StoreApply::UnknownProperty;
-                };
-                if entry.update_count != update.property_update_count {
-                    return StoreApply::StaleProperty;
-                }
-                if let Err(error) = entry.value.set_path(&update.path, update.value) {
-                    return StoreApply::InvalidPath(error);
-                }
-                entry
-                    .path_counts
-                    .insert(update.path, update.path_update_count);
-                StoreApply::Applied
-            }
-            DataStoreChange::Remove { store } => {
-                self.stores.remove(&store);
-                StoreApply::Applied
-            }
+        match self.apply_change(change) {
+            Ok(()) => StoreApply::Applied,
+            Err(outcome) => outcome,
         }
     }
 
-    /// The current value of a property.
+    fn apply_change(&mut self, change: DataStoreChange) -> Result<(), StoreApply> {
+        match change {
+            DataStoreChange::Define(update) => {
+                let (store, property, path) = address(&update.variable_name)?;
+                let entry = self
+                    .stores
+                    .entry(store.into())
+                    .or_default()
+                    .entry(property.into())
+                    .or_default();
+                if let Err(error) = entry.value.define_path(path, update.value) {
+                    if entry.counts.is_empty() {
+                        self.remove_property(store, property);
+                    }
+                    return Err(StoreApply::InvalidPath(error));
+                }
+                entry.counts.insert(path.into(), update.update_count);
+            }
+            DataStoreChange::Update(update) => {
+                let (store, property, path) = address(&update.variable_name)?;
+                let entry = self.property_mut(store, property)?;
+                let count = entry
+                    .counts
+                    .get_mut(path)
+                    .ok_or(StoreApply::UnknownProperty)?;
+                if update.update_count < *count {
+                    return Err(StoreApply::StaleVariable);
+                }
+                entry
+                    .value
+                    .set_path(path, update.value)
+                    .map_err(StoreApply::InvalidPath)?;
+                *count = update.update_count;
+            }
+            DataStoreChange::Remove { variable_name } => {
+                let (store, property, path) = address(&variable_name)?;
+                let entries = self
+                    .stores
+                    .get_mut(store)
+                    .ok_or(StoreApply::UnknownProperty)?;
+                let entry = entries
+                    .get_mut(property)
+                    .ok_or(StoreApply::UnknownProperty)?;
+                if !entry.counts.contains_key(path) {
+                    return Err(StoreApply::UnknownProperty);
+                }
+                entry
+                    .value
+                    .remove_path(path)
+                    .map_err(StoreApply::InvalidPath)?;
+                entry.counts.remove(path);
+                if entry.counts.is_empty() {
+                    self.remove_property(store, property);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The current tree for a screen instance.
     #[must_use]
     pub fn property(&self, store: &str, property: &str) -> Option<&DataValue> {
         self.stores
@@ -91,10 +122,23 @@ impl DataStores {
             .map(|entry| &entry.value)
     }
 
-    /// Writes a user's input locally and returns the update the server must receive.
-    ///
-    /// The update carries the property's current replacement counter and the path's next
-    /// counter, which the server requires to accept the write.
+    fn remove_property(&mut self, store: &str, property: &str) {
+        if let Some(entries) = self.stores.get_mut(store) {
+            entries.remove(property);
+            if entries.is_empty() {
+                self.stores.remove(store);
+            }
+        }
+    }
+
+    fn property_mut(&mut self, store: &str, property: &str) -> Result<&mut Property, StoreApply> {
+        self.stores
+            .get_mut(store)
+            .and_then(|entries| entries.get_mut(property))
+            .ok_or(StoreApply::UnknownProperty)
+    }
+
+    /// Writes a user's input locally and returns the update for the server.
     pub fn write(
         &mut self,
         store: &str,
@@ -102,36 +146,29 @@ impl DataStores {
         path: &str,
         value: DataPrimitive,
     ) -> Result<DataStoreUpdate, StoreApply> {
-        let entries = self
-            .stores
-            .get_mut(store)
-            .ok_or(StoreApply::UnknownProperty)?;
-        let property: Arc<str> = entries
-            .get_key_value(property)
-            .ok_or(StoreApply::UnknownProperty)?
-            .0
-            .clone();
-        let entry = entries
-            .get_mut(&property)
+        let entry = self.property_mut(store, property)?;
+        let count = entry
+            .counts
+            .get_mut(path)
             .ok_or(StoreApply::UnknownProperty)?;
         entry
             .value
             .set_path(path, value.clone())
             .map_err(StoreApply::InvalidPath)?;
-        let path: Arc<str> = path.into();
-        let count = entry.path_counts.entry(path.clone()).or_default();
         *count = count.wrapping_add(1);
+        let variable_name = if path.is_empty() {
+            format!("{store}.{property}")
+        } else {
+            format!("{store}.{property}.{path}")
+        };
         Ok(DataStoreUpdate {
-            store: store.into(),
-            property,
-            path,
+            variable_name: variable_name.into(),
             value,
-            property_update_count: entry.update_count,
-            path_update_count: *count,
+            update_count: *count,
         })
     }
 
-    /// Forgets every store, as when the session that owned them ends.
+    /// Forgets the variables carried by the previous session.
     pub fn clear(&mut self) {
         self.stores.clear();
     }

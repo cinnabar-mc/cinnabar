@@ -168,6 +168,39 @@ fn draw(
     true
 }
 
+/// A model past the reach its holder's cull box assumed is drawn even when the holder is culled.
+#[test]
+fn culled_placements_still_draw_models_that_outreach_their_holder() {
+    let slab = DroppedItemModel::Sprite(DroppedItemSprite {
+        width: 1,
+        height: 1,
+        rgba8: Arc::from([255; 4]),
+    });
+    // A block corner at `extent` lies at `extent / 256 - 0.5` model units.
+    for (model, hidden) in [
+        (cube(), true),
+        (slab, true),
+        (block(128), true),
+        (block(192), false),
+        (block(4096), false),
+    ] {
+        let mut cache = ModelCache::default();
+        let key = ModelKey::Block {
+            hashed: false,
+            id: 1,
+        };
+        frame(&mut cache, std::slice::from_ref(&key));
+        let slot = cache
+            .model(
+                key,
+                || render_model::dropped_item::ItemModelCost::from_model(&model),
+                || Some(model.clone()),
+            )
+            .unwrap();
+        assert_eq!(cache.stays_in_holder(slot), hidden, "{model:?}");
+    }
+}
+
 #[test]
 fn hidden_admitted_models_skip_resolution_builds_and_lights_on_every_plane() {
     let frustum = frustum();
@@ -661,7 +694,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_none()
     );
     let first = world.spawn(Camera3d::default()).id();
@@ -669,7 +702,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_some()
     );
     let other = world.spawn(Camera3d::default()).id();
@@ -677,7 +710,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_none()
     );
     world.despawn(other);
@@ -685,7 +718,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_some()
     );
     world
@@ -695,7 +728,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_none()
     );
     world
@@ -710,7 +743,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_none()
     );
 }
@@ -740,4 +773,14 @@ fn a_hidden_admitted_route_does_not_fall_through_to_an_icon() {
         .unwrap()
         .append(&view, &mut output, |_| panic!("hidden lighting"));
     assert!(output.is_empty());
+}
+
+impl DroppedItemPublisher<'_, '_> {
+    /// The publication frustum this publisher's cameras admit for `view`.
+    fn test_culling_view(
+        &self,
+        view: Option<ActorCullView>,
+    ) -> Option<render_model::dropped_item::DroppedItemFrustum> {
+        Self::frustum_for(&self.cameras, view)
+    }
 }

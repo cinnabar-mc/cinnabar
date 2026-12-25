@@ -70,13 +70,14 @@ fn ordered_wheel_frame(app: &mut App, unit: MouseScrollUnit, delta_y: f32) -> Ve
             .query_filtered::<Entity, With<PrimaryWindow>>();
         windows.single(app.world()).unwrap()
     };
-    app.world_mut().write_message(WindowEvent::MouseWheel(MouseWheel {
-        phase: bevy::input::touch::TouchPhase::Moved,
-        unit,
-        x: 0.0,
-        y: delta_y,
-        window,
-    }));
+    app.world_mut()
+        .write_message(WindowEvent::MouseWheel(MouseWheel {
+            phase: bevy::input::touch::TouchPhase::Moved,
+            unit,
+            x: 0.0,
+            y: delta_y,
+            window,
+        }));
     app.update();
     let mut frame = app
         .world_mut()
@@ -95,9 +96,7 @@ fn ordered_wheel_frame(app: &mut App, unit: MouseScrollUnit, delta_y: f32) -> Ve
     assert!(snapshot.ordered.is_some(), "ordered gameplay actions exist");
     let mut admitted = Vec::new();
     for edge in snapshot.ordered.unwrap().events() {
-        if edge.pressed
-            && matches!(edge.action, Action::HotbarNext | Action::HotbarPrevious)
-        {
+        if edge.pressed && matches!(edge.action, Action::HotbarNext | Action::HotbarPrevious) {
             app.world_mut()
                 .run_system_cached_with(crate::hotbar::ordered::select, edge.action)
                 .expect("ordered hotbar selection runs");
@@ -110,8 +109,14 @@ fn ordered_wheel_frame(app: &mut App, unit: MouseScrollUnit, delta_y: f32) -> Ve
 #[test]
 fn opt_out_silences_two_rapid_ordered_wheel_events() {
     let mut app = wheel_app(false);
-    assert_eq!(ordered_wheel_frame(&mut app, MouseScrollUnit::Line, -3.0), Vec::new());
-    assert_eq!(ordered_wheel_frame(&mut app, MouseScrollUnit::Line, -3.0), Vec::new());
+    assert_eq!(
+        ordered_wheel_frame(&mut app, MouseScrollUnit::Line, -3.0),
+        Vec::new()
+    );
+    assert_eq!(
+        ordered_wheel_frame(&mut app, MouseScrollUnit::Line, -3.0),
+        Vec::new()
+    );
     assert_eq!(
         app.world()
             .resource::<PlayerRuntime>()
@@ -298,7 +303,7 @@ fn opt_out_keeps_hotbar_next_from_other_sources() {
     });
     let settings = semantic_input::ControlSettings::new(
         bindings,
-        semantic_input::DEFAULT_MOUSE_SENSITIVITY,
+        semantic_input::DEFAULT_LOOK_SENSITIVITY,
         1.0,
         1.0,
         false,
@@ -346,5 +351,8 @@ fn opt_out_keeps_hotbar_next_from_other_sources() {
         .filter(|edge| edge.pressed)
         .map(|edge| edge.action)
         .collect();
-    assert!(edges.contains(&Action::HotbarNext), "non-wheel next survives");
+    assert!(
+        edges.contains(&Action::HotbarNext),
+        "non-wheel next survives"
+    );
 }

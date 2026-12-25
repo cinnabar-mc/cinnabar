@@ -522,7 +522,7 @@ impl PlayerInventoryLedger {
             deadline_millis: None,
             timed_out: false,
             awaiting_refresh: Vec::new(),
-            refresh_gates: false,
+            refresh_gates: Vec::new(),
             session_generation: self.session_generation,
             storage_generation: self.storage.as_ref().map(|storage| storage.generation),
             personal_generation: submission.personal_generation,

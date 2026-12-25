@@ -294,8 +294,8 @@ fn system_fixture(scripts: serde_json::Value, light_query: &str) -> bevy::prelud
     {
         let mut client = world.resource_mut::<ClientWorld>();
         client.entity_assets = Some(pool.source);
-        client.pack_entities = pool.pack;
-        client.stream = Some(stream);
+        client.connection.pack_entities = pool.pack;
+        client.set_stream(stream);
     }
     world.insert_resource(render_scene::ActorArtworkResource(artwork));
     let rotation = bevy::prelude::Quat::from_euler(
@@ -330,20 +330,78 @@ fn prepare_displays(world: &mut bevy::prelude::World, delta: std::time::Duration
     world.run_system_cached(prepare_spawner_actors).unwrap();
 }
 
+/// Passes with no spawner in reach and no display alive publish nothing (test builds check the
+/// whole pass against the idle shortcut), and a spawner admitted afterwards draws on its first
+/// pass.
+#[test]
+fn idle_passes_without_spawners_publish_nothing_until_one_arrives() {
+    let mut world = system_fixture(serde_json::json!({}), "query.frame_alpha");
+    prepare_displays(&mut world, simulation_clock::TICK_DURATION);
+    {
+        let mut client = world.resource_mut::<ClientWorld>();
+        let stream = client.stream_mut().unwrap();
+        stream
+            .submit(
+                2,
+                protocol::WorldEvent::ChangeDimension(protocol::ChangeDimensionEvent {
+                    dimension: 0,
+                    position: [1024.0, 66.0, 1024.0],
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        stream.poll([1024.0, 66.0, 1024.0], 0);
+    }
+    // Displays publish under their store's own session, and that store numbers its first display
+    // runtime 1, so they are told from world actors by session, not runtime id.
+    let displayed = |world: &bevy::prelude::World| {
+        let world_session = world
+            .resource::<ClientWorld>()
+            .stream()
+            .map(|stream| stream.authority().actor_session_id());
+        world
+            .resource::<PreparedActorPublication>()
+            .submissions()
+            .unwrap_or_default()
+            .iter()
+            .filter(|body| Some(body.input.identity.session_id) != world_session)
+            .count()
+    };
+    for _ in 0..4 {
+        prepare_displays(&mut world, simulation_clock::TICK_DURATION);
+        assert_eq!(displayed(&world), 0, "no spawner, no display");
+        let pool = world.resource::<SpawnerDisplayPublisher>();
+        assert!(pool.0.as_ref().unwrap().actors.is_empty());
+    }
+    {
+        let mut client = world.resource_mut::<ClientWorld>();
+        admit_spawner(client.stream_mut().unwrap(), [1024, 64, 1024], 3);
+    }
+    prepare_displays(&mut world, simulation_clock::TICK_DURATION);
+    let pool = world
+        .resource::<SpawnerDisplayPublisher>()
+        .0
+        .as_ref()
+        .unwrap();
+    assert!(
+        !pool.actors.is_empty(),
+        "the admitted spawner shows a display"
+    );
+}
+
 #[test]
 fn regression_dimension_change_reuses_publication_ticks_and_fraction() {
     let mut world = system_fixture(serde_json::json!({}), "query.frame_alpha");
     prepare_displays(&mut world, simulation_clock::TICK_DURATION * 4 / 5);
     let session = world
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor_session_id();
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream
             .submit(
                 2,
@@ -500,7 +558,7 @@ fn regression_display_limit_follows_distance_and_backing_filters() {
         displays.push(target);
         {
             let mut client = world.resource_mut::<ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let stream = client.stream_mut().unwrap();
             let displays: Vec<_> = displays
                 .iter()
                 .map(|&display| (display, "custom:display"))
@@ -585,7 +643,7 @@ fn regression_rejected_or_unrigged_entities_do_not_consume_the_display_limit() {
         displays.push((target, "custom:display"));
         {
             let mut client = world.resource_mut::<ClientWorld>();
-            admit_spawners(client.stream.as_mut().unwrap(), target, &displays, 2);
+            admit_spawners(client.stream_mut().unwrap(), target, &displays, 2);
         }
         world.insert_resource(LocalViewPose::new(
             Vec3::new(1039.0, 66.0, 1024.0),
@@ -634,7 +692,7 @@ fn regression_rigless_cache_eviction_preserves_unchanged_display_lifetimes() {
     displays.push((target, "custom:display"));
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        admit_spawners(client.stream.as_mut().unwrap(), target, &displays, 2);
+        admit_spawners(client.stream_mut().unwrap(), target, &displays, 2);
     }
     world.insert_resource(LocalViewPose::new(
         Vec3::new(1039.0, 66.0, 1024.0),
@@ -695,7 +753,7 @@ fn regression_pack_changes_retry_rigless_column_requests() {
     {
         let mut client = world.resource_mut::<ClientWorld>();
         admit_spawners(
-            client.stream.as_mut().unwrap(),
+            client.stream_mut().unwrap(),
             position,
             &[(position, "custom:missing")],
             2,
@@ -704,7 +762,7 @@ fn regression_pack_changes_retry_rigless_column_requests() {
     prepare_displays(&mut world, simulation_clock::TICK_DURATION);
     assert_eq!(published(&world), 0);
     let (replacement, _, _) = fixture_with_identifier(serde_json::json!({}), "1", "custom:missing");
-    world.resource_mut::<ClientWorld>().pack_entities = replacement.pack;
+    world.resource_mut::<ClientWorld>().connection.pack_entities = replacement.pack;
     prepare_displays(&mut world, simulation_clock::TICK_DURATION);
     assert_eq!(
         published(&world),
@@ -723,7 +781,7 @@ fn regression_full_display_pool_admits_a_disjoint_set_in_one_frame() {
     let first = display_plane(1024, "custom:display");
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        admit_spawners(client.stream.as_mut().unwrap(), first[1].0, &first, 2);
+        admit_spawners(client.stream_mut().unwrap(), first[1].0, &first, 2);
     }
     prepare_displays(&mut world, simulation_clock::TICK_DURATION);
     let full = published(&world);
@@ -731,7 +789,7 @@ fn regression_full_display_pool_admits_a_disjoint_set_in_one_frame() {
     let second = display_plane(1025, "custom:display");
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        admit_spawners(client.stream.as_mut().unwrap(), second[1].0, &second, 3);
+        admit_spawners(client.stream_mut().unwrap(), second[1].0, &second, 3);
     }
     prepare_displays(&mut world, simulation_clock::TICK_DURATION);
     assert_eq!(
@@ -756,8 +814,7 @@ fn regression_developer_control_inspection_keeps_display_and_network_lifetimes_a
     let (network_session, colliding) = {
         let authority = world
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority();
         (
@@ -900,7 +957,7 @@ fn regression_display_slots_prefer_spawners_in_camera_view() {
     displays.push((target, "custom:display"));
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        admit_spawners(client.stream.as_mut().unwrap(), target, &displays, 2);
+        admit_spawners(client.stream_mut().unwrap(), target, &displays, 2);
     }
     // The camera looks along +X, so the full plane at x = 1024 is behind it.
     let eye = Vec3::new(1036.0, 65.0, 1031.5);

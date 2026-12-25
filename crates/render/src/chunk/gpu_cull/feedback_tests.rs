@@ -21,6 +21,12 @@ fn encoded(feedback: &GpuCullFeedback, device: &RenderDevice, decisions: &wgpu::
 }
 
 /// The selected view of a validating NOOP feedback fixture.
+/// Completion work for a render world that submits before registering it.
+fn immediate_work() -> crate::device_poll::FrameWork {
+    let (_, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    crate::device_poll::FrameWork::immediate(bevy::render::renderer::RenderQueue::new(queue))
+}
+
 fn fixture() -> (RenderDevice, wgpu::Queue, Entity, GpuCullFeedback) {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let mut world = World::new();
@@ -103,7 +109,7 @@ fn replaced_storage_and_changed_views_cannot_sample_old_history() {
             .load(Ordering::Acquire),
         RECORDING
     );
-    feedback.finish_frame();
+    feedback.finish_frame(&immediate_work());
 
     let mut world = World::new();
     world.spawn_empty();
@@ -140,7 +146,7 @@ fn a_reserved_sample_without_a_late_pass_retries_without_advancing_the_cadence()
             .load(Ordering::Acquire),
         RECORDING
     );
-    feedback.finish_frame();
+    feedback.finish_frame(&immediate_work());
     assert_eq!(feedback.next_sample, 0);
     assert_eq!(
         feedback
@@ -462,13 +468,15 @@ fn mapped_sample(
         .get_mapped_range_mut()
         .unwrap()
         .copy_from_slice(bytemuck::cast_slice(decisions));
+    let (context, weights) = work.unzip();
     Sample {
         buffer,
         state: Arc::new(AtomicU8::new(MAPPED)),
         view,
         frame,
         slots: decisions.len() as u32,
-        work,
+        context,
+        weights,
     }
 }
 
@@ -496,6 +504,41 @@ fn admissions_after_sample(
     ));
     feedback.select(Some(view), Some(context.clone()));
     std::array::from_fn(|_| feedback.select(Some(view), Some(context.clone())))
+}
+
+/// Whether an uncalibrated view keeps culling after one sample of `(hidden, indices)` sections.
+fn culls_after_sections(sections: &[(bool, u64)]) -> bool {
+    let (device, _queue, view, mut feedback) = fixture();
+    assert!(feedback.select(Some(view), None));
+    let decisions: Vec<u32> = sections
+        .iter()
+        .map(|&(hidden, _)| DECISION_CANDIDATE | if hidden { DECISION_HIDDEN } else { 0 })
+        .collect();
+    let weights = sections
+        .iter()
+        .map(|&(_, indices)| [indices, 0, 0, 0])
+        .collect();
+    feedback.sample = Some(mapped_sample(
+        &device,
+        view,
+        feedback.admission.frame,
+        &decisions,
+        Some((measured_context(), weights)),
+    ));
+    feedback.select(Some(view), None);
+    feedback.select(Some(view), None);
+    feedback.select(Some(view), None)
+}
+
+/// Section counts alone would decide both of these views the other way.
+#[test]
+fn uncalibrated_admission_compares_hidden_indices_instead_of_section_count() {
+    let mut tiny_hidden = vec![(true, 6); 120];
+    tiny_hidden.extend([(false, 10_000); 8]);
+    assert!(!culls_after_sections(&tiny_hidden));
+    let mut large_hidden = vec![(false, 6); 120];
+    large_hidden.extend([(true, 10_000); 8]);
+    assert!(culls_after_sections(&large_hidden));
 }
 
 #[test]

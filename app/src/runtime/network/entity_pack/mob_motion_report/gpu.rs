@@ -20,6 +20,8 @@ pub(super) const VIEWPORT: [u32; 2] = [768, 512];
 struct Captured {
     revision: u64,
     pixels: Vec<u8>,
+    /// Some frame drew every actor its main pass prepared.
+    complete_actors: bool,
 }
 
 #[expect(
@@ -100,6 +102,8 @@ pub(super) fn update(app: &mut App) {
         .resource::<RenderDevice>()
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
+    let complete = render::publication_actor_frame_complete(app);
+    app.world_mut().resource_mut::<Captured>().complete_actors |= complete;
 }
 
 pub(super) fn capture(app: &mut App) -> image::RgbaImage {
@@ -122,10 +126,7 @@ pub(super) fn verify(app: &App) {
         }
     }
     assert!(
-        !app.world()
-            .resource::<render_scene::ActorPresentationGate>()
-            .drain()
-            .is_empty(),
-        "the production actor draw must execute and complete on the GPU"
+        app.world().resource::<Captured>().complete_actors,
+        "one frame must draw every prepared actor and complete on the GPU"
     );
 }

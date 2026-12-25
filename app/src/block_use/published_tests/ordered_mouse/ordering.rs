@@ -160,7 +160,7 @@ fn ordered_mouse_attack_use_attack_preserves_both_attacks_and_the_use_timing_pol
 
 #[test]
 fn ordered_mouse_full_at_each_selection_prefix_never_repeats_an_accepted_attack() {
-    for capacity in [2, 3] {
+    for capacity in [3, 4] {
         let (mut world, _) = selection_fixture();
         let (network, mut captured) =
             NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(capacity);

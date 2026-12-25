@@ -49,10 +49,14 @@ impl StagedSessionIcons {
                 .entry(Box::from(icon.identifier.as_ref()))
                 .or_default()
                 .insert(icon.metadata, sprites.len());
+            let mut rgba8: Arc<[u8]> = Arc::from(&icon.rgba8[..]);
+            if icons.cut_out.contains(&icon.identifier) {
+                cut_out_held_texels(Arc::make_mut(&mut rgba8));
+            }
             sprites.push(IconSprite {
                 width,
                 height,
-                rgba8: Arc::from(&icon.rgba8[..]),
+                rgba8,
             });
         }
         let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE;
@@ -135,8 +139,8 @@ impl EquipmentRuntime {
         self.meshes
             .retain(|key, _| !matches!(key, MeshKey::Session(_) | MeshKey::SessionBlock(_)));
         let mut layer = SessionLayer::default();
-        let mut item_use = (*self.base_item_use).clone();
-        let mut item_attack = (*self.base_item_attack).clone();
+        let mut item_use = (*self.item_facts.base_item_use).clone();
+        let mut item_attack = (*self.item_facts.base_item_attack).clone();
         for (identifier, components) in items.into_iter().flat_map(|items| items.components.iter())
         {
             if let Some(slot) = components
@@ -170,9 +174,10 @@ impl EquipmentRuntime {
             layer.placements = icons.atlas.placements;
             layer.locations = locations;
         }
-        self.item_use = Arc::new(item_use);
-        self.item_attack = Arc::new(item_attack);
+        self.item_facts.item_use = Arc::new(item_use);
+        self.item_facts.item_attack = Arc::new(item_attack);
         self.session = layer;
+        self.worn.frame_reaches.clear();
     }
 
     /// Returns authored session geometry only while its matching sheet is installed.
@@ -266,6 +271,13 @@ pub(super) fn session_mesh_id(index: usize) -> Option<EntityRigId> {
     Some(item_mesh_rig_id(
         u32::try_from(STARTUP_MESH_ID_CAPACITY + index).ok()?,
     ))
+}
+
+/// Makes each texel a held sprite draws opaque and the fainter ones holes.
+fn cut_out_held_texels(rgba8: &mut [u8]) {
+    for texel in rgba8.as_chunks_mut::<4>().0 {
+        texel[3] = render_model::cut_out_alpha(texel[3], render_model::HELD_SPRITE_MINIMUM_ALPHA);
+    }
 }
 
 #[cfg(test)]

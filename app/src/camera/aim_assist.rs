@@ -1,6 +1,6 @@
 //! Packet-driven aim selection publishes a separate interaction ray.
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use std::sync::Arc;
 
@@ -13,7 +13,6 @@ use protocol::CameraAimAssistPresetSettings;
 use semantic_input::PerspectiveMode;
 
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     client_presentation::environment::WorldClock,
     client_presentation::{
@@ -21,6 +20,7 @@ use {
         local_player::InteractionOriginSnapshot,
     },
     client_state::PlayerRuntime,
+    session_world::ClientWorld,
 };
 
 /// Retains only activation identity; steady frames create no outbound packets.
@@ -56,7 +56,7 @@ pub(crate) fn publish_assisted_interaction(
     mut activation: Local<AimActivation>,
     mut movement: ResMut<client_interaction::movement::MovementTicker>,
 ) {
-    let identity = context.world.stream.as_ref().map(|stream| {
+    let identity = context.world.stream().map(|stream| {
         (
             context.clock.session_generation(),
             stream.current_dimension(),
@@ -74,7 +74,7 @@ pub(crate) fn publish_assisted_interaction(
             "skipped unknown aim-assist presets"
         );
     }
-    let Some(stream) = context.world.stream.as_ref() else {
+    let Some(stream) = context.world.stream() else {
         return;
     };
     activation.publish(
@@ -205,8 +205,8 @@ fn aim_world<'a>(
         stream.collision_store(),
         collisions.registry(stream.network_id_mode()),
         stream.current_dimension(),
-        crate::interaction_authority::pick_context(
-            stream,
+        gameplay::interaction_authority::pick_context(
+            stream.authority(),
             collisions,
             player.facts.player_game_mode(),
             player.selected_stack().map(|item| item.block_runtime_id),

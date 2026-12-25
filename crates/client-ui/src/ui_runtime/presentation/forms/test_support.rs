@@ -26,6 +26,7 @@ pub fn draw_menu_actions(
             .unwrap();
     }
     presentation
+        .menu
         .menu_hit_targets
         .iter()
         .map(|(action, _)| *action)
@@ -46,72 +47,16 @@ pub fn settings_section_index(variable: &str) -> Option<u8> {
         .find_map(|(name, index)| (*name == variable).then_some(*index))
 }
 
-/// Renders an offline menu fixture with the requested retained-frame state.
-pub fn snapshot_menu(player_runtime: &player_state::PlayerState, view: &MenuView, name: &str) {
-    snapshot_menu_at(player_runtime, view, name, 0);
-}
-
-/// Renders an offline menu fixture with the requested retained-frame state.
-pub fn snapshot_menu_at(
-    player_runtime: &player_state::PlayerState,
-    view: &MenuView,
-    name: &str,
-    now_millis: u64,
-) {
-    snapshot_menu_after(player_runtime, view, name, now_millis, 2);
-}
-
-/// Renders an offline menu fixture with the requested retained-frame state.
-pub fn snapshot_menu_after(
-    player_runtime: &player_state::PlayerState,
-    view: &MenuView,
-    name: &str,
-    now_millis: u64,
-    warm: usize,
-) {
-    snapshot_menu_with_catalog(player_runtime, view, name, now_millis, warm, None);
-}
-
-/// Renders an offline menu fixture with the requested retained-frame state.
-pub fn snapshot_menu_vanilla(
-    player_runtime: &player_state::PlayerState,
-    view: &MenuView,
-    name: &str,
-) {
-    let Some(carrier) = ui_engine::test_support::carrier() else {
-        return;
-    };
-    let files = carrier.ui_files();
-    let catalog =
-        json_ui::Catalog::from_files(files.iter().map(|file| (&*file.path, &*file.bytes))).unwrap();
-    snapshot_menu_with_catalog(player_runtime, view, name, 0, 2, Some(Arc::new(catalog)));
-}
-
-/// Renders an offline menu fixture with the requested retained-frame state.
+/// Writes an offline menu frame, drawn once its artwork is resident, as `name`'s PNG.
 #[expect(
     clippy::print_stderr,
     reason = "explains on stderr why a menu snapshot skips when the UI carrier fixture is absent"
 )]
-pub fn snapshot_menu_with_catalog(
-    player_runtime: &player_state::PlayerState,
-    view: &MenuView,
-    name: &str,
-    now_millis: u64,
-    warm: usize,
-    catalog: Option<Arc<json_ui::Catalog>>,
-) {
+pub fn snapshot_menu(player_runtime: &player_state::PlayerState, view: &MenuView, name: &str) {
     let Some(mut presentation) = engine_presentation() else {
         eprintln!("skipping: UI carrier absent");
         return;
     };
-    if let Some(catalog) = catalog {
-        presentation
-            .engine
-            .as_mut()
-            .unwrap()
-            .install_pack_catalog(catalog, None);
-        presentation.refresh_menu_title();
-    }
     let mut runtime = UiRuntime::new(1);
     let lang = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -127,27 +72,22 @@ pub fn snapshot_menu_with_catalog(
     ));
     presentation.finish_menu_artwork();
     let dpi = DpiScale::new(2.0).unwrap();
-    // Warm frames run up to `now_millis` so screen entry animations have played.
-    for frame in 0..warm {
-        let at = now_millis.saturating_sub(((warm - frame) as u64) * 1_000);
+    for _ in 0..2 {
         presentation.set_menu_view(Some(view.clone()));
         presentation
-            .build(player_runtime, &runtime, at, [2560, 1440], dpi)
+            .build(player_runtime, &runtime, 0, [2560, 1440], dpi)
             .unwrap();
-        if warm > 2 {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
     }
     presentation.set_menu_view(Some(view.clone()));
     let input = presentation
-        .build(player_runtime, &runtime, now_millis, [2560, 1440], dpi)
+        .build(player_runtime, &runtime, 0, [2560, 1440], dpi)
         .unwrap();
     crate::ui_runtime::presentation::forms::snapshot::write(&input, name);
 }
 
 /// Reads the current menu hit rectangles for app input assertions.
 pub fn menu_hit_targets(presentation: &UiPresentationRuntime) -> &[(MenuAction, ui::UiRect)] {
-    &presentation.menu_hit_targets
+    &presentation.menu.menu_hit_targets
 }
 
 /// Reads an authored screen policy through the renderer's active catalog.

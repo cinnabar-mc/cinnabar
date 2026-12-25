@@ -77,7 +77,7 @@ fn presentation() -> UiPresentationRuntime {
         },
     ];
     let icons = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_sources(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             entities.source_manifest_sha256(),
             &sprites,
             &[
@@ -104,6 +104,7 @@ fn presentation() -> UiPresentationRuntime {
                     sprite: 3,
                 },
             ],
+            &[],
         )
         .unwrap(),
     )

@@ -20,8 +20,8 @@ impl Job {
         if handle.is_null() {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: this is a new non-null owned job handle, closed exactly once by OwnedHandle.
         let job = Self {
+            // SAFETY: this is a new non-null owned job handle, closed exactly once by OwnedHandle.
             _handle: unsafe { OwnedHandle::from_raw_handle(handle) },
         };
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();

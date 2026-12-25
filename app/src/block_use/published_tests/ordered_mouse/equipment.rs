@@ -63,7 +63,7 @@ fn ordered_equipment_selection_is_not_repeated_by_the_next_completed_tick() {
 #[test]
 fn ordered_equipment_full_prefix_keeps_only_accepted_actions_before_movement() {
     const CAPACITY: usize = 8;
-    for available in [0, 1, 3] {
+    for available in [0, 1, 4] {
         let (mut app, mut captured) = app_fixture(CAPACITY);
         fill(&app, CAPACITY - available);
         next_slot(app.world_mut());

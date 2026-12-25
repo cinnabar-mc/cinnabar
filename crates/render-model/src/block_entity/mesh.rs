@@ -35,6 +35,15 @@ pub struct BlockEntityVertex {
     pub actor_light: u32,
 }
 
+impl BlockEntityVertex {
+    /// Whether the solid and overlay passes fog this vertex. Scalar-lit parts and beacon beams,
+    /// whose light word is all ones, keep their colour at any distance.
+    #[must_use]
+    pub fn is_fogged(&self) -> bool {
+        self.actor_light != u32::MAX && self.actor_light & !BLOCK_ENTITY_CULL_BACK_FACES != 0
+    }
+}
+
 /// Which pass a quad is drawn in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Layer {

@@ -40,6 +40,7 @@ use {
 };
 
 pub(crate) mod bindings;
+mod erase;
 mod gpu;
 pub(crate) mod node;
 pub(crate) mod shaderpack_source;
@@ -116,21 +117,6 @@ fn install(app: &mut App) {
     install_graph(render_app.world_mut());
 }
 
-/// The rig pass Enhanced views run after Bloom and grading.
-#[cfg(feature = "enhanced")]
-pub(crate) fn enhanced_post_pass(
-    world: &World,
-) -> Option<bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem>> {
-    world.contains_resource::<Installed>().then(|| {
-        crate::gpu_timing::profiled(
-            node::hand_rig::<false>,
-            Some(render_scene::RuntimeStage::GpuHand),
-            "EnhancedHandRigLabel",
-        )
-        .run_if(crate::ui_render::overlay::grade_stage::<true>)
-    })
-}
-
 pub(crate) fn install_graph(world: &mut World) {
     if !world.contains_resource::<Installed>() || world.contains_resource::<RigPassInstalled>() {
         return;
@@ -147,8 +133,7 @@ pub(crate) fn install_graph(world: &mut World) {
                 .after(crate::ui_render::UiWorldLabel)
                 .after(crate::viewmodel_render::HandLabel)
                 .before(crate::scene_target::ScenePass::Finish)
-                .in_set(bevy::core_pipeline::Core3dSystems::MainPass)
-                .run_if(crate::ui_render::overlay::grade_stage::<false>),
+                .in_set(bevy::core_pipeline::Core3dSystems::MainPass),
             );
         })
         .is_ok();

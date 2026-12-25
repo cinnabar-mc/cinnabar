@@ -144,8 +144,8 @@ fn held_banner_block_route_without_cube_sheet_remains_available_in_both_preview_
     let presentation =
         UiPresentationRuntime::with_hud_and_icons(fixture_font(), fixture_hud(), Arc::new(icons))
             .unwrap();
-    let icons = presentation.icon_catalog.as_deref().unwrap();
-    let icon_refs = presentation.icon_refs.as_deref().unwrap();
+    let icons = presentation.images.icon_catalog.as_deref().unwrap();
+    let icon_refs = presentation.images.icon_refs.as_deref().unwrap();
     let mut atlas = atlas::Atlas::new(1, super::super::MODEL_PAGES);
     let (models, _) = prepare(
         &mut atlas,
@@ -256,7 +256,7 @@ fn installed_gui_carriers_reuse_sprite_pages_within_the_model_atlas_budget() {
     presentation.set_equipment_catalog(Some(equipment));
     presentation.set_gui_models(&world, &entities).unwrap();
     let mut sprites = 0;
-    let icons = presentation.icon_catalog.as_deref().unwrap();
+    let icons = presentation.images.icon_catalog.as_deref().unwrap();
     for (identifier, variants) in &presentation.gui_models.sources.held {
         for (metadata, held) in variants {
             let Some(model) = held.model(icons) else {
@@ -265,12 +265,14 @@ fn installed_gui_carriers_reuse_sprite_pages_within_the_model_atlas_budget() {
             if matches!(model.placements[0], PreviewHeldPlacement::Sprite { .. }) {
                 // Carried artwork can differ from the inventory thumbnail.
                 let sprite = icons.lookup_held_index(identifier, *metadata).unwrap();
-                let original = presentation.icon_refs.as_ref().unwrap()[sprite];
+                let original = presentation.images.icon_refs.as_ref().unwrap()[sprite];
                 assert_eq!(
                     (model.source.page, model.source.uv),
                     (original.page, original.uv)
                 );
-                assert!((model.source.page as usize) < presentation.textures.dynamic_start());
+                assert!(
+                    (model.source.page as usize) < presentation.images.textures.dynamic_start()
+                );
                 sprites += 1;
             }
         }

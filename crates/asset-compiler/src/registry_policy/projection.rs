@@ -71,8 +71,8 @@ fn key(name: &str, state: &str) -> String {
     format!("{name}\0{state}")
 }
 
-/// Removes only neighbour-derived properties from a canonical source state.
-fn reduced(state: &str) -> Result<String> {
+/// Drops state fields that do not affect the inherited render model.
+fn reduced(name: &str, state: &str) -> Result<String> {
     let mut fields: BTreeMap<String, serde_json::Value> = serde_json::from_str(state)?;
     fields.retain(|name, _| {
         !name.starts_with("minecraft:connection_")
@@ -82,6 +82,15 @@ fn reduced(state: &str) -> Result<String> {
                 "redstone_east" | "redstone_north" | "redstone_south" | "redstone_west"
             )
     });
+    match name {
+        "minecraft:scaffolding" => {
+            fields.remove("bottom");
+        }
+        "minecraft:powered_repeater" | "minecraft:unpowered_repeater" => {
+            fields.remove("locked");
+        }
+        _ => {}
+    }
     Ok(serde_json::to_string(&fields)?)
 }
 
@@ -291,7 +300,7 @@ pub(super) fn project(
             identity(f)
         } else {
             let exact = old.get(&key(&f.name, &f.state));
-            let reduced = reduced(&f.state)?;
+            let reduced = reduced(&f.name, &f.state)?;
             let reduced_match = old.get(&key(&f.name, &reduced));
             let adopted = if policy.unresolved_retail.contains(&f.name) {
                 None

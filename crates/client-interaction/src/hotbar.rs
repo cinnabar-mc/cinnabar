@@ -34,6 +34,13 @@ pub struct WheelAccumulator {
     last_cycle: Option<Duration>,
 }
 
+impl session_scope::SessionScoped for WheelAccumulator {
+    /// A new session starts without pending motion or a running cooldown.
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 impl WheelAccumulator {
     /// Drops pending motion when gameplay loses the wheel or the setting is turned off.
     pub fn clear(&mut self) {

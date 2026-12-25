@@ -338,19 +338,13 @@ fn draws_for(node: &LaidOut, env: &LayoutEnv) -> Vec<(Rect, Draw)> {
             .is_none_or(|anim| anim.clip_direction.is_none())
     });
     match control.control_type.as_deref() {
-        Some("image") => match control.properties.get("texture").and_then(Value::as_str) {
+        Some("image") => match (sprite_texture(control), control.properties.get("texture")) {
+            (Some(path), _) => sprite_draws(control, rect, path, clip_ratio, env),
             // An empty texture (an unset binding) draws nothing, as in vanilla.
-            Some("") => Vec::new(),
-            Some(path) => sprite_draws(control, rect, path, clip_ratio, env),
-            None => solid_or_empty(control, rect),
+            (None, Some(Value::String(_))) => Vec::new(),
+            (None, _) => solid_or_empty(control, rect),
         },
-        // An `image_cycler` shows its first `images` entry until it cycles.
-        Some("image_cycler") => control
-            .properties
-            .get("images")
-            .and_then(Value::as_array)
-            .and_then(|images| images.first()?.get("texture_path")?.as_str())
-            .filter(|path| !path.is_empty())
+        Some("image_cycler") => sprite_texture(control)
             .map(|path| sprite_draws(control, rect, path, clip_ratio, env))
             .unwrap_or_default(),
         _ if crate::label::is_label(control) => vec![(rect, text_draw(control, node.enabled))],
@@ -359,6 +353,18 @@ fn draws_for(node: &LaidOut, env: &LayoutEnv) -> Vec<(Rect, Draw)> {
             .unwrap_or_default(),
         _ => Vec::new(),
     }
+}
+
+/// The texture path `control` draws as a sprite, if any.
+pub(crate) fn sprite_texture(control: &ResolvedControl) -> Option<&str> {
+    let path = match control.control_type.as_deref()? {
+        "image" => control.properties.get("texture")?.as_str(),
+        "image_cycler" => crate::component::current_entry(control)?
+            .get("texture_path")?
+            .as_str(),
+        _ => None,
+    };
+    path.filter(|path| !path.is_empty())
 }
 
 fn sprite_draws(
@@ -416,9 +422,11 @@ fn image_color(control: &ResolvedControl) -> [u8; 4] {
 
 fn text_draw(control: &ResolvedControl, enabled: bool) -> Draw {
     let mut text = crate::label::text(control);
+    let mut options = crate::label::options(control);
     // A selected edit box's text target draws its blinking caret after the text.
     if crate::widgets::bound_bool(control, crate::component::CARET_PROPERTY) == Some(true) {
         text.push(crate::component::CARET_GLYPH);
+        options.caret = true;
     }
     Draw::Text {
         text,
@@ -427,7 +435,7 @@ fn text_draw(control: &ResolvedControl, enabled: bool) -> Draw {
         align: alignment(control),
         scale: crate::label::font_scale(control) as f32,
         localize: crate::label::localizes(control),
-        options: crate::label::options(control),
+        options,
     }
 }
 

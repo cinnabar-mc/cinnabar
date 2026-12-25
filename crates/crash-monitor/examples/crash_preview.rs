@@ -22,8 +22,8 @@ const LOG_TAIL: &str = "\
 21:07:02.660  INFO launcher_host::servers: selected server 'Survival (example)'
 21:07:02.661  INFO client_session::join: resolving play.example.net:19132
 21:07:02.702  INFO client_session::join: resolved to 203.0.113.24:19132 in 41 ms
-21:07:02.703  INFO bedrock_core::raknet: open connection request (MTU 1400)
-21:07:02.781  INFO bedrock_core::raknet: connected, MTU 1400, RTT 38 ms
+21:07:02.703  INFO bedrock_core::nethernet: signaling endpoint answered
+21:07:02.781  INFO bedrock_core::nethernet: connected, RTT 38 ms
 21:07:02.782  INFO bedrock_core::login: network settings: compression zlib, threshold 256
 21:07:02.904  INFO bedrock_core::login: Xbox Live chain verified
 21:07:02.948  INFO bedrock_core::login: encryption enabled (AES-256-GCM)

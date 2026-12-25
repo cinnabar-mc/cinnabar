@@ -71,7 +71,7 @@ impl DeferredPredictionCorrections {
         state.collisions = sim::AxisCollisions::default();
         if let Some(velocity) = anchor
             .velocity
-            .filter(|velocity| super::timeline::motion_is_simulable(*velocity))
+            .filter(|velocity| velocity.iter().all(|axis| axis.is_finite()))
         {
             state.velocity = Vec3::new(
                 f64::from(velocity[0]),
@@ -95,6 +95,7 @@ impl LocalPhysicsController {
             return anchor;
         };
         let mut latest = self
+            .corrections
             .deferred_corrections
             .frames
             .iter()
@@ -102,7 +103,8 @@ impl LocalPhysicsController {
             .max_by_key(|frame| frame.tick)
             .copied()
             .unwrap_or(anchor);
-        let velocity_boundary = latest.tick;
+        let mut velocity_boundary = latest.tick;
+        let mut placement_boundary = latest.tick;
         let mut has_later_authority = latest.tick != anchor.tick;
         if let Some((boundary, position)) = self.actor_position_after(anchor.tick)
             && boundary >= latest.tick
@@ -110,10 +112,19 @@ impl LocalPhysicsController {
             position.replace_anchor_position(&mut latest);
             // A pending next-frame placement must not advance the completed input clock.
             latest.tick = boundary.min(self.state.as_ref().map_or(boundary, |state| state.tick));
+            placement_boundary = boundary;
+            if position.skips_travel() {
+                velocity_boundary = boundary;
+            }
             has_later_authority = true;
         }
+        if let Some((boundary, on_ground)) = self.server_ground_after(anchor.tick)
+            && boundary >= placement_boundary
+        {
+            latest.on_ground = on_ground;
+        }
         if !has_later_authority {
-            return anchor;
+            return latest;
         }
         // Same-frame motion was merged on arrival; later frames replace only velocity.
         if let Some(motion) = self
@@ -135,6 +146,7 @@ impl LocalPhysicsController {
     pub(in crate::movement) fn prediction_correction_is_eligible(&self, tick: u64) -> bool {
         tick != 0
             && self
+                .retained
                 .history
                 .oldest_tick()
                 .is_some_and(|oldest| tick >= oldest)
@@ -150,23 +162,50 @@ impl LocalPhysicsController {
         else {
             return;
         };
-        self.deferred_corrections.record(
+        self.corrections.deferred_corrections.record(
             anchor,
             tick,
-            self.history.oldest_tick().unwrap_or(tick),
-            self.history_capacity,
+            self.retained.history.oldest_tick().unwrap_or(tick),
+            self.retained.history_capacity,
         );
         if let Some(frame) = self
+            .retained
             .controller_history
             .iter_mut()
             .find(|frame| frame.tick == tick)
         {
-            frame.actor_position = None;
+            frame.actor_position = frame
+                .actor_position
+                .and_then(|position| position.superseded_by(&anchor));
+            frame.server_ground = None;
         }
+    }
+
+    /// Keeps a correction of the current tick until the next one completes, replacing the
+    /// impulse already queued for that next tick.
+    pub(in crate::movement) fn hold_current_correction(&mut self, anchor: PhysicsAnchor) {
+        self.discard_corrected_motion(anchor.tick);
+        self.corrections.current_correction = Some(anchor);
+    }
+
+    /// Whether a correction still waits for the tick after it to complete.
+    pub(in crate::movement) fn holds_current_correction(&self) -> bool {
+        self.corrections
+            .current_correction
+            .zip(self.state.as_ref())
+            .is_some_and(|(anchor, state)| anchor.tick >= state.tick)
+    }
+
+    /// Takes the held correction once its following tick has completed.
+    pub(in crate::movement) fn take_due_correction(&mut self) -> Option<PhysicsAnchor> {
+        let completed = self.state.as_ref()?.tick;
+        self.corrections
+            .current_correction
+            .take_if(|anchor| anchor.tick < completed)
     }
 
     /// Reports corrections recorded since the last replay so a matching echo cannot discard them.
     pub(in crate::movement) fn has_pending_prediction_corrections(&self) -> bool {
-        self.deferred_corrections.needs_replay()
+        self.corrections.deferred_corrections.needs_replay()
     }
 }

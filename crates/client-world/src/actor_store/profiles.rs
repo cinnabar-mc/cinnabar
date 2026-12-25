@@ -116,8 +116,8 @@ impl ActorStore {
     /// Chooses an unused local identity without replacing a retained server profile.
     pub(super) fn available_profile_uuid(&self, preferred: [u8; 16]) -> [u8; 16] {
         let mut candidate = preferred;
-        while self.players.contains_key(&candidate)
-            || self.unlisted_players.contains_key(&candidate)
+        while self.roster.players.contains_key(&candidate)
+            || self.roster.unlisted_players.contains_key(&candidate)
         {
             candidate = u128::from_le_bytes(candidate).wrapping_add(1).to_le_bytes();
         }
@@ -131,24 +131,28 @@ impl ActorStore {
         &mut self,
         uuid: [u8; 16],
         mut profile: PlayerProfile,
-        spawned: Option<&FastHashMap<[u8; 16], i64>>,
+        spawned: Option<&HashMap<[u8; 16], i64>>,
     ) -> bool {
-        if self.players.len() >= self.max_players && !self.players.contains_key(&uuid) {
+        if self.roster.players.len() >= self.roster.max_players
+            && !self.roster.players.contains_key(&uuid)
+        {
             return false;
         }
         // An unlisted profile still holds its retained skin until the actor despawns.
         let previous = self
+            .roster
             .players
             .get(&uuid)
-            .or_else(|| self.unlisted_players.get(&uuid));
+            .or_else(|| self.roster.unlisted_players.get(&uuid));
         let previous_skin_bytes = previous.map_or(0, |profile| retained_skin_bytes(&profile.skin));
         let retained_without_previous = self
+            .roster
             .retained_player_skin_bytes
             .saturating_sub(previous_skin_bytes);
         let requested_skin_bytes = retained_skin_bytes(&profile.skin);
         let (skin, retained_player_skin_bytes) = retained_without_previous
             .checked_add(requested_skin_bytes)
-            .filter(|total| *total <= self.max_player_skin_bytes)
+            .filter(|total| *total <= self.roster.max_player_skin_bytes)
             .map_or_else(
                 || {
                     previous.map_or_else(
@@ -170,7 +174,7 @@ impl ActorStore {
                 },
                 |total| (profile.skin.clone(), total),
             );
-        self.retained_player_skin_bytes = retained_player_skin_bytes;
+        self.roster.retained_player_skin_bytes = retained_player_skin_bytes;
 
         profile.skin = skin;
         let spawned_unique_id = match spawned {
@@ -180,19 +184,21 @@ impl ActorStore {
         if let Some(unique_id) = spawned_unique_id {
             profile.unique_id = unique_id;
         }
-        self.unlisted_players.remove(&uuid);
-        self.players.insert(uuid, profile);
+        self.roster.unlisted_players.remove(&uuid);
+        self.roster.players.insert(uuid, profile);
         true
     }
 
     /// Removes a profile and releases its retained skin charge.
     pub(super) fn remove_profile(&mut self, uuid: &[u8; 16]) {
         if let Some(profile) = self
+            .roster
             .players
             .remove(uuid)
-            .or_else(|| self.unlisted_players.remove(uuid))
+            .or_else(|| self.roster.unlisted_players.remove(uuid))
         {
-            self.retained_player_skin_bytes = self
+            self.roster.retained_player_skin_bytes = self
+                .roster
                 .retained_player_skin_bytes
                 .saturating_sub(retained_skin_bytes(&profile.skin));
         }

@@ -90,6 +90,7 @@ fn actor(runtime_id: u64, movement_revision: u64) -> ActorSnapshot {
 fn profile(runtime_id: u64, value: u8) -> PlayerProfile {
     PlayerProfile {
         unique_id: runtime_id as i64,
+        listed_unique_id: runtime_id as i64,
         username: "player".into(),
         verified: true,
         xuid: "".into(),
@@ -145,6 +146,7 @@ fn rig<'a>(
         java: Default::default(),
         main_hand_equipped: None,
         java_equipped: None,
+        presentation_revision: Default::default(),
     }
 }
 

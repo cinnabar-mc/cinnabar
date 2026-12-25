@@ -14,6 +14,7 @@ fn resource_reload_refreshes_output_bounds_without_releasing_retained_meshes() {
         stream.network_id_mode(),
     ) + completion_bytes;
     let mut old_permit = stream
+        .mesh
         .mesh_memory
         .try_admit(
             &source,
@@ -23,7 +24,7 @@ fn resource_reload_refreshes_output_bounds_without_releasing_retained_meshes() {
         )
         .unwrap();
     let old_mesh = mesh_sub_chunk(
-        &stream.classifier,
+        &stream.mesh_inputs.classifier,
         stream.runtime_assets(),
         stream.network_id_mode(),
         &Neighbourhood::empty(),
@@ -31,15 +32,15 @@ fn resource_reload_refreshes_output_bounds_without_releasing_retained_meshes() {
     );
     old_permit.reconcile(&old_mesh, &biome);
     let old_bytes = ::meshing::mesh_output_byte_len(&old_mesh, &biome) + completion_bytes;
-    let retained = Arc::clone(&stream.mesh_memory.retained);
+    let retained = Arc::clone(&stream.mesh.mesh_memory.retained);
     assert_eq!(retained.load(Ordering::Acquire), old_bytes);
 
     stream.reload_resource_assets(Arc::new(model_chain_assets(true)));
 
-    assert!(Arc::ptr_eq(&retained, &stream.mesh_memory.retained));
+    assert!(Arc::ptr_eq(&retained, &stream.mesh.mesh_memory.retained));
     assert_eq!(retained.load(Ordering::Acquire), old_bytes);
     let mesh = mesh_sub_chunk(
-        &stream.classifier,
+        &stream.mesh_inputs.classifier,
         stream.runtime_assets(),
         stream.network_id_mode(),
         &Neighbourhood::empty(),
@@ -56,6 +57,7 @@ fn resource_reload_refreshes_output_bounds_without_releasing_retained_meshes() {
         stream.network_id_mode(),
     ) + completion_bytes;
     let mut permit = stream
+        .mesh
         .mesh_memory
         .try_admit(
             &source,

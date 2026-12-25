@@ -52,7 +52,7 @@ impl WorldStream {
                 cells: (!cells.is_empty()).then_some(cells),
             },
         );
-        self.urgent_work_due = true;
+        self.budget.urgent_work_due = true;
     }
     /// Keys of `prepared` whose committed replacement leaves every mesh unchanged: the key is
     /// resident with blocks, needs no relight, changes no overlay host's cell (whose overlays show
@@ -64,10 +64,6 @@ impl WorldStream {
         prepared: &[PreparedSubChunkMutation],
         relight: &BTreeSet<SubChunkKey>,
     ) -> BTreeSet<SubChunkKey> {
-        // Surface clauses observe raw state membership beyond the base visual equivalence.
-        if !self.surface_rules.is_empty() {
-            return BTreeSet::new();
-        }
         if !prepared
             .windows(2)
             .all(|pair| pair[0].key() < pair[1].key())
@@ -75,6 +71,18 @@ impl WorldStream {
             return BTreeSet::new();
         }
         let terrain = self.authority.terrain();
+        let groups: Vec<&[u32]> = self
+            .mesh_inputs
+            .java_meshing
+            .as_deref()
+            .into_iter()
+            .chain(
+                self.mesh_inputs
+                    .surface_rules
+                    .iter()
+                    .map(|rule| rule.states.as_slice()),
+            )
+            .collect();
         prepared
             .iter()
             .filter(|mutation| {
@@ -82,8 +90,8 @@ impl WorldStream {
                 // A resident non-air key keeps its residency through the commit.
                 mutation.changed()
                     && !relight.contains(&key)
-                    && self.resident.contains(&key)
-                    && !self.known_air.contains(&key)
+                    && self.residency.resident.contains(&key)
+                    && !self.residency.known_air.contains(&key)
             })
             .filter(|mutation| {
                 let dimension = mutation.key().dimension;
@@ -103,7 +111,7 @@ impl WorldStream {
                     return false;
                 };
                 ::meshing::block_changes_preserve_meshes(
-                    self.classifier,
+                    self.mesh_inputs.classifier,
                     self.authority.runtime_assets(),
                     self.authority.network_id_mode(),
                     previous,
@@ -112,7 +120,7 @@ impl WorldStream {
                         [position.x, position.y, position.z]
                             .map(|axis| axis.rem_euclid(world::SUB_CHUNK_SIDE as i32) as u8)
                     }),
-                    self.java_meshing.as_deref().unwrap_or_default(),
+                    &groups,
                 )
             })
             .map(PreparedSubChunkMutation::key)
@@ -125,7 +133,7 @@ impl WorldStream {
         if self.far_terrain_enabled() {
             self.note_far_change(key.chunk());
         }
-        self.urgent_work_due = true;
+        self.budget.urgent_work_due = true;
     }
     pub(super) fn mark_changed_sources(
         &mut self,
@@ -224,7 +232,7 @@ impl WorldStream {
                         continue;
                     }
                     let dependent = SubChunkKey::from_chunk(key.chunk(), y);
-                    if self.resident.contains(&dependent)
+                    if self.residency.resident.contains(&dependent)
                         && self
                             .current_mesh_dependency_mask(dependent)
                             .is_none_or(|mask| mask.seasonal_foliage)
@@ -234,7 +242,7 @@ impl WorldStream {
                 }
             }
             for dependent in key.mesh_neighbourhood_dependents().filter(reached) {
-                let ao_needed = self.resident.contains(&dependent)
+                let ao_needed = self.residency.resident.contains(&dependent)
                     && self
                         .current_mesh_dependency_mask(dependent)
                         .is_none_or(|mask| mask.diagonal_ao);
@@ -243,7 +251,7 @@ impl WorldStream {
                 }
             }
             for dependent in key.liquid_mesh_dependents().filter(reached) {
-                let liquid_needed = self.resident.contains(&dependent)
+                let liquid_needed = self.residency.resident.contains(&dependent)
                     && self
                         .current_mesh_dependency_mask(dependent)
                         .is_none_or(|mask| mask.liquid);
@@ -255,7 +263,8 @@ impl WorldStream {
         for dependent in dirty {
             // Only resident, non-empty neighbours sample this source; own changes still apply.
             if !sources.contains(&dependent)
-                && (!self.resident.contains(&dependent) || self.known_air.contains(&dependent))
+                && (!self.residency.resident.contains(&dependent)
+                    || self.residency.known_air.contains(&dependent))
             {
                 continue;
             }
@@ -267,7 +276,7 @@ impl WorldStream {
         &self,
         key: SubChunkKey,
     ) -> Option<MeshDependencyMask> {
-        let registered = self.mesh_dependency_masks.get(&key)?;
+        let registered = self.mesh.sections.dependencies(key)?;
         if !std::ptr::eq(
             registered.assets.as_ptr(),
             Arc::as_ptr(self.authority.runtime_assets()),
@@ -290,10 +299,12 @@ impl WorldStream {
         generation: u64,
         mask: MeshDependencyMask,
     ) -> bool {
-        if !self.resident.contains(&key) || !self.revisions.is_current(key, generation) {
+        if !self.residency.resident.contains(&key)
+            || !self.mesh.revisions.is_current(key, generation)
+        {
             return false;
         }
-        self.mesh_dependency_masks.insert(
+        self.mesh.sections.register_dependencies(
             key,
             RegisteredMeshDependencies {
                 #[cfg(test)]
@@ -314,8 +325,9 @@ impl WorldStream {
         &self,
         key: SubChunkKey,
     ) -> Option<(u64, MeshDependencyMask)> {
-        self.mesh_dependency_masks
-            .get(&key)
+        self.mesh
+            .sections
+            .dependencies(key)
             .map(|registered| (registered.generation, registered.mask))
     }
     pub(super) fn mark_dirty_exact(&mut self, key: SubChunkKey, now: Instant) -> u64 {
@@ -344,14 +356,20 @@ impl WorldStream {
     ) -> u64 {
         let urgent = urgent
             || self
+                .mesh
                 .mesh_jobs
                 .pending
                 .get(&key)
                 .is_some_and(|pending| pending.urgent)
-            || self.urgent_mesh_in_flight.contains(&key);
+            || self.urgent_mesh_is_in_flight(key);
         self.cancel_mesh_job(key);
-        let revision = self.revisions.mark_dirty(key, now);
-        let since = self.revisions.dirty(key).map_or(now, |dirty| dirty.since);
+        let revision = self.mesh.revisions.mark_dirty(key, now);
+        self.near_drawn.requirement_changes.note(key.chunk());
+        let since = self
+            .mesh
+            .revisions
+            .dirty(key)
+            .map_or(now, |dirty| dirty.since);
         let startup = self.is_startup_dependency(key);
         let pending = PendingMesh {
             revision,
@@ -370,21 +388,21 @@ impl WorldStream {
         startup: bool,
     ) {
         if self.mesh_requires_geometry(key) {
-            self.air_removals.remove(&key);
-            self.mesh_jobs.enqueue_prioritized(key, pending, startup);
+            self.mesh.air_removals.remove(key);
+            self.mesh
+                .mesh_jobs
+                .enqueue_prioritized(key, pending, startup);
         } else {
-            // Air retires a queued geometry return, even when its revision is coalesced.
-            self.air_requeued.remove(&key);
-            self.mesh_jobs.enqueue_unrouted(key, pending);
-            self.air_removals.insert(key, pending.revision);
+            self.mesh.mesh_jobs.enqueue_unrouted(key, pending);
+            self.mesh.air_removals.insert(key, pending.revision);
             if pending.urgent || startup {
                 let candidate = PendingSchedulerCandidate::new(
                     key,
                     pending.revision,
-                    self.scheduler_view(self.last_camera_position),
+                    self.scheduler_view(self.priority.last_camera_position),
                     pending.urgent,
                 );
-                self.mesh_jobs.lanes[MESH_REMOVAL_LANE]
+                self.mesh.mesh_jobs.lanes[MESH_REMOVAL_LANE]
                     .ready
                     .push(candidate);
             }
@@ -393,7 +411,7 @@ impl WorldStream {
     #[cfg(test)]
     pub(super) fn mark_light_mesh_dependents(&mut self, source: SubChunkKey, now: Instant) {
         for dependent in source.mesh_neighbourhood_dependents() {
-            if self.resident.contains(&dependent)
+            if self.residency.resident.contains(&dependent)
                 && self.authority.terrain().sub_chunk(dependent).is_some()
             {
                 self.mark_dirty_exact(dependent, now);
@@ -415,7 +433,7 @@ impl WorldStream {
                 && (dy == 0 || changed_faces[2 + usize::from(dy > 0)])
                 && (dz == 0 || changed_faces[4 + usize::from(dz > 0)]);
             if samples_changed_light
-                && self.resident.contains(&dependent)
+                && self.residency.resident.contains(&dependent)
                 && self.authority.terrain().sub_chunk(dependent).is_some()
                 && !self.has_settled_air_publication(dependent)
             {
@@ -424,10 +442,15 @@ impl WorldStream {
         }
     }
     /// Pending work takes its snapshot at dispatch, so repeated invalidations need one record.
-    fn invalidate_mesh_with_priority(&mut self, key: SubChunkKey, now: Instant, urgent: bool) {
-        if let Some(pending) = self.mesh_jobs.pending.get_mut(&key) {
+    pub(super) fn invalidate_mesh_with_priority(
+        &mut self,
+        key: SubChunkKey,
+        now: Instant,
+        urgent: bool,
+    ) {
+        if let Some(pending) = self.mesh.mesh_jobs.pending.get_mut(&key) {
             // No new scan record follows, so a deferred nearby record is offered directly.
-            self.mesh_jobs.refresh.wake_near(key);
+            self.mesh.mesh_jobs.refresh.wake_near(key);
             let promoted = urgent && !pending.urgent;
             pending.urgent |= urgent;
             let pending = *pending;
@@ -436,7 +459,7 @@ impl WorldStream {
             if !self.mesh_requires_geometry(key) {
                 self.enqueue_mesh_revision(key, pending, self.is_startup_dependency(key));
             } else if promoted {
-                self.mesh_jobs.scan.push_front((key, pending.revision));
+                self.mesh.mesh_jobs.scan.push_front((key, pending.revision));
             }
             return;
         }
@@ -449,12 +472,13 @@ impl WorldStream {
     }
     pub(super) fn mark_forced_dirty_exact(&mut self, key: SubChunkKey, now: Instant) -> u64 {
         let urgent = self
+            .mesh
             .mesh_jobs
             .pending
             .get(&key)
             .is_some_and(|pending| pending.urgent)
-            || self.urgent_mesh_in_flight.contains(&key)
-            || self.mesh_changes.iter().any(|change| {
+            || self.urgent_mesh_is_in_flight(key)
+            || self.mesh.mesh_changes.iter().any(|change| {
                 matches!(
                     change,
                     WorldMeshChange::Upsert {
@@ -465,7 +489,8 @@ impl WorldStream {
                 )
             });
         self.cancel_mesh_job(key);
-        let revision = self.revisions.force_dirty_since(key, now);
+        let revision = self.mesh.revisions.force_dirty_since(key, now);
+        self.near_drawn.requirement_changes.note(key.chunk());
         self.enqueue_mesh_revision(
             key,
             PendingMesh {
@@ -481,12 +506,14 @@ impl WorldStream {
     /// Revises resident and unfinished geometry so queued old-quality results cannot publish.
     pub(super) fn invalidate_meshes(&mut self, now: Instant) {
         let renderable = self
+            .residency
             .resident
             .iter()
-            .chain(self.mesh_jobs.pending.keys())
-            .chain(self.mesh_jobs.in_flight.keys())
+            .chain(self.mesh.mesh_jobs.pending.keys())
+            .chain(self.mesh.mesh_jobs.in_flight.keys())
             .chain(
-                self.staged_mesh_completions
+                self.mesh
+                    .staged_mesh_completions
                     .iter()
                     .map(|completion| &completion.key),
             )
@@ -495,8 +522,7 @@ impl WorldStream {
             .collect::<HashSet<_>>();
         for key in renderable {
             self.mark_forced_dirty_exact(key, now);
-            self.mesh_jobs.in_flight.remove(&key);
-            self.urgent_mesh_in_flight.remove(&key);
+            self.mesh.mesh_jobs.in_flight.remove(&key);
         }
         self.retain_mesh_changes(|change| !matches!(change, WorldMeshChange::Upsert { .. }));
     }

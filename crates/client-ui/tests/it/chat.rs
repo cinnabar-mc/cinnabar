@@ -568,6 +568,28 @@ fn command_tree_drives_suggestions_usage_and_mid_line_token_replacement() {
 }
 
 #[test]
+fn sending_a_command_clears_the_usage_hint_for_the_next_chat_message() {
+    let mut player = player_state::PlayerState::new(2);
+    let mut runtime = UiRuntime::new(2);
+    runtime.open_chat(&mut player);
+    runtime
+        .apply(
+            &mut player,
+            envelope(2, 1, UiEvent::AvailableCommands(warp_tree())),
+        )
+        .unwrap();
+    runtime.insert_chat_text("/warp f").unwrap();
+    assert!(runtime.service_pending_chat_autocomplete(&player));
+    assert!(runtime.chat_usage_hint().is_some());
+
+    runtime.queue_chat_send(0).unwrap();
+    assert!(runtime.chat_focused());
+    assert!(runtime.chat_usage_hint().is_none());
+    assert!(runtime.chat_suggestions().is_empty());
+    assert!(!runtime.chat_autocomplete_requested());
+}
+
+#[test]
 fn tab_inserts_then_cycles_the_same_suggestion_list() {
     let mut player_runtime = player_state::PlayerState::new(2);
 

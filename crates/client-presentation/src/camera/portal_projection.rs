@@ -84,7 +84,7 @@ fn perspective_mut(projection: &mut Projection) -> Option<&mut PerspectiveProjec
 }
 
 /// Reads the world perspective, including the one carried by portal distortion.
-fn perspective_ref(projection: &Projection) -> Option<&PerspectiveProjection> {
+pub fn perspective_ref(projection: &Projection) -> Option<&PerspectiveProjection> {
     match projection {
         Projection::Perspective(perspective) => Some(perspective),
         Projection::Custom(custom) => custom

@@ -11,6 +11,7 @@ use bevy::{
     render::render_resource::TextureUsages,
     window::{PrimaryWindow, Window},
 };
+use session_scope::SessionScopeExt;
 use ui::UserSettings;
 
 use crate::local_player::{
@@ -45,6 +46,7 @@ mod settings;
 mod shake;
 #[cfg(test)]
 mod spawn_tests;
+mod spectator;
 mod vehicle_look;
 
 pub use bob::{ViewEffect, WalkBobState, walk_bob_effect};
@@ -57,10 +59,12 @@ pub use controls::{auto_fly_offset, update_movement};
 pub use fov::{CameraFovInputs, CameraFovState, SPYGLASS_FOV_MODIFIER};
 pub use hurt::{CameraHurtState, LocalHurtEvent};
 pub use overlay::{
-    HeadMedium, OverlayKind, OverlayLayer, PortalProgress, ScreenEffectInputs, ScreenOverlays,
-    VisionEffects, compute_overlays,
+    HeadMedium, HeadMediumCache, OverlayKind, OverlayLayer, PortalProgress, ScreenEffectInputs,
+    ScreenOverlays, VisionEffects, compute_overlays,
 };
-pub use portal_projection::{first_person_hand_fov, set_camera_projection_fov, update_camera_fov};
+pub use portal_projection::{
+    first_person_hand_fov, perspective_ref, set_camera_projection_fov, update_camera_fov,
+};
 pub use presentation::{FirstPersonHandMotion, ScreenEffectFacts};
 pub use rig::{
     collision_safe_perspective_pose, collision_safe_rig_pose, perspective_pose, rig_pose,
@@ -68,9 +72,10 @@ pub use rig::{
 };
 pub use server_view::{ActorView, ServerCameraSkips, ServerCameraView, ViewContext};
 pub use settings::{
-    CameraFeelSettings, CameraRig, CameraSettingsAuthority, CameraSettingsError, PresentedView,
-    ViewTilt, next_perspective,
+    CameraFeelSettings, CameraRig, CameraSettingsAuthority, CameraSettingsError, FREELOOK_FEATURE,
+    PresentedView, ViewTilt, next_perspective,
 };
+pub use spectator::{SpectatorCamera, spectated_player_pose};
 pub use vehicle_look::{VehicleLookFollow, predicted_heading};
 
 pub const PITCH_LIMIT: f32 = 89.9_f32.to_radians();
@@ -177,7 +182,7 @@ impl Plugin for CameraPresentationPlugin {
                 self.auto_fly,
                 self.capture_on_start,
             ))
-            .init_resource::<CameraSettingsAuthority>()
+            .init_session_resource::<CameraSettingsAuthority>()
             .init_resource::<antialiasing::CameraAntiAliasingSupport>()
             .init_resource::<CameraFovInputs>()
             .init_resource::<CameraFovState>()
@@ -187,13 +192,13 @@ impl Plugin for CameraPresentationPlugin {
             .init_resource::<java::JavaCameraState>()
             .init_resource::<legacy::LegacyCameraMotion>()
             .init_resource::<CameraHurtState>()
-            .init_resource::<ServerCameraView>()
+            .init_session_resource::<ServerCameraView>()
             .init_resource::<PortalProgress>()
             .init_resource::<HeadMedium>()
             .init_resource::<VisionEffects>()
             .init_resource::<ScreenOverlays>()
             .init_resource::<ScreenEffectFacts>()
-            .init_resource::<FirstPersonHandMotion>()
+            .init_session_resource::<FirstPersonHandMotion>()
             .init_resource::<actor_effects::PresentedDamageShake>()
             .init_resource::<LocalViewPose>()
             .init_resource::<CameraPose>()

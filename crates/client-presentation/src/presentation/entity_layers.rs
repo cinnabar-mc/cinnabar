@@ -17,8 +17,11 @@ use render_model::{EntityRigId, RenderBoneTransform, layer_geometry_rig_id};
 
 use super::actors::ActorPresentationBatch;
 
+mod first_person;
+pub(crate) use first_person::{FirstPersonLayers, first_person_layers};
+
 /// First render layer id of extra texture layers; equipment layers use the ids below.
-pub const ACTOR_LAYER_TEXTURE_BASE: u8 = render_model::hats::ACTOR_LAYER_HAT_END;
+pub const ACTOR_LAYER_TEXTURE_BASE: u8 = super::equipment::HELD_OVERLAY_END;
 /// Every layer id above the base, so no authored controller is dropped.
 const MAX_TEXTURE_LAYERS: usize = (u8::MAX - ACTOR_LAYER_TEXTURE_BASE) as usize + 2;
 
@@ -368,6 +371,15 @@ fn hide_bones(poses: &Arc<[RenderBoneTransform]>, hidden: &[u32]) -> Arc<[Render
     poses.into()
 }
 
+/// Whether any bone of a submission keeps its scale; one with every bone hidden draws nothing.
+fn shows_a_bone(submission: &ActorRigSubmission) -> bool {
+    submission
+        .input
+        .current_bones
+        .iter()
+        .any(|bone| bone.translation_scale[3] != 0.0)
+}
+
 fn layered(
     body: &ActorRigSubmission,
     layer: &ResolvedLayer,
@@ -425,12 +437,15 @@ pub fn apply_render_layers<'a>(
 }
 
 /// Applies sampled controllers to placed bodies, retaining runtime player skins and their poses.
-pub fn apply_render_layers_cached<'a>(
+/// `layers_of` may share a frame's sample instead of copying it.
+pub fn apply_render_layers_cached<'a, L>(
     batch: &mut ActorPresentationBatch,
-    mut layers_of: impl FnMut(u64) -> Option<actor_animation::ActorRenderLayers<'a>>,
+    mut layers_of: impl FnMut(u64) -> Option<L>,
     artwork: &ActorArtworkPages,
     cache: &mut LayerPoseCache,
-) {
+) where
+    L: std::borrow::Borrow<actor_animation::ActorRenderLayers<'a>>,
+{
     let mut resolved = std::mem::take(&mut cache.resolved);
     let mut extras = std::mem::take(&mut cache.extras);
     for index in 0..batch.submissions.len() {
@@ -439,9 +454,10 @@ pub fn apply_render_layers_cached<'a>(
         if identity.layer != render_model::ACTOR_LAYER_BODY {
             continue;
         }
-        let Some(layers) = layers_of(identity.runtime_id) else {
+        let Some(sampled) = layers_of(identity.runtime_id) else {
             continue;
         };
+        let layers: &actor_animation::ActorRenderLayers<'a> = std::borrow::Borrow::borrow(&sampled);
         if layers.visibility.hides_body() {
             batch.submissions[index].route = render_model::ActorRigRoute::NoDraw;
             continue;
@@ -471,7 +487,14 @@ pub fn apply_render_layers_cached<'a>(
             .enumerate()
         {
             let layer_index = layer_index + usize::from(kept_body);
-            let submission = layered(&pristine, layer, layer_index, cache);
+            let mut submission = layered(&pristine, layer, layer_index, cache);
+            if layer_index > 0
+                && layer_index + 1 == resolved.len() + usize::from(kept_body)
+                && !layer.material.raster().write_color
+                && shows_a_bone(&submission)
+            {
+                submission.input.identity.layer = render_model::ACTOR_LAYER_CLOSING_MASK;
+            }
             if let Some(location) = layer.location {
                 batch.artwork.insert(submission.input.identity, location);
             }
@@ -517,6 +540,7 @@ mod tests {
             material: assets::EntityRenderMaterial::Default,
             material_state: Some(assets::EntityRenderMaterialState::default()),
             source: 0,
+            trimmed: false,
             texture_slot: 0,
             multitexture: None,
             color: [1.0, 1.0, 1.0, 0.3],
@@ -584,6 +608,7 @@ mod tests {
             material: assets::EntityRenderMaterial::Default,
             material_state: None,
             source,
+            trimmed: false,
             texture_slot: 0,
             multitexture: None,
             color: [1.0; 4],
@@ -662,6 +687,7 @@ mod tests {
             material: assets::EntityRenderMaterial::Default,
             material_state: None,
             source: 0,
+            trimmed: false,
             texture_slot: 0,
             multitexture: None,
             color: [1.0; 4],
@@ -780,6 +806,7 @@ mod tests {
             render_state: None,
             masks: None,
             source,
+            trimmed: false,
             texture_slot: 0,
             multitexture: None,
             color: [1.0; 4],
@@ -882,6 +909,7 @@ mod tests {
             render_state: None,
             masks: None,
             source: 23,
+            trimmed: false,
             texture_slot: 0,
             multitexture: None,
             color: [1.0; 4],
@@ -953,3 +981,7 @@ mod tests {
 #[cfg(test)]
 #[path = "entity_layers/visibility_tests.rs"]
 mod visibility_tests;
+
+#[cfg(test)]
+#[path = "entity_layers/closing_mask_tests.rs"]
+mod closing_mask_tests;

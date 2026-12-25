@@ -41,9 +41,8 @@ fn brush_fixture(
     };
     assert!(
         world
-            .resource_mut::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_mut()
+            .resource_mut::<session_world::ClientWorld>()
+            .stream_mut()
             .unwrap()
             .seed_item_registry(registry.clone())
     );
@@ -268,9 +267,8 @@ fn a_brush_use_on_a_block_starts_its_item_category_cooldown() {
         ..Default::default()
     }));
     let cooldown = world
-        .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .resource::<session_world::ClientWorld>()
+        .stream()
         .unwrap()
         .authority()
         .item_use_profile(BRUSH)

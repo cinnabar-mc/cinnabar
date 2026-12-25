@@ -22,6 +22,7 @@ use bevy::{
     window::{CursorOptions, PrimaryWindow},
 };
 use client_shell::{
+    input_activity::STICK_PRESS,
     menu::{
         MenuRuntime,
         settings_options::control_bindings::{
@@ -33,9 +34,6 @@ use client_shell::{
 };
 use client_ui::ui_runtime::scene_stack::Scene;
 use semantic_input::KeyboardKey;
-
-/// Stick deflection that counts as a directional press (needs native measurement).
-const STICK_PRESS: f32 = 0.5;
 
 /// Gamepad presses as the keys the engine path reads: the d-pad and left
 /// stick as arrows, South as Enter (`button.menu_select`) and East as Escape
@@ -241,6 +239,17 @@ impl RetainedModifiers {
     }
 }
 
+/// Drops the form's pointer input in progress, marking the runtime changed only when some was
+/// held.
+fn cancel_pointer_input(runtime: &mut ResMut<UiRuntimeResource>) {
+    client_shell::ui_resources::update(runtime, |runtime| {
+        runtime
+            .server_forms_mut()
+            .engine_mut()
+            .cancel_pointer_input()
+    });
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn drive_server_form_input(
     (player_runtime, window, mut focus, driven, pointer_source, owner, mut retained, frame_count): (
@@ -275,8 +284,11 @@ pub(crate) fn drive_server_form_input(
         .as_ref()
         .map(|time| u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX));
     let had_active_form = runtime.server_forms().active().is_some();
-    let handoff_expired =
-        handoff_now_millis.is_some_and(|now_millis| runtime.advance_form_handoff(now_millis));
+    let handoff_expired = handoff_now_millis.is_some_and(|now_millis| {
+        client_shell::ui_resources::update(&mut runtime, |runtime| {
+            runtime.advance_form_handoff(now_millis)
+        })
+    });
     if handoff_expired && let Some(focus) = focus.as_deref_mut() {
         focus.authorize_screen_return();
     }
@@ -300,10 +312,7 @@ pub(crate) fn drive_server_form_input(
         *held = false;
         *stick = [false; 4];
         *owned_last_frame = false;
-        runtime
-            .server_forms_mut()
-            .engine_mut()
-            .cancel_pointer_input();
+        cancel_pointer_input(&mut runtime);
         suppress_gameplay_input_for_chat(
             &player_runtime,
             &runtime,
@@ -331,7 +340,9 @@ pub(crate) fn drive_server_form_input(
     if menu.as_ref().is_some_and(|menu| menu.is_visible())
         && !runtime.server_forms().settings_form_active()
     {
-        runtime.server_forms_mut().reject_active_busy();
+        client_shell::ui_resources::update(&mut runtime, |runtime| {
+            runtime.server_forms_mut().reject_active_busy()
+        });
         wheel.clear();
         keyboard.clear();
         modifiers.reset_all();
@@ -346,10 +357,7 @@ pub(crate) fn drive_server_form_input(
         modifiers.reset_all();
         *held = false;
         *stick = [false; 4];
-        runtime
-            .server_forms_mut()
-            .engine_mut()
-            .cancel_pointer_input();
+        cancel_pointer_input(&mut runtime);
         *owned_last_frame = true;
         suppress_gameplay_input_for_chat(
             &player_runtime,
@@ -378,10 +386,7 @@ pub(crate) fn drive_server_form_input(
         modifiers.reset_all();
         *held = false;
         *stick = [false; 4];
-        runtime
-            .server_forms_mut()
-            .engine_mut()
-            .cancel_pointer_input();
+        cancel_pointer_input(&mut runtime);
         suppress_gameplay_input_for_chat(
             &player_runtime,
             &runtime,
@@ -395,8 +400,7 @@ pub(crate) fn drive_server_form_input(
     let engine_frame = runtime
         .server_forms()
         .active()
-        .and_then(|entry| presentation.form_engine_frame(entry.identity))
-        .cloned();
+        .and_then(|entry| presentation.form_engine_frame(entry.identity));
     if input_available && let Some(frame) = engine_frame {
         let events: Vec<_> = keyboard.read().cloned().collect();
         let held = form_held_keys(modifiers, &keys, &events);
@@ -419,7 +423,9 @@ pub(crate) fn drive_server_form_input(
                 time.map_or(0.0, |time| time.elapsed_secs_f64()),
             )
         };
-        engine_input::drive(&mut runtime, &frame, input);
+        client_shell::ui_resources::update(&mut runtime, |runtime| {
+            engine_input::drive(runtime, frame, input)
+        });
     } else if input_available && let Some(entry) = runtime.server_forms().active() {
         keyboard.clear();
         modifiers.reset_all();
@@ -739,7 +745,7 @@ mod focus_tests {
             .init_resource::<AccumulatedMouseMotion>()
             .insert_resource(player)
             .insert_resource(UiRuntimeResource(runtime))
-            .insert_resource(UiPresentationResource(mini_engine_presentation()))
+            .insert_resource(UiPresentationResource(Box::new(mini_engine_presentation())))
             .add_systems(Update, drive_server_form_input);
         let entity = app
             .world_mut()

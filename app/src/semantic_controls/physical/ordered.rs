@@ -4,10 +4,7 @@ use std::time::Duration;
 
 use super::*;
 use bevy::{
-    ecs::message::MessageCursor,
-    input::ButtonState,
-    prelude::Messages,
-    window::WindowEvent,
+    ecs::message::MessageCursor, input::ButtonState, prelude::Messages, window::WindowEvent,
 };
 use client_interaction::hotbar::{WheelAccumulator, wheel_pixels};
 use semantic_input::{DesktopEvent, DesktopEvents, PhysicalControl};

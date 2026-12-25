@@ -7,96 +7,92 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
+	"time"
 
+	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 	"github.com/sandertv/gophertunnel/minecraft"
-	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
 )
 
-// A handler's dialer carries the target and every pre-login transfer hop, so a server cannot
+func allowAnyPeer(netip.Addr) bool { return true }
+
+// The target and every pre-login transfer hop signal through the handler's dialer, so a server cannot
 // transfer a session past the caller's policy.
-func TestSessionHandlerJoinsAndHopsThroughItsDialer(t *testing.T) {
-	dialer := new(net.Dialer)
-	handler, err := NewSessionHandler(SessionHandlerConfig{Dialer: dialer, Logger: slog.New(slog.DiscardHandler)})
+func TestSessionHandlerSignalsThroughItsDialer(t *testing.T) {
+	var reached atomic.Bool
+	refused := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Store(true) }))
+	defer refused.Close()
+	handler, err := NewSessionHandler(SessionHandlerConfig{
+		Dialer: policyDialer{}, AllowPeer: allowAnyPeer, Logger: slog.New(slog.DiscardHandler),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer handler.Close()
-	target, err := handler.server.dialTarget(t.Context(), "entry.example:19132")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, address := range []string{"entry.example:19132", "hop.example:19132"} {
-		network, ok := handler.server.prepared.hopNetwork(target, address).(sessionRakNet)
-		if !ok || network.UpstreamDialer != dialer {
-			t.Fatalf("%s joins through %#v, want RakNet over the handler's dialer", address, network)
+	address := refused.Listener.Addr().String()
+	for name, entry := range map[string]string{"target": address, "transfer hop": "entry.example:19132"} {
+		target, err := handler.server.dialTarget(t.Context(), entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := handler.server.prepared.hopNetwork(target, address).DialContext(t.Context(), address)
+		if conn != nil || !errors.Is(err, errPolicyRefused) {
+			t.Fatalf("%s: dial = %T, %v; want the dialer's refusal", name, conn, err)
 		}
 	}
-	if _, err := NewSessionHandler(SessionHandlerConfig{}); err == nil {
-		t.Fatal("a handler without a dialer was created")
+	if reached.Load() {
+		t.Fatal("a join reached a host the dialer refuses")
 	}
 }
 
-// silentUpstreamDialer opens an in-memory socket that never receives a server reply.
-type silentUpstreamDialer struct{}
-
-// DialContext lets the real RakNet handshake run without contacting a server.
-func (silentUpstreamDialer) DialContext(context.Context, string, string) (net.Conn, error) {
-	conn, peer := net.Pipe()
-	return silentUpstreamConn{Conn: conn, peer: peer}, nil
-}
-
-// silentUpstreamConn preserves socket deadlines while discarding outgoing datagrams.
-type silentUpstreamConn struct {
-	net.Conn
-	peer net.Conn
-}
-
-// Write accepts each datagram without sending a reply to the socket's reader.
-func (silentUpstreamConn) Write(data []byte) (int, error) { return len(data), nil }
-
-// Close releases both ends of the in-memory socket.
-func (conn silentUpstreamConn) Close() error {
-	return errors.Join(conn.Conn.Close(), conn.peer.Close())
-}
-
-// Signed-out joins and transfer hops must time out on the RakNet budget before their caller expires.
-func TestSessionHandlerSignedOutRakNetKeepsConnectBudget(t *testing.T) {
-	for _, address := range []string{"entry.example:19132", "hop.example:19132"} {
-		t.Run(address, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*rakNetConnectBudget)
-				defer cancel()
-				handler, err := NewSessionHandler(SessionHandlerConfig{
-					Dialer: silentUpstreamDialer{},
-					Logger: slog.New(slog.DiscardHandler),
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer handler.Close()
-				target, err := handler.server.dialTarget(ctx, "entry.example:19132")
-				if err != nil {
-					t.Fatal(err)
-				}
-				network := handler.server.prepared.hopNetwork(target, address)
-				dialer := minecraft.Dialer{
-					IdentityData: login.IdentityData{DisplayName: "fixture"},
-					ErrorLog:     slog.New(slog.DiscardHandler),
-				}
-				conn, err := dialer.DialContextNetwork(ctx, network, address)
-				if conn != nil {
-					_ = conn.Close()
-					t.Fatal("joined a server that sends no replies")
-				}
-				if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatalf("dial err = %v, caller err = %v", err, ctx.Err())
-				}
+// A server names its own game addresses, so one the dialer admits must still not lead the handler to
+// a peer the policy refuses, neither by its answer nor by checking connectivity from there.
+func TestSessionHandlerPlaysOnlyWithAllowedPeers(t *testing.T) {
+	address := trustedListenerAddress(t)
+	for _, allowed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "allowed", false: "refused"}[allowed], func(t *testing.T) {
+			var asked atomic.Int32
+			handler, err := NewSessionHandler(SessionHandlerConfig{
+				Dialer:    new(net.Dialer),
+				AllowPeer: func(netip.Addr) bool { asked.Add(1); return allowed },
+				Logger:    slog.New(slog.DiscardHandler),
 			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer handler.Close()
+			target, err := handler.server.dialTarget(t.Context(), address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			timeout := testwait.DefaultTimeout
+			if !allowed {
+				timeout = 2 * time.Second // well past the allowed join, which shares this server
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
+			defer cancel()
+			conn, err := target.network.DialContext(ctx, address)
+			if conn != nil {
+				_ = conn.Close()
+			}
+			if (err == nil) != allowed || asked.Load() == 0 {
+				t.Fatalf("dial = %v after %d policy checks, want joined = %v", err, asked.Load(), allowed)
+			}
 		})
+	}
+}
+
+func TestSessionHandlerRequiresAnEgressPolicy(t *testing.T) {
+	for name, cfg := range map[string]SessionHandlerConfig{
+		"no dialer":      {AllowPeer: allowAnyPeer},
+		"no peer policy": {Dialer: new(net.Dialer)},
+	} {
+		if _, err := NewSessionHandler(cfg); err == nil {
+			t.Fatalf("%s: a handler was created", name)
+		}
 	}
 }
 
@@ -122,8 +118,9 @@ func TestSessionHandlerDownloadsPacksThroughItsDialer(t *testing.T) {
 	public := httptest.NewServer(http.RedirectHandler(internal.URL+"/pack.zip", http.StatusFound))
 	defer public.Close()
 	handler, err := NewSessionHandler(SessionHandlerConfig{
-		Dialer: policyDialer{allowed: public.Listener.Addr().String()},
-		Logger: slog.New(slog.DiscardHandler),
+		Dialer:    policyDialer{allowed: public.Listener.Addr().String()},
+		AllowPeer: allowAnyPeer,
+		Logger:    slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +128,7 @@ func TestSessionHandlerDownloadsPacksThroughItsDialer(t *testing.T) {
 	defer handler.Close()
 	prepared := handler.server.prepared
 	prepared.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
-		return &resolvedUpstreamTarget{address: "entry.example:19132", network: minecraft.RakNet{}}, nil
+		return &resolvedUpstreamTarget{address: "entry.example:19132", network: minecraft.NetherNetHTTP{}}, nil
 	}
 	var client *http.Client
 	prepared.dialTarget = func(_ context.Context, _ *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {

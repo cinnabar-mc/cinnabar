@@ -268,3 +268,136 @@ fn boat_and_chest_boat_sharing_an_absent_geometry_both_compile() {
         );
     }
 }
+
+/// A hull carries one box, centred on the actor's render position, that keeps water out; a raft
+/// has no hull to fill.
+#[test]
+fn hulls_carry_a_water_hole_box_and_rafts_do_not() {
+    const HEIGHT: f32 = 6.0;
+    let water_hole = |chest_boat: bool, raft: bool| {
+        let (parts, size) = model(chest_boat, raft);
+        let document = geometry("geometry.test", &parts, size, HEIGHT);
+        document["bones"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|bone| bone["name"] == WATER_HOLE)
+            .map(|bone| bone["cubes"].clone())
+    };
+    for chest_boat in [false, true] {
+        let cubes = water_hole(chest_boat, false).expect("the hull's water hole");
+        let [cube] = cubes.as_array().unwrap().as_slice() else {
+            panic!("one box: {cubes}");
+        };
+        for (axis, (half, centre)) in [(13.6, 0.0), (3.2, f64::from(HEIGHT)), (8.0, 0.0)]
+            .into_iter()
+            .enumerate()
+        {
+            let origin = cube["origin"][axis].as_f64().unwrap();
+            let size = cube["size"][axis].as_f64().unwrap();
+            assert!((origin - (centre - half)).abs() < 1e-4, "{cube}");
+            assert!((size - 2.0 * half).abs() < 1e-4, "{cube}");
+        }
+        assert_eq!(water_hole(chest_boat, true), None);
+    }
+}
+
+/// The box draws with the depth-only native material, and the entity names that material.
+#[test]
+fn the_water_hole_draws_with_its_depth_only_material() {
+    check_water_hole_material(vanilla_shaped_boat());
+}
+
+/// An empty `materials` field gets the native materials, so the box is never drawn visibly.
+#[test]
+fn a_boat_with_null_materials_draws_with_the_native_ones() {
+    let mut boat = vanilla_shaped_boat();
+    boat["minecraft:client_entity"]["description"]["materials"] = Value::Null;
+    check_water_hole_material(boat);
+}
+
+#[test]
+fn a_boat_with_no_default_material_draws_the_hull_with_the_native_one() {
+    let mut boat = vanilla_shaped_boat();
+    boat["minecraft:client_entity"]["description"]["materials"] = json!({});
+    check_water_hole_material(boat);
+}
+
+/// Material aliases are case-insensitive, so an authored `Default` keeps its material.
+#[test]
+fn a_boat_keeps_its_default_material_in_any_case() {
+    let mut boat = vanilla_shaped_boat();
+    boat["minecraft:client_entity"]["description"]["materials"] =
+        json!({"Default": "entity_alphatest"});
+    check_materials(
+        boat,
+        json!({"Default": "entity_alphatest", WATER_HOLE: WATER_HOLE}),
+    );
+}
+
+/// A pack's own hull gets no box, so a bone it names `water_hole` keeps the hull's material.
+#[test]
+fn an_authored_hull_binds_no_water_hole_material() {
+    let geometry = json!({"format_version": "1.12.0", "minecraft:geometry": [{
+        "description": {"identifier": "geometry.boat", "texture_width": 128, "texture_height": 64},
+        "bones": [{"name": WATER_HOLE, "cubes": [{"origin": [0, 0, 0], "size": [4, 4, 4], "uv": [0, 0]}]}],
+    }]});
+    let (controller, materials) = compiled_materials(&[
+        ("models/entity/boat.geo.json", geometry),
+        ("entity/boat.entity.json", vanilla_shaped_boat()),
+    ]);
+    assert_eq!(controller, json!([{"*": "Material.default"}]));
+    assert_eq!(materials, json!({"default": "entity"}));
+}
+
+fn check_water_hole_material(boat: Value) {
+    check_materials(boat, json!({"default": "entity", WATER_HOLE: WATER_HOLE}));
+}
+
+/// Compiles a boat and checks its entity's material aliases and the mask's depth-only material.
+fn check_materials(boat: Value, expected: Value) {
+    let (controller, materials) = compiled_materials(&[("entity/boat.entity.json", boat)]);
+    assert_eq!(
+        controller,
+        json!([
+            {"*": "Material.default"},
+            {WATER_HOLE: "Material.water_hole"},
+        ])
+    );
+    assert_eq!(materials, expected);
+    let state = assets::facts::pack::rules()
+        .material_state(WATER_HOLE)
+        .expect("the mask material is a declared native material");
+    assert!(
+        state.disable_color_write && state.depth_write,
+        "the mask writes depth and no colour: {state:?}"
+    );
+}
+
+/// Compiles pack sources and returns the boat controller's material list and the entity's
+/// material aliases.
+fn compiled_materials(files: &[(&str, Value)]) -> (Value, Value) {
+    let (mut sources, mut payloads) = (Vec::new(), SourcePayloads::new());
+    let (mut symbols, mut geometries) = (BTreeMap::new(), BTreeMap::new());
+    for (path, document) in files {
+        let bytes = serde_json::to_vec(document).unwrap();
+        parse_source(path, Path::new(path), &bytes, &mut symbols, &mut geometries).unwrap();
+        payloads.insert((*path).into(), bytes.into());
+    }
+    complete_bindings(
+        Path::new(""),
+        &mut sources,
+        &mut payloads,
+        &mut symbols,
+        &mut geometries,
+        None,
+    )
+    .unwrap();
+    let controllers: Value =
+        serde_json::from_slice(&payloads["render_controllers/_cinnabar/boats.json"]).unwrap();
+    let entity: Value = serde_json::from_slice(&payloads["entity/_cinnabar/boat.json"]).unwrap();
+    (
+        controllers["render_controllers"][format!("{CONTROLLER}.boat")]["materials"].clone(),
+        entity["minecraft:client_entity"]["description"]["materials"].clone(),
+    )
+}

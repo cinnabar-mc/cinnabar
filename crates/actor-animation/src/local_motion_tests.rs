@@ -208,6 +208,7 @@ fn sample(tick: u64, yaw: f32, progress: LocalSwingProgress) -> LocalSwingMotion
         tick,
         delta: [0.0; 3],
         yaw,
+        jumping: false,
         progress,
     }
 }
@@ -509,6 +510,7 @@ fn local_running_jump_gait_is_independent_of_actor_tick_cadence() {
                     tick: index as u64 + 1,
                     delta,
                     yaw: 0.0,
+                    jumping: false,
                     progress: LocalSwingProgress {
                         frame_alpha: Some(0.75),
                         ..Default::default()
@@ -548,6 +550,7 @@ fn local_gait_retries_restore_only_the_changed_movement_tick() {
         tick: 1,
         delta: [delta, 0.2, 0.0],
         yaw: 0.0,
+        jumping: false,
         progress: LocalSwingProgress {
             java: [0.0, attack],
             ..Default::default()
@@ -594,6 +597,7 @@ fn local_gait_corrections_preserve_intervening_and_consecutive_hurt_events() {
         tick,
         delta: [step, 0.2, 0.0],
         yaw: 0.0,
+        jumping: false,
         progress: LocalSwingProgress::default(),
     };
     for tick in 1..=3 {
@@ -621,4 +625,173 @@ fn local_gait_corrections_preserve_intervening_and_consecutive_hurt_events() {
         actual.limb_amount[1] < boosted,
         "a new movement tick consumes the boost"
     );
+}
+
+/// A frame refresh of the local view leaves the revision of every rig it does not refresh.
+#[test]
+fn local_view_refresh_stamps_only_the_local_rig() {
+    let (mut actors, mut store) = fixture();
+    let mut other = actors[&1].clone();
+    other.runtime_id = 2;
+    other.unique_id = 2;
+    store.insert(1, 0, &other);
+    actors.insert(2, other);
+    let context = ActorTickContext {
+        is_local: true,
+        ..Default::default()
+    };
+    store.advance_tick(&actors, None, Some(1), true, true, |_| context.clone());
+    let remote = store.get(2).unwrap().presentation_revision;
+    let local = store.get(1).unwrap().presentation_revision;
+    store.refresh_local_view(&actors, 1, |_| context.clone());
+    assert_ne!(store.get(1).unwrap().presentation_revision, local);
+    assert_eq!(
+        store.get(2).unwrap().presentation_revision,
+        remote,
+        "a rig the refresh skips keeps its revision"
+    );
+}
+
+/// Per-frame local setters that repeat their values, apart from the frame fractions, keep the
+/// rig's presentation revision; real changes and ticks advance it.
+#[test]
+fn repeated_local_frame_inputs_keep_the_presentation_revision() {
+    let (actors, mut store) = fixture();
+    let authority = (
+        SessionGeneration::new(1),
+        PositionAuthorityGeneration::new(1),
+    );
+    let context = ActorTickContext {
+        is_local: true,
+        ..Default::default()
+    };
+    store.advance_tick(&actors, None, Some(1), true, true, |_| context.clone());
+    let progress = |alpha| LocalSwingProgress {
+        bedrock: [0.25, 0.5],
+        java: [0.1, 0.2],
+        frame_alpha: Some(alpha),
+    };
+    store.sync_local_swing(1, progress(0.2));
+    store.sync_local_swing_motion(1, authority, [sample(5, 30.0, progress(0.2))]);
+    let revision = store.get(1).unwrap().presentation_revision;
+    for alpha in [0.4, 0.6, 0.9] {
+        store.set_local_motion_authority(1, Some(authority));
+        assert!(!store.sync_local_swing(1, progress(alpha)));
+        store.sync_local_swing_motion(1, authority, [sample(5, 30.0, progress(alpha))]);
+        store.sync_skin_model(1, None);
+        let rig = store.get(1).unwrap();
+        assert_eq!(rig.presentation_revision, revision, "alpha {alpha}");
+        assert_eq!(rig.java.local_swing_alpha, Some(alpha));
+    }
+
+    assert!(store.sync_local_swing(
+        1,
+        LocalSwingProgress {
+            bedrock: [0.5, 0.75],
+            ..progress(0.9)
+        }
+    ));
+    let swung = store.get(1).unwrap().presentation_revision;
+    assert_ne!(swung, revision, "a new swing sample changes the rig");
+    store.sync_local_swing_motion(1, authority, [sample(6, 30.0, progress(0.1))]);
+    let walked = store.get(1).unwrap().presentation_revision;
+    assert_ne!(walked, swung, "a new physics tick changes the rig");
+    store.advance_tick(&actors, None, Some(1), true, false, |_| context.clone());
+    assert_ne!(store.get(1).unwrap().presentation_revision, walked);
+    store.set_local_motion_authority(1, None);
+    let released = store.get(1).unwrap().presentation_revision;
+    store.set_local_motion_authority(1, None);
+    assert_eq!(store.get(1).unwrap().presentation_revision, released);
+    store.set_pack(None);
+    assert_ne!(
+        store.get(1).unwrap().presentation_revision,
+        released,
+        "a catalog change changes every rig's revision"
+    );
+}
+
+/// Revisions carry process-wide stamps, so equal histories in two stores never compare equal.
+#[test]
+fn revisions_from_different_stores_never_match() {
+    let (actors, mut first) = fixture();
+    let (_, mut second) = fixture();
+    let context = |_: &TestActor| ActorTickContext {
+        is_local: true,
+        ..Default::default()
+    };
+    first.advance_tick(&actors, None, Some(1), true, true, context);
+    second.advance_tick(&actors, None, Some(1), true, true, context);
+    assert_ne!(
+        first.presentation_revision(1),
+        second.presentation_revision(1)
+    );
+}
+
+/// Local hurt and held-jump scales reach only the Bedrock stride; Java 1.7 limbs ignore both.
+#[test]
+fn local_hurt_and_held_jump_scale_only_the_bedrock_stride() {
+    let authority = (
+        SessionGeneration::new(1),
+        PositionAuthorityGeneration::new(1),
+    );
+    let walk = |hurt_time, on_fire, jumping| {
+        let (mut actors, mut store) = fixture();
+        let status = &mut actors.get_mut(&1).unwrap().status;
+        status.hurt_time = hurt_time;
+        status.on_fire = on_fire;
+        early(&actors, &mut store, 1);
+        for tick in 1..=10 {
+            store.sync_local_swing_motion(
+                1,
+                authority,
+                [LocalSwingMotionSample {
+                    delta: [0.3, 0.0, 0.0],
+                    jumping,
+                    ..sample(tick, 0.0, LocalSwingProgress::default())
+                }],
+            );
+        }
+        let java = store.get(1).unwrap().java;
+        let motion = store.rigs.values().next().unwrap().motion;
+        (motion.speed, java.limb_swing, java.limb_amount)
+    };
+    let (steady, limb_swing, limb_amount) = walk(0, false, false);
+    assert!(steady > 0.0 && limb_swing[1] > 0.0);
+    for (hurt_time, on_fire, jumping, scale) in [
+        (0, false, true, 0.35),
+        (5, false, false, 1.5),
+        (0, true, false, 1.5),
+        (5, true, false, 1.5),
+        (5, false, true, 0.525),
+    ] {
+        let (speed, java_swing, java_amount) = walk(hurt_time, on_fire, jumping);
+        assert!(
+            (speed - scale * steady).abs() < 1.0e-4,
+            "hurt {hurt_time}, fire {on_fire}, jump {jumping}: {speed} vs {steady}"
+        );
+        assert_eq!((java_swing, java_amount), (limb_swing, limb_amount));
+    }
+}
+
+/// Replacing the latest tick's jumping state replays its stride instead of adding another.
+#[test]
+fn a_replaced_jumping_state_replays_the_same_stride() {
+    let authority = (
+        SessionGeneration::new(1),
+        PositionAuthorityGeneration::new(1),
+    );
+    let gait = |states: &[bool]| {
+        let (actors, mut store) = fixture();
+        early(&actors, &mut store, 1);
+        for &jumping in states {
+            let step = LocalSwingMotionSample {
+                delta: [0.3, 0.0, 0.0],
+                jumping,
+                ..sample(1, 0.0, LocalSwingProgress::default())
+            };
+            assert!(store.sync_local_swing_motion(1, authority, [step]));
+        }
+        store.rigs.values().next().unwrap().motion.walk_state()
+    };
+    assert_eq!(gait(&[false, true]), gait(&[true]));
 }

@@ -92,16 +92,18 @@ impl PaletteWorld<'_> {
         }
     }
 
-    /// Identifies the piston whose actor versions a piston arm's collision.
+    /// Identifies the piston whose actor versions the collision of its arm or of a block it
+    /// moves.
     pub(in crate::world) fn collision_actor_owner(
         &self,
         position: [i32; 3],
         physics: &BlockPhysics,
     ) -> Result<Option<[i32; 3]>, WorldQueryError> {
-        if physics.selection_context != SelectionContext::PistonArm {
-            return Ok(None);
+        match physics.selection_context {
+            SelectionContext::PistonArm => self.actor_selection_owner(position, physics),
+            SelectionContext::MovingBlock => Ok(self.moving_block_piston(position)),
+            _ => Ok(None),
         }
-        self.actor_selection_owner(position, physics)
     }
 
     /// Resolves a piston arm's collision. Native arm collision places the same three
@@ -130,7 +132,10 @@ impl PaletteWorld<'_> {
     }
 
     /// Reads selection metadata through the same column observation as palette cells.
-    fn selection_actor(&self, position: [i32; 3]) -> Option<std::sync::Arc<world::BlockEntityNbt>> {
+    pub(in crate::world) fn selection_actor(
+        &self,
+        position: [i32; 3],
+    ) -> Option<std::sync::Arc<world::BlockEntityNbt>> {
         self.record_cell_read(world::SubChunkKey::new(
             self.dimension,
             position[0] >> 4,

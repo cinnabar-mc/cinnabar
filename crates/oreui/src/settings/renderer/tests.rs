@@ -70,35 +70,22 @@ fn renderer_choices(view: &MenuView) -> Vec<RendererChoice> {
 }
 
 #[test]
-fn video_keeps_only_the_renderer_choice_and_shader_shortcut() {
-    let mut view = settings_view(SettingSection::Video.definition().name);
+fn video_keeps_only_the_shader_shortcut() {
+    let mut view = graphics_view();
     view.shader_packs = Arc::from(["Dusk.zip".to_owned()]);
     view.render_mode = ui::RenderMode::ShaderPack;
     view.shader_pack = Some("Dusk.zip".to_owned());
     view.renderer = Some(RendererChoice::ShaderPack(0, view.shader_packs_revision));
     view.shader_options_available = true;
     Arc::make_mut(&mut view.storage).opens_folders = true;
-    let mut expected = Vec::new();
-    if render_model::ENHANCED_RENDERING_ENABLED {
-        expected.push(RendererChoice::Vanilla);
-        expected.push(RendererChoice::Enhanced);
-    }
-    assert_eq!(renderer_choices(&view), expected);
+    assert!(renderer_choices(&view).is_empty());
     let (actions, labels) = controls(&view);
     assert!(labels.iter().any(|text| text == "Shaders: Dusk"));
-    if render_model::ENHANCED_RENDERING_ENABLED {
-        assert!(
-            labels
-                .iter()
-                .any(|text| text.contains("Shader pack active: Dusk"))
-        );
-    } else {
-        assert!(
-            !labels
-                .iter()
-                .any(|text| text == "Vanilla" || text == "Renderer")
-        );
-    }
+    assert!(
+        !labels
+            .iter()
+            .any(|text| text == "Vanilla" || text == "Renderer")
+    );
     assert!(!actions.contains(&MenuAction::ReloadShaders));
     assert!(
         !actions
@@ -114,7 +101,7 @@ fn video_keeps_only_the_renderer_choice_and_shader_shortcut() {
 
 #[test]
 fn video_shader_shortcut_is_a_labelled_navigation_button() {
-    let view = settings_view(SettingSection::Video.definition().name);
+    let view = graphics_view();
     let (actions, labels) = controls(&view);
     assert!(actions.contains(&MenuAction::SettingsShaders));
     assert!(labels.iter().any(|text| text == "Open"));
@@ -122,27 +109,22 @@ fn video_shader_shortcut_is_a_labelled_navigation_button() {
 }
 
 #[test]
-fn video_hides_the_renderer_row_when_only_vanilla_is_available() {
-    let mut view = settings_view(SettingSection::Video.definition().name);
+fn video_has_no_renderer_row() {
+    let mut view = graphics_view();
     for mode in [ui::RenderMode::Vanilla, ui::RenderMode::ShaderPack] {
         view.render_mode = mode;
         let (actions, labels) = controls(&view);
-        assert_eq!(
-            actions.contains(&MenuAction::SelectRenderer(RendererChoice::Vanilla)),
-            render_model::ENHANCED_RENDERING_ENABLED,
+        assert!(
+            !actions.contains(&MenuAction::SelectRenderer(RendererChoice::Vanilla)),
             "{mode:?}"
         );
-        assert_eq!(
-            labels.iter().any(|text| text == "Renderer"),
-            render_model::ENHANCED_RENDERING_ENABLED,
-            "{mode:?}"
-        );
+        assert!(!labels.iter().any(|text| text == "Renderer"), "{mode:?}");
     }
 }
 
 #[test]
 fn the_video_shortcut_names_a_selected_pack_missing_from_discovery() {
-    let mut view = settings_view(SettingSection::Video.definition().name);
+    let mut view = graphics_view();
     view.render_mode = ui::RenderMode::ShaderPack;
     view.renderer = None;
     view.shader_pack = Some("Missing.zip".to_owned());
@@ -156,7 +138,7 @@ fn the_video_shortcut_names_a_selected_pack_missing_from_discovery() {
 
 #[test]
 fn shader_tab_and_video_shortcut_are_available() {
-    let mut view = settings_view(SettingSection::Video.definition().name);
+    let mut view = graphics_view();
     let (actions, labels) = controls(&view);
     assert!(labels.iter().any(|text| text == "Shaders: Off"));
     assert!(actions.contains(&MenuAction::SettingsShaders));
@@ -251,7 +233,7 @@ fn a_requested_pack_without_a_picker_entry_offers_its_options() {
 
 #[test]
 fn pack_failure_details_appear_only_in_shaders() {
-    let mut view = settings_view(SettingSection::Video.definition().name);
+    let mut view = graphics_view();
     view.shader_packs = Arc::from(["Dusk.zip".to_owned()]);
     view.render_mode = ui::RenderMode::ShaderPack;
     view.shader_pack = Some("Dusk.zip".into());
@@ -276,7 +258,7 @@ fn pack_failure_details_appear_only_in_shaders() {
 
 #[test]
 fn video_shortcut_shows_off_for_a_remembered_but_disabled_pack() {
-    let mut view = settings_view(SettingSection::Video.definition().name);
+    let mut view = graphics_view();
     view.shader_pack = Some("Dusk.zip".to_owned());
     let labels = controls(&view).1;
     assert!(!labels.iter().any(|text| text == "Shaders: Dusk"));
@@ -564,4 +546,10 @@ fn storage_loading_keeps_rows_readable_and_disables_deletion() {
                 | StorageAction::RequestScreenshots
         )
     )));
+}
+
+fn graphics_view() -> MenuView {
+    let mut view = settings_view(SettingSection::Video.definition().name);
+    view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Graphics;
+    view
 }

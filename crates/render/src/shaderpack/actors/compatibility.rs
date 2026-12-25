@@ -22,13 +22,16 @@ pub(crate) fn instance_supported(instance: &ActorGpuInstance) -> bool {
 }
 
 /// Pack actor draws reproduce back-face or no culling, opaque, alpha or one-one additive
-/// blending, and the default depth test with depth and every channel written. Other authored
-/// raster states stay on the native path.
+/// blending, and the depth tests that drop or keep an equal depth, with depth and every channel
+/// written. Other authored raster states stay on the native path.
 pub(crate) fn raster_supported(raster: &render_api::render_state::RenderState) -> bool {
     use render_api::render_state::{BlendFactor, BlendState, CompareFunction, CullMode};
     let raster = crate::actor::material::lowered(*raster);
     raster.cull != CullMode::Front
-        && raster.depth.compare == Some(CompareFunction::LessEqual)
+        && matches!(
+            raster.depth.compare,
+            Some(CompareFunction::Less | CompareFunction::LessEqual)
+        )
         && raster.depth.write
         && [
             None,
@@ -65,7 +68,7 @@ pub(crate) fn frame_supported(
             })
     });
     let hand_ok = hand
-        .and_then(|scene| scene.frame.as_ref())
+        .and_then(|scene| scene.frame())
         .is_none_or(|frame| frame.rig.instances.iter().all(instance_supported));
     let blocks_ok = blocks.is_none_or(|frame| {
         frame.additive.is_empty()

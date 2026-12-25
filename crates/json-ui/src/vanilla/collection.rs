@@ -43,5 +43,6 @@ names! {
         Trade2Ingredient1Item = "trade2_ingredient1_item",
         Trade2Ingredient2Item = "trade2_ingredient2_item",
         Trade2ResultItem = "trade2_result_item",
+        VirtualContainerItems = "virtual_container_items",
     }
 }

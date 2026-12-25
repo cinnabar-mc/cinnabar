@@ -120,7 +120,8 @@ fn draw(target: &mut Target, triangle: [Placed; 3], texture: &Image) {
                     * depth
             });
             let texel = texture.sample(uv);
-            if texel[3] < 26 {
+            // The hand shader discards cutout texels below half alpha.
+            if texel[3] < 128 {
                 continue;
             }
             target.depth[index] = depth;

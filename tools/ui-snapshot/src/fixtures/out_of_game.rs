@@ -104,6 +104,17 @@ pub(super) fn disconnect_local_world_offline() -> Fixture {
     Fixture::Menu(view)
 }
 
+/// Shows a join the core ended because the server never answered the login.
+pub(super) fn disconnect_login_unanswered() -> Fixture {
+    let Fixture::Menu(mut view) = disconnect() else {
+        unreachable!()
+    };
+    view.disconnect_message = Some(launcher::menu::disconnect::from_server(
+        bridge::contract::DISCONNECT_KEY_LOGIN_UNANSWERED,
+    ));
+    Fixture::Menu(view)
+}
+
 /// Shows an unreachable destination under the failed-connection title.
 pub(super) fn connect_failed() -> Fixture {
     let Fixture::Menu(mut view) = disconnect() else {
@@ -456,6 +467,43 @@ pub(super) fn world_edit_advanced() -> Fixture {
     Fixture::Menu(view)
 }
 
+/// Shows the pack tab at `tab` of an edited BDS world carrying a few packs.
+pub(super) fn world_edit_packs(tab: usize, error: Option<&str>) -> Fixture {
+    use launcher::local_worlds::packs::{WorldPack, WorldPacks};
+    let Fixture::Menu(mut view) = world_edit_advanced() else {
+        unreachable!()
+    };
+    let pack = |name: &str, id: &str, external: bool| WorldPack {
+        id: id.into(),
+        version: [1, 2, 0],
+        name: name.into(),
+        description: if external {
+            String::new()
+        } else {
+            "Original artwork for the arena".into()
+        },
+        external,
+    };
+    view.local.tab = launcher::local_worlds::Tab::ALL[tab];
+    view.local.packs = Some(WorldPacks {
+        resource: vec![
+            pack(
+                "Arena textures",
+                "11111111-1111-4111-8111-111111111111",
+                false,
+            ),
+            pack("Sky overlay", "22222222-2222-4222-8222-222222222222", false),
+        ],
+        behaviour: vec![pack(
+            "33333333-3333-4333-8333-333333333333",
+            "33333333-3333-4333-8333-333333333333",
+            true,
+        )],
+    });
+    view.local.pack_error = error.map(str::to_owned);
+    Fixture::Menu(view)
+}
+
 /// Create and edit world-form states, one per tab plus the tall full-advanced view.
 pub(super) const WORLD_FORM_STATES: &[State] = &[
     State {
@@ -517,5 +565,17 @@ pub(super) const WORLD_FORM_STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: world_edit_advanced,
+    },
+    State {
+        name: "world-edit-resource-packs",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || world_edit_packs(4, None),
+    },
+    State {
+        name: "world-edit-behaviour-packs",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || world_edit_packs(5, Some("the file holds no behaviour pack")),
     },
 ];

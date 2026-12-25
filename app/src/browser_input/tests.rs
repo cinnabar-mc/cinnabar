@@ -13,14 +13,14 @@ fn browser_canvas_capture_gates_raw_hotbar_scroll() {
         .init_resource::<client_state::RuntimeSettings>()
         .init_resource::<client_state::SemanticInputSnapshot>()
         .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
                 ui_engine::test_support::fixture_font(),
             )
             .unwrap(),
-        ))
-        .insert_resource(world::ClientWorld {
-            stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+        )))
+        .insert_resource(session_world::ClientWorld::with_stream(
+            chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
                 dimension: 0,
                 local_player_runtime_id: 1,
                 local_player_unique_id: 1,
@@ -28,9 +28,8 @@ fn browser_canvas_capture_gates_raw_hotbar_scroll() {
                 world_spawn_position: [0; 3],
                 air_network_id: 0,
                 block_network_ids_are_hashes: false,
-            })),
-            ..Default::default()
-        })
+            }),
+        ))
         .insert_resource(AccumulatedMouseScroll {
             delta: Vec2::new(0.0, -16.0),
             ..Default::default()
@@ -68,7 +67,9 @@ fn browser_canvas_capture_gates_raw_hotbar_scroll() {
                 ..Default::default()
             })));
         if !loaded {
-            app.world_mut().resource_mut::<world::ClientWorld>().stream = None;
+            app.world_mut()
+                .resource_mut::<session_world::ClientWorld>()
+                .session = None;
         }
         app.update();
         let player = app.world().resource::<client_state::PlayerRuntime>();

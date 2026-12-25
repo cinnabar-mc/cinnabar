@@ -96,7 +96,14 @@ impl Pages {
         Ok(page)
     }
 
-    pub(super) fn finish(self) -> Vec<OreUiPage> {
+    /// Returns the pages, with the last shared one cut to the rows it uses.
+    pub(super) fn finish(mut self) -> Vec<OreUiPage> {
+        if let Some(active) = self.active {
+            let rows = self.y + self.shelf;
+            let (dimensions, pixels) = &mut self.pages[active];
+            dimensions[1] = rows;
+            pixels.truncate(rows as usize * self.side as usize * 4);
+        }
         self.pages
             .into_iter()
             .map(|(dimensions, pixels)| OreUiPage {

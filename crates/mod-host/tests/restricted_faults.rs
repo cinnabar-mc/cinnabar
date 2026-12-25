@@ -232,6 +232,10 @@ fn spin(threads: usize, budget: std::time::Duration) -> String {
 
 /// Attempts one operation the lockdown must refuse, or one it must leave. An operation on a
 /// file the test owns names it after `=`.
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "one SAFETY comment covers each group of system-call probes"
+)]
 fn run(op: &str) -> String {
     let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
     let (op, target) = op.split_once('=').unwrap_or((op, ""));

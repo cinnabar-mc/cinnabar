@@ -135,8 +135,149 @@ fn fishing_rod_cast(stream: &WorldStream, runtime_id: u64) -> bool {
         .is_some_and(|actor| stream.authority().has_fishing_hook(actor.unique_id))
 }
 
-/// A remote actor's equipment from its replicated equipment and armor events.
+/// The generations that resolve a stack. Holding them keeps their addresses from being reused.
+struct StackSources {
+    items: std::sync::Arc<()>,
+    assets: std::sync::Arc<assets::RuntimeAssets>,
+    /// The palette retained-block stacks resolve their block through.
+    palette: client_world::BlockPaletteIdentity,
+}
+
+impl StackSources {
+    fn of(stream: &WorldStream) -> Self {
+        Self {
+            items: std::sync::Arc::clone(stream.authority().item_presentation_generation()),
+            assets: std::sync::Arc::clone(stream.runtime_assets()),
+            palette: stream.authority().block_palette_identity(),
+        }
+    }
+
+    fn are_current(&self, stream: &WorldStream) -> bool {
+        use std::sync::Arc;
+        Arc::ptr_eq(
+            &self.items,
+            stream.authority().item_presentation_generation(),
+        ) && Arc::ptr_eq(&self.assets, stream.runtime_assets())
+            && self.palette == stream.authority().block_palette_identity()
+    }
+}
+
+/// Everything [`remote_input`] reads for one actor besides [`StackSources`]: the events that set
+/// its stacks and the actor facts it copies.
+#[derive(Clone, Copy, PartialEq)]
+struct RemoteInputKey {
+    held: [Option<client_world::ActorEventIdentity>; 2],
+    armor: Option<client_world::ActorEventIdentity>,
+    fishing_rod_cast: bool,
+    sneaking: bool,
+    sleeping: bool,
+}
+
+impl RemoteInputKey {
+    fn of(stream: &WorldStream, runtime_id: u64) -> Self {
+        let authority = stream.authority();
+        let actor = authority.actor(runtime_id);
+        Self {
+            held: [ActorHandedness::Right, ActorHandedness::Left].map(|hand| {
+                authority
+                    .actor_equipment_in_hand(runtime_id, hand)
+                    .map(|equipment| equipment.event)
+            }),
+            armor: authority.actor_armor(runtime_id).map(|armor| armor.event),
+            fishing_rod_cast: fishing_rod_cast(stream, runtime_id),
+            sneaking: actor.is_some_and(|actor| actor.is_sneaking()),
+            sleeping: actor.is_some_and(|actor| actor.is_sleeping()),
+        }
+    }
+}
+
+struct RemoteEntry {
+    key: RemoteInputKey,
+    input: ActorEquipmentInput,
+    /// The last frame that resolved it.
+    frame: u64,
+}
+
+/// Frames an actor's equipment outlives its last use, so departed actors release theirs.
+const REMOTE_RETENTION_FRAMES: u64 = 4;
+
+/// Remote actors' resolved equipment by runtime id, kept between frames until it changes.
+#[derive(Default)]
+pub(crate) struct RemoteEquipment {
+    entries: bevy::platform::collections::HashMap<u64, RemoteEntry>,
+    sources: Option<StackSources>,
+    frame: u64,
+}
+
+impl RemoteEquipment {
+    /// Starts a frame, dropping equipment `stream` would resolve differently or no recent frame
+    /// used. Call it before the frame's first [`Self::resolve`].
+    pub(crate) fn begin_frame(&mut self, stream: Option<&WorldStream>) {
+        self.frame += 1;
+        let sources = self.sources.take();
+        self.sources = stream.map(|stream| {
+            sources
+                .filter(|sources| sources.are_current(stream))
+                .unwrap_or_else(|| {
+                    self.entries.clear();
+                    StackSources::of(stream)
+                })
+        });
+        let oldest = self.frame.saturating_sub(REMOTE_RETENTION_FRAMES);
+        self.entries
+            .retain(|_, entry| stream.is_some() && entry.frame >= oldest);
+    }
+
+    /// The actor's [`remote_input`], checked for changes on its first use in the frame. `java`
+    /// keeps the frame's last caller's choice, so a caller whose result depends on it sets it
+    /// first. Debug and test builds rebuild every reused input and compare them.
+    pub(crate) fn resolve(
+        &mut self,
+        stream: &WorldStream,
+        runtime_id: u64,
+    ) -> &mut ActorEquipmentInput {
+        let frame = self.frame;
+        let resolve = || RemoteEntry {
+            key: RemoteInputKey::of(stream, runtime_id),
+            input: remote_input(stream, runtime_id),
+            frame,
+        };
+        let entry = self.entries.entry(runtime_id).or_insert_with(resolve);
+        if entry.frame != frame {
+            if entry.key == RemoteInputKey::of(stream, runtime_id) {
+                entry.input.java = None;
+                entry.frame = frame;
+                #[cfg(any(test, debug_assertions))]
+                {
+                    let (input, fresh) = (&entry.input, build_remote_input(stream, runtime_id));
+                    assert!(
+                        crate::reuse_check::same_debug(input, &fresh),
+                        "reused remote equipment must match a fresh one: {input:?} != {fresh:?}"
+                    );
+                }
+            } else {
+                *entry = resolve();
+            }
+        }
+        &mut entry.input
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Remote equipment resolutions on this test thread.
+    pub(crate) static REMOTE_RESOLUTIONS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A remote actor's equipment from its replicated equipment and armor events. Frame
+/// preparation reads it through `RemoteEquipment`.
 pub fn remote_input(stream: &WorldStream, runtime_id: u64) -> ActorEquipmentInput {
+    #[cfg(test)]
+    REMOTE_RESOLUTIONS.set(REMOTE_RESOLUTIONS.get() + 1);
+    build_remote_input(stream, runtime_id)
+}
+
+fn build_remote_input(stream: &WorldStream, runtime_id: u64) -> ActorEquipmentInput {
     let fishing_rod_cast = fishing_rod_cast(stream, runtime_id);
     let held = |hand| {
         stream
@@ -176,6 +317,102 @@ pub fn remote_input(stream: &WorldStream, runtime_id: u64) -> ActorEquipmentInpu
         sleeping: actor.is_some_and(|actor| actor.is_sleeping()),
         java: None,
     }
+}
+
+/// Everything [`local_input`] reads besides the stacks: the registry and asset generations that
+/// resolve them, and the actor facts it copies.
+#[derive(PartialEq)]
+struct LocalInputFacts {
+    ui: bool,
+    /// Addresses of the item generation and runtime assets, kept alive by the cache.
+    item_generation: usize,
+    assets: usize,
+    /// The palette retained-block stacks resolve their block through.
+    palette: client_world::BlockPaletteIdentity,
+    fishing_rod_cast: bool,
+    sneaking: bool,
+    sleeping: bool,
+}
+
+/// The last local equipment input with the stacks and facts it was built from. Holding the
+/// generation and asset `Arc`s keeps their addresses from being reused while the key names them.
+#[derive(Default)]
+pub struct LocalInputCache {
+    entry: Option<(
+        [Option<protocol::NetworkItemStack>; 6],
+        LocalInputFacts,
+        std::sync::Arc<ActorEquipmentInput>,
+    )>,
+    _owners: Option<(std::sync::Arc<()>, std::sync::Arc<assets::RuntimeAssets>)>,
+    /// Inputs reused since the cache was created.
+    #[cfg(test)]
+    hits: u64,
+}
+
+/// [`local_input`], reusing the previous result while every stack, generation and actor fact it
+/// reads is unchanged. Debug and test builds rebuild every reused input and compare them.
+pub fn local_input_cached(
+    cache: &mut LocalInputCache,
+    player_runtime: &player_state::PlayerState,
+    stream: &WorldStream,
+    ui: Option<&UiRuntime>,
+    runtime_id: u64,
+) -> std::sync::Arc<ActorEquipmentInput> {
+    use inventory::inventory_ledger::InventoryTarget;
+    let actor = stream.authority().actor(runtime_id);
+    let ledger = ui.map(|ui| ui.inventory_ledger(player_runtime));
+    let target = |target| ledger.and_then(|ledger| ledger.target_stack(target));
+    let stacks = [
+        ui.and_then(|_| player_runtime.selected_stack()),
+        target(InventoryTarget::Offhand),
+        target(InventoryTarget::Armor(0)),
+        target(InventoryTarget::Armor(1)),
+        target(InventoryTarget::Armor(2)),
+        target(InventoryTarget::Armor(3)),
+    ];
+    let generation = stream.authority().item_presentation_generation();
+    let runtime_assets = stream.runtime_assets();
+    let facts = LocalInputFacts {
+        ui: ui.is_some(),
+        item_generation: std::sync::Arc::as_ptr(generation) as usize,
+        assets: std::sync::Arc::as_ptr(runtime_assets) as usize,
+        palette: stream.authority().block_palette_identity(),
+        fishing_rod_cast: fishing_rod_cast(stream, runtime_id),
+        sneaking: actor.is_some_and(|actor| actor.is_sneaking()),
+        sleeping: actor.is_some_and(|actor| actor.is_sleeping()),
+    };
+    if let Some((cached_stacks, cached_facts, input)) = &cache.entry
+        && *cached_facts == facts
+        && cached_stacks
+            .iter()
+            .zip(stacks)
+            .all(|(cached, current)| cached.as_ref() == current)
+    {
+        #[cfg(any(test, debug_assertions))]
+        {
+            let fresh = local_input(player_runtime, stream, ui, runtime_id);
+            assert!(
+                crate::reuse_check::same_debug(input, &fresh),
+                "a reused local equipment input must match a fresh one: {input:?} != {fresh:?}"
+            );
+        }
+        #[cfg(test)]
+        {
+            cache.hits += 1;
+        }
+        return std::sync::Arc::clone(input);
+    }
+    let input = std::sync::Arc::new(local_input(player_runtime, stream, ui, runtime_id));
+    cache._owners = Some((
+        std::sync::Arc::clone(generation),
+        std::sync::Arc::clone(runtime_assets),
+    ));
+    cache.entry = Some((
+        stacks.map(|stack| stack.cloned()),
+        facts,
+        std::sync::Arc::clone(&input),
+    ));
+    input
 }
 
 /// The local player's equipment, all from its own containers as vanilla draws it: the selected
@@ -233,6 +470,40 @@ pub fn local_input(
     }
 }
 
+/// The ids of the filled maps in the local player's main hand and offhand, as [`local_input`]
+/// reports them in `main` and `off`, without resolving the rest of the equipment.
+pub fn local_held_map_ids(
+    player_runtime: &player_state::PlayerState,
+    stream: &WorldStream,
+    ui: Option<&UiRuntime>,
+) -> [Option<i64>; 2] {
+    use inventory::inventory_ledger::InventoryTarget;
+    let map_id = |stack: &protocol::NetworkItemStack| {
+        let authority = stream.authority();
+        let identifier = authority.stack_identifier(stack)?;
+        (&*identifier == assets::facts::FILLED_MAP_IDENTIFIER)
+            .then(|| held_map_id(&authority.canonical_item_stack(stack)?))
+            .flatten()
+    };
+    [
+        ui.and_then(|_| player_runtime.selected_stack())
+            .and_then(map_id),
+        ui.and_then(|ui| {
+            ui.inventory_ledger(player_runtime)
+                .target_stack(InventoryTarget::Offhand)
+        })
+        .and_then(map_id),
+    ]
+}
+
+/// The map id a held stack draws, matching the filled-map item [`worn_item`] would report.
+fn held_map_id(item: &CanonicalItemStack) -> Option<i64> {
+    (!item.identity.is_empty()
+        && item.identifier.as_deref() == Some(assets::facts::FILLED_MAP_IDENTIFIER))
+    .then_some(item.map_id)
+    .flatten()
+}
+
 /// Builds a canonical test stack with independent enchantment and intrinsic shine.
 #[cfg(test)]
 pub(super) fn canonical_fixture(
@@ -266,6 +537,35 @@ pub(super) fn canonical_fixture(
 mod tests {
     use super::*;
 
+    /// The hand map lookup reports exactly the map ids the full equipment conversion reports for
+    /// filled maps, and nothing for other or empty stacks.
+    #[test]
+    fn held_map_ids_match_the_worn_filled_maps() {
+        let with_map = |identifier: &str, empty: bool| CanonicalItemStack {
+            map_id: Some(7),
+            identity: if empty {
+                assets::ItemStackIdentity::empty()
+            } else {
+                canonical_fixture(identifier, false, false).identity
+            },
+            ..canonical_fixture(identifier, false, false)
+        };
+        for (item, expected) in [
+            (
+                with_map(assets::facts::FILLED_MAP_IDENTIFIER, false),
+                Some(7),
+            ),
+            (with_map("minecraft:stick", false), None),
+            (with_map(assets::facts::FILLED_MAP_IDENTIFIER, true), None),
+        ] {
+            let worn = worn_item(&item, None, Default::default(), false)
+                .filter(|worn| worn.identifier.as_ref() == assets::facts::FILLED_MAP_IDENTIFIER)
+                .and_then(|worn| worn.map_id);
+            assert_eq!(held_map_id(&item), expected);
+            assert_eq!(held_map_id(&item), worn);
+        }
+    }
+
     #[test]
     fn local_equipment_ownership_is_independent_of_attachable_perspective() {
         let stream = WorldStream::new(protocol::WorldBootstrap {
@@ -296,6 +596,120 @@ mod tests {
             assert_eq!(local.worn, worn);
             assert_eq!(remote.worn, worn);
         }
+    }
+
+    /// A crowd the size of the last frame's resolves without growing the storage.
+    #[test]
+    fn remote_equipment_reuses_its_storage_between_frames() {
+        let stream = WorldStream::new(protocol::WorldBootstrap {
+            local_player_unique_id: 1,
+            local_player_runtime_id: 1,
+            dimension: 0,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        let mut equipment = RemoteEquipment::default();
+        let mut frame = || {
+            equipment.begin_frame(Some(&stream));
+            let before = test_alloc::thread_allocations();
+            for runtime_id in 2..66 {
+                equipment.resolve(&stream, runtime_id);
+            }
+            test_alloc::thread_allocations() - before
+        };
+        assert_ne!(frame(), 0, "the first frame grows the storage");
+        assert_eq!(frame(), 0);
+        for _ in 0..=REMOTE_RETENTION_FRAMES {
+            equipment.begin_frame(Some(&stream));
+        }
+        assert!(
+            equipment.entries.is_empty(),
+            "departed actors release their equipment"
+        );
+    }
+
+    /// Unchanged stacks and actor facts reuse the input; a sneaking actor or a new item registry
+    /// rebuilds it.
+    #[test]
+    fn cached_local_input_rebuilds_when_anything_it_reads_changes() {
+        let mut stream = WorldStream::new(protocol::WorldBootstrap {
+            local_player_unique_id: 1,
+            local_player_runtime_id: 1,
+            dimension: 0,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        let mut feed = client_world::LocalPlayerFeed {
+            game_mode: None,
+            prefer_client_skin: false,
+            uuid: [1; 16],
+            username: std::sync::Arc::from("Player"),
+            skin: protocol::PlayerSkin::Unavailable(
+                protocol::PlayerSkinUnavailable::InvalidDimensions,
+            ),
+            position: [0.0, 64.0, 0.0],
+            velocity: [0.0; 3],
+            on_ground: true,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            pitch: 0.0,
+            main_hand: None,
+            off_hand: None,
+            equipment_count: 0,
+            held_network_ids: [0; 2],
+            held_variants: Default::default(),
+            main_hand_metadata: 0,
+            main_hand_slot: 0,
+            main_hand_stack_id: None,
+            bedrock_swing_ticks: actor_animation::ACTOR_SWING_TICKS,
+            java_swing_ticks: actor_animation::ACTOR_SWING_TICKS,
+            flying: false,
+            gliding: false,
+            swimming: false,
+            spinning: false,
+            fall_fly_ticks: 0,
+            teleported: false,
+            first_person: true,
+            view_bobbing: true,
+            sneaking: false,
+            sprinting: false,
+            item_use: client_world::LocalItemUse::Unpredicted,
+        };
+        stream.sync_local_player_pose(&feed);
+        let player = player_state::PlayerState::new(1);
+        let mut cache = LocalInputCache::default();
+        let input = |stream: &WorldStream, cache: &mut LocalInputCache| {
+            local_input_cached(cache, &player, stream, None, 1)
+        };
+        assert!(!input(&stream, &mut cache).sneaking);
+        input(&stream, &mut cache);
+        assert_eq!(cache.hits, 1, "an unchanged frame reuses the input");
+        feed.sneaking = true;
+        stream.sync_local_player_pose(&feed);
+        assert!(
+            input(&stream, &mut cache).sneaking,
+            "sneaking rebuilds the input"
+        );
+        assert_eq!(cache.hits, 1);
+        assert!(stream.seed_item_registry(protocol::ItemRegistryEvent {
+            entries: protocol::vanilla_item_registry(),
+        }));
+        input(&stream, &mut cache);
+        assert_eq!(
+            cache.hits, 1,
+            "a new registry generation rebuilds the input"
+        );
+        input(&stream, &mut cache);
+        assert_eq!(cache.hits, 2);
+        stream.set_sequential_id_remap(assets::SequentialIdRemap::default());
+        input(&stream, &mut cache);
+        assert_eq!(cache.hits, 2, "a palette change rebuilds the input");
+        input(&stream, &mut cache);
+        assert_eq!(cache.hits, 3);
     }
 
     #[test]
@@ -418,216 +832,4 @@ mod tests {
 }
 
 #[cfg(test)]
-mod body_tests {
-    use super::*;
-    use protocol::{
-        ActorEvent, ActorKind, ActorSpawnEvent, ArmorEquipmentEvent, NetworkItemStack, WorldEvent,
-    };
-    use std::sync::Arc;
-
-    #[test]
-    fn replicated_body_slot_survives_input_and_removal_without_populating_other_slots() {
-        let mut stream = WorldStream::new(protocol::WorldBootstrap {
-            local_player_unique_id: 1,
-            local_player_runtime_id: 1,
-            dimension: 0,
-            player_position: [0.0; 3],
-            world_spawn_position: [0; 3],
-            air_network_id: 0,
-            block_network_ids_are_hashes: false,
-        });
-        let entry = protocol::vanilla_item_registry()
-            .iter()
-            .find(|entry| entry.identifier.as_ref() == "minecraft:red_harness")
-            .unwrap()
-            .clone();
-        assert!(stream.seed_item_registry(protocol::ItemRegistryEvent {
-            entries: Arc::from([entry.clone()])
-        }));
-        stream
-            .submit(
-                1,
-                WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
-                    dimension: 0,
-                    unique_id: 2,
-                    runtime_id: 2,
-                    kind: ActorKind::Entity {
-                        identifier: "minecraft:happy_ghast".into(),
-                    },
-                    position: [0.0; 3],
-                    velocity: [0.0; 3],
-                    pitch: 0.0,
-                    yaw: 0.0,
-                    head_yaw: 0.0,
-                    body_yaw: 0.0,
-                    held_item: Default::default(),
-                    metadata: Arc::from([]),
-                    attributes: Arc::from([]),
-                    properties: Arc::from([]),
-                    links: Arc::from([]),
-                })),
-            )
-            .unwrap();
-        assert!(remote_input(&stream, 2).body.is_none());
-        for (sequence, equipped) in [(2, true), (3, false)] {
-            stream
-                .submit(
-                    sequence,
-                    WorldEvent::ArmorEquipment(Box::new(ArmorEquipmentEvent {
-                        actor_runtime_id: 2,
-                        helmet: Default::default(),
-                        chestplate: Default::default(),
-                        leggings: Default::default(),
-                        boots: Default::default(),
-                        body: if equipped {
-                            NetworkItemStack {
-                                network_id: entry.network_id,
-                                count: 1,
-                                ..Default::default()
-                            }
-                        } else {
-                            Default::default()
-                        },
-                    })),
-                )
-                .unwrap();
-            let input = remote_input(&stream, 2);
-            assert_eq!(
-                input.body.as_ref().map(|item| item.identifier.as_ref()),
-                equipped.then_some(entry.identifier.as_ref())
-            );
-            assert!(
-                input.main.is_none()
-                    && input.off.is_none()
-                    && input.armor.iter().all(Option::is_none)
-            );
-        }
-    }
-
-    /// A stream whose carrier knows one block item, whose registry holds it, and one spawned actor.
-    fn stream_with_block_item(identifier: &str, route: ItemVisualRoute) -> (WorldStream, i32) {
-        let mut compiled = assets::carriers::startup::test_carriers::synthetic_entity_assets(1);
-        compiled.block_visual_count = 8;
-        let source = assets::ItemVisualDefinition {
-            key: assets::ItemVisualKey {
-                identifier: identifier.into(),
-                metadata: 0,
-            },
-            source: 0,
-            route: match route {
-                ItemVisualRoute::BlockItem(visual) => {
-                    assets::ItemVisualDefinitionRoute::BlockItem {
-                        block_visual: visual,
-                    }
-                }
-                _ => assets::ItemVisualDefinitionRoute::Missing,
-            },
-            grip: assets::item::grip::ItemGrip::Unresolved,
-            glint: assets::item::glint::ItemGlint::Unresolved,
-            fuel: assets::item::fuel::ItemFuel::Unresolved,
-            armour: assets::item::armour::ItemArmour::Unresolved,
-            durability: assets::item::durability::ItemDurability::Unresolved,
-            first_person: assets::ItemDisplayTransform::identity(),
-            third_person: assets::ItemDisplayTransform::identity(),
-            dropped: assets::ItemDisplayTransform::identity(),
-        };
-        compiled.item_visuals = Box::new([source]);
-        let entities =
-            assets::RuntimeEntityAssets::from_compiled(compiled.with_unresolved_item_use())
-                .unwrap();
-        let mut stream = WorldStream::new_with_asset_sets(
-            protocol::WorldBootstrap {
-                local_player_unique_id: 1,
-                local_player_runtime_id: 1,
-                dimension: 0,
-                player_position: [0.0; 3],
-                world_spawn_position: [0; 3],
-                air_network_id: 0,
-                block_network_ids_are_hashes: false,
-            },
-            Arc::new(assets::RuntimeAssets::diagnostic()),
-            Arc::new(entities),
-            [0.0; 3],
-            None,
-        );
-        let entry = protocol::vanilla_item_registry()
-            .iter()
-            .find(|entry| entry.identifier.as_ref() == identifier)
-            .unwrap()
-            .clone();
-        let network_id = entry.network_id;
-        assert!(stream.seed_item_registry(protocol::ItemRegistryEvent {
-            entries: Arc::from([entry])
-        }));
-        stream
-            .submit(
-                1,
-                WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
-                    dimension: 0,
-                    unique_id: 2,
-                    runtime_id: 2,
-                    kind: ActorKind::Entity {
-                        identifier: "minecraft:zombie".into(),
-                    },
-                    position: [0.0; 3],
-                    velocity: [0.0; 3],
-                    pitch: 0.0,
-                    yaw: 0.0,
-                    head_yaw: 0.0,
-                    body_yaw: 0.0,
-                    held_item: Default::default(),
-                    metadata: Arc::from([]),
-                    attributes: Arc::from([]),
-                    properties: Arc::from([]),
-                    links: Arc::from([]),
-                })),
-            )
-            .unwrap();
-        (stream, network_id)
-    }
-
-    /// Reads the held kind an actor's main hand gets from a wire stack.
-    fn held_kind(stream: &mut WorldStream, stack: NetworkItemStack) -> Option<HeldKind> {
-        stream
-            .submit(
-                2,
-                WorldEvent::Equipment(protocol::EquipmentEvent {
-                    actor_runtime_id: 2,
-                    stack,
-                    inventory_slot: 0,
-                    selected_slot: 0,
-                    window_id: 0,
-                    handedness: Some(ActorHandedness::Right),
-                }),
-            )
-            .unwrap();
-        remote_input(stream, 2).main.map(|item| item.kind)
-    }
-
-    /// Vanilla builds a stack with a block runtime id from that palette block, ignoring its aux
-    /// value, so a server sending blue terracotta with its old colour value still holds the block.
-    #[test]
-    fn legacy_aux_stack_with_a_retained_block_holds_that_block() {
-        let (mut stream, network_id) = stream_with_block_item(
-            "minecraft:blue_terracotta",
-            ItemVisualRoute::BlockItem(assets::BlockVisualId(5)),
-        );
-        let kind = held_kind(
-            &mut stream,
-            NetworkItemStack {
-                network_id,
-                metadata: 11,
-                count: 16,
-                block_runtime_id: 6,
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            kind,
-            Some(HeldKind::RetainedBlock {
-                state: Some(6),
-                item: Some(5),
-            })
-        );
-    }
-}
+mod body_tests;
