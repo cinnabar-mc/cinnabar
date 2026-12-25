@@ -2,7 +2,7 @@
 
 use std::{
     fs::{self, File},
-    io::{self, Write},
+    io::{self, Read},
     path::Path,
 };
 
@@ -10,6 +10,7 @@ use bridge::Backend;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::{
+    level_dat::{self, LevelData},
     packs::is_pack_path,
     store::{LEVEL_DIR, META_FILE, Store, THUMBNAIL_FILE},
     world::{WorldError, failed},
@@ -18,203 +19,174 @@ use super::{
 const LEVEL_DAT: &str = "level.dat";
 const LEVEL_NAME_FILE: &str = "levelname.txt";
 const LOCK_FILE: &str = "LOCK";
+/// How much of a file is copied between checks for a cancel.
+const COPY_BYTES: u64 = 1 << 20;
 
-/// Exports the saved world `id` as a `.mcworld` archive at `destination`.
-pub(crate) fn export(store: &Store, id: &str, destination: &Path) -> Result<(), WorldError> {
-    let world = store.get(id)?;
+/// Exports the saved world `id`, with its current name and settings, as a `.mcworld` archive.
+/// `destination` is replaced whole on success and otherwise left as it was.
+pub(super) fn export(
+    store: &Store,
+    id: &str,
+    destination: &Path,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<(), WorldError> {
+    let (world, _, options_unapplied) = store.snapshot(id)?;
     let world_dir = store.dir(id)?;
-
-    // Locate the world data directory holding level.dat
     let level_dir = world_dir.join(LEVEL_DIR);
-    let source_dir = if level_dir.join(LEVEL_DAT).is_file() {
-        level_dir
-    } else if world_dir.join(LEVEL_DAT).is_file() {
-        world_dir.clone()
-    } else {
-        return Err(WorldError::NoWorldData);
+    let level = match level_dat::read(&level_dir.join(LEVEL_DAT)) {
+        Ok(LevelData::Read(bytes)) => Some(
+            level_dat::exported(&world, &bytes, options_unapplied)
+                .ok_or_else(|| failed("invalid world level data"))?,
+        ),
+        // Never parsed or rewritten, so it is copied as the server saved it.
+        Ok(LevelData::Oversized) => None,
+        Ok(LevelData::Missing) => return Err(WorldError::NoWorldData),
+        Err(error) => return Err(failed(format!("read world settings: {error}"))),
     };
 
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent).map_err(|e| failed(format!("create export directory: {e}")))?;
-    }
-
-    let temp_name = format!(".export-{id}-{}.tmp", super::provision::unix_now());
-    let temp_dest = destination
+    let unwritable = |error: io::Error| failed(format!("save world export: {error}"));
+    let folder = destination
         .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(temp_name);
-
-    let result = (|| -> Result<(), WorldError> {
-        let file = File::create(&temp_dest)
-            .map_err(|e| failed(format!("create temporary export file: {e}")))?;
-        let mut zip = ZipWriter::new(file);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-
-        let mut has_level_name = false;
-        let mut has_world_icon = false;
-
-        pack_directory(
-            &source_dir,
-            &source_dir,
-            &mut zip,
-            options,
-            &mut has_level_name,
-            &mut has_world_icon,
-        )?;
-
-        if !has_level_name && !world.name.is_empty() {
-            zip.start_file(LEVEL_NAME_FILE, options)
-                .map_err(|e| failed(format!("start levelname entry: {e}")))?;
-            zip.write_all(world.name.as_bytes())
-                .map_err(|e| failed(format!("write levelname entry: {e}")))?;
-        }
-
-        if !has_world_icon {
-            let icon_path = world_dir.join(THUMBNAIL_FILE);
-            if icon_path.is_file()
-                && let Ok(mut icon_file) = File::open(&icon_path)
-            {
-                zip.start_file(THUMBNAIL_FILE, options)
-                    .map_err(|e| failed(format!("start thumbnail entry: {e}")))?;
-                io::copy(&mut icon_file, &mut zip)
-                    .map_err(|e| failed(format!("write thumbnail entry: {e}")))?;
-            }
-        }
-
-        if world.backend == Backend::LegacyDragonfly {
-            let resources_dir = world_dir.join("resources");
-            if resources_dir.is_dir() {
-                pack_directory_as(
-                    &resources_dir,
-                    &resources_dir,
-                    "resource_packs",
-                    &mut zip,
-                    options,
-                )?;
-            }
-        }
-
-        zip.finish()
-            .map_err(|e| failed(format!("finalize export zip: {e}")))?;
-        Ok(())
-    })();
-
-    if let Err(err) = result {
-        let _ = fs::remove_file(&temp_dest);
-        return Err(err);
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(folder).map_err(unwritable)?;
+    // An archive written there would be copied into itself.
+    let source = fs::canonicalize(&world_dir).map_err(unwritable)?;
+    if fs::canonicalize(folder)
+        .map_err(unwritable)?
+        .starts_with(source)
+    {
+        return Err(WorldError::Rejected(
+            "a world cannot be exported into its own folder".to_owned(),
+        ));
     }
 
-    if fs::rename(&temp_dest, destination).is_err() {
-        let _ = fs::remove_file(destination);
-        if let Err(e) = fs::rename(&temp_dest, destination) {
-            let _ = fs::remove_file(&temp_dest);
-            return Err(failed(format!("save export file: {e}")));
-        }
-    }
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".export-").suffix(".tmp");
+    // The export gets a new file's usual permissions, not a temporary file's private ones.
+    #[cfg(unix)]
+    builder.permissions(<fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o666));
+    // Removed when dropped, so a failed or cancelled export leaves nothing behind.
+    let partial = builder.tempfile_in(folder).map_err(unwritable)?;
 
-    Ok(())
-}
-
-fn pack_directory(
-    root: &Path,
-    current: &Path,
-    zip: &mut ZipWriter<File>,
-    options: SimpleFileOptions,
-    has_level_name: &mut bool,
-    has_world_icon: &mut bool,
-) -> Result<(), WorldError> {
-    let entries =
-        fs::read_dir(current).map_err(|e| failed(format!("read world directory: {e}")))?;
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let file_type = entry
-            .file_type()
-            .map_err(|e| failed(format!("inspect file: {e}")))?;
-
-        if file_type.is_dir() {
-            pack_directory(root, &path, zip, options, has_level_name, has_world_icon)?;
-        } else if file_type.is_file() {
-            let file_name = entry.file_name();
-            let name_str = file_name.to_string_lossy();
-            let rel_path = path
-                .strip_prefix(root)
-                .map_err(|e| failed(format!("relative path: {e}")))?;
-
-            // The world's packs export whole; any file name is valid in them.
-            if !is_pack_path(rel_path)
-                && (name_str == LOCK_FILE
-                    || name_str == META_FILE
-                    || name_str.starts_with('.')
-                    || name_str.ends_with(".tmp")
-                    || name_str.ends_with(".bak"))
-            {
-                continue;
-            }
-
-            let zip_path = rel_path
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/");
-
-            if zip_path == LEVEL_NAME_FILE {
-                *has_level_name = true;
-            }
-            if zip_path == THUMBNAIL_FILE {
-                *has_world_icon = true;
-            }
-
-            zip.start_file(&zip_path, options)
-                .map_err(|e| failed(format!("start zip entry {zip_path}: {e}")))?;
-            let mut file = File::open(&path)
-                .map_err(|e| failed(format!("read file {}: {e}", path.display())))?;
-            io::copy(&mut file, zip)
-                .map_err(|e| failed(format!("write file {}: {e}", path.display())))?;
-        }
-    }
-    Ok(())
-}
-
-fn pack_directory_as(
-    root: &Path,
-    current: &Path,
-    prefix: &str,
-    zip: &mut ZipWriter<File>,
-    options: SimpleFileOptions,
-) -> Result<(), WorldError> {
-    let entries = match fs::read_dir(current) {
-        Ok(entries) => entries,
-        Err(_) => return Ok(()),
+    let mut archive = Archive {
+        zip: ZipWriter::new(partial.as_file()),
+        cancelled,
     };
+    if let Some(level) = &level {
+        archive.add(LEVEL_DAT, level.as_slice())?;
+    }
+    archive.add(LEVEL_NAME_FILE, world.name.as_bytes())?;
+    archive.add_tree(&level_dir, "", &|path| {
+        let written =
+            path == Path::new(LEVEL_NAME_FILE) || (level.is_some() && path == Path::new(LEVEL_DAT));
+        !written && is_world_file(path)
+    })?;
+    let thumbnail = world_dir.join(THUMBNAIL_FILE);
+    if !level_dir.join(THUMBNAIL_FILE).is_file() && thumbnail.is_file() {
+        archive.add_file(THUMBNAIL_FILE, &thumbnail)?;
+    }
+    if world.backend == Backend::LegacyDragonfly {
+        let resources = world_dir.join("resources");
+        if resources.is_dir() {
+            archive.add_tree(&resources, "resource_packs/", &|_| true)?;
+        }
+    }
+    archive
+        .zip
+        .finish()
+        .map_err(|error| failed(format!("finish world export: {error}")))?;
+    if cancelled() {
+        return Err(WorldError::Cancelled);
+    }
+    partial
+        .persist(destination)
+        .map_err(|error| unwritable(error.error))?;
+    Ok(())
+}
 
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let file_type = match entry.file_type() {
-            Ok(ft) => ft,
-            Err(_) => continue,
-        };
+/// Whether `path`, relative to a world folder, is the world's own rather than a lock or leftover.
+/// The world's packs export whole; any file name is valid in them.
+fn is_world_file(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    is_pack_path(path)
+        || !(name == LOCK_FILE
+            || name == META_FILE
+            || name.starts_with('.')
+            || name.ends_with(".tmp")
+            || name.ends_with(".bak"))
+}
 
-        if file_type.is_dir() {
-            pack_directory_as(root, &path, prefix, zip, options)?;
-        } else if file_type.is_file() {
-            let rel_path = match path.strip_prefix(root) {
-                Ok(rel) => rel,
-                Err(_) => continue,
-            };
-            let sub_path = rel_path
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/");
-            let zip_path = format!("{prefix}/{sub_path}");
+/// The archive being written. Any file it cannot copy whole fails the export.
+struct Archive<'a> {
+    zip: ZipWriter<&'a File>,
+    cancelled: &'a (dyn Fn() -> bool + Sync),
+}
 
-            if zip.start_file(&zip_path, options).is_ok()
-                && let Ok(mut file) = File::open(&path)
-            {
-                let _ = io::copy(&mut file, zip);
+impl Archive<'_> {
+    /// Adds every file under `root` whose relative path `keep` accepts, named beneath `prefix`.
+    fn add_tree(
+        &mut self,
+        root: &Path,
+        prefix: &str,
+        keep: &dyn Fn(&Path) -> bool,
+    ) -> Result<(), WorldError> {
+        let mut folders = vec![root.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            let unreadable =
+                |error: io::Error| failed(format!("read {}: {error}", folder.display()));
+            for entry in fs::read_dir(&folder).map_err(unreadable)? {
+                let entry = entry.map_err(unreadable)?;
+                let kind = entry.file_type().map_err(unreadable)?;
+                let path = entry.path();
+                if kind.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let relative = path
+                    .strip_prefix(root)
+                    .map_err(|error| failed(format!("name {}: {error}", path.display())))?;
+                if !keep(relative) {
+                    continue;
+                }
+                if !kind.is_file() {
+                    return Err(WorldError::Rejected(
+                        "the world folder contains a link or special file".to_owned(),
+                    ));
+                }
+                let name = relative
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                self.add_file(&format!("{prefix}{name}"), &path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds the file at `path` as `name`.
+    fn add_file(&mut self, name: &str, path: &Path) -> Result<(), WorldError> {
+        let file = File::open(path)
+            .map_err(|error| failed(format!("read {}: {error}", path.display())))?;
+        self.add(name, file)
+    }
+
+    /// Adds everything `source` reads as `name`, stopping once cancelled.
+    fn add(&mut self, name: &str, mut source: impl Read) -> Result<(), WorldError> {
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        self.zip
+            .start_file(name, options)
+            .map_err(|error| failed(format!("export {name}: {error}")))?;
+        loop {
+            if (self.cancelled)() {
+                return Err(WorldError::Cancelled);
+            }
+            let copied = io::copy(&mut source.by_ref().take(COPY_BYTES), &mut self.zip)
+                .map_err(|error| failed(format!("export {name}: {error}")))?;
+            if copied == 0 {
+                return Ok(());
             }
         }
     }
-    Ok(())
 }

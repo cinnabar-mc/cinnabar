@@ -1,5 +1,5 @@
 //! Import buttons open the platform file picker on their worker thread.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 mod picked;
 pub use picked::PickedFile;
 #[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
@@ -9,6 +9,7 @@ use std::process::Command;
 pub struct Filter {
     pub title: &'static str,
     pub name: &'static str,
+    /// Never empty; a file saved without any of them gets the first.
     pub extensions: &'static [&'static str],
     /// Appended to errors when no picker opens.
     pub unavailable_hint: &'static str,
@@ -27,18 +28,49 @@ pub fn pick_files(filter: &Filter) -> Result<Vec<PickedFile>, String> {
     choose(filter, true)
 }
 
-/// Returns where to save a file first named `default_name`, or `None` on cancellation.
+/// Returns where to save a file first named `default_name`, or `None` on cancellation. The path
+/// always has one of the filter's extensions.
 pub fn pick_save(filter: &Filter, default_name: &str) -> Result<Option<PathBuf>, String> {
+    save_dialog(filter, default_name)?
+        .map(|path| with_extension(filter, path))
+        .transpose()
+}
+
+/// Adds the filter's first extension to a path that has none of them. The dialog asked about
+/// replacing only the name it returned, so a file already under the longer name is an error.
+fn with_extension(filter: &Filter, path: PathBuf) -> Result<PathBuf, String> {
+    if accepts(filter, &path) {
+        return Ok(path);
+    }
+    let mut path = path.into_os_string();
+    path.push(".");
+    path.push(filter.extensions[0]);
+    let path = PathBuf::from(path);
+    if path.exists() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return Err(format!(
+            "{name} already exists. Choose it in the dialog to replace it."
+        ));
+    }
+    Ok(path)
+}
+
+/// Shows the platform's Save dialog and returns the path exactly as chosen.
+fn save_dialog(filter: &Filter, default_name: &str) -> Result<Option<PathBuf>, String> {
     #[cfg(windows)]
     {
-        super::windows::pick_save_file(filter.title, default_name, &windows_filter(filter)).map_err(
-            |code| {
-                format!(
-                    "File picker failed (error {code:#x}). {}",
-                    filter.unavailable_hint
-                )
-            },
+        super::windows::pick_save_file(
+            filter.title,
+            default_name,
+            &windows_filter(filter),
+            filter.extensions[0],
         )
+        .map_err(|code| {
+            format!(
+                "File picker failed (error {code:#x}). {}",
+                filter.unavailable_hint
+            )
+        })
     }
     // The document picker only opens files.
     #[cfg(target_os = "android")]
@@ -53,7 +85,7 @@ pub fn pick_save(filter: &Filter, default_name: &str) -> Result<Option<PathBuf>,
     #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
     {
         run_tools(save_tool_commands(filter, default_name), filter)
-            .map(|paths| paths.into_iter().next())
+            .map(|output| output_path(&output))
     }
 }
 
@@ -106,27 +138,32 @@ fn choose(filter: &Filter, multiple: bool) -> Result<Vec<PickedFile>, String> {
     return selected(filter, super::macos::pick_files(filter.title, multiple))
         .map(|paths| paths.into_iter().map(PickedFile::from).collect());
     #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
-    selected(filter, run_tools(tool_commands(filter, multiple), filter)?)
-        .map(|paths| paths.into_iter().map(PickedFile::from).collect())
+    selected(
+        filter,
+        output_paths(&run_tools(tool_commands(filter, multiple), filter)?),
+    )
+    .map(|paths| paths.into_iter().map(PickedFile::from).collect())
+}
+
+/// Whether `path` has one of the filter's extensions, in any case.
+fn accepts(filter: &Filter, path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            filter
+                .extensions
+                .iter()
+                .any(|accepted| extension.eq_ignore_ascii_case(accepted))
+        })
 }
 
 /// Keeps picked files with an accepted extension; picking only other files is a visible error.
 #[cfg(any(not(windows), test))]
-fn selected<T: AsRef<std::path::Path>>(filter: &Filter, paths: Vec<T>) -> Result<Vec<T>, String> {
+fn selected<T: AsRef<Path>>(filter: &Filter, paths: Vec<T>) -> Result<Vec<T>, String> {
     let picked = !paths.is_empty();
     let accepted: Vec<T> = paths
         .into_iter()
-        .filter(|path| {
-            path.as_ref()
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| {
-                    filter
-                        .extensions
-                        .iter()
-                        .any(|accepted| extension.eq_ignore_ascii_case(accepted))
-                })
-        })
+        .filter(|path| accepts(filter, path.as_ref()))
         .collect();
     if picked && accepted.is_empty() {
         let kinds = filter
@@ -156,15 +193,14 @@ fn windows_filter(filter: &Filter) -> String {
     format!("{}\0{}\0\0", filter.name, patterns(filter).join(";"))
 }
 
-/// Runs the first picker tool that launches; a launched tool's failure counts as cancellation.
+/// The output of the first picker tool that launches; a launched tool's failure counts as
+/// cancellation, which outputs nothing.
 #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
-fn run_tools(commands: Vec<Command>, filter: &Filter) -> Result<Vec<PathBuf>, String> {
+fn run_tools(commands: Vec<Command>, filter: &Filter) -> Result<Vec<u8>, String> {
     let mut launch_error = None;
     for mut command in commands {
         match command.output() {
-            Ok(output) if output.status.success() => {
-                return Ok(output_paths(&output.stdout));
-            }
+            Ok(output) if output.status.success() => return Ok(output.stdout),
             Ok(_) => return Ok(Vec::new()),
             Err(error) => launch_error = Some(error),
         }
@@ -192,6 +228,13 @@ fn output_paths(output: &[u8]) -> Vec<PathBuf> {
         .filter(|line| !line.is_empty())
         .map(PathBuf::from)
         .collect()
+}
+
+/// Reads a Save tool's one path. The tool adds only the final newline; any other is in the path.
+#[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
+fn output_path(output: &[u8]) -> Option<PathBuf> {
+    let path = output.strip_suffix(b"\n").unwrap_or(output);
+    (!path.is_empty()).then(|| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
 }
 
 /// Save dialog tools in fallback order.
@@ -384,6 +427,46 @@ mod tests {
         assert!(output_paths(b"").is_empty());
     }
 
+    /// Cutting a folder name at its newline would save over an unrelated file.
+    #[test]
+    fn a_save_tools_output_is_one_whole_path() {
+        assert_eq!(
+            output_path(b"/exports/a\nb/Home World.mcworld\n"),
+            Some(PathBuf::from("/exports/a\nb/Home World.mcworld"))
+        );
+        assert_eq!(output_path(b"\n"), None);
+        assert_eq!(output_path(b""), None);
+    }
+
+    /// A completed name was never confirmed in the dialog, so it must not replace a file.
+    #[test]
+    fn a_saved_name_gets_a_missing_extension_without_replacing_a_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let world = Filter {
+            extensions: &["mcworld"],
+            ..PACKS
+        };
+        for (typed, saved) in [
+            ("Home", "Home.mcworld"),
+            ("v1.2", "v1.2.mcworld"),
+            ("Home.zip", "Home.zip.mcworld"),
+            ("Home.MCWORLD", "Home.MCWORLD"),
+        ] {
+            assert_eq!(
+                with_extension(&world, folder.path().join(typed)),
+                Ok(folder.path().join(saved))
+            );
+        }
+        std::fs::write(folder.path().join("Old.mcworld"), b"backup").unwrap();
+        let error = with_extension(&world, folder.path().join("Old")).unwrap_err();
+        assert!(error.starts_with("Old.mcworld already exists"), "{error}");
+        assert_eq!(
+            with_extension(&world, folder.path().join("Old.mcworld")),
+            Ok(folder.path().join("Old.mcworld")),
+            "the dialog confirmed this name"
+        );
+    }
+
     #[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
     #[test]
     fn a_missing_tool_falls_through_and_a_cancelled_one_stops() {
@@ -401,10 +484,7 @@ mod tests {
                 ],
                 &PACKS
             ),
-            Ok(vec![
-                PathBuf::from("/packs/a.mcpack"),
-                PathBuf::from("/packs/b.mcpack")
-            ])
+            Ok(b"/packs/a.mcpack\n/packs/b.mcpack\n".to_vec())
         );
         assert_eq!(
             run_tools(vec![shell("exit 1"), shell("echo /packs/b.mcpack")], &PACKS),

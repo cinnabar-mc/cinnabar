@@ -227,7 +227,7 @@ fn prefs_event(manager: &Manager, route: &CoreRoute, update: PrefsUpdate) -> Eve
 }
 
 /// Runs one effect; reported statuses hold a running world at starting until the core routes it.
-/// `cancelled` reports a detach, which an import in progress obeys by publishing nothing.
+/// `cancelled` reports a detach, which an import or export in progress obeys, publishing nothing.
 fn execute(
     manager: &Manager,
     route: &CoreRoute,
@@ -296,9 +296,12 @@ fn execute(
             Ok(world) => {
                 let default_name = sanitize_export_name(&world.name);
                 match picker::pick_save(&WORLD_EXPORT_FILES, &default_name) {
-                    Ok(Some(path)) => match manager.export(&id, &path) {
+                    Ok(Some(path)) => match manager.export(&id, &path, cancelled) {
                         Ok(()) => Event::Exported(Some(path)),
-                        Err(error) => failed(error),
+                        Err(error) => {
+                            bevy::log::warn!(%error, "could not export a world");
+                            Event::Failed(capitalized(error.public_message()))
+                        }
                     },
                     // The answer ends the menu's wait.
                     Ok(None) => Event::Exported(None),
@@ -366,8 +369,12 @@ fn execute(
     })
 }
 
+/// The longest file name common file systems accept, in UTF-8 bytes.
+const MAX_FILE_NAME_BYTES: usize = 255;
+
 /// Sanitizes a world name into a valid export filename with .mcworld extension.
 fn sanitize_export_name(name: &str) -> String {
+    let suffix = format!(".{WORLD_ARCHIVE_EXTENSION}");
     let sanitized: String = name
         .chars()
         .map(|c| match c {
@@ -377,13 +384,13 @@ fn sanitize_export_name(name: &str) -> String {
         })
         .collect();
     let trimmed = sanitized.trim();
-    if trimmed.is_empty() {
-        format!("world.{WORLD_ARCHIVE_EXTENSION}")
-    } else if trimmed.ends_with(&format!(".{WORLD_ARCHIVE_EXTENSION}")) {
-        trimmed.to_owned()
-    } else {
-        format!("{trimmed}.{WORLD_ARCHIVE_EXTENSION}")
-    }
+    let stem = trimmed.strip_suffix(&suffix).unwrap_or(trimmed);
+    let longest = stem.floor_char_boundary(MAX_FILE_NAME_BYTES - suffix.len());
+    let stem = match stem[..longest].trim_end() {
+        "" => "world",
+        stem => stem,
+    };
+    format!("{stem}{suffix}")
 }
 
 /// The menu's answer to a pack request on world `id`.
@@ -654,6 +661,12 @@ mod tests {
         assert_eq!(sanitize_export_name("World.mcworld"), "World.mcworld");
         assert_eq!(sanitize_export_name("   "), "world.mcworld");
         assert_eq!(sanitize_export_name("Test*<>?|"), "Test_____.mcworld");
+        // A 64-character name can take 256 bytes, more than file systems accept.
+        for name in ["\u{1f30d}".repeat(64), "\u{1f30d}".repeat(62) + ".mcworld"] {
+            let file = sanitize_export_name(&name);
+            assert_eq!(file, "\u{1f30d}".repeat(61) + ".mcworld");
+            assert!(file.len() <= MAX_FILE_NAME_BYTES);
+        }
     }
 }
 

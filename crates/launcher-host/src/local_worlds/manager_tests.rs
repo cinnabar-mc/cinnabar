@@ -385,7 +385,7 @@ fn reopening_while_the_last_server_saves_waits_for_it() {
     assert!(matches!(manager.delete(&world.id), Err(WorldError::InUse)));
     let dest = fixture._dir.path().join("test.mcworld");
     assert!(matches!(
-        manager.export(&world.id, &dest),
+        manager.export(&world.id, &dest, &|| false),
         Err(WorldError::InUse)
     ));
     manager
@@ -495,7 +495,7 @@ fn another_world_is_busy_while_one_runs() {
     assert!(matches!(manager.delete(&world.id), Err(WorldError::InUse)));
     let dest = fixture._dir.path().join("test.mcworld");
     assert!(matches!(
-        manager.export(&world.id, &dest),
+        manager.export(&world.id, &dest, &|| false),
         Err(WorldError::InUse)
     ));
     manager
@@ -598,7 +598,7 @@ fn an_unexpected_exit_keeps_cleanup_ahead_of_reopen_and_delete() {
         assert!(matches!(manager.delete(&world.id), Err(WorldError::InUse)));
         let dest = fixture._dir.path().join("test.mcworld");
         assert!(matches!(
-            manager.export(&world.id, &dest),
+            manager.export(&world.id, &dest, &|| false),
             Err(WorldError::InUse)
         ));
         assert!(

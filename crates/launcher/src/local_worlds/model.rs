@@ -11,6 +11,7 @@ use super::progress::{self, Progress};
 use super::prompt::{DOCKER_URL, Prompt, PromptButton, PromptFor, PromptKind};
 use super::tab::Tab;
 use super::view::WorldsView;
+use export::AfterSave;
 
 const FALLBACK_ERROR: &str = "The local world could not be started";
 
@@ -223,7 +224,7 @@ pub struct WorldsMenu {
     tab: Tab,
     create: CreateForm,
     edit: Option<EditForm>,
-    play_after_update: bool,
+    after_save: AfterSave,
     form_error: Option<&'static str>,
     /// Numeric fields' text as typed, kept until a new form opens.
     option_text: std::collections::BTreeMap<super::options::WorldOption, String>,
@@ -640,11 +641,11 @@ impl WorldsMenu {
                 Vec::new()
             }
             Input::SubmitEdit if self.screen == Screen::Edit => {
-                self.play_after_update = false;
+                self.after_save = AfterSave::Close;
                 self.submit_edit()
             }
             Input::PlayFromEdit if self.screen == Screen::Edit => {
-                self.play_after_update = true;
+                self.after_save = AfterSave::Play;
                 self.submit_edit()
             }
             Input::RequestDelete if self.screen == Screen::Edit => {
@@ -699,6 +700,8 @@ impl WorldsMenu {
         };
         let name = match validate_name(&edit.name) {
             Ok(name) => name,
+            // An imported name may exceed this form's limit; only a new one has to fit it.
+            Err(_) if edit.name == saved.name => saved.name.clone(),
             Err(error) => {
                 self.form_error = Some(error.message());
                 return Vec::new();
@@ -707,9 +710,7 @@ impl WorldsMenu {
         let update = edit.changes_from(saved, name);
         self.form_error = None;
         if update == WorldUpdate::default() {
-            self.edit = None;
-            self.screen = Screen::List;
-            return self.play_edited();
+            return self.edit_saved();
         }
         self.busy = true;
         self.mutation_pending = true;
@@ -742,20 +743,12 @@ impl WorldsMenu {
         effect.into_iter().collect()
     }
 
-    /// Opens the world whose settings were just saved, when the edit screen's Play asked for it.
-    fn play_edited(&mut self) -> Vec<Effect> {
-        if std::mem::take(&mut self.play_after_update) {
-            self.gate(Pending::Play)
-        } else {
-            Vec::new()
-        }
-    }
-
     fn back(&mut self) -> Vec<Effect> {
         self.checking = false;
         match self.screen {
+            Screen::Edit if self.exporting() => Vec::new(),
             Screen::Edit => {
-                self.play_after_update = false;
+                self.after_save = AfterSave::Close;
                 if self.busy {
                     Vec::new()
                 } else {
@@ -797,7 +790,7 @@ impl WorldsMenu {
                 self.eula_for = None;
                 self.edit = None;
                 self.packs.clear();
-                self.play_after_update = false;
+                self.after_save = AfterSave::Close;
                 self.busy = self.mutation_pending;
                 self.screen = Screen::List;
                 Vec::new()
@@ -850,10 +843,8 @@ impl WorldsMenu {
                         ..world
                     };
                 }
-                self.edit = None;
                 self.busy = false;
-                self.screen = Screen::List;
-                self.play_edited()
+                self.edit_saved()
             }
             Event::Applied { revision, applied } => {
                 if applied.missed {
@@ -951,7 +942,7 @@ impl WorldsMenu {
             }
             Event::Failed(message) | Event::FailedPrefs(message) => {
                 self.mutation_pending = false;
-                self.play_after_update = false;
+                self.after_save = AfterSave::Close;
                 self.opening = None;
                 self.fail(message);
                 Vec::new()

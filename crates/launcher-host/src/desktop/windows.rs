@@ -81,11 +81,13 @@ pub fn physical_memory() -> Option<u64> {
 }
 
 /// Shows the Save dialog; `Ok(None)` on cancel, `Err` with the dialog error code on failure.
-/// `filter` has the same double-NUL-terminated format as `pick_file`.
+/// `filter` has the same double-NUL-terminated format as `pick_file`. The dialog adds `extension`
+/// to a name typed without one before it asks about replacing a file.
 pub fn pick_save_file(
     title: &str,
     default_name: &str,
     filter: &str,
+    extension: &str,
 ) -> Result<Option<PathBuf>, u32> {
     let filter = super::windows_filter::encode(filter).map_err(|()| ERROR_INVALID_PARAMETER)?;
     let _apartment = ComApartment::enter();
@@ -94,6 +96,7 @@ pub fn pick_save_file(
     let def_units = wide(default_name);
     let copy_len = def_units.len().min(file.len() - 1);
     file[..copy_len].copy_from_slice(&def_units[..copy_len]);
+    let extension = wide(extension);
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         lpstrFilter: filter.as_ref().map_or(ptr::null(), |units| units.as_ptr()),
@@ -101,12 +104,13 @@ pub fn pick_save_file(
         lpstrFile: file.as_mut_ptr(),
         nMaxFile: file.len() as u32,
         lpstrTitle: title.as_ptr(),
+        lpstrDefExt: extension.as_ptr(),
         Flags: OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT,
         ..Default::default()
     };
     // SAFETY: every pointer in `dialog` refers to a live, NUL-terminated buffer owned above.
     if unsafe { GetSaveFileNameW(&mut dialog) } != 0 {
-        return Ok(selected_paths(&file).into_iter().next());
+        return Ok(Some(saved_path(&file)));
     }
     // SAFETY: reads the calling thread's last common-dialog error.
     match unsafe { CommDlgExtendedError() } {
@@ -163,6 +167,13 @@ fn file_chooser(title: &str, filter: &str, multiple: bool) -> Result<Vec<PathBuf
         0 => Ok(Vec::new()),
         code => Err(code),
     }
+}
+
+/// Reads the one path a Save dialog wrote. It ends at the first NUL; a longer default name may
+/// remain after it.
+fn saved_path(buffer: &[u16]) -> PathBuf {
+    let path = buffer.split(|&unit| unit == 0).next().unwrap_or_default();
+    PathBuf::from(OsString::from_wide(path))
 }
 
 /// Reads an Explorer-style result: one full path, or a directory followed by file names.
@@ -267,6 +278,20 @@ impl Drop for ComApartment {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chosen path shorter than the default name leaves that name's tail in the buffer.
+    #[test]
+    fn a_saved_path_ends_at_the_first_nul() {
+        let buffer = "C:\\W\\a.mcworld\0 Survival World.mcworld\0\0";
+        assert_eq!(
+            saved_path(&buffer.encode_utf16().collect::<Vec<_>>()),
+            PathBuf::from(r"C:\W\a.mcworld")
+        );
+        assert_eq!(
+            saved_path(&"C:\\a".encode_utf16().collect::<Vec<_>>()),
+            PathBuf::from(r"C:\a")
+        );
+    }
 
     #[test]
     fn single_selection_is_already_a_full_path() {
