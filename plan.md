@@ -929,9 +929,11 @@ Chat and HUD text:
   - Attacks: server-driven item cooldowns have no matched retail comparison. Incomplete: vanilla
     reports a held touch miss, refused interaction admission, and comparative combat animation/audio
     latency acceptance.
-  - Trading, incomplete: automatic ingredient filling, trader experience, restock and demand-price
-    transitions, classic preview rich tooltips, and full item/container acceptance across trading
-    layouts.
+  - Trading, incomplete: clicking an offer fills its inputs, but the matched retail comparison of
+    the fill and its packets is unverified. Open: selecting and filling the offer a trader holds
+    out when its screen opens, gamepad and secondary-click purchases, returning classic-screen
+    inputs when the offer changes, trader experience, restock and demand-price transitions, classic
+    preview rich tooltips, and full item/container acceptance across trading layouts.
   - Tooltips: equipment stats lack native captures confirming line order, colour and the knockback
     resistance unit, and native acceptance for each equipment family. Shulker box contents under a
     numeric ID, or a retired name missing from the client's alias table, are left out as unknown;

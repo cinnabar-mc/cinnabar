@@ -693,11 +693,9 @@ impl UiRuntime {
         widget: Widget,
     ) -> Outcome {
         match widget {
-            Widget::TradeOffer { tier, row, .. } => {
-                self.inventory_ledger_mut(player_runtime)
-                    .select_trade_row(tier, row)?;
-                Ok(0)
-            }
+            Widget::TradeOffer { tier, row, .. } => self
+                .inventory_ledger_mut(player_runtime)
+                .select_trade_row(tier, row),
             Widget::TradeCycle { next } => {
                 self.inventory_ledger_mut(player_runtime)
                     .cycle_trade(next)?;
