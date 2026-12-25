@@ -6,6 +6,7 @@ use render_model::{ActorRigSubmission, RenderBoneTransform, pack_overlay_rgba8};
 const INHERITED: [f32; 4] = [0.0, 1.0, 0.0, 0.5];
 const BODY_OVERLAY: [f32; 4] = [1.0, 0.0, 0.0, 0.5];
 const ARMOR_OVERLAY: [f32; 4] = [0.0, 0.0, 1.0, 0.5];
+const HURT_OVERLAY: [f32; 4] = [0.0, 1.0, 1.0, 0.5];
 
 /// Gives lit controls a distinct world-light sample that cannot pass as an unlit material.
 fn baseline_light() -> u32 {
@@ -451,15 +452,38 @@ fn inherited_and_authored_overlays_preserve_unmasked_worn_categories_for_each_pr
     }
 }
 
+/// Gives the body's primary controller a damage colour distinct from its overlay.
+fn author_hurt_color(files: &mut [(Box<str>, Vec<u8>)]) {
+    let (_, bytes) = files
+        .iter_mut()
+        .find(|(path, _)| path.as_ref() == "render_controllers/fixture.json")
+        .unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let primary = &mut json["render_controllers"]["controller.render.body_overlay"];
+    primary["is_hurt_color"] = serde_json::json!({
+        "r": HURT_OVERLAY[0], "g": HURT_OVERLAY[1],
+        "b": HURT_OVERLAY[2], "a": HURT_OVERLAY[3]
+    });
+    *bytes = serde_json::to_vec(&json).unwrap();
+}
+
 /// Vanilla tints a burning body orange without its worn equipment, and red as soon as it is hit.
+/// An authored damage colour samples every frame, so the plain controller proves fire does too.
 #[test]
 fn a_burning_body_is_tinted_without_its_armor_until_it_is_hit() {
     let submit = |stream: &mut WorldStream, sequence, event| {
         stream.submit(sequence, WorldEvent::Actor(event)).unwrap();
     };
-    for local in [false, true] {
+    for (local, authored_hurt) in [(false, false), (false, true), (true, false), (true, true)] {
         for profile in [CombatVisuals::Legacy112, CombatVisuals::Modern] {
-            let (entities, catalog) = compile_fixture(overlay_files(false, false));
+            let mut files = overlay_files(false, false);
+            let hurt = pack_overlay_rgba8(if authored_hurt {
+                author_hurt_color(&mut files);
+                HURT_OVERLAY
+            } else {
+                BODY_OVERLAY
+            });
+            let (entities, catalog) = compile_fixture(files);
             let (mut runtime, pages) = build_runtime(&entities, Some(catalog));
             let mut state = ActorFrameState::default();
             let mut stream = equipped_stream(Arc::clone(&entities), &mut state);
@@ -509,7 +533,7 @@ fn a_burning_body_is_tinted_without_its_armor_until_it_is_hit() {
             assert_eq!(
                 overlays(&stream, 1.0),
                 [fire, fire, worn],
-                "burning, local={local}, profile={profile:?}"
+                "burning, local={local}, profile={profile:?}, authored_hurt={authored_hurt}"
             );
 
             submit(
@@ -522,19 +546,15 @@ fn a_burning_body_is_tinted_without_its_armor_until_it_is_hit() {
                 }),
             );
             let worn = if profile == CombatVisuals::Legacy112 {
-                pack_overlay_rgba8(BODY_OVERLAY)
+                hurt
             } else {
                 0
             };
             for partial_tick in [0.0, 1.0] {
                 assert_eq!(
                     overlays(&stream, partial_tick),
-                    [
-                        pack_overlay_rgba8(BODY_OVERLAY),
-                        pack_overlay_rgba8(INHERITED),
-                        worn
-                    ],
-                    "hit, local={local}, profile={profile:?}, partial_tick={partial_tick}"
+                    [hurt, pack_overlay_rgba8(INHERITED), worn],
+                    "hit, local={local}, profile={profile:?}, authored_hurt={authored_hurt}, partial_tick={partial_tick}"
                 );
             }
         }
