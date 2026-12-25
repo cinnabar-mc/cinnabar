@@ -19,7 +19,10 @@ const (
 
 const motionActor = "3f2a7c1e-8b4d-4e6a-9c5f-1d2e3f4a5b6c"
 
-// A result moves only its actor, once, and by finite values.
+// beyondFloat32 is finite as a float64 but infinite as the float32 a motion packet carries.
+const beyondFloat32 = 1e39
+
+// A result moves only its actor, once, and by values that stay finite as 32-bit floats.
 func TestMotionOfMovesOnlyTheActorOnce(t *testing.T) {
 	velocity := func(player string, v Position) Op {
 		return Op{SetVelocity: &SetVelocityOp{Player: player, Velocity: v}}
@@ -38,13 +41,19 @@ func TestMotionOfMovesOnlyTheActorOnce(t *testing.T) {
 		actorID string
 		staged  *actorMotion
 	}{
-		"another player":  {velocity("00000000-0000-4000-8000-000000000001", Position{}), motionActor, nil},
-		"no actor":        {velocity(motionActor, Position{}), "", nil},
-		"second motion":   {velocity(motionActor, Position{}), motionActor, staged},
-		"NaN velocity":    {velocity(motionActor, Position{X: math.NaN()}), motionActor, nil},
-		"infinite force":  {knockBack(math.Inf(1), 0.4), motionActor, nil},
-		"infinite height": {knockBack(0.4, math.Inf(-1)), motionActor, nil},
-		"NaN source":      {Op{KnockBack: &KnockBackOp{Player: motionActor, Source: Position{Z: math.NaN()}}}, motionActor, nil},
+		"another player":            {velocity("00000000-0000-4000-8000-000000000001", Position{}), motionActor, nil},
+		"no actor":                  {velocity(motionActor, Position{}), "", nil},
+		"second motion":             {velocity(motionActor, Position{}), motionActor, staged},
+		"NaN velocity":              {velocity(motionActor, Position{X: math.NaN()}), motionActor, nil},
+		"infinite force":            {knockBack(math.Inf(1), 0.4), motionActor, nil},
+		"infinite height":           {knockBack(0.4, math.Inf(-1)), motionActor, nil},
+		"NaN source":                {Op{KnockBack: &KnockBackOp{Player: motionActor, Source: Position{Z: math.NaN()}}}, motionActor, nil},
+		"velocity x beyond float32": {velocity(motionActor, Position{X: beyondFloat32}), motionActor, nil},
+		"velocity y beyond float32": {velocity(motionActor, Position{Y: -beyondFloat32}), motionActor, nil},
+		"velocity z beyond float32": {velocity(motionActor, Position{Z: beyondFloat32}), motionActor, nil},
+		"source beyond float32":     {Op{KnockBack: &KnockBackOp{Player: motionActor, Source: Position{X: beyondFloat32}}}, motionActor, nil},
+		"force beyond float32":      {knockBack(beyondFloat32, 0.4), motionActor, nil},
+		"height beyond float32":     {knockBack(0.4, beyondFloat32), motionActor, nil},
 	} {
 		if _, err := motionOf(tc.op, tc.actorID, tc.staged); err == nil {
 			t.Errorf("%s: motionOf accepted %+v", name, tc.op)

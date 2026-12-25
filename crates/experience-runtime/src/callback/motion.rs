@@ -4,7 +4,6 @@ use anyhow::Result;
 
 use super::{CallbackRes, stage};
 use crate::host::cinnabar::experience_server::types::WorldError;
-use crate::load::entities::finite;
 use crate::protocol::{Op, Position};
 
 impl CallbackRes {
@@ -19,7 +18,7 @@ impl CallbackRes {
         if let Err(error) = self.actor_is(&player) {
             return Ok(Err(error));
         }
-        if !finite(velocity) {
+        if !finite_f32([velocity.x, velocity.y, velocity.z]) {
             return Ok(Err(WorldError::OutOfBounds));
         }
         self.stage_motion(Op::SetVelocity { player, velocity })
@@ -38,7 +37,7 @@ impl CallbackRes {
         if let Err(error) = self.actor_is(&player) {
             return Ok(Err(error));
         }
-        if !finite(source) || !force.is_finite() || !height.is_finite() {
+        if !finite_f32([source.x, source.y, source.z, force, height]) {
             return Ok(Err(WorldError::OutOfBounds));
         }
         self.stage_motion(Op::KnockBack {
@@ -57,6 +56,11 @@ impl CallbackRes {
         }
         Ok(Ok(()))
     }
+}
+
+/// Whether every value stays finite as the 32-bit float a motion packet carries.
+fn finite_f32<const N: usize>(values: [f64; N]) -> bool {
+    values.iter().all(|v| (*v as f32).is_finite())
 }
 
 /// The index of the staged `SetVelocity` or `KnockBack`, of which a result holds at most one.

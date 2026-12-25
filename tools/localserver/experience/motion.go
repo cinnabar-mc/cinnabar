@@ -3,7 +3,6 @@ package experience
 import (
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/df-mc/dragonfly/server/player"
 	"github.com/df-mc/dragonfly/server/world"
@@ -48,7 +47,8 @@ type actorMotion struct {
 }
 
 // motionOf validates op, a set_velocity or knock_back op, for a result whose actor is actorID:
-// it must move the actor, by finite values, and be the result's only motion.
+// it must move the actor, by values the motion packet's 32-bit floats keep finite, and be the
+// result's only motion.
 func motionOf(op Op, actorID string, staged *actorMotion) (*actorMotion, error) {
 	if staged != nil {
 		return nil, errors.New("moves the actor a second time")
@@ -67,8 +67,8 @@ func motionOf(op Op, actorID string, staged *actorMotion) (*actorMotion, error) 
 		return nil, fmt.Errorf("moves %s, who is not the actor", target)
 	}
 	for _, v := range values {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return nil, errors.New("moves the actor by a value that is not finite")
+		if !finite(float64(float32(v))) {
+			return nil, errors.New("moves the actor by a value that is not finite as a 32-bit float")
 		}
 	}
 	return motion, nil

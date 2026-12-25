@@ -4,6 +4,8 @@ use super::*;
 use crate::protocol::Position;
 
 const STRANGER: &str = "00000000-0000-4000-8000-000000000001";
+/// Finite as an `f64` but infinite as the `f32` a motion packet carries.
+const BEYOND_F32: f64 = 1e39;
 
 fn at(x: f64, y: f64, z: f64) -> Position {
     Position { x, y, z }
@@ -95,8 +97,8 @@ fn motion_moves_only_the_actor() {
     assert!(res.ops.is_empty() && alone.ops.is_empty());
 }
 
-/// A component that is not finite is out of bounds and stages nothing; large finite values are
-/// passed on, as the server's own motion packet carries them.
+/// A value that is not finite as an `f32` is out of bounds and stages nothing; large values that
+/// are finite are passed on, as the server's own motion packet carries them.
 #[test]
 fn motion_needs_finite_values() {
     let mut res = Fixture::new().res();
@@ -104,6 +106,9 @@ fn motion_needs_finite_values() {
         at(f64::NAN, 0.0, 0.0),
         at(0.0, f64::INFINITY, 0.0),
         at(0.0, 0.0, f64::NEG_INFINITY),
+        at(BEYOND_F32, 0.0, 0.0),
+        at(0.0, -BEYOND_F32, 0.0),
+        at(0.0, 0.0, BEYOND_F32),
     ] {
         assert_eq!(
             res.set_velocity(ACTOR.to_owned(), velocity).unwrap(),
@@ -115,6 +120,11 @@ fn motion_needs_finite_values() {
         (at(f64::NAN, 0.0, 0.0), 0.4, 0.4),
         (at(0.0, 0.0, 0.0), f64::INFINITY, 0.4),
         (at(0.0, 0.0, 0.0), 0.4, f64::NAN),
+        (at(BEYOND_F32, 0.0, 0.0), 0.4, 0.4),
+        (at(0.0, -BEYOND_F32, 0.0), 0.4, 0.4),
+        (at(0.0, 0.0, BEYOND_F32), 0.4, 0.4),
+        (at(0.0, 0.0, 0.0), BEYOND_F32, 0.4),
+        (at(0.0, 0.0, 0.0), 0.4, BEYOND_F32),
     ] {
         assert_eq!(
             res.knock_back(ACTOR.to_owned(), source, force, height)

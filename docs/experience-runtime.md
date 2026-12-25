@@ -228,9 +228,10 @@ packet does; a knockback pushes the player away from a source, `force` horizonta
 upwards, scaled by its knockback resistance and skipped in game modes that take no damage, as an
 attack's knockback is. The player's client moves it, so collision and server movement checks
 still apply. Only the actor can be moved (`denied` for another player, `player-unavailable`
-without an actor), every value must be finite (`out-of-bounds`), and a result holds at most one
-motion: a later call replaces the earlier. The adapter rejects a result that moves anyone else,
-moves twice or carries a value that is not finite as invalid.
+without an actor), every value must be finite as a 32-bit float, which the motion packet carries
+(`out-of-bounds`), and a result holds at most one motion: a later call replaces the earlier. The
+adapter rejects a result that moves anyone else, moves twice or carries a value outside that range
+as invalid.
 
 `callback.pose` reads where the actor faces and how it moves, snapshotted
 with its inventory (`player-unavailable` without a player actor). `yaw` is in degrees in

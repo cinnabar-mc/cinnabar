@@ -310,7 +310,8 @@ interface world-access {
         /// own once the result commits, as a server's motion packet does. The player's client
         /// moves it, so collision and server movement checks still apply. `denied` for another
         /// player, `player-unavailable` without an actor, and `out-of-bounds` for a component
-        /// that is not finite. A later velocity or knockback replaces this one.
+        /// that is not finite as a 32-bit float, which the motion packet carries. A later
+        /// velocity or knockback replaces this one.
         set-velocity: func(player: player-id, velocity: position) -> result<_, world-error>;
         /// Stages a knockback of `player`, the actor, away from `source`: `force` horizontally
         /// and `height` upwards, in blocks per tick, scaled by its knockback resistance and
