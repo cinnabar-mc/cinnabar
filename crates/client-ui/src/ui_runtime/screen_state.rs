@@ -28,6 +28,8 @@ pub struct ScreenState {
     /// A primary press on the container's close control, awaiting its release.
     pub container_close_armed: bool,
     pub hover: Option<InventoryCellHit>,
+    /// The tooltip cell the wheel selected in the hovered bundle.
+    pub bundle_cell: Option<usize>,
     /// Points at the screen in the mouse's place while a controller drives it.
     pub controller: super::controller_cursor::ControllerCursor,
     /// Chosen beacon effects; `0` means none.
@@ -144,6 +146,7 @@ impl ScreenState {
             self.window = generation;
             self.reset_field_keyboard();
             self.pointer.reset();
+            self.bundle_cell = None;
             self.controller.enter_window();
             self.container_close_armed = false;
             self.beacon = (0, 0);
@@ -164,6 +167,14 @@ impl ScreenState {
             self.container_scroll_drag = None;
             self.storage_radios.clear();
             self.creative_expanded.clear();
+        }
+    }
+
+    /// Moves the pointer to `hit`. Leaving a bundle forgets the item selected in it.
+    pub fn set_hover(&mut self, hit: Option<InventoryCellHit>) {
+        if self.hover != hit {
+            self.hover = hit;
+            self.bundle_cell = None;
         }
     }
 

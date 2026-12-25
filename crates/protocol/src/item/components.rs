@@ -38,6 +38,8 @@ pub struct ItemComponents {
     pub storage_weight_limit: Option<u32>,
     /// What a storage item weighs inside another, besides its own contents.
     pub storage_weight_modifier: Option<u32>,
+    /// Stacks a storage item's tooltip lists, from `minecraft:bundle_interaction`.
+    pub storage_viewable_slots: Option<u32>,
     /// Attack and kinetic presentation facts, when this item declares them.
     pub attack: Option<super::ItemAttackTiming>,
     /// `minecraft:shooter` draw facts, when declared.
@@ -301,6 +303,10 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
         storage_weight_modifier: count(
             component("minecraft:storage_weight_modifier")
                 .and_then(|modifier| modifier.field("weight_in_storage_item")),
+        ),
+        storage_viewable_slots: count(
+            component("minecraft:bundle_interaction")
+                .and_then(|interaction| interaction.field("num_viewable_slots")),
         ),
         attack: super::attack::parse_attack(components),
         shooter: super::shooter::parse_shooter(component("minecraft:shooter")),
