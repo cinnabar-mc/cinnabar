@@ -1,4 +1,7 @@
 //! Engine-independent inventory authority, prediction, crafting and commands.
+
+#![forbid(unsafe_code)]
+
 #[cfg(test)]
 #[global_allocator]
 static ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAllocator;
@@ -16,8 +19,9 @@ mod ingress;
 pub mod inventory_ledger;
 pub mod inventory_router;
 mod item_permissions;
-mod manual_craft;
 mod matching;
+#[cfg(test)]
+mod repair_tests;
 mod screen_recipes;
 mod selection;
 mod session;
@@ -38,15 +42,9 @@ pub use inventory_ledger::{PlayerInventoryLedger, PlayerInventorySlot};
 pub use inventory_router::{
     EquipmentRoute, EquipmentRouteResult, InventoryEquipmentRouter, InventoryRouterError,
 };
-pub use manual_craft::{
-    ManualCraftError, ManualCraftInput, ManualCraftSnapshot, manual_craft_packet,
-};
 pub use matching::{ManualCraftCell, ManualCraftMatch, ManualCraftPreview, match_manual_grid};
 pub use screen_recipes::BookRecipe;
-pub use selection::{
-    PreparedHotbarSelection, SelectedStackSnapshot, SelectionAuthority, SelectionStamp,
-    SequencedLocalEquipment,
-};
+pub use selection::{SelectedStackSnapshot, SequencedLocalEquipment};
 pub use session::{InventorySession, MAX_PENDING_INVENTORY_EVENTS};
 
 mod item_icon;

@@ -261,13 +261,14 @@ fn latency_cadence_full_query_ring_keeps_the_current_depth() {
     }
     let policy = PresentModePolicy::default();
     policy.publish_frame_latency(std::num::NonZeroU32::MIN);
+    let depth = policy.frame_latency_for_vsync(true);
     let mut world = World::new();
     world.insert_resource(timestamps);
     world.insert_resource(policy.clone());
     world.insert_resource(AdaptiveFrameLatency::default());
     world.insert_resource(RuntimeStageProfiler::default());
     world.run_system_once(begin_gpu_frame).unwrap();
-    assert_eq!(policy.frame_latency_for_vsync(true).get(), 1);
+    assert_eq!(policy.frame_latency_for_vsync(true), depth);
 }
 
 #[cfg(target_os = "macos")]
@@ -489,10 +490,32 @@ fn metal_wrappers_encode_no_synthetic_passes() {
     assert_eq!(timestamps.frame.draws.load(Ordering::Relaxed), 0);
 }
 
+/// Ordinary frames are timed whole, by Metal's frame markers or the graph's bracket, so their
+/// passes must not pay for queries.
+#[test]
+fn owned_pass_queries_follow_frame_detail() {
+    let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);
+    for detailed in [false, true] {
+        let mut timestamps = GpuTimestamps::new(&device, &queue, detailed).unwrap();
+        timestamps.begin(0, |_, _, _| unreachable!("first frame has no readback"));
+        let mut world = World::new();
+        world.insert_resource(timestamps);
+        let expected = detailed && cfg!(target_os = "macos");
+        for stage in [RuntimeStage::GpuTransparent, RuntimeStage::GpuUi] {
+            assert_eq!(render_pass_timestamps(&world, stage).is_some(), expected);
+        }
+        let timestamps = world.resource::<GpuTimestamps>();
+        assert_eq!(
+            timestamps.frame.passes.load(Ordering::Relaxed),
+            if expected { 2 } else { 0 }
+        );
+    }
+}
+
 #[test]
 fn metal_owned_pass_queries_reuse_bounded_storage() {
     let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);
-    let mut timestamps = GpuTimestamps::new(&device, &queue, false).unwrap();
+    let mut timestamps = GpuTimestamps::new(&device, &queue, true).unwrap();
     timestamps.begin(0, |_, _, _| unreachable!("first frame has no readback"));
     let mut world = World::new();
     world.insert_resource(timestamps);
@@ -638,29 +661,22 @@ fn ui_pass_categories_are_opt_in_and_do_not_duplicate_parent_spans() {
         );
         for category in RuntimeStage::GPU_UI {
             let writes = ui_pass_timestamps(&world, category);
-            if cfg!(target_os = "macos") || enabled {
+            if enabled {
                 let writes = writes.expect("owned UI passes use timestamp-capable adapters");
                 let span = writes.beginning_of_pass_write_index.unwrap() / 2;
                 let stage = timestamps.frame.stages[span as usize].load(Ordering::Relaxed);
-                assert_eq!(
-                    RuntimeStage::ALL[stage as usize],
-                    if enabled {
-                        category
-                    } else {
-                        RuntimeStage::GpuUi
-                    }
-                );
+                assert_eq!(RuntimeStage::ALL[stage as usize], category);
                 assert_eq!(writes.end_of_pass_write_index, Some(span * 2 + 1));
             } else {
-                assert!(writes.is_none(), "ordinary rendering retains graph markers");
+                assert!(writes.is_none(), "ordinary rendering times whole frames");
             }
         }
         assert_eq!(
             timestamps.frame.passes.load(Ordering::Relaxed),
-            if cfg!(target_os = "macos") || enabled {
+            if enabled {
                 RuntimeStage::GPU_UI.len() as u32
             } else {
-                1
+                u32::from(parent_span)
             }
         );
     }
@@ -935,6 +951,21 @@ fn mapped_frame(
     slot.graph_coverage = coverage;
     slot.state.store(MAPPED, Ordering::Release);
     timestamps.ring.submit(index);
+}
+
+/// A lost device can destroy a readback after it maps; its frame reports no spans.
+#[test]
+fn destroyed_mapped_readbacks_count_as_failed() {
+    let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);
+    let mut timestamps = GpuTimestamps::new(&device, &queue, false).unwrap();
+    timestamps.begin(42, |_, _, _| unreachable!("first frame has no readback"));
+    mapped_frame(&mut timestamps, &device, 100, 160, true);
+    let slot = timestamps.ring.oldest_in_flight().unwrap();
+    timestamps.slots[slot].buffer.destroy();
+    let mut frames = Vec::new();
+    timestamps.begin(43, |id, frame, whole| frames.push((id, *frame, whole)));
+    assert_eq!(frames, [(42, GpuFrameTimes::default(), false)]);
+    assert_eq!(timestamps.ring.oldest_in_flight(), None);
 }
 
 #[test]

@@ -45,7 +45,7 @@ fn locator_bar_paints_server_markers_in_survival_and_creative() {
                     server_tick: None,
                     event: protocol::UiEvent::Locator(vec![LocatorEvent::Waypoint {
                         id,
-                        replace: false,
+                        replace: true,
                         update: Some(LocatorWaypointUpdate {
                             visible: Some(true),
                             position: Some(([0.0, 0.0, 10.0], 0)),

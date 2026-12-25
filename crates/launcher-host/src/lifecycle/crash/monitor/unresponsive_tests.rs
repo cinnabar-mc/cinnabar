@@ -83,6 +83,7 @@ fn stalled_client_fixture() {
     };
     super::super::install(
         &layout,
+        &layout.log_dir(),
         crash_report::report::Identity {
             session_id: "0123456789abcdef".into(),
             started_at_ms: 0,

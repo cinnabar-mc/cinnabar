@@ -10,11 +10,12 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | --- | ---: | --- |
 | `mod_api::ACTION_FILTER_FUEL` | 200000 | Independent fuel for one synchronous action-filter call. |
 | `mod_api::HANDLER_CALL_FUEL` | 50000 | Fuel for one handler call; a handler is skipped when its event family's remaining allowance is smaller. |
+| `mod_api::MAX_HANDLER_RESULT_BYTES` | 4096 | Bytes copied from one handler's returned context; a larger result quarantines the mod. |
 | `mod_api::TOTAL_SOUND_HANDLER_FUEL` | 400000 | Guest fuel shared by all sound handlers per audio frame. |
 | `mod_api::MAX_HANDLED_SOUNDS` | 256 | New playback requests offered per audio frame; excess requests play unhandled. |
-| `mod_api::MAX_SOUND_NAME_BYTES` | 128 | Bytes in one offered sound-definition name. |
+| `mod_api::MAX_SOUND_NAME_BYTES` | 128 | Bytes in a sound definition name for playback or filtering. |
 | `mod_api::TOTAL_TELEPORT_HANDLER_FUEL` | 400000 | Guest fuel shared by all teleport handlers per frame. |
-| `mod_api::TOTAL_CHAT_HANDLER_FUEL` | 400000 | Guest fuel shared by all chat handlers per submitted line. |
+| `mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL` | 400000 | Guest fuel shared by all chat-send handlers per submitted line. |
 
 ## Execution and packages
 
@@ -31,6 +32,7 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | `mod_host::MAX_COMPONENT_SOURCE_BYTES` | 21234010 | Component envelope including embedded resources. |
 | `mod_host::package::MAX_PACKAGE_BYTES` | 16777216 | Indexed directory package bytes. |
 | `mod_host::MAX_LABEL_BYTES` | 256 | Plain label bytes. |
+| `mod_api::MAX_MOD_ID_BYTES` | 128 | Declared stable mod ID bytes. |
 | `mod_api::MAX_SETTINGS_BYTES` | 16384 | Settings JSON bytes. |
 | `mod_api::files::MAX_PATH_BYTES` | 128 | Bytes per output folder or file path. |
 | `mod_api::files::MAX_OPEN_FOLDERS` | 4 | Output folders open in one instance. |
@@ -59,7 +61,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `ui::mod_panel::MAX_PANEL_PATCH_BYTES` | 32768 | Panel patch bytes. |
 | `ui::mod_panel::MAX_PANEL_CONTROLS` | 512 | Controls per panel. |
 | `ui::mod_panel::MAX_PANEL_EVENTS` | 64 | Panel input events per batch. |
-| `ui::mod_panel::MAX_SURFACE_BINDINGS` | 256 | Scalar surface bindings. |
+| `ui::mod_panel::MAX_SURFACE_BINDINGS` | 384 | Scalar surface bindings. |
 | `ui::mod_panel::MAX_SURFACE_PATCH_BYTES` | 65536 | Surface patch bytes. |
 | `mod_api::presentation::MAX_ANNOTATIONS` | 128 | Actor annotations. |
 | `mod_api::presentation::MAX_ANNOTATION_SPANS` | 4 | Spans per annotation surface. |
@@ -139,7 +141,6 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | --- | ---: | --- |
 | `mod_api::MAX_CAMERA_DELTA_RADIANS` | 0.25 | Accumulated rotation per axis per callback, in radians. |
 | `mod_api::MAX_ENTITY_REACH_BLOCKS` | 6 | Local actor attack reach in blocks. |
-| `mod_api::MAX_PACKET_DELAY_MS` | 1000 | Post-login application packet delay in milliseconds. |
 | `mod_api::MAX_INVENTORY_REQUESTS` | 4 | Inventory requests per callback. |
 | `mod_api::MAX_RIG_SIDE_BLOCKS` | 2 | Absolute rig side offset in blocks. |
 | `mod_api::MAX_RIG_VERTICAL_BLOCKS` | 2 | Absolute rig vertical offset in blocks. |
@@ -157,6 +158,11 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_CUE_NAME_BYTES` | 32 | Cue name bytes. |
 | `mod_api::MAX_CUE_VALUES` | 8 | Scalar values per cue. |
 | `mod_api::MAX_INCOMING_CUES` | 64 | Incoming cues per callback. |
+| `mod_api::MAX_SOUNDS_PER_FRAME` | 4 | Playback attempts per frame, including rejected calls. |
+| `mod_api::TOTAL_SOUNDS_PER_FRAME` | 16 | Playback requests shared across all mods per audio frame. |
+| `mod_api::MAX_PLAYED_SOUND_VOLUME` | 1 | Loudest volume a requested sound may have. |
+| `mod_api::MIN_PLAYED_SOUND_PITCH` | 0.5 | Lowest pitch a requested sound may have. |
+| `mod_api::MAX_PLAYED_SOUND_PITCH` | 2 | Highest pitch a requested sound may have. |
 
 ## Drawing, masks and shaders
 

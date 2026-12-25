@@ -71,12 +71,12 @@ fn cube_world_assets(
 fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rejection() {
     let mut player_runtime = PlayerRuntime(player_state::PlayerState::new(1));
 
-    use crate::runtime::network::resource_packs::PackApplication;
     use bevy::{
         camera::{Camera, ComputedCameraValues, RenderTarget, RenderTargetInfo},
         ecs::system::RunSystemOnce,
         prelude::*,
     };
+    use client_packs::resource_packs::PackApplication;
     use client_runtime::network::NetworkHandle;
     use client_ui::test_support::fixture_hud;
     use client_ui::ui_runtime::presentation::{UiPresentationRuntime, refresh_hud_frame};
@@ -84,11 +84,12 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
     use std::sync::Arc;
     use ui_engine::test_support::fixture_font;
     use {
-        crate::{presentation::viewmodel::ViewmodelPublish, runtime::world::ClientWorld},
+        crate::presentation::viewmodel::ViewmodelPublish,
         client_presentation::{
             camera::FlyCamera,
             presentation::viewmodel::{HandAdapter, HandFallback},
         },
+        session_world::ClientWorld,
     };
     let (pack, _geometry, _) = hand_fixture();
     // Match the decoded carrier's unsupported player-controller route: retain
@@ -134,7 +135,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
     assert!(stream.authority().actor(1).is_none());
     assert!(stream.authority().actor_rig(1).is_none());
     let mut world = ClientWorld::new_with_entity_assets(assets, entities);
-    world.stream = Some(stream);
+    world.set_stream(stream);
     let mut runtime = UiRuntime::new(1);
     runtime
         .publish_local_runtime_id(&mut player_runtime, 1, 1)
@@ -185,8 +186,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         &mut runtime,
         &mut presentation,
         world
-            .stream
-            .as_ref()
+            .stream()
             .map(|stream| stream.authority().inventory_ui()),
         client_presentation::camera::CameraSettingsAuthority::default().perspective(),
         0,
@@ -238,7 +238,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
     app.insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
         .insert_resource(world)
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(movement)
         .insert_resource(visibility)
         .init_resource::<HandAdapter>()
@@ -270,26 +270,9 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
                   player_runtime: Res<PlayerRuntime>,
                   runtime: Res<UiRuntimeResource>,
                   world: Res<ClientWorld>| {
+                assert!(world.stream().unwrap().authority().actor(1).is_none());
                 assert!(!hand.observe(&player_runtime, &runtime, &world, true, false, [640, 480]));
                 hand.bind_cpu_fallback(&observed_input, empty, None);
-                let (reason, values) = hand.diagnostic_snapshot(
-                    &player_runtime,
-                    &runtime,
-                    &world,
-                    true,
-                    false,
-                    [640, 480],
-                    false,
-                );
-                assert_eq!(reason, 0);
-                assert_eq!(values[4], 0);
-                assert_eq!(values[6], 2);
-                assert_eq!(values[8], i128::from(item));
-                assert_eq!(values[9], 1);
-                assert_eq!(values[14], 2);
-                assert_eq!(values[21], 1);
-                assert_eq!(values[23], 0);
-                assert_eq!(values[24], 0);
             },
         )
         .unwrap();
@@ -298,6 +281,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         app.world().resource::<HandAdapter>().stats.mode,
         Some(render_scene::ViewmodelMode::OpaqueCubeNeutralStaticFallback)
     );
+    assert_eq!(app.world().resource::<HandAdapter>().stats.fallback, None);
     // Exercise the real committed-control reconciliation, not a fabricated
     // actor spawn counter. The free-camera correction branch anchors without
     // requiring loaded collision chunks; cube admission resumes only afterward.
@@ -305,12 +289,12 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
     let mut weather = client_presentation::environment::WeatherState::default();
     client_presentation::environment::bind_session_generation(&mut clock, &mut weather, 1);
     let breg = assets::pinned_block_registry_bytes();
-    let records = assets::read_registry_for_protocol(breg, 2225).unwrap();
+    let records = assets::read_registry_for_protocol(breg, 2259).unwrap();
     let collisions = client_interaction::movement::PhysicsCollisionRegistries::from_assets(
         breg,
         &records,
-        include_bytes!("../../../../crates/assets/data/block-physics-v2225.bin"),
-        2225,
+        include_bytes!("../../../../crates/assets/data/block-physics-v2259.bin"),
+        2259,
     )
     .unwrap();
     let (network, mut packets) = NetworkHandle::<PackApplication>::stub_capturing_packets();
@@ -319,8 +303,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         .insert_resource(weather)
         .insert_resource(collisions)
         .insert_resource(physics)
-        .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
-        .insert_resource(acceptance::model_witness::ModelWitnessFileSource::new(None))
+        .insert_resource(AcceptanceRun::new(Some(900), None, false))
         .init_resource::<client_interaction::movement::LocalMovementEffectTimeline>()
         .init_resource::<client_interaction::movement::LocalMovementSpeedAuthority>()
         .init_resource::<client_interaction::movement::LocomotionState>()
@@ -331,8 +314,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         .init_resource::<client_presentation::local_player::LocalViewPose>()
         .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
         .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
-        .init_resource::<crate::runtime::movement_evidence::MovementEvidenceEmitter>()
-        .init_resource::<crate::runtime::world::WorldStreamFramePoll>()
+        .init_resource::<session_world::WorldStreamFramePoll>()
         .init_resource::<client_presentation::server_camera::ServerCameraInstructions>()
         .add_message::<client_audio::audio_ingress::SequencedAudioEvent>();
     let controls = [
@@ -369,8 +351,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
             .interaction_authority_identity();
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .submit(index as u64 + 1, event)
             .unwrap();
@@ -432,7 +413,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         assert_cube_scene(&app, true);
         assert!(
             app.world()
-                .resource::<crate::runtime::shutdown::FatalError>()
+                .resource::<session_world::FatalError>()
                 .0
                 .is_none()
         );
@@ -580,15 +561,10 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
             );
             assert!(
                 fresh.authority().actor_session_id()
-                    > world
-                        .stream
-                        .as_ref()
-                        .unwrap()
-                        .authority()
-                        .actor_session_id()
+                    > world.stream().unwrap().authority().actor_session_id()
             );
             assert!(fresh.authority().actor(1).is_none());
-            world.stream = Some(fresh);
+            world.set_stream(fresh);
         }
         let current_input = input.clone();
         app.world_mut()
@@ -622,28 +598,8 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
              player_runtime: Res<PlayerRuntime>,
              runtime: Res<UiRuntimeResource>,
              world: Res<ClientWorld>| {
-                assert!(
-                    world
-                        .stream
-                        .as_ref()
-                        .unwrap()
-                        .authority()
-                        .actor(1)
-                        .is_none()
-                );
+                assert!(world.stream().unwrap().authority().actor(1).is_none());
                 assert!(!hand.observe(&player_runtime, &runtime, &world, true, false, [640, 480]));
-                let (reason, values) = hand.diagnostic_snapshot(
-                    &player_runtime,
-                    &runtime,
-                    &world,
-                    true,
-                    false,
-                    [640, 480],
-                    false,
-                );
-                assert_eq!(reason, 3);
-                assert_eq!(values[4], 0);
-                assert_eq!(values[21], 0);
             },
         )
         .unwrap();

@@ -1,6 +1,8 @@
-# A hung test fails by name instead of holding the job until its timeout.
+# Tests over 15 seconds are reported as slow, and again in the final summary. A hung test fails by
+# name after 15 minutes instead of holding the job until its timeout.
 [profile.default]
-slow-timeout = { period = "60s", terminate-after = 15 }
+slow-timeout = { period = "15s", terminate-after = 60 }
+final-status-level = "slow"
 
 # Bundle builds compile whole guest projects; Windows runners take about ten minutes.
 [[profile.default.overrides]]

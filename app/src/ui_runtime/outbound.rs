@@ -1,10 +1,10 @@
 //! Shared outbound UI intent for native and browser session hosts.
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::DetectChangesMut;
 use bevy::{
     prelude::{Res, ResMut, Time},
     time::Real,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::ui_runtime::interaction::{ChatFlushError, flush_chat_sends, flush_inventory_send};
@@ -59,14 +59,14 @@ pub(crate) fn flush_inventory_network(
     }
 }
 
-/// Offers submitted lines to chat handlers, then sends the remaining chat and wake requests
+/// Offers submitted lines to chat-send handlers, then sends the remaining chat and wake requests
 /// without crossing a replaced session.
 pub(crate) fn flush_chat_network(
     #[cfg(not(target_arch = "wasm32"))] mut mods: Option<ResMut<crate::modding::ModRuntime>>,
     player_runtime: bevy::prelude::Res<client_state::PlayerRuntime>,
     mut runtime: ResMut<UiRuntimeResource>,
     network: Res<NetworkHandle<PackApplication>>,
-    mut fatal_error: ResMut<crate::runtime::shutdown::FatalError>,
+    mut fatal_error: ResMut<session_world::FatalError>,
 ) {
     if runtime.chat_autocomplete_requested() {
         runtime.service_pending_chat_autocomplete(&player_runtime);
@@ -83,7 +83,7 @@ pub(crate) fn flush_chat_network(
     if runtime.pending_chat_sends().len() > runtime.in_flight_chat_sends() {
         runtime.decide_chat_sends(|request| {
             mods.as_deref_mut()
-                .and_then(crate::modding::ModRuntime::chat_handlers)
+                .and_then(crate::modding::ModRuntime::chat_send_handlers)
                 .is_none_or(|hosts| {
                     hosts.handle_chat_send(&request.message, request.player_authored)
                 })
@@ -107,19 +107,19 @@ pub(crate) fn flush_chat_network(
     }) {
         Ok(_) | Err(ChatFlushError::Transport(client_session::PacketSendError::Full(_))) => {}
         Err(ChatFlushError::Transport(client_session::PacketSendError::Closed(_))) => {
-            crate::runtime::shutdown::record_fatal_error(
+            session_world::record_fatal_error(
                 &mut fatal_error.0,
                 "chat send failed because the network command channel closed".to_owned(),
             );
         }
         Err(ChatFlushError::Packet(error)) => {
-            crate::runtime::shutdown::record_fatal_error(
+            session_world::record_fatal_error(
                 &mut fatal_error.0,
                 format!("queued chat packet became invalid: {error}"),
             );
         }
         Err(ChatFlushError::SessionChanged { expected, actual }) => {
-            crate::runtime::shutdown::record_fatal_error(
+            session_world::record_fatal_error(
                 &mut fatal_error.0,
                 format!(
                     "queued chat packet crossed a session boundary: expected {expected}, got {actual}"

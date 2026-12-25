@@ -9,11 +9,12 @@ use client_extensions::modding::{
 use crate::semantic_controls::ReservedControls;
 use bevy::prelude::*;
 use {
-    crate::{environment::VisualTimeOverride, runtime::network::resource_packs::PackApplication},
+    crate::environment::VisualTimeOverride,
     bevy::{
         ecs::system::SystemParam,
         window::{CursorOptions, PrimaryWindow},
     },
+    client_packs::resource_packs::PackApplication,
     client_runtime::network::NetworkHandle,
     client_shell::menu::MenuRuntime,
     client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource},
@@ -51,6 +52,7 @@ mod packet_render;
 pub(crate) mod packets;
 mod pointer;
 pub(crate) mod registration;
+pub(crate) mod server_policy;
 mod teleport_handler;
 pub(crate) use teleport_handler::handle_move_player_rotation;
 mod terrain;
@@ -64,7 +66,7 @@ pub(crate) struct ModCueFeed(pub Vec<mod_host::ModCue>);
 #[derive(Default, Resource)]
 pub(crate) struct ModControlModes(pub(crate) Option<mod_host::GameplayControlModes>);
 
-/// Whether a granted mod supplied the current frame's resolved control vector.
+/// Whether a granted mod supplied this frame's forward axis, so sprint follows its direction.
 #[derive(Default, Resource)]
 pub(crate) struct ModMovementInputActive(pub(crate) bool);
 
@@ -87,9 +89,9 @@ pub(crate) struct ModRuntime {
 }
 
 impl ModRuntime {
-    /// Borrows sound handlers only while personal components are running and opted in.
-    pub(crate) fn sound_handlers(&mut self) -> Option<&mut ModHosts> {
-        (!self.suspended && self.hosts.has_sound_handlers()).then_some(&mut self.hosts)
+    /// A suspended runtime neither requests nor filters playback.
+    pub(crate) fn audio_hosts(&mut self) -> Option<&mut ModHosts> {
+        (!self.suspended).then_some(&mut self.hosts)
     }
 
     /// Borrows teleport handlers only while personal components are running and opted in.
@@ -97,9 +99,17 @@ impl ModRuntime {
         (!self.suspended && self.hosts.has_teleport_handlers()).then_some(&mut self.hosts)
     }
 
-    /// Borrows chat handlers only while personal components are running and opted in.
-    pub(crate) fn chat_handlers(&mut self) -> Option<&mut ModHosts> {
-        (!self.suspended && self.hosts.has_chat_handlers()).then_some(&mut self.hosts)
+    /// Borrows chat-send handlers only while personal components are running and opted in.
+    pub(crate) fn chat_send_handlers(&mut self) -> Option<&mut ModHosts> {
+        (!self.suspended && self.hosts.has_chat_send_handlers()).then_some(&mut self.hosts)
+    }
+
+    /// Whether a running mod's grants let it outline any drawn actor.
+    fn outlines_actors(&self) -> bool {
+        (0..self.hosts.host_count()).any(|index| {
+            let host = self.hosts.host(index);
+            host.is_active() && host.grants().entity_highlight
+        })
     }
 
     /// Starts a runtime with one host and its stable presentation metadata.
@@ -197,6 +207,26 @@ impl ModRuntime {
                     .then(|| metadata.branding.clone())
                     .flatten()
             })
+    }
+}
+
+/// The personal mods that may outline actors, whether or not any are loaded.
+#[derive(SystemParam)]
+pub(crate) struct ActorOutlines<'w> {
+    components: Option<Res<'w, ModRuntime>>,
+    packets: Option<Res<'w, packet_render::Drawing>>,
+}
+
+impl ActorOutlines<'_> {
+    /// Whether a component mod may outline actors or a packet scene selects some to outline.
+    pub(crate) fn active(&self) -> bool {
+        self.components
+            .as_deref()
+            .is_some_and(ModRuntime::outlines_actors)
+            || self
+                .packets
+                .as_deref()
+                .is_some_and(packet_render::Drawing::outlines_actors)
     }
 }
 
@@ -474,12 +504,7 @@ fn configure_systems(app: &mut App, watching: bool) {
     if watching {
         configure_registration_systems(app);
     }
-    app.add_systems(
-        Update,
-        (begin_mod_frame, input::prepare_mod_input)
-            .chain()
-            .before(ClientFrameSet::RawInput),
-    );
+    app.add_systems(Update, mod_frame_start());
     app.add_systems(
         Update,
         drive_mod
@@ -490,15 +515,32 @@ fn configure_systems(app: &mut App, watching: bool) {
             .before(ClientFrameSet::UiPublication)
             .before(crate::environment::update_atmosphere_frame),
     );
-    app.init_resource::<packet_delay::RealPositionSnapshot>()
-        .add_systems(Update, packet_delay::publish_packet_delay.after(drive_mod))
-        .add_systems(Update, inventory::apply_inventory_requests.after(drive_mod))
+    app.add_systems(Update, inventory::apply_inventory_requests.after(drive_mod))
         .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
-/// Starts the shared callback allowance before any input or event reaches a guest.
+/// The mod frame begins before world reconciliation and the chat flush, whose teleports and lines
+/// reach handlers. Input is routed after reconciliation, so a mod that a just-committed policy
+/// stops claims none of this frame's.
+fn mod_frame_start() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    use crate::runtime::world::reconcile_world_stream_before_physics;
+    use crate::ui_runtime::outbound::flush_chat_network;
+    (
+        begin_mod_frame
+            .before(reconcile_world_stream_before_physics)
+            .before(flush_chat_network),
+        input::prepare_mod_input
+            .after(reconcile_world_stream_before_physics)
+            .before(ClientFrameSet::RawInput),
+    )
+        .chain()
+}
+
+/// Applies the server's policy and starts the shared callback allowance before any input or
+/// event reaches a guest.
 fn begin_mod_frame(
-    extension: Option<ResMut<ModRuntime>>,
+    mut extension: Option<ResMut<ModRuntime>>,
+    mut interaction: Option<ResMut<interaction::ModInteraction>>,
     gameplay: gameplay::GameplayContext,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut drawing: ResMut<packet_render::Drawing>,
@@ -511,11 +553,22 @@ fn begin_mod_frame(
                 .unwrap_or_default(),
         );
     }
-    if let Some(mut extension) = extension {
+    if let Some(extension) = extension.as_deref_mut() {
         drawing_policy::bind(&mut extension.hosts, &gameplay);
+    }
+    let disconnected = protocol::ServerPolicy::default();
+    server_policy::apply(
+        extension.as_deref_mut(),
+        interaction.as_deref_mut(),
+        gameplay
+            .world
+            .as_ref()
+            .and_then(|world| world.stream())
+            .map_or(&disconnected, |stream| stream.authority().server_policy()),
+    );
+    if let Some(mut extension) = extension {
         anchors::reconcile(&mut extension.hosts, &gameplay);
-        let needs_targets = (0..extension.hosts.host_count())
-            .any(|index| extension.hosts.host(index).grants().entity_highlight);
+        let needs_targets = extension.outlines_actors();
         let targets = actors
             .as_deref()
             .filter(|_| needs_targets)
@@ -603,6 +656,83 @@ mod tests {
         assert!(!keybind_allowed(true, true));
     }
 
+    fn outlines_active(outlines: ActorOutlines) -> bool {
+        outlines.active()
+    }
+
+    /// A component holding `entity_highlight` picks its actors later, so its grant alone counts.
+    #[test]
+    fn a_running_component_that_may_outline_actors_is_reported() {
+        let mut component = wat::parse_str(
+            r#"(component
+              (core module $m (func (export "init")) (func (export "frame")))
+              (core instance $i (instantiate $m))
+              (func (export "init") (canon lift (core func $i "init")))
+              (func (export "frame") (canon lift (core func $i "frame"))))"#,
+        )
+        .unwrap();
+        let name = mod_host::REQUESTED_GRANTS_SECTION;
+        let request = br#"{"entity_highlight":true}"#;
+        component.extend([0, (1 + name.len() + request.len()) as u8, name.len() as u8]);
+        component.extend_from_slice(name.as_bytes());
+        component.extend_from_slice(request);
+        for granted in [false, true] {
+            let host = ModHost::prepare_snapshot_in_session(
+                Path::new("guest.wasm"),
+                &component,
+                ModGrants {
+                    entity_highlight: granted,
+                    ..Default::default()
+                },
+                None,
+                Some(mod_api::drawing::DrawingSession {
+                    connection: 1,
+                    permissions: mod_api::drawing::DrawingPermissions::ALL,
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            let mut world = World::new();
+            assert!(!world.run_system_cached(outlines_active).unwrap());
+            world.insert_resource(ModRuntime::new(
+                host,
+                registration::HostMetadata::environment(0),
+            ));
+            assert_eq!(world.run_system_cached(outlines_active).unwrap(), granted);
+            world
+                .resource_mut::<ModRuntime>()
+                .hosts
+                .host_mut(0)
+                .set_server_disabled(true);
+            assert!(!world.run_system_cached(outlines_active).unwrap());
+        }
+    }
+
+    /// A packet scene counts while it selects actors its session may outline.
+    #[test]
+    fn a_packet_scene_that_outlines_actors_is_reported() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../crates/mod-api/native-render-v1.json"))
+                .unwrap();
+        let scene: mod_api::native_render::Scene =
+            serde_json::from_value(fixture["scene"].clone()).unwrap();
+        let mut session = mod_api::drawing::DrawingSession {
+            connection: 1,
+            permissions: mod_api::drawing::DrawingPermissions::ALL,
+            ..Default::default()
+        };
+        let mut world = World::new();
+        world.init_resource::<packet_render::Drawing>();
+        assert!(!world.run_system_cached(outlines_active).unwrap());
+        for permitted in [true, false] {
+            session.permissions.entity_highlight = permitted;
+            world
+                .resource_mut::<packet_render::Drawing>()
+                .update(Some(std::sync::Arc::new(scene.clone())), session);
+            assert_eq!(world.run_system_cached(outlines_active).unwrap(), permitted);
+        }
+    }
+
     #[test]
     fn configured_sample_drives_the_app_adapter_offline() {
         if std::env::var_os(COMPONENT_ENV).is_none() {
@@ -616,7 +746,7 @@ mod tests {
             return;
         };
         let mut app = App::new();
-        app.insert_resource(UiPresentationResource(presentation))
+        app.insert_resource(UiPresentationResource(Box::new(presentation)))
             .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
             .insert_resource(client_state::PlayerRuntime(
                 ::player_state::PlayerState::new(1),
@@ -678,7 +808,6 @@ mod terrain_surfaces;
 use crate::interaction_override as interaction;
 mod inventory;
 mod module_observations;
-pub(crate) mod packet_delay;
 pub(crate) mod render;
 mod screens;
 

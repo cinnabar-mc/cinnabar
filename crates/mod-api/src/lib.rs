@@ -32,21 +32,20 @@ pub fn bedrock_view_angles(yaw: f32, pitch: f32) -> [f32; 2] {
 
 pub use guest::PlayerMod;
 
-/// Maximum new sound requests offered to sound handlers in one audio frame.
-pub const MAX_HANDLED_SOUNDS: usize = 256;
-/// Guest fuel shared by all sound handlers in one audio frame.
-pub const TOTAL_SOUND_HANDLER_FUEL: u64 = 400_000;
-/// Maximum bytes in one handled sound definition name.
-pub const MAX_SOUND_NAME_BYTES: usize = 128;
-/// Guest fuel shared by all chat handlers for one submitted line.
-pub const TOTAL_CHAT_HANDLER_FUEL: u64 = 400_000;
-/// Guest fuel shared by all teleport handlers in one frame.
-pub const TOTAL_TELEPORT_HANDLER_FUEL: u64 = 400_000;
+mod audio_limits;
+pub use audio_limits::{
+    MAX_HANDLED_SOUNDS, MAX_PLAYED_SOUND_PITCH, MAX_PLAYED_SOUND_VOLUME, MAX_SOUND_NAME_BYTES,
+    MAX_SOUNDS_PER_FRAME, MIN_PLAYED_SOUND_PITCH, TOTAL_SOUND_HANDLER_FUEL, TOTAL_SOUNDS_PER_FRAME,
+};
+
+mod handler_limits;
+pub use handler_limits::{
+    HANDLER_CALL_FUEL, MAX_HANDLER_RESULT_BYTES, TOTAL_CHAT_SEND_HANDLER_FUEL,
+    TOTAL_TELEPORT_HANDLER_FUEL,
+};
+
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
 pub const ACTION_FILTER_FUEL: u64 = 200_000;
-/// Guest fuel for one event-handler call; a handler is skipped when its event family's
-/// remaining shared allowance is smaller.
-pub const HANDLER_CALL_FUEL: u64 = 50_000;
 /// Selected-slot reads one callback may make, apart from the player-state read allowance.
 pub const MAX_SELECTED_SLOT_READS: u32 = 8;
 
@@ -67,8 +66,6 @@ pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 128;
 pub const MAX_CAMERA_DELTA_RADIANS: f32 = 0.25;
 /// Personal attack overrides never extend actor selection beyond this local bound.
 pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
-/// Maximum opt-in delay of post-login application packets in either direction.
-pub const MAX_PACKET_DELAY_MS: u32 = 1_000;
 /// Bounded serialized personal settings.
 pub const MAX_SETTINGS_BYTES: usize = 16 * 1024;
 /// Inventory requests one player-mod callback may make.
@@ -115,6 +112,18 @@ pub const UPDATE_URL_SECTION: &str = "cinnabar:extension/update-url@1";
 pub const COMPATIBILITY_REVISIONS_JSON: &str = include_str!("../compatibility-revisions.json");
 /// JSON source and full revision identity used only by the official Cinnabar package.
 pub const REVISION_UPDATE_SECTION: &str = "cinnabar:extension/revision-update@1";
+/// Optional top-level component data naming the mod with one stable identifier of
+/// [`is_mod_id`] bytes, such as `example.zoom`. Servers address mods by it.
+pub const MOD_ID_SECTION: &str = "cinnabar:extension/mod-id@1";
+/// Longest stable mod identifier.
+pub const MAX_MOD_ID_BYTES: usize = 128;
+/// Whether `id` can name a mod: 1 to [`MAX_MOD_ID_BYTES`] ASCII letters, digits and `_.:-`.
+pub fn is_mod_id(id: &str) -> bool {
+    (1..=MAX_MOD_ID_BYTES).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
+}
 /// Bounded icon source and decoded side length; an icon outside them shows the placeholder.
 pub const MAX_ICON_BYTES: usize = 256 * 1024;
 pub const MAX_ICON_SIDE: u32 = 256;
@@ -203,7 +212,7 @@ pub mod filtered_player_mod;
 )]
 pub mod handled_player_mod;
 
-pub mod chat_handler;
+pub mod chat_send_handler;
 
 /// The `packet-mod` world: a trusted mod that relays every session packet.
 #[allow(

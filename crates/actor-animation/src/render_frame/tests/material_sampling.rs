@@ -132,7 +132,7 @@ fn empty_material_choices_skip_draws_at_ticks_and_between_frames() {
             }
         );
         let authored = authored_state(&store);
-        for visibility_only in [false, true] {
+        for request in [layers::Request::Layers, layers::Request::Visibility] {
             let mut storage = Vec::new();
             for sample_distance in [5.0, 9.0, 9.0, 5.0] {
                 let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
@@ -144,7 +144,7 @@ fn empty_material_choices_skip_draws_at_ticks_and_between_frames() {
                         [0.0, 0.0, sample_distance],
                         &mut budget,
                         false,
-                        visibility_only,
+                        request,
                         &mut storage,
                     )
                     .unwrap();
@@ -194,7 +194,7 @@ fn empty_material_choices_preserve_other_draws_and_missing_artwork_fallbacks() {
         assert_eq!(completed.render.is_empty(), missing_artwork);
         assert_eq!(completed.visibility.controllers, ControllerActivity::Active);
         assert!(!completed.visibility.hides_body());
-        for visibility_only in [false, true] {
+        for request in [layers::Request::Layers, layers::Request::Visibility] {
             let mut storage = Vec::new();
             let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
             let sampled = store
@@ -205,7 +205,7 @@ fn empty_material_choices_preserve_other_draws_and_missing_artwork_fallbacks() {
                     [0.0, 0.0, 9.0],
                     &mut budget,
                     false,
-                    visibility_only,
+                    request,
                     &mut storage,
                 )
                 .unwrap();

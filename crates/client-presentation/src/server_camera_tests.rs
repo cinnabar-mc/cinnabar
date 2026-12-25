@@ -156,3 +156,23 @@ fn identity_change_clears_entries_on_the_first_zero_event_drain() {
     assert_eq!(state.admitted_total(), 3);
     assert_eq!(state.dropped_oldest_total(), 0);
 }
+
+/// Overflow evidence outlives the session, and a menu's repeated ends count no reset of their own.
+#[test]
+fn a_session_end_drops_instructions_and_keeps_lifetime_counters() {
+    let mut state = ServerCameraInstructions::default();
+    let events: Vec<CommittedCameraEvent> = (1..=(MAX_SERVER_CAMERA_INSTRUCTIONS as u64 + 4))
+        .map(switch)
+        .collect();
+    let admitted = events.len() as u64;
+    state.admit(3, 0, events);
+
+    for _ in 0..2 {
+        state = state.next_session();
+        assert!(state.is_empty());
+        assert_eq!(state.session_generation(), None);
+        assert_eq!(state.admitted_total(), admitted);
+        assert_eq!(state.dropped_oldest_total(), 4);
+        assert_eq!(state.resets(), 1);
+    }
+}

@@ -7,6 +7,11 @@ use ui::{ChatSendError, ChatSendRequest};
 
 use super::UiRuntime;
 
+/// Command detection and submission both skip leading ASCII space and `\t` through `\r`.
+pub(super) fn trim_chat_input_start(input: &str) -> &str {
+    input.trim_start_matches(|c| matches!(c, '\t'..='\r' | ' '))
+}
+
 impl UiRuntime {
     pub fn pending_chat_sends(&self) -> &VecDeque<ChatSendRequest> {
         self.session.chat_sends.pending()
@@ -40,16 +45,10 @@ impl UiRuntime {
 
     /// Queues an editor submission after removing leading ASCII whitespace.
     pub fn queue_chat_send(&mut self, now_millis: u64) -> Result<ChatSendRequest, ChatSendError> {
-        let message: Arc<str> = self
-            .session
-            .chat_editor
-            .as_str()
-            .trim_start_matches(|c| matches!(c, '\t'..='\r' | ' '))
-            .into();
+        let message: Arc<str> = trim_chat_input_start(self.session.chat_editor.as_str()).into();
         let request = self.queue_line(&message, false, now_millis)?;
         self.session.chat_editor.clear();
-        self.session.chat_autocomplete.clear();
-        self.session.pending_chat_autocomplete_request = None;
+        self.clear_chat_completion();
         Ok(request)
     }
 

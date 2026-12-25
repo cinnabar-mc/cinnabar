@@ -107,6 +107,22 @@ pub fn floor_yaw_degrees(rotation_degrees: f32) -> f32 {
     -rotation_degrees
 }
 
+impl SkullModel {
+    /// Maps head sixteenths, bottom on the origin, to this mount on `block`.
+    pub(super) fn world_from_model(self, block: [i32; 3]) -> Mat4 {
+        match self.mount {
+            SkullMount::Floor { rotation_degrees } => {
+                model_matrix(block, [0.5, 0.0, 0.5], floor_yaw_degrees(rotation_degrees))
+            }
+            // Head bottom 4px up, back face flush with the wall.
+            SkullMount::Wall(facing) => {
+                model_matrix(block, [0.5, 0.25, 0.5], facing.yaw_degrees())
+                    * Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 4.0))
+            }
+        }
+    }
+}
+
 pub(super) fn emit(
     builder: &mut MeshBuilder,
     atlas: &BlockEntityAtlas,
@@ -114,17 +130,13 @@ pub(super) fn emit(
     block: [i32; 3],
     model: &SkullModel,
 ) {
-    let matrix = match model.mount {
-        SkullMount::Floor { rotation_degrees } => {
-            model_matrix(block, [0.5, 0.0, 0.5], floor_yaw_degrees(rotation_degrees))
-        }
-        // Head bottom 4px up, back face flush with the wall.
-        SkullMount::Wall(facing) => {
-            model_matrix(block, [0.5, 0.25, 0.5], facing.yaw_degrees())
-                * Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 4.0))
-        }
-    };
-    emit_posed(builder, atlas, heads, matrix, model.kind);
+    emit_posed(
+        builder,
+        atlas,
+        heads,
+        model.world_from_model(block),
+        model.kind,
+    );
 }
 
 /// Emits a free-standing head whose front faces `facing`, for item poses that have no placing

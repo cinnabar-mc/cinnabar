@@ -137,12 +137,18 @@ impl PhysicsTable {
         }
     }
 
-    /// Drops every registration at or above `first_runtime_id`.
-    pub(super) fn remove_from(&mut self, first_runtime_id: u32) {
-        if first_runtime_id < self.dense_limit {
-            self.dense.truncate(first_runtime_id as usize);
+    /// Drops every registration at or above `first_runtime_id`, leaving a shared table
+    /// shared when it holds none.
+    pub(super) fn remove_from(table: &mut Arc<Self>, first_runtime_id: u32) {
+        let first_slot = first_runtime_id as usize;
+        if table.dense.len() <= first_slot
+            && table.sparse.range(first_runtime_id..).next().is_none()
+        {
+            return;
         }
-        self.sparse.split_off(&first_runtime_id);
+        let table = Arc::make_mut(table);
+        table.dense.truncate(first_slot);
+        table.sparse.split_off(&first_runtime_id);
     }
 }
 
@@ -191,6 +197,29 @@ mod tests {
             registry.remove_runtime_ids_from(u32::MAX);
             assert!(registry.contains_runtime_id(0));
             assert!(!registry.contains_runtime_id(u32::MAX));
+        }
+    }
+
+    #[test]
+    fn removing_from_an_id_copies_a_shared_table_only_when_it_drops_entries() {
+        for id_space in [CollisionIdSpace::Sequential, CollisionIdSpace::Hashed] {
+            for added in [3, DENSE_RUNTIME_ID_LIMIT, u32::MAX] {
+                let mut registry = registry(id_space);
+                for id in 0..3 {
+                    registry.register(id, [cube(1.0)]).unwrap();
+                }
+                let carrier = registry.clone();
+                registry.remove_runtime_ids_from(3);
+                assert!(Arc::ptr_eq(&registry.blocks, &carrier.blocks));
+
+                registry.register(added, [cube(0.5)]).unwrap();
+                let previous = registry.clone();
+                registry.remove_runtime_ids_from(3);
+                assert!(!registry.contains_runtime_id(added));
+                assert!((0..3).all(|id| registry.contains_runtime_id(id)));
+                assert!(previous.contains_runtime_id(added));
+                assert!(!carrier.contains_runtime_id(added));
+            }
         }
     }
 

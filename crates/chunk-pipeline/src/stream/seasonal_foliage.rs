@@ -84,7 +84,7 @@ impl WorldStream {
         }
         let rain = rain.map(|value| value.clamp(0.0, 1.0));
         let definitions = self.biome_definitions_snapshot();
-        if !self.seasonal_foliage.tick(
+        if !self.mesh_inputs.seasonal_foliage.tick(
             &definitions,
             rain,
             weather_cycle_enabled && self.authority.current_dimension() == 0,
@@ -93,7 +93,7 @@ impl WorldStream {
         }
         let live: Vec<_> = definitions
             .iter()
-            .zip(&self.seasonal_foliage.snow)
+            .zip(&self.mesh_inputs.seasonal_foliage.snow)
             .map(|(row, &snow_foliage)| LiveBiomeDefinition {
                 name: &row.name,
                 biome_id: row.biome_id,
@@ -122,7 +122,7 @@ impl WorldStream {
             );
             return false;
         }
-        self.seasonal_foliage.dirty = false;
+        self.mesh_inputs.seasonal_foliage.dirty = false;
         if resolved == **self.authority.resolved_biome_tints() {
             return false;
         }
@@ -130,7 +130,7 @@ impl WorldStream {
         {
             let (count, minimum, maximum) = definitions
                 .iter()
-                .zip(&self.seasonal_foliage.snow)
+                .zip(&self.mesh_inputs.seasonal_foliage.snow)
                 .filter(|(row, _)| {
                     row.temperature < assets::seasonal_foliage::SEASONAL_FOLIAGE_COLD_THRESHOLD
                 })
@@ -142,7 +142,7 @@ impl WorldStream {
                 );
             eprintln!(
                 "BIOME_SEASONS palette_tick={} previous_rain={} current_rain={} cold_rows={} snow_min={} snow_max={}",
-                self.seasonal_foliage.tick - 1,
+                self.mesh_inputs.seasonal_foliage.tick - 1,
                 rain[0],
                 rain[1],
                 count,

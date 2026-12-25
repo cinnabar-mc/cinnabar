@@ -1,9 +1,16 @@
 import bevy_render::view::View;
 import render::lighting::{actor_light_colour, tint_to_gamma, tint_to_linear};
+import render::world_projection::camera_offset_clip;
+
+// Bits of `center_light.w` above the block and sky light nibbles, as `ParticleInstance` packs them.
+const LIT: u32 = 256u;
+const ALPHA_TEST: u32 = 512u;
 
 struct Particle {
     center_light: vec4<f32>,
+    // w is what 32-bit rounding took from the centre's x.
     axis_x: vec4<f32>,
+    // w is what 32-bit rounding took from the centre's z.
     axis_y: vec4<f32>,
     uv: vec4<f32>,
     texture_bounds: vec4<f32>,
@@ -34,21 +41,22 @@ fn particle_vertex(
     );
     let particle = particles[instance_index];
     let corner = corners[vertex_index];
-    let world_position = particle.center_light.xyz
-        + particle.axis_x.xyz * corner.x
-        + particle.axis_y.xyz * corner.y;
+    let light_bits = u32(particle.center_light.w);
+    let remainder = vec3(particle.axis_x.w, 0.0, particle.axis_y.w);
+    let centre = particle.center_light.xyz - view.world_position + remainder;
+    let offset = centre + particle.axis_x.xyz * corner.x + particle.axis_y.xyz * corner.y;
     var out: VertexOutput;
-    out.position = view.clip_from_world * vec4(world_position, 1.0);
+    out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     out.uv = vec2(
         particle.uv.x + (corner.x * 0.5 + 0.5) * particle.uv.z,
         particle.uv.y + (0.5 - corner.y * 0.5) * particle.uv.w,
     );
     var light = vec3(1.0);
-    if (particle.axis_y.w > 0.5) {
-        light = actor_light_colour(u32(particle.center_light.w));
+    if ((light_bits & LIT) != 0u) {
+        light = actor_light_colour(light_bits);
     }
     out.color = vec4(particle.color.rgb * light, particle.color.a);
-    out.alpha_test = particle.axis_x.w;
+    out.alpha_test = select(0.0, 1.0, (light_bits & ALPHA_TEST) != 0u);
     out.texture_bounds = particle.texture_bounds;
     return out;
 }
@@ -70,8 +78,6 @@ fn particle_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         colour.a = 1.0;
     }
-    if (colour.a < 0.01) {
-        discard;
-    }
+    // Blended pixels are kept at zero alpha: some factors still show their colour.
     return tint_to_linear(colour);
 }

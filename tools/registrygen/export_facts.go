@@ -11,7 +11,7 @@ import (
 
 // exportCompilerFacts emits source identities and library facts without client admission or movement policy.
 func exportCompilerFacts(path string) error {
-	records, err := v2225SourceRecords()
+	records, err := v2259SourceRecords()
 	if err != nil {
 		return err
 	}

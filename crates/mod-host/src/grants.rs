@@ -1,12 +1,15 @@
 //! Explicit capability grants and their permission controls, declared together.
 
+use serde::de::{Error as _, MapAccess, Visitor};
+
 /// A permission derived from a field of [`ModGrants`].
 pub struct Capability {
     pub name: &'static str,
     pub description: &'static str,
     /// Short name shown in permission controls.
     pub label: &'static str,
-    /// Whether this capability can change combat, movement or gameplay input.
+    /// Whether this capability can change combat, movement or gameplay input, or read what the
+    /// player sends.
     pub sensitive: bool,
     /// Whether this permission belongs exclusively to packet runtimes.
     pub packet_only: bool,
@@ -195,11 +198,8 @@ grants! {
     #[permission("Commands", true)]
     pub commands: Vec<String>,
     /// Allows reading and stopping the chat messages and commands the player sends.
-    #[permission("Sent chat", true)]
+    #[permission("Chat", true)]
     pub chat: bool,
-    /// Allows bounded post-login packet delay through the private core endpoint.
-    #[permission("Packet delay", true)]
-    pub packet_delay: bool,
     /// Allows a package's overlay and view beside the container screens.
     #[permission("Screens", false)]
     pub screen: bool,
@@ -221,8 +221,8 @@ grants! {
     /// Allows retained local fullbright lighting, without altering server light data.
     #[permission("Fullbright", false)]
     pub fullbright: bool,
-    /// Allows sound handlers that observe and cancel local sound playback requests.
-    #[permission("Sound filtering", false)]
+    /// Allows observing and cancelling local sounds and requesting one-shot playback.
+    #[permission("Sound", false)]
     pub audio: bool,
     /// Lets a trusted packet mod see and change every session packet, and add resource packs.
     #[permission("Session packets", true, true)]
@@ -230,6 +230,40 @@ grants! {
     /// Links WASI clocks, randomness and captured output into a packet mod, never files or network.
     #[permission("WASI runtime", false, true)]
     pub wasi: bool,
+}
+
+/// Grants earlier versions wrote into saved mod lists and this one no longer has.
+const RETIRED_GRANTS: [&str; 1] = ["packet_delay"];
+
+/// Drops retired grants from saved lists and rejects unknown or repeated names.
+pub fn saved_grants<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ModGrants, D::Error> {
+    deserializer.deserialize_map(SavedGrants)
+}
+
+struct SavedGrants;
+
+impl<'de> Visitor<'de> for SavedGrants {
+    type Value = ModGrants;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a saved grants object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ModGrants, A::Error> {
+        let mut grants = serde_json::Map::new();
+        while let Some(name) = map.next_key::<String>()? {
+            if grants.contains_key(&name) {
+                return Err(A::Error::custom(format_args!("duplicate grant `{name}`")));
+            }
+            grants.insert(name, map.next_value()?);
+        }
+        for name in RETIRED_GRANTS {
+            grants.remove(name);
+        }
+        serde_json::from_value(serde_json::Value::Object(grants)).map_err(A::Error::custom)
+    }
 }
 
 impl ModGrants {
@@ -271,6 +305,19 @@ impl ModGrants {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_grants_reject_duplicate_permissions_before_migration() {
+        for json in [
+            r#"{"camera":false,"packet_delay":true,"camera":true}"#,
+            r#"{"commands":[],"commands":["ability"]}"#,
+            r#"{"packet_delay":false,"packet_delay":true}"#,
+        ] {
+            let error = saved_grants(&mut serde_json::Deserializer::from_str(json)).unwrap_err();
+            assert!(error.to_string().contains("duplicate grant"), "{error}");
+        }
+    }
+
     #[test]
     fn signed_grant_subsets_compare_every_capability_and_command_value() {
         let ceiling = ModGrants {
@@ -357,7 +404,6 @@ mod tests {
             "camera",
             "item_use",
             "interaction",
-            "packet_delay",
             "packets",
             "controls",
             "movement",

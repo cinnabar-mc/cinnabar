@@ -182,18 +182,9 @@ impl OreUiScreen {
         loop {
             frame.nodes.truncate(rollback.0);
             *frame.next = rollback.1;
-            let mut canvas = Canvas::new(
-                &mut *frame.nodes,
-                &mut *frame.next,
-                &mut *frame.layouts,
-                frame.font,
-                self.accessibility_metrics(frame.metrics),
-                frame.solid_page,
-                originals.as_deref(),
-            );
+            let mut canvas = Canvas::for_frame(self, frame, originals.as_deref());
             canvas.appearance =
                 super::theme::Appearance::from_dark(view.settings_options.oreui_dark_mode());
-            canvas.seconds = frame.now;
             canvas.transitions = Some(&mut self.transitions);
             canvas.offsets = offsets.clone();
             let focused = super::modal::draw(&mut canvas, view, size, &picker)?;
@@ -519,5 +510,27 @@ mod tests {
         // The current account takes no presses, so it never lights up.
         let current = Some(MenuAction::SwitchAccount(0));
         assert_eq!(row_fills(current, current), [MENU_ITEM.fill; 2]);
+    }
+
+    #[test]
+    fn signed_out_picker_with_more_than_three_accounts_keeps_every_account_switchable() {
+        let mut view = account_manager_view();
+        view.auth_state = AuthState::SignedOut;
+        view.feeds.account_active_id = None;
+        view.feeds.accounts = (0..5)
+            .map(|index| launcher::accounts::AccountProfile {
+                id: index.to_string(),
+                gamertag: format!("Player{index}"),
+                picture_path: None,
+            })
+            .collect();
+        let (_, actions, _) = draw(&view);
+        for index in 0..5 {
+            assert!(
+                actions.contains(&MenuAction::SwitchAccount(index)),
+                "missing SwitchAccount({index}): {actions:?}"
+            );
+        }
+        assert!(actions.contains(&MenuAction::AddAccount));
     }
 }

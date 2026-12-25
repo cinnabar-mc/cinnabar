@@ -17,7 +17,16 @@ pub fn read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     open(path)?.read(limit)
 }
 
+/// Resolves directory aliases and opens the leaf without following links.
+#[cfg(unix)]
+fn open(path: &Path) -> io::Result<Opened> {
+    // A macOS file picker grants only the chosen file, so opening its folder could be denied.
+    let file = regular(open_unix(rustix::fs::CWD, path, false)?)?;
+    Ok(Opened { file })
+}
+
 /// Resolves directory aliases, then opens the leaf without following links.
+#[cfg(not(unix))]
 fn open(path: &Path) -> io::Result<Opened> {
     let parent = path
         .parent()
@@ -94,17 +103,7 @@ impl Directory {
             let directory = index + 1 < components.len();
             #[cfg(unix)]
             {
-                use rustix::fs::{Mode, OFlags, openat};
-                let flags = OFlags::RDONLY
-                    | OFlags::NOFOLLOW
-                    | OFlags::CLOEXEC
-                    | OFlags::NONBLOCK
-                    | if directory {
-                        OFlags::DIRECTORY
-                    } else {
-                        OFlags::empty()
-                    };
-                opened = File::from(openat(&opened, Path::new(name), flags, Mode::empty())?);
+                opened = open_unix(&opened, Path::new(name), directory)?;
             }
             #[cfg(windows)]
             {
@@ -121,11 +120,8 @@ impl Directory {
                 ));
             }
         }
-        if !opened.metadata()?.is_file() {
-            return Err(io::Error::other("source is not a regular file"));
-        }
         Ok(Opened {
-            file: opened,
+            file: regular(opened)?,
             #[cfg(windows)]
             _parents: parents,
         })
@@ -156,6 +152,23 @@ impl Opened {
         }
         Ok(bytes)
     }
+}
+
+/// Refuses directories, FIFOs, sockets and devices.
+fn regular(file: File) -> io::Result<File> {
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("source is not a regular file"));
+    }
+    Ok(file)
+}
+
+/// Opens a Unix entry itself, relative to `base`, without waiting for a FIFO's writer.
+#[cfg(unix)]
+fn open_unix(base: impl std::os::fd::AsFd, path: &Path, directory: bool) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags, openat};
+    let mut flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    flags.set(OFlags::DIRECTORY, directory);
+    Ok(File::from(openat(base, path, flags, Mode::empty())?))
 }
 
 /// Opens a Windows entry itself; directories stay fixed while leaf files allow replacement.

@@ -29,19 +29,10 @@ impl OreUiScreen {
             .originals
             .as_deref()
             .filter(|_| self.look == Look::Originals);
-        let mut canvas = Canvas::new(
-            frame.nodes,
-            frame.next,
-            frame.layouts,
-            frame.font,
-            self.accessibility_metrics(frame.metrics),
-            frame.solid_page,
-            originals,
-        );
+        let mut canvas = Canvas::for_frame(self, frame, originals);
         canvas.appearance = theme::Appearance::from_dark(view.settings_options.oreui_dark_mode());
         canvas.capture_focus = true;
         canvas.offsets = scrolls.offsets().clone();
-        canvas.seconds = frame.now;
         canvas.transitions = Some(&mut self.transitions);
         let mut buttons = vec![(
             popup.button1.as_str().into(),
@@ -49,6 +40,7 @@ impl OreUiScreen {
                 popup.confirm,
                 launcher::menu::MenuAction::ConfirmRemoveShaderPack(..)
                     | launcher::menu::MenuAction::ConfirmLeaveRealm(..)
+                    | launcher::menu::MenuAction::Replays(..)
                     | launcher::menu::MenuAction::ConfirmRemoveLicenseAccount
             ) {
                 Variant::Destructive

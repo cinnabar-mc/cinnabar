@@ -36,6 +36,8 @@ pub struct DroppedItemView {
     /// Native interpolated ItemActor origin (not collision feet), including pickup
     /// flight, before renderer bob/lift.
     pub position: [f32; 3],
+    /// What 32-bit rounding took from `position`, for drawing only.
+    pub position_remainder: [f32; 3],
     pub age_ticks: f32,
     pub bob_phase: f32,
     /// Bob/lift contribution remaining while the item flies to its collector.
@@ -102,11 +104,12 @@ impl ActorStore {
         // The copied actor starts at its current origin, independently of frame interpolation.
         view.position = item.position;
         view.position[1] += ITEM_ACTOR_NETWORK_OFFSET;
+        view.position_remainder = [0.0; 3];
         let Some(collector) = self.actors.get(&collector_runtime_id) else {
             return;
         };
-        if self.pickup_visuals.len() < self.max_actors {
-            self.pickup_visuals.push(PickupVisual {
+        if self.notices.pickup_visuals.len() < self.max_actors {
+            self.notices.pickup_visuals.push(PickupVisual {
                 view,
                 collector_runtime_id,
                 collector_spawn_revision: collector.spawn_revision,
@@ -116,7 +119,7 @@ impl ActorStore {
     }
 
     pub(super) fn advance_pickup_visuals(&mut self) {
-        self.pickup_visuals.retain_mut(|pickup| {
+        self.notices.pickup_visuals.retain_mut(|pickup| {
             pickup.ticks = pickup.ticks.saturating_add(1);
             pickup.ticks < super::PICKUP_DURATION_TICKS
         });
@@ -149,12 +152,12 @@ impl ActorStore {
                 .filter(|actor| actor.status.pickup.is_none())
                 .filter_map(|actor| self.dropped_item_view(actor, alpha)),
         );
-        views.extend(self.pickup_visuals.iter().filter_map(|pickup| {
+        views.extend(self.notices.pickup_visuals.iter().filter_map(|pickup| {
             let collector = self
                 .actors
                 .get(&pickup.collector_runtime_id)
                 .filter(|actor| actor.spawn_revision == pickup.collector_spawn_revision)?;
-            let mut target = collector.interpolated_position(alpha)?;
+            let mut target = collector.interpolated_position(alpha)?.into_inner();
             target[1] += collector.network_position_offset() + COLLECTOR_Y_OFFSET;
             let progress =
                 (f32::from(pickup.ticks) + alpha) / f32::from(super::PICKUP_DURATION_TICKS);
@@ -189,7 +192,7 @@ impl ActorStore {
             return None;
         }
         let ticks = actor.status.age_ticks as f32 + alpha;
-        let mut position = actor.interpolated_position(alpha)?;
+        let mut position = actor.interpolated_position(alpha)?.into_inner();
         // Vanilla renders actors from their network position,
         // whereas our actor store retains collision feet for boxes and brightness.
         position[1] += ITEM_ACTOR_NETWORK_OFFSET;
@@ -198,6 +201,7 @@ impl ActorStore {
             runtime_id: actor.runtime_id,
             spawn_revision: actor.spawn_revision,
             position,
+            position_remainder: actor.interpolated_position_remainder(alpha),
             age_ticks: ticks,
             bob_phase: phase((
                 self.session_id,

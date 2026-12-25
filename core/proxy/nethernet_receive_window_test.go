@@ -10,9 +10,9 @@ import (
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/pion/datachannel"
-	"github.com/pion/dtls/v3"
-	"github.com/pion/dtls/v3/pkg/crypto/selfsign"
-	"github.com/pion/ice/v4"
+	"github.com/pion/dtls/v4"
+	"github.com/pion/dtls/v4/pkg/crypto/selfsign"
+	"github.com/pion/ice/v5"
 	"github.com/pion/logging"
 	"github.com/pion/sctp"
 	"github.com/pion/sdp/v3"
@@ -26,12 +26,12 @@ func TestNetherNetDialersReceiveMessagesUpToTheVanillaWindow(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	dialers := map[string]nethernet.Dialer{
 		"addressed server":   remoteServerNetwork(logger, nil, nil).NetherNet.Dialer,
-		"HTTP signaling":     httpNetherNetNetwork(logger, nil, nil).NetherNet.Dialer,
+		"web relay":          {API: peerFilteredAPI(allowAnyPeer), AllowIdentitylessServer: true},
 		"JSON-RPC signaling": scopedNetherNetNetwork{logger: logger}.transport().Dialer,
 		"local server":       {API: localNetherNetAPI(), AllowIdentitylessServer: true},
 	}
-	// One unsegmented message, well over pion's 1 MiB default and inside vanilla's window.
-	message := bytes.Repeat([]byte{0x5a}, vanillaSCTPReceiveWindow-(1<<20))
+	// One unsegmented message, well over pion's 1 MiB default and inside vanilla's 5 MiB window.
+	message := bytes.Repeat([]byte{0x5a}, 4<<20)
 	for name, dialer := range dialers {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -82,11 +82,7 @@ func serveOneMessage(ctx context.Context, signaling *oneServerSignaling, message
 	if err != nil {
 		return fmt.Errorf("parse offer: %w", err)
 	}
-	agent, err := ice.NewAgentWithOptions(
-		ice.WithNetworkTypes([]ice.NetworkType{ice.NetworkTypeUDP4}),
-		ice.WithCandidateTypes([]ice.CandidateType{ice.CandidateTypeHost}),
-		ice.WithIncludeLoopback(),
-	)
+	agent, err := ice.NewAgent(ice.WithIncludeLoopback())
 	if err != nil {
 		return fmt.Errorf("create ICE agent: %w", err)
 	}
@@ -117,7 +113,7 @@ func serveOneMessage(ctx context.Context, signaling *oneServerSignaling, message
 	if err != nil {
 		return fmt.Errorf("ICE accept: %w", err)
 	}
-	dtlsConn, err := dtls.ClientWithOptions(datagramConn{iceConn}, iceConn.RemoteAddr(),
+	dtlsConn, err := dtls.Client(datagramConn{iceConn}, iceConn.RemoteAddr(),
 		dtls.WithCertificates(certificate), dtls.WithInsecureSkipVerify(true))
 	if err != nil {
 		return fmt.Errorf("DTLS client: %w", err)

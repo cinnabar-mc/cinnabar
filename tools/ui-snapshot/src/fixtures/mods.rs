@@ -386,12 +386,6 @@ fn permissions(customizing: bool, show_all: bool, consent: bool, declared: bool)
             true,
         ),
         (
-            "Packet delay",
-            "Allows bounded post-login packet delay.",
-            false,
-            true,
-        ),
-        (
             "Movement",
             "Allows physics snapshots and one-shot jumps.",
             false,

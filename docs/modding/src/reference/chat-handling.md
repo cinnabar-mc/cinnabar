@@ -15,8 +15,9 @@ The player's own chat messages and slash commands before they are sent, for
 
 ### `chat-send-context`
 
-One line the player submitted: typed chat, a slash command or a command macro. Mods'
-own `gameplay.request-command` requests are not offered. Only `cancelled` is changeable.
+One line the player submitted, such as typed chat, a slash command, a command macro or a
+clicked chat command. Mods' own `gameplay.request-command` requests are not offered. Only
+`cancelled` is changeable.
 
 ```wit
 record chat-send-context {

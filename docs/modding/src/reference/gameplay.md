@@ -6,7 +6,7 @@
 
 Explicit local gameplay capabilities; no raw packet access.
 
-**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `packet_delay`; see each function.
+**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `audio`; see each function.
 
 ## Types
 
@@ -130,8 +130,7 @@ record movement-intents {
 
 ### `movement-input`
 
-A local control vector: right and forward axes are finite and bounded to -1..1.
-Buttons hold their controls as if bound; axes replace walking input for this frame.
+The player's admitted walking axes, within -1..1, and held buttons.
 
 ```wit
 record movement-input {
@@ -151,13 +150,38 @@ record movement-input {
 | `sneak` | `bool` |  |
 | `sprint` | `bool` |  |
 
+<a id="type-movement-override"></a>
+
+### `movement-override`
+
+Walking axes to replace, finite and within -1..1; none keeps the player's own axis.
+True holds a button as if bound; false adds nothing to physical input.
+
+```wit
+record movement-override {
+    right: option<f32>,
+    forward: option<f32>,
+    jump: bool,
+    sneak: bool,
+    sprint: bool,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `right` | `option<f32>` |  |
+| `forward` | `option<f32>` |  |
+| `jump` | `bool` |  |
+| `sneak` | `bool` |  |
+| `sprint` | `bool` |  |
+
 <a id="type-control-modes"></a>
 
 ### `control-modes`
 
 The game's own control modes, turned on in addition to the player's toggle sprint, toggle
 sneak and always sprint settings while renewed; false leaves the player's own setting.
-Always sprint applies only to keyboard and mouse.
+Always sprint applies to keyboard and mouse and to touch, not to gamepads.
 
 ```wit
 record control-modes {
@@ -272,8 +296,9 @@ Cancels pending local jump input after a successful callback, even outside gamep
 read-movement-input: func() -> result<option<movement-input>, string>;
 ```
 
-Reads admitted controls before any mod output is applied. Requires movement authority.
-None means focused gameplay does not own input.
+Deprecated and due for removal: leave an axis of `set-movement-input` as none instead of
+reading it here to supply it again. Reads admitted controls before any mod output is
+applied. Requires movement authority. None means focused gameplay does not own input.
 
 Types: [`movement-input`](gameplay.md#type-movement-input).
 
@@ -282,17 +307,18 @@ Types: [`movement-input`](gameplay.md#type-movement-input).
 ### `set-movement-input`
 
 ```wit
-set-movement-input: func(input: option<movement-input>) -> result<_, string>;
+set-movement-input: func(input: option<movement-override>) -> result<_, string>;
 ```
 
-Replaces walking axes and holds buttons as if bound, so the player's toggle and
-always-sprint modes still apply. Requires movement authority and focused gameplay. Renew
-every frame; none restores input. A frame whose callback the host defers keeps the last
-vector. Sprint applies to the supplied direction; hunger, item use, collision, input
-locks and server authority still apply. A complete vector belongs to the earliest
-supplying mod.
+Replaces the supplied walking axes and holds buttons as if bound, so the player's toggle
+and always-sprint modes still apply. Requires movement authority and focused gameplay.
+Renew every frame; none restores input. A frame whose callback the host defers keeps the
+last override. Supplying the forward axis lets sprint apply in any direction; otherwise
+sprint needs ordinary forward input. Hunger, item use, collision, input locks and server
+authority still apply. The earliest supplying mod owns the whole override, including the
+axes it leaves to the player.
 
-Types: [`movement-input`](gameplay.md#type-movement-input).
+Types: [`movement-override`](gameplay.md#type-movement-override).
 
 <a id="set-movement-intents"></a>
 
@@ -416,32 +442,6 @@ The cells change only when the server updates them; a rejected cell simply stays
 
 Types: [`block-position`](gameplay.md#type-block-position).
 
-<a id="set-packet-delay"></a>
-
-### `set-packet-delay`
-
-```wit
-set-packet-delay: func(delay-ms: u32) -> result<_, string>;
-```
-
-Requires packet-delay authority; 0 drains the queue, maximum 1000 milliseconds.
-Delays post-login application packets in both directions, without raw packet access.
-Retained only after a successful callback; no current gameplay frame required.
-
-<a id="read-relayed-position"></a>
-
-### `read-relayed-position`
-
-```wit
-read-relayed-position: func() -> result<option<vector3>, string>;
-```
-
-Requires packet-delay authority: the local feet position last relayed to the server, which
-trails the presented position while packets are delayed. None outside gameplay or while no
-delay is active.
-
-Types: [`vector3`](gameplay.md#type-vector3).
-
 <a id="read-camera"></a>
 
 ### `read-camera`
@@ -475,3 +475,19 @@ request-command: func(command: string) -> result<_, string>;
 ```
 
 Sent as a player command request after frame returns; the command must be granted by name.
+
+<a id="play-sound"></a>
+
+### `play-sound`
+
+```wit
+play-sound: func(name: string, volume: f32, pitch: f32) -> result<_, string>;
+```
+
+Requires `audio`. Requests a non-positional sound once when this frame commits.
+The name must be nonempty, contain only `[a-z0-9._-]` and fit in `MAX_SOUND_NAME_BYTES`.
+Unknown definitions play nothing. Volume ranges from 0 to `MAX_PLAYED_SOUND_VOLUME`
+and pitch from `MIN_PLAYED_SOUND_PITCH` to `MAX_PLAYED_SOUND_PITCH`.
+Every call counts toward `MAX_SOUNDS_PER_FRAME`, including rejected calls. Exceeding
+the limit traps. Mods share `TOTAL_SOUNDS_PER_FRAME` playback slots in round-robin
+order. Excess requests and requests from uncommitted frames are discarded.

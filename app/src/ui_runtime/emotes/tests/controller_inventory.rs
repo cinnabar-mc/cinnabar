@@ -10,7 +10,7 @@ use std::sync::Arc;
 fn inventory_harness(identifier: &str) -> Harness {
     let mut h = Harness::new();
     let (network, captured) = client_runtime::network::NetworkHandle::<
-        crate::runtime::network::resource_packs::PackApplication,
+        client_packs::resource_packs::PackApplication,
     >::stub_capturing_packets();
     let mut movement = client_interaction::movement::MovementTicker::default();
     movement.reset(1, 0, [0.0, 70.0, 0.0]);

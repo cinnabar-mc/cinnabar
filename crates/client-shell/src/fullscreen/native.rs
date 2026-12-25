@@ -9,7 +9,28 @@ use bevy::{
 
 /// The primary window's platform-confirmed fullscreen state; `None` while unknown or in transition.
 #[derive(Default, Resource)]
-pub struct NativeFullscreen(pub(super) Option<bool>);
+pub struct NativeFullscreen {
+    pub(super) settled: Option<bool>,
+    pub(super) borderless: bool,
+    pub(super) space: bool,
+}
+
+impl NativeFullscreen {
+    /// Whether macOS fills the display in place, which Bevy's window mode never reports.
+    pub fn borderless(&self) -> bool {
+        self.borderless
+    }
+
+    /// Whether winit holds a macOS fullscreen mode, exclusive ones included.
+    pub fn space(&self) -> bool {
+        self.space
+    }
+
+    /// Includes macOS modes entered outside Bevy's window-mode requests.
+    pub(super) fn active(&self) -> bool {
+        self.borderless || self.space
+    }
+}
 
 /// Leaves the state untouched while no native window exists, as in headless adapters.
 pub(super) fn sample(
@@ -20,11 +41,65 @@ pub(super) fn sample(
     let Ok(entity) = windows.single() else {
         return;
     };
-    if let Some(state) = WINIT_WINDOWS
-        .with_borrow(|windows| windows.get_window(entity).map(|window| settled(window)))
-    {
-        native.0 = state;
+    WINIT_WINDOWS.with_borrow(|windows| {
+        let Some(window) = windows.get_window(entity) else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        {
+            use winit::platform::macos::WindowExtMacOS;
+            native.borderless = window.simple_fullscreen();
+            native.space = window.fullscreen().is_some();
+        }
+        native.settled = if native.borderless {
+            Some(true)
+        } else {
+            settled(window)
+        };
+    });
+}
+
+/// Exits a Space entered with the green button while Bevy still reports Windowed.
+#[cfg(target_os = "macos")]
+pub(super) fn exit_space(entity: Entity) {
+    WINIT_WINDOWS.with_borrow(|windows| {
+        if let Some(window) = windows.get_window(entity) {
+            window.set_fullscreen(None);
+        }
+    });
+}
+
+/// Applies an in-place macOS transition when a native window exists.
+#[cfg(target_os = "macos")]
+pub(super) fn set_borderless(
+    entity: Entity,
+    fullscreen: bool,
+    settled: Option<bool>,
+) -> Option<bool> {
+    use winit::platform::macos::WindowExtMacOS;
+    WINIT_WINDOWS.with_borrow(|windows| {
+        let window = windows.get_window(entity)?;
+        Some(apply_borderless(
+            fullscreen,
+            settled,
+            || macos::appkit_window(window)?.screen(),
+            || window.set_simple_fullscreen(fullscreen),
+        ))
+    })
+}
+
+/// Only entry needs a live AppKit screen and a completed native exit.
+#[cfg(any(target_os = "macos", test))]
+fn apply_borderless<Screen>(
+    fullscreen: bool,
+    settled: Option<bool>,
+    screen: impl FnOnce() -> Option<Screen>,
+    apply: impl FnOnce() -> bool,
+) -> bool {
+    if fullscreen && (settled != Some(false) || screen().is_none()) {
+        return false;
     }
+    apply()
 }
 
 /// Wayland reports the compositor's last configure and Windows applies requests synchronously.
@@ -78,15 +153,20 @@ mod macos {
         static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
     }
 
-    /// Reports fullscreen only after AppKit posts that the window finished entering it.
-    pub(super) fn settled(window: &winit::window::Window) -> Option<bool> {
+    /// Resolves the live AppKit window on the main thread.
+    pub(super) fn appkit_window(window: &winit::window::Window) -> Option<Retained<NSWindow>> {
         let _main_thread = MainThreadMarker::new()?;
         let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
             return None;
         };
         // SAFETY: winit owns this live NSView, and AppKit access stays on the main thread.
         let view = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
-        let window = view.window()?;
+        view.window()
+    }
+
+    /// Reports fullscreen only after AppKit posts that the window finished entering it.
+    pub(super) fn settled(window: &winit::window::Window) -> Option<bool> {
+        let window = appkit_window(window)?;
         OBSERVER.with_borrow_mut(|observer| {
             if observer.as_ref().is_none_or(|observer| {
                 !std::ptr::eq(
@@ -160,5 +240,36 @@ mod macos {
                 unsafe { center.removeObserver(AsRef::<AnyObject>::as_ref(&**token)) };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_borderless;
+
+    #[test]
+    fn borderless_fullscreen_needs_a_screen_only_on_entry() {
+        let screen_without_monitor_id = Some(None::<u32>);
+        assert!(apply_borderless(
+            true,
+            Some(false),
+            || screen_without_monitor_id,
+            || true
+        ));
+        for settled in [None, Some(true)] {
+            assert!(!apply_borderless(
+                true,
+                settled,
+                || screen_without_monitor_id,
+                || unreachable!()
+            ));
+        }
+        assert!(!apply_borderless(
+            true,
+            Some(false),
+            || None::<()>,
+            || unreachable!()
+        ));
+        assert!(apply_borderless(false, Some(true), || None::<()>, || true));
     }
 }

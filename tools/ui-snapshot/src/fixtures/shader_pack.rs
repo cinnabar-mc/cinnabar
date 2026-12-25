@@ -4,6 +4,7 @@ use launcher::menu::{
     MenuAction, MenuView, RendererChoice,
     settings_options::SettingId,
     settings_sections::SettingSection,
+    shader_catalog::{Category, Device, PackId, Page},
     shader_pack_status::{
         LOADING_TOAST_DELAY, PackIssue, PackLoad, PackNotices, PackToast, failure_description,
         warning_description,
@@ -115,9 +116,10 @@ fn settings_shaders_partial() -> Fixture {
     Fixture::Menu(view)
 }
 
-/// The Shaders tab with two packs and the folder import control.
+/// The Shaders tab opened in a world, with two packs to compare and the folder import control.
 pub(super) fn pack_picker() -> Fixture {
     let mut view = super::settings(SettingSection::Shaders.definition().name);
+    view.over_world = true;
     view.shader_packs = Arc::from(["Dusk.zip".to_owned(), "Lumen".to_owned()]);
     desktop(&mut view);
     view.focused_action = Some(MenuAction::SettingsSection(
@@ -196,6 +198,7 @@ pub(super) fn video_shortcut() -> Fixture {
         unreachable!()
     };
     view.settings.section = SettingSection::Video.definition().index;
+    view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Graphics;
     view.focused_action = Some(MenuAction::SettingsOption(
         SettingId::GraphicsMode.index() as u16,
         0,
@@ -207,6 +210,22 @@ pub(super) fn settings_video() -> Fixture {
     Fixture::Menu(Box::new(super::settings(
         SettingSection::Video.definition().name,
     )))
+}
+
+/// The Discover screen and its default category.
+fn discover() -> Fixture {
+    let mut view = super::settings(SettingSection::Shaders.definition().name);
+    view.shader_catalog.page = Page::Discover(Category::All);
+    Fixture::Menu(Box::new(view))
+}
+
+/// A pinned catalog release on the narrow touch layout.
+fn discover_detail() -> Fixture {
+    let mut view = super::settings(SettingSection::Shaders.definition().name);
+    view.shader_catalog.page = Page::Detail(Category::Lightweight, PackId::Makeup);
+    view.shader_catalog.device = Device::MeetsMinimum;
+    view.touch_input = true;
+    Fixture::Menu(Box::new(view))
 }
 
 /// Shader-pack load toasts and the library's selected, loading and failed states.
@@ -240,6 +259,18 @@ pub(super) const STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: failed,
+    },
+    State {
+        name: "settings-shaders-discover",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: discover,
+    },
+    State {
+        name: "settings-shaders-discover-touch",
+        size: [740, 360],
+        gui_scale: GUI_SCALE,
+        fixture: discover_detail,
     },
     State {
         name: "settings-shaders-selected",

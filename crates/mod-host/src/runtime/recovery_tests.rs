@@ -309,6 +309,33 @@ fn fuel_recovery_keeps_presentation_and_discards_failed_parameter_writes() {
     );
 }
 
+/// `init` reads no invisible effects before the first frame, in a replacement guest too, and the
+/// recovered guest's frames read the list its host supplied.
+#[test]
+fn fuel_recovery_hides_the_invisible_effects_only_from_init() {
+    use cinnabar::extension::facts::Host as _;
+    let source = include_str!("../tests/invisible_effects.wat")
+        .replace("$FACTS", &crate::tests::interface("facts"));
+    let (engine, _ticker) = crate::execution::engine().unwrap();
+    let mut instance = Instance::new(
+        &engine,
+        source.as_bytes(),
+        ModGrants {
+            player_state: true,
+            ..Default::default()
+        },
+        String::new(),
+        Declared::default(),
+        None,
+    )
+    .unwrap();
+    instance.set_invisible_effects(&[16]);
+    instance.frame(CallbackOutcome::Executed).unwrap_err();
+    assert!(instance.recover_frame_fuel().unwrap());
+    let state = instance.store.data_mut();
+    assert_eq!(state.read_invisible_effects().unwrap().unwrap(), [16]);
+}
+
 #[test]
 fn fuel_recovery_seeds_the_initial_panel_before_sparse_init() {
     use cinnabar::extension::panel::Host as _;

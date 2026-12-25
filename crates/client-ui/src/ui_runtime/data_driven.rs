@@ -39,6 +39,7 @@ pub struct DataDrivenUi {
     shown: u64,
     /// The showing screen's control taking text or showing its options.
     focus: Option<actions::Focus>,
+    text_activation: u64,
     /// A screen closed this frame: it keeps the frame's input, so screens updating after it
     /// cannot act on keys and clicks it already handled.
     closing: bool,

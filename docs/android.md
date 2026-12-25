@@ -1,6 +1,13 @@
 # Android (experimental)
 
-The Android client is the desktop client built for arm64-v8a Android 8+ devices with Vulkan.
+The Android client is the desktop client built for arm64-v8a Android 8+ devices.
+Auto considers Vulkan first and also supports OpenGL ES 3.2. Select **GLES** in
+**Settings → Video → Display → Advanced → Graphics API** and restart to request it explicitly.
+If the app crashes while Auto prepares graphics behind the first menu, the next launch tries GLES
+until the app updates or the setting changes. GLES requires
+`GL_OES_texture_view` or `GL_EXT_texture_view` plus sufficient vertex and fragment storage.
+The APK cannot express that choice of drivers as a single install requirement. Startup
+checks the available drivers and reports an error if neither can run the renderer.
 The APK holds the client library, the Go core, `assetc` and the shader-pack compiler, plus
 the prep kit. It ships no game assets: first launch asks you to accept the Minecraft EULA,
 then downloads Mojang's sample resource pack and compiles the carriers into the app's private
@@ -21,6 +28,16 @@ duplicate log lines appear once with a repeat count. Include those details when 
 **Save report** writes a ZIP to Downloads with those details and Android's retained crash trace,
 when available. For native crashes on Android 12+, the trace is the original tombstone protobuf;
 attach the ZIP to the crash report. Nothing is uploaded automatically.
+
+On Android 15 and newer, a native crash during Vulkan graphics pipeline creation can include
+a `vkCreateGraphicsPipelines` entry in the tombstone's `crash_details`. Save the ZIP to keep
+this information. Each record gives the Vulkan caller’s thread ID (`tid`), pipeline label,
+sample count and shader entry points. Match `tid` to the crashing thread. If the driver
+crashes on a separate internal thread, treat the active pipelines as candidates only.
+The hex value after an entry point identifies SPIR-V generated for that stage within the
+same build. Raw shader modules omit it. The record may be absent if Android cannot supply
+a crash-detail handle. A pipeline can include several stages, so the record alone cannot
+tell which stage triggered a driver fault.
 
 ## Build and install
 
@@ -104,7 +121,7 @@ remote phone:
 ```sh
 min_sdk=$(python3 -c 'import json; print(json.load(open("packaging/android/runtime.json"))["min_sdk"])')
 cargo ndk -t arm64-v8a --platform "$min_sdk" test --locked -p render --lib \
-  --features bevy/android-native-activity --no-run
+  --features bevy/android-native-activity,wgpu/gles --no-run
 ```
 
 Use the test executable printed by Cargo, optionally stripping its debug information with
@@ -114,7 +131,8 @@ the NDK's `llvm-strip --strip-debug -o /tmp/terrain-test <test-executable>`. The
 bash packaging/android/test-terrain.sh /tmp/terrain-test <adb-serial> /tmp/terrain-capture
 ```
 
-Use a fresh output directory for each device. The runner checks the device's Vulkan GPU,
+Use a fresh directory for each run. Set `WGPU_BACKEND=gl` before the script to require
+a GLES capture. The runner defaults to Vulkan, checks the selected GPU,
 compares terrain across supported storage layouts and draw paths, and saves completed PNG
 frames with adapter metadata. Missing baseline GPU evidence fails the device run; unsupported
 optional paths remain named skips. Inspect those frames as well as the test result. The
@@ -124,6 +142,12 @@ server streaming, shader packs and performance still need their own acceptance r
 
 ## Controls
 
+Under **Settings > Touch**, enable **Tap to toggle sprint** or **Tap to toggle crouch**
+to keep that button pressed until you tap it again. Both default to hold. Sprint also ends
+when you lift your finger off the stick or open a screen. Crouch stays hold-only in water
+and while flying, and tapping it to leave a mount doesn't turn it on. If **Always Sprint**
+is on, you can still sprint automatically with the sprint button off.
+
 The stick moves, dragging elsewhere turns, and separate fingers hold jump, sneak, sprint,
 attack and use; use also opens a held book. The top-right buttons open pause and the inventory,
 and tapping a hotbar slot selects it. Screens without touch handling of their own, such as the
@@ -132,6 +156,9 @@ as the pointer; the inventory's close button closes it. Drop items by releasing 
 outside the inventory. Swipe Settings content or drag its scrollbar to scroll. Tapping a setting
 still activates it; a swipe does not. Settings > Touch adjusts look sensitivity and explains
 the on-screen controls. A hardware keyboard and mouse also drive gameplay.
+
+Menus account for display cutouts on Android 9 and newer and rounded corners on Android 12
+and newer. The game world still fills the screen.
 
 Import buttons for resource packs, mods, skins and capes open Android's document picker.
 A skin PNG imports without its separate geometry JSON; import a skin pack to keep custom geometry.
@@ -170,14 +197,15 @@ test. This runtime test does not establish acceptance of the complete client APK
 Android asset setup acquires the official Linux server and pinned guest runtime after
 Minecraft EULA acceptance. It prepares reusable startup code before starting the client, using
 an isolated temporary world and the installed server binary. Saved worlds are never opened by
-setup. The first saved-world open and later starts load the prepared code without rewriting it
-at every stop. A changed server or packaged runtime needs preparation again. Preparation failures
+setup. Low available memory defers code generation until a later launch. Worlds can run
+uncached in the meantime. A changed server or packaged runtime needs preparation again. Preparation failures
 are recorded in the setup log and leave remote play available. BDS world opens
 continue without cached code when it is unavailable; they never run another scratch preparation.
 No server binaries or game assets ship in the APK. The guest runtime downloads only the required library, checks
 its size and SHA-256, and reuses verified cached copies. An older source-archive cache is removed
-after the library is verified. Cache writes are skipped before creating a file if they would
-exceed the 512 MiB cache budget or leave less than 512 MiB free. Physical-phone startup,
+after the library is verified. Startup code is produced only with twice the cache budget
+(`LIMIT_MIB` in `local_worlds/code_cache.rs`) free; cache writes are skipped before creating a
+file if they would exceed that budget or leave less free space than it. Physical-phone startup,
 shutdown, storage and executable-cache acceptance remain incomplete.
 Login, offline play, lifecycle and
 performance acceptance remain incomplete across supported Android versions, CPU vendors and
@@ -212,10 +240,11 @@ and does not require Minecraft assets or a server download.
 
 Typing sign or book text still needs a hardware keyboard. Featured servers need only
 sign-in, whose code you enter on another device.
+The touch utility menu's emote wheel and player list are untested on a device.
 These stay keyboard, mouse or controller only: dropping the held item from the hotbar, pick
-block, the emote wheel, the player list, perspective, and mod or server Experience key
-bindings. Also missing are Back during gameplay, clipboard, opening links, Microsoft
-sign-in while the app is in the background, touch scrolling in forms and menus outside Settings,
+block, perspective, and mod or server Experience key bindings. Also missing are Back during
+gameplay, clipboard, opening links, Microsoft sign-in while the app is in the background,
+touch scrolling in forms and menus outside Settings,
 and the native touch layouts, remapping and control customization. Device performance, audio
 and suspend/resume are untested. See
-`plan.md`.
+the [platform](evidence/gates/platform.toml) and [rendering](evidence/gates/rendering.toml) ledgers.

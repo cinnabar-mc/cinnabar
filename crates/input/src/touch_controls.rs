@@ -2,6 +2,15 @@
 
 use crate::{MAX_TOUCH_CONTACTS, TouchContact, touch};
 
+/// Normalized viewport distance an action-button finger must move before drag-to-look engages.
+pub const ACTION_BUTTON_DRAG_DEADZONE: f32 = 0.012;
+
+/// Physical pixels from the stick's centre within which a finger does not move the player.
+const STICK_DEAD_ZONE: f32 = 25.0;
+
+/// Share of each stick axis that follows the drag's direction instead of its distance.
+const STICK_BEND: f32 = 0.3;
+
 /// A control's activation rectangle in normalized viewport coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchBounds {
@@ -37,12 +46,53 @@ impl TouchBounds {
         delta
     }
 
+    /// The movement a stick finger at `position` asks for on a `viewport` of physical pixels,
+    /// positive X right and positive Y forward; it can exceed unit length. The sprint button
+    /// makes any forward or backward drag full, which keeps it within 45 degrees of straight.
+    fn stick_movement(
+        self,
+        position: [f32; 2],
+        viewport: [f32; 2],
+        sprint_button: bool,
+    ) -> [f32; 2] {
+        let length = |[x, y]: [f32; 2]| (x * x + y * y).sqrt();
+        let [right, down]: [f32; 2] = std::array::from_fn(|axis| {
+            (position[axis] - (self.min[axis] + self.max[axis]) * 0.5) * viewport[axis]
+        });
+        let offset = [right, -down];
+        let distance = length(offset);
+        if distance <= STICK_DEAD_ZONE {
+            return [0.0; 2];
+        }
+        let radius = (self.max[0] - self.min[0]) * 0.5 * viewport[0];
+        let travel = radius - STICK_DEAD_ZONE;
+        let mut tilt = offset.map(|axis| axis / distance);
+        if travel > 0.0 {
+            let past = distance.min(radius) - STICK_DEAD_ZONE;
+            tilt = tilt.map(|axis| axis * past / travel);
+        }
+        if sprint_button && tilt[1] != 0.0 {
+            tilt[1] = tilt[1].signum();
+        }
+        let magnitude = length(tilt);
+        tilt.map(|axis| {
+            let bend = axis / magnitude * STICK_BEND;
+            bend + (1.0 - bend.abs()) * axis
+        })
+    }
+
     /// The D-pad cell under `position` as (column, row) from the top left, in thirds.
     fn dpad_cell(self, position: [f32; 2]) -> [u8; 2] {
         std::array::from_fn(|axis| {
             let fraction = (position[axis] - self.min[axis]) / (self.max[axis] - self.min[axis]);
             (fraction * 3.0).clamp(0.0, 2.0) as u8
         })
+    }
+
+    /// Whether a new finger at `position` lands on a D-pad cell with a direction. `forward` is
+    /// whether the pad is already held forward, which adds the diagonals.
+    pub fn dpad_steers(self, position: [f32; 2], forward: bool) -> bool {
+        dpad_direction(self.dpad_cell(position), forward) != [0.0; 2]
     }
 }
 
@@ -64,6 +114,8 @@ fn dpad_direction([column, row]: [u8; 2], moving_forward: bool) -> [f32; 2] {
 pub struct TouchControlRegion {
     pub hit_id: u16,
     pub bounds: TouchBounds,
+    /// Whether dragging a finger that starts here may turn the camera.
+    pub can_look: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -71,6 +123,9 @@ struct CapturedContact {
     contact_id: u64,
     activity_sequence: u64,
     position: [f32; 2],
+    drag_origin: [f32; 2],
+    drag_look_active: bool,
+    pulse_on_lift: bool,
     look_delta: [f32; 2],
     region: Option<TouchControlRegion>,
     /// A D-pad finger's current direction, which latches forward for the diagonals.
@@ -81,6 +136,8 @@ struct CapturedContact {
 #[derive(Clone, Debug, Default)]
 pub struct TouchControlState {
     contacts: Vec<CapturedContact>,
+    /// The stick last pressed, kept for its finger's final sample.
+    stick: Option<TouchBounds>,
 }
 
 impl TouchControlState {
@@ -118,13 +175,37 @@ impl TouchControlState {
             contact_id,
             activity_sequence,
             position,
+            drag_origin: position,
+            drag_look_active: false,
+            pulse_on_lift: true,
             look_delta: [0.0; 2],
             region,
             dpad: [0.0; 2],
         };
         contact.steer_dpad();
         self.contacts.push(contact);
+        if let Some(region) = region.filter(|region| region.hit_id == touch::JOYSTICK) {
+            self.stick = Some(region.bounds);
+        }
         region.is_some()
+    }
+
+    /// Replaces a stick sample's drawn deflection with the movement to route, on a `viewport`
+    /// of physical pixels. `sprint_button` is the state the last movement tick used.
+    #[must_use]
+    pub fn shape_stick(
+        &self,
+        sample: TouchContact,
+        viewport: [f32; 2],
+        sprint_button: bool,
+    ) -> TouchContact {
+        match self.stick {
+            Some(stick) if sample.hit_id == Some(touch::JOYSTICK) => TouchContact {
+                delta: stick.stick_movement(sample.position, viewport, sprint_button),
+                ..sample
+            },
+            _ => sample,
+        }
     }
 
     /// Moves a tracked finger, accumulating look motion; an invalid position releases it.
@@ -141,13 +222,12 @@ impl TouchControlState {
             return false;
         };
         if position != contact.position {
-            if contact
-                .region
-                .is_some_and(|region| region.hit_id == touch::LOOK_SURFACE)
-            {
-                for (axis, value) in position.into_iter().enumerate() {
-                    contact.look_delta[axis] += value - contact.position[axis];
+            match contact.region.map(|region| region.hit_id) {
+                Some(touch::LOOK_SURFACE) => contact.add_look_motion(position),
+                Some(hit_id) if touch::is_drag_look_button(hit_id) => {
+                    contact.add_button_look(position);
                 }
+                _ => {}
             }
             contact.position = position;
             contact.activity_sequence = activity_sequence;
@@ -157,8 +237,7 @@ impl TouchControlState {
     }
 
     pub fn release(&mut self, contact_id: u64) {
-        self.contacts
-            .retain(|contact| contact.contact_id != contact_id);
+        let _ = self.end(contact_id);
     }
 
     /// Drops every finger and pending look motion, as on focus or input-context loss.
@@ -166,26 +245,81 @@ impl TouchControlState {
         self.contacts.clear();
     }
 
-    /// Removes a lifted finger and returns its last sample, so its id can start a new contact
-    /// in the same frame while a tap shorter than a frame still lands.
+    /// Frees a finger's id and returns its final sample. Action buttons only pulse for
+    /// taps that ended before the first sample, never for a drag or an already routed hold.
     pub fn end(&mut self, contact_id: u64) -> Option<TouchContact> {
         let index = self
             .contacts
             .iter()
             .position(|contact| contact.contact_id == contact_id)?;
-        sample_contact(&mut self.contacts.remove(index))
+        let mut contact = self.contacts.remove(index);
+        if contact.region?.hit_id == touch::LOOK_SURFACE {
+            self.reset_button_look();
+        }
+        if !contact.pulse_on_lift {
+            return None;
+        }
+        sample_contact(&mut contact)
     }
 
     /// Captured fingers as contacts; look motion is consumed once, stick deflection stays held.
     pub fn sample(&mut self) -> Vec<TouchContact> {
+        if self.contacts.iter().any(|held| {
+            held.region
+                .is_some_and(|region| region.hit_id == touch::LOOK_SURFACE)
+        }) {
+            self.reset_button_look();
+        }
         self.contacts
             .iter_mut()
             .filter_map(sample_contact)
             .collect()
     }
+
+    /// Discard motion owned by the look surface without turning a button drag back into a tap.
+    fn reset_button_look(&mut self) {
+        for held in &mut self.contacts {
+            if held
+                .region
+                .is_some_and(|region| touch::is_drag_look_button(region.hit_id))
+            {
+                held.drag_origin = held.position;
+                held.drag_look_active = false;
+                held.look_delta = [0.0; 2];
+            }
+        }
+    }
 }
 
 impl CapturedContact {
+    /// Adds the change since the previous touch sample.
+    fn add_look_motion(&mut self, position: [f32; 2]) {
+        for (axis, value) in position.into_iter().enumerate() {
+            self.look_delta[axis] += value - self.position[axis];
+        }
+    }
+
+    /// Emits only movement beyond the deadzone until a button first starts looking.
+    fn add_button_look(&mut self, position: [f32; 2]) {
+        if self.drag_look_active {
+            self.add_look_motion(position);
+            return;
+        }
+        let offset = [
+            position[0] - self.drag_origin[0],
+            position[1] - self.drag_origin[1],
+        ];
+        let distance = offset[0].hypot(offset[1]);
+        if distance > ACTION_BUTTON_DRAG_DEADZONE {
+            self.drag_look_active = true;
+            self.pulse_on_lift = false;
+            let scale = (distance - ACTION_BUTTON_DRAG_DEADZONE) / distance;
+            for (axis, delta) in offset.into_iter().enumerate() {
+                self.look_delta[axis] += delta * scale;
+            }
+        }
+    }
+
     /// Follows a D-pad finger to the cell under it.
     fn steer_dpad(&mut self) {
         if let Some(region) = self.region.filter(|region| region.hit_id == touch::DPAD) {
@@ -197,10 +331,15 @@ impl CapturedContact {
 
 fn sample_contact(contact: &mut CapturedContact) -> Option<TouchContact> {
     let region = contact.region?;
+    if touch::is_drag_look_button(region.hit_id) {
+        contact.pulse_on_lift = false;
+    }
     let delta = match region.hit_id {
         touch::JOYSTICK => region.bounds.joystick_deflection(contact.position),
         touch::DPAD => contact.dpad,
-        touch::LOOK_SURFACE => std::mem::take(&mut contact.look_delta),
+        hit_id if region.can_look && touch::is_look_source(hit_id) => {
+            std::mem::take(&mut contact.look_delta)
+        }
         _ => [0.0; 2],
     };
     Some(TouchContact {

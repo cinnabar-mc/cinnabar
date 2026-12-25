@@ -25,6 +25,10 @@ pub(crate) fn attachment_states(
             canonical, input.face, supports,
         );
     }
+    if let Some((age, _)) = nether_vine(identifier) {
+        return (known_keys(canonical, &[age]) && state_value(canonical, age)?.as_u64()? <= 25)
+            .then(|| canonical.clone());
+    }
     if canonical.contains_key("torch_facing_direction") {
         if !known_keys(canonical, &["torch_facing_direction"]) {
             return None;
@@ -112,6 +116,15 @@ pub(crate) fn attachment_states(
         }
         set_state(&mut states, "facing_direction", Value::from(input.face))?;
         set_state(&mut states, "button_pressed_bit", Value::from(0))?;
+    } else if identifier == "minecraft:ladder" {
+        if !known_keys(canonical, &["facing_direction"])
+            || !(0..=5).contains(&state_value(canonical, "facing_direction")?.as_u64()?)
+            || !(2..=5).contains(&input.face)
+            || !supports[usize::from(input.face ^ 1)]?
+        {
+            return None;
+        }
+        set_state(&mut states, "facing_direction", Value::from(input.face))?;
     } else if known_keys(canonical, &["hanging"]) {
         state_bit(canonical, "hanging")?;
         let below = supports[0]?;
@@ -124,6 +137,15 @@ pub(crate) fn attachment_states(
         return None;
     }
     Some(states)
+}
+
+/// Weeping vines hang from the block above; twisting vines stand on the block below.
+fn nether_vine(identifier: &str) -> Option<(&'static str, u8)> {
+    match identifier {
+        "minecraft:weeping_vines" => Some(("weeping_vines_age", 1)),
+        "minecraft:twisting_vines" => Some(("twisting_vines_age", 0)),
+        _ => None,
+    }
 }
 
 /// Refuses additional state keys whose placement behavior has not been established.
@@ -184,8 +206,17 @@ pub(crate) fn support_requirement(
             None => SupportRequirement::Unsupported,
         };
     }
-    if identifier == "minecraft:frog_spawn" {
+    if matches!(identifier, "minecraft:frog_spawn" | "minecraft:waterlily") {
         return SupportRequirement::Face(0);
+    }
+    if let Some((_, face)) = nether_vine(identifier) {
+        return SupportRequirement::Face(face);
+    }
+    if identifier == "minecraft:ladder" {
+        return match state_value(states, "facing_direction").and_then(Value::as_u64) {
+            Some(face @ 2..=5) => SupportRequirement::Face((face as u8) ^ 1),
+            _ => SupportRequirement::Unsupported,
+        };
     }
     if is_carpet(identifier) {
         return SupportRequirement::Face(0);
@@ -243,12 +274,15 @@ pub(crate) fn support_acceptance(
             _ => None,
         };
     }
-    if identifier == "minecraft:frog_spawn" {
+    if matches!(identifier, "minecraft:frog_spawn" | "minecraft:waterlily") {
         return match support_identifier {
             "minecraft:water" | "minecraft:flowing_water" => Some(support_liquid_depth == Some(0)),
             "minecraft:air" => Some(false),
             _ => None,
         };
+    }
+    if nether_vine(identifier).is_some() && support_identifier == identifier {
+        return Some(true);
     }
     if accepts_support(identifier, support_identifier, full_cube) {
         return Some(true);
@@ -413,8 +447,7 @@ const UNRESOLVED_SURVIVAL_IDENTIFIERS: &[&str] = &[
     "minecraft:pale_moss_carpet",
     "minecraft:hanging_roots",
     "minecraft:nether_sprouts",
-    "minecraft:weeping_vines",
-    "minecraft:twisting_vines",
+    "minecraft:icicle",
     "minecraft:pointed_dripstone",
     "minecraft:small_dripleaf_block",
     "minecraft:big_dripleaf",
@@ -427,7 +460,6 @@ const UNRESOLVED_SURVIVAL_IDENTIFIERS: &[&str] = &[
     "minecraft:leaf_litter",
     "minecraft:fire",
     "minecraft:soul_fire",
-    "minecraft:ladder",
     "minecraft:bell",
     "minecraft:tripwire_hook",
     "minecraft:trip_wire",

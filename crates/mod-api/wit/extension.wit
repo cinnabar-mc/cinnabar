@@ -83,6 +83,11 @@ interface facts {
     record effect-facts { name-key: string, texture: string }
     /// None for an unknown effect id.
     read-effect: func(effect-id: s32) -> result<option<effect-facts>, string>;
+    /// The effects that show nothing, sorted by id: their name has no visible character in the
+    /// current language and server text, and they have no HUD icon or the server's packs make
+    /// it fully transparent. Packs and languages can change during a session. An error before
+    /// the component's first frame, as in `init`, when they are not known yet.
+    read-invisible-effects: func() -> result<list<s32>, string>;
 }
 
 /// Local wall-clock time; requires the clock grant.
@@ -455,6 +460,30 @@ interface budget {
     remaining-fuel: func() -> u64;
 }
 
+/// What the connected server asks this mod to turn off. A mod that has the listed modules or
+/// features turns them off while they are listed and restores its own settings afterwards.
+/// The host applies neither list to mods: it only stops a whole mod the server disables by ID.
+/// Grants: None; only entries for this mod's own ID and shared feature IDs are exposed.
+interface server-policy {
+    /// The current complete snapshot. The default, revision 0, disables nothing.
+    record policy {
+        /// Changes with every snapshot within this guest's lifetime. Compare it for equality.
+        revision: u64,
+        /// Module IDs the server listed under this mod's own ID, sorted. Always empty for a mod
+        /// without a stable ID. The mod defines its module IDs.
+        disabled-modules: list<string>,
+        /// Behavior IDs shared by the client and every mod, such as `cinnabar:freelook`, sorted.
+        disabled-features: list<string>,
+        /// Server-written plain text explaining the policy, at most 256 bytes. Untrusted.
+        reason: option<string>,
+    }
+    /// Reads the snapshot as of this callback's start. Revision 0 during an off-frame `init`,
+    /// outside a connection and until the server sends one.
+    read: func() -> policy;
+    /// Reads only the snapshot's revision, to skip `read` while nothing changed.
+    revision: func() -> u64;
+}
+
 /// Settings belong to the selected component's fixed companion file.
 /// Grants: `settings`.
 interface settings {
@@ -569,7 +598,8 @@ interface input {
         /// move-right, look-up, look-down, look-left, look-right, jump, sneak, sprint, attack,
         /// use, cycle-perspective, menu, back, hotbar-1 through hotbar-9, hotbar-previous,
         /// hotbar-next, ui-up, ui-down, ui-left, ui-right, ui-accept, ui-cancel, ui-tab-next,
-        /// ui-tab-previous, player-list, freelook, interact-with-toast, pick-item.
+        /// ui-tab-previous, player-list, freelook, interact-with-toast, pick-item, fly-up-slow,
+        /// fly-down-slow.
         action: string,
         context: binding-context,
         key: string,
@@ -687,8 +717,9 @@ interface teleport-handling {
 /// `handle-chat-send`.
 /// Grants: `chat` to run handle-chat-send; this interface only defines handler types.
 interface chat-handling {
-    /// One line the player submitted: typed chat, a slash command or a command macro. Mods'
-    /// own `gameplay.request-command` requests are not offered. Only `cancelled` is changeable.
+    /// One line the player submitted, such as typed chat, a slash command, a command macro or a
+    /// clicked chat command. Mods' own `gameplay.request-command` requests are not offered. Only
+    /// `cancelled` is changeable.
     record chat-send-context {
         /// The whole line, including a command's leading slash.
         text: string,
@@ -712,7 +743,7 @@ interface environment {
 }
 
 /// Explicit local gameplay capabilities; no raw packet access.
-/// Grants: Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `packet_delay`; see each function.
+/// Grants: Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `audio`; see each function.
 interface gameplay {
     /// Three coordinates; the containing record or function specifies their units and frame.
     record vector3 { x: f32, y: f32, z: f32 }
@@ -747,26 +778,36 @@ interface gameplay {
     cancel-jump: func() -> result<_, string>;
     /// True holds the control as if its binding were held; false adds nothing to physical input.
     record movement-intents { sprint: bool, sneak: bool }
-    /// A local control vector: right and forward axes are finite and bounded to -1..1.
-    /// Buttons hold their controls as if bound; axes replace walking input for this frame.
+    /// The player's admitted walking axes, within -1..1, and held buttons.
     record movement-input { right: f32, forward: f32, jump: bool, sneak: bool, sprint: bool }
-    /// Reads admitted controls before any mod output is applied. Requires movement authority.
-    /// None means focused gameplay does not own input.
+    /// Walking axes to replace, finite and within -1..1; none keeps the player's own axis.
+    /// True holds a button as if bound; false adds nothing to physical input.
+    record movement-override {
+        right: option<f32>,
+        forward: option<f32>,
+        jump: bool,
+        sneak: bool,
+        sprint: bool,
+    }
+    /// Deprecated and due for removal: leave an axis of `set-movement-input` as none instead of
+    /// reading it here to supply it again. Reads admitted controls before any mod output is
+    /// applied. Requires movement authority. None means focused gameplay does not own input.
     read-movement-input: func() -> result<option<movement-input>, string>;
-    /// Replaces walking axes and holds buttons as if bound, so the player's toggle and
-    /// always-sprint modes still apply. Requires movement authority and focused gameplay. Renew
-    /// every frame; none restores input. A frame whose callback the host defers keeps the last
-    /// vector. Sprint applies to the supplied direction; hunger, item use, collision, input
-    /// locks and server authority still apply. A complete vector belongs to the earliest
-    /// supplying mod.
-    set-movement-input: func(input: option<movement-input>) -> result<_, string>;
+    /// Replaces the supplied walking axes and holds buttons as if bound, so the player's toggle
+    /// and always-sprint modes still apply. Requires movement authority and focused gameplay.
+    /// Renew every frame; none restores input. A frame whose callback the host defers keeps the
+    /// last override. Supplying the forward axis lets sprint apply in any direction; otherwise
+    /// sprint needs ordinary forward input. Hunger, item use, collision, input locks and server
+    /// authority still apply. The earliest supplying mod owns the whole override, including the
+    /// axes it leaves to the player.
+    set-movement-input: func(input: option<movement-override>) -> result<_, string>;
     /// Renew every focused gameplay frame; omission releases both intents, and a frame whose
     /// callback the host defers keeps them. Requires movement authority; server movement,
     /// hunger and item-use restrictions still apply.
     set-movement-intents: func(intents: option<movement-intents>) -> result<_, string>;
     /// The game's own control modes, turned on in addition to the player's toggle sprint, toggle
     /// sneak and always sprint settings while renewed; false leaves the player's own setting.
-    /// Always sprint applies only to keyboard and mouse.
+    /// Always sprint applies to keyboard and mouse and to touch, not to gamepads.
     record control-modes { toggle-sprint: bool, toggle-sneak: bool, always-sprint: bool }
     /// Renew every focused gameplay frame; omission restores the player's own settings, and a
     /// frame whose callback the host defers keeps the modes. Requires movement authority. With
@@ -804,14 +845,6 @@ interface gameplay {
     /// discarded on focus loss or world changes. No camera or physical input is changed.
     /// The cells change only when the server updates them; a rejected cell simply stays.
     break-blocks: func(positions: list<block-position>) -> result<_, string>;
-    /// Requires packet-delay authority; 0 drains the queue, maximum 1000 milliseconds.
-    /// Delays post-login application packets in both directions, without raw packet access.
-    /// Retained only after a successful callback; no current gameplay frame required.
-    set-packet-delay: func(delay-ms: u32) -> result<_, string>;
-    /// Requires packet-delay authority: the local feet position last relayed to the server, which
-    /// trails the presented position while packets are delayed. None outside gameplay or while no
-    /// delay is active.
-    read-relayed-position: func() -> result<option<vector3>, string>;
     /// The last rendered camera, including third-person and rig offsets. Angles are actor YXZ
     /// radians.
     record camera-pose { position: vector3, yaw: f32, pitch: f32 }
@@ -825,6 +858,15 @@ interface gameplay {
 
     /// Sent as a player command request after frame returns; the command must be granted by name.
     request-command: func(command: string) -> result<_, string>;
+
+    /// Requires `audio`. Requests a non-positional sound once when this frame commits.
+    /// The name must be nonempty, contain only `[a-z0-9._-]` and fit in `MAX_SOUND_NAME_BYTES`.
+    /// Unknown definitions play nothing. Volume ranges from 0 to `MAX_PLAYED_SOUND_VOLUME`
+    /// and pitch from `MIN_PLAYED_SOUND_PITCH` to `MAX_PLAYED_SOUND_PITCH`.
+    /// Every call counts toward `MAX_SOUNDS_PER_FRAME`, including rejected calls. Exceeding
+    /// the limit traps. Mods share `TOTAL_SOUNDS_PER_FRAME` playback slots in round-robin
+    /// order. Excess requests and requests from uncommitted frames are discarded.
+    play-sound: func(name: string, volume: f32, pitch: f32) -> result<_, string>;
 }
 
 /// Local presentation cues shared by loaded mods; they carry no authority.
@@ -1174,6 +1216,7 @@ world extension {
     import render;
     import budget;
     import permissions;
+    import server-policy;
     import cinnabar:world-draw/drawing@0.2.0;
     /// Creates the initial retained UI state.
     export init: func();
@@ -1344,8 +1387,9 @@ world packet-mod {
 /// values and returns it; the host applies only the changeable values. Handlers run in load
 /// order, each receiving the previous handler's changes. They cannot call host imports and
 /// each call has full callback fuel within a shared per-event allowance; handlers without a
-/// full allowance are skipped. Denial and absence pass the event through unchanged. Traps and
-/// invalid values quarantine the component and keep the context it received.
+/// full allowance are skipped. Denial and absence pass the event through unchanged. Traps,
+/// invalid values and results over `MAX_HANDLER_RESULT_BYTES` quarantine the component and keep
+/// the context it received.
 /// A component exporting a handler world must implement every handler in it; include only
 /// the handlers a component uses.
 world sound-handler {
@@ -1367,10 +1411,11 @@ world teleport-handler {
 }
 
 /// See `sound-handler` for the shared handler contract.
-world chat-handler {
+world chat-send-handler {
     use chat-handling.{chat-send-context};
-    /// One call per line the player submits, before anything reaches the server. Each line has
-    /// its own `TOTAL_CHAT_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+    /// One call per line the client's send limit admits, before it reaches the server. Lines the
+    /// limit refuses are never offered, and a retried send is not offered again. Each line has
+    /// its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
     /// next `frame`, where host imports are available.
     export handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
 }
@@ -1382,5 +1427,5 @@ world handled-player-mod {
     include filtered-player-mod;
     include sound-handler;
     include teleport-handler;
-    include chat-handler;
+    include chat-send-handler;
 }

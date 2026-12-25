@@ -206,13 +206,18 @@ impl EquipmentRuntime {
         {
             return true;
         }
-        self.blocks.source.world.as_deref().is_some_and(|world| {
-            world
-                .resolve(assets::NetworkIdMode::Sequential, visual)
-                .model_template()
-                .and_then(|index| world.model_templates().get(index as usize))
-                .is_some_and(|model| model.flags & assets::MODEL_TEMPLATE_FLAG_STAIR != 0)
-        })
+        self.artwork
+            .blocks
+            .source
+            .world
+            .as_deref()
+            .is_some_and(|world| {
+                world
+                    .resolve(assets::NetworkIdMode::Sequential, visual)
+                    .model_template()
+                    .and_then(|index| world.model_templates().get(index as usize))
+                    .is_some_and(|model| model.flags & assets::MODEL_TEMPLATE_FLAG_STAIR != 0)
+            })
     }
 
     /// Retains a three-dimensional block item's emission from its active terrain generation.
@@ -223,23 +228,28 @@ impl EquipmentRuntime {
         let Some(visual) = self.held_block_visual(item.kind) else {
             return 0;
         };
-        self.blocks.source.world.as_deref().map_or(0, |world| {
-            world
-                .resolve(assets::NetworkIdMode::Sequential, visual)
-                .light_properties()
-                .emission()
-        })
+        self.artwork
+            .blocks
+            .source
+            .world
+            .as_deref()
+            .map_or(0, |world| {
+                world
+                    .resolve(assets::NetworkIdMode::Sequential, visual)
+                    .light_properties()
+                    .emission()
+            })
     }
 
     /// Borrows the active carried model source; consumers must match it to their terrain.
     pub(crate) fn prepared_block_items(&self) -> &Arc<PreparedBlockItems> {
-        &self.blocks.source
+        &self.artwork.blocks.source
     }
 
     /// Shares only the immutable inputs needed by the resource-pack worker.
     pub fn block_item_preparer(&self) -> Option<BlockItemPreparer> {
         Some(BlockItemPreparer {
-            world: Arc::clone(self.startup_blocks.source.world.as_ref()?),
+            world: Arc::clone(self.artwork.startup_blocks.source.world.as_ref()?),
             entities: Arc::clone(&self.assets),
             icons: Arc::clone(&self.icons),
         })
@@ -250,23 +260,24 @@ impl EquipmentRuntime {
         &mut self,
         prepared: Option<&crate::prepared_actor_artwork::PlacedBlockItems>,
     ) {
-        let blocks = prepared.unwrap_or(&self.startup_blocks);
-        if Arc::ptr_eq(&self.blocks.source, &blocks.source)
-            && self.blocks.locations == blocks.locations
+        let blocks = prepared.unwrap_or(&self.artwork.startup_blocks);
+        if Arc::ptr_eq(&self.artwork.blocks.source, &blocks.source)
+            && self.artwork.blocks.locations == blocks.locations
         {
             return;
         }
         self.meshes.retain(|key, rig| {
             if matches!(key, MeshKey::Block(_)) {
-                self.free_meshes.extend(*rig);
+                self.mesh_slots.free.extend(*rig);
                 false
             } else {
                 true
             }
         });
         self.pending
-            .retain(|geometry| !self.free_meshes.contains(&geometry.id));
-        self.blocks = blocks.clone();
+            .retain(|geometry| !self.mesh_slots.free.contains(&geometry.id));
+        self.artwork.blocks = blocks.clone();
+        self.worn.frame_reaches.clear();
     }
 
     /// The prepared carried visual a held stack draws. A retained stack draws the state it names,
@@ -275,7 +286,7 @@ impl EquipmentRuntime {
         match kind {
             HeldKind::Block(visual) => Some(visual),
             HeldKind::RetainedBlock { state, item } => state
-                .filter(|state| self.blocks.source.sheets.contains_key(state))
+                .filter(|state| self.artwork.blocks.source.sheets.contains_key(state))
                 .or(item),
             HeldKind::Sprite | HeldKind::Other => None,
         }
@@ -286,8 +297,9 @@ impl EquipmentRuntime {
         &self,
         visual: u32,
     ) -> Option<(usize, Placement, ActorArtworkLocation)> {
-        let index = *self.blocks.source.sheets.get(&visual)?;
+        let index = *self.artwork.blocks.source.sheets.get(&visual)?;
         let placement = self
+            .artwork
             .blocks
             .source
             .placements
@@ -297,7 +309,8 @@ impl EquipmentRuntime {
         Some((
             index,
             placement,
-            self.blocks
+            self.artwork
+                .blocks
                 .locations
                 .get(placement.layer)
                 .copied()
@@ -307,12 +320,17 @@ impl EquipmentRuntime {
 
     /// Returns only the active terrain generation's model, including the absence of one.
     pub(super) fn block_model(&self, visual: u32) -> Option<&[render_model::ActorRigVertex]> {
-        self.blocks.source.models.get(&visual).map(Vec::as_slice)
+        self.artwork
+            .blocks
+            .source
+            .models
+            .get(&visual)
+            .map(Vec::as_slice)
     }
 
     /// Reads alpha policy from the carrier that supplied the active block's pixels.
     pub(super) fn block_alpha_mode(&self, visual: u32) -> Option<render_model::HandItemAlphaMode> {
-        self.blocks.source.alpha.get(&visual).copied()
+        self.artwork.blocks.source.alpha.get(&visual).copied()
     }
 }
 

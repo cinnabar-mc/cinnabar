@@ -9,9 +9,9 @@ impl ModHost {
     pub fn has_teleport_handler(&self) -> bool {
         self.instance.has_teleport_handler()
     }
-    /// Whether this running component may cancel the player's chat lines.
-    pub fn has_chat_handler(&self) -> bool {
-        self.instance.has_chat_handler()
+    /// Whether this running component may cancel the player's submitted chat lines.
+    pub fn has_chat_send_handler(&self) -> bool {
+        self.instance.has_chat_send_handler()
     }
     /// The sound after this handler; failures leave the incoming context to the caller.
     pub fn handle_sound(&mut self, ctx: SoundContext) -> anyhow::Result<SoundContext> {
@@ -29,5 +29,9 @@ impl ModHost {
         player_authored: bool,
     ) -> anyhow::Result<ChatSendContext> {
         self.instance.handle_chat_send(ctx, player_authored)
+    }
+    /// Consumes the error of a handler call that stopped this component since the last frame.
+    pub fn take_handler_error(&mut self) -> Option<String> {
+        self.instance.take_handler_error()
     }
 }

@@ -37,14 +37,14 @@ impl MovementTicker {
 
     /// Revokes interactions while retaining inventory ownership for reconciliation.
     pub(super) fn invalidate_mining(&mut self) {
-        let next = self.mining_epoch_publisher.borrow().wrapping_add(1);
-        self.mining_epoch_publisher.send_replace(next);
-        for queued in &mut self.outbox {
+        let next = self.epochs.mining_epoch_publisher.borrow().wrapping_add(1);
+        self.epochs.mining_epoch_publisher.send_replace(next);
+        for queued in &mut self.queues.outbox {
             if let Some(mining) = queued.mining.take() {
                 self.revoked_mining.record(mining, true);
             }
         }
-        for pending in &mut self.pending_sends {
+        for pending in &mut self.queues.pending_sends {
             if let Some(mining) = pending.sample.mining.take() {
                 self.revoked_mining.record(mining, false);
             }

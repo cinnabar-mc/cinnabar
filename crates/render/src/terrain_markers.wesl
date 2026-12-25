@@ -1,7 +1,7 @@
 // Conditional terrain markers: barrier and light-block sprites that face the camera, and
 // structure-void boxes. Lit by their own cell and fogged like ordinary terrain, in gamma RGB.
 import bevy_render::view::View;
-import render::lighting::{terrain_light_levels, terrain_light_colour, world_fog_amount, world_atmosphere, tint_to_gamma, tint_to_linear};
+import render::lighting::{actor_distance_fog, terrain_light_levels, terrain_light_colour, tint_to_linear};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
 
 // The frames of one marker's art, selected by the shared terrain animation clock.
@@ -89,7 +89,7 @@ fn marker_vertex(
         return out;
     }
     let offset = section_camera_offset(block, local, view.world_position);
-    out.clip_position = camera_offset_clip(view.clip_from_world, view.world_position, offset);
+    out.clip_position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     out.uv = vec2(corner.x, 1.0 - corner.y);
     out.packed = packed;
     // Flipbooks step and blend exactly as terrain materials do.
@@ -138,7 +138,6 @@ fn marker_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
     let light = terrain_light_colour(terrain_light_levels((in.packed >> 8u) & 255u));
-    let fog_gamma = tint_to_gamma(vec4(world_atmosphere.fog_color_start.rgb, 1.0)).rgb;
-    let lit = mix(sampled.rgb * light, fog_gamma, world_fog_amount(in.camera_offset, vec3(0.0)));
+    let lit = actor_distance_fog(sampled.rgb * light, in.camera_offset, vec3(0.0));
     return tint_to_linear(vec4(lit, 1.0));
 }

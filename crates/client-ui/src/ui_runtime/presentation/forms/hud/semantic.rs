@@ -128,10 +128,12 @@ impl SemanticHud {
             self.world_text = world_text;
             changes.world_text = true;
         }
-        changes.world_text |= replace(
+        let background_changed = replace(
             &mut self.model.text_background_alpha,
             f64::from(settings.value(SettingId::HudTextBackgroundOpacity)) / 100.0,
         );
+        changes.world_text |= background_changed;
+        changes.text |= background_changed;
         #[cfg(test)]
         for (count, changed) in self.constructions.iter_mut().zip(changes.components()) {
             *count += usize::from(changed);
@@ -194,14 +196,16 @@ impl SemanticHud {
             &mut model.paper_doll,
             frame.paper_doll_requested(player.facts.player_game_mode(), settings),
         );
-        changed |=
-            replace(
-                &mut model.effects_visible,
-                !hide_effects
-                    && runtime.gameplay_hud().effects().iter().any(|effect| {
-                        effect.visible_at_tick(runtime.estimated_server_tick_at(clock))
-                    }),
-            );
+        let effects_tick = runtime.effects_tick_at(clock);
+        changed |= replace(
+            &mut model.effects_visible,
+            !hide_effects
+                && runtime
+                    .gameplay_hud()
+                    .effects()
+                    .iter()
+                    .any(|effect| effect.visible_at_tick(effects_tick)),
+        );
         changed |= replace(&mut model.spectator, !hotbar);
         changed
     }
@@ -330,8 +334,7 @@ impl SemanticHud {
             &mut self.model.tip,
             runtime
                 .hud()
-                .tip()
-                .filter(visible)
+                .tip_request()
                 .map(|text| (text.text.as_ref(), text.started_millis)),
         );
         changed |= refresh_timed(
@@ -549,7 +552,6 @@ fn refresh_title(
         fade_in,
         stay,
         fade_out,
-        background_alpha: 0.0,
         born,
     });
     true

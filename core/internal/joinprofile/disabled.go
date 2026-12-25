@@ -15,6 +15,9 @@ const Enabled = false
 // Start keeps the original context in shipping builds.
 func Start(ctx context.Context, _ uint64) context.Context { return ctx }
 
+// Active is always false in shipping builds.
+func Active(context.Context) bool { return false }
+
 // Mark does nothing in shipping builds.
 func Mark(context.Context, string) {}
 

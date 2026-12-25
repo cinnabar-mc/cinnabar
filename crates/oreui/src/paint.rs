@@ -26,15 +26,15 @@ use ui::{
 use super::theme::{
     Appearance, BODY, Bundle, EDGE, LETTER_SPACING, Rgba, Role, TEXT_DIMMEST, TEXT_SHADOW, Type,
 };
-use launcher::menu::{
-    MenuAction, MenuField,
-    view::{SettingsFocusLandmark, SettingsFocusTarget},
-};
+use launcher::menu::{MenuAction, MenuField, view::SettingsFocusTarget};
 use ui::{FONT_DESIGN_PIXEL_TEXELS, IconRef};
 use ui_engine::caret::TextSpot;
 use ui_engine::scroll::ScrollArea;
 use ui_engine::{
-    engine::{rect, screen::PaintError},
+    engine::{
+        rect,
+        screen::{PaintError, PaintFrame},
+    },
     text_metrics::TextMetrics,
 };
 
@@ -75,8 +75,7 @@ pub(super) struct Canvas<'a> {
     pub(super) hits: Vec<(MenuAction, UiRect)>,
     pub(super) focus_hits: Vec<(MenuAction, UiRect)>,
     pub(super) focus_targets: Vec<SettingsFocusTarget>,
-    pub(super) focus_landmarks: Vec<SettingsFocusLandmark>,
-    pub(super) focus_parent: Option<u16>,
+    pub(super) landmarks: super::focus::Landmarks,
     /// Opacity multiplier for everything drawn, for fading screens in.
     pub(super) alpha: f32,
     /// The menu clock used to select timed animation frames.
@@ -94,8 +93,7 @@ pub(super) struct Canvas<'a> {
     pub(super) appearance: Appearance,
     pub(super) settings_scrollbars: bool,
     pub(super) capture_focus: bool,
-    /// The clipping node drawing attaches to, and its bounds.
-    clip: Option<(UiNodeId, Bounds)>,
+    area: clip::DrawArea,
 }
 
 /// A scroll view being drawn: restore `outer` when it ends.
@@ -109,6 +107,36 @@ pub(super) struct Scroll {
 }
 
 impl<'a> Canvas<'a> {
+    /// Menu backdrops use the frame's insets even when accessibility scales the controls.
+    pub(super) fn for_frame(
+        screen: &super::OreUiScreen,
+        frame: &'a mut PaintFrame<'_>,
+        originals: Option<&'a Originals>,
+    ) -> Self {
+        let metrics = screen.accessibility_metrics(frame.metrics);
+        Self::with_metrics(frame, metrics, originals)
+    }
+
+    /// As [`Self::for_frame`], at `metrics` the caller has already scaled.
+    pub(super) fn with_metrics(
+        frame: &'a mut PaintFrame<'_>,
+        metrics: TextMetrics,
+        originals: Option<&'a Originals>,
+    ) -> Self {
+        let mut canvas = Self::new(
+            frame.nodes,
+            frame.next,
+            frame.layouts,
+            frame.font,
+            metrics,
+            frame.solid_page,
+            originals,
+        );
+        canvas.area.safe_area = frame.safe_area;
+        canvas.seconds = frame.now;
+        canvas
+    }
+
     pub(super) fn new(
         nodes: &'a mut Vec<UiNode>,
         next: &'a mut u32,
@@ -134,8 +162,7 @@ impl<'a> Canvas<'a> {
             hits: Vec::new(),
             focus_hits: Vec::new(),
             focus_targets: Vec::new(),
-            focus_landmarks: Vec::new(),
-            focus_parent: None,
+            landmarks: super::focus::Landmarks::default(),
             alpha: 1.0,
             seconds: 0.0,
             transitions: None,
@@ -149,7 +176,7 @@ impl<'a> Canvas<'a> {
             appearance: Appearance::Default,
             settings_scrollbars: false,
             capture_focus: false,
-            clip: None,
+            area: clip::DrawArea::default(),
         }
     }
 
@@ -219,7 +246,7 @@ impl<'a> Canvas<'a> {
         thumb: Bounds,
     ) -> Result<(), PaintError> {
         let track = rect(track[0], track[1], track[2], track[3])?;
-        let thumb = match self.clip {
+        let thumb = match self.area.clip {
             Some((_, clip)) => [
                 thumb[0].max(clip[0]),
                 thumb[1].max(clip[1]),
@@ -277,7 +304,7 @@ impl<'a> Canvas<'a> {
                 _ => {}
             }
         }
-        let parent = self.clip.map(|(id, _)| id);
+        let parent = self.area.clip.map(|(id, _)| id);
         self.nodes
             .push(UiNode::new(UiNodeId::new(*self.next), parent, area).with_visual(visual));
         *self.next = self.next.saturating_add(1);
@@ -286,7 +313,7 @@ impl<'a> Canvas<'a> {
 
     /// `b` relative to the clipping node it attaches to, as the UI tree lays out.
     fn local(&self, b: Bounds) -> Result<UiRect, PaintError> {
-        let [x, y] = self.clip.map_or([0.0; 2], |(_, c)| [c[0], c[1]]);
+        let [x, y] = self.area.clip.map_or([0.0; 2], |(_, c)| [c[0], c[1]]);
         rect(b[0] - x, b[1] - y, b[2] - x, b[3] - y)
     }
 
@@ -456,7 +483,7 @@ impl<'a> Canvas<'a> {
     ) -> Result<Arc<ui::TextLayout>, PaintError> {
         let mut request = self.text_request(value, layout_width(width, 1.0), style)?;
         let pitch = (request.line_height_64 as f32 * request.scale.get()
-            + request.wrap.line_padding_64 as f32)
+            + request.wrap.line_padding_65536 as f32 / 1_024.0)
             .max(1.0);
         request.wrap.align = ui::TextLineAlign::Center;
         request.wrap.max_lines = Some(
@@ -602,7 +629,7 @@ impl<'a> Canvas<'a> {
     }
 
     /// `value`'s unwrapped width and layout in `style`.
-    fn measured(
+    pub(super) fn measured(
         &mut self,
         value: &str,
         style: Type,
@@ -714,7 +741,7 @@ impl<'a> Canvas<'a> {
             self.focus_targets.push(SettingsFocusTarget {
                 action,
                 bounds,
-                landmark: self.focus_parent,
+                landmark: self.landmarks.parent,
             });
         }
         Ok(())
@@ -725,9 +752,9 @@ impl<'a> Canvas<'a> {
         self.pointer_hit(action, b)
     }
 
-    /// Publishes a clipped pointer target without changing the authored focus order.
-    pub(super) fn pointer_hit(&mut self, action: MenuAction, b: Bounds) -> Result<(), PaintError> {
-        let b = match self.clip {
+    /// Intersects window bounds with the current scroll viewport.
+    pub(super) fn clipped(&self, b: Bounds) -> Bounds {
+        match self.area.clip {
             Some((_, c)) => [
                 b[0].max(c[0]),
                 b[1].max(c[1]),
@@ -735,7 +762,12 @@ impl<'a> Canvas<'a> {
                 b[3].min(c[3]),
             ],
             None => b,
-        };
+        }
+    }
+
+    /// Publishes a clipped pointer target without changing the authored focus order.
+    pub(super) fn pointer_hit(&mut self, action: MenuAction, b: Bounds) -> Result<(), PaintError> {
+        let b = self.clipped(b);
         if b[2] <= b[0] || b[3] <= b[1] {
             return Ok(());
         }
@@ -753,11 +785,11 @@ impl<'a> Canvas<'a> {
     ) -> Result<Scroll, PaintError> {
         let area = self.local(viewport)?;
         let id = UiNodeId::new(*self.next);
-        let parent = self.clip.map(|(id, _)| id);
+        let parent = self.area.clip.map(|(id, _)| id);
         self.nodes
             .push(UiNode::new(id, parent, area).with_clip_children(true));
         *self.next = self.next.saturating_add(1);
-        let outer = self.clip.replace((id, viewport));
+        let outer = self.area.clip.replace((id, viewport));
         Ok(Scroll {
             id,
             first_node: self.nodes.len(),
@@ -781,7 +813,7 @@ impl<'a> Canvas<'a> {
     /// Ends `scroll` with `content` logical px drawn: a thumb shows when it
     /// overflows, and the view takes wheel and drag input next frame.
     pub(super) fn end_scroll(&mut self, scroll: Scroll, content: f32) -> Result<(), PaintError> {
-        self.clip = scroll.outer;
+        self.area.clip = scroll.outer;
         let v = scroll.viewport;
         let height = v[3] - v[1];
         let max = (content - height).max(0.0);
@@ -789,7 +821,7 @@ impl<'a> Canvas<'a> {
         let (mut track, mut thumb) = (None, None);
         if max > 0.0 {
             let width = self.r(if self.settings_scrollbars { 1.2 } else { 0.6 });
-            let side = (height * height / content).max(self.r(2.0));
+            let side = (height * height / content).max(self.r(2.0)).min(height);
             let top = v[1] + offset / max * (height - side);
             let bar = [v[2] - width, top, v[2], top + side];
             if self.settings_scrollbars {
@@ -805,7 +837,12 @@ impl<'a> Canvas<'a> {
                     super::theme::NEUTRAL20.fill,
                 )?;
                 self.fill(
-                    [bar[0] + e, bar[3] - self.r(0.4) - e, bar[2] - e, bar[3] - e],
+                    [
+                        bar[0] + e,
+                        (bar[3] - self.r(0.4) - e).max(bar[1] + e),
+                        bar[2] - e,
+                        bar[3] - e,
+                    ],
                     [88, 88, 90, 255],
                 )?;
             } else {
@@ -858,4 +895,60 @@ fn cover(mut icon: IconRef, bounds: Bounds) -> IconRef {
 /// unit to float error, or a word that exactly fits wraps mid-word.
 fn layout_width(width: f32, min: f32) -> u32 {
     (width.max(min) * 64.0).ceil() as u32
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::super::review_tests::paint;
+    use std::collections::HashMap;
+
+    #[test]
+    fn end_scroll_keeps_thumb_inside_tiny_and_zero_height_viewports() {
+        let (areas, _, _) = paint(HashMap::new(), |canvas| {
+            let empty = canvas
+                .begin_scroll("empty", [10.0, 20.0, 200.0, 20.0])
+                .unwrap();
+            canvas.end_scroll(empty, 500.0).unwrap();
+
+            for settings in [false, true] {
+                canvas.settings_scrollbars = settings;
+                let tiny = canvas
+                    .begin_scroll(
+                        if settings { "tiny-settings" } else { "tiny" },
+                        [10.0, 20.0, 200.0, 28.0],
+                    )
+                    .unwrap();
+                canvas.end_scroll(tiny, 500.0).unwrap();
+            }
+        });
+        assert_eq!(areas.len(), 3);
+        assert_eq!(areas[0].key, "empty");
+        for area in &areas {
+            let thumb = area.thumb.expect("overflowing viewport has a thumb");
+            let track = area.track.expect("overflowing viewport has a track");
+            assert!(thumb.min().y() >= area.viewport.min().y());
+            assert!(thumb.max().y() <= area.viewport.max().y());
+            assert_eq!(track.min().y(), area.viewport.min().y());
+            assert_eq!(track.max().y(), area.viewport.max().y());
+        }
+    }
+
+    #[test]
+    fn end_scroll_paints_settings_thumb_inside_a_short_viewport() {
+        let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+            canvas.settings_scrollbars = true;
+            let short = canvas
+                .begin_scroll("short", [10.0, 20.0, 200.0, 22.0])
+                .unwrap();
+            canvas.end_scroll(short, 500.0).unwrap();
+        });
+        assert!(nodes.len() > 1);
+        for node in &nodes {
+            let bounds = node.bounds();
+            assert!(
+                bounds.min().y() >= 20.0 && bounds.max().y() <= 22.0,
+                "{bounds:?} paints outside the viewport"
+            );
+        }
+    }
 }

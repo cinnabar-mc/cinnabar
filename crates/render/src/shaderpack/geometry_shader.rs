@@ -554,7 +554,7 @@ pub(crate) fn record(
     write_alt: u32,
     depth: Option<(&wgpu::TextureView, [u32; 2])>,
     input: Input<'_>,
-    groups: Option<&Groups>,
+    layer: Option<(&Groups, bool)>,
 ) {
     let pack = std::sync::Arc::clone(&state.pack);
     let Some(index) = pack.draws.iter().position(|draw| draw.kind == kind) else {
@@ -567,9 +567,13 @@ pub(crate) fn record(
         return;
     };
     let device = scratch.device.clone();
-    let groups = groups
-        .cloned()
-        .unwrap_or_else(|| state.bindings.draws[index].groups[state.targets.parity].clone());
+    let (groups, strict) = layer.map_or_else(
+        || {
+            let groups = &state.bindings.draws[index].groups[state.targets.parity];
+            (groups.clone(), false)
+        },
+        |(groups, strict)| (groups.clone(), strict),
+    );
     for first in (0..input.count / 3).step_by(scratch.capacity as usize) {
         let count = scratch.capacity.min(input.count / 3 - first);
         let program = &pack.programs[pack.draws[index].program];
@@ -588,6 +592,9 @@ pub(crate) fn record(
         if let Some((mut pass, _)) =
             super::frame_geometry::open_kind(encoder, state, kind, write_alt, depth)
         {
+            if strict {
+                pass.set_pipeline(pack.draws[index].layer_pipeline(strict));
+            }
             for (i, group) in groups.iter().take(3).enumerate() {
                 if let Some(group) = group {
                     pass.set_bind_group(i as u32, group, &[]);

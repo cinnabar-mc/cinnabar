@@ -42,7 +42,7 @@ pub const COMPILE_COMMAND: &str = "make world-assets";
 
 const VANILLA_SOURCE_JSON: &str = crate::VANILLA_SOURCE_MANIFEST;
 const FONT_SOURCE_JSON: &str = include_str!("../../../../assets/cinnangles-sans-source.json");
-const MAX_RUNTIME_BLOB_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_RUNTIME_BLOB_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ATMOSPHERE_BLOB_BYTES: u64 = 512 * 1024;
 const MAX_FONT_ASSET_BLOB_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_HUD_ASSET_BLOB_BYTES: u64 = 8 * 1024 * 1024;
@@ -114,10 +114,8 @@ pub struct LoadedFontAssets {
 
 mod actor_carrier;
 mod audio_carrier;
-mod audio_pcm_carrier;
 mod equipment_carrier;
 pub use actor_carrier::{ACTOR_ASSETS_FILENAME, actor_asset_path, require_actor_assets};
-pub use audio_pcm_carrier::load_audio_pcm_assets;
 pub use equipment_carrier::{equipment_asset_path, load_optional_equipment_assets};
 mod item_facts_carrier;
 pub use item_facts_carrier::require_item_facts;

@@ -594,7 +594,7 @@ fn queue_overlay(
     }
 }
 
-/// The HUD graph calls this after the hand pass, including Enhanced's post-grade path.
+/// The HUD graph calls this after the hand pass.
 pub(crate) fn draw_before_hud(
     view: Entity,
     target: &ViewTarget,

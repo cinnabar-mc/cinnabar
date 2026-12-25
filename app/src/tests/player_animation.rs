@@ -448,7 +448,7 @@ fn player_list_with(skin: u8, cape: Option<u8>, geometry: Option<(&str, &str)>) 
     }))
 }
 
-fn local_feed(main_hand: Option<&str>) -> LocalPlayerFeed {
+pub(super) fn local_feed(main_hand: Option<&str>) -> LocalPlayerFeed {
     LocalPlayerFeed {
         game_mode: None,
         uuid: [5; 16],
@@ -464,6 +464,7 @@ fn local_feed(main_hand: Option<&str>) -> LocalPlayerFeed {
         main_hand: main_hand.map(Arc::from),
         off_hand: None,
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         held_variants: Default::default(),
         main_hand_metadata: 0,
@@ -768,7 +769,9 @@ fn a_local_attack_sends_the_swing_and_swings_the_vanilla_pack_arm() {
                 .unwrap(),
         }),
         swing_duration: 6,
+        creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1_000,
     };
     let target = Crosshair::Actor(ActorHit {
@@ -804,7 +807,14 @@ fn a_local_attack_sends_the_swing_and_swings_the_vanilla_pack_arm() {
         .iter()
         .map(|packet| format!("{:?}", packet.kind()))
         .collect();
-    assert_eq!(names, ["InventoryTransactionPacket", "AnimatePacket"]);
+    assert_eq!(
+        names,
+        [
+            "AnimatePacket",
+            "InventoryTransactionPacket",
+            "AnimatePacket"
+        ]
+    );
     world.start_local_player_swing(swings.take_started().expect("the attack swings"));
     let swing = (0..3).map(|_| arm(&mut world)).collect::<Vec<_>>();
     assert!(

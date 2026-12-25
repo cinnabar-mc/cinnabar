@@ -16,6 +16,12 @@ payload fields. Unsolicited responses during opening/open states or before
 transport admission do not close anything. Typed server-initiated closes keep
 their identity checks and cursor reconciliation.
 
+The native client shows the inventory only when the server's open arrives; Cinnabar shows it on
+the key press. The player can therefore close it before that reply. The latest press decides: a
+reply to an open that was closed again is answered with a close and never shown, even after the
+request deadline. The same holds for the ridden actor's own window. Any other server window still
+opens.
+
 Regression coverage runs production keyboard handling with actual `E`/Escape
 messages, production inventory ingress, transport admission and three repeated
 open/close cycles. It exercises inventory, generic and odd well-formed response

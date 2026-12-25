@@ -1,6 +1,6 @@
 //! Bedrock `§` formatting-code parser.
 
-use super::{BedrockColor, MAX_TEXT_SPANS, TextError, TextSpan, TextSpans, TextStyle};
+use super::{BedrockColor, TextError, TextSpan, TextSpans, TextStyle};
 
 pub fn parse_bedrock_text(text: &str, max_bytes: usize) -> Result<TextSpans, TextError> {
     parse_bedrock_text_with_style(text, max_bytes, TextStyle::default())
@@ -34,6 +34,30 @@ pub fn formatting_code_boundary(text: &str, byte: usize) -> usize {
     byte
 }
 
+/// The codes that restore the formatting in effect at the end of `text`: each code since the
+/// last reset once, in the order last written.
+pub fn active_formatting_codes(text: &str) -> String {
+    let mut active: Vec<char> = Vec::new();
+    let mut characters = text.chars();
+    while let Some(character) = characters.next() {
+        if character != '§' {
+            continue;
+        }
+        let Some(code) = characters.next() else {
+            break;
+        };
+        match formatting_change(code) {
+            Some(FormattingChange::Reset) => active.clear(),
+            Some(_) => {
+                active.retain(|kept| *kept != code);
+                active.push(code);
+            }
+            None => {}
+        }
+    }
+    active.into_iter().flat_map(|code| ['§', code]).collect()
+}
+
 /// Parses formatting once and retains each visible character's source byte end.
 pub(super) fn parse_bedrock_text_with_sources(
     text: &str,
@@ -56,7 +80,7 @@ pub(super) fn parse_bedrock_text_with_sources(
     while let Some((end, character)) = characters.next() {
         if character != '§' {
             if style != buffer_style {
-                push_span(&mut spans, &mut buffer, buffer_style)?;
+                push_span(&mut spans, &mut buffer, buffer_style);
                 buffer_style = style;
             }
             buffer.push(character);
@@ -66,7 +90,7 @@ pub(super) fn parse_bedrock_text_with_sources(
 
         let Some((_, code)) = characters.peek().copied() else {
             if style != buffer_style {
-                push_span(&mut spans, &mut buffer, buffer_style)?;
+                push_span(&mut spans, &mut buffer, buffer_style);
                 buffer_style = style;
             }
             buffer.push(character);
@@ -91,16 +115,16 @@ pub(super) fn parse_bedrock_text_with_sources(
             FormattingChange::Reset => style = base_style,
         }
     }
-    push_span(&mut spans, &mut buffer, buffer_style)?;
+    push_span(&mut spans, &mut buffer, buffer_style);
     Ok((TextSpans(spans), sources))
 }
 
-struct NormalizedChars<'a> {
+pub(super) struct NormalizedChars<'a> {
     characters: std::iter::Peekable<std::str::CharIndices<'a>>,
 }
 
 impl<'a> NormalizedChars<'a> {
-    fn new(text: &'a str) -> Self {
+    pub(super) fn new(text: &'a str) -> Self {
         Self {
             characters: text.char_indices().peekable(),
         }
@@ -121,29 +145,13 @@ impl Iterator for NormalizedChars<'_> {
 }
 
 /// Commits one contiguous run once its visible style changes.
-fn push_span(
-    spans: &mut Vec<TextSpan>,
-    buffer: &mut String,
-    style: TextStyle,
-) -> Result<(), TextError> {
-    if buffer.is_empty() {
-        return Ok(());
-    }
-    let actual = spans
-        .len()
-        .checked_add(1)
-        .ok_or(TextError::FixedPointOverflow)?;
-    if actual > MAX_TEXT_SPANS {
-        return Err(TextError::SpanLimitExceeded {
-            actual,
-            limit: MAX_TEXT_SPANS,
+fn push_span(spans: &mut Vec<TextSpan>, buffer: &mut String, style: TextStyle) {
+    if !buffer.is_empty() {
+        spans.push(TextSpan {
+            text: std::mem::take(buffer).into_boxed_str(),
+            style,
         });
     }
-    spans.push(TextSpan {
-        text: std::mem::take(buffer).into_boxed_str(),
-        style,
-    });
-    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -190,6 +198,14 @@ mod review_tests {
         );
         let trailing = text.len() - '§'.len_utf8();
         assert_eq!(formatting_code_boundary(text, text.len()), trailing);
+    }
+
+    #[test]
+    fn active_codes_restart_at_a_reset_and_stay_bounded() {
+        assert_eq!(active_formatting_codes("§aA§r§lB§cC"), "§l§c");
+        assert_eq!(active_formatting_codes("§l§aA§l§b§?§"), "§a§l§b");
+        assert_eq!(active_formatting_codes(&"§l§c".repeat(5_000)), "§l§c");
+        assert_eq!(active_formatting_codes("plain§r"), "");
     }
 
     #[test]

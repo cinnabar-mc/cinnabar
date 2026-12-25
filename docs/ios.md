@@ -42,6 +42,10 @@ python packaging/ios/add-assets.py path/to/Cinnabar-<version>-unsigned.ipa
 This writes `Cinnabar-<version>-assets.ipa` beside the input (`--out` picks another path,
 `--local` another `.local` directory). The assets stay on your machine and device.
 
+Run both from a checkout of the IPA's own commit, which starts the app's `client.log`. Assets from
+another commit can fail the startup checks, and the app then closes just after the menu appears;
+the log's `fatal runtime error` line names the file to rebuild.
+
 ## Sideload from Windows
 
 Either tool signs the IPA with your Apple ID. A free Apple ID signs it for 7 days; sideload it
@@ -70,14 +74,24 @@ resolution, so a heavy pack is GPU-bound on a phone; its lower quality profiles 
 
 ## Controls
 
+Under **Settings > Touch**, enable **Tap to toggle sprint** or **Tap to toggle crouch**
+to keep that button pressed until you tap it again. Both default to hold. Sprint also ends
+when you lift your finger off the stick or open a screen. Crouch stays hold-only in water
+and while flying, and tapping it to leave a mount doesn't turn it on. If **Always Sprint**
+is on, you can still sprint automatically with the sprint button off.
+
 The same on-screen touch controls as on Android: the stick moves, dragging elsewhere turns,
-and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu text fields
-and chat ask iOS for its on-screen keyboard; nothing yet moves a field the keyboard covers. A Bluetooth
-keyboard and mouse work only as far as winit's UIKit backend delivers their input.
+and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu controls
+stay inside the screen's safe area, clear of rounded corners and display cutouts. Menu fields
+and chat use the space above the docked keyboard. Tap outside a field to dismiss the keyboard. In chat,
+Return sends the message and closes chat. Tap the background or a plain message to
+return to gameplay and keep the draft for the next time you open chat. The command shortcut
+resumes a command draft or starts a new command with `/`. A Bluetooth keyboard and mouse work
+only as far as winit's UIKit backend delivers their input.
 
 ## Not supported
 
 - Local worlds, mods and anything that needs JIT or a second process.
 - Preparing assets on the device: inject them with `add-assets.py` before sideloading.
 - The crash monitor and native crash dumps; Rust panics still write crash folders.
-- Clipboard and opening links. Sign in with the device code on another device.
+- Clipboard.

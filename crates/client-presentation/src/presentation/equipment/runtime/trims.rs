@@ -179,7 +179,9 @@ impl EquipmentRuntime {
             None
         } else {
             match self.meshes.iter().find(|(_, cached)| **cached == Some(rig)) {
-                Some((MeshKey::Sprite(index), _)) => Some(*self.placements.get(*index)?.as_ref()?),
+                Some((MeshKey::Sprite(index), _)) => {
+                    Some(*self.artwork.placements.get(*index)?.as_ref()?)
+                }
                 Some((MeshKey::Session(index), _)) => {
                     let (selected, placement, selected_location) =
                         self.session_sprite(&item.identifier, item.metadata)?;
@@ -208,10 +210,7 @@ impl EquipmentRuntime {
                 Some((Arc::clone(&selected.artwork), selected.texture)),
             )
         } else if let Some((catalog, _)) = self.binding_source(&item.identifier) {
-            let index = catalog
-                .bindings()
-                .partition_point(|binding| binding.identifier.as_ref() <= item.identifier.as_ref())
-                .checked_sub(1)?;
+            let index = catalog.binding_range(&item.identifier).next_back()?;
             (catalog, Some(index), None)
         } else if custom.is_some() {
             // A custom icon reads only its own trim artwork, so it needs no attachable.

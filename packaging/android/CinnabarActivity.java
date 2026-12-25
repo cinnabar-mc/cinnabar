@@ -6,8 +6,11 @@ import android.graphics.Rect;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -28,6 +31,8 @@ public final class CinnabarActivity extends NativeActivity {
     private int lastReportedKeyboards = -1;
     private int mLastButtonState = 0;
     private InputManager.InputDeviceListener inputDeviceListener;
+    private Surface gameSurface;
+    private float frameRateLimit;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -189,7 +194,7 @@ public final class CinnabarActivity extends NativeActivity {
         });
     }
 
-    /** Publishes UI obstructions while leaving the Vulkan surface at full size. */
+    /** Publishes UI obstructions while leaving the rendering surface at full size. */
     private void updateWindowGeometry(View decor, WindowInsets insets) {
         if (insets == null) return;
         final int bottomObstruction;
@@ -205,12 +210,51 @@ public final class CinnabarActivity extends NativeActivity {
             bottomObstruction = Math.max(0, location[1] + decor.getHeight() - visible.bottom);
             immersiveMode.keyboardVisibilityChanged(bottomObstruction > insets.getStableInsetBottom());
         }
-        safeAreaInsets = WindowGeometry.safeAreaInsetsPixels(insets, bottomObstruction);
+        safeAreaInsets = WindowGeometry.safeAreaInsetsPixels(insets, decor.getWidth(), decor.getHeight(), bottomObstruction);
     }
 
     /** Returns a left, top, right, bottom snapshot in physical surface pixels. */
     public int[] safeAreaInsetsPixels() {
         return safeAreaInsets;
+    }
+
+    /** A new surface has no frame-rate request, and a resize can follow a display-mode change. */
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        super.surfaceChanged(holder, format, width, height);
+        gameSurface = holder.getSurface();
+        requestDisplayRate();
+    }
+
+    /** Sets the player's frame-rate limit in hertz, or 0 for none. Called from the native thread. */
+    public void setFrameRateLimit(float hertz) {
+        runOnUiThread(() -> {
+            frameRateLimit = hertz;
+            requestDisplayRate();
+        });
+    }
+
+    /**
+     * Asks Android 11 and later to run the display at its highest rate for the current
+     * resolution, or at the player's limit when that is lower.
+     */
+    private void requestDisplayRate() {
+        if (Build.VERSION.SDK_INT < 30 || gameSurface == null || !gameSurface.isValid()) return;
+        Display display = getWindowManager().getDefaultDisplay();
+        Display.Mode current = display.getMode();
+        float rate = current.getRefreshRate();
+        for (Display.Mode mode : display.getSupportedModes()) {
+            if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                    && mode.getPhysicalHeight() == current.getPhysicalHeight()) {
+                rate = Math.max(rate, mode.getRefreshRate());
+            }
+        }
+        if (frameRateLimit > 0.0f) rate = Math.min(rate, frameRateLimit);
+        gameSurface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+    }
+
+    /** The display's current refresh rate, so system limits such as Battery Saver's apply. */
+    public int displayRefreshMillihertz() {
+        return Math.round(getWindowManager().getDefaultDisplay().getRefreshRate() * 1000);
     }
 
     @Override protected void onDestroy() {

@@ -127,6 +127,7 @@ impl Observer {
             drawing: None,
             identity: digest.finalize().into(),
             component: component.bytes,
+            signed_id: None,
             font: font.map(|snapshot| snapshot.bytes),
             ui: ui.map(|snapshot| snapshot.bytes),
             settings,

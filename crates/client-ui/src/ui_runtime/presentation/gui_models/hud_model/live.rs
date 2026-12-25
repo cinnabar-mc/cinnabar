@@ -13,6 +13,27 @@ impl UiPresentationRuntime {
         self.live_player_mesh(PreviewView::Hud, true, held, admit)
     }
 
+    /// Moves the HUD doll's bone palette to the current pose without a frame build, and returns
+    /// its mesh: the built one unless its geometry or materials changed. `None` when the last
+    /// build drew the player model any other way.
+    pub(in crate::ui_runtime::presentation) fn repose_hud_doll(&self) -> Option<Arc<UiMesh>> {
+        let view = self.preview.hud_preview_view;
+        let on_screen = self
+            .gui_models
+            .screen_model_drawn
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if on_screen || !self.doll_draws_captured_actor(view, true) {
+            return None;
+        }
+        // The controls around the doll did not change, so the build's admission still stands.
+        self.live_player_mesh(
+            view,
+            true,
+            self.preview_held_models([true; 2]),
+            |cache, mask, _, _| mask == cache.admitted,
+        )
+    }
+
     /// Draws the captured actor with the selected view and its own controller context.
     pub(in super::super) fn live_player_mesh(
         &self,
@@ -34,7 +55,7 @@ impl UiPresentationRuntime {
         let [width, height] = skin.dimensions();
         let icon = IconRef {
             color_mask: None,
-            page: (self.textures.dynamic_start() + super::super::SKIN_PAGE) as u16,
+            page: (self.images.textures.dynamic_start() + super::super::SKIN_PAGE) as u16,
             uv: [0, 0, width.try_into().ok()?, height.try_into().ok()?],
             glint: false,
         };
@@ -45,9 +66,9 @@ impl UiPresentationRuntime {
             .unwrap_or_else(|error| error.into_inner());
         cache.begin();
         let mut rig = Rig::new(
-            self.player_preview_pose.unwrap_or_default(),
+            self.preview.player_preview_pose.unwrap_or_default(),
             view,
-            self.player_preview_bob,
+            self.preview.player_preview_bob,
             held.each_ref().map(Option::is_some),
         );
         rig.parts = live.parts;
@@ -139,9 +160,10 @@ impl UiPresentationRuntime {
         }
 
         if body_visible
-            && self.menu_preview_model.cape_key.is_some()
-            && !self.gui_models.wearing_elytra
+            && self.preview.menu_preview_model.cape_key.is_some()
+            && self.preview.player_preview_gear.elytra.is_none()
             && let Some(icon) = self
+                .preview
                 .menu_preview_model
                 .cape_key
                 .as_ref()
@@ -150,7 +172,16 @@ impl UiPresentationRuntime {
         {
             model(&live.cape, icon, &|_| false, None, None)?;
         }
+        for draw in &self.gui_models.live_equipment.elytra {
+            // A cape's image takes the place of the wings' own, once its artwork is ready.
+            let cape = self.preview.menu_preview_model.cape_key.as_deref();
+            let icon = cape
+                .and_then(|key| self.menu_artwork_icon(key))
+                .map_or(draw.icon, |cape| cape.with_glint(draw.icon.glint));
+            model(&draw.model, icon, &|_| false, Some(&draw.layer), None)?;
+        }
         for item in self
+            .preview
             .menu_preview_model
             .cosmetics
             .iter()
@@ -225,7 +256,7 @@ impl UiPresentationRuntime {
             )?;
         }
         for slot in 0..4 {
-            let Some(texture) = &self.player_preview_gear.armor[slot] else {
+            let Some(texture) = &self.preview.player_preview_gear.armor[slot] else {
                 continue;
             };
             let icon = self
@@ -249,7 +280,7 @@ impl UiPresentationRuntime {
                 &armor_source(slot),
                 frames.iter().map(|frame| frame.0),
                 frames.iter().map(|frame| normal_frame(frame.1, false)),
-                icon.with_glint(self.player_preview_gear.armor_glint[slot]),
+                icon.with_glint(self.preview.player_preview_gear.armor_glint[slot]),
                 texture.tint,
                 live.overlay_color,
             )?;
@@ -320,7 +351,7 @@ impl UiPresentationRuntime {
             prepared?;
         }
         // The particle mesh follows the preview view it was generated for.
-        if view == self.player_preview_view
+        if view == self.preview.player_preview_view
             && let Some(particles) = self.gui_models.particles.mesh.as_deref()
         {
             for batch in particles.batches() {
@@ -333,7 +364,11 @@ impl UiPresentationRuntime {
 
 impl HudModel {
     /// Applies the controller's material and texture transforms to the just-appended geometry.
-    fn style_last_layer(&mut self, start: usize, layer: &actor_animation::RenderTextureLayer) {
+    pub(super) fn style_last_layer(
+        &mut self,
+        start: usize,
+        layer: &actor_animation::RenderTextureLayer,
+    ) {
         let state = layer.material_state.unwrap_or_default();
         let raster = layer.render_state.unwrap_or_default();
         for bone in &mut self.bones[start..] {

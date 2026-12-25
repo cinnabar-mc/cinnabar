@@ -18,11 +18,12 @@ pub(super) fn render() -> String {
     section!("Event handlers",
         mod_api::ACTION_FILTER_FUEL => "Independent fuel for one synchronous action-filter call.",
         mod_api::HANDLER_CALL_FUEL => "Fuel for one handler call; a handler is skipped when its event family's remaining allowance is smaller.",
+        mod_api::MAX_HANDLER_RESULT_BYTES => "Bytes copied from one handler's returned context; a larger result quarantines the mod.",
         mod_api::TOTAL_SOUND_HANDLER_FUEL => "Guest fuel shared by all sound handlers per audio frame.",
         mod_api::MAX_HANDLED_SOUNDS => "New playback requests offered per audio frame; excess requests play unhandled.",
-        mod_api::MAX_SOUND_NAME_BYTES => "Bytes in one offered sound-definition name.",
+        mod_api::MAX_SOUND_NAME_BYTES => "Bytes in a sound definition name for playback or filtering.",
         mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame.",
-        mod_api::TOTAL_CHAT_HANDLER_FUEL => "Guest fuel shared by all chat handlers per submitted line."
+        mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL => "Guest fuel shared by all chat-send handlers per submitted line."
     );
     section!("Execution and packages",
         mod_host::FRAME_FUEL => "Fuel for one personal-mod frame.",
@@ -36,6 +37,7 @@ pub(super) fn render() -> String {
         mod_host::MAX_COMPONENT_SOURCE_BYTES => "Component envelope including embedded resources.",
         mod_host::package::MAX_PACKAGE_BYTES => "Indexed directory package bytes.",
         mod_host::MAX_LABEL_BYTES => "Plain label bytes.",
+        mod_api::MAX_MOD_ID_BYTES => "Declared stable mod ID bytes.",
         mod_api::MAX_SETTINGS_BYTES => "Settings JSON bytes.",
         mod_api::files::MAX_PATH_BYTES => "Bytes per output folder or file path.",
         mod_api::files::MAX_OPEN_FOLDERS => "Output folders open in one instance.",
@@ -126,7 +128,6 @@ pub(super) fn render() -> String {
     section!("Requests and camera",
         mod_api::MAX_CAMERA_DELTA_RADIANS => "Accumulated rotation per axis per callback, in radians.",
         mod_api::MAX_ENTITY_REACH_BLOCKS => "Local actor attack reach in blocks.",
-        mod_api::MAX_PACKET_DELAY_MS => "Post-login application packet delay in milliseconds.",
         mod_api::MAX_INVENTORY_REQUESTS => "Inventory requests per callback.",
         mod_api::MAX_RIG_SIDE_BLOCKS => "Absolute rig side offset in blocks.",
         mod_api::MAX_RIG_VERTICAL_BLOCKS => "Absolute rig vertical offset in blocks.",
@@ -144,6 +145,11 @@ pub(super) fn render() -> String {
         mod_api::MAX_CUE_NAME_BYTES => "Cue name bytes.",
         mod_api::MAX_CUE_VALUES => "Scalar values per cue.",
         mod_api::MAX_INCOMING_CUES => "Incoming cues per callback.",
+        mod_api::MAX_SOUNDS_PER_FRAME => "Playback attempts per frame, including rejected calls.",
+        mod_api::TOTAL_SOUNDS_PER_FRAME => "Playback requests shared across all mods per audio frame.",
+        mod_api::MAX_PLAYED_SOUND_VOLUME => "Loudest volume a requested sound may have.",
+        mod_api::MIN_PLAYED_SOUND_PITCH => "Lowest pitch a requested sound may have.",
+        mod_api::MAX_PLAYED_SOUND_PITCH => "Highest pitch a requested sound may have.",
     );
     section!("Drawing, masks and shaders",
         mod_api::MAX_RENDER_CALLS => "Render and retained-drawing calls per callback, including refusals.",

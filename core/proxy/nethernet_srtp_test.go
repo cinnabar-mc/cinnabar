@@ -16,14 +16,14 @@ import (
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/pion/datachannel"
-	"github.com/pion/dtls/v3"
-	"github.com/pion/dtls/v3/pkg/crypto/fingerprint"
-	"github.com/pion/dtls/v3/pkg/crypto/selfsign"
-	"github.com/pion/ice/v4"
+	"github.com/pion/dtls/v4"
+	"github.com/pion/dtls/v4/pkg/crypto/fingerprint"
+	"github.com/pion/dtls/v4/pkg/crypto/selfsign"
+	"github.com/pion/ice/v5"
 	"github.com/pion/logging"
 	"github.com/pion/sctp"
 	"github.com/pion/sdp/v3"
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 )
 
 // A NetherNet server whose DTLS client offers no use_srtp extension, as data-channel-only
@@ -88,11 +88,7 @@ func serveNoSRTPNetherNet(ctx context.Context, signaling *oneServerSignaling) ([
 		return nil, fmt.Errorf("parse offer: %w", err)
 	}
 
-	agent, err := ice.NewAgentWithOptions(
-		ice.WithNetworkTypes([]ice.NetworkType{ice.NetworkTypeUDP4}),
-		ice.WithCandidateTypes([]ice.CandidateType{ice.CandidateTypeHost}),
-		ice.WithIncludeLoopback(),
-	)
+	agent, err := ice.NewAgent(ice.WithIncludeLoopback())
 	if err != nil {
 		return nil, fmt.Errorf("create ICE agent: %w", err)
 	}
@@ -125,7 +121,7 @@ func serveNoSRTPNetherNet(ctx context.Context, signaling *oneServerSignaling) ([
 		return nil, fmt.Errorf("ICE accept: %w", err)
 	}
 	// No dtls.WithSRTPProtectionProfiles: the ClientHello carries no use_srtp extension.
-	dtlsConn, err := dtls.ClientWithOptions(datagramConn{iceConn}, iceConn.RemoteAddr(),
+	dtlsConn, err := dtls.Client(datagramConn{iceConn}, iceConn.RemoteAddr(),
 		dtls.WithCertificates(certificate), dtls.WithInsecureSkipVerify(true))
 	if err != nil {
 		return nil, fmt.Errorf("DTLS client: %w", err)
@@ -161,7 +157,7 @@ func serveNoSRTPNetherNet(ctx context.Context, signaling *oneServerSignaling) ([
 	}
 }
 
-// gatherHostCandidates returns the agent's complete set of local host candidates.
+// gatherHostCandidates returns the agent's complete set of local IPv4 host candidates.
 func gatherHostCandidates(ctx context.Context, agent *ice.Agent) ([]webrtc.ICECandidate, error) {
 	var (
 		mu         sync.Mutex
@@ -187,7 +183,10 @@ func gatherHostCandidates(ctx context.Context, agent *ice.Agent) ([]webrtc.ICECa
 	}); err != nil {
 		return nil, fmt.Errorf("register candidate handler: %w", err)
 	}
-	if err := agent.GatherCandidates(); err != nil {
+	if err := agent.Gather(
+		ice.WithNetworkTypes([]ice.NetworkType{ice.NetworkTypeUDP4}),
+		ice.WithCandidateTypes([]ice.CandidateType{ice.CandidateTypeHost}),
+	); err != nil {
 		return nil, fmt.Errorf("gather candidates: %w", err)
 	}
 	select {

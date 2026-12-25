@@ -17,6 +17,10 @@ use crate::programs::ProgramGroup;
 use crate::reflection::{SamplerClass, TextureDimension};
 use crate::source::PackSource;
 
+/// The `shaders.properties` key a pack sets to `true` to have Cinnabar's far terrain drawn over
+/// its finished frame; see `docs/reference/shader-pack-far-terrain.md`.
+pub const FAR_TERRAIN_PROPERTY: &str = "cinnabar.farTerrain";
+
 /// Parsed shaders.properties after conditional preprocessing.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct ShaderProperties {
@@ -91,6 +95,12 @@ impl ShaderProperties {
             .rev()
             .find(|(entry_key, _)| entry_key == key)
             .map(|(_, value)| value.as_str())
+    }
+
+    /// Whether the pack opts into far terrain with [`FAR_TERRAIN_PROPERTY`]. `dh_*` programs do
+    /// not count: they expect Distant Horizons' own uniforms and depth textures.
+    pub fn far_terrain(&self) -> bool {
+        self.get(FAR_TERRAIN_PROPERTY) == Some("true")
     }
 
     /// The last enable rule for `program` in `dimension` (folder name like "world0", empty for

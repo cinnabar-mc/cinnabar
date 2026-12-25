@@ -81,6 +81,11 @@ impl Producer {
         }
     }
 
+    /// Starts preparing `prepared` if it is not ready and capacity allows.
+    pub(super) fn prepare(&self, prepared: &Arc<preparation::PreparedAssets>) {
+        prepared.prepare(&self.admission, &self.executor);
+    }
+
     /// Retains an immutable source before attempting any admission; no failed attempt loses it.
     pub(super) fn push(
         &mut self,

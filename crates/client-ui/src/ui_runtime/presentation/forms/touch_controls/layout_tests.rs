@@ -208,11 +208,12 @@ fn crosshair_factory_layout_uses_proportional_centers_and_height_based_sizes() {
 }
 
 /// Paints the overlay with deterministic in-memory fixtures, so menu interaction needs no install.
-fn paint_touch(p: &mut UiPresentationRuntime, runtime: &UiRuntime, size: [u32; 2]) {
+fn paint_touch(p: &mut UiPresentationRuntime, runtime: &UiRuntime, size: [u32; 2]) -> Vec<UiNode> {
+    let mut nodes = Vec::new();
     let metrics = TextMetrics::for_viewport(size, ui::DpiScale::new(1.).unwrap(), None);
     p.append_touch_controls(
         runtime,
-        &mut Vec::new(),
+        &mut nodes,
         &mut 0,
         metrics,
         [
@@ -221,6 +222,7 @@ fn paint_touch(p: &mut UiPresentationRuntime, runtime: &UiRuntime, size: [u32; 2
         ],
     )
     .unwrap();
+    nodes
 }
 
 /// Resolves a painted control's center through the same hit test used by gameplay.
@@ -361,5 +363,116 @@ fn held_utility_choice_paints_pressed_feedback() {
             hit_center(&p, touch::DEBUG_OVERLAY, size).hit_id,
             touch::DEBUG_OVERLAY
         );
+    }
+}
+
+#[test]
+fn touch_controls_opacity_scales_rendered_node_alpha() {
+    use launcher::menu::settings_options::{
+        SettingId, SettingsOptions, touch_control_mode::TOUCH_CONTROL_MODES,
+    };
+
+    let runtime = UiRuntime::new(1);
+    let size = [854, 480];
+    let textures = [
+        "textures/gui/controls/jump_dpad",
+        "textures/ui/attack",
+        "textures/ui/jump",
+    ]
+    .map(|path| assets::UiTexturePlacement {
+        path: path.into(),
+        page: 0,
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+    });
+    let node_alphas = |nodes: &[UiNode]| -> Vec<u8> {
+        nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                ui::UiVisual::Solid { color, .. }
+                | ui::UiVisual::Sprite { color, .. }
+                | ui::UiVisual::StyledSprite { color, .. }
+                | ui::UiVisual::Text { color, .. }
+                | ui::UiVisual::TintedMesh { color, .. } => Some(color[3]),
+                _ => None,
+            })
+            .collect()
+    };
+    for (index, mode) in TOUCH_CONTROL_MODES.into_iter().enumerate() {
+        let mut settings = Arc::new(SettingsOptions::default());
+        Arc::make_mut(&mut settings).set(SettingId::TouchControlMode.index(), index as i32);
+        let mut p = crate::test_support::mini_engine_presentation();
+        p.enable_json_ui_inline(crate::test_support::mini_carrier_with_textures(&textures))
+            .unwrap();
+        p.enable_touch_controls(true);
+        p.set_chat_settings_snapshot((Arc::clone(&settings), None));
+        let (control, action) = match mode {
+            TouchControlMode::Touch => {
+                p.toggle_touch_utilities();
+                (touch::DEBUG_OVERLAY, touch::DEBUG_OVERLAY)
+            }
+            TouchControlMode::Classic => (touch::DPAD, touch::JUMP),
+            TouchControlMode::Crosshair => (touch::ATTACK, touch::ATTACK),
+        };
+        let full_nodes = paint_touch(&mut p, &runtime, size);
+        assert!(full_nodes.iter().any(|node| matches!(
+            node.visual(),
+            ui::UiVisual::Sprite { color, .. } | ui::UiVisual::StyledSprite { color, .. }
+                if color[3] > 0
+        )));
+        let full_alphas = node_alphas(&full_nodes);
+        assert_eq!(p.touch_control_mode(), mode);
+        let hits = Arc::clone(&p.screens.touch.frame.as_ref().unwrap().hits);
+        let region = hit_center(&p, control, size);
+        assert_eq!(region.hit_id, action);
+
+        assert!(Arc::make_mut(&mut settings).set(SettingId::TouchControlsOpacity.index(), 40));
+        assert!(p.set_chat_settings_snapshot((Arc::clone(&settings), None)));
+        let faded_alphas = node_alphas(&paint_touch(&mut p, &runtime, size));
+        assert!(!p.set_chat_settings_snapshot((settings, None)));
+        assert_eq!(p.touch_control_mode(), mode);
+        assert_eq!(p.screens.touch.frame.as_ref().unwrap().hits, hits);
+        assert_eq!(hit_center(&p, control, size), region);
+        assert!(!full_alphas.is_empty());
+        assert_eq!(full_alphas.len(), faded_alphas.len());
+        assert!(
+            full_alphas
+                .iter()
+                .zip(faded_alphas.iter())
+                .any(|(&before, &after)| before > 0 && after < before && after > 0)
+        );
+        let max_expected = (255.0_f32 * 0.4).round() as u8;
+        assert!(faded_alphas.iter().all(|&alpha| alpha <= max_expected));
+        for (before, after) in full_alphas.iter().zip(faded_alphas) {
+            assert!(after.abs_diff((f32::from(*before) * 0.4).round() as u8) <= 1);
+        }
+    }
+}
+
+#[test]
+fn toggled_touch_buttons_look_held_after_the_finger_lifts() {
+    let mut p = crate::test_support::mini_engine_presentation();
+    let runtime = UiRuntime::new(1);
+    let size = [854, 480];
+    p.enable_touch_controls(true);
+    let idle = paint_touch(&mut p, &runtime, size);
+    for button in [touch::SPRINT, touch::SNEAK] {
+        let finger = TouchContact {
+            contact_id: 1,
+            activity_sequence: 1,
+            hit_id: Some(button),
+            position: [0.5; 2],
+            delta: [0.; 2],
+        };
+        p.set_touch_contacts(vec![finger]);
+        let held = paint_touch(&mut p, &runtime, size);
+        assert_ne!(held, idle);
+        p.set_touch_toggles((button == touch::SPRINT, button == touch::SNEAK));
+        p.set_touch_contacts(Vec::new());
+        assert_eq!(paint_touch(&mut p, &runtime, size), held);
+        p.set_touch_toggles((false, false));
+        assert_eq!(paint_touch(&mut p, &runtime, size), idle);
     }
 }

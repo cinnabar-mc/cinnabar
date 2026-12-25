@@ -168,11 +168,11 @@ fn use_frame(
 ) -> UseFrame {
     UseFrame {
         selection: verified_use_selection(player_runtime, ui),
-        air_use: selected_air_use(player_runtime, stream),
+        air_use: selected_air_use(player_runtime, stream.authority()),
         inventory_revision: ui
             .inventory_ledger(player_runtime)
             .authoritative_slot_revision(2),
-        charge_projectile: loading_projectile(player_runtime, stream, ui, true),
+        charge_projectile: loading_projectile(player_runtime, stream.authority(), true),
         ..frame(tick, true)
     }
 }
@@ -192,7 +192,7 @@ fn presentation_load_fire_and_authoritative_nbt_share_one_charge_state() {
     assert_eq!(input.use_elapsed_ticks, None);
     assert_eq!(input.max_use_ticks, crossbow_duration());
     assert_eq!(
-        runtime.local_item_use(&player_runtime, &stream, &ui),
+        runtime.local_item_use(&player_runtime, &stream),
         LocalItemUse::Idle
     );
 
@@ -221,7 +221,7 @@ fn presentation_load_fire_and_authoritative_nbt_share_one_charge_state() {
     assert_eq!(input.animation_frame, 4);
     assert_eq!(input.max_use_ticks, crossbow_duration());
     assert_eq!(
-        runtime.local_item_use(&player_runtime, &stream, &ui),
+        runtime.local_item_use(&player_runtime, &stream),
         LocalItemUse::Idle
     );
 
@@ -263,7 +263,7 @@ fn world_backing_item_classification_survives_a_screen_prediction() {
     ledger.begin_click(2).unwrap();
     assert!(ledger.displayed_stack(2).is_none());
     assert!(matches!(
-        selected_air_use(&player, &stream),
+        selected_air_use(&player, stream.authority()),
         Some(AirUse::Hold { .. })
     ));
     let mut runtime = ItemUseRuntime::default();
@@ -278,11 +278,11 @@ fn offhand_projectile_precedes_inventory_and_only_creative_synthesizes_ammo() {
     let mut player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(1));
     let (stream, mut ui) = fixture(&mut player_runtime, "minecraft:crossbow");
     assert_eq!(
-        loading_projectile(&player_runtime, &stream, &ui, false),
+        loading_projectile(&player_runtime, stream.authority(), false),
         None
     );
     assert_eq!(
-        loading_projectile(&player_runtime, &stream, &ui, true),
+        loading_projectile(&player_runtime, stream.authority(), true),
         Some(assets::item_use::ItemProjectileRole::Arrow)
     );
     publish(
@@ -294,7 +294,7 @@ fn offhand_projectile_precedes_inventory_and_only_creative_synthesizes_ammo() {
         stack(ARROW),
     );
     assert_eq!(
-        loading_projectile(&player_runtime, &stream, &ui, false),
+        loading_projectile(&player_runtime, stream.authority(), false),
         Some(assets::item_use::ItemProjectileRole::Arrow)
     );
     let offhand = ContainerIdentity {
@@ -304,16 +304,16 @@ fn offhand_projectile_precedes_inventory_and_only_creative_synthesizes_ammo() {
     };
     publish(&mut player_runtime, &mut ui, 3, offhand, 0, stack(FIREWORK));
     assert_eq!(
-        loading_projectile(&player_runtime, &stream, &ui, false),
+        loading_projectile(&player_runtime, stream.authority(), false),
         Some(assets::item_use::ItemProjectileRole::Firework)
     );
     assert_eq!(
-        loading_projectile(&player_runtime, &stream, &ui, true),
+        loading_projectile(&player_runtime, stream.authority(), true),
         Some(assets::item_use::ItemProjectileRole::Firework)
     );
     publish(&mut player_runtime, &mut ui, 4, offhand, 0, stack(ARROW));
     assert_eq!(
-        loading_projectile(&player_runtime, &stream, &ui, false),
+        loading_projectile(&player_runtime, stream.authority(), false),
         Some(assets::item_use::ItemProjectileRole::Arrow)
     );
 }
@@ -369,7 +369,7 @@ fn normal_transaction_clears_loaded_prediction_and_retains_charged_nbt_and_offha
             .hand_charged
     );
     assert_eq!(
-        loading_projectile(&player_runtime, &stream, &ui, false),
+        loading_projectile(&player_runtime, stream.authority(), false),
         Some(assets::item_use::ItemProjectileRole::Firework)
     );
     assert_eq!(

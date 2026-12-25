@@ -6,6 +6,18 @@ use render_model::ActorMaterial;
 /// Renderer-only routing for a color layer that must follow a sorted dissolve mask.
 pub(crate) const LATE_DISSOLVE_COLOR: u32 = 1 << 31;
 
+/// Renderer-only routing for a closing depth-only layer, which must follow all opaque geometry.
+pub(crate) const CLOSING_MASK: u32 = 1 << 30;
+
+/// Renderer-only routing for a sorted layer of an actor with a closing mask or riding one.
+/// Vanilla draws every actor before any water hole, so these layers draw before the masks and
+/// are never cut by their own or their vehicle's.
+pub(crate) const BEFORE_CLOSING_MASKS: u32 = 1 << 29;
+
+/// Renderer-only pipeline selection for wholly opaque skin faces, drawn without an alpha test.
+/// Never set on an instance, whose word keeps describing its whole material.
+pub(crate) const SOLID_FACES: u32 = 1 << 28;
+
 /// Additive blending: `source * factor + destination` for colour and alpha.
 pub(crate) fn additive(
     source: render_api::render_state::BlendFactor,
@@ -24,7 +36,34 @@ pub(crate) fn additive(
 
 /// Shading features of an instance word, ignoring renderer-only routing bits.
 pub(crate) fn state(word: u32) -> Option<EntityRenderMaterialState> {
-    EntityRenderMaterialState::from_word(word & !LATE_DISSOLVE_COLOR)
+    EntityRenderMaterialState::from_word(
+        word & !(LATE_DISSOLVE_COLOR | CLOSING_MASK | BEFORE_CLOSING_MASKS | SOLID_FACES),
+    )
+}
+
+/// The word that selects the pipeline for a material's wholly opaque faces, or `None` when the
+/// material does more than alpha-test its texture into the opaque pass, or tests depth so that
+/// more than coincident faces depends on draw order.
+pub(crate) fn solid_faces(
+    word: u32,
+    raster: &render_api::render_state::RenderState,
+) -> Option<u32> {
+    use assets::{EntityRenderMaterial, EntityRenderMaterialState as State};
+    use render_api::render_state::CompareFunction as Compare;
+    // Culling follows the raster state, and the vertex stage applies overlay suppression.
+    let shading =
+        word & !(State::CULL | State::DISABLE_OVERLAY | render_model::LEGACY_COMBAT_MATERIAL_FLAG);
+    let alpha_tested = EntityRenderMaterial::Default as u32 | State::AUTHORED | State::ALPHA_TEST;
+    (shading == alpha_tested
+        && raster.blend.is_none()
+        && raster.write_color
+        && raster.write_alpha
+        && raster.depth.write
+        && matches!(
+            raster.depth.compare,
+            Some(Compare::Less | Compare::LessEqual)
+        ))
+    .then_some(word | SOLID_FACES)
 }
 
 /// An instance's raster state from its frame table; an index outside it draws unauthored.
@@ -36,6 +75,16 @@ pub(crate) fn instance_raster(
         .get(instance.raster as usize)
         .copied()
         .unwrap_or(assets::entity::material::UNAUTHORED_RENDER_STATE)
+}
+
+/// Whether a closing layer drawn with this material is a depth-only mask rather than part of a
+/// dissolve pair.
+pub(crate) fn closes_with_depth_only(
+    word: u32,
+    raster: &render_api::render_state::RenderState,
+) -> bool {
+    word & EntityRenderMaterialState::KIND_MASK == assets::EntityRenderMaterial::Default as u32
+        && !raster.write_color
 }
 
 /// The part of a raster state actor pipelines apply. Stencil and depth bias stay authored but are

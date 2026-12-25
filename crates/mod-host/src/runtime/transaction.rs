@@ -34,9 +34,6 @@ impl State {
             camera_writes: 0,
             pending_camera: None,
             camera_delta: None,
-            packet_delay_ms: 0,
-            pending_packet_delay: None,
-            packet_delay_writes: 0,
             gameplay_facts: self.gameplay_facts,
             controls: self.controls.transaction(),
             world: self.world.transaction(),
@@ -48,6 +45,7 @@ impl State {
             presentation_epoch: self.presentation_epoch,
             asset_files: self.asset_files.clone(),
             declared: self.declared.clone(),
+            server_policy: Arc::clone(&self.server_policy),
             layout: self.layout.clone(),
             session: Arc::clone(&self.session),
             screens: self.screens.clone(),
@@ -74,7 +72,6 @@ impl State {
         state.camera_writes = 0;
         state.player_state.begin_callback();
         state.motion.begin_callback();
-        state.packet_delay_writes = 0;
         state.controls.reset_budget();
         state.calls = 0;
         state.output = 0;
@@ -123,9 +120,6 @@ impl State {
             camera_writes: _,
             pending_camera,
             camera_delta: _,
-            packet_delay_ms: _,
-            pending_packet_delay,
-            packet_delay_writes: _,
             gameplay_facts: _,
             controls,
             world,
@@ -137,6 +131,7 @@ impl State {
             presentation_epoch: _,
             asset_files: _,
             declared: _,
+            server_policy: _,
             layout: _,
             session: _,
             screens: _,
@@ -179,7 +174,6 @@ impl State {
                 self.pending_camera = pending_camera;
                 self.camera_policy = camera_policy;
             }
-            self.pending_packet_delay = pending_packet_delay;
             self.item_use_policy = item_use_policy;
         }
     }
@@ -219,9 +213,6 @@ pub(super) fn commit_frame_outputs(store: &mut Store<State>, drawing_committed: 
     state.item_use_policy.commit(state.snapshot.is_some());
     state.camera_delta = state.pending_camera.take();
     state.exclusive.camera_claimed = state.camera_output();
-    if let Some(delay) = state.pending_packet_delay.take() {
-        state.packet_delay_ms = delay;
-    }
     commit_event_outputs(store.data_mut(), drawing_committed);
 }
 

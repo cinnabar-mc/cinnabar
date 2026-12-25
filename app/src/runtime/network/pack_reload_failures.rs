@@ -1,5 +1,21 @@
 use super::*;
 
+/// A compile in flight whose worker is played by the other end of `result`.
+pub(super) fn compiling(
+    ticket: Ticket,
+    result: mpsc::Receiver<Result<Prepared, String>>,
+) -> ReloadPhase {
+    ReloadPhase::Compiling {
+        pending: Pending {
+            ticket,
+            result: Mutex::new(result),
+            carrier: Mutex::new(mpsc::sync_channel(1).1),
+            early: None,
+        },
+        prior_failure: None,
+    }
+}
+
 #[test]
 fn stale_worker_failure_does_not_consume_a_newer_request() {
     let mut app = super::super::pack_reload_tests::app_with_assets(Arc::new(
@@ -11,20 +27,20 @@ fn stale_worker_failure_does_not_consume_a_newer_request() {
         reload.request_globals(resource_pack::validate_handoff(
             protocol::ResourcePackHandoff::default(),
         ));
-        reload.pending = Some(Pending {
-            revision: 0,
-            generation: 0,
-            result: Mutex::new(rx),
-            carrier: Mutex::new(mpsc::sync_channel(1).1),
-            early: None,
-        });
+        reload.phase = compiling(
+            Ticket {
+                revision: 0,
+                generation: 0,
+            },
+            rx,
+        );
     }
     tx.send(Err("stale failure".into())).unwrap();
     app.update();
     let reload = app.world().resource::<PackReload>();
     assert!(reload.error().is_none());
     assert!(reload.progress().is_some());
-    assert!(reload.pending.is_some());
+    assert!(matches!(reload.phase, ReloadPhase::Compiling { .. }));
 }
 
 #[test]
@@ -35,27 +51,32 @@ fn stale_session_worker_disconnect_does_not_fail_the_current_session() {
     let (tx, rx) = mpsc::sync_channel(1);
     {
         let mut reload = app.world_mut().resource_mut::<PackReload>();
-        reload.generation = 2;
+        reload.scope = ReloadScope::Session {
+            generation: 2,
+            server: empty_stack(),
+            inputs: Arc::default(),
+            items: None,
+        };
         reload.revision = 1;
-        reload.pending = Some(Pending {
-            revision: 1,
-            generation: 1,
-            result: Mutex::new(rx),
-            carrier: Mutex::new(mpsc::sync_channel(1).1),
-            early: None,
-        });
+        reload.phase = compiling(
+            Ticket {
+                revision: 1,
+                generation: 1,
+            },
+            rx,
+        );
     }
     drop(tx);
     app.update();
     let reload = app.world().resource::<PackReload>();
     assert!(reload.error().is_none());
     assert!(reload.progress().is_some());
-    assert!(reload.pending.is_some());
+    assert!(matches!(reload.phase, ReloadPhase::Compiling { .. }));
 }
 
 #[test]
 fn environment_images_publish_only_for_the_accepted_revision_and_generation() {
-    use super::super::reload_environment::{EnvironmentBase, prepare_environment};
+    use client_packs::reload_environment::{EnvironmentBase, prepare_environment};
     let assets = Arc::new(assets::RuntimeAssets::diagnostic());
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(16, 16, image::Rgba([11, 22, 33, 255]))
@@ -77,6 +98,7 @@ fn environment_images_publish_only_for_the_accepted_revision_and_generation() {
         let environment = prepare_environment(
             &resource_pack::LayeredPackView::new(stack.clone()),
             &base,
+            None,
             true,
             false,
         );
@@ -84,19 +106,26 @@ fn environment_images_publish_only_for_the_accepted_revision_and_generation() {
         {
             let mut reload = app.world_mut().resource_mut::<PackReload>();
             reload.revision = 1;
-            reload.generation = 2;
+            reload.scope = ReloadScope::Session {
+                generation: 2,
+                server: empty_stack(),
+                inputs: Arc::default(),
+                items: None,
+            };
             reload.applied = 1;
-            reload.pending = Some(Pending {
-                revision,
-                generation,
-                result: Mutex::new(rx),
-                carrier: Mutex::new(mpsc::sync_channel(1).1),
-                early: None,
-            });
+            reload.phase = compiling(
+                Ticket {
+                    revision,
+                    generation,
+                },
+                rx,
+            );
         }
         tx.send(Ok(Prepared {
-            revision,
-            generation,
+            ticket: Ticket {
+                revision,
+                generation,
+            },
             application,
             assets: assets.clone(),
             environment: Some(environment),

@@ -144,8 +144,10 @@ impl ModHost {
         session: Option<mod_api::drawing::DrawingSession>,
     ) -> Result<Self> {
         let authorized_grants = grants.clone();
+        let declarations = crate::declarations::declarations_snapshot(bytes)?;
+        let declared_id = declarations.id;
         let grants = if matches!(source, Source::Component(_)) {
-            let request = crate::declarations::declarations_snapshot(bytes)?
+            let request = declarations
                 .requested?
                 .map(|request| request.drawing_permissions())
                 .unwrap_or_default();
@@ -203,6 +205,8 @@ impl ModHost {
             settings_seed,
             pending_events: Vec::new(),
             package: None,
+            declared_id,
+            signed_id: None,
             layout: None,
             session: Arc::default(),
             drawing_session: session,
@@ -263,8 +267,10 @@ impl ModHost {
             || self.authorized_grants.clone(),
             |package| self.authorized_grants.with_manifest(&package.manifest),
         );
+        let declarations = crate::declarations::declarations_snapshot(bytes)?;
+        let declared_id = declarations.id;
         let grants = if package.is_none() {
-            let request = crate::declarations::declarations_snapshot(bytes)?
+            let request = declarations
                 .requested?
                 .map(|request| request.drawing_permissions())
                 .unwrap_or_default();
@@ -301,6 +307,7 @@ impl ModHost {
         self.embedded_logo = assets.logo;
         self.embedded_title = assets.title;
         self.embedded_notices = assets.notices;
+        self.declared_id = declared_id;
         self.pending_events.clear();
         self.grants = grants;
         if let Some(package) = package {

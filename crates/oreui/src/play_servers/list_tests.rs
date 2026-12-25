@@ -35,23 +35,85 @@ fn view() -> MenuView {
     view
 }
 
+fn render(view: &MenuView) -> Vec<(MenuAction, ui::UiRect)> {
+    paint(HashMap::new(), |canvas| {
+        draw(
+            canvas,
+            view,
+            &Grid::new(canvas.rem, 1280.0),
+            [20.0, 100.0, 1260.0, 700.0],
+            &HashMap::new(),
+        )
+        .unwrap();
+    })
+    .1
+}
+
+#[test]
+fn pins_move_rows_within_their_section_and_keep_separate_hit_targets() {
+    let mut view = view();
+    view.feeds.select_saved(0);
+    view.servers.push(launcher::menu::SavedServer {
+        name: "Pinned".into(),
+        address: "pinned.test".into(),
+        favorite: true,
+        last_joined_unix: 0,
+    });
+    let mut card = view.featured[0].clone();
+    card.address = "another.test".into();
+    view.featured.push(card);
+    let toggle = |view: &mut MenuView| {
+        std::sync::Arc::make_mut(&mut view.settings_options)
+            .toggle_catalog_pin(&view.featured[2].address);
+    };
+    toggle(&mut view);
+    let hits = render(&view);
+    let bounds = |action| hits.iter().find(|(a, _)| *a == action).unwrap().1;
+    for (row, pin) in [
+        (MenuAction::SelectSaved(1), MenuAction::ToggleFavorite(1)),
+        (
+            MenuAction::SelectFeatured(2),
+            MenuAction::ToggleCatalogPin(2),
+        ),
+        (
+            MenuAction::SelectFeatured(1),
+            MenuAction::ToggleCatalogPin(1),
+        ),
+    ] {
+        assert_eq!(bounds(row).min().y(), bounds(pin).min().y());
+        assert!(bounds(row).max().x() <= bounds(pin).min().x());
+    }
+    assert!(hits.iter().any(|(a, _)| *a == MenuAction::PlaySaved(0)));
+    let order = |view: &MenuView| {
+        render(view)
+            .into_iter()
+            .map(|(a, _)| a)
+            .filter(|a| {
+                matches!(
+                    a,
+                    MenuAction::SelectFeatured(_) | MenuAction::SelectSaved(_)
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    use MenuAction::{SelectFeatured as Catalog, SelectSaved as Saved};
+    assert_eq!(
+        order(&view),
+        [Saved(1), Saved(0), Catalog(2), Catalog(0), Catalog(1)]
+    );
+    toggle(&mut view);
+    view.servers[1].favorite = false;
+    assert_eq!(
+        order(&view),
+        [Saved(0), Saved(1), Catalog(0), Catalog(2), Catalog(1)]
+    );
+}
+
 #[test]
 fn server_list_collapsing_hides_only_its_rows_and_keeps_the_selected_details() {
     let mut view = view();
     view.feeds.select(0);
-    let render = |view: &MenuView| {
-        paint(HashMap::new(), |canvas| {
-            draw(
-                canvas,
-                view,
-                &Grid::new(canvas.rem, 1280.0),
-                [20.0, 100.0, 1260.0, 700.0],
-                &HashMap::new(),
-            )
-            .unwrap();
-        })
-    };
-    let (_, before, _) = render(&view);
+    let before = render(&view);
     assert!(
         before
             .iter()
@@ -59,7 +121,7 @@ fn server_list_collapsing_hides_only_its_rows_and_keeps_the_selected_details() {
     );
     std::sync::Arc::make_mut(&mut view.settings_options)
         .apply_server_list(ServerListAction::Toggle(ServerGroup::Featured));
-    let (_, after, _) = render(&view);
+    let after = render(&view);
     assert!(
         !after
             .iter()
@@ -138,19 +200,7 @@ fn section_height_interpolates_on_reopening_and_collapse_and_respects_motion_set
 #[test]
 fn server_list_defaults_to_custom_rows_first_and_reorders_without_changing_actions() {
     let mut view = view();
-    let render = |view: &MenuView| {
-        paint(HashMap::new(), |canvas| {
-            draw(
-                canvas,
-                view,
-                &Grid::new(canvas.rem, 1280.0),
-                [20.0, 100.0, 1260.0, 700.0],
-                &HashMap::new(),
-            )
-            .unwrap();
-        })
-    };
-    let (_, hits, _) = render(&view);
+    let hits = render(&view);
     let top = |action| hits.iter().find(|(a, _)| *a == action).unwrap().1.min().y();
     assert!(top(MenuAction::SelectSaved(0)) < top(MenuAction::SelectFeatured(0)));
     assert!(top(MenuAction::SelectSaved(0)) < top(MenuAction::SelectFeatured(1)));
@@ -159,7 +209,7 @@ fn server_list_defaults_to_custom_rows_first_and_reorders_without_changing_actio
             ServerListAction::MoveBefore(ServerGroup::Featured, Some(ServerGroup::Saved)),
         )
     );
-    let (_, hits, _) = render(&view);
+    let hits = render(&view);
     let top = |action| hits.iter().find(|(a, _)| *a == action).unwrap().1.min().y();
     assert!(top(MenuAction::SelectFeatured(0)) < top(MenuAction::SelectSaved(0)));
     assert!(top(MenuAction::SelectSaved(0)) < top(MenuAction::SelectFeatured(1)));

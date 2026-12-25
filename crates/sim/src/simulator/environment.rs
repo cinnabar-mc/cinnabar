@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use crate::world::DEFAULT_SURFACE_FRICTION;
 use crate::{
     Aabb, BlockPhysicsFlags, CollisionWorld, SurfaceResponse, Vec3, WorldCollisionIdentity,
@@ -23,7 +25,7 @@ pub(super) struct SampledEnvironment {
     /// Primary physics and liquid materials already read this tick, sorted by cell.
     cells: Vec<([i32; 3], CachedPhysics)>,
     /// Move multiplier of the berry-bush and powder-snow cells the body is inside.
-    pub stuck: Option<[f32; 3]>,
+    pub stuck: StuckContact,
     /// Response of the block under the friction probe, which selects soul sand acceleration.
     pub friction_surface: SurfaceResponse,
     /// Honey at the feet cell, or below integer-aligned feet, scales the jump.
@@ -42,7 +44,7 @@ impl SampledEnvironment {
             block_samples: 0,
             descend_through: false,
             cells: Vec::new(),
-            stuck: None,
+            stuck: StuckContact::default(),
             friction_surface: SurfaceResponse::None,
             honey_jump: false,
         }
@@ -68,6 +70,15 @@ impl SampledEnvironment {
             .map(|(facts, identity)| (facts.liquids, identity))
     }
 
+    /// Reads the slowing blocks of one cell, which an earlier read may have cached.
+    pub(super) fn stuck_contact(
+        &mut self,
+        world: &(impl CollisionWorld + ?Sized),
+        block: [i32; 3],
+    ) -> Result<StuckContact, WorldQueryError> {
+        self.read_cell(world, block).map(|(facts, _)| facts.stuck)
+    }
+
     /// Reuses a cell or records one complete material read within the tick's budget.
     fn read_cell(
         &mut self,
@@ -90,6 +101,7 @@ impl SampledEnvironment {
 struct CachedPhysics {
     primary: crate::BlockPhysicsFacts,
     liquids: BlockPhysicsFlags,
+    stuck: StuckContact,
 }
 
 impl CachedPhysics {
@@ -101,6 +113,7 @@ impl CachedPhysics {
                 (bits | facts.flags.bits()) & BlockPhysicsFlags::KNOWN_BITS
             }))
             .expect("known physics flag mask stays valid"),
+            stuck: StuckContact::of(sample),
         }
     }
 }
@@ -175,9 +188,9 @@ pub(super) fn sample(
     let mut identity: Option<WorldCollisionIdentity> = None;
     let mut movement = MovementEnvironment::default();
     let mut friction = DEFAULT_SURFACE_FRICTION;
-    let mut stuck = None;
+    let mut stuck = StuckContact::default();
     let mut friction_surface = SurfaceResponse::None;
-    let (mut feet_honey, mut support_honey) = (false, false);
+    let (mut feet_honey, mut feet_carpet, mut support_honey) = (false, false, false);
     for block in blocks {
         let sample = world.block_physics(block)?;
         cells.push((block, CachedPhysics::from_sample(&sample)));
@@ -198,12 +211,17 @@ pub(super) fn sample(
         }
         let honey = sample.primary().surface_response == SurfaceResponse::Honey;
         feet_honey |= block == feet && honey;
+        feet_carpet |=
+            block == feet && sample.primary().surface_response == SurfaceResponse::Carpet;
         support_honey |= block == support && honey;
         if block == support {
             let response = active_surface_response(sample.primary(), player, block);
             if response != SurfaceResponse::None {
                 movement.surface_response = response;
             }
+        }
+        if contains(inside, block) {
+            stuck.merge(StuckContact::of(&sample));
         }
         for facts in &sample.layers {
             let body_contact = fluid_intersects(player, block, 1.0);
@@ -227,19 +245,6 @@ pub(super) fn sample(
             let stuck_block = facts.flags.contains(BlockPhysicsFlags::COBWEB)
                 || facts.flags.contains(BlockPhysicsFlags::POWDER_SNOW)
                 || is_slowdown_plant(facts);
-            if stuck_block
-                && !facts.flags.contains(BlockPhysicsFlags::COBWEB)
-                && contains(inside, block)
-            {
-                stuck = Some(merge_stuck(
-                    stuck,
-                    [
-                        facts.horizontal_speed_factor as f32,
-                        facts.vertical_speed_factor as f32,
-                        facts.horizontal_speed_factor as f32,
-                    ],
-                ));
-            }
             if !stuck_block && (body_contact || (block == support && facts.flags.bits() == 0)) {
                 movement.horizontal_speed_factor = movement
                     .horizontal_speed_factor
@@ -270,8 +275,8 @@ pub(super) fn sample(
         cells,
         stuck,
         friction_surface,
-        // Integer-aligned feet also read the block below the feet cell.
-        honey_jump: feet_honey || (feet_aligned && support_honey),
+        // Integer-aligned feet and carpets also read the block below the feet cell.
+        honey_jump: feet_honey || ((feet_aligned || feet_carpet) && support_honey),
     })
 }
 
@@ -289,6 +294,30 @@ fn probes_air(
         Some(previous) => previous.merge(&air.identity)?,
     });
     Ok(air.value)
+}
+
+/// Whether blocks other than air stand half a body height above and below the network position
+/// of a player with feet at `feet`.
+pub(super) fn blocks_above_and_below(
+    world: &impl CollisionWorld,
+    feet: Vec3,
+    height: f64,
+    identity: &mut WorldCollisionIdentity,
+) -> Result<bool, WorldQueryError> {
+    let centre = f64::from(feet.y as f32 + super::PLAYER_NETWORK_OFFSET);
+    let half = f64::from(height as f32) * 0.5;
+    for y in [centre + half, centre - half] {
+        let block = block_at(Vec3::new(feet.x, f64::from(y as f32), feet.z))?;
+        let mut probed = Some(identity.clone());
+        let air = probes_air(world, block, &mut probed)?;
+        if let Some(probed) = probed {
+            *identity = probed;
+        }
+        if air {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Checks a bounded volume against the same block-physics authority used for
@@ -319,11 +348,7 @@ pub(super) fn contains_liquid(
                 });
                 // The raised exit probe asks whether its sampled block cells
                 // carry liquid, not whether the liquid surface reaches it.
-                // Vanilla reads only the primary block's material here,
-                // without secondary layers.
-                let flags = sample.primary().flags;
-                contains |= flags.contains(BlockPhysicsFlags::WATER)
-                    || flags.contains(BlockPhysicsFlags::LAVA);
+                contains |= sample.liquid().is_liquid();
             }
         }
     }
@@ -343,6 +368,43 @@ fn is_slowdown_plant(facts: &crate::BlockPhysicsFacts) -> bool {
     facts.flags.contains(BlockPhysicsFlags::PASSABLE)
         && facts.flags.bits() & special == 0
         && (facts.horizontal_speed_factor < 1.0 || facts.vertical_speed_factor < 1.0)
+}
+
+/// Slowing blocks a body is inside. The move that follows consumes the contact, so the slowdown
+/// outlasts a block removed or replaced between two ticks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StuckContact {
+    pub cobweb: bool,
+    /// Merged multiplier of every slowing block other than cobwebs.
+    pub other: Option<[f32; 3]>,
+}
+
+impl StuckContact {
+    fn of(sample: &crate::BlockPhysicsSample) -> Self {
+        let mut contact = Self::default();
+        for facts in &sample.layers {
+            if facts.flags.contains(BlockPhysicsFlags::COBWEB) {
+                contact.cobweb = true;
+            } else if facts.flags.contains(BlockPhysicsFlags::POWDER_SNOW)
+                || is_slowdown_plant(facts)
+            {
+                let horizontal = facts.horizontal_speed_factor as f32;
+                contact.other = Some(merge_stuck(
+                    contact.other,
+                    [horizontal, facts.vertical_speed_factor as f32, horizontal],
+                ));
+            }
+        }
+        contact
+    }
+
+    pub fn merge(&mut self, next: Self) {
+        self.cobweb |= next.cobweb;
+        if let Some(next) = next.other {
+            self.other = Some(merge_stuck(self.other, next));
+        }
+    }
 }
 
 /// The first stuck block sets the multiplier; later ones keep the per-axis minimum.
@@ -380,15 +442,16 @@ fn active_surface_response(
     player: Aabb,
     block: [i32; 3],
 ) -> SurfaceResponse {
-    if matches!(
-        facts.surface_response,
+    match facts.surface_response {
         SurfaceResponse::BubbleUp | SurfaceResponse::BubbleDown
-    ) && !(facts.flags.contains(BlockPhysicsFlags::WATER)
-        && fluid_intersects(player, block, facts.fluid_height_blocks))
-    {
-        SurfaceResponse::None
-    } else {
-        facts.surface_response
+            if !(facts.flags.contains(BlockPhysicsFlags::WATER)
+                && fluid_intersects(player, block, facts.fluid_height_blocks)) =>
+        {
+            SurfaceResponse::None
+        }
+        // Carpets only redirect the jump probe.
+        SurfaceResponse::Carpet => SurfaceResponse::None,
+        response => response,
     }
 }
 

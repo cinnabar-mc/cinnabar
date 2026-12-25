@@ -141,7 +141,9 @@ fn ordered_frame_boundary_picks_use_the_updated_eye_and_direction_in_edge_order(
         app.world_mut().insert_resource(old);
         next_slot(app.world_mut());
         tap(app.world_mut(), MouseButton::Middle);
-        next_slot(app.world_mut());
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            key(app.world_mut(), KeyCode::Digit3, state);
+        }
         tap(app.world_mut(), MouseButton::Middle);
         before_physics(&mut app);
         attack_progress_tests::ticks(app.world_mut(), 102, 103);
@@ -235,4 +237,54 @@ fn ordered_frame_boundary_held_mining_cannot_erase_a_pending_pick() {
             .contains(&protocol::block_pick_request_packet([4, 2, 6], false)),
         "the earlier pick must see the block before fresh held mining breaks it"
     );
+}
+
+/// Appends one key transition to the backend batch without changing the frame-final key sample.
+fn key(world: &mut World, key_code: KeyCode, state: ButtonState) {
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(world)
+        .unwrap();
+    world.resource_mut::<Messages<WindowEvent>>().write(
+        bevy::input::keyboard::KeyboardInput {
+            key_code,
+            logical_key: bevy::input::keyboard::Key::Unidentified(
+                bevy::input::keyboard::NativeKey::Unidentified,
+            ),
+            state,
+            text: None,
+            repeat: false,
+            window,
+        }
+        .into(),
+    );
+}
+
+#[test]
+fn ordered_frame_boundary_pick_reads_ctrl_at_its_own_click() {
+    for actor in [false, true] {
+        let (mut app, mut captured) = app_fixture(16);
+        if !actor {
+            remove_actor(app.world_mut());
+        }
+        key(app.world_mut(), KeyCode::ControlLeft, ButtonState::Pressed);
+        tap(app.world_mut(), MouseButton::Middle);
+        key(app.world_mut(), KeyCode::ControlLeft, ButtonState::Released);
+        tap(app.world_mut(), MouseButton::Middle);
+        before_physics(&mut app);
+        after_physics(&mut app);
+        let requests = [true, false].map(|with_data| {
+            if actor {
+                protocol::actor_pick_request_packet(99, with_data)
+            } else {
+                protocol::block_pick_request_packet([4, 2, 6], with_data)
+            }
+        });
+        let picks: Vec<_> = captured
+            .drain()
+            .into_iter()
+            .filter(|packet| packet.kind() == requests[0].kind())
+            .collect();
+        assert_eq!(picks, requests, "actor={actor}");
+    }
 }

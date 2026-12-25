@@ -181,7 +181,7 @@ wire_ids!(ActorFlag, u32, {
     Collidable => 121,
     ContainerPrivate => 54,
     Converting => 12,
-    Count => 131,
+    Count => 133,
     Crawling => 114,
     Critical => 13,
     Croaking => 101,
@@ -408,12 +408,16 @@ wire_ids!(ContainerName, u8, {
     CombinedHotBarAndInventory => 12,
     CompoundCreatorInput => 35,
     CompoundCreatorOutputPreview => 36,
-    Count => 71,
+    Count => 72,
     CrafterLevelEntity => 62,
     CraftingInput => 13,
     CraftingOutputPreview => 14,
     CreatedOutput => 60,
     Cursor => 59,
+    DiscPressBlock => 67,
+    DiscPressDisc => 69,
+    DiscPressDye => 68,
+    DiscPressResultPreview => 70,
     Dynamic => 63,
     ElementConstructorOutputPreview => 37,
     EnchantingInput => 22,
@@ -446,10 +450,6 @@ wire_ids!(ContainerName, u8, {
     RecipeNature => 16,
     RecipeSearch => 18,
     RecipeSearchBar => 19,
-    ReservedA => 67,
-    ReservedB => 68,
-    ReservedC => 69,
-    ReservedD => 70,
     ShulkerBox => 30,
     SmithingTableInput => 3,
     SmithingTableMaterial => 4,
@@ -464,6 +464,7 @@ wire_ids!(ContainerName, u8, {
     TradeTwoIngredientOne => 47,
     TradeTwoIngredientTwo => 48,
     TradeTwoResultPreview => 49,
+    VirtualContainer => 71,
 });
 
 wire_ids!(Effect, i32, {
@@ -474,6 +475,7 @@ wire_ids!(Effect, i32, {
     Darkness => 30,
     FatalPoison => 25,
     FireResistance => 12,
+    Freezing => 38,
     Haste => 3,
     HealthBoost => 21,
     Hunger => 17,
@@ -662,6 +664,7 @@ wire_ids!(WindowType, i8, {
     Container => 0,
     Crafter => 36,
     DecoratedPot => 35,
+    DiscPress => 38,
     Dispenser => 6,
     Dropper => 7,
     ElementConstructor => 21,
@@ -684,6 +687,7 @@ wire_ids!(WindowType, i8, {
     Stonecutter => 29,
     StructureEditor => 14,
     Trade => 15,
+    VirtualContainer => 39,
     Workbench => 1,
 });
 
@@ -740,7 +744,7 @@ wire_ids!(Enchantment, u8, {
     Breach => 40,
     Lunge => 41,
     NumEnchantments => 42,
-    InvalidEnchantment => 43,
+    Invalid => 43,
 });
 
 wire_ids!(ParticleType, i32, {
@@ -900,7 +904,10 @@ pub const SPRINT_SPEED_MODIFIER_ID: &str = "d208fc00-42aa-4aad-9276-d5446530de43
 /// Identity of the Speed effect's movement modifier.
 pub const SPEED_EFFECT_MODIFIER_ID: &str = "91aeaa56-376b-4498-935b-2f7f68070635";
 
+/// Identity of the Slowness effect's movement modifier.
+pub const SLOWNESS_EFFECT_MODIFIER_ID: &str = "7107de5e-7ce8-4030-940e-514c1f160890";
+
 /// Sequential air identity derived from the active block registry.
-pub const SEQUENTIAL_AIR_NETWORK_ID: u32 = 18894;
+pub const SEQUENTIAL_AIR_NETWORK_ID: u32 = 19888;
 /// Hashed air identity derived from the active block registry.
 pub const HASHED_AIR_NETWORK_ID: u32 = 3690217760;
