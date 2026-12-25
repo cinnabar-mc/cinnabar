@@ -373,7 +373,8 @@ fn maximum_frame_uses_ready_slots_and_keeps_failed_and_pending_storage_quarantin
 fn a_combat_burst_behind_quiet_frames_stages_whole() {
     const QUIET_FRAME_BYTES: usize = 64 * 1024;
     const BURST_BYTES: usize = 3 * 1024 * 1024;
-    let (device, _) = wgpu::Device::noop(&Default::default());
+    // The device holds its queue weakly, and creating an encoder needs it alive.
+    let (device, _queue) = wgpu::Device::noop(&Default::default());
     let device = RenderDevice::from(device);
     let target = device.wgpu_device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("combat burst destination"),
