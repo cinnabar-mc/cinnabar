@@ -1,8 +1,8 @@
 // Expands placed block-model quads (plants, stairs, slabs, translucent cubes ...) into Iris faces.
-import render::model::{model_quad_at, model_corner_position, model_corner_uv, model_light_sample, model_quad_normal, model_shade_normal, stem_colour, patch_coordinate, patch_weight};
+import render::model::{model_quad_at, model_corner_position, model_corner_uv, model_light_sample, model_quad_normal, model_shade_normal, model_ambient_occlusion, stem_colour, patch_coordinate, patch_weight};
 import render::material::materials;
 import render::biome_tint::blended_biome_tint_gamma;
-import render::lighting::{light_ao_factor, material_ambient_occlusion, material_face_shade};
+import render::lighting::material_face_shade;
 import render::shaderpack::geometry::expand_common::{FaceCorners, FaceSource, JobFace, expand_job, expand_job_count, expand_job_index, write_job_faces, EXPAND_WORKGROUP_SIZE};
 
 /// Job: x = model-ref record, y = origin slot, z = first output face, w = quad index and face flags.
@@ -36,7 +36,7 @@ fn model_face(job: vec4<u32>) -> JobFace {
         let sample = model_light_sample(quad, corner);
         samples[corner] = sample;
         corners.light[corner] = vec2(f32(sample & 15u), f32((sample >> 4u) & 15u));
-        corners.ao[corner] = material_ambient_occlusion(light_ao_factor((sample >> 8u) & 7u), material.flags);
+        corners.ao[corner] = model_ambient_occlusion(sample, material.flags);
         if (quad.surface_patch != 0u) {
             let point = patch_coordinate(quad, corner);
             corners.light[corner] = vec2(0.0);
@@ -45,7 +45,7 @@ fn model_face(job: vec4<u32>) -> JobFace {
                 let weight = patch_weight(quad, source, point);
                 let original = model_light_sample(quad, source);
                 corners.light[corner] += weight * vec2(f32(original & 15u), f32((original >> 4u) & 15u));
-                corners.ao[corner] += weight * material_ambient_occlusion(light_ao_factor((original >> 8u) & 7u), material.flags);
+                corners.ao[corner] += weight * model_ambient_occlusion(original, material.flags);
             }
         }
     }

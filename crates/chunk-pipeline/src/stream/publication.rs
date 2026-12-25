@@ -227,6 +227,10 @@ impl WorldStream {
     pub fn take_actor_status_notices(&mut self) -> Vec<client_world::ActorStatusNotice> {
         self.authority.take_actor_status_notices()
     }
+    /// Drains the sounds and particles actor animations scheduled and passed.
+    pub fn take_actor_clip_effects(&mut self) -> Vec<actor_animation::ActorClipEffects> {
+        self.authority.take_actor_clip_effects()
+    }
     /// Drains where MobEquipment and MobArmorEquipment events landed, for diagnostics.
     pub fn take_equipment_notices(&mut self) -> Vec<client_world::EquipmentNotice> {
         self.authority.take_equipment_notices()
@@ -259,6 +263,10 @@ impl WorldStream {
     /// Sets the view's world position that camera-relative queries sample per tick.
     pub fn set_actor_camera_position(&mut self, position: [f32; 3]) {
         self.authority.set_actor_camera_position(position)
+    }
+    /// Sets the level's day time that clock-driven queries sample per tick.
+    pub fn set_actor_world_time(&mut self, ticks: Option<i64>) {
+        self.authority.set_actor_world_time(ticks)
     }
     /// Feeds this frame's client-authored local-player pose into the shared actor rig. Call
     /// before advancing interpolation and reading rigs so the third-person body and

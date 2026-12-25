@@ -1,6 +1,6 @@
 //! Optional pinned sound-definition carrier acceptance witnesses.
 //!
-//! Per the owner decision for VPA-017, this carrier binds optionally: absence
+//! By owner decision this carrier binds optionally: absence
 //! falls back to a bounded empty catalog with a one-time startup notice, while
 //! a present-but-malformed, oversized, or stale-provenance carrier fails
 //! startup closed with the exact path and rebuild command.

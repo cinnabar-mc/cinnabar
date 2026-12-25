@@ -6,11 +6,10 @@ How the client, the Go core and their libraries fit together, and what each crat
 
 ```text
 cinnabar (Rust)  ── local socket ──  bedrock-core (Go, gophertunnel)
-                                             ├─ go-raknet ──── servers and BDS
-                                             └─ go-nethernet ─ Realms and friend worlds
+                                             └─ go-nethernet ─ servers, BDS, Realms and friend worlds
 ```
 
-Rust never implements Xbox authentication, encryption, RakNet or NetherNet; the core owns those
+Rust never implements Xbox authentication, encryption or NetherNet; the core owns those
 and relays packets over a local stream.
 
 | Library | Used for |
@@ -18,8 +17,7 @@ and relays packets over a local stream.
 | [protocolgen](https://github.com/cinnabar-mc/protocolgen) | Generates the Bedrock packet codec vendored in `crates/protocol/vendor`. |
 | [Axolotl Stack](https://github.com/axolotl-stack/axolotl-stack) | Jolyne (client session library), whose raw packet entries and spawn sequence `crates/protocol` adapts. MIT; see `THIRD_PARTY_NOTICES.md`. |
 | [gophertunnel](https://github.com/Sandertv/gophertunnel) | Bedrock login, encryption, resource packs and the packet relay. |
-| [go-raknet](https://github.com/Sandertv/go-raknet) | RakNet transport to servers, plus server-list pings. |
-| [go-nethernet](https://github.com/df-mc/go-nethernet) | WebRTC transport for Realms and friend worlds. |
+| [go-nethernet](https://github.com/df-mc/go-nethernet) | WebRTC transport for servers, Realms and friend worlds. |
 | [go-xsapi](https://github.com/df-mc/go-xsapi) | Xbox Live identity, friends, presence and signaling. |
 | [go-playfab](https://github.com/df-mc/go-playfab) | PlayFab sign-in and the menu catalog (featured servers). |
 | [dragonfly](https://github.com/df-mc/dragonfly) | Checkout-only server and mod development tools in `tools/localserver`; player worlds use BDS. |

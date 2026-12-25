@@ -28,6 +28,8 @@ pub(crate) struct CarriedBlock {
     pub(crate) block: CarriedBlockId,
     /// Maps the centred unit block into the world.
     pub(crate) world_from_block: [[f32; 4]; 3],
+    /// The carrier body's [`render_model::ActorRigSubmission::position_remainder`].
+    pub(crate) position_remainder: [f32; 3],
     /// The carrier body's `(block, sky)` light.
     pub(crate) light: (u8, u8),
 }
@@ -139,6 +141,7 @@ pub(super) fn carried_blocks_for(
             Some(CarriedBlock {
                 block,
                 world_from_block,
+                position_remainder: body.position_remainder,
                 light,
             })
         })

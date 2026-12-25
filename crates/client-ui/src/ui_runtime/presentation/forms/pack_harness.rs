@@ -531,6 +531,7 @@ fn large_server_pack_images_draw_at_full_resolution() {
         .unwrap();
     presentation.set_server_ui_pack(&ServerUiPack {
         item_glint: None,
+        blank_effect_icons: Default::default(),
         screen_settings: None,
         builtin_screen_catalog: None,
         ui_layers: Vec::new(),

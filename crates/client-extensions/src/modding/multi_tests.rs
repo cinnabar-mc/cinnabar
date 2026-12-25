@@ -1,4 +1,4 @@
-use {super::*, mod_api::MAX_LOADED_MODS};
+use super::*;
 
 #[path = "scroll_tests.rs"]
 mod scroll;
@@ -162,71 +162,6 @@ fn labels_join_in_load_order_within_the_plain_text_limit() {
 }
 
 #[test]
-fn set_files_keep_order_and_per_mod_grants() {
-    let directory = tempfile::tempdir().unwrap();
-    let set = directory.path().join("mods.json");
-    let write = |json: &str| std::fs::write(&set, json).unwrap();
-    let camera = directory.path().join("camera.wasm");
-    let effects = directory.path().join("effects.wasm");
-    write(
-        &serde_json::json!({"version":1,"mods":[
-            {"component":camera,"grants":{"camera":true,"commands":["ability"]}},
-            {"component":effects,"grants":{"environment":true}}
-        ]})
-        .to_string(),
-    );
-    let mods = read_set(&set).unwrap();
-    assert_eq!(mods[0].0, ModSource::Component(camera));
-    assert!(mods[0].1.camera && !mods[0].1.environment);
-    assert_eq!(mods[0].1.commands, ["ability"]);
-    assert!(mods[1].1.environment && !mods[1].1.camera);
-
-    for invalid in [
-        r#"{"version":2,"mods":[{"component":"/a.wasm"}]}"#,
-        r#"{"version":1,"mods":[]}"#,
-        r#"{"version":1,"mods":[{"component":"relative.wasm"}]}"#,
-        r#"{"version":1,"mods":[{"component":"/a.wasm","grants":{"root":true}}]}"#,
-    ] {
-        write(invalid);
-        assert!(read_set(&set).is_err(), "{invalid}");
-    }
-    let many = format!(
-        r#"{{"version":1,"mods":[{}]}}"#,
-        [r#"{"component":"/a.wasm"}"#; MAX_LOADED_MODS + 1].join(",")
-    );
-    write(&many);
-    assert!(read_set(&set).is_err());
-}
-
-#[test]
-fn set_entries_name_one_component_or_one_package() {
-    let directory = tempfile::tempdir().unwrap();
-    let set = directory.path().join("mods.json");
-    let bei = directory.path().join("bei");
-    let lock = directory.path().join("lock.wasm");
-    std::fs::write(
-        &set,
-        serde_json::json!({"version":1,"mods":[
-            {"package":bei,"grants":{"screen":true,"items":true}},
-            {"component":lock}
-        ]})
-        .to_string(),
-    )
-    .unwrap();
-    let mods = read_set(&set).unwrap();
-    assert_eq!(mods[0].0, ModSource::Package(bei.clone()));
-    assert!(mods[0].1.screen && mods[0].1.items && !mods[0].1.keys);
-    assert_eq!(mods[1].0, ModSource::Component(lock.clone()));
-    for invalid in [
-        serde_json::json!({"version":1,"mods":[{"package":bei,"component":lock}]}),
-        serde_json::json!({"version":1,"mods":[{"grants":{"screen":true}}]}),
-    ] {
-        std::fs::write(&set, invalid.to_string()).unwrap();
-        assert!(read_set(&set).is_err(), "{invalid}");
-    }
-}
-
-#[test]
 fn the_earliest_drawing_package_owns_the_screens() {
     // (may draw, draws) in load order.
     assert_eq!(
@@ -243,35 +178,6 @@ fn the_earliest_drawing_package_owns_the_screens() {
         Some(1)
     );
     assert_eq!(screen_owner([(false, false)].into_iter()), None);
-}
-
-#[test]
-fn a_set_loads_every_valid_component_in_order_and_skips_broken_ones() {
-    let directory = tempfile::tempdir().unwrap();
-    let broken = directory.path().join("broken.wat");
-    std::fs::write(&broken, "(component").unwrap();
-    let runtime = load_set(vec![
-        (broken, ModGrants::default()),
-        (
-            component(directory.path(), "camera.wat"),
-            ModGrants {
-                camera: true,
-                ..Default::default()
-            },
-        ),
-        (
-            component(directory.path(), "effects.wat"),
-            ModGrants {
-                environment: true,
-                ..Default::default()
-            },
-        ),
-    ]);
-    assert_eq!(runtime.host_count(), 2);
-    assert!(runtime.host(0).grants().camera);
-    assert!(runtime.host(1).grants().environment);
-    assert_eq!(runtime.panel_owner(), 0);
-    assert!(runtime.reserved_keys().is_empty());
 }
 
 /// Loads three distinct panel publishers so selection can be followed through order changes.
@@ -373,24 +279,26 @@ fn removing_the_last_host_is_rejected() {
 }
 
 /// A guest that labels, sets time, a rig and a command, emits a cue, and checks polled cues.
-struct Probe {
-    label: &'static str,
+struct Probe<'a> {
+    label: &'a str,
     ticks: u32,
     rig_x: f32,
     command: String,
     second_frame_cues: usize,
-    extra: &'static str,
+    init: &'a str,
+    extra: &'a str,
 }
 
-impl Probe {
+impl<'a> Probe<'a> {
     /// Creates a component probe with the selected presentation output.
-    fn new(label: &'static str, ticks: u32, rig_x: f32) -> Self {
+    fn new(label: &'a str, ticks: u32, rig_x: f32) -> Self {
         Self {
             label,
             ticks,
             rig_x,
             command: "/ability flash".into(),
             second_frame_cues: 2,
+            init: "",
             extra: "",
         }
     }
@@ -416,6 +324,7 @@ impl Probe {
             .replace("$TICKS", &self.ticks.to_string())
             .replace("$RIG_X", &self.rig_x.to_string())
             .replace("$SECOND_FRAME_CUES", &self.second_frame_cues.to_string())
+            .replace("$INIT", self.init)
             .replace("$EXTRA", self.extra);
         let path = directory.join(format!("{}.wat", self.label));
         std::fs::write(&path, source).unwrap();
@@ -426,6 +335,7 @@ impl Probe {
 /// Grants the capabilities exercised by the load-order probes.
 fn granted() -> ModGrants {
     ModGrants {
+        audio: true,
         environment: true,
         camera: true,
         commands: vec!["ability".into()],
@@ -451,7 +361,7 @@ fn snapshot() -> GameplaySnapshot {
 }
 
 /// Loads `probes` as one set and runs `frames` frames, returning the last merge and failures.
-fn run(probes: &[Probe], frames: usize) -> (ModHosts, Merged, Vec<usize>) {
+fn run(probes: &[Probe<'_>], frames: usize) -> (ModHosts, Merged, Vec<usize>) {
     let directory = tempfile::tempdir().unwrap();
     let set = probes
         .iter()
@@ -514,6 +424,39 @@ fn load_order_decides_single_valued_outputs_and_keeps_every_command() {
     assert_eq!(merged.time_override, Some(6000));
     assert_eq!(merged.rig.unwrap().offset.x, -0.5);
     assert_eq!(runtime.merged_label(), Some("B | A"));
+}
+
+/// Fog requests combine instead of following load order.
+#[test]
+fn every_mods_fog_request_combines() {
+    let directory = tempfile::tempdir().unwrap();
+    let package = include_str!("../../../mod-api/wit/extension.wit")
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("package ")
+        .trim_end_matches(';');
+    let (name, version) = package.split_once('@').unwrap();
+    // The fixture's bit masks for air and powder snow.
+    let mods = [1, 8].map(|mediums| {
+        let source = include_str!("../../../mod-host/src/tests/fog.wat")
+            .replace("$ENVIRONMENT", &format!("{name}/environment@{version}"))
+            .replace("$ERROR", "0")
+            .replace("$INIT", &format!("i32.const {mediums} call $set"))
+            .replace("$FRAME", "");
+        let path = directory.path().join(format!("fog-{mediums}.wat"));
+        std::fs::write(&path, source).unwrap();
+        (path, granted())
+    });
+    let mut runtime = load_set(Vec::from(mods));
+    assert_eq!(
+        collect_frame_outputs(&mut runtime).fog_suppression,
+        mod_render::FogSuppression {
+            air: true,
+            powder_snow: true,
+            ..Default::default()
+        }
+    );
 }
 
 #[test]
@@ -585,31 +528,6 @@ fn grants_stay_per_mod() {
     assert_eq!(merged.time_override, Some(6000));
     assert_eq!(merged.rig.unwrap().offset.x, -0.5);
     assert_eq!(merged.commands, ["/ability flash"]);
-}
-
-/// A set is bounded independently of its number of entries.
-#[test]
-fn oversized_set_is_rejected_without_reading_it_whole() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("mods.json");
-    std::fs::write(&path, vec![b' '; MAX_SET_BYTES + 1]).unwrap();
-    let error = read_set(&path).unwrap_err();
-    assert!(error.contains("byte limit"), "{error}");
-}
-
-/// Nonregular set sources fail admission without waiting for another process.
-#[cfg(unix)]
-#[test]
-fn a_set_source_must_be_a_regular_file() {
-    let directory = tempfile::tempdir().unwrap();
-    let fifo = directory.path().join("mods.json");
-    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
-    if !made.is_ok_and(|status| status.success()) {
-        eprintln!("Missing fixture: mkfifo is unavailable");
-        return;
-    }
-    let error = read_set(&fifo).unwrap_err();
-    assert!(error.contains("regular file"), "{error}");
 }
 
 #[test]
@@ -1096,6 +1014,9 @@ mod handlers;
 
 #[path = "multi_budget_tests.rs"]
 mod budget;
+
+#[path = "multi_set_tests.rs"]
+mod set;
 
 /// A native editor sampled for one panel owner never reaches a mod that took the panel
 /// before delivery, nor a closed panel.

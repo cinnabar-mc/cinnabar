@@ -9,6 +9,28 @@ use ui::RetainedDraw;
 pub(super) const OBFUSCATION_STEP_MILLIS: u64 = 10;
 
 impl UiPresentationRuntime {
+    /// Covers the previous scene while the loading panel stays inside the safe area.
+    fn append_loading_backdrop(
+        &self,
+        nodes: &mut Vec<UiNode>,
+        next: &mut u32,
+        viewport: UiRect,
+    ) -> Result<(), UiPresentationError> {
+        let bounds = viewport
+            .translated([-self.safe_area.left(), -self.safe_area.top()])
+            .map_err(UiPresentationError::Geometry)?;
+        nodes.push(
+            UiNode::new(UiNodeId::new(*next), None, bounds)
+                .with_viewport_clip(viewport)
+                .with_visual(UiVisual::Solid {
+                    texture_page: self.images.solid_texture_page,
+                    color: oreui::loading_screen::RESOURCE_PACK_BACKGROUND,
+                }),
+        );
+        *next = next.saturating_add(1);
+        Ok(())
+    }
+
     /// The Java-look surfaces outside the engine HUD, over the safe HUD geometry.
     fn append_java_hud(
         &self,
@@ -127,12 +149,19 @@ impl UiPresentationRuntime {
             let open: Vec<Scene> = stack.scenes().iter().map(|scene| scene.key).collect();
             let clock = &self.time.clock;
             self.time.scene_clocks.observe(&open, || clock.seconds());
+            // As in vanilla, a screen opened with the setting off appears in place. One still
+            // entering when it goes off loses its clocks, which settles it.
+            let animated = self.gameplay_settings().value(SettingId::ScreenAnimations) != 0;
             let mut menu_hit_targets = Vec::new();
             // The HUD's own player doll keeps its pose while a screen shows another one.
             let mut crosshair_nodes = 0..0;
             let mut hud_nodes = 0..0;
             for scene in &scenes {
-                self.time.scene_clock = self.time.scene_clocks.clocks(*scene);
+                self.time.scene_clock = if animated && scene.plays_entrance() {
+                    self.time.scene_clocks.clocks(*scene)
+                } else {
+                    Default::default()
+                };
                 let (nodes, next) = (&mut nodes, &mut next_id);
                 match scene {
                     Scene::Gameplay => {
@@ -277,15 +306,7 @@ impl UiPresentationRuntime {
                     Scene::Loading => {
                         if let Some(stage) = self.loading_stage {
                             if !stage.is_world_entry() {
-                                nodes.push(
-                                    UiNode::new(UiNodeId::new(*next), None, viewport).with_visual(
-                                        UiVisual::Solid {
-                                            texture_page: self.images.solid_texture_page,
-                                            color: oreui::loading_screen::RESOURCE_PACK_BACKGROUND,
-                                        },
-                                    ),
-                                );
-                                *next = next.saturating_add(1);
+                                self.append_loading_backdrop(nodes, next, viewport)?;
                             }
                             self.append_loading_screen(
                                 runtime, stage, nodes, next, metrics, content,
@@ -293,15 +314,7 @@ impl UiPresentationRuntime {
                         }
                     }
                     Scene::ResourcePackLoading => {
-                        nodes.push(
-                            UiNode::new(UiNodeId::new(*next), None, viewport).with_visual(
-                                UiVisual::Solid {
-                                    texture_page: self.images.solid_texture_page,
-                                    color: oreui::loading_screen::RESOURCE_PACK_BACKGROUND,
-                                },
-                            ),
-                        );
-                        *next = next.saturating_add(1);
+                        self.append_loading_backdrop(nodes, next, viewport)?;
                         self.append_oreui_loading(
                             LoadingStage::BuildingTerrain,
                             oreui::loading_screen::RESOURCE_PACK_WORDS,
@@ -461,10 +474,7 @@ impl UiPresentationRuntime {
                 &nodes,
                 frame,
                 (viewport, render_viewport),
-                (
-                    effects,
-                    (&self.gui_models.hud_model, &self.gui_models.screen_model),
-                ),
+                (effects, self.gui_models.skinned_models()),
             )
             .inspect_err(|_| self.publication.last_frame = None)?;
             if redrawn.is_none() {
@@ -497,8 +507,7 @@ impl UiPresentationRuntime {
                 RetainedDraw::build(&nodes, viewport, UiScale::default(), safe_area, effects)
                     .map_err(UiPresentationError::Tree)?;
             let models = super::gui_models::hud_model::model_poses(
-                &self.gui_models.hud_model,
-                &self.gui_models.screen_model,
+                self.gui_models.skinned_models(),
                 &draw,
                 &nodes,
                 dpi_scale.get(),
@@ -573,8 +582,7 @@ impl UiPresentationRuntime {
         let (physical_size, dpi_scale, _) = last.frame;
         let mut input = previous.clone();
         input.models = super::gui_models::hud_model::model_poses(
-            &self.gui_models.hud_model,
-            &self.gui_models.screen_model,
+            self.gui_models.skinned_models(),
             &last.draw,
             &last.nodes,
             dpi_scale,
@@ -639,12 +647,9 @@ fn redraw_changed(
     nodes: &[UiNode],
     frame: ([u32; 2], f32, SafeArea),
     (viewport, render_viewport): (UiRect, UiRenderViewport),
-    (effects, (hud_model, screen_model)): (
+    (effects, models): (
         TextEffects<'_>,
-        (
-            &std::sync::Mutex<super::gui_models::hud_model::HudModel>,
-            &std::sync::Mutex<super::gui_models::hud_model::HudModel>,
-        ),
+        [&std::sync::Mutex<super::gui_models::hud_model::HudModel>; 3],
     ),
 ) -> Result<Option<Redraw>, UiPresentationError> {
     let (Some(last), Some(previous)) = (last, previous) else {
@@ -664,8 +669,7 @@ fn redraw_changed(
         return Ok(None);
     };
     let model_poses = super::gui_models::hud_model::model_poses(
-        hud_model,
-        screen_model,
+        models,
         &last.draw,
         nodes,
         render_viewport.dpi_scale.get(),

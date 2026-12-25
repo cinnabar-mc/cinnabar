@@ -2,20 +2,6 @@
 
 use super::*;
 
-/// Vanilla's `elytra` material derives `entity_alphatest`: alpha-tested and double-sided.
-const WING_MATERIAL_STATE: assets::EntityRenderMaterialState = assets::EntityRenderMaterialState {
-    alpha_test: true,
-    emissive: false,
-    only_emissive: false,
-    disable_overlay: false,
-    color_mask: false,
-    multitexture: false,
-    glint: false,
-    texture_tint: false,
-    texture_mask: false,
-    color_second_texture: false,
-};
-
 impl EquipmentRuntime {
     /// Samples the authored worn controller and places its model beneath the owner's body bone.
     pub(super) fn push_elytra(
@@ -111,7 +97,10 @@ impl EquipmentRuntime {
                 } else {
                     material
                 },
-                state: Some(state.map_or(WING_MATERIAL_STATE, |(state, _)| state)),
+                state: Some(state.map_or(
+                    assets::entity::material::ELYTRA_MATERIAL_STATE,
+                    |(state, _)| state,
+                )),
                 // `entity_alphatest`'s raster is the unauthored one.
                 render_state: state.map(|(_, raster)| raster),
                 glint: render_model::ActorGlint {

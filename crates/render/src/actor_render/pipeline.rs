@@ -202,7 +202,9 @@ impl ActorPipeline {
             if self.frame_requests.contains(&request) {
                 continue;
             }
-            self.prewarm_rasters(cache, view, [(instance.material, raster)])?;
+            let solid = crate::actor::material::solid_faces(instance.material, &raster);
+            let words = std::iter::once(instance.material).chain(solid);
+            self.prewarm_rasters(cache, view, words.map(|word| (word, raster)))?;
             self.frame_requests.insert(request);
         }
         Some(())
@@ -291,14 +293,17 @@ fn prewarm_materials() -> impl Iterator<Item = (u32, render_api::render_state::R
     std::iter::once(unauthored)
         .chain(native)
         .flat_map(render_model::ActorMaterial::presentation_rasters)
-        .flat_map(with_late_route)
+        .flat_map(with_routes)
 }
 
-/// A (word, raster) pair, plus the late pass the renderer can route its draw into.
-fn with_late_route(
+/// A (word, raster) pair, plus the late pass the renderer can route its draw into and the
+/// pipeline of its wholly opaque faces.
+fn with_routes(
     (word, raster): (u32, render_api::render_state::RenderState),
 ) -> impl Iterator<Item = (u32, render_api::render_state::RenderState)> {
-    use crate::actor::material::{CLOSING_MASK, LATE_DISSOLVE_COLOR, closes_with_depth_only};
+    use crate::actor::material::{
+        CLOSING_MASK, LATE_DISSOLVE_COLOR, closes_with_depth_only, solid_faces,
+    };
     let late = if word & assets::EntityRenderMaterialState::KIND_MASK
         == assets::EntityRenderMaterial::DissolveColor as u32
     {
@@ -308,6 +313,7 @@ fn with_late_route(
     };
     std::iter::once(word)
         .chain(late)
+        .chain(solid_faces(word, &raster))
         .map(move |word| (word, raster))
 }
 
@@ -370,11 +376,7 @@ pub(super) fn prepare_actor_pipelines(
             if !pipeline.session_rasters.1.contains(&view) {
                 let session = std::sync::Arc::clone(&pipeline.session_rasters.0);
                 if pipeline
-                    .prewarm_rasters(
-                        &cache,
-                        view,
-                        session.iter().copied().flat_map(with_late_route),
-                    )
+                    .prewarm_rasters(&cache, view, session.iter().copied().flat_map(with_routes))
                     .is_some()
                 {
                     pipeline.session_rasters.1.push(view);
@@ -492,11 +494,11 @@ pub(super) fn actor_artwork_layout() -> BindGroupLayoutDescriptor {
             },
             BindGroupLayoutEntry {
                 binding: 8,
-                visibility: ShaderStages::FRAGMENT,
+                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: BufferSize::new(16),
+                    min_binding_size: BufferSize::new(size_of::<MaterialClass>() as u64),
                 },
                 count: None,
             },
@@ -629,6 +631,8 @@ pub(super) struct ActorPipelineContract {
     /// The raster state as the pipeline observes it: see [`ActorPipelineKey::contract`].
     raster: render_api::render_state::RenderState,
     alpha_to_coverage: bool,
+    /// Draws only wholly opaque faces, through the fragment stage that never discards.
+    solid: bool,
 }
 
 impl ActorPipelineKey {
@@ -665,7 +669,9 @@ impl ActorPipelineKey {
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
-        let alpha_to_coverage = self.msaa.samples() > 1
+        let solid = self.material & crate::actor::material::SOLID_FACES != 0;
+        let alpha_to_coverage = !solid
+            && self.msaa.samples() > 1
             && raster.blend.is_none()
             && (raster.alpha_to_coverage || state.alpha_test)
             && !state.texture_mask
@@ -708,6 +714,7 @@ impl ActorPipelineKey {
             kind,
             raster,
             alpha_to_coverage,
+            solid,
         }
     }
 }
@@ -731,6 +738,18 @@ impl Specializer<RenderPipeline> for ActorPipelineSpecializer {
         crate::actor::material::lower_raster(descriptor, &contract.raster);
         let fragment = descriptor.fragment.as_mut().unwrap();
         fragment.targets[0].as_mut().unwrap().format = contract.format;
+        if contract.solid {
+            fragment.shader = ACTOR_SOLID_SHADER_HANDLE;
+            fragment.entry_point = Some("actor_solid_fragment".into());
+            // The coverage interface carries each face's chart bounds; coverage itself stays off.
+            fragment
+                .shader_defs
+                .push(crate::alpha_coverage::SHADER_DEF.into());
+            descriptor
+                .vertex
+                .shader_defs
+                .push(crate::alpha_coverage::SHADER_DEF.into());
+        }
         // Sorted-pass spans share the transparent pass's gamma-encoded target.
         if super::phase::sorted(key.material, &key.raster())
             && crate::chunk::transparent::gamma_pass::admitted(key.hdr, key.msaa)

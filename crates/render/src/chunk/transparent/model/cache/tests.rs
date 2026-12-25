@@ -626,22 +626,27 @@ fn surface_patch_sort_centres_follow_the_retained_geometry() {
         .unwrap()
         .0
     };
+    let tile = |tile: u32, border| meshing::surface::Patch {
+        start: [tile % 3, tile / 3],
+        size: [1, 1],
+        border,
+    };
     assert_eq!(
-        centre(draw.with_surface_tile(0, 16)),
+        centre(draw.with_surface_patch(tile(0, 16))),
         Vec3::new(1. / 32., 1. / 32., 0.)
     );
     assert_eq!(
-        centre(draw.with_surface_tile(8, 16)),
+        centre(draw.with_surface_patch(tile(8, 16))),
         Vec3::new(31. / 32., 31. / 32., 0.)
     );
     let camera = Vec3::ZERO;
     let other = Vec3::new(0.5, 0.5, 0.);
     assert!(
-        centre(draw.with_surface_tile(0, 16)).distance_squared(camera)
+        centre(draw.with_surface_patch(tile(0, 16))).distance_squared(camera)
             < other.distance_squared(camera)
     );
     assert!(
-        centre(draw.with_surface_tile(8, 16)).distance_squared(camera)
+        centre(draw.with_surface_patch(tile(8, 16))).distance_squared(camera)
             > other.distance_squared(camera)
     );
 }

@@ -40,6 +40,10 @@ pub struct MovementInput {
     /// Tick-captured authority that disables travel without discarding device input.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub immobile: bool,
+    /// The terrain around the player is not loaded, so this tick samples no block: the body
+    /// holds its place, velocity, jump delay and last collisions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terrain_wait: bool,
     /// Suppresses this tick's travel while jump state and block contacts still update.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip_travel: bool,

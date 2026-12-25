@@ -1,6 +1,6 @@
 mod use_profile;
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, OnceLock},
 };
 pub use use_profile::{
@@ -87,6 +87,15 @@ pub struct CanonicalItemRegistryRecord {
     /// Compiled facts after applying the current registry's component payload.
     pub armour: assets::item::armour::ItemArmour,
     pub durability: assets::item::durability::ItemDurability,
+}
+
+/// One due step of the local player's eating or drinking, voiced without waiting for the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConsumeStep {
+    pub network_id: i32,
+    pub metadata: u32,
+    /// The use ends with this step.
+    pub finishes: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -381,6 +390,27 @@ impl ItemStateStore {
         }
     }
 
+    /// Sets a dropped stack's count, capped at the item's stack limit when known. Zero discards the
+    /// stack, so a later count cannot bring it back.
+    pub(crate) fn set_dropped_count(&mut self, lifetime: ActorLifetimeId, count: u8) {
+        let key = (lifetime, ActorHandedness::Right);
+        let Some(identity) = self
+            .get_in_hand(lifetime, ActorHandedness::Right)
+            .map(|equipment| equipment.item.identity)
+            .filter(|identity| !identity.is_empty())
+        else {
+            return;
+        };
+        let limit = self.animation_fact(identity.network_id).max_stack_size;
+        let count = limit.map_or(count, |limit| count.min(limit));
+        if count == 0 {
+            self.equipment.remove(&key);
+            self.pending.retain(|pending| *pending != key);
+        } else if let Some(equipment) = self.equipment.get_mut(&key) {
+            equipment.item.identity.count = u16::from(count);
+        }
+    }
+
     pub(crate) fn apply_equipment(
         &mut self,
         lifetime: ActorLifetimeId,
@@ -473,6 +503,14 @@ impl ItemStateStore {
             retail_animation_facts()
         };
         *facts.get(network_id)
+    }
+
+    /// Empty hands carry network ID zero and never inherit a registry entry's tags.
+    pub(crate) fn held_custom_tags(&self, network_id: i32) -> Option<Arc<BTreeSet<Arc<str>>>> {
+        if network_id == 0 {
+            return None;
+        }
+        self.facts.custom_tags(network_id)
     }
 
     pub(crate) fn apply_registry(&mut self, registry: ItemRegistryEvent) -> bool {
@@ -634,6 +672,14 @@ impl ItemStateStore {
         self.registry
             .get(&network_id)
             .map(|record| Arc::clone(&record.identifier))
+    }
+
+    /// Whether an item that takes the interact button supplies its own interact text; `None`
+    /// for an item that does not take it.
+    pub(crate) fn interact_text(&self, network_id: i32) -> Option<bool> {
+        let record = self.registry.get(&network_id)?;
+        let declared = record.components.as_ref().and_then(|c| c.interact_text);
+        declared.or_else(|| assets::facts::native_interact_text(&record.identifier))
     }
 
     /// The identifier [`Self::canonicalize`] gives `stack`, without hashing or reading its NBT.

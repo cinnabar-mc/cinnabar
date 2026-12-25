@@ -290,7 +290,8 @@ fn resolve_cell(
     Ok((hit, point, destroys))
 }
 
-/// Runs the pointer action of a resolved click on `hit`.
+/// Runs the pointer action of a resolved click on `hit`. A left click first unfocuses the
+/// screen's text box, as a pointer press on a cell does.
 fn dispatch_cell(
     player: &mut player_state::PlayerState,
     ui: &mut UiRuntime,
@@ -298,6 +299,9 @@ fn dispatch_cell(
     destroys: bool,
     command: InventoryClick,
 ) -> Result<i32, String> {
+    if command.button == ClickButton::Left {
+        ui.screen_state_mut().unfocus_text_field();
+    }
     let result = match (command.shift, command.button) {
         (true, _) if destroys => ui.destroy_on_auto_place(player, hit),
         (true, _) => ui.try_pointer_action(player, PointerAction::QuickMove(hit)),

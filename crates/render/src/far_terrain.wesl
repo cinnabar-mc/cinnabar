@@ -146,7 +146,7 @@ fn far_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) slot:
     }
     let block = vec3(local.x * cell_blocks, local.y, local.z * cell_blocks);
     out.offset = section_camera_offset(vec3(origin.x, 0, origin.y), block, view.world_position);
-    out.position = camera_offset_clip(view.clip_from_world, view.world_position, out.offset);
+    out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], out.offset);
     // Sample the cell that owns the face: sides belong to the cell behind them.
     out.cell = local.xz - normal.xz * 0.5;
     out.light = terrain_light_colour(terrain_light_levels(quad.light));

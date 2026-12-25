@@ -46,6 +46,7 @@ mod tests {
             raw_movement: [0.0; 2],
             analogue_movement: [0.0; 2],
             movement_buttons: Default::default(),
+            touch_steering: false,
             yaw: 180.0,
             pitch: 0.0,
             camera_orientation: [0.0, 0.0, -1.0],

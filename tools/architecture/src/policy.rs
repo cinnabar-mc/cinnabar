@@ -57,11 +57,12 @@ pub(super) struct Policy {
     pub(super) versioned_data: Option<VersionedDataRules>,
 }
 
-/// Documents that must each track the required completion IDs.
+/// The documents that must track the required completion IDs.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CompletionPlan {
     pub(super) roadmap: String,
+    /// Directory of `<domain>.toml` ledgers, each linked from the roadmap.
     pub(super) ledger: String,
 }
 
@@ -152,8 +153,6 @@ pub(super) struct IdentifierRules {
     pub(super) owners: Vec<String>,
     #[serde(default)]
     pub(super) vocabularies: Vec<IdentifierVocabulary>,
-    #[serde(default)]
-    pub(super) block_registries: Vec<String>,
     #[serde(default)]
     pub(super) baselines: Vec<LineBaseline>,
 }

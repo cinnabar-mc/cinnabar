@@ -285,7 +285,7 @@ fn imported_skin_capacity_never_acknowledges_an_unrestorable_selection() {
     png(&source, [10, 20, 30, 255]);
     import(&layout, &mut view, &source).unwrap();
     let first = view.selected_skin().unwrap().clone();
-    view.skins = (0..MAX_IMPORTED_ITEMS)
+    view.skins = (0..MAX_IMPORTED_SKINS)
         .map(|index| {
             let mut entry = first.clone();
             if index != 0 {
@@ -299,17 +299,127 @@ fn imported_skin_capacity_never_acknowledges_an_unrestorable_selection() {
     let before = fs::read(layout.skin_selection_file()).unwrap();
     let second = layout.user_data_root.join("second.png");
     png(&second, [40, 50, 60, 255]);
+    let error = import(&layout, &mut view, &second)
+        .expect_err("a full catalog rejects a new unique import");
     assert!(
-        import(&layout, &mut view, &second).is_err(),
-        "full catalog rejects a new unique import"
+        error.starts_with(&format!(
+            "The skin library already contains {MAX_IMPORTED_SKINS} "
+        )),
+        "{error}"
     );
     assert_eq!(fs::read(layout.skin_selection_file()).unwrap(), before);
     assert_eq!(view.selected, Some(0));
     import(&layout, &mut view, &source).unwrap();
     assert_eq!(
         view.skins.len(),
-        MAX_IMPORTED_ITEMS,
+        MAX_IMPORTED_SKINS,
         "an existing import can still be selected"
+    );
+}
+
+/// Builds a pack of `count` distinct classic skins.
+fn classic_pack(path: &Path, count: usize) {
+    use std::io::Write;
+    let skins = (0..count)
+        .map(|index| {
+            serde_json::json!({"localization_name":format!("Skin {index}"),
+                "texture":format!("{index}.png"),"geometry":SkinModel::Classic.geometry(),
+                "type":"free"})
+        })
+        .collect::<Vec<_>>();
+    let mut files = vec![
+        (
+            "manifest.json".to_owned(),
+            br#"{"modules":[{"type":"skin_pack"}]}"#.to_vec(),
+        ),
+        (
+            "skins.json".to_owned(),
+            serde_json::json!({ "skins": skins })
+                .to_string()
+                .into_bytes(),
+        ),
+    ];
+    for index in 0..count {
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(
+            render_api::CLASSIC_SKIN_SIDE as u32,
+            render_api::CLASSIC_SKIN_SIDE as u32,
+            image::Rgba([index as u8, (index >> 8) as u8, 7, 255]),
+        )
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+        files.push((format!("{index}.png"), png.into_inner()));
+    }
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    for (name, bytes) in files {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&bytes).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+#[test]
+fn a_pack_of_more_than_256_skins_imports_whole_and_survives_a_restart() {
+    const SKINS: usize = 300;
+    /// Leaves out the unsaved "Current skin" entry, which a restart drops.
+    fn imported(view: &DressingRoomView) -> Vec<&DressingRoomSkin> {
+        view.skins.iter().filter(|entry| entry.imported).collect()
+    }
+    let layout = layout();
+    native_fixture(&layout);
+    let local = LocalPlayerSkin::generated_default("fixture");
+    let mut view = load(&layout, &local);
+    let source = layout.user_data_root.join("large.mcpack");
+    classic_pack(&source, SKINS);
+    import(&layout, &mut view, &source).unwrap();
+    assert_eq!(imported(&view).len(), SKINS);
+    let restored = load(&layout, &local);
+    assert!(
+        imported(&restored) == imported(&view),
+        "every imported skin is restored"
+    );
+    assert_eq!(restored.selected_skin(), view.selected_skin());
+    let startup = load_equipped(&layout, &local);
+    assert_eq!(
+        imported(&startup).len(),
+        1,
+        "startup decodes the equipped skin only"
+    );
+    assert_eq!(startup.selected_skin(), view.selected_skin());
+}
+
+#[test]
+fn a_pack_that_would_overfill_the_library_says_so_and_changes_nothing() {
+    let layout = layout();
+    let local = LocalPlayerSkin::generated_default("fixture");
+    let mut view = load(&layout, &local);
+    let source = layout.user_data_root.join("first.png");
+    png(&source, [10, 20, 30, 255]);
+    import(&layout, &mut view, &source).unwrap();
+    let first = view.selected_skin().unwrap().clone();
+    let held = MAX_IMPORTED_SKINS - 1;
+    view.skins = (0..held)
+        .map(|index| {
+            let mut entry = first.clone();
+            entry.id = format!("capacity:{index}");
+            entry
+        })
+        .collect();
+    view.selected = Some(0);
+    let before = view.clone();
+    let pack = layout.user_data_root.join("two.mcpack");
+    classic_pack(&pack, 2);
+    let error = import(&layout, &mut view, &pack).unwrap_err();
+    assert!(
+        error.contains("would exceed") && error.contains(&format!("already contains {held}.")),
+        "{error}"
+    );
+    assert!(view == before, "the library keeps its skins and selection");
+    assert_eq!(
+        fs::read_dir(layout.dressing_room_dir()).unwrap().count(),
+        1,
+        "the skin that fitted is rolled back"
     );
 }
 

@@ -1,3 +1,4 @@
+use actor_animation::ActorClipEffects;
 use bevy::prelude::IntoScheduleConfigs;
 use std::sync::Arc;
 
@@ -19,13 +20,14 @@ use particles::{
 };
 use protocol::{ActorStatusKind, ParticleEvent, SpawnParticleEffectEvent};
 use render_scene::{
-    ParticleGpuFrame, ParticleSimulation, RainSplashQueue, particle_view, update_particle_frame,
+    CameraPositionRemainder, ParticleGpuFrame, ParticleSimulation, RainSplashQueue, particle_view,
+    update_particle_frame,
 };
 use session_scope::{SessionScopeExt, SessionScoped};
 
 use super::actors::{
-    ActorParticleCommand, ActorParticleFrame, follow_actor_particles, queue_actor_particles,
-    route_actor_particles,
+    ActorParticleCommand, ActorParticleFrame, follow_actor_particles, play_clip_effects,
+    queue_actor_particles, route_actor_particles,
 };
 use super::{
     ambient::AmbientParticles,
@@ -50,6 +52,9 @@ mod baby_age_tests;
 #[cfg(test)]
 #[path = "drive/bite_tests.rs"]
 mod bite_tests;
+#[cfg(test)]
+#[path = "drive/bound_tests.rs"]
+mod bound_tests;
 #[cfg(test)]
 #[path = "drive/snowball_tests.rs"]
 mod snowball_tests;
@@ -78,6 +83,8 @@ mod worldless_tests;
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ParticleInbox {
     actor_commands: Vec<ActorParticleCommand>,
+    /// Sounds and particles actor animations passed since the last drive.
+    clip_effects: Vec<ActorClipEffects>,
     events: Vec<CommittedParticleEvent>,
     notices: Vec<ActorStatusNotice>,
     /// Level events `(id, position, data)` the audio runtime drains; separate so particles can consume theirs.
@@ -96,6 +103,14 @@ impl ParticleInbox {
     /// Drops everything queued, including audio's copies.
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Drops the actor effects and particle events queued for any other session or dimension.
+    fn retain_identity(&mut self, identity: (u64, i32)) {
+        self.actor_commands.clear();
+        self.clip_effects
+            .retain(|span| (span.actor.session_id, span.actor.dimension) == identity);
+        self.events.retain(|event| event.dimension == identity.1);
     }
 
     pub(crate) fn take_status_audio(&mut self) -> Vec<ActorStatusNotice> {
@@ -126,6 +141,9 @@ const BODY_HEIGHT_FRACTION: f32 = 0.5;
 const ITEM_ICON_PIECES: f32 = ITEM_ICON_PARTICLES as f32;
 
 pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut ParticleInbox) {
+    inbox.clip_effects.extend(stream.take_actor_clip_effects());
+    let clip_excess = inbox.clip_effects.len().saturating_sub(MAX_QUEUED_INBOX);
+    inbox.clip_effects.drain(..clip_excess);
     let committed = stream.take_committed_particles();
     for committed in &committed {
         if let ParticleEvent::Level(level) = &committed.event
@@ -624,10 +642,9 @@ fn spawn_mining_cracks(
 
 /// Moves actor-bound emitters with their actors; an emitter whose actor vanished stops.
 fn follow_bound_emitters(system: &mut ParticleSystem, stream: &WorldStream) {
-    system.update_bound_emitters(|runtime_id, offset| {
+    system.update_bound_emitters(|runtime_id| {
         let actor = stream.authority().actor(runtime_id)?;
-        let position = std::array::from_fn(|i| actor.position[i] + offset[i]);
-        Some((position, IDENTITY_BASIS))
+        Some((actor.position, IDENTITY_BASIS))
     });
 }
 
@@ -665,7 +682,7 @@ fn drive_particles(
     mut frame: ResMut<ParticleGpuFrame>,
     mut client_world: ResMut<ClientWorld>,
     collisions: Res<PhysicsCollisionRegistries>,
-    cameras: Query<(&Transform, &Projection), With<FlyCamera>>,
+    cameras: Query<(&Transform, &CameraPositionRemainder, &Projection), With<FlyCamera>>,
     icons: Option<Res<ParticleIcons>>,
     splashes: Option<ResMut<RainSplashQueue>>,
     mining: Option<Res<SurvivalMiningRuntime>>,
@@ -707,7 +724,7 @@ fn drive_particles(
         return;
     };
     drain_committed_particles(stream, &mut inbox);
-    let Ok((transform, projection)) = cameras.single() else {
+    let Ok((transform, camera_remainder, projection)) = cameras.single() else {
         return;
     };
     let identity = (
@@ -718,10 +735,9 @@ fn drive_particles(
         *session = identity;
         *break_echoes = client_audio::audio::EchoLedger::default();
         system.clear();
-        inbox.actor_commands.clear();
+        inbox.retain_identity(identity);
         ambient.reset();
         cosmetics.reset();
-        inbox.events.retain(|event| event.dimension == identity.1);
     }
     let mode = stream.network_id_mode();
     let world = StreamParticleWorld::new(stream, collisions.registry(mode), Some(&collisions))
@@ -732,12 +748,13 @@ fn drive_particles(
         mode,
         icons: icons.as_ref().map(|icons| &*icons.0),
     };
-    let view = particle_view(&(*transform).into(), projection);
+    let view = particle_view(&(*transform).into(), *camera_remainder, projection);
+    let camera_position = transform.translation.to_array();
     let first_person = client_presentation::camera::hand_first_person(
         camera_settings.as_deref(),
         server_camera.as_deref(),
     );
-    system.set_camera(view.position);
+    system.set_camera(camera_position);
     ambient.drive(
         time.delta(),
         &view,
@@ -813,12 +830,13 @@ fn drive_particles(
         let local_target = mining
             .as_ref()
             .and_then(|mining| mining.destroying_target());
-        spawn_mining_cracks(&mut system, &routing, local_target, view.position);
+        spawn_mining_cracks(&mut system, &routing, local_target, camera_position);
     }
     let mut actor_frame =
         ActorParticleFrame::new(stream, actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0));
     queue_actor_particles(&mut actor_frame, &mut system, &mut inbox.actor_commands);
     route_actor_particles(&mut system, &mut inbox.actor_commands);
+    play_clip_effects(&mut actor_frame, &mut system, inbox.clip_effects.drain(..));
     follow_bound_emitters(&mut system, stream);
     follow_actor_particles(&mut system, &mut actor_frame);
     cosmetics.sync(
@@ -841,10 +859,8 @@ fn drive_particles(
         time.delta_secs(),
         actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0),
     );
-    let camera = session_world::camera_sub_chunk_key(
-        stream.current_dimension(),
-        bevy::math::Vec3::from_array(view.position),
-    );
+    let camera =
+        session_world::camera_sub_chunk_key(stream.current_dimension(), transform.translation);
     let generation = stream.connectivity_generation();
     // Mark the frame for extraction only when its published contents changed.
     let changed = update_particle_frame(

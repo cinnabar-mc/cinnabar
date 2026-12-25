@@ -53,6 +53,8 @@ pub struct PhysicsFrameInput {
     pub raw_movement: [f32; 2],
     pub analogue_movement: [f32; 2],
     pub movement_buttons: semantic_input::MovementButtons,
+    /// The touch finger steering the player is still down, even back in the stick's dead zone.
+    pub touch_steering: bool,
     pub yaw: f32,
     pub pitch: f32,
     pub camera_orientation: [f32; 3],
@@ -114,6 +116,11 @@ pub struct LocomotionState {
     /// produced; [`Self::decide_frame_ticks`] sets it once per frame, before anything that
     /// depends on whether a tick runs.
     holds_ticks: bool,
+    /// The last completed tick carried a sprint control's request, not Always Sprint's.
+    sprint_button_down: bool,
+    /// The client got the player off its mount and no controls were read since, so a sneak press
+    /// still in the frame was the one that got off.
+    got_off: bool,
 }
 
 /// A dismount press waiting to get the player off.
@@ -141,6 +148,21 @@ pub struct SeatedInteractions {
 }
 
 impl LocomotionState {
+    /// Sprint and sneak button artwork follows the same toggle intent used by physics.
+    pub fn latched_buttons(&self) -> (bool, bool) {
+        self.controls.latched_buttons()
+    }
+
+    /// Ends touch's sprint toggle once its finger lifts or a screen opens. Frames that run no tick
+    /// need this too, as either can happen on one.
+    pub fn observe_touch(&mut self, frame: &PhysicsFrameInput) {
+        let touch = frame.input_mode == protocol::PlayerInputMode::Touch;
+        self.controls.observe_touch(
+            touch && frame.touch_steering,
+            touch && frame.input_authority_released,
+        );
+    }
+
     /// Revokes a waiting dismount, including through its triggering category.
     pub fn revoke_input_requests(&mut self, locks: protocol::ClientInputLocks) {
         if self.pending_dismount.is_some_and(|pending| {
@@ -172,6 +194,21 @@ impl LocomotionState {
         self.controls.reset();
         self.pending_dismount = None;
         self.holds_ticks = false;
+        self.sprint_button_down = false;
+        self.got_off = false;
+    }
+
+    /// Whether the last completed tick had the sprint button down, which steers the touch stick
+    /// from the next frame on.
+    #[must_use]
+    pub const fn sprint_button_down(&self) -> bool {
+        self.sprint_button_down
+    }
+
+    /// Leaves the state a tick with the sprint button down does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn testing_press_sprint_button(&mut self) {
+        self.sprint_button_down = true;
     }
 
     /// Decides once per frame, before anything that depends on whether a tick runs, whether
@@ -256,11 +293,9 @@ impl LocomotionState {
         let feed = physics
             .predicted_vehicle_feed()
             .filter(|feed| feed.runtime_id == mount);
-        let current = feed.filter(|feed| {
-            facts
-                .vehicle
-                .is_some_and(|vehicle| vehicle.revision.pose == feed.revision.pose)
-        });
+        let current = feed
+            .zip(facts.vehicle)
+            .filter(|(feed, vehicle)| vehicle.revision.pose == feed.revision.pose);
         // Other mounts move with the actor stream, so the streamed seat is the current one.
         let seat = if current.is_some() {
             physics.state().map(|state| state.position)
@@ -273,26 +308,28 @@ impl LocomotionState {
         let Some(seat) = seat else {
             return false;
         };
-        let (position, motion) = current.map_or((placement.position, placement.motion), |feed| {
-            (feed.position, feed.velocity)
-        });
-        let [width, height] = physics.body_size();
+        let (origin, motion) =
+            current.map_or((placement.position, placement.motion), |(feed, vehicle)| {
+                let [x, feet, z] = feed.position;
+                (
+                    [x, feet + vehicle.body.height_offset, z],
+                    physics.predicted_vehicle_travel(),
+                )
+            });
+        let [width, height] = physics
+            .body_size()
+            .map(|side| (side * placement.rider_scale).max(client_world::MIN_COLLISION_DIMENSION));
         // Blocks still streaming in around the mount keep the player seated until they arrive.
-        let Some(exit) = (sim::Dismount {
-            vehicle: vec3(position),
+        let Some(position) = (sim::Dismount {
+            vehicle: vec3(origin),
             vehicle_motion: vec3(motion),
             seat,
             rider_width: f64::from(width),
             rider_height: f64::from(height),
         })
-        .exit_feet(world) else {
+        .exit_position(world) else {
             return false;
         };
-        let position = [
-            exit.x as f32,
-            exit.y as f32 + protocol::PLAYER_NETWORK_OFFSET,
-            exit.z as f32,
-        ];
         let Ok(packet) = protocol::stop_riding_packet(mount, position) else {
             self.pending_dismount = None;
             return false;
@@ -311,6 +348,7 @@ impl LocomotionState {
             physics.end_vehicle_prediction();
         }
         frame.facts = frame.facts.off_mount();
+        self.got_off = true;
         true
     }
 
@@ -358,6 +396,7 @@ impl LocomotionState {
         world: &impl sim::CollisionWorld,
     ) -> bool {
         movement_effects.begin_frame();
+        self.observe_touch(&frame);
         frame.delta = frame.delta.min(MAX_FRAME_ELAPSED);
         // A held correction settles between the next tick and the one after it, even when a
         // slow frame completes both.
@@ -426,6 +465,7 @@ impl LocomotionState {
             fly_up_slow,
             fly_down_slow,
             facts,
+            always_sprint,
             ..
         } = frame;
         if active {
@@ -491,6 +531,7 @@ impl LocomotionState {
             } else {
                 movement
             };
+            let got_off = std::mem::take(&mut self.got_off);
             let controlled = self.controls.update(ControlObservation {
                 now,
                 resolved_movement: frame.resolved_movement,
@@ -502,11 +543,13 @@ impl LocomotionState {
                 sneak_pressed: sneak.pressed,
                 sneak_held: sneak.held,
                 toggle_sprint: frame.toggle_sprint,
-                always_sprint: active && frame.always_sprint,
+                always_sprint: active && always_sprint,
                 toggle_sneak: frame.toggle_sneak,
                 sprint_blocked: facts.sprint_blocked,
                 sprint_start_blocked: facts.sprint_start_blocked,
                 flying: physics.mode() == sim::MovementMode::Flying,
+                in_water: physics.in_water() || physics.mode() == sim::MovementMode::Swimming,
+                mounted: facts.ride.is_some() || got_off,
                 retain_sprint,
                 hold_sneak: !active && input_mode.persists_sneak(),
             });
@@ -583,11 +626,12 @@ impl LocomotionState {
                         fly_up_slow,
                         fly_down_slow,
                         locks: facts.input_locks,
+                        terrain_wait: None,
                         sprint_down: controlled.sprint_down,
                         sneak_down: input.sneaking,
                         // A gamepad's sneak control is vanilla's toggle-sneak
                         // control under either sneak setting.
-                        sneak_toggle_down: (frame.toggle_sneak
+                        sneak_toggle_down: (controlled.sneak_toggles
                             || input_mode == protocol::PlayerInputMode::GamePad)
                             && sneak.held,
                         server_sprinting: physics.unrecorded_live_sprinting(),
@@ -607,6 +651,7 @@ impl LocomotionState {
             )
         };
         if let Some(sample) = frame.samples.last() {
+            self.sprint_button_down = sample.input.sprint_down && !always_sprint;
             self.controls
                 .adopt_tick_sprinting(sample.processed.sprinting);
             if let Some(speed) = physics.latest_movement_speed() {

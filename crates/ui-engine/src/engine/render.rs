@@ -209,6 +209,7 @@ fn paint(
         art,
         now: frame.now,
         screen: [0.0, 0.0, frame.content[0], frame.content[1]],
+        window: frame.safe_area.window_bounds(frame.content),
         layouts,
         font: frame.font,
         metrics: frame.metrics,
@@ -233,10 +234,12 @@ fn paint(
     // Recording stops even when painting failed, so later samples are not collected.
     let animation = inputs.is_some().then(|| canvas.animator.finish_record());
     let top = painted?;
+    // Presses land where controls are drawn, not where a moving screen will settle.
+    let hits = canvas.animator.drawn_hits(&render.hits);
     drop(canvas);
     let origin = [frame.safe_area.left(), frame.safe_area.top()];
     let painted = EngineFrame {
-        hits: render.hits.clone(),
+        hits,
         report: render.report.clone(),
         cancel_target: render.cancel_target.clone(),
         origin,
@@ -329,7 +332,7 @@ fn edit_texts(
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     hits.iter()
         .filter_map(|region| {
-            let (target, _) = region.widget.edit.as_ref()?.text_target.as_ref()?;
+            let (target, ..) = region.widget.edit.as_ref()?.text_target.as_ref()?;
             nodes.iter().find_map(|node| match &node.draw {
                 Draw::Text {
                     text,

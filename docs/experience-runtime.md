@@ -222,6 +222,17 @@ allows rather than its type: `spectator` without collision, `creative` with the 
 inventory, `adventure` without world editing, and `survival` otherwise, so the local server's
 `/fly`, which lets a mode fly, reads as the mode it wraps.
 
+`callback.set-velocity` and `callback.knock-back` move the actor once the
+result commits. A velocity, in blocks per tick, replaces the player's own, as a server's motion
+packet does; a knockback pushes the player away from a source, `force` horizontally and `height`
+upwards, scaled by its knockback resistance and skipped in game modes that take no damage, as an
+attack's knockback is. The player's client moves it, so collision and server movement checks
+still apply. Only the actor can be moved (`denied` for another player, `player-unavailable`
+without an actor), every value must be finite as a 32-bit float, which the motion packet carries
+(`out-of-bounds`), and a result holds at most one motion: a later call replaces the earlier. The
+adapter rejects a result that moves anyone else, moves twice or carries a value outside that range
+as invalid.
+
 `callback.pose` reads where the actor faces and how it moves, snapshotted
 with its inventory (`player-unavailable` without a player actor). `yaw` is in degrees in
 (-180, 180], 0 facing +z and 90 facing -x; `pitch` is in degrees in [-90, 90], positive
@@ -229,6 +240,18 @@ looking down. The flags are the on-ground, sneaking, sprinting, swimming and gli
 player reports. The adapter wraps yaw and clamps pitch into those ranges and leaves the pose out
 when the rotation is not finite; the runtime refuses a pose outside them, or without an actor,
 as malformed.
+
+`callback.damage` deals damage, in health points, to the actor once the result
+commits, as vanilla damage applies: reduced by armour when the Experience asks and, either way, by
+Protection enchantments and the resistance effect, taken from absorption first, prevented by a held
+totem when lethal, skipped in game modes that take no damage, and within the hurt invulnerability
+window counting only what exceeds the last damage. The adapter clamps very large amounts when it
+applies them, which keeps armour durability updates bounded. Only the actor can be damaged
+(`denied` for another player, `player-unavailable` without an actor), the amount must be finite and
+at least zero (`out-of-bounds`), and a result holds at most one damage: a later call replaces the
+earlier. It applies before the result's velocity or knockback, so an actor it kills is not moved.
+The adapter deals it as an `ExperienceDamageSource` naming the Experience, and rejects a result that
+damages anyone else, damages twice or carries an amount out of bounds as invalid.
 
 The `content-rules` export runs once after `register`:
 

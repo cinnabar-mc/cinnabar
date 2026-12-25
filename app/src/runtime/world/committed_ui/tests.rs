@@ -229,6 +229,44 @@ fn rapid_dimension_return_skips_old_form_but_preserves_new_form_and_non_form_ui(
     assert!(app.world().resource::<FatalError>().0.is_none());
 }
 
+/// A location from before a dimension change must not return with the dimension.
+#[test]
+fn rapid_dimension_return_drops_earlier_player_locations() {
+    let (mut app, _) = fixture_app();
+    let submit_location = |app: &mut App, sequence| {
+        app.world_mut()
+            .resource_mut::<ClientWorld>()
+            .stream_mut()
+            .unwrap()
+            .submit(
+                sequence,
+                WorldEvent::Ui(UiEvent::Locator(vec![protocol::LocatorEvent::Player {
+                    actor_unique_id: 7,
+                    position: Some([0.0, 70.0, 10.0]),
+                    dimension: 0,
+                }])),
+            )
+            .unwrap();
+    };
+    let shown = |app: &App| {
+        app.world()
+            .resource::<UiRuntimeResource>()
+            .locator_view(0, || Some(Default::default()))
+            .is_some()
+    };
+    submit_location(&mut app, 1);
+    app.update();
+    assert!(shown(&app));
+    submit_location(&mut app, 2);
+    submit_transition(&mut app, 3, 1);
+    submit_transition(&mut app, 4, 0);
+    app.update();
+    assert!(!shown(&app));
+    submit_location(&mut app, 5);
+    app.update();
+    assert!(shown(&app));
+}
+
 #[test]
 fn transition_retires_full_local_and_busy_answers_and_stale_same_id_actions() {
     use client_ui::ui_runtime::{FormRespondError, FormTransportError};

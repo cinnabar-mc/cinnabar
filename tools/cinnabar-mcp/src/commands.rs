@@ -1,7 +1,6 @@
 //! Tool arguments mapped onto control commands, with paths resolved against the checkout.
 
 use std::{
-    net::IpAddr,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -9,7 +8,8 @@ use std::{
 use developer_control::{
     camera::CameraPath,
     protocol::{
-        Command, Condition, GlobalPackAction, InputCommand, RecordSettings, SignInFixtureState,
+        Command, Condition, GlobalPackAction, InputCommand, LookAt, RecordSettings,
+        SignInFixtureState,
     },
 };
 use serde_json::{Value, json};
@@ -136,6 +136,10 @@ pub fn command(
             let Crash { kind } = parse(arguments, "crash")?;
             (Command::Crash { kind }, CALL_TIMEOUT)
         }
+        "look_at" => (
+            Command::LookAt(parse::<LookAt>(arguments, "look_at")?),
+            CALL_TIMEOUT,
+        ),
         "state" => (Command::State, CALL_TIMEOUT),
         "sign_in_fixture" => {
             #[derive(serde::Deserialize)]
@@ -194,15 +198,4 @@ pub fn command(
         "record_stop" => (Command::RecordStop, RECORD_STOP_TIMEOUT),
         _ => return Err(format!("unknown tool `{name}`")),
     })
-}
-
-/// Whether `address` names this machine; remote joins need an explicit opt-in.
-pub fn is_loopback(address: &str) -> bool {
-    let host = match address.rsplit_once(':') {
-        Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host,
-        _ => address,
-    };
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }

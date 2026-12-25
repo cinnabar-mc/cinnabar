@@ -310,7 +310,6 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             let Some(variant) = cache.get_render_pipeline(id) else {
                 continue;
             };
-            pass.set_render_pipeline(variant);
             if bound_page != Some(span.page) {
                 let Some((frame, artwork)) = gpu.bind_groups(span.page) else {
                     continue;
@@ -319,7 +318,18 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
                 pass.set_bind_group(2, artwork, &[]);
                 bound_page = Some(span.page);
             }
-            pass.draw(0..span.vertex_count, span.first..span.first + span.count);
+            let solid = (!SORTED && gpu.skin_faces.splits(span))
+                .then(|| crate::actor::material::solid_faces(span.material, &span.raster))
+                .flatten()
+                .and_then(|word| pipeline.draw_variant(*view.2, view.4.hdr, word, span.raster))
+                .and_then(|id| cache.get_render_pipeline(id));
+            // A solid pipeline still compiling leaves the whole model to the alpha-tested one.
+            if let Some(solid) = solid {
+                gpu.skin_faces.draw(pass, span, solid, variant);
+            } else {
+                pass.set_render_pipeline(variant);
+                pass.draw(0..span.vertex_count, span.first..span.first + span.count);
+            }
             #[cfg(any(test, feature = "publication-test-support"))]
             gpu.executed_instances
                 .fetch_add(span.count, std::sync::atomic::Ordering::Relaxed);

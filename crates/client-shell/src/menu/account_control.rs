@@ -53,6 +53,17 @@ impl MenuRuntime {
         }
     }
 
+    /// Whether the shown trust prompt names a server on this machine, which a harness trusts.
+    #[cfg(feature = "developer-control")]
+    pub fn asks_to_trust_local_server(&self) -> bool {
+        self.catalog
+            .feeds
+            .server_trust
+            .as_ref()
+            .and_then(|prompt| prompt.url.split_once("://"))
+            .is_some_and(|(_, authority)| developer_control::is_loopback(authority))
+    }
+
     /// Shows a per-session core's trust question while joining and sends it the answer.
     pub fn sync_session_trust(&mut self, source: &dyn super::server_trust::TrustSource) {
         if let Some((prompt, trusted)) = self
@@ -121,6 +132,7 @@ impl MenuRuntime {
             friends.retain(|friend| seen.insert((friend.xuid.clone(), friend.world_name.clone())));
             self.catalog.friends.replace(friends);
         }
+        self.sync_lan_worlds(control);
         if let Some(featured) = control.featured() {
             let selected = self
                 .catalog
@@ -684,6 +696,25 @@ mod tests {
         fn answer(&self, id: u64, trusted: bool) {
             self.prompt.borrow_mut().take();
             self.answers.borrow_mut().push((id, trusted));
+        }
+    }
+
+    #[cfg(feature = "developer-control")]
+    #[test]
+    fn a_harness_trusts_only_servers_on_this_machine() {
+        let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
+        assert!(!menu.asks_to_trust_local_server());
+        for (url, local) in [
+            ("http://127.0.0.1:19132", true),
+            ("http://[::1]", true),
+            ("http://play.example.net:19132", false),
+        ] {
+            menu.catalog.feeds.server_trust = Some(ServerTrustPrompt {
+                id: 1,
+                url: url.into(),
+                from_session_core: true,
+            });
+            assert_eq!(menu.asks_to_trust_local_server(), local, "{url}");
         }
     }
 

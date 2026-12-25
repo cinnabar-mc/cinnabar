@@ -1,0 +1,260 @@
+# Platforms, local worlds, packaging and ownership. Fields and rules: docs/roadmap.md.
+
+[[area]]
+title = "Browser host composition"
+built = "Verified memory carriers, shared game frame and HUD, session I/O, canvas input and Web Audio."
+tests = "Native owner checks and a wasm artifact pass."
+witness = "Headless Chrome with Metal WebGPU boots, renders an offline world's terrain and HUD, and moves its player. WebSocket transfer, disconnect and rejoin pass, as do real nonzero playback, gesture activation, cached suspension/resume and single-close disposal."
+open = ["initial terrain latency, interactive UI controls, audio parity and hardware budgets"]
+
+[[area]]
+title = "Browser release verification"
+built = "Shared control fixtures, a staged static bundle and certificate renewal that keeps relay sessions."
+tests = "Browser target checks and JavaScript edge suites are CI gates; the receive-buffer regression runs on the native test target."
+open = [
+    "valid shared-client join/pack/transfer/reconnect integration",
+    "the real-browser acceptance matrix, after gameplay composition",
+    "supported-browser, release, parity, memory and hardware performance gates",
+]
+
+# Clients and hosts
+[[gap]]
+id = "platform-browser-client"
+kind = "defect"
+paths = ["crates/session-scope", "web/client"]
+summary = "Browser play lacks acceptable first-terrain latency, interactive UI controls, audio parity, supported-browser joins, packs, transfers and reconnects, and memory and hardware budgets."
+closes_when = "The browser acceptance matrix passes."
+
+[[gap]]
+id = "platform-platform-input-sessions"
+kind = "unverified"
+paths = ["app/src/platform_devices.rs", "docs/agents/live-testing.md"]
+summary = "Complete session and input paths are unverified on some supported platforms."
+closes_when = "Each platform passes a full session."
+
+[[gap]]
+id = "platform-macos-controllers"
+kind = "unverified"
+paths = ["crates/client-shell/src/physical_input.rs"]
+summary = "Xbox controllers on macOS lack physical acceptance, including gameplay."
+closes_when = "A session passes."
+
+[[gap]]
+id = "platform-android-input"
+kind = "defect"
+paths = ["crates/client-shell/src/mobile_input/android.rs", "app/src/platform_devices.rs"]
+summary = "Android requests pointer capture twice; Bluetooth and USB mice, keyboards and controllers, AXIS_RX/AXIS_RY sticks, touchpads, styluses, uncaptured menu mice and switching between touch and mouse on phones, tablets and ChromeOS are unaccepted."
+closes_when = "One owner captures and each device passes."
+
+[[gap]]
+id = "platform-android-gestures"
+kind = "defect"
+paths = ["crates/client-shell/src/touch_travel.rs", "app/src/ui_runtime/gameplay_touch.rs", "docs/android.md"]
+summary = "Android lacks touch scrolling in some menus, item drop, pick block and perspective by touch, clipboard, links and background sign-in; the touch emote and player-list controls lack device acceptance, and finger-drag scrolling is uncalibrated."
+closes_when = "Each works on a phone."
+
+[[gap]]
+id = "platform-ios-support"
+kind = "defect"
+paths = ["docs/ios.md"]
+summary = "iOS lacks first-run preparation, crash capture, clipboard, local worlds, mods (no JIT), render scaling, recovery from shader faults and device evidence for 120 Hz, Game Mode, input and the device-code page."
+closes_when = "Each works on a device."
+
+[[gap]]
+id = "platform-mobile-safe-area"
+kind = "unverified"
+paths = ["crates/client-shell/src/ios_scene.rs", "packaging/android/WindowGeometry.java", "crates/client-ui/src/ui_runtime/presentation/frame.rs"]
+summary = "Insets from the hidden iOS UIWindow and menu rendering around Android 12+ rounded corners remain unverified on physical devices."
+closes_when = "Phone captures show inset controls and edge-to-edge backdrops at launch, after rotation and after iOS scene reconnection."
+
+[[gap]]
+id = "platform-touch-layout-sharing"
+kind = "unverified"
+paths = ["crates/client-shell/src/menu/touch_layout.rs", "crates/oreui/src/touch_layout_preview.rs", "packaging/android/CinnabarActivity.java"]
+summary = "Touch layout slots, typed share codes, sharing by screenshot, the Android clipboard and four simultaneous contacts are unverified on physical phones."
+closes_when = "A layout shared from one phone is previewed, applied and played with on an Android phone and an iPhone."
+
+[[gap]]
+id = "platform-touch-layout-preview"
+kind = "defect"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/touch_controls/preview.rs"]
+summary = "The import preview leaves out the hotbar and mod buttons, so it cannot warn when an imported control covers them."
+closes_when = "The preview checks imported controls against both."
+
+[[gap]]
+id = "platform-android-display"
+kind = "defect"
+paths = ["crates/client-shell/src/settings_runtime/device_render_distance.rs"]
+summary = "Terrain drawing does not stop at the halved distance Bedrock uses behind a top menu, 90 to 144 Hz cadence and temperatures are unmeasured, and Bedrock's dynamic resolution outside Vibrant Visuals is unverified."
+closes_when = "Phones pass captures and menu distance matches."
+
+[[gap]]
+id = "platform-mobile-antialiasing"
+kind = "unmeasured"
+paths = ["crates/render/src/pipeline_warmup.rs"]
+summary = "Anti-aliasing pipelines outside the warm-up compile on first use."
+closes_when = "The switch has no hitch on a phone."
+
+[[gap]]
+id = "platform-mobile-document-picker"
+kind = "unverified"
+paths = ["crates/launcher/src/skin_import.rs", "crates/launcher-host/src/desktop/picker"]
+summary = "The mobile document picker and skins that need a sibling geometry file lack device acceptance."
+closes_when = "Both import."
+
+[[gap]]
+id = "platform-hud-touch-width"
+kind = "unverified"
+paths = ["crates/client-ui/src/ui_runtime/presentation/hud_layout/status_rows.rs"]
+summary = "Status rows beside the touch utility dropdown use the full hotbar width, without a native touch frame."
+closes_when = "A phone frame matches."
+
+# Local worlds
+[[gap]]
+id = "platform-local-world-acceptance"
+kind = "unverified"
+paths = ["docs/local-worlds.md", "crates/launcher-host/src/local_worlds"]
+summary = "Creation, offline play, reload, import, persistence and teardown lack acceptance on every supported platform."
+closes_when = "Each platform passes."
+
+[[gap]]
+id = "platform-local-world-options"
+kind = "defect"
+paths = ["crates/launcher/src/local_worlds"]
+summary = "A console success does not confirm the player mode; experiments, hardcore, flat presets, Education Edition, signed-out operators, the in-game Game Mode and Multiplayer section and native settings are missing."
+closes_when = "Each option applies and is confirmed."
+
+[[gap]]
+id = "platform-local-world-packs"
+kind = "defect"
+paths = ["crates/launcher-host/src/local_worlds/packs.rs"]
+summary = "World packs lack a missing-dependency notice and picks while creating on Android; size limits are ours, and delivery to the local client, nested archives, dependencies and list order are unverified against retail."
+closes_when = "Each matches retail."
+
+[[gap]]
+id = "platform-world-export"
+kind = "unverified"
+paths = ["crates/launcher-host/src/local_worlds/export.rs"]
+summary = "World export is desktop only and unverified against a retail import."
+closes_when = "A retail client imports it, and Android exports."
+
+[[gap]]
+id = "platform-legacy-dragonfly-saves"
+kind = "defect"
+paths = ["crates/launcher-host/src/local_worlds/store.rs"]
+summary = "Dragonfly saves are listed but cannot be opened or converted."
+closes_when = "They convert or are retired by the owner."
+
+[[gap]]
+id = "platform-offline-android-joins"
+kind = "unverified"
+paths = ["crates/launcher-host/src/local_worlds/translated.rs"]
+summary = "The reported offline Android join failure has no reproduction or session log."
+closes_when = "It is reproduced and fixed, or closed with evidence."
+
+[[gap]]
+id = "platform-loopback-only-hosts"
+kind = "defect"
+paths = ["crates/launcher-host/src/local_worlds/bds.rs"]
+summary = "Native BDS offers no NetherNet route without a non-loopback interface, so offline play fails with an explanation."
+closes_when = "Such a machine can play offline."
+
+[[gap]]
+id = "platform-world-identity"
+kind = "unverified"
+paths = ["crates/launcher-host/src/local_worlds/world.rs"]
+summary = "Player data across account-backed and local identities, battery cost and startup profiling are open."
+closes_when = "Data carries over and both are measured."
+
+[[gap]]
+id = "platform-android-bds-runtime"
+kind = "unverified"
+paths = ["docs/android.md", "crates/launcher-host/src/local_worlds/translated.rs"]
+summary = "Android's BDS runtime has early startup aborts and lacks full-APK, physical-device, offline, performance and 4/16 KB page acceptance; name lookup uses the native resolver, and the certificate bundle, ten-second target, storage and executable cache are unverified."
+closes_when = "A phone passes each."
+
+# Install, update and first run
+[[gap]]
+id = "platform-clean-installs"
+kind = "unverified"
+paths = ["packaging", "docs/updating.md"]
+summary = "Clean installs, upgrades, rollbacks, source-pack reuse and channel switches are unaccepted on macOS, Linux and Windows, including AppImages, AppDirs and retained downloads."
+closes_when = "Each packaged path passes."
+
+[[gap]]
+id = "platform-windows-update-preparation"
+kind = "defect"
+paths = ["crates/launcher-host/src/lifecycle/update/worker.rs"]
+summary = "Windows updates prepare carriers at launch instead of in the background, and no frame captures exist beside a build."
+closes_when = "Windows prepares in the background without hitches."
+
+[[gap]]
+id = "platform-raspberry-pi"
+kind = "unverified"
+paths = ["packaging/linux"]
+summary = "The ARM64 AppImage lacks clean-install and displayed-frame acceptance on supported Pi models."
+closes_when = "Each model passes."
+
+[[gap]]
+id = "platform-flatpak"
+kind = "unverified"
+paths = ["packaging/flatpak"]
+summary = "The Flatpak lacks install, login, rendering, local-world, import, Discord and update acceptance and a stable Flathub release."
+closes_when = "Each passes and Flathub accepts it."
+
+[[gap]]
+id = "platform-android-first-run"
+kind = "defect"
+paths = ["crates/first-run", "crates/launcher-host/src/renderer_startup.rs"]
+summary = "Preparation runs while the UI thread waits, which Android can report as not responding, and real downloads and low-end phones are unverified."
+closes_when = "Preparation leaves the UI thread and a phone installs cleanly."
+
+[[gap]]
+id = "platform-setup-window-lock"
+kind = "defect"
+paths = ["crates/first-run/src/next.rs"]
+summary = "A setup activity waiting at a prompt holds the process-wide lock, so a second task stays on its startup screen."
+closes_when = "A second activity continues or explains."
+
+[[gap]]
+id = "platform-session-directory-cleanup"
+kind = "provisional"
+paths = ["crates/launcher-host/src/session_cleanup.rs"]
+summary = "Leftover session directories are reclaimed on provisional age and count bounds."
+closes_when = "Telemetry sets both."
+
+[[gap]]
+id = "platform-pack-cache-identity"
+kind = "unverified"
+paths = ["core/packcache/cache.go", "scripts"]
+summary = "Persistent pack reuse and asset fetches lack stale and interrupted-publication acceptance across digest changes."
+closes_when = "Both are tested against changed and partial downloads."
+
+# Ownership
+[[gap]]
+id = "platform-ownership-account-source"
+kind = "defect"
+paths = ["crates/launcher/src/ownership.rs", "core/authflow/ownership.go"]
+summary = "macOS and Linux wait for Mojang's approval of the client ID, iOS has no in-game gate, and Windows stays ungated only on AtlasOS missing both the game and Gaming Services."
+closes_when = "Every packaged platform is gated."
+
+[[gap]]
+id = "platform-windows-ownership-marker"
+kind = "defect"
+paths = ["crates/launcher-host/src/ownership.rs"]
+summary = "The AtlasOS marker that lets Windows drop its store source is a registry value anyone can set."
+closes_when = "The marker cannot be forged locally."
+
+[[gap]]
+id = "platform-android-ownership"
+kind = "defect"
+paths = ["crates/launcher/src/ownership/android.rs"]
+summary = "Without usable Google Play there is no account source; Amazon copies fail, old adb installs pass and some carried-over Play installs fail."
+closes_when = "Each install type gets the right answer."
+
+[[gap]]
+id = "platform-ownership-acceptance"
+kind = "unverified"
+paths = ["crates/launcher/src/ownership.rs"]
+summary = "No release has qualified owned, Game Pass, Java-only, child and non-owner accounts, a current Store or Xbox install, or Play and sideloaded devices on API 26 to 35 with large fonts."
+closes_when = "Each case passes."

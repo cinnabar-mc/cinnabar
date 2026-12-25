@@ -14,7 +14,7 @@ upstream text. Rust clients: `crates/bridge`, re-exported by `protocol::launcher
 | `realms_list.v1` | none | `realms: [{name, state, target, address?}]` |
 | `realm_leave.v1` | `realm_id` (positive) | empty; removes the account from a Realm it joined |
 | `friends_list.v1` | none | `friends: [{gamertag, xuid, world_name, members, max_members, handle_id?, address?}]` |
-| `connect.v1` | `kind` = `raknet` (`host:port`), `realm` (id), `friend` (xuid); `value` | empty; next client connection dials it |
+| `connect.v1` | `kind` = `server` (`host:port`), `realm` (id), `friend` (xuid); `value` | empty; next client connection dials it |
 | `account_status.v1` | none | `account` |
 | `sign_out.v1` | none | `account`; deletes cached tokens |
 | `events.v1` | none | `auth`, `disconnect?`, `transfer?`, `pack_download?`, `cinnabar_release?` |

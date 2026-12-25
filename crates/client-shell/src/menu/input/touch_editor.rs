@@ -52,8 +52,9 @@ pub(super) fn drive(
         }
     }
     if let Some(layout) = presentation.take_touch_editor_result() {
-        if let Some(layout) = layout {
-            Arc::make_mut(&mut menu.preferences.settings_options).set_touch_layout(layout);
+        if let Some(layout) = layout
+            && Arc::make_mut(&mut menu.preferences.settings_options).save_touch_layout(layout)
+        {
             menu.preferences.settings_dirty = true;
             menu.preferences.settings_apply = true;
         }
@@ -114,14 +115,18 @@ impl Capture {
 }
 
 impl MenuRuntime {
-    /// A draft owns input only while its settings surface remains unobstructed.
-    pub(in crate::menu) fn touch_editor_active(&self) -> bool {
+    /// Whether the draft is still open, including while a popup covers it.
+    pub(in crate::menu) fn touch_editor_shown(&self) -> bool {
         self.nav.touch_editor_open
             && self.nav.visible
             && self.nav.screen == launcher::menu::MenuScreen::Settings
-            && self.nav.dialog.is_none()
             && self.play.disconnect_message.is_none()
             && !self.is_connecting()
+    }
+
+    /// A draft owns input only while its settings surface remains unobstructed.
+    pub(in crate::menu) fn touch_editor_active(&self) -> bool {
+        self.touch_editor_shown() && !self.navigation_popup_open()
     }
 }
 

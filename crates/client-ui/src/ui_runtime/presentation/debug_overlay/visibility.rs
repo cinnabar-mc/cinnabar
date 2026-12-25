@@ -22,6 +22,11 @@ impl UiPresentationRuntime {
                 .menu_view
                 .as_ref()
                 .is_none_or(|view| view.over_world),
+            shader_comparison: self
+                .menu
+                .menu_view
+                .as_ref()
+                .is_some_and(|view| view.shader_catalog.preview.is_some()),
             loading: self.loading_stage,
         }
     }

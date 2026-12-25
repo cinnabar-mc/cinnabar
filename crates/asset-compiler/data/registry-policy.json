@@ -180,6 +180,10 @@
       "twin": "minecraft:amethyst_cluster",
       "item": "minecraft:ice_crystal"
     },
+    "minecraft:icicle": {
+      "twin": "minecraft:pointed_dripstone",
+      "item": "minecraft:icicle"
+    },
     "minecraft:light_blue_concrete_double_slab": {
       "twin": "minecraft:smooth_stone_double_slab",
       "item": "minecraft:light_blue_concrete_slab"
@@ -602,8 +606,7 @@
     }
   },
   "unresolved_retail": [
-    "minecraft:disc_press",
-    "minecraft:icicle"
+    "minecraft:disc_press"
   ],
   "movement": [
     {
@@ -803,7 +806,7 @@
     }
   ],
   "movement_census": {
-    "identifiers_sha256": "4d8810ba206fc64dc6fc9da74c7e6abac2c4898db79fe488d728b43f4ad5e604",
+    "identifiers_sha256": "eba102607de744b7ee69f827c4f8b976f1ba8c2200b8ec6e139cefb5af74e270",
     "unmodeled": [
       "minecraft:acacia_door",
       "minecraft:acacia_fence_gate",
@@ -1497,6 +1500,7 @@
       "fact": "DRIPSTONE_OFFSET",
       "status": "verified",
       "members": [
+        "minecraft:icicle",
         "minecraft:pointed_dripstone",
         "minecraft:sulfur_spike"
       ]
@@ -2010,6 +2014,7 @@
         "minecraft:nether_sprouts",
         "minecraft:weeping_vines",
         "minecraft:twisting_vines",
+        "minecraft:icicle",
         "minecraft:pointed_dripstone",
         "minecraft:small_dripleaf_block",
         "minecraft:big_dripleaf",
@@ -4524,6 +4529,7 @@
       "members": [
         "minecraft:amethyst_cluster",
         "minecraft:ice_crystal",
+        "minecraft:icicle",
         "minecraft:large_amethyst_bud",
         "minecraft:medium_amethyst_bud",
         "minecraft:small_amethyst_bud",
@@ -5762,6 +5768,14 @@
       ]
     },
     {
+      "id": "placement-ladder",
+      "fact": "placement:Ladder",
+      "status": "provisional",
+      "members": [
+        "minecraft:ladder"
+      ]
+    },
+    {
       "id": "placement-loom",
       "fact": "placement:Loom",
       "status": "provisional",
@@ -6666,10 +6680,9 @@
       }
     },
     {
-      "id": "component-use",
+      "id": "base-use",
       "status": "verified",
       "members": [
-        "minecraft:agent",
         "minecraft:allay",
         "minecraft:area_effect_cloud",
         "minecraft:armadillo",
@@ -6741,7 +6754,6 @@
         "minecraft:moving_block",
         "minecraft:mule",
         "minecraft:nautilus",
-        "minecraft:npc",
         "minecraft:ocelot",
         "minecraft:ominous_item_spawner",
         "minecraft:painting",
@@ -6750,8 +6762,8 @@
         "minecraft:parrot",
         "minecraft:phantom",
         "minecraft:pig",
-        "minecraft:piglin_brute",
         "minecraft:pillager",
+        "minecraft:player",
         "minecraft:polar_bear",
         "minecraft:pufferfish",
         "minecraft:rabbit",
@@ -6783,9 +6795,7 @@
         "minecraft:tropicalfish",
         "minecraft:turtle",
         "minecraft:vex",
-        "minecraft:villager",
         "minecraft:vindicator",
-        "minecraft:wandering_trader",
         "minecraft:warden",
         "minecraft:wind_charge_projectile",
         "minecraft:witch",
@@ -6805,31 +6815,53 @@
         "minecraft:zombie_villager_v2"
       ],
       "facts": {
-        "actor_use_resolver": "Components"
+        "actor_use_resolver": "Base"
       }
     },
     {
       "id": "prevent-default-use",
       "status": "verified",
       "members": [
-        "minecraft:armor_stand"
+        "minecraft:agent",
+        "minecraft:armor_stand",
+        "minecraft:npc",
+        "minecraft:tripod_camera",
+        "minecraft:villager",
+        "minecraft:wandering_trader"
       ],
       "facts": {
         "actor_use_resolver": "PreventDefault"
       }
     },
     {
-      "id": "unresolved-use",
+      "id": "villager-use",
       "status": "verified",
       "members": [
-        "minecraft:leash_knot",
-        "minecraft:piglin",
-        "minecraft:player",
-        "minecraft:tripod_camera",
         "minecraft:villager_v2"
       ],
       "facts": {
-        "actor_use_resolver": "Unresolved"
+        "actor_use_resolver": "Villager"
+      }
+    },
+    {
+      "id": "piglin-use",
+      "status": "verified",
+      "members": [
+        "minecraft:piglin",
+        "minecraft:piglin_brute"
+      ],
+      "facts": {
+        "actor_use_resolver": "Piglin"
+      }
+    },
+    {
+      "id": "leash-knot-use",
+      "status": "verified",
+      "members": [
+        "minecraft:leash_knot"
+      ],
+      "facts": {
+        "actor_use_resolver": "LeashKnot"
       }
     }
   ],
@@ -7660,7 +7692,6 @@
       "EmptyMap": "minecraft:empty_map",
       "SplashPotion": "minecraft:splash_potion",
       "WaterBucket": "minecraft:water_bucket",
-      "Shears": "minecraft:shears",
       "NameTag": "minecraft:name_tag",
       "FireCharge": "minecraft:fire_charge"
     },
@@ -7781,7 +7812,14 @@
       "MyceliumSide": "mycelium_side",
       "ResinClump": "resin_clump",
       "PowderSnow": "powder_snow",
-      "StrawBed": "straw_bed"
+      "StrawBed": "straw_bed",
+      "IcicleTop": "icicle_top",
+      "IcicleSide": "icicle_side",
+      "IcicleTip": "icicle_tip",
+      "IcicleFrustum": "icicle_frustrum",
+      "IcicleMiddle": "icicle_middle",
+      "IcicleBase": "icicle_base",
+      "IcicleTipMerge": "icicle_tip_merge"
     },
     "alpha_textures": [
       "BambooFenceGate",
@@ -7811,6 +7849,7 @@
       "CarvedPumpkin": "minecraft:carved_pumpkin",
       "ChorusFlower": "minecraft:chorus_flower",
       "PointedDripstone": "minecraft:pointed_dripstone",
+      "Icicle": "minecraft:icicle",
       "SulfurSpike": "minecraft:sulfur_spike",
       "WeepingVines": "minecraft:weeping_vines",
       "TwistingVines": "minecraft:twisting_vines",
@@ -7932,6 +7971,7 @@
       "minecraft:banner": "BlockModel",
       "minecraft:bed": "Sprite",
       "minecraft:ice_crystal": "Sprite",
+      "minecraft:icicle": "Sprite",
       "minecraft:nether_wart": "Sprite",
       "minecraft:straw_bed": "Sprite"
     },

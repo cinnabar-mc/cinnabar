@@ -33,6 +33,10 @@ The `facts` interface answers questions about items and effects from the pinned 
 - `read_item(identifier, metadata)` returns the pinned maximum durability, the food definition and the carried potion effects for an item — none when neither table knows the identifier. Tipped arrows report the carried potion's effects; lingering potions report a quarter of the potion's durations. Server item components are not consulted; `read_vitals`' `held_food` reports those.
 - `read_foods` returns the installation's food definitions, sorted by identifier, omitting identifiers over `MAX_ITEM_IDENTIFIER_BYTES` and keeping at most `mod_api::facts::MAX_FOOD_ITEMS` entries. It counts as one read, which makes it the cheap way to build a food index in `init`.
 - `read_effect(effect_id)` returns an effect's localization key and HUD icon texture name, none for an unknown id.
+- `read_invisible_effects` returns the ids of effects a server has hidden: neither their name nor their HUD icon shows anything. A status list should skip the listed effects. Read it every frame you draw them: a pack or language change alters the list without changing the effects or their revision. It returns an error in `init`, before the client has reported the list.
+  - A name shows if the client's default font draws part of it, or if a named font of the server's packs has a drawn glyph of its own for part of it. Characters a pack font borrows from the client's font don't count.
+  - The list leaves an effect out when it is unsure: a name over 1,024 bytes or an icon file over 4 MiB always counts as visible.
+  - It can trail the screen: a font that finishes loading after your frame callback shows in the next frame's list, and a callback suspended across frames keeps the list it started with.
 
 ## Clock
 
@@ -45,6 +49,7 @@ The `environment` interface changes local presentation only, never server state:
 - `set_time_override(ticks)` fixes visual time to 0–23999 ticks; none restores the tracked server clock. Needs `environment`.
 - `set_weather_override(clear | rain | thunder)` sets the local visual weather target; none restores tracked server weather. Needs `environment`.
 - `set_fullbright(enabled)` retains a local lighting override and needs the separate `fullbright` grant. Server light data is unchanged.
+- `set_fog_suppression(mediums)` retains the camera mediums whose distance fog the view skips: `air`, `water`, `lava` and `powder-snow`. The empty set restores native fog. Needs `environment`. `air` covers every dimension, so a mod that clears only Nether fog reads the dimension and sets it there. Requests from loaded mods combine; no mod owns fog as one owns time and weather. Blindness and darkness bring the native fog back while active. Server boss fog and the screen overlays in water and lava stay.
 
 `examples/mods/time-changer` is a complete tour of the time override.
 

@@ -23,6 +23,7 @@ mod transport_tests;
 
 #[path = "integration_tests/crouch_camera.rs"]
 mod crouch_camera;
+mod far_from_origin;
 mod frame_sprint_speed;
 mod geyser;
 mod held_correction;
@@ -162,7 +163,9 @@ include!("integration_tests/frame_speed.rs");
 mod mod_sprint_controls;
 mod sample_time;
 mod sprint_hold;
+mod touch_sprint_button;
 include!("integration_tests/dismount.rs");
+include!("integration_tests/dismount_placement.rs");
 include!("integration_tests/immobile.rs");
 include!("integration_tests/input_locks.rs");
 include!("integration_tests/connected_shapes.rs");

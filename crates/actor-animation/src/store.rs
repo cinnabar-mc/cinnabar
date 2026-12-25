@@ -23,6 +23,8 @@ pub struct ActorAnimationStore {
     pub(super) next_reset_generation: u64,
     pub(super) next_rest_reset_generation: u64,
     pub(super) stats: ActorAnimationStats,
+    /// Scheduled sounds and particles waiting for the host.
+    pub(super) clip_effects: Vec<ActorClipEffects>,
     /// Frame samples that failed or ran out of budget and drew the completed tick pair instead.
     pub(super) frame_fallbacks: std::sync::atomic::AtomicU64,
     #[cfg(any(test, feature = "test-support"))]
@@ -91,6 +93,7 @@ impl ActorAnimationStore {
             next_reset_generation: 1,
             next_rest_reset_generation: 1,
             stats: ActorAnimationStats::default(),
+            clip_effects: Vec::new(),
             frame_fallbacks: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             schedule: Default::default(),
@@ -127,6 +130,7 @@ impl ActorAnimationStore {
             pack.layout.plans.clear();
         }
         self.rigs.clear();
+        self.clip_effects.clear();
         self.skin_preparation = skin::SkinPreparationQueue::default();
         self.prewarm_skin_catalog();
         self.local_motion_authority = None;
@@ -539,7 +543,7 @@ impl ActorAnimationStore {
             skin_mesh: state
                 .skin_skeleton()
                 .and_then(|skeleton| skeleton.prepared.mesh.as_ref()),
-            skin_layers: &state.skin_layers,
+            skin_layers: &state.skin.layers,
             hand: state.hand_phases(),
             main_hand_equipped: state.equipped_main.0.as_deref(),
             item_animation: state.hand_phases().map(ItemAnimationState::from),
@@ -555,7 +559,14 @@ impl ActorAnimationStore {
                 state.completed_tick.saturating_sub(state.animation_epoch),
             )
             .with_input(state.history.back().copied())
-            .with_item_context(Some(&state.query_context), state.complete_spear_variables),
+            .with_rig(
+                if state.pack {
+                    self.pack.as_ref().map(|pack| pack.layout.as_ref())
+                } else {
+                    Some(self.layout.as_ref())
+                },
+                state,
+            ),
             java: state.java.motion,
             java_equipped: state.java.equipped(),
             presentation_revision: PresentationRevision::new(

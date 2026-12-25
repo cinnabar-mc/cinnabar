@@ -178,7 +178,7 @@ pub fn core_command_for_address(
 ) -> Command {
     // The fallback core needs the same default-port normalization as `connect.v1`.
     let address = match crate::launcher_core::target_for(address) {
-        bridge::ConnectTarget::RakNet(address) => address,
+        bridge::ConnectTarget::Server(address) => address,
         _ => address.to_owned(),
     };
     let mut command = Command::new(executable);
@@ -270,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn fallback_core_normalizes_the_same_raknet_address_as_the_launcher() {
+    fn fallback_core_normalizes_the_same_server_address_as_the_launcher() {
         let layout = launcher::test_support::scratch("fallback-target");
         for address in ["example.test", "example.test:19133", "::1", "realm_id/42"] {
             let command = core_command_for_address(
@@ -284,7 +284,7 @@ mod tests {
             let args: Vec<_> = command.get_args().collect();
             let upstream = args.windows(2).find(|pair| pair[0] == "-upstream").unwrap()[1];
             let expected = match crate::launcher_core::target_for(address) {
-                bridge::ConnectTarget::RakNet(address) => address,
+                bridge::ConnectTarget::Server(address) => address,
                 _ => address.to_owned(),
             };
             assert_eq!(upstream, std::ffi::OsStr::new(&expected));

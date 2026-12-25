@@ -27,10 +27,9 @@ impl Canvas<'_> {
         color: super::super::theme::Rgba,
     ) -> Result<(), PaintError> {
         let first = self.nodes.len();
-        self.fill(
-            [0.0, 0.0, size[0], size[1]],
-            self.appearance.backdrop(color),
-        )?;
+        self.over_window(size, |canvas, bounds| {
+            canvas.fill(bounds, canvas.appearance.backdrop(color))
+        })?;
         if let Some(node) = self.nodes.get(first)
             && let Some(transitions) = self.transitions.as_deref_mut()
         {
@@ -124,10 +123,14 @@ fn transform_nodes(
     let first_id = nodes[first].id();
     for node in &mut nodes[first..] {
         let bounds = node.bounds();
-        if bounds.min().x() == 0.0
+        let fills_screen = bounds.min().x() == 0.0
             && bounds.min().y() == 0.0
             && bounds.max().x() == size[0]
-            && bounds.max().y() == size[1]
+            && bounds.max().y() == size[1];
+        let fills_window = node
+            .viewport_clip()
+            .is_some_and(|clip| bounds.width() == clip.width() && bounds.height() == clip.height());
+        if (fills_screen || fills_window)
             && matches!(
                 node.visual(),
                 UiVisual::Solid { .. } | UiVisual::Sprite { .. } | UiVisual::Gradient { .. }

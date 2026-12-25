@@ -16,6 +16,25 @@ pub struct SpectatorCamera {
     pub teleports: u64,
 }
 
+/// The frame fraction a watched player is sampled at: a teleport shows its destination at once.
+fn watched_fraction(actor: &ActorSnapshot, partial_tick: f32) -> f32 {
+    if actor.teleported {
+        1.0
+    } else {
+        partial_tick.clamp(0.0, 1.0)
+    }
+}
+
+/// What 32-bit rounding took from the position of [`spectated_player_pose`], for drawing only.
+#[must_use]
+pub fn spectated_player_remainder(actor: &ActorSnapshot, partial_tick: f32) -> Vec3 {
+    if actor.sleeping_bed().is_some() {
+        return Vec3::ZERO;
+    }
+    let alpha = watched_fraction(actor, partial_tick);
+    Vec3::from_array(actor.interpolated_position_remainder(alpha))
+}
+
 /// Follows the rendered player position and head angles at the shared actor frame fraction, or
 /// the bed-aligned view the player has of their own sleep.
 pub fn spectated_player_pose(
@@ -29,11 +48,7 @@ pub fn spectated_player_pose(
             Transform::from_translation(eye).with_rotation(sleeping_view_rotation(rotation)),
         );
     }
-    let alpha = if actor.teleported {
-        1.0
-    } else {
-        partial_tick.clamp(0.0, 1.0)
-    };
+    let alpha = watched_fraction(actor, partial_tick);
     let feet = Vec3::from_array(actor.interpolated_position(alpha)?.into_inner());
     let yaw = lerp_degrees(actor.previous_pose.head_yaw, actor.head_yaw, alpha);
     let pitch = lerp_degrees(actor.previous_pose.pitch, actor.pitch, alpha);
