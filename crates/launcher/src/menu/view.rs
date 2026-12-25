@@ -460,8 +460,9 @@ pub struct MenuView {
     pub touch_input: bool,
     /// Touch hardware remains available when a mouse or controller becomes active.
     pub touch_available: bool,
-    /// The touch-control draft owns this settings surface.
+    /// The touch-control draft is open, though a popup may cover it.
     pub touch_editor_open: bool,
+    pub touch_layout: super::settings_options::touch_layout::TouchLayoutView,
     pub server_tab: MenuServerTab,
     pub profile_tab: super::ProfileTab,
     pub dialog: Option<MenuDialog>,
@@ -727,6 +728,22 @@ impl MenuView {
         self.input_owner().is_popup() || self.dressing_room.editor.is_some()
     }
 
+    /// Whether the touch-control draft paints; a popup hides it until answered.
+    pub fn touch_editor_uncovered(&self) -> bool {
+        self.touch_editor_open && !self.popup_open()
+    }
+
+    /// The layout preview to draw in place of Settings, unless another layer covers that screen.
+    pub fn touch_layout_preview(
+        &self,
+    ) -> Option<&super::settings_options::touch_layout::TouchLayoutPreview> {
+        self.touch_layout.preview.as_ref().filter(|_| {
+            self.screen == MenuScreen::Settings
+                && self.flow() == super::flow::MenuFlow::Screen
+                && !self.popup_open()
+        })
+    }
+
     /// The standalone sign-in prompt replaces the route until it finishes or is cancelled.
     pub fn sign_in_prompt_open(&self) -> bool {
         self.input_owner() == MenuInputOwner::SignIn
@@ -747,6 +764,7 @@ impl MenuView {
             touch_input: false,
             touch_available: crate::TOUCH_PRIMARY,
             touch_editor_open: false,
+            touch_layout: Default::default(),
             server_tab: MenuServerTab::Featured,
             profile_tab: super::ProfileTab::default(),
             dialog: None,

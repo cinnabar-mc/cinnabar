@@ -142,17 +142,10 @@ impl UiPresentationRuntime {
                         || *anchors.get(name).expect("authored touch control anchor"),
                         |button| button.anchor,
                     );
-                    // The factory position matches gameplay, which fits the D-pad on screen.
-                    let origin = if id == touch::DPAD {
-                        utilities::fit_inside(hit, viewport.0, viewport.1)
-                    } else {
-                        [hit.rect.x, hit.rect.y]
-                    };
-                    let offset = anchor.offset_for_origin(
-                        origin,
-                        [hit.rect.w, hit.rect.h],
-                        viewport.0.map(|v| f64::from(v / viewport.1)),
-                    );
+                    let viewport = viewport.0.map(|v| f64::from(v / viewport.1));
+                    let (origin, scale) = utilities::factory_geometry(hit, viewport);
+                    let size = [hit.rect.w * scale, hit.rect.h * scale];
+                    let offset = anchor.offset_for_origin(origin, size, viewport);
                     let saved = view.settings_options.touch_layout();
                     Some(Card {
                         editor_label: button.map_or_else(
@@ -160,7 +153,8 @@ impl UiPresentationRuntime {
                             |button| button.label.clone(),
                         ),
                         position: saved.position(&key),
-                        scale: saved.scale(&key),
+                        scale: (utilities::fitted_scale(saved.scale(&key), size, viewport) as f32)
+                            .max(ui::mod_touch::TOUCH_CONTROL_SCALE[0]),
                         id: key,
                         anchor,
                         offset,
@@ -169,8 +163,7 @@ impl UiPresentationRuntime {
                         reset_scale: Some(1.),
                         background_opacity: 0.,
                         background_radius: 0.,
-                        // Fixed host previews keep their measured bounds.
-                        editor_size: Some([hit.rect.w as f32, hit.rect.h as f32]),
+                        editor_size: Some(size.map(|side| side as f32)),
                         width: 1.,
                     })
                 })
@@ -305,14 +298,13 @@ impl UiPresentationRuntime {
     pub fn take_touch_editor_result(&mut self) -> Option<Option<TouchLayout>> {
         let result = self.screens.touch.editor.as_mut()?.take_result()?;
         let layout = result.saved.then(|| {
-            // Placements of mod buttons not presented now survive the replacement.
+            // Control modes can hide saved buttons from the active draft.
             let mut layout = self.screens.touch.saved.clone();
             layout.retain(|name| {
-                ui::mod_touch::is_placement_name(name)
-                    && !result
-                        .placements
-                        .iter()
-                        .any(|placement| placement.id == name)
+                !result
+                    .placements
+                    .iter()
+                    .any(|placement| placement.id == name)
             });
             {
                 for placement in result.placements {
@@ -340,16 +332,16 @@ impl UiPresentationRuntime {
                                             == Some(placement.id.as_str())
                                     })
                                     .map(|hit| {
-                                        [hit.rect.x, hit.rect.y].into_iter().enumerate().all(
-                                            |(axis, at)| {
-                                                let size =
-                                                    if axis == 0 { hit.rect.w } else { hit.rect.h };
-                                                let travel =
-                                                    (f64::from(content[axis] / px) - size).max(0.);
-                                                (f64::from(position[axis]) * travel - at).abs()
-                                                    < 0.01
-                                            },
-                                        )
+                                        let viewport = content.map(|side| f64::from(side / px));
+                                        let (origin, scale) =
+                                            utilities::factory_geometry(hit, viewport);
+                                        let size = [hit.rect.w * scale, hit.rect.h * scale];
+                                        (0..2).all(|axis| {
+                                            let travel = (viewport[axis] - size[axis]).max(0.);
+                                            (f64::from(position[axis]) * travel - origin[axis])
+                                                .abs()
+                                                < 0.01
+                                        })
                                     })
                             });
                         if factory != Some(true) || placement.scale != 1. {
