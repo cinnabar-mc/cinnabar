@@ -54,11 +54,7 @@ id = "P3-MOVEMENT"
 phase = 3
 title = "Movement and correction"
 status = "open"
-paths = [
-    "docs/superpowers/plans/2026-07-17-phase-3-movement-controls-camera.md",
-    "docs/evidence/phase-3-movement-controls-camera.md",
-]
-built = "Plan tasks 8-14; deterministic integration advanced."
+built = "Authority-gated fixed-tick physics with correction replay and snap, driven by semantic input; deterministic integration advanced."
 tests = "282/282 cinnabar library tests, strict all-target/all-feature Clippy green. Frame-clock tests cover 20 Hz tick flush at 60/120 Hz FIFO and uncapped, and manual recording clock preservation."
 open = [
     "independent review of the final integration commit",
@@ -115,8 +111,7 @@ id = "P3.4-INPUT-CAMERA"
 phase = 3
 title = "Input and camera"
 status = "open"
-paths = ["docs/superpowers/plans/2026-07-17-phase-3-movement-controls-camera.md"]
-built = "Plan tasks 8-10 and 12-14; deterministic code and validator present."
+built = "Semantic keyboard, mouse, gamepad and touch input; first-person, rear and front cameras with collision; a shared interaction origin and local-avatar visibility."
 tests = "Green in the 282-test client suite: atomic interaction identity/reset, eleven-stage production schedule membership and order, semantic device barriers, all perspectives and camera collision, movement/jump/use/look touch targets."
 open = [
     "independent review of the final integration commit",

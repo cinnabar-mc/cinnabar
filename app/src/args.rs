@@ -40,7 +40,6 @@ Options:
   --fixed-time <TICKS>         Developer builds: draw at this time of day (0 = sunrise), ignoring the server clock
   --frame-time-counter <SECONDS>  Developer builds: freeze shader packs' frameTimeCounter (0 to <3600)
   --gui-scale <1-4|auto>       Fix the GUI scale (default: auto, the Bedrock desktop rule)
-  --dev-debug-overlay          Compatibility alias; F3 debug controls are always available
   --language <ll_CC>           UI language (default: from LC_ALL/LC_MESSAGES/LANG, else en_US)
   --require-transparent-presentation
                                Wait up to 2s for GPU-presented water at timed exit
@@ -88,9 +87,6 @@ pub struct ClientArgs {
     /// Shader packs' `frameTimeCounter` frozen at this many milliseconds (developer-control
     /// builds only), for captures that match a reference's animation phase.
     pub frame_time_counter_ms: Option<u32>,
-    /// Enables F3 debug controls; the overlay starts hidden until F3 is pressed.
-    /// `--dev-debug-overlay` remains accepted for older launch commands.
-    pub dev_debug_overlay: bool,
     /// Requested UI language code; `None` follows the environment locale.
     pub language: Option<String>,
     pub require_transparent_presentation: bool,
@@ -122,7 +118,6 @@ impl Default for ClientArgs {
             hide_toasts: false,
             fixed_time: None,
             frame_time_counter_ms: None,
-            dev_debug_overlay: true,
             language: None,
             require_transparent_presentation: false,
         }
@@ -292,7 +287,6 @@ impl ClientArgs {
                 }
                 Some("--auto-fly") => parsed.auto_fly = true,
                 Some("--freecam") => parsed.freecam = true,
-                Some("--dev-debug-overlay") => parsed.dev_debug_overlay = true,
                 Some("--vsync") => parsed.force_vsync = true,
                 Some("--no-vsync") => parsed.no_vsync = true,
                 Some("--require-transparent-presentation") => {

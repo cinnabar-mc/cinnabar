@@ -52,12 +52,7 @@ Hardware comparisons cover the combined changes, not per-fix ablations.
 
 CPU spans are elapsed time, including waits and preemption; stages overlap.
 `render_frame` excludes surface preparation but is not a literal contiguous span.
-The named table separates extraction, handoff, systems, graph nodes, command
-creation, actual queue submission and presentation. Render handoff includes waits.
-
-- [All long-run runtime stages](frame-breakdown-runtime.csv).
-- [Named CPU schedules, systems and graph nodes](frame-breakdown-named.csv).
-- [Native GPU busy unions and elapsed spans](frame-breakdown-gpu.csv).
+Render handoff includes waits.
 
 | Pixels | Native GPU active intervals | Before p50 / p99 / max ms | After p50 / p99 / max ms |
 |---|---|---|---|

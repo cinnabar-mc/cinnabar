@@ -198,12 +198,10 @@ fn report_publishes_exact_resident_and_visible_model_workload() {
             resident: ModelWorkloadCountSnapshot {
                 model_ref_count: 95,
                 model_draw_ref_count: 1_407,
-                legacy_fixed_slot_quad_invocations_avoided: 1_633,
             },
             visible: ModelWorkloadCountSnapshot {
                 model_ref_count: 77,
                 model_draw_ref_count: 1_123,
-                legacy_fixed_slot_quad_invocations_avoided: 1_341,
             },
         },
         ..Default::default()
@@ -212,16 +210,8 @@ fn report_publishes_exact_resident_and_visible_model_workload() {
     let report = metrics.report();
     assert_eq!(report.resident_model_ref_count, 95);
     assert_eq!(report.resident_model_draw_ref_count, 1_407);
-    assert_eq!(
-        report.resident_legacy_fixed_slot_quad_invocations_avoided,
-        1_633
-    );
     assert_eq!(report.visible_model_ref_count, 77);
     assert_eq!(report.visible_model_draw_ref_count, 1_123);
-    assert_eq!(
-        report.visible_legacy_fixed_slot_quad_invocations_avoided,
-        1_341
-    );
 }
 
 #[test]
@@ -612,10 +602,8 @@ fn json_output_is_pretty_deterministic_and_newline_terminated() {
         transparent_water_distinct_tint_count: 3,
         resident_model_ref_count: 95,
         resident_model_draw_ref_count: 1_407,
-        resident_legacy_fixed_slot_quad_invocations_avoided: 1_633,
         visible_model_ref_count: 77,
         visible_model_draw_ref_count: 1_123,
-        visible_legacy_fixed_slot_quad_invocations_avoided: 1_341,
         assets: AssetMetrics::default(),
     };
     let unique = std::time::SystemTime::now()
@@ -711,10 +699,8 @@ fn json_output_is_pretty_deterministic_and_newline_terminated() {
             "  \"transparent_water_distinct_tint_count\": 3,\n",
             "  \"resident_model_ref_count\": 95,\n",
             "  \"resident_model_draw_ref_count\": 1407,\n",
-            "  \"resident_legacy_fixed_slot_quad_invocations_avoided\": 1633,\n",
             "  \"visible_model_ref_count\": 77,\n",
             "  \"visible_model_draw_ref_count\": 1123,\n",
-            "  \"visible_legacy_fixed_slot_quad_invocations_avoided\": 1341,\n",
             "  \"assets\": {\n",
             "    \"source_tag\": \"diagnostic\",\n",
             "    \"source_sha256\": \"diagnostic\",\n",

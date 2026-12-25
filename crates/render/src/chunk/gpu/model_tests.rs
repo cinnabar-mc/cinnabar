@@ -173,7 +173,7 @@ fn production_model_witness_counts_refs_not_exact_draw_records() {
 }
 
 #[test]
-fn model_workload_counts_refs_exact_draws_and_avoided_fixed_slots() {
+fn model_workload_counts_refs_and_exact_draws() {
     let mut first = retirement_test_allocation().gpu;
     first.model_range = Some(0..8);
     first.model_lighting_range = Some(8..20);
@@ -187,7 +187,6 @@ fn model_workload_counts_refs_exact_draws_and_avoided_fixed_slots() {
     let snapshot = summarize_model_workload([&first, &second]);
     assert_eq!(snapshot.model_ref_count, 3);
     assert_eq!(snapshot.model_draw_ref_count, 14);
-    assert_eq!(snapshot.legacy_fixed_slot_quad_invocations_avoided, 82);
 }
 
 #[test]
@@ -217,7 +216,6 @@ fn model_workload_counts_transparent_only_model_draws() {
         ModelWorkloadCount {
             model_ref_count: 1,
             model_draw_ref_count: 2,
-            legacy_fixed_slot_quad_invocations_avoided: 30,
         }
     );
 }
