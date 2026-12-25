@@ -4,6 +4,7 @@ use super::*;
 use crate::ui_runtime::presentation::ServerUiPack;
 
 const WINDOW: [f32; 2] = [1280., 720.];
+const TABLET: [f32; 2] = [2048., 1536.];
 
 /// A built presentation whose pack's HUD is `controls`, which may use the pack's `pack_button`.
 fn presentation(controls: &serde_json::Value) -> UiPresentationRuntime {
@@ -30,7 +31,7 @@ fn presentation(controls: &serde_json::Value) -> UiPresentationRuntime {
     });
     presentation.enable_touch_controls(true);
     presentation.set_touch_control_mode(TouchControlMode::Touch);
-    build(&mut presentation);
+    build(&mut presentation, WINDOW);
     presentation
 }
 
@@ -42,31 +43,31 @@ fn button_presentation() -> UiPresentationRuntime {
     ]))
 }
 
-fn build(presentation: &mut UiPresentationRuntime) {
+fn build(presentation: &mut UiPresentationRuntime, window: [f32; 2]) {
     presentation
         .build(
             &player_state::PlayerState::new(1),
             &UiRuntime::new(1),
             0,
-            WINDOW.map(|side| side as u32),
+            window.map(|side| side as u32),
             ui::DpiScale::new(1.).unwrap(),
         )
         .unwrap();
 }
 
-/// The normalized window position of the centre of the control in `frame` that `found` picks.
-fn center(frame: &EngineFrame, found: impl Fn(&HitRegion) -> bool) -> [f32; 2] {
+/// The normalized `window` position of the centre of the control in `frame` that `found` picks.
+fn center(frame: &EngineFrame, window: [f32; 2], found: impl Fn(&HitRegion) -> bool) -> [f32; 2] {
     let rect = frame.hits.iter().find(|hit| found(hit)).unwrap().rect;
     [
-        (frame.origin[0] + (rect.x + rect.w / 2.) as f32 * frame.scale) / WINDOW[0],
-        (frame.origin[1] + (rect.y + rect.h / 2.) as f32 * frame.scale) / WINDOW[1],
+        (frame.origin[0] + (rect.x + rect.w / 2.) as f32 * frame.scale) / window[0],
+        (frame.origin[1] + (rect.y + rect.h / 2.) as f32 * frame.scale) / window[1],
     ]
 }
 
-/// The normalized window position of the HUD control named `name`.
-fn hud_center(presentation: &UiPresentationRuntime, name: &str) -> [f32; 2] {
+/// The normalized `window` position of the HUD control named `name`.
+fn hud_center(presentation: &UiPresentationRuntime, name: &str, window: [f32; 2]) -> [f32; 2] {
     let frame = presentation.screens.touch.hud.as_ref().unwrap();
-    center(frame, |hit| hit.name == name)
+    center(frame, window, |hit| hit.name == name)
 }
 
 /// How many of the pack's buttons draw their pressed control.
@@ -81,7 +82,9 @@ fn pressed(presentation: &UiPresentationRuntime) -> usize {
 /// The window position of the on-screen control `id`.
 fn overlay_center(presentation: &UiPresentationRuntime, id: u16) -> [f32; 2] {
     let frame = presentation.screens.touch.frame.as_ref().unwrap();
-    center(frame, |hit| control_id(hit.pressed.as_deref()) == Some(id))
+    center(frame, WINDOW, |hit| {
+        control_id(hit.pressed.as_deref()) == Some(id)
+    })
 }
 
 /// Only a button without `prevent_touch_input` turns the camera when dragged.
@@ -99,7 +102,7 @@ fn pack_buttons_reach_the_hotbar_controls() {
         ("eight", touch::HOTBAR_8, true),
     ] {
         let region = presentation
-            .gameplay_touch_region(hud_center(&presentation, name), WINDOW)
+            .gameplay_touch_region(hud_center(&presentation, name, WINDOW), WINDOW)
             .unwrap();
         assert_eq!((region.hit_id, region.can_look), (id, can_look), "{name}");
     }
@@ -132,6 +135,54 @@ fn on_screen_buttons_win_over_the_hud_controls_under_them() {
     }
 }
 
+/// The D-pad's empty corners, which cover a tablet's first hotbar slots, leave taps to the HUD. Its
+/// arrows, including the diagonals shown while it is held forward, do not.
+#[test]
+fn the_dpad_keeps_only_its_arrows_from_the_hud() {
+    let mut presentation = presentation(&serde_json::json!([
+        {"one@hud.pack_button":{"$select":"button.slot_1", "offset":[-80,0],
+            "anchor_from":"bottom_middle", "anchor_to":"bottom_middle"}},
+        {"down@hud.pack_button":{"$select":"button.slot_8", "offset":[66,-15],
+            "anchor_from":"bottom_left", "anchor_to":"bottom_left"}},
+        {"top_left@hud.pack_button":{"$select":"button.slot_9", "offset":[15,-118],
+            "anchor_from":"bottom_left", "anchor_to":"bottom_left"}}
+    ]));
+    presentation.set_touch_control_mode(TouchControlMode::Classic);
+    build(&mut presentation, TABLET);
+    let [one, down, top_left] =
+        ["one", "down", "top_left"].map(|name| hud_center(&presentation, name, TABLET));
+    let region = |presentation: &UiPresentationRuntime, at: [f32; 2]| {
+        presentation.gameplay_touch_region(at, TABLET).unwrap()
+    };
+
+    let pad = region(&presentation, down);
+    assert_eq!(pad.hit_id, touch::DPAD);
+    assert!(!presentation.touch_hud(1, HudTouchPhase::Down, down, TABLET, 0.));
+    let mut fingers = semantic_input::TouchControlState::default();
+    assert!(fingers.begin(1, down, 1, Some(pad)));
+    assert_eq!(fingers.sample()[0].delta, [0., -1.]);
+
+    let TouchBounds { min, max } = pad.bounds;
+    for slot in [one, top_left] {
+        assert!((0..2).all(|axis| min[axis] < slot[axis] && slot[axis] < max[axis]));
+    }
+    assert_eq!(region(&presentation, one).hit_id, touch::HOTBAR_1);
+    assert!(presentation.touch_hud(2, HudTouchPhase::Down, one, TABLET, 0.));
+
+    // An empty corner with no HUD control under it stays part of the pad.
+    let bottom_left = [
+        min[0] + (max[0] - min[0]) / 6.,
+        max[1] - (max[1] - min[1]) / 6.,
+    ];
+    assert_eq!(region(&presentation, bottom_left).hit_id, touch::DPAD);
+
+    assert_eq!(region(&presentation, top_left).hit_id, touch::HOTBAR_9);
+    let up = [(min[0] + max[0]) / 2., top_left[1]];
+    assert!(fingers.move_to(1, up, 2));
+    presentation.set_touch_contacts(fingers.sample());
+    assert_eq!(region(&presentation, top_left).hit_id, touch::DPAD);
+}
+
 /// An area keeps new fingers from steering, looking and the world, but the on-screen buttons drawn
 /// over it still answer.
 #[test]
@@ -155,20 +206,20 @@ fn a_pack_area_stops_steering_and_leaves_the_on_screen_buttons() {
 #[test]
 fn a_pack_button_draws_its_pressed_control_under_a_finger() {
     let mut presentation = button_presentation();
-    let at = hud_center(&presentation, "seven");
+    let at = hud_center(&presentation, "seven", WINDOW);
     assert_eq!(pressed(&presentation), 0);
     assert!(presentation.touch_hud(1, HudTouchPhase::Down, at, WINDOW, 0.));
     // A finger resting on the button leaves the HUD's frame repeating.
     assert!(!presentation.touch_hud(1, HudTouchPhase::Move, at, WINDOW, 0.));
-    build(&mut presentation);
+    build(&mut presentation, WINDOW);
     assert_eq!(pressed(&presentation), 1);
     assert!(presentation.touch_hud(1, HudTouchPhase::Up, at, WINDOW, 0.));
-    build(&mut presentation);
+    build(&mut presentation, WINDOW);
     assert_eq!(pressed(&presentation), 0);
 
     presentation.touch_hud(1, HudTouchPhase::Down, at, WINDOW, 0.);
     presentation.enable_touch_controls(false);
-    build(&mut presentation);
+    build(&mut presentation, WINDOW);
     assert_eq!(pressed(&presentation), 0);
 }
 
@@ -176,7 +227,7 @@ fn a_pack_button_draws_its_pressed_control_under_a_finger() {
 #[test]
 fn the_open_dropdown_keeps_presses_off_the_hud() {
     let mut presentation = button_presentation();
-    let at = hud_center(&presentation, "seven");
+    let at = hud_center(&presentation, "seven", WINDOW);
     presentation.toggle_touch_utilities();
     assert!(!presentation.touch_hud(1, HudTouchPhase::Down, at, WINDOW, 0.));
 }

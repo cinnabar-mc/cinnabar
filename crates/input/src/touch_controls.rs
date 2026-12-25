@@ -88,6 +88,12 @@ impl TouchBounds {
             (fraction * 3.0).clamp(0.0, 2.0) as u8
         })
     }
+
+    /// Whether a new finger at `position` lands on a D-pad cell with a direction. `forward` is
+    /// whether the pad is already held forward, which adds the diagonals.
+    pub fn dpad_steers(self, position: [f32; 2], forward: bool) -> bool {
+        dpad_direction(self.dpad_cell(position), forward) != [0.0; 2]
+    }
 }
 
 /// The digital direction of a D-pad cell, positive Y forward. The forward diagonals in the top

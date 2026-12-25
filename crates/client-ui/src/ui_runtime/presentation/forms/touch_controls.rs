@@ -125,12 +125,19 @@ impl TouchControls {
         };
         region_bounds(frame, region, window, hit_id)
     }
-}
 
-/// Whether an overlay control is a button, which takes a finger before the HUD under it does. The
-/// HUD goes before the stick and the look surface.
-fn on_screen_button(control: &TouchControlRegion) -> bool {
-    !matches!(control.hit_id, touch::LOOK_SURFACE | touch::JOYSTICK)
+    /// Whether an overlay `control` takes a finger at `position` before the HUD under it: buttons
+    /// and D-pad arrows do, but not the stick, the look surface or the D-pad's empty corners.
+    fn on_screen_button(&self, control: &TouchControlRegion, position: [f32; 2]) -> bool {
+        match control.hit_id {
+            touch::LOOK_SURFACE | touch::JOYSTICK => false,
+            touch::DPAD => {
+                let forward = dpad_delta(&self.contacts)[1] > 0.0;
+                control.bounds.dpad_steers(position, forward)
+            }
+            _ => true,
+        }
+    }
 }
 
 impl UiPresentationRuntime {
@@ -217,7 +224,7 @@ impl UiPresentationRuntime {
         if phase == HudTouchPhase::Down
             && state
                 .overlay_region(point, position, window)
-                .is_some_and(|control| on_screen_button(&control))
+                .is_some_and(|control| state.on_screen_button(&control, position))
         {
             return false;
         }
@@ -248,9 +255,10 @@ impl UiPresentationRuntime {
     }
 
     /// The control under a normalized `position` in a `window` of logical pixels: an on-screen
-    /// button, a HUD button, then the stick or the look surface, whose bounds are the painted
-    /// rectangle. A finger that starts on a HUD control marked `prevent_touch_input` never turns
-    /// the camera, and reaches neither the stick nor the world.
+    /// button or D-pad arrow, a HUD button, then the stick, an empty D-pad corner or the look
+    /// surface, whose bounds are the painted rectangle. A finger that starts on a HUD control
+    /// marked `prevent_touch_input` never turns the camera, and reaches neither the stick nor the
+    /// world.
     pub fn gameplay_touch_region(
         &self,
         position: [f32; 2],
@@ -279,7 +287,10 @@ impl UiPresentationRuntime {
             .iter()
             .rev()
             .find(|hit| hit.input.prevent_touch_input && hit.contains(point));
-        let region = if control.as_ref().is_some_and(on_screen_button) {
+        let region = if control
+            .as_ref()
+            .is_some_and(|control| state.on_screen_button(control, position))
+        {
             control
         } else if let Some(hit) = press_target(&frame.hits, point)
             && let Some(action) = HudAction::of(hit)
@@ -477,13 +488,18 @@ fn set_mode_bindings(data: &mut DataSource, mode: TouchControlMode) {
     );
 }
 
+/// The direction the D-pad's finger holds.
+fn dpad_delta(contacts: &[TouchContact]) -> [f32; 2] {
+    contacts
+        .iter()
+        .find(|contact| contact.hit_id == Some(touch::DPAD))
+        .map_or([0.0; 2], |contact| contact.delta)
+}
+
 /// Publishes the D-pad's pressed arrows from its finger's direction. The forward diagonals show
 /// only while that finger moves forward.
 fn set_dpad_bindings(data: &mut DataSource, contacts: &[TouchContact]) {
-    let [x, y] = contacts
-        .iter()
-        .find(|contact| contact.hit_id == Some(touch::DPAD))
-        .map_or([0.0; 2], |contact| contact.delta);
+    let [x, y] = dpad_delta(contacts);
     for (name, pressed) in [
         ("up", x == 0.0 && y > 0.0),
         ("down", y < 0.0),
