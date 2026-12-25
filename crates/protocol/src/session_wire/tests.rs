@@ -13,10 +13,10 @@ const CORE_STREAM_FIXTURE: &[u8] = include_bytes!("../../fixtures/session/core_s
 fn connect_encoding_matches_the_core_fixture() {
     let request = ConnectRequest {
         join_profile_id: None,
-        protocol: 2225,
-        target: Some(ConnectTarget::RakNet("play.example.net:19132".into())),
+        protocol: crate::PROTOCOL_VERSION,
+        target: Some(ConnectTarget::Server("play.example.net:19132".into())),
         client_cache: true,
-        client_data: serde_json::json!({"DeviceOS": 7, "GameVersion": "1.26.60"}),
+        client_data: serde_json::json!({"DeviceOS": 7, "GameVersion": bridge::contract::GAME_VERSION}),
     };
     assert_eq!(&encode_connect(&request).unwrap()[..], CONNECT_FIXTURE);
 
@@ -85,7 +85,7 @@ fn core_stream_fixture_decodes_in_order() {
         panic!("pack data expected")
     };
     receiver.accept(index, &data).unwrap();
-    assert_eq!(receiver.into_archives().unwrap(), [b"abc".to_vec()]);
+    assert_eq!(received_bytes(receiver), [b"abc".to_vec()]);
 
     let CoreMessage::Batch(packets) = batch else {
         panic!("batch expected")
@@ -215,6 +215,17 @@ fn handoff_carries_the_core_trace_connection() {
     assert_eq!(decode(untraced), 0);
 }
 
+fn received_bytes(receiver: HandoffPackReceiver) -> Vec<Vec<u8>> {
+    archive_bytes(receiver.into_archives().unwrap())
+}
+
+fn archive_bytes(archives: Vec<HandoffArchive>) -> Vec<Vec<u8>> {
+    archives
+        .into_iter()
+        .map(HandoffArchive::into_bytes)
+        .collect()
+}
+
 fn handoff_with_sizes(sizes: &[u64]) -> SessionHandoff {
     SessionHandoff {
         identity: SessionIdentity {
@@ -263,7 +274,7 @@ fn pack_receiver_assembles_chunks_in_handoff_order() {
         "a complete archive takes no more"
     );
     assert_eq!(
-        receiver.into_archives().unwrap(),
+        received_bytes(receiver),
         [Vec::new(), b"abcde".to_vec(), Vec::new(), b"zz".to_vec()]
     );
 }
@@ -395,4 +406,23 @@ fn content_keys_decode_from_base64_bytes() {
     );
     assert_eq!(pack("").unwrap().content_key.expose(), b"");
     assert!(pack("not base64!").is_err());
+}
+
+/// Cores without a login UUID send an empty or nil one, which must not name a listed player.
+#[test]
+fn player_uuid_reads_only_a_reported_login_uuid() {
+    let identity = |uuid: &str| SessionIdentity {
+        uuid: uuid.into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        identity("00112233-4455-6677-8899-aabbccddeeff").player_uuid(),
+        Some([
+            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+            0xee, 0xff,
+        ])
+    );
+    for absent in ["", "Steve", "00000000-0000-0000-0000-000000000000"] {
+        assert_eq!(identity(absent).player_uuid(), None);
+    }
 }

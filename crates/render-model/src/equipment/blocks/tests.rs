@@ -151,26 +151,27 @@ fn cube_sheets_preserve_blended_and_cutout_face_pixels() {
 /// must reach a held cube's tile rather than cost the block its sheet.
 #[test]
 fn a_rotated_face_material_turns_its_held_tile() {
-    const MARK: [u8; 4] = [250, 10, 10, 255];
-    let side = usize::from(BLOCK_ITEM_FACE_SIDE);
-    let mut source = overlay(
-        BlockFlags::CUBE_GEOMETRY,
+    for flags in [
         assets::MATERIAL_FLAG_UV_ROTATE_180,
-        16,
-    );
-    let mip = &mut source.textures[0].mips[0];
-    let mut pixels = mip.rgba8.to_vec();
-    let layer_one = 16 * 16 * 4;
-    pixels[layer_one..layer_one + 4].copy_from_slice(&MARK);
-    mip.rgba8 = pixels.into();
-    let sheet = overlay_sheet(&source, 0, None).expect("a rotated face keeps its held sheet");
-    let width = usize::from(sheet.width);
-    let pixel = |x: usize, y: usize| {
-        let start = (y * width + x) * 4;
-        <[u8; 4]>::try_from(&sheet.rgba8[start..start + 4]).unwrap()
-    };
-    assert_eq!(pixel(side - 1, side - 1), MARK);
-    assert_ne!(pixel(0, 0), MARK);
+        assets::MATERIAL_FLAG_UV_INVERT | assets::MATERIAL_FLAG_ISOTROPIC,
+    ] {
+        const MARK: [u8; 4] = [250, 10, 10, 255];
+        let side = usize::from(BLOCK_ITEM_FACE_SIDE);
+        let mut source = overlay(BlockFlags::CUBE_GEOMETRY, flags, 16);
+        let mip = &mut source.textures[0].mips[0];
+        let mut pixels = mip.rgba8.to_vec();
+        let layer_one = 16 * 16 * 4;
+        pixels[layer_one..layer_one + 4].copy_from_slice(&MARK);
+        mip.rgba8 = pixels.into();
+        let sheet = overlay_sheet(&source, 0, None).expect("a rotated face keeps its held sheet");
+        let width = usize::from(sheet.width);
+        let pixel = |x: usize, y: usize| {
+            let start = (y * width + x) * 4;
+            <[u8; 4]>::try_from(&sheet.rgba8[start..start + 4]).unwrap()
+        };
+        assert_eq!(pixel(side - 1, side - 1), MARK);
+        assert_ne!(pixel(0, 0), MARK);
+    }
 }
 
 #[test]
@@ -193,6 +194,26 @@ fn world_isotropy_preserves_carried_cube_face_pixels() {
         assert_eq!(actual.rgba8, expected.rgba8);
         source.materials[1].flags |= assets::MATERIAL_FLAG_FOLIAGE_TINT;
         assert!(overlay_sheet(&source, 0, None).is_none());
+    }
+}
+
+#[test]
+fn ao_exponents_preserve_carried_cube_face_pixels() {
+    for flags in [
+        0,
+        assets::MATERIAL_FLAG_ALPHA_BLEND,
+        assets::MATERIAL_FLAG_ALPHA_CUTOUT,
+    ] {
+        let mut source = overlay(
+            BlockFlags::CUBE_GEOMETRY,
+            flags,
+            BLOCK_ITEM_FACE_SIDE.into(),
+        );
+        let expected = overlay_sheet(&source, 0, None).unwrap();
+        source.materials[1].ao_exponent = 0.8_f32.to_bits();
+        let actual = overlay_sheet(&source, 0, None)
+            .expect("world lighting metadata preserves carried face admission");
+        assert_eq!(actual, expected);
     }
 }
 
@@ -412,6 +433,7 @@ fn barrel_entities(
             rig_bindings: Box::new([]),
             rig_geometries: Box::new([]),
             rig_animations: Box::new([]),
+            clip_schedules: Box::new([]),
             rig_controllers: Box::new([]),
             item_visual_aliases: Box::new([]),
             interaction_traits: Box::new([]),
@@ -525,7 +547,7 @@ fn barrel_equipment_prefers_matching_authored_carried_faces() {
             [8; 32]
         };
         let icons = assets::RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_block_sheets(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 source,
                 std::slice::from_ref(&sprite),
                 &[],
@@ -533,6 +555,9 @@ fn barrel_equipment_prefers_matching_authored_carried_faces() {
                     visual: block_visual,
                     sprite: 0,
                 }],
+                &[],
+                &[],
+                &[],
             )
             .unwrap(),
         )
@@ -790,12 +815,14 @@ fn held_non_cube_admission_uses_the_inventory_state_and_preserves_its_height() {
             .into_iter()
             .collect::<Vec<_>>();
         let icons = assets::RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_blocks(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 world.provenance().source_manifest_sha256,
                 std::slice::from_ref(&sprite),
                 std::slice::from_ref(&entry),
                 &[],
                 &bindings,
+                &[],
+                &[],
             )
             .unwrap(),
         )

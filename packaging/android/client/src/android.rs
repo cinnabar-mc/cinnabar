@@ -67,8 +67,10 @@ fn show_startup_failure(error: &anyhow::Error) -> Result<()> {
     let app = ANDROID_APP
         .get()
         .context("Android activity is unavailable")?;
+    // SAFETY: The activity owns the live VM for the life of this native thread.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }?;
     let mut env = vm.attach_current_thread()?;
+    // SAFETY: The activity owns this global reference for the life of this native thread.
     let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
     let message = env.new_string(format!("{error:#}"))?;
     env.call_method(
@@ -108,20 +110,19 @@ fn run_client() -> Result<()> {
     configure_android(layout(&files_dir, &native_library_dir(app)?))?;
     cinnabar::startup_feedback::observe(startup_progress, startup_generation);
     cinnabar::platform_devices::ingress::set_capture_driver(set_pointer_capture_enabled);
-    if cinnabar::lifecycle::before_run(false)? {
-        cinnabar::run(cinnabar::args::ClientArgs {
-            force_vsync: true,
-            ..Default::default()
-        })?;
+    cinnabar::platform_display::set_frame_rate_limit_driver(set_frame_rate_limit);
+    if cinnabar::lifecycle::before_run(false, false)? {
+        cinnabar::run(cinnabar::args::ClientArgs::default())?;
     }
     Ok(())
 }
 
 /// `ApplicationInfo.nativeLibraryDir`, which changes with every APK install.
 fn native_library_dir(app: &AndroidApp) -> Result<PathBuf> {
-    // The activity owns both pointers for the life of this native thread.
+    // SAFETY: The activity owns the live VM for the life of this native thread.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }?;
     let mut env = vm.attach_current_thread_permanently()?;
+    // SAFETY: The activity owns this global reference for the life of this native thread.
     let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
     let info = env
         .call_method(
@@ -145,8 +146,10 @@ fn startup_progress(message: launcher::startup::Message, generation: u64) {
         let app = ANDROID_APP
             .get()
             .context("Android activity is unavailable")?;
+        // SAFETY: The activity owns the live VM for the life of this native thread.
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }?;
         let mut env = vm.attach_current_thread()?;
+        // SAFETY: The activity owns this global reference for the life of this native thread.
         let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
         let text = env.new_string(serde_json::to_string(&message)?)?;
         env.call_method(
@@ -171,8 +174,10 @@ fn startup_generation() -> u64 {
         let app = ANDROID_APP
             .get()
             .context("Android activity is unavailable")?;
+        // SAFETY: The activity owns the live VM for the life of this native thread.
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }?;
         let mut env = vm.attach_current_thread()?;
+        // SAFETY: The activity owns this global reference for the life of this native thread.
         let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
         Ok(env
             .call_method(&activity, "startupGeneration", "()J", &[])?
@@ -181,14 +186,40 @@ fn startup_generation() -> u64 {
     read.unwrap_or_default()
 }
 
+/// Passes the frame-rate limit in hertz, or 0 for none, to CinnabarActivity's display request.
+fn set_frame_rate_limit(hertz: f32) {
+    let call = (|| -> Result<()> {
+        let app = ANDROID_APP
+            .get()
+            .context("Android activity is unavailable")?;
+        // SAFETY: The activity owns the live VM for the life of this native thread.
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }?;
+        let mut env = vm.attach_current_thread()?;
+        // SAFETY: The activity owns this global reference for the life of this native thread.
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+        env.call_method(
+            &activity,
+            "setFrameRateLimit",
+            "(F)V",
+            &[jni::objects::JValue::Float(hertz)],
+        )?;
+        Ok(())
+    })();
+    if let Err(error) = call {
+        bevy::log::warn!("failed to update the display refresh request: {error:#}");
+    }
+}
+
 /// Requests or releases native Android pointer capture via CinnabarActivity.
 fn set_pointer_capture_enabled(enabled: bool) {
     let call = (|| -> Result<()> {
         let app = ANDROID_APP
             .get()
             .context("Android activity is unavailable")?;
+        // SAFETY: The activity owns the live VM for the life of this native thread.
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }?;
         let mut env = vm.attach_current_thread()?;
+        // SAFETY: The activity owns this global reference for the life of this native thread.
         let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
         env.call_method(
             &activity,

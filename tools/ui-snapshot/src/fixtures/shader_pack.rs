@@ -196,6 +196,7 @@ pub(super) fn video_shortcut() -> Fixture {
         unreachable!()
     };
     view.settings.section = SettingSection::Video.definition().index;
+    view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Graphics;
     view.focused_action = Some(MenuAction::SettingsOption(
         SettingId::GraphicsMode.index() as u16,
         0,

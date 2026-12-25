@@ -18,37 +18,6 @@ fn attaching_never_requests_a_saved_world_start() {
 }
 
 #[test]
-fn focus_only_pauses_while_playing_and_detached_is_inert() {
-    let mut worlds = LocalWorlds::default();
-    worlds.focus_changed(false);
-    worlds.pump();
-    assert!(!worlds.paused, "not in a world");
-    worlds.set_playing(true);
-    assert!(worlds.paused, "joined while unfocused");
-    worlds.focus_changed(true);
-    assert!(!worlds.paused);
-    worlds.leave_world();
-    assert!(!worlds.playing);
-}
-
-/// The pause menu pauses a single-player world and closing it resumes, as in vanilla.
-#[test]
-fn the_pause_menu_pauses_and_resumes_the_world() {
-    let mut worlds = LocalWorlds::default();
-    worlds.set_pause_menu(true);
-    assert!(!worlds.paused, "online play never pauses");
-    worlds.set_pause_menu(false);
-    worlds.set_playing(true);
-    worlds.set_pause_menu(true);
-    assert!(worlds.paused);
-    worlds.focus_changed(false);
-    worlds.set_pause_menu(false);
-    assert!(worlds.paused, "still unfocused");
-    worlds.focus_changed(true);
-    assert!(!worlds.paused);
-}
-
-#[test]
 fn input_without_a_client_still_advances_the_model() {
     let mut worlds = LocalWorlds::default();
     worlds.input(Input::BeginCreate);
@@ -85,16 +54,58 @@ fn a_detach_mid_import_ends_the_import_modal() {
     assert!(!worlds.menu().busy());
 }
 
-/// Disabling focus pause preserves explicit pause-menu control.
+/// A detach during an export, or the save ahead of it, gives the edit form back with its edits.
 #[test]
-fn focus_preference_does_not_disable_explicit_pause() {
+fn a_detach_mid_export_releases_the_edit_form() {
+    let dir = tempfile::tempdir().expect("worlds folder");
+    let manager =
+        launcher_host::local_worlds::open_store(dir.path().join("worlds")).expect("manager");
+    let world = manager
+        .create(&launcher::local_worlds::world::NewWorld {
+            name: "Home".into(),
+            ..Default::default()
+        })
+        .expect("world");
+    // A deleted world fails its export before the worker would open a save dialog.
+    manager.delete(&world.id).expect("delete");
+    for name in ["Home", "Renamed"] {
+        let mut worlds = LocalWorlds::default();
+        worlds.client = Some(
+            WorldsClient::spawn(manager.clone(), dir.path().join("no-core-here")).expect("worker"),
+        );
+        worlds.apply(Event::Listed(vec![world.clone()]));
+        worlds.input(Input::BeginEdit(0));
+        worlds.input(Input::SetEditName(name.to_owned()));
+        worlds.input(Input::Export);
+        assert!(worlds.menu().busy());
+        worlds.detach();
+        assert_eq!(worlds.menu().screen(), Screen::Error);
+        assert!(!worlds.menu().busy());
+        worlds.input(Input::Back);
+        assert_eq!(worlds.menu().screen(), Screen::Edit);
+        assert_eq!(
+            worlds.menu().edit_form().map(|edit| edit.name.as_str()),
+            Some(name)
+        );
+    }
+}
+
+/// An export asked for without a worker is refused, not left holding the form.
+#[test]
+fn an_export_without_a_worker_is_refused() {
+    let dir = tempfile::tempdir().expect("worlds folder");
+    let manager =
+        launcher_host::local_worlds::open_store(dir.path().join("worlds")).expect("manager");
+    let world = manager
+        .create(&launcher::local_worlds::world::NewWorld {
+            name: "Home".into(),
+            ..Default::default()
+        })
+        .expect("world");
     let mut worlds = LocalWorlds::default();
-    worlds.set_playing(true);
-    worlds.focus_changed(false);
-    assert!(worlds.paused);
-    worlds.pause_on_unfocus = false;
-    worlds.sync_pause();
-    assert!(!worlds.paused);
-    worlds.set_pause_menu(true);
-    assert!(worlds.paused);
+    worlds.apply(Event::Listed(vec![world]));
+    worlds.input(Input::BeginEdit(0));
+    worlds.input(Input::Export);
+    assert_eq!(worlds.menu().screen(), Screen::Error);
+    assert!(!worlds.menu().busy());
 }

@@ -50,6 +50,7 @@ fn perform(
 fn import_and_revert_save_preferences_while_session_overrides_stay_active() {
     let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
     let path = menu
+        .preferences
         .config_path
         .with_file_name(launcher::menu::settings_options::SETTINGS_FILE);
     let data = menu.layout.user_data_root.join("synthetic-minecraft");
@@ -66,14 +67,25 @@ fn import_and_revert_save_preferences_while_session_overrides_stay_active() {
     let mut library =
         resource_pack::GlobalPackLibrary::open(menu.layout.user_data_root.join("packs"), [0; 3])
             .unwrap();
-    let original = menu.settings_options.value(SettingId::FieldOfView);
+    let original = menu
+        .preferences
+        .settings_options
+        .value(SettingId::FieldOfView);
     menu.set_session_option(SettingId::HideHand, Some(1));
     perform(&mut menu, &mut service, &mut library, Action::Begin);
     assert_eq!(menu.view().minecraft_import.phase, Phase::Preview);
     let requested = perform(&mut menu, &mut service, &mut library, Action::Apply);
     assert_eq!(requested.settings.value(SettingId::HideHand), 0);
-    assert_eq!(menu.settings_options.value(SettingId::HideHand), 1);
-    assert_eq!(menu.settings_options.value(SettingId::FieldOfView), 80);
+    assert_eq!(
+        menu.preferences.settings_options.value(SettingId::HideHand),
+        1
+    );
+    assert_eq!(
+        menu.preferences
+            .settings_options
+            .value(SettingId::FieldOfView),
+        80
+    );
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
     let saved = SettingsOptions::load(&path);
@@ -83,9 +95,14 @@ fn import_and_revert_save_preferences_while_session_overrides_stay_active() {
     assert!(stored["values"].get("hide_hand").is_none());
     perform(&mut menu, &mut service, &mut library, Action::Revert);
     perform(&mut menu, &mut service, &mut library, Action::ConfirmRevert);
-    assert_eq!(menu.settings_options.value(SettingId::HideHand), 1);
     assert_eq!(
-        menu.settings_options.value(SettingId::FieldOfView),
+        menu.preferences.settings_options.value(SettingId::HideHand),
+        1
+    );
+    assert_eq!(
+        menu.preferences
+            .settings_options
+            .value(SettingId::FieldOfView),
         original
     );
     menu.sync_user_settings(None);
@@ -94,7 +111,10 @@ fn import_and_revert_save_preferences_while_session_overrides_stay_active() {
     assert_eq!(saved.value(SettingId::HideHand), 0);
     assert_eq!(saved.value(SettingId::FieldOfView), original);
     menu.set_session_option(SettingId::HideHand, None);
-    assert_eq!(menu.settings_options.value(SettingId::HideHand), 0);
+    assert_eq!(
+        menu.preferences.settings_options.value(SettingId::HideHand),
+        0
+    );
 }
 
 #[test]
@@ -109,23 +129,31 @@ fn published_preferences_replace_the_stored_choice_beneath_an_override() {
         },
         Some(saved_state(&imported)),
     );
-    assert_eq!(menu.settings_options.value(SettingId::HideHand), 0);
+    assert_eq!(
+        menu.preferences.settings_options.value(SettingId::HideHand),
+        0
+    );
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
     let saved = SettingsOptions::load(
         &menu
+            .preferences
             .config_path
             .with_file_name(launcher::menu::settings_options::SETTINGS_FILE),
     );
     assert_eq!(saved.value(SettingId::HideHand), 1);
     menu.set_session_option(SettingId::HideHand, None);
-    assert_eq!(menu.settings_options.value(SettingId::HideHand), 1);
+    assert_eq!(
+        menu.preferences.settings_options.value(SettingId::HideHand),
+        1
+    );
 }
 
 #[test]
 fn import_requests_preserve_unset_distance_and_uncapped_msaa_preferences() {
     let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
-    menu.settings_options = Arc::new(SettingsOptions::decode(br#"{"values":{"msaa":8}}"#).unwrap());
+    menu.preferences.settings_options =
+        Arc::new(SettingsOptions::decode(br#"{"values":{"msaa":8}}"#).unwrap());
     let device = ui::RenderDistanceDevice {
         physical_memory_bytes: 8 << 30,
         dedicated_graphics_memory_bytes: 4 << 30,
@@ -149,13 +177,19 @@ fn import_requests_preserve_unset_distance_and_uncapped_msaa_preferences() {
         },
         Some(state),
     );
-    assert_eq!(menu.settings_options.value(SettingId::RenderDistance), 50);
-    assert_eq!(menu.settings_options.value(SettingId::Msaa), 1);
+    assert_eq!(
+        menu.preferences
+            .settings_options
+            .value(SettingId::RenderDistance),
+        50
+    );
+    assert_eq!(menu.preferences.settings_options.value(SettingId::Msaa), 1);
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
     let stored: serde_json::Value = serde_json::from_slice(
         &std::fs::read(
-            menu.config_path
+            menu.preferences
+                .config_path
                 .with_file_name(launcher::menu::settings_options::SETTINGS_FILE),
         )
         .unwrap(),
@@ -170,11 +204,13 @@ fn import_requests_preserve_unset_distance_and_uncapped_msaa_preferences() {
     menu.sync_render_distance_device(device);
     menu.set_session_option(SettingId::RenderDistance, None);
     assert_eq!(
-        menu.settings_options.value(SettingId::RenderDistance),
+        menu.preferences
+            .settings_options
+            .value(SettingId::RenderDistance),
         i32::from(device.defaults().recommended)
     );
     menu.set_session_option(SettingId::Msaa, None);
-    assert_eq!(menu.settings_options.value(SettingId::Msaa), 4);
+    assert_eq!(menu.preferences.settings_options.value(SettingId::Msaa), 4);
 }
 
 #[test]
@@ -233,7 +269,7 @@ fn restored_untouched_render_distance_uses_the_current_device_recommendation() {
         use_full_graphics_memory: false,
     };
     menu.sync_render_distance_device(old_device);
-    let backup = saved_state(&menu.settings_options);
+    let backup = saved_state(&menu.preferences.settings_options);
     assert_ne!(
         backup.settings.render_distance_defaults(),
         old_device.defaults()
@@ -268,7 +304,27 @@ fn restored_untouched_render_distance_uses_the_current_device_recommendation() {
     assert_eq!(settings.anti_aliasing_support(), support);
     let stored = serde_json::to_value(settings.as_ref()).unwrap();
     assert!(stored["values"].get("render_distance").is_none());
-    assert!(menu.settings_apply && menu.settings_dirty);
+    assert!(menu.preferences.settings_apply && menu.preferences.settings_dirty);
+}
+
+#[test]
+fn restored_untouched_resolution_keeps_the_live_default() {
+    let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
+    menu.sync_render_resolution_default(65);
+    menu.publish_minecraft_import(
+        launcher::minecraft_import::Snapshot {
+            phase: Phase::Result,
+            ..Default::default()
+        },
+        Some(saved_state(&SettingsOptions::default())),
+    );
+    assert_eq!(menu.render_resolution_default(), Some(65));
+    assert_eq!(
+        menu.preferences
+            .settings_options
+            .value(SettingId::RenderResolution),
+        65
+    );
 }
 
 #[test]
@@ -304,10 +360,30 @@ fn published_explicit_render_distance_keeps_its_choice_and_device_defaults() {
     }
 }
 
+/// Imported settings carry no hardware, which would leave presets sized for an unknown device.
+#[test]
+fn published_settings_keep_the_detected_hardware() {
+    use launcher::menu::settings_options::video_presets::DetectedHardware;
+    let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
+    let hardware = DetectedHardware {
+        tier: render_api::HardwareTier::High,
+        adapter: Some("Fixture GPU".into()),
+    };
+    menu.sync_detected_hardware(hardware.clone());
+    menu.publish_minecraft_import(
+        launcher::minecraft_import::Snapshot {
+            phase: Phase::Result,
+            ..Default::default()
+        },
+        Some(saved_state(&SettingsOptions::default())),
+    );
+    assert_eq!(*menu.view().settings_options.detected_hardware(), hardware);
+}
+
 #[test]
 fn servers_only_import_and_revert_preserve_fixed_gui_scale_and_saved_offset() {
     let mut menu = MenuRuntime::new(true, 2, "Import fixture".into());
-    menu.gui_scale_offset = -1;
+    menu.display.gui_scale_offset = -1;
     menu.set_gui_scale_preference(Some(3));
     let data = menu.layout.user_data_root.join("synthetic-minecraft");
     std::fs::create_dir_all(&data).unwrap();
@@ -326,13 +402,15 @@ fn servers_only_import_and_revert_preserve_fixed_gui_scale_and_saved_offset() {
     perform(&mut menu, &mut service, &mut library, Action::Begin);
     let requested = perform(&mut menu, &mut service, &mut library, Action::Apply);
     assert_eq!(requested.video.gui_scale_offset, -1);
-    assert_eq!(menu.servers.len(), 1);
+    assert_eq!(menu.catalog.servers.len(), 1);
     assert_eq!(menu.gui_scale_preference(), Some(3));
     assert_eq!(menu.gui_scale_offset(), -1);
-    menu.gui_scale_offset = 0;
+    menu.display.gui_scale_offset = 0;
+    Arc::make_mut(&mut menu.preferences.settings_options).toggle_favorite(SettingId::GuiScale);
     perform(&mut menu, &mut service, &mut library, Action::Revert);
     perform(&mut menu, &mut service, &mut library, Action::ConfirmRevert);
-    assert!(menu.servers.is_empty());
+    assert!(menu.catalog.servers.is_empty());
+    assert!(menu.view().settings_options.favorite(SettingId::GuiScale));
     assert_eq!(menu.gui_scale_preference(), Some(3));
     assert_eq!(menu.gui_scale_offset(), -1);
 }
@@ -343,7 +421,7 @@ fn imported_preferences_preserve_uncapped_session_msaa_choice() {
     menu.sync_anti_aliasing_support(ui::AntiAliasingSupport::from_counts([1, 4, 8]));
     menu.set_session_option(SettingId::Msaa, Some(8));
     menu.sync_anti_aliasing_support(ui::AntiAliasingSupport::from_counts([1, 4]));
-    assert_eq!(menu.settings_options.value(SettingId::Msaa), 4);
+    assert_eq!(menu.preferences.settings_options.value(SettingId::Msaa), 4);
     menu.publish_minecraft_import(
         launcher::minecraft_import::Snapshot {
             phase: Phase::Result,
@@ -351,9 +429,9 @@ fn imported_preferences_preserve_uncapped_session_msaa_choice() {
         },
         Some(saved_state(&SettingsOptions::default())),
     );
-    assert_eq!(menu.settings_options.value(SettingId::Msaa), 4);
+    assert_eq!(menu.preferences.settings_options.value(SettingId::Msaa), 4);
     menu.sync_anti_aliasing_support(ui::AntiAliasingSupport::from_counts([1, 4, 8]));
-    assert_eq!(menu.settings_options.value(SettingId::Msaa), 8);
+    assert_eq!(menu.preferences.settings_options.value(SettingId::Msaa), 8);
     assert!(
         serde_json::to_value(menu.persistent_settings().as_ref()).unwrap()["values"]
             .get("msaa")
@@ -374,18 +452,22 @@ fn saving_the_active_session_choice_after_import_replaces_its_underlying_prefere
     );
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
-    assert!(!menu.settings_dirty);
+    assert!(!menu.preferences.settings_dirty);
     menu.set_named_option(SettingId::HideHand, 1);
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
     let saved = SettingsOptions::load(
         &menu
+            .preferences
             .config_path
             .with_file_name(launcher::menu::settings_options::SETTINGS_FILE),
     );
     assert_eq!(saved.value(SettingId::HideHand), 1);
     menu.set_session_option(SettingId::HideHand, None);
-    assert_eq!(menu.settings_options.value(SettingId::HideHand), 1);
+    assert_eq!(
+        menu.preferences.settings_options.value(SettingId::HideHand),
+        1
+    );
 }
 
 #[test]
@@ -406,7 +488,10 @@ fn escape_and_generic_dismissal_cancel_confirmation_without_applying() {
         .unwrap();
         perform(&mut menu, &mut service, &mut library, Action::Begin);
         let preview = menu.view().minecraft_import.body.clone();
-        let original = menu.settings_options.value(SettingId::FieldOfView);
+        let original = menu
+            .preferences
+            .settings_options
+            .value(SettingId::FieldOfView);
         menu.activate(MenuAction::MinecraftImport(Action::Apply));
         let request = menu.take_minecraft_import_requests().remove(0);
         let outcome = service.act(request, &mut library);
@@ -426,7 +511,9 @@ fn escape_and_generic_dismissal_cancel_confirmation_without_applying() {
         assert_eq!(menu.view().minecraft_import.phase, Phase::Preview);
         assert_eq!(menu.view().minecraft_import.body, preview);
         assert_eq!(
-            menu.settings_options.value(SettingId::FieldOfView),
+            menu.preferences
+                .settings_options
+                .value(SettingId::FieldOfView),
             original
         );
     }

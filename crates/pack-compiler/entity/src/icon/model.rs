@@ -9,7 +9,7 @@ use assets::gui_item::{
 };
 use assets::{
     BlockFace, BlockOverlay, BlockVisualId, IconSprite, Material, ModelQuad, ModelTemplate,
-    NO_MODEL_TEMPLATE, NetworkIdMode, RuntimeAssets, TexturePage, VisualKind,
+    NO_MODEL_TEMPLATE, NetworkIdMode, RuntimeAssets, VisualKind,
 };
 
 use super::cube::Reject;
@@ -64,8 +64,8 @@ struct Tile<'a> {
 /// Where a visual's material tiles live.
 #[derive(Clone, Copy)]
 enum Textures<'a> {
-    /// World carrier pages, indexed by each material's page.
-    World(&'a [TexturePage]),
+    /// A world carrier's pages, including those a session overlay appended.
+    World(&'a RuntimeAssets),
     /// A session overlay's shards, addressed after its reserved base pages.
     Overlay(&'a BlockOverlay, Option<&'a RuntimeAssets>),
 }
@@ -152,7 +152,7 @@ impl<'a> Model<'a> {
             materials: world.materials(),
             templates: world.model_templates(),
             quads: world.model_quads(),
-            textures: Textures::World(world.texture_pages()),
+            textures: Textures::World(world),
             tint: None,
         };
         let faces = BlockFace::ALL.map(|face| block.face(face).material_id());
@@ -368,15 +368,20 @@ fn tile(parts: Parts<'_>, id: u32) -> Result<Tile<'_>, Reject> {
     if tint.is_some() {
         sampled.flags &= !assets::MATERIAL_FLAG_TINT_MASK;
     }
-    let rotated =
-        material.flags & assets::MATERIAL_FLAG_UV_MASK == assets::MATERIAL_FLAG_UV_ROTATE_180;
+    let rotated = matches!(
+        material.flags & assets::MATERIAL_FLAG_UV_MASK,
+        assets::MATERIAL_FLAG_UV_ROTATE_180 | assets::MATERIAL_FLAG_UV_INVERT
+    );
     if rotated {
         sampled.flags &= !assets::MATERIAL_FLAG_UV_MASK;
     }
     let (tile, side, blend) =
         material_tile(&[Material::unvaried(), sampled], 1, |page| {
             match parts.textures {
-                Textures::World(pages) => pages.get(page as usize).map(|page| &page.texture),
+                Textures::World(world) => world
+                    .texture_pages()
+                    .get(page as usize)
+                    .map(|page| &page.texture),
                 Textures::Overlay(overlay, base) => overlay.texture_page(page, base),
             }
         })
@@ -390,7 +395,7 @@ fn tile(parts: Parts<'_>, id: u32) -> Result<Tile<'_>, Reject> {
         None => Pixels::Borrowed(tile),
     };
     let grid = match parts.textures {
-        Textures::World(_) => 0,
+        Textures::World(world) => world.texture_source_grid(material.texture),
         Textures::Overlay(overlay, _) => overlay
             .flat_texture_layer(material.texture)
             .and_then(|flat| overlay.texture_source_grids.get(flat))
@@ -718,7 +723,7 @@ mod review_tests {
         }
     }
 
-    /// Full cubes declared through the versioned geometry turn their bottom face's UVs.
+    /// Both half-turn encodings preserve thumbnail admission and turn the sampled UVs.
     #[test]
     fn a_rotated_cube_face_keeps_the_cube_drawable_with_turned_uvs() {
         let plain = assets::TextureRef::new(1, 0).unwrap();
@@ -727,7 +732,7 @@ mod review_tests {
             flags,
             ..Material::unvaried()
         };
-        let overlay = BlockOverlay {
+        let mut overlay = BlockOverlay {
             visuals: vec![assets::BlockVisual {
                 faces: [1, 1, 2, 1, 1, 1],
                 kind: VisualKind::Cube,
@@ -752,38 +757,45 @@ mod review_tests {
             }],
             ..Default::default()
         };
-        assert!(
-            Model::overlay(&overlay, 0, None, None).is_ok(),
-            "a hidden rotated face must not cost the cube its icon"
-        );
-        let parts = Parts {
-            materials: &overlay.materials,
-            templates: &overlay.model_templates,
-            quads: &overlay.model_quads,
-            textures: Textures::Overlay(&overlay, None),
-            tint: None,
-        };
-        let uvs = |faces| {
-            Model::build(parts, VisualKind::Cube, faces, None, Default::default())
-                .ok()
-                .unwrap()
-                .faces
-                .iter()
-                .map(|face| face.uvs)
-                .collect::<Vec<_>>()
-        };
-        let (upright, turned) = (uvs([1; 6]), uvs([2; 6]));
-        assert!(!upright.is_empty());
-        for (upright, turned) in upright.iter().zip(&turned) {
-            for (upright, turned) in upright.iter().zip(turned) {
-                assert_eq!(*turned, upright.map(|component| 1.0 - component));
+        for flags in [
+            assets::MATERIAL_FLAG_UV_ROTATE_180,
+            assets::MATERIAL_FLAG_UV_INVERT,
+            assets::MATERIAL_FLAG_UV_INVERT | assets::MATERIAL_FLAG_ISOTROPIC,
+        ] {
+            overlay.materials[2].flags = flags;
+            assert!(
+                Model::overlay(&overlay, 0, None, None).is_ok(),
+                "a hidden rotated face must not cost the cube its icon"
+            );
+            let parts = Parts {
+                materials: &overlay.materials,
+                templates: &overlay.model_templates,
+                quads: &overlay.model_quads,
+                textures: Textures::Overlay(&overlay, None),
+                tint: None,
+            };
+            let uvs = |faces| {
+                Model::build(parts, VisualKind::Cube, faces, None, Default::default())
+                    .ok()
+                    .unwrap()
+                    .faces
+                    .iter()
+                    .map(|face| face.uvs)
+                    .collect::<Vec<_>>()
+            };
+            let (upright, turned) = (uvs([1; 6]), uvs([2; 6]));
+            assert!(!upright.is_empty());
+            for (upright, turned) in upright.iter().zip(&turned) {
+                for (upright, turned) in upright.iter().zip(turned) {
+                    assert_eq!(*turned, upright.map(|component| 1.0 - component));
+                }
             }
         }
     }
 
     #[test]
     fn repeated_tinted_faces_share_one_material_tile() {
-        let side = assets::gui_item::MAX_GUI_TILE_SIDE;
+        let side = 128;
         let texture = assets::TextureArray {
             layers: 1,
             mips: vec![assets::TextureMip {

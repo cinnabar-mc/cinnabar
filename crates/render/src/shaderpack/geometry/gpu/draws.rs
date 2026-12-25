@@ -2,6 +2,7 @@
 
 use super::ShaderpackGeometry;
 use crate::shaderpack::geometry::GeometryCategory;
+use crate::shaderpack::geometry::draw::indirect_matches_direct;
 use bevy::prelude::Entity;
 use bevy::render::render_phase::TrackedRenderPass;
 
@@ -9,14 +10,16 @@ impl ShaderpackGeometry {
     /// Records `category` for `view` (a render-world view entity with visible chunks): its
     /// camera list, or with `shadow` its shadow-pass list from
     /// [`Self::prepare_shadow_view`]. The pass must already hold a pipeline built with
-    /// [`super::super::vertex_buffer_layouts`] and the program's bind groups. Returns the draws
-    /// issued.
+    /// [`super::super::vertex_buffer_layouts`] and the program's bind groups;
+    /// `reads_draw_indices` says whether its vertex stage reads an index builtin. Returns the
+    /// draws issued.
     pub fn draw<'w>(
         &'w self,
         pass: &mut TrackedRenderPass<'w>,
         category: GeometryCategory,
         view: Entity,
         shadow: bool,
+        reads_draw_indices: bool,
     ) -> u32 {
         let Some(index_buffer) = &self.index_buffer else {
             return 0;
@@ -33,6 +36,7 @@ impl ShaderpackGeometry {
             index_buffer,
             &self.constants,
             origins,
+            indirect_matches_direct(self.backend, reads_draw_indices),
         )
     }
 

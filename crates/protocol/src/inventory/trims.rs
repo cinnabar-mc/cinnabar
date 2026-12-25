@@ -13,13 +13,13 @@ pub struct TrimRegistry {
 
 impl TrimRegistry {
     /// Resolves the pattern template and material from the server's current registry.
-    pub fn resolve(&self, template: &str, addition: &str) -> Option<crate::ItemTrim> {
+    pub fn resolve(&self, template: &str, addition: &str) -> Option<render_api::ItemTrim> {
         let lookup = |entries: &[TrimMapping], item: &str| {
             let mut matches = entries.iter().filter(|(name, _)| name.as_ref() == item);
             let (_, value) = matches.next()?;
             (matches.all(|(_, next)| next == value) && !value.is_empty()).then(|| Arc::clone(value))
         };
-        Some(crate::ItemTrim {
+        Some(render_api::ItemTrim {
             pattern: lookup(&self.patterns, template)?,
             material: lookup(&self.materials, addition)?,
         })
@@ -27,7 +27,7 @@ impl TrimRegistry {
 }
 
 /// Retains the version-matched wire registry without imposing a separate entry limit.
-pub(crate) fn normalize(packet: bedrock_protocol_1_26_60::packets::TrimData) -> TrimRegistry {
+pub(crate) fn normalize(packet: bedrock_protocol_1_26_70::packets::TrimData) -> TrimRegistry {
     TrimRegistry {
         patterns: packet
             .trim_pattern_list
@@ -55,7 +55,7 @@ pub(crate) fn normalize(packet: bedrock_protocol_1_26_60::packets::TrimData) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bedrock_protocol_1_26_60::{
+    use bedrock_protocol_1_26_70::{
         packets::TrimData,
         types::{TrimMaterial, TrimPattern},
     };
@@ -80,7 +80,7 @@ mod tests {
         };
         assert_eq!(
             registry.resolve("custom:template", "custom:material"),
-            Some(crate::ItemTrim {
+            Some(render_api::ItemTrim {
                 pattern: "sentry".into(),
                 material: "gold".into()
             })

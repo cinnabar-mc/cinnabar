@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use assets::{
     BlockFace, ItemVisualRoute, MATERIAL_FLAG_FOLIAGE_TINT, MATERIAL_FLAG_GRASS_TINT,
-    MATERIAL_FLAG_TINT_MASK, MATERIAL_FLAG_WATER_TINT, NetworkIdMode, RuntimeAssets, VisualKind,
+    MATERIAL_FLAG_NORMAL_DIMMING, MATERIAL_FLAG_TINT_MASK, MATERIAL_FLAG_WATER_TINT, NetworkIdMode,
+    RuntimeAssets, VisualKind,
 };
 use bevy::{
     ecs::system::SystemParam,
@@ -12,28 +13,19 @@ use bevy::{
 };
 use chunk_pipeline::WorldStream;
 use client_world::{BlockEntityKind, RopeKind};
-use render_model::{DroppedItemBlock, DroppedItemCube, DroppedItemSprite};
+use render_model::{
+    DroppedItemBlock, DroppedItemCube, DroppedItemSprite, dropped_item::material_tile,
+};
 use {
     render_model::{
         ActorCullView, DroppedItemInstance, DroppedItemModel, DroppedItemShape, DynamicLightRun,
         ItemMeshVertex, MAX_ITEM_SPRITE_SIDE, TerrainItemInstance, TerrainItemTransition,
         dropped_item_transform, pack_overlay_rgba8, rope_color, rope_ribbon,
     },
-    render_scene::{ChunkTextureAssets, DroppedItemScene},
+    render_scene::{ChunkTextureAssets, DroppedItemRepublish, DroppedItemScene},
 };
 
 use client_ui::ui_runtime::presentation::UiPresentationRuntime;
-
-/// Sampled frame inputs shared by dropped-item and rope publication.
-#[derive(Default)]
-pub(crate) struct DroppedItemFrame<'a> {
-    pub(crate) partial_tick: f32,
-    pub(crate) fishing_line_anchors:
-        &'a [crate::actor_publication::fishing_line::FishingLineAnchor],
-    /// Blocks actors carry this frame, drawn with the world's block models.
-    pub(crate) carried_blocks: &'a [crate::actor_publication::carried_blocks::CarriedBlock],
-    pub(crate) prepared_blocks: Option<&'a Arc<crate::presentation::equipment::PreparedBlockItems>>,
-}
 
 mod dials;
 mod lighting;
@@ -42,7 +34,10 @@ mod source_cost;
 use crate::actor_publication::carried_blocks::CarriedBlockId;
 use crate::session_artwork::ItemArtwork;
 mod special;
+mod trims;
 use preparation::DropPreparation;
+pub(crate) use preparation::DroppedItemFrame;
+use trims::{placed_trim_model, trimmed_model};
 
 // Provisional world sizes and colours; each needs independent measurement.
 const TNT_FLASH_OVERLAY: [f32; 4] = [1.0, 1.0, 1.0, 0.8];
@@ -60,6 +55,19 @@ pub(super) const DAYLIGHT: f32 = 1.0;
 
 mod cache;
 use cache::{ModelCache, ModelKey};
+mod publication;
+use publication::{IdlePublication, cached_device_budget};
+
+/// The 3d cameras whose jitter and subviews decide whether publication culls.
+type PublicationCameras<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Camera,
+        Option<&'static bevy::render::camera::TemporalJitter>,
+    ),
+    With<Camera3d>,
+>;
 
 #[derive(SystemParam)]
 pub(super) struct DroppedItemPublisher<'w, 's> {
@@ -67,18 +75,11 @@ pub(super) struct DroppedItemPublisher<'w, 's> {
     textures: Option<Res<'w, ChunkTextureAssets>>,
     block_entities: Option<Res<'w, render_scene::BlockEntitySceneResource>>,
     placements: Option<Res<'w, render_scene::StaticItemPlacementsResource>>,
+    culled: preparation::HolderCulling<'w, 's>,
     cache: Local<'s, ModelCache>,
     scratch: Local<'s, PublishScratch>,
     device: Option<Res<'w, bevy::render::renderer::RenderDevice>>,
-    cameras: Query<
-        'w,
-        's,
-        (
-            &'static Camera,
-            Option<&'static bevy::render::camera::TemporalJitter>,
-        ),
-        With<Camera3d>,
-    >,
+    cameras: PublicationCameras<'w, 's>,
 }
 
 /// Frame-local buffers kept between publications; every field is cleared before it is filled,
@@ -98,6 +99,12 @@ pub(crate) struct PublishScratch {
     dropped: Vec<client_world::DroppedItemView>,
     candidates: Vec<client_world::BlockEntityCandidate>,
     ropes: Vec<client_world::RopeView>,
+    idle: IdlePublication,
+    /// The unspent budget for the render device it was read from, whose limits never change.
+    device_budget: Option<(
+        bevy::render::renderer::RenderDevice,
+        render_model::dropped_item::ItemModelBudget,
+    )>,
 }
 
 fn tint_rgba(flags: u32) -> u32 {
@@ -190,8 +197,10 @@ fn block_cube(assets: &RuntimeAssets, mode: NetworkIdMode, id: u32) -> Option<Dr
             return None;
         }
         let start = material.texture.layer() as usize * bytes;
-        faces.push(Arc::from(mip.rgba8.get(start..start + bytes)?));
-        tints[index] = tint_rgba(material.flags);
+        let texels = mip.rgba8.get(start..start + bytes)?;
+        let (pixels, tint) = material_tile(texels, tint_rgba(material.flags), material.flags);
+        faces.push(pixels);
+        tints[index] = tint;
     }
     Some(DroppedItemCube {
         tile: tile_size?,
@@ -249,19 +258,29 @@ fn template_model(
                     return None;
                 }
                 let first = material.texture.layer() as usize * bytes;
+                let texels = mip.rgba8.get(first..first + bytes)?;
+                let tint = tint_rgba(material.flags);
+                let (rgba8, tint) = material_tile(texels, tint, material.flags);
                 let index = materials.len() as u32;
                 materials.push((
                     DroppedItemSprite {
                         width: size,
                         height: size,
-                        rgba8: Arc::from(mip.rgba8.get(first..first + bytes)?),
+                        rgba8,
                     },
-                    tint_rgba(material.flags),
+                    tint,
                 ));
                 material_indices.insert(quad.material, index);
                 index
             };
-            let grid = assets.texture_source_grid(assets.material(quad.material).texture);
+            let material = assets.material(quad.material);
+            // A tilted face's code only names the block face nearest it; its corners shade it.
+            let origin = quad.positions[0];
+            let varies = |axis: usize| quad.positions.iter().any(|p| p[axis] != origin[axis]);
+            if material.flags & MATERIAL_FLAG_NORMAL_DIMMING != 0 && (0..3).all(varies) {
+                quad.flags &= !assets::MODEL_QUAD_FLAG_FACE_MASK;
+            }
+            let grid = assets.texture_source_grid(material.texture);
             for uv in &mut quad.uvs {
                 *uv = uv.map(|axis| axis >> grid);
             }
@@ -282,13 +301,13 @@ fn template_model(
 
 impl DroppedItemPublisher<'_, '_> {
     /// Retains draws for multiple cameras, jitter or subviews absent from the publication view.
-    fn culling_view(
-        &self,
+    fn frustum_for(
+        cameras: &PublicationCameras<'_, '_>,
         view: Option<ActorCullView>,
     ) -> Option<render_model::dropped_item::DroppedItemFrustum> {
         preparation::publication_frustum(
             view,
-            self.cameras
+            cameras
                 .single()
                 .is_ok_and(|(camera, jitter)| jitter.is_none() && camera.sub_camera_view.is_none()),
         )
@@ -441,13 +460,17 @@ impl DroppedItemPublisher<'_, '_> {
             }
             ItemArtwork::SessionSprite => {
                 icons.session_item_icon(&placement.identifier, placement.metadata)?;
-                Self::icon_model(
-                    cache,
-                    icons,
-                    &placement.identifier,
-                    placement.metadata,
-                    false,
-                )
+                let icon = icons.item_icon(&placement.identifier, placement.metadata);
+                icon.and_then(|icon| placed_trim_model(cache, icons, placement, icon))
+                    .or_else(|| {
+                        Self::icon_model(
+                            cache,
+                            icons,
+                            &placement.identifier,
+                            placement.metadata,
+                            false,
+                        )
+                    })
             }
             ItemArtwork::StartupCube if placement.allow_block_models => Self::carried_block_model(
                 cache,
@@ -459,8 +482,10 @@ impl DroppedItemPublisher<'_, '_> {
             ItemArtwork::StartupCube => None,
             ItemArtwork::StartupSprite => {
                 let icon = startup_icon?;
-                Self::resolved_icon_model(cache, icons, icon, false, || {
-                    resolved_icon_sprite(icons, icon, false)
+                placed_trim_model(cache, icons, placement, icon).or_else(|| {
+                    Self::resolved_icon_model(cache, icons, icon, false, || {
+                        resolved_icon_sprite(icons, icon, false)
+                    })
                 })
             }
         })
@@ -476,7 +501,8 @@ impl DroppedItemPublisher<'_, '_> {
         preparation: &DropPreparation<'_>,
     ) -> Option<preparation::PreparedDrop> {
         let view = preparation.view;
-        let identifier = view.item.identifier.as_deref()?;
+        let retained = view.item.identifier.as_ref()?;
+        let identifier: &str = retained;
         if identifier == assets::gui_item::SHIELD_IDENTIFIER
             && let Some(artwork) = icons.world_shield_artwork(view.item.shield_pattern.as_ref())
             && let Some((key, model)) = cache.shield_model(artwork)
@@ -509,6 +535,18 @@ impl DroppedItemPublisher<'_, '_> {
                     ItemArtwork::SessionSprite => icons.session_item_icon(icon_identifier, variant),
                     _ => icons.startup_item_icon(icon_identifier, variant),
                 }?;
+                if let Some(artwork) =
+                    icons.world_trim_artwork(retained, icon, view.item.trim.as_ref(), true)
+                {
+                    let key = ModelKey::Trim(artwork.clone());
+                    if let Some(prepared) =
+                        preparation.model(cache, &key, DroppedItemShape::Sprite, |cache| {
+                            trimmed_model(cache, icons, artwork)
+                        })
+                    {
+                        return Some(prepared);
+                    }
+                }
                 preparation.model(
                     cache,
                     &ModelKey::icon(icon, true),
@@ -578,13 +616,15 @@ impl DroppedItemPublisher<'_, '_> {
     ) {
         let DroppedItemFrame {
             partial_tick,
+            entity_distance,
             fishing_line_anchors,
             carried_blocks,
             prepared_blocks,
         } = frame;
         let (camera, cull_view) = camera;
-        let frustum = self.culling_view(cull_view);
-        let (Some(scene), Some(icons)) = (self.scene.as_mut(), icons) else {
+        let (Some(mut scene), Some(icons)) =
+            (self.scene.as_mut().map(DroppedItemRepublish::new), icons)
+        else {
             return;
         };
         let Some(stream) = stream else {
@@ -602,6 +642,8 @@ impl DroppedItemPublisher<'_, '_> {
             dropped,
             candidates,
             ropes,
+            idle,
+            device_budget,
         } = &mut *self.scratch;
         cache.sync(
             stream.authority().actor_session_id(),
@@ -618,33 +660,29 @@ impl DroppedItemPublisher<'_, '_> {
             .as_ref()
             .and_then(|scene| scene.0.held_models());
         stream.authority().dropped_items_into(partial_tick, dropped);
-        let mod_presentation = icons.mod_ui().mod_presentation();
-        if !mod_presentation.item_scales.is_empty() {
-            for view in dropped.iter_mut() {
-                if let Some(scale) = view
-                    .item
-                    .identifier
-                    .as_deref()
-                    .and_then(|identifier| mod_presentation.item_scale(identifier))
-                {
-                    view.render_scale *= scale;
-                }
-            }
-        }
+        preparation::apply_item_scales(dropped, icons.mod_ui().mod_presentation());
         let mut dial_models = dials::DialModels::default();
-        let budget = self.device.as_ref().map_or_else(
-            render_model::dropped_item::ItemModelBudget::default,
-            |device| {
-                let limits = device.limits();
-                render_model::dropped_item::ItemModelBudget::new(
-                    assets::texture::policy::TexturePolicy::for_device(
-                        limits.max_texture_dimension_2d,
-                    ),
-                    limits.max_texture_array_layers as usize,
-                    limits.max_buffer_size,
-                )
-            },
-        );
+        let budget = match self.device.as_ref() {
+            Some(device) => cached_device_budget(
+                device_budget,
+                device,
+                |cached, device| cached.wgpu_device() == device.wgpu_device(),
+                || {
+                    let limits = device.limits();
+                    render_model::dropped_item::ItemModelBudget::new(
+                        assets::texture::policy::TexturePolicy::for_device(
+                            limits.max_texture_dimension_2d,
+                        ),
+                        limits.max_texture_array_layers as usize,
+                        limits.max_buffer_size,
+                    )
+                },
+            ),
+            None => {
+                *device_budget = None;
+                render_model::dropped_item::ItemModelBudget::default()
+            }
+        };
         cache.budget = budget;
         placement_icons.clear();
         if let Some(placements) = self.placements.as_ref() {
@@ -664,7 +702,21 @@ impl DroppedItemPublisher<'_, '_> {
         stream
             .authority()
             .block_entity_candidates_into(partial_tick, candidates);
+        if camera.is_some() {
+            stream.authority().ropes_into(partial_tick, ropes);
+        }
+        let empty = dropped.is_empty() && candidates.is_empty() && carried_blocks.is_empty();
+        let empty = empty && ropes.is_empty() && placement_icons.is_empty();
+        let held = idle.holds((cache.revision, budget, glint.0.as_ref()), empty, &scene);
+        #[cfg(not(any(test, debug_assertions)))]
+        if held.is_some() {
+            return;
+        }
+        // Built only for a frame that publishes: an idle frame needs no culling view.
+        let frustum = Self::frustum_for(&self.cameras, cull_view);
+        let start_revision = cache.revision;
         preparation::retain_lifetimes(cache, dropped);
+        preparation::retain_near(dropped, cull_view, entity_distance);
         cache.prepare(|cache| {
             instances.clear();
             terrain_instances.clear();
@@ -695,34 +747,25 @@ impl DroppedItemPublisher<'_, '_> {
 
             // Static items share carried models and icon fallbacks with dropped items.
             if let Some(placements) = self.placements.as_ref() {
-                for (placement, &icon) in placements.0.0.iter().zip(placement_icons.iter()) {
+                let placed = placements.0.0.iter().zip(placement_icons.iter());
+                for (index, (placement, &icon)) in placed.enumerate() {
                     let model = Self::placement_model(cache, icons, assets, placement, icon);
                     let Some(model) = model else {
                         continue;
                     };
-                    if cache.is_planning() {
+                    if cache.is_planning()
+                        || (self.culled.hides(index, cull_view) && cache.stays_in_holder(model))
+                    {
                         continue;
                     }
-                    let rows = match &cache.models[model as usize] {
-                        DroppedItemModel::Block(_)
-                            if placement.identifier.as_ref()
-                                == assets::gui_item::SHIELD_IDENTIFIER =>
-                        {
-                            render_model::equipment::shield::framed_transform(
-                                placement.world_from_item,
-                            )
-                        }
-                        DroppedItemModel::Block(_) | DroppedItemModel::Cube(_) => placement
-                            .world_from_block
-                            .unwrap_or(placement.world_from_item),
-                        _ => placement.world_from_item,
-                    };
+                    let rows = special::held_rows(&cache.models[model as usize], placement);
                     let (block_level, sky_level) = placement.light.unwrap_or_else(|| {
                         stream.light_level_at([rows[0][3], rows[1][3], rows[2][3]])
                     });
                     instances.push(DroppedItemInstance {
                         model,
                         world_from_item: rows,
+                        position_remainder: [0.0; 3],
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: 0,
@@ -772,6 +815,7 @@ impl DroppedItemPublisher<'_, '_> {
                             0.0,
                             base_scale * view.scale,
                         ),
+                        position_remainder: view.center_remainder,
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: if view.flash {
@@ -817,6 +861,7 @@ impl DroppedItemPublisher<'_, '_> {
                     instances.push(DroppedItemInstance {
                         model,
                         world_from_item: carried.world_from_block,
+                        position_remainder: carried.position_remainder,
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: 0,
@@ -829,7 +874,6 @@ impl DroppedItemPublisher<'_, '_> {
         lines.clear();
         line_lights.clear();
         if let Some((camera, _)) = camera {
-            stream.authority().ropes_into(partial_tick, ropes);
             for rope in ropes.iter() {
                 let from = (rope.kind == RopeKind::FishingLine)
                     .then_some(rope.owner_runtime_id)
@@ -885,10 +929,18 @@ impl DroppedItemPublisher<'_, '_> {
         );
         scene.set_glint(glint.0, glint.1.scroll());
         scene.publish_terrain_instances(stream.authority().actor_session_id(), terrain_instances);
+        idle.record((start_revision, cache.revision), empty, &scene, held);
         dropped.clear();
         candidates.clear();
         ropes.clear();
     }
+}
+
+/// The longest side of an extruded item sprite on this device.
+fn item_sprite_side() -> u32 {
+    assets::texture::policy::device_policy()
+        .max_side()
+        .min(MAX_ITEM_SPRITE_SIDE)
 }
 
 /// Builds icon pixels lazily; unavailable sprites are retried on the next frame.
@@ -907,12 +959,7 @@ fn resolved_icon_sprite(
     icon: ui::IconRef,
     native_drop: bool,
 ) -> Option<DroppedItemModel> {
-    let pixels = icons.resolved_item_sprite(
-        icon,
-        assets::texture::policy::device_policy()
-            .max_side()
-            .min(MAX_ITEM_SPRITE_SIDE),
-    )?;
+    let pixels = icons.resolved_item_sprite(icon, item_sprite_side())?;
     let sprite = DroppedItemSprite {
         width: pixels.width,
         height: pixels.height,
@@ -944,7 +991,6 @@ fn dropped_icon_key<'a>(
             )
         })
 }
-
 #[cfg(test)]
 #[path = "dropped_items/tests.rs"]
 mod palette_tests;

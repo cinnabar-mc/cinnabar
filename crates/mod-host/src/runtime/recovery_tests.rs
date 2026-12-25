@@ -261,7 +261,10 @@ fn fuel_recovery_cancels_old_taps_and_keeps_trusted_drawing_observations() {
 
 #[test]
 fn fuel_recovery_keeps_presentation_and_discards_failed_parameter_writes() {
-    use cinnabar::extension::{presentation::Host as _, render::Rgba};
+    use cinnabar::extension::{
+        presentation::{ActorSelector, ActorTint, Host as _, TintState},
+        render::Rgba,
+    };
     let (engine, _ticker) = crate::execution::engine().unwrap();
     let mut instance = fuel_guest(
         &engine,
@@ -273,15 +276,17 @@ fn fuel_recovery_keeps_presentation_and_discards_failed_parameter_writes() {
     instance
         .store
         .data_mut()
-        .set_hurt_overlay(
-            Some(Rgba {
+        .set_actor_tints(vec![ActorTint {
+            actors: ActorSelector::All,
+            state: TintState::Hurt,
+            body: Some(Rgba {
                 r: 1.,
                 g: 0.,
                 b: 0.,
                 a: 1.,
             }),
-            None,
-        )
+            armor: None,
+        }])
         .unwrap()
         .unwrap();
     commit(&mut instance.store);
@@ -289,7 +294,7 @@ fn fuel_recovery_keeps_presentation_and_discards_failed_parameter_writes() {
     let published = published.clone();
     instance
         .run(FRAME_FUEL, commit, |_, store| {
-            store.data_mut().set_hurt_overlay(None, None)?.unwrap();
+            store.data_mut().set_actor_tints(Vec::new())?.unwrap();
             Err(wasmtime::Trap::OutOfFuel.into())
         })
         .unwrap_err();
@@ -302,6 +307,33 @@ fn fuel_recovery_keeps_presentation_and_discards_failed_parameter_writes() {
         instance.store.data().presentation.output(),
         (&published, revision)
     );
+}
+
+/// `init` reads no invisible effects before the first frame, in a replacement guest too, and the
+/// recovered guest's frames read the list its host supplied.
+#[test]
+fn fuel_recovery_hides_the_invisible_effects_only_from_init() {
+    use cinnabar::extension::facts::Host as _;
+    let source = include_str!("../tests/invisible_effects.wat")
+        .replace("$FACTS", &crate::tests::interface("facts"));
+    let (engine, _ticker) = crate::execution::engine().unwrap();
+    let mut instance = Instance::new(
+        &engine,
+        source.as_bytes(),
+        ModGrants {
+            player_state: true,
+            ..Default::default()
+        },
+        String::new(),
+        Declared::default(),
+        None,
+    )
+    .unwrap();
+    instance.set_invisible_effects(&[16]);
+    instance.frame(CallbackOutcome::Executed).unwrap_err();
+    assert!(instance.recover_frame_fuel().unwrap());
+    let state = instance.store.data_mut();
+    assert_eq!(state.read_invisible_effects().unwrap().unwrap(), [16]);
 }
 
 #[test]

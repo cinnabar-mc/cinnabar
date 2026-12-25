@@ -12,9 +12,13 @@ pub struct ActorCoverageRequests {
 }
 
 /// Publishes incarnation keys and the admitted body/equipment cost without model or pose data.
+/// The first-person hand's layers belong to no actor a mod could name.
 pub fn mask_targets(frame: &crate::ActorRenderFrame) -> Vec<(mod_api::drawing::MaskEntity, u64)> {
     let mut targets = std::collections::BTreeMap::<_, u64>::new();
     for (entry, instance) in frame.rig.manifest.iter().zip(frame.rig.instances.iter()) {
+        if entry.identity.runtime_id == render_model::hand::HAND_LAYER_RUNTIME_ID {
+            continue;
+        }
         let key = mod_api::drawing::MaskEntity {
             connection: entry.identity.session_id,
             dimension: entry.identity.dimension,
@@ -47,6 +51,7 @@ pub struct ModRenderScene {
     pub vertices: Arc<[ModVertex]>,
     pub bundle_vertices: Vec<(mod_render::GpuLedger, Arc<[ModVertex]>)>,
     primitives: Arc<mod_render::Primitives>,
+    pub debug_vertices: Arc<[ModVertex]>,
     pub block_vertices: Arc<[ModVertex]>,
     drawn_blocks: Arc<[mod_api::native_render::BlockHighlight]>,
 }
@@ -79,10 +84,12 @@ impl ModRenderScene {
     }
 
     /// Publishes changed personal content without comparing it to the merged server layer.
-    pub fn apply_if_changed(&mut self, output: &RenderOutput) {
-        if self.personal != *output {
+    pub fn apply_if_changed(&mut self, output: &RenderOutput) -> bool {
+        let changed = self.personal != *output;
+        if changed {
             self.apply(output, self.personal_generation.wrapping_add(1));
         }
+        changed
     }
 
     /// Publishes session-owned client-part drawing beside personal mod output.
@@ -140,6 +147,14 @@ impl ModRenderScene {
         self.masks = Arc::clone(&output.masks);
     }
 
+    /// Publishes Java F3 debug line vertices (hitboxes, chunk borders).
+    pub fn set_debug_vertices(&mut self, debug_vertices: Arc<[ModVertex]>) {
+        if Arc::ptr_eq(&self.debug_vertices, &debug_vertices) {
+            return;
+        }
+        self.debug_vertices = debug_vertices;
+    }
+
     /// Adopts a packet mod's validated block highlights, drawn through world geometry.
     pub fn set_drawn_block_highlights(
         &mut self,
@@ -179,6 +194,7 @@ impl ModRenderScene {
 
     pub fn vertex_count(&self) -> usize {
         self.vertices.len()
+            + self.debug_vertices.len()
             + self.block_vertices.len()
             + self
                 .bundle_vertices

@@ -41,7 +41,6 @@ fn snapshot() -> GameplaySnapshot {
         pitch: 0.0,
         attack_held: false,
         frame_seconds: 0.016,
-        players: Vec::new(),
     }
 }
 
@@ -156,6 +155,7 @@ fn view_tilt_is_current_frame_only_and_revoked_with_the_guest() {
     assert_eq!(reloaded.camera_view_tilt(), None);
 }
 
+/// Each hand field takes the earliest mod's value, whichever mod owns the camera.
 #[test]
 fn hand_fields_compose_independently_of_whole_camera_ownership() {
     use mod_api::native_camera::HandMotion;

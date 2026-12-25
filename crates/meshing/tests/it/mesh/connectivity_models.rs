@@ -690,7 +690,7 @@ fn surface_rules_crop_pack_faces_without_changing_block_identity_or_materials() 
         assert_eq!((pair[1].words()[1] >> 5) & 15, 8);
         assert!(
             pair.iter()
-                .all(|draw| draw.valid_surface_tile() && draw.words()[1] >> 9 == 16)
+                .all(|draw| draw.valid_surface_patch() && draw.words()[1] >> 9 == 16)
         );
     }
 }
@@ -722,14 +722,20 @@ fn surface_conditions_follow_diagonal_neighbours_across_chunk_boundaries() {
         }],
     };
     assert_eq!(
-        rule.coverage(&neighbourhood, [15, 15, 8], Face::PositiveZ, fixture.air)
-            .tiles,
+        rule.coverage(
+            &mut meshing::surface::Neighbours::new(&rule, &neighbourhood, [15, 15, 8], fixture.air),
+            Face::PositiveZ
+        )
+        .tiles,
         0x1ff
     );
     assert!(neighbourhood.insert([1, 1, 0], &remote));
     assert_eq!(
-        rule.coverage(&neighbourhood, [15, 15, 8], Face::PositiveZ, fixture.air)
-            .tiles,
+        rule.coverage(
+            &mut meshing::surface::Neighbours::new(&rule, &neighbourhood, [15, 15, 8], fixture.air),
+            Face::PositiveZ
+        )
+        .tiles,
         0
     );
 }
@@ -752,21 +758,30 @@ fn surface_conditions_distinguish_loaded_empty_sections_from_missing_sections() 
         }],
     };
     assert_eq!(
-        rule.coverage(&neighbourhood, [15, 8, 8], Face::PositiveZ, 42)
-            .tiles,
+        rule.coverage(
+            &mut meshing::surface::Neighbours::new(&rule, &neighbourhood, [15, 8, 8], 42),
+            Face::PositiveZ
+        )
+        .tiles,
         0x1ff
     );
     assert!(neighbourhood.insert([1, 0, 0], &empty));
     assert_eq!(
-        rule.coverage(&neighbourhood, [15, 8, 8], Face::PositiveZ, 42)
-            .tiles,
+        rule.coverage(
+            &mut meshing::surface::Neighbours::new(&rule, &neighbourhood, [15, 8, 8], 42),
+            Face::PositiveZ
+        )
+        .tiles,
         1
     );
     // Implicit and explicitly stored air use the same session identity.
     rule.states = vec![42];
     assert_eq!(
-        rule.coverage(&neighbourhood, [15, 8, 8], Face::PositiveZ, 42)
-            .tiles,
+        rule.coverage(
+            &mut meshing::surface::Neighbours::new(&rule, &neighbourhood, [15, 8, 8], 42),
+            Face::PositiveZ
+        )
+        .tiles,
         0
     );
 }
@@ -842,6 +857,6 @@ fn surface_rules_preserve_opaque_model_faces_and_only_reserve_matching_draws() {
     ) - bounds.for_sub_chunk(&glass, &fixture.assets, NetworkIdMode::Sequential);
     assert_eq!(
         extra,
-        4096 * 2 * 6 * 7 * std::mem::size_of::<meshing::PackedModelDrawRef>() as u64
+        4096 * 2 * 6 * 4 * std::mem::size_of::<meshing::PackedModelDrawRef>() as u64
     );
 }

@@ -14,6 +14,8 @@ pub const SOLID: u32 = LIQUID_STATES + 1;
 pub const GLASS: u32 = SOLID + 1;
 pub const INVALID_LEVEL: u32 = GLASS + 1;
 pub const UNSUPPORTED: u32 = INVALID_LEVEL + 1;
+/// Hides liquid only behind its -X, -Y and -Z faces.
+pub const HALF_OPAQUE: u32 = UNSUPPORTED + 1;
 pub const SCENES: [&str; 6] = [
     "ocean",
     "surface",
@@ -85,7 +87,11 @@ pub fn runtime_assets() -> RuntimeAssets {
         ..visual
     });
     visuals.push(visual);
-    assert_eq!(visuals.len(), UNSUPPORTED as usize);
+    visuals.push(BlockVisual {
+        faces: [opaque, cutout, opaque, cutout, opaque, cutout],
+        ..visuals[SOLID as usize - 1]
+    });
+    assert_eq!(visuals.len(), HALF_OPAQUE as usize);
     base.with_block_overlay(
         1,
         &BlockOverlay {

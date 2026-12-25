@@ -2,6 +2,8 @@
 use {super::*, simulation_clock::TICK_DURATION as ACTOR_TICK_DURATION};
 
 #[cfg(test)]
+mod chain_tests;
+#[cfg(test)]
 mod state_time_tests;
 
 mod scratch;
@@ -77,6 +79,7 @@ pub(super) struct ControllerWalk<'e, 'v, 'b, 'w, 'c> {
     pub(super) variables: &'v mut MolangVariables,
     pub(super) controllers: &'v mut Controllers<'c>,
     pub(super) clip_clocks: &'v super::clock::ClipClocks,
+    pub(super) skin: &'v skin::SkinClips,
     pub(super) clips: &'v mut Vec<WeightedClip>,
     pub(super) budget: &'b mut EvalBudget<'w>,
     pub(super) journal: &'v mut ControllerJournal,
@@ -168,6 +171,7 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
             .iter()
             .enumerate()
         {
+            let target = self.skin.target(animation);
             self.budget.charge_work()?;
             let weight = blend_weight(
                 &evaluator,
@@ -177,12 +181,7 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                 self.budget,
             )?;
             if weight == 0.0 {
-                if self.replay
-                    && matches!(
-                        animation.target,
-                        EntityControllerAnimationTarget::Controller(_)
-                    )
-                {
+                if self.replay && matches!(target, EntityControllerAnimationTarget::Controller(_)) {
                     self.path[depth] = first + index;
                     self.journal.replay_inactive(
                         self.reference,
@@ -193,13 +192,14 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                 }
                 continue;
             }
-            match animation.target {
+            match target {
                 EntityControllerAnimationTarget::Clip(clip) => self.clips.push(WeightedClip {
                     clip: clip as usize,
                     weight,
                     started_tick,
                     clock: super::clock::Basis::Controller,
                     time: 0.0,
+                    loop_ends: 0.0,
                     blend,
                 }),
                 EntityControllerAnimationTarget::Controller(nested) => {
@@ -240,7 +240,7 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
         let mut all = true;
         let mut any = false;
         for animation in state_animations(self.evaluator.assets, state)? {
-            let EntityControllerAnimationTarget::Clip(index) = animation.target else {
+            let EntityControllerAnimationTarget::Clip(index) = self.skin.target(animation) else {
                 continue;
             };
             let clip = self
@@ -306,6 +306,9 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
         Ok(state)
     }
 
+    /// Follows a controller's transitions. Vanilla takes at most one per frame, which a tick
+    /// approximates by chaining them up to a limit or a state it already left. References to a
+    /// controller share one state and chain here, unlike vanilla, which keeps a state for each.
     fn advance_tick(&mut self, slot: usize) -> Result<usize, EvalError> {
         let assets = self.evaluator.assets;
         let runtime = self.controllers[slot];
@@ -314,6 +317,10 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
             .get(runtime.controller)
             .ok_or(EvalError::Invalid)?;
         let (mut current, mut entered_tick) = (runtime.state, runtime.entered_tick);
+        let mut chain = self.controllers.chain(slot);
+        if chain.ended {
+            return Ok(controller.first_state as usize + current as usize);
+        }
         loop {
             if current >= controller.state_count {
                 return Err(EvalError::Invalid);
@@ -353,9 +360,10 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                     break;
                 }
             }
-            let Some(target) = target.filter(|_| self.budget.take_transition()) else {
+            let Some(target) = target else {
                 self.controllers[slot].state = current;
                 self.controllers[slot].entered_tick = entered_tick;
+                self.controllers.keep(chain);
                 return Ok(state_index);
             };
             if target >= controller.state_count {
@@ -385,6 +393,8 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                 && single_clip(state_index)
                 && single_clip(controller.first_state as usize + target as usize))
             .then_some((current, entered_tick, self.frame_alpha()));
+            chain.follow(current, target);
+            chain.ended |= worn;
             current = target;
             entered_tick = self.evaluator.anim_tick;
             let entered = assets
@@ -398,9 +408,10 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                 };
                 evaluator.run(script as usize, self.variables, 0.0, self.budget)?;
             }
-            if worn {
+            if chain.ended {
                 self.controllers[slot].state = current;
                 self.controllers[slot].entered_tick = entered_tick;
+                self.controllers.keep(chain);
                 return Ok(controller.first_state as usize + current as usize);
             }
         }

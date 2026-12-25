@@ -66,12 +66,13 @@ fn sub_chunk_cells(
     cells
 }
 
-/// Submits nearby cells with world lighting for beds and piston heads, up to the submission limit.
+/// Submits the nearby cells `admit` accepts, with world lighting for beds and piston heads, up to
+/// the submission limit.
 pub(super) fn submit(
     submissions: &mut Vec<BlockEntitySubmission>,
     cells: &[PortalCell],
     eye: Vec3,
-    daylight: f32,
+    mut admit: impl FnMut(&BlockEntityKind, [i32; 3]) -> bool,
     mut sample: impl FnMut([f32; 3]) -> (u8, u8),
 ) {
     for (block, kind) in cells {
@@ -79,13 +80,15 @@ pub(super) fn submit(
             return;
         }
         let center = Vec3::from_array(block.map(|value| value as f32 + 0.5));
-        if center.distance_squared(eye) <= super::SCAN_RADIUS_BLOCKS * super::SCAN_RADIUS_BLOCKS {
+        if center.distance_squared(eye) <= super::SCAN_RADIUS_BLOCKS * super::SCAN_RADIUS_BLOCKS
+            && admit(kind, *block)
+        {
             let light = match kind {
                 BlockEntityKind::Bed(model) => super::bed::light(*model, *block, &mut sample),
                 _ => {
                     super::piston_arms::light_sample(kind, *block).map_or(1.0.into(), |position| {
                         let (block, sky) = sample(position);
-                        super::model_light(kind, block, sky, daylight)
+                        super::model_light(kind, block, sky)
                     })
                 }
             };

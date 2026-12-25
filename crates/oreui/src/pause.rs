@@ -4,7 +4,7 @@ use super::{
     theme::{CAPTION, HEADER5, TEXT, TEXT_DIMMER},
     widgets::{self, Variant},
 };
-use launcher::menu::{MenuAction, MenuScreen, MenuView};
+use launcher::menu::{MenuAction, MenuScreen, MenuView, settings_options::SettingId};
 use ui_engine::engine::screen::PaintError;
 use ui_engine::engine::screen::Translate;
 
@@ -21,14 +21,18 @@ const LOGO_BOTTOM_GAP: f32 = 2.0;
 const HEADING_HEIGHT: f32 = HEADER5.line + 0.8;
 const CAPTION_HEIGHT: f32 = CAPTION.line + 1.6;
 
-/// The compact card includes the wardrobe among its actions.
-fn action_count(compact: bool) -> f32 {
-    if compact { 4.0 } else { 3.0 }
+/// The compact card includes the wardrobe, and recording adds its save button.
+fn action_count(compact: bool, recording: bool) -> f32 {
+    3.0 + f32::from(u8::from(compact)) + f32::from(u8::from(recording))
+}
+
+fn recording(view: &MenuView) -> bool {
+    view.settings_options.value(SettingId::RecordReplays) != 0
 }
 
 /// The space needed for the heading, full-height actions and optional title art, in rem.
-fn minimum_height(compact: bool, title: bool) -> f32 {
-    let count = action_count(compact);
+fn minimum_height(compact: bool, title: bool, recording: bool) -> f32 {
+    let count = action_count(compact, recording);
     let padding = if compact {
         COMPACT_PADDING
     } else {
@@ -57,7 +61,7 @@ pub(super) fn draw(
     let margin = canvas.r(2.4).min(size[0] * 0.04).min(size[1] * 0.025);
     let width = canvas.r(78.0).min(size[0] - margin * 2.0);
     let compact = width < canvas.r(58.0) || size[1] < canvas.r(44.0);
-    let minimum = minimum_height(compact, canvas.title_artwork.is_some());
+    let minimum = minimum_height(compact, canvas.title_artwork.is_some(), recording(view));
     let scale = ((size[1] - margin * 2.0) / canvas.r(minimum)).min(1.0);
     canvas.with_scale(scale, |canvas| {
         draw_layout(canvas, view, size, translate, margin, compact, minimum)
@@ -119,7 +123,7 @@ fn draw_layout(
         )?;
         y += box_height + canvas.r(LOGO_BOTTOM_GAP);
     }
-    let count = action_count(compact);
+    let count = action_count(compact, recording(view));
     let heading_height = canvas.r(HEADING_HEIGHT);
     let caption_height = canvas.r(CAPTION_HEIGHT);
     if !compact {
@@ -154,6 +158,17 @@ fn draw_layout(
             variant,
             label,
             Some(action),
+        )?;
+        y += button_height + gap;
+    }
+    if recording(view) {
+        widgets::button(
+            canvas,
+            view,
+            [x, y, right, y + button_height],
+            Variant::Secondary,
+            "Save last 30 seconds",
+            Some(MenuAction::Replays(launcher::replays::Action::SaveRecent)),
         )?;
         y += button_height + gap;
     }

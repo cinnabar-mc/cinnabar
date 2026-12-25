@@ -2,7 +2,7 @@
 
 use crate::{
     AdmissionError, LibraryError, MAX_ARCHIVE_BYTES, MAX_DECLARED_BYTES_PER_PACK,
-    MAX_ENTRIES_PER_PACK, MAX_FILE_BYTES,
+    MAX_ENTRIES_PER_PACK,
 };
 use std::{
     fs,
@@ -53,9 +53,6 @@ fn append(
             append(root, &path, depth + 1, writer, entries, total)?;
             continue;
         }
-        if metadata.len() > MAX_FILE_BYTES {
-            return Err(AdmissionError::FileTooLarge.into());
-        }
         let relative = path
             .strip_prefix(root)
             .map_err(|_| AdmissionError::InvalidFileData)?;
@@ -66,14 +63,18 @@ fn append(
         if crate::parser::canonical_path(name.as_bytes()).is_none() {
             return Err(AdmissionError::InvalidFileData.into());
         }
+        let limit = crate::parser::import_file_limit(&name);
+        if metadata.len() > limit {
+            return Err(AdmissionError::FileTooLarge.into());
+        }
         writer
             .start_file(
                 name,
                 SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
             )
             .map_err(|_| AdmissionError::MalformedZip)?;
-        let bytes = io::copy(&mut fs::File::open(path)?.take(MAX_FILE_BYTES + 1), writer)?;
-        if bytes > MAX_FILE_BYTES {
+        let bytes = io::copy(&mut fs::File::open(path)?.take(limit + 1), writer)?;
+        if bytes > limit {
             return Err(AdmissionError::FileTooLarge.into());
         }
         *total = total

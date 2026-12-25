@@ -1,5 +1,7 @@
 use super::*;
-use crate::dropped_items::preparation::{DropPreparation, publication_frustum, retain_lifetimes};
+use crate::dropped_items::preparation::{
+    DropPreparation, apply_item_scales, publication_frustum, retain_lifetimes,
+};
 use client_world::{CanonicalItemStack, DroppedItemView, MAX_DROPPED_ITEM_COPIES};
 use glam::{Mat4, Vec3};
 use render_model::{
@@ -22,6 +24,7 @@ fn item(position: [f32; 3]) -> DroppedItemView {
         runtime_id: 7,
         spawn_revision: 1,
         position,
+        position_remainder: [0.0; 3],
         age_ticks: 0.0,
         bob_phase: 0.0,
         bob_multiplier: 1.0,
@@ -166,6 +169,39 @@ fn draw(
         (7, 15)
     });
     true
+}
+
+/// A model past the reach its holder's cull box assumed is drawn even when the holder is culled.
+#[test]
+fn culled_placements_still_draw_models_that_outreach_their_holder() {
+    let slab = DroppedItemModel::Sprite(DroppedItemSprite {
+        width: 1,
+        height: 1,
+        rgba8: Arc::from([255; 4]),
+    });
+    // A block corner at `extent` lies at `extent / 256 - 0.5` model units.
+    for (model, hidden) in [
+        (cube(), true),
+        (slab, true),
+        (block(128), true),
+        (block(192), false),
+        (block(4096), false),
+    ] {
+        let mut cache = ModelCache::default();
+        let key = ModelKey::Block {
+            hashed: false,
+            id: 1,
+        };
+        frame(&mut cache, std::slice::from_ref(&key));
+        let slot = cache
+            .model(
+                key,
+                || render_model::dropped_item::ItemModelCost::from_model(&model),
+                || Some(model.clone()),
+            )
+            .unwrap();
+        assert_eq!(cache.stays_in_holder(slot), hidden, "{model:?}");
+    }
 }
 
 #[test]
@@ -661,7 +697,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_none()
     );
     let first = world.spawn(Camera3d::default()).id();
@@ -669,7 +705,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_some()
     );
     let other = world.spawn(Camera3d::default()).id();
@@ -677,7 +713,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_none()
     );
     world.despawn(other);
@@ -685,7 +721,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_some()
     );
     world
@@ -695,7 +731,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_none()
     );
     world
@@ -710,7 +746,7 @@ fn publisher_disables_frustum_rejection_for_missing_or_additional_3d_cameras() {
         state
             .get_mut(&mut world)
             .unwrap()
-            .culling_view(view)
+            .test_culling_view(view)
             .is_none()
     );
 }
@@ -740,4 +776,100 @@ fn a_hidden_admitted_route_does_not_fall_through_to_an_icon() {
         .unwrap()
         .append(&view, &mut output, |_| panic!("hidden lighting"));
     assert!(output.is_empty());
+}
+
+impl DroppedItemPublisher<'_, '_> {
+    /// The publication frustum this publisher's cameras admit for `view`.
+    fn test_culling_view(
+        &self,
+        view: Option<ActorCullView>,
+    ) -> Option<render_model::dropped_item::DroppedItemFrustum> {
+        Self::frustum_for(&self.cameras, view)
+    }
+}
+
+/// Copies of a stack circle it as it turns, a movement finer than 32-bit positions hold far from
+/// the origin. With their remainders they keep the places they have beside it.
+#[test]
+fn a_turning_stack_far_from_the_origin_keeps_its_shape() {
+    let copies = |origin: [f32; 3]| {
+        let key = ModelKey::Block {
+            hashed: false,
+            id: 5,
+        };
+        let mut cache = ModelCache::default();
+        let mut drawn = Vec::new();
+        for frame in 0..48 {
+            let mut view = item(origin);
+            view.position_remainder = [0.001, 0.0, -0.002];
+            view.age_ticks = frame as f32 * 0.25;
+            view.copy_count = 3;
+            view.copy_offsets[1] = [0.11, 0.05, 0.07];
+            view.copy_offsets[2] = [-0.09, 0.1, 0.03];
+            let mut prep = preparation(&view, None);
+            prep.native_origin = [0.0; 3];
+            self::frame(&mut cache, std::slice::from_ref(&key));
+            let mut output = Vec::new();
+            assert!(draw(
+                &mut cache,
+                prep,
+                &key,
+                cube(),
+                &Work::default(),
+                &mut output
+            ));
+            drawn.extend(output.into_iter().map(|copy| {
+                let rounded: [f64; 3] = std::array::from_fn(|axis| {
+                    f64::from(copy.world_from_item[axis][3]) - f64::from(origin[axis])
+                });
+                let exact: [f64; 3] = std::array::from_fn(|axis| {
+                    rounded[axis] + f64::from(copy.position_remainder[axis])
+                });
+                [exact, rounded]
+            }));
+        }
+        drawn
+    };
+    let near = copies([0.0; 3]);
+    let far = copies([150_000.0, 64.0, -150_000.0]);
+    assert_eq!(near.len(), 3 * 48);
+    let mut rounded_error: f64 = 0.0;
+    for ([near, _], [far, rounded]) in near.into_iter().zip(far) {
+        for axis in 0..3 {
+            let error = (near[axis] - far[axis]).abs();
+            // Heights keep their rounding, which stays small.
+            assert!(error < 1.0e-5, "{near:?} {far:?}");
+            rounded_error = rounded_error.max((near[axis] - rounded[axis]).abs());
+        }
+    }
+    assert!(rounded_error > 0.005, "{rounded_error}");
+}
+
+/// A mod's factor multiplies the native size of matching drops only, including one shrinking into
+/// its collector.
+#[test]
+fn mod_scales_resize_only_the_items_they_name() {
+    let mods = |scales: &[(&str, f32)]| ui::mod_presentation::Presentation {
+        item_scales: scales
+            .iter()
+            .map(|&(identifier, scale)| (identifier.into(), scale))
+            .collect(),
+        ..Default::default()
+    };
+    let mut collected = item([0.0; 3]);
+    collected.render_scale = 0.5;
+    let mut other = item([0.0; 3]);
+    other.item.identifier = Some("test:other".into());
+    let mut unknown = item([0.0; 3]);
+    unknown.item.identifier = None;
+    let native = [item([0.0; 3]), collected, other, unknown];
+    let mut drops = native.clone();
+    apply_item_scales(&mut drops, &mods(&[]));
+    assert_eq!(drops, native);
+    apply_item_scales(&mut drops, &mods(&[("test:item", 3.0)]));
+    let sizes: Vec<_> = drops.iter().map(|view| view.render_scale).collect();
+    assert_eq!(sizes, [3.0, 1.5, 1.0, 1.0]);
+    let positions =
+        |views: &[DroppedItemView]| views.iter().map(|v| v.position).collect::<Vec<_>>();
+    assert_eq!(positions(&drops), positions(&native));
 }

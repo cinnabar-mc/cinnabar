@@ -10,6 +10,7 @@ pub use cache::TextLayoutCache;
 mod colors;
 #[cfg(test)]
 mod colors_tests;
+mod coverage;
 mod invisible;
 mod layout;
 mod line_metrics;
@@ -21,14 +22,14 @@ mod single_line;
 mod units;
 
 pub use colors::{ColorDescriptor, FORMATTING_COLORS};
+pub use coverage::{face_draws_text, has_visible_text};
 pub use palette::FormattingPalette;
 
 use layout::build_layout;
-pub use parse::parse_bedrock_text;
+pub use parse::{active_formatting_codes, formatting_code_boundary, parse_bedrock_text};
 
-pub const MAX_TEXT_SPANS: usize = 4_096;
-pub const MAX_GLYPHS_PER_LAYOUT: usize = 16_384;
-pub const MAX_WRAP_LINES: usize = 1_024;
+/// Every line a glyph can index; a longer layout ends its last line in `...`.
+pub const MAX_WRAP_LINES: usize = u16::MAX as usize;
 
 // The compiled Cinnangles Sans atlas is rasterized at 18 px/em (see
 // `assets/cinnangles-sans-source.json`). Its reviewed pixel grid uses two texels
@@ -185,11 +186,18 @@ pub struct TextWrap {
     /// Scale of bitmap-unit bold and italic effects in 1/1024 units; zero uses glyph scale.
     /// Native faces can normalize their raster independently of these display effects.
     pub effect_scale_1024: u32,
-    /// Extra pitch between lines in output 1/64 pixels (not scaled again).
-    pub line_padding_64: i32,
+    /// Extra pitch between lines in 1/65536 output pixels (not scaled again), fine enough to
+    /// reach device units without a second rounding.
+    pub line_padding_65536: i32,
     pub chop: WordChop,
+    /// A label's last break starts the line an edit box's caret moves to, instead of only ending
+    /// the text.
+    pub caret_line: bool,
     /// Keeps a glyph wider than the line so the control can clip its ink.
     pub allow_visual_overflow: bool,
+    /// Keeps the requested line boxes and baseline when glyph ink extends above or below them.
+    /// JSON-UI labels let bitmap icons overflow without enlarging their content height.
+    pub allow_vertical_overflow: bool,
     /// Lines past this drop and the last kept one ends in `...`.
     pub max_lines: Option<u16>,
     /// The grid, in 1/65536 output pixels, that alignment offsets truncate onto, as vanilla
@@ -209,10 +217,42 @@ pub struct GlyphQuad {
     pub page: u16,
     pub uv: [u16; 4],
     pub bounds_64: [i32; 4],
+    /// The pen before and after this glyph's advance on its line, in output 1/64 pixels.
+    /// A space has an advance but little or no ink.
+    pub pen_64: [i32; 2],
     pub line: u16,
     pub style: TextStyle,
     pub linear_sampling: bool,
     pub rendering: FontRendering,
+}
+
+/// Where a layout's line boxes sit: line `n` spans `n` pitches down for one line height,
+/// rounded to output units like glyph edges, then moved with the layout's normalization.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct LineRows {
+    units: units::Units,
+    pitch_64: i64,
+    height_64: i64,
+    shift_64: i64,
+}
+
+impl LineRows {
+    /// Line `line`'s top and bottom in output 1/64 pixels.
+    fn row_64(self, line: u16) -> Option<[i32; 2]> {
+        let output = |edge_64: i64| {
+            let edge_64 = self
+                .units
+                .to_output(edge_64)
+                .ok()?
+                .checked_add(self.shift_64)?;
+            i32::try_from(edge_64).ok()
+        };
+        let top_64 = i64::from(line).checked_mul(self.pitch_64)?;
+        Some([
+            output(top_64)?,
+            output(top_64.checked_add(self.height_64)?)?,
+        ])
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -223,6 +263,7 @@ pub struct TextLayout {
     /// Some glyph is `§k` text, whose glyphs change every frame.
     obfuscated: bool,
     source_indices: Box<[Option<usize>]>,
+    line_rows: LineRows,
     caret_stops_64: Box<[(usize, i32)]>,
     line_count: u16,
     size_64: [u32; 2],
@@ -255,7 +296,7 @@ impl TextLayout {
 
     /// Checks complete text and geometry identity before reusing an externally retained layout.
     pub fn matches_request(&self, mut request: TextLayoutRequest<'_>) -> bool {
-        request.text = text_prefix(request.text, crate::UiLimits::MAX_TEXT_BYTES);
+        request.text = text_prefix(request.text, crate::UiLimits::MAX_LAYOUT_TEXT_BYTES);
         self.key == layout_key(request, Sha256::digest(request.text.as_bytes()).into())
     }
 
@@ -273,6 +314,42 @@ impl TextLayout {
         &self.source_indices
     }
 
+    /// Boxes covering the advances of the glyphs drawn from the byte range `bytes` of `text`,
+    /// the unparsed text this layout was made from: one per line that has any, as `[left, top,
+    /// right, bottom]` in output 1/64 pixels spanning the line box vertically, top line first.
+    /// Formatting codes draw no glyphs, so they add no box.
+    pub fn range_boxes_64(&self, text: &str, bytes: core::ops::Range<usize>) -> Vec<[i32; 4]> {
+        let text = text_prefix(text, crate::UiLimits::MAX_LAYOUT_TEXT_BYTES);
+        let Ok((_, ends)) =
+            parse::parse_bedrock_text_with_sources(text, text.len(), TextStyle::default())
+        else {
+            return Vec::new();
+        };
+        let mut boxes: Vec<(u16, [i32; 4])> = Vec::new();
+        for (glyph, source) in self.glyphs.iter().zip(&self.source_indices) {
+            // Selections fall on character boundaries, so a glyph is inside when its end is.
+            let end = source.and_then(|index| ends.get(index).copied());
+            if !end.is_some_and(|end| end > bytes.start && end <= bytes.end) {
+                continue;
+            }
+            let [left, right] = glyph.pen_64;
+            // Glyphs are in line order, so only the newest box can share this line.
+            match boxes.last_mut().filter(|(line, _)| *line == glyph.line) {
+                Some((_, area)) => {
+                    area[0] = area[0].min(left);
+                    area[2] = area[2].max(right);
+                }
+                None => {
+                    let Some([top, bottom]) = self.line_rows.row_64(glyph.line) else {
+                        continue;
+                    };
+                    boxes.push((glyph.line, [left, top, right, bottom]));
+                }
+            }
+        }
+        boxes.into_iter().map(|(_, area)| area).collect()
+    }
+
     /// The first line's pen at a source byte boundary, in output 1/64 pixels.
     /// Hidden formatting and invisible characters retain the preceding stop.
     pub fn first_line_caret_x_64(&self, byte: usize) -> i32 {
@@ -286,6 +363,17 @@ impl TextLayout {
 
     pub const fn size_64(&self) -> [u32; 2] {
         self.size_64
+    }
+
+    /// The stacked line boxes' height in device pixels, exact where [`Self::size_64`] rounds to
+    /// output pixels; `None` when the text has no device grid.
+    pub fn device_height(&self) -> Option<f64> {
+        let rows = self.line_rows;
+        let units::Units::Device { .. } = rows.units else {
+            return None;
+        };
+        let last_line_64 = (i64::from(self.line_count) - 1) * rows.pitch_64;
+        Some((last_line_64 + rows.height_64) as f64 / 64.0)
     }
 }
 
@@ -375,18 +463,6 @@ pub enum TextError {
         actual: usize,
         limit: usize,
     },
-    SpanLimitExceeded {
-        actual: usize,
-        limit: usize,
-    },
-    GlyphLimitExceeded {
-        actual: usize,
-        limit: usize,
-    },
-    WrapLineLimitExceeded {
-        actual: usize,
-        limit: usize,
-    },
     VisualWidthExceeded {
         actual_64: u64,
         limit_64: u64,
@@ -409,24 +485,6 @@ impl fmt::Display for TextError {
                 write!(
                     formatter,
                     "text has {actual} bytes, exceeding limit {limit}"
-                )
-            }
-            Self::SpanLimitExceeded { actual, limit } => {
-                write!(
-                    formatter,
-                    "text has {actual} spans, exceeding limit {limit}"
-                )
-            }
-            Self::GlyphLimitExceeded { actual, limit } => {
-                write!(
-                    formatter,
-                    "layout has {actual} glyphs, exceeding limit {limit}"
-                )
-            }
-            Self::WrapLineLimitExceeded { actual, limit } => {
-                write!(
-                    formatter,
-                    "layout has {actual} lines, exceeding limit {limit}"
                 )
             }
             Self::VisualWidthExceeded {

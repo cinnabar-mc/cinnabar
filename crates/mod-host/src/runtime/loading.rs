@@ -171,6 +171,7 @@ impl Instance {
             .map(|bundle| bundle.panel.clone());
         state.controls.finish_text_frame(false);
         state.controls.layout = None;
+        state.controls.press = None;
         state.touch.restart_guest();
         store.limiter(|state| &mut state.limits);
         store.data_mut().begin_callback();
@@ -186,8 +187,10 @@ impl Instance {
         }
         crate::execution::complete(init.call_async(&mut *store, ()))?;
         crate::execution::complete(init.post_return_async(&mut *store))?;
-        // Recovery keeps the state, and `init` cannot renew the movement output it retains.
+        // Recovery keeps the state, and `init` cannot renew the movement output it retains. Its
+        // GUI scale waits for the restarted guest's first frame.
         store.data_mut().world.hold_movement();
+        store.data_mut().presentation.hold_gui_scale();
         commit(store);
         let last_fuel = armed - store.get_fuel().unwrap_or(0).min(armed)
             + if exports.loads_session() {
@@ -231,6 +234,7 @@ impl Instance {
         candidate.world_entry = self.world_entry;
         candidate.store.data_mut().exclusive = self.store.data().exclusive.clone();
         candidate.set_text_measure(self.store.data().hud.text.clone());
+        candidate.set_server_policy(Arc::clone(self.server_policy()));
         Ok(candidate)
     }
 

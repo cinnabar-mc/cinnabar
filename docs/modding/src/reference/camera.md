@@ -81,12 +81,11 @@ record damage-shake {
 
 ### `hand-motion`
 
-Local first-person hand presentation. `sway` scales the hand trailing the look and
-`bob` the hand's walking bob, each 0..1; `swing-speed` multiplies how fast the local
-arm swing animation plays, `MIN_HAND_SWING_SPEED`..`MAX_HAND_SWING_SPEED`. Swing timing
-sent to the server, attacks, the camera's own view bob and other players' views are
-unchanged. Each field is owned separately by the earliest mod setting it; none keeps
-native for that field.
+Local first-person hand presentation. `sway` scales the hand trailing the look and `bob`
+the hand's walking bob and airborne tilt, each 0..1; `swing-speed` multiplies how fast the
+local arm swing animation plays, `MIN_HAND_SWING_SPEED`..`MAX_HAND_SWING_SPEED`. Swing
+timing sent to the server, attacks, the camera's own view bob and other players' views are
+unchanged. Each field takes the earliest mod's value for it; none keeps native.
 
 ```wit
 record hand-motion {
@@ -128,6 +127,21 @@ set-perspective: func(view: option<perspective>) -> result<_, string>;
 
 Requires camera authority. Current focused gameplay frame only; renew while needed.
 None, omission, UI focus, unload and failed callbacks restore the player's own view.
+
+Types: [`perspective`](camera.md#type-perspective).
+
+<a id="read-perspective"></a>
+
+### `read-perspective`
+
+```wit
+read-perspective: func() -> result<option<perspective>, string>;
+```
+
+The player's own perspective, the one their perspective control cycles: before any mod's
+`set-perspective`, freelook, camera rig, scripted view or death view. None without a
+streaming world or during a dimension transfer. Like a tilt, it stays readable while a
+menu owns input. Requires the camera grant.
 
 Types: [`perspective`](camera.md#type-perspective).
 

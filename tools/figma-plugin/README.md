@@ -8,7 +8,7 @@ plugin API.
 
 ## Download
 
-A build of the latest `dev` is at <https://jsonui.cinnabar.gg/figma-plugin.zip>.
+A build of the latest `main` is at <https://jsonui.cinnabar.gg/figma-plugin.zip>.
 Unzip it and import its `manifest.json` as below; no toolchain is needed.
 
 ## Build

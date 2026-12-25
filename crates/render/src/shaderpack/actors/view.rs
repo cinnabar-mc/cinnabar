@@ -47,6 +47,8 @@ pub(super) struct ActorDraw {
     pub(super) distance: f32,
     pub(super) texture: TextureKey,
     pub(super) values: DrawValues,
+    /// Its material drops it where an earlier layer has the same depth.
+    pub(super) strict_depth: bool,
 }
 
 /// Measures world geometry along the view and hand geometry in its existing view space.
@@ -328,6 +330,7 @@ impl ViewActors {
         texture: TextureKey,
         values: DrawValues,
         distance: f32,
+        strict_depth: bool,
     ) {
         self.draws.push(ActorDraw {
             kind,
@@ -335,6 +338,7 @@ impl ViewActors {
             texture,
             values,
             distance,
+            strict_depth,
         });
     }
 
@@ -377,7 +381,13 @@ impl ViewActors {
         });
         source.for_each_instance(&mut |instance| {
             let data = instance.data;
-            let Some(class) = classify(data.material, data.glint[5], instance.blend, hand) else {
+            let Some(class) = classify(
+                data.material,
+                &instance.raster,
+                data.glint[5],
+                instance.blend,
+                hand,
+            ) else {
                 return;
             };
             let camera = (instance.camera && drawn(class.kind)).then_some(class.kind);
@@ -439,9 +449,18 @@ impl ViewActors {
                 sources.view_forward,
                 hand,
             );
+            let strict_depth = instance.raster.depth.compare
+                == Some(render_api::render_state::CompareFunction::Less);
             let vertices = first..*output;
             if let Some(kind) = camera {
-                self.push(kind, vertices.clone(), texture, values, distance);
+                self.push(
+                    kind,
+                    vertices.clone(),
+                    texture,
+                    values,
+                    distance,
+                    strict_depth,
+                );
                 let item = data.glint[5] > 0.0 || instance.held.is_some();
                 let glint_kind = if hand {
                     DrawKind::HandGlint
@@ -482,6 +501,7 @@ impl ViewActors {
                             ..values
                         },
                         distance,
+                        false,
                     );
                 }
             }
@@ -492,6 +512,7 @@ impl ViewActors {
                     texture,
                     values,
                     distance,
+                    strict_depth,
                 );
             }
         });
@@ -540,7 +561,14 @@ impl ViewActors {
             });
             let vertices = first..*output;
             if drawn(kind) {
-                self.push(kind, vertices.clone(), texture, DrawValues::NONE, 0.0);
+                self.push(
+                    kind,
+                    vertices.clone(),
+                    texture,
+                    DrawValues::NONE,
+                    0.0,
+                    false,
+                );
             }
             if shadow {
                 self.push(
@@ -549,6 +577,7 @@ impl ViewActors {
                     texture,
                     DrawValues::NONE,
                     0.0,
+                    false,
                 );
             }
         }

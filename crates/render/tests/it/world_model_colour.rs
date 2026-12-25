@@ -21,7 +21,7 @@ fn witness_pixel_offset(cell: usize) -> usize {
     (side / 2 * side + (cell * 2 + 1) * side / (2 * (CASE_COUNT + 1))) * 4
 }
 
-/// Decodes the reference fog colour before the production shader restores gamma RGB.
+/// Decodes the reference fog colour for the uniform's linear channels.
 fn linear(value: f32) -> f32 {
     if value <= 0.04045 {
         value / 12.92
@@ -87,8 +87,9 @@ fn snow_and_other_world_models_use_native_terrain_colour_at_day_and_night() {
             .map(|_| [light[0], light[1], light[2], 1.0]);
         let lightmap = gpu.lightmap(bytemuck::cast_slice(&table));
         let fog = [0.5, 0.6, 0.7];
-        let mut atmosphere = [0.0; 36];
+        let mut atmosphere = [0.0; 40];
         atmosphere[16..19].copy_from_slice(&fog.map(linear));
+        atmosphere[36..39].copy_from_slice(&fog);
         atmosphere[20] = 100.0;
         let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);
         let mut words = Vec::new();
@@ -220,8 +221,8 @@ struct ModelWitnessCase { light_texture: vec4<f32>, distance_frames: vec4<f32> }
     var out = invisible_vertex();
     out.clip_position = vec4(-1.0 + (f32(case_index) + corner.x) * (2.0 / GRID_COLUMNS), -1.0 + corner.y * 2.0, 0.5, 1.0);
     out.uv = vec2(0.5);
-    out.current_texture = bitcast<u32>(witness.light_texture.w);
-    out.next_texture = NEXT_FRAME;
+    out.textures.x = bitcast<u32>(witness.light_texture.w);
+    out.textures.y = NEXT_FRAME;
     out.material_flags = MATERIAL_FLAGS;
     out.frame_blend = witness.distance_frames.y * 0.5;
     out.normal = vec3(0.0, 1.0, 0.0);
@@ -230,8 +231,7 @@ struct ModelWitnessCase { light_texture: vec4<f32>, distance_frames: vec4<f32> }
     out.native_ao_face = witness.distance_frames.z;
     out.tint_gamma = vec3(1.0);
     out.world_position = vec3(witness.distance_frames.x, 0.0, 0.0);
-    out.visibility.y = 1u;
-    out.visibility.x = 1u;
+    out.visibility = model_visibility(MODEL_VISIBLE | MODEL_TWO_SIDED, vec3(0u));
     return out;
 }
 "#;

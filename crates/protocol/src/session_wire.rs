@@ -6,7 +6,7 @@
 use std::fmt;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use bedrock_protocol_1_26_60::packets::PacketId;
+use bedrock_protocol_1_26_70::packets::PacketId;
 use bytes::{BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
@@ -15,7 +15,7 @@ use bridge::{BridgeError, ConnectTarget, MAX_FRAME_LEN};
 
 mod pack_cache;
 mod pack_receiver;
-pub use pack_receiver::HandoffPackReceiver;
+pub use pack_receiver::{HandoffArchive, HandoffPackReceiver};
 mod server;
 pub use pack_cache::CachedArchive;
 pub use server::{
@@ -77,7 +77,7 @@ pub fn encode_batch<P: AsRef<[u8]>>(
     Ok(frame.freeze())
 }
 
-/// The first byte of a Bedrock game batch as RakNet frames it; Batch frames replace it with their kind.
+/// The first byte of a Bedrock game batch frame; Batch frames replace it with their kind.
 const BEDROCK_BATCH_PREFIX: u8 = 0xfe;
 
 /// Returns the Batch frame for an uncompressed Bedrock batch framed as `0xfe` then length-prefixed packets.
@@ -146,6 +146,14 @@ pub struct SessionIdentity {
     pub display_name: String,
     pub xuid: String,
     pub uuid: String,
+}
+
+impl SessionIdentity {
+    /// The UUID the server lists this player under, or `None` when the core reported none.
+    pub fn player_uuid(&self) -> Option<[u8; 16]> {
+        let uuid = uuid::Uuid::parse_str(&self.uuid).ok()?;
+        (!uuid.is_nil()).then(|| uuid.into_bytes())
+    }
 }
 
 /// One selected pack, read from the cache or received in [`CoreMessage::PackData`] frames.

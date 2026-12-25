@@ -17,6 +17,8 @@ pub enum WorldError {
     NotOpen,
     #[error("the Minecraft EULA must be accepted before the server is downloaded")]
     EulaRequired,
+    #[error("{}", launcher::local_worlds::world::LEGACY_WORLD_REQUIRES_CONVERSION)]
+    LegacyWorld,
     #[error("world backend is not available on this platform")]
     BackendUnavailable,
     #[error("still checking whether Docker is running; try again")]
@@ -28,6 +30,8 @@ pub enum WorldError {
     ImageNotPinned,
     #[error("the start was cancelled")]
     Cancelled,
+    #[error("world has no saved data to export")]
+    NoWorldData,
     /// An archive was refused for its contents; the message names no local path.
     #[error("{0}")]
     Rejected(String),

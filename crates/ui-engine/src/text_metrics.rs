@@ -34,14 +34,14 @@ impl TextMetrics {
         Self::for_gui_scale(dpi_scale, gui_scale(physical_size, preference) as f32)
     }
 
-    /// Metrics for an explicit, possibly fractional, physical GUI scale.
-    pub fn for_gui_scale(dpi_scale: DpiScale, k: f32) -> Self {
+    /// Metrics for a supported, possibly fractional, physical GUI scale.
+    pub fn for_gui_scale(dpi_scale: DpiScale, gui_scale: f32) -> Self {
         let dpi = dpi_scale.get();
-        let scale = k / (FONT_DESIGN_PIXEL_TEXELS as f32 * dpi);
+        let scale = gui_scale / (FONT_DESIGN_PIXEL_TEXELS as f32 * dpi);
         Self {
             scale: UiScale::new_display(scale)
                 .expect("supported GUI scale and DPI produce a valid display scale"),
-            gui_scale: k,
+            gui_scale,
             dpi_scale,
             line_height_64: TEXT_LINE_HEIGHT_64,
             baseline_64: TEXT_BASELINE_64,

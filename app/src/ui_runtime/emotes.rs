@@ -24,7 +24,6 @@ use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::{UiRuntime, scene_stack::Scene};
 use launcher::menu::settings_options::BindingId;
 use {
-    crate::runtime::world::ClientWorld,
     client_shell::menu::{
         MenuRuntime,
         settings_options::control_bindings::{
@@ -32,14 +31,36 @@ use {
         },
     },
     client_state::{PlayerRuntime, SemanticInputSnapshot},
+    session_world::ClientWorld,
 };
 
 use controls::{should_stop_emote, slot_key, wheel_key};
 type SlotPreferences = [Option<String>; EMOTE_SLOT_COUNT];
 
+/// What an open wheel or playing emote belongs to: the session, the local actor, its dimension
+/// and its rig's reset generation. A change retires both.
+pub(crate) type EmoteIdentity = (u64, u64, i32, u64);
+
+/// The local player's [`EmoteIdentity`], or `None` before the actor is known.
+pub(crate) fn local_emote_identity(
+    runtime: &UiRuntime,
+    player: &PlayerRuntime,
+    world: Option<&ClientWorld>,
+) -> Option<EmoteIdentity> {
+    let runtime_id = runtime.local_runtime_id(player)?;
+    let stream = world.and_then(|world| world.stream());
+    let rig = stream.and_then(|stream| stream.authority().actor_rig(runtime_id));
+    Some((
+        runtime.session_id(),
+        runtime_id,
+        stream.map_or(0, |stream| stream.current_dimension()),
+        rig.map_or(0, |rig| rig.reset_generation),
+    ))
+}
+
 #[derive(Default)]
 pub(crate) struct ObservedEmotes {
-    identity: Option<(u64, u64, i32, u64)>,
+    identity: Option<EmoteIdentity>,
     preferences: Option<Option<SlotPreferences>>,
     catalog_generation: u64,
     pointer: Option<UiPoint>,
@@ -83,22 +104,10 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
     };
     let mut owned = input.runtime.emotes().is_open();
     let runtime_id = input.runtime.local_runtime_id(&input.player);
-    let stream = input
-        .world
-        .as_deref()
-        .and_then(|world| world.stream.as_ref());
-    let rig = runtime_id.and_then(|id| stream.and_then(|stream| stream.authority().actor_rig(id)));
-    let identity = runtime_id.map(|id| {
-        (
-            input.runtime.session_id(),
-            id,
-            stream.map_or(0, |stream| stream.current_dimension()),
-            rig.map_or(0, |rig| rig.reset_generation),
-        )
-    });
+    let stream = input.world.as_deref().and_then(|world| world.stream());
+    let identity = local_emote_identity(&input.runtime, &input.player, input.world.as_deref());
     if identity != input.observed.identity {
-        input.runtime.emotes_mut().close();
-        input.runtime.emotes_mut().stop();
+        retire(&mut input.runtime);
         input.observed.identity = identity;
         input.observed.preferences = None;
         input.observed.pointer = None;
@@ -131,10 +140,11 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
     if blocked {
         input.observed.modifiers.reset_all();
         input.keyboard.clear();
-        input.runtime.emotes_mut().close();
-        input.runtime.emotes_mut().stop();
-        if let Some(presentation) = input.presentation.as_deref_mut() {
-            presentation.set_emote_pointer(None);
+        retire(&mut input.runtime);
+        if let Some(presentation) = input.presentation.as_mut() {
+            client_shell::ui_resources::update(presentation, |presentation| {
+                presentation.set_emote_pointer(None)
+            });
         }
         return;
     }
@@ -158,8 +168,10 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
         input.observed.pointer = None;
         input.consumed.0 = owned;
         set_cursor_capture(&mut input.window.1, false);
-        if let Some(presentation) = input.presentation.as_deref_mut() {
-            presentation.set_emote_pointer(None);
+        if let Some(presentation) = input.presentation.as_mut() {
+            client_shell::ui_resources::update(presentation, |presentation| {
+                presentation.set_emote_pointer(None)
+            });
         }
         return;
     }
@@ -360,11 +372,18 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
                 }
             }
         }
-    } else if let Some(presentation) = input.presentation.as_deref_mut() {
-        presentation.set_emote_pointer(None);
+    } else if let Some(presentation) = input.presentation.as_mut() {
+        client_shell::ui_resources::update(presentation, |presentation| {
+            presentation.set_emote_pointer(None)
+        });
         input.observed.pointer = None;
     }
-    if let Some(preferences) = input.runtime.emotes_mut().take_preferences()
+    // No frame draws the unsaved slots handed to the menu, so taking them marks nothing changed.
+    if let Some(preferences) = input
+        .runtime
+        .bypass_change_detection()
+        .emotes_mut()
+        .take_preferences()
         && let Some(menu) = input.menu.as_deref_mut()
     {
         menu.set_emote_slot_preferences(preferences.clone());
@@ -389,8 +408,18 @@ pub(crate) fn cancel_emote_from_gameplay(
     semantic: Res<SemanticInputSnapshot>,
     mut runtime: ResMut<UiRuntimeResource>,
 ) {
-    if should_stop_emote(&semantic) {
+    // Movement and attacks are held for most of a fight, usually with no emote to stop.
+    if runtime.emotes().playback().is_some() && should_stop_emote(&semantic) {
         runtime.emotes_mut().stop();
+    }
+}
+
+/// Closes the wheel and stops the emote, marking the runtime changed only when either was up.
+fn retire(runtime: &mut ResMut<UiRuntimeResource>) {
+    if runtime.emotes().is_open() || runtime.emotes().playback().is_some() {
+        let emotes = runtime.emotes_mut();
+        emotes.close();
+        emotes.stop();
     }
 }
 

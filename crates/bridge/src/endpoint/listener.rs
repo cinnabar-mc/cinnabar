@@ -157,7 +157,9 @@ async fn publish(path: &Path) -> Result<(Listener, Publication), BridgeError> {
     use std::os::unix::fs::PermissionsExt;
     let listener = Listener::bind(path)?;
     let publication = identity(path)?;
-    if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
+    if let Err(error) =
+        fs::set_permissions(path, fs::Permissions::from_mode(super::READY_SOCKET_MODE))
+    {
         let _ = fs::remove_file(path);
         return Err(error.into());
     }
@@ -186,7 +188,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let listener = SessionListener::bind(root.path()).await.unwrap();
         let path = crate::session_endpoint_path(root.path());
-        assert!(path.exists());
+        assert!(crate::bridge_endpoint_exists(root.path()));
         assert!(SessionListener::bind(root.path()).await.is_err());
         drop(listener);
         assert!(!path.exists());

@@ -68,7 +68,7 @@ fn loading_keeps_destination_stationary_and_input_ticks_contiguous() {
         assert_eq!(snapshot.analogue_move_vector, [0.0; 2]);
     }
     assert_eq!(physics.state().unwrap().tick, 110);
-    assert!(physics.history.is_empty());
+    assert!(physics.retained.history.is_empty());
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn physics_resumes_immediately_after_loading_ends() {
     );
     assert!(resumed.samples[0].movement[2] > 0.0);
     assert!(!physics.dimension_waiting);
-    assert_eq!(physics.history.len(), 1);
+    assert_eq!(physics.retained.history.len(), 1);
 }
 
 #[test]

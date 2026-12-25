@@ -7,7 +7,7 @@ use super::cosmetics;
 use super::{
     Fixture, GUI_SCALE, KEYBOARD_SIZE, SIZE, SMALL_SIZE, SettingId, SettingSection, State,
     TALL_SIZE, chat, collection_reveal, hud_surface, local_identity, minecraft_import, out_of_game,
-    roster, settings, settings_screens, shader_options, shader_pack, updates,
+    replays, roster, settings, settings_screens, shader_options, shader_pack, updates,
 };
 
 /// A capture at GUI scale 1 that needs no game assets.
@@ -22,6 +22,12 @@ const fn asset_free(name: &'static str, size: [u32; 2], fixture: fn() -> Fixture
 
 pub(super) const STATES: &[State] = &[
     State {
+        name: "profile-loaded",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: out_of_game::profile_loaded,
+    },
+    State {
         name: "chat-incoming-while-scrolled",
         size: SIZE,
         gui_scale: GUI_SCALE,
@@ -32,33 +38,6 @@ pub(super) const STATES: &[State] = &[
     }),
     asset_free("crosshair-coverage", [640, 240], || {
         Fixture::CrosshairCoverage { fixed: true }
-    }),
-    asset_free("sprite-outline-before", [800, 240], || {
-        Fixture::SpriteOutline { outline: false }
-    }),
-    asset_free("sprite-outline", [800, 240], || Fixture::SpriteOutline {
-        outline: true,
-    }),
-    asset_free("saturation-overlap-before", [640, 240], || {
-        Fixture::SaturationOverlap {
-            crop: true,
-            source_alpha: 255,
-        }
-    }),
-    asset_free("saturation-overlap", [640, 240], || {
-        Fixture::SaturationOverlap {
-            crop: false,
-            source_alpha: 255,
-        }
-    }),
-    asset_free("saturation-mask-regressions", [640, 240], || {
-        Fixture::MaskRegression
-    }),
-    asset_free("saturation-translucent-overlap", [640, 240], || {
-        Fixture::SaturationOverlap {
-            crop: false,
-            source_alpha: 64,
-        }
     }),
     State {
         name: "mod-hud-surface",
@@ -235,7 +214,14 @@ pub(super) const STATES: &[State] = &[
         name: "inventory-cursor-durability",
         size: SIZE,
         gui_scale: GUI_SCALE,
-        fixture: || Fixture::CursorDurability,
+        fixture: || Fixture::CursorDurability { controller: false },
+    },
+    #[cfg(feature = "test-support")]
+    State {
+        name: "inventory-controller-cursor",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || Fixture::CursorDurability { controller: true },
     },
     #[cfg(feature = "test-support")]
     State {
@@ -426,6 +412,12 @@ pub(super) const STATES: &[State] = &[
         fixture: out_of_game::disconnect_local_world_offline,
     },
     State {
+        name: "disconnect-login-unanswered",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: out_of_game::disconnect_login_unanswered,
+    },
+    State {
         name: "connect-failed",
         size: SIZE,
         gui_scale: GUI_SCALE,
@@ -502,6 +494,12 @@ pub(super) const STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: out_of_game::play_worlds_gamepad,
+    },
+    State {
+        name: "play-worlds-lan",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: out_of_game::play_worlds_lan,
     },
     State {
         name: "play-worlds-importing",
@@ -621,6 +619,73 @@ pub(super) const STATES: &[State] = &[
         size: SMALL_SIZE,
         gui_scale: 1,
         fixture: minecraft_import::preview,
+    },
+    State {
+        name: "home-replays",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::home,
+    },
+    State {
+        name: "replays",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::library,
+    },
+    State {
+        name: "replays-empty",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::empty,
+    },
+    State {
+        name: "replays-delete",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::delete,
+    },
+    State {
+        name: "pause-recording",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::pause,
+    },
+    State {
+        name: "replay-editor",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::editor,
+    },
+    State {
+        name: "replay-editor-scene",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::editor_scene,
+    },
+    State {
+        name: "replay-editor-export",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::editor_export,
+    },
+    State {
+        name: "replay-editor-tall",
+        size: [720, 1280],
+        gui_scale: GUI_SCALE,
+        fixture: replays::editor_scene,
+    },
+    asset_free("replay-editor-small", [180, 120], replays::editor_scene),
+    State {
+        name: "replay-exporting",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: replays::exporting,
+    },
+    State {
+        name: "chat-managed",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: chat::managed_chat,
     },
     State {
         name: "chat-colored-mentions",
@@ -753,6 +818,20 @@ pub(super) const STATES: &[State] = &[
         fixture: || updates::settings(launcher::menu::updates::Status::UpToDate),
     },
     State {
+        name: "settings-updates-flatpak",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let Fixture::Menu(mut view) = updates::settings(launcher::menu::updates::Status::Idle)
+            else {
+                unreachable!()
+            };
+            view.updates.managed = true;
+            view.updates.active = false;
+            Fixture::Menu(view)
+        },
+    },
+    State {
         name: "settings-updates-downloading",
         size: SIZE,
         gui_scale: GUI_SCALE,
@@ -785,6 +864,12 @@ pub(super) const STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: settings_screens::settings_general_diagnostics_on,
+    },
+    State {
+        name: "settings-general-performance-report",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: settings_screens::settings_general_performance_report,
     },
     State {
         name: "settings-keyboard-physical-label",

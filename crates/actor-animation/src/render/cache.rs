@@ -1,6 +1,6 @@
 //! Per-controller samples owned by a completed animation frame.
-use super::*;
-use crate::render_frame::{cache::Inputs, sampling};
+use super::{pass::Pass, *};
+use crate::render_frame::cache::Inputs;
 
 #[derive(Debug)]
 struct Layer {
@@ -8,7 +8,10 @@ struct Layer {
     color: [f32; 4],
     /// The damage state that chose between the overlay and hurt colours.
     hurt: bool,
+    /// The fire tint that replaced the overlay colour.
+    fire: Option<[f32; 4]>,
     output: Option<LayerOutput>,
+    camera_read: bool,
 }
 
 /// Keeps pure controller results; rebuilding the owning rig discards its immutable layer plans.
@@ -28,46 +31,68 @@ impl RenderCache {
         rig: RenderRig<'_>,
         layer: &assets::EntityRenderLayer,
         color: [f32; 4],
-        multitexture: bool,
+        pass: &mut Pass,
         budget: &mut EvalBudget<'_>,
     ) -> Result<&LayerOutput, EvalError> {
         let hurt = evaluator.actor.shows_damage();
+        let fire = fire_overlay(evaluator);
         if index == self.layers.len() {
             self.layers.push(Layer {
                 inputs: Inputs::new(
                     evaluator.assets,
-                    sampling::render_layer_expressions(evaluator.assets, layer).expressions,
+                    evaluator
+                        .assets
+                        .render_data()
+                        .layer_expressions(layer)
+                        .expressions,
                 ),
                 color,
                 hurt,
+                fire,
                 output: None,
+                camera_read: false,
             });
         }
         let cached = &mut self.layers[index];
-        let unchanged = cached.inputs.update(evaluator, variables, budget)
+        let validator = Evaluator {
+            camera_read: None,
+            ..*evaluator
+        };
+        let unchanged = cached.inputs.update(&validator, variables, budget)
             && cached.color.map(f32::to_bits) == color.map(f32::to_bits)
-            && cached.hurt == hurt;
+            && cached.hurt == hurt
+            && cached.fire == fire;
         let reusable = unchanged
             && cached.inputs.pure()
             && crate::render_frame::cache::enabled()
             && cached.output.is_some();
-        // Returning the borrow from a pattern match would keep it alive for the writes below.
-        if reusable {
-            return Ok(cached.output.as_ref().expect("reusable output is present"));
+        if !reusable {
+            // A failed evaluation cannot make the previous result valid for the new inputs.
+            cached.output = None;
+            cached.color = color;
+            cached.hurt = hurt;
+            cached.fire = fire;
+            let camera_read = std::cell::Cell::new(false);
+            let output = evaluate_layer(
+                &Evaluator {
+                    camera_read: Some(&camera_read),
+                    ..*evaluator
+                },
+                variables,
+                rig,
+                layer,
+                color,
+                pass,
+                budget,
+            )?;
+            cached.camera_read = camera_read.get();
+            cached.output = Some(output);
         }
-        // A failed evaluation cannot make the previous result valid for the new inputs.
-        cached.output = None;
-        cached.color = color;
-        cached.hurt = hurt;
-        let output = evaluate_layer(
-            evaluator,
-            variables,
-            rig,
-            layer,
-            color,
-            multitexture,
-            budget,
-        )?;
-        Ok(cached.output.insert(output))
+        if cached.camera_read
+            && let Some(read) = evaluator.camera_read
+        {
+            read.set(true);
+        }
+        Ok(cached.output.as_ref().expect("sampled output is present"))
     }
 }

@@ -2,6 +2,7 @@
 
 pub mod dimensions;
 mod packing;
+pub mod panorama;
 mod shipped;
 
 use std::{
@@ -12,8 +13,8 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-/// Side of the packed OreUI page.
-pub const OREUI_PAGE_SIDE: u32 = 3072;
+/// Width of a packed OreUI page, and its height before unused rows are cut.
+pub const OREUI_PAGE_SIDE: u32 = 1024;
 const MAX_IMAGE_SIDE: u32 = render_model::MAX_UI_TEXTURE_SIDE;
 pub const WORLD_CATEGORY_ICONS: [&str; 7] = [
     "assets/general-icon-8ce31666e00cf3491940.png",
@@ -225,7 +226,7 @@ pub struct OreUiSprite {
 }
 
 /// Original pixels shared by every presentation instance.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct OreUiImages {
     pub pages: Vec<OreUiPage>,
     pub sprites: Arc<HashMap<String, OreUiSprite>>,

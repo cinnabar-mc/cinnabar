@@ -201,6 +201,7 @@ pub(super) fn pack_swell_fixture_with(
             layer,
             assets::EntityRenderLayer {
                 first_slot: 1,
+                material_masks: None,
                 geometry_count: 1,
                 ..layer
             },
@@ -403,10 +404,12 @@ pub(super) fn swell_controller_fixture_with(
                 EntityControllerAnimation {
                     target: EntityControllerAnimationTarget::Clip(0),
                     weight: Some(0),
+                    alias: None,
                 },
                 EntityControllerAnimation {
                     target: EntityControllerAnimationTarget::Clip(0),
                     weight: Some(1),
+                    alias: None,
                 },
             ]
             .into();

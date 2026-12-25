@@ -97,18 +97,11 @@ impl PlayerInventoryLedger {
                 }
             }
         }
-        let output = recipe.output();
         self.recipe_placement = Some(RecipePlacement {
             window,
             original,
             selection: Some(Selection {
-                output: NetworkItemStack {
-                    network_id: output.network_id,
-                    metadata: u32::from(output.aux),
-                    count: u16::from(output.count),
-                    block_runtime_id: output.block_runtime_id as i32,
-                    ..NetworkItemStack::empty()
-                },
+                output: recipe.output().stack(),
                 ghosts,
                 grid: self.grid_contents(grid),
             }),

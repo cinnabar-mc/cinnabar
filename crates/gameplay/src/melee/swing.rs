@@ -26,9 +26,11 @@ struct Counter {
     counter: Option<i32>,
     progress: [f32; 2],
     duration: i32,
+    /// Ticks since the last start, which keep counting after `counter` returns to rest.
     elapsed: Option<u64>,
+    /// `progress` as `elapsed` gives it, past 1 once the native swing ends.
     presentation: [f32; 2],
-    presentation_duration: i32,
+    presentation_duration: i32, // The last swing's duration, kept while idle.
 }
 
 impl Default for Counter {
@@ -470,6 +472,7 @@ mod tests {
     use super::SwingTracker;
     use crate::movement::MiningEffects;
 
+    /// A drawn speed changes neither when a swing starts nor the samples other consumers keep.
     #[test]
     fn presentation_speed_resamples_both_swings_without_changing_admission() {
         let mut tracker = SwingTracker::default();
@@ -524,6 +527,7 @@ mod tests {
         }
     }
 
+    /// A new idle duration must not rewind a swing that already finished drawing.
     #[test]
     fn completed_presentation_does_not_restart_when_the_idle_duration_changes() {
         let mut tracker = SwingTracker::default();

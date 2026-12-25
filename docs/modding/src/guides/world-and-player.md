@@ -13,7 +13,7 @@ Most `player-state` reads need the `player_state` grant; actor and actor-life re
 | `read_world` | Session-fenced feet position, alive state, the stable world identity and the local player's runtime id |
 | `read_motion` | Yaw and pitch (YXZ degrees, yaw left, pitch up), velocity in blocks per tick, on-ground |
 | `read_vitals` | Hunger, maximum hunger and saturation as attribute points, and the held item's server food definition |
-| `read_actors`, `read_actors_limited` | At most 16 nearby actors within 128 blocks; the limited form reads a prefix of 1 to `MAX_OBSERVED_ACTORS` and adds each actor's maximum health |
+| `read_actors`, `read_actors_limited` | The nearest 16 (`MAX_READ_ACTORS`) actors within 128 blocks; the limited form reads the nearest 1 to 64 (`MAX_OBSERVED_ACTORS`) and adds each actor's maximum health and unique ID |
 | `read_actor_lives` | Per runtime id, the actor's current `life` and whether it is dead; at most `MAX_ACTOR_LIFE_READS` (64) ids |
 | `read_combat`, `read_combat_lives` | Retained combat events — `attack-admitted`, `hurt`, `death`, `totem` — at most 4 events per `read_combat`; `read_combat_lives` takes up to `MAX_COMBAT_LIFE_READS` (64) event sequences and returns the actor life at each |
 | `read_chat` | Newest 32 retained received messages, filtered by sequence, at most 4 per read, each text at most 256 bytes |
@@ -33,6 +33,10 @@ The `facts` interface answers questions about items and effects from the pinned 
 - `read_item(identifier, metadata)` returns the pinned maximum durability, the food definition and the carried potion effects for an item — none when neither table knows the identifier. Tipped arrows report the carried potion's effects; lingering potions report a quarter of the potion's durations. Server item components are not consulted; `read_vitals`' `held_food` reports those.
 - `read_foods` returns the installation's food definitions, sorted by identifier, omitting identifiers over `MAX_ITEM_IDENTIFIER_BYTES` and keeping at most `mod_api::facts::MAX_FOOD_ITEMS` entries. It counts as one read, which makes it the cheap way to build a food index in `init`.
 - `read_effect(effect_id)` returns an effect's localization key and HUD icon texture name, none for an unknown id.
+- `read_invisible_effects` returns the ids of effects a server has hidden: neither their name nor their HUD icon shows anything. A status list should skip the listed effects. Read it every frame you draw them: a pack or language change alters the list without changing the effects or their revision. It returns an error in `init`, before the client has reported the list.
+  - A name shows if the client's default font draws part of it, or if a named font of the server's packs has a drawn glyph of its own for part of it. Characters a pack font borrows from the client's font don't count.
+  - The list leaves an effect out when it is unsure: a name over 1,024 bytes or an icon file over 4 MiB always counts as visible.
+  - It can trail the screen: a font that finishes loading after your frame callback shows in the next frame's list, and a callback suspended across frames keeps the list it started with.
 
 ## Clock
 

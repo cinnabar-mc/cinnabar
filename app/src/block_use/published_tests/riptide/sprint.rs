@@ -79,7 +79,7 @@ fn release_ticks(
     );
     world.insert_resource(client_presentation::camera::AutoFly::new(false));
     #[cfg(feature = "acceptance")]
-    world.insert_resource(AcceptanceRun::new(None, None, false, false));
+    world.insert_resource(AcceptanceRun::new(None, None, false));
     #[cfg(not(feature = "acceptance"))]
     world.init_resource::<AcceptanceRun>();
     world.init_resource::<client_interaction::movement::LocalMovementSpeedAuthority>();
@@ -103,7 +103,7 @@ fn release_ticks(
         flush_and_acknowledge(&mut world);
         world
             .resource_mut::<MovementTicker>()
-            .send_held_release(|_| Err(gameplay::BatchSendError::Full));
+            .send_held_release(|_| Err(protocol::BatchSendError::Full));
         assert!(world.resource::<MovementTicker>().has_held_release());
     }
     move_and_use(&mut world, !release);

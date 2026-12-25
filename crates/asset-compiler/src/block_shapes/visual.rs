@@ -69,10 +69,7 @@ pub(super) fn shape(record: &RegistryRecord, shapes: ShapeTraits) -> Option<Shap
             )
         }
         _ if shapes.contains(ShapeTraits::BAMBOO) => {
-            let state = assets::bamboo::BambooState::from_record(record)?;
-            let edge = if state.thick { 0.6875_f32 } else { 0.625_f32 };
-            let [x, _, z] = block_transform::bamboo::ORIGIN_OFFSET;
-            bounds([0.5 + x, 0.0, 0.5 + z], [edge + x, 1.0, edge + z])
+            bamboo_stalk(assets::bamboo::BambooState::from_record(record)?)
         }
         _ if shapes.contains(ShapeTraits::TALL_DRY_GRASS) => {
             bounds([0.0625, 0.0, 0.0625], [0.9375, 1.0, 0.9375])
@@ -127,4 +124,11 @@ pub(super) fn shape(record: &RegistryRecord, shapes: ShapeTraits) -> Option<Shap
         }
         _ => return None,
     })
+}
+
+/// Places the stalk box at the origin column before runtime displacement.
+pub(super) fn bamboo_stalk(state: assets::bamboo::BambooState) -> ShapeBox {
+    let edge = if state.thick { 0.6875 } else { 0.625 };
+    let [x, _, z] = block_transform::bamboo::ORIGIN_OFFSET;
+    bounds([0.5 + x, 0.0, 0.5 + z], [edge + x, 1.0, edge + z])
 }

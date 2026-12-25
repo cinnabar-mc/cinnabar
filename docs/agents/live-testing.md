@@ -1,7 +1,7 @@
 # Live testing, capture, and performance evidence
 
-Read this before capturing rendered frames, profiling the client, or closing a
-visual or performance acceptance gate.
+Read this before changing Bedrock behavior, capturing frames, profiling the client
+or closing a visual or performance acceptance gate.
 
 ## Scripted client sessions
 
@@ -43,9 +43,35 @@ taken at a known counter value. Iris has no such option; its counter starts at 0
 the pipeline, so read the reference's value back from the pack (for example a stamp the pack
 writes into a corner pixel).
 
-Server compatibility tests can establish connection, transfer, or server-authority
-behavior. They do not by themselves establish version-matched Bedrock parity.
-Choose a reproducible scenario and distinguish server behavior from client output.
+## Vanilla comparison
+
+1. Pick a reproducible action and a boundary case. Record the retail Bedrock build,
+   Cinnabar commit, platform, input mode and relevant settings. For multiplayer,
+   record the server build and protocol version. Use the same local test server
+   and reset the world and player state before each run.
+2. Run vanilla twice to identify natural variation. Repeat the inputs in Cinnabar
+   with the [client MCP](client-mcp.md). Compare the resulting state transitions,
+   events and visible output at the same checkpoints. Use the visual checks below
+   for rendered behavior.
+3. For network behavior, record every run at the same point on the test server.
+   Capture the original packet bodies after decompression and before decoding.
+   Re-encoding can hide differences. Compare packet IDs and bodies byte for byte.
+   Separately check counts, order and tick offsets from a shared event.
+4. Map only session-specific values whose variation the vanilla runs explain.
+   Report each mapping and compare the remaining bytes exactly. Label mapped
+   results separately from exact matches. Preserve differences in coordinates,
+   optional fields and relative timing.
+
+Report the builds, scenario, checks and result in the PR. For a mismatch, give the
+first differing event, field or byte offset and add a regression test in the owning
+crate. If a recording has gaps or vanilla is the wrong version, mark the comparison
+unverified and name the missing check. For Cinnabar-only features or documented deviations,
+identify the exception and still check any shared Bedrock behavior.
+
+Synthetic fixtures and server acceptance alone cannot establish client parity.
+[Packet capture](#packet-capture) helps diagnose Cinnabar runs.
+[`bedrock-replay`](../../tools/bedrock-replay/README.md#fidelity-and-report-interpretation)
+ignores outgoing packets. Keep raw recordings outside Git and delete them after use.
 
 ## Visual acceptance
 
@@ -91,7 +117,8 @@ hardware gets lower resolution or view distance, never permission to stutter.
   terrain-streaming route, plugged in after thermal stabilisation. Take three 120 s runs per
   build, with cold-cache runs kept separate, capturing every frame, GPU timestamps, presentation
   intervals and thread waits. Report p50, p99, maximum, deadline misses and hitch counts.
-- **CI.** Assert work, never milliseconds. A warm, unchanged input does zero attributable heap
+- **CI.** Assert work, never milliseconds. [Performance budgets](../benchmarks.md#performance-budgets)
+  limit the instructions and work counters of steady hot paths. A warm, unchanged input does zero attributable heap
   allocations, geometry or text rebuilds, pipeline creations and redundant upload bytes. A change
   rebuilds only its dependents, once per object per publication. Streaming queues stay bounded,
   obsolete work is cancelled, and no chunk version is processed twice.
@@ -99,6 +126,9 @@ hardware gets lower resolution or view distance, never permission to stutter.
   120 Hz, 18.33 ms at 60 Hz) or a frame over its main CPU, render CPU or GPU budget above. T comes
   from the window's current monitor, or a slower frame cap. Text is rate-limited; every event is
   counted, marked in the frame trace and totalled as `slow_frames` in `CINNABAR_STAGE_PROFILE`.
+
+For repeatable FPS comparisons of graphics backends, culling modes and DX12 shader compilers,
+use the [renderer matrix](../benchmarks.md#renderer-matrix).
 
 ## Tracy frame attribution
 
@@ -134,7 +164,8 @@ follow each marker. Select a long interval, then expand the main/render threads 
 nested schedules, systems and graph nodes (their identities are in zone text).
 Inspect `stream.*`, `light.*`, `mesh.*`,
 `*.upload*`, `*.device_poll`, readback and completion zones, plus Bevy's
-`prepare_windows`, `submit_graph_commands` and `present_frames`. Worker-wait and
+`acquire_deferred_swap_chains`, `submit_graph_commands` and `present_frames`. A frame with a
+window screenshot waits for its drawable in `prepare_windows` instead. Worker-wait and
 queue-lock zones identify explicit waits; a long upload/poll is elapsed API time,
 not proof of active CPU work. macOS Tracy has no scheduler trace; use separately
 correlated native scheduler evidence before assigning preemption or lock owners.
@@ -164,6 +195,20 @@ runtime. `CINNABAR_LOG_JSON=1` also writes each event as one JSON object per lin
 `logs/client.jsonl`. Settings → General → Advanced → Verbose logging applies
 `net=debug,session=debug,core=debug,packs=debug` at launch and when toggled, unless
 `CINNABAR_LOG` or `RUST_LOG` is set. F3 shows the active filter.
+
+F3+P, or Settings → General → Advanced → Copy performance report, copies a redacted plain-text
+summary of the build, hardware, display, settings and the last 60 seconds of focused frames, with
+a bottleneck verdict. `HUD publication` counts UI frames, whichever screen showed, by whether they
+were built, repeated or repeated with only the paper doll's pose moved, with the most frequent
+rebuild causes; a build counts under every input that had changed. After hard hitches the report
+also splits their mean time between the main update and the rest of the frame, gives the render
+thread's `surface wait` for a drawable, which overlaps both, and names the slowest stages timed
+before the main update ended. `GPU passes` lists the last timed frame's three slowest passes, plus
+`gpu_opaque` whenever it was timed. On Metal that line says `overlapping`: each pass is timed from
+vertex start to fragment end, so never add the times up. The critical-path frame map names the lane
+that sets the pace, splits main updates by whether they ran a simulation tick, and breaks down each
+lane by stage; `unattributed` is time no top-level stage covers. Ask players for the report when
+they describe low or uneven frame rates.
 
 Every client also starts a `--crash-monitor` process that exits with it and logs to
 `logs/crash-monitor.log`. A crash, abort or kill opens the crash window once the client is gone;
@@ -196,8 +241,7 @@ the same version, state product, camera, geometry, material, and behavior questi
 Performance claims require measured release evidence against the budgets above; a debug screenshot, small test scene, or green unit suite is not
 performance acceptance.
 
-Diagnostic variables use the `CINNABAR_` prefix; the client still reads the old `RUST_MCBE_`
-spelling for one release and logs a deprecation warning.
+Diagnostic variables use the `CINNABAR_` prefix.
 
 For main-thread attribution, set `CINNABAR_STAGE_PROFILE=1` only on an
 instrumented release acceptance run. The client emits one
@@ -216,20 +260,34 @@ suppressed slow frames and the violated budgets. `main_ms` covers frame-start ti
 `Last`; `between_updates_ms` covers the rest of the preceding start-to-start
 interval. `main_stages` lists spans completed during that update, and
 `window_stages` includes the intervening render work, both in descending
-milliseconds. `main_pre_update`, `main_fixed_update`, `main_update` and
-`main_post_update` split `main_frame` by schedule phase, so work no named stage
-covers still shows which phase spent it. These are overlapping wall-time spans,
-not additive CPU or GPU time. A worker span can begin in an earlier frame; its full duration appears in
+milliseconds without stages under 0.05 ms. `CINNABAR_HITCH` reports count spans under 20 µs
+instead of listing them; full exported traces keep every span. `main_first`, `main_pre_update`, `main_fixed_update`, `main_update`,
+`main_post_update` and `main_last` split `main_frame` by schedule phase, so work no named stage
+covers still shows which phase spent it. The `update_*` stages divide the part of `main_update`
+outside every named stage between the frame's sections, and `render_setup`, `render_prepare` and
+`render_finish` divide that part of `render_frame`: up to view preparation, then terrain publication,
+queues and resource preparation, then the work around submission and cleanup. `render_handoff` is the
+main-thread wait for the render world plus extraction. Except for these section stages, they are
+overlapping wall-time spans, not additive CPU or GPU time. A worker span can begin in an earlier frame; its full duration appears in
 the window where it completes. `surface_preparation` includes drawable
-acquisition and schedule overhead; `render_submission` includes CPU render
-graph execution, queue submission and presentation. A large interval with
+acquisition, normally between preparing and rendering the frame, and schedule overhead;
+`render_submission` is Bevy's `render_system`, which runs the render graph. With a render thread, `render_tail` is the work deferred until the render
+world is handed back: finishing and submitting the graph's command buffers, `Present`, and the
+device poll with its wait for the GPU when too many frames are in flight. It overlaps the next
+extraction, but the next render frame waits for it. Frames that must submit immediately, such as
+ones with a screenshot or GPU readback, submit in `render_submission` instead. Without a render
+thread, as in browsers, `render_submission` also covers submission and presentation, the poll is
+`render_finish` time and `render_tail` is absent. A large interval with
 small main work warrants checking the render stages and OS scheduling before
-changing gameplay. `render_frame` is render-world time excluding drawable acquisition.
+changing gameplay. `render_frame` is render-world time excluding drawable acquisition and
+`render_tail`; the frame map's render lane adds the tail, while its render median and the render CPU
+budget do not.
 `input_age` runs from the update's start, where input is sampled, to the end of its render
 extraction. `input_pacing_wait` is the deliberate main-thread delay before the next input sample, until the
-later of its frame-rate cadence slot and the predicted render-thread completion;
-`frame_pacing_lateness` is how far past that deadline the wait woke. `CINNABAR_INPUT_PACING=0`
-stops only the render-completion delay; a frame-rate cap still applies.
+latest of its frame-rate cadence slot, the predicted render-thread completion and, on Metal and
+DX12 without display sync, the predicted GPU queue drain; `frame_pacing_lateness` is how far past
+that deadline the wait woke. `CINNABAR_INPUT_PACING=0` stops both predicted delays and
+the DX12 clock readings they need; a frame-rate cap still applies.
 `world_service` is the world-stream service thread's polling time between frames, recorded
 at reclaim; it overlaps extraction and pacing and is not main-thread time. Trace exports
 show it as a background-work counter at receipt, not a continuous execution span.
@@ -247,14 +305,14 @@ window they appear in. `gpu_frame` spans the first to last timestamp only when t
 Without the stage profiler, frames record only `gpu_frame`, from the first timed node to the end of
 the frame's graph, where the frame's own submission resolves its spans; a shown F3 overlay times every
 pass in one frame per refresh.
-On Metal, queries attach to existing owned render passes and the stock opaque pass:
+On Metal, those per-pass frames attach queries to existing owned render passes and the stock opaque pass:
 other stock Bevy passes and shared draw categories remain unmeasured. Empty
 compute marker passes do not produce usable timestamps on Apple GPUs, so `gpu_frame` instead
 spans the GPU host times of empty marker command buffers that open and close the graph's
 submission: from the later of submission and the end of earlier queued work to the end of the
 frame's work. Pass categories
-sum elapsed latencies, including gaps and overlapping GPU work; they are not GPU
-active time and must not be added. Invalid timestamp pairs are skipped, so a
+measure the time at least one of their passes was running, so overlapping passes of one category count
+once; categories can overlap each other, are not GPU active time and must not be added. Invalid timestamp pairs are skipped, so a
 category may cover only some of its passes. Check coverage against native traces;
 `CINNABAR_GPU_QUERY_HEALTH=1` logs per-stage invalid-pair and readback counters once a second.
 Node stages
@@ -294,7 +352,10 @@ finish on worker tasks.
 
 `CINNABAR_GPU_UI=1` replaces the aggregate UI timestamp category with
 `gpu_ui_raster`, `gpu_ui_model`, `gpu_ui_composite`, `gpu_ui_invert` and
-`gpu_ui_backdrop` (the shared scene blur for mod-surface glass) on owned passes. It also reports submitted pass, draw and index counts, layer reuse,
+`gpu_ui_backdrop` (the shared scene blur for mod-surface glass) on owned passes. A
+crosshair invert without model depth draws inside the composite pass before it, so
+its time is part of `gpu_ui_composite` and it counts an invert draw but no invert
+pass. It also reports submitted pass, draw and index counts, layer reuse,
 target extent/format/sample count, and geometry, texture and viewport upload bytes
 once per second. Metal timings retain the latency and invalid-pair limitations
 above; a missing category is not a zero-cost pass. Pair this diagnostic with query
@@ -310,12 +371,8 @@ totals at that interval (target `cinnabar::gpu_memory`), its largest allocations
 label, and the memory blocks with the most reserved-but-unused room with what holds each.
 Backends without an allocator report (Metal, GL) log nothing.
 
-After the startup visibility probe stops, ordinary world-publication logs keep
-current stream and upload counters but mark the inactive visibility witness as
-`visibility_snapshot_valid=false`, with null frame, pose, view and draw-mode
-identities. Frozen startup visibility markers are no longer printed as current
-gameplay evidence. Explicit acceptance and metrics probes retain their existing
-snapshot schema.
+The once-a-second `CINNABAR_VISIBILITY_SNAPSHOT` line stops with the startup visibility
+probe. Runs with `--acceptance-seconds` or `--metrics-out` keep it for the whole session.
 
 For frame-level attribution, also set `CINNABAR_STAGE_PROFILE_FRAMES` to a
 scratch JSON path. The profiler keeps a bounded, preallocated trace in memory
@@ -386,7 +443,7 @@ each write `<role>-<pid>.trace` there. Both stamp events with Unix nanoseconds r
 startup plus monotonic time since, so the files join on one clock. Inbound, they follow each
 packet from the core's decoded relay batch through the bridge frame, world ingress sequencing, the
 app's drain and commit, to the frame handoff and the presented frame; outbound, from the frame's
-time sample through the PlayerAuthInput send, frame flush and bridge write to the core's RakNet
+time sample through the PlayerAuthInput send, frame flush and bridge write to the core's transport
 hand-off. The connection ID the core sends in its handoff, with bridge frame numbers and slots,
 links the two files. Event kinds and fields are listed in `crates/bridge/src/latency_trace.rs`
 and `core/internal/latencytrace`. Traces hold packet IDs, these identifiers and timings only, no

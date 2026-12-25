@@ -56,6 +56,8 @@ pub(super) struct State {
     pub(super) pressed: Option<FormHit>,
     pub(super) open: Option<usize>,
     pub(super) editing: Option<usize>,
+    /// Scroll the edited field into view.
+    pub(super) reveal: bool,
 }
 
 impl State {
@@ -133,6 +135,15 @@ pub(super) fn form(
     divider(canvas, face[0], face[2], header_bottom)?;
 
     let viewport = [face[0], header_bottom + edge, face[2], face[3]];
+    if state.reveal
+        && let Some([top, bottom]) = editing_extent(canvas, &form.items, inner, state.editing)?
+    {
+        let offset = canvas.offsets.get(scroll_key).copied().unwrap_or(0.0);
+        let height = viewport[3] - viewport[1];
+        let pad = ((height - (bottom - top)) * 0.5).clamp(0.0, canvas.r(PAD));
+        let offset = offset.max(bottom + pad - height).min(top - pad).max(0.0);
+        canvas.offsets.insert(scroll_key.to_owned(), offset);
+    }
     let scroll = canvas.begin_scroll(scroll_key, viewport)?;
     let mut y = viewport[1] - scroll.offset + canvas.r(PAD);
     let x = [panel[0] + canvas.r(SIDE), panel[2] - canvas.r(SIDE)];
@@ -284,6 +295,20 @@ fn column_height(
         height += item_height(canvas, item, width)?;
     }
     Ok(height)
+}
+
+/// The edited field's top and bottom within the column.
+fn editing_extent(
+    canvas: &mut Canvas<'_>,
+    items: &[FormEntry],
+    width: f32,
+    editing: Option<usize>,
+) -> Result<Option<[f32; 2]>, PaintError> {
+    let Some(index) = items.iter().position(|entry| Some(entry.key) == editing) else {
+        return Ok(None);
+    };
+    let bottom = column_height(canvas, &items[..=index], width)? - canvas.r(PAD);
+    Ok(Some([bottom - canvas.r(FIELD), bottom]))
 }
 
 /// A labelled control's caption block: label, then its description in the dimmer caption type.
@@ -563,6 +588,48 @@ mod tests {
     use super::*;
     use ui_engine::test_support::fixture_font;
     use ui_engine::text_metrics::TextMetrics;
+
+    #[test]
+    fn a_short_screen_scrolls_the_edited_field_fully_into_view() {
+        let (mut nodes, mut next) = (Vec::new(), 1);
+        let mut layouts = ui::TextLayoutCache::new(64, 65536);
+        let font = fixture_font();
+        let metrics =
+            TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.0).unwrap(), Some(2));
+        let mut canvas = Canvas::new(&mut nodes, &mut next, &mut layouts, &font, metrics, 0, None);
+        let field = || FormItem::TextField {
+            label: "Name".into(),
+            description: None,
+            text: String::new(),
+            enabled: true,
+        };
+        let shown = DataDrivenForm {
+            title: "Form".into(),
+            close: None,
+            items: (0..12)
+                .map(|key| FormEntry { key, item: field() })
+                .collect(),
+        };
+        let height = canvas.r(FIELD);
+        let chrome = canvas.r(MARGIN) * 2.0 + canvas.r(HEADER) + canvas.r(EDGE) * 2.0;
+        for (room, editing) in [(4.0, 11), (4.0, 0), (4.0, 6), (1.0, 11), (1.0, 0)] {
+            let size = [1280.0, (chrome + height * room).ceil() + 1.0];
+            let state = State {
+                hovered: None,
+                pressed: None,
+                open: None,
+                editing: Some(editing),
+                reveal: true,
+            };
+            let drawn = form(&mut canvas, &shown, &state, size, "form").unwrap();
+            let bounds = drawn
+                .hits
+                .iter()
+                .find_map(|(hit, bounds)| (*hit == FormHit::Item(editing)).then_some(*bounds))
+                .expect("the edited field shows");
+            assert!((bounds.max().y() - bounds.min().y() - height).abs() < 0.5);
+        }
+    }
 
     #[test]
     fn slider_height_measures_the_caption_beside_its_value() {

@@ -29,11 +29,76 @@ fn insertion_respects_the_width_predicate_and_cursor_moves_across_lines() {
     assert_eq!(edit.cursor(), (1, 0));
     edit.left();
     assert_eq!(edit.cursor(), (0, 3));
-    edit.backspace();
+    edit.backspace(|_| true);
     edit.home();
-    edit.delete();
+    edit.delete(|_| true);
     assert_eq!(edit.lines()[0], "b");
     assert!(edit.changed());
+}
+
+#[test]
+fn the_width_predicate_sees_formatting_inherited_from_lines_above() {
+    for persist in [false, true] {
+        let mut face = NbtCompound::default();
+        face.insert("Text", NbtValue::String("§a\nbb".into()));
+        face.insert("PersistFormatting", NbtValue::Byte(persist.into()));
+        let mut root = NbtCompound::default();
+        root.insert("FrontText", NbtValue::Compound(face));
+        let mut edit = SignEdit::new([1, 2, 3], true, root);
+        let fits = |line: &str| !(line.contains("§l") && line.contains("bb"));
+        assert!(edit.insert('§', fits));
+        assert_eq!(edit.insert('l', fits), !persist);
+        if persist {
+            edit.backspace(|_| true);
+        }
+        edit.down();
+        let mut seen = Vec::new();
+        edit.end();
+        edit.insert('c', |line| {
+            seen.push(line.to_owned());
+            true
+        });
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].ends_with("bbc"));
+        assert_eq!(seen[0].starts_with('§'), persist);
+    }
+}
+
+#[test]
+fn removing_a_reset_cannot_widen_a_fitting_line_below() {
+    let mut face = NbtCompound::default();
+    face.insert("Text", NbtValue::String("§lX§r\nfull\noverlong".into()));
+    face.insert("PersistFormatting", NbtValue::Byte(1));
+    let mut root = NbtCompound::default();
+    root.insert("FrontText", NbtValue::Compound(face));
+    let mut edit = SignEdit::new([1, 2, 3], true, root);
+    let fits =
+        |line: &str| !line.contains("overlong") && !(line.contains("§l") && line.contains("full"));
+    edit.end();
+    edit.backspace(fits);
+    assert_eq!(edit.lines()[0], "§lX§r");
+    assert_eq!(edit.cursor(), (0, 5));
+    edit.left();
+    edit.delete(fits);
+    assert_eq!(edit.lines()[0], "§lX§r");
+    edit.down();
+    edit.down();
+    edit.home();
+    assert!(!edit.insert('!', fits), "an overlong line cannot grow");
+    edit.delete(|_| false);
+    assert_eq!(edit.lines()[2], "verlong", "an overlong line can shrink");
+}
+
+#[test]
+fn a_sign_opened_before_its_block_is_known_adopts_it_later() {
+    let mut edit = sign("").with_block(None);
+    assert_eq!(edit.look().wrap_pixels(), STANDING_WRAP_PIXELS);
+    edit.resolve_block(|position| {
+        assert_eq!(position, [1, 2, 3]);
+        Some("minecraft:oak_hanging_sign")
+    });
+    assert_eq!(edit.look().wrap_pixels(), HANGING_WRAP_PIXELS);
+    edit.resolve_block(|_| panic!("a known block is not looked up again"));
 }
 
 #[test]
@@ -48,11 +113,38 @@ fn enter_advances_until_the_last_line_then_finishes() {
 fn multibyte_characters_edit_by_character() {
     let mut edit = sign("é§");
     edit.end();
-    edit.backspace();
+    edit.backspace(|_| true);
     assert_eq!(edit.lines()[0], "é");
     edit.left();
-    edit.delete();
+    edit.delete(|_| true);
     assert_eq!(edit.lines()[0], "");
+}
+
+/// On a full line, half a code would show as text, so either key removes the whole code from
+/// either side of it.
+#[test]
+fn a_code_on_a_full_line_is_removed_whole() {
+    let fits = |line: &str| {
+        ui::parse_bedrock_text(line, line.len())
+            .is_ok_and(|spans| spans.plain_text().chars().count() <= 3)
+    };
+    let at = |column: usize| {
+        let mut edit = sign("ébc§a");
+        for _ in 0..column {
+            edit.right();
+        }
+        edit
+    };
+    for column in [4, 5] {
+        let mut edit = at(column);
+        edit.backspace(fits);
+        assert_eq!((edit.text().as_str(), edit.cursor()), ("ébc", (0, 3)));
+    }
+    for column in [3, 4] {
+        let mut edit = at(column);
+        edit.delete(fits);
+        assert_eq!((edit.text().as_str(), edit.cursor()), ("ébc", (0, 3)));
+    }
 }
 
 #[test]
@@ -228,7 +320,7 @@ fn sign_text_distinguishes_cursor_padding_from_edited_lines() {
     assert!(!edit.changed());
     assert!(edit.insert('é', |_| true));
     assert_eq!(edit.text(), "\n\né");
-    edit.backspace();
+    edit.backspace(|_| true);
     assert_eq!(edit.text(), "\n\n");
     assert!(edit.changed());
 }

@@ -2,6 +2,7 @@ package experience
 
 import (
 	"context"
+	"debug/buildinfo"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -75,6 +76,19 @@ func TestHelperGuestBuildDirectory(t *testing.T) {
 				t.Fatalf("guest build directory = %q, %v; want %q", buildDir, err, filepath.ToSlash(test.want))
 			}
 		})
+	}
+}
+
+// GOFLAGS=-race would make every helper exit take a second.
+func TestFakeHelperIgnoresTheRaceFlag(t *testing.T) {
+	info, err := buildinfo.ReadFile(fakeHelperBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "-race" && setting.Value == "true" {
+			t.Fatal("the fake helper was built with the race detector")
+		}
 	}
 }
 

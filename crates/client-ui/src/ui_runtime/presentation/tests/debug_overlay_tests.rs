@@ -6,6 +6,7 @@ use ui::{DpiScale, UiVisual};
 use super::super::debug_overlay;
 use crate::test_support::mini_engine_presentation;
 use crate::ui_runtime::UiRuntime;
+use crate::ui_runtime::presentation::frame::OBFUSCATION_STEP_MILLIS;
 use crate::ui_runtime::presentation::{DebugLines, UiPresentationRuntime};
 use ui_engine::text_metrics::TextMetrics;
 
@@ -443,7 +444,7 @@ fn unchanged_overlay_paint_allocates_nothing_and_reuses_glyph_runs() {
         .append_debug_overlay(&mut nodes, &mut 1, metrics, [800.0, 600.0])
         .unwrap();
     let expected = nodes.clone();
-    let passes = presentation.debug_overlay.passes;
+    let passes = presentation.debug.debug_overlay.passes;
     nodes.clear();
     let (result, allocations) = test_alloc::count(|| {
         presentation.append_debug_overlay(&mut nodes, &mut 1, metrics, [800.0, 600.0])
@@ -453,7 +454,7 @@ fn unchanged_overlay_paint_allocates_nothing_and_reuses_glyph_runs() {
         allocations, 0,
         "unchanged diagnostics retain their painted nodes"
     );
-    assert_eq!(presentation.debug_overlay.passes, passes);
+    assert_eq!(presentation.debug.debug_overlay.passes, passes);
     assert_eq!(nodes, expected);
     for (current, kept) in nodes.iter().zip(&expected) {
         if let (
@@ -519,7 +520,7 @@ fn unchanged_overlay_frame_reuses_geometry_and_publication() {
             DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    let tree_builds = presentation.tree_builds;
+    let tree_builds = presentation.publication.tree_builds;
     let second = presentation
         .build(
             &player,
@@ -529,7 +530,7 @@ fn unchanged_overlay_frame_reuses_geometry_and_publication() {
             DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    assert_eq!(presentation.tree_builds, tree_builds);
+    assert_eq!(presentation.publication.tree_builds, tree_builds);
     assert_eq!(first.revision, second.revision);
     assert!(std::sync::Arc::ptr_eq(&first.vertices, &second.vertices));
     assert!(std::sync::Arc::ptr_eq(&first.indices, &second.indices));
@@ -559,7 +560,7 @@ fn overlay_paint_refreshes_when_its_presentation_inputs_change() {
             )
             .unwrap();
         match change {
-            "font" => presentation.font = ui_engine::test_support::fixture_font(),
+            "font" => presentation.text.font = ui_engine::test_support::fixture_font(),
             "viewport" => {
                 viewport[0] += 100;
                 content[0] += 100.0;
@@ -567,15 +568,20 @@ fn overlay_paint_refreshes_when_its_presentation_inputs_change() {
             "scale" => preference = Some(1),
             "grid" => {}
             "dpi" => dpi = 2.0,
-            "solid" => presentation.solid_texture_page += 1,
-            "safe" => presentation.set_safe_area(ui::SafeArea::new(4.0, 2.0, 0.0, 0.0).unwrap()),
+            "solid" => presentation.images.solid_texture_page += 1,
+            "safe" => {
+                presentation.set_safe_area(ui::SafeArea::new(4.0, 2.0, 0.0, 0.0).unwrap());
+            }
             "engine" => presentation
                 .enable_json_ui(crate::test_support::mini_carrier())
                 .unwrap(),
             _ => unreachable!(),
         }
-        presentation.debug_overlay.retain_font(&presentation.font);
-        let paints = presentation.debug_overlay.paints;
+        presentation
+            .debug
+            .debug_overlay
+            .retain_font(&presentation.text.font);
+        let paints = presentation.debug.debug_overlay.paints;
         let mut metrics =
             TextMetrics::for_viewport(viewport, DpiScale::new(dpi).unwrap(), preference);
         if change == "grid" {
@@ -586,7 +592,11 @@ fn overlay_paint_refreshes_when_its_presentation_inputs_change() {
         presentation
             .append_debug_overlay(&mut nodes, &mut 1, metrics, content)
             .unwrap();
-        assert_eq!(presentation.debug_overlay.paints, paints + 1, "{change}");
+        assert_eq!(
+            presentation.debug.debug_overlay.paints,
+            paints + 1,
+            "{change}"
+        );
         if change == "grid" {
             assert_ne!(nodes, previous_nodes);
         }
@@ -595,7 +605,7 @@ fn overlay_paint_refreshes_when_its_presentation_inputs_change() {
             .append_debug_overlay(&mut nodes, &mut 1, metrics, content)
             .unwrap();
         assert_eq!(
-            presentation.debug_overlay.paints,
+            presentation.debug.debug_overlay.paints,
             paints + 1,
             "unchanged {change}"
         );
@@ -613,7 +623,7 @@ fn publishing_equal_overlay_lines_keeps_both_buffer_sets() {
     assert!(presentation.swap_debug_lines(&mut staged));
     assert!(staged.is_none());
     assert_eq!(
-        presentation.debug_lines.as_ref().unwrap().left[0].as_ptr(),
+        presentation.debug.debug_lines.as_ref().unwrap().left[0].as_ptr(),
         storage
     );
     staged = Some(DebugLines {
@@ -627,7 +637,7 @@ fn publishing_equal_overlay_lines_keeps_both_buffer_sets() {
     assert_eq!(allocations, 0);
     assert_eq!(staged.as_ref().unwrap().left[0].as_ptr(), staged_storage);
     assert_eq!(
-        presentation.debug_lines.as_ref().unwrap().left[0].as_ptr(),
+        presentation.debug.debug_lines.as_ref().unwrap().left[0].as_ptr(),
         storage
     );
     staged.as_mut().unwrap().left[0].clear();
@@ -635,7 +645,7 @@ fn publishing_equal_overlay_lines_keeps_both_buffer_sets() {
     assert!(presentation.swap_debug_lines(&mut staged));
     assert_eq!(staged.as_ref().unwrap().left[0].as_ptr(), storage);
     assert_eq!(
-        presentation.debug_lines.as_ref().unwrap().left[0],
+        presentation.debug.debug_lines.as_ref().unwrap().left[0],
         "FPS 359"
     );
 }
@@ -652,8 +662,8 @@ fn changes_outside_displayed_rows_keep_paint_and_glyphs() {
     presentation
         .append_debug_overlay(&mut nodes, &mut 1, metrics, [800.0, 600.0])
         .unwrap();
-    let paints = presentation.debug_overlay.paints;
-    let passes = presentation.debug_overlay.passes;
+    let paints = presentation.debug.debug_overlay.paints;
+    let passes = presentation.debug.debug_overlay.passes;
     lines.left[49] = "changed hidden row".into();
     presentation.set_debug_lines(Some(lines));
     nodes.clear();
@@ -663,8 +673,8 @@ fn changes_outside_displayed_rows_keep_paint_and_glyphs() {
             .unwrap();
     });
     assert_eq!(allocations, 0);
-    assert_eq!(presentation.debug_overlay.paints, paints);
-    assert_eq!(presentation.debug_overlay.passes, passes);
+    assert_eq!(presentation.debug.debug_overlay.paints, paints);
+    assert_eq!(presentation.debug.debug_overlay.passes, passes);
 }
 
 #[test]
@@ -744,14 +754,14 @@ fn retained_overlay_reparents_when_other_hud_nodes_change() {
         .map(|node| (node.id().get(), node.parent().map(|parent| parent.get())))
         .collect();
     let end = next;
-    let paints = presentation.debug_overlay.paints;
+    let paints = presentation.debug.debug_overlay.paints;
     nodes.clear();
     next = 17;
     presentation
         .append_debug_overlay(&mut nodes, &mut next, metrics, [800.0, 600.0])
         .unwrap();
     assert_eq!(next, end + 10);
-    assert_eq!(presentation.debug_overlay.paints, paints);
+    assert_eq!(presentation.debug.debug_overlay.paints, paints);
     for (node, (id, parent)) in nodes.iter().zip(identities) {
         assert_eq!(node.id().get(), id + 10);
         assert_eq!(
@@ -872,11 +882,17 @@ fn unchanged_overlay_frames_reuse_scene_assembly_storage() {
             DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    let capacity = presentation.assembly_nodes.capacity();
-    let storage = presentation.assembly_nodes.as_ptr();
-    let retained_storage = presentation.last_frame.as_ref().unwrap().nodes.as_ptr();
-    let tree_builds = presentation.tree_builds;
-    assert!(!presentation.assembly_nodes.is_empty());
+    let capacity = presentation.publication.assembly_nodes.capacity();
+    let storage = presentation.publication.assembly_nodes.as_ptr();
+    let retained_storage = presentation
+        .publication
+        .last_frame
+        .as_ref()
+        .unwrap()
+        .nodes
+        .as_ptr();
+    let tree_builds = presentation.publication.tree_builds;
+    assert!(!presentation.publication.assembly_nodes.is_empty());
     let second = presentation
         .build(
             &player,
@@ -886,13 +902,19 @@ fn unchanged_overlay_frames_reuse_scene_assembly_storage() {
             DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    assert_eq!(presentation.assembly_nodes.capacity(), capacity);
-    assert_eq!(presentation.assembly_nodes.as_ptr(), storage);
+    assert_eq!(presentation.publication.assembly_nodes.capacity(), capacity);
+    assert_eq!(presentation.publication.assembly_nodes.as_ptr(), storage);
     assert_eq!(
-        presentation.last_frame.as_ref().unwrap().nodes.as_ptr(),
+        presentation
+            .publication
+            .last_frame
+            .as_ref()
+            .unwrap()
+            .nodes
+            .as_ptr(),
         retained_storage
     );
-    assert_eq!(presentation.tree_builds, tree_builds);
+    assert_eq!(presentation.publication.tree_builds, tree_builds);
     assert_eq!(first.revision, second.revision);
     assert!(std::sync::Arc::ptr_eq(&first.vertices, &second.vertices));
     assert!(std::sync::Arc::ptr_eq(&first.indices, &second.indices));
@@ -907,10 +929,16 @@ fn unchanged_overlay_frames_reuse_scene_assembly_storage() {
             DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    assert_eq!(presentation.assembly_nodes.capacity(), capacity);
-    assert_eq!(presentation.assembly_nodes.as_ptr(), storage);
+    assert_eq!(presentation.publication.assembly_nodes.capacity(), capacity);
+    assert_eq!(presentation.publication.assembly_nodes.as_ptr(), storage);
     assert_eq!(
-        presentation.last_frame.as_ref().unwrap().nodes.as_ptr(),
+        presentation
+            .publication
+            .last_frame
+            .as_ref()
+            .unwrap()
+            .nodes
+            .as_ptr(),
         retained_storage
     );
 }
@@ -939,52 +967,55 @@ fn obfuscated_overlay_text_keeps_its_style_and_resamples_frame_geometry() {
             .unwrap()
     };
     build(&mut presentation, 0);
-    let tree_builds = presentation.tree_builds;
-    let paints = presentation.debug_overlay.paints;
-    assert!(presentation.last_frame.is_some());
-    assert!(presentation.assembly_nodes.iter().any(|node| {
+    let tree_builds = presentation.publication.tree_builds;
+    let paints = presentation.debug.debug_overlay.paints;
+    assert!(presentation.publication.last_frame.is_some());
+    assert!(presentation.publication.assembly_nodes.iter().any(|node| {
         matches!(node.visual(), UiVisual::Text { layout, .. }
             if layout.glyphs().iter().any(|glyph| glyph.style.obfuscated))
     }));
     let obfuscated = presentation
+        .publication
         .assembly_nodes
         .iter()
         .filter(
             |node| matches!(node.visual(), UiVisual::Text { layout, .. } if layout.obfuscated()),
         )
         .count();
-    for now in 1..8 {
-        let redrawn = presentation.redrawn_nodes;
+    // Each frame lands on another `§k` roll.
+    for now in (1..8).map(|roll| roll * OBFUSCATION_STEP_MILLIS) {
+        let redrawn = presentation.publication.redrawn_nodes;
         let drawn = build(&mut presentation, now);
-        full.last_frame = None;
+        full.publication.last_frame = None;
         let expected = build(&mut full, now);
         assert_eq!(drawn.vertices, expected.vertices, "frame at {now}");
         assert_eq!(drawn.indices, expected.indices, "frame at {now}");
         assert_eq!(drawn.batches, expected.batches, "frame at {now}");
         assert_eq!(
-            presentation.tree_builds, tree_builds,
+            presentation.publication.tree_builds, tree_builds,
             "§k text keeps the retained frame"
         );
         assert_eq!(
-            presentation.redrawn_nodes - redrawn,
+            presentation.publication.redrawn_nodes - redrawn,
             obfuscated,
             "only the §k labels are emitted again"
         );
     }
-    assert_eq!(presentation.debug_overlay.paints, paints);
-    assert!(presentation.assembly_nodes.iter().any(|node| {
+    assert_eq!(presentation.debug.debug_overlay.paints, paints);
+    assert!(presentation.publication.assembly_nodes.iter().any(|node| {
         matches!(node.visual(), UiVisual::Text { layout, .. }
             if layout.glyphs().iter().any(|glyph| glyph.style.obfuscated))
     }));
 }
 
-/// Descenders such as the tails of `y` and `g` stay inside the row strip that clips them.
+/// Whole glyphs, descenders such as the tails of `y` and `g` included, stay on their row's strip,
+/// even when a long row is cut to the column.
 #[test]
-fn row_clips_keep_whole_glyphs_including_descenders() {
+fn row_strips_back_whole_glyphs_including_descenders() {
     for (size, dpi) in [([800, 600], 1.0), ([1920, 1080], 2.0)] {
         let mut presentation = mini_engine_presentation();
         presentation.set_debug_lines(Some(DebugLines {
-            left: vec!["daylight: cycling".into(), "gjpqy".into()],
+            left: vec!["daylight: cycling".into(), "gjpqy".repeat(100)],
             right: vec!["Display: 1920x1129".into()],
         }));
         let metrics = TextMetrics::for_viewport(size, DpiScale::new(dpi).unwrap(), None);
@@ -995,41 +1026,110 @@ fn row_clips_keep_whole_glyphs_including_descenders() {
             .unwrap();
         let by_id: std::collections::BTreeMap<_, _> =
             nodes.iter().map(|node| (node.id(), node)).collect();
-        // Node bounds are relative to the parent; this is a node's top edge on screen.
-        let top = |id: ui::UiNodeId| {
-            let mut y = 0.0;
+        // Node bounds are relative to the parent; this is a node's top-left corner on screen.
+        let origin = |id: ui::UiNodeId| {
+            let mut corner = [0.0; 2];
             let mut current = by_id.get(&id);
             while let Some(node) = current {
-                y += node.bounds().min().y();
+                corner[0] += node.bounds().min().x();
+                corner[1] += node.bounds().min().y();
                 current = node.parent().and_then(|parent| by_id.get(&parent));
             }
-            y
+            corner
         };
-        let mut checked = 0;
-        for node in &nodes {
-            let UiVisual::Text { layout, .. } = node.visual() else {
-                continue;
-            };
-            let text_top = top(node.id());
-            let mut parent = node.parent().and_then(|id| by_id.get(&id));
-            while let Some(ancestor) = parent {
-                if ancestor.clips_children() {
-                    let clip_top = top(ancestor.id());
-                    let clip_bottom = clip_top + ancestor.bounds().height();
-                    for glyph in layout.glyphs() {
-                        let y0 = text_top + glyph.bounds_64[1] as f32 / 64.0;
-                        let y1 = text_top + glyph.bounds_64[3] as f32 / 64.0;
-                        assert!(
-                            y0 >= clip_top - 1e-3 && y1 <= clip_bottom + 1e-3,
-                            "{:?} glyph rows {y0}..{y1} leave clip rows {clip_top}..{clip_bottom} at {size:?}",
-                            glyph.codepoint,
-                        );
-                        checked += 1;
-                    }
-                }
-                parent = ancestor.parent().and_then(|id| by_id.get(&id));
+        let strips: Vec<_> = nodes
+            .iter()
+            .filter(|node| matches!(node.visual(), UiVisual::Solid { .. }))
+            .collect();
+        let texts: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match node.visual() {
+                UiVisual::Text { layout, .. } => Some((node, layout)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!([strips.len(), texts.len()], [3; 2]);
+        assert!(texts[1].1.ellipsized());
+        for (strip, (text, layout)) in strips.iter().zip(&texts) {
+            let [left, top] = origin(strip.id());
+            let [right, bottom] = [left + strip.bounds().width(), top + strip.bounds().height()];
+            let [x, y] = origin(text.id());
+            assert!(!layout.glyphs().is_empty());
+            for glyph in layout.glyphs() {
+                let [x0, y0, x1, y1] = glyph.bounds_64.map(|edge| edge as f32 / 64.0);
+                // Glyph edges round to 1/64 pixel.
+                let slack = 1.0 / 64.0 + 1e-3;
+                assert!(
+                    x + x0 >= left - slack
+                        && y + y0 >= top - slack
+                        && x + x1 <= right + slack
+                        && y + y1 <= bottom + slack,
+                    "{:?} at {size:?} leaves its strip {left}..{right}, {top}..{bottom}",
+                    glyph.codepoint,
+                );
             }
         }
-        assert!(checked > 0, "rows clip their glyphs at {size:?}");
+    }
+}
+
+/// However many rows show, their strips are one draw and their text another. Both span the
+/// screen's centre, yet short rows cover none of the crosshair there.
+#[test]
+fn full_columns_draw_in_two_batches_and_leave_the_crosshair_clear() {
+    const ROWS: usize = 35;
+    let mut presentation = mini_engine_presentation();
+    let rows =
+        |side: &str| -> Vec<String> { (0..ROWS).map(|row| format!("{side} {row}: 0")).collect() };
+    presentation.set_debug_lines(Some(DebugLines {
+        left: rows("left"),
+        right: rows("right"),
+    }));
+    let mut nodes = Vec::new();
+    presentation
+        .append_debug_overlay(
+            &mut nodes,
+            &mut 1,
+            TextMetrics::for_viewport([1920, 1080], DpiScale::new(1.0).unwrap(), None),
+            [1920.0, 1080.0],
+        )
+        .unwrap();
+    let mut tree = ui::UiTree::new(nodes).unwrap();
+    tree.layout(
+        super::super::rect(0.0, 0.0, 1920.0, 1080.0).unwrap(),
+        ui::UiScale::default(),
+        ui::SafeArea::ZERO,
+    )
+    .unwrap();
+    let draw = tree.build_draw_list().unwrap();
+    assert_eq!(draw.batches.len(), 2, "all strips, then all text");
+    assert_eq!(
+        draw.batches[0].texture_page,
+        presentation.images.solid_texture_page
+    );
+    assert_eq!(draw.batches[0].index_range, 0..(ROWS * 2 * 6) as u32);
+    // Whether the box around these vertices stays off the 64-pixel square at the centre.
+    let misses = |indices: &[u32]| {
+        let mut bounds = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for &index in indices {
+            let [x, y] = draw.vertices[index as usize].position;
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+        bounds[0] > 992.0 || bounds[2] < 928.0 || bounds[1] > 572.0 || bounds[3] < 508.0
+    };
+    for batch in &draw.batches {
+        let indices =
+            &draw.indices[batch.index_range.start as usize..batch.index_range.end as usize];
+        assert!(!misses(indices), "the batch reaches past the centre");
+        assert!(indices.chunks(3).all(misses), "a row covers the crosshair");
     }
 }

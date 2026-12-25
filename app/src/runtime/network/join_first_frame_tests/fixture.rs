@@ -25,14 +25,9 @@ pub(super) fn blocks() -> protocol::CustomBlocks {
         protocol::CustomBlocks::from_definitions([("join:floor", [10, 0, 0].as_slice())]);
     Arc::make_mut(&mut Arc::make_mut(&mut blocks.blocks)[0].visual)
         .base
-        .materials = Some(Box::new([protocol::CustomMaterialInstance {
-        name: "*".into(),
-        texture: "join_floor".into(),
-        render_method: None,
-        tint_method: None,
-        ambient_occlusion: None,
-        face_dimming: None,
-    }]));
+        .materials = Some(Box::new([
+        protocol::CustomMaterialInstance::with_authored_defaults("*", "join_floor"),
+    ]));
     blocks
 }
 
@@ -262,10 +257,8 @@ pub(super) fn install_renderer(
 pub(super) fn seed_resident_terrain(app: &mut App) {
     let mut meshes = None;
     test_time::eventually("resident terrain lighting", || {
-        let mut world = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = world.stream_mut().unwrap();
         stream.begin_frame_work();
         stream.poll(EYE, 0);
         meshes = stream

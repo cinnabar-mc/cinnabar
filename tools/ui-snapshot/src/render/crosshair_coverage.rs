@@ -1,10 +1,17 @@
 //! Contrasting backdrops expose opaque cursor backgrounds and partial coverage.
 
-use super::{Error, sprite_outline::rect};
+use super::Error;
 use image::ImageEncoder;
 use jsonui_editor::raster::{Canvas, Page};
 use std::{path::Path, sync::Arc};
-use ui::{UiNode, UiNodeId, UiTree, UiVisual};
+use ui::{UiNode, UiNodeId, UiPoint, UiRect, UiTree, UiVisual};
+
+/// Checked fixture geometry from finite `[left, top, right, bottom]` bounds.
+fn rect(bounds: [f32; 4]) -> Result<UiRect, Error> {
+    let point = |x, y| UiPoint::new(x, y).map_err(|error| Error::Invalid(format!("{error:?}")));
+    UiRect::new(point(bounds[0], bounds[1])?, point(bounds[2], bounds[3])?)
+        .map_err(|error| Error::Invalid(format!("{error:?}")))
+}
 
 /// Captures original cursor art, or a caller-supplied pack's icons-sheet crop.
 pub(super) fn png(size: [u32; 2], fixed: bool, pack: Option<&Path>) -> Result<Vec<u8>, Error> {

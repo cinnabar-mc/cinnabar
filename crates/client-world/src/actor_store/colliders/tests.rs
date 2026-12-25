@@ -77,16 +77,19 @@ fn move_to(store: &mut ActorStore, runtime: u64, x: f32, teleported: bool) {
 }
 
 /// Compares cached output with a fresh query of every actor, independently of retained membership.
-fn current(store: &ActorStore, mover: u64, rider: i64) -> Arc<[ActorCollisionBounds]> {
+fn current(store: &ActorStore, mover: u64, rider: i64) -> Arc<[ActorCollider]> {
     let mount = store.ridden_unique_id(rider);
     let mut actors: Vec<_> = store.actors.values().collect();
     actors.sort_unstable_by_key(|actor| actor.runtime_id);
     let expected: Vec<_> = actors
         .into_iter()
         .filter(|actor| {
-            actor.is_collidable() && actor.runtime_id != mover && Some(actor.unique_id) != mount
+            actor.is_collidable()
+                && actor.runtime_id != mover
+                && Some(actor.unique_id) != mount
+                && !store.rides(actor.unique_id, rider)
         })
-        .filter_map(ActorSnapshot::movement_collision_bounds)
+        .filter_map(ActorCollider::of)
         .collect();
     let actual = store.movement_collider_snapshot(mover, rider);
     assert_eq!(&*actual, expected.as_slice());
@@ -153,7 +156,7 @@ fn dying_solid_dragon() -> ActorStore {
 fn dragon_death_lifts_refresh_exact_bounds_and_preserve_old_snapshots() {
     let mut store = dying_solid_dragon();
     let initial = current(&store, 0, 0);
-    let (min, max) = initial[0];
+    let (min, max) = initial[0].bounds;
     let height = max[1] - min[1];
     let mut y = min[1];
     for _ in 0..6 {
@@ -164,12 +167,12 @@ fn dragon_death_lifts_refresh_exact_bounds_and_preserve_old_snapshots() {
         y += super::super::dragon_particles::DEATH_LIFT_PER_TICK;
         let lifted = current(&store, 0, 0);
         assert_eq!(
-            lifted[0],
+            lifted[0].bounds,
             ([min[0], y, min[2]], [max[0], y + height, max[2]])
         );
         assert!(!Arc::ptr_eq(&previous, &lifted));
         assert_eq!(previous[0], previous_bounds);
-        assert_eq!(initial[0], (min, max));
+        assert_eq!(initial[0].bounds, (min, max));
     }
     let settled = current(&store, 0, 0);
     let visits = store
@@ -379,8 +382,8 @@ fn interpolation_preserves_changed_coordinate_bits() {
     apply(&mut store, ActorEvent::Move(movement));
     store.advance_interpolation_ticks(3);
     let changed = current(&store, 0, 0);
-    assert_eq!(changed[0].0[1].to_bits(), (-0.0_f32).to_bits());
-    assert_eq!(original[0].0[1].to_bits(), 0.0_f32.to_bits());
+    assert_eq!(changed[0].bounds.0[1].to_bits(), (-0.0_f32).to_bits());
+    assert_eq!(original[0].bounds.0[1].to_bits(), 0.0_f32.to_bits());
     assert!(!Arc::ptr_eq(&original, &changed));
 }
 
@@ -534,6 +537,27 @@ fn falling_block_offset_and_dedicated_painting_bounds_follow_the_live_actor() {
         apply(&mut store, ActorEvent::PaintingSpawn { spawn, painting });
         let boxes = current(&store, 0, 0);
         assert_eq!(boxes.len(), 2);
-        assert_eq!(boxes[1], store.get(91).unwrap().bounding_box().unwrap());
+        assert_eq!(
+            boxes[1].bounds,
+            store.get(91).unwrap().bounding_box().unwrap()
+        );
     }
+}
+
+/// A direct passenger of the mover never blocks it: a solid passenger a server seats on the
+/// player would otherwise hold the player inside its box. A rider of that passenger still does.
+#[test]
+fn the_movers_own_riders_never_collide_with_it() {
+    let mut store = ActorStore::new(1, 0);
+    for runtime in [2, 3, 4] {
+        spawn(&mut store, runtime, 10 + runtime as i64, true);
+    }
+    assert_eq!(current(&store, 1, 100).len(), 3);
+    link(&mut store, 12, 100, protocol::ActorLinkType::Passenger);
+    assert_eq!(current(&store, 1, 100).len(), 2);
+    link(&mut store, 13, 12, protocol::ActorLinkType::Passenger);
+    assert!(store.rides(12, 100) && !store.rides(13, 100) && !store.rides(100, 12));
+    assert_eq!(current(&store, 1, 100).len(), 2);
+    link(&mut store, 12, 100, protocol::ActorLinkType::Remove);
+    assert_eq!(current(&store, 1, 100).len(), 3);
 }

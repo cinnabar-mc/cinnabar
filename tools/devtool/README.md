@@ -5,7 +5,7 @@
 ordinary resources and generated messages. `mod run --project <name>` starts the
 local development loop; `mod install <file.cmod> --server <world>` installs it. See [the author guide](../../docs/modding/src/appendix/paired-mods.md).
 
-`cargo run -p devtool --locked -- verify-affected --base origin/dev` selects
+`cargo run -p devtool --locked -- verify-affected --base origin/main` selects
 checks for the files changed since the base. It runs every selected check and
 reports all failures. A failure is accepted only when complete diagnostics show
 that the same failure also occurs on the resolved base commit. Unknown output,
@@ -35,6 +35,13 @@ wasm-bindgen version, installing a matching CLI under `target/web-tools` when ne
 The output includes the page, bindings, runtime carriers and canonical delivery
 manifest; it must stay outside `web/site` and must not already exist. See
 [relay setup](../../docs/web-relay.md) for HTTPS hosting and current limitations.
+
+## Performance budgets
+
+`cargo run -p devtool --locked -- instruction-budgets` counts every `instruction_budget_*` test
+under Callgrind and checks it against `instruction-budgets/<package>.json`. See
+[performance budgets](../../docs/benchmarks.md#performance-budgets) for the limits, adding a budget
+and accepting an increase with `perf-accepted: <reason>`.
 
 ## Startup acceptance
 

@@ -12,7 +12,7 @@ pub use declarations::{
     declarations_snapshot,
 };
 pub mod helper;
-pub use grants::{Capability, ModGrants};
+pub use grants::{Capability, ModGrants, saved_grants};
 mod action_filter;
 mod handlers;
 pub use runtime::cinnabar::extension::sound_handling::{Position as SoundPosition, SoundContext};
@@ -44,6 +44,7 @@ pub mod presentation;
 mod runtime;
 mod screens;
 pub mod server;
+mod server_policy;
 mod settings;
 mod terrain;
 pub use settings::{SettingsSnapshot, settings_companion};
@@ -51,9 +52,11 @@ pub use settings::{SettingsSnapshot, settings_companion};
 pub use packet_mod::NativeFrame;
 pub use runtime::HudTextMeasure;
 pub use runtime::cinnabar::extension::input::{
-    ActionBinding as InputActionBinding, BindingContext, BindingModifiers,
-    Bindings as InputBindings,
+    ActionBinding as InputActionBinding, BindingChange as InputBindingChange, BindingContext,
+    BindingModifiers, Bindings as InputBindings,
 };
+pub use runtime::cinnabar::extension::server_policy::Policy as ServerPolicy;
+pub use runtime::input_bindings::InputBindingWrite;
 pub use runtime::legacy_input::{
     MovementSnapshot as GameplayMovementSnapshot, Snapshot as GameplaySnapshot,
 };
@@ -61,9 +64,9 @@ pub use screens::{DataSource, KeyModifiers, LoadedPackage, ModEvent, ModScreens}
 
 pub use runtime::cinnabar::extension::gameplay::{
     BlockPosition as GameplayBlockPosition, CameraPose as GameplayCameraPose,
-    CameraRig as GameplayCameraRig, ControlModes as GameplayControlModes, Mob as GameplayMob,
+    CameraRig as GameplayCameraRig, ControlModes as GameplayControlModes,
     MovementInput as GameplayMovementInput, MovementIntents as GameplayMovementIntents,
-    Player as GameplayPlayer, Vector3 as GameplayVector3,
+    MovementOverride as GameplayMovementOverride, Vector3 as GameplayVector3,
 };
 pub use runtime::cinnabar::extension::player_state::{
     Actor as ActorObservation, ActorLife, Bounds as ActorObservationBounds,
@@ -75,7 +78,7 @@ pub use runtime::cinnabar::extension::player_state::{
 };
 pub use runtime::cinnabar::extension::{
     camera::DamageShake, events::Cue as ModCue, input::Controls as ControlFrame,
-    panel::Event as ControlEvent,
+    input::Scroll as ScrollFrame, panel::Event as ControlEvent,
 };
 
 pub use runtime::cinnabar::extension::terrain::{
@@ -101,8 +104,9 @@ pub struct GameplayFacts {
     pub camera: Option<GameplayCameraPose>,
     /// The full-strength native damage shake of the last presented view, in a connected world.
     pub damage_shake: Option<DamageShake>,
-    /// The local feet position last relayed to the server, in a connected world.
-    pub relayed_position: Option<GameplayVector3>,
+    /// The player's own cycled perspective, before mod and presentation overrides, while a
+    /// world streams outside a dimension transfer.
+    pub perspective: Option<mod_api::native_camera::Perspective>,
     /// A physical binding holds the use control.
     pub use_held: bool,
     /// Current physical attack control, before mod outputs.
@@ -205,6 +209,9 @@ pub struct ModHost {
     settings_seed: Option<String>,
     pending_events: Vec<ModEvent>,
     package: Option<LoadedPackage>,
+    /// The component's own declared identity, and the marketplace's signed one.
+    declared_id: Option<Arc<str>>,
+    signed_id: Option<Arc<str>>,
     layout: Option<ScreenLayout>,
     session: Arc<SessionData>,
     drawing_session: Option<mod_api::drawing::DrawingSession>,
@@ -225,6 +232,16 @@ pub fn empty_controls() -> ControlFrame {
         events: Vec::new(),
         pointer: None,
         wheel: 0.0,
+    }
+}
+
+/// No wheel input for an unowned or already consumed native frame.
+pub fn empty_scroll() -> ScrollFrame {
+    ScrollFrame {
+        line_x: 0.0,
+        line_y: 0.0,
+        pixel_x: 0.0,
+        pixel_y: 0.0,
     }
 }
 

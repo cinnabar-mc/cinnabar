@@ -8,6 +8,19 @@ fn menu() -> MenuView {
     MenuView::new(true, "Player".into())
 }
 
+/// Shows the loaded Profile card with an anonymous account and no featured screenshot.
+pub(super) fn profile_loaded() -> Fixture {
+    let mut view = MenuView::new(true, "ExamplePlayer".into());
+    view.screen = MenuScreen::Profile;
+    view.auth_state = launcher::menu::auth::AuthState::Authenticated;
+    view.feeds.profile.loaded = true;
+    view.feeds.profile.avatar_loaded = true;
+    view.feeds.profile.featured_screenshot_loaded = true;
+    view.feeds.profile.gamertag = "ExamplePlayer".into();
+    view.feeds.profile.xuid = "0".into();
+    Fixture::Menu(Box::new(view))
+}
+
 /// Shows invalid-cache failure or the fresh sign-in prompt with anonymous credentials.
 pub(super) fn sign_in_recovery(recovered: bool) -> Fixture {
     use launcher::menu::{auth::AuthState, sign_in::BrowserState};
@@ -87,6 +100,17 @@ pub(super) fn disconnect_local_world_offline() -> Fixture {
     };
     view.disconnect_message = Some(launcher::menu::disconnect::from_server(
         bridge::contract::DISCONNECT_KEY_LOCAL_WORLD_OFFLINE,
+    ));
+    Fixture::Menu(view)
+}
+
+/// Shows a join the core ended because the server never answered the login.
+pub(super) fn disconnect_login_unanswered() -> Fixture {
+    let Fixture::Menu(mut view) = disconnect() else {
+        unreachable!()
+    };
+    view.disconnect_message = Some(launcher::menu::disconnect::from_server(
+        bridge::contract::DISCONNECT_KEY_LOGIN_UNANSWERED,
     ));
     Fixture::Menu(view)
 }
@@ -261,6 +285,27 @@ pub(super) fn play_worlds() -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
+/// Shows the Worlds tab with two LAN worlds above a saved world.
+pub(super) fn play_worlds_lan() -> Fixture {
+    let Fixture::Menu(mut view) = play_worlds() else {
+        unreachable!("play_worlds is a menu fixture")
+    };
+    let lan = |address: &str, game_mode: &str, players: &str| launcher::menu::MenuLanCard {
+        level_name: "Bedrock level".to_owned(),
+        server_name: "Dedicated Server".to_owned(),
+        game_mode: game_mode.to_owned(),
+        hardcore: false,
+        players: players.to_owned(),
+        address: address.to_owned(),
+    };
+    view.lan_worlds = vec![
+        lan("lan/12345", "Creative", "1/10 players"),
+        lan("lan/67890", "Survival", "0/10 players"),
+    ]
+    .into();
+    Fixture::Menu(view)
+}
+
 /// The Worlds tab while a controller drives the menu, showing the bumper hints.
 pub(super) fn play_worlds_gamepad() -> Fixture {
     let Fixture::Menu(mut view) = play_worlds() else {
@@ -405,14 +450,13 @@ pub(super) fn world_create(tab: usize) -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
-/// Shows validation when natural terrain is requested on the built-in server.
-pub(super) fn world_create_dragonfly_natural() -> Fixture {
-    let Fixture::Menu(mut view) = world_create(0) else {
-        unreachable!()
-    };
-    view.local.create.backend = bridge::Backend::Dragonfly;
-    view.local.form_error = view.local.create.build().err().map(|error| error.message());
-    Fixture::Menu(view)
+/// Shows the preserved-save error without starting a server.
+pub(super) fn world_legacy_conversion() -> Fixture {
+    let mut view = menu();
+    view.screen = MenuScreen::Play;
+    view.local.screen = launcher::local_worlds::Screen::Error;
+    view.local.error = Some(launcher::local_worlds::world::LEGACY_WORLD_REQUIRES_CONVERSION.into());
+    Fixture::Menu(Box::new(view))
 }
 
 /// Shows saved BDS generation settings beside editable advanced rules.
@@ -444,13 +488,50 @@ pub(super) fn world_edit_advanced() -> Fixture {
     Fixture::Menu(view)
 }
 
+/// Shows the pack tab at `tab` of an edited BDS world carrying a few packs.
+pub(super) fn world_edit_packs(tab: usize, error: Option<&str>) -> Fixture {
+    use launcher::local_worlds::packs::{WorldPack, WorldPacks};
+    let Fixture::Menu(mut view) = world_edit_advanced() else {
+        unreachable!()
+    };
+    let pack = |name: &str, id: &str, external: bool| WorldPack {
+        id: id.into(),
+        version: [1, 2, 0],
+        name: name.into(),
+        description: if external {
+            String::new()
+        } else {
+            "Original artwork for the arena".into()
+        },
+        external,
+    };
+    view.local.tab = launcher::local_worlds::Tab::ALL[tab];
+    view.local.packs = Some(WorldPacks {
+        resource: vec![
+            pack(
+                "Arena textures",
+                "11111111-1111-4111-8111-111111111111",
+                false,
+            ),
+            pack("Sky overlay", "22222222-2222-4222-8222-222222222222", false),
+        ],
+        behaviour: vec![pack(
+            "33333333-3333-4333-8333-333333333333",
+            "33333333-3333-4333-8333-333333333333",
+            true,
+        )],
+    });
+    view.local.pack_error = error.map(str::to_owned);
+    Fixture::Menu(view)
+}
+
 /// Create and edit world-form states, one per tab plus the tall full-advanced view.
 pub(super) const WORLD_FORM_STATES: &[State] = &[
     State {
-        name: "world-create-dragonfly-natural",
+        name: "world-legacy-conversion",
         size: SIZE,
         gui_scale: GUI_SCALE,
-        fixture: world_create_dragonfly_natural,
+        fixture: world_legacy_conversion,
     },
     State {
         name: "world-create-general",
@@ -505,5 +586,17 @@ pub(super) const WORLD_FORM_STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: world_edit_advanced,
+    },
+    State {
+        name: "world-edit-resource-packs",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || world_edit_packs(4, None),
+    },
+    State {
+        name: "world-edit-behaviour-packs",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || world_edit_packs(5, Some("the file holds no behaviour pack")),
     },
 ];

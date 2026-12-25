@@ -27,9 +27,10 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | `mod_host::MEMORY_BYTES` | 16777216 | Linear memory per personal mod. |
 | `mod_api::MAX_LOADED_MODS` | 256 | Concurrent local mods. |
 | `mod_host::MAX_COMPONENT_BYTES` | 4194304 | Executable component bytes. |
-| `mod_host::MAX_COMPONENT_SOURCE_BYTES` | 21233966 | Component envelope including embedded resources. |
+| `mod_host::MAX_COMPONENT_SOURCE_BYTES` | 21234010 | Component envelope including embedded resources. |
 | `mod_host::package::MAX_PACKAGE_BYTES` | 16777216 | Indexed directory package bytes. |
 | `mod_host::MAX_LABEL_BYTES` | 256 | Plain label bytes. |
+| `mod_api::MAX_MOD_ID_BYTES` | 128 | Declared stable mod ID bytes. |
 | `mod_api::MAX_SETTINGS_BYTES` | 16384 | Settings JSON bytes. |
 
 After the host observes a new world session, each personal mod may run one frame callback with `WORLD_ENTRY_FRAME_FUEL`. Across all local mods, only one such callback is admitted per game update. It needs a full `FRAME_FUEL` reservation for admission and receives the full world-entry allowance. Its actual fuel use is charged to the shared frame pool; unused reservation fuel is refunded, and use beyond the pool reduces later frames' capacity. If the extra slot is busy, ordinary callbacks can continue and the mod keeps its pending allowance. A temporary missing world, dimension change, guest recovery or hot replacement does not renew a used allowance.
@@ -42,6 +43,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | --- | ---: | --- |
 | `mod_api::MAX_SELECTED_SLOT_READS` | 8 | Selected-slot reads per callback, apart from the player-state read allowance. |
 | `mod_api::MAX_INPUT_BINDINGS_PER_READ` | 16 | Physical binding entries copied per read. |
+| `mod_api::MAX_INPUT_BINDING_WRITES` | 8 | Actions whose player binding changes may await application at once. |
 | `mod_api::MAX_INPUT_BINDINGS` | 128 | Physical binding entries per settings snapshot. |
 | `mod_api::MAX_INPUT_ACTION_BYTES` | 32 | Bytes per stable binding action name. |
 | `mod_api::MAX_CONTROL_KEYS` | 64 | Physical keys per held/admitted/pressed list, selection or reservation. Held and admitted lists truncate independently in physical-name order; above the cap, chord resolution can differ from the host gate. |
@@ -51,15 +53,21 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `ui::mod_panel::MAX_PANEL_PATCH_BYTES` | 32768 | Panel patch bytes. |
 | `ui::mod_panel::MAX_PANEL_CONTROLS` | 512 | Controls per panel. |
 | `ui::mod_panel::MAX_PANEL_EVENTS` | 64 | Panel input events per batch. |
-| `ui::mod_panel::MAX_SURFACE_BINDINGS` | 256 | Scalar surface bindings. |
+| `ui::mod_panel::MAX_SURFACE_BINDINGS` | 384 | Scalar surface bindings. |
 | `ui::mod_panel::MAX_SURFACE_PATCH_BYTES` | 65536 | Surface patch bytes. |
 | `mod_api::presentation::MAX_ANNOTATIONS` | 128 | Actor annotations. |
 | `mod_api::presentation::MAX_ANNOTATION_SPANS` | 4 | Spans per annotation surface. |
 | `mod_api::presentation::MAX_ANNOTATION_SPAN_BYTES` | 32 | Bytes per annotation span. |
-| `mod_api::presentation::MAX_ACTOR_TINTS` | 64 | Actor tints. |
+| `mod_api::presentation::MAX_NAMETAG_RULES` | 128 | Nametag visibility rules. |
+| `mod_api::presentation::MAX_TINT_RULES` | 128 | Actor tint rules. |
 | `mod_api::presentation::MAX_TOOLTIP_LINES` | 256 | Retained tooltip lines. |
 | `mod_api::presentation::MAX_ITEM_TOOLTIP_LINES` | 8 | Extra tooltip lines shown for one item. |
 | `mod_api::presentation::MAX_TOOLTIP_LINE_BYTES` | 96 | Bytes per tooltip line. |
+| `mod_api::presentation::MAX_ITEM_SCALES` | 64 | Scaled dropped-item identifiers. |
+| `mod_api::presentation::MIN_ITEM_SCALE` | 0.1 | Minimum dropped-item size factor. |
+| `mod_api::presentation::MAX_ITEM_SCALE` | 8 | Maximum dropped-item size factor. |
+| `mod_api::presentation::MIN_GUI_SCALE` | 0.5 | Minimum GUI scale, in physical pixels per GUI unit. |
+| `mod_api::presentation::MAX_GUI_SCALE` | 8 | Maximum GUI scale before the window lowers it. |
 | `mod_api::presentation::MAX_CHAT_ACTIONS` | 32 | Retained chat actions. |
 | `mod_api::presentation::MAX_CHAT_ACTION_TEXT_BYTES` | 96 | Bytes per chat span. |
 | `mod_api::presentation::MAX_CHAT_ACTION_ID_BYTES` | 48 | Bytes per chat action ID. |
@@ -102,10 +110,10 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 
 | Constant | Value | Scope |
 | --- | ---: | --- |
-| `mod_api::MAX_GAMEPLAY_PLAYERS` | 128 | Remote player poses per gameplay snapshot. |
-| `mod_api::MAX_GAMEPLAY_MOBS` | 64 | Nearby non-player poses. |
-| `mod_api::MAX_MOB_RANGE_BLOCKS` | 64 | Non-player observation radius in blocks. |
-| `mod_api::MAX_OBSERVED_ACTORS` | 16 | Actor observations per read. |
+| `mod_api::MAX_GAMEPLAY_PLAYERS` | 128 | Remote player poses per native packet-mod frame. |
+| `mod_api::MAX_READ_ACTORS` | 16 | Actor rows per `read-actors`. |
+| `mod_api::MAX_OBSERVED_ACTORS` | 64 | Actors of each kind observed per callback, and the largest `read-actors-limited` limit. |
+| `mod_api::OBSERVED_ACTOR_RANGE_BLOCKS` | 128 | Radius of actor observations around the local feet, in blocks. |
 | `mod_api::MAX_OBSERVED_ACTOR_BOXES` | 8 | Boxes per observed actor. |
 | `mod_api::MAX_ACTOR_LIFE_READS` | 64 | Actor IDs per life lookup. |
 | `mod_api::MAX_COMBAT_READ_EVENTS` | 4 | Combat events per incremental read. |
@@ -130,7 +138,6 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | --- | ---: | --- |
 | `mod_api::MAX_CAMERA_DELTA_RADIANS` | 0.25 | Accumulated rotation per axis per callback, in radians. |
 | `mod_api::MAX_ENTITY_REACH_BLOCKS` | 6 | Local actor attack reach in blocks. |
-| `mod_api::MAX_PACKET_DELAY_MS` | 1000 | Post-login application packet delay in milliseconds. |
 | `mod_api::MAX_INVENTORY_REQUESTS` | 4 | Inventory requests per callback. |
 | `mod_api::MAX_RIG_SIDE_BLOCKS` | 2 | Absolute rig side offset in blocks. |
 | `mod_api::MAX_RIG_VERTICAL_BLOCKS` | 2 | Absolute rig vertical offset in blocks. |
@@ -138,6 +145,8 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_RIG_ROLL_RADIANS` | 0.6 | Absolute rig roll in radians. |
 | `mod_api::MAX_RIG_FOV_DELTA_DEGREES` | 30 | Absolute rig FOV delta in degrees. |
 | `mod_api::MAX_VIEW_TILT_DEGREES` | 90 | Absolute view tilt per axis in degrees. |
+| `mod_api::MIN_HAND_SWING_SPEED` | 0.25 | Minimum local arm swing speed multiplier. |
+| `mod_api::MAX_HAND_SWING_SPEED` | 4 | Maximum local arm swing speed multiplier. |
 | `mod_api::MIN_VIEW_FOV_SCALE` | 0.1 | Minimum current-frame FOV multiplier. |
 | `mod_api::MIN_VIEW_LOOK_SCALE` | 0.05 | Minimum routed look multiplier. |
 | `mod_api::MAX_COMMAND_GRANTS` | 8 | Granted command names. |
@@ -164,6 +173,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_DRAW_VERTEX_WORK` | 786432 | Submitted vertex work, including repeated instances. |
 | `mod_api::MAX_DRAW_GROUP_NAME_BYTES` | 32 | Frame group name bytes. |
 | `mod_api::MAX_DRAW_ENTITIES` | 16 | Retained actor references per owner. |
+| `mod_api::MAX_DRAW_ENTITY_RANGE_BLOCKS` | 64 | Actor reference radius around the view, in blocks. |
 | `mod_api::MAX_DRAW_MATERIALS` | 8 | Retained materials, including retiring resources. |
 | `mod_api::MAX_MATERIAL_COMPILES_PER_CALLBACK` | 1 | Material validation attempts per callback. |
 | `mod_api::MAX_MATERIAL_PIPELINE_COMPILES_PER_FRAME` | 1 | Native material compilations per render frame across all mods. |

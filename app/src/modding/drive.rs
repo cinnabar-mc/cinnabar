@@ -24,7 +24,6 @@ pub(super) struct ModObservation<'w, 's> {
     module_observer: Local<'s, module_observations::ModuleObserver>,
     terrain: Local<'s, terrain::TerrainSampling>,
     actor_style: Option<ResMut<'w, client_presentation::actor_publication::ActorPresentationStyle>>,
-    relayed: Option<Res<'w, packet_delay::RealPositionSnapshot>>,
     /// The damage shake that `read-damage-shake` reports.
     damage_shake: Option<Res<'w, client_presentation::camera::actor_effects::PresentedDamageShake>>,
     native_camera: Local<'s, native_camera::NativeCamera>,
@@ -70,7 +69,6 @@ pub(super) fn drive_mod(
         mut module_observer,
         mut terrain,
         mut actor_style,
-        relayed,
         damage_shake,
         mut native_camera,
         mut bindings,
@@ -144,8 +142,10 @@ pub(super) fn drive_mod(
                 output.as_ref().and_then(|output| output.drawing.clone()),
                 packet_render::session(&gameplay),
             );
-            if let Some(scene) = render_scene.as_deref_mut() {
-                packet_render::publish_alone(scene, drawing);
+            if let Some(scene) = render_scene.as_mut()
+                && packet_render::publish_alone(scene.bypass_change_detection(), drawing)
+            {
+                scene.set_changed();
             }
         }
         let source = output.as_ref().map_or(0, |output| output.camera_sequence);
@@ -197,8 +197,10 @@ pub(super) fn drive_mod(
         gameplay.apply_movement_input(None, false, &ui);
         if let Some(drawing) = drawing.as_deref_mut() {
             drawing.update(None, packet_render::session(&gameplay));
-            if let Some(scene) = render_scene.as_deref_mut() {
-                packet_render::publish_alone(scene, drawing);
+            if let Some(scene) = render_scene.as_mut()
+                && packet_render::publish_alone(scene.bypass_change_detection(), drawing)
+            {
+                scene.set_changed();
             }
         }
         if let Some(packets) = packets.as_ref() {
@@ -221,8 +223,19 @@ pub(super) fn drive_mod(
         clear_touch_buttons(&mut presentation);
         return;
     }
+    // Screen authority and cursor capture may change after wheel input was staged.
+    if absorbed || !captured {
+        for host in extension.hosts.iter_mut() {
+            host.observe_scroll(mod_host::empty_scroll());
+        }
+    }
     // Taps completed this frame reach their owners before frame callbacks read them.
-    for (owner, id) in presentation.take_mod_touch_taps() {
+    let mut taps = Vec::new();
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        taps = presentation.take_mod_touch_taps();
+        !taps.is_empty()
+    });
+    for (owner, id) in taps {
         extension.hosts.queue_touch_press(owner, &id);
     }
     drawing_policy::bind(&mut extension.hosts, &gameplay);
@@ -245,16 +258,20 @@ pub(super) fn drive_mod(
     for host in extension.hosts.iter_mut() {
         host.observe_container_screen(container, pointer_available);
     }
-    screens::drive(
-        &mut extension,
-        &player_runtime,
-        &ui,
-        &mut presentation,
-        menu.as_deref(),
-        cursor,
-        focused && !menu_open,
-        &mut screen_input,
-    );
+    let invisible_effects: Vec<_> = ui.invisible_effects(&presentation).collect();
+    extension.hosts.set_invisible_effects(&invisible_effects);
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        screens::drive(
+            &mut extension,
+            &player_runtime,
+            &ui,
+            presentation,
+            menu.as_deref(),
+            cursor,
+            focused && !menu_open,
+            &mut screen_input,
+        )
+    });
     let pressed = keybind_allowed(focused, absorbed) && keys.just_pressed(DEMO_KEY);
     let mut controls = std::mem::replace(&mut extension.controls, mod_host::empty_controls());
     let native_editing = std::mem::take(&mut extension.native_editing);
@@ -297,9 +314,10 @@ pub(super) fn drive_mod(
         Vec::new()
     };
     let fps = frame_rate.sample(std::time::Instant::now());
+    // Taking the snapshot writes only the sidebar projection's cache, which a build refreshes too.
     let sidebar = world_observation
         .as_ref()
-        .and_then(|_| presentation.sidebar_snapshot(&ui))
+        .and_then(|_| presentation.bypass_change_detection().sidebar_snapshot(&ui))
         .map(|(title, rows)| mod_host::SidebarSnapshot {
             title,
             rows: rows
@@ -314,12 +332,20 @@ pub(super) fn drive_mod(
         .hosts
         .observe_hud(hud_viewport, hud_elements, label_metrics);
     let panel_layout = presentation.mod_ui().mod_panel_layout();
+    let panel_press = presentation.mod_ui().mod_panel_press();
     for index in 0..extension.hosts.host_count() {
         let owner = extension.panel_ui_owner(index);
-        extension.hosts.host_mut(index).observe_panel_layout(
+        let host = extension.hosts.host_mut(index);
+        host.observe_panel_layout(
             panel_layout
                 .filter(|(laid_out, _)| *laid_out == owner)
                 .map(|(_, layout)| layout),
+        );
+        host.observe_panel_press(
+            panel_press
+                .as_ref()
+                .filter(|(pressed, _)| *pressed == owner)
+                .map(|(_, press)| press.clone()),
         );
     }
     let panel_owner = extension.hosts.panel_owner();
@@ -365,19 +391,18 @@ pub(super) fn drive_mod(
                 cameras.single().ok().map(|(camera, _)| camera),
                 world_observation
                     .as_ref()
-                    .and(relayed.as_deref())
-                    .and_then(|relayed| relayed.position),
-                world_observation
-                    .as_ref()
                     .and(damage_shake.as_deref())
                     .and_then(|shake| shake.0),
+                camera
+                    .as_deref()
+                    .filter(|_| gameplay.live_world(&ui))
+                    .map(|camera| camera.player_perspective()),
             ),
         },
         |grants| {
             let snapshot = gameplay.snapshot(captured && !absorbed, grants);
-            let mobs = gameplay.mobs(snapshot.as_ref(), grants);
             let movement = gameplay.movement_snapshot(captured && !absorbed, grants, &ui);
-            (snapshot, mobs, movement)
+            (snapshot, movement)
         },
         |index, error| {
             callback_failures.push((index, error));
@@ -524,7 +549,7 @@ pub(super) fn drive_mod(
         .world
         .as_ref()
         .filter(|_| enabled)
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| {
             (
                 stream.authority().actor_session_id(),
@@ -637,23 +662,30 @@ pub(super) fn drive_mod(
     *action_scope = world_observation
         .as_ref()
         .map(|world| (world.session, world.dimension));
-    if let Err(error) = presentation
-        .mod_ui_mut()
-        .set_mod_label(extension.hosts.merged_label())
-    {
-        warn!("Cinnabar extension HUD rejected: {error}");
-    }
-    let hidden = extension.hosts.hidden_hud_elements();
-    let mod_ui = presentation.mod_ui_mut();
-    mod_ui.set_hud_surfaces(extension.hud_surfaces());
-    mod_ui.set_hidden_hud_elements(hidden);
+    // Every write below reports whether it changed anything, so a mod that changes nothing leaves
+    // the presentation unchanged and publication may repeat the last frame.
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        let mod_ui = presentation.mod_ui_mut();
+        let label_changed = mod_ui
+            .set_mod_label(extension.hosts.merged_label())
+            .unwrap_or_else(|error| {
+                warn!("Cinnabar extension HUD rejected: {error}");
+                false
+            });
+        label_changed
+            | mod_ui.set_hud_surfaces(extension.hud_surfaces())
+            | mod_ui.set_hidden_hud_elements(extension.hosts.hidden_hud_elements())
+            | mod_ui.set_gui_scale(extension.hosts.gui_scale())
+    });
     let mod_presentation = extension.hosts.merged_presentation();
     if let Some(style) = actor_style.as_mut()
         && !std::sync::Arc::ptr_eq(&style.presentation, &mod_presentation)
     {
         style.presentation = std::sync::Arc::clone(&mod_presentation);
     }
-    presentation.set_mod_presentation(mod_presentation);
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        presentation.set_mod_presentation(mod_presentation)
+    });
     let packet_owns_panel = packets.as_ref().is_some_and(|packets| {
         packets.panel.owned
             && packets
@@ -673,26 +705,32 @@ pub(super) fn drive_mod(
         {
             handle.close();
         }
-        present_frame_panel(&mut extension, &mut presentation);
+        client_shell::ui_resources::update(&mut presentation, |presentation| {
+            present_frame_panel(&mut extension, presentation)
+        });
     }
     let hosts = &extension.hosts;
-    presentation.set_mod_touch_buttons(
-        hosts
-            .touch_buttons()
-            .into_iter()
-            .map(|(index, button)| (hosts.host(index).touch_owner(), button)),
-    );
-    if let Some(owner) = extension.hosts.screen_owner() {
-        screens::publish(extension.hosts.host(owner), &mut presentation);
-    } else {
-        presentation.set_mod_screens(None);
-    }
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        let buttons_changed = presentation.set_mod_touch_buttons(
+            hosts
+                .touch_buttons()
+                .into_iter()
+                .map(|(index, button)| (hosts.host(index).touch_owner(), button)),
+        );
+        buttons_changed
+            | match hosts.screen_owner() {
+                Some(owner) => screens::publish(hosts.host(owner), presentation),
+                None => presentation.set_mod_screens(None),
+            }
+    });
 }
 
 /// Removes mod touch buttons and drops their taps while no mod can receive them.
-fn clear_touch_buttons(presentation: &mut UiPresentationResource) {
-    presentation.take_mod_touch_taps();
-    presentation.set_mod_touch_buttons(std::iter::empty());
+fn clear_touch_buttons(presentation: &mut ResMut<UiPresentationResource>) {
+    client_shell::ui_resources::update(presentation, |presentation| {
+        !presentation.take_mod_touch_taps().is_empty()
+            | presentation.set_mod_touch_buttons(std::iter::empty())
+    });
 }
 
 /// Builds this frame's packet observation with its captured look and real time, hands it to
@@ -764,30 +802,35 @@ pub(super) fn container_pointer_available(
             .is_some_and(|scene| scene.key == Scene::Container)
 }
 
-/// Publishes the selected frame owner's surface through the shared presentation path.
+/// Publishes the selected frame owner's surface through the shared presentation path. Whether
+/// anything changed; projections report a changed actor authority when they next move.
 pub(super) fn present_frame_panel(
     extension: &mut ModRuntime,
     presentation: &mut UiPresentationResource,
-) {
+) -> bool {
     let owner = extension.hosts.panel_owner();
-    presentation.set_mod_menu_branding(extension.menu_branding());
-    if let Err(error) = presentation.set_mod_panel_font(extension.metadata[owner].font.clone()) {
-        warn!("Cinnabar extension panel font rejected: {error}");
+    let mut changed = presentation.set_mod_menu_branding(extension.menu_branding());
+    match presentation.set_mod_panel_font(extension.metadata[owner].font.clone()) {
+        Ok(replaced) => changed |= replaced,
+        Err(error) => warn!("Cinnabar extension panel font rejected: {error}"),
     }
-    presentation
-        .mod_ui_mut()
-        .set_mod_panel_actor_authority(actor_authority(extension.hosts.host(owner).grants()));
-    if let Err(error) = presentation.mod_ui_mut().set_mod_panel(
+    let mod_ui = presentation.mod_ui_mut();
+    mod_ui.set_mod_panel_actor_authority(actor_authority(extension.hosts.host(owner).grants()));
+    match mod_ui.set_mod_panel(
         extension.panel_ui_owner(owner),
         extension.hosts.host(owner).panel(),
     ) {
-        warn!("Cinnabar extension panel rejected: {error}");
-        extension.hosts.host_mut(owner).set_panel_open(false);
+        Ok(replaced) => changed |= replaced,
+        Err(error) => {
+            warn!("Cinnabar extension panel rejected: {error}");
+            extension.hosts.host_mut(owner).set_panel_open(false);
+        }
     }
-    presentation
-        .mod_ui_mut()
-        .set_mod_panel_open(extension.hosts.host(owner).panel_open());
+    changed | mod_ui.set_mod_panel_open(extension.hosts.host(owner).panel_open())
 }
+
+#[cfg(test)]
+mod idle_presentation_tests;
 
 #[cfg(test)]
 mod pointer_observation_tests {

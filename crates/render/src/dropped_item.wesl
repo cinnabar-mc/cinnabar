@@ -1,6 +1,7 @@
 import bevy_render::view::View;
 import render::glint::glint_layer_uvs;
-import render::lighting::{actor_light_colour, actor_distance_fog, tint_to_gamma, tint_to_linear};
+import render::world_projection::camera_offset_clip;
+import render::lighting::{point_lit_actor_light_colour, actor_distance_fog, tint_to_gamma, tint_to_linear};
 @if(ALPHA_TO_COVERAGE)
 import render::lighting::{CutoutSample, cutout_alpha_array};
 
@@ -26,7 +27,7 @@ struct VertexInput {
     @location(6) packed: vec4<u32>,
     @location(7) layer: u32,
     @location(8) color: vec4<f32>,
-    // x marks an enchanted copy; zero without glint.
+    // x marks an enchanted copy; yzw is what 32-bit rounding took from the world position.
     @location(9) glint: vec4<f32>,
     @location(10) glint_scale: vec2<f32>,
 }
@@ -49,21 +50,21 @@ const SHADE_SLOPE: f32 = 0.25;
 
 @vertex
 fn item_vertex(input: VertexInput) -> VertexOutput {
-    let local = vec4(input.position, 1.0);
-    let world = vec4(
-        dot(input.row_0, local),
-        dot(input.row_1, local),
-        dot(input.row_2, local),
-        1.0,
+    let turned = vec3(
+        dot(input.row_0.xyz, input.position),
+        dot(input.row_1.xyz, input.position),
+        dot(input.row_2.xyz, input.position),
     );
+    let origin = vec3(input.row_0.w, input.row_1.w, input.row_2.w) - view.world_position;
+    let offset = turned + (origin + input.glint.yzw);
     let world_normal = normalize(vec3(
         dot(input.row_0.xyz, input.normal),
         dot(input.row_1.xyz, input.normal),
         dot(input.row_2.xyz, input.normal),
     ));
     var out: VertexOutput;
-    out.position = view.clip_from_world * world;
-    out.world_position = world.xyz;
+    out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
+    out.world_position = view.world_position + offset;
     out.uv = input.uv;
     out.layer = input.layer;
     out.color = input.color;
@@ -100,7 +101,7 @@ fn item_fragment(input: VertexOutput) -> @location(0) vec4<f32> {
     color.a = cutout.coverage;
     // Native item materials compose gamma RGB with the actor /16 lightmap
     // lookup. Transfer the completed product once for Bevy's sRGB target.
-    let light = actor_light_colour(input.levels.x | (input.levels.y << 4u));
+    let light = point_lit_actor_light_colour(input.levels.x | (input.levels.y << 4u), input.world_position);
     var lit = mix(color.rgb, input.overlay.rgb, input.overlay.a) * input.shade * light;
     if (input.glint_scale.x > 0.0) {
         lit += item_foil(input.uv, input.glint_scale, light);

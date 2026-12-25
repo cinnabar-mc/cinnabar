@@ -13,11 +13,12 @@ reads = [
     "assets/vanilla-source.json",
     "crates/assets/data/*",
     "crates/mod-api/wit/extension.wit",
-    "crates/mod-host/src/tests/gameplay.wat",
+    "crates/client-extensions/src/modding/scroll_probe.wat",
     "crates/mod-host/src/tests/guest.wat",
     "crates/launcher-host/src/marketplace/fixtures/*.json",
     "crates/mod-host/src/packet_mod/tests/guest.wat",
     "crates/mod-host/src/tests/render.wat",
+    "crates/mod-host/src/tests/teleport.wat",
     "crates/protocol/fixtures/crafting_data_manual_named_1x1.bin",
     "crates/protocol/fixtures/start_game.bin",
     "crates/render/src/atmosphere.wesl",
@@ -41,10 +42,8 @@ alloc-stats = ["dep:test-alloc", "test-alloc/global-stats", "render/alloc-stats"
 # Developer runs and client MCP keep acceptance; packaging opts out with --no-default-features.
 default = ["acceptance"]
 acceptance = ["dep:acceptance", "bridge/join-profile", "client-interaction/developer-control"]
-enhanced = ["render/enhanced"]
-enhanced-diagnostics = ["enhanced", "developer-control", "acceptance", "render/enhanced-diagnostics"]
 # Loopback control endpoint for scripted driving and recording; never in release builds.
-developer-control = ["dep:developer-control", "dep:sadness-generator", "client-shell/developer-control", "client-interaction/developer-control"]
+developer-control = ["dep:developer-control", "dep:sadness-generator", "client-packs/developer-control", "client-shell/developer-control", "client-interaction/developer-control", "session-world/developer-control"]
 # Records Bevy schedules, systems, render graph, submission and presentation spans as a
 # Chrome trace through the app's own subscriber layer.
 frame-trace = ["bevy/trace", "bevy/debug", "dep:tracing-chrome"]
@@ -65,6 +64,8 @@ anyhow.workspace = true
 bytes.workspace = true
 glam.workspace = true
 bevy.workspace = true
+session-scope = { path = "../crates/session-scope" }
+session-world = { path = "../crates/session-world" }
 simulation-clock = { path = "../crates/simulation-clock" }
 render-scene = { path = "../crates/render-scene" }
 bridge = { path = "../crates/bridge" }
@@ -82,15 +83,14 @@ world = { path = "../crates/world" }
 web-time.workspace = true
 cosmetics = { path = "../crates/cosmetics" }
 protocol-ids = { path = "../crates/protocol-ids" }
-pack-json = { path = "../crates/pack-json" }
-env-compat = { path = "../crates/env-compat" }
 client-shell = { path = "../crates/client-shell" }
 client-interaction = { path = "../crates/client-interaction" }
 client-runtime = { path = "../crates/client-runtime" }
 client-state = { path = "../crates/client-state" }
 client-audio = { path = "../crates/client-audio" }
+client-packs = { path = "../crates/client-packs" }
 pack-runtime = { path = "../crates/pack-runtime" }
-block-transform = { path = "../crates/block-transform" }
+block-overlay = { path = "../crates/block-overlay" }
 diagnostics = { path = "../crates/diagnostics" }
 client-presentation = { path = "../crates/client-presentation" }
 gameplay = { path = "../crates/gameplay" }
@@ -98,11 +98,10 @@ client-ui = { path = "../crates/client-ui" }
 launcher = { path = "../crates/launcher" }
 player-state = { path = "../crates/player-state" }
 inventory = { path = "../crates/inventory" }
-pack-compile-input = { path = "../crates/pack-compiler/input" }
 pack-compiler = { path = "../crates/pack-compiler" }
 pack-entity-compiler = { path = "../crates/pack-compiler/entity" }
 crossbeam-channel = "0.5"
-fontdue = { version = "0.9.3", default-features = false, features = ["std"] }
+video-encode = { path = "../crates/video-encode" }
 far-terrain = { path = "../crates/far-terrain" }
 actor-animation = { path = "../crates/actor-animation" }
 json-ui = { path = "../crates/json-ui" }
@@ -129,6 +128,7 @@ first-run = { path = "../crates/first-run" }
 launcher-host = { path = "../crates/launcher-host" }
 experience-sdk = { path = "../crates/experience-sdk", default-features = false, features = ["declarations"] }
 mod-render = { path = "../crates/mod-render" }
+render-mode = { path = "../crates/render-mode" }
 tracing-tracy = { version = "=0.12.0", default-features = false, features = ["enable", "only-localhost", "ondemand"], optional = true }
 tracing-chrome = { version = "=0.7.2", optional = true }
 profiling = { version = "=1.0.18", default-features = false, features = ["profile-with-tracing"], optional = true }
@@ -155,7 +155,7 @@ crash-monitor = { path = "../crates/crash-monitor" }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { workspace = true, features = ["webgpu"] }
 
-[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+[target.'cfg(any(windows, target_os = "linux", target_os = "android"))'.dependencies]
 wgpu = { workspace = true, features = ["gles"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -175,6 +175,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 raw-window-handle = "0.6.2"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_System_Threading",
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
@@ -182,6 +183,9 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 base64 = "0.22"
+block-overlay = { path = "../crates/block-overlay", features = ["test-support"] }
+block-transform = { path = "../crates/block-transform" }
+pack-json = { path = "../crates/pack-json" }
 resource-pack = { path = "../crates/resource-pack", features = ["test-support"] }
 mimalloc.workspace = true
 render-model = { path = "../crates/render-model", features = ["test-support"] }
@@ -189,22 +193,24 @@ wat = "1"
 
 actor-animation = { path = "../crates/actor-animation", features = ["test-support"] }
 test-alloc = { path = "../crates/test-alloc" }
+test-instructions = { path = "../crates/test-instructions" }
 client-shell = { path = "../crates/client-shell", features = ["test-support"] }
 mod-ui = { path = "../crates/mod-ui", features = ["test-support"] }
 client-interaction = { path = "../crates/client-interaction", features = ["test-support"] }
 assets = { path = "../crates/assets", features = ["test-support"] }
 client-runtime = { path = "../crates/client-runtime", features = ["test-support"] }
 client-audio = { path = "../crates/client-audio", features = ["test-support"] }
+client-packs = { path = "../crates/client-packs", features = ["test-support"] }
 pack-runtime = { path = "../crates/pack-runtime", features = ["test-support"] }
 launcher-host = { path = "../crates/launcher-host", features = ["test-support"] }
 launcher = { path = "../crates/launcher", features = ["test-support"] }
 test-time = { path = "../crates/test-time" }
 wit-component.workspace = true
-rodio = { version = "=0.20.1", default-features = false }
-acceptance = { path = "../crates/acceptance", features = ["test-support"] }
+acceptance = { path = "../crates/acceptance" }
 client-presentation = { path = "../crates/client-presentation", features = ["test-support"] }
 gameplay = { path = "../crates/gameplay", features = ["test-support"] }
 client-session = { path = "../crates/client-session", features = ["test-support"] }
+session-world = { path = "../crates/session-world", features = ["test-support"] }
 client-ui = { path = "../crates/client-ui", features = ["test-support"] }
 ui-engine = { path = "../crates/ui-engine", features = ["test-support"] }
 protocol = { path = "../crates/protocol", features = ["test-support"] }
@@ -214,6 +220,7 @@ pack-compiler = { path = "../crates/pack-compiler" }
 pack-entity-compiler = { path = "../crates/pack-compiler/entity" }
 chunk-pipeline = { path = "../crates/chunk-pipeline", features = ["publication-test-support"] }
 render = { path = "../crates/render", features = ["publication-test-support"] }
+render-scene = { path = "../crates/render-scene", features = ["publication-test-support"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = "0.2"

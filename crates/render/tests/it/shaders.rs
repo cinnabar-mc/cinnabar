@@ -5,10 +5,16 @@ use crate::shader_source;
 
 use crate::motion_blur_shader;
 use crate::nametag_shader;
+use crate::tint_bake_plan;
 use crate::ui_shader;
 
 /// Resolve the vanilla shader for standalone validation.
 fn standalone(source: &str) -> String {
+    standalone_with(source, &[])
+}
+
+/// Resolves the vanilla shader with pipeline `definitions` enabled.
+fn standalone_with(source: &str, definitions: &[&str]) -> String {
     let shader = shader_safety::from_actor_wesl(
         source,
         "standalone.wesl",
@@ -18,7 +24,7 @@ fn standalone(source: &str) -> String {
     let bevy::shader::Source::Wesl(source) = shader.source else {
         panic!("checked constructor must produce WESL");
     };
-    shader_source::standalone(&source, &[])
+    shader_source::standalone(&source, definitions)
 }
 
 /// Checks emitted sampling and gradient order for divergent fragments.
@@ -87,11 +93,17 @@ fn assert_explicit_fragment_samples(source: &str, entry_name: &str) {
 
 #[test]
 fn divergent_fragments_keep_explicit_gradients_before_rejection() {
-    for (raw, entry_name) in [
-        (include_str!("../../src/actor.wesl"), "actor_colour"),
-        (include_str!("../../src/hand_rig.wesl"), "hand_fragment"),
+    let actor = include_str!("../../src/actor.wesl");
+    for (raw, entry_name, definitions) in [
+        (actor, "actor_colour", &[][..]),
+        (actor, "actor_colour", &["ALPHA_TO_COVERAGE"][..]),
+        (
+            include_str!("../../src/hand_rig.wesl"),
+            "hand_fragment",
+            &[][..],
+        ),
     ] {
-        assert_explicit_fragment_samples(&standalone(raw), entry_name);
+        assert_explicit_fragment_samples(&standalone_with(raw, definitions), entry_name);
     }
     let shader = shader_safety::from_block_entity_wesl(
         include_str!("../../src/block_entity/block_entity.wesl"),
@@ -255,6 +267,9 @@ fn every_shader_parses_and_validates() {
         } else if name == "motion_blur.wgsl" {
             // The production constructor injects the shared motion tile size.
             standalone(&motion_blur_shader::source(&raw, false))
+        } else if name == "terrain_tint_bake.wesl" {
+            // The production constructor substitutes the bake workgroup size.
+            standalone(&tint_bake_plan::shader_source(&raw))
         } else if name == "transparent_terrain.wesl" {
             // Composes the liquid and model modules, whose shared names only the composer resolves.
             shader_source::composed(&raw, &[])
@@ -276,6 +291,9 @@ fn every_shader_parses_and_validates() {
                 panic!("packed actor constructor must produce WESL");
             };
             standalone(&source)
+        } else if name == "actor_solid.wesl" {
+            // Shares the actor module's interface under the flag its pipeline always sets.
+            shader_source::actor_solid()
         } else {
             standalone(&raw)
         };
@@ -314,6 +332,104 @@ fn every_shader_parses_and_validates() {
     }
     assert!(validated >= 10, "shader sources were not found");
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn render_fragment_interfaces_fit_fifteen_slots_including_builtins() {
+    // Raspberry Pi V3DV exposes fifteen inter-stage variables, and wgpu counts
+    // front-facing, sample-index and sample-mask inputs against that budget.
+    fn slots(
+        module: &naga::Module,
+        ty: naga::Handle<naga::Type>,
+        binding: Option<&naga::Binding>,
+    ) -> u32 {
+        match binding {
+            Some(naga::Binding::Location { location, .. }) => {
+                assert!(
+                    *location < 14,
+                    "location {location} leaves no fifteenth slot for front-facing"
+                );
+                1
+            }
+            Some(naga::Binding::BuiltIn(
+                naga::BuiltIn::FrontFacing | naga::BuiltIn::SampleIndex | naga::BuiltIn::SampleMask,
+            )) => 1,
+            Some(_) => 0,
+            None => {
+                let naga::TypeInner::Struct { members, .. } = &module.types[ty].inner else {
+                    panic!("fragment inputs must carry a binding or be a struct");
+                };
+                members
+                    .iter()
+                    .map(|member| slots(module, member.ty, member.binding.as_ref()))
+                    .sum()
+            }
+        }
+    }
+
+    fn assert_fragments_fit(label: &str, source: &str, definitions: &[&str]) {
+        let module = naga::front::wgsl::parse_str(source).expect("shader parses");
+        for entry in module
+            .entry_points
+            .iter()
+            .filter(|entry| entry.stage == naga::ShaderStage::Fragment)
+        {
+            let count: u32 = entry
+                .function
+                .arguments
+                .iter()
+                .map(|argument| slots(&module, argument.ty, argument.binding.as_ref()))
+                .sum();
+            assert!(
+                count <= 15,
+                "{label} {} with {definitions:?} needs {count} varying slots including builtins",
+                entry.name,
+            );
+        }
+    }
+
+    for definitions in [
+        &[][..],
+        &["ALPHA_TO_COVERAGE"][..],
+        &["PACKED_TERRAIN"][..],
+        &["PACKED_TERRAIN", "ALPHA_TO_COVERAGE"][..],
+    ] {
+        for (name, source) in [
+            ("cube", include_str!("../../src/chunk.wesl")),
+            ("model", include_str!("../../src/model.wesl")),
+            ("liquid", include_str!("../../src/liquid.wesl")),
+            (
+                "transparent",
+                include_str!("../../src/transparent_terrain.wesl"),
+            ),
+        ] {
+            let source = shader_source::composed(source, definitions);
+            assert_fragments_fit(name, &source, definitions);
+        }
+    }
+
+    let shader = shader_safety::from_actor_wesl(
+        include_str!("../../src/actor.wesl"),
+        "actor.wesl",
+        render_model::ACTOR_GPU_INSTANCE_WORDS,
+        render_model::ACTOR_RIG_VERTEX_WORDS,
+    );
+    let bevy::shader::Source::Wesl(source) = shader.source else {
+        panic!("actor constructor must produce WESL");
+    };
+    for definitions in [
+        &[][..],
+        &["ALPHA_TO_COVERAGE"][..],
+        &["COMPACT_BONES"][..],
+        &["ACTOR_MOTION"][..],
+        &["ACTOR_MOTION", "ALPHA_TO_COVERAGE"][..],
+        &["ACTOR_MASK"][..],
+        &["MASK_DISSOLVE"][..],
+        &["MASK_DISSOLVE", "MASK_DISSOLVE_MSAA"][..],
+    ] {
+        let source = shader_source::composed(&source, definitions);
+        assert_fragments_fit("actor", &source, definitions);
+    }
 }
 
 #[test]
@@ -369,6 +485,60 @@ fn direct_terrain_unit_shaders_validate_with_and_without_msaa_cutout() {
                     .entry_points
                     .iter()
                     .any(|entry| entry.name == "vertex_unit")
+            );
+        }
+    }
+}
+
+/// Terrain drawn by indirect commands takes its vertex index and first instance from vertex
+/// buffer 0 in every variant; DX12 leaves both out of the builtins of indirect draws.
+#[test]
+fn indirect_terrain_vertices_fetch_their_draw_offsets_in_every_variant() {
+    for (name, raw, entry_name) in [
+        ("cube", include_str!("../../src/chunk.wesl"), "vertex"),
+        ("model", include_str!("../../src/model.wesl"), "vertex"),
+        (
+            "liquid",
+            include_str!("../../src/liquid.wesl"),
+            "vertex_depth",
+        ),
+    ] {
+        for definitions in [
+            &[][..],
+            &["ALPHA_TO_COVERAGE"][..],
+            &["TERRAIN_TINT_CACHE"][..],
+            &["PACKED_TERRAIN"][..],
+            &["PACKED_TERRAIN", "ALPHA_TO_COVERAGE"][..],
+        ] {
+            let source = shader_source::composed(raw, definitions);
+            let module = naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|error| panic!("{name} {definitions:?}: {error}"));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|error| panic!("{name} {definitions:?}: {error:?}"));
+            let entry = module
+                .entry_points
+                .iter()
+                .find(|entry| entry.name == entry_name)
+                .unwrap_or_else(|| panic!("{name} {definitions:?} lacks {entry_name}"));
+            let bindings = entry
+                .function
+                .arguments
+                .iter()
+                .map(|argument| argument.binding.clone().expect("bound vertex input"))
+                .collect::<Vec<_>>();
+            assert!(
+                matches!(
+                    bindings[..],
+                    [
+                        naga::Binding::Location { location: 0, .. },
+                        naga::Binding::BuiltIn(naga::BuiltIn::InstanceIndex),
+                    ]
+                ),
+                "{name} {definitions:?}: {bindings:?}"
             );
         }
     }

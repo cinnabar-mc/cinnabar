@@ -6,6 +6,7 @@ mod hashed_ids;
 mod id_remap;
 mod overlay;
 mod server_defined_blocks;
+mod template_overrides;
 
 pub use id_remap::SequentialIdRemap;
 pub use overlay::{BlockOverlay, MaterialOverride, VanillaFallback};
@@ -157,6 +158,8 @@ pub struct RuntimeAssets {
     provenance: BlobProvenance,
     /// Sorted base visual ids whose face art a session overlay changed.
     retextured_visuals: Box<[u32]>,
+    /// Server texture-set maps of the applied block overlay.
+    server_enhanced: Option<std::sync::Arc<crate::texture::EnhancedTextureAssets>>,
     missing: AtomicU64,
 }
 
@@ -211,7 +214,33 @@ impl RuntimeAssets {
             provenance: BlobProvenance::ZEROED,
             carrier_identity: None,
             retextured_visuals: Box::new([]),
+            server_enhanced: None,
             missing: AtomicU64::new(0),
+        }
+    }
+
+    /// Knows exactly the pinned registry's network ids, for clients that never draw.
+    /// Every visual and light property stays diagnostic.
+    #[must_use]
+    pub fn registry_only() -> Self {
+        let records = crate::registry::pinned_block_identities();
+        let mut hashes = records
+            .iter()
+            .map(|record| (record.network_hash, record.sequential_id))
+            .collect::<Box<[_]>>();
+        hashes.sort_unstable();
+        Self {
+            visuals: records
+                .iter()
+                .map(|record| BlockVisual::diagnostic(record.flags, record.contributor_role))
+                .collect(),
+            light_properties: vec![LightProperties::OPAQUE_DARK; records.len()].into(),
+            hashed: hashed_ids::HashedIds::new(hashes),
+            provenance: BlobProvenance {
+                block_registry_sha256: crate::pinned_world_provenance().block_registry_sha256,
+                ..BlobProvenance::ZEROED
+            },
+            ..Self::diagnostic()
         }
     }
 
@@ -378,6 +407,11 @@ impl RuntimeAssets {
         self.hashed.get(network_hash)
     }
 
+    /// Every network hash the registry names with its sequential ID, in ascending hash order.
+    pub fn network_hashes(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.hashed.entries().iter().copied()
+    }
+
     /// Returns the unique network identity marked as air by the validated
     /// runtime registry. The lookup is bounded by the decoded visual and hash
     /// table limits and fails closed when either identity is ambiguous.
@@ -427,6 +461,14 @@ impl RuntimeAssets {
             self.materials[0]
         })
     }
+    /// The applied overlay's server texture-set maps, if any.
+    #[must_use]
+    pub fn server_enhanced(
+        &self,
+    ) -> Option<&std::sync::Arc<crate::texture::EnhancedTextureAssets>> {
+        self.server_enhanced.as_ref()
+    }
+
     #[must_use]
     pub const fn materials(&self) -> &[Material] {
         &self.materials

@@ -1,5 +1,5 @@
-//! The `presentation` imports: retained parameters of native world presentation, published only
-//! after a successful callback. The client merges every mod's output in load order.
+//! The `presentation` imports: retained parameters of native world presentation and the GUI scale,
+//! published only after a successful callback. The client resolves every mod's output in load order.
 
 use super::{
     MAX_IMPORT_WRITES, State,
@@ -8,9 +8,10 @@ use super::{
 use anyhow::{Result, bail};
 use std::{collections::BTreeMap, sync::Arc};
 use ui::mod_presentation::{
-    Annotation, ChatAction, HurtOverlay, MAX_ACTOR_TINTS, MAX_ANNOTATIONS, MAX_CHAT_ACTIONS,
-    MAX_ITEM_SCALES, MAX_TOOLTIP_LINES, ModPresentation, NametagStyle, Span, SpanPosition, Spans,
-    TooltipLine, validate_color, validate_item_scale,
+    ActorSelector, Annotation, ChatAction, MAX_ANNOTATIONS, MAX_CHAT_ACTIONS, MAX_ITEM_SCALES,
+    MAX_NAMETAG_RULES, MAX_TINT_RULES, MAX_TOOLTIP_LINES, ModPresentation, NametagRule,
+    NametagStyle, NametagVisibility, Span, SpanPosition, Spans, Tint, TintRule, TintState,
+    TooltipLine, validate_gui_scale, validate_item_scale,
 };
 
 // The guest-facing limits in `mod-api` are the ones the shared presentation types enforce.
@@ -20,7 +21,8 @@ const _: () = assert!(
             == ui::mod_presentation::MAX_ANNOTATION_SPANS
         && mod_api::presentation::MAX_ANNOTATION_SPAN_BYTES
             == ui::mod_presentation::MAX_ANNOTATION_SPAN_BYTES
-        && mod_api::presentation::MAX_ACTOR_TINTS == MAX_ACTOR_TINTS
+        && mod_api::presentation::MAX_NAMETAG_RULES == MAX_NAMETAG_RULES
+        && mod_api::presentation::MAX_TINT_RULES == MAX_TINT_RULES
         && mod_api::presentation::MAX_TOOLTIP_LINES == MAX_TOOLTIP_LINES
         && mod_api::presentation::MAX_ITEM_TOOLTIP_LINES
             == ui::mod_presentation::MAX_ITEM_TOOLTIP_LINES
@@ -44,6 +46,9 @@ pub(super) struct PresentationState {
     pending: Option<ModPresentation>,
     revision: u64,
     writes: u32,
+    /// Kept from one completed frame callback to the next. It is local UI, not world presentation.
+    gui_scale: Option<f32>,
+    pending_gui_scale: Option<f32>,
 }
 
 impl PresentationState {
@@ -54,16 +59,20 @@ impl PresentationState {
             pending: None,
             revision: 0,
             writes: 0,
+            gui_scale: None,
+            pending_gui_scale: None,
         }
     }
 
     /// Moves only the staged presentation into the current committed owner.
     pub(super) fn accept(&mut self, transaction: Self) {
         self.pending = transaction.pending;
+        self.pending_gui_scale = transaction.pending_gui_scale;
     }
 
     /// All native presentation parameters, including global styles, are world-scoped.
     /// Reset through normal publication so consumers observe a fresh revision immediately.
+    /// The GUI scale also covers the menus outside a world, so it stays.
     pub fn clear_world(&mut self) {
         self.pending = Some(ModPresentation::default());
         self.commit();
@@ -72,7 +81,23 @@ impl PresentationState {
     /// Starts a callback with nothing staged and a fresh write allowance.
     pub fn begin(&mut self) {
         self.pending = None;
+        self.pending_gui_scale = None;
         self.writes = 0;
+    }
+
+    /// Replaces the GUI scale with the one a completed frame callback set, or none.
+    pub fn commit_frame(&mut self) {
+        self.gui_scale = self.pending_gui_scale.take();
+    }
+
+    /// Keeps the GUI scale through a restarted guest's `init`, unless that set one.
+    pub fn hold_gui_scale(&mut self) {
+        self.pending_gui_scale = self.pending_gui_scale.or(self.gui_scale);
+    }
+
+    /// The GUI scale the last completed frame callback set.
+    pub fn gui_scale(&self) -> Option<f32> {
+        self.gui_scale
     }
 
     /// Publishes staged parameters, giving changed output a process-unique revision.
@@ -122,14 +147,6 @@ fn admit(state: &mut State, actor_rows: bool) -> Result<Result<(), String>> {
 /// Copies a WIT colour into channel order.
 fn rgba(color: Rgba) -> [f32; 4] {
     [color.r, color.g, color.b, color.a]
-}
-
-/// Validates an optional WIT colour.
-fn color(color: Option<Rgba>) -> Result<Option<[f32; 4]>, String> {
-    color
-        .map(rgba)
-        .map(|value| validate_color(value).map(|()| value))
-        .transpose()
 }
 
 /// Converts one surface's spans; an empty list draws nothing on that surface.
@@ -194,11 +211,6 @@ fn annotations(annotations: Vec<wit::Annotation>) -> Result<BTreeMap<u64, Annota
 /// Converts and validates a nametag style.
 fn nametag_style(style: wit::NametagStyle) -> Result<NametagStyle, String> {
     let style = NametagStyle {
-        hide: style.hide,
-        hide_players: style.hide_players,
-        hide_passengers: style.hide_passengers,
-        show_self: style.show_self,
-        show_when_hud_hidden: style.show_when_hud_hidden,
         opacity: style.opacity,
         scale: style.scale,
         shadow: style.shadow,
@@ -210,6 +222,87 @@ fn nametag_style(style: wit::NametagStyle) -> Result<NametagStyle, String> {
     };
     style.validate()?;
     Ok(style)
+}
+
+/// The host selector a WIT selector names, rejecting runtime ID zero.
+fn selector(selector: wit::ActorSelector) -> Result<ActorSelector, String> {
+    let selector = match selector {
+        wit::ActorSelector::All => ActorSelector::All,
+        wit::ActorSelector::Players => ActorSelector::Players,
+        wit::ActorSelector::NonPlayers => ActorSelector::NonPlayers,
+        wit::ActorSelector::LocalPlayer => ActorSelector::LocalPlayer,
+        wit::ActorSelector::Riding => ActorSelector::Riding,
+        wit::ActorSelector::Actor(runtime_id) => ActorSelector::Actor(runtime_id),
+    };
+    selector.validate()?;
+    Ok(selector)
+}
+
+/// Whether a WIT selector names one actor, which needs an actor grant.
+fn names_actor(selector: wit::ActorSelector) -> bool {
+    matches!(selector, wit::ActorSelector::Actor(_))
+}
+
+/// Converts and validates at most [`MAX_NAMETAG_RULES`] nametag rules.
+fn nametag_rules(rules: Vec<wit::NametagRule>) -> Result<Vec<NametagRule>, String> {
+    if rules.len() > MAX_NAMETAG_RULES {
+        return Err("too many nametag rules".into());
+    }
+    rules
+        .into_iter()
+        .map(|rule| {
+            Ok(NametagRule {
+                actors: selector(rule.actors)?,
+                hud_hidden: rule.hud_hidden,
+                visibility: match rule.visibility {
+                    wit::NametagVisibility::Native => NametagVisibility::Native,
+                    wit::NametagVisibility::Shown => NametagVisibility::Shown,
+                    wit::NametagVisibility::Hidden => NametagVisibility::Hidden,
+                },
+            })
+        })
+        .collect()
+}
+
+/// Converts and validates at most [`MAX_TINT_RULES`] tint rules, each with a valid colour.
+fn tint_rules(tints: Vec<wit::ActorTint>) -> Result<Vec<TintRule>, String> {
+    if tints.len() > MAX_TINT_RULES {
+        return Err("too many tint rules".into());
+    }
+    tints
+        .into_iter()
+        .map(|rule| {
+            let tint = Tint {
+                body: rule.body.map(rgba),
+                armor: rule.armor.map(rgba),
+            };
+            tint.validate()?;
+            Ok(TintRule {
+                actors: selector(rule.actors)?,
+                state: match rule.state {
+                    wit::TintState::Hurt => TintState::Hurt,
+                    wit::TintState::NotHurt => TintState::NotHurt,
+                },
+                tint,
+            })
+        })
+        .collect()
+}
+
+/// Converts and validates at most [`MAX_ITEM_SCALES`] scales of distinct items. The count is
+/// checked first, so repeated identifiers cannot add work.
+fn item_scales(rows: Vec<wit::ItemScale>) -> Result<BTreeMap<Arc<str>, f32>, String> {
+    if rows.len() > MAX_ITEM_SCALES {
+        return Err("too many item scales".into());
+    }
+    let mut scales = BTreeMap::new();
+    for row in rows {
+        validate_item_scale(&row.identifier, row.scale)?;
+        if scales.insert(row.identifier.into(), row.scale).is_some() {
+            return Err("item scales need distinct identifiers".into());
+        }
+    }
+    Ok(scales)
 }
 
 impl wit::Host for State {
@@ -244,44 +337,30 @@ impl wit::Host for State {
         }
     }
 
-    fn set_hurt_overlay(
-        &mut self,
-        body: Option<Rgba>,
-        armor: Option<Rgba>,
-    ) -> Result<Result<(), String>> {
-        if let Err(error) = admit(self, false)? {
+    fn set_nametag_rules(&mut self, rules: Vec<wit::NametagRule>) -> Result<Result<(), String>> {
+        let actor_rows = rules.iter().any(|rule| names_actor(rule.actors));
+        if let Err(error) = admit(self, actor_rows)? {
             return Ok(Err(error));
         }
-        match color(body).and_then(|body| {
-            Ok(HurtOverlay {
-                body,
-                armor: color(armor)?,
-            })
-        }) {
-            Ok(overlay) => {
+        match nametag_rules(rules) {
+            Ok(rules) => {
                 self.presentation
-                    .replace(|output| &mut output.hurt_overlay, overlay);
+                    .replace(|output| &mut output.nametag_rules, rules);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
         }
     }
 
-    fn set_actor_tints(&mut self, tints: Vec<wit::ActorTint>) -> Result<Result<(), String>> {
-        if let Err(error) = admit(self, !tints.is_empty())? {
+    fn set_actor_tints(&mut self, rows: Vec<wit::ActorTint>) -> Result<Result<(), String>> {
+        let actor_rows = rows.iter().any(|rule| names_actor(rule.actors));
+        if let Err(error) = admit(self, actor_rows)? {
             return Ok(Err(error));
         }
-        let rows = tints
-            .into_iter()
-            .map(|tint| {
-                let value = rgba(tint.color);
-                validate_color(value).map(|()| (tint.runtime_id, value))
-            })
-            .collect::<Result<Vec<_>, String>>()
-            .and_then(|rows| keyed(rows, MAX_ACTOR_TINTS));
-        match rows {
-            Ok(rows) => {
-                self.presentation.replace(|output| &mut output.tints, rows);
+        match tint_rules(rows) {
+            Ok(rules) => {
+                self.presentation
+                    .replace(|output| &mut output.tint_rules, rules);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -312,36 +391,29 @@ impl wit::Host for State {
         Ok(Ok(()))
     }
 
-    fn set_item_scales(&mut self, scales: Vec<wit::ItemScale>) -> Result<Result<(), String>> {
+    fn set_item_scales(&mut self, rows: Vec<wit::ItemScale>) -> Result<Result<(), String>> {
         if let Err(error) = admit(self, false)? {
             return Ok(Err(error));
         }
-        let mut rows = BTreeMap::new();
-        for row in scales {
-            if let Err(error) = validate_item_scale(&row.identifier, row.scale) {
-                return Ok(Err(error));
+        match item_scales(rows) {
+            Ok(scales) => {
+                self.presentation
+                    .replace(|output| &mut output.item_scales, scales);
+                Ok(Ok(()))
             }
-            rows.insert(Arc::<str>::from(row.identifier), row.scale);
-            if rows.len() > MAX_ITEM_SCALES {
-                return Ok(Err("too many item scales".into()));
-            }
+            Err(error) => Ok(Err(error)),
         }
-        self.presentation
-            .replace(|output| &mut output.item_scales, rows);
-        Ok(Ok(()))
     }
 
+    /// Stages the GUI scale until the next completed frame callback.
     fn set_gui_scale(&mut self, scale: Option<f32>) -> Result<Result<(), String>> {
         if let Err(error) = admit(self, false)? {
             return Ok(Err(error));
         }
-        if scale.is_some_and(|scale| {
-            !(ui::mod_presentation::MIN_GUI_SCALE..=ui::mod_presentation::MAX_GUI_SCALE)
-                .contains(&scale)
-        }) {
-            return Ok(Err("invalid gui scale".into()));
+        if let Err(error) = scale.map_or(Ok(()), validate_gui_scale) {
+            return Ok(Err(error));
         }
-        self.presentation.replace(|output| &mut output.gui_scale, scale);
+        self.presentation.pending_gui_scale = scale;
         Ok(Ok(()))
     }
 

@@ -59,6 +59,18 @@ fn owner_armour_pack(item: &str, stand_only: bool) -> Vec<(Box<str>, Vec<u8>)> {
     files
 }
 
+/// Makes the fixture controller give its texture way to a trim, as the stock armour controller does.
+fn accept_trims(files: &mut [(Box<str>, Vec<u8>)]) {
+    let (_, bytes) = files
+        .iter_mut()
+        .find(|(path, _)| path.as_ref() == "render_controllers/coat.json")
+        .unwrap();
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    document["render_controllers"]["controller.render.test_coat"]["textures"] =
+        serde_json::json!(["variable.has_trim ? variable.trim_path : Texture.default"]);
+    *bytes = serde_json::to_vec(&document).unwrap();
+}
+
 /// Equips one piece in the slot the compiled item facts admit.
 fn worn_armour(item: &str, slot: usize) -> ActorEquipmentInput {
     let mut input = helmet();
@@ -327,6 +339,43 @@ fn worn_pack_armour_follows_the_owner_driven_render_controller_texture() {
     assert_eq!(selected_pixel(&pages, &painted[0]), PAINTED);
 }
 
+/// A moving wearer reuses its worn model's bone map, and draws shared and extra bones as a runtime
+/// that maps them for the first time does.
+#[test]
+fn a_moving_wearer_reuses_its_bone_map_without_changing_the_draw() {
+    let mut files = coat_pack("v.coat=0;");
+    let mut geometry: serde_json::Value = serde_json::from_slice(&files[1].1).unwrap();
+    let bones = &mut geometry["minecraft:geometry"][0]["bones"];
+    // The body names this bone in lower case and has no plume.
+    bones[0]["name"] = "BODY".into();
+    let mut plume = bones[0].clone();
+    plume["name"] = "plume".into();
+    plume["parent"] = "BODY".into();
+    bones.as_array_mut().unwrap().push(plume);
+    files[1].1 = serde_json::to_vec(&geometry).unwrap();
+    let (mut warm, _) = pack_runtime(files.clone());
+    let mut body = player_body(&mut warm);
+    let owner = owner();
+    let input = helmet();
+    for tick in 1..4 {
+        let mut moved = body.input.current_bones.to_vec();
+        for bone in &mut moved {
+            bone.translation_scale[1] += 2.0;
+        }
+        body.input.previous_bones = std::mem::replace(&mut body.input.current_bones, moved.into());
+        let (mut fresh, _) = pack_runtime(files.clone());
+        player_body(&mut fresh);
+        let [drawn, expected] =
+            [&mut warm, &mut fresh].map(|runtime| layers(runtime, &body, &owner, &input, tick));
+        assert_eq!((drawn.len(), expected.len()), (1, 1), "tick {tick}");
+        assert_eq!(drawn[0].submission, expected[0].submission, "tick {tick}");
+        assert_eq!(
+            drawn[0].submission.input.current_bones[0], body.input.current_bones[1],
+            "a shared bone follows the body's, whatever its case"
+        );
+    }
+}
+
 #[test]
 fn armour_uses_a_controller_alternative_before_startup_fallback() {
     let (mut runtime, base_pages) = startup_runtime(coat_pack("v.coat=0;"));
@@ -462,17 +511,27 @@ fn worn_elytra_receives_the_attachable_render_delta() {
     }
 }
 
+#[path = "worn_texture_tests/reach_tests.rs"]
+mod reach_tests;
+
 #[path = "worn_texture_tests/review_tests.rs"]
 mod review_tests;
 
 #[path = "worn_texture_tests/artwork_state_tests.rs"]
 mod artwork_state_tests;
 
+#[path = "worn_texture_tests/worn_trim_tests.rs"]
+mod worn_trim_tests;
+
+#[path = "worn_texture_tests/steady_armour_tests.rs"]
+mod steady_armour_tests;
+
 #[test]
 fn worn_trim_preserves_authored_color_and_opacity() {
     for material in ["entity_alphablend", "entity_alphablend_color_mask"] {
         let item = "minecraft:iron_chestplate";
         let mut files = owner_armour_pack(item, false);
+        accept_trims(&mut files);
         let mut definition: serde_json::Value = serde_json::from_slice(&files[0].1).unwrap();
         definition["minecraft:attachable"]["description"]["materials"]["default"] = material.into();
         files[0].1 = serde_json::to_vec(&definition).unwrap();
@@ -511,7 +570,7 @@ fn worn_trim_preserves_authored_color_and_opacity() {
         let body = player_body(&mut runtime);
         let mut equipment = worn_armour(item, 1);
         let stack = equipment.armor[1].as_mut().unwrap();
-        stack.trim = Some(protocol::ItemTrim {
+        stack.trim = Some(render_api::ItemTrim {
             material: "gold".into(),
             pattern: "sentry".into(),
         });
@@ -534,7 +593,7 @@ fn worn_trim_preserves_authored_color_and_opacity() {
             .to_vec();
         assert_eq!(drawn.len(), 1);
         let mut draw = drawn[0].submission.clone();
-        assert!(draw.material.state.unwrap().blend, "{material}");
+        assert!(draw.material.raster().blend.is_some(), "{material}");
         assert_eq!(draw.tint, render_model::pack_overlay_rgba8(color));
         let (raster, _) = runtime
             .trim_draw(
@@ -572,6 +631,7 @@ fn worn_trim_preserves_authored_color_and_opacity() {
 fn worn_trim_uses_the_owner_admitted_palette() {
     let item = "minecraft:iron_chestplate";
     let mut files = owner_armour_pack(item, false);
+    accept_trims(&mut files);
     files.extend(
         owner_armour_pack(item, true)
             .into_iter()
@@ -617,7 +677,7 @@ fn worn_trim_uses_the_owner_admitted_palette() {
     let body = player_body(&mut runtime);
     let mut equipment = worn_armour(item, 1);
     let stack = equipment.armor[1].as_mut().unwrap();
-    stack.trim = Some(protocol::ItemTrim {
+    stack.trim = Some(render_api::ItemTrim {
         material: "gold".into(),
         pattern: "sentry".into(),
     });
@@ -640,3 +700,6 @@ fn worn_trim_uses_the_owner_admitted_palette() {
         "trim aliases must retain the definition admitted for the player"
     );
 }
+
+#[path = "worn_texture_tests/owner_model_tests.rs"]
+mod owner_model_tests;

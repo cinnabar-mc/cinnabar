@@ -49,8 +49,8 @@ impl ModHost {
     pub fn queue_touch_press(&mut self, id: &str) -> bool {
         self.instance.queue_touch_press(id)
     }
-    /// Complete movement input from the last frame callback completed in its frame.
-    pub fn movement_input(&self) -> Option<crate::GameplayMovementInput> {
+    /// Movement override from the last frame callback completed in its frame.
+    pub fn movement_input(&self) -> Option<crate::GameplayMovementOverride> {
         self.instance.movement_input()
     }
     /// Sprint and sneak held as if bound, from the last frame callback completed in its frame.
@@ -114,6 +114,12 @@ impl ModHost {
         self.instance.observe_panel_layout(layout);
     }
 
+    /// Records this mod's open panel's last pointer press on a declared control, which
+    /// `panel.read-press` reports to later callbacks; none while the panel is not up.
+    pub fn observe_panel_press(&mut self, press: Option<ui::mod_hud::PanelPress>) {
+        self.instance.observe_panel_press(press);
+    }
+
     /// Installs the host label metrics `measure-text` uses; none reports them unavailable.
     pub fn set_text_measure(&mut self, text: Option<Arc<dyn crate::HudTextMeasure>>) {
         self.instance.set_text_measure(text);
@@ -127,6 +133,12 @@ impl ModHost {
     /// Process-unique identity of the committed presentation, changing with it.
     pub fn presentation_revision(&self) -> u64 {
         self.instance.presentation().1
+    }
+
+    /// The GUI scale this mod's last completed frame callback set. None after a frame that sets
+    /// none, a trap, a revocation or a reload.
+    pub fn gui_scale(&self) -> Option<f32> {
+        self.instance.gui_scale()
     }
 
     /// Supplies the installation's food table to `facts.read-item` and `facts.read-foods`;
@@ -143,6 +155,12 @@ impl ModHost {
         if !unchanged {
             self.instance.set_food_catalog(catalog.cloned());
         }
+    }
+
+    /// Supplies the effects that show nothing to `facts.read-invisible-effects`, as IDs in
+    /// any order.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        self.instance.set_invisible_effects(effects);
     }
 
     /// Returns the committed visual override without entering the guest.

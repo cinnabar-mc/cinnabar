@@ -2,25 +2,6 @@
 
 use super::*;
 
-/// Vanilla's `elytra` material derives `entity_alphatest`: alpha-tested and double-sided.
-const WING_MATERIAL_STATE: assets::EntityRenderMaterialState = assets::EntityRenderMaterialState {
-    alpha_test: true,
-    cull: false,
-    blend: false,
-    depth_write: true,
-    masked_multitexture: false,
-    emissive: false,
-    only_emissive: false,
-    additive: false,
-    additive_alpha: false,
-    disable_overlay: false,
-    depth_always: false,
-    depth_equal: false,
-    disable_alpha_write: false,
-    disable_color_write: false,
-    color_mask: false,
-};
-
 impl EquipmentRuntime {
     /// Samples the authored worn controller and places its model beneath the owner's body bone.
     pub(super) fn push_elytra(
@@ -57,10 +38,6 @@ impl EquipmentRuntime {
         ) else {
             return;
         };
-        // The scene registers only each binding's catalog default model.
-        let registered = (binding.geometry.resolution == EntityDependencyResolution::Catalog)
-            .then(|| find_geometry_index(&assets, &binding.geometry.identifier))
-            .flatten();
         // Each material group draws apart; later texture slots are samplers of that draw.
         let groups: Vec<_> = evaluated
             .render
@@ -77,7 +54,7 @@ impl EquipmentRuntime {
                     pose.to_vec(),
                     Arc::clone(&layer.hidden_bones),
                     layer.material,
-                    layer.material_state,
+                    layer.material_state.zip(layer.render_state),
                     layer.source,
                 )
             })
@@ -120,7 +97,12 @@ impl EquipmentRuntime {
                 } else {
                     material
                 },
-                state: Some(state.unwrap_or(WING_MATERIAL_STATE)),
+                state: Some(state.map_or(
+                    assets::entity::material::ELYTRA_MATERIAL_STATE,
+                    |(state, _)| state,
+                )),
+                // `entity_alphatest`'s raster is the unauthored one.
+                render_state: state.map(|(_, raster)| raster),
                 glint: render_model::ActorGlint {
                     time_seconds: (animation.rig.completed_tick as f32 + animation.frame_alpha)
                         * simulation_clock::TICK_DURATION.as_secs_f32(),
@@ -146,14 +128,16 @@ impl EquipmentRuntime {
             let Some(geometry) = self.armor_geometry_for(&geometry.identifier, from_pack) else {
                 continue;
             };
-            if registered != Some(index) && !self.selected_geometries.contains(&geometry.rig) {
+            if !self.rigs.selected.contains(&geometry.rig)
+                && !body::is_default_model(&assets, binding, index)
+            {
                 let Some(mesh) =
                     render_model::equipment_geometry(&assets, index as usize, geometry.rig)
                 else {
                     continue;
                 };
                 self.pending.push(mesh);
-                self.selected_geometries.insert(geometry.rig);
+                self.rigs.selected.insert(geometry.rig);
             }
             let Some(pose) = pose
                 .iter()
@@ -169,7 +153,7 @@ impl EquipmentRuntime {
             else {
                 continue;
             };
-            let poses = self.poses.share(body, layer_id, [&pose, &pose]);
+            let poses = self.poses.memo.share(body, layer_id, [&pose, &pose]);
             let mut layer = layer_presentation(body, layer_id, geometry.rig, poses, location, 0);
             layer.submission.material = material;
             layers.push(layer);

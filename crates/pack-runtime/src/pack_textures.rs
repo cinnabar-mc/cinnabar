@@ -104,7 +104,10 @@ fn merge_texture_catalog(paths: &mut HashMap<String, String>, bytes: &[u8]) {
     }
 }
 
-use pack_compile_input::texture_path::IMAGE_EXTENSIONS;
+use pack_compile_input::{
+    texture_path::{IMAGE_EXTENSIONS, detect_image_format},
+    texture_set::{TextureSetDefinition, TextureSetLayer, parse_texture_set},
+};
 const MAX_TEXTURE_SET_BYTES: u64 = 64 * 1024;
 
 /// Removes the whitespace and relative prefix accepted by texture catalogs.
@@ -134,7 +137,7 @@ pub fn decode_pack_texture_with_policy(
         .map(|resolved| resolved.texture)
 }
 
-/// Decoded pixels and the canonical filename of their image or solid-color texture set.
+/// Decoded pixels and a pack-qualified cache identity within the supplied view.
 #[derive(Debug)]
 pub struct ResolvedPackTexture {
     pub texture: DecodedTexture,
@@ -149,8 +152,8 @@ pub fn resolve_pack_texture_with_policy(
     allow_strip: bool,
 ) -> Option<ResolvedPackTexture> {
     let path = normalize_texture_path(path);
-    decode_image_file(view, path, policy, allow_strip)
-        .or_else(|| decode_texture_set(view, path, policy, allow_strip))
+    decode_texture_set(view, path, policy, allow_strip)
+        .or_else(|| decode_image_file(view, path, policy, allow_strip))
 }
 
 /// Tries the literal image path, then the supported file extensions in precedence order.
@@ -161,20 +164,30 @@ fn decode_image_file(
     allow_strip: bool,
 ) -> Option<ResolvedPackTexture> {
     texture_image_paths(path).into_iter().find_map(|path| {
-        let extension = path.rsplit_once('.')?.1;
-        let (_, format) = IMAGE_EXTENSIONS
-            .into_iter()
-            .find(|(known, _)| extension.eq_ignore_ascii_case(known))?;
-        let bytes = view.read_capped(&path, MAX_TEXTURE_SOURCE_BYTES as u64)?;
+        let (index, bytes) = view.read_capped_with_layer(&path, MAX_TEXTURE_SOURCE_BYTES as u64)?;
         Some(ResolvedPackTexture {
-            texture: decode_image_with_policy(&bytes, format, policy, allow_strip)?,
-            image_path: path.to_ascii_lowercase(),
+            texture: decode_image_with_policy(
+                &bytes,
+                detect_image_format(&bytes),
+                policy,
+                allow_strip,
+            )?,
+            image_path: image_identity(index, &path),
         })
     })
 }
 
 /// Returns normalized image filenames in the same order used by the pack decoder.
 pub fn texture_image_paths(path: &str) -> Vec<String> {
+    texture_image_candidates(path, true)
+}
+
+/// As [`texture_image_paths`], optionally without the extensionless literal
+/// fallback. Texture-set shadowing uses the narrower list so that a stored
+/// extensionless file can never hide a lower pack's texture set (and then
+/// lose to that pack's suffixed image): the fallback only resolves a path
+/// when no texture set or suffixed image anywhere in the stack claims it.
+fn texture_image_candidates(path: &str, literal_fallback: bool) -> Vec<String> {
     let path = path.trim().trim_start_matches("./");
     // Vanilla's loader also tries the literal path, so a pack path that already
     // names its image (`textures/items/gem.png`) resolves.
@@ -183,6 +196,7 @@ pub fn texture_image_paths(path: &str) -> Vec<String> {
             .into_iter()
             .find(|(known, _)| extension.eq_ignore_ascii_case(known))
     });
+    let literal_first = named.is_some();
     named
         .into_iter()
         .map(|_| path.to_owned())
@@ -191,47 +205,134 @@ pub fn texture_image_paths(path: &str) -> Vec<String> {
                 .into_iter()
                 .map(|(extension, _)| format!("{path}.{extension}")),
         )
+        // A path without a known image extension may itself name the stored
+        // file: some packs ship the image under the extensionless name their
+        // catalogs reference. Suffixed images keep priority, as before.
+        .chain((literal_fallback && !literal_first).then(|| path.to_owned()))
         .collect()
 }
 
-/// A texture set's `color` is a sibling image name or a solid `[r, g, b(, a)]`.
+/// The `texture_set.json` for `path` from the highest layer holding either it or a plain image
+/// of that name, validated, with its owning pack layer. Within one layer the definition wins.
+/// A higher plain image, or a missing or invalid definition, yields `None`, and callers use the
+/// plain image instead. An extensionless literal file does not count as a plain image here:
+/// it must not shadow a lower pack's set that the plain-image fallback would then lose to.
+pub(crate) fn texture_set_definition<'a>(
+    view: &'a LayeredPackView,
+    path: &str,
+) -> Option<(
+    usize,
+    resource_pack::PackLayer<'a>,
+    String,
+    TextureSetDefinition,
+)> {
+    let source = format!("{}.texture_set.json", normalize_texture_path(path));
+    // The extensionless literal fallback does not shadow texture sets; see
+    // `texture_image_candidates`.
+    let images = texture_image_candidates(path, false);
+    let (index, layer) = view.layers().rev().enumerate().find(|(_, layer)| {
+        layer.file_size(&source).is_some()
+            || images.iter().any(|image| layer.file_size(image).is_some())
+    })?;
+    layer.file_size(&source)?;
+    let bytes = layer
+        .read_file_with_limit(&source, MAX_TEXTURE_SET_BYTES)
+        .ok()??;
+    let definition = parse_texture_set(&parse_pack_json(&bytes)?).ok()?;
+    Some((index, layer, source, definition))
+}
+
+/// The winning texture set for a texture path, able to read the images it names from its own
+/// pack.
+pub struct PackTextureSet<'a> {
+    pub definition: TextureSetDefinition,
+    layer: resource_pack::PackLayer<'a>,
+    source: String,
+}
+
+impl PackTextureSet<'_> {
+    /// The highest-precedence valid set for `path`, if any.
+    #[must_use]
+    pub fn find<'a>(view: &'a LayeredPackView, path: &str) -> Option<PackTextureSet<'a>> {
+        let (_, layer, source, definition) =
+            texture_set_definition(view, normalize_texture_path(path))?;
+        Some(PackTextureSet {
+            definition,
+            layer,
+            source,
+        })
+    }
+
+    /// The bytes of the image the set names `name`, read from the set's own pack, trying the
+    /// supported extensions in order.
+    #[must_use]
+    pub fn image(&self, name: &str) -> Option<Vec<u8>> {
+        self.image_file(name).map(|(_, bytes)| bytes)
+    }
+
+    /// The path and bytes of the image the set names `name`, as [`Self::image`] finds it.
+    #[must_use]
+    pub fn image_file(&self, name: &str) -> Option<(String, Vec<u8>)> {
+        texture_set_image_paths(&self.source, name)
+            .into_iter()
+            .find_map(|candidate| {
+                let bytes = self
+                    .layer
+                    .read_file_with_limit(&candidate, MAX_TEXTURE_SOURCE_BYTES as u64)
+                    .ok()??;
+                Some((candidate, Vec::from(bytes)))
+            })
+    }
+}
+
+/// Candidate files of an image a texture set names, relative to the set's own directory.
+pub(crate) fn texture_set_image_paths(source: &str, name: &str) -> Vec<String> {
+    let name = normalize_texture_path(name);
+    let target = source
+        .rsplit_once('/')
+        .map_or_else(|| name.to_owned(), |(dir, _)| format!("{dir}/{name}"));
+    texture_image_paths(&target)
+}
+
+/// Decodes a texture set's `color` layer from the set's own pack.
 fn decode_texture_set(
     view: &LayeredPackView,
     path: &str,
     policy: TexturePolicy,
     allow_strip: bool,
 ) -> Option<ResolvedPackTexture> {
-    let path = path.trim().trim_start_matches("./");
-    let source = format!("{path}.texture_set.json");
-    let bytes = view.read_capped(&source, MAX_TEXTURE_SET_BYTES)?;
-    let root = parse_pack_json(&bytes)?;
-    match root.get("minecraft:texture_set")?.get("color")? {
-        Value::String(name) => {
-            let name = normalize_texture_path(name);
-            let sibling = path
-                .rsplit_once('/')
-                .map_or_else(|| name.to_owned(), |(dir, _)| format!("{dir}/{name}"));
-            [sibling, name.to_owned()]
-                .into_iter()
-                .filter(|target| target != path)
-                .find_map(|target| decode_image_file(view, &target, policy, allow_strip))
-        }
-        Value::Array(channels) if matches!(channels.len(), 3 | 4) => {
-            let mut pixel = [0, 0, 0, 255];
-            for (slot, channel) in pixel.iter_mut().zip(channels) {
-                *slot = channel.as_f64()?.round().clamp(0.0, 255.0) as u8;
-            }
-            Some(ResolvedPackTexture {
-                texture: DecodedTexture {
-                    width: 1,
-                    height: 1,
-                    rgba8: pixel.into(),
-                },
-                image_path: source.to_ascii_lowercase(),
-            })
-        }
-        _ => None,
+    let (index, layer, source, definition) = texture_set_definition(view, path)?;
+    match definition.color {
+        TextureSetLayer::Uniform(pixel) => Some(ResolvedPackTexture {
+            texture: DecodedTexture {
+                width: 1,
+                height: 1,
+                rgba8: pixel.into(),
+            },
+            image_path: image_identity(index, &source),
+        }),
+        TextureSetLayer::Image(name) => texture_set_image_paths(&source, &name)
+            .into_iter()
+            .find_map(|candidate| {
+                let bytes = layer
+                    .read_file_with_limit(&candidate, MAX_TEXTURE_SOURCE_BYTES as u64)
+                    .ok()??;
+                Some(ResolvedPackTexture {
+                    texture: decode_image_with_policy(
+                        &bytes,
+                        detect_image_format(&bytes),
+                        policy,
+                        allow_strip,
+                    )?,
+                    image_path: image_identity(index, &candidate),
+                })
+            }),
     }
+}
+
+/// Qualifies a normalized filename by its owning layer in this immutable view.
+fn image_identity(layer: usize, path: &str) -> String {
+    format!("{layer}:{}", path.to_ascii_lowercase())
 }
 
 /// Parses pack JSON with comments, trailing commas and legacy text encoding.
@@ -239,11 +340,12 @@ pub fn parse_pack_json(bytes: &[u8]) -> Option<Value> {
     parse_jsonc(bytes).ok()
 }
 
-/// Decodes only images whose source, dimensions, and allocation fit the established limits.
-pub(crate) fn decode_image(bytes: &[u8], format: ImageFormat) -> Option<DecodedTexture> {
+/// Decodes bounded pack image bytes by content for a caller that already resolved the file,
+/// only when their dimensions and allocation fit the established limits.
+pub(crate) fn decode_image(bytes: &[u8]) -> Option<DecodedTexture> {
     decode_image_with_policy(
         bytes,
-        format,
+        detect_image_format(bytes),
         TexturePolicy::for_device(LEGACY_TEXTURE_SIDE),
         false,
     )

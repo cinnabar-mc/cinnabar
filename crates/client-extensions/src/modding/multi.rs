@@ -9,8 +9,8 @@ use {
     mod_api::MAX_LOADED_MODS,
     mod_host::{
         CameraDelta, ControlEvent, ControlFrame, GameplayCameraRig, GameplayControlModes,
-        GameplayMob, GameplayMovementIntents, GameplayMovementSnapshot, GameplaySnapshot, ModCue,
-        ModGrants, ModHost, PlayerStateSnapshot,
+        GameplayMovementIntents, GameplayMovementSnapshot, GameplaySnapshot, ModCue, ModGrants,
+        ModHost, PlayerStateSnapshot,
     },
 };
 
@@ -69,7 +69,7 @@ struct SetEntry {
     component: Option<PathBuf>,
     #[serde(default)]
     package: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "mod_host::saved_grants")]
     grants: ModGrants,
 }
 
@@ -185,6 +185,15 @@ impl ModHosts {
         }
     }
 
+    /// Schedules frame callbacks against a caller-owned monotonic clock instead of wall time,
+    /// so admission and yields depend only on guest fuel. Call it before the first frame.
+    pub fn use_scheduling_clock(
+        &mut self,
+        clock: impl Fn() -> std::time::Duration + Send + Sync + 'static,
+    ) {
+        self.budget = mod_host::CallbackBudget::with_clock(mod_api::TOTAL_MOD_FRAME_FUEL, clock);
+    }
+
     /// Resets the shared frame, event and loading allowances, and grants
     /// exclusive camera and time output to the first active instance publishing that output.
     pub fn begin_frame(&mut self) {
@@ -289,6 +298,11 @@ impl ModHosts {
         })
     }
 
+    /// The GUI scale of the earliest active mod setting one; none keeps the player's.
+    pub fn gui_scale(&self) -> Option<f32> {
+        self.hosts.iter().find_map(ModHost::gui_scale)
+    }
+
     /// Consumes a collection containing exactly one host when its runtime is removed.
     pub fn into_single(mut self) -> ModHost {
         assert_eq!(
@@ -348,6 +362,13 @@ impl ModHosts {
     ) {
         for host in &mut self.hosts {
             host.set_food_catalog(catalog);
+        }
+    }
+
+    /// Supplies the effects that show nothing to every loaded mod's `facts` reads.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        for host in &mut self.hosts {
+            host.set_invisible_effects(effects);
         }
     }
 
@@ -578,6 +599,34 @@ impl ModHosts {
         keys.dedup();
         keys
     }
+
+    /// Routes one captured-gameplay wheel frame in load order before native hotbar input.
+    pub fn route_scroll(&mut self, scroll: &mod_host::ScrollFrame, held: &[String]) -> bool {
+        let mut captured = false;
+        let mut claimed = Vec::new();
+        for index in 0..self.host_count() {
+            let host = self.host_mut(index);
+            if !host.is_active() {
+                continue;
+            }
+            host.observe_scroll(if captured {
+                mod_host::empty_scroll()
+            } else {
+                *scroll
+            });
+            let chord = host.scroll_capture_keys();
+            if host.grants().controls
+                && !chord.is_empty()
+                && chord
+                    .iter()
+                    .all(|key| held.contains(key) && !claimed.contains(key))
+            {
+                captured = true;
+            }
+            claimed.extend(host.reserved_keys().iter().cloned());
+        }
+        captured
+    }
 }
 
 /// The controls one mod sees: keys reserved by an earlier mod are withheld, only the panel
@@ -632,7 +681,7 @@ pub struct FrameInput<'a> {
     pub chat: &'a [mod_host::ObservedChatMessage],
     /// Clicked chat-action spans, reported only to [`ModHosts::chat_action_owner`].
     pub chat_events: &'a [ControlEvent],
-    /// Camera, relayed position and use-control facts; each import checks its own grant.
+    /// Camera and use-control facts; each import checks its own grant.
     pub gameplay_facts: mod_host::GameplayFacts,
 }
 
@@ -641,13 +690,7 @@ pub struct FrameInput<'a> {
 pub fn run_frame(
     runtime: &mut ModHosts,
     input: FrameInput<'_>,
-    world: impl FnMut(
-        &ModGrants,
-    ) -> (
-        Option<GameplaySnapshot>,
-        Vec<GameplayMob>,
-        Option<GameplayMovementSnapshot>,
-    ),
+    world: impl FnMut(&ModGrants) -> (Option<GameplaySnapshot>, Option<GameplayMovementSnapshot>),
     failed: impl FnMut(usize, String),
 ) -> Merged {
     run_frame_callbacks(runtime, input, world, failed);
@@ -658,13 +701,7 @@ pub fn run_frame(
 pub fn run_frame_callbacks(
     runtime: &mut ModHosts,
     input: FrameInput<'_>,
-    mut world: impl FnMut(
-        &ModGrants,
-    ) -> (
-        Option<GameplaySnapshot>,
-        Vec<GameplayMob>,
-        Option<GameplayMovementSnapshot>,
-    ),
+    mut world: impl FnMut(&ModGrants) -> (Option<GameplaySnapshot>, Option<GameplayMovementSnapshot>),
     mut failed: impl FnMut(usize, String),
 ) {
     let _ = runtime.reconcile_panel_requests();
@@ -679,11 +716,7 @@ pub fn run_frame_callbacks(
         let grants = host.grants();
         union.include(grants);
     }
-    let (snapshot, mobs, movement) = if active {
-        world(&union)
-    } else {
-        (None, Vec::new(), None)
-    };
+    let (snapshot, movement) = if active { world(&union) } else { (None, None) };
     let owner = runtime.panel_owner();
     let chat_owner = runtime.chat_action_owner();
     let priority = (0..runtime.host_count())
@@ -730,25 +763,7 @@ pub fn run_frame_callbacks(
         let snapshot = snapshot
             .as_ref()
             .filter(|_| grants.needs_gameplay())
-            .map(|frame| GameplaySnapshot {
-                players: if grants.players {
-                    frame.players.clone()
-                } else {
-                    Vec::new()
-                },
-                session: frame.session,
-                dimension: frame.dimension,
-                eye: frame.eye,
-                yaw: frame.yaw,
-                pitch: frame.pitch,
-                frame_seconds: frame.frame_seconds,
-                attack_held: frame.attack_held,
-            });
-        let mobs = if grants.entities {
-            mobs.clone()
-        } else {
-            Vec::new()
-        };
+            .cloned();
         let movement = if grants.movement { movement } else { None };
         controls.gameplay = snapshot.is_some() || movement.is_some();
         // Stage each mod's exclusive writes before resolving the completed batch in load order.
@@ -781,14 +796,9 @@ pub fn run_frame_callbacks(
             input.native_editing,
             controls.panel_open,
         ));
-        if let Err(error) = host.frame_with_movement(
-            input.pressed,
-            snapshot,
-            mobs,
-            player_state,
-            movement,
-            controls,
-        ) {
+        if let Err(error) =
+            host.frame_with_movement(input.pressed, snapshot, player_state, movement, controls)
+        {
             failed(index, format!("{error:#}"));
         }
         if let Some(error) = host.take_settings_error() {
@@ -819,8 +829,8 @@ pub fn collect_frame_outputs(runtime: &mut ModHosts) -> Merged {
 /// One frame's combined output; for single-valued outputs the earliest mod wins.
 #[derive(Default)]
 pub struct Merged {
-    /// The earliest active, granted mod supplies the complete control vector.
-    pub movement_input: Option<mod_host::GameplayMovementInput>,
+    /// The earliest active, granted mod supplies the whole override, unset axes included.
+    pub movement_input: Option<mod_host::GameplayMovementOverride>,
     pub rig: Option<GameplayCameraRig>,
     pub yaw_offset: Option<f32>,
     pub perspective: Option<mod_api::native_camera::Perspective>,

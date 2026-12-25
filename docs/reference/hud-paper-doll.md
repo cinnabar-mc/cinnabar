@@ -88,9 +88,8 @@ This clears the nametag overlap. Pause already has the pack's full-screen dim;
 its stronger left panel is intentional. No extra darkening was introduced.
 
 The core preserves item-list artwork, `messageText.bannerText` and RGB color
-fields previously lost in the service decoder. The normal runtime artwork cache
-and JSON-UI bindings supply the Play-button layers and ribbon. No campaign is
-fabricated when the service has supplied no artwork.
+fields previously lost in the service decoder. The OreUI home screen does not
+draw the Play-button layers and ribbon yet.
 
 Inbox lists News, Realms, Invites and Feedback, uses received dates for Recent/History, and
 shows title, source, date, unread marker and a separate Delete button. Opening a

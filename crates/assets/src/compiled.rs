@@ -94,6 +94,8 @@ pub const MATERIAL_FLAG_UV_ROTATE_180: u32 = 2;
 pub const MATERIAL_FLAG_UV_ROTATE_270: u32 = 3;
 /// The rotation code within `MATERIAL_FLAG_UV_MASK`; the remaining bits reflect U and V.
 pub const MATERIAL_FLAG_UV_ROTATION_MASK: u32 = 0x0000_0003;
+/// Reflects both UV axes, keeping a half-turn independent of positional rotation.
+pub const MATERIAL_FLAG_UV_INVERT: u32 = MATERIAL_FLAG_UV_MASK & !MATERIAL_FLAG_UV_ROTATION_MASK;
 pub const MATERIAL_FLAG_TINT_MASK: u32 = 0x0000_0030;
 pub const MATERIAL_FLAG_GRASS_TINT: u32 = 1 << 4;
 pub const MATERIAL_FLAG_FOLIAGE_TINT: u32 = 1 << 5;
@@ -121,28 +123,66 @@ pub const MATERIAL_FLAG_ISOTROPIC: u32 = 1 << 16;
 pub const MATERIAL_FLAG_DISABLE_AO: u32 = 1 << 25;
 /// Omits the directional face coefficient while preserving the lightmap.
 pub const MATERIAL_FLAG_DISABLE_FACE_DIMMING: u32 = 1 << 26;
+/// Shades each face by its true normal, and light emitters no differently, as vanilla draws
+/// blocks whose model or material comes from their components.
+pub const MATERIAL_FLAG_NORMAL_DIMMING: u32 = 1 << 22;
 /// Selects the fixed, non-biome colour of ordinary cauldron water.
 pub const MATERIAL_FLAG_CAULDRON_WATER: u32 = 1 << 27;
 /// Packed vertex colour used by ordinary cauldron water, including its translucency.
 pub const CAULDRON_WATER_COLOUR: [u8; 4] = [52, 81, 89, 191];
-/// Compact world-leaf AO exponent. Zero selects the native omitted default (1).
-pub const MATERIAL_LEAF_AO_EXPONENT_SHIFT: u32 = 17;
-pub const MATERIAL_LEAF_AO_EXPONENT_MAX: u32 = u8::MAX as u32;
-pub const MATERIAL_LEAF_AO_EXPONENT_MASK: u32 =
-    MATERIAL_LEAF_AO_EXPONENT_MAX << MATERIAL_LEAF_AO_EXPONENT_SHIFT;
-pub const MATERIAL_LEAF_AO_EXPONENT_SCALE: u32 = 100;
-pub const MATERIAL_LEAF_METADATA_MASK: u32 =
-    MATERIAL_FLAG_ISOTROPIC | MATERIAL_LEAF_AO_EXPONENT_MASK;
+/// Unassigned flag bits; valid materials leave them clear.
+pub const MATERIAL_FLAGS_RESERVED: u32 =
+    0xff << 17 & !crate::redstone_wire::SIGNAL_MASK & !MATERIAL_FLAG_NORMAL_DIMMING;
+/// Pack-authored leaf metadata carried in the flags word.
+pub const MATERIAL_LEAF_METADATA_MASK: u32 = MATERIAL_FLAG_ISOTROPIC;
+/// The AO exponent of a material that names none, as vanilla terrain draws.
+pub const DEFAULT_AO_EXPONENT: f32 = 1.0;
 
-/// Decodes admitted pack-authored hundredths, without changing the native default.
+/// Coverage flags one block render method selects: blend, cutout, or neither for opaque layers.
+/// Two-sidedness depends on the caller's geometry; see [`protocol_ids::BlockRenderMethod::two_sided`].
 #[must_use]
-pub fn material_leaf_ao_exponent(flags: u32) -> f32 {
-    let value = (flags & MATERIAL_LEAF_AO_EXPONENT_MASK) >> MATERIAL_LEAF_AO_EXPONENT_SHIFT;
-    if value == 0 {
-        1.0
+pub const fn block_render_method_flags(method: protocol_ids::BlockRenderMethod) -> u32 {
+    if method.blends() {
+        MATERIAL_FLAG_ALPHA_BLEND
+    } else if method.alpha_tests() {
+        MATERIAL_FLAG_ALPHA_CUTOUT
     } else {
-        value as f32 / MATERIAL_LEAF_AO_EXPONENT_SCALE as f32
+        0
     }
+}
+
+/// The block render method closest to drawing `raster` with or without an alpha test, and
+/// whether it draws it exactly. Block passes draw opaque, cutout or alpha-blended faces, one- or
+/// two-sided, with the default depth test and every channel written; blended faces are always
+/// two-sided.
+#[must_use]
+pub fn block_render_method_for(
+    raster: &render_api::render_state::RenderState,
+    alpha_test: bool,
+) -> (protocol_ids::BlockRenderMethod, bool) {
+    use protocol_ids::BlockRenderMethod as Method;
+    use render_api::render_state::{BlendState, CompareFunction, CullMode};
+    let two_sided = raster.cull == CullMode::None;
+    let method = match (raster.blend.is_some(), alpha_test, two_sided) {
+        (true, _, _) => Method::Blend,
+        (false, true, true) => Method::AlphaTest,
+        (false, true, false) => Method::AlphaTestSingleSided,
+        (false, false, true) => Method::DoubleSided,
+        (false, false, false) => Method::Opaque,
+    };
+    let exact = method.two_sided() == two_sided
+        && raster.cull != CullMode::Front
+        && raster.blend.is_none_or(|blend| blend == BlendState::ALPHA)
+        && matches!(
+            raster.depth.compare,
+            Some(CompareFunction::Less | CompareFunction::LessEqual)
+        )
+        && (raster.depth.write || method.blends())
+        && raster.stencil.is_none()
+        && raster.write_color
+        && raster.write_alpha
+        && !raster.alpha_to_coverage;
+    (method, exact)
 }
 
 pub const MATERIAL_FLAGS_MASK: u32 = MATERIAL_FLAG_UV_MASK
@@ -159,19 +199,26 @@ pub const MATERIAL_FLAGS_MASK: u32 = MATERIAL_FLAG_UV_MASK
     | MATERIAL_LEAF_METADATA_MASK
     | MATERIAL_FLAG_DISABLE_AO
     | MATERIAL_FLAG_DISABLE_FACE_DIMMING
+    | MATERIAL_FLAG_NORMAL_DIMMING
     | MATERIAL_FLAG_CAULDRON_WATER
     | crate::stem::MATERIAL_FLAG
-    | crate::stem::GROWTH_MASK;
+    | crate::stem::GROWTH_MASK
+    | crate::redstone_wire::SIGNAL_MASK;
 
-// Every flag bit is assigned, so validity depends only on the combination rules below.
-const _: () = assert!(MATERIAL_FLAGS_MASK == u32::MAX);
+// Every flag bit is assigned or reserved, so validity depends only on the rules below.
+const _: () = assert!(MATERIAL_FLAGS_MASK | MATERIAL_FLAGS_RESERVED == u32::MAX);
+const _: () = assert!(MATERIAL_FLAGS_MASK & MATERIAL_FLAGS_RESERVED == 0);
 
-pub(crate) const fn material_flags_are_valid(flags: u32) -> bool {
-    (flags & crate::stem::GROWTH_MASK == 0 || flags & crate::stem::MATERIAL_FLAG != 0)
+/// Whether `flags` is a combination the carrier, overlay and shaders accept.
+pub const fn material_flags_are_valid(flags: u32) -> bool {
+    flags & MATERIAL_FLAGS_RESERVED == 0
+        && (flags & crate::stem::GROWTH_MASK == 0 || flags & crate::stem::MATERIAL_FLAG != 0)
+        && (flags & crate::redstone_wire::SIGNAL_MASK == 0
+            || flags & crate::stem::MATERIAL_FLAG != 0)
         && (flags & crate::stem::MATERIAL_FLAG == 0
             || (flags
                 & (MATERIAL_FLAG_TINT_MASK
-                    | (MATERIAL_LEAF_METADATA_MASK & !crate::redstone_wire::SIGNAL_MASK)
+                    | MATERIAL_LEAF_METADATA_MASK
                     | MATERIAL_FLAG_NATIVE_LEAF_COLOUR
                     | MATERIAL_FLAG_CAULDRON_WATER)
                 == 0
@@ -184,8 +231,6 @@ pub(crate) const fn material_flags_are_valid(flags: u32) -> bool {
                 }))
         && (flags & MATERIAL_FLAG_CAULDRON_WATER == 0
             || (flags & MATERIAL_FLAG_ALPHA_BLEND != 0 && flags & MATERIAL_FLAG_TINT_MASK == 0))
-        && (flags & MATERIAL_LEAF_AO_EXPONENT_MASK == 0
-            || flags & (MATERIAL_FLAG_NATIVE_LEAF_COLOUR | crate::stem::MATERIAL_FLAG) != 0)
         && (flags & MATERIAL_FLAG_TWO_SIDED == 0 || flags & MATERIAL_FLAG_ALPHA_CUTOUT != 0)
         && (flags & MATERIAL_FLAG_NATIVE_LEAF_COLOUR == 0 || flags & MATERIAL_FLAG_ALPHA_BLEND == 0)
         && flags & (MATERIAL_FLAG_ALPHA_BLEND | MATERIAL_FLAG_ALPHA_CUTOUT)
@@ -217,7 +262,19 @@ pub struct Material {
     pub variation_count: u32,
     /// Normalized f32 weight bits; zero for ordinary materials.
     pub variation_weight: u32,
+    /// Raw [`TextureRef`] of a Cinnabar glow mask, added after lighting; [`NO_MASK`] for none.
+    pub glow_mask: u32,
+    /// Raw [`TextureRef`] of a Cinnabar emissive mask, drawn unlit; [`NO_MASK`] for none.
+    pub emissive_mask: u32,
+    /// f32 bits of the strength scaling both masks.
+    pub mask_strength: u32,
+    /// f32 bits of the exponent raising this material's ambient occlusion; any finite value, as
+    /// Bedrock carries the authored float unchanged. [`DEFAULT_AO_EXPONENT`] draws vanilla AO.
+    pub ao_exponent: u32,
 }
+
+/// A material texture-reference slot that names no mask.
+pub const NO_MASK: u32 = u32::MAX;
 
 impl Material {
     /// Returns an ordinary diagnostic material with no positional alternatives.
@@ -229,11 +286,15 @@ impl Material {
             variation_start: 0,
             variation_count: 0,
             variation_weight: 0,
+            glow_mask: NO_MASK,
+            emissive_mask: NO_MASK,
+            mask_strength: 0,
+            ao_exponent: DEFAULT_AO_EXPONENT.to_bits(),
         }
     }
 }
 
-const _: () = assert!(std::mem::size_of::<Material>() == 24);
+const _: () = assert!(std::mem::size_of::<Material>() == 40);
 
 /// Native's wrapping position mix that picks a cell's weighted texture alternative; the
 /// terrain shaders' `material_position_random` computes the same value on the GPU.
@@ -364,3 +425,85 @@ pub struct CompiledAssets {
 #[cfg(test)]
 #[path = "compiled/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod block_render_method_tests {
+    use protocol_ids::BlockRenderMethod as Method;
+    use render_api::render_state::{
+        BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction, CullMode,
+        RenderState,
+    };
+
+    use super::block_render_method_for;
+
+    #[test]
+    fn rasters_lower_to_the_closest_block_render_method() {
+        let raster = |cull, blend| RenderState {
+            cull,
+            blend,
+            ..Default::default()
+        };
+        for (state, alpha_test, expected) in [
+            (raster(CullMode::Back, None), false, (Method::Opaque, true)),
+            (
+                raster(CullMode::None, None),
+                false,
+                (Method::DoubleSided, true),
+            ),
+            (
+                raster(CullMode::None, None),
+                true,
+                (Method::AlphaTest, true),
+            ),
+            (
+                raster(CullMode::Back, None),
+                true,
+                (Method::AlphaTestSingleSided, true),
+            ),
+            (
+                raster(CullMode::None, Some(BlendState::ALPHA)),
+                false,
+                (Method::Blend, true),
+            ),
+            // Blended faces are always two-sided, and additive blending has no block pass.
+            (
+                raster(CullMode::Back, Some(BlendState::ALPHA)),
+                false,
+                (Method::Blend, false),
+            ),
+            (
+                raster(CullMode::Front, None),
+                false,
+                (Method::Opaque, false),
+            ),
+        ] {
+            assert_eq!(
+                block_render_method_for(&state, alpha_test),
+                expected,
+                "{state:?}"
+            );
+        }
+        let additive = BlendComponent {
+            source: BlendFactor::One,
+            destination: BlendFactor::One,
+            operation: BlendOperation::Add,
+        };
+        let glow = raster(
+            CullMode::None,
+            Some(BlendState {
+                color: additive,
+                alpha: additive,
+            }),
+        );
+        assert_eq!(
+            block_render_method_for(&glow, false),
+            (Method::Blend, false)
+        );
+        let mut through = raster(CullMode::Back, None);
+        through.depth.compare = Some(CompareFunction::Always);
+        assert_eq!(
+            block_render_method_for(&through, false),
+            (Method::Opaque, false)
+        );
+    }
+}

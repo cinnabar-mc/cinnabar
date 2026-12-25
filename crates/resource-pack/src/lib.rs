@@ -12,6 +12,7 @@ use protocol::ResourcePackHandoff;
 use thiserror::Error;
 
 mod added;
+mod container;
 mod crypto;
 mod dependencies;
 mod fingerprint;
@@ -38,10 +39,11 @@ pub use import::{
 pub use library::{
     ActivePack, GlobalPackLibrary, ImportReport, InstalledPack, LibraryError, Subpack,
 };
+pub use manifest::{PackSummary, summarize_manifest};
 pub use merge::{MAX_MERGED_ENTRIES, MAX_WINNING_BYTES, MAX_WINNING_FILES};
 pub use pack::{PackRejection, ValidatedPack, ValidatedPackStack};
 pub use parser::validate_archive_bytes;
-pub use view::LayeredPackView;
+pub use view::{LayeredPackView, PackLayer};
 
 /// Maximum compressed source bytes decoded for one pack texture.
 pub const MAX_PACK_TEXTURE_BYTES: u64 = 4 * 1024 * 1024;
@@ -136,6 +138,17 @@ impl From<zip_footer::FooterError> for AdmissionError {
 pub enum PackAdmission {
     None,
     Validated(Arc<ValidatedPackStack>),
+}
+
+impl PackAdmission {
+    /// The admitted stack, if any packs were handed over.
+    #[must_use]
+    pub fn stack(&self) -> Option<&ValidatedPackStack> {
+        match self {
+            Self::None => None,
+            Self::Validated(stack) => Some(stack),
+        }
+    }
 }
 
 /// Admits a highest-priority-first server handoff into lowest-priority-first layers.

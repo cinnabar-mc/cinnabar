@@ -75,7 +75,7 @@ impl ActorHistory {
                 });
             let mut motion = MotionInstance {
                 current_clip_from_actor: current_projection
-                    .clip_from_actor(instance.world_from_actor),
+                    .clip_from_actor(instance.world_from_actor, instance.position_remainder),
                 previous_clip_from_actor: Mat4::IDENTITY,
                 pose: [0; 4],
             };
@@ -117,8 +117,8 @@ impl ActorHistory {
                         None
                     };
                     if let Some(base) = base {
-                        motion.previous_clip_from_actor =
-                            projection.clip_from_actor(old.world_from_actor);
+                        motion.previous_clip_from_actor = projection
+                            .clip_from_actor(old.world_from_actor, old.position_remainder);
                         motion.pose = [
                             base,
                             u32::from(
@@ -128,7 +128,8 @@ impl ActorHistory {
                             0,
                             0,
                         ];
-                        moved |= old.world_from_actor != instance.world_from_actor;
+                        moved |= old.world_from_actor != instance.world_from_actor
+                            || old.position_remainder != instance.position_remainder;
                         let a = current
                             .previous_bones
                             .get(instance.previous_bone_base as usize..)

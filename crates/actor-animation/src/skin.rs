@@ -4,10 +4,22 @@ use render_api::SkinGeometrySource;
 
 use super::{pose::LocalDelta, *};
 
+mod clips;
+pub(super) use clips::SkinClips;
 mod preparation;
 use preparation::PreparedSkin;
 pub(super) mod queue;
 pub(super) use queue::SkinPreparationQueue;
+
+/// The skin a rig wears and what it changes about the rig.
+#[derive(Debug, Default)]
+pub(super) struct WornSkin {
+    /// The skin's own model, when it names one.
+    model: Option<SkinModel>,
+    pub(super) clips: SkinClips,
+    /// This tick's persona layers.
+    pub(super) layers: Vec<SkinRenderLayer>,
+}
 
 #[derive(Debug)]
 pub(super) enum SkinModel {
@@ -50,7 +62,7 @@ impl SkinModel {
 
 impl ActorRigState {
     pub(super) fn skin_skeleton(&self) -> Option<&SkinSkeleton> {
-        match &self.skin {
+        match &self.skin.model {
             Some(SkinModel::Parsed(skeleton)) => Some(skeleton),
             _ => None,
         }
@@ -113,7 +125,7 @@ impl ActorRigState {
     /// Rematches the skin's bones to the default rig after the rig's geometry changed.
     pub(super) fn refresh_skin_drivers(&mut self) {
         let (bone_names, binding) = (&self.bone_names, self.geometry_binding);
-        if let Some(SkinModel::Parsed(skeleton)) = &mut self.skin
+        if let Some(SkinModel::Parsed(skeleton)) = &mut self.skin.model
             && skeleton.driver_binding != binding
         {
             (skeleton.driver, skeleton.animated) =
@@ -121,6 +133,42 @@ impl ActorRigState {
             skeleton.driver_binding = binding;
             self.rest_on_posed_skeleton();
         }
+    }
+
+    /// Resolves the worn skin's animations against the selected geometry, before evaluation.
+    pub(super) fn bind_skin_clips(
+        &mut self,
+        assets: &RuntimeEntityAssets,
+        layout: &VariableLayout,
+    ) {
+        if self.skin.clips.bind(assets, self.geometry_binding) {
+            self.refresh_motion_plan(assets, layout);
+        }
+    }
+
+    /// Rebuilds the motion plan of a rig that has one, after the clips it can play changed.
+    pub(super) fn refresh_motion_plan(
+        &mut self,
+        assets: &RuntimeEntityAssets,
+        layout: &VariableLayout,
+    ) {
+        if self.motion_sampling.is_none() {
+            return;
+        }
+        // Clips outside the rig's authored animations that it can still play.
+        let mut clips = server_animation::dependency_clips(
+            assets,
+            self.geometry_binding,
+            &self.server_animations,
+        );
+        clips.extend(self.skin.clips.indices());
+        self.motion_sampling = Some(layout.motion_plan(
+            assets,
+            self.rig_binding,
+            self.geometry_binding,
+            &self.controllers,
+            &clips,
+        ));
     }
 
     /// Resets the stored poses to the posed skeleton's rest, after its bones changed.
@@ -225,6 +273,25 @@ fn drivers(
     )
 }
 
+/// Whether [`sync_skin`] would leave the rig untouched because it already wears `source`.
+fn syncs_unchanged(state: &ActorRigState, source: Option<&Arc<SkinGeometrySource>>) -> bool {
+    match (&state.skin.model, source) {
+        (None, None) => true,
+        (Some(model), Some(source)) => Arc::ptr_eq(model.source(), source),
+        _ => false,
+    }
+}
+
+/// The worn model's source allocation and whether it parsed, which every skin change alters.
+pub(super) fn skin_identity(state: &ActorRigState) -> Option<(*const SkinGeometrySource, bool)> {
+    state.skin.model.as_ref().map(|model| {
+        (
+            Arc::as_ptr(model.source()),
+            matches!(model, SkinModel::Parsed(_)),
+        )
+    })
+}
+
 /// Brings the rig's skin model in line with the skin the actor now wears. Returns whether a
 /// source was rejected.
 pub(super) fn sync_skin(
@@ -232,12 +299,7 @@ pub(super) fn sync_skin(
     source: Option<&Arc<SkinGeometrySource>>,
     cache: &SkinPreparationQueue,
 ) -> bool {
-    let unchanged = match (&state.skin, source) {
-        (None, None) => true,
-        (Some(model), Some(source)) => Arc::ptr_eq(model.source(), source),
-        _ => false,
-    };
-    if unchanged {
+    if syncs_unchanged(state, source) {
         return false;
     }
     let outcome = match source {
@@ -249,15 +311,16 @@ pub(super) fn sync_skin(
         }
         None => None,
     };
-    if let (Some(model), Some(source)) = (&mut state.skin, source) {
+    if let (Some(model), Some(source)) = (&mut state.skin.model, source) {
         let shares_preparation = match (model, outcome.as_ref()) {
-            (SkinModel::Parsed(skeleton), Some((Some(prepared), _))) => {
+            (SkinModel::Parsed(skeleton), Some((Some(prepared), ..))) => {
                 Arc::ptr_eq(&skeleton.prepared, prepared)
             }
             _ => false,
         };
         let model = state
             .skin
+            .model
             .as_mut()
             .expect("the retained skin was inspected");
         if shares_preparation || cache.replaces_unchanged(source, model.source()) {
@@ -268,10 +331,12 @@ pub(super) fn sync_skin(
             return false;
         }
     }
+    let aliases = outcome.as_ref().map(|(.., aliases)| Arc::clone(aliases));
+    state.skin.clips.wear(aliases.unwrap_or_default());
     let had_skeleton = state.skin_skeleton().is_some();
     let mut rejected = false;
-    state.skin = source.map(|source| {
-        let (prepared, invalid) = outcome
+    state.skin.model = source.map(|source| {
+        let (prepared, invalid, _) = outcome
             .clone()
             .expect("a source requires completed preparation");
         rejected = invalid;

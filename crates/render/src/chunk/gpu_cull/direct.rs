@@ -197,7 +197,8 @@ pub(in crate::chunk) struct DirectOcclusion {
     adaptive: bool,
     reset_masks: bool,
     admission: super::visibility_admission::VisibilityAdmission,
-    measured_candidates: [Vec<u32>; SLOTS],
+    /// Slot and submitted indices of every candidate behind each pending verdict.
+    measured_candidates: [Vec<(u32, u64)>; SLOTS],
     capture_masks: bool,
     depth_pipelines: HashMap<CachedRenderPipelineId, CachedRenderPipelineId>,
     storage: Option<OcclusionStorage>,
@@ -287,9 +288,9 @@ impl DirectOcclusion {
             kernels: CullKernels::new(device.wgpu_device()),
             masks: super::unit_mask::UnitMasks::new(device.wgpu_device()),
             same_frame: cfg!(target_os = "macos")
-                && env_compat::var("CINNABAR_TERRAIN_VISIBILITY").as_deref() == Ok("1"),
+                && std::env::var("CINNABAR_TERRAIN_VISIBILITY").as_deref() == Ok("1"),
             adaptive: cfg!(target_os = "macos")
-                && env_compat::var("CINNABAR_TERRAIN_VISIBILITY").as_deref() == Ok("adaptive"),
+                && std::env::var("CINNABAR_TERRAIN_VISIBILITY").as_deref() == Ok("adaptive"),
             reset_masks: false,
             admission: default(),
             measured_candidates: std::array::from_fn(|_| Vec::new()),
@@ -415,15 +416,15 @@ impl DirectOcclusion {
             .entered();
             let buffer = &readbacks[slot];
             {
-                let data = buffer.slice(..).get_mapped_range().expect("readback buffer is mapped");
+                // A lost device destroys mapped buffers, and the verdict with them.
+                let Ok(data) = buffer.slice(..).get_mapped_range() else {
+                    return;
+                };
                 let words: &[u32] = bytemuck::cast_slice(&data);
                 if *adaptive && tag.basis.world == history.world() {
-                    let candidates = &measured_candidates[slot];
-                    let hidden = candidates.iter().filter(|&&index| {
-                        words.get(index as usize / 32)
-                            .is_some_and(|word| word >> (index % 32) & 1 != 0)
-                    }).count();
-                    admission.observe(tag.frame, candidates.len(), hidden);
+                    let (candidates, hidden) =
+                        super::work_admission::masked_work(words, &measured_candidates[slot]);
+                    admission.observe(tag.frame, candidates, hidden);
                 }
                 history.apply(tag, words);
                 if *same_frame && *capture_masks {
@@ -598,10 +599,10 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
             let candidates = &mut occlusion.measured_candidates[slot];
             candidates.clear();
             candidates.extend(frame.candidates.iter().filter_map(|(entity, _)| {
-                allocations
-                    .get(*entity)
-                    .ok()
-                    .map(|(allocation, _)| allocation.metadata_index)
+                let slot = allocations.get(*entity).ok()?.0.metadata_index;
+                let record = occlusion.table.records().get(slot as usize)?;
+                let indices = record.submitted_indices(input.camera, input.index_counts);
+                Some((slot, indices.iter().sum()))
             }));
         }
         if slot.is_none() {
@@ -642,7 +643,10 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
 }
 
 /// Maps the verdict the terrain pass copied out; a frame that never encoded it frees the slot.
-pub(super) fn submit_direct_occlusion(mut occlusion: ResMut<DirectOcclusion>) {
+pub(super) fn submit_direct_occlusion(
+    mut occlusion: ResMut<DirectOcclusion>,
+    completion: crate::device_poll::FrameCompletion,
+) {
     let occlusion = &mut *occlusion;
     let Some(plan) = occlusion.plan.take() else {
         return;
@@ -659,22 +663,25 @@ pub(super) fn submit_direct_occlusion(mut occlusion: ResMut<DirectOcclusion>) {
     let frame = occlusion.frame;
     #[cfg(feature = "tracy")]
     let _span = bevy::log::info_span!("terrain.occlusion_map_request", slot, frame).entered();
-    occlusion.readbacks[slot]
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| {
-            #[cfg(feature = "tracy")]
-            let _span = bevy::log::info_span!(
-                "terrain.occlusion_map_callback",
-                slot,
-                frame,
-                ok = result.is_ok()
-            )
-            .entered();
-            state.store(
-                if result.is_ok() { MAPPED } else { FAILED },
-                Ordering::Release,
-            );
-        });
+    let readback = occlusion.readbacks[slot].clone();
+    completion.after_submit(move || {
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                #[cfg(feature = "tracy")]
+                let _span = bevy::log::info_span!(
+                    "terrain.occlusion_map_callback",
+                    slot,
+                    frame,
+                    ok = result.is_ok()
+                )
+                .entered();
+                state.store(
+                    if result.is_ok() { MAPPED } else { FAILED },
+                    Ordering::Release,
+                );
+            });
+    });
 }
 
 /// The view's pose half of a verdict basis; depth size and world come from prepare.
@@ -722,6 +729,13 @@ pub(crate) fn install_graph(world: &mut World) {
 
 #[derive(Resource)]
 struct TerrainPassInstalled;
+
+/// Whether [`terrain_pass`] opens `view`'s scene colour this frame, ahead of the opaque pass.
+pub(crate) fn terrain_pass_draws_color(world: &World, view: Entity) -> bool {
+    world
+        .get_resource::<DirectOcclusion>()
+        .is_some_and(|occlusion| occlusion.solid_order(view).is_some())
+}
 
 type TerrainQuery = (
     &'static ExtractedCamera,
@@ -795,6 +809,10 @@ pub(crate) fn terrain_pass(
                 return Ok(());
             };
             pass.set_camera_viewport(&viewport);
+        }
+        use crate::atmosphere_render::sky_pass;
+        if sky_pass::host(world, view_entity) == sky_pass::SkyHost::Terrain {
+            crate::atmosphere_render::sky_pass::draw(world, view_entity, &mut pass);
         }
         let draw_functions = world.resource::<DrawFunctions<Opaque3d>>();
         let mut draw_functions = draw_functions.write();

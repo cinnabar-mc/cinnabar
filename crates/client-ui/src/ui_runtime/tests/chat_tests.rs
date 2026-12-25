@@ -1,5 +1,50 @@
 use super::*;
 
+#[test]
+fn clearing_chat_messages_preserves_server_order_input_and_pending_sends() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    let received = || {
+        UiEvent::Text(protocol::TextEvent {
+            category: protocol::TextCategory::MessageOnly,
+            kind: protocol::TextKind::Raw,
+            needs_translation: false,
+            source: None,
+            message: Arc::from("Received"),
+            parameters: Arc::from([]),
+            xuid: Arc::from(""),
+            platform_chat_id: Arc::from(""),
+            filtered_message: None,
+        })
+    };
+    runtime
+        .apply(&mut player, envelope(1, 1, received()))
+        .unwrap();
+    runtime.push_local_chat_line(Arc::from("Local"), 10);
+    runtime.queue_chat_message("Pending", 10).unwrap();
+    runtime.insert_chat_text("Draft").unwrap();
+    let pending = runtime.pending_chat_sends().clone();
+
+    runtime.clear_chat_messages();
+
+    assert!(runtime.chat().messages().is_empty());
+    assert_eq!(runtime.chat().retained_bytes(), 0);
+    assert_eq!(runtime.chat().last_sequence(), Some(1));
+    assert_eq!(runtime.chat_editor().as_str(), "Draft");
+    assert_eq!(runtime.pending_chat_sends(), &pending);
+    runtime.push_local_chat_line(Arc::from("Cleared"), 20);
+    assert_eq!(runtime.chat().last_sequence(), Some(1));
+    assert!(matches!(
+        runtime.apply(&mut player, envelope(1, 1, received())),
+        Err(UiRuntimeError::StaleFifoSequence { .. })
+    ));
+    runtime
+        .apply(&mut player, envelope(1, 2, received()))
+        .unwrap();
+    assert_eq!(runtime.chat().messages().len(), 2);
+    assert_eq!(runtime.chat().last_sequence(), Some(2));
+}
+
 /// Chat and the other text boxes report that they take typed characters; an idle HUD does not.
 #[test]
 fn text_entry_is_focused_in_chat_and_in_each_screen_text_box() {
@@ -68,4 +113,22 @@ fn tab_cycles_whitespace_suggestions_as_complete_replacements() {
     assert_eq!(runtime.chat_editor().as_str(), "/tell Alice One");
     assert!(runtime.handle_chat_ui_action(UiAction::TabNext));
     assert_eq!(runtime.chat_editor().as_str(), "/tell Alice Two");
+}
+
+#[test]
+fn chat_background_dismissal_returns_gameplay_without_sending_the_draft() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    runtime.open_chat(&mut player);
+    runtime.insert_chat_text("unfinished").unwrap();
+    let editor = runtime.chat_editor().clone();
+    let transition = runtime.dismiss_chat();
+    assert!(!transition.consumes_text);
+    assert!(!runtime.ui_focused(&player));
+    assert!(!runtime.text_entry_focused());
+    assert!(runtime.pending_chat_sends().is_empty());
+    runtime.open_chat(&mut player);
+    assert_eq!(runtime.chat_editor(), &editor);
+    runtime.close_chat();
+    assert!(runtime.chat_editor().as_str().is_empty());
 }

@@ -1,7 +1,7 @@
 use super::*;
-use bedrock_protocol_1_26_60::enums::SubChunkRequestResult;
-use bedrock_protocol_1_26_60::packets::SubChunk;
-use bedrock_protocol_1_26_60::types::{DimensionType, SubChunkData, SubChunkPos};
+use bedrock_protocol_1_26_70::enums::SubChunkRequestResult;
+use bedrock_protocol_1_26_70::packets::SubChunk;
+use bedrock_protocol_1_26_70::types::{DimensionType, SubChunkData, SubChunkPos};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::pin::Pin;
@@ -132,8 +132,8 @@ fn send_packets(send: &mpsc::UnboundedSender<Bytes>, packets: &[Packet]) {
 
 /// Completes one missing body with its actual verified hash.
 fn body_response(body: &[u8]) -> Packet {
-    Packet::new(bedrock_protocol_1_26_60::packets::ClientCacheMissResponse {
-        missing_blobs: vec![bedrock_protocol_1_26_60::types::MissingBlobData {
+    Packet::new(bedrock_protocol_1_26_70::packets::ClientCacheMissResponse {
+        missing_blobs: vec![bedrock_protocol_1_26_70::types::MissingBlobData {
             blob_id: wire::U64LE(crate::client_blob_hash(body)),
             blob_data: Bytes::copy_from_slice(body),
         }],
@@ -266,7 +266,7 @@ fn stalled_cached_reply_preserves_newer_shared_hash_waiters() {
 fn stalled_cached_reply_retry_fetches_hash_still_needed_by_newer_waiters() {
     let body = b"shared retry body";
     let hash = crate::client_blob_hash(body);
-    let (mut session, send, mut expires) = session(&[cached_reply(4, hash)], 2);
+    let (mut session, send, mut expires) = session(&[cached_reply(4, hash)], 3);
     assert!(poll_ingress(&mut session).is_ready());
     assert!(poll_ingress(&mut session).is_pending());
     send_packets(&send, &[cached_reply(5, hash)]);
@@ -324,9 +324,9 @@ fn stalled_cached_reply_shared_full_column_does_not_suppress_retry_fetch() {
     ));
 }
 
-/// Later reconstructed terrain in the same column remains ordered behind exact rollback.
+/// Newer terrain for the waiting height publishes at once and retires the older reply's deadline.
 #[test]
-fn stalled_cached_reply_recovery_precedes_ready_same_column_terrain() {
+fn stalled_cached_reply_yields_to_newer_terrain_without_waiting() {
     let hash = crate::client_blob_hash(b"missing terrain");
     let (mut session, send, mut expires) = session(&[cached_reply(4, hash)], 1);
     let resident = session
@@ -339,17 +339,49 @@ fn stalled_cached_reply_recovery_precedes_ready_same_column_terrain() {
     assert!(poll_ingress(&mut session).is_ready());
     assert!(poll_ingress(&mut session).is_pending());
     send_packets(&send, &[cached_reply(4, resident)]);
-    assert!(poll_ingress(&mut session).is_ready());
-    assert!(poll_ingress(&mut session).is_pending());
-    expires.remove(0).send(()).unwrap();
-    assert_recovery(&mut session, 4);
+    assert!(matches!(
+        poll_ingress(&mut session),
+        Poll::Ready(WorldIngress::Event(WorldEvent::SubChunkReplyAdmission(_)))
+    ));
     assert!(matches!(
         poll_ingress(&mut session),
         Poll::Ready(WorldIngress::Event(WorldEvent::SubChunks(batch)))
             if batch.entries[0].position == [4, -3, 9]
                 && batch.entries[0].result == crate::SubChunkResult::Success { payload: b"new terrain".to_vec() }
     ));
-    assert_eq!(session.blob_cache_stats().abandoned_cached_transactions, 1);
+    assert!(poll_ingress(&mut session).is_pending());
+    assert!(expires.remove(0).send(()).is_err());
+    assert_eq!(session.blob_cache_stats().abandoned_cached_transactions, 0);
+    assert_eq!(session.blob_cache_stats().recovery_requests, 0);
+}
+
+/// Every reply's interval starts when it arrives, even while an older reply still waits.
+#[test]
+fn stalled_cached_reply_deadlines_start_on_arrival() {
+    let hash = |x: i32| crate::client_blob_hash(format!("missing terrain {x}").as_bytes());
+    let (mut session, send, expires) = session(&[cached_reply(4, hash(4))], 3);
+    let unstarted = || TIMERS.with(|timers| timers.borrow().len());
+    assert!(poll_ingress(&mut session).is_ready());
+    assert!(poll_ingress(&mut session).is_pending());
+    for (x, remaining) in [(5, 1), (6, 0)] {
+        send_packets(&send, &[cached_reply(x, hash(x))]);
+        assert!(poll_ingress(&mut session).is_ready());
+        assert!(poll_ingress(&mut session).is_pending());
+        assert_eq!(
+            unstarted(),
+            remaining,
+            "reply {x} starts its own interval while older replies wait"
+        );
+    }
+    for (x, expire) in (4..).zip(expires) {
+        expire.send(()).unwrap();
+        assert_recovery(&mut session, x);
+        assert!(
+            poll_ingress(&mut session).is_pending(),
+            "reply {x} expires alone"
+        );
+    }
+    assert_eq!(session.blob_cache_stats().pending_transactions, 0);
 }
 
 /// A session reset cancels the old timer before transaction sequence IDs are reused.

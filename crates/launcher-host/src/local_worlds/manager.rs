@@ -9,9 +9,8 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError, TrySendError};
 use launcher::local_worlds::{
     in_world::{Applied, Timing, timing},
     options::OptionChanges,
-    world::{
-        NATURAL_TERRAIN_REQUIRES_BDS, NewWorld, Prefs, PrefsUpdate, SetupState, World, WorldUpdate,
-    },
+    packs::{PackKind, WorldPack, WorldPacks},
+    world::{NewWorld, Prefs, PrefsUpdate, SetupState, World, WorldUpdate},
 };
 
 use crate::lifecycle::children::{self, ExitHookGuard};
@@ -19,9 +18,9 @@ use crate::lifecycle::children::{self, ExitHookGuard};
 use super::{
     Cancel, CancelHandle, cancel_pair, lock,
     process::{HostGrant, Instance, Runner, SAVE_BUDGET, StartSpec},
-    provision::{Provisioner, RuntimeInfo, RuntimeKind},
+    provision::Provisioner,
     store::Store,
-    world::{WorldError, validate_name},
+    world::{WorldError, failed, validate_name},
 };
 
 const DEFAULT_STOP_TIMEOUT: Duration = SAVE_BUDGET;
@@ -43,44 +42,12 @@ pub enum Host {
     Xuid(String),
 }
 
-/// The runner of each backend; a missing one cannot host worlds.
-#[derive(Clone, Default)]
-pub(crate) struct Runners {
-    pub bds: Option<Arc<dyn Runner>>,
-    pub dragonfly: Option<Arc<dyn Runner>>,
-}
-
-impl Runners {
-    fn start(&self, spec: &StartSpec, cancel: &Cancel) -> Result<Arc<dyn Instance>, WorldError> {
-        let runner = match spec.world.backend {
-            Backend::Bds => &self.bds,
-            Backend::Dragonfly => &self.dragonfly,
-        };
-        runner
-            .as_ref()
-            .ok_or(WorldError::BackendUnavailable)?
-            .start(spec, cancel)
-    }
-
-    /// When `backend`'s runner applies the host grant; Dragonfly and a missing runner grant nobody.
-    fn host_grant(&self, backend: Backend) -> HostGrant {
-        match (backend, &self.bds) {
-            (Backend::Bds, Some(runner)) => runner.host_grant(),
-            (Backend::Bds, None) | (Backend::Dragonfly, _) => HostGrant::None,
-        }
-    }
-}
-
 /// What a [`Manager`] is built from.
 pub(crate) struct Parts {
     pub store: Arc<Store>,
-    pub runners: Runners,
+    pub runner: Option<Arc<dyn Runner>>,
     /// The dedicated-server installer whose status is reported and whose EULA gates BDS worlds.
     pub setup: Option<Arc<Provisioner>>,
-    /// Lets a Docker re-probe change the default backend of new worlds.
-    pub auto_backend: bool,
-    /// Backends that cannot host worlds here, with the reason for the log.
-    pub unavailable: Vec<(Backend, String)>,
     pub stop_timeout: Duration,
     /// How long a create waits for a runtime detection in flight.
     pub runtime_wait: Duration,
@@ -92,22 +59,12 @@ impl Parts {
     pub(crate) fn new(store: Arc<Store>) -> Self {
         Self {
             store,
-            runners: Runners::default(),
+            runner: None,
             setup: None,
-            auto_backend: false,
-            unavailable: Vec::new(),
             stop_timeout: DEFAULT_STOP_TIMEOUT,
             runtime_wait: DEFAULT_RUNTIME_WAIT,
             host_wait: DEFAULT_HOST_WAIT,
         }
-    }
-}
-
-/// Prefer the dedicated server wherever a complete runtime is available.
-pub(crate) fn default_backend(runtime: &RuntimeInfo) -> Backend {
-    match runtime.kind {
-        RuntimeKind::Native | RuntimeKind::Container | RuntimeKind::Translated => Backend::Bds,
-        RuntimeKind::None => Backend::Dragonfly,
     }
 }
 
@@ -119,9 +76,8 @@ pub struct Manager {
 
 struct Inner {
     store: Arc<Store>,
-    runners: Runners,
+    runner: Option<Arc<dyn Runner>>,
     setup: Option<Arc<Provisioner>>,
-    unavailable: Vec<(Backend, String)>,
     stop_timeout: Duration,
     runtime_wait: Duration,
     life: Mutex<Life>,
@@ -147,14 +103,13 @@ struct Life {
     state: WorldState,
     world: Option<World>,
     instance: Option<Arc<dyn Instance>>,
-    paused: bool,
     failure: Option<String>,
     /// Cancels the start in progress when dropped.
     cancel_start: Option<CancelHandle>,
     /// Disconnects once the start in progress has finished, including stopping a cancelled server.
     start_done: Option<Receiver<()>>,
-    /// Servers still saving or cleaning up after a close or exit; an open waits for all of them, so no
-    /// world's files or backend resources are shared with a new server.
+    /// Servers still saving or cleaning up after a close or exit, and exports still reading. An
+    /// open waits for all of them, so a new server shares no world's files or backend resources.
     retiring: Vec<Retiring>,
     /// Counts opens, so a stop that finishes late never idles a newer open.
     generation: u64,
@@ -162,11 +117,11 @@ struct Life {
     live_applied: Option<(u64, OptionChanges)>,
 }
 
-/// A world whose exited or closing server has not finished backend cleanup.
+/// A world whose exited or closing server has not finished backend cleanup, or that is exporting.
 #[derive(Clone)]
 struct Retiring {
     world_id: String,
-    /// Disconnects once the server has exited and its backend cleanup has finished.
+    /// Disconnects once the server's backend cleanup, or the export, has finished.
     done: Receiver<()>,
 }
 
@@ -178,27 +133,6 @@ impl Retiring {
 
 impl Manager {
     pub(crate) fn from_parts(parts: Parts) -> Self {
-        if let Some(setup) = &parts.setup {
-            let store = Arc::clone(&parts.store);
-            let auto = parts.auto_backend;
-            let unavailable = parts.unavailable.clone();
-            setup.on_detected(Arc::new(move |info: &RuntimeInfo| {
-                tracing::info!(
-                    "local world runtime detected: {} ({})",
-                    info.kind.as_str(),
-                    info.reason
-                );
-                if auto {
-                    let backend = default_backend(info);
-                    store.set_default_backend(backend);
-                    if let Some((_, reason)) =
-                        unavailable.iter().find(|(known, _)| *known == backend)
-                    {
-                        tracing::error!("the default local world backend is unavailable: {reason}");
-                    }
-                }
-            }));
-        }
         Self {
             inner: Arc::new_cyclic(|inner| Inner {
                 _exit: {
@@ -210,9 +144,8 @@ impl Manager {
                     })
                 },
                 store: parts.store,
-                runners: parts.runners,
+                runner: parts.runner,
                 setup: parts.setup,
-                unavailable: parts.unavailable,
                 stop_timeout: parts.stop_timeout,
                 runtime_wait: parts.runtime_wait,
                 life: Mutex::default(),
@@ -233,6 +166,11 @@ impl Manager {
     /// the worlds worker.
     pub fn reclaim_abandoned_imports(&self) {
         self.inner.store.reclaim_abandoned_imports();
+    }
+
+    /// One saved world by its id.
+    pub fn get(&self, id: &str) -> Result<World, WorldError> {
+        self.inner.store.get(id)
     }
 
     /// Saved worlds after pending server saves finish, most recently played first.
@@ -259,17 +197,33 @@ impl Manager {
         self.inner.store.save_thumbnail(id, image)
     }
 
-    /// Saves a new world; a BDS world is refused where BDS cannot run. Unless Dragonfly was asked
-    /// for, it first waits out a runtime detection in flight, so no world is saved against a guess.
+    /// Saves a BDS world after any runtime detection completes; unsupported hosts save nothing.
+    /// A world whose packs cannot be installed is not kept.
     pub fn create(&self, world: &NewWorld) -> Result<World, WorldError> {
         let mut world = world.clone();
         world.name = validate_name(&world.name)?;
         let backend = self.creatable_backend(world.backend)?;
-        if !world.generator.supports_backend(backend) {
-            return Err(WorldError::Invalid(NATURAL_TERRAIN_REQUIRES_BDS.to_owned()));
-        }
         world.backend = Some(backend);
-        self.inner.store.create(&world)
+        let created = self.inner.store.create(&world)?;
+        for pack in &world.packs {
+            if let Err(error) = self.add_pack(&created.id, pack.kind, &pack.path, &|| false) {
+                let _ = self.delete(&created.id);
+                return Err(error);
+            }
+        }
+        Ok(created)
+    }
+
+    /// Checks the pack archive at `file` for a world yet to be created and names what it holds,
+    /// keeping nothing of it.
+    pub fn preview_pack(
+        &self,
+        kind: PackKind,
+        file: &std::path::Path,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<WorldPack, WorldError> {
+        let staging = self.inner.store.staging()?;
+        super::packs::preview(kind, file, &staging, cancelled)
     }
 
     /// Imports the `.mcworld` at `archive` as a new world on this machine's default backend.
@@ -290,26 +244,18 @@ impl Manager {
 
     /// The backend a new world runs on, or why none can be saved yet.
     fn creatable_backend(&self, requested: Option<Backend>) -> Result<Backend, WorldError> {
+        if requested == Some(Backend::LegacyDragonfly) {
+            return Err(WorldError::LegacyWorld);
+        }
         if let Some(setup) = &self.inner.setup
-            && requested != Some(Backend::Dragonfly)
             && !setup.await_runtime(self.inner.runtime_wait)
         {
             return Err(WorldError::RuntimePending);
         }
-        let backend = requested.unwrap_or_else(|| self.inner.store.default_backend());
-        if let Some((_, reason)) = self
-            .inner
-            .unavailable
-            .iter()
-            .find(|(known, _)| *known == backend)
-        {
-            tracing::error!("cannot create a local world: {reason}");
+        if !self.bds_runnable() {
             return Err(WorldError::BackendUnavailable);
         }
-        if backend == Backend::Bds && !self.bds_runnable() {
-            return Err(WorldError::BackendUnavailable);
-        }
-        Ok(backend)
+        Ok(Backend::Bds)
     }
 
     fn bds_runnable(&self) -> bool {
@@ -404,6 +350,12 @@ impl Manager {
     /// Deletes a world that is not open or saving.
     pub fn delete(&self, id: &str) -> Result<(), WorldError> {
         let life = lock(&self.inner.life);
+        Self::ensure_idle(&life, id)?;
+        self.inner.store.delete(id)
+    }
+
+    /// Refuses a change to world `id`'s files while its server runs, starts or saves.
+    fn ensure_idle(life: &Life, id: &str) -> Result<(), WorldError> {
         // A stopping world is always retiring, so `saving` covers it.
         let open = matches!(life.state, WorldState::Starting | WorldState::Running);
         let saving = life
@@ -413,7 +365,100 @@ impl Manager {
         if saving || (open && life.world.as_ref().is_some_and(|world| world.id == id)) {
             return Err(WorldError::InUse);
         }
-        self.inner.store.delete(id)
+        Ok(())
+    }
+
+    /// The server folder of world `id`, once no server is using it.
+    fn idle_level_dir(&self, id: &str) -> Result<std::path::PathBuf, WorldError> {
+        let dir = self.inner.store.dir(id)?.join(super::store::LEVEL_DIR);
+        if !dir.is_dir() {
+            // A world BDS has never opened has no server folder, and so no packs.
+            self.inner.store.get(id)?;
+        }
+        Self::ensure_idle(&lock(&self.inner.life), id)?;
+        Ok(dir)
+    }
+
+    /// The resource and behaviour packs world `id` carries.
+    pub fn packs(&self, id: &str) -> Result<WorldPacks, WorldError> {
+        super::packs::read(&self.idle_level_dir(id)?)
+    }
+
+    /// Adds the packs of `kind` in the archive at `file` to world `id`, ahead of its others.
+    pub fn add_pack(
+        &self,
+        id: &str,
+        kind: PackKind,
+        file: &std::path::Path,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<WorldPacks, WorldError> {
+        let level = self.idle_level_dir(id)?;
+        std::fs::create_dir_all(&level)
+            .map_err(|error| failed(format!("create world: {error}")))?;
+        let staging = self.inner.store.staging()?;
+        super::packs::add(&level, kind, file, &staging, cancelled)?;
+        super::packs::read(&level)
+    }
+
+    /// Copies pack `pack` of `kind`, which world `id` lists without holding it, from the Bedrock
+    /// game folders `roots`.
+    pub fn find_pack(
+        &self,
+        id: &str,
+        kind: PackKind,
+        pack: &str,
+        roots: &[std::path::PathBuf],
+    ) -> Result<WorldPacks, WorldError> {
+        let level = self.idle_level_dir(id)?;
+        let staging = self.inner.store.staging()?;
+        super::packs::find(&level, kind, pack, roots, &staging)?;
+        super::packs::read(&level)
+    }
+
+    /// Removes pack `pack` from world `id`'s list of `kind` and deletes the world's copy.
+    pub fn remove_pack(
+        &self,
+        id: &str,
+        kind: PackKind,
+        pack: &str,
+    ) -> Result<WorldPacks, WorldError> {
+        let level = self.idle_level_dir(id)?;
+        super::packs::remove(&level, kind, pack)?;
+        super::packs::read(&level)
+    }
+
+    /// Moves pack `pack` to index `to` of world `id`'s list of `kind`.
+    pub fn move_pack(
+        &self,
+        id: &str,
+        kind: PackKind,
+        pack: &str,
+        to: usize,
+    ) -> Result<WorldPacks, WorldError> {
+        let level = self.idle_level_dir(id)?;
+        super::packs::move_to(&level, kind, pack, to)?;
+        super::packs::read(&level)
+    }
+
+    /// Exports saved world `id` as a `.mcworld` archive at `destination`.
+    pub fn export(
+        &self,
+        id: &str,
+        destination: &std::path::Path,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(), WorldError> {
+        // Holds the world as a server's save does, so its files stay unchanged until this returns.
+        let (_exporting, done) = crossbeam_channel::bounded::<()>(0);
+        {
+            let mut life = lock(&self.inner.life);
+            Self::ensure_idle(&life, id)?;
+            life.retiring.retain(|retiring| !retiring.done());
+            life.retiring.push(Retiring {
+                world_id: id.to_owned(),
+                done,
+            });
+        }
+        super::export::export(&self.inner.store, id, destination, cancelled)
     }
 
     /// Records the user's acceptance of the Minecraft EULA, so BDS worlds may download the server.
@@ -425,8 +470,7 @@ impl Manager {
             .accept_eula()
     }
 
-    /// Applies `update`, re-probing Docker first when asked, and returns the saved preferences. A
-    /// re-probe only changes the backend of worlds created afterwards.
+    /// Applies `update`, re-probing Docker first when asked, and returns the saved preferences.
     pub fn prefs(&self, update: PrefsUpdate) -> Result<Prefs, WorldError> {
         if update.redetect
             && let Some(setup) = &self.inner.setup
@@ -436,13 +480,6 @@ impl Manager {
         match update.docker_prompt_dismissed {
             Some(dismissed) => self.inner.store.update_prefs(dismissed),
             None => Ok(self.inner.store.prefs()),
-        }
-    }
-
-    /// Readies a Dragonfly server ahead of an open, while the worlds are on screen.
-    pub fn prepare(&self) {
-        if let Some(runner) = &self.inner.runners.dragonfly {
-            runner.prepare();
         }
     }
 
@@ -463,7 +500,10 @@ impl Manager {
         }
         let world = self.inner.store.get(id)?;
         let dir = self.inner.store.dir(id)?;
-        if world.backend == Backend::Bds {
+        if world.backend == Backend::LegacyDragonfly {
+            return Err(WorldError::LegacyWorld);
+        }
+        {
             let setup = self
                 .inner
                 .setup
@@ -492,7 +532,6 @@ impl Manager {
         life.world = Some(world.clone());
         life.instance = None;
         life.failure = None;
-        life.paused = false;
         life.cancel_start = Some(handle);
         life.start_done = Some(start_done);
         self.set_state(&mut life, WorldState::Starting);
@@ -525,7 +564,11 @@ impl Manager {
                 break;
             }
         }
-        let grant = self.inner.runners.host_grant(spec.world.backend);
+        let grant = self
+            .inner
+            .runner
+            .as_ref()
+            .map_or(HostGrant::None, |runner| runner.host_grant());
         // Set before launch, so a new world's creation run counts against the host's wait.
         let host_deadline = Instant::now() + self.inner.host_wait;
         let host_xuid = match grant {
@@ -548,7 +591,12 @@ impl Manager {
                         options_unapplied,
                         host_xuid: host_xuid.clone(),
                     };
-                    let started = self.inner.runners.start(&fresh, cancel);
+                    let started = self
+                        .inner
+                        .runner
+                        .as_ref()
+                        .ok_or(WorldError::BackendUnavailable)
+                        .and_then(|runner| runner.start(&fresh, cancel));
                     fresh_world = Some(fresh.world);
                     started
                 },
@@ -586,16 +634,11 @@ impl Manager {
             life.world = Some(world);
         }
         life.instance = Some(Arc::clone(&instance));
-        let paused = life.paused && instance.can_pause();
-        life.paused = paused;
         self.set_state(&mut life, WorldState::Running);
         drop(host_guard);
         drop(life);
         if let Err(error) = self.inner.store.touch(&spec.world.id, &applied) {
             tracing::warn!("record when {} was last played: {error}", spec.world.id);
-        }
-        if paused {
-            let _ = instance.set_paused(true);
         }
         let watched = Arc::clone(&instance);
         if !self.background(move |manager| manager.watch(&watched)) {
@@ -747,13 +790,10 @@ impl Manager {
         }
     }
 
-    /// Ends any standby server, cancels a start in progress and asks the running server to save
+    /// Cancels a start in progress and asks the running server to save
     /// and stop without waiting; the exit sweep then waits out its save budget. A lifecycle lock
     /// held by the exiting thread skips the request.
     pub(crate) fn request_exit_stop(&self) {
-        if let Some(runner) = &self.inner.runners.dragonfly {
-            runner.discard_standby();
-        }
         let mut life = match self.inner.life.try_lock() {
             Ok(life) => life,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -779,34 +819,6 @@ impl Manager {
                 .wait_while(running, |running| *running > 0)
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
-    }
-
-    /// Freezes or resumes the running world; a request while starting applies once it runs.
-    pub fn set_paused(&self, paused: bool) -> Result<(), WorldError> {
-        let mut life = lock(&self.inner.life);
-        let state = life.state;
-        match state {
-            WorldState::Starting => {
-                life.paused = paused;
-                Ok(())
-            }
-            WorldState::Running => {
-                let Some(instance) = life.instance.clone() else {
-                    return Err(WorldError::NotOpen);
-                };
-                if !instance.can_pause() {
-                    return Ok(());
-                }
-                life.paused = paused;
-                drop(life);
-                instance
-                    .set_paused(paused)
-                    .map_err(|error| WorldError::Failed(error.to_string()))
-            }
-            WorldState::Idle | WorldState::Stopping | WorldState::Failed => {
-                Err(WorldError::NotOpen)
-            }
-        }
     }
 
     /// A receiver that wakes after lifecycle changes and updates to the active world report.

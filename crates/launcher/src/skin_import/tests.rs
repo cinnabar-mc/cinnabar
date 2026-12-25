@@ -145,6 +145,30 @@ fn oversized_compressed_sources_and_declared_members_are_rejected() {
     ));
 }
 
+/// Declares `count` classic skins that share one texture.
+fn classic_pack(count: usize) -> Vec<u8> {
+    let skin = serde_json::json!({"localization_name":"Fixture","texture":"skin.png",
+        "geometry":SkinModel::Classic.geometry(),"type":"free"});
+    let catalog = serde_json::json!({ "skins": vec![skin; count] }).to_string();
+    archive(&[
+        ("manifest.json", &manifest()),
+        ("skins.json", catalog.as_bytes()),
+        ("skin.png", b"fixture"),
+    ])
+}
+
+#[test]
+fn packs_past_256_skins_are_read_whole_and_oversized_ones_name_the_limit() {
+    assert_eq!(parse_skin_pack(&classic_pack(300)).unwrap().len(), 300);
+    let count = MAX_IMPORTED_SKINS + 1;
+    let error = parse_skin_pack(&classic_pack(count)).unwrap_err();
+    assert!(matches!(error, SkinImportError::TooManySkins(listed) if listed == count));
+    let message = error.to_string();
+    for number in [count, MAX_IMPORTED_SKINS] {
+        assert!(message.contains(&number.to_string()), "{message}");
+    }
+}
+
 #[test]
 fn missing_models_and_non_skin_pack_modules_are_rejected() {
     let bytes = archive(&[

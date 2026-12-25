@@ -1,6 +1,6 @@
 //! A captured chat finger scrolls history or completes one tap, including cancellation.
 
-use bevy::input::touch::Touches;
+use bevy::input::touch::{TouchInput, Touches};
 use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 use ui::UiPoint;
 
@@ -9,6 +9,7 @@ pub(crate) struct ChatTouch {
     finger: Option<(u64, UiPoint, UiPoint)>,
     dragged: bool,
     history: bool,
+    background_start: bool,
     slider: Option<u16>,
     last_action: Option<launcher::menu::MenuAction>,
 }
@@ -16,6 +17,7 @@ pub(crate) struct ChatTouch {
 /// A completed ordinary tap or one changed value from the finger's captured slider.
 pub(super) enum ChatTouchAction {
     Tap(UiPoint, UiPoint),
+    Dismiss,
     Slider(launcher::menu::MenuAction),
 }
 
@@ -25,11 +27,14 @@ impl ChatTouch {
         *self = Self::default();
     }
 
-    /// Returns a completed tap or moves the history, retaining the first finger's ownership.
+    /// Returns a completed tap or moves the history, retaining the first finger's ownership. Only
+    /// a finger that lands while `dismiss_on_background` can dismiss chat.
     pub(super) fn drive(
         &mut self,
         touches: &Touches,
+        events: &[TouchInput],
         presentation: &mut UiPresentationRuntime,
+        dismiss_on_background: bool,
     ) -> Option<ChatTouchAction> {
         if self.finger.is_none()
             && let Some(touch) = touches.iter_just_pressed().next()
@@ -38,6 +43,8 @@ impl ChatTouch {
             self.finger = Some((touch.id(), point, point));
             self.dragged = false;
             self.history = presentation.chat_history_contains(point);
+            self.background_start =
+                dismiss_on_background && is_chat_background(presentation, point);
             self.slider = presentation.chat_slider_at(point);
             self.last_action = None;
         }
@@ -58,8 +65,8 @@ impl ChatTouch {
             }
             return changed.map(ChatTouchAction::Slider);
         }
-        let distance = (point.x() - start.x()).hypot(point.y() - start.y());
-        self.dragged |= distance > ui::TOUCH_DRAG_DISTANCE;
+        self.dragged |=
+            touch.is_some_and(|touch| client_shell::touch_travel::left_tap(touch, events));
         if self.dragged && self.history {
             presentation.scroll_chat(point.y() - last.y(), true);
         }
@@ -67,11 +74,25 @@ impl ChatTouch {
         if touches.get_pressed(id).is_some() {
             None
         } else {
-            let tap = (!self.dragged).then_some(ChatTouchAction::Tap(start, point));
+            let tap = (!self.dragged).then(|| {
+                if self.background_start && is_chat_background(presentation, point) {
+                    ChatTouchAction::Dismiss
+                } else {
+                    ChatTouchAction::Tap(start, point)
+                }
+            });
             self.cancel();
             tap
         }
     }
+}
+
+/// A point on the chat background can dismiss chat when no chat dialog is open. Plain message text
+/// deliberately counts: on a small phone the history fills most of the space above the keyboard.
+fn is_chat_background(presentation: &UiPresentationRuntime, point: UiPoint) -> bool {
+    !presentation.chat_settings_open()
+        && !presentation.chat_link_confirmation_open()
+        && presentation.hit_test_chat(point).is_none()
 }
 
 #[cfg(test)]
@@ -87,22 +108,33 @@ mod tests {
         gesture: ChatTouch,
         presentation: UiPresentationRuntime,
         taps: Vec<(UiPoint, UiPoint)>,
+        dismiss_on_background: bool,
+        dismissals: usize,
     }
 
     /// Runs the production touch adapter after Bevy has collected this frame's touch changes.
-    fn drive(touches: Res<Touches>, mut fixture: ResMut<Fixture>) {
+    fn drive(
+        touches: Res<Touches>,
+        mut events: MessageReader<TouchInput>,
+        mut fixture: ResMut<Fixture>,
+    ) {
+        let events: Vec<_> = events.read().copied().collect();
         let Fixture {
             gesture,
             presentation,
             taps,
+            dismiss_on_background,
+            dismissals,
         } = &mut *fixture;
-        if let Some(ChatTouchAction::Tap(start, end)) = gesture.drive(&touches, presentation) {
-            taps.push((start, end));
+        match gesture.drive(&touches, &events, presentation, *dismiss_on_background) {
+            Some(ChatTouchAction::Tap(start, end)) => taps.push((start, end)),
+            Some(ChatTouchAction::Dismiss) => *dismissals += 1,
+            _ => {}
         }
     }
 
-    /// Sends one edge through the platform-independent touch collector.
-    fn step(app: &mut App, id: u64, phase: TouchPhase, y: f32) {
+    /// Queues one event for the next update.
+    fn queue(app: &mut App, id: u64, phase: TouchPhase, y: f32) {
         app.world_mut().write_message(TouchInput {
             window: Entity::PLACEHOLDER,
             id,
@@ -110,6 +142,11 @@ mod tests {
             position: Vec2::new(30.0, y),
             force: None,
         });
+    }
+
+    /// Sends one edge through the platform-independent touch collector.
+    fn step(app: &mut App, id: u64, phase: TouchPhase, y: f32) {
+        queue(app, id, phase, y);
         app.update();
     }
 
@@ -121,11 +158,14 @@ mod tests {
             .insert_resource(Fixture {
                 gesture: ChatTouch::default(),
                 taps: Vec::new(),
+                dismiss_on_background: false,
+                dismissals: 0,
                 presentation: UiPresentationRuntime::new(ui_engine::test_support::fixture_font())
                     .unwrap(),
             })
             .add_systems(PreUpdate, touch_screen_input_system)
             .add_systems(Update, drive);
+        assert!(!app.world().resource::<Fixture>().presentation.chat_drawn());
         step(&mut app, 1, TouchPhase::Started, 30.0);
         step(&mut app, 2, TouchPhase::Started, 60.0);
         step(&mut app, 2, TouchPhase::Ended, 60.0);
@@ -138,5 +178,26 @@ mod tests {
         step(&mut app, 4, TouchPhase::Started, 30.0);
         step(&mut app, 4, TouchPhase::Ended, 30.0);
         assert_eq!(app.world().resource::<Fixture>().taps.len(), 1);
+        step(&mut app, 9, TouchPhase::Started, 30.0);
+        app.world_mut()
+            .resource_mut::<Fixture>()
+            .dismiss_on_background = true;
+        step(&mut app, 9, TouchPhase::Ended, 30.0);
+        assert_eq!(app.world().resource::<Fixture>().dismissals, 0);
+        step(&mut app, 5, TouchPhase::Started, 30.0);
+        assert_eq!(app.world().resource::<Fixture>().dismissals, 0);
+        step(&mut app, 5, TouchPhase::Moved, 95.0);
+        step(&mut app, 5, TouchPhase::Ended, 95.0);
+        step(&mut app, 6, TouchPhase::Started, 30.0);
+        step(&mut app, 6, TouchPhase::Canceled, 30.0);
+        assert_eq!(app.world().resource::<Fixture>().dismissals, 0);
+        queue(&mut app, 8, TouchPhase::Started, 30.0);
+        queue(&mut app, 8, TouchPhase::Moved, 95.0);
+        queue(&mut app, 8, TouchPhase::Moved, 30.0);
+        step(&mut app, 8, TouchPhase::Ended, 30.0);
+        assert_eq!(app.world().resource::<Fixture>().dismissals, 0);
+        step(&mut app, 7, TouchPhase::Started, 30.0);
+        step(&mut app, 7, TouchPhase::Ended, 30.0);
+        assert_eq!(app.world().resource::<Fixture>().dismissals, 1);
     }
 }

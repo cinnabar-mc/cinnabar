@@ -77,14 +77,14 @@ impl ViewTilt {
 pub struct HandMotion {
     /// Scales the hand trailing the look, 0..1; none keeps native.
     pub sway: Option<f32>,
-    /// Scales the hand's walking bob, 0..1; none keeps native.
+    /// Scales the hand's walking bob and airborne tilt, 0..1; none keeps native.
     pub bob: Option<f32>,
     /// Multiplies the local arm swing animation's speed; none keeps native.
     pub swing_speed: Option<f32>,
 }
 
 impl HandMotion {
-    /// Accepts unit scales and a bounded swing speed.
+    /// Accepts unit scales and a bounded swing speed. NaN is in no range, so it is rejected.
     pub fn is_valid(self) -> bool {
         self.sway.is_none_or(|sway| (0.0..=1.0).contains(&sway))
             && self.bob.is_none_or(|bob| (0.0..=1.0).contains(&bob))
@@ -93,7 +93,7 @@ impl HandMotion {
             })
     }
 
-    /// Fills each field this motion leaves native from `later`, so the earliest owner keeps it.
+    /// Fills each field this motion leaves native from a `later` mod's.
     #[must_use]
     pub fn or(self, later: Self) -> Self {
         Self {
@@ -330,6 +330,22 @@ mod tests {
     }
 
     #[test]
+    fn bedrock_view_angles_round_trip_both_pitch_conventions() {
+        for (yaw, pitch) in [(0.0, 0.0), (90.0, 60.0), (180.0, -60.0), (270.0, 89.9)] {
+            let [bedrock_yaw, bedrock_pitch] = crate::bedrock_view_angles(yaw, pitch);
+            assert!((bedrock_yaw - (180.0 - yaw).rem_euclid(360.0)).abs() < 0.001);
+            assert!((bedrock_pitch + pitch).abs() < 0.001);
+            let [engine_yaw, engine_pitch] = crate::bedrock_view_angles(bedrock_yaw, bedrock_pitch);
+            assert!((engine_yaw - yaw).abs() < 0.001, "{yaw} -> {engine_yaw}");
+            assert!(
+                (engine_pitch - pitch).abs() < 0.001,
+                "{pitch} -> {engine_pitch}"
+            );
+        }
+    }
+
+    /// Each field is bounded on its own, and a later mod fills only the fields left native.
+    #[test]
     fn hand_motion_bounds() {
         let motion = HandMotion {
             sway: Some(0.5),
@@ -337,10 +353,22 @@ mod tests {
             swing_speed: Some(2.0),
         };
         assert!(motion.is_valid());
-        assert!(!HandMotion { sway: Some(1.5), ..motion }.is_valid());
-        assert!(!HandMotion { bob: Some(-0.1), ..motion }.is_valid());
-        assert!(!HandMotion { swing_speed: Some(10.0), ..motion }.is_valid());
-        assert!(!HandMotion { swing_speed: Some(f32::NAN), ..motion }.is_valid());
+        for out_of_range in [-0.1, 1.5, f32::NAN, f32::INFINITY] {
+            let sway = Some(out_of_range);
+            assert!(!HandMotion { sway, ..motion }.is_valid());
+            let bob = Some(out_of_range);
+            assert!(!HandMotion { bob, ..motion }.is_valid());
+        }
+        for out_of_range in [0.0, 10.0, f32::NAN, f32::INFINITY] {
+            let swing_speed = Some(out_of_range);
+            assert!(
+                !HandMotion {
+                    swing_speed,
+                    ..motion
+                }
+                .is_valid()
+            );
+        }
         let later = HandMotion {
             sway: Some(0.0),
             bob: Some(0.0),

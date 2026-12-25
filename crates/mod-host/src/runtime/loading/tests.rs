@@ -40,7 +40,7 @@ fn loading_gap_suppresses_repeated_no_hud_world_output() {
     let source = include_str!("../../tests/gameplay.wat")
         .replace("$GAMEPLAY", &format!("{name}/gameplay@{version}"))
         .replace("$INIT", "")
-        .replace("$FRAME", "i32.const 1000 i32.const 256 call $delay i32.const 1 i32.const 1200 i32.const 256 call $time")
+        .replace("$FRAME", "i32.const 1 i32.const 1200 i32.const 256 call $time")
         .replacen("(component", &format!(r#"(component
             (import "{name}/environment@{version}" (instance $environment
                 (export "set-time-override" (func (param "ticks" (option u32))
@@ -51,29 +51,24 @@ fn loading_gap_suppresses_repeated_no_hud_world_output() {
     let mut host = host(
         &source,
         ModGrants {
-            packet_delay: true,
             environment: true,
             ..Default::default()
         },
     );
     host.frame(false).unwrap();
-    assert_eq!(host.packet_delay_ms(), 1000);
     assert_eq!(host.time_override(), Some(1200));
     host.bind_drawing_world(session(), false);
     for _ in 0..3 {
         host.frame(false).unwrap();
         assert!(host.is_active());
-        assert_eq!(host.packet_delay_ms(), 0);
         assert_eq!(host.time_override(), None);
     }
     host.bind_drawing_session(DrawingSession {
         dimension: 1,
         ..session()
     });
-    assert_eq!(host.packet_delay_ms(), 0);
     assert_eq!(host.time_override(), None);
     host.frame(false).unwrap();
-    assert_eq!(host.packet_delay_ms(), 1000);
     assert_eq!(host.time_override(), Some(1200));
 }
 
@@ -99,10 +94,20 @@ fn loading_gap_clears_actor_presentation_before_deferred_destination_callbacks()
                     a: 1.,
                 };
                 state
-                    .set_actor_tints(vec![wit::ActorTint {
-                        runtime_id: 42,
-                        color: white,
-                    }])?
+                    .set_actor_tints(vec![
+                        wit::ActorTint {
+                            actors: wit::ActorSelector::Actor(42),
+                            state: wit::TintState::NotHurt,
+                            body: Some(white),
+                            armor: Some(white),
+                        },
+                        wit::ActorTint {
+                            actors: wit::ActorSelector::All,
+                            state: wit::TintState::Hurt,
+                            body: Some(white),
+                            armor: None,
+                        },
+                    ])?
                     .unwrap();
                 state
                     .set_annotations(vec![wit::Annotation {
@@ -116,7 +121,6 @@ fn loading_gap_clears_actor_presentation_before_deferred_destination_callbacks()
                         roster_position: wit::AnnotationPosition::Before,
                     }])?
                     .unwrap();
-                state.set_hurt_overlay(Some(white), None)?.unwrap();
                 Ok(())
             })
             .unwrap();
@@ -143,7 +147,7 @@ fn loading_gap_clears_actor_presentation_before_deferred_destination_callbacks()
         host.frame(false).unwrap();
         let (output, revision) = host.instance.store.data().presentation.output();
         assert!(host.is_active());
-        assert!(output.tints.is_empty());
+        assert!(output.tint_rules.is_empty());
         assert!(output.annotations.is_empty());
         assert!(output.is_empty());
         assert_ne!(revision, before);
@@ -174,12 +178,10 @@ fn stage_world_output(state: &mut State) -> Result<()> {
         pitch: 0.,
         attack_held: true,
         frame_seconds: 0.016,
-        players: Vec::new(),
     });
     state.gameplay_facts.use_held = true;
     state.controls.frame.focused = true;
     state.controls.frame.gameplay = true;
-    state.set_packet_delay(1000)?.unwrap();
     state.set_time_override(Some(1200))?.unwrap();
     state.set_weather_override(Some(Weather::Thunder))?.unwrap();
     state.set_fullbright(true)?.unwrap();
@@ -226,13 +228,15 @@ fn stage_world_output(state: &mut State) -> Result<()> {
     state.emit("fixture".into(), vec![1.])?.unwrap();
     state
         .set_actor_tints(vec![presentation::ActorTint {
-            runtime_id: 42,
-            color: Rgba {
+            actors: presentation::ActorSelector::Actor(42),
+            state: presentation::TintState::NotHurt,
+            body: Some(Rgba {
                 r: 1.,
                 g: 1.,
                 b: 1.,
                 a: 1.,
-            },
+            }),
+            armor: None,
         }])?
         .unwrap();
     Ok(())
@@ -240,7 +244,6 @@ fn stage_world_output(state: &mut State) -> Result<()> {
 
 /// Every world output is empty even when the caller supplied stale gameplay input.
 fn assert_no_world_output(host: &mut crate::ModHost) {
-    assert_eq!(host.packet_delay_ms(), 0);
     assert_eq!(host.time_override(), None);
     assert!(host.weather_override().is_none());
     assert!(!host.fullbright());
@@ -279,7 +282,6 @@ fn loading_gap_fences_all_world_producers_for_frames_and_events() {
         ModGrants {
             hud: true,
             players: true,
-            packet_delay: true,
             environment: true,
             fullbright: true,
             camera: true,
@@ -296,7 +298,7 @@ fn loading_gap_fences_all_world_producers_for_frames_and_events() {
             stage_world_output(store.data_mut())
         })
         .unwrap();
-    assert_eq!(host.packet_delay_ms(), 1000);
+    assert_eq!(host.time_override(), Some(1200));
     assert!(host.attack_pulse_requested());
     assert!(host.use_pulse_requested());
     assert!(host.camera_view_tilt().is_some());

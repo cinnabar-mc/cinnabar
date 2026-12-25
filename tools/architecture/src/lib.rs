@@ -4,15 +4,18 @@ use std::{
 };
 
 mod artifacts;
-#[cfg(test)]
 mod completion_plan;
 mod conditions;
 mod contracts;
+mod debt;
 mod dependencies;
+mod doc_budgets;
 mod identifiers;
 mod input_owner;
 mod markers;
+mod material_evidence;
 mod modules;
+mod parallel;
 mod paths;
 mod platforms;
 mod policy;
@@ -21,14 +24,17 @@ mod reexports;
 mod rust_scope;
 mod sources;
 mod timing;
+mod versioned_data;
 mod workspace_docs;
 
 use dependencies::check_dependencies;
 use markers::check_markers;
-use paths::{ignored_directory, is_vendored, relative_slash};
+use parallel::scan_sources;
+use paths::{crate_roots, ignored_directory, is_rust, is_vendored, relative_slash};
 use policy::Policy;
+use rust_scope::support_features;
 use sources::{check_artifacts, check_sources};
-use timing::check_timing;
+use timing::{TimingScan, check_timing};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArchitectureError {
@@ -42,9 +48,25 @@ pub enum ArchitectureError {
         path: PathBuf,
         source: toml::de::Error,
     },
+    #[error("git {command} failed: {message}")]
+    Git { command: String, message: String },
 }
 
+/// One check, which appends the violations it finds.
+type Check<'a> = &'a (dyn Fn(&mut Vec<String>) -> Result<(), ArchitectureError> + Sync);
+
+/// Returns every policy violation in the working tree, sorted.
 pub fn check_repository(root: &Path, policy_path: &Path) -> Result<Vec<String>, ArchitectureError> {
+    check_repository_since(root, policy_path, None)
+}
+
+/// Like [`check_repository`], also rejecting structural debt added since the merge base of the
+/// git revision `base` and `HEAD`.
+pub fn check_repository_since(
+    root: &Path,
+    policy_path: &Path,
+    base: Option<&str>,
+) -> Result<Vec<String>, ArchitectureError> {
     let policy_text = read(policy_path)?;
     let policy =
         toml::from_str::<Policy>(&policy_text).map_err(|source| ArchitectureError::Policy {
@@ -67,25 +89,96 @@ pub fn check_repository(root: &Path, policy_path: &Path) -> Result<Vec<String>, 
     };
     files.sort();
 
+    let (policy, files) = (&policy, files.as_slice());
+    // Checks are independent, and the final sort fixes the order of what they find.
+    let checks: [Check; 16] = [
+        &|found| {
+            check_vendor_records(root, policy, found);
+            Ok(())
+        },
+        &|found| {
+            check_artifacts(root, policy, files, found);
+            Ok(())
+        },
+        &|found| artifacts::check_binary_artifacts(root, policy, files, found),
+        &|found| check_sources(root, policy, files, found),
+        &|found| contracts::check_contracts(root, policy, files, found),
+        &|found| reexports::check_reexports(root, policy, files, found),
+        &|found| check_dependencies(root, policy, found),
+        &|found| workspace_docs::check_workspace_docs(root, policy, found),
+        &|found| modules::check_modules(root, policy, files, found),
+        &|found| check_markers(root, policy, files, found),
+        &|found| input_owner::check_input_owner(root, policy, files, found),
+        &|found| completion_plan::check_completion_plan(root, policy, found),
+        &|found| doc_budgets::check_doc_budgets(root, policy, found),
+        &|found| material_evidence::check_material_evidence(root, policy, found),
+        &|found| versioned_data::check_versioned_data(root, policy, files, found),
+        &|found| check_every_source(root, policy, files, base, found),
+    ];
     let mut diagnostics = Vec::new();
-    check_vendor_records(root, &policy, &mut diagnostics);
-    check_artifacts(root, &policy, &files, &mut diagnostics);
-    artifacts::check_binary_artifacts(root, &policy, &files, &mut diagnostics)?;
-    check_sources(root, &policy, &files, &mut diagnostics)?;
-    contracts::check_contracts(root, &policy, &files, &mut diagnostics)?;
-    reexports::check_reexports(root, &policy, &files, &mut diagnostics)?;
-    check_dependencies(root, &policy, &mut diagnostics)?;
-    workspace_docs::check_workspace_docs(root, &policy, &mut diagnostics)?;
-    modules::check_modules(root, &policy, &files, &mut diagnostics)?;
-    check_markers(root, &policy, &files, &mut diagnostics)?;
-    platforms::check_platforms(root, &policy, &files, &mut diagnostics)?;
-    reads::check_reads(root, &policy, &files, &mut diagnostics)?;
-    check_timing(root, &policy, &files, &mut diagnostics)?;
-    input_owner::check_input_owner(root, &policy, &files, &mut diagnostics)?;
-    identifiers::check_identifiers(root, &policy, &files, &mut diagnostics)?;
+    for found in parallel::map(&checks, |check| {
+        let mut found = Vec::new();
+        check(&mut found).map(|()| found)
+    }) {
+        diagnostics.extend(found?);
+    }
     diagnostics.sort();
     diagnostics.dedup();
     Ok(diagnostics)
+}
+
+/// Runs the checks that need every source's syntax, parsing each source only once.
+fn check_every_source(
+    root: &Path,
+    policy: &Policy,
+    files: &[PathBuf],
+    base: Option<&str>,
+    diagnostics: &mut Vec<String>,
+) -> Result<(), ArchitectureError> {
+    let features = support_features(policy);
+    let roots = crate_roots(policy);
+    let identifiers = identifiers::Identifiers::load(root, policy, files, diagnostics)?;
+    let sources: Vec<_> = files
+        .iter()
+        .filter(|path| {
+            identifiers
+                .as_ref()
+                .map_or_else(|| is_rust(path), |identifiers| identifiers.covers(path))
+        })
+        .collect();
+    let scans = scan_sources(root, &sources, |source| {
+        // Only the identifier check follows Cargo targets without a Rust extension.
+        let rust = is_rust(source.path).then(|| {
+            (
+                platforms::PlatformScan::of(source),
+                reads::ReadScan::of(source, &roots),
+                TimingScan::of(source, &features),
+                debt::DebtScan::of(source, policy, &features),
+            )
+        });
+        let literals = identifiers.as_ref().map(|rules| rules.scan(source));
+        (source.relative.to_owned(), rust, literals)
+    })?;
+    let (mut platforms, mut reads) = (Vec::new(), Vec::new());
+    let (mut timing, mut debt, mut literals) = (Vec::new(), Vec::new(), Vec::new());
+    for (path, (relative, rust, found)) in sources.into_iter().zip(scans) {
+        if let Some((platform, read, calls, debts)) = rust {
+            platforms.push((relative.clone(), platform));
+            reads.push((relative.clone(), read));
+            timing.push((path, relative.clone(), calls));
+            debt.push((relative.clone(), debts));
+        }
+        literals.extend(found.map(|found| (path, relative, found)));
+    }
+    let platforms = platforms.iter().map(|(path, scan)| (path.as_str(), scan));
+    platforms::check_platforms(root, policy, platforms, diagnostics)?;
+    let reads = reads.iter().map(|(path, scan)| (path.as_str(), scan));
+    reads::check_reads(root, policy, files, reads, diagnostics)?;
+    check_timing(root, policy, files, timing.into_iter(), diagnostics)?;
+    if let Some(identifiers) = &identifiers {
+        identifiers::check_identifiers(policy, identifiers, literals.into_iter(), diagnostics);
+    }
+    debt::check_debt(root, policy, debt.into_iter(), base, diagnostics)
 }
 
 fn check_vendor_records(root: &Path, policy: &Policy, diagnostics: &mut Vec<String>) {

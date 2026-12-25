@@ -41,8 +41,7 @@ fn show_boss(unique_id: i64) -> WorldEvent {
 fn submit(app: &mut App, sequence: u64, event: WorldEvent) {
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(sequence, event)
         .unwrap();

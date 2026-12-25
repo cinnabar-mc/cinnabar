@@ -2,7 +2,8 @@
 
 use super::*;
 
-/// Restores retained surfaces from the remaining hosts after a registration transition.
+/// Restores retained surfaces from the remaining hosts after a registration transition. It also
+/// runs every frame, so it marks the presentation changed only for a changed or rejected output.
 pub(in crate::modding) fn refresh_presentation(world: &mut World) {
     if !world.contains_resource::<ModRuntime>() {
         return;
@@ -11,24 +12,34 @@ pub(in crate::modding) fn refresh_presentation(world: &mut World) {
         let Some(mut presentation) = world.get_resource_mut::<UiPresentationResource>() else {
             return;
         };
-        presentation.set_mod_menu_branding(runtime.menu_branding());
-        let owner = runtime.hosts.panel_owner();
-        let _ = presentation.set_mod_panel_font(runtime.metadata[owner].font.clone());
-        let _ = presentation.mod_ui_mut().set_mod_panel(
-            runtime.panel_ui_owner(owner),
-            runtime.hosts.host(owner).panel(),
-        );
-        presentation
-            .mod_ui_mut()
-            .set_mod_panel_open(runtime.hosts.host(owner).panel_open());
-        let hidden = runtime.hosts.hidden_hud_elements();
-        let mod_ui = presentation.mod_ui_mut();
-        mod_ui.set_hud_surfaces(runtime.hud_surfaces());
-        mod_ui.set_hidden_hud_elements(hidden);
-        presentation.set_mod_presentation(runtime.hosts.merged_presentation());
-        let _ = presentation
-            .mod_ui_mut()
-            .set_mod_label(runtime.hosts.merged_label());
+        client_shell::ui_resources::update(&mut presentation, |presentation| {
+            let mut changed = presentation.set_mod_menu_branding(runtime.menu_branding());
+            let owner = runtime.hosts.panel_owner();
+            changed |= presentation
+                .set_mod_panel_font(runtime.metadata[owner].font.clone())
+                .unwrap_or(true);
+            changed |= presentation
+                .mod_ui_mut()
+                .set_mod_panel(
+                    runtime.panel_ui_owner(owner),
+                    runtime.hosts.host(owner).panel(),
+                )
+                .unwrap_or(true);
+            changed |= presentation
+                .mod_ui_mut()
+                .set_mod_panel_open(runtime.hosts.host(owner).panel_open());
+            let hidden = runtime.hosts.hidden_hud_elements();
+            let mod_ui = presentation.mod_ui_mut();
+            changed |= mod_ui.set_hud_surfaces(runtime.hud_surfaces());
+            changed |= mod_ui.set_hidden_hud_elements(hidden);
+            changed |= mod_ui.set_gui_scale(runtime.hosts.gui_scale());
+            changed |= presentation.set_mod_presentation(runtime.hosts.merged_presentation());
+            changed |= presentation
+                .mod_ui_mut()
+                .set_mod_label(runtime.hosts.merged_label())
+                .unwrap_or(true);
+            changed
+        });
     });
 }
 
@@ -73,6 +84,7 @@ pub(super) fn clear_presentation(world: &mut World) {
         presentation
             .mod_ui_mut()
             .set_hidden_hud_elements(Default::default());
+        presentation.mod_ui_mut().set_gui_scale(None);
         let _ = presentation.mod_ui_mut().set_mod_label(None);
         presentation.set_mod_presentation(Default::default());
         if let Err(error) = presentation.set_mod_panel_font(None) {

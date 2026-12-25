@@ -2,8 +2,12 @@
 
 use bevy::prelude::{Mat4, Quat, Query, Res, ResMut, Resource, SystemSet, Transform, With};
 
-use super::{CameraSettingsAuthority, FirstPersonHandMotion, FlyCamera, ServerCameraView};
+use super::{
+    CameraSettingsAuthority, FirstPersonHandMotion, FlyCamera, ServerCameraView,
+    java::{JavaCameraState, java_hurt_roll},
+};
 use crate::observations::WorldObservation;
+use render_scene::CameraPositionRemainder;
 use semantic_input::PerspectiveMode;
 
 /// Completes actor camera effects before an explicit rendered-pose override.
@@ -26,18 +30,20 @@ pub struct PresentedDamageShake(pub Option<DamageShake>);
 /// Samples hurt and bob on their own clocks, applying movement bob to the selected views, and
 /// publishes the damage shake it samples at full strength. The native third-person cameras keep
 /// the movement bob; hurt, death and the hand stay first-person effects, and server rigs and a
-/// mod's detached presented view keep their own poses.
+/// mod's detached presented view keep their own poses. Java 1.7 mode samples `java`'s own bob and
+/// hurt roll in place of the combat profile's.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_actor_damage_camera_rotation(
     settings: Res<CameraSettingsAuthority>,
     mut hand: ResMut<FirstPersonHandMotion>,
     mut shake: ResMut<PresentedDamageShake>,
     legacy: Option<Res<super::legacy::LegacyCameraMotion>>,
+    java: Option<Res<JavaCameraState>>,
     server: Res<ServerCameraView>,
     world: Option<WorldObservation<'_>>,
     partial_tick: f32,
     physics_partial_tick: f32,
-    mut cameras: Query<&mut Transform, With<FlyCamera>>,
+    mut cameras: Query<(&mut Transform, &mut CameraPositionRemainder), With<FlyCamera>>,
 ) {
     hand.legacy_effect = None;
     shake.0 = None;
@@ -56,6 +62,7 @@ pub fn apply_actor_damage_camera_rotation(
         .as_deref()
         .map(|legacy| legacy.state.endpoints)
         .unwrap_or_default();
+    let java = java.as_deref().filter(|_| settings.feel().java_animations);
     if !server.renders_first_person(settings.perspective() == PerspectiveMode::FirstPerson) {
         if settings.presented_view().is_some()
             || !server.renders_native_third_person()
@@ -63,53 +70,76 @@ pub fn apply_actor_damage_camera_rotation(
         {
             return;
         }
-        let bob = if render_api::DEFAULT_COMBAT_VISUALS == render_api::CombatVisuals::Legacy112 {
+        let bob = if let Some(java) = java {
             actor.map_or(Mat4::IDENTITY, |actor| {
-                legacy_bob(actor, endpoints, physics_partial_tick, geometry)
+                java_bob(actor, java, physics_partial_tick, 1.0, geometry)
+            })
+        } else if settings.feel().combat_visuals == render_api::CombatVisuals::Legacy112 {
+            actor.map_or(Mat4::IDENTITY, |actor| {
+                legacy_bob(actor, endpoints, physics_partial_tick, 1.0, geometry)
             })
         } else {
             hand.bob.matrix()
         };
         if bob != Mat4::IDENTITY && bob.is_finite() {
-            for mut camera in &mut cameras {
-                *camera = Transform::from_matrix(camera.to_matrix() * bob.inverse());
+            for (mut camera, mut remainder) in &mut cameras {
+                compose_view_effect(&mut camera, &mut remainder, bob.inverse());
             }
         }
         return;
     }
     let alpha = render_model::legacy_combat::partial_tick(partial_tick);
-    if render_api::DEFAULT_COMBAT_VISUALS == render_api::CombatVisuals::Legacy112 {
-        shake.0 = actor.and_then(|actor| legacy_damage_shake(actor, alpha));
+    if java.is_some() || settings.feel().combat_visuals == render_api::CombatVisuals::Legacy112 {
+        shake.0 = actor.and_then(|actor| match java {
+            Some(_) => java_damage_shake(actor, alpha),
+            None => legacy_damage_shake(actor, alpha),
+        });
+        // Suppressed head bob drops the airborne tilt with it.
+        if actor.is_some_and(|actor| !bobs_view(actor, geometry)) {
+            hand.fall_pitch_radians = 0.0;
+        }
         let tilt = tilt_view_effect(settings.view_tilt_rotation());
-        let sample = |bobbing, strength| {
-            let endpoints = render_model::legacy_combat::LegacyCameraEndpoints {
-                bob: endpoints.bob.map(|bob| bob * strength),
-                fall_degrees: endpoints.fall_degrees.map(|fall| fall * strength),
-                ..endpoints
-            };
-            tilt * sampled_legacy_effect(
-                actor,
-                endpoints,
-                alpha,
-                physics_partial_tick,
-                bobbing,
-                settings.hurt_shake_intensity(),
-                geometry,
-            )
+        let strength = settings.hurt_shake_intensity();
+        let sample = |bob_scale| {
+            tilt * match java {
+                Some(java) => sampled_java_effect(
+                    actor,
+                    java,
+                    alpha,
+                    physics_partial_tick,
+                    bob_scale,
+                    strength,
+                    geometry,
+                ),
+                None => sampled_legacy_effect(
+                    actor,
+                    endpoints,
+                    alpha,
+                    physics_partial_tick,
+                    bob_scale,
+                    strength,
+                    geometry,
+                ),
+            }
         };
         let mode = settings.feel().view_bobbing;
-        let hand_bob = settings.hand_motion().bob;
-        let effect = sample(mode.hand_enabled(), hand_bob);
+        let hand_scale = if mode.hand_enabled() {
+            hand.bob_scale
+        } else {
+            0.0
+        };
+        let camera_scale = if mode.camera_enabled() { 1.0 } else { 0.0 };
+        let effect = sample(hand_scale);
         hand.legacy_effect = Some(effect);
-        let camera_effect = if mode.hand_enabled() == mode.camera_enabled() && hand_bob == 1.0 {
+        let camera_effect = if hand_scale == camera_scale {
             effect
         } else {
-            sample(mode.camera_enabled(), 1.0)
+            sample(camera_scale)
         };
         if camera_effect.is_finite() {
-            for mut camera in &mut cameras {
+            for (mut camera, mut remainder) in &mut cameras {
                 // Inverting the selected view effect gives Hurt × Bob × Vbase.
-                *camera = Transform::from_matrix(camera.to_matrix() * camera_effect.inverse());
+                compose_view_effect(&mut camera, &mut remainder, camera_effect.inverse());
             }
         }
         return;
@@ -120,12 +150,7 @@ pub fn apply_actor_damage_camera_rotation(
             .get("minecraft:health")
             .filter(|health| health.current.ceil() < 1.0)
             .map(|_| f32::from(actor.status.native_death_ticks()) + alpha);
-        let hurt_progress = if actor.status.hurt_time > 0 {
-            (f32::from(actor.status.hurt_time) - alpha)
-                / f32::from(client_world::HURT_DURATION_TICKS)
-        } else {
-            0.0
-        };
+        let hurt_progress = hurt_progress(actor, alpha);
         let hurt_angle = actor.status.hurt_direction.unwrap_or(0.0).to_radians();
         shake.0 =
             (hurt_progress > 0.0).then(|| axis_tilt(hurt_shake_degrees(hurt_progress), hurt_angle));
@@ -145,9 +170,22 @@ pub fn apply_actor_damage_camera_rotation(
     if effect == Mat4::IDENTITY || !effect.is_finite() {
         return;
     }
-    for mut camera in &mut cameras {
-        *camera = Transform::from_matrix(camera.to_matrix() * effect);
+    for (mut camera, mut remainder) in &mut cameras {
+        compose_view_effect(&mut camera, &mut remainder, effect);
     }
+}
+
+/// Moves the camera by `effect` in its own frame. The remainder keeps the exact result, so a bob
+/// smaller than a step of the 32-bit position still draws smoothly.
+fn compose_view_effect(
+    camera: &mut Transform,
+    remainder: &mut CameraPositionRemainder,
+    effect: Mat4,
+) {
+    let moved = camera.rotation * (camera.scale * effect.w_axis.truncate());
+    let exact = remainder.exact(camera.translation) + moved.as_dvec3();
+    *camera = Transform::from_matrix(camera.to_matrix() * effect);
+    *remainder = CameraPositionRemainder::new(exact, camera.translation);
 }
 
 /// A mod's camera-frame tilt as a view effect beside the damage shake, so the camera receives
@@ -156,52 +194,107 @@ fn tilt_view_effect(tilt: Quat) -> Mat4 {
     Mat4::from_quat(tilt.inverse())
 }
 
-/// Shares actor-clock hurt and physics-clock bob between world and first-person draws.
+/// Shares actor-clock hurt and physics-clock bob between world and first-person draws, with the
+/// bob at `bob_scale` of its strength.
 fn sampled_legacy_effect(
     actor: Option<&client_world::ActorSnapshot>,
     endpoints: render_model::legacy_combat::LegacyCameraEndpoints,
     actor_alpha: f32,
     physics_alpha: f32,
-    view_bobbing: bool,
+    bob_scale: f32,
     hurt_strength: f32,
     geometry: Option<&assets::SkinGeometry>,
 ) -> Mat4 {
     let Some(actor) = actor else {
         return Mat4::IDENTITY;
     };
-    let death_ticks = (actor.status.dead
+    let hurt = render_model::legacy_combat::legacy_hurt_matrix(
+        actor.status.hurt_time,
+        actor.status.hurt_direction.unwrap_or(0.0),
+        death_ticks(actor),
+        actor_alpha,
+        hurt_strength,
+    );
+    hurt * legacy_bob(actor, endpoints, physics_alpha, bob_scale, geometry)
+}
+
+/// The actor-clock death counter of a dead `actor`.
+fn death_ticks(actor: &client_world::ActorSnapshot) -> Option<f32> {
+    (actor.status.dead
         || actor
             .attributes
             .get("minecraft:health")
             .is_some_and(|health| health.current.ceil() < 1.0))
-    .then(|| f32::from(actor.status.native_death_ticks()));
-    let hurt = render_model::legacy_combat::legacy_hurt_matrix(
-        actor.status.hurt_time,
-        actor.status.hurt_direction.unwrap_or(0.0),
-        death_ticks,
-        actor_alpha,
-        hurt_strength,
-    );
-    let bob = if view_bobbing {
-        legacy_bob(actor, endpoints, physics_alpha, geometry)
-    } else {
-        Mat4::IDENTITY
-    };
-    hurt * bob
+    .then(|| f32::from(actor.status.native_death_ticks()))
 }
 
-/// The Bedrock 1.12 movement bob view effect for `actor` at the physics fraction: identity for
-/// non-players and for skins whose geometry suppresses head bob.
+/// Java 1.7's hurt roll and bob for world and first-person draws, behind the death roll it shares
+/// with Bedrock 1.12. Its hurt roll never takes a direction; the bob draws at `bob_scale`.
+fn sampled_java_effect(
+    actor: Option<&client_world::ActorSnapshot>,
+    java: &JavaCameraState,
+    actor_alpha: f32,
+    physics_alpha: f32,
+    bob_scale: f32,
+    hurt_strength: f32,
+    geometry: Option<&assets::SkinGeometry>,
+) -> Mat4 {
+    let Some(actor) = actor else {
+        return Mat4::IDENTITY;
+    };
+    let death = render_model::legacy_combat::legacy_hurt_matrix(
+        0,
+        0.0,
+        death_ticks(actor),
+        actor_alpha,
+        0.0,
+    );
+    let hurt = Quat::IDENTITY.slerp(
+        Quat::from_mat4(&java_hurt_roll(hurt_progress(actor, actor_alpha))),
+        hurt_strength,
+    );
+    let bob = java_bob(actor, java, physics_alpha, bob_scale, geometry);
+    death * Mat4::from_quat(hurt) * bob
+}
+
+/// Whether movement bobs `actor`'s view: not for non-players or skins whose geometry suppresses
+/// head bob.
+fn bobs_view(actor: &client_world::ActorSnapshot, geometry: Option<&assets::SkinGeometry>) -> bool {
+    matches!(actor.kind, protocol::ActorKind::Player { .. })
+        && geometry.is_none_or(|geometry| !geometry.animation_no_head_bob)
+}
+
+/// The Java 1.7 movement bob view effect for `actor` at the physics fraction and `scale` of its
+/// strength; zero is none.
+fn java_bob(
+    actor: &client_world::ActorSnapshot,
+    java: &JavaCameraState,
+    physics_alpha: f32,
+    scale: f32,
+    geometry: Option<&assets::SkinGeometry>,
+) -> Mat4 {
+    if scale > 0.0 && bobs_view(actor, geometry) {
+        java.bob(physics_alpha).scaled(scale).matrix()
+    } else {
+        Mat4::IDENTITY
+    }
+}
+
+/// The Bedrock 1.12 movement bob view effect for `actor` at the physics fraction and `scale` of
+/// its strength; zero is none.
 fn legacy_bob(
     actor: &client_world::ActorSnapshot,
     endpoints: render_model::legacy_combat::LegacyCameraEndpoints,
     physics_alpha: f32,
+    scale: f32,
     geometry: Option<&assets::SkinGeometry>,
 ) -> Mat4 {
-    if matches!(actor.kind, protocol::ActorKind::Player { .. })
-        && geometry.is_none_or(|geometry| !geometry.animation_no_head_bob)
-    {
-        endpoints.bob_matrix(physics_alpha)
+    if scale > 0.0 && bobs_view(actor, geometry) {
+        render_model::legacy_combat::LegacyCameraEndpoints {
+            bob: endpoints.bob.map(|bob| bob * scale),
+            ..endpoints
+        }
+        .bob_matrix(physics_alpha)
     } else {
         Mat4::IDENTITY
     }
@@ -215,6 +308,21 @@ fn legacy_damage_shake(actor: &client_world::ActorSnapshot, alpha: f32) -> Optio
     let radians = render_model::legacy_combat::legacy_hurt_radians(actor.status.hurt_time, alpha)
         .filter(|_| direction.is_finite())?;
     Some(axis_tilt(-radians.to_degrees(), (-direction).to_radians()))
+}
+
+/// The undirected shake Java 1.7 mode samples for `actor` at full strength.
+fn java_damage_shake(actor: &client_world::ActorSnapshot, alpha: f32) -> Option<DamageShake> {
+    let progress = hurt_progress(actor, alpha);
+    (progress > 0.0).then(|| axis_tilt(hurt_shake_degrees(progress), 0.0))
+}
+
+/// How much of `actor`'s hurt time is left at the actor fraction, from 1 at the hit to 0.
+fn hurt_progress(actor: &client_world::ActorSnapshot, alpha: f32) -> f32 {
+    if actor.status.hurt_time > 0 {
+        (f32::from(actor.status.hurt_time) - alpha) / f32::from(client_world::HURT_DURATION_TICKS)
+    } else {
+        0.0
+    }
 }
 
 /// The tilt turning `degrees` about the camera axis `(sin turn, 0, cos turn)`, the view axis
@@ -274,6 +382,24 @@ pub fn collect_death_fov_inputs(
 mod tests {
     use super::*;
 
+    /// A bob smaller than a step of the 32-bit position still moves the exact camera.
+    #[test]
+    fn a_small_bob_far_from_the_origin_moves_the_exact_camera() {
+        let exact = bevy::math::DVec3::new(150_000.504, 64.0, -150_000.497);
+        let rotation = Quat::from_rotation_y(0.7);
+        for step in 1..=20 {
+            let bob = Vec3::new(step as f32 * 0.001, 0.0, step as f32 * -0.0005);
+            let mut camera = Transform::from_translation(exact.as_vec3()).with_rotation(rotation);
+            let mut remainder = CameraPositionRemainder::new(exact, camera.translation);
+            compose_view_effect(&mut camera, &mut remainder, Mat4::from_translation(bob));
+            let moved = remainder.exact(camera.translation) - exact;
+            assert!(
+                moved.distance((rotation * bob).as_dvec3()) < 1.0e-6,
+                "{moved}"
+            );
+        }
+    }
+
     /// Zero shake strength keeps ordinary bob; the damage direction turns the shake's axis.
     #[test]
     fn hurt_strength_scales_only_the_damage_shake() {
@@ -287,7 +413,7 @@ mod tests {
                 Default::default(),
                 0.5,
                 0.5,
-                false,
+                0.0,
                 strength,
                 None,
             )
@@ -299,11 +425,10 @@ mod tests {
         let endpoints = render_model::legacy_combat::LegacyCameraEndpoints {
             walked: [0.3, 0.6],
             bob: [0.05, 0.1],
-            fall_degrees: [-4.0, -2.0],
         };
         assert_eq!(sample(&actor, 0.0), Mat4::IDENTITY);
         assert_eq!(
-            sampled_legacy_effect(Some(&actor), endpoints, 0.5, 0.5, true, 0.0, None),
+            sampled_legacy_effect(Some(&actor), endpoints, 0.5, 0.5, 1.0, 0.0, None),
             endpoints.bob_matrix(0.5)
         );
     }
@@ -438,16 +563,42 @@ mod legacy_effect_tests {
         let endpoints = render_model::legacy_combat::LegacyCameraEndpoints {
             walked: [0.3, 0.6],
             bob: [0.05, 0.1],
-            fall_degrees: [-4.0, -2.0],
         };
-        let suppressed = sampled_legacy_effect(actor, endpoints, 0.5, 0.5, true, 1.0, Some(&skin));
-        let hurt_only = sampled_legacy_effect(actor, Default::default(), 0.5, 0.5, true, 1.0, None);
+        let suppressed = sampled_legacy_effect(actor, endpoints, 0.5, 0.5, 1.0, 1.0, Some(&skin));
+        let hurt_only = sampled_legacy_effect(actor, Default::default(), 0.5, 0.5, 1.0, 1.0, None);
         assert_eq!(suppressed, hurt_only);
         assert_ne!(suppressed, Mat4::IDENTITY);
         assert_ne!(
             suppressed,
-            sampled_legacy_effect(actor, endpoints, 0.5, 0.5, true, 1.0, None)
+            sampled_legacy_effect(actor, endpoints, 0.5, 0.5, 1.0, 1.0, None)
         );
+    }
+
+    /// Java 1.7 rolls for a hit from any direction, as its published shake reports, and scales
+    /// only that roll by the player's damage bob.
+    #[test]
+    fn java_hurt_roll_ignores_the_damage_direction() {
+        let mut stream = crate::presentation::combat::tests::player_stream();
+        let id = stream.local_player_runtime_id();
+        crate::presentation::combat::tests::event(&mut stream, 2, protocol::ActorStatusKind::Hurt);
+        stream.advance_actor_interpolation_frame(5);
+        let mut actor = stream.authority().actor(id).unwrap().clone();
+        let java = JavaCameraState::default();
+        for direction in [0.0, 90.0, 180.0] {
+            actor.status.hurt_direction = Some(direction);
+            let sample =
+                |strength| sampled_java_effect(Some(&actor), &java, 0.5, 0.5, 1.0, strength, None);
+            let roll = java_hurt_roll(0.45);
+            assert_ne!(roll, Mat4::IDENTITY);
+            assert!(sample(1.0).abs_diff_eq(roll, 1e-6));
+            assert!(sample(0.0).abs_diff_eq(Mat4::IDENTITY, 1e-6));
+            let shake = java_damage_shake(&actor, 0.5).unwrap();
+            assert_eq!(shake.pitch_degrees, 0.0);
+            let camera = Mat4::from_rotation_z(shake.roll_degrees.to_radians());
+            assert!((camera * roll).abs_diff_eq(Mat4::IDENTITY, 1e-4));
+        }
+        actor.status.hurt_time = 0;
+        assert_eq!(java_damage_shake(&actor, 0.5), None);
     }
 
     #[test]
@@ -458,7 +609,6 @@ mod legacy_effect_tests {
         let endpoints = render_model::legacy_combat::LegacyCameraEndpoints {
             walked: [0.3, 0.6],
             bob: [0.05, 0.1],
-            fall_degrees: [-4.0, -2.0],
         };
         for dead in [false, true] {
             if dead {
@@ -476,12 +626,23 @@ mod legacy_effect_tests {
                 0.85,
                 1.0,
             ) * endpoints.bob_matrix(0.2);
-            let actual = sampled_legacy_effect(Some(actor), endpoints, 0.85, 0.2, true, 1.0, None);
+            let actual = sampled_legacy_effect(Some(actor), endpoints, 0.85, 0.2, 1.0, 1.0, None);
             assert_eq!(actual, expected);
             assert!(!actual.abs_diff_eq(
-                sampled_legacy_effect(Some(actor), endpoints, 0.2, 0.2, true, 1.0, None),
+                sampled_legacy_effect(Some(actor), endpoints, 0.2, 0.2, 1.0, 1.0, None),
                 1e-5,
             ));
+            let death = render_model::legacy_combat::legacy_hurt_matrix(
+                0,
+                0.0,
+                dead.then(|| f32::from(actor.status.native_death_ticks())),
+                0.85,
+                1.0,
+            );
+            let java = JavaCameraState::default();
+            let actual = sampled_java_effect(Some(actor), &java, 0.85, 0.2, 1.0, 1.0, None);
+            let roll = java_hurt_roll(hurt_progress(actor, 0.85));
+            assert!(actual.abs_diff_eq(death * roll, 1e-6));
         }
     }
 }

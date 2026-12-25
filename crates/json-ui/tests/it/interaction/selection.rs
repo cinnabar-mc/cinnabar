@@ -1,6 +1,6 @@
 //! Transfers between edit and slider components keep one consistent selection owner.
 
-use json_ui::ScreenEvent;
+use json_ui::{LabelShape, LayoutEnv, ScreenEvent, TextMeasure, layout_with};
 use serde_json::json;
 
 use super::harness::*;
@@ -88,6 +88,50 @@ fn selecting_another_edit_cleans_up_the_previous_box_in_either_hit_order() {
             screen.view.components.bag(target).unwrap()["#text_edit_caret"],
             json!(false)
         );
+    }
+}
+
+/// One ten-pixel row, or two for a label that keeps its caret's line.
+struct CaretRows;
+
+impl TextMeasure for CaretRows {
+    fn extent(&self, _text: &str) -> [f64; 2] {
+        [10.0, 10.0]
+    }
+
+    fn label(&self, _text: &str, _max_width: Option<f64>, shape: LabelShape) -> [f64; 2] {
+        [10.0, if shape.caret_line { 20.0 } else { 10.0 }]
+    }
+}
+
+/// A deselected box measures as it did before editing, and a blink never resizes a selected one.
+#[test]
+fn an_edit_label_keeps_its_caret_line_only_while_selected() {
+    for bag in [json!({}), json!({"#property_field": "#item_name"})] {
+        let mut edit = edit_box(json!({}));
+        edit.children[0].properties.extend([
+            ("text".to_owned(), json!("a\n")),
+            ("size".to_owned(), json!([100, "default"])),
+            ("property_bag".to_owned(), bag),
+        ]);
+        let mut screen = Screen::new(page(vec![edit]));
+        let height = |screen: &Screen| {
+            let env = LayoutEnv {
+                text: &CaretRows,
+                textures: &NoTextures,
+            };
+            let bound = screen.bound();
+            let (laid, _) = layout_with(&bound, [200.0, 200.0], &env, &screen.view);
+            find(&laid, "display").rect.h
+        };
+        assert_eq!(height(&screen), 10.0);
+        screen.click([5.0, 5.0]);
+        assert_eq!(height(&screen), 20.0);
+        let regions = screen.regions();
+        assert!(screen.dispatcher.tick(&regions, &mut screen.view, 1.0));
+        assert_eq!(height(&screen), 20.0);
+        screen.click([150.0, 150.0]);
+        assert_eq!(height(&screen), 10.0);
     }
 }
 

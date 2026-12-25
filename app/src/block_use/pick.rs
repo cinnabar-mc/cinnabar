@@ -3,7 +3,7 @@ use super::*;
 use client_interaction::block_use::FrameHits;
 use gameplay::{
     block_use::{BlockPick, PickResult},
-    melee::{Crosshair, classify_block_hit, pick_actor},
+    melee::{Crosshair, TargetRange, classify, classify_block_hit, pick_actor},
     mining::{creative_reach, survival_reach},
 };
 
@@ -42,11 +42,12 @@ pub(crate) fn retain_block_use_pick(
         runtime.clear_picks();
         return;
     };
-    let Some(stream) = context.client_world.stream.as_ref() else {
+    let Some(session) = context.client_world.session.as_ref() else {
         runtime.clear_picks();
         return;
     };
-    if !crate::interaction_authority::ray_is_current(
+    let stream = &session.stream;
+    if !session_world::interaction_authority::ray_is_current(
         ray,
         simulation_clock::identity::SessionGeneration::new(context.ui.session_id()),
         stream,
@@ -72,9 +73,9 @@ pub(crate) fn retain_block_use_pick(
     } else {
         survival_reach(mode)
     };
-    let selection = client_interaction::mining::verified_selection(&player);
-    let mut pick_context = crate::interaction_authority::pick_context(
-        stream,
+    let selection = gameplay::mining::verified_selection(&player);
+    let mut pick_context = gameplay::interaction_authority::pick_context(
+        stream.authority(),
         &context.collisions,
         game_mode,
         selection
@@ -89,35 +90,32 @@ pub(crate) fn retain_block_use_pick(
     };
     let endpoint = std::array::from_fn(|axis| origin[axis] + normalized[axis] * reach as f32);
     let actor = pick_actor(
-        stream.authority().remote_actors(),
-        stream.authority().local_mount_unique_id(),
+        stream.authority().pick_candidates(),
         origin,
         direction,
         reach,
     );
-    // Only terrain through the actor's block-occlusion margin can change its classification.
-    let query_reach = actor.map_or(reach, |hit| {
-        f64::from(hit.distance as f32 + assets::facts::entity::DEFAULT_ACTOR_PICK_RADIUS).min(reach)
-    });
+    let range = TargetRange::for_player(player.facts.game_mode_capabilities(), mode);
     let overlay_ids = stream.authority().decode_ids(stream.current_dimension());
+    let attackable = matches!(classify(actor, None, range), Crosshair::Actor(_));
     let mut capture = |liquids| {
         pick_context.liquids = liquids;
-        let world = PaletteWorld::new(
-            stream.collision_store(),
+        // An actor beyond attack range hides ordinary blocks but not the liquids items use.
+        let actor = actor.filter(|_| !liquids || attackable);
+        let query_reach = actor.map_or(reach, |hit| range.block_range(hit));
+        let picks = session_world::block_ray_cache::CachedPickWorld::new(
+            &session.block_rays,
+            stream,
             context.collisions.registry(stream.network_id_mode()),
-            stream.current_dimension(),
+            bevy::ecs::change_detection::DetectChanges::last_changed(&context.collisions),
             pick_context,
-        )
-        .with_cell_overlays(&overlay_ids);
-        let hit = world
-            .block_interaction_ray_prefix_current(
-                vector(origin),
-                vector(direction),
-                reach,
-                query_reach,
-            )
+            &overlay_ids,
+        );
+        let hit = picks
+            .ray_prefix(vector(origin), vector(direction), reach, query_reach)
             .ok()?;
-        if let Crosshair::Actor(actor) = classify_block_hit(actor, origin, hit.as_ref(), reach) {
+        let crosshair = classify_block_hit(actor, origin, hit.as_ref(), range);
+        if let Crosshair::Actor(actor) = crosshair {
             return Some(
                 PickResult::Actor {
                     identity: stream.authority().actor_lifetime(actor.runtime_id)?,
@@ -126,13 +124,11 @@ pub(crate) fn retain_block_use_pick(
                 .trimmed(state.position, reach),
             );
         }
-        if let Some(hit) = hit {
+        if let Some(hit) = hit.filter(|_| crosshair == Crosshair::Block) {
             let block = block_pick(&hit, false);
             return Some(PickResult::Block(block).trimmed(state.position, reach));
         }
-        let indirect = world
-            .block_use_miss_support_current(vector(origin), vector(direction))
-            .ok()?;
+        let indirect = picks.miss_support(vector(origin), vector(direction)).ok()?;
         Some(indirect.map_or(PickResult::Miss, |hit| {
             PickResult::Block(block_pick(&hit, true)).trimmed(state.position, reach)
         }))
