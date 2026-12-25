@@ -29,6 +29,8 @@ fn admit_attack(
     }
     let stack = protocol::NetworkItemStack::empty();
     let press = PressContext {
+        refused_destroy: None,
+        actor_life: None,
         tick: 100,
         player_position: [0.0, 1.62, 0.0],
         input_mode: protocol::PlayerInputMode::Mouse,
@@ -40,7 +42,9 @@ fn admit_attack(
         }),
         swing_duration: actor_animation::ACTOR_SWING_TICKS,
         now_millis: time.elapsed().as_millis().try_into().unwrap(),
+        creative: false,
         item_attack: None,
+        attack_cooldown: None,
     };
     let Attack {
         runtime,
@@ -100,7 +104,7 @@ fn physical_attack_submits_bytes_in_its_input_frame_without_a_physics_tick() {
     assert_eq!(app.world().resource::<Attack>().admitted_at, Some(at));
     let transport = app.world().resource::<Transport>();
     assert_eq!(transport.bytes.len(), 1);
-    assert_eq!(transport.bytes[0].len(), 2);
+    assert_eq!(transport.bytes[0].len(), 3);
     assert!(transport.bytes[0].iter().all(|packet| !packet.is_empty()));
     assert!(!app.world().resource::<Attack>().runtime.press_pending());
 }

@@ -56,16 +56,13 @@ fn captured_entity_stack_retains_animation_payloads() {
         .expect("captured stack contains entity assets")
         .assets;
     eprintln!(
-        "compiled stack: sources={} symbols={} geometries={} clips={}/{} channels={}/{} keyframes={}/{} controllers={} rigs={}",
+        "compiled stack: sources={} symbols={} geometries={} clips={} channels={} keyframes={} controllers={} rigs={}",
         compiled.sources.len(),
         compiled.symbols.len(),
         compiled.geometries.len(),
         compiled.animation_clips.len(),
-        assets::MAX_ENTITY_ANIMATION_CLIPS,
         compiled.animation_channels.len(),
-        assets::MAX_ENTITY_ANIMATION_CHANNELS,
         compiled.animation_keyframes.len(),
-        assets::MAX_ENTITY_ANIMATION_KEYFRAMES,
         compiled.controllers.len(),
         compiled.rig_bindings.len(),
     );
@@ -88,8 +85,11 @@ fn captured_entity_stack_retains_animation_payloads() {
     );
     assert!(!actors.bindings.is_empty());
     report_title_rigs(&vanilla, &actors, &files);
-    let pages = render_model::ActorArtworkPages::default()
-        .with_pack_artwork(&actors.textures, &actors.bindings);
+    let pages = render_model::ActorArtworkPages::default().with_pack_artwork(
+        &actors.textures,
+        &actors.bindings,
+        &Default::default(),
+    );
     eprintln!(
         "compiled actor artwork: pages={} rejected_bindings={}",
         pages.pages().len(),
@@ -368,7 +368,7 @@ fn report_local_pack_entities() {
     let refs = local_vanilla_refs();
     eprintln!("vanilla refs loaded: {}", refs.is_some());
     for path in zips {
-        let Some(view) = super::super::local_pack::local_pack_view_at(&path) else {
+        let Some(view) = client_packs::local_pack::local_pack_view_at(&path) else {
             continue;
         };
         let files = pack_runtime::entity_pack::collect::collect_files(&view, refs.as_ref(), None);

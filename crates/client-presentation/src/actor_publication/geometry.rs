@@ -7,7 +7,7 @@ pub(super) fn apply_session_pack(
     scene: &mut ActorRenderScene,
     resources: &crate::prepared_actor_artwork::PreparedSessionResources,
     pack: Option<&assets::SessionEntityPack>,
-    session_icons: Option<StagedSessionIcons>,
+    session_icons: SessionIconInput<'_>,
     geometry_ready: &mut SessionGeometryReady,
     equipment: Option<&mut EquipmentRuntime>,
     profiler: Option<&RuntimeStageProfiler>,
@@ -32,22 +32,41 @@ pub(super) fn apply_session_pack(
         equipment.set_block_items(resources.block_items.as_ref());
     }
     let mut icon_locations = Vec::new();
-    if let Some(icons) = &session_icons {
-        let (extended, locations) = pages.with_equipment_rasters(icons.rasters());
-        pages = extended;
-        icon_locations = locations;
-    }
+    let session_icons = match session_icons {
+        SessionIconInput::Placed(placed) => {
+            pages = placed.pages.clone();
+            icon_locations = placed.locations.clone();
+            Some(placed.staged.clone())
+        }
+        SessionIconInput::Staged(staged) => {
+            if let Some(icons) = &staged {
+                let (extended, locations) = pages.with_equipment_rasters(icons.rasters());
+                pages = extended;
+                icon_locations = locations;
+            }
+            staged
+        }
+    };
     drop(equipment_timer);
     if !geometry_ready.entities || !geometry_ready.equipment {
         apply_session_geometry(scene, resources, geometry_ready, profiler);
     }
     scene.configure_artwork(pages.clone());
+    scene.configure_authored_rasters(
+        pack.map_or_else(|| Arc::from([]), |pack| authored_rasters(&pack.assets)),
+    );
     let effective = (pack.is_some()
         || session_icons.is_some()
         || resources.held_block_entities.is_some()
         || resources.block_items.is_some())
     .then_some(pages);
     (effective, session_icons, icon_locations)
+}
+
+/// Session item icons a pack worker already placed, or icons the frame stages itself.
+pub(super) enum SessionIconInput<'a> {
+    Placed(&'a crate::prepared_actor_artwork::PlacedSessionIcons),
+    Staged(Option<StagedSessionIcons>),
 }
 
 /// Each accepted namespace can survive item/artwork refreshes independently.
@@ -97,9 +116,9 @@ fn apply_session_geometry(
     drop(geometry_timer);
 }
 
-/// Registers new skin models and item meshes in both rig catalogs with one rebuild each; if a
-/// batch is refused, each is tried alone so a rejected mesh only leaves that model undrawn.
-pub(super) fn register_geometries(
+/// Registers new skin models and item meshes in both rig catalogs. A rejected mesh leaves its id
+/// undrawn, because skin and session ids are reused with new artwork.
+pub(crate) fn register_geometries(
     hand: &mut ActorRigFrameBuilder,
     scene: &mut ActorRenderScene,
     geometries: Vec<render_model::ActorRigGeometry>,
@@ -109,16 +128,8 @@ pub(super) fn register_geometries(
     if geometries.is_empty() {
         return;
     }
-    if hand.insert_geometries(geometries.clone()).is_err() {
-        for geometry in geometries.iter().cloned() {
-            let _ = hand.insert_geometry(geometry);
-        }
-    }
-    if scene.insert_geometries(geometries.clone()).is_err() {
-        for geometry in geometries {
-            let _ = scene.insert_geometry(geometry);
-        }
-    }
+    hand.replace_geometries(geometries.clone());
+    scene.replace_geometries(geometries);
 }
 
 impl HandRigBuilder {
@@ -129,5 +140,149 @@ impl HandRigBuilder {
             .map_err(|error| {
                 anyhow::anyhow!("prepare validated first-person hand rig geometry: {error:?}")
             })
+    }
+}
+
+/// The (instance word, raster state) pairs a pack's resolved entity materials draw with under
+/// every presentation variant, for the renderer to compile when the pack loads.
+fn authored_rasters(
+    assets: &assets::RuntimeEntityAssets,
+) -> Arc<[(u32, render_api::render_state::RenderState)]> {
+    render_rasters(assets.render_data())
+}
+
+/// Every raster a layer can draw with: its direct material and each resolved leaf of the
+/// Molang material selections, so a later choice never waits for its pipeline.
+fn render_rasters(
+    render: &assets::EntityRenderData,
+) -> Arc<[(u32, render_api::render_state::RenderState)]> {
+    let direct = render.layers.iter().map(|layer| {
+        (
+            layer.material,
+            layer.material_state,
+            layer.material_definition,
+        )
+    });
+    let selected = render
+        .material_selections
+        .iter()
+        .filter_map(|node| match node {
+            assets::EntityRenderMaterialSelection::Raster {
+                material,
+                state,
+                definition,
+                ..
+            } => Some((*material, *state, *definition)),
+            _ => None,
+        });
+    direct
+        .chain(selected)
+        .filter_map(|(kind, state, definition)| {
+            let raster = render.materials.get(definition? as usize)?.render_state();
+            Some((kind, state, raster))
+        })
+        .flat_map(|(kind, state, raster)| {
+            render_model::ActorMaterial {
+                kind,
+                state,
+                render_state: Some(raster),
+                ..Default::default()
+            }
+            .presentation_rasters()
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+#[cfg(test)]
+mod authored_raster_tests {
+    #[test]
+    fn every_resolved_layer_material_is_published_for_both_combat_profiles() {
+        let Some(assets) =
+            actor_animation::test_support::installed_entity_assets("authored rasters")
+        else {
+            return;
+        };
+        let rasters = super::authored_rasters(&assets);
+        let render = assets.render_data();
+        for layer in render.layers.iter() {
+            let Some(index) = layer.material_definition else {
+                continue;
+            };
+            let raster = render.materials[index as usize].render_state();
+            let words = rasters
+                .iter()
+                .filter(|(_, published)| *published == raster)
+                .count();
+            assert!(words >= 2, "{layer:?}");
+        }
+        assert!(!rasters.is_empty());
+    }
+
+    #[test]
+    fn material_selection_leaves_are_published_without_a_direct_layer_material() {
+        use assets::entity::material::{EntityMaterialDefinition, EntityMaterialState};
+        let culled = EntityMaterialDefinition {
+            states: Box::new([EntityMaterialState::DisableCulling]),
+            ..Default::default()
+        };
+        let raster = culled.render_state();
+        assert_ne!(raster, EntityMaterialDefinition::default().render_state());
+        let render = assets::EntityRenderData {
+            materials: Box::new([EntityMaterialDefinition::default(), culled]),
+            material_selections: Box::new([assets::EntityRenderMaterialSelection::Raster {
+                material: assets::EntityRenderMaterial::Default,
+                state: None,
+                definition: Some(1),
+                masks: None,
+                uv_anim: true,
+            }]),
+            ..Default::default()
+        };
+        let rasters = super::render_rasters(&render);
+        let selected = render_model::ActorMaterial {
+            render_state: Some(raster),
+            ..Default::default()
+        };
+        for pair in selected.presentation_rasters() {
+            assert!(rasters.contains(&pair), "{pair:?}");
+        }
+    }
+
+    #[test]
+    fn a_dyed_alpha_tested_authored_layer_publishes_its_legacy_dye_variant() {
+        use assets::entity::material::{EntityMaterialDefinition, EntityMaterialState};
+        let culled = EntityMaterialDefinition {
+            states: Box::new([EntityMaterialState::InvertCulling]),
+            ..Default::default()
+        };
+        let raster = culled.render_state();
+        let state = assets::EntityRenderMaterialState {
+            alpha_test: true,
+            ..Default::default()
+        };
+        let render = assets::EntityRenderData {
+            materials: Box::new([culled]),
+            material_selections: Box::new([assets::EntityRenderMaterialSelection::Raster {
+                material: assets::EntityRenderMaterial::Default,
+                state: Some(state),
+                definition: Some(0),
+                masks: None,
+                uv_anim: true,
+            }]),
+            ..Default::default()
+        };
+        let dyed = render_model::ActorMaterial {
+            state: Some(state),
+            render_state: Some(raster),
+            color_mask: true,
+            glint: render_model::ActorGlint {
+                profile: render_api::CombatVisuals::Legacy112,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(super::render_rasters(&render).contains(&(dyed.gpu_word(), raster)));
     }
 }

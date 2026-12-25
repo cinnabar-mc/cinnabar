@@ -8,8 +8,8 @@ use bevy::tasks::{AsyncComputeTaskPool, Task};
 use bevy::{
     core_pipeline::{Core3d, Core3dSystems},
     prelude::{
-        Commands, Entity, Query, Res, ResMut, Resource, SubApp, SystemSet, Time, UVec2, World,
-        default, warn,
+        Commands, Entity, Local, Query, Res, ResMut, Resource, SubApp, SystemSet, Time, UVec2,
+        World, default, warn,
     },
     render::{
         Render, RenderStartup, RenderSystems,
@@ -48,6 +48,8 @@ pub(crate) struct FrameUniform {
 
 #[derive(Resource)]
 pub(crate) struct PassGpu {
+    /// The scene alternates between two main textures, so each pass reuses two bind groups.
+    bind_groups: Mutex<HashMap<BindGroupKey, MaskedBinding>>,
     /// Indexed by whether the pass reads depth.
     layouts: HashMap<(bool, usize), BindGroupLayoutDescriptor>,
     sampler: Sampler,
@@ -55,10 +57,13 @@ pub(crate) struct PassGpu {
     dummy_depth_view: TextureView,
     /// Owned rather than in Bevy's append-only cache, so dropping an entry frees it.
     pub(crate) pipelines: HashMap<(u64, TextureFormat), PipelineState>,
-    uniforms: HashMap<(Entity, u64), Buffer>,
+    uniforms: HashMap<(Entity, u64), mod_render::GpuAllocation<Buffer>>,
     resolved_depth: HashMap<Entity, ResolvedDepth>,
-    /// The scene alternates between two main textures, so each pass reuses two bind groups.
-    bind_groups: Mutex<HashMap<BindGroupKey, BindGroup>>,
+}
+
+struct MaskedBinding {
+    binding: BindGroup,
+    _masks: Vec<mod_render::GpuAllocation<()>>,
 }
 
 pub(crate) enum PipelineState {
@@ -86,6 +91,18 @@ impl crate::pipeline_warmup::PendingPipelines for PassGpu {
 
 impl PassGpu {
     /// Drops pipelines whose pass revision is no longer in the scene.
+    /// Holds no pipeline, frame uniform, resolved depth or bind group of an earlier pass.
+    fn at_rest(&self) -> bool {
+        self.pipelines.is_empty()
+            && self.uniforms.is_empty()
+            && self.resolved_depth.is_empty()
+            && self
+                .bind_groups
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+    }
+
     pub(crate) fn retain_pipelines(&mut self, scene: &ModRenderScene) {
         let current = |revision: u64| scene.passes.iter().any(|p| p.revision == revision);
         self.pipelines.retain(|(revision, _), _| current(*revision));
@@ -270,7 +287,8 @@ pub(super) fn install(render_app: &mut SubApp) {
         prepare
             .in_set(RenderSystems::PrepareResources)
             .after(bevy::render::view::prepare_view_targets)
-            .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures),
+            .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures)
+            .run_if(has_pass_work),
     );
     install_graph(render_app.world_mut());
 }
@@ -337,6 +355,20 @@ pub(crate) fn frame_uniform(
     }
 }
 
+/// Whether pass preparation has anything to do: passes in the scene, or state of removed passes
+/// to retire. Otherwise it compiles nothing, writes no uniform and releases nothing.
+fn has_pass_work(scene: Option<Res<ModRenderScene>>, gpu: Option<Res<PassGpu>>) -> bool {
+    let (Some(scene), Some(gpu)) = (scene, gpu) else {
+        return false;
+    };
+    !scene.passes.is_empty() || !gpu.at_rest()
+}
+
+/// Whether the pass node has a pass to draw; without one it returns before recording anything.
+fn has_passes(scene: Option<Res<ModRenderScene>>) -> bool {
+    scene.is_some_and(|scene| !scene.passes.is_empty())
+}
+
 fn prepare(
     scene: Option<Res<ModRenderScene>>,
     time: Res<Time>,
@@ -349,10 +381,12 @@ fn prepare(
         &ViewTarget,
         Option<&ViewDepthStencilTexture>,
     )>,
+    mut failed: Local<crate::gpu_allocation::FailedRequests<TextureViewId>>,
 ) {
     let (Some(scene), Some(mut gpu)) = (scene, gpu) else {
         return;
     };
+    failed.retain(|view| views.contains(view));
     let gpu = &mut *gpu;
     let current = |revision: u64| scene.passes.iter().any(|p| p.revision == revision);
     gpu.retain_pipelines(&scene);
@@ -377,15 +411,28 @@ fn prepare(
                 .get(&entity)
                 .is_none_or(|resolved| !resolved.matches(depth))
             {
-                gpu.resolved_depth
-                    .insert(entity, ResolvedDepth::new(&device, depth, stage));
+                // Without a resolve the pass binds its placeholder depth instead.
+                let source = crate::scene_sampling::view_depth(depth).id();
+                let previous = gpu.resolved_depth.get(&entity);
+                match failed.attempt(entity, source, || {
+                    ResolvedDepth::new(&device, depth, stage, previous)
+                }) {
+                    Some(resolved) => gpu.resolved_depth.insert(entity, resolved),
+                    None => gpu.resolved_depth.remove(&entity),
+                };
             } else if let Some(resolved) = gpu.resolved_depth.get_mut(&entity) {
                 resolved.set_stage(stage);
             }
         }
     }
-    gpu.uniforms
-        .retain(|(view, revision), _| views.contains(*view) && current(*revision));
+    let retired: Vec<_> = gpu
+        .uniforms
+        .extract_if(|(view, revision), _| !(views.contains(*view) && current(*revision)))
+        .map(|(_, uniform)| uniform)
+        .collect();
+    if !retired.is_empty() {
+        crate::device_poll::on_frame_complete(&queue, move || drop(retired));
+    }
     let resolved_depth = &gpu.resolved_depth;
     let dummy_depth = gpu.dummy_depth_view.id();
     gpu.bind_groups
@@ -439,17 +486,31 @@ fn prepare(
                 slot,
                 pass.params,
             );
-            let buffer = gpu
-                .uniforms
-                .entry((entity, pass.revision))
-                .or_insert_with(|| {
-                    device.create_buffer(&BufferDescriptor {
-                        label: Some("mod pass frame"),
-                        size: FRAME_UNIFORM_BYTES as u64,
-                        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-                        mapped_at_creation: false,
-                    })
-                });
+            let key = (entity, pass.revision);
+            if let std::collections::hash_map::Entry::Vacant(entry) = gpu.uniforms.entry(key) {
+                let Some(buffer) = mod_render::GpuAllocation::new(
+                    mod_render::GpuReservation::ledger_for_pass(
+                        &scene.gpu_reservations,
+                        pass.revision,
+                    ),
+                    FRAME_UNIFORM_BYTES as u64,
+                    || {
+                        crate::gpu_allocation::buffer(
+                            &device,
+                            &BufferDescriptor {
+                                label: Some("mod pass frame"),
+                                size: FRAME_UNIFORM_BYTES as u64,
+                                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                                mapped_at_creation: false,
+                            },
+                        )
+                    },
+                ) else {
+                    continue;
+                };
+                entry.insert(buffer);
+            }
+            let buffer = &gpu.uniforms[&key];
             queue.profiled_write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
         }
     }
@@ -472,10 +533,10 @@ pub(crate) fn install_graph(world: &mut World) {
         .try_schedule_scope(Core3d, |_, schedule| {
             schedule.add_systems(
                 crate::gpu_timing::profiled(mod_passes, None, "ModPassLabel")
+                    .run_if(has_passes)
                     .in_set(ModPassLabel)
                     .after(Core3dSystems::PostProcess)
-                    .before(crate::ui_render::UiOverlayLabel)
-                    .before(crate::ui_render::overlay::UiOverlayPostLabel),
+                    .before(crate::ui_render::UiOverlayLabel),
             );
         })
         .is_ok();
@@ -555,6 +616,7 @@ pub(crate) fn mod_passes(
         let Some(mask_views) = mask_views else {
             continue;
         };
+        crate::scene_target::ensure_resolved(world, view, context);
         let stage = RuntimeStage::GPU_MOD_PASSES[slot.min(RuntimeStage::GPU_MOD_PASSES.len() - 1)];
         crate::gpu_timing::timed(world, context, stage, |context| {
             let post = target.post_process_write();
@@ -596,13 +658,28 @@ pub(crate) fn mod_passes(
                             resource: BindingResource::TextureView(view),
                         }
                     }));
-                    context.render_device().create_bind_group(
+                    let binding = context.render_device().create_bind_group(
                         "mod pass",
                         &cache.get_bind_group_layout(&gpu.layouts[&(pass.depth, pass.masks.len())]),
                         &entries,
-                    )
+                    );
+                    let masks = pass
+                        .masks
+                        .iter()
+                        .filter_map(|handle| {
+                            world
+                                .get_resource::<crate::actor_render::masks::MaskGpu>()?
+                                .targets
+                                .get(&(view, *handle))
+                                .map(|target| target.allocation())
+                        })
+                        .collect();
+                    MaskedBinding {
+                        binding,
+                        _masks: masks,
+                    }
                 });
-            let bind_group = bind_group.clone();
+            let bind_group = bind_group.binding.clone();
             drop(bind_groups);
             let attachments = [Some(RenderPassColorAttachment {
                 view: post.destination,
@@ -627,4 +704,54 @@ pub(crate) fn mod_passes(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod rest_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// Pass preparation keeps running until a removed pass's pipeline is released, then stops,
+    /// and the node runs only while the scene has passes.
+    #[test]
+    fn pass_preparation_idles_once_removed_pipelines_are_released() {
+        let (mut app, _) = crate::queue_review_support::app();
+        app.init_resource::<Time>();
+        app.world_mut().run_system_once(init_gpu).unwrap();
+        app.insert_resource(ModRenderScene::default());
+        let has_work =
+            |app: &mut bevy::app::App| app.world_mut().run_system_once(has_pass_work).unwrap();
+        assert!(!has_work(&mut app));
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let shader = mod_render::shader::compose(
+            "fn effect(uv: vec2<f32>) -> vec3<f32> { return scene(uv); }",
+            false,
+        )
+        .unwrap();
+        let pass = mod_render::Pass {
+            name: "grade".into(),
+            order: 0,
+            depth: false,
+            masks: Vec::new(),
+            source: "".into(),
+            shader: shader.into(),
+            revision: 1,
+            enabled: true,
+            params: [0.0; 16],
+        };
+        app.world_mut()
+            .resource_scope(|world, mut gpu: bevy::prelude::Mut<PassGpu>| {
+                let device = world.resource::<RenderDevice>().clone();
+                let cache = world.resource::<PipelineCache>();
+                gpu.ensure_pipeline(&device, cache, &pass, render_scene::SCENE_COLOR_FORMAT);
+            });
+        assert!(
+            has_work(&mut app),
+            "the removed pass's pipeline is still held"
+        );
+        assert!(!app.world_mut().run_system_once(has_passes).unwrap());
+        app.world_mut().run_system_once(prepare).unwrap();
+        assert!(app.world().resource::<PassGpu>().pipelines.is_empty());
+        assert!(!has_work(&mut app));
+    }
 }

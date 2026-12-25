@@ -1,24 +1,31 @@
 [
   {
+    "name": "ItemStackRequestPartialMoves",
+    "file": "item_stack_request_partial_moves.bin",
+    "id": 147,
+    "byte_length": 63,
+    "sha256": "e50d89a919722fe2482ca4909d700b81164b96801cdf4578b51bfe0a66b35005"
+  },
+  {
     "name": "NetworkSettings",
     "file": "network_settings.bin",
     "id": 143,
-    "byte_length": 14,
-    "sha256": "7e1b4572e30817d3c1acdbd9d961d74172d01ee33c80e9694f46b866ac8381d6"
+    "byte_length": 15,
+    "sha256": "bfa7785dc9f651b420bf0c95309c35f10de8dec65eb9130ce4ef27c690f3997a"
   },
   {
     "name": "StartGame",
     "file": "start_game.bin",
     "id": 11,
-    "byte_length": 269,
-    "sha256": "cef9a4dcaa54a3c54879dd6f2b82ea6b2687e5c3315582d59b8fd5f086cb18f1"
+    "byte_length": 270,
+    "sha256": "279dee280edc91f487aab9a5f4d9a734cbb41cc447de5d00f0b35c6e2df47093"
   },
   {
     "name": "LevelChunk",
     "file": "level_chunk.bin",
     "id": 58,
-    "byte_length": 17,
-    "sha256": "100ab874aaf069eb206135a7b1ab10b2d7c393d59c827e04fdb200b5573e7cc5"
+    "byte_length": 18,
+    "sha256": "4e1b1bf0950ffee9b58d885f0b9289c619140ae58a0ad681bbcdcf1544050ad5"
   },
   {
     "name": "MovePlayer",
@@ -32,56 +39,56 @@
     "file": "player_auth_input.bin",
     "id": 144,
     "byte_length": 99,
-    "sha256": "6f4d6df2fb330ce3c89648b0a81b169c0a75c8f1889efc00045a555f4eb7f74e"
+    "sha256": "528d6866a9ce53dc00f6c09c734deea98061d956c034e705a4db9f2c751a3c7c"
   },
   {
     "name": "PlayerAuthInputBlockActions",
     "file": "player_auth_input_block_actions.bin",
     "id": 144,
     "byte_length": 112,
-    "sha256": "abf2ce5f30440dbe2b99c7c00a8f8add82293d2203ab65ed551cd4f92244453b"
+    "sha256": "6fde40ebdd039b3bffb7135cec621292ea48e38c456703e8dc3b733f408e9a8e"
   },
   {
     "name": "PlayerAuthInputBreakBlock",
     "file": "player_auth_input_break_block.bin",
     "id": 144,
     "byte_length": 180,
-    "sha256": "33921c36debe1836580001781cf2675e9d1f7b23f9757c3fb6d34a458ceaa94b"
+    "sha256": "6386e634fe0b384f62ae2800b54abaaf71d4ecfa158d2f9ada7618f82e538d83"
   },
   {
     "name": "PlayerAuthInputUseBlock",
     "file": "player_auth_input_use_block.bin",
     "id": 144,
     "byte_length": 184,
-    "sha256": "f8ce5de807a52584d14522ec32c49582a5296356ebbcc1ac6e9269fe70711776"
+    "sha256": "a5eb19f1baaba4b6fc4ec67b71d74a942aed5463890ba2d9156d2ae595436c9e"
   },
   {
     "name": "PlayerAuthInputBlockActionsAndBreakBlock",
     "file": "player_auth_input_block_actions_and_break_block.bin",
     "id": 144,
     "byte_length": 193,
-    "sha256": "9107c4ea7f670fb27dba4db81649a84957f1ef72719da68bc76fce1b6c8eead4"
+    "sha256": "4f8955777abb56de860edd58a4bf0ecfde0ab061bfb5866dfab5be50ee3783ec"
   },
   {
     "name": "PlayerAuthInputMineBlock",
     "file": "player_auth_input_mine_block.bin",
     "id": 144,
     "byte_length": 115,
-    "sha256": "d8bc276da2ee3dda3a005f6054d9303332374531b61631ee59a3ba8aff365202"
+    "sha256": "720466c2f0ec23221cb56fd89c4f3aff3c170dffeeed6e8b5974d5444458e9ea"
   },
   {
     "name": "PlayerAuthInputMineBlockAndPredict",
     "file": "player_auth_input_mine_block_and_predict.bin",
     "id": 144,
     "byte_length": 123,
-    "sha256": "2ff6f7505d531d5333333e32da972459a890a3721e05188bb804b826e7078f1f"
+    "sha256": "3cb3d32fcb5b9ff8b50b47da970cb764eec83aa0dad8b8cd7e7f0ad00b6996f0"
   },
   {
     "name": "AddActor",
     "file": "add_actor.bin",
     "id": 13,
-    "byte_length": 66,
-    "sha256": "94488d2f25a50e01e1bcaa57f83200af36495605f299004b946c145d1d73d2a5"
+    "byte_length": 67,
+    "sha256": "8756b7864e4b8bb499dd7d36beeaa3882951cca35004331a9ca61ec900be7ace"
   },
   {
     "name": "Text",
@@ -198,20 +205,6 @@
     "sha256": "76434a12d7c8f84c2ad35efbe869fd044fe34cf9785eb1cef63473d9d4caaf0f"
   },
   {
-    "name": "InventorySlot",
-    "file": "inventory_slot_live_zeqa.bin",
-    "id": 50,
-    "byte_length": 113,
-    "sha256": "1a352cc084482ade205e7f69052ae1236c8a983f1d356e664ace6ec04687d804"
-  },
-  {
-    "name": "InventoryContent",
-    "file": "inventory_content_armor_live_zeqa.bin",
-    "id": 49,
-    "byte_length": 47,
-    "sha256": "b40f0463f1cbf7f4371cf84c0ded8cc9307b791276c3dfb389a32d80483d4439"
-  },
-  {
     "name": "PlayerHotBar",
     "file": "player_hotbar.bin",
     "id": 48,
@@ -261,29 +254,29 @@
     "name": "InventoryTransactionAttackActor",
     "file": "inventory_transaction_attack_actor.bin",
     "id": 30,
-    "byte_length": 81,
-    "sha256": "4006ad37cd8896865570739eac1c1b2bc1da2f46188cf2e36f16c4e7980611be"
+    "byte_length": 82,
+    "sha256": "939a8cd172ba6628766aa81fb3bb323bebec155adb1fc817b5538b2a27415ca4"
   },
   {
     "name": "InventoryTransactionAttackActorEmptyHand",
     "file": "inventory_transaction_attack_actor_empty_hand.bin",
     "id": 30,
-    "byte_length": 52,
-    "sha256": "2f92f5fe10b736f7a897fff3804f8f2570e26ef2072b8e2293e01fdbae85bc5e"
+    "byte_length": 53,
+    "sha256": "8f5049c0f188fd4f360abab773604c0c1c897a9a5662a0cf4098785d5b9f70e7"
   },
   {
     "name": "InventoryTransactionInteractActor",
     "file": "inventory_transaction_interact_actor.bin",
     "id": 30,
-    "byte_length": 76,
-    "sha256": "c65792a5bc80ebc5e24be256a2d5466dbeaa01bb4a8bd06e0e32a99c135fc749"
+    "byte_length": 77,
+    "sha256": "7d88dfcf479b0c213c80108cbbb89473d906f9fd62d028ae1cad8cac21c14b5e"
   },
   {
     "name": "InventoryTransactionInteractActorEmptyHand",
     "file": "inventory_transaction_interact_actor_empty_hand.bin",
     "id": 30,
-    "byte_length": 43,
-    "sha256": "39d6d0b48e099351568ec92c8b76f63fbe4e7a704eb086452718a58000479cb5"
+    "byte_length": 44,
+    "sha256": "a93bd2f192194749ed7113632e36604efc4830c7389fa10dd863be21e63b822d"
   },
   {
     "name": "ContainerClose",
@@ -296,8 +289,8 @@
     "name": "PlaySound",
     "file": "play_sound.bin",
     "id": 86,
-    "byte_length": 48,
-    "sha256": "cc4af4e7a3908051d149734c15ba6c3fb68b5c1c37210933429871e60cb2866b",
+    "byte_length": 50,
+    "sha256": "e0cb9752ea58df1832b8fba6faa15ad0914f74f2e3df5b5ad59d95e90abda3df",
     "wire_authority": "hashimthearab/gophertunnel",
     "wire_commit": "b725d82563e93308fd1f92d27da5e97301ad5040"
   },
@@ -373,7 +366,7 @@
     "file": "item_stack_request_manual_craft.bin",
     "id": 147,
     "byte_length": 85,
-    "sha256": "93660ca2ed6a2659af72f05dc7c9c37ad4aabaae4a3e2944285f2778cd3e6669"
+    "sha256": "83cefe2132f8da4c25e4ed54de0dca83bab4a95395ba0854ae86058081ee013c"
   },
   {
     "name": "ItemStackResponseManualCraft",

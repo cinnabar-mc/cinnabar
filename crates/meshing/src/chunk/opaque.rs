@@ -53,6 +53,13 @@ pub(crate) struct CubeQuadStreams {
 }
 
 impl CubeQuadStreams {
+    /// Counts temporary quad and lighting storage, excluding result-owned streams.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        (self.solid.capacity() + self.two_sided.capacity()) * size_of::<PackedQuad>()
+            + (self.solid_lighting.capacity() + self.two_sided_lighting.capacity())
+                * size_of::<PackedQuadLighting>()
+    }
+
     /// Solid quads must arrive grouped by face in `Face::ALL` order.
     fn push(&mut self, quad: PackedQuad, lighting: PackedQuadLighting, solid: bool) {
         if solid {
@@ -65,7 +72,8 @@ impl CubeQuadStreams {
         }
     }
 
-    pub(crate) fn finish(self) -> (Vec<PackedQuad>, Vec<PackedQuadLighting>, CubeQuadLayout) {
+    /// Copies the final streams into result-owned storage, retaining temporary capacities.
+    pub(crate) fn finish(&self) -> (Vec<PackedQuad>, Vec<PackedQuadLighting>, CubeQuadLayout) {
         let len = self.solid.len() + self.two_sided.len();
         let mut quads = Vec::with_capacity(len);
         let mut lighting = Vec::with_capacity(len);
@@ -75,13 +83,24 @@ impl CubeQuadStreams {
             quads.extend_from_slice(&self.solid[range.clone()]);
             lighting.extend_from_slice(&self.solid_lighting[range]);
         }
-        quads.extend(self.two_sided);
-        lighting.extend(self.two_sided_lighting);
+        quads.extend_from_slice(&self.two_sided);
+        lighting.extend_from_slice(&self.two_sided_lighting);
         (
             quads,
             lighting,
             CubeQuadLayout::from_solid_counts(self.solid_counts),
         )
+    }
+
+    /// Resets ordering metadata and retains only ordinary-sized working buffers.
+    pub(crate) fn reset(&mut self) {
+        use crate::scratch::{RETAIN_MULTIPLIER, reset_buffer};
+        let limit = Face::ALL.len() * SIDE * SIDE * RETAIN_MULTIPLIER;
+        reset_buffer(&mut self.solid, limit);
+        reset_buffer(&mut self.solid_lighting, limit);
+        reset_buffer(&mut self.two_sided, limit);
+        reset_buffer(&mut self.two_sided_lighting, limit);
+        self.solid_counts.fill(0);
     }
 }
 
@@ -109,7 +128,7 @@ impl<'a> CubeMeshOutput<'a> {
 }
 
 type Columns = [[u64; SIDE]; SIDE];
-const FULL_COLUMN: u64 = (1_u64 << SIDE) - 1;
+pub(crate) const FULL_COLUMN: u64 = (1_u64 << SIDE) - 1;
 
 struct AxisColumns {
     x: Columns,
@@ -118,30 +137,31 @@ struct AxisColumns {
 }
 
 impl AxisColumns {
-    const fn empty() -> Self {
+    const fn uniform(occupied: bool) -> Self {
+        let columns = [[if occupied { FULL_COLUMN } else { 0 }; SIDE]; SIDE];
         Self {
-            x: [[0; SIDE]; SIDE],
-            y: [[0; SIDE]; SIDE],
-            z: [[0; SIDE]; SIDE],
+            x: columns,
+            y: columns,
+            z: columns,
         }
     }
 
-    const fn full() -> Self {
-        Self {
-            x: [[FULL_COLUMN; SIDE]; SIDE],
-            y: [[FULL_COLUMN; SIDE]; SIDE],
-            z: [[FULL_COLUMN; SIDE]; SIDE],
+    /// Derives the other two axes from Y columns, indexed `[x][z]`.
+    fn from_y(y: Columns) -> Self {
+        if y == [[0; SIDE]; SIDE] {
+            return Self::uniform(false);
         }
-    }
-
-    fn set(&mut self, x: usize, y: usize, z: usize) {
-        self.x[y][z] |= 1 << x;
-        self.y[x][z] |= 1 << y;
-        self.z[x][y] |= 1 << z;
-    }
-
-    const fn contains(&self, x: usize, y: usize, z: usize) -> bool {
-        self.x[y][z] & (1 << x) != 0
+        let mut x = y;
+        transpose_bits(&mut x, |low, high, width, mask| {
+            for (low, high) in low.iter_mut().zip(high) {
+                exchange_bits(low, high, width, mask);
+            }
+        });
+        let mut z = y;
+        for rows in &mut z {
+            transpose_bits(rows, exchange_bits);
+        }
+        Self { x, y, z }
     }
 
     const fn column(&self, face: Face, u: usize, v: usize) -> u64 {
@@ -151,6 +171,36 @@ impl AxisColumns {
             Face::NegativeZ | Face::PositiveZ => self.z[u][v],
         }
     }
+
+    /// Bit `slice` of every [`Self::column`] of row `v`, with bit `u` for column `u`.
+    const fn row(&self, face: Face, slice: usize, v: usize) -> u16 {
+        let bits = match face {
+            Face::NegativeX | Face::PositiveX => self.z[slice][v],
+            Face::NegativeY | Face::PositiveY => self.x[slice][v],
+            Face::NegativeZ | Face::PositiveZ => self.x[v][slice],
+        };
+        bits as u16
+    }
+}
+
+/// Transposes a 16x16 bit matrix, moving bit `n` of row `m` to bit `m` of row `n`. `exchange`
+/// is [`exchange_bits`] applied to one row pair, or to each lane of rows holding many matrices.
+fn transpose_bits<Row>(rows: &mut [Row; SIDE], exchange: impl Fn(&mut Row, &mut Row, usize, u64)) {
+    for (width, mask) in [(8, 0x00ff), (4, 0x0f0f), (2, 0x3333), (1, 0x5555)] {
+        for block in rows.chunks_exact_mut(2 * width) {
+            let (low, high) = block.split_at_mut(width);
+            for (low, high) in low.iter_mut().zip(high) {
+                exchange(low, high, width, mask);
+            }
+        }
+    }
+}
+
+/// Swaps the bits of `high` under `mask` with those of `low` lying `width` above them.
+const fn exchange_bits(low: &mut u64, high: &mut u64, width: usize, mask: u64) {
+    let changed = ((*low >> width) ^ *high) & mask;
+    *high ^= changed;
+    *low ^= changed << width;
 }
 
 pub(crate) struct VisibilityMasks {
@@ -160,55 +210,30 @@ pub(crate) struct VisibilityMasks {
 
 impl VisibilityMasks {
     pub(crate) fn from_facts(facts: &PaletteFacts<'_>) -> Self {
-        match &facts.source {
-            PaletteSource::Air => Self {
-                geometry: AxisColumns::empty(),
-                occluders: AxisColumns::empty(),
-            },
-            PaletteSource::Uniform(contributors) => {
-                let entry = contributors.geometry_entry();
-                Self {
-                    geometry: if entry.emits_cube_geometry() {
-                        AxisColumns::full()
-                    } else {
-                        AxisColumns::empty()
-                    },
-                    occluders: if entry.flags.contains(BlockFlags::OCCLUDES_FULL_FACE) {
-                        AxisColumns::full()
-                    } else {
-                        AxisColumns::empty()
-                    },
-                }
-            }
-            PaletteSource::Mixed(_) => {
-                let mut masks = Self {
-                    geometry: AxisColumns::empty(),
-                    occluders: AxisColumns::empty(),
-                };
-                facts.for_each_voxel_class(
-                    |entry| {
-                        (
-                            entry.emits_cube_geometry(),
-                            entry.flags.contains(BlockFlags::OCCLUDES_FULL_FACE),
-                        )
-                    },
-                    |x, y, z, (geometry, occluder)| {
-                        if geometry {
-                            masks.geometry.set(x, y, z);
-                        }
-                        if occluder {
-                            masks.occluders.set(x, y, z);
-                        }
-                    },
-                );
-                masks
-            }
+        let classify = |entry: &ResolvedPaletteEntry| {
+            [
+                entry.emits_cube_geometry(),
+                entry.flags.contains(BlockFlags::OCCLUDES_FULL_FACE),
+            ]
+        };
+        let shared = match &facts.source {
+            PaletteSource::Air => Some([false; 2]),
+            PaletteSource::Uniform(contributors) => Some(classify(&contributors.geometry_entry())),
+            PaletteSource::Mixed(_) => facts.shared_class(classify),
+        };
+        let [geometry, occluders] = shared.map_or_else(
+            || facts.y_columns(classify).map(AxisColumns::from_y),
+            |class| class.map(AxisColumns::uniform),
+        );
+        Self {
+            geometry,
+            occluders,
         }
     }
 
-    /// Whether the voxel fully occludes its faces; cave connectivity walks the voxels that don't.
-    pub(crate) const fn occludes(&self, x: usize, y: usize, z: usize) -> bool {
-        self.occluders.contains(x, y, z)
+    /// Voxels that fully occlude their faces, as a column of `y` bits per `[x][z]`.
+    pub(crate) const fn vertical_occluders(&self) -> &[[u64; SIDE]; SIDE] {
+        &self.occluders.y
     }
 }
 
@@ -232,11 +257,14 @@ pub(crate) fn exposed_columns<'a>(
                 )
             })
         });
-    let boundary_bit = if face.is_negative() {
-        1_u64
-    } else {
-        1_u64 << (SIDE - 1)
-    };
+    let boundary = if face.is_negative() { 0 } else { SIDE - 1 };
+    let boundary_occluders = neighbour.map_or([0; SIDE], |facts| {
+        facts.occluding_rows(
+            std::array::from_fn(|v| masks.geometry.row(face, boundary, v)),
+            |u, v| neighbour_boundary_coordinate(face, u, v),
+        )
+    });
+    let leaf_slices = leaves.cullable_slices(face);
     let mut exposed = [[0_u64; SIDE]; SIDE];
 
     for (v, exposed_row) in exposed.iter_mut().enumerate() {
@@ -248,22 +276,11 @@ pub(crate) fn exposed_columns<'a>(
             } else {
                 occluder_column >> 1
             };
-            let mut faces = geometry_column & !neighbour_occluders & FULL_COLUMN;
-
-            if faces & boundary_bit != 0 {
-                let neighbour = neighbour
-                    .as_ref()
-                    .map_or(ResolvedPaletteEntry::AIR, |facts| {
-                        let [x, y, z] = neighbour_boundary_coordinate(face, u, v);
-                        facts.at(x, y, z)
-                    });
-                if culls_face(neighbour.flags) {
-                    faces &= !boundary_bit;
-                }
-            }
+            let hidden_boundary = u64::from((boundary_occluders[v] >> u) & 1) << boundary;
+            let mut faces = geometry_column & !neighbour_occluders & !hidden_boundary & FULL_COLUMN;
             // Native leaf adjacency is directional, not the full-solid mask.
             // Do not emit both coincident planes when cutout material is two-sided.
-            let mut candidates = faces;
+            let mut candidates = faces & leaf_slices;
             while candidates != 0 {
                 let slice = candidates.trailing_zeros() as usize;
                 candidates &= candidates - 1;
@@ -277,6 +294,15 @@ pub(crate) fn exposed_columns<'a>(
     exposed
 }
 
+/// Column bit of the slice whose neighbour toward `face` lies in the adjacent sub-chunk.
+pub(crate) const fn boundary_bit(face: Face) -> u64 {
+    if face.is_negative() {
+        1
+    } else {
+        1 << (SIDE - 1)
+    }
+}
+
 pub(crate) const fn face_offset(face: Face) -> [i8; 3] {
     match face {
         Face::NegativeX => [-1, 0, 0],
@@ -286,10 +312,6 @@ pub(crate) const fn face_offset(face: Face) -> [i8; 3] {
         Face::NegativeZ => [0, 0, -1],
         Face::PositiveZ => [0, 0, 1],
     }
-}
-
-const fn culls_face(neighbour: BlockFlags) -> bool {
-    neighbour.contains(BlockFlags::OCCLUDES_FULL_FACE)
 }
 
 const fn neighbour_boundary_coordinate(face: Face, u: usize, v: usize) -> [usize; 3] {
@@ -408,3 +430,42 @@ pub(crate) const fn block_coordinate(face: Face, slice: usize, u: usize, v: usiz
         Face::NegativeZ | Face::PositiveZ => [u, v, slice],
     }
 }
+
+#[cfg(test)]
+mod scratch_tests {
+    use super::*;
+
+    #[test]
+    fn cube_scratch_retains_warm_buffers_and_discards_oversized_streams() {
+        let limit = Face::ALL.len() * SIDE * SIDE * crate::scratch::RETAIN_MULTIPLIER;
+        let mut streams = CubeQuadStreams::default();
+        let quad = PackedQuad::new([1, 2, 3], Face::PositiveY, 1, 1, 0);
+        let light = PackedQuadLighting::default();
+        for _ in 0..SIDE * SIDE {
+            streams.push(quad, light, true);
+            streams.push(quad, light, false);
+        }
+        let output = streams.finish();
+        let retained = streams.retained_bytes();
+        streams.reset();
+        assert_eq!(streams.retained_bytes(), retained);
+        assert_eq!(streams.solid_counts, [0; 6]);
+        assert!(streams.finish().0.is_empty());
+        for _ in 0..SIDE * SIDE {
+            streams.push(quad, light, true);
+            streams.push(quad, light, false);
+        }
+        assert_eq!(streams.retained_bytes(), retained);
+        assert_eq!(streams.finish(), output);
+        for _ in 0..=limit {
+            streams.push(quad, light, true);
+            streams.push(quad, light, false);
+        }
+        streams.reset();
+        assert_eq!(streams.retained_bytes(), 0);
+        assert_eq!(output.0.len(), SIDE * SIDE * 2);
+    }
+}
+
+#[cfg(test)]
+mod tests;

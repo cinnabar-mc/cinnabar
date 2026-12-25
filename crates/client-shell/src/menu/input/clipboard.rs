@@ -8,14 +8,14 @@ use ui::ChatClipboard;
 #[derive(Resource)]
 pub struct MenuClipboard(
     Box<dyn FnMut(usize) -> Option<String> + Send + Sync + 'static>,
-    Box<dyn FnMut(String) + Send + Sync + 'static>,
+    Box<dyn FnMut(String) -> bool + Send + Sync + 'static>,
 );
 
 impl MenuClipboard {
-    /// Uses the supplied bounded reader and writer for menu clipboard access.
+    /// Uses the supplied bounded reader, and a writer that returns whether the text was copied.
     pub fn with_access(
         reader: impl FnMut(usize) -> Option<String> + Send + Sync + 'static,
-        writer: impl FnMut(String) + Send + Sync + 'static,
+        writer: impl FnMut(String) -> bool + Send + Sync + 'static,
     ) -> Self {
         Self(Box::new(reader), Box::new(writer))
     }
@@ -25,9 +25,10 @@ impl MenuClipboard {
         (self.0)(maximum_bytes)
     }
 
-    /// Sends the full text to the configured clipboard writer.
-    pub fn write_text(&mut self, text: String) {
-        (self.1)(text);
+    /// Copies the full text and returns whether the clipboard accepted it.
+    #[must_use]
+    pub fn write_text(&mut self, text: String) -> bool {
+        (self.1)(text)
     }
 }
 
@@ -44,9 +45,7 @@ impl Default for MenuClipboard {
                     .flatten()
                     .map(|text| text.to_string())
             },
-            move |text| {
-                let _ = writer.write_text(text);
-            },
+            move |text| writer.write_text(text).is_ok(),
         )
     }
 }

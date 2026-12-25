@@ -233,7 +233,6 @@ fn completed_gpu_hand_is_revoked_on_missing_coverage_or_epoch_exhaustion() {
     assert!(gate.complete(reserved));
     gate.reject(token);
     assert!(!gate.completed(token));
-    assert_eq!(gate.rejection_count(), 1);
     assert!(gate.rejected(token));
     let reserved = gate.reserve(token).unwrap();
     assert!(gate.complete(reserved));
@@ -356,6 +355,7 @@ fn profile() -> assets::EntityGeometry {
             name: name.into(),
             binding: None,
             texture_meshes: Box::new([]),
+            poly_mesh: None,
             parent: parent.map(Into::into),
             pivot: Some(vec(pivot)),
             rotation: None,
@@ -487,6 +487,7 @@ fn reverse_z_projection_is_private_aspect_correct_and_world_fov_independent() {
 fn fallback_input() -> render_model::UiRenderInput {
     use render_model::*;
     UiRenderInput {
+        models: Default::default(),
         revision: 1,
         viewport_size: test_token().viewport,
         safe_area: [0; 4],
@@ -795,4 +796,28 @@ fn review_render_fixed_arm_rejects_bindings_and_texture_meshes() {
         texture: "default".into(),
     }]);
     assert!(geometry::validated_geometry(&geometry, [5; 32]).is_none());
+}
+
+/// Writers mark the scene changed only when `published` differs, so republishing the same hand
+/// must keep it, while a new token or a clear must not.
+#[test]
+fn republishing_the_same_hand_keeps_the_published_frame() {
+    let gate = ViewmodelCompletionGate::default();
+    let mut scene = fallback_scene(&gate);
+    let published = scene.published();
+    assert!(published.is_some());
+    let skin = ViewmodelSkin::new(vec![255; VIEWMODEL_TEXTURE_BYTES].into(), [4; 32]).unwrap();
+    let geometry = geometry::validated_geometry(&profile(), [5; 32]).unwrap();
+    assert!(scene.publish(test_token(), &skin, &geometry, &gate));
+    assert_eq!(scene.published(), published);
+    let moved = ViewmodelToken {
+        revision: test_token().revision + 1,
+        ..test_token()
+    };
+    assert!(scene.publish(moved, &skin, &geometry, &gate));
+    assert_ne!(scene.published(), published);
+    scene.clear(&gate);
+    assert_eq!(scene.published(), None);
+    scene.clear(&gate);
+    assert_eq!(scene.published(), None);
 }

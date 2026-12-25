@@ -1,10 +1,66 @@
 //! Ordinary recipe matching keeps input item data separate from ingredient identity.
 
 use super::*;
+use protocol::test_support::items::named_empty_item_registry;
 use protocol::test_support::recipes::{
     CraftingDataFixture, IngredientFixture, OutputFixture, RecipeFixture,
 };
 use sha2::{Digest, Sha256};
+
+#[test]
+fn personal_craft_takes_planks_with_named_empty_registry_data() {
+    let mut ledger = ledger(PERSONAL_INVENTORY_WINDOW_TYPE);
+    let entries =
+        [("minecraft:oak_log", LOG), ("minecraft:oak_planks", PLANKS)].map(|(identifier, id)| {
+            named_empty_item_registry(identifier, i16::try_from(id).unwrap(), false).entries[0]
+                .clone()
+        });
+    ledger.apply_registry(&ItemRegistryEvent {
+        entries: Arc::from(entries),
+    });
+    ledger.apply(&craft_slot(28, stack(LOG, 101, 3)));
+
+    let (catalog, expected) = ordinary_recipe(false, false);
+    let recipe = unique(&ledger, &catalog);
+    assert_eq!(recipe.network_id(), expected.network_id());
+    let request = ledger.begin_craft(&recipe, 1).unwrap();
+    assert!(matches!(
+        ledger.newest_request().unwrap().actions.as_slice(),
+        [
+            ..,
+            StackRequestAction::Consume { amount: 1, source },
+            StackRequestAction::Take { amount: 4, source: output, destination },
+        ] if source.container == StackRequestContainer::CraftingInput
+            && source.slot == 28
+            && source.stack_network_id == 101
+            && output.container == StackRequestContainer::CreatedOutput
+            && output.stack_network_id == request
+            && destination.container == StackRequestContainer::Cursor
+    ));
+    assert!(ledger.pending_batch().unwrap().is_some());
+    assert!(ledger.mark_transport_enqueued(10));
+    respond(
+        &mut ledger,
+        request,
+        &[
+            (CONTAINER_NAME_CRAFT_INPUT, 28, 2, 101),
+            (CONTAINER_NAME_CURSOR, 0, 4, 555),
+        ],
+    );
+    let output = ledger.cursor_stack().unwrap();
+    assert_eq!(
+        (output.network_id, output.count, output.stack_network_id),
+        (PLANKS, 4, 555)
+    );
+    assert_eq!(
+        ledger
+            .target_stack(InventoryTarget::Craft(28))
+            .unwrap()
+            .count,
+        2
+    );
+    assert!(!ledger.resync_required());
+}
 
 /// Gives one original ingredient a valid custom name without changing its item identity.
 fn named_input() -> NetworkItemStack {
@@ -84,6 +140,60 @@ fn item_data_ordinary_manual_recipes_consume_named_inputs_without_copying_the_na
     }
 }
 
+/// Admits a one-log recipe whose planks result carries a custom name, with that item data.
+fn named_result_recipe() -> (RecipeCatalog, protocol::RecipeHandle, Arc<[u8]>) {
+    let named = protocol::edit_item_extra(
+        &[],
+        &protocol::ItemNbtEdit {
+            custom_name: Some(Some("Sapphire planks".to_owned())),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut output = OutputFixture::new(PLANKS, 4);
+    output.user_data = named.to_vec();
+    let ingredient = IngredientFixture::named("minecraft:oak_log", 0);
+    let mut recipe =
+        RecipeFixture::shaped("test:named_result", 1, 1, vec![ingredient], vec![output]);
+    recipe.net_id = 56;
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    assert!(catalog.apply(1, 1, &CraftingDataFixture::clearing(vec![recipe]).update()));
+    let recipe = catalog.recipe(56).expect("a named result keeps its recipe");
+    (catalog, recipe, named)
+}
+
+/// A server recipe's named result is crafted, and declared to the server, with its item data.
+#[test]
+fn item_data_named_recipe_results_keep_their_name() {
+    let (catalog, recipe, named) = named_result_recipe();
+    let mut ledger = named_ledger();
+    ledger.apply(&craft_slot(28, stack(LOG, 101, 2)));
+    assert_eq!(unique(&ledger, &catalog).network_id(), 56);
+    ledger.begin_craft(&recipe, 1).unwrap();
+    let crafted = ledger.cursor_stack().unwrap();
+    assert_eq!(
+        protocol::item_custom_name(&crafted.extra_data).as_deref(),
+        Some("Sapphire planks")
+    );
+    assert!(ledger.newest_request().unwrap().actions.iter().any(|action| matches!(action,
+        StackRequestAction::CraftResultsDeprecated { results, .. } if results[0].user_data == named)));
+}
+
+/// Placing a named recipe the player cannot supply previews its result with the name.
+#[test]
+fn item_data_named_recipe_ghost_results_keep_their_name() {
+    let (_, recipe, named) = named_result_recipe();
+    let mut ledger = named_ledger();
+    ledger.begin_recipe_placement(&recipe).unwrap();
+    let ghost = ledger
+        .crafting_ghost_output()
+        .expect("a missing ingredient leaves a ghost result");
+    assert_eq!((ghost.network_id, ghost.count), (PLANKS, 4));
+    assert_eq!(ghost.extra_data, named);
+    assert_eq!(ghost.nbt_digest, <[u8; 32]>::from(Sha256::digest(&named)));
+}
+
 #[test]
 fn item_data_recipe_book_consumes_named_inputs_with_their_current_stack_identity() {
     for tagged in [false, true] {
@@ -99,11 +209,11 @@ fn item_data_recipe_book_consumes_named_inputs_with_their_current_stack_identity
         }));
         let (_, recipe) = ordinary_recipe(false, tagged);
         assert!(ledger.can_auto_craft(&recipe));
-        let request = ledger.begin_auto_craft(&recipe).unwrap();
+        let request = ledger.begin_auto_craft(&recipe, false).unwrap();
         let remaining = ledger.displayed_stack(9).unwrap();
         assert_eq!((remaining.count, remaining.stack_network_id), (1, request));
         assert_eq!(remaining.extra_data, input.extra_data);
-        assert_eq!(ledger.cursor_stack().unwrap().count, 4);
+        assert_eq!(placed_outputs(&ledger)[0].1.count, 4);
         assert!(ledger.newest_request().unwrap().actions.iter().any(|action| matches!(action,
             StackRequestAction::Consume { amount: 1, source } if source.slot == 9 && source.stack_network_id == 101)));
     }
@@ -127,7 +237,7 @@ fn item_data_corrupted_retained_bytes_cannot_supply_an_ordinary_recipe() {
         storage_item: None,
     }));
     assert!(!ledger.can_auto_craft(&recipe));
-    assert!(ledger.begin_auto_craft(&recipe).is_err());
+    assert!(ledger.begin_auto_craft(&recipe, false).is_err());
     assert_eq!(ledger.pending_request_count(), 0);
 }
 
@@ -166,7 +276,7 @@ fn item_data_recipe_book_skips_locked_ingredients_and_uses_later_unlocked_stacks
             let (_, recipe) = ordinary_recipe(false, tagged);
             assert!(ledger.can_auto_craft(&recipe));
             ledger
-                .begin_auto_craft(&recipe)
+                .begin_auto_craft(&recipe, false)
                 .expect("the later unlocked stack supplies this craft");
             assert_eq!(ledger.displayed_stack(9), Some(&locked));
             assert_eq!(ledger.displayed_stack(10).unwrap().count, 1);
@@ -183,7 +293,7 @@ fn item_data_recipe_book_skips_locked_ingredients_and_uses_later_unlocked_stacks
                 storage_item: None,
             }));
             assert!(!only_locked.can_auto_craft(&recipe));
-            assert!(only_locked.begin_auto_craft(&recipe).is_err());
+            assert!(only_locked.begin_auto_craft(&recipe, false).is_err());
             assert_eq!(only_locked.pending_request_count(), 0);
         }
     }

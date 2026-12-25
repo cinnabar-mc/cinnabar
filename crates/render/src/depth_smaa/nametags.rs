@@ -23,7 +23,7 @@ type NametagsAfterSmaaQuery = (
     &'static Msaa,
     &'static crate::scene_target::SceneTarget,
     Option<&'static MainPassResolutionOverride>,
-    Option<&'static render_scene::EnhancedRendering>,
+    Option<&'static render_scene::shaderpack::ShaderPackRendering>,
 );
 
 /// Draws world names after spatial filtering unless motion blur owns their final pass.
@@ -33,9 +33,9 @@ pub(crate) fn nametags_after_smaa(
     mut context: RenderContext,
 ) -> bevy::ecs::error::Result {
     let view_entity = query.entity();
-    let (_, camera, view, target, depth, msaa, scene, resolution, enhanced) = query.into_inner();
+    let (_, camera, view, target, depth, msaa, scene, resolution, pack) = query.into_inner();
     let context = &mut context;
-    if crate::motion_blur::applies(world, view_entity) {
+    if crate::motion_blur::applies(world, view_entity) || pack.is_some() {
         return Ok(());
     }
     let Some(draw) = crate::nametag_render::draw_function(world) else {
@@ -47,8 +47,7 @@ pub(crate) fn nametags_after_smaa(
     let Some(phase) = phases.get(&view.retained_view_entity) else {
         return Ok(());
     };
-    let gamma =
-        crate::chunk::transparent::gamma_pass::admitted(camera.hdr, *msaa, enhanced.is_some());
+    let gamma = crate::chunk::transparent::gamma_pass::admitted(camera.hdr, *msaa);
     let mut ranges =
         crate::chunk::transparent::gamma_pass::contiguous_ranges(phase.items.values(), |item| {
             crate::nametag_render::deferred_by_world_filter(true, Some(draw), item.draw_function())

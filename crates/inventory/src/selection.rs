@@ -20,81 +20,7 @@ pub struct SelectedStackSnapshot<'a> {
     pub state: PlayerInventorySlot<'a>,
 }
 
-/// Cancellation identity for local input preceding a forced server selection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SelectionAuthority {
-    session: u64,
-    generation: u64,
-}
-
-/// One cell's authoritative lifetime, independent of its current local prediction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SelectionStamp {
-    authority: SelectionAuthority,
-    slot: u8,
-    revision: Option<u64>,
-}
-
-/// A selection packet and the inventory evidence that permits that exact packet to retry.
-pub struct PreparedHotbarSelection {
-    stamp: SelectionStamp,
-    packet: protocol::Packet,
-}
-
-impl PreparedHotbarSelection {
-    /// Borrows the exact descriptor prepared before transport refusal.
-    pub fn packet(&self) -> &protocol::Packet {
-        &self.packet
-    }
-    /// Returns the selected cell announced by this proposal.
-    pub const fn slot(&self) -> u8 {
-        self.stamp.slot
-    }
-}
-
 impl InventorySession {
-    /// Identifies input invalidated by an authoritative forced selection, including same-slot writes.
-    pub const fn selection_authority(&self) -> SelectionAuthority {
-        SelectionAuthority {
-            session: self.session_id,
-            generation: self.selection_generation,
-        }
-    }
-
-    /// Observes one cell's revision under the current selection authority.
-    pub fn selection_stamp(&self, slot: u8) -> SelectionStamp {
-        SelectionStamp {
-            authority: self.selection_authority(),
-            slot,
-            revision: self.inventory_ledger.authoritative_slot_revision(slot),
-        }
-    }
-
-    /// Rejects a retained cell after an authoritative write or session replacement.
-    pub fn selection_stamp_current(&self, stamp: SelectionStamp) -> bool {
-        self.selection_stamp(stamp.slot) == stamp
-    }
-
-    /// Prepares one slot's equipment packet together with its cancellation evidence.
-    pub fn prepare_hotbar_selection(
-        &self,
-        slot: u8,
-    ) -> Result<Option<PreparedHotbarSelection>, protocol::InventoryPacketError> {
-        Ok(self
-            .hotbar_packet(slot)?
-            .map(|packet| PreparedHotbarSelection {
-                stamp: self.selection_stamp(slot),
-                packet,
-            }))
-    }
-
-    /// Checks both authoritative lifetime and fallback equipment before retrying an exact packet.
-    pub fn hotbar_selection_current(&self, proposal: &PreparedHotbarSelection) -> bool {
-        self.selection_stamp_current(proposal.stamp)
-            && self.hotbar_packet(proposal.slot()).ok().flatten().as_ref()
-                == Some(proposal.packet())
-    }
-
     /// Retained main-hand equipment while the ledger's selected slot is unknown.
     pub const fn local_selected_equipment(&self) -> Option<&SequencedLocalEquipment> {
         self.local_selected_equipment.as_ref()
@@ -103,6 +29,15 @@ impl InventorySession {
     pub fn set_local_selected_slot(&mut self, slot: u8) {
         self.local_selected_slot = Some(slot);
     }
+
+    /// Applies a server-selected hotbar slot and retires any local prediction.
+    pub(crate) fn apply_server_selected_slot(&mut self, slot: u8) {
+        debug_assert!(slot < protocol::HOTBAR_SLOT_COUNT);
+        self.server_selected_slot = Some(slot);
+        self.local_selected_slot = None;
+        self.pending_hotbar_selection = None;
+    }
+
     /// The StartGame runtime identity used by inventory commands.
     pub fn local_runtime_id(&self) -> Option<u64> {
         self.equipment_router.local_runtime_id()
@@ -124,10 +59,13 @@ impl InventorySession {
     ) -> Result<EquipmentRouteResult, InventoryRouterError> {
         Arc::make_mut(&mut self.equipment_router).route(session, sequence, event)
     }
-    /// Retain a main-hand echo without allowing offhand traffic to change selection.
+    /// Retain a main-hand server selection without allowing offhand traffic to change selection.
     pub fn retain_local_selected_equipment(&mut self, fifo_sequence: u64, event: EquipmentEvent) {
         if event.handedness == Some(protocol::ActorHandedness::Left) {
             return;
+        }
+        if event.selected_slot < protocol::HOTBAR_SLOT_COUNT {
+            self.apply_server_selected_slot(event.selected_slot);
         }
         self.local_selected_equipment = Some(SequencedLocalEquipment {
             session_id: self.session_id,
@@ -278,12 +216,10 @@ impl InventorySession {
         self.pending_hotbar_selection = None;
         true
     }
-    /// Resolve selection using local prediction, server correction, equipment, then startup mode.
+    /// Resolve selection using local prediction, server authority, equipment, then startup mode.
     pub fn selected_hotbar_slot(&self, game_mode: Option<protocol::PlayerGameMode>) -> Option<u8> {
-        // Local selection is client-authoritative in Bedrock: once the player picks a slot
-        // (number key / scroll / controller) that prediction wins over the server-echoed
-        // equipment slot. A server PlayerHotbar with select_slot clears the local
-        // prediction when it drains, so it takes effect at its FIFO position.
+        // Local input is shown immediately. `apply_server_selected_slot` retires that
+        // prediction when a server PlayerHotbar or main-hand MobEquipment update arrives.
         self.local_selected_slot
             .or(self.server_selected_slot)
             .or_else(|| {
@@ -447,77 +383,5 @@ mod ordered_tests {
             Some(0)
         );
         assert_eq!(session.pending_hotbar_selection(), None);
-    }
-}
-
-#[cfg(test)]
-mod selection_lifetime_tests {
-    use super::*;
-    use protocol::{
-        ContainerIdentity, InventoryEvent, InventorySlotEvent, SelectedSlotEvent, SlotIdentity,
-    };
-
-    /// Supplies one known target cell and the runtime id needed by selection encoding.
-    fn fixture() -> InventorySession {
-        let mut session = InventorySession::new(7);
-        session.publish_local_runtime_id(7, 42).unwrap();
-        session.set_local_selected_slot(0);
-        session
-            .ledger_mut()
-            .apply(&InventoryEvent::Slot(InventorySlotEvent {
-                identity: SlotIdentity {
-                    container: ContainerIdentity::window(0),
-                    slot: 1,
-                },
-                stack: protocol::NetworkItemStack::empty(),
-                storage_item: None,
-            }));
-        session
-    }
-
-    #[test]
-    fn prepared_selection_is_cancelled_even_by_a_same_slot_forced_write() {
-        let mut session = fixture();
-        let proposal = session.prepare_hotbar_selection(1).unwrap().unwrap();
-        assert!(session.hotbar_selection_current(&proposal));
-        session
-            .enqueue_inventory_event(
-                7,
-                1,
-                InventoryEvent::SelectedSlot(SelectedSlotEvent {
-                    container: ContainerIdentity::window(0),
-                    slot: 0,
-                    select_slot: true,
-                }),
-            )
-            .unwrap();
-        session.drain_pending_inventory();
-        assert!(!session.hotbar_selection_current(&proposal));
-        assert_eq!(
-            session.selected_hotbar_slot(Some(PlayerGameMode::Survival)),
-            Some(0)
-        );
-    }
-
-    #[test]
-    fn prepared_selection_is_cancelled_by_an_authoritative_target_cell_revision() {
-        let mut session = fixture();
-        let proposal = session.prepare_hotbar_selection(1).unwrap().unwrap();
-        session
-            .enqueue_inventory_event(
-                7,
-                1,
-                InventoryEvent::Slot(InventorySlotEvent {
-                    identity: SlotIdentity {
-                        container: ContainerIdentity::window(0),
-                        slot: 1,
-                    },
-                    stack: protocol::NetworkItemStack::empty(),
-                    storage_item: None,
-                }),
-            )
-            .unwrap();
-        session.drain_pending_inventory();
-        assert!(!session.hotbar_selection_current(&proposal));
     }
 }

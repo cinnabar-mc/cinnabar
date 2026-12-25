@@ -51,6 +51,19 @@ pub(super) struct ModScreens {
 }
 
 impl ModScreens {
+    /// Creates fresh screen views using the package's art and current container layout.
+    fn new(art: TemplateArt, layout: Option<ScreenLayout>) -> Self {
+        Self {
+            art,
+            overlay: TemplateScreen::default(),
+            view: TemplateScreen::default(),
+            focus_applied: 0,
+            pending_edits: ModalEdits::default(),
+            icon_keys: BTreeSet::new(),
+            layout,
+        }
+    }
+
     /// Forgets the last build's drawing: a build that draws no container screen leaves the mod
     /// with no layout and nothing drawn.
     fn begin_frame(&mut self) {
@@ -86,19 +99,25 @@ impl ModScreens {
 }
 
 impl ModUi {
+    /// Rebuilds package screen views from committed data after their guest is replaced.
+    pub fn reset_mod_screens(&mut self) {
+        if let Some(screens) = self.mod_screens.take() {
+            self.mod_screens = Some(ModScreens::new(screens.art, screens.layout));
+        }
+    }
+
     /// Follows the player mod's committed screens; `None` (no mod, or a quarantined one)
     /// removes them and drops their catalog and textures. `page` is the first dynamic page
-    /// reserved to their atlas.
-    pub fn set_mod_screens(&mut self, input: Option<ModScreensInput<'_>>, page: u16) {
+    /// reserved to their atlas. Whether they changed.
+    pub fn set_mod_screens(&mut self, input: Option<ModScreensInput<'_>>, page: u16) -> bool {
         let slot = &mut self.mod_screens;
         let Some(input) = input else {
-            *slot = None;
-            return;
+            return slot.take().is_some();
         };
-        if slot
+        let mut changed = slot
             .as_ref()
-            .is_none_or(|current| !current.art.is(input.id, input.files))
-        {
+            .is_none_or(|current| !current.art.is(input.id, input.files));
+        if changed {
             // Keep the last built container layout; this replacement has no drawn view yet.
             let layout = slot
                 .as_ref()
@@ -107,28 +126,30 @@ impl ModUi {
                     layout.view = None;
                     layout
                 });
-            *slot = Some(ModScreens {
-                art: TemplateArt::new(input.id, input.files, page, ui_engine::pages::MOD_UI_PAGES),
-                overlay: TemplateScreen::default(),
-                view: TemplateScreen::default(),
-                focus_applied: 0,
-                pending_edits: ModalEdits::default(),
-                icon_keys: BTreeSet::new(),
+            *slot = Some(ModScreens::new(
+                TemplateArt::new(input.id, input.files, page, ui_engine::pages::MOD_UI_PAGES),
                 layout,
-            });
+            ));
         }
         let screens = slot.as_mut().expect("mod screens installed");
-        screens.overlay.follow(input.overlay, input.data);
-        screens.view.follow(input.view, input.data);
+        for (screen, template) in [
+            (&mut screens.overlay, input.overlay),
+            (&mut screens.view, input.view),
+        ] {
+            changed |= screen.template.as_ref() != template;
+            changed |= screen.follow(template, input.data);
+        }
         screens.icon_keys = icon_keys(input.data);
         if let Some((revision, control)) = input.focus
             && *revision > screens.focus_applied
         {
+            changed = true;
             screens.focus_applied = *revision;
             // The box may be on either screen; each selects only its own box by that name.
             screens.view.focus(control);
             screens.overlay.focus(control);
         }
+        changed
     }
 
     /// The container screen the last build drew, as the mod's `screen.layout` reports it.
@@ -158,9 +179,15 @@ impl ModUi {
 
     /// Whether one of the mod's edit boxes is selected and takes typing.
     pub fn mod_text_focused(&self) -> bool {
-        self.mod_screens
-            .as_ref()
-            .is_some_and(|screens| screens.view.text_focused() || screens.overlay.text_focused())
+        self.mod_text_activation().is_some()
+    }
+
+    /// The edit box taking text in the mod's drawn view or overlay: whether it is the
+    /// overlay's, and its activation, which each screen counts separately.
+    pub fn mod_text_activation(&self) -> Option<(bool, u64)> {
+        let screens = self.mod_screens.as_ref()?;
+        let view = screens.view.text_activation().map(|count| (false, count));
+        view.or_else(|| Some((true, screens.overlay.text_activation()?)))
     }
 
     /// Whether window-logical `point` is the mod's: anywhere while the view is shown, else on an
@@ -295,6 +322,11 @@ impl ModUi {
     /// Every `#item_id_aux` key the mod's bound data names; `None` without mod screens.
     pub fn mod_screen_icon_keys(&self) -> Option<&BTreeSet<i64>> {
         Some(&self.mod_screens.as_ref()?.icon_keys)
+    }
+
+    /// Whether mod screens are set, which their paint draws.
+    pub fn has_mod_screens(&self) -> bool {
+        self.mod_screens.is_some()
     }
 
     /// Draws the mod's view and overlay over the `container` screen this build drew, from node

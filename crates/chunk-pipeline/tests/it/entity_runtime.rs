@@ -116,6 +116,7 @@ fn compiled_entity_assets(fallback: EntityRigFallback) -> CompiledEntityAssets {
                     name: "root".into(),
                     binding: None,
                     texture_meshes: Box::new([]),
+                    poly_mesh: None,
                     parent: None,
                     pivot: Some([scalar(1.0), scalar(0.0), scalar(0.0)]),
                     rotation: None,
@@ -144,6 +145,7 @@ fn compiled_entity_assets(fallback: EntityRigFallback) -> CompiledEntityAssets {
                     name: "wing".into(),
                     binding: None,
                     texture_meshes: Box::new([]),
+                    poly_mesh: None,
                     parent: Some("root".into()),
                     pivot: Some([scalar(0.0), scalar(2.0), scalar(0.0)]),
                     rotation: None,
@@ -271,6 +273,8 @@ fn compiled_entity_assets(fallback: EntityRigFallback) -> CompiledEntityAssets {
             scale: assets::EntityGeometryScalar::new(1.0).unwrap(),
             scale_expressions: None,
             held_item_scale: None,
+            hide_held_items: None,
+            offscreen: Default::default(),
         }]
         .into_boxed_slice(),
         rig_geometries: vec![EntityRigGeometryBinding {
@@ -283,6 +287,7 @@ fn compiled_entity_assets(fallback: EntityRigFallback) -> CompiledEntityAssets {
         }]
         .into_boxed_slice(),
         rig_animations: Box::new([]),
+        clip_schedules: Box::new([]),
         rig_controllers: vec![EntityRigControllerBinding {
             name: 0,
             controller: 0,
@@ -442,6 +447,7 @@ fn teleport_incompatible_metadata_and_replacement_reset_both_palettes() {
                 head_yaw: None,
                 on_ground: Some(true),
                 teleported: true,
+                force_local_move: false,
                 player_mode: None,
                 source_tick: Some(2),
                 interpolation: Default::default(),
@@ -519,7 +525,8 @@ fn rigs_outside_the_animation_view_hold_their_pose_and_resume_unblended() {
     let held = stream.authority().actor_rig(42).unwrap().current.to_vec();
     stream.set_actor_animation_view(Some(ActorAnimationView {
         planes: [[1.0, 0.0, 0.0, -100.0]; 6],
-        camera: [0.0, 64.0, 0.0],
+        // Outside the actor's box, which the view admits whenever it contains the camera.
+        camera: [0.0, 80.0, 0.0],
         player_distance: 192.0,
         entity_radius: 72.0,
     }));
@@ -706,6 +713,7 @@ fn movement_updates_velocity_queries_and_teleport_restarts_clip_time() {
                 head_yaw: None,
                 on_ground: Some(true),
                 teleported: false,
+                force_local_move: false,
                 player_mode: None,
                 source_tick: Some(2),
                 interpolation: Default::default(),
@@ -732,6 +740,7 @@ fn movement_updates_velocity_queries_and_teleport_restarts_clip_time() {
                 head_yaw: None,
                 on_ground: Some(true),
                 teleported: true,
+                force_local_move: false,
                 player_mode: None,
                 source_tick: Some(3),
                 interpolation: Default::default(),
@@ -815,6 +824,7 @@ fn turn(sequence: u64, yaw: f32) -> WorldEvent {
         head_yaw: Some(yaw),
         on_ground: Some(true),
         teleported: false,
+        force_local_move: false,
         player_mode: None,
         source_tick: Some(sequence),
         interpolation: Default::default(),
@@ -927,47 +937,6 @@ mod frame_advance;
 
 #[path = "entity_runtime/math_calls.rs"]
 mod math_calls;
-
-#[test]
-fn review_custom_action_uses_the_server_pack_rig_catalog() {
-    let mut compiled = compiled_entity_assets(EntityRigFallback::Skip);
-    compiled.rig_geometries[0].animation_count = 1;
-    compiled.rig_animations = vec![assets::EntityRigAnimationBinding {
-        name: 0,
-        clip: 0,
-        weight: None,
-        order: 0,
-    }]
-    .into_boxed_slice();
-    let pack = decode_entity_assets(&compiled);
-    let mut stream = stream(EntityRigFallback::Skip);
-    stream.set_pack_entities(Some((pack, vec![0])));
-    stream.submit(1, spawn(42, -7, [0.0; 3])).unwrap();
-    assert!(stream.authority().actor_rig(42).unwrap().rig.0 >= assets::PACK_RIG_ID_BASE);
-    stream
-        .submit(
-            2,
-            WorldEvent::ItemActor(protocol::ItemActorEvent::Action(
-                protocol::ActorActionEvent {
-                    actor_runtime_ids: Arc::from([42]),
-                    kind: protocol::ActorActionKind::Custom {
-                        animation: "animation.bee.move".into(),
-                        controller: "controller.animation.bee".into(),
-                        next_state: "".into(),
-                        stop_expression: "".into(),
-                        stop_expression_version: 0,
-                    },
-                    data: 0.0,
-                    swing_source: None,
-                },
-            )),
-        )
-        .unwrap();
-    assert_eq!(
-        stream.authority().actor_action(42).unwrap().fallback,
-        client_world::RemoteActionFallback::None
-    );
-}
 
 #[path = "entity_runtime/pose_defaults.rs"]
 mod pose_defaults;

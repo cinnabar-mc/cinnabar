@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use bevy::prelude::Resource;
 use chunk_pipeline::WorldStream;
 use client_world::CommittedCameraEvent;
+use session_scope::SessionScoped;
 
 /// Maximum retained server camera instructions.
 ///
@@ -11,7 +12,8 @@ use client_world::CommittedCameraEvent;
 pub const MAX_SERVER_CAMERA_INSTRUCTIONS: usize = 256;
 
 /// Bounded ordered camera events consumed independently by camera and aim-assist presentation.
-/// Session or dimension changes reset pending events while lifetime counters remain available.
+/// A session end or dimension change resets pending events while lifetime counters remain
+/// available.
 #[derive(Debug, Default, Resource)]
 pub struct ServerCameraInstructions {
     entries: VecDeque<CommittedCameraEvent>,
@@ -19,6 +21,19 @@ pub struct ServerCameraInstructions {
     dropped_oldest_total: u64,
     resets: u64,
     identity: Option<(u64, i32)>,
+}
+
+impl SessionScoped for ServerCameraInstructions {
+    fn next_session(&mut self) -> Self {
+        Self {
+            admitted_total: self.admitted_total,
+            dropped_oldest_total: self.dropped_oldest_total,
+            resets: self
+                .resets
+                .saturating_add(u64::from(self.identity.is_some())),
+            ..Self::default()
+        }
+    }
 }
 
 impl ServerCameraInstructions {
@@ -94,10 +109,19 @@ impl ServerCameraInstructions {
         self.dropped_oldest_total
     }
 
-    /// Cumulative session/dimension identity changes observed at drain time.
+    /// Cumulative session ends and session/dimension identity changes.
     #[must_use]
     pub const fn resets(&self) -> u64 {
         self.resets
+    }
+
+    /// The session owning the retained instructions, if any admission has bound one.
+    #[must_use]
+    pub const fn session_generation(&self) -> Option<u64> {
+        match self.identity {
+            Some((session, _)) => Some(session),
+            None => None,
+        }
     }
 
     /// Drops every retained instruction without touching lifetime counters.

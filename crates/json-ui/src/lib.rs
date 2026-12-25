@@ -15,6 +15,7 @@
 
 mod anim;
 mod bind;
+mod bound_tree;
 mod catalog;
 mod component;
 mod context;
@@ -33,10 +34,13 @@ mod localize;
 mod lru;
 mod merge;
 mod pack;
+pub mod position;
 mod predicate;
 mod resolve;
+pub mod rounded;
 mod scene;
 mod screens;
+pub mod scrollbar;
 mod sidecar;
 mod sprite;
 mod state;
@@ -52,37 +56,38 @@ mod widgets;
 static ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAllocator;
 
 pub use anim::{
-    AnimEvent, AnimGraph, AnimKind, AnimNode, Animated, Animator, ControlAnims, Easing, FlipWrite,
-    NodeAnim, Written,
+    AnimEvent, AnimGraph, AnimKind, AnimNode, Animated, AnimationRecord, Animator, ControlAnims,
+    Easing, FlipWrite, GeometryLayout, Motion, NodeAnim, Written,
 };
 pub use bind::{
     BindState, CUSTOM_CONTROL_INSTANCE_KEY, CollectionItem, ControlLibrary, DataSource,
     EmptyLibrary, FactoryItem, bind, bind_incremental, bind_reporting, bind_shared, bind_stateful,
-    rebind, scoped_key,
+    derives_from, rebind, scoped_key,
 };
-pub use catalog::{Catalog, ControlScope, LoadError, RawControl};
+pub use bound_tree::{BoundTree, LaidTree};
+pub use catalog::{Catalog, ControlScope, LoadError, ROOT_NAMESPACE, RawControl};
 pub use component::{
-    ButtonEvent, ButtonInput, CARET_BLINK_SECONDS, CARET_GLYPH, Components, Dispatch, Dispatcher,
-    EditMeta, PointerInput, ScreenEvent, SelectionWheelMeta, SliderMeta, SoundMeta, TextEdit,
-    TextType, ToggleManager, ToggleMeta, Widget,
+    ButtonEvent, ButtonInput, CARET_BLINK_SECONDS, CARET_GLYPH, Components, CyclerMeta, Dispatch,
+    Dispatcher, EditMeta, PointerInput, ScreenEvent, SelectionWheelMeta, SliderMeta, SoundMeta,
+    TextEdit, TextType, ToggleManager, ToggleMeta, TooltipMeta, TooltipPopup, Widget,
 };
 pub use context::Context;
 pub use emit::{
-    Draw, DrawNode, RectOut, SpriteFilter, SpriteQuad, StateGate, TextAlign, UvRect, color_value,
-    emit, emit_gated,
+    Draw, DrawNode, RectOut, SpriteFilter, SpriteQuad, SpriteRepeat, StateGate, TextAlign, UvRect,
+    color_value, emit, emit_gated,
 };
 pub use env::Env;
 pub use expr::{AxisContext, Length, Resolved, Term, Unit, length_from_value, parse_length};
 pub use form::{
-    ActionElement, ActionForm, ButtonImage, CachedLibrary, CatalogLibrary, CustomElement,
-    CustomForm, FormButton, FormModel, FormRender, ModalForm, ResolveCache, bind_form,
-    bind_form_over, form_context, form_data_source, form_factory_id, form_screen_cancel,
+    ActionElement, ActionForm, BoundedCatalogLibrary, ButtonImage, CachedLibrary, CatalogLibrary,
+    CustomElement, CustomForm, FormButton, FormModel, FormRender, FormTemplates, ModalForm,
+    ResolveCache, bind_form, bind_form_over, form_context, form_data_source, form_factory_id,
     form_template, render_bound, render_bound_cached, render_bound_gated, render_form,
     render_form_with,
 };
 pub use hud::{
-    BossBar, HudBindings, HudChanges, HudModel, HudSlot, HudTitle, Sidebar, Timed, hud_clocks,
-    hud_context, hud_data_source,
+    BossBar, ChatText, HudBindings, HudChanges, HudModel, HudSlot, HudTitle, Sidebar, Timed,
+    hud_clocks, hud_context, hud_data_source,
 };
 pub use input::{
     ControlSound, HitKind, HitRegion, InputComponent, InputMode, InputModeCondition, Mapping,
@@ -96,7 +101,8 @@ pub use input::{
 };
 pub use label::{LabelShape, TextOptions};
 pub use layout::{
-    LaidOut, LayoutEnv, MeasureCache, Rect, TextMeasure, TextureSource, layout, layout_with,
+    LaidOut, LayoutEnv, MeasureCache, Rect, SiblingKeys, TextMeasure, child_key,
+    grid_template_columns, layout, layout_with,
 };
 pub use layout_cache_key::LayoutCacheKey;
 pub use localize::{localize_text, localize_text_chars, localize_text_prefix};
@@ -106,10 +112,11 @@ pub use resolve::Resolver;
 pub use scene::{SceneEntry, SceneStack, ScreenNav, ScreenSettings};
 pub use screens::{
     ENGINE_SCREENS, ScreenRender, bind_screen, bind_screen_incremental, is_engine_screen,
-    rebind_screen, render_screen, resolve_screen, screen_settings,
+    rebind_screen, render_screen, resolve_screen, root_settings, screen_settings,
 };
 pub use sidecar::{
-    AsepriteFrame, NineSlice, TextureMeta, parse_aseprite_frames, parse_texture_meta,
+    AsepriteFrame, AsepriteSheet, NineSlice, TextureMeta, TextureSource, parse_aseprite_sheet,
+    parse_texture_meta,
 };
 pub use sprite::nine_slice;
 pub use state::{FocusMemory, LayoutReport, ScrollMetrics, ScrollRetained, ViewState};
@@ -168,4 +175,9 @@ fn resolve_in(catalog: &Catalog, reference: &str, root: &env::Env) -> Resolution
         control,
         diagnostics: resolver.into_diagnostics(),
     }
+}
+
+/// Returns the property names read by a binding expression, excluding quoted text.
+pub fn expression_properties(expression: &str) -> Vec<String> {
+    predicate::property_tokens(expression)
 }

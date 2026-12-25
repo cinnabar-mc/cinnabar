@@ -5,14 +5,16 @@ use std::{collections::BTreeMap, sync::Arc, time::Instant};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
-    ColumnPos, ColumnSummary, EncodedSummary, SummaryBudget, SummaryStore, TileCoverage, TileGrid,
-    TileKey, TileMesh, TileView,
+    ColumnPos, ColumnSummary, EncodedSummary, SummaryBudget, SummaryStore, SurfaceColumn,
+    SurfacePalette, SurfaceResolver, TerrainForm, TileCoverage, TileGrid, TileKey, TileLimits,
+    TileMesh, TileView,
     config::{
-        LEVEL_COUNT, MAX_TILE_BUILDS, TILE_BUILD_BYTES_PER_UPDATE, TILE_BUILD_COLUMNS_PER_UPDATE,
-        TILE_REBUILD_INTERVAL,
+        DETAIL_STEPS, LEVEL_COUNT, MAX_TILE_BUILDS, TILE_BUILD_BYTES_PER_UPDATE,
+        TILE_BUILD_COLUMNS_PER_UPDATE, TILE_REBUILD_INTERVAL,
     },
-    mesh_tile, select_tiles,
+    mesh_tile,
     summary::COLUMN_SIDE,
+    tiles::select_tiles_at,
 };
 
 #[derive(Default)]
@@ -25,13 +27,49 @@ struct Tile {
     last_build: Option<Instant>,
 }
 
-struct Built {
+/// A finished tile mesh on its way back to its [`FarTiles`].
+pub struct BuiltTile {
     key: TileKey,
     token: u64,
     mesh: TileMesh,
 }
 
-/// A tile snapshot gathered across updates, including the columns around its skirts.
+/// One tile mesh to build, handed to the executor its [`FarTiles`] was made with.
+pub struct TileBuild {
+    key: TileKey,
+    token: u64,
+    columns: Vec<(ColumnPos, EncodedSummary)>,
+    palette: SurfacePalette,
+    form: TerrainForm,
+    results: Sender<BuiltTile>,
+}
+
+impl TileBuild {
+    /// Builds the mesh, returning it with the channel to send it on.
+    #[must_use]
+    pub fn run(self) -> (Sender<BuiltTile>, BuiltTile) {
+        let mut resolver = SurfaceResolver::new(&self.palette).with_form(self.form);
+        let surfaces: Vec<(ColumnPos, SurfaceColumn)> = self
+            .columns
+            .into_iter()
+            .filter_map(|(pos, encoded)| {
+                let summary = ColumnSummary::decode(&encoded.bytes).ok()?;
+                (summary.content_hash() == encoded.hash).then(|| (pos, resolver.column(&summary)))
+            })
+            .collect();
+        let built = BuiltTile {
+            key: self.key,
+            token: self.token,
+            mesh: mesh_tile(&TileGrid::build(self.key, &surfaces)),
+        };
+        (self.results, built)
+    }
+}
+
+/// Runs a tile build later or on another thread, then sends its result.
+type Executor = Box<dyn Fn(TileBuild) + Send + Sync>;
+
+/// A tile snapshot gathered across updates, including the columns just outside its edges.
 struct Gathering {
     key: TileKey,
     token: u64,
@@ -71,27 +109,46 @@ impl Gathering {
 /// drawn until everything covering its area has a mesh, so changing level never opens a hole.
 pub struct FarTiles {
     view: Option<TileView>,
+    limits: TileLimits,
+    palette: SurfacePalette,
+    form: TerrainForm,
+    /// The finest detail step the built geometry has been found to fit.
+    pressure: usize,
+    /// The detail step selected now, at least `pressure`.
+    step: usize,
     selected: BTreeMap<TileKey, Tile>,
     retired: Vec<Arc<TileMesh>>,
     next_token: u64,
     in_flight: usize,
-    tx: Sender<Built>,
-    rx: Receiver<Built>,
+    max_builds: usize,
+    executor: Executor,
+    tx: Sender<BuiltTile>,
+    rx: Receiver<BuiltTile>,
     revision: u64,
     /// Reused each update so an idle frame allocates nothing.
     due: Vec<TileKey>,
     gathering: Option<Gathering>,
 }
 
-impl Default for FarTiles {
-    fn default() -> Self {
+impl FarTiles {
+    /// No tiles yet; `executor` runs their builds, at most `max_builds` of them and never more
+    /// than [`MAX_TILE_BUILDS`] at once.
+    #[must_use]
+    pub fn new(max_builds: usize, executor: impl Fn(TileBuild) + Send + Sync + 'static) -> Self {
         let (tx, rx) = unbounded();
         Self {
             view: None,
+            limits: TileLimits::default(),
+            palette: SurfacePalette::default(),
+            form: TerrainForm::default(),
+            pressure: 0,
+            step: 0,
             selected: BTreeMap::new(),
             retired: Vec::new(),
             next_token: 0,
             in_flight: 0,
+            max_builds: max_builds.clamp(1, MAX_TILE_BUILDS),
+            executor: Box::new(executor),
             tx,
             rx,
             revision: 0,
@@ -99,16 +156,119 @@ impl Default for FarTiles {
             gathering: None,
         }
     }
-}
 
-impl FarTiles {
+    /// Reads later builds' columns as terrain of `form`; set it while no tile is selected, as
+    /// on entering a dimension.
+    pub fn set_form(&mut self, form: TerrainForm) {
+        debug_assert!(self.selected.is_empty(), "tiles built as another form");
+        self.form = form;
+    }
+
+    /// Colours later builds with `palette`, rebuilding every tile if it differs. Tiles stay
+    /// drawn in their old colours until then.
+    pub fn set_palette(&mut self, palette: &SurfacePalette) {
+        if self.palette == *palette {
+            return;
+        }
+        self.palette = palette.clone();
+        for tile in self.selected.values_mut() {
+            tile.dirty = true;
+        }
+        self.revision += 1;
+    }
+
     /// Reselects tiles when the view differs from the last one.
     pub fn set_view(&mut self, view: TileView) {
         if self.view == Some(view) {
             return;
         }
         self.view = Some(view);
-        let wanted = select_tiles(view);
+        if self.pressure > 0 && self.has_room_to_refine(view) {
+            self.pressure -= 1;
+        }
+        self.reselect();
+    }
+
+    /// Whether the next finer step should fit the quad budget: the built geometry takes at most
+    /// half of it, and still fits scaled by how many more tiles that step selects.
+    fn has_room_to_refine(&self, view: TileView) -> bool {
+        let quads = self.quads();
+        if quads > self.limits.quads / 2 || self.selected.values().any(|tile| tile.mesh.is_none()) {
+            return false;
+        }
+        let finer = select_tiles_at(view, self.pressure - 1, self.limits.keep_blocks).len();
+        quads.saturating_mul(finer) <= self.limits.quads.saturating_mul(self.selected.len())
+    }
+
+    /// Fits the selection to what the renderer can store, coarsening it before its horizon
+    /// comes in. Every column short of [`Self::reach_blocks`] stays selected.
+    pub fn set_limits(&mut self, limits: TileLimits) {
+        if self.limits == limits {
+            return;
+        }
+        self.limits = limits;
+        self.pressure = 0;
+        self.step = 0;
+        self.reselect();
+    }
+
+    /// Distance the selection reaches after fitting its limits.
+    #[must_use]
+    pub fn reach_blocks(&self) -> f32 {
+        self.view.map_or(0.0, |view| {
+            view.at_step(self.step, self.limits.keep_blocks)
+                .reach_blocks()
+        })
+    }
+
+    /// Whether a tile with geometry lies wholly past `blocks` from the camera, counting
+    /// replaced tiles still drawn until their successors are built.
+    #[must_use]
+    pub fn draws_past(&self, blocks: f32) -> bool {
+        self.view.is_some_and(|view| {
+            self.selected
+                .values()
+                .filter_map(|tile| tile.mesh.as_ref())
+                .chain(&self.retired)
+                .any(|mesh| !mesh.quads.is_empty() && mesh.key.distances(view.centre).0 >= blocks)
+        })
+    }
+
+    /// Quads of every selected tile built so far.
+    fn quads(&self) -> usize {
+        self.selected
+            .values()
+            .filter_map(|tile| tile.mesh.as_ref())
+            .map(|mesh| mesh.quads.len())
+            .sum()
+    }
+
+    /// The finest step from `pressure` whose tile count fits, and its tiles; the last step
+    /// when none does.
+    fn fit(&self, view: TileView) -> (usize, Vec<TileKey>) {
+        let mut step = self.pressure;
+        loop {
+            let tiles = select_tiles_at(view, step, self.limits.keep_blocks);
+            // Refining needs slack, so a count on the edge does not alternate between steps.
+            let room = if step < self.step {
+                self.limits.tiles - self.limits.tiles / 8
+            } else {
+                self.limits.tiles
+            };
+            if tiles.len() <= room || step + 1 == DETAIL_STEPS.len() {
+                return (step, tiles);
+            }
+            step += 1;
+        }
+    }
+
+    /// Selects the current view's tiles, retiring drawn ones until they are covered.
+    fn reselect(&mut self) {
+        let Some(view) = self.view else {
+            return;
+        };
+        let (step, wanted) = self.fit(view);
+        self.step = step;
         let mut kept = BTreeMap::new();
         for key in wanted {
             kept.insert(key, self.selected.remove(&key).unwrap_or_default());
@@ -132,7 +292,7 @@ impl FarTiles {
     }
 
     /// Marks the selected tiles holding `columns`, or holding them in the ring of neighbours
-    /// their skirts reach down to, for a rebuild.
+    /// their edge faces depend on, for a rebuild.
     pub fn mark_changed(&mut self, columns: &[ColumnPos]) {
         let mut changed = false;
         for column in columns {
@@ -163,6 +323,7 @@ impl FarTiles {
         if self.revision != before {
             self.retire_covered();
         }
+        self.relieve_quads();
         let mut budget =
             SummaryBudget::new(TILE_BUILD_COLUMNS_PER_UPDATE, TILE_BUILD_BYTES_PER_UPDATE);
         if !self.gather(store, &mut budget) {
@@ -181,7 +342,7 @@ impl FarTiles {
                                 }))
                 })
                 .map(|(key, _)| *key)
-                .take(MAX_TILE_BUILDS.saturating_sub(self.in_flight)),
+                .take(self.max_builds.saturating_sub(self.in_flight)),
         );
         for key in due.drain(..) {
             self.start_gather(key, now);
@@ -195,6 +356,14 @@ impl FarTiles {
             self.retire_covered();
         }
         self.revision != before
+    }
+
+    /// Steps the selection down once its built geometry outgrows the quad budget.
+    fn relieve_quads(&mut self) {
+        if self.step + 1 < DETAIL_STEPS.len() && self.quads() > self.limits.quads {
+            self.pressure = self.step + 1;
+            self.reselect();
+        }
     }
 
     /// Meshes to draw: settled selected tiles plus retired ones still covering a gap.
@@ -262,6 +431,8 @@ impl FarTiles {
         self.selected.clear();
         self.retired.clear();
         self.view = None;
+        self.pressure = 0;
+        self.step = 0;
         self.revision += 1;
     }
 
@@ -296,7 +467,7 @@ impl FarTiles {
             ..
         } = self.gathering.take().expect("gathering exists");
         if columns.is_empty() {
-            self.accept_mesh(Built {
+            self.accept_mesh(BuiltTile {
                 key,
                 token,
                 mesh: TileMesh::empty(key),
@@ -305,23 +476,19 @@ impl FarTiles {
             return true;
         }
         self.in_flight += 1;
-        let tx = self.tx.clone();
-        rayon::spawn(move || {
-            let decoded: Vec<(ColumnPos, ColumnSummary)> = columns
-                .into_iter()
-                .filter_map(|(pos, encoded)| {
-                    let summary = ColumnSummary::decode(&encoded.bytes).ok()?;
-                    (summary.content_hash() == encoded.hash).then_some((pos, summary))
-                })
-                .collect();
-            let mesh = mesh_tile(&TileGrid::build(key, &decoded));
-            let _ = tx.send(Built { key, token, mesh });
+        (self.executor)(TileBuild {
+            key,
+            token,
+            columns,
+            palette: self.palette.clone(),
+            form: self.form,
+            results: self.tx.clone(),
         });
         true
     }
 
     /// Installs a current build while retaining any visible coverage its evidence would lose.
-    fn accept_mesh(&mut self, built: Built) {
+    fn accept_mesh(&mut self, built: BuiltTile) {
         let Some(tile) = self.selected.get_mut(&built.key) else {
             return;
         };
@@ -355,30 +522,41 @@ impl FarTiles {
         }
     }
 
-    /// Drops a fallback only when settled replacements prove coverage of its known columns.
+    /// Retires overlapping fallbacks together once their replacements cover every known column.
     fn retire_covered(&mut self) {
-        let selected = &self.selected;
-        let before = self.retired.len();
-        self.retired.retain(|old| {
-            selected.iter().any(|(key, tile)| {
-                old.key.overlaps(*key)
-                    && (tile.dirty
-                        || tile.building.is_some()
-                        || tile.mesh.as_ref().is_none_or(|mesh| {
-                            !matches!(&mesh.coverage, TileCoverage::Complete)
-                                && old
-                                    .covered_columns()
-                                    .filter(|column| {
-                                        TileKey::containing(
-                                            key.level,
-                                            column.x * COLUMN_SIDE as i32,
-                                            column.z * COLUMN_SIDE as i32,
-                                        ) == *key
-                                    })
-                                    .any(|column| !mesh.covers(column))
-                        }))
+        if self.retired.is_empty() {
+            return;
+        }
+        // A selected tile stays hidden while any fallback overlaps it, so it cannot
+        // replace just one of those fallbacks while another still needs to be drawn.
+        let blocked: Vec<_> = self
+            .selected
+            .iter()
+            .filter(|(key, tile)| {
+                self.retired.iter().any(|old| {
+                    old.key.overlaps(**key)
+                        && (tile.dirty
+                            || tile.building.is_some()
+                            || tile.mesh.as_ref().is_none_or(|mesh| {
+                                !matches!(&mesh.coverage, TileCoverage::Complete)
+                                    && old
+                                        .covered_columns()
+                                        .filter(|column| {
+                                            TileKey::containing(
+                                                key.level,
+                                                column.x * COLUMN_SIDE as i32,
+                                                column.z * COLUMN_SIDE as i32,
+                                            ) == **key
+                                        })
+                                        .any(|column| !mesh.covers(column))
+                            }))
+                })
             })
-        });
+            .map(|(key, _)| *key)
+            .collect();
+        let before = self.retired.len();
+        self.retired
+            .retain(|old| blocked.iter().any(|key| old.key.overlaps(*key)));
         if self.retired.len() != before {
             self.revision += 1;
         }

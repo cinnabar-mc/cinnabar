@@ -30,6 +30,7 @@ impl<P> NetworkHandle<P> {
                 readiness_ingress: Arc::new(ReadinessIngressCounter::default()),
                 experience_gate: Arc::default(),
                 unflushed: Default::default(),
+                pick_trace: Default::default(),
             },
             control_event_tx,
         )
@@ -73,6 +74,20 @@ impl CapturedPackets {
 
 #[cfg(any(test, feature = "test-support"))]
 impl<P> NetworkHandle<P> {
+    /// Binds a stub to the session whose fenced packets it accepts.
+    #[must_use]
+    pub fn for_session(mut self, session: u64) -> Self {
+        self.session_generation = session;
+        self
+    }
+
+    /// Gives a stub control events from the returned sender; dropping it closes the session.
+    pub fn with_control_sender(mut self) -> (Self, mpsc::Sender<NetworkControlEvent<P>>) {
+        let (sender, control_events) = mpsc::channel(CONTROL_EVENT_CAPACITY);
+        self.control_events = control_events;
+        (self, sender)
+    }
+
     /// Captures packets from the normal bounded command FIFO.
     pub fn stub_capturing_packets() -> (Self, CapturedPackets) {
         Self::stub_capturing_packets_with_capacity(COMMAND_CAPACITY)

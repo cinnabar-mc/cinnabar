@@ -22,38 +22,40 @@ fn crash_guard_accumulates_finite_failures_and_overrides_do_not_poison_auto() {
     recovery.recover(&attempt(Backend::Vulkan, true));
     assert!(recovery.failed_backends().is_empty());
     recovery.recover(&attempt(Backend::Vulkan, false));
-    recovery.succeeded(attempt(Backend::Dx12, false));
+    recovery.succeeded(attempt(Backend::Dx12, false), false);
     assert_eq!(recovery.failed_backends(), [Backend::Vulkan]);
     assert_eq!(recovery.working.as_ref().unwrap().backend, Backend::Dx12);
-    recovery.succeeded(attempt(Backend::Vulkan, true));
+    recovery.succeeded(attempt(Backend::Vulkan, true), false);
     assert!(recovery.failed_backends().is_empty());
 }
 
 #[test]
 fn successful_fallback_clears_the_sentinel_and_survives_relaunch() {
     let dir = tempfile::tempdir().unwrap();
+    assert!(!has_started(dir.path()));
     let mut first = StartupGuard::open(dir.path()).unwrap();
-    first.begin(attempt(Backend::Vulkan, false)).unwrap();
+    assert!(has_started(dir.path()));
+    first.begin(attempt(Backend::Dx12, false)).unwrap();
     drop(first); // Release the OS lease as an exited process would.
     let mut second = StartupGuard::open(dir.path()).unwrap();
-    assert_eq!(second.interrupted, Some(attempt(Backend::Vulkan, false)));
-    assert_eq!(second.recovery.failed_backends(), [Backend::Vulkan]);
-    second.begin(attempt(Backend::Dx12, false)).unwrap();
+    assert_eq!(second.interrupted, Some(attempt(Backend::Dx12, false)));
+    assert_eq!(second.recovery.failed_backends(), [Backend::Dx12]);
+    second.begin(attempt(Backend::Vulkan, false)).unwrap();
     second.presented().unwrap();
     assert!(StartupGuard::pending(dir.path()).unwrap().is_none());
     let third = StartupGuard::open(dir.path()).unwrap();
     assert!(third.interrupted.is_none());
     assert_eq!(third.recovery.working.as_ref().unwrap().stage, Stage::Ready);
-    assert_eq!(third.recovery.failed_backends(), [Backend::Vulkan]);
+    assert_eq!(third.recovery.failed_backends(), [Backend::Dx12]);
     assert_eq!(
         launcher::graphics_backend::candidates(
-            launcher::graphics_backend::Platform::Windows.backends(),
+            launcher::graphics_backend::Platform::Windows.automatic_backends(),
             launcher::graphics_backend::Platform::Windows.backends(),
             None,
             None,
             third.recovery.failed_backends()
         ),
-        [Backend::Dx12]
+        [Backend::Vulkan]
     );
 }
 
@@ -126,7 +128,7 @@ fn a_completed_guard_cannot_overwrite_the_next_startup() {
     let pending = attempt(Backend::Dx12, false);
     second.begin(pending.clone()).unwrap();
     assert!(first.begin(attempt(Backend::Gl, false)).is_err());
-    assert!(first.refresh_settings(1).is_err());
+    assert!(first.refresh_settings(1, false).is_err());
     assert!(first.failed().is_err());
     assert!(first.retry_exclusions(&[Backend::Vulkan]).is_err());
     first.presented().unwrap();

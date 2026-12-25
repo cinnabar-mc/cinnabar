@@ -25,8 +25,8 @@ pub struct MaterialOverride {
 
 /// Server block visuals whose indices are local to the overlay: face and quad
 /// material ids index `materials`, templates index `model_templates`, and
-/// texture references use overlay shards on higher pages, or static vanilla-fallback
-/// materials on the base carrier's page zero.
+/// texture references use overlay shards after all base pages, or static
+/// fallback materials on any base carrier page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockOverlay {
     pub visuals: Vec<BlockVisual>,
@@ -40,7 +40,9 @@ pub struct BlockOverlay {
     pub model_quads: Vec<ModelQuad>,
     pub animations: Vec<Animation>,
     pub animation_frames: Vec<TextureRef>,
-    /// Overlay texture shards in reference page order, page zero excluded. A
+    /// Number of base carrier pages reserved before the overlay shards.
+    pub base_texture_pages: u32,
+    /// Overlay texture shards in reference page order, base pages excluded. A
     /// large server palette splits across these to stay inside the device's
     /// per-array layer limit; a single shard is the usual case.
     pub textures: Vec<TextureArray>,
@@ -54,11 +56,17 @@ pub struct BlockOverlay {
     pub material_overrides: Vec<MaterialOverride>,
     /// Base visual faces rebound to overlay-local materials; absent faces retain their base.
     pub face_overrides: Vec<(u32, [Option<u32>; 6])>,
+    /// Base models redrawn with overlay-local copies of their complete template span, or
+    /// plain cubes promoted to full-block models. Face bindings remain independent.
+    pub template_overrides: Vec<(u32, u32)>,
     /// Optional pack-defined tint maps and biome appearance rules.
     pub biomes: Option<crate::CompiledBiomeAssets>,
     /// The per-array layer limit the shards were built against, so a carrier
     /// laid out for one adapter never reaches a smaller one.
     pub max_page_layers: u32,
+    /// Normal, height and material layers of server texture sets, keyed by the overlay
+    /// texture references their colour layers occupy.
+    pub enhanced: Option<std::sync::Arc<crate::texture::EnhancedTextureAssets>>,
 }
 
 /// A hand-built overlay with no device restriction inherits the format
@@ -75,15 +83,46 @@ impl Default for BlockOverlay {
             model_quads: Vec::new(),
             animations: Vec::new(),
             animation_frames: Vec::new(),
+            base_texture_pages: 1,
             textures: Vec::new(),
             texture_source_sizes: Vec::new(),
             texture_source_grids: Vec::new(),
             hashes: Vec::new(),
             material_overrides: Vec::new(),
             face_overrides: Vec::new(),
+            template_overrides: Vec::new(),
             biomes: None,
             max_page_layers: MAX_TEXTURE_LAYERS as u32,
+            enhanced: None,
         }
+    }
+}
+
+impl BlockOverlay {
+    /// Returns the referenced base or overlay page without changing its layer address.
+    pub fn texture_page<'a>(
+        &'a self,
+        page: u32,
+        base: Option<&'a RuntimeAssets>,
+    ) -> Option<&'a TextureArray> {
+        if page < self.base_texture_pages {
+            Some(&base?.texture_pages().get(page as usize)?.texture)
+        } else {
+            self.textures.get((page - self.base_texture_pages) as usize)
+        }
+    }
+
+    /// Maps an overlay reference into its flat source metadata, excluding all base pages.
+    pub fn flat_texture_layer(&self, reference: TextureRef) -> Option<usize> {
+        let shard = reference.page().checked_sub(self.base_texture_pages)? as usize;
+        let texture = self.textures.get(shard)?;
+        (reference.layer() < texture.layers).then(|| {
+            self.textures[..shard]
+                .iter()
+                .map(|texture| texture.layers as usize)
+                .sum::<usize>()
+                + reference.layer() as usize
+        })
     }
 }
 
@@ -121,17 +160,15 @@ impl<'a> VanillaFallback<'a> {
             return None;
         }
         let material = self.materials.get(id as usize)?;
-        (material.texture.page() == 0
-            && material.animation == NO_ANIMATION
-            && material.variation_count == 0)
+        (material.animation == NO_ANIMATION && material.variation_count == 0)
             .then_some(material.texture)
     }
 }
 
 impl RuntimeAssets {
     /// Returns a copy of these assets whose sequential ids from `first_id` on
-    /// resolve to the overlay. The base carrier must use only page 0 and end
-    /// exactly at `first_id`, so overlay ids never shadow vanilla ids.
+    /// resolve to the overlay. The base carrier must end exactly at `first_id`
+    /// and match the reserved page count, so overlay ids and pages never shadow it.
     pub fn with_block_overlay(
         &self,
         first_id: u32,
@@ -143,8 +180,12 @@ impl RuntimeAssets {
         if self.visuals.len() != first_id as usize {
             return Err(invalid("overlay ids do not start after the base visuals"));
         }
-        if self.texture_pages.len() != 1 {
-            return Err(invalid("overlay requires a single-page base carrier"));
+        if !self.overlay_page_layer_counts.is_empty()
+            || self.texture_pages.len() != overlay.base_texture_pages as usize
+        {
+            return Err(invalid(
+                "overlay base texture pages do not match the carrier",
+            ));
         }
         if overlay.visuals.len() != overlay.light_properties.len() {
             return Err(invalid("overlay visuals and light properties disagree"));
@@ -153,12 +194,19 @@ impl RuntimeAssets {
             return Err(invalid("overlay hashes and visuals disagree"));
         }
         let shards = overlay.textures.len();
-        if shards + 1 > MAX_TEXTURE_PAGES {
+        if shards + self.texture_pages.len() > MAX_TEXTURE_PAGES {
             return Err(invalid("overlay texture shards are not bounded"));
         }
         let max_page_layers = overlay.max_page_layers;
         if max_page_layers == 0 {
             return Err(invalid("overlay shards were built against no array limit"));
+        }
+        if self
+            .texture_pages
+            .iter()
+            .any(|page| page.texture.layers > max_page_layers)
+        {
+            return Err(invalid("base texture page exceeds the device limit"));
         }
         let shard_layers = |shard: &TextureArray| -> Result<usize, AssetError> {
             let layers = shard.layers as usize;
@@ -213,6 +261,9 @@ impl RuntimeAssets {
         {
             return Err(invalid("overlay source UV grids are invalid"));
         }
+        if let Some(enhanced) = &overlay.enhanced {
+            validate_server_enhanced(enhanced, overlay.base_texture_pages, &overlay.textures)?;
+        }
         let material_base = offset(self.materials.len())?;
         let template_base = offset(self.model_templates.len())?;
         let quad_base = offset(self.model_quads.len())?;
@@ -221,14 +272,10 @@ impl RuntimeAssets {
         if self.materials.len() + overlay.materials.len() > MAX_MATERIALS {
             return Err(invalid("overlay materials exceed the material limit"));
         }
-        let base_layers = self
-            .texture_pages
-            .first()
-            .map_or(0, |page| page.texture.layers);
         let page_ref = |reference: TextureRef| -> Result<TextureRef, AssetError> {
             let shard = reference
                 .page()
-                .checked_sub(1)
+                .checked_sub(overlay.base_texture_pages)
                 .filter(|shard| (*shard as usize) < shards)
                 .ok_or_else(|| invalid("overlay texture reference is outside its page"))?;
             if reference.layer() >= overlay.textures[shard as usize].layers {
@@ -253,7 +300,10 @@ impl RuntimeAssets {
         // Vanilla-fallback materials borrow a static base-carrier layer, so
         // they validate against the base page and carry no overlay animation.
         let material_ref = |material: &Material| -> Result<(TextureRef, u32), AssetError> {
-            if material.texture.page() == 0 {
+            if material.texture.page() < overlay.base_texture_pages {
+                let base_layers = self.texture_pages[material.texture.page() as usize]
+                    .texture
+                    .layers;
                 if material.texture.layer() >= base_layers || material.animation != NO_ANIMATION {
                     return Err(invalid("overlay base texture reference is invalid"));
                 }
@@ -270,6 +320,20 @@ impl RuntimeAssets {
             ))
         };
 
+        // A mask references a base-carrier layer on a base page or an overlay page.
+        let mask_ref = |raw: u32| -> Result<u32, AssetError> {
+            if raw == crate::NO_MASK {
+                return Ok(raw);
+            }
+            let texture = TextureRef::from_raw(raw)?;
+            if texture.page() < overlay.base_texture_pages {
+                if texture.layer() >= self.texture_pages[texture.page() as usize].texture.layers {
+                    return Err(invalid("overlay mask base reference is invalid"));
+                }
+                return Ok(raw);
+            }
+            Ok(page_ref(texture)?.raw())
+        };
         let mut materials = self.materials.to_vec();
         crate::material_variations::validate(&overlay.materials)?;
         for material in &overlay.materials {
@@ -288,6 +352,18 @@ impl RuntimeAssets {
                 },
                 variation_count: material.variation_count,
                 variation_weight: material.variation_weight,
+                glow_mask: mask_ref(material.glow_mask)?,
+                emissive_mask: mask_ref(material.emissive_mask)?,
+                mask_strength: if f32::from_bits(material.mask_strength).is_finite() {
+                    material.mask_strength
+                } else {
+                    return Err(invalid("overlay mask strength is not finite"));
+                },
+                ao_exponent: if f32::from_bits(material.ao_exponent).is_finite() {
+                    material.ao_exponent
+                } else {
+                    return Err(invalid("overlay AO exponent is not finite"));
+                },
             });
         }
         for replacement in &overlay.material_overrides {
@@ -384,10 +460,9 @@ impl RuntimeAssets {
         for (index, template) in overlay.model_templates.iter().enumerate() {
             if template.flags == crate::MODEL_TEMPLATE_FLAG_POTTED_PLANT
                 && (template.quad_count == 0
-                    || overlay
-                        .model_templates
-                        .get(index + 1)
-                        .is_none_or(|next| next.flags != 0))
+                    || overlay.model_templates.get(index + 1).is_none_or(|next| {
+                        !crate::model::potted_world_template_flags_are_valid(next.flags)
+                    }))
             {
                 return Err(invalid(
                     "overlay pot-content template has no standalone world model",
@@ -395,11 +470,7 @@ impl RuntimeAssets {
             }
             if template.quad_start as usize != covered
                 || template.quad_count as usize > crate::MAX_MODEL_TEMPLATE_QUADS
-                || !matches!(
-                    template.flags,
-                    0 | crate::MODEL_TEMPLATE_FLAG_COMPOUND_NEXT
-                        | crate::MODEL_TEMPLATE_FLAG_POTTED_PLANT
-                )
+                || !crate::model::model_template_flags_are_valid(template.flags)
             {
                 return Err(invalid("overlay template spans are noncanonical"));
             }
@@ -412,6 +483,9 @@ impl RuntimeAssets {
         if covered != overlay.model_quads.len() {
             return Err(invalid("overlay templates do not cover quads"));
         }
+        // Copied vanilla topology groups keep the canonical shape the base carrier validates.
+        crate::blob::compiled_stair_bases(&overlay.model_templates)?;
+        crate::blob::compiled_connected_bases(&overlay.model_templates)?;
         let mut previous_carried = None;
         for &(index, faces) in &overlay.carried_cube_faces {
             let visual = overlay
@@ -452,13 +526,31 @@ impl RuntimeAssets {
             &materials,
             material_base..material_base + overlay.materials.len() as u32,
         )?;
+        super::template_overrides::apply(
+            &overlay.template_overrides,
+            &mut visuals,
+            &self.model_templates,
+            &overlay.model_templates,
+            &overlay.model_quads,
+            template_base,
+        )?;
+        // Overridden visuals point past the base templates, so only base sheets rebind.
+        super::face_overrides::rebind_replaced_sheets(self, &mut visuals, &materials);
+        let retextured_visuals =
+            super::face_overrides::retextured_visuals(self, &visuals, &materials);
         for visual in &overlay.visuals {
+            // Server visuals draw plain or compound templates; vanilla topology copies and
+            // pot contents are reachable only through base visuals.
             if overlay
                 .model_templates
                 .get(visual.model_template as usize)
-                .is_some_and(|template| template.flags == crate::MODEL_TEMPLATE_FLAG_POTTED_PLANT)
+                .is_some_and(|template| {
+                    template.flags & !crate::MODEL_TEMPLATE_FLAG_COMPOUND_NEXT != 0
+                })
             {
-                return Err(invalid("overlay visual references pot-content geometry"));
+                return Err(invalid(
+                    "overlay visual references vanilla or pot-content geometry",
+                ));
             }
             if visual.model_template != NO_MODEL_TEMPLATE
                 && compound_tails.get(visual.model_template as usize).copied() == Some(true)
@@ -545,9 +637,39 @@ impl RuntimeAssets {
                 .unwrap_or_else(|| self.biomes.clone()),
             provenance: self.provenance,
             carrier_identity: None,
+            retextured_visuals,
+            server_enhanced: overlay.enhanced.clone(),
             missing: AtomicU64::new(0),
         })
     }
+}
+
+/// Server maps may name only overlay texture slots, never base-carrier slots or material
+/// overrides, so they cannot change vanilla blocks.
+fn validate_server_enhanced(
+    enhanced: &crate::texture::EnhancedTextureAssets,
+    base_pages: u32,
+    shards: &[TextureArray],
+) -> Result<(), AssetError> {
+    use crate::texture::EnhancedTextureAssets as Maps;
+    if enhanced.texture_refs.len() != Maps::REFERENCE_BASE_WORDS {
+        return Err(invalid("server PBR maps carry material overrides"));
+    }
+    let foreign = enhanced
+        .texture_refs
+        .iter()
+        .enumerate()
+        .filter(|(_, reference)| **reference != u32::MAX)
+        .any(|(slot, _)| {
+            let (page, layer) = (slot / MAX_TEXTURE_LAYERS, slot % MAX_TEXTURE_LAYERS);
+            page.checked_sub(base_pages as usize)
+                .and_then(|shard| shards.get(shard))
+                .is_none_or(|shard| layer >= shard.layers as usize)
+        });
+    if foreign {
+        return Err(invalid("server PBR maps name a slot outside the overlay"));
+    }
+    Ok(())
 }
 
 /// Mips must halve from a square power-of-two base down to 1x1 with exact
@@ -588,3 +710,6 @@ mod tests;
 
 #[cfg(test)]
 mod fallback_tests;
+
+#[cfg(test)]
+mod multi_page_tests;

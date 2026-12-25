@@ -7,7 +7,7 @@ use {
     super::*,
     launcher::menu::auth::AuthState,
     launcher::menu::worlds_tab::LocalWorldAction,
-    launcher::menu::{MenuAction, MenuDialog, MenuScreen, MenuServerTab},
+    launcher::menu::{MenuAction, MenuDialog, MenuScreen, MenuServerTab, flow::MenuInputOwner},
 };
 
 mod settings;
@@ -19,6 +19,7 @@ pub(super) struct SettingsInput {
     pub(super) actions: Vec<MenuAction>,
     pub(super) geometry: SettingsFocusGeometry,
     pub(super) slider_drag: Option<u16>,
+    pub(super) shader_slider_drag: Option<(u32, u16, u16)>,
 }
 
 impl MenuRuntime {
@@ -29,49 +30,89 @@ impl MenuRuntime {
             action => action,
         };
         if let Some(index) = self.focus_actions().iter().position(|candidate| {
-            if self.settings.dropdown.is_some() || self.settings.scale_picker {
+            if self.preferences.settings.dropdown.is_some() {
                 *candidate == action
             } else {
                 same_control(*candidate, action)
             }
         }) {
-            self.focused = index;
-            self.navigation_focus.record_input(Some(action));
-            self.settings_input.geometry.reset_anchor();
-            self.settings_input.geometry.remember(action);
+            self.nav.focused = index;
+            self.nav.navigation_focus.record_input(Some(action));
+            self.preferences.settings_input.geometry.reset_anchor();
+            self.preferences.settings_input.geometry.remember(action);
             self.retain_settings_slider_selection();
         }
+    }
+
+    /// Transfers editable-field ownership only after a settings slider captures input.
+    pub(super) fn capture_settings_slider(&mut self, index: u16) {
+        self.text.field = None;
+        self.focus_pointer(MenuAction::SettingsOption(
+            index,
+            self.preferences.settings_options.get(usize::from(index)),
+        ));
     }
 
     pub fn move_focus(&mut self, direction: i32) {
         let actions = self.focus_actions();
         if actions.is_empty() {
-            self.focused = 0;
+            self.nav.focused = 0;
             return;
         }
         let length = actions.len() as i32;
-        self.focused = (self.focused as i32 + direction).rem_euclid(length) as usize;
-        match actions[self.focused].text_field() {
+        self.nav.focused = (self.nav.focused as i32 + direction).rem_euclid(length) as usize;
+        match actions[self.nav.focused].text_field() {
             Some(field) => self.focus_field(field),
-            None => self.field = None,
+            None => self.text.field = None,
         }
-        self.navigation_focus
-            .record_input(Some(actions[self.focused]));
-        self.settings_input.geometry.remember(actions[self.focused]);
+        self.nav
+            .navigation_focus
+            .record_input(Some(actions[self.nav.focused]));
+        self.preferences
+            .settings_input
+            .geometry
+            .remember(actions[self.nav.focused]);
         self.retain_settings_slider_selection();
+    }
+
+    /// What selecting the focused control would press, with its live settings value.
+    pub(super) fn focused_action(&self) -> Option<MenuAction> {
+        let actions = self.focus_actions();
+        let focused = self.nav.focused.min(actions.len().saturating_sub(1));
+        let action = actions.get(focused).copied()?;
+        Some(self.live_settings_action(action))
     }
 
     pub fn activate_focused(&mut self) {
         let actions = self.focus_actions();
         // A modal can replace the controls while the old focus index remains.
-        self.focused = self.focused.min(actions.len().saturating_sub(1));
-        let Some(action) = actions.get(self.focused).copied() else {
+        self.nav.focused = self.nav.focused.min(actions.len().saturating_sub(1));
+        let Some(action) = actions.get(self.nav.focused).copied() else {
             return;
         };
-        if self.screen == MenuScreen::Settings
-            && self.dialog.is_none()
-            && self.settings.dropdown.is_none()
-            && !self.settings.scale_picker
+        if let MenuAction::Navigate(screen) = action
+            && play_tab(self.nav.screen)
+            && play_tab(screen)
+        {
+            // Switching play tabs keeps focus on the tab bar; the open tab does nothing.
+            if screen != self.nav.screen {
+                self.activate_from_navigation(action);
+            }
+            self.focus_pointer(action);
+            return;
+        }
+        if self.nav.screen == MenuScreen::Settings
+            && self.nav.dialog.is_none()
+            && self.preferences.settings.dropdown.is_none()
+            && self.preferences.settings_input.geometry.native
+            && let MenuAction::SettingsScale(_) = action
+        {
+            self.toggle_gui_scale_slider_selection();
+            return;
+        }
+        if self.nav.screen == MenuScreen::Settings
+            && self.nav.dialog.is_none()
+            && self.preferences.settings.dropdown.is_none()
             && let MenuAction::SettingsOption(index, _) = action
         {
             match SETTINGS_OPTIONS
@@ -79,8 +120,9 @@ impl MenuRuntime {
                 .map(|option| option.kind)
             {
                 Some(SettingKind::Slider) => {
-                    self.settings.slider_selected =
-                        (self.settings.slider_selected != Some(index)).then_some(index);
+                    self.text.field = None;
+                    self.preferences.settings.slider_selected =
+                        (self.preferences.settings.slider_selected != Some(index)).then_some(index);
                     return;
                 }
                 Some(SettingKind::Toggle) => {
@@ -101,32 +143,37 @@ impl MenuRuntime {
                     .get(usize::from(index))
                     .is_some_and(|option| matches!(option.kind, SettingKind::Toggle)) =>
             {
-                MenuAction::SettingsOption(index, 1 - self.settings_options.get(usize::from(index)))
+                MenuAction::SettingsOption(
+                    index,
+                    1 - self.preferences.settings_options.get(usize::from(index)),
+                )
             }
-            MenuAction::SettingsFullscreen(_) => MenuAction::SettingsFullscreen(!self.fullscreen),
+            MenuAction::SettingsFullscreen(_) => {
+                MenuAction::SettingsFullscreen(!self.display.fullscreen)
+            }
             action => action,
         }
     }
 
     /// Tracks each visible settings control once, preserving focus across value changes.
     pub(super) fn refresh_settings_focus(&mut self, actions: impl IntoIterator<Item = MenuAction>) {
-        if self.screen != MenuScreen::Settings
-            || self.dialog.is_some()
+        if self.nav.screen != MenuScreen::Settings
+            || self.nav.dialog.is_some()
             || self.sign_in_focus().is_some()
         {
-            self.settings_input.actions.clear();
-            self.settings.slider_selected = None;
-            self.settings_input.geometry = SettingsFocusGeometry::default();
+            self.preferences.settings_input.actions.clear();
+            self.preferences.settings.slider_selected = None;
+            self.preferences.settings_input.geometry = SettingsFocusGeometry::default();
             return;
         }
-        let previous = self.focus_actions().get(self.focused).copied();
-        let picker = self.settings.dropdown.is_some() || self.settings.scale_picker;
+        let previous = self.focus_actions().get(self.nav.focused).copied();
+        let picker = self.preferences.settings.dropdown.is_some();
         let mut visible = Vec::new();
         for action in actions {
             let action = match action {
                 action if picker => action,
                 MenuAction::SettingsOption(index, choice) => {
-                    let value = self.settings_options.get(usize::from(index));
+                    let value = self.preferences.settings_options.get(usize::from(index));
                     let target = match SETTINGS_OPTIONS
                         .get(usize::from(index))
                         .map(|option| option.kind)
@@ -138,7 +185,7 @@ impl MenuRuntime {
                     MenuAction::SettingsOption(index, target)
                 }
                 MenuAction::SettingsFullscreen(_) => {
-                    MenuAction::SettingsFullscreen(!self.fullscreen)
+                    MenuAction::SettingsFullscreen(!self.display.fullscreen)
                 }
                 action => action,
             };
@@ -153,12 +200,12 @@ impl MenuRuntime {
             }
         }
         if visible.is_empty() {
-            self.settings_input.actions.clear();
-            self.focused = 0;
-            self.settings.slider_selected = None;
+            self.preferences.settings_input.actions.clear();
+            self.nav.focused = 0;
+            self.preferences.settings.slider_selected = None;
             return;
         }
-        self.focused = previous
+        self.nav.focused = previous
             .and_then(|action| {
                 visible.iter().position(|candidate| {
                     if picker {
@@ -171,8 +218,8 @@ impl MenuRuntime {
             .or_else(|| {
                 previous.and_then(|action| self.responsive_settings_focus(action, &visible))
             })
-            .unwrap_or(self.focused.min(visible.len() - 1));
-        self.settings_input.actions = visible;
+            .unwrap_or(self.nav.focused.min(visible.len() - 1));
+        self.preferences.settings_input.actions = visible;
         self.retain_settings_slider_selection();
     }
 
@@ -183,21 +230,25 @@ impl MenuRuntime {
 
     pub(super) fn move_directional_focus(&mut self, axis: SettingsFocusAxis, direction: i32) {
         if !self.is_connecting()
-            && matches!(self.dialog, None | Some(MenuDialog::Accounts))
+            && matches!(self.nav.dialog, None | Some(MenuDialog::Accounts))
             && self.sign_in_focus().is_some()
         {
             self.move_focus(direction);
             return;
         }
         self.retain_settings_slider_selection();
+        if axis == SettingsFocusAxis::Horizontal && self.step_selected_gui_scale(direction) {
+            return;
+        }
         if axis == SettingsFocusAxis::Horizontal
-            && self.screen == MenuScreen::Settings
-            && self.dialog.is_none()
-            && let Some(index) = self.settings.slider_selected
+            && self.nav.screen == MenuScreen::Settings
+            && self.nav.dialog.is_none()
+            && let Some(index) = self.preferences.settings.slider_selected
             && let Some(option) = SETTINGS_OPTIONS.get(usize::from(index))
         {
-            let value = self.settings_options.get(usize::from(index));
+            let value = self.preferences.settings_options.get(usize::from(index));
             let next = self
+                .preferences
                 .settings_options
                 .offset_value(usize::from(index), direction)
                 .clamp(option.min, option.max);
@@ -206,17 +257,27 @@ impl MenuRuntime {
             }
             return;
         }
-        if self.screen != MenuScreen::Settings
-            || self.dialog.is_some()
-            || !self.settings_input.geometry.native
+        if self.nav.dialog.is_none() && self.move_in_regions(axis, direction) {
+            return;
+        }
+        if self.nav.screen != MenuScreen::Settings
+            || self.nav.dialog.is_some()
+            || !self.preferences.settings_input.geometry.native
         {
             self.move_focus(direction);
             return;
         }
-        let Some(current) = self.settings_input.actions.get(self.focused).copied() else {
+        let Some(current) = self
+            .preferences
+            .settings_input
+            .actions
+            .get(self.nav.focused)
+            .copied()
+        else {
             return;
         };
         let Some(next) = self
+            .preferences
             .settings_input
             .geometry
             .directional(current, axis, direction)
@@ -224,36 +285,82 @@ impl MenuRuntime {
             return;
         };
         if let Some(index) = self
+            .preferences
             .settings_input
             .actions
             .iter()
             .position(|action| same_control(*action, next))
         {
-            self.focused = index;
+            self.nav.focused = index;
             match next.text_field() {
                 Some(field) => self.focus_field(field),
-                None => self.field = None,
+                None => self.text.field = None,
             }
-            self.navigation_focus.record_input(Some(next));
-            self.settings_input.geometry.remember(next);
+            self.nav.navigation_focus.record_input(Some(next));
+            self.preferences.settings_input.geometry.remember(next);
             self.retain_settings_slider_selection();
         }
     }
 
+    /// Selects or releases the GUI-scale slider for directional adjustment, like other
+    /// settings sliders. A window with a single modifier has nothing to adjust.
+    fn toggle_gui_scale_slider_selection(&mut self) {
+        let row =
+            MenuAction::SettingsScale(self.display.gui_scale_display_offset).settings_slider_row();
+        self.text.field = None;
+        let adjustable = self.display.gui_scale_choices.len() > 1;
+        let selected = self.preferences.settings.slider_selected;
+        self.preferences.settings.slider_selected =
+            row.filter(|row| adjustable && selected != Some(*row));
+    }
+
+    /// Moves a selected GUI-scale slider one modifier in `direction`, stopping at either end.
+    /// Returns whether the GUI-scale slider owned the input.
+    fn step_selected_gui_scale(&mut self, direction: i32) -> bool {
+        let row =
+            MenuAction::SettingsScale(self.display.gui_scale_display_offset).settings_slider_row();
+        if self.nav.screen != MenuScreen::Settings
+            || self.nav.dialog.is_some()
+            || self.preferences.settings.slider_selected != row
+        {
+            return false;
+        }
+        let current = self
+            .display
+            .gui_scale_choices
+            .iter()
+            .position(|choice| choice.offset == self.display.gui_scale_display_offset);
+        let next = current.and_then(|index| {
+            index
+                .checked_add_signed(direction.signum() as isize)
+                .and_then(|next| self.display.gui_scale_choices.get(next))
+        });
+        if let Some(next) = next {
+            self.activate_from_navigation(MenuAction::SettingsScale(next.offset));
+        }
+        true
+    }
+
     pub(super) fn clear_settings_slider_selection(&mut self) -> bool {
-        self.settings.slider_selected.take().is_some()
+        self.preferences.settings.slider_selected.take().is_some()
     }
 
     fn retain_settings_slider_selection(&mut self) {
-        let retained = self.screen == MenuScreen::Settings
-            && self.dialog.is_none()
-            && self.settings.dropdown.is_none()
-            && !self.settings.scale_picker
-            && self.settings.slider_selected.is_some_and(|selected| {
-                matches!(self.focus_actions().get(self.focused), Some(MenuAction::SettingsOption(index, _)) if *index == selected)
-            });
+        let retained = self.nav.screen == MenuScreen::Settings
+            && self.nav.dialog.is_none()
+            && self.preferences.settings.dropdown.is_none()
+            && self
+                .preferences
+                .settings
+                .slider_selected
+                .is_some_and(|selected| {
+                    self.focus_actions()
+                        .get(self.nav.focused)
+                        .and_then(|action| action.settings_slider_row())
+                        == Some(selected)
+                });
         if !retained {
-            self.settings.slider_selected = None;
+            self.preferences.settings.slider_selected = None;
         }
     }
 
@@ -263,14 +370,11 @@ impl MenuRuntime {
         visible: &[MenuAction],
     ) -> Option<usize> {
         let replacement = match previous {
-            MenuAction::SettingsScale(_) => MenuAction::SettingsScalePicker,
-            MenuAction::SettingsScalePicker => {
-                MenuAction::SettingsScale(self.gui_scale_display_offset)
-            }
             MenuAction::SettingsOption(index, _) => MenuAction::SettingsDropdown(index),
-            MenuAction::SettingsDropdown(index) => {
-                MenuAction::SettingsOption(index, self.settings_options.get(usize::from(index)))
-            }
+            MenuAction::SettingsDropdown(index) => MenuAction::SettingsOption(
+                index,
+                self.preferences.settings_options.get(usize::from(index)),
+            ),
             _ => return None,
         };
         visible.iter().position(|action| *action == replacement)
@@ -281,140 +385,177 @@ impl MenuRuntime {
         targets: &[SettingsFocusTarget],
         landmarks: &[SettingsFocusLandmark],
     ) {
-        if landmarks.is_empty() && !self.settings_input.geometry.native {
+        if landmarks.is_empty() && !self.preferences.settings_input.geometry.native {
             return;
         }
-        let previous = self.focus_actions().get(self.focused).copied();
-        let had_native_focus = self.settings_input.geometry.native;
+        let previous = self.focus_actions().get(self.nav.focused).copied();
+        let had_native_focus = self.preferences.settings_input.geometry.native;
         self.refresh_settings_focus(targets.iter().map(|target| target.action));
-        if self.screen != MenuScreen::Settings
-            || self.dialog.is_some()
+        if self.nav.screen != MenuScreen::Settings
+            || self.nav.dialog.is_some()
             || self.sign_in_focus().is_some()
         {
             return;
         }
-        self.settings_input.geometry.update(targets, landmarks);
-        let previous_valid = previous
-            .is_some_and(|previous| self.settings_input.geometry.target(previous).is_some());
+        self.preferences
+            .settings_input
+            .geometry
+            .update(targets, landmarks);
+        let previous_valid = previous.is_some_and(|previous| {
+            self.preferences
+                .settings_input
+                .geometry
+                .target(previous)
+                .is_some()
+        });
         let responsive = previous.and_then(|previous| {
-            self.responsive_settings_focus(previous, &self.settings_input.actions)
+            self.responsive_settings_focus(previous, &self.preferences.settings_input.actions)
         });
         if (!had_native_focus || !previous_valid)
             && responsive.is_none()
-            && let Some(entry) = self.settings_input.geometry.entry()
+            && let Some(entry) = self.preferences.settings_input.geometry.entry()
             && let Some(index) = self
+                .preferences
                 .settings_input
                 .actions
                 .iter()
                 .position(|action| same_control(*action, entry))
         {
-            self.focused = index;
+            self.nav.focused = index;
         }
-        if let Some(action) = self.settings_input.actions.get(self.focused).copied() {
-            self.settings_input.geometry.remember(action);
+        if let Some(action) = self
+            .preferences
+            .settings_input
+            .actions
+            .get(self.nav.focused)
+            .copied()
+        {
+            self.preferences.settings_input.geometry.remember(action);
         }
         self.retain_settings_slider_selection();
     }
 
-    /// The actions keyboard and gamepad focus cycles through on the current screen.
+    /// The actions keyboard and gamepad focus cycles through on the layer that owns input.
     pub(super) fn focus_actions(&self) -> Vec<MenuAction> {
-        if let Some(state) = &self.realm_membership.state {
-            return state
-                .actions()
-                .into_iter()
-                .map(MenuAction::RealmMembership)
-                .collect();
-        }
-        if self.is_connecting() && self.feeds.server_trust.is_some() {
-            return vec![
+        match self.input_owner() {
+            MenuInputOwner::ServerTrust => vec![
                 MenuAction::ServerTrust(true),
                 MenuAction::ServerTrust(false),
-            ];
+            ],
+            MenuInputOwner::Dialog(dialog) => self.dialog_focus_actions(dialog),
+            MenuInputOwner::SignIn => self.sign_in_focus().unwrap_or_default(),
+            MenuInputOwner::JoinRequest => vec![
+                MenuAction::JoinRequest(true),
+                MenuAction::JoinRequest(false),
+            ],
+            MenuInputOwner::Disconnect if self.can_reconnect() => {
+                vec![MenuAction::Reconnect, MenuAction::DismissDialog]
+            }
+            MenuInputOwner::Disconnect => vec![MenuAction::DismissDialog],
+            MenuInputOwner::RealmMembership => self
+                .catalog
+                .realm_membership
+                .state
+                .iter()
+                .flat_map(|state| state.actions())
+                .map(MenuAction::RealmMembership)
+                .collect(),
+            MenuInputOwner::Screen => self.screen_focus_actions(),
         }
-        if !self.is_connecting()
-            && self.dialog.is_none()
-            && let Some(actions) = self.sign_in_focus()
-        {
-            return actions;
-        }
-        if let Some(dialog) = self.dialog {
-            return match dialog {
-                MenuDialog::MinecraftImport => self
-                    .minecraft_import
-                    .actions()
-                    .into_iter()
-                    .map(MenuAction::MinecraftImport)
-                    .collect(),
-                MenuDialog::Accounts => {
-                    if let Some(actions) = self.sign_in_focus() {
-                        return actions;
-                    }
-                    if self.feeds.account_adding {
-                        return vec![MenuAction::CancelSignIn];
-                    }
-                    let mut actions: Vec<_> = self
-                        .feeds
-                        .accounts
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, account)| {
-                            Some(&account.id) != self.feeds.account_active_id.as_ref()
-                        })
-                        .map(|(index, _)| MenuAction::SwitchAccount(index))
-                        .collect();
-                    actions.extend([
-                        MenuAction::AddAccount,
-                        MenuAction::Navigate(MenuScreen::Profile),
-                        MenuAction::DismissDialog,
-                    ]);
-                    actions
+    }
+
+    /// The controls of an open dialog, in focus order.
+    fn dialog_focus_actions(&self, dialog: MenuDialog) -> Vec<MenuAction> {
+        match dialog {
+            MenuDialog::MinecraftImport => self
+                .content
+                .minecraft_import
+                .actions()
+                .into_iter()
+                .map(MenuAction::MinecraftImport)
+                .collect(),
+            MenuDialog::Accounts => {
+                if let Some(actions) = self.sign_in_focus() {
+                    return actions;
                 }
-                MenuDialog::SettingsResetGroup(group) => vec![
-                    MenuAction::SettingsConfirmResetGroup(group),
+                if self.catalog.feeds.account_adding {
+                    return vec![MenuAction::CancelSignIn];
+                }
+                let mut actions: Vec<_> = self
+                    .catalog
+                    .feeds
+                    .accounts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, account)| {
+                        Some(&account.id) != self.catalog.feeds.account_active_id.as_ref()
+                    })
+                    .map(|(index, _)| MenuAction::SwitchAccount(index))
+                    .collect();
+                if self.catalog.feeds.license_account {
+                    actions.push(MenuAction::RemoveLicenseAccountDialog);
+                }
+                actions.extend([
+                    MenuAction::AddAccount,
+                    MenuAction::Navigate(MenuScreen::Profile),
                     MenuAction::DismissDialog,
-                ],
-                MenuDialog::SettingsResetBindings(gamepad) => vec![
-                    MenuAction::SettingsConfirmResetBindings(gamepad),
-                    MenuAction::DismissDialog,
-                ],
-                MenuDialog::SettingsSupport(
-                    launcher::menu::settings_support::SupportDialog::Help,
-                ) => vec![
+                ]);
+                actions
+            }
+            MenuDialog::SettingsResetGroup(group) => vec![
+                MenuAction::SettingsConfirmResetGroup(group),
+                MenuAction::DismissDialog,
+            ],
+            MenuDialog::SettingsResetBindings(gamepad) => vec![
+                MenuAction::SettingsConfirmResetBindings(gamepad),
+                MenuAction::DismissDialog,
+            ],
+            MenuDialog::SettingsSupport(launcher::menu::settings_support::SupportDialog::Help) => {
+                vec![
                     MenuAction::SettingsSupport(
                         launcher::menu::settings_support::SupportAction::Open(
                             launcher::menu::settings_support::SupportLink::Help,
                         ),
                     ),
                     MenuAction::DismissDialog,
-                ],
-                MenuDialog::SettingsSupport(_) => vec![MenuAction::DismissDialog],
-                MenuDialog::StorageError | MenuDialog::Notice => vec![MenuAction::DismissDialog],
-                MenuDialog::StorageDelete => vec![
-                    MenuAction::SettingsStorage(
-                        launcher::menu::settings_storage::StorageAction::ConfirmDelete,
-                    ),
-                    MenuAction::DismissDialog,
-                ],
-                MenuDialog::Exit => vec![MenuAction::ConfirmExit, MenuAction::DismissDialog],
-                MenuDialog::DeathQuit => {
-                    vec![MenuAction::ConfirmDeathQuit, MenuAction::DismissDialog]
-                }
-                MenuDialog::RemoveSaved(index) => vec![
-                    MenuAction::ConfirmRemoveSaved(index),
-                    MenuAction::DismissDialog,
-                ],
-            };
+                ]
+            }
+            MenuDialog::SettingsSupport(_) => vec![MenuAction::DismissDialog],
+            MenuDialog::StorageError | MenuDialog::Notice => vec![MenuAction::DismissDialog],
+            MenuDialog::StorageDelete => vec![
+                MenuAction::SettingsStorage(
+                    launcher::menu::settings_storage::StorageAction::ConfirmDelete,
+                ),
+                MenuAction::DismissDialog,
+            ],
+            MenuDialog::Exit => vec![MenuAction::ConfirmExit, MenuAction::DismissDialog],
+            MenuDialog::DeathQuit => {
+                vec![MenuAction::ConfirmDeathQuit, MenuAction::DismissDialog]
+            }
+            MenuDialog::RemoveShaderPack(index, revision) => vec![
+                MenuAction::DismissDialog,
+                MenuAction::ConfirmRemoveShaderPack(index, revision),
+            ],
+            MenuDialog::RemoveLicenseAccount => vec![
+                MenuAction::ConfirmRemoveLicenseAccount,
+                MenuAction::DismissDialog,
+            ],
+            MenuDialog::RemoveSaved(index) => vec![
+                MenuAction::ConfirmRemoveSaved(index),
+                MenuAction::DismissDialog,
+            ],
+            MenuDialog::RemoveReplay(index) => vec![
+                MenuAction::DismissDialog,
+                MenuAction::Replays(launcher::replays::Action::ConfirmDelete(index)),
+            ],
+            MenuDialog::LeaveRealm(id) => {
+                vec![MenuAction::ConfirmLeaveRealm(id), MenuAction::DismissDialog]
+            }
         }
-        if let Some(actions) = self.join_request_focus_actions() {
-            return actions;
-        }
-        if self.disconnect_message.is_some() && !self.is_connecting() {
-            return if self.can_reconnect() {
-                vec![MenuAction::Reconnect, MenuAction::DismissDialog]
-            } else {
-                vec![MenuAction::DismissDialog]
-            };
-        }
+    }
+
+    /// The route's own controls once nothing covers them.
+    fn screen_focus_actions(&self) -> Vec<MenuAction> {
         let nav = || {
             vec![
                 MenuAction::Navigate(MenuScreen::Home),
@@ -426,17 +567,23 @@ impl MenuRuntime {
                 MenuAction::OpenExitDialog,
             ]
         };
-        match self.screen {
-            MenuScreen::Home if self.navigation_focus.home_actions().is_some() => {
-                self.navigation_focus.home_actions().unwrap().to_vec()
-            }
+        if self.uses_painted_focus()
+            && let Some(actions) = self.nav.navigation_focus.painted_actions(self.nav.screen)
+        {
+            return actions.to_vec();
+        }
+        match self.nav.screen {
             MenuScreen::Home => {
                 let mut actions = nav();
                 actions[4] = MenuAction::OpenAccounts;
                 actions.push(MenuAction::Navigate(MenuScreen::DressingRoom));
-                actions.extend((0..self.friends.len().min(1)).map(MenuAction::PlayFriend));
-                actions.extend((0..self.realms.len().min(1)).map(MenuAction::PlayRealm));
-                actions.extend((0..self.featured.len().min(2)).map(MenuAction::PlayFeatured));
+                if self.content.replays.library.available {
+                    actions.push(MenuAction::Navigate(MenuScreen::Replays));
+                }
+                actions.extend((0..self.catalog.friends.len().min(1)).map(MenuAction::PlayFriend));
+                actions.extend((0..self.catalog.realms.len().min(1)).map(MenuAction::PlayRealm));
+                actions
+                    .extend((0..self.catalog.featured.len().min(2)).map(MenuAction::PlayFeatured));
                 actions
             }
             MenuScreen::Play => {
@@ -449,16 +596,17 @@ impl MenuRuntime {
                     MenuAction::LocalWorld(LocalWorldAction::OpenTemplates),
                     MenuAction::LocalWorld(LocalWorldAction::Import),
                 ]);
-                for index in 0..self.local_worlds.len() {
+                for index in 0..self.worlds.local_worlds.len() {
                     actions.extend([
                         MenuAction::PlayLocalWorld(index),
                         MenuAction::LocalWorld(LocalWorldAction::Edit(index)),
                     ]);
                 }
-                actions.extend((0..self.friends.len()).map(MenuAction::PlayFriend));
-                actions.extend((0..self.realms.len()).map(MenuAction::PlayRealm));
+                actions.extend((0..self.catalog.friends.len()).map(MenuAction::PlayFriend));
+                actions.extend((0..self.catalog.realms.len()).map(MenuAction::PlayRealm));
                 actions.extend(
-                    self.servers
+                    self.catalog
+                        .servers
                         .iter()
                         .enumerate()
                         .filter(|(_, server)| server.last_joined_unix > 0)
@@ -473,8 +621,36 @@ impl MenuRuntime {
                         launcher::menu::realm_membership::Action::Open,
                     ));
                 }
-                actions.push(MenuAction::RefreshCatalog);
-                actions.extend((0..self.friends.len()).map(MenuAction::PlayFriend));
+                let mut first = None;
+                for member in [false, true] {
+                    for (index, _) in self
+                        .catalog
+                        .realms
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, realm)| realm.member == member)
+                    {
+                        first.get_or_insert(index);
+                        actions.push(MenuAction::SelectRealm(index));
+                    }
+                }
+                if let Some(index) = self
+                    .catalog
+                    .feeds
+                    .selected_realm
+                    .filter(|index| *index < self.catalog.realms.len())
+                    .or(first)
+                {
+                    let realm = &self.catalog.realms[index];
+                    if realm.can_play() {
+                        actions.push(MenuAction::PlayRealm(index));
+                    }
+                    if self.catalog.realm_leave.leaving().is_none()
+                        && let Some(id) = realm.leave_id()
+                    {
+                        actions.push(MenuAction::LeaveRealmDialog(id));
+                    }
+                }
                 actions
             }
             MenuScreen::Servers => {
@@ -486,26 +662,29 @@ impl MenuRuntime {
                     MenuAction::SelectServerTab(MenuServerTab::Saved),
                     MenuAction::PlayAddServer,
                 ]);
-                match self.server_tab {
+                match self.nav.server_tab {
                     MenuServerTab::Featured => {
-                        actions.extend((0..self.featured.len()).map(MenuAction::PlayFeatured));
+                        actions
+                            .extend((0..self.catalog.featured.len()).map(MenuAction::PlayFeatured));
                     }
                     MenuServerTab::Favorites => actions.extend(
-                        self.servers
+                        self.catalog
+                            .servers
                             .iter()
                             .enumerate()
                             .filter(|(_, server)| server.favorite)
                             .map(|(index, _)| MenuAction::PlaySaved(index)),
                     ),
                     MenuServerTab::Recent => actions.extend(
-                        self.servers
+                        self.catalog
+                            .servers
                             .iter()
                             .enumerate()
                             .filter(|(_, server)| server.last_joined_unix > 0)
                             .map(|(index, _)| MenuAction::PlaySaved(index)),
                     ),
                     MenuServerTab::Saved => {
-                        actions.extend((0..self.servers.len()).map(MenuAction::PlaySaved));
+                        actions.extend((0..self.catalog.servers.len()).map(MenuAction::PlaySaved));
                     }
                 }
                 actions
@@ -513,7 +692,7 @@ impl MenuRuntime {
             MenuScreen::DressingRoom => self.dressing_room_focus(),
             MenuScreen::Profile => {
                 let mut actions = vec![MenuAction::AddBack];
-                if self.presentation_accounts
+                if self.account.presentation_accounts
                     || self.current_auth().as_ref() == &AuthState::Authenticated
                 {
                     let profile = self.presented_profile();
@@ -527,35 +706,39 @@ impl MenuRuntime {
                             MenuAction::SelectProfileTab(launcher::menu::ProfileTab::Overview),
                             MenuAction::SelectProfileTab(launcher::menu::ProfileTab::Stats),
                         ]);
-                        if self.profile_tab == launcher::menu::ProfileTab::Overview
+                        if self.nav.profile_tab == launcher::menu::ProfileTab::Overview
                             && profile.friends.is_some_and(|n| n > 0)
                         {
                             actions.push(MenuAction::Navigate(MenuScreen::Friends));
                         }
                     }
                 } else {
-                    actions.push(MenuAction::StartSignIn);
+                    actions.push(
+                        self.catalog
+                            .feeds
+                            .sign_in_action(self.current_auth().as_ref(), self.over_world()),
+                    );
                 }
                 actions
             }
-            MenuScreen::Settings if self.global_resources.settings.is_some() => {
-                self.settings_input.actions.clone()
+            MenuScreen::Settings if self.content.global_resources.settings.is_some() => {
+                self.preferences.settings_input.actions.clone()
             }
             MenuScreen::Settings
-                if self.settings_input.geometry.native
-                    || !self.settings_input.actions.is_empty() =>
+                if self.preferences.settings_input.geometry.native
+                    || !self.preferences.settings_input.actions.is_empty() =>
             {
-                self.settings_input.actions.clone()
+                self.preferences.settings_input.actions.clone()
             }
             MenuScreen::Settings => {
                 let mut actions = nav();
-                actions.push(MenuAction::SettingsFullscreen(!self.fullscreen));
+                actions.push(MenuAction::SettingsFullscreen(!self.display.fullscreen));
                 actions.extend(
-                    self.gui_scale_choices
+                    self.display
+                        .gui_scale_choices
                         .iter()
                         .map(|choice| MenuAction::SettingsScale(choice.offset)),
                 );
-                actions.push(MenuAction::ToggleRenderMode);
                 actions
             }
             MenuScreen::AddServer => {
@@ -565,7 +748,8 @@ impl MenuRuntime {
                     MenuAction::AddPort,
                     MenuAction::AddBack,
                 ];
-                if !self.name.as_str().trim().is_empty() && !self.address.as_str().trim().is_empty()
+                if !self.text.name.as_str().trim().is_empty()
+                    && !self.text.address.as_str().trim().is_empty()
                 {
                     actions.extend([MenuAction::AddSave, MenuAction::AddSaveConnect]);
                 }
@@ -584,22 +768,22 @@ impl MenuRuntime {
                 actions
             }
             MenuScreen::Death if !self.death_controls_ready() => Vec::new(),
-            MenuScreen::Death if self.death_presentation.hardcore => {
+            MenuScreen::Death if self.death.death_presentation.hardcore => {
                 vec![MenuAction::DeathExitWorld, MenuAction::Respawn]
             }
             MenuScreen::Death => vec![MenuAction::Respawn, MenuAction::OpenDeathGameMenu],
             MenuScreen::Inbox => {
                 use launcher::menu::inbox::{Action, CATEGORIES, category_index};
-                if self.feeds.inbox_state.delete_pending.is_some() {
+                if self.catalog.feeds.inbox_state.delete_pending.is_some() {
                     return vec![
                         MenuAction::Inbox(Action::Cancel),
                         MenuAction::Inbox(Action::ConfirmDelete),
                     ];
                 }
-                if self.feeds.inbox_state.opened.is_some() {
+                if self.catalog.feeds.inbox_state.opened.is_some() {
                     return vec![MenuAction::Inbox(Action::Cancel)];
                 }
-                if self.feeds.inbox_state.filters {
+                if self.catalog.feeds.inbox_state.filters {
                     return vec![
                         MenuAction::Inbox(Action::Filters),
                         MenuAction::Inbox(Action::MarkAllRead),
@@ -612,17 +796,19 @@ impl MenuRuntime {
                 ];
                 actions
                     .extend((0..CATEGORIES.len()).map(|i| MenuAction::Inbox(Action::Category(i))));
-                for (i, _) in self
-                    .feeds
-                    .home
-                    .inbox
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, item)| {
-                        category_index(&item.category) == Some(self.feeds.inbox_state.category)
-                    })
+                for (i, _) in
+                    self.catalog
+                        .feeds
+                        .home
+                        .inbox
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, item)| {
+                            category_index(&item.category)
+                                == Some(self.catalog.feeds.inbox_state.category)
+                        })
                 {
-                    if self.feeds.inbox_state.delete_pending.is_none() {
+                    if self.catalog.feeds.inbox_state.delete_pending.is_none() {
                         actions.extend([
                             MenuAction::Inbox(Action::Open(i)),
                             MenuAction::Inbox(Action::Delete(i)),
@@ -631,13 +817,38 @@ impl MenuRuntime {
                 }
                 actions
             }
-            MenuScreen::Friends => vec![MenuAction::Navigate(MenuScreen::Home)],
+            MenuScreen::Friends => {
+                let query = self.text.friend_query.as_str().to_lowercase();
+                let mut actions = vec![
+                    MenuAction::SearchFriends,
+                    MenuAction::Navigate(MenuScreen::Home),
+                ];
+                actions.extend(
+                    self.catalog
+                        .friends
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, friend)| friend.gamertag.to_lowercase().contains(&query))
+                        .map(|(index, _)| MenuAction::PlayFriend(index)),
+                );
+                actions
+            }
+            MenuScreen::Replays => self.replay_focus_actions(),
             MenuScreen::Invite => self.invite_focus_actions(),
         }
     }
 }
 
-/// Dropdown radio rows are distinct controls; slider stops share one control.
+/// The Worlds, Realms and Servers tabs of the play route, whose arrow keys
+/// also follow the painted focus regions.
+pub(super) fn play_tab(screen: MenuScreen) -> bool {
+    matches!(
+        screen,
+        MenuScreen::Play | MenuScreen::Social | MenuScreen::Servers
+    )
+}
+
+/// Radio choices are distinct controls; toggle values and slider stops share one control.
 pub(super) fn same_control(a: MenuAction, b: MenuAction) -> bool {
     match (a, b) {
         (MenuAction::SettingsOption(a, av), MenuAction::SettingsOption(b, bv)) if a == b => {
@@ -649,7 +860,16 @@ pub(super) fn same_control(a: MenuAction, b: MenuAction) -> bool {
                     Some(SettingKind::Toggle | SettingKind::Slider)
                 )
         }
-        (MenuAction::SettingsFullscreen(_), MenuAction::SettingsFullscreen(_)) => true,
+        (MenuAction::SettingsFullscreen(_), MenuAction::SettingsFullscreen(_))
+        | (MenuAction::SettingsScale(_), MenuAction::SettingsScale(_)) => true,
+        (
+            MenuAction::WorldSettings(launcher::local_worlds::in_world::Action::Option(a, _)),
+            MenuAction::WorldSettings(launcher::local_worlds::in_world::Action::Option(b, _)),
+        ) if a == b
+            && a.definition().control == launcher::local_worlds::options::Control::Toggle =>
+        {
+            true
+        }
         _ => a == b,
     }
 }

@@ -1,5 +1,5 @@
 //! Publishes canvas samples to the shared gameplay input owners.
-use crate::{runtime::world, semantic_controls};
+use crate::semantic_controls;
 use bevy::prelude::*;
 
 /// In-memory settings used by gameplay until a menu host replaces them.
@@ -21,11 +21,11 @@ pub(crate) fn screen_focus(
     player: Res<client_state::PlayerRuntime>,
     ui: Res<client_shell::ui_resources::UiRuntimeResource>,
     presentation: Res<client_shell::ui_resources::UiPresentationResource>,
-    world: Res<world::ClientWorld>,
+    world: Res<session_world::ClientWorld>,
     mut focus: ResMut<client_state::ScreenFocus>,
 ) {
     let focused =
-        ui.ui_focused(&player) || presentation.loading_stage().is_some() || world.stream.is_none();
+        ui.ui_focused(&player) || presentation.loading_stage().is_some() || world.session.is_none();
     focus.set_if_neq(client_state::ScreenFocus {
         ui_focused: focused,
         absorbs_input: focused || !capture.0,
@@ -39,12 +39,12 @@ pub(crate) fn sample_input(
     mut source: NonSendMut<InputSource>,
     mut capture: ResMut<CanvasCapture>,
     mut pending: ResMut<semantic_controls::PendingDeviceFrame>,
-    world: Res<world::ClientWorld>,
+    world: Res<session_world::ClientWorld>,
     options: Res<BrowserOptions>,
     mut controls: ResMut<client_state::GameplayScreenControls>,
 ) {
     let mut frame = (source.0)();
-    frame.window_focus_lost |= world.stream.is_none();
+    frame.window_focus_lost |= world.session.is_none();
     capture.0 = !frame.window_focus_lost;
     let pressed = |control| match control {
         semantic_input::PhysicalControl::KeyboardUsage(key) => frame
@@ -66,6 +66,15 @@ pub(crate) fn sample_input(
         .into_iter()
         .flatten()
         .any(pressed);
+    controls.pick_block_with_data = !frame.window_focus_lost
+        && frame
+            .keyboard_mouse
+            .as_ref()
+            .is_some_and(|keyboard| keyboard.modifiers.control);
+    controls.hide_hud = options
+        .0
+        .value(launcher::menu::settings_options::SettingId::HideHud)
+        != 0;
     pending.replace(frame);
 }
 

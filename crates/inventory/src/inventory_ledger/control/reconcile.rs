@@ -15,7 +15,7 @@ impl PlayerInventoryLedger {
             if let Some(window) = state.confirmed
                 && !state.desired_open
                 && self.close_ready()
-                && !self.controls.close_outstanding(window.window_id)
+                && !self.controls.close_outstanding(window)
             {
                 return Some(ControlRequest::Close(window));
             }
@@ -24,10 +24,13 @@ impl PlayerInventoryLedger {
             && self.controls.personal.confirmed.is_none()
             && self.controls.personal.desired_open
             && self.controls.storage.server_window().is_none()
-            && let Some(PersonalWindow::Opening {
-                generation,
-                admitted: false,
-            }) = self.personal
+            && let Some(
+                PersonalWindow::Opening {
+                    generation,
+                    admitted: false,
+                }
+                | PersonalWindow::Recovering { generation },
+            ) = self.personal
         {
             return Some(ControlRequest::Open {
                 generation,
@@ -46,7 +49,13 @@ impl PlayerInventoryLedger {
                 ControlRequest::Open {
                     target_runtime_id, ..
                 } => open_inventory_packet(target_runtime_id),
-                ControlRequest::Close(window) => container_close_packet(window.window_id),
+                ControlRequest::Close(window) => match window.virtual_session_id {
+                    Some(session_id) => protocol::virtual_container_close_packet(
+                        session_id,
+                        protocol::VirtualContainerCloseCause::UserClosed,
+                    ),
+                    None => container_close_packet(window.window_id),
+                },
             })
             .transpose()
             .map_err(|_| InventoryGestureError::InvalidRequest)
@@ -58,10 +67,11 @@ impl PlayerInventoryLedger {
             return false;
         };
         self.controls.sent(request, now_millis);
-        if matches!(request, ControlRequest::Open { .. })
-            && let Some(PersonalWindow::Opening { admitted, .. }) = self.personal.as_mut()
-        {
-            *admitted = true;
+        if let ControlRequest::Open { generation, .. } = request {
+            self.personal = Some(PersonalWindow::Opening {
+                generation,
+                admitted: true,
+            });
         }
         true
     }
@@ -70,6 +80,13 @@ impl PlayerInventoryLedger {
     pub(in crate::inventory_ledger) fn reconcile_personal(&mut self) {
         let state = &self.controls.personal;
         if self.storage.is_some() {
+            return;
+        }
+        if !state.desired_open
+            && state.confirmed.is_none()
+            && state.sent.is_none()
+            && self.personal_close_pending()
+        {
             return;
         }
         match (state.desired_open, state.confirmed) {
@@ -81,25 +98,43 @@ impl PlayerInventoryLedger {
             (true, None)
                 if state.sent.is_none() && self.controls.storage.server_window().is_none() =>
             {
-                if !matches!(self.personal, Some(PersonalWindow::Opening { .. })) {
-                    let generation = self.next_open_generation;
-                    self.next_open_generation = generation.wrapping_add(1).max(1);
-                    self.confirmed.clear_result();
-                    self.refold();
-                    self.personal = Some(PersonalWindow::Opening {
+                if !matches!(
+                    self.personal,
+                    Some(PersonalWindow::Opening { .. } | PersonalWindow::Recovering { .. })
+                ) {
+                    if let Some(PersonalWindow::Closing {
                         generation,
-                        admitted: false,
-                    });
+                        awaiting_open: true,
+                    }) = self.personal
+                    {
+                        self.personal = Some(PersonalWindow::Recovering { generation });
+                    } else {
+                        let generation = self.next_open_generation;
+                        self.next_open_generation = generation.wrapping_add(1).max(1);
+                        self.confirmed.clear_result();
+                        self.refold();
+                        self.personal = Some(PersonalWindow::Opening {
+                            generation,
+                            admitted: false,
+                        });
+                    }
                 }
             }
             (false, Some(window)) => {
                 if self.personal.is_some() {
                     self.personal = Some(PersonalWindow::Closing {
                         generation: window.generation,
+                        awaiting_open: false,
                     });
                 }
             }
-            (false, None) if state.sent.is_none() => self.personal = None,
+            (false, None) if state.sent.is_none() => {
+                if matches!(self.personal, Some(PersonalWindow::Closing { .. })) {
+                    self.finish_personal_close(true);
+                } else {
+                    self.personal = None;
+                }
+            }
             _ => {}
         }
     }
@@ -117,6 +152,30 @@ impl PlayerInventoryLedger {
                     let owned_screen = self
                         .personal
                         .is_some_and(|personal| personal.generation() == generation);
+                    // The reply deadline releases admission, not the screen the user opened.
+                    if owned_screen && self.controls.personal.desired_open {
+                        continue;
+                    }
+                    // A cancelled, unopened screen has changed only local predictions.
+                    // Retire them when its open expires; admitted work keeps its recovery path.
+                    if owned_screen
+                        && !self.has_confirmed_close_inputs()
+                        && !self.pending_requests().any(|pending| {
+                            pending.personal_generation == Some(generation)
+                            && pending.state
+                                != crate::inventory_ledger::InventoryPendingState::AwaitingTransport
+                        })
+                    {
+                        self.abandon_requests(|pending| {
+                            pending.personal_generation == Some(generation)
+                        });
+                    }
+                    if owned_screen && self.personal_generation_pending(generation) {
+                        if matches!(self.personal, Some(PersonalWindow::Opening { .. })) {
+                            self.personal = Some(PersonalWindow::Recovering { generation });
+                        }
+                        continue;
+                    }
                     if owned_screen {
                         self.personal = None;
                         self.controls.personal.desired_open = false;

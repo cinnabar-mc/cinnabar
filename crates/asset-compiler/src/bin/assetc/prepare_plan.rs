@@ -113,11 +113,7 @@ fn font_input(sources: &Sources, manifest: &str) -> Result<String, Box<dyn Error
 pub(super) fn kit_files(sources: &Sources) -> Result<Vec<String>, Box<dyn Error>> {
     // Every run pins the pack through the vanilla manifest; the setup window reads the UI font's.
     let mut files = BTreeSet::from([VANILLA_MANIFEST.to_owned(), FONT_MANIFEST.to_owned()]);
-    let scope = Scope {
-        installed_only: true,
-        only: &[],
-    };
-    for carrier in select(&scope)? {
+    for carrier in CARRIERS {
         for input in carrier.inputs {
             match input {
                 Input::Manifest(path) | Input::File(path) => {
@@ -140,18 +136,12 @@ pub(super) fn kit_files(sources: &Sources) -> Result<Vec<String>, Box<dyn Error>
     Ok(files.into_iter().collect())
 }
 
-/// Which carriers a run may build.
-pub(super) struct Scope<'a> {
-    pub installed_only: bool,
-    /// Carrier names; empty means every carrier in scope.
-    pub only: &'a [String],
-}
-
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub(super) struct Stamp {
     schema: u32,
     pub carriers: BTreeMap<String, Entry>,
-    /// Input digests keyed by path, reused while a file's size and mtime are unchanged.
+    /// Input digests keyed by kit- or checkout-relative path, reused while a file's size and
+    /// mtime are unchanged.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inputs: BTreeMap<String, FileDigest>,
 }
@@ -191,7 +181,7 @@ pub(super) fn write_stamp(dir: &Path, stamp: &Stamp) -> Result<(), Box<dyn Error
 }
 
 pub(super) struct Plan {
-    /// Every carrier in scope, in table order.
+    /// Every carrier this run covers, in table order.
     pub selected: Vec<&'static Carrier>,
     pub stale: Vec<&'static Carrier>,
     pub fingerprints: HashMap<&'static str, String>,
@@ -207,15 +197,18 @@ impl Plan {
     }
 }
 
+/// Plans the carriers `only` names; empty means every carrier.
 pub(super) fn plan(
     context: &Context,
     compiler: &str,
-    scope: &Scope,
+    only: &[String],
     stamp: &Stamp,
 ) -> Result<Plan, Box<dyn Error>> {
-    let selected = select(scope)?;
+    let selected = select(only)?;
     let mut fingerprints = HashMap::new();
+    let (Sources::Checkout(root) | Sources::Kit(root)) = &context.sources;
     let digests = Digests {
+        root,
         previous: &stamp.inputs,
         current: RefCell::default(),
     };
@@ -241,14 +234,13 @@ pub(super) fn plan(
     })
 }
 
-/// The carriers in scope plus everything they read, in table order.
-fn select(scope: &Scope) -> Result<Vec<&'static Carrier>, Box<dyn Error>> {
-    let in_scope = |carrier: &Carrier| carrier.installed || !scope.installed_only;
+/// The named carriers plus everything they read, in table order; no names selects them all.
+fn select(only: &[String]) -> Result<Vec<&'static Carrier>, Box<dyn Error>> {
     let mut wanted: Vec<&'static str> = Vec::new();
-    if scope.only.is_empty() {
-        wanted.extend(CARRIERS.iter().filter(|c| in_scope(c)).map(|c| c.name));
+    if only.is_empty() {
+        wanted.extend(CARRIERS.iter().map(|carrier| carrier.name));
     }
-    for name in scope.only {
+    for name in only {
         let carrier = carriers::by_name(name).ok_or_else(|| {
             let names: Vec<_> = CARRIERS.iter().map(|carrier| carrier.name).collect();
             format!(
@@ -266,7 +258,7 @@ fn select(scope: &Scope) -> Result<Vec<&'static Carrier>, Box<dyn Error>> {
     }
     Ok(CARRIERS
         .iter()
-        .filter(|carrier| wanted.contains(&carrier.name) && in_scope(carrier))
+        .filter(|carrier| wanted.contains(&carrier.name))
         .collect())
 }
 
@@ -325,13 +317,19 @@ fn fingerprint(
 
 /// File digests that skip rehashing a file whose size and mtime match the stamp.
 struct Digests<'a> {
+    /// Keys are relative to it, so a kit that moves after a run keeps its digests.
+    root: &'a Path,
     previous: &'a BTreeMap<String, FileDigest>,
     current: RefCell<BTreeMap<String, FileDigest>>,
 }
 
 impl Digests<'_> {
     fn sha256(&self, path: &Path) -> Result<String, Box<dyn Error>> {
-        let key = path.to_string_lossy().into_owned();
+        let key = path
+            .strip_prefix(self.root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .into_owned();
         if let Some(known) = self.current.borrow().get(&key) {
             return Ok(known.sha256.clone());
         }

@@ -1,6 +1,5 @@
 {
   "numeric": {
-    "Effect": { "Weaving": 33 },
     "HorseFlag": { "Grazing": 5, "MouthOpen": 7 },
     "PlayerFlag": { "Sleeping": 2 }
   },
@@ -16,5 +15,6 @@
     "UnderwaterMovement": "minecraft:underwater_movement"
   },
   "sprint_speed_modifier_id": "d208fc00-42aa-4aad-9276-d5446530de43",
-  "speed_effect_modifier_id": "91aeaa56-376b-4498-935b-2f7f68070635"
+  "speed_effect_modifier_id": "91aeaa56-376b-4498-935b-2f7f68070635",
+  "slowness_effect_modifier_id": "7107de5e-7ce8-4030-940e-514c1f160890"
 }

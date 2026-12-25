@@ -17,14 +17,14 @@ fn view(section: &str) -> MenuView {
     view
 }
 
-fn paint(presentation: &mut UiPresentationRuntime, view: &MenuView, size: [f32; 2]) {
+pub(super) fn paint(presentation: &mut UiPresentationRuntime, view: &MenuView, size: [f32; 2]) {
     let (mut nodes, mut next) = (Vec::new(), 1);
     let metrics = TextMetrics::for_viewport(
         [size[0] as u32, size[1] as u32],
         ui::DpiScale::new(1.0).unwrap(),
         Some(2),
     );
-    presentation.menu_hit_targets = presentation
+    presentation.menu.menu_hit_targets = presentation
         .append_oreui_screen(view, &mut nodes, &mut next, metrics, size, None, &|_| None)
         .unwrap()
         .unwrap();
@@ -100,11 +100,9 @@ fn tab_memory_uses_distinct_scopes_for_shared_settings_controls() {
         [1280.0, 720.0],
     );
     let accessibility = parent_for(&presentation);
-    paint(
-        &mut presentation,
-        &view("video_forced_index"),
-        [1280.0, 720.0],
-    );
+    let mut camera_view = view("video_forced_index");
+    camera_view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Camera;
+    paint(&mut presentation, &camera_view, [1280.0, 720.0]);
     let video = parent_for(&presentation);
     assert_ne!(
         accessibility, video,
@@ -129,6 +127,7 @@ fn tab_memory_uses_distinct_scopes_for_shared_settings_controls() {
 fn native_picker_isolates_focus_and_slider_capture_and_delegates_selected_value() {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
     let mut view = view("video_forced_index");
+    view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Camera;
     let camera = setting("third_person");
     view.settings.dropdown = Some(camera);
     paint(&mut presentation, &view, [600.0, 420.0]);
@@ -201,7 +200,7 @@ fn slider_focus_uses_its_inset_track_anchor_while_pointer_steps_keep_distinct_ac
         matches!(target.action, MenuAction::SettingsOption(index, _) if index == option)
     }).collect();
     assert_eq!(targets.len(), 1);
-    let steps: Vec<_> = presentation.menu_hit_targets.iter().filter(|(action, _)| {
+    let steps: Vec<_> = presentation.menu.menu_hit_targets.iter().filter(|(action, _)| {
         matches!(action, MenuAction::SettingsOption(index, _) if *index == option)
     }).collect();
     assert!(steps.len() > 1);
@@ -209,7 +208,10 @@ fn slider_focus_uses_its_inset_track_anchor_while_pointer_steps_keep_distinct_ac
         .projections
         .oreui_slider_tracks
         .iter()
-        .find_map(|(index, track, _)| (*index == option).then_some(*track))
+        .find_map(|(action, track, _)| {
+            matches!(action, MenuAction::SettingsOption(index, _) if *index == option)
+                .then_some(*track)
+        })
         .unwrap();
     assert_eq!(targets[0].bounds, track);
     assert_eq!(targets[0].bounds.height(), steps[0].1.height());

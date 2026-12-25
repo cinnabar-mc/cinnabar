@@ -148,7 +148,7 @@ fn world_carrier_exact_bytes() {
     .into_boxed_slice();
 
     let bytes = encode_blob(&fixture).expect("encode every world carrier table");
-    assert_eq!(bytes.len(), 1_576_352);
+    assert_eq!(bytes.len(), 1_576_384);
     assert_eq!(
         &bytes[..8],
         &BLOB_MAGIC,
@@ -156,7 +156,7 @@ fn world_carrier_exact_bytes() {
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(&bytes)),
-        "f73c5316e492df3317134041652ccaf240e2a4529db78af3717ef0c70c26002a",
+        "2a74867765861312037748fa182057164efb1fabdd3ed551c6217dfa40cf982e",
         "the complete every-table fixture is the byte-exact world carrier golden"
     );
     assert_eq!(read_u32(&bytes, 20), 2);
@@ -183,6 +183,15 @@ fn world_carrier_exact_bytes() {
     assert_eq!(
         read_u32(&bytes, materials + assets::MATERIAL_BYTES),
         1 << assets::TEXTURE_PAGE_SHIFT
+    );
+    assert_eq!(
+        read_u32(&bytes, materials + assets::MATERIAL_BYTES + 24),
+        assets::NO_MASK,
+        "an unvaried material names no glow mask"
+    );
+    assert_eq!(
+        read_u32(&bytes, materials + assets::MATERIAL_BYTES + 28),
+        assets::NO_MASK
     );
     assert_eq!(read_u32(&bytes, templates + 4), 1);
     assert_eq!(read_u32(&bytes, quads + 40), 1);
@@ -405,7 +414,7 @@ fn mcbeas04_rejects_noncanonical_new_tables_and_limits() {
     }]
     .into_boxed_slice();
     bad_quad.model_quads = vec![assets::ModelQuad {
-        flags: 0x80,
+        flags: assets::MODEL_QUAD_FLAG_WORLD_ALIGNED_UV << 1,
         ..quad
     }]
     .into_boxed_slice();
@@ -668,7 +677,10 @@ fn texture_array(layers: u32) -> TextureArray {
         })
         .collect::<Vec<_>>()
         .into_boxed_slice();
-    TextureArray { layers, mips }
+    TextureArray {
+        layers,
+        mips: mips.into(),
+    }
 }
 
 fn valid_assets() -> CompiledAssets {

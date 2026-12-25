@@ -45,7 +45,7 @@ const LAYER_BYTES: usize = std::mem::size_of::<PrecipitationLayerRecord>();
 const PARAMS_BYTES: usize = std::mem::size_of::<WeatherParamsGpu>();
 const OCCLUSION_BYTES: usize = 2 * (OCCLUSION_SIDE * OCCLUSION_SIDE) as usize * 4;
 /// Fixed seed so the particle mesh is identical across runs.
-const PARTICLE_MESH_SEED: u64 = 0x5745_4154_4845_5231;
+pub(crate) const PARTICLE_MESH_SEED: u64 = 0x5745_4154_4845_5231;
 
 /// Uniform read by `weather.wesl`: box forward offset plus sheet flag, then the grid origin.
 #[repr(C)]
@@ -65,20 +65,33 @@ pub(crate) fn install_weather_render(app: &mut App) {
         crate::shader_safety::from_wesl
     );
     crate::transparent_phase::install(app.sub_app_mut(RenderApp));
+    crate::world_passes::install(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
         .init_resource::<WeatherPipeline>()
         .add_render_command::<Transparent3d, DrawWeatherCommands>()
         .add_systems(RenderStartup, init_weather_gpu)
+        .configure_sets(Render, WeatherSystems.run_if(has_precipitation))
         .add_systems(
             Render,
             (
                 prepare_weather_records.in_set(RenderSystems::PrepareResources),
                 prepare_weather_bind_group.in_set(RenderSystems::PrepareBindGroups),
                 queue_weather
-                    .run_if(render_scene::panorama::world_passes_enabled)
+                    .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
-            ),
+            )
+                .in_set(WeatherSystems),
         );
+}
+
+/// The precipitation systems: they upload layer records and queue draws only for layers.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct WeatherSystems;
+
+/// Without layers the precipitation systems queue nothing, and the sheet upload and bind group
+/// they cache are rebuilt from the scene on the next frame with layers.
+fn has_precipitation(scene: Res<PrecipitationScene>) -> bool {
+    !scene.layers.is_empty()
 }
 
 #[derive(Resource)]
@@ -421,6 +434,10 @@ fn prepare_weather_bind_group(
     gpu.atmosphere_buffer_id = Some(atmosphere.buffer.id());
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a queue system's render-world inputs"
+)]
 fn queue_weather(
     pipeline_cache: Res<PipelineCache>,
     mut pipeline: ResMut<WeatherPipeline>,
@@ -435,12 +452,16 @@ fn queue_weather(
         &bevy::render::camera::ExtractedCamera,
         &Msaa,
     )>,
+    pack: render_scene::shaderpack::ShaderPackDrawnEffects,
 ) {
     if gpu.layer_count == 0 || gpu.max_particles == 0 || scene.layers.is_empty() {
         return;
     }
     let draw_function = draw_functions.read().id::<DrawWeatherCommands>();
     for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+        if pack.replaces(view_entity, |drawn| drawn.weather) {
+            continue;
+        }
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -560,6 +581,32 @@ mod tests {
         let stats = world.resource::<BufferUploadStaging>().stats();
         assert_eq!(stats.staged_writes, 3);
         assert_eq!(stats.fallback_writes, 0);
+    }
+
+    /// Without layers the precipitation systems stage nothing, so the frame skips them.
+    #[test]
+    fn a_scene_without_layers_skips_the_precipitation_systems() {
+        use super::*;
+        use crate::upload_staging::BufferUploadStaging;
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, _) = crate::queue_review_support::app();
+        let world = app.world_mut();
+        let staging = BufferUploadStaging::new(world.resource());
+        world.insert_resource(staging);
+        world.insert_resource(PrecipitationScene::default());
+        world.run_system_once(init_weather_gpu).unwrap();
+        world.run_system_once(prepare_weather_records).unwrap();
+        assert_eq!(
+            world
+                .resource::<BufferUploadStaging>()
+                .stats()
+                .staged_writes,
+            0
+        );
+        assert!(!world.run_system_once(has_precipitation).unwrap());
+        world.resource_mut::<PrecipitationScene>().layers =
+            vec![PrecipitationLayerRecord::default()];
+        assert!(world.run_system_once(has_precipitation).unwrap());
     }
 
     #[test]

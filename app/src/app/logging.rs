@@ -10,6 +10,8 @@ use diagnostics::logging::CallerLayer;
 pub(crate) enum Process {
     Client,
     Setup,
+    /// The crash monitor, which iOS cannot start.
+    #[cfg(not(target_os = "ios"))]
     Monitor,
 }
 
@@ -34,7 +36,9 @@ fn base_filter() -> String {
 pub(crate) fn install(process: Process) {
     let layers = match process {
         Process::Client => profiler_layers(),
-        Process::Setup | Process::Monitor => Vec::new(),
+        Process::Setup => Vec::new(),
+        #[cfg(not(target_os = "ios"))]
+        Process::Monitor => Vec::new(),
     };
     let installed = diagnostics::logging::install(diagnostics::logging::Options {
         base_filter: base_filter(),
@@ -64,7 +68,7 @@ fn verbose_setting_spec(verbose: bool, environment_chose: bool) -> Option<&'stat
 /// Whether `CINNABAR_LOG` or `RUST_LOG` is set to a non-empty filter.
 fn environment_chose_filter() -> bool {
     let set = |value: Option<std::ffi::OsString>| value.is_some_and(|value| !value.is_empty());
-    set(env_compat::var_os(diagnostics::markers::LOG)) || set(std::env::var_os("RUST_LOG"))
+    set(std::env::var_os(diagnostics::markers::LOG)) || set(std::env::var_os("RUST_LOG"))
 }
 
 /// Applies the Verbose logging setting to the installed filter, unless the environment chose

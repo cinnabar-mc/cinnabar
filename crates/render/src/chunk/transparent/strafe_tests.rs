@@ -18,8 +18,7 @@ use bevy::{
 };
 use render_scene::{
     ChunkBiomeTints, ChunkRenderInstance, ChunkTextureAssets, ChunkUploadAcknowledgements,
-    RuntimeStage, RuntimeStageProfiler, TransparentSortMetrics, TransparentWitnessEvidence,
-    TransparentWitnessRequest,
+    RuntimeStage, RuntimeStageProfiler, TransparentSortMetrics,
 };
 
 const OCEAN_RADIUS: i32 = 8;
@@ -28,6 +27,13 @@ const STRAFE_FRAMES: usize = 480;
 const STRAFE_STEP: f32 = 0.1;
 /// Flat water draws without a sort, so the strafe needs shores to have anything to sort.
 const STRAFE_SHORE_PERIOD: i32 = 3;
+
+/// Spawns a render-world sub-chunk entity synced from a main entity of the same id.
+pub(super) fn spawn_chunk(world: &mut World, instance: ChunkRenderInstance) -> Entity {
+    let entity = world.spawn(instance).id();
+    world.entity_mut(entity).insert(MainEntity::from(entity));
+    entity
+}
 
 /// A flat 16x16 water surface, or with `shore` also one wall of side faces, which
 /// makes its faces overlap on screen and their order matter.
@@ -134,12 +140,14 @@ pub(super) fn fixture_sized(radius: i32, shore_period: i32) -> Fixture {
     }))
     .unwrap();
     let device = RenderDevice::from(device);
+    let adapter_info = bevy::render::renderer::RenderAdapterInfo::new(adapter.get_info());
     let adapter = RenderAdapter::new(adapter);
     let mut app = App::new();
     app.insert_resource(PipelineCache::new(device.clone(), false))
         .insert_resource(ChunkGpuArena::new(&device))
         .insert_resource(device)
         .insert_resource(adapter)
+        .insert_resource(adapter_info)
         .insert_resource(RenderQueue::new(queue))
         .insert_resource(ChunkUploadBudget::new(usize::MAX, u64::MAX))
         .insert_resource(RuntimeStageProfiler::new(true))
@@ -151,12 +159,11 @@ pub(super) fn fixture_sized(radius: i32, shore_period: i32) -> Fixture {
         .init_resource::<ChunkGpuRemovalQueue>()
         .init_resource::<TransparentRetirementFence>()
         .init_resource::<GpuUpdateFairness>()
+        .init_resource::<render_scene::ChunkInstanceChanges>()
         .init_resource::<TransparentSortRuntime>()
         .init_resource::<TransparentModelSortRuntime>()
         .init_resource::<TransparentUploadBudget>()
         .init_resource::<TransparentSortMetrics>()
-        .init_resource::<TransparentWitnessRequest>()
-        .init_resource::<TransparentWitnessEvidence>()
         .init_resource::<crate::chunk::transparent::mixed::MixedTerrainRuntime>()
         .init_resource::<DrawFunctions<Transparent3d>>()
         .init_resource::<ViewSortedRenderPhases<Transparent3d>>()
@@ -164,12 +171,13 @@ pub(super) fn fixture_sized(radius: i32, shore_period: i32) -> Fixture {
         .add_render_command::<Transparent3d, DrawTransparentLiquidDirectCommands>()
         .add_render_command::<Transparent3d, DrawTransparentModelCommands>()
         .add_render_command::<Transparent3d, crate::chunk::transparent::mixed::DrawMixedTerrainCommands>();
+    install_visible_transparent_tracking(app.world_mut());
     let mut surfaces = Vec::new();
     for z in -radius..=radius {
         for x in -radius..=radius {
             let key = SubChunkKey::new(0, x, SURFACE_SUBCHUNK_Y, z);
             let surface = ocean_surface(key, is_shore(key, shore_period));
-            surfaces.push((app.world_mut().spawn(surface).id(), key));
+            surfaces.push((spawn_chunk(app.world_mut(), surface), key));
         }
     }
     while app.world().resource::<ChunkGpuArena>().allocations.len() < surfaces.len() {
@@ -269,7 +277,7 @@ impl Fixture {
 
     /// Streams one more water sub-chunk in and uploads it.
     pub(super) fn spawn_surface(&mut self, key: SubChunkKey, shore: bool) {
-        let entity = self.app.world_mut().spawn(ocean_surface(key, shore)).id();
+        let entity = spawn_chunk(self.app.world_mut(), ocean_surface(key, shore));
         self.surfaces.push((entity, key));
         while !self
             .app
@@ -305,7 +313,7 @@ impl Fixture {
         let spawned = into
             .iter()
             .map(|&(key, shore)| {
-                let entity = self.app.world_mut().spawn(ocean_surface(key, shore)).id();
+                let entity = spawn_chunk(self.app.world_mut(), ocean_surface(key, shore));
                 self.surfaces.push((entity, key));
                 entity
             })
@@ -349,31 +357,32 @@ impl Fixture {
 
     /// Runs one prepare and queue for the camera at `camera` looking along `forward`.
     pub(super) fn frame_looking(&mut self, camera: Vec3, forward: Vec3) {
-        let visible = self
+        let mut visible = self
             .surfaces
             .iter()
             .filter(|(_, key)| in_frustum(camera, forward, *key))
             .map(|&(entity, _)| (entity, MainEntity::from(entity)))
-            .collect();
+            .collect::<Vec<_>>();
+        // Bevy lists visible entities by main entity and diffs them against the last frame.
+        visible.sort_unstable_by_key(|(_, main)| *main);
         let world = self.app.world_mut();
         let mut entity = world.entity_mut(self.view);
         entity.get_mut::<ExtractedView>().unwrap().world_from_view =
             GlobalTransform::from(Transform::from_translation(camera).looking_to(forward, Vec3::Y));
-        entity
-            .get_mut::<RenderVisibleEntities>()
-            .unwrap()
+        let mut visibility = entity.get_mut::<RenderVisibleEntities>().unwrap();
+        let class = visibility
             .classes
-            .insert(
-                std::any::TypeId::of::<ChunkRenderInstance>(),
-                bevy::render::view::RenderVisibleEntitiesClass {
-                    entities_cpu_culling: visible,
-                    ..Default::default()
-                },
-            );
+            .entry(std::any::TypeId::of::<ChunkRenderInstance>())
+            .or_default();
+        class.prepare_for_new_frame();
+        class.update_cpu_culled_entities(&visible);
         world
             .resource_mut::<ViewSortedRenderPhases<Transparent3d>>()
             .prepare_for_new_frame(self.retained);
         world.run_system_once(prepare_transparent_sorts).unwrap();
+        world
+            .run_system_once(track_visible_transparent_chunks)
+            .unwrap();
         world.run_system_once(queue_transparent_chunks).unwrap();
         // A frame is long enough for the worker; keep its result for the next prepare.
         let runtime = world.resource::<TransparentSortRuntime>();
@@ -387,6 +396,50 @@ impl Fixture {
             runtime.result_sender.send(result).unwrap();
         }
     }
+}
+
+/// A view is complete only with its own water order, even when an older staged order lands first.
+#[test]
+fn terrain_is_complete_only_once_water_is_sorted_for_the_current_position() {
+    let mut fixture = fixture_sized(1, 1);
+    let complete = |fixture: &Fixture| terrain_uploads_complete(fixture.app.world());
+    let settle = |fixture: &mut Fixture, camera| {
+        for _ in 0..64 {
+            fixture.frame(camera);
+            if complete(fixture) {
+                let runtime = fixture.app.world().resource::<TransparentSortRuntime>();
+                let key = &runtime.state.committed().unwrap().key;
+                let surfaces = fixture.surfaces.iter().map(|(_, key)| *key);
+                let order = TransparentFaceMetric::new(camera).order_camera(surfaces);
+                assert_eq!(key.order_camera, order);
+                return;
+            }
+        }
+        panic!("the water order never settled");
+    };
+    let [start, passed, end] = [-5.7, 2.3, 12.1].map(|x| Vec3::new(x, 64.62, 4.4));
+    settle(&mut fixture, start);
+    fixture.frame(end);
+    assert!(!complete(&fixture));
+    settle(&mut fixture, end);
+
+    let world = fixture.app.world_mut();
+    let mut runtime = world.resource_mut::<TransparentSortRuntime>();
+    runtime.state.committed = None;
+    // Small uploads keep the order for the passed position staged across several frames.
+    runtime.state.upload_cap = 256;
+    while fixture
+        .app
+        .world()
+        .resource::<TransparentSortRuntime>()
+        .state
+        .staged
+        .is_none()
+    {
+        fixture.frame(passed);
+        assert!(!complete(&fixture));
+    }
+    settle(&mut fixture, end);
 }
 
 pub(super) const STAGES: [RuntimeStage; 3] = [

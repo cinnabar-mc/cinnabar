@@ -3,6 +3,7 @@
 use assets::carriers::startup::delivery::StartupCarriers;
 use bevy::{
     anti_alias::AntiAliasPlugin,
+    post_process::PostProcessPlugin,
     prelude::{App, DefaultPlugins, PluginGroup, Window, default},
     render::{RenderPlugin, settings::RenderCreation},
     window::WindowPlugin,
@@ -13,7 +14,6 @@ thread_local! {
 }
 
 mod frame;
-pub(crate) mod jobs;
 mod session;
 mod startup;
 pub use session::{Event, Host};
@@ -51,7 +51,10 @@ pub fn run(
                 render_creation: RenderCreation::Automatic(Box::new(settings)),
                 ..default()
             })
-            .disable::<AntiAliasPlugin>(),
+            .disable::<AntiAliasPlugin>()
+            .add_before::<PostProcessPlugin>(render::ClientPostProcessPlugin)
+            .add_before::<PostProcessPlugin>(render::StockSystemsPlugin)
+            .disable::<PostProcessPlugin>(),
     );
     app.insert_non_send(commands)
         .insert_non_send(crate::browser_input::InputSource(input))
@@ -109,10 +112,11 @@ impl Jobs {
             |jobs, now| jobs.world.run_one(now),
             |jobs, _| jobs.images.run_one(),
             |_, _| client_world::browser_jobs::run_one(),
+            |_, _| actor_animation::run_browser_job(),
             |jobs, _| jobs.ui.run_one(),
             |_, _| render::browser_jobs::run_one(),
             |_, _| client_runtime::browser_jobs::run_one(),
-            |_, _| jobs::run_one(),
+            |_, _| client_runtime::pack_jobs::run_one(),
         ];
         for _ in drivers {
             let driver = drivers[self.next];

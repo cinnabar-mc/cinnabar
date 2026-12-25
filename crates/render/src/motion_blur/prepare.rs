@@ -3,6 +3,7 @@ use super::{
     history::{CameraHistory, ExposureUniform},
     pipeline::BlurPipeline,
 };
+use crate::gpu_allocation::FailedRequests;
 use crate::queue_writes::ProfiledQueue as _;
 use bevy::ecs::system::SystemParam;
 use bevy::{
@@ -25,7 +26,7 @@ pub(super) struct ActorResources<'w> {
 }
 
 #[derive(Component)]
-pub(super) struct BlurView {
+pub(crate) struct BlurView {
     history: CameraHistory,
     uniform: Buffer,
     last_uniform: Option<ExposureUniform>,
@@ -35,8 +36,8 @@ pub(super) struct BlurView {
     pub footprint_pipeline: CachedRenderPipelineId,
     pub row_pipeline: CachedRenderPipelineId,
     pub resolve_pipeline: CachedRenderPipelineId,
-    pub resolved: Option<super::resolve::ResolvedInputs>,
-    pub footprint: Option<super::footprint::Footprint>,
+    pub(super) resolved: Option<super::resolve::ResolvedInputs>,
+    pub(super) footprint: Option<super::footprint::Footprint>,
     pub active: bool,
 }
 
@@ -64,7 +65,6 @@ type Views<'w, 's> = Query<
         &'static ViewTarget,
         &'static ViewDepthStencilTexture,
         &'static Msaa,
-        Option<&'static render_scene::EnhancedRendering>,
         Option<&'static mut BlurView>,
     ),
 >;
@@ -96,12 +96,13 @@ pub(super) fn prepare_views(
     actors: ActorResources,
     mut views: Views,
     removed: RemovedViews,
+    mut failed: Local<FailedRequests<Extent3d>>,
 ) {
     for entity in &removed {
         commands.entity(entity).remove::<BlurView>();
     }
-    for (entity, settings, view, resolution, target, depth, msaa, enhanced, previous) in &mut views
-    {
+    failed.retain(|view| views.contains(view));
+    for (entity, settings, view, resolution, target, depth, msaa, previous) in &mut views {
         let pose = view.world_from_view.to_matrix();
         let clip = view.clip_from_world.map_or(view.clip_from_view, |clip| {
             (clip.as_dmat4() * pose.as_dmat4()).as_mat4()
@@ -140,7 +141,7 @@ pub(super) fn prepare_views(
                 active: false,
             };
             update(
-                &mut new_view,
+                (&mut new_view, entity, &mut failed),
                 history,
                 *settings,
                 target,
@@ -151,7 +152,6 @@ pub(super) fn prepare_views(
                 &pipeline,
                 &cache,
                 &actors,
-                enhanced.is_some(),
                 &neutral_motion,
             );
             commands.entity(entity).insert(new_view);
@@ -162,7 +162,7 @@ pub(super) fn prepare_views(
         state.row_pipeline = row_pipeline;
         state.resolve_pipeline = resolve_pipeline;
         update(
-            state,
+            (state, entity, &mut failed),
             history,
             *settings,
             target,
@@ -173,7 +173,6 @@ pub(super) fn prepare_views(
             &pipeline,
             &cache,
             &actors,
-            enhanced.is_some(),
             &neutral_motion,
         );
     }
@@ -184,7 +183,7 @@ pub(super) fn prepare_views(
     reason = "view resources are borrowed together during preparation"
 )]
 fn update(
-    state: &mut BlurView,
+    (state, entity, failed): (&mut BlurView, Entity, &mut FailedRequests<Extent3d>),
     history: CameraHistory,
     settings: CameraMotionBlur,
     target: &ViewTarget,
@@ -195,7 +194,6 @@ fn update(
     pipeline: &BlurPipeline,
     cache: &PipelineCache,
     actors: &ActorResources,
-    enhanced: bool,
     neutral_motion: &TextureView,
 ) {
     crate::actor_render::motion::prepare(
@@ -208,7 +206,6 @@ fn update(
         state.history.continuous(history, settings),
         depth,
         target.main_texture_format() == render_scene::SCENE_HDR_FORMAT,
-        enhanced,
         device,
         queue,
         cache,
@@ -235,29 +232,43 @@ fn update(
         .actors
         .as_ref()
         .map_or(neutral_motion, |actors| &actors.view);
-    if super::resolve::ResolvedInputs::prepare(
-        &mut state.resolved,
-        device,
-        cache,
-        pipeline.resolve_layout(samples),
-        &state.uniform,
-        (crate::scene_sampling::view_depth(depth), motion),
-        target.main_texture().size(),
-    ) {
+    let size = target.main_texture().size();
+    let prepared = failed.attempt(entity, size, || {
+        if super::resolve::ResolvedInputs::prepare(
+            &mut state.resolved,
+            device,
+            cache,
+            pipeline.resolve_layout(samples),
+            &state.uniform,
+            (crate::scene_sampling::view_depth(depth), motion),
+            size,
+        ) {
+            state.bindings.clear();
+        }
+        if let Some(resolved) = &state.resolved
+            && super::footprint::Footprint::prepare(
+                &mut state.footprint,
+                device,
+                cache,
+                pipeline.footprint_layouts(),
+                &state.uniform,
+                &resolved.motion,
+                size,
+            )
+        {
+            state.bindings.clear();
+        }
+        (state.resolved.is_some() && state.footprint.is_some()).then_some(())
+    });
+    if prepared.is_none() {
+        // Out of memory: the frame keeps its unblurred scene while the targets back off.
+        state.resolved = None;
+        state.footprint = None;
         state.bindings.clear();
+        state.active = false;
+        return;
     }
     let resolved = state.resolved.as_ref().unwrap();
-    if super::footprint::Footprint::prepare(
-        &mut state.footprint,
-        device,
-        cache,
-        pipeline.footprint_layouts(),
-        &state.uniform,
-        &resolved.motion,
-        target.main_texture().size(),
-    ) {
-        state.bindings.clear();
-    }
     let footprint = &state.footprint.as_ref().unwrap().view;
     if state
         .bindings

@@ -2,6 +2,7 @@
 //! lists rebuild only when its visible set, a visible allocation, the tint table or a probe
 //! changes them; each pass's commands rebuild only when its list or face selection changes.
 
+use bevy::ecs::entity::EntityHashMap;
 use bevy::render::view::RenderVisibleEntitiesClass;
 use render_scene::RuntimeStageProfiler;
 
@@ -13,24 +14,32 @@ const MAX_TRACKED_CHANGES: usize = 1024;
 /// Allocation changes the opaque queue has not consumed yet.
 #[derive(Default)]
 pub(in crate::chunk) struct TerrainBatchChanges {
-    /// Changed render entities with their main entities; empty once `all` is set.
-    changed: Vec<(Entity, MainEntity)>,
-    /// Every view rebuilds: the tint table changed, a changed entity has no main entity, or
-    /// too many changed.
+    /// Changed render entities with their main entities, or `None` when every view rebuilds
+    /// because a despawned entity no longer tells which ones showed it. Empty once `all` is set.
+    changed: EntityHashMap<Option<MainEntity>>,
+    /// Every view rebuilds from scratch: the tint table changed or too many entities did.
     all: bool,
     /// Some allocation changed, so the resident model summary is stale.
     any: bool,
 }
 
 impl TerrainBatchChanges {
-    fn record(&mut self, entity: Entity, main: Option<MainEntity>) {
+    pub(in crate::chunk) fn record(&mut self, entity: Entity, main: Option<MainEntity>) {
         self.any = true;
-        match main {
-            Some(main) if !self.all && self.changed.len() < MAX_TRACKED_CHANGES => {
-                self.changed.push((entity, main));
-            }
-            _ => self.invalidate_all(),
+        if self.changed.len() >= MAX_TRACKED_CHANGES {
+            self.invalidate_all();
         }
+        if !self.all {
+            self.changed
+                .entry(entity)
+                .and_modify(|known| *known = known.filter(|known| Some(*known) == main))
+                .or_insert(main);
+        }
+    }
+
+    /// Whether the entity's allocation is the one the preceding queue saw.
+    pub(in crate::chunk) fn unchanged(&self, entity: Entity) -> bool {
+        !self.all && !self.changed.contains_key(&entity)
     }
 
     fn invalidate_all(&mut self) {
@@ -110,21 +119,33 @@ impl RetainedTerrainBatches {
         let lists = self.views.entry(view).or_default();
         lists.frame = self.frame;
         let same_source = lists.source.iter().copied().eq(current());
-        let stale = !reusable
-            || !lists.reusable
-            || changes.all
+        let reuse = reusable && lists.reusable && !changes.all;
+        let stale = !reuse
             || !same_source
-            || visible.is_some_and(|class| {
-                changes
-                    .changed
-                    .iter()
-                    .any(|&(entity, main)| class.entity_pair_is_visible(entity, main))
+            || changes.changed.iter().any(|(&entity, &main)| {
+                main.is_none_or(|main| {
+                    visible.is_some_and(|class| class.entity_pair_is_visible(entity, main))
+                })
             });
+        // Changes are seen once, so units left unbuilt since they last staled may miss some.
+        if !reuse || lists.units_stale {
+            lists.units = None;
+        }
         if !same_source {
             lists.source.clear();
             lists.source.extend(current());
         }
         if stale {
+            lists.retained_drawable.clear();
+            if reuse && lists.drawable_built {
+                let unchanged = |terrain: &&DrawableTerrain| changes.unchanged(terrain.entity);
+                let ViewTerrainLists {
+                    drawable,
+                    retained_drawable,
+                    ..
+                } = &mut *lists;
+                retained_drawable.extend(drawable.iter().filter(unchanged));
+            }
             lists.invalidate();
             self.stats.lists_rebuilt += 1;
         } else {
@@ -189,9 +210,12 @@ pub(in crate::chunk) struct ViewTerrainLists {
     visible_models: Option<ModelWorkloadCount>,
     drawable: Vec<DrawableTerrain>,
     drawable_built: bool,
+    /// Entries of the preceding `drawable` whose allocations still hold, in its order.
+    retained_drawable: Vec<DrawableTerrain>,
     /// Indirect views: drawable entities and keys by entity, and the queued cube order.
     by_entity: Vec<(Entity, SubChunkKey)>,
     cubes: Vec<Entity>,
+    other_order: Vec<Entity>,
     indirect_built: bool,
     /// The view transform `cubes` was sorted for.
     cube_view: Option<Mat4>,
@@ -209,15 +233,18 @@ impl ViewTerrainLists {
     }
 
     /// Shares allocation descriptors until the same tracker that owns the drawable lists stales.
+    /// `changes` must be those this queue refreshed the view with.
     pub(in crate::chunk) fn units(
         &mut self,
         allocations: &Query<&GpuChunkAllocation>,
+        changes: &TerrainBatchChanges,
     ) -> Arc<super::units::sources::UnitSources> {
         if self.units_stale || self.units.is_none() {
             self.units = Some(Arc::new(super::units::sources::UnitSources::build(
                 &self.drawable,
                 allocations,
                 self.units.as_deref(),
+                changes,
             )));
             self.units_stale = false;
         }
@@ -237,7 +264,8 @@ impl ViewTerrainLists {
         *visible_models.get_or_insert_with(|| summarize(source))
     }
 
-    /// The drawable visible terrain in Bevy's order, admitted again only after the lists staled.
+    /// The drawable visible terrain in Bevy's order. After the lists staled, only terrain that
+    /// entered the view or changed is admitted again.
     pub(in crate::chunk) fn drawable(
         &mut self,
         mut admit: impl FnMut(Entity, MainEntity) -> Option<DrawableTerrain>,
@@ -247,17 +275,28 @@ impl ViewTerrainLists {
             let _span =
                 bevy::log::info_span!("terrain.batch_lists", visible = self.source.len()).entered();
             let Self {
-                source, drawable, ..
+                source,
+                drawable,
+                retained_drawable,
+                ..
             } = self;
+            let mut retained = retained_drawable.iter().peekable();
             drawable.clear();
-            drawable.extend(
-                source
-                    .iter()
-                    .filter_map(|&(entity, main)| admit(entity, main)),
-            );
+            drawable.extend(source.iter().filter_map(|&(entity, main)| {
+                while retained.next_if(|terrain| terrain.main < main).is_some() {}
+                retained
+                    .next_if(|terrain| (terrain.entity, terrain.main) == (entity, main))
+                    .copied()
+                    .or_else(|| admit(entity, main))
+            }));
             self.drawable_built = true;
         }
         &self.drawable
+    }
+
+    /// Current cube/cutout order and model/liquid order after indirect-list refresh.
+    pub(in crate::chunk) fn cull_orders(&self) -> [&[Entity]; 2] {
+        [&self.cubes, &self.other_order]
     }
 
     /// The indirect lists that changed since the view's batches were queued. `requeue` rebuilds
@@ -276,6 +315,7 @@ impl ViewTerrainLists {
                     .iter()
                     .map(|terrain| (terrain.entity, terrain.key)),
             );
+            self.other_order = self.by_entity.iter().map(|(entity, _)| *entity).collect();
             self.indirect_built = true;
         }
         let mut cubes = None;
@@ -292,7 +332,7 @@ impl ViewTerrainLists {
             }
         }
         IndirectListUpdate {
-            visible: rebuilt.then(|| self.by_entity.iter().map(|(entity, _)| *entity).collect()),
+            visible: rebuilt.then(|| self.other_order.clone()),
             cubes,
             sorted,
         }
@@ -323,8 +363,8 @@ pub(in crate::chunk) fn track_terrain_batch_changes(
     }
 }
 
-/// Drops the batches of views not queued through CPU-planned indirect draws this frame;
-/// returns whether any were dropped.
+/// Drops CPU command batches whose views are no longer active on either draw path.
+/// Returns whether any were dropped.
 pub(in crate::chunk) fn retain_indirect_views<T>(
     batches: &mut HashMap<Entity, T>,
     views: &[Entity],
@@ -455,13 +495,17 @@ pub(in crate::chunk) fn prepare_chunk_indirect_batches(
     {
         append_indirect_batch(batch, &mut all_commands);
     }
-    if !all_commands.is_empty() {
-        upload_indirect_commands_if_changed(
+    if !all_commands.is_empty()
+        && upload_indirect_commands_if_changed(
             &mut arena,
             &render_device,
             &render_queue,
             &all_commands,
-        );
+        )
+        .is_err()
+    {
+        retained.commands = all_commands;
+        return;
     }
     retained.uploaded_buffer = Some(arena.indirect_buffer.id());
     retained.layout_changed = false;

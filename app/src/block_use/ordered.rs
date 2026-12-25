@@ -11,22 +11,33 @@ pub(crate) fn press(
     mut runtime: ResMut<BlockUseRuntime>,
     mut swings: ResMut<SwingTracker>,
     mut item_use: ResMut<client_interaction::item_use::ItemUseRuntime>,
-    movement: Res<MovementTicker>,
+    mut movement: ResMut<MovementTicker>,
 ) -> bool {
     let pressed = input.edge.pressed;
-    let attacking = input.edge.buttons.held(Action::Attack);
     let now = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
     runtime.synchronize(movement.interaction_authority_identity());
     if pressed {
         runtime.forget_press_resolution();
     }
+    // Eating or another item use ignores the press for block and actor use, and a held-action
+    // stop does not keep it for later. Item use still observes it: that starts nothing while a
+    // use is active, but keeps a held Use repeating once the use ends, as vanilla's held build
+    // action does.
+    let vetoed = pressed
+        && item_use.vetoes_build_action(
+            &player,
+            context
+                .client_world
+                .stream()
+                .map(|stream| stream.authority()),
+        );
     let resolved = (|| {
         if (runtime.stopping() || runtime.last_success_destination().is_some())
-            && !stop_block_use(&mut runtime, &context, pressed && !attacking)
+            && !stop_block_use(&mut runtime, &context, pressed && !vetoed)
         {
             return false;
         }
-        if !pressed || attacking || context.melee.blocks_use_at(now) {
+        if !pressed || context.melee.blocks_use_at(now) {
             return true;
         }
         if !movement.accepts_block_interactions()
@@ -35,15 +46,16 @@ pub(crate) fn press(
         {
             return false;
         }
+        if vetoed {
+            return true;
+        }
         let Some(selection) = verified_use_selection(&player, &context.ui) else {
             return false;
         };
         runtime.selection_changed(&selection);
         runtime.observe_use(input.edge.buttons.held(Action::Use), true, false, true);
-        let (Some(state), Some(pick)) = (
-            movement.build_action_state(),
-            runtime.pick(movement.interaction_authority_identity()),
-        ) else {
+        let (Some(state), Some(pick)) = (movement.build_action_state(), runtime.pick(&movement))
+        else {
             return false;
         };
         let game_mode = player.facts.player_game_mode();
@@ -75,7 +87,7 @@ pub(crate) fn press(
             mode,
             clock.survival,
             input.context.identity,
-            movement.interaction_authority_identity().1,
+            movement.position_authority_identity().1,
             &runtime,
             Some(pick),
             ItemUseTrigger::PlayerInput,
@@ -86,6 +98,7 @@ pub(crate) fn press(
                 clock.now,
                 state.tick.saturating_add(1),
                 LocalUse::Nothing,
+                false,
                 clock,
             );
             return true;
@@ -104,7 +117,7 @@ pub(crate) fn press(
             &mut runtime,
             &mut item_use,
             &mut swings,
-            &movement,
+            &mut movement,
             &mut build,
         )
     })();
@@ -118,9 +131,24 @@ pub(crate) fn fence(
     mut runtime: ResMut<BlockUseRuntime>,
     context: BlockUseContext,
 ) -> bool {
-    if runtime.stopping() || (attack && runtime.last_success_destination().is_some()) {
+    if needs_stop(&runtime, attack) {
         stop_block_use(&mut runtime, &context, false)
     } else {
         true
     }
+}
+
+/// Whether [`fence`] has a stop to send before an action; `attack` marks an attack press.
+fn needs_stop(runtime: &BlockUseRuntime, attack: bool) -> bool {
+    runtime.stopping() || (attack && runtime.last_success_destination().is_some())
+}
+
+/// Runs [`fence`], admitting at once without fetching its block-use context when no stop
+/// is pending. The result and every side effect match running the system.
+pub(crate) fn run_fence(world: &mut bevy::prelude::World, attack: bool) -> bool {
+    if !needs_stop(world.resource::<BlockUseRuntime>(), attack) {
+        return true;
+    }
+    crate::ordered_interactions::run_cached(world, fence, attack)
+        .expect("accepted block stop carrier")
 }

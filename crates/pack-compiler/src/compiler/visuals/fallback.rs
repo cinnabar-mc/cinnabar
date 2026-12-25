@@ -1,4 +1,4 @@
-use assets::facts::{BlockRenderKind as R, block_render_fact};
+use assets::facts::block_render_fact;
 use std::sync::OnceLock;
 
 use super::context::{
@@ -18,31 +18,9 @@ const ENTRY_BYTES: usize = 25;
 /// registry itself may carry.
 const MAX_ENTRY_COUNT: usize = 65_536;
 
-/// One embedded provisional fallback inventory stamped with the exact
-/// registry wire protocol whose network hashes key its entries.
-struct EmbeddedTable {
-    protocol: u32,
-    bytes: &'static [u8],
-}
-
-/// Every provisional fallback inventory this compiler can consume. A compile
-/// resolves exactly the table stamped for the active block registry's
-/// header-derived wire protocol; no other table may serve it.
-const EMBEDDED_TABLES: [EmbeddedTable; 2] = [
-    EmbeddedTable {
-        protocol: 1001,
-        bytes: include_bytes!("../../../data/vanilla-fallback-v1001.bin"),
-    },
-    EmbeddedTable {
-        protocol: 2193,
-        bytes: include_bytes!("../../../../assets/data/vanilla-fallback-v2193.bin"),
-    },
-];
-
-/// One parse-once slot per embedded table, indexed in lockstep.
-const PARSED_SLOTS: usize = EMBEDDED_TABLES.len();
-const _: () = assert!(EMBEDDED_TABLES[0].bytes.len() >= HEADER_BYTES);
-const _: () = assert!(EMBEDDED_TABLES[1].bytes.len() >= HEADER_BYTES);
+/// The provisional fallback inventory, keyed by the active registry's network hashes.
+const EMBEDDED_TABLE: &[u8] = include_bytes!("../../../../assets/data/vanilla-fallback-v2259.bin");
+const _: () = assert!(EMBEDDED_TABLE.len() >= HEADER_BYTES);
 
 fn identity_fingerprint(record: &RegistryRecord) -> u64 {
     let mut hash = 14_695_981_039_346_656_037_u64;
@@ -61,9 +39,8 @@ fn identity_fingerprint(record: &RegistryRecord) -> u64 {
 /// One parsed provisional fallback inventory bound to its validated byte span.
 ///
 /// The entry count comes from the table header instead of a compile-time
-/// constant, so a sibling table for another registry protocol (with a
-/// different count) parses through the same code path while magic, format
-/// version, and exact length stay strictly validated.
+/// constant, while magic, format version, and exact length stay strictly
+/// validated.
 #[derive(Debug)]
 pub(in crate::compiler) struct FallbackInventory<'a> {
     bytes: &'a [u8],
@@ -147,7 +124,11 @@ impl<'a> FallbackInventory<'a> {
         self.entry_unfiltered(record)
     }
 
-    fn entry_unfiltered(&self, record: &RegistryRecord) -> Option<([i16; 3], [i16; 3], u8)> {
+    /// Inventory hit for `record`, including families with an exact route.
+    pub(in crate::compiler) fn entry_unfiltered(
+        &self,
+        record: &RegistryRecord,
+    ) -> Option<([i16; 3], [i16; 3], u8)> {
         let mut left = 0;
         let mut right = self.entry_count;
         while left < right {
@@ -236,13 +217,20 @@ fn has_exact_family_route(record: &RegistryRecord) -> bool {
         .kind
         .route()
         .overrides_fallback
+        || super::heavy_core::is_record(record)
+        || super::speleothem::is_record(record)
+        || super::chorus::is_flower(record)
+        || super::chorus::is_plant(record)
+        || super::spore_blossom::is_record(record)
+        || super::redstone_wire::is_record(record)
+        || super::dried_ghast::is_record(record)
+        || super::turtle_egg::is_record(record)
+        || super::dripleaf::is_record(record)
+        || super::trip_wire::is_record(record)
+        || super::scaffolding::is_record(record)
         || matches!(
             record.model_family,
             ModelFamily::Cross | ModelFamily::Crop | ModelFamily::Torch | ModelFamily::Rail
-        )
-        || matches!(
-            block_render_fact(&record.name).kind,
-            R::Ice | R::FrostedIce | R::SnowLayer
         )
 }
 
@@ -279,29 +267,19 @@ fn u32_at(bytes: &[u8], offset: usize) -> u32 {
     ])
 }
 
-/// Resolves the parsed embedded inventory stamped for the active registry
-/// wire protocol. A protocol with no stamped table fails closed with typed
-/// attribution naming both the active protocol and every supported stamp.
+/// Resolves the embedded inventory, refusing a registry protocol whose identities it does not carry.
 pub(in crate::compiler) fn inventory(
     protocol: u32,
 ) -> Result<&'static FallbackInventory<'static>, AssetError> {
-    static PARSED: [OnceLock<FallbackInventory<'static>>; PARSED_SLOTS] =
-        [OnceLock::new(), OnceLock::new()];
-    let Some((slot, table)) = EMBEDDED_TABLES
-        .iter()
-        .enumerate()
-        .find(|(_, table)| table.protocol == protocol)
-    else {
+    static PARSED: OnceLock<FallbackInventory<'static>> = OnceLock::new();
+    let active = assets::active_content_registry_protocol();
+    if protocol != active {
         return Err(invalid_fallback_detail(format!(
-            "active registry protocol {protocol} has no embedded vanilla-fallback inventory; embedded tables are stamped for protocols {:?}",
-            EMBEDDED_TABLES
-                .iter()
-                .map(|table| table.protocol)
-                .collect::<Vec<_>>()
+            "registry protocol {protocol} has no embedded vanilla-fallback inventory; the embedded table serves protocol {active}"
         )));
-    };
-    Ok(PARSED[slot].get_or_init(|| {
-        FallbackInventory::parse(table.bytes)
+    }
+    Ok(PARSED.get_or_init(|| {
+        FallbackInventory::parse(EMBEDDED_TABLE)
             .expect("embedded vanilla-fallback inventory must parse")
     }))
 }
@@ -350,6 +328,16 @@ pub(in crate::compiler) fn compile_rule(
         materials,
         min,
         max,
+        if record
+            .traits
+            .contains(assets::registry::BlockTraits::CHORUS_CONNECT)
+        {
+            assets::MODEL_TEMPLATE_FLAG_CHORUS
+        } else if block_render_fact(&record.name).kind == assets::facts::BlockRenderKind::Azalea {
+            assets::MODEL_TEMPLATE_FLAG_AZALEA
+        } else {
+            0
+        },
         template_by_key,
         storage.templates,
         storage.quads,
@@ -364,73 +352,119 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_inventories_are_sorted_unique_and_bounded() {
-        // Protocol 2193 fans the 16 trip wire states out to their 256 connection variants.
-        for (table_bytes, entries) in EMBEDDED_TABLES
-            .iter()
-            .map(|table| table.bytes)
-            .zip([2_031, 2_271])
-        {
-            let table = FallbackInventory::parse(table_bytes).expect("parse embedded inventory");
-            assert_eq!(table.entry_count, entries);
-            assert!(
-                (1..table.entry_count)
-                    .all(|index| table.entry_at(index - 1).0 < table.entry_at(index).0)
-            );
-            let zero_volume = (0..table.entry_count)
-                .map(|index| table.entry_at(index))
-                .filter(|(_, _, min, max, _)| min.iter().zip(max).any(|(min, max)| min >= max))
-                .count();
-            assert_eq!(zero_volume, 5);
-            assert!(
-                (0..table.entry_count)
-                    .map(|index| table.entry_at(index))
-                    .all(|(_, _, min, max, alpha)| {
-                        min.iter().all(|value| (0..=256).contains(value))
-                            && max.iter().all(|value| (0..=256).contains(value))
-                            && matches!(alpha, ALPHA_CUTOUT | ALPHA_BLEND)
-                    })
-            );
+    fn inventory_selection_preserves_the_placed_envelope() {
+        let protocol = assets::active_content_registry_protocol();
+        let records =
+            assets::read_registry_for_protocol(assets::pinned_block_registry_bytes(), protocol)
+                .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir(directory.path().join("textures")).unwrap();
+        for (path, content) in [
+            ("blocks.json", "{}"),
+            ("textures/terrain_texture.json", r#"{"texture_data":{}}"#),
+            ("textures/flipbook_textures.json", "[]"),
+        ] {
+            std::fs::write(directory.path().join(path), content).unwrap();
         }
+        let pack = read_pack(directory.path()).unwrap();
+        let descriptors = BTreeMap::new();
+        let inputs = RuleInputs {
+            pack: &pack,
+            material_by_descriptor: &descriptors,
+            vanilla_fallback_material: 1,
+            fallback: inventory(protocol).unwrap(),
+            sheet_tiles: &Default::default(),
+        };
+        let mut templates = Vec::new();
+        let mut quads = Vec::new();
+        let mut interned = BTreeMap::new();
+        let mut seen = 0;
+        for record in records.iter().filter(|record| {
+            block_render_fact(&record.name).kind == assets::facts::BlockRenderKind::Azalea
+        }) {
+            let (min, max, _) = inputs.fallback.entry(record).unwrap();
+            let CompileRuleResult::Compiled(visual) = compile_rule(
+                record,
+                &inputs,
+                &mut interned,
+                &mut ModelStorage {
+                    templates: &mut templates,
+                    quads: &mut quads,
+                },
+            )
+            .unwrap() else {
+                panic!("missing inventory visual")
+            };
+            let template = &templates[visual.model_template as usize];
+            let expected =
+                if block_render_fact(&record.name).kind == assets::facts::BlockRenderKind::Azalea {
+                    assets::MODEL_TEMPLATE_FLAG_AZALEA
+                } else {
+                    assets::MODEL_TEMPLATE_FLAG_CHORUS
+                };
+            assert_eq!(template.flags, expected);
+            let placed = &quads[template.quad_start as usize..][..template.quad_count as usize];
+            let mut bounds = [[i16::MAX; 3], [i16::MIN; 3]];
+            for point in placed.iter().flat_map(|quad| quad.positions) {
+                for axis in 0..3 {
+                    bounds[0][axis] = bounds[0][axis].min(point[axis]);
+                    bounds[1][axis] = bounds[1][axis].max(point[axis]);
+                }
+            }
+            assert_eq!(bounds, [min, max]);
+            let ordinary = intern_cuboid_template(
+                visual.faces,
+                min,
+                max,
+                0,
+                &mut interned,
+                &mut templates,
+                &mut quads,
+            )
+            .unwrap();
+            assert_ne!(
+                ordinary, visual.model_template,
+                "GUI shape participates in interning"
+            );
+            assert_eq!(templates[ordinary as usize].flags, 0);
+            seen += 1;
+        }
+        assert!(seen >= 2, "both azalea block types are registered");
     }
 
     #[test]
-    fn generated_inventory_matches_only_the_pinned_canonical_registry_identities() {
-        let records = assets::read_registry(include_bytes!(
-            "../../../../assets/data/block-registry-v1001.bin"
-        ))
-        .expect("decode pinned protocol-1001 registry");
-        let table = inventory(1001).expect("resolve the legacy-stamped inventory");
-        let matched = records
-            .iter()
-            .filter(|record| table.entry_unfiltered(record).is_some())
-            .collect::<Vec<_>>();
-        let names = matched
-            .iter()
-            .map(|record| record.name.as_ref())
-            .collect::<std::collections::BTreeSet<_>>();
-
-        assert_eq!(matched.len(), 2_031);
-        assert_eq!(names.len(), 335);
+    fn embedded_inventory_is_sorted_unique_and_bounded() {
+        let table = FallbackInventory::parse(EMBEDDED_TABLE).expect("parse embedded inventory");
+        // Includes expanded tripwire and redstone connection states.
+        assert_eq!(table.entry_count, 3_662);
         assert!(
-            matched
-                .iter()
-                .all(|record| !record.flags.contains(BlockFlags::AIR))
+            (1..table.entry_count)
+                .all(|index| table.entry_at(index - 1).0 < table.entry_at(index).0)
         );
-
-        let mut tampered = (*matched[0]).clone();
-        tampered.canonical_state = format!("{} ", tampered.canonical_state).into_boxed_str();
-        assert_eq!(table.entry(&tampered), None);
+        let zero_volume = (0..table.entry_count)
+            .map(|index| table.entry_at(index))
+            .filter(|(_, _, min, max, _)| min.iter().zip(max).any(|(min, max)| min >= max))
+            .count();
+        assert_eq!(zero_volume, 5);
+        assert!(
+            (0..table.entry_count)
+                .map(|index| table.entry_at(index))
+                .all(|(_, _, min, max, alpha)| {
+                    min.iter().all(|value| (0..=256).contains(value))
+                        && max.iter().all(|value| (0..=256).contains(value))
+                        && matches!(alpha, ALPHA_CUTOUT | ALPHA_BLEND)
+                })
+        );
     }
 
     #[test]
     fn generated_current_inventory_matches_only_the_checked_in_current_registry_identities() {
         let records = assets::read_registry_for_protocol(
-            include_bytes!("../../../../assets/data/block-registry-v2193.bin"),
-            2193,
+            include_bytes!("../../../../assets/data/block-registry-v2259.bin"),
+            2259,
         )
-        .expect("decode checked-in protocol-2193 registry");
-        let table = inventory(2193).expect("resolve the current-stamped inventory");
+        .expect("decode checked-in protocol-2259 registry");
+        let table = inventory(2259).expect("resolve the embedded inventory");
         let matched = records
             .iter()
             .filter(|record| table.entry_unfiltered(record).is_some())
@@ -440,7 +474,7 @@ mod tests {
             .map(|record| record.name.as_ref())
             .collect::<std::collections::BTreeSet<_>>();
 
-        assert_eq!(matched.len(), 2_271);
+        assert_eq!(matched.len(), 3_662);
         assert_eq!(names.len(), 335);
         assert!(
             matched
@@ -454,38 +488,24 @@ mod tests {
     }
 
     #[test]
-    fn every_embedded_entry_resolves_against_its_own_stamped_registry() {
-        let legacy_records = assets::read_registry(include_bytes!(
-            "../../../../assets/data/block-registry-v1001.bin"
-        ))
-        .expect("decode pinned protocol-1001 registry");
-        inventory(1001)
-            .expect("resolve the legacy-stamped inventory")
-            .validate_coverage(&legacy_records)
-            .expect("every legacy entry resolves against the legacy registry");
-
-        let current_records = assets::read_registry_for_protocol(
-            include_bytes!("../../../../assets/data/block-registry-v2193.bin"),
-            2193,
+    fn every_embedded_entry_resolves_against_the_current_registry() {
+        let records = assets::read_registry_for_protocol(
+            include_bytes!("../../../../assets/data/block-registry-v2259.bin"),
+            2259,
         )
-        .expect("decode checked-in protocol-2193 registry");
-        inventory(2193)
-            .expect("resolve the current-stamped inventory")
-            .validate_coverage(&current_records)
-            .expect("every current entry resolves against the current registry");
+        .expect("decode checked-in protocol-2259 registry");
+        inventory(2259)
+            .expect("resolve the embedded inventory")
+            .validate_coverage(&records)
+            .expect("every entry resolves against the current registry");
     }
 
     #[test]
-    fn selection_binds_each_supported_protocol_to_its_own_stamped_inventory() {
-        let legacy = inventory(1001).expect("resolve the legacy-stamped inventory");
-        let current = inventory(2193).expect("resolve the current-stamped inventory");
-        assert!(!std::ptr::eq(legacy, current));
-
-        let error = inventory(9999).expect_err("an unstamped protocol must fail closed");
+    fn a_registry_protocol_the_table_does_not_serve_fails_closed() {
+        let error = inventory(9999).expect_err("a foreign protocol must fail closed");
         let message = error.to_string();
         assert!(message.contains("9999"), "{message}");
-        assert!(message.contains("1001"), "{message}");
-        assert!(message.contains("2193"), "{message}");
+        assert!(message.contains("2259"), "{message}");
     }
 
     #[test]
@@ -522,14 +542,14 @@ mod tests {
 
     #[test]
     fn a_stale_table_copy_still_parses_but_fails_coverage() {
-        let mut stale = EMBEDDED_TABLES[1].bytes.to_vec();
+        let mut stale = EMBEDDED_TABLE.to_vec();
         stale[HEADER_BYTES + 4] ^= 1;
         let table = FallbackInventory::parse(&stale).expect("a stale copy keeps a valid format");
         let records = assets::read_registry_for_protocol(
-            include_bytes!("../../../../assets/data/block-registry-v2193.bin"),
-            2193,
+            include_bytes!("../../../../assets/data/block-registry-v2259.bin"),
+            2259,
         )
-        .expect("decode checked-in protocol-2193 registry");
+        .expect("decode checked-in protocol-2259 registry");
 
         let error = table
             .validate_coverage(&records)
@@ -602,7 +622,7 @@ mod tests {
         let bytes = synthetic_table(&entries);
         let table = FallbackInventory::parse(&bytes).expect("parse synthetic sibling table");
 
-        // A different count than the embedded 2,031-entry table proves the
+        // A different count than the embedded table proves the
         // header drives the lookup bounds.
         assert_eq!(table.entry_count, 2);
         let hit = table
@@ -666,11 +686,9 @@ mod tests {
         read_pack(&root).expect("parse fallback fixture pack")
     }
 
-    /// Discriminating witness: two protocol-bound tables differing for one
-    /// identity drive opposite rule outcomes for the same record, so the
-    /// rule path provably consumes whichever table its protocol stamp bound.
+    /// Two tables differing for one identity drive opposite rule outcomes for the same record.
     #[test]
-    fn a_compilation_consumes_exactly_the_table_bound_for_its_protocol() {
+    fn a_compilation_consumes_exactly_the_table_it_was_given() {
         let pack = empty_pack_fixture();
         let covered_bytes = synthetic_table(&[(10_u32, "minecraft:a")]);
         let covered: &'static FallbackInventory<'static> = Box::leak(Box::new(
@@ -692,6 +710,7 @@ mod tests {
                 material_by_descriptor: &BTreeMap::new(),
                 vanilla_fallback_material: DIAGNOSTIC_MATERIAL,
                 fallback,
+                sheet_tiles: &Default::default(),
             };
             compile_rule(
                 &record,

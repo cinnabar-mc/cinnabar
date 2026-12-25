@@ -5,10 +5,10 @@ use crate::graphics_backend::{Backend, Platform};
 
 /// Returns the backend represented by a current saved choice; zero is Auto.
 pub const fn backend(choice: usize) -> Option<Backend> {
-    if choice == 0 || choice > Backend::AVAILABLE.len() {
+    if choice == 0 || choice > Backend::ALL.len() {
         None
     } else {
-        Some(Backend::AVAILABLE[choice - 1])
+        Some(Backend::ALL[choice - 1])
     }
 }
 
@@ -18,16 +18,16 @@ pub fn visible(choice: usize, platform: Platform) -> bool {
 }
 
 /// Derives names and labels from the policy's backend registry.
-const fn choices() -> [SettingChoice; Backend::AVAILABLE.len() + 1] {
+const fn choices() -> [SettingChoice; Backend::ALL.len() + 1] {
     let mut choices = [SettingChoice {
         name: "auto",
         label: "Auto",
-    }; Backend::AVAILABLE.len() + 1];
+    }; Backend::ALL.len() + 1];
     let mut i = 0;
-    while i < Backend::AVAILABLE.len() {
+    while i < Backend::ALL.len() {
         choices[i + 1] = SettingChoice {
-            name: Backend::AVAILABLE[i].name(),
-            label: Backend::AVAILABLE[i].label(Platform::current()),
+            name: Backend::ALL[i].name(),
+            label: Backend::ALL[i].label(Platform::current()),
         };
         i += 1;
     }
@@ -110,24 +110,52 @@ mod tests {
         }
     }
     #[test]
-    fn offered_choices_match_native_candidates_and_omit_gl() {
-        assert_eq!(CHOICES.len(), Backend::AVAILABLE.len() + 1);
-        assert!(
-            !CHOICES
-                .iter()
-                .any(|choice| matches!(choice.name, "gl" | "gles"))
-        );
+    fn offered_choices_match_native_candidates() {
+        assert_eq!(CHOICES.len(), Backend::ALL.len() + 1);
         for platform in [
             Platform::Windows,
             Platform::Linux,
             Platform::Android,
             Platform::Macos,
+            Platform::Ios,
         ] {
             let offered: Vec<_> = (0..CHOICES.len())
                 .filter(|&choice| visible(choice, platform))
                 .filter_map(backend)
                 .collect();
-            assert_eq!(offered, platform.backends());
+            // Menu order follows the fixed saved indices, not the platform's startup order.
+            assert_eq!(offered.len(), platform.backends().len(), "{platform:?}");
+            assert!(
+                platform.backends().iter().all(|api| offered.contains(api)),
+                "{platform:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn saved_indices_keep_their_api_independent_of_platform_order() {
+        assert_eq!(
+            (0..CHOICES.len()).map(backend).collect::<Vec<_>>(),
+            [
+                None,
+                Some(Backend::Vulkan),
+                Some(Backend::Dx12),
+                Some(Backend::Metal),
+                Some(Backend::Gl)
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_saved_choices_read_as_auto() {
+        for choice in [-1, CHOICES.len() as i32, i32::MAX] {
+            let saved = serde_json::json!({
+                "schema": super::super::SETTINGS_SCHEMA,
+                "values": {"graphics_api": choice}
+            });
+            let loaded = SettingsOptions::decode(&serde_json::to_vec(&saved).unwrap()).unwrap();
+            assert_eq!(loaded.graphics_api(), None, "{choice}");
+            assert_eq!(loaded.value(OPTION.id), 0, "{choice}");
         }
     }
 

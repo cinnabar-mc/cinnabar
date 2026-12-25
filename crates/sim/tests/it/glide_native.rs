@@ -125,7 +125,51 @@ fn firework_boost_steers_glide_toward_the_look() {
         None,
         MovementEffects::default(),
     );
-    assert_eq!(bits(unboosted), [0xbcf3_ac5a, 0xbde8_69c2, 0x3efe_79f2]);
+    assert_eq!(bits(unboosted), [0xbcf3_ac59, 0xbde8_69c3, 0x3efe_79f2]);
+}
+
+#[test]
+fn glide_conversion_and_boost_round_in_vanilla_order() {
+    for (boost, pitch, yaw, previous, velocity, expected) in [
+        (
+            false,
+            0xc215_c8f2,
+            0x432b_8b90,
+            [0xc243_1e8f, 0x42c7_dd88],
+            [0x3f80_5ec0, 0xbfa4_1f8f, 0xbff3_6488],
+            [0x3f5b_b18c, 0xbf86_ad06, 0xbff7_53f1],
+        ),
+        (
+            true,
+            0xc23f_231e,
+            0xc24a_efb0,
+            [0x4137_5448, 0xc2a4_3c59],
+            [0xbf57_1478, 0x3ebf_10c4, 0x3fda_1400],
+            [0x3def_6daf, 0x3f5c_af88, 0x3f94_8d19],
+        ),
+    ] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 200.0, 0.5));
+        let [x, y, z] = velocity.map(|axis| f64::from(f32::from_bits(axis)));
+        state.velocity = Vec3::new(x, y, z);
+        state.previous_rotation = Some(previous.map(f32::from_bits));
+        Simulator::default()
+            .tick(
+                &mut state,
+                MovementInput {
+                    mode: MovementMode::Gliding,
+                    pitch_degrees: f64::from(f32::from_bits(pitch)),
+                    yaw_degrees: f64::from(f32::from_bits(yaw)),
+                    effects: MovementEffects {
+                        glide_boost: boost,
+                        ..MovementEffects::default()
+                    },
+                    ..MovementInput::default()
+                },
+                &AIR,
+            )
+            .unwrap();
+        assert_eq!(bits(state.requested_movement), expected);
+    }
 }
 
 /// Steering reads the previous rotation advanced by the wrapped difference,
@@ -191,4 +235,57 @@ fn gliding_in_water_follows_water_travel() {
             .velocity
     };
     assert_eq!(travel(MovementMode::Gliding), travel(MovementMode::Walking));
+}
+
+/// One glide tick from `velocity`, with or without the Instabuild ascent.
+fn ascent_tick(mode: MovementMode, velocity: [f32; 3], glide_ascent: bool) -> PlayerState {
+    let mut state = PlayerState::new(Vec3::new(0.5, 100.0, 0.5));
+    state.velocity = Vec3::new(
+        f64::from(velocity[0]),
+        f64::from(velocity[1]),
+        f64::from(velocity[2]),
+    );
+    Simulator::default()
+        .tick(
+            &mut state,
+            MovementInput {
+                mode,
+                pitch_degrees: 10.0,
+                glide_ascent,
+                ..MovementInput::default()
+            },
+            &AIR,
+        )
+        .unwrap();
+    state
+}
+
+/// The Instabuild ascent adds 0.1 to vertical velocity in f32 before glide
+/// travel, so the tick matches a glide that started 0.1 faster upward.
+#[test]
+fn instabuild_ascent_pushes_the_glide_before_travel() {
+    let start = [0.05, -0.4, 0.5];
+    let pushed = ascent_tick(MovementMode::Gliding, start, true);
+    let equivalent = ascent_tick(
+        MovementMode::Gliding,
+        [start[0], start[1] + 0.1, start[2]],
+        false,
+    );
+    assert_eq!(bits(pushed.velocity), bits(equivalent.velocity));
+    assert_eq!(pushed.position, equivalent.position);
+    let plain = ascent_tick(MovementMode::Gliding, start, false);
+    assert!(pushed.position.y > plain.position.y);
+}
+
+/// Only a glide reads the ascent; other modes ignore a stale flag.
+#[test]
+fn instabuild_ascent_needs_a_glide() {
+    let start = [0.0, -0.2, 0.3];
+    for mode in [MovementMode::Walking, MovementMode::Flying] {
+        assert_eq!(
+            ascent_tick(mode, start, true),
+            ascent_tick(mode, start, false),
+            "{mode:?}"
+        );
+    }
 }

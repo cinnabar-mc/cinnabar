@@ -20,8 +20,9 @@ const RESOLVED: ResolvedServerPosition = ResolvedServerPosition {
 
 #[test]
 fn packet_facts_keep_move_player_ride_cause_and_tick() {
-    let teleport = CommittedControlEvent::MovePlayer {
+    let mut teleport = CommittedControlEvent::MovePlayer {
         sequence: 1,
+        riding_actor_resolved: false,
         source_cohort: None,
         movement: MovePlayerEvent {
             mode: MovePlayerMode::Teleport,
@@ -44,6 +45,11 @@ fn packet_facts_keep_move_player_ride_cause_and_tick() {
         })
     );
 
+    if let CommittedControlEvent::MovePlayer { movement, .. } = &mut teleport {
+        movement.mode = MovePlayerMode::Rotation;
+    }
+    assert_eq!(CorrectionPacket::from_control(&teleport), None);
+
     let correction = CommittedControlEvent::PlayerMovementCorrection {
         sequence: 2,
         correction: PlayerMovementCorrectionEvent {
@@ -54,6 +60,7 @@ fn packet_facts_keep_move_player_ride_cause_and_tick() {
             subject: MovementCorrectionSubject::Player,
             on_ground: true,
             tick: 412,
+            vehicle_angular_velocity: None,
         },
         resolved: RESOLVED,
     };

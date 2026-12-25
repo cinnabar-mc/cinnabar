@@ -39,7 +39,7 @@ impl RootPose {
                     && id.session_id == key.session
                     && id.dimension == key.dimension
                     && id.runtime_id == key.runtime_id
-                    && id.spawn_revision == key.spawn_revision)
+                    && id.spawn_revision.get() == key.spawn_revision)
                     .then_some(Self {
                         world_from_actor: instance.world_from_actor,
                         frame_generation: frame.rig.frame_generation,
@@ -57,6 +57,8 @@ pub struct GpuInstance {
     pub line: [f32; 4],
     pub params: [f32; mod_api::materials::PARAMS],
 }
+
+const _: () = assert!(std::mem::size_of::<GpuInstance>() == mod_api::drawing::INSTANCE_GPU_BYTES);
 
 /// Resolves admitted world, block and camera anchors from one trusted frame and view.
 pub fn resolve(
@@ -182,6 +184,7 @@ mod tests {
                 slot: 1,
             },
             material: None,
+            clip: None,
             params: mod_api::materials::Preset::default().0,
             anchor,
             transform: Transform::default(),
@@ -233,59 +236,57 @@ mod tests {
 #[cfg(test)]
 mod actor_tests {
     use super::*;
-    use crate::{ActorRenderScene, ActorRenderSource};
+    use crate::ActorRenderFrame;
     use mod_render::retained::{Anchor, EntityAnchor};
 
-    /// Supplies a compatibility source whose pose publication is owned by ActorRenderScene.
-    fn actor(teleported: bool) -> ActorRenderSource {
-        ActorRenderSource {
-            runtime_id: 7,
-            unique_id: 77,
-            spawn_revision: 1,
-            movement_revision: 1,
-            previous_position: [0.; 3],
-            position: [10., 0., 0.],
-            previous_pitch_degrees: 0.,
-            pitch_degrees: 0.,
-            previous_yaw_degrees: 0.,
-            yaw_degrees: 90.,
-            previous_head_yaw_degrees: 0.,
-            head_yaw_degrees: 90.,
-            teleported,
-            skin: None,
-        }
+    /// A published frame holding one body, `x` blocks east of the origin.
+    fn published(x: f32) -> ActorRenderFrame {
+        let mut frame = ActorRenderFrame::default();
+        frame.rig.instances = std::sync::Arc::from([render_model::ActorGpuInstance {
+            world_from_actor: [[1., 0., 0., x], [0., 1., 0., 0.], [0., 0., 1., 0.]],
+            ..Default::default()
+        }]);
+        frame.rig.manifest = std::sync::Arc::from([render_model::ActorDrawManifestEntry {
+            identity: render_model::ActorRenderIdentity {
+                session_id: 0,
+                dimension: 0,
+                runtime_id: 7,
+                spawn_revision: std::num::NonZeroU64::MIN,
+                ingress_sequence: 1,
+                source_tick: None,
+                movement_revision: 1,
+                pose_generation: render_api::PoseGeneration::new(1),
+                layer: render_model::ACTOR_LAYER_BODY,
+            },
+            rig: render_model::EntityRigId(0),
+            completed_tick: 1,
+            reset_generation: 1,
+            route: render_model::ActorRigRoute::Compiled,
+            instance_index: 0,
+            previous_bone_base: 0,
+            current_bone_base: 0,
+            bone_count: 1,
+        }]);
+        frame
     }
 
     #[test]
-    fn roots_use_the_actors_published_interpolation_and_teleport_snap() {
-        let mut scene = ActorRenderScene::default();
+    fn roots_follow_the_actors_published_placement_for_that_spawn_only() {
         let key = mod_render::retained::EntityKey {
             session: 0,
             dimension: 0,
             runtime_id: 7,
             spawn_revision: 1,
         };
-        let frame = scene.update(0.25, None, [actor(false)]);
-        let root = RootPose::from_actor_frame(frame, key).unwrap();
-        assert_eq!(root.world_from_actor[0][3], frame.instances[0].position[0]);
-        assert_eq!(root.world_from_actor[0][3], 2.5);
-        let frame = scene.update(0.25, None, [actor(true)]);
-        assert_eq!(
-            RootPose::from_actor_frame(frame, key)
-                .unwrap()
-                .world_from_actor[0][3],
-            10.
-        );
-        assert!(
-            RootPose::from_actor_frame(
-                frame,
-                mod_render::retained::EntityKey {
-                    spawn_revision: 2,
-                    ..key
-                }
-            )
-            .is_none()
-        );
+        for x in [2.5, 10.] {
+            let root = RootPose::from_actor_frame(&published(x), key).unwrap();
+            assert_eq!(root.world_from_actor[0][3], x);
+        }
+        let respawned = mod_render::retained::EntityKey {
+            spawn_revision: 2,
+            ..key
+        };
+        assert!(RootPose::from_actor_frame(&published(10.), respawned).is_none());
     }
 
     #[test]

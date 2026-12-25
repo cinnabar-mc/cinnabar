@@ -22,6 +22,18 @@ impl FrameVariables {
         }
     }
 
+    /// The expression results the next lease starts from.
+    pub(crate) fn expressions(&self) -> Option<&crate::evaluation::frame_cache::Expressions> {
+        self.0.last()?.frame.as_ref()?.cache.as_ref()
+    }
+
+    /// Mutable access to the expression results the next lease starts from.
+    pub(crate) fn expressions_mut(
+        &mut self,
+    ) -> Option<&mut crate::evaluation::frame_cache::Expressions> {
+        self.0.last_mut()?.frame.as_mut()?.cache.as_mut()
+    }
+
     /// Seeds storage from a tick baseline, then restores only writes between samples.
     pub(crate) fn lease<'a>(&'a mut self, source: &MolangVariables) -> FrameVariableLease<'a> {
         let mut variables = self.0.pop().unwrap_or_else(|| source.clone());
@@ -44,6 +56,18 @@ pub(crate) struct FrameVariableLease<'a> {
     random: (u64, u64),
 }
 
+impl MolangVariables {
+    /// Runs changing setup scripts directly, retaining scratch buffers without read/effect journals.
+    pub(crate) fn without_expression_cache<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        let cache = self.frame.as_mut().and_then(|frame| frame.cache.take());
+        let result = run(self);
+        if let Some(frame) = self.frame.as_mut() {
+            frame.cache = cache;
+        }
+        result
+    }
+}
+
 impl std::ops::Deref for FrameVariableLease<'_> {
     type Target = MolangVariables;
     fn deref(&self) -> &Self::Target {
@@ -63,11 +87,11 @@ impl Drop for FrameVariableLease<'_> {
         for (place, value) in undo.drain(..).rev() {
             variables.put(place, value);
         }
-        variables.live_temps.clear();
+        variables.buffers.live_temps.clear();
         variables.random = self.random.0;
         variables.random_draws = self.random.1;
         variables.capture_writes = false;
-        variables.writes.clear();
+        variables.buffers.writes.clear();
         variables.publication_random = None;
         variables.frame.as_mut().unwrap().undo = Some(undo);
         self.pool.0.push(variables);
@@ -104,7 +128,7 @@ impl MolangVariables {
         }
         buffers.frame.undo.get_or_insert_with(Vec::new).clear();
         self.frame = Some(buffers.frame);
-        let outer_writes = std::mem::replace(&mut self.writes, buffers.writes);
+        let outer_writes = std::mem::replace(&mut self.buffers.writes, buffers.writes);
         Isolation {
             random: (self.random, self.random_draws),
             publication: self.publication_random,
@@ -134,9 +158,10 @@ impl Drop for Isolation<'_> {
         for (place, value) in undo.drain(..).rev() {
             variables.put(place, value);
         }
-        variables.live_temps.clear();
-        variables.live_temps.extend(
+        variables.buffers.live_temps.clear();
+        variables.buffers.live_temps.extend(
             variables
+                .buffers
                 .temps
                 .iter()
                 .enumerate()
@@ -147,7 +172,7 @@ impl Drop for Isolation<'_> {
         variables.publication_random = self.publication;
         variables.capture_writes = self.capture;
         let mut writes = std::mem::replace(
-            &mut variables.writes,
+            &mut variables.buffers.writes,
             std::mem::take(&mut self.outer_writes),
         );
         writes.clear();

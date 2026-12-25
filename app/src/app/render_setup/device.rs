@@ -16,7 +16,7 @@ pub(super) fn flags(backend: Backend) -> wgpu::Backends {
 
 /// Filters the single policy order by the compiled or explicitly requested backend mask.
 pub(super) fn backends(mask: wgpu::Backends) -> Vec<Backend> {
-    Backend::AVAILABLE
+    Backend::ALL
         .iter()
         .copied()
         .filter(|backend| mask.contains(flags(*backend)))
@@ -31,17 +31,17 @@ pub(super) fn identity(adapter: &wgpu::Adapter) -> Adapter {
     let driver_version = if info.backend == wgpu::Backend::Vulkan {
         // SAFETY: This read-only properties query borrows the live adapter and its instance.
         if let Some(native) = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() } {
+            // SAFETY: The physical device comes from this same live instance.
             let properties = unsafe {
                 native
                     .shared_instance()
                     .raw_instance()
                     .get_physical_device_properties(native.raw_physical_device())
             };
-            if cfg!(windows) && info.vendor == launcher::graphics_backend::INTEL_PCI_VENDOR {
-                format!(
-                    "{}.{}",
-                    properties.driver_version >> 14,
-                    properties.driver_version & 0x3fff
+            if cfg!(windows) {
+                launcher::graphics_backend::windows_vulkan_driver_version(
+                    info.vendor,
+                    properties.driver_version,
                 )
             } else {
                 properties.driver_version.to_string()
@@ -85,6 +85,10 @@ fn device_requirements(
             features.remove(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
         }
     }
+    use_adapter_texture_limits(&mut limits, &adapter.limits());
+    limits.max_storage_buffers_per_shader_stage = limits
+        .max_storage_buffers_per_shader_stage
+        .min(adapter.limits().max_storage_buffers_per_shader_stage);
     if let Some(disabled) = settings.disabled_features {
         features.remove(disabled);
     }
@@ -95,32 +99,78 @@ fn device_requirements(
     (features, limits)
 }
 
-/// Builds exactly one backend with the shipping compiler and display policy.
+/// Window-sized targets follow the window, which can span monitors beyond the 8192 default, so
+/// every priority takes the adapter's texture dimensions. Requests must not exceed them;
+/// larger windows suspend in the renderer until their size fits the device again.
+fn use_adapter_texture_limits(limits: &mut wgpu::Limits, adapter: &wgpu::Limits) {
+    limits.max_texture_dimension_1d = adapter.max_texture_dimension_1d;
+    limits.max_texture_dimension_2d = adapter.max_texture_dimension_2d;
+}
+
+/// Builds exactly one backend with the given DX12 shader compiler and the shipping display policy.
 pub(super) fn instance(
     backend: Backend,
     settings: &WgpuSettings,
+    dx12_shader_compiler: wgpu::Dx12Compiler,
     display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
 ) -> wgpu::Instance {
     let mut descriptor = wgpu::InstanceDescriptor {
         backends: flags(backend),
-        flags: settings.instance_flags,
+        flags: instance_flags(settings.instance_flags, cfg!(debug_assertions)),
         memory_budget_thresholds: settings.instance_memory_budget_thresholds,
         backend_options: Default::default(),
         display,
     };
     #[cfg(target_os = "macos")]
-    if env_compat::var("CINNABAR_ASYNC_PRESENT").as_deref() != Ok("0") {
+    if std::env::var("CINNABAR_ASYNC_PRESENT").as_deref() != Ok("0") {
         descriptor
             .flags
             .insert(wgpu::InstanceFlags::METAL_ASYNC_WINDOWED_PRESENTATION);
     }
-    descriptor.backend_options.dx12.shader_compiler = settings.dx12_shader_compiler.clone();
+    descriptor.backend_options.dx12.shader_compiler = dx12_shader_compiler;
     descriptor.backend_options.dx12.presentation_system =
         wgpu::wgt::Dx12SwapchainKind::from_env().unwrap_or_default();
     descriptor.backend_options.dx12.latency_waitable_object =
         wgpu::wgt::Dx12UseFrameLatencyWaitableObject::from_env().unwrap_or_default();
     descriptor.backend_options.gl.gles_minor_version = settings.gles3_minor_version;
     wgpu::Instance::new(descriptor)
+}
+
+/// The build's default flags with wgpu's environment overrides applied last.
+fn instance_flags(flags: wgpu::InstanceFlags, debug: bool) -> wgpu::InstanceFlags {
+    default_instance_flags(flags, debug).with_env()
+}
+
+/// Drops indirect validation from release builds. On DX12 it also patches the base vertex and first
+/// instance of indirect draws into the index builtins, so no indirect draw may rely on those.
+fn default_instance_flags(mut flags: wgpu::InstanceFlags, debug: bool) -> wgpu::InstanceFlags {
+    if !debug {
+        flags.remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+    }
+    flags
+}
+
+/// Whether a DX12 instance needs FXC instead: wgpu leaves out the DX12 backend, logging only at
+/// debug level, when the DXC it was given fails to load.
+pub(super) fn dxc_failed(
+    backend: Backend,
+    dx12_shader_compiler: &wgpu::Dx12Compiler,
+    instance: &wgpu::Instance,
+) -> bool {
+    backend == Backend::Dx12
+        && !matches!(dx12_shader_compiler, wgpu::Dx12Compiler::Fxc)
+        && !has_dx12(instance)
+}
+
+#[cfg(windows)]
+fn has_dx12(instance: &wgpu::Instance) -> bool {
+    // SAFETY: Only the backend's presence is read; nothing is used or destroyed through it.
+    unsafe { instance.as_hal::<wgpu::hal::api::Dx12>() }.is_some()
+}
+
+#[cfg(not(windows))]
+fn has_dx12(_: &wgpu::Instance) -> bool {
+    false
 }
 
 /// Reads the adapter-name restriction shared by all backend probes.
@@ -192,8 +242,10 @@ pub(super) fn meets_requirements(adapter: impl Into<AdapterCapabilities>) -> Res
     );
     anyhow::ensure!(
         adapter.limits.max_storage_buffers_per_shader_stage
-            >= render::required_vertex_storage_buffers(),
-        "GPU has too few vertex-stage storage buffers for the renderer"
+            >= render::minimum_vertex_storage_buffers(),
+        "GPU supports {} storage buffers per shader stage; terrain requires at least {}",
+        adapter.limits.max_storage_buffers_per_shader_stage,
+        render::minimum_vertex_storage_buffers()
     );
     Ok(())
 }

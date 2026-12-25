@@ -5,14 +5,11 @@ use std::{
 };
 
 use assets::carriers::{
-    self, AUDIO, AUDIO_PCM, BLOCK_PHYSICS, CARRIERS, Carrier, FONT, HUD, ICON, Input, Sources,
-    WEATHER, WORLD,
+    self, AUDIO, BLOCK_PHYSICS, CARRIERS, Carrier, FONT, HUD, ICON, Input, Sources, WEATHER, WORLD,
 };
 
 use super::{Command, Queue, Reporter, command, execute, take_ready};
-use crate::prepare_plan::{
-    Context, Entry, Plan, Scope, Stamp, kit_files, plan, read_stamp, write_stamp,
-};
+use crate::prepare_plan::{Context, Entry, Plan, Stamp, kit_files, plan, read_stamp, write_stamp};
 
 const COMPILER: &str = "compiler-a";
 
@@ -73,11 +70,7 @@ fn context(root: &Path) -> Context {
 
 fn plan_for(root: &Path, compiler: &str, only: &[String]) -> Plan {
     let context = context(root);
-    let scope = Scope {
-        installed_only: false,
-        only,
-    };
-    plan(&context, compiler, &scope, &read_stamp(&context.out)).unwrap()
+    plan(&context, compiler, only, &read_stamp(&context.out)).unwrap()
 }
 
 fn stale(root: &Path, compiler: &str) -> Vec<&'static str> {
@@ -129,7 +122,7 @@ fn a_changed_input_rebuilds_its_carrier_and_the_carriers_reading_it() {
     let registry = context(dir.path()).files(&WORLD)[0].clone();
     assert_eq!(
         registry,
-        root.resolve("crates/assets/data/block-registry-v2193.bin")
+        root.resolve("crates/assets/data/block-registry-v2259.bin")
     );
     fs::write(registry, b"changed").unwrap();
     assert_eq!(
@@ -211,27 +204,10 @@ fn only_selects_a_carrier_and_what_it_reads() {
     let names: Vec<_> = selected.iter().map(|carrier| carrier.name).collect();
     assert_eq!(names, [WORLD.name, ICON.name]);
     let context = context(dir.path());
-    let scope = Scope {
-        installed_only: false,
-        only: &["nope".to_owned()],
-    };
-    let error = plan(&context, COMPILER, &scope, &Stamp::default())
+    let error = plan(&context, COMPILER, &["nope".to_owned()], &Stamp::default())
         .err()
         .unwrap();
     assert!(error.to_string().contains("unknown carrier 'nope'"));
-}
-
-#[test]
-fn kit_runs_skip_development_only_carriers() {
-    let dir = checkout();
-    let context = context(dir.path());
-    let scope = Scope {
-        installed_only: true,
-        only: &[],
-    };
-    let plan = plan(&context, COMPILER, &scope, &Stamp::default()).unwrap();
-    assert!(plan.selected.iter().all(|carrier| carrier.installed));
-    assert!(!plan.selected.iter().any(|c| c.name == AUDIO_PCM.name));
 }
 
 fn queue(jobs: &[&'static Carrier], finished: &[(&Carrier, bool)]) -> Queue {
@@ -268,15 +244,8 @@ fn every_recipe_reads_the_outputs_the_table_names() {
     let dir = checkout();
     let context = context(dir.path());
     for carrier in CARRIERS {
-        let command = command(carrier, &context).unwrap();
-        match command {
-            Command::IconAssets { block_assets, .. } => {
-                assert_eq!(block_assets, Some(context.out.join(WORLD.output)));
-            }
-            Command::AudioPcmAssets { catalog, .. } => {
-                assert_eq!(catalog, context.out.join(AUDIO.output));
-            }
-            _ => {}
+        if let Command::IconAssets { block_assets, .. } = command(carrier, &context).unwrap() {
+            assert_eq!(block_assets, Some(context.out.join(WORLD.output)));
         }
     }
 }
@@ -302,21 +271,22 @@ fn world_recipe_passes_only_its_registries() {
             .find(|path| path.to_string_lossy().ends_with(suffix))
             .unwrap()
     };
-    assert_eq!(registry, named("block-registry-v2193.bin"));
-    assert_eq!(light_registry, named("block-light-registry-v2193.bin"));
-    assert_eq!(biome_registry, named("biome-registry-v2193.bin"));
+    assert_eq!(registry, named("block-registry-v2259.bin"));
+    assert_eq!(light_registry, named("block-light-registry-v2259.bin"));
+    assert_eq!(biome_registry, named("biome-registry-v2259.bin"));
 }
 
 fn run(root: &Path, only: &str) -> (Result<(), String>, Stamp) {
     let context = context(root);
-    let only = [only.to_owned()];
-    let scope = Scope {
-        installed_only: false,
-        only: &only,
-    };
-    let plan = plan(&context, COMPILER, &scope, &Stamp::default()).unwrap();
+    let plan = plan(&context, COMPILER, &[only.to_owned()], &Stamp::default()).unwrap();
     fs::create_dir_all(&context.out).unwrap();
-    let result = execute(&context, &plan, Stamp::default(), &Reporter { json: true });
+    let result = execute(
+        &context,
+        &plan,
+        Stamp::default(),
+        &Reporter { json: true },
+        None,
+    );
     (result, read_stamp(&context.out))
 }
 
@@ -374,6 +344,33 @@ fn an_input_with_unchanged_size_and_mtime_is_not_rehashed() {
     assert_eq!(stale(dir.path(), COMPILER), [FONT.name]);
 }
 
+/// A kit built in one place and installed in another reuses its stamped digests.
+#[test]
+fn stamped_digests_follow_inputs_that_move() {
+    let dir = checkout();
+    let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30);
+    let set = |root: &Path, bytes: &[u8]| {
+        let font = root.join("assets/fonts/Font.ttf");
+        fs::write(&font, bytes).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&font)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    };
+    set(dir.path(), b"font-1");
+    build_all(dir.path());
+    let parent = tempfile::tempdir().unwrap();
+    let moved = parent.path().join("moved");
+    fs::rename(dir.path(), &moved).unwrap();
+    // Same size and mtime at the new path: only a reused digest leaves the changed bytes current.
+    set(&moved, b"font-2");
+    let current = stale(&moved, COMPILER).is_empty();
+    fs::rename(&moved, dir.path()).unwrap();
+    assert!(current);
+}
+
 #[test]
 fn physics_compiles_from_the_seed_and_is_reused_until_an_input_changes() {
     let dir = checkout();
@@ -381,7 +378,7 @@ fn physics_compiles_from_the_seed_and_is_reused_until_an_input_changes() {
     fs::write(&files[0], assets::pinned_block_registry_bytes()).unwrap();
     fs::write(
         &files[1],
-        include_bytes!("../../../../assets/data/block-physics-seed-v2193.bin"),
+        include_bytes!("../../../../assets/data/block-physics-seed-v2259.bin"),
     )
     .unwrap();
     let (result, _) = run(dir.path(), BLOCK_PHYSICS.name);
@@ -390,7 +387,7 @@ fn physics_compiles_from_the_seed_and_is_reused_until_an_input_changes() {
     let output = fs::read(ctx.out.join(BLOCK_PHYSICS.output)).unwrap();
     assert_eq!(
         format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&output)),
-        include_str!("../../../../assets/data/block-physics-v2193.sha256").trim(),
+        include_str!("../../../../assets/data/block-physics-v2259.sha256").trim(),
         "prepared physics must match the client's startup pin"
     );
     let protocol = assets::active_content_registry_protocol();
@@ -524,11 +521,6 @@ fn stage_kit(kit: &Path) {
     }
 }
 
-const INSTALLED: Scope = Scope {
-    installed_only: true,
-    only: &[],
-};
-
 #[test]
 fn the_packaged_kit_list_names_every_file_a_kit_run_reads() {
     let derived = kit_files(&Sources::Checkout(repository())).unwrap();
@@ -580,7 +572,7 @@ fn a_kit_staged_from_the_packaged_list_plans_and_builds_without_the_checkout() {
     let workspace = dir.path().join("workspace");
     let out = dir.path().join("out");
     let context = Context::new(Sources::Kit(kit.clone()), workspace.clone(), out, None).unwrap();
-    let planned = plan(&context, COMPILER, &INSTALLED, &Stamp::default()).unwrap();
+    let planned = plan(&context, COMPILER, &[], &Stamp::default()).unwrap();
     let checkout = Context::new(
         Sources::Checkout(repository()),
         workspace,
@@ -588,7 +580,7 @@ fn a_kit_staged_from_the_packaged_list_plans_and_builds_without_the_checkout() {
         None,
     )
     .unwrap();
-    let from_checkout = plan(&checkout, COMPILER, &INSTALLED, &Stamp::default()).unwrap();
+    let from_checkout = plan(&checkout, COMPILER, &[], &Stamp::default()).unwrap();
     assert_eq!(planned.fingerprints, from_checkout.fingerprints);
     for carrier in &planned.selected {
         command(carrier, &context).unwrap_or_else(|error| panic!("{}: {error}", carrier.name));
@@ -605,17 +597,14 @@ fn a_kit_staged_from_the_packaged_list_plans_and_builds_without_the_checkout() {
         .map(|carrier| carrier.name.to_owned())
         .collect();
     assert!(pack_free.iter().any(|name| name == BLOCK_PHYSICS.name));
-    let scope = Scope {
-        installed_only: true,
-        only: &pack_free,
-    };
-    let planned = plan(&context, COMPILER, &scope, &Stamp::default()).unwrap();
+    let planned = plan(&context, COMPILER, &pack_free, &Stamp::default()).unwrap();
     fs::create_dir_all(&context.out).unwrap();
     execute(
         &context,
         &planned,
         Stamp::default(),
         &Reporter { json: true },
+        None,
     )
     .unwrap();
     let stamp = read_stamp(&context.out);
@@ -648,13 +637,14 @@ fn a_kit_staged_from_the_packaged_list_prepares_every_required_carrier_from_the_
     let kit = dir.path().join("kit");
     stage_kit(&kit);
     let context = Context::new(Sources::Kit(kit), repository(), out, None).unwrap();
-    let planned = plan(&context, COMPILER, &INSTALLED, &Stamp::default()).unwrap();
+    let planned = plan(&context, COMPILER, &[], &Stamp::default()).unwrap();
     fs::create_dir_all(&context.out).unwrap();
     execute(
         &context,
         &planned,
         Stamp::default(),
         &Reporter { json: true },
+        None,
     )
     .unwrap();
     assert!(carriers::required_present(&context.out));

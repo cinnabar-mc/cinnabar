@@ -238,8 +238,11 @@ fn compile(pack: &Path) -> Vanilla {
             .iter()
             .map(|binding| binding.geometry_candidate)
             .collect(),
-        artwork: ActorArtworkPages::default()
-            .with_pack_artwork(catalog.textures(), catalog.bindings()),
+        artwork: ActorArtworkPages::default().with_pack_artwork(
+            catalog.textures(),
+            catalog.bindings(),
+            &Default::default(),
+        ),
         entities,
     }
 }
@@ -298,6 +301,7 @@ fn move_mobs(world: &mut WorldStream, tick: u32, travel: f32) {
                     head_yaw: None,
                     on_ground: Some(true),
                     teleported: false,
+                    force_local_move: false,
                     player_mode: None,
                     source_tick: Some(u64::from(tick)),
                     interpolation: Default::default(),

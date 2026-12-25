@@ -1,24 +1,35 @@
 //! Offline reload evidence: no transport or server is constructed by these tests.
 
-use super::{
-    pack_reload::{PackReload, reload_resource_packs},
-    resource_packs,
-};
-use crate::runtime::world::ClientWorld;
+use super::pack_reload::{PackReload, reload_resource_packs};
 use bevy::prelude::{App, Update};
+use client_packs::resource_packs;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::ui_runtime::UiRuntime;
 use pack_runtime::PackInputs;
 use resource_pack::ValidatedPackStack;
+use session_world::ClientWorld;
 use std::io::Write;
 use std::{io::Cursor, sync::Arc, time::Duration};
 use web_time::Instant;
 
 /// Builds original test data into the same archive admission path used at runtime.
 pub(super) fn stack(files: &[(&str, &[u8])]) -> Arc<ValidatedPackStack> {
-    let id = "00000000-0000-0000-0000-00000000000a";
+    stack_as("00000000-0000-0000-0000-00000000000a", [1, 0, 0], files)
+}
+
+/// The player's own pack, which is not a copy of the one [`stack`] offers.
+pub(super) fn player_stack(files: &[(&str, &[u8])]) -> Arc<ValidatedPackStack> {
+    stack_as("00000000-0000-0000-0000-00000000000b", [1, 0, 0], files)
+}
+
+/// A one-pack stack with the given manifest identity.
+pub(super) fn stack_as(
+    id: &str,
+    version: [u32; 3],
+    files: &[(&str, &[u8])],
+) -> Arc<ValidatedPackStack> {
     let manifest = format!(
-        r#"{{"format_version":2,"header":{{"uuid":"{id}","version":[1,0,0]}},"modules":[{{"type":"resources"}}]}}"#
+        r#"{{"format_version":2,"header":{{"uuid":"{id}","version":{version:?}}},"modules":[{{"type":"resources"}}]}}"#
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in
@@ -31,7 +42,7 @@ pub(super) fn stack(files: &[(&str, &[u8])]) -> Arc<ValidatedPackStack> {
     resource_pack::validate_handoff(protocol::ResourcePackHandoff::from_archives(vec![
         protocol::ResourcePackArchive::unencrypted(
             id.parse().unwrap(),
-            "1.0.0".into(),
+            version.map(|part| part.to_string()).join("."),
             String::new(),
             zip.finish().unwrap().into_inner(),
         ),
@@ -57,7 +68,7 @@ pub(super) fn app_with_assets(assets: Arc<assets::RuntimeAssets>) -> App {
             .unwrap_or(0),
         block_network_ids_are_hashes: false,
     };
-    world.stream = Some(chunk_pipeline::WorldStream::new_with_assets(
+    world.set_stream(chunk_pipeline::WorldStream::new_with_assets(
         bootstrap,
         assets.clone(),
         bootstrap.player_position,
@@ -96,7 +107,7 @@ fn far_summary(app: &mut App) -> chunk_pipeline::FarColumnSummary {
     let mut summaries = Vec::new();
     test_time::eventually("the resident far-terrain summary", || {
         let mut world = app.world_mut().resource_mut::<ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream.poll([0.0, 65.0, 0.0], 0);
         stream.drain_far_summaries(&mut summaries);
         !summaries.is_empty()
@@ -114,7 +125,9 @@ fn terrain_identity_only_reload_resummarizes_settled_columns() {
     app.world_mut()
         .resource_mut::<PackReload>()
         .request_globals(stack(&[]));
+    assert!(app.world().resource::<PackReload>().loading_screen());
     settle(&mut app, 1);
+    assert!(!app.world().resource::<PackReload>().loading_screen());
     let mut payload = vec![1, 0];
     let sections = protocol::vanilla_dimension_range(0)
         .unwrap()
@@ -123,7 +136,7 @@ fn terrain_identity_only_reload_resummarizes_settled_columns() {
     payload.push(0);
     {
         let mut world = app.world_mut().resource_mut::<ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream.set_far_terrain_enabled(true);
         stream
             .submit(1, protocol::WorldEvent::ChunkRadiusUpdated(64))
@@ -146,16 +159,14 @@ fn terrain_identity_only_reload_resummarizes_settled_columns() {
     assert!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .far_summaries_idle()
     );
     let carrier = Arc::clone(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .runtime_assets(),
     );
@@ -173,7 +184,7 @@ fn terrain_identity_only_reload_resummarizes_settled_columns() {
             .request_globals(stack(&files));
         settle(&mut app, revision);
         let world = app.world().resource::<ClientWorld>();
-        let stream = world.stream.as_ref().unwrap();
+        let stream = world.stream().unwrap();
         assert!(Arc::ptr_eq(stream.runtime_assets(), &carrier));
         assert_ne!(world.terrain_resource_identity, identity);
         assert!(
@@ -197,11 +208,10 @@ fn terrain_identity_only_reload_resummarizes_settled_columns() {
     settle(&mut app, revision);
     let world = app.world().resource::<ClientWorld>();
     assert_eq!(world.terrain_resource_identity, identity);
-    assert!(world.stream.as_ref().unwrap().far_summaries_idle());
+    assert!(world.stream().unwrap().far_summaries_idle());
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .set_far_terrain_enabled(false);
     let revision = app
@@ -210,12 +220,19 @@ fn terrain_identity_only_reload_resummarizes_settled_columns() {
         .request_globals(stack(&[("blocks.json", br#"{"format_version":[1,1,0]}"#)]));
     settle(&mut app, revision);
     let mut world = app.world_mut().resource_mut::<ClientWorld>();
-    let stream = world.stream.as_mut().unwrap();
+    let stream = world.stream_mut().unwrap();
     assert!(stream.far_summaries_idle());
     stream.set_far_terrain_enabled(true);
     let fresh = far_summary(&mut app);
     assert_eq!(fresh.column, previous.column);
     assert!(fresh.generation > previous.generation);
+}
+
+#[test]
+fn initial_global_pack_load_does_not_show_the_in_session_cover() {
+    let mut reload = PackReload::default();
+    reload.request_globals_initial(stack(&[]));
+    assert!(!reload.loading_screen());
 }
 
 #[test]
@@ -283,8 +300,7 @@ fn live_reload_removal_releases_old_snapshot_and_keeps_world_identity() {
     let identity = app
         .world()
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor_session_id();
@@ -309,15 +325,13 @@ fn live_reload_removal_releases_old_snapshot_and_keeps_world_identity() {
             .server_ui()
             .is_none()
     );
-    assert!(
-        old.upgrade().is_none(),
-        "old presentation snapshot must be released"
-    );
+    test_time::eventually("old presentation snapshot is released", || {
+        old.upgrade().is_none()
+    });
     assert_eq!(
         app.world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority()
             .actor_session_id(),
@@ -390,23 +404,48 @@ fn large_pack_reload_cpu_benchmark() {
     );
 }
 
+/// A stack drawing one textured actor.
+fn entity_stack() -> Arc<ValidatedPackStack> {
+    let mut png = Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([37, 59, 83, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    stack(&[
+        ("entity/fixture.json", br#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"fixture:actor","geometry":{"default":"geometry.fixture"},"materials":{"default":"entity_alphatest"},"textures":{"default":"textures/entity/fixture"},"render_controllers":["controller.render.fixture"]}}}"#),
+        ("models/entity/fixture.json", br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.fixture","texture_width":1,"texture_height":1},"bones":[{"name":"root","cubes":[{"origin":[0,0,0],"size":[1,1,1],"uv":[0,0]}]}]}]}"#),
+        ("render_controllers/fixture.json", br#"{"format_version":"1.8.0","render_controllers":{"controller.render.fixture":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"]}}}"#),
+        ("textures/entity/fixture.png", png.get_ref()),
+    ])
+}
+
+/// The menu's player preview wears the player's own pack with no world, until a join ends it.
+#[test]
+fn menu_reload_publishes_pack_entities_without_a_session() {
+    let _sounds = client_audio::audio::SERVER_SOUNDS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut app = app();
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
+    let revision = app
+        .world_mut()
+        .resource_mut::<PackReload>()
+        .request_globals(entity_stack());
+    settle(&mut app, revision);
+    assert!(app.world().resource::<PackReload>().error().is_none());
+    let mut world = app.world_mut().resource_mut::<ClientWorld>();
+    assert!(world.connection.pack_entities.is_some());
+    assert!(world.end_session().is_none());
+    assert!(world.connection.pack_entities.is_none());
+}
+
 /// The actual reload worker publishes pages prepared against the base it installs.
 #[test]
 fn session_reload_publishes_prepared_actor_pages() {
     let _sounds = client_audio::audio::SERVER_SOUNDS_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut png = Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(1, 1, image::Rgba([37, 59, 83, 255]))
-        .write_to(&mut png, image::ImageFormat::Png)
-        .unwrap();
     let packs = resource_packs::prepare_validated_application(
-        stack(&[
-            ("entity/fixture.json", br#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"fixture:actor","geometry":{"default":"geometry.fixture"},"materials":{"default":"entity_alphatest"},"textures":{"default":"textures/entity/fixture"},"render_controllers":["controller.render.fixture"]}}}"#),
-            ("models/entity/fixture.json", br#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.fixture","texture_width":1,"texture_height":1},"bones":[{"name":"root","cubes":[{"origin":[0,0,0],"size":[1,1,1],"uv":[0,0]}]}]}]}"#),
-            ("render_controllers/fixture.json", br#"{"format_version":"1.8.0","render_controllers":{"controller.render.fixture":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"]}}}"#),
-            ("textures/entity/fixture.png", png.get_ref()),
-        ]),
+        entity_stack(),
         Arc::new(PackInputs::default()),
     );
     let mut app = app();
@@ -417,15 +456,16 @@ fn session_reload_publishes_prepared_actor_pages() {
     settle(&mut app, 1);
     assert!(app.world().resource::<PackReload>().error().is_none());
     let world = app.world().resource::<ClientWorld>();
-    let pack = world.pack_entities.as_ref().unwrap();
+    let pack = world.connection.pack_entities.as_ref().unwrap();
     assert!(!pack.textures.is_empty());
     let base = app.world().resource::<render_scene::ActorArtworkResource>();
-    let prepared = world.prepared_actor_artwork.as_ref().unwrap();
+    let session = world.session.as_ref().unwrap();
+    let prepared = session.prepared_actor_artwork.as_ref().unwrap();
     let pages = prepared.pages_for(base, pack).unwrap();
-    let expected = base
-        .0
-        .clone()
-        .with_pack_artwork(&pack.textures, &pack.bindings);
+    let expected =
+        base.0
+            .clone()
+            .with_pack_artwork(&pack.textures, &pack.bindings, &Default::default());
     assert_eq!(pages.identity(), expected.identity());
     assert_eq!(pages.pages(), expected.pages());
     for binding in pack.bindings.iter() {

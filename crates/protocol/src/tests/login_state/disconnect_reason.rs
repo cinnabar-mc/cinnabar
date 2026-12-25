@@ -1,9 +1,9 @@
 use super::*;
-use bedrock_protocol_1_26_51::enums::{CameraShakeAction, CameraShakeType};
-use bedrock_protocol_1_26_51::packets::{
+use bedrock_protocol_1_26_70::enums::{CameraShakeAction, CameraShakeType};
+use bedrock_protocol_1_26_70::packets::{
     Camera, CameraInstruction, CameraShake, ModalFormRequest, Transfer,
 };
-use bedrock_protocol_1_26_51::types::{
+use bedrock_protocol_1_26_70::types::{
     ActorUniqueID, CameraInstructionData, CameraSplineInstruction,
 };
 

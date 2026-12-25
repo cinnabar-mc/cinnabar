@@ -96,7 +96,7 @@ fn equipment_fixture_with_bow_override(
     entries.sort_by(|a, b| a.identifier.cmp(&b.identifier));
     let icons = Arc::new(
         assets::RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_block_sheets(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 entities.source_manifest_sha256(),
                 &[sprite, sheet],
                 &entries,
@@ -104,6 +104,9 @@ fn equipment_fixture_with_bow_override(
                     visual: assets::BlockVisualId(0),
                     sprite: 1,
                 }],
+                &[],
+                &[],
+                &[],
             )
             .unwrap(),
         )
@@ -154,13 +157,13 @@ fn equipment_fixture_with_bow_override(
             pages.with_equipment_rasters(&EquipmentRuntime::pack_rasters(&catalog));
         pages = next;
         equipment.set_pack_layer(Some((entities, Some(catalog), locations)));
-        assert!(!equipment.uses_native_item_mesh(BOW));
+        assert!(!equipment.uses_native_item_mesh(BOW, true));
     } else if native_bow {
         let (next, locations) =
             pages.with_equipment_rasters(&EquipmentRuntime::pack_rasters(&catalog));
         pages = next;
         equipment.set_pack_layer(Some((entities, Some(catalog), locations)));
-        assert!(equipment.uses_native_item_mesh(BOW));
+        assert!(equipment.uses_native_item_mesh(BOW, true));
     }
     (equipment, pages)
 }
@@ -221,9 +224,55 @@ fn source_with_equipment(
     use_ticks: u32,
     swing: Option<actor_animation::LocalSwingProgress>,
     timing: Option<actor_animation::AttachableAnimationInput<'static>>,
-    (mut equipment, artwork): (EquipmentRuntime, render_model::ActorArtworkPages),
+    equipment: (EquipmentRuntime, render_model::ActorArtworkPages),
+) -> (HandSource, Vec<render_model::ActorRigGeometry>) {
+    source_with_equipment_and_map(
+        identifier,
+        with_artwork,
+        use_ticks,
+        swing,
+        timing,
+        equipment,
+        None,
+    )
+}
+
+/// Supplies optional map identity and received pixels while retaining missing-image controls.
+#[allow(clippy::too_many_arguments)] // Retain the existing hand inputs beside explicit map state.
+fn source_with_equipment_and_map(
+    identifier: Option<&str>,
+    with_artwork: bool,
+    use_ticks: u32,
+    swing: Option<actor_animation::LocalSwingProgress>,
+    timing: Option<actor_animation::AttachableAnimationInput<'static>>,
+    (mut equipment, mut artwork): (EquipmentRuntime, render_model::ActorArtworkPages),
+    map_data: Option<(i64, Option<&[u32]>)>,
 ) -> (HandSource, Vec<render_model::ActorRigGeometry>) {
     let mut stream = super::tests::head_stream();
+    if identifier == Some(FILLED_MAP) {
+        let assets = super::tests::head_assets();
+        let catalog = super::tests::map_paper_catalog(assets.source_manifest_sha256());
+        let (next, locations) =
+            artwork.with_equipment_rasters(&EquipmentRuntime::pack_rasters(&catalog));
+        artwork = next;
+        equipment.set_pack_layer(Some((assets, Some(catalog), locations)));
+    }
+    if let Some((map_id, Some(pixels))) = map_data {
+        stream
+            .submit(
+                stream.committed_sequence() + 1,
+                protocol::WorldEvent::MapData(protocol::MapDataEvent {
+                    map_id,
+                    initialized_ids: Default::default(),
+                    start_x: 0,
+                    start_y: 0,
+                    width: pixels.len() as u32,
+                    height: 1,
+                    pixels: pixels.into(),
+                }),
+            )
+            .unwrap();
+    }
     let mut feed = super::tests::uploaded_skin_feed(false);
     let protocol::PlayerSkin::Standard(skin) = &mut feed.skin else {
         unreachable!()
@@ -264,7 +313,10 @@ fn source_with_equipment(
     );
     let input = ActorEquipmentInput {
         main: identifier.map(|identifier| WornItem {
+            trim: None,
             variant: Default::default(),
+            map_id: map_data.map(|(id, _)| id),
+            shield_pattern: None,
             charged_projectile: None,
             use_facts: client_world::EffectiveItemUse::default(),
             grip: assets::item::grip::builtin_item_grip(identifier),
@@ -365,29 +417,48 @@ fn every_java_bow_pull_frame_publishes_one_textured_raster_without_an_arm() {
     }
 }
 
-/// Optionally exports the original bow fixture through the shared offline hand rasterizer.
-fn write_bow_frame(name: &str, source: &HandSource, meshes: &[render_model::ActorRigGeometry]) {
-    let Some(directory) = std::env::var_os("INSTA_OUTPUT_DIRECTORY") else {
-        return;
-    };
+/// Draws the bow through the shared offline hand rasterizer, exporting it when asked to.
+fn draw_bow_frame(
+    name: &str,
+    source: &HandSource,
+    meshes: &[render_model::ActorRigGeometry],
+    pages: &render_model::ActorArtworkPages,
+) {
     use crate::presentation::equipment::frame_raster::{
         HEIGHT, Image, Target, WIDTH, bone_mat, draw_mesh, rows_to_mat,
     };
-    let submissions = source.submissions();
-    let draw = submissions[1].as_ref().unwrap();
+    let layer_image = |pixels: &[u8], (width, height): (u16, u16), layer: u32| {
+        let (width, height) = (usize::from(width), usize::from(height));
+        let bytes = width * height * 4;
+        let start = layer as usize * bytes;
+        Image {
+            width,
+            height,
+            rgba8: pixels[start..start + bytes].to_vec(),
+        }
+    };
+    // A pack's bow samples its shared artwork page, the others the hand's own atlas.
+    let (draw, texture) = if let Some((item, atlas)) = &source.items[0] {
+        let [_, draw, _] = source.submissions();
+        let layer = item.presentation.location.layer();
+        let size = (atlas.width, atlas.height);
+        (
+            draw.unwrap(),
+            layer_image(&atlas.rgba8.joined(), size, layer),
+        )
+    } else {
+        let location = source.held_models[0].1;
+        let page = &pages.pages()[usize::from(location.page()) - 1];
+        (
+            source.main_model().unwrap(),
+            layer_image(&page.pixels(), page.dimensions(), location.layer()),
+        )
+    };
     let mesh = meshes
         .iter()
         .find(|mesh| mesh.id == draw.input.rig)
         .unwrap();
     assert!(mesh.bone_pivots.iter().all(|pivot| *pivot == [0.0; 3]));
-    let (item, atlas) = source.items[0].as_ref().unwrap();
-    let layer_bytes = usize::from(atlas.width) * usize::from(atlas.height) * 4;
-    let start = item.presentation.location.layer() as usize * layer_bytes;
-    let texture = Image {
-        width: usize::from(atlas.width),
-        height: usize::from(atlas.height),
-        rgba8: atlas.rgba8[start..start + layer_bytes].to_vec(),
-    };
     let mut target = Target {
         color: [25, 32, 44, 255].repeat(WIDTH * HEIGHT),
         depth: vec![f32::INFINITY; WIDTH * HEIGHT],
@@ -402,6 +473,9 @@ fn write_bow_frame(name: &str, source: &HandSource, meshes: &[render_model::Acto
         },
         &texture,
     );
+    let Some(directory) = std::env::var_os("INSTA_OUTPUT_DIRECTORY") else {
+        return;
+    };
     let directory = std::path::PathBuf::from(directory);
     std::fs::create_dir_all(&directory).unwrap();
     image::save_buffer(
@@ -418,12 +492,13 @@ fn write_bow_frame(name: &str, source: &HandSource, meshes: &[render_model::Acto
 fn java_bow_hand_follows_the_owner_admitted_definition() {
     for use_ticks in [19, 0, 2, 15] {
         for swing in [0.4, 0.0] {
-            let publish = |condition| {
+            let publish = |name, condition| {
                 let (mut equipment, pages) = equipment_fixture_with_bow_override(true, condition);
                 if condition.is_none() {
                     equipment.set_pack_layer(None);
                 }
-                source_with_equipment(
+                let artwork = pages.clone();
+                let (source, meshes) = source_with_equipment(
                     Some(BOW),
                     true,
                     use_ticks,
@@ -434,25 +509,20 @@ fn java_bow_hand_follows_the_owner_admitted_definition() {
                     }),
                     None,
                     (equipment, pages),
-                )
-            };
-            let (baseline, baseline_meshes) = publish(None);
-            let (rejected, rejected_meshes) =
-                publish(Some("q.owner_identifier != 'minecraft:player'"));
-            let (admitted, admitted_meshes) =
-                publish(Some("q.owner_identifier == 'minecraft:player'"));
-            if use_ticks == 19 && swing == 0.4 {
-                for (name, source, meshes) in [
-                    ("baseline", &baseline, &baseline_meshes),
-                    ("rejected", &rejected, &rejected_meshes),
-                    ("admitted", &admitted, &admitted_meshes),
-                ] {
-                    write_bow_frame(name, source, meshes);
+                );
+                if use_ticks == 19 && swing == 0.4 {
+                    draw_bow_frame(name, &source, &meshes, &artwork);
                 }
-            }
-            let baseline_item = &baseline.items[0].as_ref().unwrap().0;
-            let rejected_item = &rejected.items[0].as_ref().unwrap().0;
-            let admitted_item = &admitted.items[0].as_ref().unwrap().0;
+                source
+            };
+            let baseline = publish("baseline", None);
+            let rejected = publish("rejected", Some("q.owner_identifier != 'minecraft:player'"));
+            let admitted = publish("admitted", Some("q.owner_identifier == 'minecraft:player'"));
+            let (baseline_item, baseline_atlas) = baseline.items[0].as_ref().unwrap();
+            let (rejected_item, rejected_atlas) = rejected.items[0].as_ref().unwrap();
+            let [(_, admitted_location)] = admitted.held_models[..] else {
+                panic!("one controller draws the admitted bow");
+            };
             assert!(baseline_item.java_camera.is_some());
             assert_eq!(
                 rejected_item.java_camera, baseline_item.java_camera,
@@ -463,19 +533,18 @@ fn java_bow_hand_follows_the_owner_admitted_definition() {
                 rejected_item.presentation.location,
                 baseline_item.presentation.location
             );
+            assert_eq!(rejected_atlas.rgba8, baseline_atlas.rgba8);
             assert_eq!(
                 rejected_item.presentation.submission.input.current_bones,
                 baseline_item.presentation.submission.input.current_bones
             );
-            assert!(admitted_item.java_camera.is_none());
-            assert!(!admitted_item.camera_space);
-            assert_ne!(
-                admitted_item.presentation.location,
-                baseline_item.presentation.location
-            );
+            assert_ne!(admitted_location, baseline_item.presentation.location);
             for source in [&baseline, &rejected, &admitted] {
                 assert!(source.body.is_none());
-                assert_eq!(source.items.iter().flatten().count(), 1);
+                assert_eq!(
+                    source.items.iter().flatten().count() + source.held_models.len(),
+                    1
+                );
                 assert_resolved_textures(source);
             }
         }
@@ -484,6 +553,8 @@ fn java_bow_hand_follows_the_owner_admitted_definition() {
 
 #[test]
 fn authored_pack_bow_keeps_native_frame_inputs_in_java_mode() {
+    let fixture = equipment_fixture_with_bow_override(true, Some("1"));
+    let pages = fixture.1.clone();
     let (source, _) = source_with_equipment(
         Some(BOW),
         true,
@@ -495,16 +566,17 @@ fn authored_pack_bow_keeps_native_frame_inputs_in_java_mode() {
             animation_frame: 2,
             ..Default::default()
         }),
-        equipment_fixture_with_bow_override(true, Some("1")),
+        fixture,
     );
-    let (item, atlas) = source.items[0].as_ref().unwrap();
-    assert!(item.java_camera.is_none());
-    let layer_start = item.presentation.location.layer() as usize
-        * usize::from(atlas.width)
-        * usize::from(atlas.height)
-        * 4;
+    assert!(source.items[0].is_none());
+    let [(_, location)] = source.held_models[..] else {
+        panic!("one controller draws the pack bow");
+    };
+    let page = &pages.pages()[usize::from(location.page() - 1)];
+    let (width, height) = page.dimensions();
+    let layer_start = location.layer() as usize * usize::from(width) * usize::from(height) * 4;
     assert_eq!(
-        atlas.rgba8[layer_start + 2],
+        page.pixels()[layer_start + 2],
         170,
         "the pack controller must receive native frame 2 at elapsed use tick 9"
     );
@@ -566,7 +638,7 @@ fn first_person_texture_lookup_rejects_a_layer_absent_from_its_page() {
         .with_equipment_rasters(&[raster.clone(), raster.clone()]);
     let (artwork, _) = render_model::ActorArtworkPages::default().with_equipment_rasters(&[raster]);
     item.presentation.location = locations[1].unwrap();
-    assert!(item_atlas(&item, &artwork).is_none());
+    assert!(crate::actor_publication::hand::item_atlas(&item, &artwork).is_none());
 }
 
 #[test]
@@ -576,14 +648,53 @@ fn empty_hand_and_maps_keep_their_intentional_textured_arms() {
     assert!(empty.body_camera.is_some());
     assert!(empty.items.iter().all(Option::is_none));
     assert_resolved_textures(&empty);
-    let map = source_for(Some(FILLED_MAP), true);
-    assert!(
-        map.body.is_some(),
-        "Java's map is the held-item arm exception"
-    );
-    assert!(map.items[0].is_some());
-    assert!(map.items[1].is_none());
-    assert_resolved_textures(&map);
+    let pixels = [0xff33_2211];
+    for data in [
+        None,
+        Some((266, None)),
+        Some((266, Some(pixels.as_slice()))),
+    ] {
+        let map = source_with_equipment_and_map(
+            Some(FILLED_MAP),
+            true,
+            0,
+            None,
+            None,
+            equipment_fixture(),
+            data,
+        )
+        .0;
+        assert!(
+            map.body.is_some(),
+            "Java's map is the held-item arm exception"
+        );
+        assert_eq!(
+            map.presentation.skin_rgba8.as_ref().unwrap().len(),
+            render_model::STANDARD_SKIN_BYTES
+        );
+        let received = data.is_some_and(|(_, pixels)| pixels.is_some());
+        assert_eq!(
+            map.all_submissions().any(|draw| {
+                draw.texture_layer & render_model::hand::HAND_MAP_BACKGROUND_FLAG != 0
+            }),
+            received,
+            "paper requires received map data"
+        );
+        assert_eq!(map.items[0].is_some(), received);
+        assert!(map.items[1].is_none());
+        if let Some((_, atlas)) = &map.items[0] {
+            assert_eq!(atlas.width, protocol::MAP_IMAGE_SIDE as u16);
+            assert_eq!(atlas.height, protocol::MAP_IMAGE_SIDE as u16);
+            assert_eq!(atlas.layers, 1);
+            assert_eq!(&atlas.rgba8.joined()[..4], &pixels[0].to_le_bytes());
+            assert_eq!(
+                atlas.rgba8.len(),
+                usize::from(atlas.width) * usize::from(atlas.height) * 4
+            );
+        } else {
+            assert_resolved_textures(&map);
+        }
+    }
 }
 
 /// Every item samples a present atlas layer; every visible arm has standard skin pixels.
@@ -630,9 +741,12 @@ fn retained_native_bow_stays_idle_when_the_newly_selected_food_is_used() {
     stream.prepare_actor_appearance_fixture();
     stream.advance_actor_interpolation_frame(6);
     let bow = WornItem {
+        trim: None,
         identifier: BOW.into(),
         metadata: 0,
         damage: None,
+        map_id: None,
+        shield_pattern: None,
         charged_projectile: None,
         use_facts: client_world::EffectiveItemUse::default(),
         grip: assets::item::grip::builtin_item_grip(BOW),
@@ -656,6 +770,7 @@ fn retained_native_bow_stays_idle_when_the_newly_selected_food_is_used() {
     stream.advance_actor_interpolation_frame(1);
     let selected = ActorEquipmentInput {
         main: Some(WornItem {
+            trim: None,
             identifier: "minecraft:golden_apple".into(),
             ..bow.clone()
         }),
@@ -722,8 +837,10 @@ fn retained_native_bow_stays_idle_when_the_newly_selected_food_is_used() {
         &mut cache,
     )
     .unwrap();
-    let draw = &source.items[0].as_ref().unwrap().0;
-    assert_eq!(draw.presentation.location, idle.presentation.location);
+    let (draw, atlas) = source.items[0].as_ref().unwrap();
+    let frame = |item| crate::actor_publication::hand::item_atlas(item, &artwork).unwrap();
+    assert!(atlas.rgba8.ptr_eq(&frame(&idle).rgba8));
+    assert!(!atlas.rgba8.ptr_eq(&frame(&pulling).rgba8));
     assert_eq!(
         draw.presentation.submission.input.rig,
         idle.presentation.submission.input.rig

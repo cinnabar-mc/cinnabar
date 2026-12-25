@@ -1,7 +1,7 @@
 use super::*;
 use crate::game_frame::configure_client_frame_schedule;
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::ecs::schedule::{IntoSystemSet, NodeId, ScheduleGraph, Schedules, SystemSet};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use server_experience::{
     manifest::{Offer, Scope},
@@ -12,10 +12,47 @@ use std::collections::BTreeSet;
 use {
     crate::{
         app::configure_client_production_frame_systems,
-        runtime::world::{ClientWorld, drain_committed_ui_before_authority},
+        runtime::world::drain_committed_ui_before_authority,
     },
+    session_world::ClientWorld,
     ui_engine::test_support::fixture_font,
 };
+
+#[test]
+fn server_only_block_availability_expires_without_a_personal_publisher() {
+    use bevy::ecs::system::RunSystemOnce;
+    use render_scene::mod_scene::retained::DrawingFrame;
+    let mut app = join_app(State::Disabled);
+    app.world_mut()
+        .resource_mut::<DrawingFrame>()
+        .loaded_blocks
+        .insert([0; 3]);
+    app.world_mut()
+        .run_system_once(crate::modding::anchors::publish_frame)
+        .unwrap();
+    assert!(
+        app.world()
+            .resource::<DrawingFrame>()
+            .loaded_blocks
+            .is_empty()
+    );
+}
+
+/// The production frame must clear the actor limit's exemption once no mod can outline.
+#[test]
+fn actor_outlines_end_when_no_mod_may_draw_them() {
+    use client_presentation::camera::CameraSettingsAuthority;
+    let mut app = join_app(State::Disabled);
+    let mut camera = CameraSettingsAuthority::default();
+    camera.set_outlines_actors(true);
+    app.insert_resource(camera);
+    app.update();
+    assert!(
+        !app.world()
+            .resource::<CameraSettingsAuthority>()
+            .outlines_actors()
+    );
+}
 
 /// Finds a real production system node in Bevy's unbuilt schedule graph.
 fn system_node<M>(graph: &ScheduleGraph, system: impl IntoSystemSet<M>) -> NodeId {
@@ -67,19 +104,19 @@ fn offer() -> VerifiedOffer {
 fn join_app(state: State) -> App {
     use bevy::input::{keyboard::KeyboardInput, mouse::MouseButtonInput};
     let mut runtime = UiRuntime::new(1);
-    runtime.experiences.session.state = state;
+    runtime.session.experiences.session.state = state;
     let mut app = App::new();
     app.insert_resource(MenuRuntime::new(false, 2, "Test".into()))
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ))
+        )))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .init_resource::<ClientWorld>()
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
@@ -159,6 +196,7 @@ fn popup_keys_answer_the_offer_and_then_release_input() {
             matches!(
                 app.world()
                     .resource::<UiRuntimeResource>()
+                    .session
                     .experiences
                     .session
                     .state,
@@ -318,22 +356,19 @@ fn committed_dimension_transition_revokes_live_runtime_in_the_same_frame() {
         expires_unix: u64::MAX,
     };
     let mut runtime = UiRuntime::new(1);
-    runtime.experiences.epoch = old_epoch;
-    runtime.experiences.active = true;
-    runtime.experiences.session.state = State::Granted(grant.clone());
+    runtime.session.experiences.epoch = old_epoch;
+    runtime.session.experiences.active = true;
+    runtime.session.experiences.session.state = State::Granted(grant.clone());
     let mut app = App::new();
     app.insert_resource(MenuRuntime::new(false, 2, "Test".into()))
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
-        .insert_resource(ClientWorld {
-            stream: Some(stream),
-            ..Default::default()
-        })
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .insert_resource(ClientWorld::with_stream(stream))
+        .init_resource::<session_world::FatalError>()
         .init_resource::<client_presentation::environment::WorldClock>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
@@ -352,7 +387,11 @@ fn committed_dimension_transition_revokes_live_runtime_in_the_same_frame() {
         super::super::live::Live::start(
             grant,
             Vec::new(),
-            old_epoch,
+            &mod_host::presentation::Context {
+                connection: 1,
+                epoch: old_epoch,
+                ..Default::default()
+            },
             0,
             PathBuf::new().as_path(),
             PathBuf::new().as_path(),
@@ -360,7 +399,11 @@ fn committed_dimension_transition_revokes_live_runtime_in_the_same_frame() {
         .unwrap(),
     );
     app.update();
-    let extension = &app.world().resource::<UiRuntimeResource>().experiences;
+    let extension = &app
+        .world()
+        .resource::<UiRuntimeResource>()
+        .session
+        .experiences;
     assert_eq!(extension.epoch, new_epoch);
     assert!(matches!(extension.session.state, State::Disabled));
     assert!(!extension.active);
@@ -397,10 +440,10 @@ fn unadvertised_experience_preserves_input_and_rendered_menu() {
     app.insert_resource(menu)
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .init_resource::<ClientWorld>()
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
@@ -499,6 +542,7 @@ fn consent_answer_retains_capture_return_through_its_owned_frame() {
         assert!(!matches!(
             app.world()
                 .resource::<UiRuntimeResource>()
+                .session
                 .experiences
                 .session
                 .state,
@@ -564,4 +608,118 @@ fn a_modal_hotbar_key_over_an_inventory_slot_sends_its_swap() {
     assert!(ledger.displayed_stack(9).is_none());
     assert_eq!(ledger.displayed_stack(2).unwrap().count, 32);
     assert!(ledger.pending_batch().unwrap().is_some());
+}
+
+#[test]
+fn changing_a_signed_bundle_set_drops_the_previous_runtime() {
+    let mut app = join_app(State::Disabled);
+    let mut grant = Grant {
+        offer: offer(),
+        session: "session".into(),
+        connection: "connection".into(),
+        subclient: 0,
+        wire: server_experience::negotiation::Wire::v1(),
+        expires_unix: u64::MAX,
+    };
+    let mut service = app.world_mut().resource_mut::<ExperienceService>();
+    assert!(!service.select_deployment(&grant));
+    service.attempted = true;
+    service.live = Some(
+        super::super::live::Live::start(
+            grant.clone(),
+            Vec::new(),
+            &mod_host::presentation::Context {
+                connection: 1,
+                epoch: 1,
+                ..Default::default()
+            },
+            0,
+            PathBuf::new().as_path(),
+            PathBuf::new().as_path(),
+        )
+        .unwrap(),
+    );
+    assert!(!service.select_deployment(&grant));
+    assert!(service.live.is_some());
+    grant.offer.digest = "another-signed-bundle-set".into();
+    assert!(service.select_deployment(&grant));
+    assert!(service.live.is_none());
+    assert!(!service.attempted);
+}
+
+/// Guest code must stop with its session, not when the release thread frees the ended value.
+#[test]
+fn the_next_session_stops_the_runtime_in_place_and_keeps_only_settings() {
+    let grant = Grant {
+        offer: offer(),
+        session: "session".into(),
+        connection: "connection".into(),
+        subclient: 0,
+        wire: server_experience::negotiation::Wire::v1(),
+        expires_unix: u64::MAX,
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let mut service = ExperienceService::new("trust.json".into(), cache.path().into());
+    service.settings = Some(Settings::default());
+    service.generation = 7;
+    service.select_deployment(&grant);
+    service.attempted = true;
+    service.download = Some(
+        server_experience::download::Download::start(grant.clone(), cache.path().into()).unwrap(),
+    );
+    service.live = Some(
+        super::super::live::Live::start(
+            grant,
+            Vec::new(),
+            &mod_host::presentation::Context {
+                connection: 1,
+                epoch: 1,
+                ..Default::default()
+            },
+            0,
+            PathBuf::new().as_path(),
+            PathBuf::new().as_path(),
+        )
+        .unwrap(),
+    );
+    service.hotbar = Some((
+        ui_screens::container_actions::InventoryCellHit::Player(9),
+        vec![KeyCode::Digit3],
+    ));
+
+    let next = service.next_session();
+    assert!(service.live.is_none() && service.download.is_none());
+    assert!(next.live.is_none() && next.download.is_none());
+    assert_eq!(next.settings_path, PathBuf::from("trust.json"));
+    assert_eq!(next.cache_root, cache.path());
+    assert!(next.settings.is_some());
+    assert_eq!(
+        next.generation, 7,
+        "drive must still see the session change"
+    );
+    assert!(next.deployment.is_none() && !next.attempted);
+    assert!(next.hotbar.is_none());
+}
+
+/// The prompt lives in a resource the restart cannot reach, so `drive` must take it down.
+#[test]
+fn a_session_end_takes_down_the_ended_offers_prompt() {
+    let mut app = join_app(State::Offered(offer()));
+    app.update();
+    let surfaces = |app: &App| {
+        app.world()
+            .resource::<UiPresentationResource>()
+            .mod_ui()
+            .has_experience_surfaces()
+    };
+    assert!(surfaces(&app) && consent_owned(&app));
+
+    app.world_mut()
+        .resource_mut::<UiRuntimeResource>()
+        .begin_session(2);
+    drop(session_scope::end_session(app.world_mut()));
+    assert_eq!(app.world().resource::<ExperienceService>().generation, 1);
+    app.update();
+    assert_eq!(app.world().resource::<ExperienceService>().generation, 2);
+    assert!(!surfaces(&app) && !consent_owned(&app));
 }

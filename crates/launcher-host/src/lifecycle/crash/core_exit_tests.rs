@@ -32,7 +32,7 @@ fn identity() -> Identity {
 fn harness(root: &Path) -> (CoreOutput, Arc<AtomicU64>) {
     let mut layout = launcher::test_support::checkout();
     layout.user_data_root = root.to_owned();
-    let context = super::super::context(&layout, identity());
+    let context = super::super::context(&layout, &layout.log_dir(), identity());
     fs::create_dir_all(layout.log_dir()).unwrap();
     fs::write(
         layout.log_dir().join("client.log"),

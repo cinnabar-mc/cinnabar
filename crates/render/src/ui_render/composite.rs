@@ -5,6 +5,7 @@
 //! The layer is retained per view and redrawn only when what it holds changes.
 //! The last composite of a frame runs in place of the output blit, writing the
 //! camera's output directly.
+use super::target::{NativeUiTarget, UiTarget};
 use super::*;
 use bevy::{
     camera::{CameraOutputMode, ClearColor, ClearColorConfig},
@@ -12,6 +13,7 @@ use bevy::{
     math::UVec2,
     render::{
         camera::ExtractedCamera,
+        render_phase::TrackedRenderPass,
         render_resource::{
             BindGroup, BindGroupEntries, BindGroupLayout, BindGroupLayoutId, Extent3d, LoadOp,
             Operations, RenderPassColorAttachment, RenderPassDescriptor, StoreOp, Texture,
@@ -34,7 +36,7 @@ pub(crate) const UI_COMPOSITE_SHADER_HANDLE: Handle<Shader> =
     uuid_handle!("f5b1f3c2-7a0e-4d0c-9c5e-3a8a4b1e6d21");
 /// The UI layer's format: raw bytes, so blending happens on sRGB-encoded values.
 pub(crate) const UI_LAYER_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
-const UI_LAYER_BYTES_PER_TEXEL: u64 = {
+pub(super) const UI_LAYER_BYTES_PER_TEXEL: u64 = {
     assert!(matches!(UI_LAYER_FORMAT, TextureFormat::Rgba8Unorm));
     4
 };
@@ -62,17 +64,73 @@ pub(crate) struct UiLayerTexture {
     held: Arc<Mutex<Option<HeldLayer>>>,
     /// Bindings share the retained raster's lifetime and cover both scene ping-pong views.
     bindings: Arc<Mutex<CompositeBindings>>,
-    /// Set when the frame's final layer is left for [`ui_present`] to composite.
+    /// Set when the frame's final layer is left for [`output::ui_present`] to composite.
     present: AtomicBool,
+    /// Complete nonempty encoding is independent of retained-raster eligibility.
+    content_drawn: AtomicBool,
+    /// Whether a deferred layer reached the scene before ordinary output.
+    composited: AtomicBool,
+    /// Whether this frame composited a complete nonempty interface.
+    content_presented: AtomicBool,
     /// Whether this frame already wrote the final camera output.
     presented: AtomicBool,
     /// The sole writer of its output with no blend, so the composite can replace the blit.
     direct_output: bool,
     /// Earlier alpha segments; this component's own texture is always the final segment.
     segments: Vec<UiLayerTexture>,
+    /// A leading invert left for the final composite to draw.
+    pub(super) deferred_invert: super::deferred_invert::DeferredInvertSlot,
 }
 
 impl UiLayerTexture {
+    /// Starts this frame's use of the same retained rasters, as a fresh [`frame_layer`] set
+    /// would: no presentation state carries over. Whether `last` and `segments` are the rasters
+    /// it already shares; when they are not, nothing changes.
+    fn restart(
+        &mut self,
+        last: &RetainedLayer,
+        segments: &[RetainedLayer],
+        direct_output: bool,
+    ) -> bool {
+        if !self.shares(last)
+            || self.segments.len() != segments.len()
+            || !self
+                .segments
+                .iter()
+                .zip(segments)
+                .all(|(frame, layer)| frame.shares(layer))
+        {
+            return false;
+        }
+        self.clear_frame_state();
+        self.direct_output = direct_output;
+        for segment in &mut self.segments {
+            segment.clear_frame_state();
+            segment.direct_output = false;
+        }
+        true
+    }
+
+    /// Whether this frame component shares `layer`'s retained storage.
+    fn shares(&self, layer: &RetainedLayer) -> bool {
+        self.texture.id() == layer.texture.id()
+            && Arc::ptr_eq(&self.held, &layer.held)
+            && Arc::ptr_eq(&self.bindings, &layer.bindings)
+    }
+
+    /// Resets what one frame records about its presentation.
+    fn clear_frame_state(&mut self) {
+        for flag in [
+            &self.present,
+            &self.content_drawn,
+            &self.composited,
+            &self.content_presented,
+            &self.presented,
+        ] {
+            flag.store(false, Ordering::Relaxed);
+        }
+    }
+
     /// Returns an independent raster only when the complete bounded segment set is resident.
     pub(super) fn segment(&self, index: usize, count: usize) -> Option<&Self> {
         if count != self.segments.len() + 1 || index >= count {
@@ -93,22 +151,35 @@ impl UiLayerTexture {
             .map(|held| held.encoded)
     }
 
+    /// Preserves proven content when damage analysis permits reuse across publications.
+    pub(super) fn retained_nonempty(&self) -> bool {
+        self.held
+            .lock()
+            .expect("UI layer content lock")
+            .as_ref()
+            .is_some_and(|held| held.nonempty)
+    }
+
     /// Records test content without a publication available for partial replay.
     #[cfg(test)]
     pub(crate) fn hold(&self, content: Option<(UiLayerContent, bool)>) {
-        self.hold_publication(content, None);
+        self.hold_publication(
+            content.map(|(content, encoded)| (content, encoded, encoded)),
+            None,
+        );
     }
 
     /// Retains exactly the accepted publication that produced the completed layer.
     pub(super) fn hold_publication(
         &self,
-        content: Option<(UiLayerContent, bool)>,
+        content: Option<(UiLayerContent, bool, bool)>,
         publication: Option<Arc<UiRenderInput>>,
     ) {
         *self.held.lock().expect("UI layer content lock") =
-            content.map(|(content, encoded)| HeldLayer {
+            content.map(|(content, encoded, nonempty)| HeldLayer {
                 content,
                 encoded,
+                nonempty,
                 publication,
             });
     }
@@ -129,9 +200,35 @@ impl UiLayerTexture {
         })
     }
 
+    /// Whether this frame composited complete content from every retained segment.
+    pub(crate) fn presented_complete_content(&self) -> bool {
+        self.content_presented.load(Ordering::Relaxed)
+    }
+
+    /// Records actual encoding, including scratch rasters and trailing inversion passes.
+    pub(crate) fn record_content_draw(&self, complete: bool, encoded: bool) {
+        self.content_drawn
+            .store(complete && encoded, Ordering::Relaxed);
+    }
+
+    /// Incomplete or empty encoding never qualifies a destination screen for handoff.
+    fn complete_content(&self) -> bool {
+        self.content_drawn.load(Ordering::Relaxed)
+    }
+
     /// Leaves the final layer for the output pass to composite.
     pub(crate) fn defer_present(&self) {
         self.present.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the final composite writes the camera output directly.
+    pub(super) fn direct_output(&self) -> bool {
+        self.direct_output
+    }
+
+    /// Whether this frame's final layer waits for the output pass.
+    pub(super) fn present_deferred(&self) -> bool {
+        self.present.load(Ordering::Relaxed)
     }
 
     /// A raster outside the per-view retained set, such as an element filter's offscreen group.
@@ -142,9 +239,13 @@ impl UiLayerTexture {
             held: Arc::default(),
             bindings: Arc::default(),
             present: AtomicBool::new(false),
+            content_drawn: AtomicBool::new(false),
+            composited: AtomicBool::new(false),
+            content_presented: AtomicBool::new(false),
             presented: AtomicBool::new(false),
             direct_output: false,
             segments: Vec::new(),
+            deferred_invert: Default::default(),
         }
     }
 }
@@ -153,6 +254,7 @@ impl UiLayerTexture {
 struct HeldLayer {
     content: UiLayerContent,
     encoded: bool,
+    nonempty: bool,
     publication: Option<Arc<UiRenderInput>>,
 }
 
@@ -167,12 +269,16 @@ impl HeldLayer {
         let Some(previous) = self.publication.as_ref() else {
             return super::damage::UiDamage::Full;
         };
+        // A segment may gain or lose exactly the batches its publication did; any other change
+        // moved batches across a segment boundary.
+        let growth = |new: usize, old: usize| new as i64 - old as i64;
+        let resized = growth(content.segment.len(), self.content.segment.len());
         if !self.encoded
+            || (resized != 0 && resized != growth(input.batches.len(), previous.batches.len()))
             || self.content.skip.is_some()
             || content.skip.is_some()
             || self.content.viewport.is_some()
             || content.viewport.is_some()
-            || self.content.segment != content.segment
             || self.content.inverted != content.inverted
             || self.content.model_depth != content.model_depth
             || self.content.texture_generation != content.texture_generation
@@ -182,7 +288,10 @@ impl HeldLayer {
         {
             return super::damage::UiDamage::Full;
         }
-        super::damage::plan_segment(previous, input, content.segment.clone())
+        super::damage::plan_layer(
+            (previous, self.content.segment.clone()),
+            (input, content.segment.clone()),
+        )
     }
 }
 
@@ -236,6 +345,8 @@ impl CompositeBindings {
 pub(crate) struct UiLayerStore {
     device: Option<wgpu::Device>,
     views: HashMap<Entity, Vec<RetainedLayer>>,
+    /// Extent and segment count whose rasters ran out of memory.
+    failed: crate::gpu_allocation::FailedRequests<(Extent3d, usize)>,
 }
 
 impl UiLayerStore {
@@ -243,6 +354,7 @@ impl UiLayerStore {
     fn synchronize_device(&mut self, device: &RenderDevice) {
         if self.device.as_ref() != Some(device.wgpu_device()) {
             self.views.clear();
+            self.failed = Default::default();
             self.device = Some(device.wgpu_device().clone());
         }
     }
@@ -250,45 +362,34 @@ impl UiLayerStore {
     /// Releases rasters and their accepted publications when the owning view disappears.
     fn retain_live_views(&mut self, live: impl Fn(Entity) -> bool) {
         self.views.retain(|view, _| live(*view));
+        self.failed.retain(live);
     }
 }
-
-/// Present when [`ui_present`] replaced the output blit, so the final composite may wait for it.
-#[derive(Resource)]
-pub(crate) struct UiPresentInstalled;
 
 /// Prepares a bounded independent raster set for each current view and accepted overlay topology.
 pub(crate) fn prepare_ui_layers(
     mut commands: Commands,
     mut store: ResMut<UiLayerStore>,
     device: Res<RenderDevice>,
-    views: Query<(Entity, &ViewTarget, Option<&ExtractedCamera>)>,
+    views: Query<(
+        Entity,
+        &ViewTarget,
+        Option<&ExtractedCamera>,
+        Option<&NativeUiTarget>,
+    )>,
     gpu: Option<Res<UiGpu>>,
+    mut planned: bevy::prelude::Local<PlannedLayers>,
+    mut frames: Query<&mut UiLayerTexture>,
 ) {
+    let store = &mut *store;
     store.synchronize_device(&device);
     store.retain_live_views(|view| views.contains(view));
     let requested = gpu
         .as_ref()
         .filter(|gpu| gpu.accepted_revision.is_some())
-        .map_or(0, |gpu| {
-            let batches: Vec<_> = gpu
-                .batches
-                .iter()
-                .enumerate()
-                .filter(|(_, batch)| {
-                    batch.world_projection == 0 && !super::backdrop::is_backdrop(batch)
-                })
-                .map(|(index, batch)| (index, batch, ()))
-                .collect();
-            super::segments::plan_ui_passes(&batches, false).layer_count()
-        });
-    let mut writers = HashMap::<_, usize>::new();
-    for (_, target, _) in &views {
-        if let Some(output) = target.out_texture() {
-            *writers.entry(output.id()).or_default() += 1;
-        }
-    }
-    for (entity, target, camera) in &views {
+        .map_or(0, |gpu| planned.layer_count(&gpu.batches));
+    for (entity, target, camera, native) in &views {
+        let target = UiTarget::new(target, native);
         let size = target.main_texture().size();
         let size = Extent3d {
             width: size.width,
@@ -297,34 +398,82 @@ pub(crate) fn prepare_ui_layers(
         };
         let count = retained_segment_count(requested.max(1), size);
         let layers = store.views.entry(entity).or_default();
-        synchronize_layers(layers, &device, size, count);
+        synchronize_view_layers(layers, &mut store.failed, entity, &device, size, count);
+        if layers.is_empty() {
+            // Out of memory: the UI skips until its raster can be retried.
+            commands.entity(entity).remove::<UiLayerTexture>();
+            continue;
+        }
         if requested == 0 {
             for layer in layers.iter() {
                 *layer.held.lock().expect("UI layer content lock") = None;
             }
         }
-        let unblended = camera.is_none_or(|camera| {
-            matches!(
-                camera.output_mode,
-                CameraOutputMode::Write {
-                    blend_state: None,
-                    ..
-                }
-            )
-        });
-        let direct_output = unblended
-            && target
-                .out_texture()
-                .is_some_and(|output| writers[&output.id()] == 1);
-        let mut frame = frame_layer(
-            layers.last().expect("one scratch layer is always resident"),
-            direct_output,
-        );
-        frame.segments = layers[..layers.len() - 1]
+        // The output texture may only be acquired after preparation, so views sharing it are
+        // found by their camera's target.
+        let direct_output = target.out_texture_size() == Some(UVec2::new(size.width, size.height))
+            && camera.is_some_and(|camera| {
+                matches!(
+                    camera.output_mode,
+                    CameraOutputMode::Write {
+                        blend_state: None,
+                        ..
+                    }
+                ) && views
+                    .iter()
+                    .filter_map(|(_, _, other, _)| other)
+                    .filter(|other| other.target == camera.target)
+                    .count()
+                    == 1
+            });
+        let (last, segments) = layers
+            .split_last()
+            .expect("one scratch layer is always resident");
+        // A view still carrying this frame set's rasters starts the frame afresh in place.
+        if let Ok(mut frame) = frames.get_mut(entity)
+            && frame.restart(last, segments, direct_output)
+        {
+            continue;
+        }
+        let mut frame = frame_layer(last, direct_output);
+        frame.segments = segments
             .iter()
             .map(|layer| frame_layer(layer, false))
             .collect();
         commands.entity(entity).insert(frame);
+    }
+}
+
+/// The layer count planned for the last accepted batches, which the same batches would plan
+/// again.
+#[derive(Default)]
+pub(crate) struct PlannedLayers {
+    /// Held weakly, so later batches never reuse its address.
+    batches: Option<std::sync::Weak<[render_model::UiRenderBatch]>>,
+    count: usize,
+}
+
+impl PlannedLayers {
+    /// How many rasters `batches`' screen passes use, planned once per distinct batch list.
+    fn layer_count(&mut self, batches: &Arc<[render_model::UiRenderBatch]>) -> usize {
+        if self
+            .batches
+            .as_ref()
+            .is_some_and(|planned| std::ptr::addr_eq(planned.as_ptr(), Arc::as_ptr(batches)))
+        {
+            return self.count;
+        }
+        let screen: Vec<_> = batches
+            .iter()
+            .enumerate()
+            .filter(|(_, batch)| {
+                batch.world_projection == 0 && !super::backdrop::is_backdrop(batch)
+            })
+            .map(|(index, batch)| (index, batch, ()))
+            .collect();
+        self.count = super::segments::plan_ui_passes(&screen, false).layer_count();
+        self.batches = Some(Arc::downgrade(batches));
+        self.count
     }
 }
 
@@ -345,7 +494,23 @@ fn retained_segment_count(requested: usize, size: Extent3d) -> usize {
     }
 }
 
+/// Allocates the view's rasters with shared backoff, keeping single-layer replay when possible.
+fn synchronize_view_layers(
+    layers: &mut Vec<RetainedLayer>,
+    failed: &mut crate::gpu_allocation::FailedRequests<(Extent3d, usize)>,
+    view: Entity,
+    device: &RenderDevice,
+    size: Extent3d,
+    count: usize,
+) {
+    failed.attempt(view, (size, count), || {
+        synchronize_layers(layers, device, size, count);
+        (layers.len() == count).then_some(())
+    });
+}
+
 /// Drops removed rasters and every old extent before allocating the required bounded set.
+/// Out of memory falls back to the single-layer replay, or to no layer at all.
 fn synchronize_layers(
     layers: &mut Vec<RetainedLayer>,
     device: &RenderDevice,
@@ -360,7 +525,11 @@ fn synchronize_layers(
     }
     layers.truncate(count);
     while layers.len() < count {
-        layers.push(retained_layer(device, size));
+        let Some(layer) = retained_layer(device, size) else {
+            layers.truncate(1);
+            return;
+        };
+        layers.push(layer);
     }
 }
 
@@ -372,31 +541,40 @@ fn frame_layer(layer: &RetainedLayer, direct_output: bool) -> UiLayerTexture {
         held: Arc::clone(&layer.held),
         bindings: Arc::clone(&layer.bindings),
         present: AtomicBool::new(false),
+        content_drawn: AtomicBool::new(false),
+        composited: AtomicBool::new(false),
+        content_presented: AtomicBool::new(false),
         presented: AtomicBool::new(false),
         direct_output,
         segments: Vec::new(),
+        deferred_invert: Default::default(),
     }
 }
 
-/// Allocates one gamma-space raster on the current view/device lifetime.
-fn retained_layer(device: &RenderDevice, size: Extent3d) -> RetainedLayer {
-    let texture = device.create_texture(&TextureDescriptor {
-        label: Some("retained gamma-space UI layer"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: UI_LAYER_FORMAT,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
+/// Allocates one gamma-space raster on the current view/device lifetime; `None` when out of
+/// memory.
+fn retained_layer(device: &RenderDevice, size: Extent3d) -> Option<RetainedLayer> {
+    let bytes = u64::from(size.width) * u64::from(size.height) * UI_LAYER_BYTES_PER_TEXEL;
+    let texture =
+        crate::gpu_allocation::checked(device, "retained gamma-space UI layer", bytes, || {
+            device.create_texture(&TextureDescriptor {
+                label: Some("retained gamma-space UI layer"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: UI_LAYER_FORMAT,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        })?;
     let view = texture.create_view(&TextureViewDescriptor::default());
-    RetainedLayer {
+    Some(RetainedLayer {
         texture,
         view,
         held: Arc::default(),
         bindings: Arc::default(),
-    }
+    })
 }
 
 #[derive(Resource)]
@@ -444,31 +622,37 @@ impl FromWorld for UiCompositePipeline {
         };
         let layout =
             BindGroupLayoutDescriptor::new("UI composite layout", &[texture(0), texture(1)]);
-        let descriptor = RenderPipelineDescriptor {
-            label: Some("gamma-space UI composite".into()),
-            layout: vec![layout.clone()],
-            vertex: VertexState {
-                shader: UI_COMPOSITE_SHADER_HANDLE,
-                entry_point: Some("composite_vertex".into()),
-                ..default()
-            },
-            fragment: Some(FragmentState {
-                shader: UI_COMPOSITE_SHADER_HANDLE,
-                entry_point: Some("composite_fragment".into()),
-                targets: vec![Some(ColorTargetState {
-                    format: render_scene::SCENE_COLOR_FORMAT,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-                ..default()
-            }),
-            ..default()
-        };
+        let descriptor = composite_pipeline_descriptor(layout.clone());
         Self {
             layout,
             variants: Variants::new(UiCompositeSpecializer, descriptor),
             clear: None,
         }
+    }
+}
+
+/// The composite draws one unblended full-target triangle writing every channel, which lets
+/// [`composite_load`] skip loading or clearing the destination it fully replaces.
+fn composite_pipeline_descriptor(layout: BindGroupLayoutDescriptor) -> RenderPipelineDescriptor {
+    RenderPipelineDescriptor {
+        label: Some("gamma-space UI composite".into()),
+        layout: vec![layout],
+        vertex: VertexState {
+            shader: UI_COMPOSITE_SHADER_HANDLE,
+            entry_point: Some("composite_vertex".into()),
+            ..default()
+        },
+        fragment: Some(FragmentState {
+            shader: UI_COMPOSITE_SHADER_HANDLE,
+            entry_point: Some("composite_fragment".into()),
+            targets: vec![Some(ColorTargetState {
+                format: render_scene::SCENE_COLOR_FORMAT,
+                blend: None,
+                write_mask: ColorWrites::ALL,
+            })],
+            ..default()
+        }),
+        ..default()
     }
 }
 
@@ -563,21 +747,24 @@ pub(crate) struct CompositePipelines {
 }
 
 /// Composite `layer` over the view's scene into its next main texture.
-pub(crate) fn composite(
-    context: &mut RenderContext,
+///
+/// Returns the still-open pass so a following draw into the new main texture, such as
+/// the HUD invert, can share it instead of beginning another pass.
+pub(crate) fn composite<'c>(
+    context: &'c mut RenderContext,
     world: &World,
-    target: &ViewTarget,
+    target: UiTarget<'_>,
     layer: &UiLayerTexture,
-    pipeline: &RenderPipeline,
+    pipeline: &'c RenderPipeline,
     layout: &BindGroupLayout,
-) {
+) -> TrackedRenderPass<'c> {
     let write = target.post_process_write();
     let destination = RenderPassColorAttachment {
         view: write.destination,
         depth_slice: None,
         resolve_target: None,
         ops: Operations {
-            load: LoadOp::Clear(Default::default()),
+            load: composite_load(LoadOp::Clear(Default::default()), None),
             store: StoreOp::Store,
         },
     };
@@ -593,36 +780,55 @@ pub(crate) fn composite(
         None,
         pipeline,
         layout,
-    );
+    )
 }
 
 /// UI and scene views, together with the view that owns the live scene pair.
 struct CompositeSources<'a> {
     layer: &'a UiLayerTexture,
     scene: &'a TextureView,
-    target: &'a ViewTarget,
+    target: UiTarget<'a>,
+}
+
+/// Chooses how a composite pass begins on its destination. Without a scissor the unblended
+/// composite triangle writes every pixel, so the previous contents are never observed and
+/// loading or clearing them would only cost a full-target memory pass. A scissored composite
+/// keeps `outside`, the load that defines the pixels it does not cover, as does every composite
+/// under strict WebGPU compliance, which rejects `DontCare`.
+pub(super) fn composite_load(
+    outside: LoadOp<wgpu::Color>,
+    scissor: Option<render_model::UiScissor>,
+) -> LoadOp<wgpu::Color> {
+    if scissor.is_some() || crate::strict_webgpu::enabled() {
+        return outside;
+    }
+    // SAFETY: the composite pipelines draw a full-target triangle with no blending, full write
+    // mask and no discards before any other draw in the pass, so every pixel is written before
+    // it can be blended, read or stored.
+    LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() })
+}
+
+/// Clips a viewport to a destination `extent`, or `None` when nothing of it is visible.
+fn composite_scissor(
+    (position, size): (UVec2, UVec2),
+    extent: [u32; 2],
+) -> Option<render_model::UiScissor> {
+    crate::render_bounds::scissor(
+        render_model::UiScissor::new(position.x, position.y, size.x, size.y),
+        extent,
+    )
 }
 
 /// Blends a raster over its current scene and releases bindings for retired scene targets.
-fn encode_composite(
-    context: &mut RenderContext,
+fn encode_composite<'c>(
+    context: &'c mut RenderContext,
     world: &World,
     sources: CompositeSources<'_>,
-    destination: RenderPassColorAttachment,
-    scissor: Option<(UVec2, UVec2)>,
-    pipeline: &RenderPipeline,
+    destination: RenderPassColorAttachment<'_>,
+    scissor: Option<render_model::UiScissor>,
+    pipeline: &'c RenderPipeline,
     layout: &BindGroupLayout,
-) {
-    let scissor = match scissor {
-        Some((position, size)) => match crate::render_bounds::scissor(
-            render_model::UiScissor::new(position.x, position.y, size.x, size.y),
-            crate::render_bounds::extent(destination.view),
-        ) {
-            Some(rect) => Some(rect),
-            None => return,
-        },
-        None => None,
-    };
+) -> TrackedRenderPass<'c> {
     let CompositeSources {
         layer,
         scene,
@@ -661,128 +867,16 @@ fn encode_composite(
         pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
     }
     pass.set_render_pipeline(pipeline);
-    pass.set_bind_group(0, &bind_group, &[]);
+    // The pass outlives this cached binding's local handle; wgpu keeps it alive.
+    pass.wgpu_pass().set_bind_group(0, &*bind_group, &[]);
     pass.draw(0..3, 0..1);
+    pass
 }
 
-/// Composites the deferred HUD directly into the camera output when its pipeline is ready.
-pub(crate) fn ui_present(
-    world: &World,
-    view: bevy::render::renderer::ViewQuery<(
-        &ViewTarget,
-        &bevy::core_pipeline::upscaling::ViewUpscalingPipeline,
-        Option<&ExtractedCamera>,
-        Option<&UiLayerTexture>,
-    )>,
-    mut context: RenderContext,
-) {
-    let entity = view.entity();
-    let (target, _, camera, layer) = view.into_inner();
-    let Some(layer) = layer else {
-        return;
-    };
-    layer.presented.store(false, Ordering::Relaxed);
-    if !layer.present.load(Ordering::Relaxed) {
-        return;
-    }
-    let pipelines = world
-        .get_resource::<UiGpu>()
-        .and_then(|gpu| gpu.composite_pipelines.get(&entity).copied());
-    let (Some(pipelines), Some(cache), Some(composite_pipeline)) = (
-        pipelines,
-        world.get_resource::<PipelineCache>(),
-        world.get_resource::<UiCompositePipeline>(),
-    ) else {
-        return;
-    };
-    let layout = cache.get_bind_group_layout(&composite_pipeline.layout);
-    if layer.direct_output
-        && let Some(pipeline) = pipelines
-            .output
-            .and_then(|id| cache.get_render_pipeline(id))
-    {
-        let clear = match camera.map(|camera| &camera.output_mode) {
-            Some(CameraOutputMode::Write { clear_color, .. }) => *clear_color,
-            _ => ClearColorConfig::Default,
-        };
-        let clear = match clear {
-            ClearColorConfig::Default => Some(world.resource::<ClearColor>().0.into()),
-            ClearColorConfig::Custom(color) => Some(color.into()),
-            ClearColorConfig::None => None,
-        };
-        let Some(attachment) = target.out_texture_color_attachment(clear) else {
-            return;
-        };
-        let scissor = camera
-            .and_then(|camera| camera.viewport.as_ref())
-            .map(|viewport| (viewport.physical_position, viewport.physical_size));
-        encode_composite(
-            &mut context,
-            world,
-            CompositeSources {
-                layer,
-                scene: target.main_texture_view(),
-                target,
-            },
-            attachment,
-            scissor,
-            pipeline,
-            &layout,
-        );
-        layer.presented.store(true, Ordering::Relaxed);
-        return;
-    }
-    if let Some(pipeline) = cache.get_render_pipeline(pipelines.main) {
-        composite(&mut context, world, target, layer, pipeline, &layout);
-    }
-}
-
-/// Runs Bevy's output blit unless the HUD composite already wrote the final image.
-fn needs_output_blit(view: bevy::render::renderer::ViewQuery<Option<&UiLayerTexture>>) -> bool {
-    !view
-        .into_inner()
-        .is_some_and(|layer| layer.presented.load(Ordering::Relaxed))
-}
-
-/// Presents the HUD after post-processing, then blits only if direct output was unavailable.
-pub(crate) fn install_present_node(world: &mut World) {
-    if world.contains_resource::<UiPresentInstalled>() {
-        return;
-    }
-    let installed = world
-        .try_schedule_scope(Core3d, |world, schedule| {
-            crate::scene_target::order_camera_stages(schedule);
-            schedule
-                .remove_systems_in_set(
-                    upscaling,
-                    world,
-                    bevy::ecs::schedule::ScheduleCleanupPolicy::RemoveSystemsOnly,
-                )
-                .expect("replace the output blit");
-            schedule.add_systems((
-                crate::gpu_timing::profiled(
-                    ui_present,
-                    (!cfg!(target_os = "macos")).then_some(render_scene::RuntimeStage::GpuBlit),
-                    "UiPresent",
-                )
-                .after(Core3dSystems::PostProcess)
-                .after(super::overlay::UiOverlayLabel)
-                .after(super::overlay::UiOverlayPostLabel),
-                crate::gpu_timing::profiled(
-                    upscaling,
-                    (!cfg!(target_os = "macos")).then_some(render_scene::RuntimeStage::GpuBlit),
-                    "Upscaling",
-                )
-                .after(ui_present)
-                .after(Core3dSystems::PostProcess)
-                .run_if(needs_output_blit),
-            ));
-        })
-        .is_ok();
-    if installed {
-        world.insert_resource(UiPresentInstalled);
-    }
-}
+#[path = "composite/fused.rs"]
+pub(crate) mod fused;
+#[path = "composite/output.rs"]
+pub(crate) mod output;
 
 #[cfg(test)]
 #[path = "composite_tests.rs"]

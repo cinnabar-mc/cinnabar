@@ -44,6 +44,7 @@ fn crosshair_preferences_update_live_and_preserve_visibility_gates() {
                         presentation.set_chat_settings_snapshot((Arc::new(options.clone()), None));
                         build(&player, &mut presentation, &runtime, 0);
                         let crosshair = presentation
+                            .publication
                             .last_frame
                             .as_ref()
                             .unwrap()
@@ -51,7 +52,8 @@ fn crosshair_preferences_update_live_and_preserve_visibility_gates() {
                             .iter()
                             .find(|node| match node.visual() {
                                 ui::UiVisual::InvertedSprite { uv, .. }
-                                | ui::UiVisual::Sprite { uv, .. } => {
+                                | ui::UiVisual::Sprite { uv, .. }
+                                | ui::UiVisual::RgbCoverageSprite { uv, .. } => {
                                     let [width, height] =
                                         assets::HudTextureRole::Crosshair.expected_size();
                                     uv[2] - uv[0] == width as u16 && uv[3] - uv[1] == height as u16
@@ -131,17 +133,17 @@ fn pack_image_crosshair_obeys_camera_mode_and_hud_visibility() {
                     set(&mut options, "hide_hud", hidden);
                     presentation.set_chat_settings_snapshot((Arc::new(options.clone()), None));
                     let input = build(&player, &mut presentation, &runtime, 0);
-                    let shown =
-                        presentation
-                            .last_frame
-                            .as_ref()
-                            .unwrap()
-                            .nodes
-                            .iter()
-                            .any(|node| {
-                                matches!(node.visual(), ui::UiVisual::Sprite { uv, .. }
+                    let shown = presentation
+                        .publication
+                        .last_frame
+                        .as_ref()
+                        .unwrap()
+                        .nodes
+                        .iter()
+                        .any(|node| {
+                            matches!(node.visual(), ui::UiVisual::Sprite { uv, .. }
                             if uv[2] - uv[0] == 8 && uv[3] - uv[1] == 8)
-                            });
+                        });
                     assert_eq!(
                         shown,
                         (first_person || third_person)
@@ -189,6 +191,7 @@ fn legacy_hud_cursor_does_not_invert_the_crosshair_twice() {
         build(&player, &mut presentation, &runtime, 0);
         assert_eq!(
             presentation
+                .publication
                 .last_frame
                 .as_ref()
                 .unwrap()
@@ -200,4 +203,81 @@ fn legacy_hud_cursor_does_not_invert_the_crosshair_twice() {
             "the legacy HUD and modern overlay must share one visible cursor"
         );
     }
+}
+
+/// Whether the crosshair is on screen after each server title, as mods must also read it, with a
+/// pack cursor in the HUD that shows unless the title holds `pack.show`.
+fn crosshair_after_titles(titles: &[&str]) -> Option<Vec<bool>> {
+    let mut presentation = engine_presentation()?;
+    let mut player = player_state::PlayerState::new(1);
+    player
+        .facts
+        .publish_player_game_mode(PlayerGameMode::Survival);
+    presentation.hud_frame_mut().first_person = true;
+    let mut runtime = UiRuntime::new(1);
+    let overlay = serde_json::json!({
+        "namespace": "hud",
+        "pack_cursor": {
+            "type": "panel", "size": [16, 16],
+            "bindings": [
+                {"binding_type": "global", "binding_name": "#hud_title_text_string",
+                    "binding_name_override": "#text"},
+                {"binding_type": "view",
+                    "source_property_name": "((#text - 'pack.show') = #text)",
+                    "target_property_name": "#visible"},
+                {"binding_type": "view", "source_property_name": "(#undefined and not #text)",
+                    "target_property_name": "#visible"}
+            ],
+            "controls": [{"cursor": {
+                "type": "custom", "renderer": "cursor_renderer", "size": [16, 16]
+            }}]
+        },
+        "root_panel": {"modifications": [{
+            "array_name": "controls", "operation": "insert_front",
+            "value": [{"pack_cursor@hud.pack_cursor": {}}]
+        }]}
+    });
+    runtime.set_server_ui(Some(Arc::new(super::super::super::forms::ServerUiPack {
+        ui_layers: vec![vec![(
+            "ui/hud_screen.json".into(),
+            overlay.to_string().into_bytes(),
+        )]],
+        ..Default::default()
+    })));
+    let shown = titles
+        .iter()
+        .zip(1..)
+        .map(|(title, sequence)| {
+            match *title {
+                "clear" => runtime.session.hud.clear_titles(),
+                title => runtime.session.hud.set_title(Arc::from(title), sequence, 0),
+            }
+            build(&player, &mut presentation, &runtime, 0);
+            let shown = presentation
+                .publication
+                .last_frame
+                .as_ref()
+                .unwrap()
+                .nodes
+                .iter()
+                .any(|node| matches!(node.visual(), ui::UiVisual::InvertedSprite { .. }));
+            let element = ui::mod_hud::VanillaElement::Crosshair.index();
+            assert_eq!(presentation.hud_elements().1[element].visible, shown);
+            shown
+        })
+        .collect();
+    Some(shown)
+}
+
+#[test]
+fn a_pack_cursor_switched_by_the_title_hides_the_crosshair() {
+    let Some(shown) =
+        crosshair_after_titles(&["pack.show", "pack.hide", "clear", "pack.show", "clear"])
+    else {
+        eprintln!(
+            "skipping a_pack_cursor_switched_by_the_title_hides_the_crosshair: missing local carriers (make assets)"
+        );
+        return;
+    };
+    assert_eq!(shown, [true, false, false, true, true]);
 }

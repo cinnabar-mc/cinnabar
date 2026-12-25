@@ -28,6 +28,10 @@ pub trait CollisionLookup {
     fn registry(&self, mode: NetworkIdMode) -> &CollisionRegistry;
     /// Resolves a runtime block ID without mutating gameplay state.
     fn block_identifier(&self, mode: NetworkIdMode, runtime_id: u32) -> Option<&str>;
+    /// Resolves a custom block's `minecraft:sound` component, when one was advertised.
+    fn block_sound_material(&self, _mode: NetworkIdMode, _runtime_id: u32) -> Option<&str> {
+        None
+    }
 }
 
 /// Mining target observations used only to schedule local sound cues.
@@ -42,14 +46,4 @@ pub trait ParticleAudioObservation {
     fn take_status_audio(&mut self) -> Vec<ActorStatusNotice>;
     /// Drains the audio copy of level effects.
     fn take_level_audio(&mut self) -> Vec<(i32, [f32; 3], i32)>;
-}
-
-/// The current local session generation, sampled without retaining its owner.
-#[derive(Clone, Copy)]
-pub struct SessionObservation(pub u64);
-impl SessionObservation {
-    /// Returns the session generation supplied for this system invocation.
-    pub const fn session_generation(self) -> u64 {
-        self.0
-    }
 }

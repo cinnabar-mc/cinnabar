@@ -5,7 +5,7 @@ use std::ops::Range;
 use super::{
     DrawCounts, TextEffects, UiDrawBatch, UiDrawList, UiError, UiNode, UiNodeId, UiTree, UiVertex,
     UiVisual,
-    draw::{DrawSpace, FrameAffine, emit_visual, is_empty},
+    draw::{DrawSpace, emit_visual, is_empty},
     intersect, scale_rect,
 };
 use crate::{FormattingPalette, SafeArea, UiLimits, UiRect, UiScale};
@@ -62,6 +62,16 @@ pub struct RetainedDraw {
     runs: Vec<UiDrawBatch>,
     counts: DrawCounts,
     list: UiDrawList,
+    /// Repeated updates retain storage for dirty nodes and their replacement emissions.
+    scratch: UpdateScratch,
+}
+
+#[derive(Default)]
+struct UpdateScratch {
+    dirty: Vec<bool>,
+    /// Each node retains its own buffers, independently of which other nodes changed.
+    emissions: Vec<Scratch>,
+    emitted: Vec<usize>,
 }
 
 /// One node's emission on its own, indices relative to its first vertex.
@@ -125,11 +135,13 @@ impl RetainedDraw {
                 open.pop();
             }
             let node = &tree.nodes[&id];
-            let node_counts = DrawCounts::of(&node.visual)?;
-            counts = counts.add(node_counts)?;
             let bounds = layout
                 .bounds(id)
                 .ok_or(UiError::MissingLayoutBounds { node: id })?;
+            let clip = draw_clip(node, inherited)?;
+            let space = DrawSpace::for_node(node, bounds, clip, layout.scale);
+            let node_counts = DrawCounts::of(&node.visual, Some((bounds, space)))?;
+            counts = counts.add(node_counts)?;
             let position = placed.len();
             placed.push(Placed {
                 node: index_of[&id],
@@ -143,7 +155,6 @@ impl RetainedDraw {
                 counts: node_counts,
             });
             open.push(position);
-            let clip = draw_clip(node, inherited)?;
             let (child_clip, child_depth) = if node.clip_children {
                 let actual = clip_depth
                     .checked_add(1)
@@ -188,6 +199,7 @@ impl RetainedDraw {
                 indices: Vec::new(),
                 batches: Vec::new(),
             },
+            scratch: UpdateScratch::default(),
         };
         let mut scratch = Scratch::default();
         for position in 0..retained.placed.len() {
@@ -210,12 +222,20 @@ impl RetainedDraw {
         &self.list
     }
 
-    /// Re-emits changed nodes when shape and frame inputs match, updating `last`. Text with `§k`
-    /// glyphs is emitted again on every call, since `effects` re-rolls it. On `None` the caller
-    /// must discard this cache and build afresh.
+    /// Returns a caller node's retained frame-space bounds after layout.
+    pub fn node_bounds(&self, index: usize) -> Option<UiRect> {
+        self.positions
+            .get(index)
+            .map(|position| self.placed[*position].bounds)
+    }
+
+    /// Re-emits changed nodes when the frame inputs match, updating `last`. Nodes may come, go or
+    /// change shape while the list stays in draw order with ascending ids. Text with `§k` glyphs
+    /// is emitted again on every call, since `effects` re-rolls it. On `None` the caller must
+    /// discard this cache and build afresh.
     pub fn update(
         &mut self,
-        last: &mut [UiNode],
+        last: &mut Vec<UiNode>,
         nodes: &[UiNode],
         viewport: UiRect,
         scale: UiScale,
@@ -228,20 +248,21 @@ impl RetainedDraw {
             safe_area,
             palette: effects.palette.copied(),
         };
-        if frame != self.frame
-            || nodes.len() != last.len()
-            || nodes.len() != self.positions.len()
+        if frame != self.frame || last.len() != self.positions.len() {
+            return None;
+        }
+        if nodes.len() != last.len()
             || nodes
                 .iter()
                 .zip(last.iter())
                 .any(|(new, old)| !same_shape(new, old))
         {
-            return None;
+            return self.reshape(last, nodes, effects);
         }
         let changed = nodes
             .iter()
             .zip(last.iter())
-            .position(|(new, old)| new != old);
+            .position(|(new, old)| !same_emission(new, old));
         let rerolled = nodes.iter().any(obfuscated);
         // An unchanged frame without `§k` text allocates nothing.
         if changed.is_none() && !rerolled {
@@ -249,13 +270,18 @@ impl RetainedDraw {
         }
         let first = changed.unwrap_or(nodes.len());
         // Draw positions to emit again: a moved node carries its subtree along.
-        let mut dirty = vec![false; self.placed.len()];
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let dirty = &mut scratch.dirty;
+        dirty.resize(self.placed.len(), false);
+        dirty.fill(false);
         let mut moved = false;
         for (index, (new, old)) in nodes.iter().zip(last.iter_mut()).enumerate().skip(first) {
-            if new == old {
+            if same_emission(new, old) {
                 continue;
             }
-            if matches!(new.visual, UiVisual::Mesh(_)) && new.world_projection.is_some() {
+            if matches!(new.visual, UiVisual::Mesh(_) | UiVisual::TintedMesh { .. })
+                && new.world_projection.is_some()
+            {
                 return None;
             }
             let position = self.positions[index];
@@ -274,7 +300,7 @@ impl RetainedDraw {
                 }
             }
         }
-        if moved && self.relayout(nodes, &dirty).is_err() {
+        if moved && self.relayout(nodes, dirty).is_err() {
             return None;
         }
         let mut counts = self.counts;
@@ -282,40 +308,199 @@ impl RetainedDraw {
             counts = subtract(counts, self.placed[position].counts);
         }
         for (position, _) in dirty.iter().enumerate().filter(|(_, dirty)| **dirty) {
-            let node_counts = DrawCounts::of(&nodes[self.placed[position].node].visual).ok()?;
+            let place = &self.placed[position];
+            let node = &nodes[place.node];
+            let clip = draw_clip(node, place.inherited).ok()?;
+            let space = DrawSpace::for_node(node, place.bounds, clip, self.frame.scale.get());
+            let node_counts = DrawCounts::of(&node.visual, Some((place.bounds, space))).ok()?;
             counts = counts.add(node_counts).ok()?;
             self.placed[position].counts = node_counts;
         }
         // Admit the final aggregate before any replacement geometry is materialized.
         counts.budget().ok()?;
-        let mut emitted = Vec::new();
+        scratch
+            .emissions
+            .resize_with(self.placed.len(), Scratch::default);
+        scratch.emitted.clear();
         for (position, _) in dirty.iter().enumerate().filter(|(_, dirty)| **dirty) {
-            let mut scratch = Scratch::default();
-            self.emit(nodes, position, effects, &mut scratch).ok()?;
-            emitted.push((position, scratch));
+            self.emit(nodes, position, effects, &mut scratch.emissions[position])
+                .ok()?;
+            scratch.emitted.push(position);
         }
         self.counts = counts;
         let mut update = DrawUpdate {
-            emitted: emitted.len(),
+            emitted: scratch.emitted.len(),
             ..DrawUpdate::default()
         };
-        if emitted
+        if scratch
+            .emitted
             .iter()
-            .all(|(position, scratch)| self.same_footprint(*position, scratch))
+            .all(|&position| self.same_footprint(position, &scratch.emissions[position]))
         {
-            for (position, scratch) in &emitted {
-                let range = self.placed[*position].vertices.clone();
+            for &position in &scratch.emitted {
+                let range = self.placed[position].vertices.clone();
                 if range.is_empty() {
                     continue;
                 }
-                self.list.vertices[range.clone()].copy_from_slice(&scratch.vertices);
+                self.list.vertices[range.clone()]
+                    .copy_from_slice(&scratch.emissions[position].vertices);
                 update.vertices.push(range);
             }
+            self.scratch = scratch;
             return Some(update);
         }
-        self.splice(emitted).ok()?;
+        let result = self.splice(&scratch.emitted, &scratch.emissions);
+        self.scratch = scratch;
+        result.ok()?;
         update.rebuilt = true;
         Some(update)
+    }
+
+    /// Redraws a list whose nodes came, went or changed shape, keeping the output of every node
+    /// that draws as before. `None` leaves this list and `last` as they were.
+    fn reshape(
+        &mut self,
+        last: &mut Vec<UiNode>,
+        nodes: &[UiNode],
+        effects: TextEffects<'_>,
+    ) -> Option<DrawUpdate> {
+        let reshaped = self.place_reshaped(last, nodes)?;
+        // Admit the aggregate before any geometry is materialized.
+        let mut counts = DrawCounts::default();
+        for node in &reshaped {
+            counts = counts.add(node.place.counts).ok()?;
+        }
+        counts.budget().ok()?;
+        let mut list = UiDrawList {
+            revision: self.list.revision,
+            vertices: Vec::with_capacity(self.list.vertices.len()),
+            indices: Vec::with_capacity(self.list.indices.len()),
+            batches: Vec::with_capacity(self.list.batches.len()),
+        };
+        let mut runs = Vec::with_capacity(self.runs.len());
+        let mut placed = Vec::with_capacity(nodes.len());
+        let mut scratch = Scratch::default();
+        let mut emitted = 0;
+        for (Reshaped { mut place, keeps }, node) in reshaped.into_iter().zip(nodes) {
+            let output = if let Some(kept) = keeps {
+                let kept = &self.placed[kept];
+                Emitted {
+                    vertices: &self.list.vertices[kept.vertices.clone()],
+                    indices: &self.list.indices[kept.indices.clone()],
+                    base: kept.vertices.start as u32,
+                    batches: &self.runs[kept.runs.clone()],
+                }
+            } else {
+                emit_placed(node, &place, self.frame.scale.get(), effects, &mut scratch).ok()?;
+                emitted += 1;
+                scratch.emitted()
+            };
+            let (vertices, indices, first_run) =
+                (list.vertices.len(), list.indices.len(), runs.len());
+            append(&mut list, &mut runs, output).ok()?;
+            place.vertices = vertices..list.vertices.len();
+            place.indices = indices..list.indices.len();
+            place.runs = first_run..runs.len();
+            placed.push(place);
+        }
+        check_limits(&list).ok()?;
+        self.placed = placed;
+        self.positions.clear();
+        self.positions.extend(0..nodes.len());
+        self.runs = runs;
+        self.counts = counts;
+        self.list = list;
+        last.clear();
+        last.extend_from_slice(nodes);
+        Some(DrawUpdate {
+            vertices: Vec::new(),
+            rebuilt: true,
+            emitted,
+        })
+    }
+
+    /// Lays out `nodes` and pairs each with the node of `last` whose output it keeps; `None` when
+    /// a full build would reject the list or draw it out of list order.
+    fn place_reshaped(&self, last: &[UiNode], nodes: &[UiNode]) -> Option<Vec<Reshaped>> {
+        if nodes.len() > UiLimits::MAX_NODES
+            || nodes.iter().filter(|node| node.focusable).count() > UiLimits::MAX_FOCUSABLE
+            || !self.positions.iter().copied().eq(0..self.placed.len())
+        {
+            return None;
+        }
+        let scale = self.frame.scale.get();
+        // How far nodes after every inserted or removed one moved within the list.
+        let shift = last.len() as isize - nodes.len() as isize;
+        let mut reshaped: Vec<Reshaped> = Vec::with_capacity(nodes.len());
+        // Nodes whose subtrees are still open, innermost last, with the clip and depth of clips
+        // their children draw under.
+        let mut open: Vec<(usize, UiRect, usize)> = Vec::new();
+        for (position, node) in nodes.iter().enumerate() {
+            // Siblings draw in id order, so ascending ids under open parents draw in list order.
+            if position > 0 && node.id <= nodes[position - 1].id {
+                return None;
+            }
+            while let Some(&(innermost, ..)) = open.last()
+                && Some(nodes[innermost].id) != node.parent
+            {
+                reshaped[innermost].place.end = position;
+                open.pop();
+            }
+            let (parent, origin, inherited, clip_depth) = match open.last() {
+                Some(&(parent, clip, depth)) => {
+                    let origin = reshaped[parent].place.bounds.min();
+                    (Some(parent), origin, clip, depth)
+                }
+                None if node.parent.is_none() => (None, self.content.min(), self.content, 0),
+                None => return None,
+            };
+            let bounds = match node.world_projection {
+                Some(projection) if !projection.is_valid() || is_mesh(node) => return None,
+                Some(_) => node.bounds,
+                None => scale_rect(node.bounds, origin, scale).ok()?,
+            };
+            let clip = draw_clip(node, inherited).ok()?;
+            let keeps = [Some(position), position.checked_add_signed(shift)]
+                .into_iter()
+                .flatten()
+                .find(|&kept| {
+                    last.get(kept).is_some_and(|old| draws_alike(node, old))
+                        && self.placed[kept].bounds == bounds
+                        && self.placed[kept].inherited == inherited
+                });
+            let counts = match keeps {
+                Some(kept) => self.placed[kept].counts,
+                None => {
+                    let space = DrawSpace::for_node(node, bounds, clip, scale);
+                    DrawCounts::of(&node.visual, Some((bounds, space))).ok()?
+                }
+            };
+            reshaped.push(Reshaped {
+                place: Placed {
+                    node: position,
+                    parent,
+                    end: position + 1,
+                    bounds,
+                    inherited,
+                    vertices: 0..0,
+                    indices: 0..0,
+                    runs: 0..0,
+                    counts,
+                },
+                keeps,
+            });
+            if !node.clip_children {
+                open.push((position, clip, clip_depth));
+            } else if clip_depth < UiLimits::MAX_CLIP_DEPTH {
+                open.push((position, intersect(clip, bounds), clip_depth + 1));
+            } else {
+                return None;
+            }
+        }
+        for (innermost, ..) in open {
+            reshaped[innermost].place.end = nodes.len();
+        }
+        Some(reshaped)
     }
 
     /// Places the dirty subtrees again from their parents' bounds and clips.
@@ -361,31 +546,13 @@ impl RetainedDraw {
         effects: TextEffects<'_>,
         scratch: &mut Scratch,
     ) -> Result<(), UiError> {
-        scratch.vertices.clear();
-        scratch.indices.clear();
-        scratch.batches.clear();
         let place = &self.placed[position];
-        let node = &nodes[place.node];
-        let clip = draw_clip(node, place.inherited)?;
-        if is_empty(clip) {
-            return Ok(());
-        }
-        emit_visual(
-            &node.visual,
-            place.bounds,
-            DrawSpace {
-                clip,
-                projection: node.world_projection.as_ref(),
-                node: node.id,
-                transform: node.transform.as_ref().map(|transform| {
-                    FrameAffine::for_node(transform, place.bounds, self.frame.scale.get())
-                }),
-                filter: node.filter_group,
-            },
+        emit_placed(
+            &nodes[place.node],
+            place,
+            self.frame.scale.get(),
             effects,
-            &mut scratch.vertices,
-            &mut scratch.indices,
-            &mut scratch.batches,
+            scratch,
         )
     }
 
@@ -404,8 +571,8 @@ impl RetainedDraw {
     }
 
     /// Rebuilds the list from unchanged nodes' output and the fresh emissions, in draw order.
-    fn splice(&mut self, emitted: Vec<(usize, Scratch)>) -> Result<(), UiError> {
-        let mut fresh = emitted.into_iter().peekable();
+    fn splice(&mut self, emitted: &[usize], emissions: &[Scratch]) -> Result<(), UiError> {
+        let mut fresh = emitted.iter().peekable();
         let revision = self.list.revision;
         let old_list = std::mem::replace(
             &mut self.list,
@@ -426,9 +593,9 @@ impl RetainedDraw {
             let index_start = self.list.indices.len();
             let run_start = self.runs.len();
             let place = &self.placed[position];
-            let next = fresh.next_if(|(next, _)| *next == position);
-            let emitted = match &next {
-                Some((_, scratch)) => scratch.emitted(),
+            let next = fresh.next_if(|next| **next == position);
+            let emitted = match next {
+                Some(&position) => emissions[position].emitted(),
                 None => Emitted {
                     vertices: &old_list.vertices[place.vertices.clone()],
                     indices: &old_list.indices[place.indices.clone()],
@@ -458,6 +625,55 @@ impl Scratch {
     }
 }
 
+/// A node of a list with another shape.
+struct Reshaped {
+    place: Placed,
+    /// The last list's node whose output it repeats; none when it must be emitted.
+    keeps: Option<usize>,
+}
+
+/// Emits `node`, laid out at `place`, on its own into `scratch`.
+fn emit_placed(
+    node: &UiNode,
+    place: &Placed,
+    scale: f32,
+    effects: TextEffects<'_>,
+    scratch: &mut Scratch,
+) -> Result<(), UiError> {
+    scratch.vertices.clear();
+    scratch.indices.clear();
+    scratch.batches.clear();
+    let clip = draw_clip(node, place.inherited)?;
+    if is_empty(clip) {
+        return Ok(());
+    }
+    emit_visual(
+        &node.visual,
+        place.bounds,
+        DrawSpace::for_node(node, place.bounds, clip, scale),
+        effects,
+        &mut scratch.vertices,
+        &mut scratch.indices,
+        &mut scratch.batches,
+    )
+}
+
+/// Whether `new` emits what `old` did when laid out at the same bounds under the same clip. A
+/// mesh's batches carry its node's id.
+fn draws_alike(new: &UiNode, old: &UiNode) -> bool {
+    (new.id == old.id || !is_mesh(new))
+        && new.viewport_clip == old.viewport_clip
+        && new.world_projection == old.world_projection
+        && new.transform == old.transform
+        && new.filter_group == old.filter_group
+        && new.visual == old.visual
+        && !obfuscated(new)
+}
+
+fn is_mesh(node: &UiNode) -> bool {
+    matches!(node.visual, UiVisual::Mesh(_) | UiVisual::TintedMesh { .. })
+}
+
 /// Whether two nodes differ at most in bounds and visual.
 fn same_shape(new: &UiNode, old: &UiNode) -> bool {
     new.id == old.id
@@ -467,6 +683,24 @@ fn same_shape(new: &UiNode, old: &UiNode) -> bool {
         && new.clip_children == old.clip_children
         && new.viewport_clip == old.viewport_clip
         && new.world_projection == old.world_projection
+}
+
+/// A model's uniform tint changes its palette while leaving its emitted vertex stream intact.
+fn same_emission(new: &UiNode, old: &UiNode) -> bool {
+    if new == old {
+        return true;
+    }
+    let (UiVisual::TintedMesh { mesh: new_mesh, .. }, UiVisual::TintedMesh { mesh: old_mesh, .. }) =
+        (&new.visual, &old.visual)
+    else {
+        return false;
+    };
+    if !new_mesh.is_skinned() || !old_mesh.is_skinned() || new_mesh != old_mesh {
+        return false;
+    }
+    let mut geometry = old.clone();
+    geometry.visual = new.visual.clone();
+    *new == geometry
 }
 
 /// Whether the node draws `§k` text, whose glyphs [`TextEffects`] re-rolls on every emission.

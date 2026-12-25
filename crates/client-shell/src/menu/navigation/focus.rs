@@ -2,7 +2,13 @@
 
 use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 use {
-    super::super::{MenuRuntime, focus::same_control},
+    super::{
+        super::{
+            MenuRuntime,
+            focus::{play_tab, same_control},
+        },
+        regions::FocusRegions,
+    },
     launcher::menu::{MenuAction, MenuScreen},
 };
 
@@ -11,13 +17,18 @@ pub(in crate::menu) struct NavigationFocus {
     retained: Vec<(MenuScreen, MenuAction)>,
     pending: bool,
     requested_action: Option<MenuAction>,
-    home_actions: Option<Vec<MenuAction>>,
+    /// The last painted focus order of each screen that follows one.
+    painted: Vec<(MenuScreen, Vec<MenuAction>)>,
+    pub(in crate::menu) regions: FocusRegions,
 }
 
 impl NavigationFocus {
-    /// Uses the painted Home controls once they are available, including an empty screen.
-    pub(in crate::menu) fn home_actions(&self) -> Option<&[MenuAction]> {
-        self.home_actions.as_deref()
+    /// The painted focus order of `screen` once that screen has been drawn,
+    /// including an empty one; `None` until then or for another screen.
+    pub(in crate::menu) fn painted_actions(&self, screen: MenuScreen) -> Option<&[MenuAction]> {
+        self.painted
+            .iter()
+            .find_map(|(painted, actions)| (*painted == screen).then_some(actions.as_slice()))
     }
 
     /// Newer explicit input updates the outstanding request before its validation.
@@ -37,27 +48,7 @@ impl NavigationFocus {
 impl MenuRuntime {
     /// Reads popup ownership from borrowed runtime state without copying catalogs or feeds.
     pub(in crate::menu) fn navigation_popup_open(&self) -> bool {
-        #[cfg(feature = "developer-control")]
-        if self.sign_in_fixture.is_some() {
-            return self.dialog.is_some();
-        }
-        if self.dialog.is_some()
-            || self.dressing_room.editor.is_some()
-            || (self.is_connecting() && self.feeds.server_trust.is_some())
-            || self.join_request_pending()
-        {
-            return true;
-        }
-        if self.presentation_accounts || !self.sign_in_prompt_layer_available() {
-            return false;
-        }
-        let auth = self.current_auth();
-        auth.as_ref().awaiting_browser()
-            || (self.sign_in_requested
-                && matches!(
-                    auth.as_ref(),
-                    super::super::AuthState::Checking | super::super::AuthState::Failed(_)
-                ))
+        self.input_owner().is_popup() || self.skins.dressing_room.editor.is_some()
     }
 
     /// Retains base-screen focus without treating modal controls as screen controls.
@@ -65,21 +56,26 @@ impl MenuRuntime {
         if self.navigation_popup_open() {
             return;
         }
-        if let Some(action) = self.focus_actions().get(self.focused).copied() {
-            self.navigation_focus
+        if let Some(action) = self.focus_actions().get(self.nav.focused).copied() {
+            self.nav
+                .navigation_focus
                 .retained
-                .retain(|(screen, _)| *screen != self.screen);
-            self.navigation_focus.retained.push((self.screen, action));
+                .retain(|(screen, _)| *screen != self.nav.screen);
+            self.nav
+                .navigation_focus
+                .retained
+                .push((self.nav.screen, action));
         }
     }
 
     /// Requests restoration after a history return; pointer outline admission stays untouched.
     pub(super) fn restore_navigation_focus(&mut self) {
-        self.navigation_focus
+        self.nav
+            .navigation_focus
             .retained
-            .retain(|(screen, _)| self.history.screens().contains(screen));
-        self.navigation_focus.pending = true;
-        self.navigation_focus.requested_action = self.retained_navigation_action();
+            .retain(|(screen, _)| self.nav.history.screens().contains(screen));
+        self.nav.navigation_focus.pending = true;
+        self.nav.navigation_focus.requested_action = self.retained_navigation_action();
         if let Some(action) = self.retained_navigation_action() {
             self.focus_pointer(action);
         }
@@ -87,10 +83,11 @@ impl MenuRuntime {
 
     /// Finds the retained action for the current screen, never one from a popped screen.
     fn retained_navigation_action(&self) -> Option<MenuAction> {
-        self.navigation_focus
+        self.nav
+            .navigation_focus
             .retained
             .iter()
-            .find_map(|(screen, action)| (*screen == self.screen).then_some(*action))
+            .find_map(|(screen, action)| (*screen == self.nav.screen).then_some(*action))
     }
 
     /// Consumes focus data only after the matching screen and popup context have been painted.
@@ -101,12 +98,12 @@ impl MenuRuntime {
         let Some((screen, drawn_popup)) = presentation.drawn_menu_context() else {
             return;
         };
-        if screen != self.screen {
+        if screen != self.nav.screen {
             return;
         }
         let popup = self.navigation_popup_open();
         if popup {
-            self.navigation_focus.pending = false;
+            self.nav.navigation_focus.pending = false;
         }
         if drawn_popup != popup {
             return;
@@ -114,34 +111,58 @@ impl MenuRuntime {
         self.refresh_settings_focus(presentation.visible_menu_actions());
         let (targets, landmarks) = presentation.settings_focus_geometry();
         self.refresh_settings_focus_geometry(targets, landmarks);
-        if !self.navigation_focus.pending && (self.screen != MenuScreen::Home || popup) {
+        let painted_order = self.uses_painted_focus() && !popup;
+        if !painted_order && !popup {
+            self.nav.navigation_focus.regions.clear();
+        }
+        if !self.nav.navigation_focus.pending && !painted_order {
             return;
         }
         let visible: Vec<_> = presentation.visible_menu_actions().collect();
-        if self.screen == MenuScreen::Home && !popup {
-            let previous = self.focus_actions().get(self.focused).copied();
-            let mut home_actions = Vec::with_capacity(visible.len());
+        if painted_order {
+            let screen = self.nav.screen;
+            let previous = self.focus_actions().get(self.nav.focused).copied();
+            // Reuse the screen's last order to avoid a fresh allocation every frame.
+            let mut painted = self
+                .nav
+                .navigation_focus
+                .painted
+                .iter()
+                .position(|(painted, _)| *painted == screen)
+                .map(|index| self.nav.navigation_focus.painted.swap_remove(index).1)
+                .unwrap_or_default();
+            painted.clear();
             for action in visible.iter().copied() {
-                if !home_actions
+                if !painted
                     .iter()
                     .any(|candidate| same_control(*candidate, action))
                 {
-                    home_actions.push(action);
+                    painted.push(action);
                 }
             }
-            self.focused = previous
+            self.nav.focused = previous
                 .and_then(|action| {
-                    home_actions
+                    painted
                         .iter()
                         .position(|candidate| same_control(*candidate, action))
                 })
                 .unwrap_or(0);
-            self.navigation_focus.home_actions = Some(home_actions);
+            self.nav.navigation_focus.painted.push((screen, painted));
+            if play_tab(screen) {
+                self.nav
+                    .navigation_focus
+                    .regions
+                    .update(screen, targets, landmarks, |point| {
+                        presentation.menu_scroll_extent(point)
+                    });
+            } else {
+                self.nav.navigation_focus.regions.clear();
+            }
         }
-        if !self.navigation_focus.pending {
+        if !self.nav.navigation_focus.pending {
             return;
         }
-        self.navigation_focus.pending = false;
+        self.nav.navigation_focus.pending = false;
         let actions = self.focus_actions();
         let available = |action: MenuAction| {
             visible
@@ -149,6 +170,7 @@ impl MenuRuntime {
                 .any(|candidate| same_control(*candidate, action))
         };
         let restored = self
+            .nav
             .navigation_focus
             .requested_action
             .take()
@@ -158,7 +180,17 @@ impl MenuRuntime {
             self.focus_pointer(action);
         } else {
             // No enabled control can take focus until a later presentation publishes one.
-            self.focused = actions.len();
+            self.nav.focused = actions.len();
+        }
+    }
+
+    /// Whether keyboard focus uses the controls and order published by the screen.
+    /// The local-world forms opened from the Worlds tab keep their own order.
+    pub(in crate::menu) fn uses_painted_focus(&self) -> bool {
+        match self.nav.screen {
+            MenuScreen::Home | MenuScreen::Replays | MenuScreen::Pause => true,
+            MenuScreen::Play => self.local_focus_actions().is_none(),
+            screen => play_tab(screen),
         }
     }
 }

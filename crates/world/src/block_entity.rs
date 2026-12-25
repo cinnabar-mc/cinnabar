@@ -3,7 +3,14 @@ use std::{collections::BTreeMap, ops::Range, sync::Arc};
 use thiserror::Error;
 
 use crate::{BlockIds, ChunkKey, SubChunk, SubChunkKey};
+mod cell_overlays;
+mod piston_motion;
 mod shape_actor;
+pub use cell_overlays::{
+    CELL_OVERLAYS_BLOCK_ENTITY_ID, CellOverlay, CellOverlays, OverlayItem, OverlayLook,
+    ResolvedCellOverlays,
+};
+pub use piston_motion::{PistonMotion, PistonStep};
 pub use shape_actor::ShapeActor;
 
 /// Maximum encoded size retained for one block entity.
@@ -65,12 +72,11 @@ impl BlockEntityKey {
 #[derive(Debug, Clone)]
 pub struct BlockEntityNbt {
     shape_actor: ShapeActor,
+    cell_overlays: Option<Arc<CellOverlays>>,
     bytes: Arc<[u8]>,
     pub(crate) parsed: Arc<std::sync::OnceLock<Option<Arc<crate::NbtCompound>>>>,
     id: Option<Arc<str>>,
     embedded_position: Option<[i32; 3]>,
-    note_candidate: RootByteCandidate,
-    powered_candidate: RootByteCandidate,
 }
 
 impl PartialEq for BlockEntityNbt {
@@ -81,15 +87,6 @@ impl PartialEq for BlockEntityNbt {
 }
 
 impl Eq for BlockEntityNbt {}
-
-/// Bounded root-byte metadata retained for id-less Note discrimination.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum RootByteCandidate {
-    #[default]
-    Absent,
-    Value(u8),
-    Invalid,
-}
 
 impl BlockEntityNbt {
     /// Prefix-decodes exactly one named root compound and preserves its exact
@@ -122,12 +119,11 @@ impl BlockEntityNbt {
             return Ok((
                 Self {
                     shape_actor: ShapeActor::None,
+                    cell_overlays: None,
                     bytes: Arc::from(&input[..consumed]),
                     parsed: Arc::default(),
                     id: None,
                     embedded_position: None,
-                    note_candidate: RootByteCandidate::Absent,
-                    powered_candidate: RootByteCandidate::Absent,
                 },
                 consumed,
                 semantic_error,
@@ -137,8 +133,6 @@ impl BlockEntityNbt {
 
         let mut id = None;
         let mut position = [None; 3];
-        let mut note_candidate = RootByteCandidate::Absent;
-        let mut powered_candidate = RootByteCandidate::Absent;
         let mut semantic_error: Option<BlockEntityNbtError> = None;
         loop {
             let tag =
@@ -204,14 +198,6 @@ impl BlockEntityNbt {
                         position[slot] = Some(value);
                     }
                 }
-                "note" => prefer_wire_or_first_semantic(
-                    scan_root_byte_candidate(&mut note_candidate, tag, &mut reader, &mut state),
-                    &mut semantic_error,
-                )?,
-                "powered" => prefer_wire_or_first_semantic(
-                    scan_root_byte_candidate(&mut powered_candidate, tag, &mut reader, &mut state),
-                    &mut semantic_error,
-                )?,
                 _ => prefer_wire_or_first_semantic(
                     scan_payload(tag, &mut reader, &mut state, 1),
                     &mut semantic_error,
@@ -230,15 +216,15 @@ impl BlockEntityNbt {
         let consumed = reader.position();
         let mut nbt = Self {
             shape_actor: ShapeActor::None,
+            cell_overlays: None,
             bytes: Arc::from(&input[..consumed]),
             parsed: Arc::default(),
             id,
             embedded_position,
-            note_candidate,
-            powered_candidate,
         };
         if semantic_error.is_none() {
             nbt.shape_actor = ShapeActor::from_nbt(&nbt);
+            nbt.cell_overlays = CellOverlays::from_nbt(&nbt);
         }
         Ok((nbt, consumed, semantic_error))
     }
@@ -258,19 +244,64 @@ impl BlockEntityNbt {
         self.embedded_position
     }
 
-    #[must_use]
-    pub const fn note_candidate(&self) -> RootByteCandidate {
-        self.note_candidate
-    }
-
-    #[must_use]
-    pub const fn powered_candidate(&self) -> RootByteCandidate {
-        self.powered_candidate
-    }
-
     /// Returns actor geometry inputs cached when this immutable NBT snapshot was decoded.
     pub const fn shape_actor(&self) -> &ShapeActor {
         &self.shape_actor
+    }
+
+    /// The client motion of a piston arm actor.
+    #[must_use]
+    pub const fn piston_motion(&self) -> Option<&PistonMotion> {
+        match &self.shape_actor {
+            ShapeActor::Piston { motion, .. } => Some(motion),
+            _ => None,
+        }
+    }
+
+    /// The positions a piston arm actor's motion moves blocks from.
+    #[must_use]
+    pub fn piston_attached(&self) -> &[[i32; 3]] {
+        match &self.shape_actor {
+            ShapeActor::Piston { attached, .. } => attached,
+            _ => &[],
+        }
+    }
+
+    /// Anchors a piston arm actor's reported state once the client has simulated `tick`,
+    /// continuing the motion of `previous`, the actor it replaces. Returns the motion.
+    ///
+    /// A report of a resting state may arrive before the client finishes the motion, so it
+    /// keeps the blocks attached to that motion.
+    pub(crate) fn report_piston(
+        &mut self,
+        previous: Option<&Self>,
+        tick: u64,
+    ) -> Option<PistonMotion> {
+        let ShapeActor::Piston { motion, attached } = &mut self.shape_actor else {
+            return None;
+        };
+        if motion.reports_rest() {
+            *attached = match previous.map(|previous| &previous.shape_actor) {
+                Some(ShapeActor::Piston { attached, .. }) => Arc::clone(attached),
+                _ => Arc::default(),
+            };
+        }
+        *motion =
+            PistonMotion::reported(previous.and_then(Self::piston_motion), motion.state(), tick);
+        Some(*motion)
+    }
+
+    /// Replaces a piston arm actor's client motion.
+    pub(crate) fn set_piston_motion(&mut self, replacement: PistonMotion) {
+        if let ShapeActor::Piston { motion, .. } = &mut self.shape_actor {
+            *motion = replacement;
+        }
+    }
+
+    /// Returns the cell overlays decoded when this NBT snapshot was admitted, if it is an overlay
+    /// host's `CinnabarOverlays` block entity.
+    pub fn cell_overlays(&self) -> Option<&Arc<CellOverlays>> {
+        self.cell_overlays.as_ref()
     }
 }
 
@@ -357,6 +388,10 @@ impl DecodedBlockEntities {
 
     pub(crate) fn entities(&self) -> impl Iterator<Item = (BlockEntityKey, &BlockEntityNbt)> {
         self.entities.iter().map(|(&key, nbt)| (key, nbt.as_ref()))
+    }
+
+    pub(crate) fn entities_mut(&mut self) -> &mut BTreeMap<BlockEntityKey, Arc<BlockEntityNbt>> {
+        &mut self.entities
     }
 }
 
@@ -492,25 +527,6 @@ fn prefer_wire_or_first_semantic<T>(
         Err(error) if error.wire_error_reason().is_some() => Err(error),
         Err(error) => Err(semantic_error.take().unwrap_or(error)),
     }
-}
-
-fn scan_root_byte_candidate(
-    candidate: &mut RootByteCandidate,
-    tag: u8,
-    reader: &mut Reader<'_>,
-    state: &mut ScanState,
-) -> Result<(), BlockEntityNbtError> {
-    let value = if tag == 1 {
-        Some(reader.read_u8("root byte candidate")?)
-    } else {
-        scan_payload(tag, reader, state, 1)?;
-        None
-    };
-    *candidate = match (*candidate, value) {
-        (RootByteCandidate::Absent, Some(value)) => RootByteCandidate::Value(value),
-        _ => RootByteCandidate::Invalid,
-    };
-    Ok(())
 }
 
 #[derive(Debug, Default)]

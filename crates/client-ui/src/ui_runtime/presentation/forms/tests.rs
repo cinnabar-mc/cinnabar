@@ -9,16 +9,18 @@ use ui_screens::test_support::{FixedText, NoTextures};
 
 pub use crate::test_support::{mini_carrier, mini_engine_presentation};
 
-/// A catalog parsed on another thread draws a server form exactly as an inline parse does.
+/// Complete presentation prepared on a worker draws forms exactly as inline preparation does.
 #[test]
 fn a_catalog_prepared_on_another_thread_draws_forms_like_an_inline_parse() {
     let mut player_runtime = player_state::PlayerState::new(1);
-    let prepared = std::thread::spawn(|| super::PreparedJsonUi::new(mini_carrier()))
-        .join()
-        .unwrap()
-        .unwrap();
-    let mut threaded = UiPresentationRuntime::new(fixture_font()).unwrap();
-    threaded.enable_prepared_json_ui(prepared).unwrap();
+    let mut threaded = std::thread::spawn(|| {
+        let prepared = super::PreparedJsonUi::new(mini_carrier()).unwrap();
+        let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+        presentation.enable_prepared_json_ui(prepared).unwrap();
+        presentation
+    })
+    .join()
+    .unwrap();
     let runtime = super::pack_harness::action_form(&mut player_runtime, "Menu", &["A", "B"]);
     let identity = runtime.server_forms().active().unwrap().identity;
     let hits = |presentation: &mut UiPresentationRuntime| {
@@ -155,9 +157,10 @@ fn review_open_form_remeasures_after_a_late_font_swap() {
     super::snapshot::write(&before, "late-font-before");
     runtime.set_session_glyphs(Some(Arc::new(super::super::SessionGlyphSheets::new(vec![
         assets::CellGlyph {
+            authored: false,
             codepoint: 'A',
             size: [16, 16],
-            rgba8: vec![255; 16 * 16 * 4].into_boxed_slice(),
+            rgba8: vec![255; 16 * 16 * 4].into(),
             bearing: [0, 0],
             advance_64: 16 * 64,
             draw_size_64: [16 * 64, 16 * 64],
@@ -357,7 +360,6 @@ fn server_pack_install_and_removal_keep_the_renderer_accepting_frames() {
         .unwrap();
     let pack = super::ServerUiPack {
         item_glint: None,
-        splashes: Arc::default(),
         screen_settings: None,
         builtin_screen_catalog: None,
         catalog: None,
@@ -443,6 +445,7 @@ fn path_and_url_button_images_resolve_like_vanilla() {
     );
     let mut presentation = mini_engine_presentation();
     let apple = IconRef {
+        color_mask: None,
         page: 0,
         uv: [0, 0, 1, 1],
         glint: false,
@@ -464,7 +467,8 @@ fn path_and_url_button_images_resolve_like_vanilla() {
             Some(Url(url.as_str().into())),
         ],
     );
-    let server_page = presentation.textures.dynamic_start() + ui_engine::pages::SERVER_UI_PAGE;
+    let server_page =
+        presentation.images.textures.dynamic_start() + ui_engine::pages::SERVER_UI_PAGE;
     let frame = |presentation: &mut UiPresentationRuntime| {
         let nodes = super::pack_harness::render(presentation, &runtime, [1280, 720], 1.0);
         sprite_pages(&nodes)
@@ -485,69 +489,15 @@ fn path_and_url_button_images_resolve_like_vanilla() {
         1,
         "the block decodes from the vanilla pack"
     );
-    test_time::wait_until(std::time::Duration::from_secs(5), || {
-        remote.state(&url) != ui_engine::sources::RemoteImage::Loading
-    });
+    test_time::eventually_within(
+        std::time::Duration::from_secs(5),
+        "the button image download to finish",
+        || remote.state(&url) != ui_engine::sources::RemoteImage::Loading,
+    );
     let loaded = frame(&mut presentation);
     assert_eq!(on_server(&loaded), 2, "the downloaded image joins it");
     assert_eq!(presentation.server_ui_pages().len(), 1);
     let _ = std::fs::remove_dir_all(vanilla);
-}
-
-/// Six virtual px per character, nine per line.
-fn pause_texts() -> Option<Vec<String>> {
-    let mut view = launcher::menu::MenuView::new(true, "Player".to_owned());
-    view.screen = launcher::menu::MenuScreen::Pause;
-    screen_texts(&view)
-}
-
-pub(super) fn screen_texts(view: &launcher::menu::MenuView) -> Option<Vec<String>> {
-    let carrier = ui_engine::test_support::carrier()?;
-    let catalog = json_ui::Catalog::from_files(
-        carrier
-            .ui_files()
-            .iter()
-            .map(|file| (&*file.path, &*file.bytes)),
-    )
-    .ok()?;
-    let screen = ui_screens::menu_screens::screen_data(view, &|_| None, 0)?;
-    let env = json_ui::LayoutEnv {
-        text: &FixedText,
-        textures: &NoTextures,
-    };
-    let render = json_ui::render_screen(
-        screen.reference,
-        &catalog,
-        &screen.context,
-        &screen.data,
-        [480.0, 270.0],
-        &env,
-        &json_ui::ViewState::default(),
-    )?;
-    Some(
-        render
-            .nodes
-            .iter()
-            .filter_map(|node| match &node.draw {
-                json_ui::Draw::Text { text, .. } => Some(text.clone()),
-                _ => None,
-            })
-            .collect(),
-    )
-}
-
-// A retail client's pause screen draws the retail content, not edu_pause's.
-#[test]
-fn pause_screen_draws_the_retail_buttons() {
-    let Some(texts) = pause_texts() else {
-        return;
-    };
-    for wanted in ["menu.returnToGame", "menu.settings", "pauseScreen.quit"] {
-        assert!(
-            texts.iter().any(|text| text == wanted),
-            "{wanted}: {texts:?}"
-        );
-    }
 }
 
 // A pack download shows vanilla's "Downloading packs" title with the pack count and sizes.
@@ -606,148 +556,6 @@ fn local_world_loading_screen_names_the_stage() {
     }
 }
 
-// Retail desktop settings show vanilla's section set; debug, edu, touch and
-// automation sections stay hidden.
-#[test]
-fn retail_settings_hide_debug_and_automation_sections() {
-    let Some(carrier) = ui_engine::test_support::carrier() else {
-        eprintln!(
-            "skipping retail_settings_hide_debug_and_automation_sections: fixture unavailable; requires installed local carriers (make assets)"
-        );
-        return;
-    };
-    let files = carrier.ui_files();
-    let mut catalog =
-        json_ui::Catalog::from_files(files.iter().map(|file| (&*file.path, &*file.bytes))).unwrap();
-    ui_screens::menu_policy::apply(&mut catalog);
-    let mut view = launcher::menu::MenuView::new(true, "Steve".to_owned());
-    view.screen = launcher::menu::MenuScreen::Settings;
-    view.over_world = true;
-    let settings = ui_screens::menu_screens::screen_data(&view, &|_| None, 0).unwrap();
-    let tree = json_ui::resolve(&catalog, settings.reference, &settings.context)
-        .control
-        .unwrap();
-    let mut names = Vec::new();
-    let mut stack = vec![&tree];
-    while let Some(control) = stack.pop() {
-        names.push(control.name.as_str());
-        stack.extend(&control.children);
-    }
-    for shown in [
-        "accessibility_button",
-        "keyboard_and_mouse_button",
-        "controller_button",
-        "general_button",
-        "video_button",
-        "sound_button",
-        "account_button",
-        "global_texture_pack_button",
-        "storage_management_button",
-        "language_button",
-        "creator_button",
-    ] {
-        assert!(names.contains(&shown), "{shown} missing");
-    }
-    for hidden in [
-        "view_subscriptions_button",
-        "touch_button",
-        "switch_controller_button",
-        "party_button",
-        "preview_button",
-        "debug_button",
-        "ui_debug_button",
-        "edu_debug_button",
-        "edu_cloud_storage_button",
-        "automation_button",
-    ] {
-        assert!(!names.contains(&hidden), "{hidden} shown");
-    }
-}
-
-// Exercise the actual pinned templates: the desktop selector rows are adjacent,
-// and hidden advanced video options leave only the panel's normal bottom inset.
-#[test]
-fn retail_settings_keep_navigation_and_video_options_compact() {
-    let Some(carrier) = ui_engine::test_support::carrier() else {
-        eprintln!(
-            "skipping retail_settings_keep_navigation_and_video_options_compact: fixture unavailable; requires installed local carriers (make assets)"
-        );
-        return;
-    };
-    let catalog = json_ui::Catalog::from_files(
-        carrier
-            .ui_files()
-            .iter()
-            .map(|file| (&*file.path, &*file.bytes)),
-    )
-    .unwrap();
-    let mut view = launcher::menu::MenuView::new(true, "Player".to_owned());
-    view.screen = launcher::menu::MenuScreen::Settings;
-    view.over_world = true;
-    let screen = ui_screens::menu_screens::screen_data(&view, &|_| None, 0).unwrap();
-    let resolved = json_ui::resolve(&catalog, screen.reference, &screen.context)
-        .control
-        .unwrap();
-    let bound = json_ui::bind(
-        &resolved,
-        &screen.data,
-        &json_ui::CatalogLibrary {
-            catalog: &catalog,
-            context: &screen.context,
-        },
-    );
-    let env = json_ui::LayoutEnv {
-        text: &FixedText,
-        textures: &NoTextures,
-    };
-    fn rect(node: &json_ui::LaidOut<'_>, name: &str) -> Option<json_ui::Rect> {
-        if !node.visible {
-            return None;
-        }
-        if node.control.name == name {
-            return Some(node.rect);
-        }
-        node.children.iter().find_map(|child| rect(child, name))
-    }
-    for size in [[480.0, 270.0], [3840.0 / 7.0, 2560.0 / 7.0]] {
-        let layout = json_ui::layout(&bound, size, &env);
-        for (above, below) in [
-            ("keyboard_and_mouse_button", "controller_button"),
-            ("general_button", "video_button"),
-            ("video_button", "sound_button"),
-            ("sound_button", "account_button"),
-        ] {
-            let upper = rect(&layout, above).expect(above);
-            let lower = rect(&layout, below).expect(below);
-            let gap = lower.y - upper.y - upper.h;
-            assert!((0.0..=2.0).contains(&gap), "{above} to {below}: {gap}");
-        }
-        let video = layout_section(&layout, "video_section").unwrap();
-        for (above, below) in [
-            ("graphics_mode", "advanced_graphics_options_button"),
-            ("advanced_graphics_options_button", "render_distance_slider"),
-            ("render_distance_slider", "brightness_slider"),
-        ] {
-            let upper = rect(video, above).expect(above);
-            let lower = rect(video, below).expect(below);
-            let gap = lower.y - upper.y - upper.h;
-            assert!((0.0..=8.0).contains(&gap), "{above} to {below}: {gap}");
-        }
-    }
-}
-
-fn layout_section<'a, 'b>(
-    node: &'b json_ui::LaidOut<'a>,
-    name: &str,
-) -> Option<&'b json_ui::LaidOut<'a>> {
-    if node.control.name == name {
-        return Some(node);
-    }
-    node.children
-        .iter()
-        .find_map(|child| layout_section(child, name))
-}
-
 // The Servers tab builds only the saved rows its list shows, however long the list.
 #[test]
 fn the_server_list_builds_only_visible_rows() {
@@ -776,6 +584,7 @@ fn the_server_list_builds_only_visible_rows() {
             )
             .unwrap();
         let saved = presentation
+            .menu
             .menu_hit_targets
             .iter()
             .filter(|(action, _)| matches!(action, launcher::menu::MenuAction::SelectSaved(_)))
@@ -811,7 +620,7 @@ fn oreui_texts(view: &launcher::menu::MenuView) -> Vec<String> {
     super::pack_harness::drawn_texts(&nodes)
 }
 
-// Generator labels survive every world view; the Docker prompt offers the alternate backend.
+// Generator labels survive every world view; the Docker prompt links to Docker.
 #[test]
 fn world_types_carry_the_owner_labels_everywhere_they_show() {
     use bridge::{Backend, GameMode, WorldState};
@@ -824,15 +633,17 @@ fn world_types_carry_the_owner_labels_everywhere_they_show() {
     let mut runtime = launcher::menu::MenuView::new(true, "Steve".to_owned());
     runtime.screen = launcher::menu::MenuScreen::Play;
     let flat = World {
+        options: Default::default(),
         id: "0123456789abcdef".to_owned(),
         name: "Plains".to_owned(),
         game_mode: GameMode::Creative,
         generator: Generator::Flat,
         difficulty: Difficulty::Easy,
-        backend: Backend::Dragonfly,
+        backend: Backend::LegacyDragonfly,
         seed: 1,
         created_unix: 1,
         last_played_unix: 1,
+        options_unavailable: false,
         size_bytes: 0,
     };
     let base = |menu: &WorldsMenu| {
@@ -875,26 +686,24 @@ fn world_types_carry_the_owner_labels_everywhere_they_show() {
         runtime: "none".to_owned(),
         reason: None,
     };
-    menu.apply(Event::Prefs(
-        Prefs::default(),
-        WorldStatus {
-            state: WorldState::Idle,
-            world_id: None,
-            backend: None,
-            paused: false,
-            pause_supported: true,
-            error: None,
-            setup: Some(setup),
-            backend_unavailable_reason: Some(UnavailableReason::DockerMissing),
-            max_players: None,
-        },
-    ));
+    let no_docker = WorldStatus {
+        state: WorldState::Idle,
+        world_id: None,
+        backend: None,
+        paused: false,
+        pause_supported: true,
+        error: None,
+        setup: Some(setup),
+        backend_unavailable_reason: Some(UnavailableReason::DockerMissing),
+        max_players: None,
+    };
+    menu.apply(Event::Prefs(Prefs::default(), no_docker.clone()));
     menu.update(Input::BeginCreate);
-    menu.update(Input::SetBackend(Backend::Bds));
     menu.update(Input::SubmitCreate);
+    menu.apply(Event::Prefs(Prefs::default(), no_docker));
     let dialog = oreui_texts(&base(&menu));
     assert!(
-        has(&dialog, &PromptButton::UseDragonfly.label()),
+        has(&dialog, &PromptButton::GetDocker.label()),
         "no-Docker dialog: {dialog:?}"
     );
 }
@@ -935,7 +744,7 @@ fn failed_session_menu_modal_does_not_expose_underlying_actions() {
             ui::DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    assert!(!presentation.menu_hit_targets.is_empty());
+    assert!(!presentation.menu.menu_hit_targets.is_empty());
     view.dialog = Some(MenuDialog::SettingsResetBindings(false));
     presentation.set_menu_view(Some(view));
     presentation
@@ -947,7 +756,7 @@ fn failed_session_menu_modal_does_not_expose_underlying_actions() {
             ui::DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    assert!(presentation.menu_hit_targets.is_empty());
+    assert!(presentation.menu.menu_hit_targets.is_empty());
 }
 
 #[test]

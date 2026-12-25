@@ -14,6 +14,7 @@ use super::{
 use sim::{Aabb, BlockPhysicsSample, CollisionQuery, CollisionWorld, WorldQueryError};
 use world::{ChunkCollisionRevision, ChunkKey};
 
+mod actor_placement;
 mod prediction_packets;
 
 fn collided_prediction(
@@ -49,7 +50,7 @@ fn ticker_with_samples(
     ticker
 }
 
-fn admit_all(ticker: &mut MovementTicker) -> Vec<super::PhysicsSendIdentity> {
+fn admit_all(ticker: &mut MovementTicker) -> Vec<protocol::PhysicsSendIdentity> {
     let mut identities = Vec::new();
     flush_player_auth_inputs(
         ticker,
@@ -317,7 +318,7 @@ fn socket_acknowledgements_are_current_session_unique_and_fifo() {
     );
     assert!(ticker.acknowledge_physics_send(identities[1]));
     assert_eq!(ticker.sent_physics_packet_count(), 2);
-    assert_eq!(ticker.sent_history.len(), 2);
+    assert_eq!(ticker.queues.sent_history.len(), 2);
 }
 
 #[test]
@@ -442,7 +443,7 @@ impl CollisionWorld for ClimbableWall {
 }
 
 #[test]
-fn next_ladder_tick_cannot_consume_an_unsent_stale_horizontal_collision() {
+fn a_correction_without_velocity_keeps_the_ladder_climb() {
     let world = ClimbableWall(VersionedWall(1));
     let (mut physics, frame) = collided_prediction(&world);
     let corrected_tick = physics.state().unwrap().tick;
@@ -462,10 +463,8 @@ fn next_ladder_tick_cannot_consume_an_unsent_stale_horizontal_collision() {
     let corrected_y = physics.state().unwrap().position.y;
     let next = physics.advance(Duration::from_millis(50), Default::default(), &world);
     assert!(next.blocked.is_none(), "{:?}", next.blocked);
-    assert!(
-        physics.state().unwrap().position.y <= corrected_y,
-        "stale horizontal collision produced an unauthorized ladder ascent"
-    );
+    let climbed = physics.state().unwrap().position.y - corrected_y;
+    assert!((climbed - 0.2).abs() < 1.0e-6, "{climbed}");
 }
 
 #[test]
@@ -520,11 +519,11 @@ fn sent_confirmation_history_is_bounded_and_cleared_by_authority_boundaries() {
         assert!(ticker.acknowledge_physics_send(identity));
         assert_eq!(ticker.take_tick_evidence().len(), 1);
     }
-    assert_eq!(ticker.sent_history.len(), super::OUTBOX_CAPACITY);
-    assert_eq!(ticker.sent_history.front().unwrap().tick, 102);
+    assert_eq!(ticker.queues.sent_history.len(), super::OUTBOX_CAPACITY);
+    assert_eq!(ticker.queues.sent_history.front().unwrap().tick, 102);
 
     ticker.set_source(MovementSource::FreeCamera);
-    assert!(ticker.sent_history.is_empty());
+    assert!(ticker.queues.sent_history.is_empty());
 
     ticker.set_source(MovementSource::Physics);
     let sample = physics
@@ -535,13 +534,13 @@ fn sent_confirmation_history_is_bounded_and_cleared_by_authority_boundaries() {
     ticker.enqueue_completed_physics(sample).unwrap();
     let identity = admit_all(&mut ticker).pop().unwrap();
     assert!(ticker.acknowledge_physics_send(identity));
-    assert_eq!(ticker.sent_history.len(), 1);
+    assert_eq!(ticker.queues.sent_history.len(), 1);
     ticker.reset(
         8,
         physics.state().unwrap().tick,
         physics.network_position().unwrap(),
     );
-    assert!(ticker.sent_history.is_empty());
+    assert!(ticker.queues.sent_history.is_empty());
 
     // The replacement StartGame anchors a fresh settle episode; lift it so
     // the bounded-history accounting below keeps its original meaning.
@@ -554,13 +553,13 @@ fn sent_confirmation_history_is_bounded_and_cleared_by_authority_boundaries() {
     ticker.enqueue_completed_physics(sample).unwrap();
     let identity = admit_all(&mut ticker).pop().unwrap();
     assert!(ticker.acknowledge_physics_send(identity));
-    assert_eq!(ticker.sent_history.len(), 1);
+    assert_eq!(ticker.queues.sent_history.len(), 1);
     let next_tick = ticker.next_tick();
     ticker.reanchor_surface_spawn(
         physics.state().unwrap().tick,
         physics.network_position().unwrap(),
     );
-    assert!(ticker.sent_history.is_empty());
+    assert!(ticker.queues.sent_history.is_empty());
     assert_eq!(
         ticker.next_tick(),
         next_tick,
@@ -1126,4 +1125,74 @@ fn a_correction_keeps_a_flag_latched_for_the_next_tick() {
             "{mode:?}"
         );
     }
+}
+
+/// Whether the 200-tick prediction-sync countdown is running.
+fn prediction_sync_scheduled(physics: &mut LocalPhysicsController) -> bool {
+    for _ in 0..400 {
+        if physics.prediction_sync.due() {
+            return true;
+        }
+        physics.prediction_sync.tick();
+    }
+    false
+}
+
+/// A server motion that rewinds retained frames schedules the sync, as any vanilla rewind does.
+#[test]
+fn a_timeline_rewind_schedules_the_prediction_sync() {
+    let world = VersionedWall(1);
+    let (mut physics, mut ticker) = three_predicted_ticks(&world);
+    let rewind = physics.queue_server_motion([0.6, 0.4, 0.0], 102).unwrap();
+    reconcile_timeline_rewind(&mut ticker, &mut physics, rewind, &world).unwrap();
+    assert!(prediction_sync_scheduled(&mut physics));
+}
+
+/// A retained correction still schedules the sync when the local replay fails and snaps.
+#[test]
+fn a_failed_replay_fallback_keeps_the_prediction_sync() {
+    let world = VersionedWall(1);
+    let (mut physics, mut ticker) = three_predicted_ticks(&world);
+    let outcome = reconcile_candidate_physics_correction(
+        &mut ticker,
+        &mut physics,
+        [4.0, 2.620_01, 0.0],
+        102,
+        true,
+        PhysicsCorrectionMode::ReplayIfRetained,
+        &EvictedWorld,
+    )
+    .unwrap();
+    assert!(
+        matches!(outcome, PhysicsCorrectionOutcome::Snapped { .. }),
+        "{outcome:?}"
+    );
+    assert!(prediction_sync_scheduled(&mut physics));
+}
+
+/// A timeline rewind whose replay succeeds but whose queued samples reject it still schedules the sync.
+#[test]
+fn a_rejected_queue_after_a_timeline_rewind_keeps_the_prediction_sync() {
+    let world = VersionedWall(1);
+    let (mut physics, _) = three_predicted_ticks(&world);
+    let mut longer = LocalPhysicsController::default();
+    longer.reanchor_network_position([0.0, 2.620_01, 0.0], 100, true);
+    let frame = longer.advance_with_context(
+        Duration::from_millis(250),
+        forward_physics_input(),
+        PhysicsSampleContext::default(),
+        &world,
+    );
+    // Queued ticks beyond the replayed history make the queue reject the rebuilt plan.
+    let mut ticker = ticker_with_samples(frame.samples);
+    let rewind = physics.queue_server_motion([0.6, 0.4, 0.0], 102).unwrap();
+    let result = reconcile_timeline_rewind(&mut ticker, &mut physics, rewind, &world);
+    assert!(
+        matches!(
+            result,
+            Err(super::PhysicsAuthorityFault::PendingTickMismatch { .. })
+        ),
+        "{result:?}"
+    );
+    assert!(prediction_sync_scheduled(&mut physics));
 }

@@ -20,8 +20,33 @@ fn varint(mut value: u32, out: &mut Vec<u8>) {
     }
 }
 
+/// A font whose only glyph is the replacement character.
+pub(super) fn one_glyph_font() -> RuntimeFontCatalog {
+    let page = assets::FontTexturePage {
+        source_path: "font/fixture.png".into(),
+        source_bytes: 4,
+        source_sha256: [1; 32],
+        pixels_sha256: sha2::Sha256::digest([255u8; 4]).into(),
+        width: 1,
+        height: 1,
+        pixels: assets::FontPixels::Rgba8(std::sync::Arc::new([255; 4])),
+    };
+    let glyph = assets::GlyphMetrics {
+        codepoint: '\u{fffd}',
+        page: 0,
+        uv: [0, 0, 1, 1],
+        bearing: [0; 2],
+        advance_64: 64,
+    };
+    RuntimeFontCatalog::decode(
+        &assets::encode_font_catalog([1; 32], &[glyph], &[page]).unwrap(),
+        [1; 32],
+    )
+    .unwrap()
+}
+
 /// Encodes a network NBT string, including its length.
-fn string(value: &str, out: &mut Vec<u8>) {
+pub(super) fn string(value: &str, out: &mut Vec<u8>) {
     varint(value.len() as u32, out);
     out.extend_from_slice(value.as_bytes());
 }
@@ -41,7 +66,7 @@ fn beacon_nbt(revision: i32) -> Vec<u8> {
 }
 
 /// Commits a fixture event through the production stream before returning.
-fn commit(stream: &mut chunk_pipeline::WorldStream, event: WorldEvent) {
+pub(super) fn commit(stream: &mut chunk_pipeline::WorldStream, event: WorldEvent) {
     let sequence = stream.committed_sequence() + 1;
     stream.submit(sequence, event).unwrap();
     test_time::eventually("beacon fixture event committed", || {
@@ -51,7 +76,7 @@ fn commit(stream: &mut chunk_pipeline::WorldStream, event: WorldEvent) {
 }
 
 /// A single loaded column with active beacons and an authored beam texture.
-fn fixture(beacon_count: usize, eye: Vec3, fill_portals: bool) -> World {
+pub(super) fn fixture(beacon_count: usize, eye: Vec3, fill_portals: bool) -> World {
     let bytes = assets::pinned_block_registry_bytes();
     let version = assets::active_content_registry_protocol();
     let records = assets::read_registry_for_protocol(bytes, version).unwrap();
@@ -65,7 +90,7 @@ fn fixture(beacon_count: usize, eye: Vec3, fill_portals: bool) -> World {
     let collisions = PhysicsCollisionRegistries::from_assets(
         bytes,
         &records,
-        include_bytes!("../../../../crates/assets/data/block-physics-v2193.bin"),
+        include_bytes!("../../../../crates/assets/data/block-physics-v2259.bin"),
         version,
     )
     .unwrap();
@@ -133,43 +158,19 @@ fn fixture(beacon_count: usize, eye: Vec3, fill_portals: bool) -> World {
         .unwrap(),
     )
     .unwrap();
-    let page = assets::FontTexturePage {
-        source_path: "font/fixture.png".into(),
-        source_bytes: 4,
-        source_sha256: [1; 32],
-        pixels_sha256: sha2::Sha256::digest([255u8; 4]).into(),
-        width: 1,
-        height: 1,
-        pixels: assets::FontPixels::Rgba8(std::sync::Arc::new([255; 4])),
-    };
-    let glyph = assets::GlyphMetrics {
-        codepoint: '\u{fffd}',
-        page: 0,
-        uv: [0, 0, 1, 1],
-        bearing: [0; 2],
-        advance_64: 64,
-    };
-    let font = RuntimeFontCatalog::decode(
-        &assets::encode_font_catalog([1; 32], &[glyph], &[page]).unwrap(),
-        [1; 32],
-    )
-    .unwrap();
     let mut world = World::new();
-    world.insert_resource(ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    });
+    world.insert_resource(ClientWorld::with_stream(stream));
     world.insert_resource(collisions);
     world.insert_resource(LocalViewPose::new(eye, Quat::IDENTITY));
     world.insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)));
-    world.insert_resource(BlockEntityFont(Arc::new(font)));
+    world.insert_resource(BlockEntityFont(Arc::new(one_glyph_font())));
     world.insert_resource(BlockEntityRuntime::new());
     world.insert_resource(render_scene::BlockEntitySceneResource(block_entity_scene(
         Some(&beam_assets),
     )));
     world.init_resource::<render_scene::BlockEntityFrameResource>();
     world.init_resource::<render_scene::StaticItemPlacementsResource>();
-    world.init_resource::<AtmosphereFrame>();
+    world.init_resource::<render_scene::CulledItemPlacementsResource>();
     world.init_resource::<ActorFramePartialTick>();
     world.init_resource::<Time<Real>>();
     world
@@ -186,7 +187,7 @@ fn beacon_cache_waits_for_distance_admission_even_after_column_edits() {
         if revision != 0 {
             let mut client_world = world.resource_mut::<ClientWorld>();
             commit(
-                client_world.stream.as_mut().unwrap(),
+                client_world.stream_mut().unwrap(),
                 WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
                     dimension: 0,
                     position: [0, BEACON_Y, 0],
@@ -245,7 +246,7 @@ fn beacon_cache_waits_for_distance_admission_even_after_column_edits() {
     ] {
         {
             let mut client_world = world.resource_mut::<ClientWorld>();
-            commit(client_world.stream.as_mut().unwrap(), event);
+            commit(client_world.stream_mut().unwrap(), event);
         }
         world.run_system_once(update_block_entity_scene).unwrap();
         let current =
@@ -259,6 +260,39 @@ fn beacon_cache_waits_for_distance_admission_even_after_column_edits() {
     }
 }
 
+/// A level view above a beacon holds only its beam; looking away stops drawing it.
+#[test]
+fn a_beam_is_drawn_while_it_crosses_a_view_that_misses_its_beacon() {
+    let eye = Vec3::new(0.5, 50.0, 40.0);
+    let mut world = fixture(1, eye, false);
+    let camera = world
+        .spawn((
+            Transform::from_translation(eye),
+            Projection::default(),
+            client_presentation::camera::FlyCamera::default(),
+        ))
+        .id();
+    for (yaw, drawn) in [(0.0, true), (std::f32::consts::PI, false), (0.0, true)] {
+        world.get_mut::<Transform>(camera).unwrap().rotation = Quat::from_rotation_y(yaw);
+        world.run_system_once(update_block_entity_scene).unwrap();
+        let frame = world.resource::<render_scene::BlockEntityFrameResource>();
+        assert_eq!(!frame.overlay.is_empty(), drawn, "yaw {yaw}");
+    }
+    // A shader pack's shadow map needs models behind the camera.
+    world.get_mut::<Transform>(camera).unwrap().rotation =
+        Quat::from_rotation_y(std::f32::consts::PI);
+    world
+        .entity_mut(camera)
+        .insert(render_scene::shaderpack::ShaderPackRendering);
+    world.run_system_once(update_block_entity_scene).unwrap();
+    assert!(
+        !world
+            .resource::<render_scene::BlockEntityFrameResource>()
+            .overlay
+            .is_empty()
+    );
+}
+
 #[test]
 fn beacon_cache_waits_when_portals_fill_the_submission_limit() {
     let mut world = fixture(1, Vec3::splat(8.0), true);
@@ -270,4 +304,109 @@ fn beacon_cache_waits_when_portals_fill_the_submission_limit() {
         scan.beacons.is_empty(),
         "a full submission list must not scan a beacon beam"
     );
+}
+
+/// A beacon as Bedrock Dedicated Server reports it: no `Levels`, only its chosen powers.
+fn unreported_levels_nbt() -> Vec<u8> {
+    let mut out = vec![10, 0, 8];
+    string("id", &mut out);
+    string("Beacon", &mut out);
+    for name in ["primary", "secondary"] {
+        out.push(3);
+        string(name, &mut out);
+        varint(0, &mut out);
+    }
+    out.push(0);
+    out
+}
+
+/// Places a beacon without reported `Levels` at `beacon_x` and checks that its beam follows the
+/// first pyramid layer: off with no base, on once the layer is complete, off after one gap. The
+/// loaded cells of the second layer are base blocks, so only unloaded cells can leave it unsettled.
+fn assert_beam_follows_first_layer(beacon_x: i32) {
+    let mut world = fixture(1, Vec3::new(8.0, 8.0, 8.0), false);
+    let records = assets::read_registry_for_protocol(
+        assets::pinned_block_registry_bytes(),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap();
+    let id = |name: &str| {
+        records
+            .iter()
+            .find(|record| record.name.as_ref() == name)
+            .unwrap()
+            .sequential_id
+    };
+    let key = BlockEntityKey::new(0, beacon_x, BEACON_Y, 8);
+    let place = |world: &mut World, events: Vec<WorldEvent>| {
+        let mut client_world = world.resource_mut::<ClientWorld>();
+        for event in events {
+            commit(client_world.stream_mut().unwrap(), event);
+        }
+    };
+    let layer = |network_id: u32, depth: i32, cells: &[[i32; 2]]| {
+        WorldEvent::BlockUpdates(
+            cells
+                .iter()
+                .map(|&[x, z]| protocol::BlockUpdateEvent {
+                    dimension: 0,
+                    position: [x, BEACON_Y - depth, z],
+                    layer: 0,
+                    network_id,
+                })
+                .collect(),
+        )
+    };
+    let footprint: Vec<[i32; 2]> = (beacon_x - 1..=beacon_x + 1)
+        .flat_map(|x| (7..=9).map(move |z| [x, z]))
+        .collect();
+    let loaded_second_layer: Vec<[i32; 2]> = (beacon_x - 2..=beacon_x + 2)
+        .filter(|x| (0..SUB_CHUNK_SIDE as i32).contains(x))
+        .flat_map(|x| (6..=10).map(move |z| [x, z]))
+        .collect();
+    let beams = |world: &mut World| {
+        world.run_system_once(update_block_entity_scene).unwrap();
+        world.resource::<BlockEntityRuntime>().columns[&key.chunk()]
+            .beacons
+            .contains_key(&key)
+    };
+    place(
+        &mut world,
+        vec![WorldEvent::BlockEntityUpdate(
+            protocol::BlockEntityUpdateEvent {
+                dimension: 0,
+                position: key.position(),
+                nbt: unreported_levels_nbt(),
+            },
+        )],
+    );
+    place(
+        &mut world,
+        vec![layer(id("minecraft:iron_block"), 2, &loaded_second_layer)],
+    );
+    assert!(!beams(&mut world), "no pyramid, no beam");
+    place(
+        &mut world,
+        vec![layer(id("minecraft:iron_block"), 1, &footprint)],
+    );
+    assert!(beams(&mut world), "a built pyramid lights the beam");
+    place(
+        &mut world,
+        vec![layer(id("minecraft:stone"), 1, &[[beacon_x + 1, 9]])],
+    );
+    assert!(
+        !beams(&mut world),
+        "a gap in the first layer puts the beam out"
+    );
+}
+
+#[test]
+fn beacons_without_reported_levels_beam_only_over_a_built_pyramid() {
+    assert_beam_follows_first_layer(8);
+}
+
+#[test]
+fn unloaded_upper_pyramid_layers_keep_a_built_first_layer_lit() {
+    // The second layer reaches x = -1, in the fixture's unloaded neighbouring column.
+    assert_beam_follows_first_layer(1);
 }

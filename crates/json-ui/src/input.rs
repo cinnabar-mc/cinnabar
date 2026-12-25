@@ -40,7 +40,8 @@ pub enum HitKind {
     ScrollTrack,
     /// A `modal` input panel: swallows the pointer for everything beneath it.
     Modal,
-    /// Any other input panel; only one mapping `button.menu_select` takes the pointer.
+    /// Any other input panel, a cycler or a tooltip trigger; only one mapping
+    /// `button.menu_select` takes the pointer.
     Panel,
     /// A `custom` renderer cell (e.g. a container item) the caller interprets.
     Custom,
@@ -130,6 +131,8 @@ pub struct HitRegion {
     pub order: usize,
     /// Where `button.menu_select` routes when pressed (`$pressed_button_name`).
     pub pressed: Option<String>,
+    /// Whether the control is positioned at the pointer by `follows_cursor`.
+    pub follows_cursor: bool,
     /// `toggle_name` / `slider_name` / `text_box_name` / `dropdown_name`, and a scroll view's
     /// `scroll_view_name`, which server Experiences' modals report.
     pub control_name: Option<String>,
@@ -142,6 +145,8 @@ pub struct HitRegion {
     pub max_length: Option<usize>,
     /// A radio toggle's `toggle_group_forced_index`, its place in the group.
     pub group_index: Option<usize>,
+    /// The place in its group a radio toggle compares against the selection.
+    pub radio_index: Option<usize>,
     /// The `custom` renderer name for [`HitKind::Custom`].
     pub renderer: Option<String>,
     /// The axes a [`HitKind::Draggable`] region moves along.
@@ -208,6 +213,7 @@ pub fn hit_regions(root: &LaidOut) -> Vec<HitRegion> {
     let mut order = 0usize;
     collect(root, &HitScope::default(), &mut out, &mut order);
     out.sort_by_key(|region| (region.layer, region.order));
+    crate::component::place_popups(root, &mut out);
     out
 }
 
@@ -368,6 +374,7 @@ pub(crate) fn region(
         layer: node.layer,
         order: *order,
         pressed,
+        follows_cursor: widgets::bound_bool(control, "follows_cursor").unwrap_or(false),
         control_name,
         collection_index,
         collection,
@@ -384,6 +391,11 @@ pub(crate) fn region(
             .get("toggle_group_forced_index")
             .and_then(Value::as_f64)
             .filter(|index| *index >= 0.0)
+            .map(|index| index as usize),
+        radio_index: control
+            .properties
+            .get(crate::bind::radio::RADIO_INDEX_KEY)
+            .and_then(Value::as_u64)
             .map(|index| index as usize),
         renderer: (kind == HitKind::Custom)
             .then(|| text("renderer"))
@@ -419,7 +431,7 @@ fn kind_of(node: &LaidOut, modal: bool) -> Option<HitKind> {
         "scrollbar_box" => HitKind::ScrollBox,
         "scroll_track" => HitKind::ScrollTrack,
         "input_panel" if modal => HitKind::Modal,
-        "input_panel" => HitKind::Panel,
+        "input_panel" | "image_cycler" | "label_cycler" | "tooltip_trigger" => HitKind::Panel,
         "custom" if control.properties.contains_key("collection_index") => HitKind::Custom,
         _ => return None,
     })

@@ -32,6 +32,7 @@ pub(super) fn owner_rig() -> ActorRigSnapshot<'static> {
         previous_body_yaw: 0.0,
         body_yaw: 0.0,
         render: &[],
+        visibility: RenderVisibility::default(),
         attachments: None,
         bone_names: &[],
         skin_geometry: None,
@@ -45,6 +46,7 @@ pub(super) fn owner_rig() -> ActorRigSnapshot<'static> {
         java: Default::default(),
         main_hand_equipped: None,
         java_equipped: None,
+        presentation_revision: Default::default(),
     }
 }
 
@@ -85,6 +87,42 @@ fn authored_attachable_runs_pre_animation_and_context_pose_at_render_alpha() {
             .evaluate("minecraft:unknown", &owner, &owner_rig(), input)
             .is_none()
     );
+}
+
+#[test]
+fn large_attachable_scripts_finish_before_publishing_the_pose() {
+    let mut compiled = crate::test_support::compiled_fixture();
+    let script = compiled.molang_expressions[0];
+    let padding = 6_000;
+    let mut ops = compiled.molang_ops.into_vec();
+    ops.splice(
+        usize::from(script.op_count)..usize::from(script.op_count),
+        std::iter::repeat_n(MolangOp::Negate, padding),
+    );
+    compiled.molang_ops = ops.into();
+    compiled.molang_expressions[0].op_count += padding as u16;
+    for expression in &mut compiled.molang_expressions[1..] {
+        expression.first_op += padding as u32;
+    }
+    let assets = Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap());
+    let mut runtime = AttachablesRuntime::new(assets);
+    let owner = crate::tests::actor_with_metadata(HashMap::new());
+    let snapshot = runtime
+        .evaluate(
+            "minecraft:test_item",
+            &owner,
+            &owner_rig(),
+            AttachableAnimationInput {
+                first_person: true,
+                frame_alpha: 0.5,
+                use_elapsed_ticks: Some(5),
+                max_use_ticks: 100,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(snapshot.pose[0].translation_scale[0], -1.0);
+    assert!((snapshot.pose[0].translation_scale[1] - 0.45).abs() < 1e-6);
 }
 
 /// Every admitted owner fits; ended sessions release their retained controller state.
@@ -286,6 +324,109 @@ fn owner_name_binding_clears_defaults_but_explicit_binding_keeps_native_origin()
     }
 }
 
+/// `root > grip > {strap > buckle, plate}`, where only `strap` and `plate` have bindings.
+#[test]
+fn a_nested_binding_follows_the_owner_bone_it_names_instead_of_the_holding_hand() {
+    let owner = crate::tests::actor_with_metadata(HashMap::new());
+    let names = ["rightItem", "leftItem"].map(Box::<str>::from);
+    let owner_rig = ActorRigSnapshot {
+        attachments: None,
+        bone_names: &names,
+        ..owner_rig()
+    };
+    let hands = [3.0, -3.0].map(|x| render_model::RenderBoneTransform {
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        translation_scale: [x, 0.0, 0.0, 1.0],
+        axis_scale: render_model::UNIT_AXIS_SCALE,
+    });
+    let mut compiled = crate::test_support::compiled_fixture();
+    let template = compiled.geometries[0].bones[0].clone();
+    compiled.geometries[0].bones = [
+        ("root", None, None),
+        ("grip", Some("root"), None),
+        ("strap", Some("grip"), Some("'leftItem'")),
+        ("buckle", Some("strap"), None),
+        ("plate", Some("grip"), Some("'tail'")),
+    ]
+    .map(|(name, parent, binding)| {
+        let mut bone = template.clone();
+        bone.name = name.into();
+        bone.parent = parent.map(Into::into);
+        bone.binding = binding.map(Into::into);
+        bone
+    })
+    .into();
+    let assets = Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap());
+    let mut runtime = AttachablesRuntime::new(assets);
+    let input = AttachableAnimationInput::default();
+    let snapshot = runtime
+        .evaluate("minecraft:test_item", &owner, &owner_rig, input)
+        .unwrap();
+    let placed = |index| {
+        let root = snapshot.bone_parent(snapshot.geometry, index).unwrap();
+        let skeleton = crate::attachment::OwnerSkeleton::body(&hands, &hands, &names);
+        crate::attachment::parent_for_root(skeleton, input, root, [1.0; 3])
+            .unwrap()
+            .translation_scale[0]
+    };
+    assert_eq!(
+        placed(2),
+        -3.0,
+        "the bone takes the place its binding names"
+    );
+    assert_eq!(placed(3), -3.0, "its child continues from it");
+    assert_eq!(
+        placed(4),
+        0.0,
+        "a binding to a bone the owner lacks leaves the bone on its parents"
+    );
+}
+
+/// A held root stays with its hand unless its binding names another bone the owner has.
+#[test]
+fn a_held_root_bound_to_a_bone_the_owner_lacks_stays_in_its_hand() {
+    let owner = crate::tests::actor_with_metadata(HashMap::new());
+    let names = ["rightItem", "leftItem", "body"].map(Box::<str>::from);
+    let owner_rig = ActorRigSnapshot {
+        attachments: None,
+        bone_names: &names,
+        ..owner_rig()
+    };
+    for (name, binding, expected) in [
+        ("root", "'tail'", AttachableBoneParent::BindingExpression),
+        ("body", "'tail'", AttachableBoneParent::BindingExpression),
+        ("root", "v.side", AttachableBoneParent::BindingExpression),
+        ("root", "'body'", AttachableBoneParent::OwnerNamed("body")),
+        (
+            "root",
+            "'leftItem'",
+            AttachableBoneParent::OwnerNamed("leftItem"),
+        ),
+    ] {
+        let mut compiled = crate::test_support::compiled_fixture();
+        let mut child = compiled.geometries[0].bones[0].clone();
+        child.name = "child".into();
+        child.parent = Some(name.into());
+        let mut root = compiled.geometries[0].bones[0].clone();
+        root.name = name.into();
+        root.binding = Some(binding.into());
+        compiled.geometries[0].bones = [root, child].into();
+        let assets = Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap());
+        let mut runtime = AttachablesRuntime::new(assets);
+        let input = AttachableAnimationInput::default();
+        let snapshot = runtime
+            .evaluate("minecraft:test_item", &owner, &owner_rig, input)
+            .unwrap();
+        for index in 0..2 {
+            assert_eq!(
+                snapshot.bone_parent(snapshot.geometry, index),
+                Some(expected),
+                "{name} bound to {binding}"
+            );
+        }
+    }
+}
+
 #[test]
 fn main_hand_queries_are_remaining_ticks_in_actor_and_attachable_contexts() {
     let owner = crate::tests::actor_with_metadata(HashMap::new());
@@ -408,15 +549,12 @@ fn owner_variables_copy_by_name_between_catalogs_with_different_slots() {
     let owner_layout = VariableLayout::new(&owner);
     let target_layout = VariableLayout::new(&target);
     let mut values = owner_layout.fresh(1);
-    values.set(
-        owner_layout.named_slot(&owner, "variable.charge_amount"),
-        0.75,
-    );
+    values.set(owner_layout.named_slot(&owner, "variable.counter"), 0.75);
     let inherited = ActorAnimationVariables::new(Some(&owner), &values, 77, 0);
     let mut copied = target_layout.fresh(1);
     inherited.copy_to(&target, &target_layout, &mut copied);
     assert_eq!(
-        copied.get(target_layout.named_slot(&target, "variable.charge_amount")),
+        copied.get(target_layout.named_slot(&target, "variable.counter")),
         Some(0.75)
     );
     assert_eq!(inherited.life_tick(), 77);
@@ -777,10 +915,13 @@ fn standby_and_three_pulling_frames_choose_matching_geometry_texture_and_pose() 
 
 /// Explicit local diagnostic: native packs and carriers never enter the test fixtures or git.
 #[test]
-#[ignore = "requires CINNABAR_ATTACHABLE_DIAGNOSTIC_CARRIER pointing to a local entity carrier"]
 fn downloaded_vanilla_attachables_evaluate_at_idle() {
-    let path = std::env::var("CINNABAR_ATTACHABLE_DIAGNOSTIC_CARRIER").unwrap();
-    let assets = Arc::new(RuntimeEntityAssets::decode(&std::fs::read(path).unwrap()).unwrap());
+    let Some(assets) = crate::test_support::entity_assets(
+        "CINNABAR_ATTACHABLE_DIAGNOSTIC_CARRIER",
+        "downloaded_vanilla_attachables_evaluate_at_idle",
+    ) else {
+        return;
+    };
     let mut runtime = AttachablesRuntime::new(Arc::clone(&assets));
     let mut owner = crate::tests::actor_with_metadata(HashMap::new());
     owner.kind = ActorKind::Player {
@@ -822,10 +963,13 @@ fn downloaded_vanilla_attachables_evaluate_at_idle() {
 
 /// Runs the installed pack's actual Shield controller and keyframes, without modifying a server.
 #[test]
-#[ignore = "requires CINNABAR_ATTACHABLE_DIAGNOSTIC_CARRIER pointing to a local entity carrier"]
 fn downloaded_shield_blocking_uses_authoritative_metadata_and_hand_priority() {
-    let path = std::env::var("CINNABAR_ATTACHABLE_DIAGNOSTIC_CARRIER").unwrap();
-    let assets = Arc::new(RuntimeEntityAssets::decode(&std::fs::read(path).unwrap()).unwrap());
+    let Some(assets) = crate::test_support::entity_assets(
+        "CINNABAR_ATTACHABLE_DIAGNOSTIC_CARRIER",
+        "downloaded_shield_blocking_uses_authoritative_metadata_and_hand_priority",
+    ) else {
+        return;
+    };
     let mut runtime = AttachablesRuntime::new(assets);
     let mut owner = crate::tests::actor_with_metadata(HashMap::new());
     owner.kind = ActorKind::Player {
@@ -908,10 +1052,13 @@ fn offhand_keeps_owner_bow_queries_without_main_hand_charge_state() {
 
 /// Runs the pinned shield's bow-retraction script and authored keyframes offline.
 #[test]
-#[ignore = "requires CINNABAR_ATTACHABLE_DIAGNOSTIC_CARRIER pointing to a local entity carrier"]
 fn downloaded_offhand_shield_retracts_while_owner_draws_bow() {
-    let path = std::env::var("CINNABAR_ATTACHABLE_DIAGNOSTIC_CARRIER").unwrap();
-    let assets = Arc::new(RuntimeEntityAssets::decode(&std::fs::read(path).unwrap()).unwrap());
+    let Some(assets) = crate::test_support::entity_assets(
+        "CINNABAR_ATTACHABLE_DIAGNOSTIC_CARRIER",
+        "downloaded_offhand_shield_retracts_while_owner_draws_bow",
+    ) else {
+        return;
+    };
     let mut runtime = AttachablesRuntime::new(assets);
     let mut owner = crate::tests::actor_with_metadata(HashMap::new());
     owner.kind = ActorKind::Player {

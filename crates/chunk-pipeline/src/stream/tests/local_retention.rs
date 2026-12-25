@@ -17,14 +17,14 @@ fn stream() -> WorldStream {
 
 /// Populates the exact player grid, retaining overlapping columns from earlier moves.
 fn populate_view(stream: &mut WorldStream, center: [i32; 2]) -> usize {
-    let radius = stream.chunk_radius.unwrap();
+    let radius = stream.retention.chunk_radius.unwrap();
     let reach = radius + world::CHUNK_VIEW_SLACK;
     let mut count = 0;
     for x in center[0] - reach..=center[0] + reach {
         for z in center[1] - reach..=center[1] + reach {
             if chunk_in_view(radius, [x, z], center) {
                 let column = ChunkKey::new(stream.current_dimension(), x, z);
-                stream.loaded_columns.insert(column);
+                stream.residency.loaded_columns.insert(column);
                 stream.record_known_air(SubChunkKey::from_chunk(column, 64));
                 count += 1;
             }
@@ -42,10 +42,14 @@ fn ordinary_local_movement_bounds_residency_without_server_echoes() {
         let count = populate_view(&mut stream, [center, 0]);
         let position = [center as f32 * 16.0 + 0.5, 70.0, 0.5];
         assert_eq!(stream.retain_local(position), center != 0);
-        assert_eq!(stream.loaded_columns.len(), count);
-        assert_eq!(stream.resident.len(), count);
+        assert_eq!(stream.residency.loaded_columns.len(), count);
+        assert_eq!(stream.residency.resident.len(), count);
         assert!(stream.tracked_columns().iter().all(|key| {
-            chunk_in_view(stream.chunk_radius.unwrap(), [key.x, key.z], [center, 0])
+            chunk_in_view(
+                stream.retention.chunk_radius.unwrap(),
+                [key.x, key.z],
+                [center, 0],
+            )
         }));
         assert!(stream.column_is_data_interesting(ChunkKey::new(0, center, 0)));
         let generation = stream.connectivity_generation();
@@ -57,24 +61,29 @@ fn ordinary_local_movement_bounds_residency_without_server_echoes() {
 }
 
 #[test]
-fn local_retention_forgets_columns_with_only_unencodable_requests() {
+fn local_retention_forgets_recentered_requests_after_failed_send() {
     for serviced in [false, true] {
         let mut stream = stream();
-        stream.between_frames_service = serviced;
+        stream.budget.between_frames_service = serviced;
         let chunk = ChunkKey::new(0, 0, 0);
         stream.enqueue_request(chunk, -4, 1, None);
-        assert!(stream.prepare_sub_chunk_request([0, 124, 0], 1).is_none());
-        assert_eq!(stream.outstanding_sub_chunk_count(), 0);
-        assert!(stream.requests.unencodable.contains_key(&chunk));
+        let batch = stream.prepare_sub_chunk_request([0, 124, 0], 1).unwrap();
+        assert_eq!(batch.receipt.members[0].position, [0, -4, 0]);
+        stream.retry_sub_chunk_request_front(batch).unwrap();
+        assert_eq!(stream.outstanding_sub_chunk_count(), 1);
+        assert_eq!(stream.pending_request_count(), 1);
 
         assert!(stream.retain_local([320.5, 70.0, 0.5]));
         test_time::eventually("retired request retention", || {
             stream.poll([320.5, 70.0, 0.5], 0);
-            !stream.retention_due
+            !stream.retention.retention_due
         });
 
         assert!(!stream.requests.collision_failures.contains(&chunk));
         assert!(!stream.requests.unencodable.contains_key(&chunk));
+        assert_eq!(stream.outstanding_sub_chunk_count(), 0);
+        assert_eq!(stream.pending_request_count(), 0);
+        assert!(stream.prepare_sub_chunk_request([0; 3], 1).is_none());
     }
 }
 
@@ -98,7 +107,7 @@ fn local_grid_eviction_cancels_out_of_range_requests() {
 fn serviced_retention_retires_dropped_requests_before_the_flush() {
     let mut stream = stream();
     populate_view(&mut stream, [0, 0]);
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     let (loaded, bare) = (ChunkKey::new(0, 0, 0), ChunkKey::new(0, 5, 0));
     stream.enqueue_request(loaded, 0, 1, None);
     stream.enqueue_request(bare, 0, 1, None);
@@ -108,11 +117,15 @@ fn serviced_retention_retires_dropped_requests_before_the_flush() {
     assert_eq!(stream.pending_request_count(), 0);
     assert!(stream.pop_next_request().is_none());
     assert!(
-        stream.loaded_columns.contains(&loaded),
+        stream.residency.loaded_columns.contains(&loaded),
         "terrain eviction waits for the next poll"
     );
-    stream.poll([320.0, 70.0, 0.0], 0);
-    assert!(!stream.loaded_columns.contains(&loaded));
+    // Eviction is wall-clock budgeted, so a loaded host may spread it over several polls.
+    test_time::eventually("deferred terrain eviction", || {
+        stream.poll([320.0, 70.0, 0.0], 0);
+        !stream.retention.retention_due
+    });
+    assert!(!stream.residency.loaded_columns.contains(&loaded));
 }
 
 #[test]
@@ -128,10 +141,13 @@ fn local_retention_rejects_stale_owners_and_nonfinite_positions() {
         (session, 0, epoch, [0.0, f32::INFINITY, 0.0]),
     ] {
         assert!(!stream.retain_for_local_player(owner, dimension, observed_epoch, position));
-        assert_eq!(stream.local_player_chunk, None);
+        assert_eq!(stream.retention.local_player_chunk, None);
     }
     assert!(stream.retain_local([-0.5, 70.0, -16.5]));
-    assert_eq!(stream.local_player_chunk, Some(ChunkKey::new(0, -1, -2)));
+    assert_eq!(
+        stream.retention.local_player_chunk,
+        Some(ChunkKey::new(0, -1, -2))
+    );
     assert!(!stream.retain_local([-15.5, 70.0, -31.5]));
 }
 
@@ -150,8 +166,11 @@ fn server_spatial_commits_replace_the_local_retention_center() {
             }),
         )
         .unwrap();
-    assert_eq!(stream.local_player_chunk, None);
-    assert_eq!(stream.last_retention_center, Some(ChunkKey::new(0, -1, -2)));
+    assert_eq!(stream.retention.local_player_chunk, None);
+    assert_eq!(
+        stream.retention.last_retention_center,
+        Some(ChunkKey::new(0, -1, -2))
+    );
     stream.take_committed_controls();
     assert!(stream.retain_local([320.0, 70.0, 0.0]));
     let previous_epoch = stream.form_dimension_epoch();
@@ -165,7 +184,7 @@ fn server_spatial_commits_replace_the_local_retention_center() {
             }),
         )
         .unwrap();
-    assert_eq!(stream.local_player_chunk, None);
+    assert_eq!(stream.retention.local_player_chunk, None);
     assert!(!stream.retain_for_local_player(
         stream.authority.actor_session_id(),
         0,
@@ -190,7 +209,7 @@ fn deferred_spatial_controls_keep_stale_physics_from_evicting_destination_terrai
         .unwrap();
     let destination = populate_view(&mut stream, [100, 0]);
     assert!(!stream.retain_local([0.5, 70.0, 0.5]));
-    assert_eq!(stream.loaded_columns.len(), destination);
+    assert_eq!(stream.residency.loaded_columns.len(), destination);
     assert!(stream.column_is_data_interesting(ChunkKey::new(0, 100, 0)));
     stream.take_committed_controls();
     assert!(stream.retain_local([1616.5, 70.0, 0.5]));
@@ -208,6 +227,7 @@ fn historical_server_moves_keep_the_current_grid() {
         subject: MovementCorrectionSubject::Player,
         on_ground: true,
         tick: 5,
+        vehicle_angular_velocity: None,
     });
     let unmarked_move = WorldEvent::MovePlayer(MovePlayerEvent {
         runtime_id: 1,
@@ -226,14 +246,37 @@ fn historical_server_moves_keep_the_current_grid() {
             };
             let current = populate_view(&mut stream, [center, 0]);
             stream.submit(2, event.clone()).unwrap();
-            assert_eq!(stream.loaded_columns.len(), current);
+            assert_eq!(stream.residency.loaded_columns.len(), current);
             let leading = ChunkKey::new(0, center + 2, 0);
-            assert!(stream.loaded_columns.contains(&leading));
+            assert!(stream.residency.loaded_columns.contains(&leading));
             stream.take_committed_controls();
             assert!(stream.retain_local([272.5, 70.0, 0.5]));
-            assert!(!stream.loaded_columns.contains(&leading));
+            assert!(!stream.residency.loaded_columns.contains(&leading));
         }
     }
+}
+
+/// A rotation-only move keeps the server anchor, so its stale position cannot resurface later.
+#[test]
+fn rotation_only_moves_keep_the_server_anchor() {
+    let mut stream = stream();
+    let anchor = stream.resolved_server_position();
+    stream
+        .submit(
+            2,
+            WorldEvent::MovePlayer(MovePlayerEvent {
+                runtime_id: 1,
+                position: [1600.5, 70.0, 0.5],
+                mode: MovePlayerMode::Rotation,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    assert_eq!(stream.resolved_server_position(), anchor);
+    assert!(matches!(
+        stream.take_committed_controls()[..],
+        [CommittedControlEvent::MovePlayer { resolved, .. }] if resolved == anchor
+    ));
 }
 
 #[test]
@@ -250,10 +293,16 @@ fn server_position_retention_replaces_a_stale_local_grid() {
             }),
         )
         .unwrap();
-    assert_eq!(stream.last_retention_center, Some(ChunkKey::new(0, 20, 0)));
+    assert_eq!(
+        stream.retention.last_retention_center,
+        Some(ChunkKey::new(0, 20, 0))
+    );
     assert!(stream.retain_for_server_position());
-    assert_eq!(stream.local_player_chunk, None);
-    assert_eq!(stream.last_retention_center, Some(ChunkKey::new(0, 100, 0)));
+    assert_eq!(stream.retention.local_player_chunk, None);
+    assert_eq!(
+        stream.retention.last_retention_center,
+        Some(ChunkKey::new(0, 100, 0))
+    );
     assert!(!stream.retain_for_server_position());
 }
 
@@ -262,37 +311,44 @@ fn server_position_retention_replaces_a_stale_local_grid() {
 fn serviced_retention_resumes_across_bounded_polls() {
     let mut stream = stream();
     let original = populate_view(&mut stream, [0, 0]);
-    stream.between_frames_service = true;
-    let before = stream.maintenance_items;
+    stream.budget.between_frames_service = true;
+    let before = stream.budget.maintenance_items;
     assert!(stream.retain_local([320.5, 70.0, 0.5]));
-    assert_eq!(stream.maintenance_items, before, "the request does no work");
     assert_eq!(
-        stream.loaded_columns.len(),
+        stream.budget.maintenance_items, before,
+        "the request does no work"
+    );
+    assert_eq!(
+        stream.residency.loaded_columns.len(),
         original,
         "the request evicts nothing"
     );
-    let leaving = *stream.loaded_columns.first().unwrap();
+    let leaving = *stream.residency.loaded_columns.first().unwrap();
 
-    stream.poll_deadline = Some(Instant::now());
+    stream.budget.poll_deadline = Some(Instant::now());
     stream.poll([320.5, 70.0, 0.5], 0);
-    assert_eq!(stream.maintenance_items - before, 1);
-    assert!(!stream.loaded_columns.contains(&leaving));
-    assert_eq!(stream.loaded_columns.len(), original - 1);
-    assert!(stream.retention_due, "remaining eviction resumes later");
+    assert_eq!(stream.budget.maintenance_items - before, 1);
+    assert!(!stream.residency.loaded_columns.contains(&leaving));
+    assert_eq!(stream.residency.loaded_columns.len(), original - 1);
+    assert!(
+        stream.retention.retention_due,
+        "remaining eviction resumes later"
+    );
 
     test_time::eventually("bounded retention completion", || {
-        stream.poll_deadline = Some(Instant::now());
-        let before = stream.maintenance_items;
+        stream.budget.poll_deadline = Some(Instant::now());
+        let before = stream.budget.maintenance_items;
         stream.poll([320.5, 70.0, 0.5], 0);
-        assert!(stream.maintenance_items - before <= 1);
-        !stream.retention_due
+        assert!(stream.budget.maintenance_items - before <= 1);
+        !stream.retention.retention_due
     });
-    assert!(
-        stream
-            .tracked_columns()
-            .iter()
-            .all(|key| { chunk_in_view(stream.chunk_radius.unwrap(), [key.x, key.z], [20, 0]) })
-    );
+    assert!(stream.tracked_columns().iter().all(|key| {
+        chunk_in_view(
+            stream.retention.chunk_radius.unwrap(),
+            [key.x, key.z],
+            [20, 0],
+        )
+    }));
     assert!(
         !stream.retain_local([320.5, 70.0, 0.5]),
         "nothing remains due"
@@ -306,15 +362,15 @@ fn serviced_retention_evicts_before_a_later_commit() {
     let column = ChunkKey::new(0, 0, 0);
     for serviced in [false, true] {
         let mut stream = stream();
-        stream.between_frames_service = serviced;
+        stream.budget.between_frames_service = serviced;
         stream.submit(2, inline_air_event(column.x)).unwrap();
-        while let Some(queued) = stream.pending_decode.pop_front() {
-            stream.in_flight_decode_jobs += 1;
+        while let Some(queued) = stream.decode.pending_decode.pop_front() {
+            stream.decode.in_flight_decode_jobs += 1;
             let completion = queued.job.run(queued.queued_at);
             stream.accept_decode_completion(completion);
         }
         assert!(
-            !stream.loaded_columns.contains(&column),
+            !stream.residency.loaded_columns.contains(&column),
             "decoded, not committed"
         );
 
@@ -322,7 +378,7 @@ fn serviced_retention_evicts_before_a_later_commit() {
         stream.apply_ready();
         stream.poll([320.5, 70.0, 0.5], 0);
         assert!(
-            stream.loaded_columns.contains(&column),
+            stream.residency.loaded_columns.contains(&column),
             "serviced: {serviced}"
         );
     }
@@ -333,12 +389,12 @@ fn serviced_retention_evicts_before_a_later_commit() {
 fn large_grid_crossings_visit_rows_and_leaving_columns() {
     for radius in [16, 64] {
         let mut stream = stream();
-        stream.chunk_radius = Some(radius);
+        stream.retention.chunk_radius = Some(radius);
         stream.reevaluate_chunk_retention();
         populate_view(&mut stream, [0, 0]);
-        let before = stream.maintenance_items;
+        let before = stream.budget.maintenance_items;
         assert!(stream.retain_local([16.5, 70.0, 0.5]));
-        let items = stream.maintenance_items - before;
+        let items = stream.budget.maintenance_items - before;
         assert!(
             items <= (8 * (radius + world::CHUNK_VIEW_SLACK)) as u64,
             "{items} items at radius {radius}"
@@ -361,17 +417,24 @@ fn boundary_retention_also_retires_outliers() {
     stream.record_known_air(SubChunkKey::from_chunk(outlier, 0));
     stream.publisher.required_columns.insert(outlier);
     stream
+        .retention
         .unsent_column_deadlines
         .insert(outlier, Instant::now());
     let wrong_dimension = ChunkKey::new(1, 0, 0);
-    stream.loaded_columns.insert(wrong_dimension);
+    stream.residency.loaded_columns.insert(wrong_dimension);
     assert!(stream.retain_local([16.5, 70.0, 0.5]));
     assert!(
         !stream
+            .residency
             .resident
             .contains(&SubChunkKey::from_chunk(outlier, 0))
     );
     assert!(!stream.publisher.required_columns.contains(&outlier));
-    assert!(!stream.unsent_column_deadlines.contains_key(&outlier));
-    assert!(!stream.loaded_columns.contains(&wrong_dimension));
+    assert!(
+        !stream
+            .retention
+            .unsent_column_deadlines
+            .contains_key(&outlier)
+    );
+    assert!(!stream.residency.loaded_columns.contains(&wrong_dimension));
 }

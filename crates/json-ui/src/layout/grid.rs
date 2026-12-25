@@ -17,12 +17,28 @@ pub const TEMPLATE_KEY: &str = "grid_template_node";
 pub const PLACEHOLDER_KEY: &str = "grid_placeholder_of";
 /// A host-opted cell whose descendants are guaranteed to stay within its rectangle.
 pub const CLIPPED_CELL_KEY: &str = "grid_clipped_cell";
+/// Maximum paint overflow around a virtual cell, in that grid's cell extents.
+pub const MARGIN_CELLS_KEY: &str = "grid_virtual_margin_cells";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Direction {
     Horizontal,
     Vertical,
     None,
+}
+
+/// Counts whole cells fitting an axis, keeping one slot when the cell has no size.
+fn cells_fitting(extent: f64, cell: f64) -> f64 {
+    if cell == 0.0 {
+        1.0
+    } else {
+        (extent / cell).floor().max(1.0)
+    }
+}
+
+/// The effective wrap width of a templated grid without vertical rescaling.
+pub fn grid_template_columns(width: f64, cell_width: f64) -> usize {
+    cells_fitting(width, cell_width) as usize
 }
 
 fn direction(control: &ResolvedControl, key: &str) -> Direction {
@@ -34,7 +50,7 @@ fn direction(control: &ResolvedControl, key: &str) -> Direction {
 }
 
 pub(super) fn is_grid(control: &ResolvedControl) -> bool {
-    control.control_type.as_deref() == Some("grid")
+    control.is_grid()
 }
 
 /// Whether the grid builds its cells from a `grid_item_template`.
@@ -114,13 +130,7 @@ pub(crate) fn fixed_dimensions(control: &ResolvedControl) -> [f64; 2] {
 
 /// `[columns, rows]` for a grid of `grid` extent over cells of `cell` extent.
 fn dimensions(control: &ResolvedControl, grid: [f64; 2], cell: [f64; 2]) -> [f64; 2] {
-    let fit = |axis: usize| {
-        if cell[axis] == 0.0 {
-            1.0
-        } else {
-            (grid[axis] / cell[axis]).floor().max(1.0)
-        }
-    };
+    let fit = |axis: usize| cells_fitting(grid[axis], cell[axis]);
     match direction(control, "grid_rescaling_type") {
         Direction::Horizontal => {
             let columns = fit(0);
@@ -154,6 +164,27 @@ fn template_size(control: &ResolvedControl, grid: [Option<f64>; 2], env: &Layout
     template(control).map_or([0.0; 2], |template| {
         size::resolve_size(template, grid, [0.0; 2], env)
     })
+}
+
+/// The viewport enlarged by a virtual grid's admitted cell overflow. An unspecified margin keeps
+/// the conservative whole-viewport allowance used for arbitrary opted-in templates.
+pub(super) fn virtual_clip(
+    control: &ResolvedControl,
+    grid: Rect,
+    env: &LayoutEnv,
+    clip: Rect,
+    margin_cells: Option<usize>,
+) -> Rect {
+    let margin = margin_cells.map_or([clip.w, clip.h], |cells| {
+        let cell = template_size(control, [Some(grid.w), Some(grid.h)], env);
+        [cell[0] * cells as f64, cell[1] * cells as f64]
+    });
+    Rect {
+        x: clip.x - margin[0],
+        y: clip.y - margin[1],
+        w: clip.w + margin[0] * 2.0,
+        h: clip.h + margin[1] * 2.0,
+    }
 }
 
 /// A templated grid's size on `axis` when it is `default` or `%c`-led:
@@ -285,19 +316,16 @@ impl Layout {
         if !self.templated {
             return int_pair(child, "grid_position").unwrap_or([0.0; 2]);
         }
-        let fit = |axis: usize| {
-            if size[axis] == 0.0 {
-                1.0
-            } else {
-                (self.extent[axis] / size[axis]).floor().max(1.0)
-            }
-        };
         let columns = if self.rescaling == Some(1) {
-            (count as f64 / fit(1)).ceil()
+            (count as f64 / cells_fitting(self.extent[1], size[1]))
+                .ceil()
+                .max(1.0) as usize
+        } else if size[0] > 0.0 && size[0] == self.even(0) {
+            // Dividing the extent by its even share can round to a column short.
+            self.dims[0] as usize
         } else {
-            fit(0)
+            grid_template_columns(self.extent[0], size[0])
         };
-        let columns = columns.max(1.0) as usize;
         [(index % columns) as f64, (index / columns) as f64]
     }
 

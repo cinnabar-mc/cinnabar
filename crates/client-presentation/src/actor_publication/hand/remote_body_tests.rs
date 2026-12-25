@@ -2,6 +2,9 @@
 use super::*;
 use bevy::math::Quat;
 
+mod cosmetic_visibility;
+mod spectator_view;
+
 /// Adds two remote players sharing skin data but using opposite head rotations, standing in a
 /// resident column so their moves interpolate instead of snapping as moves into unloaded terrain.
 fn spawn_remotes(stream: &mut WorldStream) {
@@ -119,6 +122,7 @@ fn spawn_remotes(stream: &mut WorldStream) {
                     head_yaw: Some(if id == 2 { 90.0 } else { -90.0 }),
                     on_ground: Some(true),
                     teleported: false,
+                    force_local_move: false,
                     player_mode: None,
                     source_tick: None,
                     interpolation: protocol::ActorInterpolation {
@@ -147,7 +151,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     local_feed: None,
                     predicted_eye: None,
                     predicted_feet: None,
-                    local_equipment: local_equipment.clone(),
+                    local_equipment: (local_equipment.clone()).into(),
                     swing_progress: None,
                     renders_game: true,
                     hide_hand: false,
@@ -160,6 +164,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                 let mut native_pose = NativePoseCache::default();
                 let mut skin_rigs = crate::presentation::skin_rig::SkinRigCache::default();
                 let mut geometries = Vec::new();
+                let resolved = crate::presentation::equipment::REMOTE_RESOLUTIONS.get();
                 let mut bodies = super::super::bodies::sample(
                     Some(&stream),
                     &input,
@@ -176,12 +181,18 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     ),
                     &artwork,
                     super::super::bodies::BodyCaches {
+                        coverage: &[],
+                        camera_subject: None,
+                        entity_distance: Default::default(),
+                        animation_lod: None,
                         poses: &mut poses,
                         java_poses: &mut java_poses,
                         native_pose: &mut native_pose,
                         skin_rigs: &mut skin_rigs,
                         equipment: Some(&mut equipment),
+                        cape_reach: 0.0,
                         scratch: &mut super::super::bodies::BodyScratch::default(),
+                        profiler: None,
                     },
                     |_, _, _, _| false,
                     &mut geometries,
@@ -199,7 +210,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                 );
                 let mut layer_poses = crate::presentation::entity_layers::LayerPoseCache::default();
                 let mut cape = crate::presentation::cape::CapeState::default();
-                let mut skin_layers = crate::presentation::skin_layers::SkinLayerCache::default();
+                let mut skin_layers = crate::presentation::skin_layers::ActorLayerCache::default();
                 let mut scene = ActorRenderScene::with_runtime_entity_assets(&entities).unwrap();
                 super::super::layers::attach(
                     &mut batch,
@@ -213,21 +224,29 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                         local_emote_pose: None,
                         remote_emote_poses: &bodies.remote_emote_poses,
                         native_body_sampled: false,
+                        local_coverage: false,
                         native_pose: &native_pose,
                         remote_skin_layers: &bodies.remote_skin_layers,
                     },
                     super::super::layers::LayerCaches {
                         layer_poses: &mut layer_poses,
                         equipment: None,
+                        remote_equipment: &mut bodies.remote_equipment,
                         cape_state: &mut cape,
                         skin_layers: &mut skin_layers,
                         skin_rigs: &mut skin_rigs,
+                        profiler: None,
                     },
                     &artwork,
                     Some(&entities),
                     &mut scene,
                     (alpha, 0.0, None),
                     &mut geometries,
+                );
+                assert_eq!(
+                    crate::presentation::equipment::REMOTE_RESOLUTIONS.get() - resolved,
+                    if java_mode { 2 } else { 0 },
+                    "only Java's held item reads equipment when no layer is worn"
                 );
                 for id in [2u64, 3] {
                     let rig = stream.authority().actor_rig(id).unwrap();
@@ -251,6 +270,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                             &rig,
                             actor,
                             None,
+                            false,
                             alpha,
                             &mut java::PoseScratch::default(),
                         )
@@ -324,6 +344,90 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                 }
             }
         }
+    }
+}
+
+#[test]
+fn cloth_contacts_include_the_rendered_emote_spine_and_limb_segments() {
+    let ((stream, _, _, _), _) = super::native_tests::fixture_with_rotation(true);
+    let skin = assets::parse_skin_geometry(
+        r#"{"geometry":{"default":"geometry.cloth_emote"}}"#,
+        r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{
+            "identifier":"geometry.cloth_emote","texture_width":64,"texture_height":64},"bones":[
+            {"name":"body","pivot":[0,24,0],"cubes":[{"origin":[-4,12,-2],"size":[8,12,4],"uv":[0,0]}]},
+            {"name":"head","parent":"body","pivot":[0,24,0],"cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]},
+            {"name":"leftarm","parent":"body","pivot":[5,22,0],"cubes":[{"origin":[4,12,-2],"size":[4,12,4],"uv":[0,0]}]},
+            {"name":"rightarm","parent":"body","pivot":[-5,22,0],"cubes":[{"origin":[-8,12,-2],"size":[4,12,4],"uv":[0,0]}]},
+            {"name":"leftleg","pivot":[2,12,0],"cubes":[{"origin":[0,0,-2],"size":[4,12,4],"uv":[0,0]}]},
+            {"name":"rightleg","pivot":[-2,12,0],"cubes":[{"origin":[-4,0,-2],"size":[4,12,4],"uv":[0,0]}]}]}]}"#,
+    ).unwrap().unwrap();
+    let skin = Arc::new(skin);
+    let names: Vec<Box<str>> = skin.bones.iter().map(|bone| bone.name.clone()).collect();
+    let rest: Vec<_> = skin
+        .bones
+        .iter()
+        .map(|bone| {
+            let pivot = bone.pivot.unwrap().map(|value| value.get() / 16.0);
+            actor_animation::BoneTransform {
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                translation_scale: [pivot[0], pivot[1], pivot[2], 1.0],
+                axis_scale: [1.0; 3],
+            }
+        })
+        .collect();
+    let original = actor_animation::ActorRigSnapshot {
+        bone_names: &names,
+        previous: &rest,
+        current: &rest,
+        rest: &rest,
+        skin_geometry: Some(&skin),
+        skin_mesh: None,
+        skin_layers: &[],
+        ..stream.authority().actor_rig(1).unwrap()
+    };
+    let pose = actor_animation::sample_custom_emote(
+        &original,
+        cosmetics::test_support::playback_emote(),
+        0.25,
+        0.3,
+    )
+    .unwrap();
+    let poses = bevy::platform::collections::HashMap::from_iter([(1, pose)]);
+    for local in [false, true] {
+        let frame = super::super::hats::AttachmentFrame {
+            local_emote: poses.get(&1),
+            remote_emotes: Some(&poses),
+            ..Default::default()
+        };
+        let rendered = frame.rig(original, local);
+        let mesh = rendered.skin_mesh.unwrap();
+        assert!(rendered.bone_names.len() > original.bone_names.len());
+        let mut body = crate::presentation::actors::actor_rig_presentation(
+            &rendered,
+            stream.authority().actor(1).unwrap(),
+            stream.authority().actor_player_profile(1),
+            0.5,
+        )
+        .unwrap()
+        .submission;
+        body.input.rig = mesh.id;
+        let contacts = super::super::cloth_contacts::collect(
+            &body,
+            &rendered,
+            &[],
+            &Default::default(),
+            0.5,
+            (std::slice::from_ref(mesh), None),
+        );
+        let expected = (0..rendered.bone_names.len())
+            .filter(|&index| mesh.bone_bounds(index).is_some())
+            .count();
+        assert_eq!(
+            contacts.len(),
+            expected,
+            "every rendered torso and limb segment must provide cloth contact"
+        );
+        assert!(contacts.len() > original.bone_names.len());
     }
 }
 
@@ -422,6 +526,47 @@ fn shared_emotes_override_only_the_matching_remote_lifetime_and_restore_native_o
     assert_eq!(stream.authority().actor_rig(2).unwrap().current, native);
 }
 
+/// A pose the sampler hands back unchanged keeps its converted allocation, which equipment
+/// placement and bone matrices are keyed by, and a changed one draws what a fresh build draws.
+#[test]
+fn unchanged_remote_samples_keep_their_converted_bones_between_frames() {
+    use crate::presentation::actors::{PoseConversions, actor_rig_presentation_cached};
+    let ((mut stream, _, _, _), _) = super::native_tests::fixture_with_rotation(false);
+    spawn_remotes(&mut stream);
+    let draw = |alpha: f32, poses: &mut PoseConversions| {
+        poses.begin_frame();
+        let mut frame = stream.authority().actor_render_frame(alpha);
+        [2u64, 3].map(|id| {
+            let rig = stream.authority().actor_rig(id).unwrap();
+            let actor = stream.authority().actor(id).unwrap();
+            let profile = stream.authority().actor_player_profile(id);
+            let mut body =
+                actor_rig_presentation_cached(&rig, actor, profile, alpha, poses).unwrap();
+            let tick = Arc::clone(&body.submission.input.current_bones);
+            NativePoseCache::apply_frame_body(&mut frame, &mut body, poses);
+            let bones = body.submission.input;
+            assert!(
+                !Arc::ptr_eq(&tick, &bones.current_bones),
+                "the frame samples this body"
+            );
+            [bones.previous_bones, bones.current_bones]
+        })
+    };
+    let mut poses = PoseConversions::default();
+    let first = draw(0.25, &mut poses);
+    let repeated = draw(0.25, &mut poses);
+    for (first, repeated) in first.iter().flatten().zip(repeated.iter().flatten()) {
+        assert!(Arc::ptr_eq(first, repeated));
+    }
+    for alpha in [0.75, 0.05, 0.25] {
+        assert_eq!(
+            draw(alpha, &mut poses),
+            draw(alpha, &mut PoseConversions::default()),
+            "alpha={alpha}"
+        );
+    }
+}
+
 /// Runs the production body sampler with an explicit leased remote playback set.
 fn sample_shared_bodies<'a>(
     stream: &'a WorldStream,
@@ -435,7 +580,7 @@ fn sample_shared_bodies<'a>(
         local_feed: None,
         predicted_eye: None,
         predicted_feet: None,
-        local_equipment: local_equipment.clone(),
+        local_equipment: (local_equipment.clone()).into(),
         swing_progress: None,
         renders_game: true,
         hide_hand: false,
@@ -459,12 +604,18 @@ fn sample_shared_bodies<'a>(
         ),
         artwork,
         super::super::bodies::BodyCaches {
+            coverage: &[],
+            camera_subject: None,
+            entity_distance: Default::default(),
+            animation_lod: None,
             poses: &mut Default::default(),
             java_poses: &mut Default::default(),
             native_pose: &mut Default::default(),
             skin_rigs: &mut Default::default(),
             equipment: None,
+            cape_reach: 0.0,
             scratch: &mut Default::default(),
+            profiler: None,
         },
         |_, _, _, _| false,
         &mut Vec::new(),
@@ -502,7 +653,14 @@ fn shared_hats_follow_remote_heads_share_textures_and_reject_stale_spawns() {
         let body_count = batch.submissions.len();
         let textures = batch.skin_layers.len();
         hats.advance(&[], 0.0, 1.0 / 60.0);
-        hats.attach(&mut batch, Some(&stream), &selected, &mut scene, 0.5);
+        hats.attach(
+            &mut batch,
+            Some(&stream),
+            &selected,
+            &mut scene,
+            0.5,
+            Default::default(),
+        );
         let expected = selected
             .iter()
             .filter(|hat| {
@@ -576,7 +734,14 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
     let mut state = super::super::hats::HatState::default();
     state.advance(&[], 0.0, 0.0);
     let mut scene = render_scene::ActorRenderScene::default();
-    state.attach(&mut batch, Some(&stream), &selections, &mut scene, 0.5);
+    state.attach(
+        &mut batch,
+        Some(&stream),
+        &selections,
+        &mut scene,
+        0.5,
+        Default::default(),
+    );
     assert_eq!(batch.submissions.len(), before + items.len());
     let layers: std::collections::HashSet<_> = batch.submissions[before..]
         .iter()
@@ -599,7 +764,14 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
         crate::presentation::actors::select_actor_presentations(1, false, None, bodies.remotes);
     let bodies = next.submissions.len();
     state.advance(&[], 0.0, 0.7);
-    state.attach(&mut next, Some(&stream), &selections, &mut scene, 0.5);
+    state.attach(
+        &mut next,
+        Some(&stream),
+        &selections,
+        &mut scene,
+        0.5,
+        Default::default(),
+    );
     for item in items {
         let model = render_model::hats::rig(item);
         let draw = next.submissions[bodies..]
@@ -642,7 +814,14 @@ fn emissive_cosmetics_draw_their_world_raster_fullbright_and_place_emitters() {
     let mut state = super::super::hats::HatState::default();
     state.advance(&[], 0.0, 0.0);
     let mut scene = render_scene::ActorRenderScene::default();
-    state.attach(&mut batch, Some(&stream), &selections, &mut scene, 0.5);
+    state.attach(
+        &mut batch,
+        Some(&stream),
+        &selections,
+        &mut scene,
+        0.5,
+        Default::default(),
+    );
     let body = batch
         .submissions
         .iter()
@@ -657,8 +836,9 @@ fn emissive_cosmetics_draw_their_world_raster_fullbright_and_place_emitters() {
             .unwrap();
     let lit = batch.submissions[lit_index].clone();
     let material = lit.material.state.unwrap();
-    assert!(material.emissive && material.alpha_test && material.depth_write);
-    assert!(!material.blend);
+    assert!(material.emissive && material.alpha_test);
+    assert!(lit.material.raster().depth.write);
+    assert!(lit.material.raster().blend.is_none());
     assert_eq!(lit.material.kind, body.material.kind);
     assert!(lit.material.allows_overlay(), "hurt tint still applies");
     assert_eq!(
@@ -683,7 +863,12 @@ fn emissive_cosmetics_draw_their_world_raster_fullbright_and_place_emitters() {
         placement.key,
         super::super::CosmeticEmitterKey {
             runtime_id: 2,
-            spawn_revision,
+            spawn_revision: stream
+                .authority()
+                .actor(2)
+                .unwrap()
+                .render_spawn_revision
+                .get(),
             item: glowing,
             emitter: 0,
         }
@@ -711,7 +896,14 @@ fn emissive_cosmetics_draw_their_world_raster_fullbright_and_place_emitters() {
     batch.submissions[lit_index].route = render_model::ActorRigRoute::NoDraw;
     state.place_emitters(&batch, 0.25, &mut placements);
     assert!(placements.is_empty(), "hidden cosmetics stop emitting");
-    state.attach(&mut batch, None, &selections, &mut scene, 0.5);
+    state.attach(
+        &mut batch,
+        None,
+        &selections,
+        &mut scene,
+        0.5,
+        Default::default(),
+    );
     state.place_emitters(&batch, 0.25, &mut placements);
     assert!(placements.is_empty(), "leaving the world clears placements");
 }

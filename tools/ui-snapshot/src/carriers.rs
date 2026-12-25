@@ -28,6 +28,20 @@ pub struct Carriers {
     pub ui_page: u16,
 }
 
+/// Counts source texture bytes before the CPU raster expands coverage fonts into RGBA.
+/// `pages` starts with one expanded raster page for each font page.
+pub fn fixed_texture_bytes(font: &RuntimeFontCatalog, pages: &[Page]) -> usize {
+    font.pages()
+        .iter()
+        .map(|page| page.pixels.bytes().len())
+        .sum::<usize>()
+        + pages
+            .iter()
+            .skip(font.pages().len())
+            .map(|page| page.rgba.len())
+            .sum::<usize>()
+}
+
 /// Reads bounded carrier bytes, distinguishing absent fixtures from broken ones.
 pub fn read(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
     let file = File::open(path).map_err(|error| {
@@ -97,6 +111,7 @@ pub fn load(dir: &Path, menu: bool) -> Result<Carriers, Error> {
     } else {
         Arc::new(font)
     };
+    let font = mod_ui::fonts::install(font)?;
     let ui = RuntimeUiAssets::decode(&read(
         &dir.join(carriers::UI.output),
         assets::MAX_UI_CARRIER_BYTES,
@@ -125,6 +140,7 @@ pub fn load(dir: &Path, menu: bool) -> Result<Carriers, Error> {
         .pages()
         .iter()
         .map(|page| Page {
+            repeat_content: None,
             width: page.width,
             height: page.height,
             rgba: (0..page.width as usize * page.height as usize)
@@ -136,6 +152,7 @@ pub fn load(dir: &Path, menu: bool) -> Result<Carriers, Error> {
     pages.push(Page::white());
     let ui_page = pages.len() as u16;
     pages.extend(ui.atlas_pages().iter().map(|page| Page {
+        repeat_content: None,
         width: page.width,
         height: page.height,
         rgba: Arc::clone(&page.rgba8),

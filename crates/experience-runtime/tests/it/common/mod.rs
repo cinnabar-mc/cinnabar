@@ -2,6 +2,7 @@
 //! the probe's callback requests. The probe selects a behavior by the interacted block's x; `p(x)`
 //! is that block and `up(x)` the one above.
 
+use experience_sdk::artifact::{ASSETS_DIR, INDEX_FILE, MANIFEST_FILE, SERVER_WASM};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,10 +10,9 @@ use std::sync::LazyLock;
 
 use experience_runtime::callback::run;
 use experience_runtime::load::{EpochTicker, Loaded, engine, load};
-use experience_runtime::manifest::{ASSETS_DIR, MANIFEST_FILE, SERVER_WASM};
 use experience_runtime::protocol::{
-    BlockPos, Call, Cell, Crafted, Face, INVENTORY_SLOTS, Info, Inventory, ItemMatch, Op, Outcome,
-    Recipe, Request, Scalar, ServerItem,
+    BlockPos, Call, Cell, Crafted, Face, GameMode, INVENTORY_SLOTS, Info, Inventory, ItemMatch, Op,
+    Outcome, Recipe, Request, Scalar, ServerItem,
 };
 
 /// The server's recipes as an adapter lists them for the probe: sticks from two planks, one
@@ -59,21 +59,14 @@ use wit_component::metadata::Bindgen;
 pub const ACTOR: &str = "3f2a7c1e-8b4d-4e6a-9c5f-1d2e3f4a5b6c";
 pub const COUNTER: &str = "probe:counter";
 pub const AIR: &str = "minecraft:air";
+/// The probe's overlay host and the file of its plate's geometry, under `assets/`.
+pub const BUS: &str = "probe:bus";
+const PLATE_GEOMETRY: &str = "plate.geo.json";
 
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
 /// The WIT that guests are built against.
 const SERVER_WIT: &str = include_str!("../../../../experience-sdk/wit/server/server.wit");
-/// The server WIT 0.1, which the runtime still accepts.
-const SERVER_WIT_0_1: &str = include_str!("../../../wit/0.1/server.wit");
-/// The server WIT 0.2, which the runtime still accepts.
-const SERVER_WIT_0_2: &str = include_str!("../../../wit/0.2/server.wit");
-/// The server WIT 0.3, which the runtime still accepts.
-const SERVER_WIT_0_3: &str = include_str!("../../../wit/0.3/server.wit");
-/// The server WIT 0.4, which the runtime still accepts.
-const SERVER_WIT_0_4: &str = include_str!("../../../wit/0.4/server.wit");
-/// The server WIT 0.5, which the runtime still accepts.
-const SERVER_WIT_0_5: &str = include_str!("../../../wit/0.5/server.wit");
 
 /// A core module for the `server` world whose `register` spins forever and whose callbacks trap.
 /// Each export takes the canonical ABI's flattening of its WIT signature, and returns a pointer
@@ -90,288 +83,24 @@ const LOOPING_REGISTER: &str = r#"(module
     (func (export "on-break")
         (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
         unreachable)
-    (func (export "on-interact") (param i32 i32 i32 i32 i32 i32 i32) (result i32) unreachable)
+    (func (export "on-interact")
+        (param i32 i32 i32 i32 i32 i32 i32 i32 f32 f32 f32 i32 i32) (result i32)
+        unreachable)
     (func (export "on-neighbor-changed") (param i32 i32 i32 i32 i32 i32 i32) (result i32)
         unreachable)
     (func (export "client-message") (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
         unreachable)
     (func (export "epoch") (param i32 i32 i32) (result i32) unreachable)
-    (func (export "on-scheduled-update") (param i32 i32 i32 i32) (result i32) unreachable))"#;
-
-/// A core module for the 0.1 `server` world, as a guest built before 0.2 would be. `register`
-/// declares `probe:counter`, breakable with hardness 1, whose `*` texture is `counter.png`, and
-/// `on-interact` tells the player "v0.1" through the 0.1 `tell`; the other callbacks do nothing.
-/// Each callback drops its borrowed `callback` before it returns, as the canonical ABI requires.
-/// Results live at fixed addresses: an `ok` without payload at 0, the tell's at 16, register's
-/// at 32 pointing at the block at 64, whose texture is at 128 and strings from 256 on.
-const V0_1_GUEST: &str = r#"(module
-    (import "cinnabar:experience-server/world-access@0.1.0" "[method]callback.tell"
-        (func $tell (param i32 i32 i32 i32 i32 i32)))
-    (import "cinnabar:experience-server/world-access@0.1.0" "[resource-drop]callback"
-        (func $drop (param i32)))
-    (memory (export "memory") 1)
-    (global $heap (mut i32) (i32.const 1024))
-    (data (i32.const 32) "\00\00\00\00\40\00\00\00\01\00\00\00")
-    (data (i32.const 64) "\00\01\00\00\0d\00\00\00\10\01\00\00\06\00\00\00")
-    (data (i32.const 80) "\80\00\00\00\01\00\00\00\01\00\00\00\00\00\80\3f")
-    (data (i32.const 128) "\20\01\00\00\01\00\00\00\28\01\00\00\0b\00\00\00")
-    (data (i32.const 256) "probe:counter")
-    (data (i32.const 272) "Legacy")
-    (data (i32.const 288) "*")
-    (data (i32.const 296) "counter.png")
-    (data (i32.const 320) "v0.1")
-    (func (export "cabi_realloc") (param i32 i32) (param $align i32) (param $size i32)
-        (result i32)
-        (local $at i32)
-        (local.set $at (i32.and
-            (i32.add (global.get $heap) (i32.sub (local.get $align) (i32.const 1)))
-            (i32.sub (i32.const 0) (local.get $align))))
-        (global.set $heap (i32.add (local.get $at) (local.get $size)))
-        (local.get $at))
-    (func (export "register") (result i32) (i32.const 32))
-    (func (export "on-place")
-        (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "on-break")
-        (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "on-interact")
-        (param $ctx i32) (param $player i32) (param $len i32) (param i32 i32 i32 i32) (result i32)
-        (call $tell (local.get $ctx) (local.get $player) (local.get $len)
-            (i32.const 320) (i32.const 4) (i32.const 16))
-        (call $drop (local.get $ctx))
-        (i32.const 0))
-    (func (export "on-neighbor-changed") (param i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0)))"#;
-
-/// A core module for the 0.2 `server` world, as a guest built before 0.3 would be. Its `register`
-/// and block callbacks are [`V0_1_GUEST`]'s, except that `on-interact` tells "v0.2" through the
-/// 0.2 `tell`, and `client-message` echoes the message through the 0.2 `send-client`: the same
-/// channel, schema and scalars, to the sender.
-const V0_2_GUEST: &str = r#"(module
-    (import "cinnabar:experience-server/world-access@0.2.0" "[method]callback.tell"
-        (func $tell (param i32 i32 i32 i32 i32 i32)))
-    (import "cinnabar:experience-server/world-access@0.2.0" "[method]callback.send-client"
-        (func $send (param i32 i32 i32 i32 i32 i32 i32 i32 i32)))
-    (import "cinnabar:experience-server/world-access@0.2.0" "[resource-drop]callback"
-        (func $drop (param i32)))
-    (memory (export "memory") 1)
-    (global $heap (mut i32) (i32.const 1024))
-    (data (i32.const 32) "\00\00\00\00\40\00\00\00\01\00\00\00")
-    (data (i32.const 64) "\00\01\00\00\0d\00\00\00\10\01\00\00\06\00\00\00")
-    (data (i32.const 80) "\80\00\00\00\01\00\00\00\01\00\00\00\00\00\80\3f")
-    (data (i32.const 128) "\20\01\00\00\01\00\00\00\28\01\00\00\0b\00\00\00")
-    (data (i32.const 256) "probe:counter")
-    (data (i32.const 272) "Legacy")
-    (data (i32.const 288) "*")
-    (data (i32.const 296) "counter.png")
-    (data (i32.const 320) "v0.2")
-    (func (export "cabi_realloc") (param i32 i32) (param $align i32) (param $size i32)
-        (result i32)
-        (local $at i32)
-        (local.set $at (i32.and
-            (i32.add (global.get $heap) (i32.sub (local.get $align) (i32.const 1)))
-            (i32.sub (i32.const 0) (local.get $align))))
-        (global.set $heap (i32.add (local.get $at) (local.get $size)))
-        (local.get $at))
-    (func (export "register") (result i32) (i32.const 32))
-    (func (export "on-place")
-        (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "on-break")
-        (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "on-interact")
-        (param $ctx i32) (param $player i32) (param $len i32) (param i32 i32 i32 i32) (result i32)
-        (call $tell (local.get $ctx) (local.get $player) (local.get $len)
-            (i32.const 320) (i32.const 4) (i32.const 16))
-        (call $drop (local.get $ctx))
-        (i32.const 0))
-    (func (export "on-neighbor-changed") (param i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "client-message")
-        (param $ctx i32) (param i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $send (local.get $ctx) (local.get 1) (local.get 2) (local.get 3) (local.get 4)
-            (local.get 5) (local.get 6) (local.get 7) (i32.const 16))
-        (call $drop (local.get $ctx))
-        (i32.const 0)))"#;
-
-/// A core module for the 0.3 `server` world, as a guest built before 0.4 would be. It is
-/// [`V0_2_GUEST`] through the 0.3 imports, telling "v0.3": `client-message` echoes the message's
-/// nodes, lists and records included, and `epoch` does nothing.
-const V0_3_GUEST: &str = r#"(module
-    (import "cinnabar:experience-server/world-access@0.3.0" "[method]callback.tell"
-        (func $tell (param i32 i32 i32 i32 i32 i32)))
-    (import "cinnabar:experience-server/world-access@0.3.0" "[method]callback.send-client"
-        (func $send (param i32 i32 i32 i32 i32 i32 i32 i32 i32)))
-    (import "cinnabar:experience-server/world-access@0.3.0" "[resource-drop]callback"
-        (func $drop (param i32)))
-    (memory (export "memory") 1)
-    (global $heap (mut i32) (i32.const 1024))
-    (data (i32.const 32) "\00\00\00\00\40\00\00\00\01\00\00\00")
-    (data (i32.const 64) "\00\01\00\00\0d\00\00\00\10\01\00\00\06\00\00\00")
-    (data (i32.const 80) "\80\00\00\00\01\00\00\00\01\00\00\00\00\00\80\3f")
-    (data (i32.const 128) "\20\01\00\00\01\00\00\00\28\01\00\00\0b\00\00\00")
-    (data (i32.const 256) "probe:counter")
-    (data (i32.const 272) "Legacy")
-    (data (i32.const 288) "*")
-    (data (i32.const 296) "counter.png")
-    (data (i32.const 320) "v0.3")
-    (func (export "cabi_realloc") (param i32 i32) (param $align i32) (param $size i32)
-        (result i32)
-        (local $at i32)
-        (local.set $at (i32.and
-            (i32.add (global.get $heap) (i32.sub (local.get $align) (i32.const 1)))
-            (i32.sub (i32.const 0) (local.get $align))))
-        (global.set $heap (i32.add (local.get $at) (local.get $size)))
-        (local.get $at))
-    (func (export "register") (result i32) (i32.const 32))
-    (func (export "on-place")
-        (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "on-break")
-        (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "on-interact")
-        (param $ctx i32) (param $player i32) (param $len i32) (param i32 i32 i32 i32) (result i32)
-        (call $tell (local.get $ctx) (local.get $player) (local.get $len)
-            (i32.const 320) (i32.const 4) (i32.const 16))
-        (call $drop (local.get $ctx))
-        (i32.const 0))
-    (func (export "on-neighbor-changed") (param i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "client-message")
-        (param $ctx i32) (param i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $send (local.get $ctx) (local.get 1) (local.get 2) (local.get 3) (local.get 4)
-            (local.get 5) (local.get 6) (local.get 7) (i32.const 16))
-        (call $drop (local.get $ctx))
-        (i32.const 0))
-    (func (export "epoch") (param i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0)))"#;
-
-/// A core module for the 0.4 `server` world, as a guest built before 0.5 would be: it is
-/// [`V0_3_GUEST`] through the 0.4 imports, telling "v0.4", and its `register` declares the plain
-/// block that every older guest does.
-const V0_4_GUEST: &str = r#"(module
-    (import "cinnabar:experience-server/world-access@0.4.0" "[method]callback.tell"
-        (func $tell (param i32 i32 i32 i32 i32 i32)))
-    (import "cinnabar:experience-server/world-access@0.4.0" "[method]callback.send-client"
-        (func $send (param i32 i32 i32 i32 i32 i32 i32 i32 i32)))
-    (import "cinnabar:experience-server/world-access@0.4.0" "[resource-drop]callback"
-        (func $drop (param i32)))
-    (memory (export "memory") 1)
-    (global $heap (mut i32) (i32.const 1024))
-    (data (i32.const 32) "\00\00\00\00\40\00\00\00\01\00\00\00")
-    (data (i32.const 64) "\00\01\00\00\0d\00\00\00\10\01\00\00\06\00\00\00")
-    (data (i32.const 80) "\80\00\00\00\01\00\00\00\01\00\00\00\00\00\80\3f")
-    (data (i32.const 128) "\20\01\00\00\01\00\00\00\28\01\00\00\0b\00\00\00")
-    (data (i32.const 256) "probe:counter")
-    (data (i32.const 272) "Legacy")
-    (data (i32.const 288) "*")
-    (data (i32.const 296) "counter.png")
-    (data (i32.const 320) "v0.4")
-    (func (export "cabi_realloc") (param i32 i32) (param $align i32) (param $size i32)
-        (result i32)
-        (local $at i32)
-        (local.set $at (i32.and
-            (i32.add (global.get $heap) (i32.sub (local.get $align) (i32.const 1)))
-            (i32.sub (i32.const 0) (local.get $align))))
-        (global.set $heap (i32.add (local.get $at) (local.get $size)))
-        (local.get $at))
-    (func (export "register") (result i32) (i32.const 32))
-    (func (export "on-place")
-        (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "on-break")
-        (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "on-interact")
-        (param $ctx i32) (param $player i32) (param $len i32) (param i32 i32 i32 i32) (result i32)
-        (call $tell (local.get $ctx) (local.get $player) (local.get $len)
-            (i32.const 320) (i32.const 4) (i32.const 16))
-        (call $drop (local.get $ctx))
-        (i32.const 0))
-    (func (export "on-neighbor-changed") (param i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "client-message")
-        (param $ctx i32) (param i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $send (local.get $ctx) (local.get 1) (local.get 2) (local.get 3) (local.get 4)
-            (local.get 5) (local.get 6) (local.get 7) (i32.const 16))
-        (call $drop (local.get $ctx))
-        (i32.const 0))
-    (func (export "epoch") (param i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0)))"#;
-
-/// A core module for the 0.5 `server` world, as a guest built before 0.6 would be: it is
-/// [`V0_4_GUEST`] through the 0.5 imports, telling "v0.5", and its `register` declares no
-/// blocks and no items.
-const V0_5_GUEST: &str = r#"(module
-    (import "cinnabar:experience-server/world-access@0.5.0" "[method]callback.tell"
-        (func $tell (param i32 i32 i32 i32 i32 i32)))
-    (import "cinnabar:experience-server/world-access@0.5.0" "[method]callback.send-client"
-        (func $send (param i32 i32 i32 i32 i32 i32 i32 i32 i32)))
-    (import "cinnabar:experience-server/world-access@0.5.0" "[resource-drop]callback"
-        (func $drop (param i32)))
-    (memory (export "memory") 1)
-    (global $heap (mut i32) (i32.const 1024))
-    (data (i32.const 32) "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00")
-    (data (i32.const 64) "\00\01\00\00\0d\00\00\00\10\01\00\00\06\00\00\00")
-    (data (i32.const 80) "\80\00\00\00\01\00\00\00\01\00\00\00\00\00\80\3f")
-    (data (i32.const 128) "\20\01\00\00\01\00\00\00\28\01\00\00\0b\00\00\00")
-    (data (i32.const 256) "probe:counter")
-    (data (i32.const 272) "Legacy")
-    (data (i32.const 288) "*")
-    (data (i32.const 296) "counter.png")
-    (data (i32.const 320) "v0.5")
-    (func (export "cabi_realloc") (param i32 i32) (param $align i32) (param $size i32)
-        (result i32)
-        (local $at i32)
-        (local.set $at (i32.and
-            (i32.add (global.get $heap) (i32.sub (local.get $align) (i32.const 1)))
-            (i32.sub (i32.const 0) (local.get $align))))
-        (global.set $heap (i32.add (local.get $at) (local.get $size)))
-        (local.get $at))
-    (func (export "register") (result i32) (i32.const 32))
-    (func (export "on-place")
-        (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "on-break")
-        (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "on-interact")
-        (param $ctx i32) (param $player i32) (param $len i32) (param i32 i32 i32 i32) (result i32)
-        (call $tell (local.get $ctx) (local.get $player) (local.get $len)
-            (i32.const 320) (i32.const 4) (i32.const 16))
-        (call $drop (local.get $ctx))
-        (i32.const 0))
-    (func (export "on-neighbor-changed") (param i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0))
-    (func (export "client-message")
-        (param $ctx i32) (param i32 i32 i32 i32 i32 i32 i32) (result i32)
-        (call $send (local.get $ctx) (local.get 1) (local.get 2) (local.get 3) (local.get 4)
-            (local.get 5) (local.get 6) (local.get 7) (i32.const 16))
-        (call $drop (local.get $ctx))
-        (i32.const 0))
-    (func (export "epoch") (param i32 i32 i32) (result i32)
-        (call $drop (local.get 0))
-        (i32.const 0)))"#;
+    (func (export "on-scheduled-update") (param i32 i32 i32 i32) (result i32) unreachable)
+    (func (export "entity-definitions") (result i32) unreachable)
+    (func (export "world-definitions") (result i32) unreachable)
+    (func (export "overlays") (result i32) unreachable)
+    (func (export "content-rules") (result i32) unreachable)
+    (func (export "on-entity") (param i32) (result i32) unreachable)
+    (func (export "on-player") (param i32) (result i32) unreachable)
+    (func (export "on-tick") (param i32 i64 i64) (result i32) unreachable)
+    (func (export "on-timer") (param i32 i32 i32 i64 i64 i32 i64 i64) (result i32)
+        unreachable))"#;
 
 /// The probe's `assets/counter.png`: a 1×1 opaque RGBA PNG.
 const COUNTER_PNG: &[u8] = &[
@@ -453,8 +182,9 @@ pub fn hello_wasm() -> &'static [u8] {
     &WASM
 }
 
-/// A fresh probe artifact: the probe's `experience.toml` with real hashes, `server.wasm` and
-/// `assets/counter.png`. It is deleted when the returned guard drops.
+/// A fresh probe artifact: the probe's `experience.toml`, `server.wasm`, `assets/counter.png`, its
+/// `assets/plate.geo.json` and `files.toml` with their real hashes. It is deleted when the
+/// returned guard drops.
 pub fn probe_dir() -> TempDir {
     probe_dir_with(|_| {})
 }
@@ -469,76 +199,65 @@ pub fn probe_dir_with(edit: impl FnOnce(&Path)) -> TempDir {
     fs::write(root.join(SERVER_WASM), probe_wasm()).expect("write server.wasm");
     fs::create_dir(root.join(ASSETS_DIR)).expect("create assets/");
     fs::write(root.join(ASSETS_DIR).join("counter.png"), COUNTER_PNG).expect("write counter.png");
+    fs::copy(
+        probe.join(ASSETS_DIR).join(PLATE_GEOMETRY),
+        root.join(ASSETS_DIR).join(PLATE_GEOMETRY),
+    )
+    .expect("copy the plate's geometry");
     rehash(root);
     edit(root);
     dir
 }
 
-/// Rewrites `[files]` with the SHA-256 of every file except the manifest.
+/// Rewrites `files.toml` with the SHA-256 of every file except the manifest and the index.
 pub fn rehash(dir: &Path) {
     let files: toml::Table = relative_files(dir)
         .into_iter()
-        .filter(|path| path != MANIFEST_FILE)
+        .filter(|path| path != MANIFEST_FILE && path != INDEX_FILE)
         .map(|path| {
             let hash = format!("{:x}", Sha256::digest(fs::read(dir.join(&path)).unwrap()));
             (path, toml::Value::String(hash))
         })
         .collect();
-    edit_manifest(dir, |manifest| {
-        manifest.insert("files".to_owned(), toml::Value::Table(files));
-    });
+    fs::write(dir.join(INDEX_FILE), toml::to_string(&files).unwrap()).expect("write index");
 }
 
 /// Applies `edit` to the parsed `experience.toml` and writes it back.
 pub fn edit_manifest(dir: &Path, edit: impl FnOnce(&mut toml::Table)) {
-    let path = dir.join(MANIFEST_FILE);
-    let mut manifest: toml::Table = fs::read_to_string(&path)
-        .expect("read manifest")
+    edit_toml(&dir.join(MANIFEST_FILE), edit);
+}
+
+/// Applies `edit` to the parsed `files.toml` and writes it back.
+pub fn edit_index(dir: &Path, edit: impl FnOnce(&mut toml::Table)) {
+    edit_toml(&dir.join(INDEX_FILE), edit);
+}
+
+fn edit_toml(path: &Path, edit: impl FnOnce(&mut toml::Table)) {
+    let mut table: toml::Table = fs::read_to_string(path)
+        .expect("read TOML")
         .parse()
-        .expect("parse manifest");
-    edit(&mut manifest);
-    fs::write(&path, toml::to_string(&manifest).unwrap()).expect("write manifest");
+        .expect("parse TOML");
+    edit(&mut table);
+    fs::write(path, toml::to_string(&table).unwrap()).expect("write TOML");
 }
 
 /// A probe artifact whose `server.wasm` is [`LOOPING_REGISTER`] with the `server` world
 /// embedded, the way wit-bindgen embeds it in a guest.
 pub fn looping_register_dir() -> TempDir {
-    wat_dir(LOOPING_REGISTER, SERVER_WIT)
+    wat_dir(SERVER_WIT)
 }
 
-/// A probe artifact whose `server.wasm` is [`V0_1_GUEST`] with the 0.1 `server` world embedded,
-/// and whose manifest has `api = "0.1"`.
-pub fn v0_1_dir() -> TempDir {
-    wat_dir(V0_1_GUEST, SERVER_WIT_0_1)
+/// [`looping_register_dir`] built against the same world as version 0.11.0, under a manifest
+/// that declares the current `api`.
+pub fn older_component_dir() -> TempDir {
+    let current = format!("@{}.", current_api());
+    wat_dir(&SERVER_WIT.replacen(&current, "@0.11.", 1))
 }
 
-/// A probe artifact whose `server.wasm` is [`V0_2_GUEST`] with the 0.2 `server` world embedded,
-/// and whose manifest has `api = "0.2"`.
-pub fn v0_2_dir() -> TempDir {
-    wat_dir(V0_2_GUEST, SERVER_WIT_0_2)
-}
-
-/// A probe artifact whose `server.wasm` is [`V0_3_GUEST`] with the 0.3 `server` world embedded,
-/// and whose manifest has `api = "0.3"`.
-pub fn v0_3_dir() -> TempDir {
-    wat_dir(V0_3_GUEST, SERVER_WIT_0_3)
-}
-
-/// A probe artifact whose `server.wasm` is [`V0_4_GUEST`] with the 0.4 `server` world embedded,
-/// and whose manifest has `api = "0.4"`.
-pub fn v0_4_dir() -> TempDir {
-    wat_dir(V0_4_GUEST, SERVER_WIT_0_4)
-}
-
-/// A probe artifact whose `server.wasm` is [`V0_5_GUEST`] with the 0.5 `server` world embedded,
-/// and whose manifest has `api = "0.5"`.
-pub fn v0_5_dir() -> TempDir {
-    wat_dir(V0_5_GUEST, SERVER_WIT_0_5)
-}
-
-/// The manifest `api` of a server WIT: its package's `major.minor`.
-fn api_of(wit: &str) -> &str {
-    let package = wit
+/// The manifest `api` of the current server WIT, which the probe targets: its package's
+/// `major.minor`.
+pub fn current_api() -> &'static str {
+    let package = SERVER_WIT
         .lines()
         .find_map(|line| line.strip_prefix("package ")?.strip_suffix(';'))
         .expect("server.wit declares its package");
@@ -546,16 +265,10 @@ fn api_of(wit: &str) -> &str {
     version.rsplit_once('.').map_or(version, |(api, _)| api)
 }
 
-/// The manifest `api` of the current server WIT, which the probe targets.
-pub fn current_api() -> &'static str {
-    api_of(SERVER_WIT)
-}
-
-/// A probe artifact whose `server.wasm` is the module `wat` with the `server` world of `wit`
-/// embedded, and whose manifest has that world's `api`.
-fn wat_dir(wat: &str, wit: &str) -> TempDir {
-    let api = api_of(wit);
-    let mut module = wat::parse_str(wat).unwrap();
+/// A probe artifact whose `server.wasm` is [`LOOPING_REGISTER`] with the `server` world of `wit`
+/// embedded.
+fn wat_dir(wit: &str) -> TempDir {
+    let mut module = wat::parse_str(LOOPING_REGISTER).unwrap();
     // wit-component hands out a `Resolve` only inside a `Bindgen`.
     let mut resolve = Bindgen::default().resolve;
     let package = resolve.push_source("server.wit", wit).unwrap();
@@ -564,9 +277,6 @@ fn wat_dir(wat: &str, wit: &str) -> TempDir {
         .unwrap();
     probe_dir_with(|dir| {
         fs::write(dir.join(SERVER_WASM), module).unwrap();
-        edit_manifest(dir, |manifest| {
-            manifest.insert("api".to_owned(), api.into());
-        });
         rehash(dir);
     })
 }
@@ -637,6 +347,8 @@ pub fn cell(pos: BlockPos, id: &str, owned: bool, data: Option<&str>) -> Cell {
         owned,
         data: data.map(str::to_owned),
         states: Vec::new(),
+        overlays: Vec::new(),
+        power: 0,
     }
 }
 
@@ -662,6 +374,8 @@ pub fn callback(anchor: BlockPos, call: Call) -> Request {
     Request::Callback {
         seq: 1,
         info: Info {
+            context: None,
+            simulation: None,
             world_id: "world".to_owned(),
             dimension_id: "overworld".to_owned(),
             tick: 1,
@@ -676,7 +390,10 @@ pub fn callback(anchor: BlockPos, call: Call) -> Request {
         inventory: Some(Inventory {
             selected: 0,
             slots: vec![None; INVENTORY_SLOTS],
+            game_mode: GameMode::Survival,
         }),
+        pose: None,
+        containers: None,
         call,
     }
 }
@@ -689,6 +406,7 @@ pub fn interact(x: i32) -> Request {
             player: ACTOR.to_owned(),
             pos: p(x),
             face: Face::Up,
+            hit: None,
         },
     )
 }
@@ -757,6 +475,7 @@ pub fn tell(text: &str) -> Op {
 /// A client message to the actor.
 pub fn send(channel: &str, schema: u16, payload: Vec<Scalar>) -> Op {
     Op::SendClient {
+        control: false,
         player: ACTOR.to_owned(),
         channel: channel.to_owned(),
         schema,

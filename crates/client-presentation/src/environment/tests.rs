@@ -515,10 +515,12 @@ fn end_dimension_fallback_applies_exact_profile_and_exposes_provisional_lighting
         camera_fog: None,
         profile_route: None,
         default_fog: None,
+        server_fog: Default::default(),
         precipitation_sample_count: None,
         camera_biome_identifier: None,
         camera_biome_temperature: None,
         render_distance_blocks: Some(256.0),
+        far_horizon_blocks: None,
     };
     let biomes = profiles();
     let fogs = fog_profiles();
@@ -563,10 +565,12 @@ fn known_camera_biome_takes_precedence_over_dimension_fallback() {
         camera_fog: None,
         profile_route: None,
         default_fog: None,
+        server_fog: Default::default(),
         precipitation_sample_count: None,
         camera_biome_identifier: Some("minecraft:plains".into()),
         camera_biome_temperature: None,
         render_distance_blocks: Some(256.0),
+        far_horizon_blocks: None,
     };
     let (frame, route) = derive_profiled_atmosphere_frame(
         WorldClock::default(),
@@ -593,10 +597,12 @@ fn pinned_shape_plains_air_falls_back_to_the_exact_default_fog_layer() {
         camera_fog: None,
         profile_route: None,
         default_fog: None,
+        server_fog: Default::default(),
         precipitation_sample_count: None,
         camera_biome_identifier: Some("minecraft:plains".into()),
         camera_biome_temperature: None,
         render_distance_blocks: Some(256.0),
+        far_horizon_blocks: None,
     };
     let (frame, _) = derive_profiled_atmosphere_frame(
         WorldClock::default(),
@@ -613,6 +619,36 @@ fn pinned_shape_plains_air_falls_back_to_the_exact_default_fog_layer() {
     assert_eq!(frame.fog_start(), 235.52);
     assert_eq!(frame.fog_end(), 256.0);
 }
+/// Air fog ends at the far-terrain horizon when it lies past the render distance; water fog and
+/// a nearer horizon keep the render distance.
+#[test]
+fn far_horizon_extends_only_air_fog() {
+    for (medium, horizon, end) in [
+        (meshing::CameraMedium::Air, 1024.0, 1024.0),
+        (meshing::CameraMedium::Air, 128.0, 256.0),
+        (meshing::CameraMedium::Water, 1024.0, 60.0),
+    ] {
+        let context = EnvironmentContext {
+            camera_biome_identifier: Some("minecraft:plains".into()),
+            render_distance_blocks: Some(256.0),
+            far_horizon_blocks: Some(horizon),
+            ..Default::default()
+        };
+        let (frame, _) = derive_profiled_atmosphere_frame(
+            WorldClock::default(),
+            WeatherState::default(),
+            0.0,
+            medium,
+            &context,
+            &profiles(),
+            &fog_profiles(),
+            Default::default(),
+            None,
+            0.0,
+        );
+        assert_eq!(frame.fog_end(), end, "{medium:?} at {horizon}");
+    }
+}
 #[test]
 fn biome_specific_medium_takes_precedence_over_the_default_fog_layer() {
     let context = EnvironmentContext {
@@ -623,10 +659,12 @@ fn biome_specific_medium_takes_precedence_over_the_default_fog_layer() {
         camera_fog: None,
         profile_route: None,
         default_fog: None,
+        server_fog: Default::default(),
         precipitation_sample_count: None,
         camera_biome_identifier: Some("minecraft:plains".into()),
         camera_biome_temperature: None,
         render_distance_blocks: Some(256.0),
+        far_horizon_blocks: None,
     };
     let mut fogs = fog_profiles();
     let default_water = fogs
@@ -654,6 +692,159 @@ fn biome_specific_medium_takes_precedence_over_the_default_fog_layer() {
     assert_eq!(frame.fog_end(), 60.0);
 }
 #[test]
+fn powder_snow_keeps_the_built_in_fog_until_a_profile_replaces_it() {
+    let context = EnvironmentContext {
+        dimension: 0,
+        fog_biomes: None,
+        fog_registry_generation: None,
+        camera_profile: None,
+        camera_fog: None,
+        profile_route: None,
+        default_fog: None,
+        server_fog: Default::default(),
+        precipitation_sample_count: None,
+        camera_biome_identifier: Some("minecraft:plains".into()),
+        camera_biome_temperature: None,
+        render_distance_blocks: Some(256.0),
+        far_horizon_blocks: None,
+    };
+    let derive = |fogs: &[FogProfile]| {
+        derive_profiled_atmosphere_frame(
+            WorldClock::default(),
+            WeatherState::default(),
+            0.0,
+            meshing::CameraMedium::PowderSnow,
+            &context,
+            &profiles(),
+            fogs,
+            Default::default(),
+            None,
+            0.0,
+        )
+        .0
+    };
+    let mut fogs = fog_profiles();
+    let built_in = derive(&fogs);
+    assert_eq!((built_in.fog_start(), built_in.fog_end()), (0.0, 2.0));
+
+    let default_fog = fogs
+        .iter_mut()
+        .find(|fog| fog.identifier.as_ref() == "minecraft:fog_default")
+        .unwrap();
+    let mut distances = default_fog.distances.to_vec();
+    distances.push(fog_distance(
+        FogMedium::PowderSnow,
+        FogDistanceMode::Fixed,
+        1.0,
+        5.0,
+        0x11_22_33,
+    ));
+    default_fog.distances = distances.into_boxed_slice();
+    let replaced = derive(&fogs);
+    assert_eq!((replaced.fog_start(), replaced.fog_end()), (1.0, 5.0));
+    assert_ne!(replaced.fog_color(), built_in.fog_color());
+}
+#[test]
+fn partial_powder_snow_override_blends_with_the_built_in_fog() {
+    let mut fogs = fog_profiles();
+    let index = |fogs: &[FogProfile], name: &str| {
+        let position = fogs.iter().position(|fog| fog.identifier.as_ref() == name);
+        Some(super::fog::FogProfileIndex(position.unwrap()))
+    };
+    let default_fog = index(&fogs, "minecraft:fog_default");
+    let overriding = index(&fogs, "minecraft:fog_hell");
+    let snow_override = fog_distance(
+        FogMedium::PowderSnow,
+        FogDistanceMode::Fixed,
+        5.4,
+        29.0,
+        0x20_E0_40,
+    );
+    fogs[overriding.unwrap().0].distances = Box::new([snow_override]);
+    let mut samples = [default_fog; render_model::PRECIPITATION_SAMPLE_OFFSETS.len()];
+    samples[0] = overriding;
+    let context = EnvironmentContext {
+        fog_registry_generation: Some(Default::default()),
+        fog_biomes: Some(samples),
+        camera_biome_identifier: Some("minecraft:plains".into()),
+        camera_fog: default_fog,
+        profile_route: Some(Default::default()),
+        default_fog,
+        render_distance_blocks: Some(256.0),
+        ..Default::default()
+    };
+    let (frame, _) = derive_profiled_atmosphere_frame(
+        WorldClock::default(),
+        WeatherState::default(),
+        0.0,
+        meshing::CameraMedium::PowderSnow,
+        &context,
+        &profiles(),
+        &fogs,
+        Default::default(),
+        None,
+        0.0,
+    );
+    let built_in = render_scene::POWDER_SNOW_FOG.resolve(256.0).unwrap();
+    let replacement = snow_override.resolve(256.0).unwrap();
+    let blend = |low: f32, high: f32| low + (high - low) / samples.len() as f32;
+    let start = blend(built_in.start, replacement.start);
+    let end = blend(built_in.end, replacement.end);
+    assert!((frame.fog_start() - start).abs() < 1e-4);
+    assert!((frame.fog_end() - end).abs() < 1e-4);
+    let gamma = std::array::from_fn(|i| blend(built_in.rgb[i], replacement.rgb[i]));
+    let expected = render_model::celestial::rgb_to_linear(gamma);
+    for (actual, expected) in frame.fog_color().into_iter().zip(expected) {
+        assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
+    }
+}
+#[test]
+fn server_fog_draws_above_the_biome_fog_and_skips_unknown_and_missing_media() {
+    let mut fogs = fog_profiles();
+    fogs.push(FogProfile {
+        identifier: "test:clear_water".into(),
+        distances: vec![fog_distance(
+            FogMedium::Water,
+            FogDistanceMode::Fixed,
+            150.0,
+            200.0,
+            0x44_AF_F5,
+        )]
+        .into_boxed_slice(),
+    });
+    fogs.sort_unstable_by(|left, right| left.identifier.cmp(&right.identifier));
+    for (stack, end) in [
+        (&[][..], 60.0),
+        (&["test:missing"][..], 60.0),
+        (&["test:clear_water"][..], 200.0),
+        // The Nether fog has no water medium, so the water layer below it still shows.
+        (
+            &["test:clear_water", "test:missing", "minecraft:fog_hell"][..],
+            200.0,
+        ),
+    ] {
+        let context = EnvironmentContext {
+            camera_biome_identifier: Some("minecraft:plains".into()),
+            render_distance_blocks: Some(256.0),
+            server_fog: stack.iter().map(|id| std::sync::Arc::from(*id)).collect(),
+            ..Default::default()
+        };
+        let (frame, _) = derive_profiled_atmosphere_frame(
+            WorldClock::default(),
+            WeatherState::default(),
+            0.0,
+            meshing::CameraMedium::Water,
+            &context,
+            &profiles(),
+            &fogs,
+            Default::default(),
+            None,
+            0.0,
+        );
+        assert_eq!(frame.fog_end(), end, "server fog {stack:?}");
+    }
+}
+#[test]
 fn active_rain_uses_the_exact_weather_fog_endpoint_from_the_default_layer() {
     let mut clock = WorldClock::default();
     let mut weather = WeatherState::default();
@@ -671,10 +862,12 @@ fn active_rain_uses_the_exact_weather_fog_endpoint_from_the_default_layer() {
         camera_fog: None,
         profile_route: None,
         default_fog: None,
+        server_fog: Default::default(),
         precipitation_sample_count: None,
         camera_biome_identifier: Some("minecraft:plains".into()),
         camera_biome_temperature: None,
         render_distance_blocks: Some(256.0),
+        far_horizon_blocks: None,
     };
     let (frame, _) = derive_profiled_atmosphere_frame(
         clock,
@@ -823,4 +1016,30 @@ fn fog_distance(
         end_bits: end.to_bits(),
         rgb8,
     }
+}
+
+/// Server days follow the canonical clock, preserve pauses and never manufacture a day for missing time.
+#[test]
+fn native_world_days_respect_clock_boundaries_and_missing_or_overflowed_time() {
+    let mut clock = WorldClock {
+        server_time: Some(
+            f64::from(world::TICKS_PER_DAY) - f64::from(simulation_clock::TICKS_PER_SECOND),
+        ),
+        server_time_anchor_seconds: Some(0.),
+        daylight_cycle_enabled: true,
+        ..Default::default()
+    };
+    assert_eq!(clock.world_day(0.), Some(0));
+    assert_eq!(clock.world_day(1.), Some(1));
+    clock.paused = true;
+    assert_eq!(clock.world_day(1000.), Some(0));
+    clock.server_time = Some(-1.);
+    assert_eq!(clock.world_day(1000.), None);
+    clock.server_time = Some(f64::MAX);
+    assert_eq!(clock.world_day(1000.), None);
+    clock.server_time = None;
+    assert_eq!(clock.world_day(1000.), None);
+    clock.server_time = Some(f64::from(world::TICKS_PER_DAY) * 3.);
+    clock.server_time_anchor_seconds = None;
+    assert_eq!(clock.world_day(1000.), None);
 }

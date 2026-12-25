@@ -14,7 +14,7 @@ pub(super) const WORLD_MESH_SHARE: u32 = 3;
 impl WorldStream {
     /// Sizes the per-frame allocation to the display interval; zero keeps the default.
     pub fn set_display_interval(&mut self, interval: Duration) {
-        self.poll_budget = if interval.is_zero() {
+        self.budget.poll_budget = if interval.is_zero() {
             WORLD_POLL_BUDGET
         } else {
             (interval / WORLD_POLL_INTERVAL_SHARE).clamp(WORLD_POLL_BUDGET_FLOOR, WORLD_POLL_BUDGET)
@@ -30,36 +30,39 @@ impl WorldStream {
     /// Starts the frame's shared ingress, commit and scheduling allocation.
     pub fn begin_frame_work(&mut self) {
         let now = Instant::now();
-        self.maintenance_guarantee = true;
-        self.frame_deadline = Some(now + self.poll_budget);
-        self.poll_deadline =
-            Some(now + self.poll_budget - self.poll_budget / WORLD_SCHEDULING_SHARE);
+        self.budget.maintenance_guarantee = true;
+        self.budget.frame_deadline = Some(now + self.budget.poll_budget);
+        self.budget.poll_deadline =
+            Some(now + self.budget.poll_budget - self.budget.poll_budget / WORLD_SCHEDULING_SHARE);
     }
 
     /// Starts a poll under the remaining frame allocation and reports its final deadline.
     pub(super) fn begin_poll_work(&mut self, now: Instant) -> Instant {
-        let mut frame_deadline = self
-            .frame_deadline
-            .take()
-            .unwrap_or_else(|| self.poll_deadline.unwrap_or(now + self.poll_budget));
-        // A service that held the stream for a whole allocation between frames carries the
-        // backlog: the frame keeps the floor allocation and leaves chunk-data commits to it.
-        let offloaded = self.between_frames_service
-            && self.service_yield.is_none()
-            && self.service_window >= self.poll_budget;
+        let mut frame_deadline = self.budget.frame_deadline.take().unwrap_or_else(|| {
+            self.budget
+                .poll_deadline
+                .unwrap_or(now + self.budget.poll_budget)
+        });
+        // A full allocation of service polling that advanced commits carries the backlog:
+        // the frame keeps the floor allocation and leaves chunk-data commits to it.
+        // Idle ownership and worker-only service do not earn this credit.
+        let offloaded = self.budget.between_frames_service
+            && self.budget.service_yield.is_none()
+            && self.budget.service_poll_time >= self.budget.poll_budget;
         if offloaded {
             frame_deadline = frame_deadline.min(now + WORLD_POLL_BUDGET_FLOOR);
         }
         let remaining = frame_deadline.saturating_duration_since(now);
         let commit_deadline = now + remaining - remaining / WORLD_SCHEDULING_SHARE;
-        self.poll_deadline = Some(
-            self.poll_deadline
+        self.budget.poll_deadline = Some(
+            self.budget
+                .poll_deadline
                 .map_or(commit_deadline, |earlier| earlier.min(commit_deadline)),
         );
-        self.polling = true;
-        self.maintenance_guarantee = true;
-        self.poll_heavy_guarantee = true;
-        self.chunk_data_offloaded = offloaded;
+        self.budget.polling = true;
+        self.budget.maintenance_guarantee = true;
+        self.budget.poll_heavy_guarantee = true;
+        self.budget.chunk_data_offloaded = offloaded;
         frame_deadline
     }
 
@@ -68,13 +71,15 @@ impl WorldStream {
     pub(super) fn poll_budget_exhausted(&self) -> bool {
         self.service_yield_requested()
             || self
+                .budget
                 .poll_deadline
                 .is_some_and(|deadline| Instant::now() >= deadline)
     }
 
     /// Whether the frame is reclaiming the stream from its between-frames service.
     pub(super) fn service_yield_requested(&self) -> bool {
-        self.service_yield
+        self.budget
+            .service_yield
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Acquire))
     }
@@ -82,15 +87,23 @@ impl WorldStream {
     /// Guarantees maintenance progress past a deadline, but never after a reclaim request.
     pub(super) fn maintenance_should_yield(&self, completed: usize) -> bool {
         self.service_yield_requested()
-            || ((completed != 0 || !self.maintenance_guarantee) && self.poll_budget_exhausted())
-            || (self.between_frames_service
-                && self.poll_deadline.is_none()
-                && self.service_yield.is_none())
+            || ((completed != 0 || !self.budget.maintenance_guarantee)
+                && self.poll_budget_exhausted())
+            || (self.budget.between_frames_service
+                && self.budget.poll_deadline.is_none()
+                && self.budget.service_yield.is_none())
     }
 
     /// Keeps the largest indivisible item for reclaim attribution without formatting logs.
     pub(super) fn record_service_item(&mut self, started: Instant) {
-        self.service_item_max = self.service_item_max.max(started.elapsed());
+        self.budget.service_item_max = self.budget.service_item_max.max(started.elapsed());
+    }
+
+    /// Attributes and counts one resumable maintenance item, spending the poll's guarantee.
+    pub(super) fn finish_maintenance_item(&mut self, started: Instant) {
+        self.record_service_item(started);
+        self.budget.maintenance_guarantee = false;
+        self.budget.maintenance_items += 1;
     }
 
     /// Attributes a service operation, including any nested commits, to this poll's maximum.
@@ -106,6 +119,10 @@ impl WorldStream {
         let _ = kind;
         let result = work(self);
         self.record_service_item(started);
+        #[cfg(test)]
+        if let Some(observer) = self.budget.after_service_item {
+            observer(self, kind);
+        }
         result
     }
 
@@ -115,22 +132,23 @@ impl WorldStream {
     /// every commit still to come.
     pub(super) fn apply_ready(&mut self) {
         self.apply_due_chunk_retention();
-        if self.retention_due || self.service_yield_requested() {
+        if self.retention.retention_due || self.service_yield_requested() {
             return;
         }
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("stream.commit_ready").entered();
         let deadline = self
+            .budget
             .poll_deadline
-            .unwrap_or_else(|| Instant::now() + self.poll_budget);
-        let mut heavy_guaranteed =
-            self.poll_deadline.is_none() || (self.polling && self.poll_heavy_guarantee);
+            .unwrap_or_else(|| Instant::now() + self.budget.poll_budget);
+        let mut heavy_guaranteed = self.budget.poll_deadline.is_none()
+            || (self.budget.polling && self.budget.poll_heavy_guarantee);
         loop {
             if self.service_yield_requested() {
                 break;
             }
             self.apply_due_chunk_retention();
-            if self.retention_due {
+            if self.retention.retention_due {
                 break;
             }
             // Without local physics the server position scopes retention; a committed
@@ -140,8 +158,8 @@ impl WorldStream {
             let budget = CommitBudget {
                 heavy: heavy_guaranteed
                     || (Instant::now() < deadline && !self.service_yield_requested()),
-                chunk_data: !self.chunk_data_offloaded,
-                couple_position: self.local_player_chunk.is_none(),
+                chunk_data: !self.budget.chunk_data_offloaded,
+                couple_position: self.retention.local_player_chunk.is_none(),
             };
             let Some(step) = self.order.next_commit_within(budget) else {
                 break;
@@ -153,10 +171,10 @@ impl WorldStream {
                 tracing::info_span!("stream.service_item_max", kind, columns, sections, updates)
                     .entered()
             };
-            self.commit_steps = self.commit_steps.wrapping_add(1);
+            self.budget.commit_steps = self.budget.commit_steps.wrapping_add(1);
             if self.order.last_step_was_heavy() {
                 heavy_guaranteed = false;
-                self.poll_heavy_guarantee = false;
+                self.budget.poll_heavy_guarantee = false;
             }
             match step {
                 CommitStep::BatchStarted => {}
@@ -218,7 +236,7 @@ impl WorldStream {
             }
             self.record_service_item(started);
         }
-        if !self.polling && !self.service_yield_requested() {
+        if !self.budget.polling && !self.service_yield_requested() {
             self.dispatch_urgent_work();
         }
     }
@@ -314,7 +332,7 @@ mod tests {
             let before = Instant::now();
             stream.begin_frame_work();
             let after = Instant::now();
-            let deadline = stream.frame_deadline.expect("frame work started");
+            let deadline = stream.budget.frame_deadline.expect("frame work started");
             assert!(deadline >= before + expected && deadline <= after + expected);
         }
     }

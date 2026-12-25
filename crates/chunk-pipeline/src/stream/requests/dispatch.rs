@@ -1,11 +1,10 @@
 use super::*;
-
-// The intent budget also bounds flattening work before transport encoding.
-const _: () =
-    assert!(OUTBOUND_REQUEST_CAPACITY * MAX_SUB_CHUNK_COLUMN_HEIGHT <= MAX_SUB_CHUNK_REQUESTS);
+use client_world::sub_chunk_requests::{SubChunkRequestPacker, has_room};
 
 impl WorldStream {
     /// Prepares the oldest admitted column intents without crossing a reservation.
+    /// Uses the preferred center when it fits, otherwise a live column's packet origin.
+    /// An intent the packet has no room for stays queued for the next one.
     pub fn prepare_sub_chunk_request(
         &mut self,
         center: [i32; 3],
@@ -16,11 +15,16 @@ impl WorldStream {
         }
         self.pump_deferred_recovery_requests();
         let mut intents = Vec::new();
+        let mut positions = 0;
         for _ in 0..intent_budget.min(OUTBOUND_REQUEST_CAPACITY) {
-            let Some(request) = self.requests.queue.pop_next(
-                self.requests.last_player_chunk,
-                &self.publisher.required_columns,
-            ) else {
+            let Some(count) = self.requests.queue.next_position_count() else {
+                break;
+            };
+            if !has_room(positions, count) {
+                break;
+            }
+            positions += count;
+            let Some(request) = self.requests.queue.pop_next() else {
                 break;
             };
             intents.push(request);
@@ -35,19 +39,19 @@ impl WorldStream {
         intents: Vec<PendingSubChunkRequest>,
     ) -> Option<SubChunkRequestBatch> {
         let dimension = self.current_dimension();
+        let mut packer = SubChunkRequestPacker::new(center);
         let mut members = Vec::new();
         let mut included = HashSet::new();
         let mut retained = Vec::new();
-        for intent in intents {
+        let mut intents = intents.into_iter();
+        while let Some(intent) = intents.next() {
             let before = members.len();
             for key in intent.keys() {
                 if !self.requests.matches_demand(key, intent.demand) {
                     continue;
                 }
                 let position = [key.x, key.y, key.z];
-                if key.dimension != dimension
-                    || sub_chunk_request_offset(center, position).is_none()
-                {
+                if key.dimension != dimension {
                     self.retire_unsent_request(key, intent.demand);
                 } else if !self.requests.admitted_replies.contains_key(&key) && included.insert(key)
                 {
@@ -58,8 +62,21 @@ impl WorldStream {
                 }
             }
             if members.len() == before {
-                let _ = self.requests.queue.confirm_popped(&intent);
+                self.requests.queue.confirm_popped(&intent);
             } else {
+                let admitted = packer.admit(
+                    [intent.chunk.x, intent.chunk.z],
+                    members[before..].iter().map(|member| member.position[1]),
+                );
+                if admitted == 0 {
+                    members.truncate(before);
+                    for deferred in std::iter::once(intent).chain(intents).rev() {
+                        self.requests.queue.retry_front(deferred);
+                    }
+                    break;
+                }
+                // One height mask spans no more than a packet reaches, so intents never split.
+                debug_assert_eq!(admitted, members.len() - before);
                 retained.push(intent);
             }
         }
@@ -73,6 +90,7 @@ impl WorldStream {
             members: members.into(),
         };
         Some(SubChunkRequestBatch {
+            center: packer.center(),
             receipt,
             intents: retained,
         })
@@ -86,24 +104,19 @@ impl WorldStream {
         if batch.receipt.owner != self.terrain_generation() {
             return Ok(());
         }
-        let live = |intent: &PendingSubChunkRequest| {
-            intent
-                .keys()
-                .any(|key| self.requests.matches_demand(key, intent.demand))
-        };
-        if self.requests.queue.len() + batch.intents.iter().filter(|intent| live(intent)).count()
-            > OUTBOUND_REQUEST_CAPACITY
-        {
+        let live = batch
+            .intents
+            .iter()
+            .filter(|intent| self.requests.is_live(intent))
+            .count();
+        if self.requests.queue.len() + live > OUTBOUND_REQUEST_CAPACITY {
             return Err(batch);
         }
         for intent in batch.intents.into_iter().rev() {
-            if intent
-                .keys()
-                .any(|key| self.requests.matches_demand(key, intent.demand))
-            {
+            if self.requests.is_live(&intent) {
                 self.requests.queue.retry_front(intent);
             } else {
-                let _ = self.requests.queue.confirm_popped(&intent);
+                self.requests.queue.confirm_popped(&intent);
             }
         }
         Ok(())
@@ -118,16 +131,7 @@ impl WorldStream {
             return;
         }
         for intent in &batch.intents {
-            if let Some(retry) = self.requests.queue.confirm_popped(intent) {
-                self.publisher.local_reset.record_dispatch(Some(
-                    super::super::request_queue::request_class(
-                        retry,
-                        intent.chunk,
-                        self.requests.last_player_chunk,
-                        &self.publisher.required_columns,
-                    ),
-                ));
-            }
+            self.requests.queue.confirm_popped(intent);
         }
         for member in receipt.members.iter() {
             let key = SubChunkKey::new(
@@ -235,7 +239,7 @@ impl WorldStream {
         debug_assert!(self.requests.deadlines.len() <= self.outstanding_sub_chunk_count());
     }
 
-    /// Retires an unencodable demand without publishing air or completing terrain.
+    /// Retires a different dimension's demand without publishing or completing terrain.
     fn retire_unsent_request(&mut self, key: SubChunkKey, demand: u64) {
         if !self.requests.matches_demand(key, demand) {
             return;
@@ -261,15 +265,5 @@ impl WorldStream {
                 self.requests.recoveries.remove(&key.chunk());
             }
         }
-    }
-}
-
-impl SubChunkRequests {
-    /// Tests the demand generation as well as its coordinates after retirement or reuse.
-    fn matches_demand(&self, key: SubChunkKey, demand: u64) -> bool {
-        self.requested
-            .get(&key.chunk())
-            .and_then(|column| column.get(&key.y))
-            .is_some_and(|pending| pending.demand == demand)
     }
 }

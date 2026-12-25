@@ -1,6 +1,6 @@
+use pack_compile_input::image::replicated_tile;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use assets::{AssetError, TextureMip, TextureRef, texture::flipbook::FlipbookSource};
@@ -87,26 +87,6 @@ pub(crate) struct AnimationDescriptor {
     pub frame_count: u32,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct AnimationInventory {
-    pub catalog_static_sources: u32,
-    pub static_sources: u32,
-    pub missing_static_sources: u32,
-    pub non_tile_static_sources: u32,
-    pub reachable_animations: u32,
-    pub animation_sources: u32,
-    pub physical_animation_frames: u32,
-    pub timeline_frames: u32,
-    pub unique_static_layers: u32,
-    pub unique_animation_layers: u32,
-    pub diagnostic_layers: u32,
-    pub deduplicated_layers: u32,
-    pub pages: u32,
-    pub page_layers: Box<[u32]>,
-    pub max_layers_per_page: u32,
-    pub max_pages: u32,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct AnimationPlan {
     pub animations: Box<[AnimationDescriptor]>,
@@ -114,7 +94,6 @@ pub(crate) struct AnimationPlan {
     pub layers: Box<[AnimationLayer]>,
     pub static_refs: BTreeMap<Box<str>, TextureRef>,
     pub strip_first_refs: BTreeMap<Box<str>, TextureRef>,
-    pub inventory: AnimationInventory,
     limits: AnimationLimits,
 }
 
@@ -181,6 +160,8 @@ fn mip_digest(mips: &[TextureMip]) -> [u8; 32] {
     hash.finalize().into()
 }
 
+/// Compiles every flipbook of `pack` with no overlay masks.
+#[cfg(test)]
 pub(crate) fn compile_animation_plan(
     pack: &PackSources,
     decoded_images: &[DecodedImage],
@@ -243,10 +224,7 @@ pub(crate) fn compile_animation_plan_selected(
     let diagnostic_ref = layers.add(diagnostic)?;
     debug_assert_eq!((diagnostic_ref.page(), diagnostic_ref.layer()), (0, 0));
 
-    let mut static_refs = BTreeSet::new();
-    let mut static_refs_by_source = BTreeMap::new();
-    let mut static_sources = 0_usize;
-    let mut non_tile_static_sources = 0_usize;
+    let mut static_refs = BTreeMap::new();
     for source_path in &catalog_static_sources {
         let Some(image) = decoded.get(source_path) else {
             continue;
@@ -255,40 +233,24 @@ pub(crate) fn compile_animation_plan_selected(
             || image.width < assets::TILE_SIZE
             || !image.width.is_power_of_two()
         {
-            non_tile_static_sources += 1;
             continue;
         }
-        static_sources += 1;
         let base = normalize_texture_tile(image.rgba8.clone(), image.width, source_path)?;
         let overlay_mask = overlay_mask_sources.contains(source_path);
         let texture = layers.add(source_mips(base, overlay_mask)?)?;
-        static_refs.insert(texture);
-        static_refs_by_source.insert(source_path.clone(), texture);
+        static_refs.insert(source_path.clone(), texture);
     }
 
     let mut physical_by_strip = BTreeMap::<(Box<str>, u32), Box<[TextureRef]>>::new();
-    let mut physical_animation_frames = 0_u32;
-    let mut animation_refs = BTreeSet::new();
     for (source_path, replicate) in &animation_strips {
         let image = decoded
             .get(source_path)
             .expect("animation source presence checked above");
         let frames = slice_frames(image, *replicate)?;
         let overlay_mask = overlay_mask_sources.contains(source_path);
-        physical_animation_frames = physical_animation_frames
-            .checked_add(
-                u32::try_from(frames.len()).map_err(|_| AssetError::BlobSizeOverflow {
-                    section: "physical animation frame count",
-                })?,
-            )
-            .ok_or(AssetError::BlobSizeOverflow {
-                section: "physical animation frame count",
-            })?;
         let mut refs = Vec::with_capacity(frames.len());
         for frame in frames {
-            let texture = layers.add(source_mips(frame, overlay_mask)?)?;
-            animation_refs.insert(texture);
-            refs.push(texture);
+            refs.push(layers.add(source_mips(frame, overlay_mask)?)?);
         }
         physical_by_strip.insert((source_path.clone(), *replicate), refs.into_boxed_slice());
     }
@@ -326,67 +288,6 @@ pub(crate) fn compile_animation_plan_selected(
         animations.push(descriptor(flipbook, frame_start, frame_count));
     }
 
-    let deduplicated_layers = layers.layers.len();
-    let page_count = deduplicated_layers.div_ceil(limits.max_layers_per_page as usize);
-    let page_layers = (0..page_count)
-        .map(|page| {
-            let consumed = page * limits.max_layers_per_page as usize;
-            u32::try_from((deduplicated_layers - consumed).min(limits.max_layers_per_page as usize))
-                .expect("page layer limit fits u32")
-        })
-        .collect::<Vec<_>>();
-    let missing_static_sources = catalog_static_sources
-        .len()
-        .checked_sub(static_sources + non_tile_static_sources)
-        .ok_or(AssetError::BlobSizeOverflow {
-            section: "missing static source count",
-        })?;
-    let inventory = AnimationInventory {
-        catalog_static_sources: u32::try_from(catalog_static_sources.len()).map_err(|_| {
-            AssetError::BlobSizeOverflow {
-                section: "catalog static source count",
-            }
-        })?,
-        static_sources: u32::try_from(static_sources).map_err(|_| {
-            AssetError::BlobSizeOverflow {
-                section: "static animation inventory source count",
-            }
-        })?,
-        missing_static_sources: u32::try_from(missing_static_sources).map_err(|_| {
-            AssetError::BlobSizeOverflow {
-                section: "missing static source count",
-            }
-        })?,
-        non_tile_static_sources: u32::try_from(non_tile_static_sources).map_err(|_| {
-            AssetError::BlobSizeOverflow {
-                section: "non-tile static source count",
-            }
-        })?,
-        reachable_animations: u32::try_from(selected_flipbooks.len()).map_err(|_| {
-            AssetError::BlobSizeOverflow {
-                section: "reachable animation count",
-            }
-        })?,
-        animation_sources: u32::try_from(animation_sources.len()).map_err(|_| {
-            AssetError::BlobSizeOverflow {
-                section: "animation source count",
-            }
-        })?,
-        physical_animation_frames,
-        timeline_frames: u32::try_from(timeline_frames.len()).map_err(|_| {
-            AssetError::BlobSizeOverflow {
-                section: "animation timeline frame count",
-            }
-        })?,
-        unique_static_layers: u32::try_from(static_refs.len()).expect("bounded texture refs"),
-        unique_animation_layers: u32::try_from(animation_refs.len()).expect("bounded texture refs"),
-        diagnostic_layers: 1,
-        deduplicated_layers: u32::try_from(deduplicated_layers).expect("bounded texture refs"),
-        pages: u32::try_from(page_count).expect("bounded texture pages"),
-        page_layers: page_layers.into_boxed_slice(),
-        max_layers_per_page: limits.max_layers_per_page,
-        max_pages: limits.max_pages,
-    };
     // A strip compiled at several replicates keeps its lowest replicate's first frame.
     let mut strip_first_refs = BTreeMap::new();
     for ((path, _), frames) in &physical_by_strip {
@@ -399,9 +300,8 @@ pub(crate) fn compile_animation_plan_selected(
         animations: animations.into_boxed_slice(),
         frames: timeline_frames.into_boxed_slice(),
         layers: layers.layers.into_boxed_slice(),
-        static_refs: static_refs_by_source,
+        static_refs,
         strip_first_refs,
-        inventory,
         limits,
     })
 }
@@ -498,31 +398,6 @@ fn slice_frames(image: &DecodedImage, replicate: u32) -> Result<Vec<Box<[u8]>>, 
     Ok(frames)
 }
 
-/// The upper-left `size / replicate` square of a `size`-pixel frame, enlarged by whole pixels to
-/// at least one tile when that square is smaller. Unreplicated frames and frames outside the tile
-/// size contract pass through unchanged for `normalize_texture_tile` to check.
-fn replicated_tile(frame: Vec<u8>, size: u32, replicate: u32) -> (Box<[u8]>, u32) {
-    if replicate <= 1 || size < assets::TILE_SIZE || !size.is_power_of_two() {
-        return (frame.into_boxed_slice(), size);
-    }
-    let crop = (size / replicate).max(1);
-    let tile_size = if crop.is_power_of_two() && crop >= assets::TILE_SIZE {
-        crop
-    } else {
-        assets::TILE_SIZE
-    };
-    let mut tile = Vec::with_capacity((tile_size * tile_size * 4) as usize);
-    for y in 0..tile_size {
-        let source_y = y * crop / tile_size;
-        for x in 0..tile_size {
-            let source_x = x * crop / tile_size;
-            let start = ((source_y * size + source_x) * 4) as usize;
-            tile.extend_from_slice(&frame[start..start + 4]);
-        }
-    }
-    (tile.into_boxed_slice(), tile_size)
-}
-
 #[cfg(test)]
 mod tests {
     use std::{fs, path::Path};
@@ -530,7 +405,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        AnimationLimits, DecodedImage, compile_animation_plan, texture_ref_from_linear_index,
+        AnimationLimits, DecodedImage, MAX_LAYERS_PER_PAGE, compile_animation_plan,
+        texture_ref_from_linear_index,
     };
     use assets::TextureRef;
     use assets::{AssetError, MIP_COUNT, TILE_SIZE};
@@ -562,14 +438,6 @@ mod tests {
         (directory, pack)
     }
 
-    fn solid_frame(colour: [u8; 4]) -> Vec<u8> {
-        colour
-            .into_iter()
-            .cycle()
-            .take((TILE_SIZE * TILE_SIZE * 4) as usize)
-            .collect()
-    }
-
     fn strip(path: &str, horizontal: bool, colours: &[[u8; 4]]) -> DecodedImage {
         let (width, height) = if horizontal {
             (TILE_SIZE * colours.len() as u32, TILE_SIZE)
@@ -595,15 +463,6 @@ mod tests {
             width,
             height,
             rgba8: rgba8.into_boxed_slice(),
-        }
-    }
-
-    fn static_image(path: &str, colour: [u8; 4]) -> DecodedImage {
-        DecodedImage {
-            source_path: path.into(),
-            width: TILE_SIZE,
-            height: TILE_SIZE,
-            rgba8: solid_frame(colour).into_boxed_slice(),
         }
     }
 
@@ -793,12 +652,7 @@ mod tests {
 
         assert_eq!(plan.frames.len(), 2);
         assert_eq!(plan.frames[0], plan.frames[1]);
-        assert_eq!(plan.inventory.physical_animation_frames, 2);
-        assert_eq!(plan.inventory.unique_animation_layers, 1);
-        assert_eq!(
-            plan.inventory.deduplicated_layers, 2,
-            "diagnostic + one frame"
-        );
+        assert_eq!(plan.layers.len(), 2, "diagnostic + one frame");
     }
 
     #[test]
@@ -829,63 +683,43 @@ mod tests {
         ));
     }
 
+    /// A flipbook whose strip was not decoded fails the plan instead of dropping the animation.
     #[test]
-    fn flipbook_inventory_counts_static_reachable_physical_and_deduplicated_layers() {
+    fn flipbook_rejects_a_missing_strip() {
         let (_directory, pack) = synthetic_pack(
-            r#"
-                "still":{"textures":"textures/blocks/still"},
-                "animated":{"textures":"textures/blocks/animated"}
-            "#,
-            r#"[
-                {"flipbook_texture":"textures/blocks/animated","atlas_tile":"animated"},
-                {
-                    "flipbook_texture":"textures/blocks/animated",
-                    "atlas_tile":"animated",
-                    "atlas_index":1,
-                    "frames":[1]
-                }
-            ]"#,
+            r#""animated":{"textures":"textures/blocks/missing_strip"}"#,
+            r#"[{"flipbook_texture":"textures/blocks/missing_strip","atlas_tile":"animated"}]"#,
         );
-        let images = [
-            static_image("textures/blocks/still", [3, 4, 5, 255]),
-            strip(
-                "textures/blocks/animated",
-                false,
-                &[[10, 20, 30, 255], [40, 50, 60, 255]],
-            ),
-        ];
 
-        let plan = compile_animation_plan(&pack, &images, limits(3, 2)).expect("compile plan");
-
-        assert_eq!(plan.inventory.static_sources, 1);
-        assert_eq!(plan.inventory.reachable_animations, 2);
-        assert_eq!(plan.inventory.animation_sources, 1);
-        assert_eq!(plan.inventory.physical_animation_frames, 2);
-        assert_eq!(plan.inventory.timeline_frames, 3);
-        assert_eq!(plan.inventory.unique_static_layers, 1);
-        assert_eq!(plan.inventory.unique_animation_layers, 2);
-        assert_eq!(plan.inventory.deduplicated_layers, 4);
-        assert_eq!(plan.inventory.pages, 2);
-        assert_eq!(plan.inventory.page_layers.as_ref(), [3, 1]);
+        let error = compile_animation_plan(&pack, &[], limits(16, 2))
+            .expect_err("a missing physical animation strip must fail closed");
+        assert!(matches!(
+            error,
+            AssetError::MissingAnimationTexture { ref source_path }
+                if source_path.as_ref() == "textures/blocks/missing_strip"
+        ));
     }
 
     #[test]
-    fn texture_page_ref_encodes_page_and_layer_and_rolls_at_2048() {
-        let limits = limits(2_048, 2);
-        let last_first_page = texture_ref_from_linear_index(2_047, limits).expect("page zero");
-        let first_second_page = texture_ref_from_linear_index(2_048, limits).expect("page one");
+    fn texture_page_ref_encodes_page_and_layer_and_rolls_at_the_page_budget() {
+        let page = MAX_LAYERS_PER_PAGE;
+        let limits = limits(page, 2);
+        let last_first_page =
+            texture_ref_from_linear_index(page as usize - 1, limits).expect("page zero");
+        let first_second_page =
+            texture_ref_from_linear_index(page as usize, limits).expect("page one");
 
         assert_eq!(
             (last_first_page.page(), last_first_page.layer()),
-            (0, 2_047)
+            (0, page - 1)
         );
-        assert_eq!(last_first_page.raw(), 2_047);
+        assert_eq!(last_first_page.raw(), page - 1);
         assert_eq!(
             (first_second_page.page(), first_second_page.layer()),
             (1, 0)
         );
         assert_eq!(first_second_page.raw(), 1_u32 << assets::TEXTURE_PAGE_SHIFT);
-        assert!(texture_ref_from_linear_index(4_096, limits).is_err());
+        assert!(texture_ref_from_linear_index(2 * page as usize, limits).is_err());
     }
 
     #[test]

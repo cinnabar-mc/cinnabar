@@ -1,6 +1,6 @@
 //! Finite vanilla cloud sampling window, rather than nine full texture periods.
 //!
-//! 1.26.50.26 rebuilds clouds after fifteen blocks of
+//! 1.26.60.26 rebuilds clouds after fifteen blocks of
 //! sampling-space movement. Its task centres a 64*grid window on
 //! floor(samplePosition)>>4, and the tessellator emits unit caps
 //! and occupied→empty side edges. Alpha bytes greater than one are occupied.
@@ -18,8 +18,7 @@ pub const MAX_VIEWPORT_CLOUD_BYTES: usize =
     MAX_VIEWPORT_CLOUD_QUADS * size_of::<ViewportCloudQuad>();
 
 /// Six vertices reconstruct a single native texel face. Signed sampling cells
-/// preserve negative coordinates and the256th boundary without truncating an
-/// axis to the old periodic record's eight bits.
+/// preserve negative coordinates and the 256th boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct ViewportCloudQuad {

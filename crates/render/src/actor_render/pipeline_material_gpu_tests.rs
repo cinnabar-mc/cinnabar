@@ -1,7 +1,8 @@
 use bevy::render::render_resource::Specializer;
 
+use crate::actor::test_material::TestMaterial;
 use crate::{actor_raster, gpu_snapshot};
-use assets::{EntityRenderMaterial, EntityRenderMaterialState};
+use assets::EntityRenderMaterial;
 use bevy::{prelude::Msaa, shader::ShaderDefVal};
 
 use super::super::{
@@ -22,13 +23,11 @@ fn authored_actor_opacity_multiplier_preserves_background() {
     else {
         return;
     };
-    let material = render_model::ActorMaterial {
-        state: Some(EntityRenderMaterialState {
-            blend: true,
-            ..Default::default()
-        }),
+    let material = TestMaterial {
+        blend: true,
         ..Default::default()
-    };
+    }
+    .material(EntityRenderMaterial::Default);
     let plane = actor_raster::cube([16, 0, 16], true, false);
     let draw = |alpha: u8| {
         actor_raster::raster_material_with_overlay(
@@ -80,12 +79,12 @@ fn actor_ignoring_lightmap_keeps_directional_shading_and_authored_multiplier() {
         return;
     };
     let material = render_model::ActorMaterial {
-        state: Some(EntityRenderMaterialState {
+        light_color_multiplier: 0.5,
+        ..TestMaterial {
             disable_overlay: true,
             ..Default::default()
-        }),
-        light_color_multiplier: 0.5,
-        ..Default::default()
+        }
+        .material(EntityRenderMaterial::Default)
     };
     for normal in [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]] {
         let mut plane = actor_raster::cube([16, 0, 16], true, false);
@@ -126,15 +125,15 @@ fn additive_actor_without_overlay_keeps_authored_rgb_and_light_multiplier() {
     let source = [32, 100, 200, 255];
     for disable_overlay in [false, true] {
         let material = render_model::ActorMaterial {
-            state: Some(EntityRenderMaterialState {
+            light_color_multiplier: 0.5,
+            ..TestMaterial {
                 cull: false,
                 blend: true,
                 additive: true,
                 disable_overlay,
                 ..Default::default()
-            }),
-            light_color_multiplier: 0.5,
-            ..Default::default()
+            }
+            .material(EntityRenderMaterial::Default)
         };
         for light in [
             0,
@@ -203,14 +202,14 @@ fn emissive_alpha_test_keeps_colored_zero_alpha_and_weights_only_lighting() {
     };
     let plane = actor_raster::cube([16, 0, 16], true, false);
     let material = render_model::ActorMaterial {
-        state: Some(EntityRenderMaterialState {
+        light_color_multiplier: 0.25,
+        ..TestMaterial {
             alpha_test: true,
             cull: false,
             emissive: true,
             ..Default::default()
-        }),
-        light_color_multiplier: 0.25,
-        ..Default::default()
+        }
+        .material(EntityRenderMaterial::Default)
     };
     for alpha in [0, 255] {
         let frame = actor_raster::raster_material_lighting(
@@ -245,13 +244,11 @@ fn emissive_alpha_test_keeps_colored_zero_alpha_and_weights_only_lighting() {
     let ordinary = actor_raster::raster_material_target(
         &gpu,
         &plane,
-        render_model::ActorMaterial {
-            state: Some(EntityRenderMaterialState {
-                alpha_test: true,
-                ..Default::default()
-            }),
+        TestMaterial {
+            alpha_test: true,
             ..Default::default()
-        },
+        }
+        .material(EntityRenderMaterial::Default),
         false,
         [[200, 120, 40, 0]; 2],
         true,
@@ -267,25 +264,23 @@ fn additive_actor_material_adds_rgb_even_when_texture_alpha_is_zero() {
     ) else {
         return;
     };
-    let material = render_model::ActorMaterial {
-        state: Some(EntityRenderMaterialState {
-            alpha_test: true,
-            cull: false,
-            blend: true,
-            additive: true,
-            emissive: true,
-            ..Default::default()
-        }),
+    let material = TestMaterial {
+        alpha_test: true,
+        cull: false,
+        blend: true,
+        additive: true,
+        emissive: true,
         ..Default::default()
-    };
+    }
+    .material(EntityRenderMaterial::Default);
     let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
     ActorPipelineSpecializer
         .specialize(
             ActorPipelineKey {
                 msaa: Msaa::Off,
                 hdr: false,
-                enhanced: false,
                 material: material.gpu_word(),
+                raster: material.raster(),
             },
             &mut descriptor,
         )
@@ -347,26 +342,24 @@ fn alpha_weighted_additive_actor_preserves_destination_and_fades_source() {
     ) else {
         return;
     };
-    let material = render_model::ActorMaterial {
-        state: Some(EntityRenderMaterialState {
-            cull: false,
-            blend: true,
-            depth_write: false,
-            additive: true,
-            additive_alpha: true,
-            emissive: true,
-            ..Default::default()
-        }),
+    let material = TestMaterial {
+        cull: false,
+        blend: true,
+        depth_write: false,
+        additive: true,
+        additive_alpha: true,
+        emissive: true,
         ..Default::default()
-    };
+    }
+    .material(EntityRenderMaterial::Default);
     let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
     ActorPipelineSpecializer
         .specialize(
             ActorPipelineKey {
                 msaa: Msaa::Off,
                 hdr: false,
-                enhanced: false,
                 material: material.gpu_word(),
+                raster: material.raster(),
             },
             &mut descriptor,
         )
@@ -430,23 +423,21 @@ fn actor_material_black_plate_blends_encoded_destination_channels() {
     ) else {
         return;
     };
-    let material = render_model::ActorMaterial {
-        state: Some(EntityRenderMaterialState {
-            alpha_test: true,
-            cull: false,
-            blend: true,
-            ..Default::default()
-        }),
+    let material = TestMaterial {
+        alpha_test: true,
+        cull: false,
+        blend: true,
         ..Default::default()
-    };
+    }
+    .material(EntityRenderMaterial::Default);
     let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
     ActorPipelineSpecializer
         .specialize(
             ActorPipelineKey {
                 msaa: Msaa::Off,
                 hdr: false,
-                enhanced: false,
                 material: material.gpu_word(),
+                raster: material.raster(),
             },
             &mut descriptor,
         )
@@ -497,22 +488,20 @@ fn actor_material_black_plate_blends_encoded_destination_channels() {
 #[test]
 fn always_passing_depth_materials_ignore_occluders_and_draw_after_opaque_geometry() {
     for depth_always in [false, true] {
-        let material = render_model::ActorMaterial {
-            state: Some(EntityRenderMaterialState {
-                alpha_test: true,
-                depth_always,
-                ..Default::default()
-            }),
+        let material = TestMaterial {
+            alpha_test: true,
+            depth_always,
             ..Default::default()
-        };
+        }
+        .material(EntityRenderMaterial::Default);
         let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
         ActorPipelineSpecializer
             .specialize(
                 ActorPipelineKey {
                     msaa: Msaa::Off,
                     hdr: false,
-                    enhanced: false,
                     material: material.gpu_word(),
+                    raster: material.raster(),
                 },
                 &mut descriptor,
             )
@@ -531,7 +520,7 @@ fn always_passing_depth_materials_ignore_occluders_and_draw_after_opaque_geometr
             depth_always
         );
         assert_eq!(
-            super::super::phase::sorted(material.gpu_word()),
+            super::super::phase::sorted(material.gpu_word(), &material.raster()),
             depth_always
         );
     }
@@ -539,19 +528,18 @@ fn always_passing_depth_materials_ignore_occluders_and_draw_after_opaque_geometr
 
 #[test]
 fn explicit_always_depth_overrides_the_dissolve_color_default() {
+    let always = TestMaterial {
+        depth_always: true,
+        ..Default::default()
+    };
     let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
     ActorPipelineSpecializer
         .specialize(
             ActorPipelineKey {
                 msaa: Msaa::Off,
                 hdr: false,
-                enhanced: false,
-                material: EntityRenderMaterial::DissolveColor.word(Some(
-                    EntityRenderMaterialState {
-                        depth_always: true,
-                        ..Default::default()
-                    },
-                )),
+                material: always.word(EntityRenderMaterial::DissolveColor),
+                raster: always.raster(),
             },
             &mut descriptor,
         )
@@ -571,14 +559,14 @@ fn ordinary_dissolve_color_finishes_before_depth_writing_transparency() {
             ActorPipelineKey {
                 msaa: Msaa::Off,
                 hdr: false,
-                enhanced: false,
                 material,
+                raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
             },
             &mut descriptor,
         )
         .unwrap();
     assert!(
-        !super::super::phase::sorted(material),
+        !super::super::phase::sorted(material, &assets::entity::material::UNAUTHORED_RENDER_STATE),
         "an ordinary mask and color finish together before transparent terrain"
     );
     assert!(
@@ -604,12 +592,12 @@ fn legacy_leather_preserves_alpha_and_uses_mask_alpha_only_for_dye() {
                     profile,
                     ..Default::default()
                 },
-                state: Some(EntityRenderMaterialState {
+                ..TestMaterial {
                     alpha_test: true,
                     cull: false,
                     ..Default::default()
-                }),
-                ..Default::default()
+                }
+                .material(EntityRenderMaterial::Default)
             };
             let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
             ActorPipelineSpecializer
@@ -617,8 +605,8 @@ fn legacy_leather_preserves_alpha_and_uses_mask_alpha_only_for_dye() {
                     ActorPipelineKey {
                         msaa: Msaa::Sample4,
                         hdr: false,
-                        enhanced: false,
                         material: material.gpu_word(),
+                        raster: material.raster(),
                     },
                     &mut descriptor,
                 )
@@ -638,4 +626,177 @@ fn legacy_leather_preserves_alpha_and_uses_mask_alpha_only_for_dye() {
             assert_eq!(descriptor.multisample.alpha_to_coverage_enabled, !mask);
         }
     }
+}
+
+#[test]
+fn invisible_emissive_material_keeps_eye_texels_and_rejects_alpha_endpoints() {
+    let Some(gpu) = gpu_snapshot::Gpu::for_fixture(
+        "invisible_emissive_material_keeps_eye_texels_and_rejects_alpha_endpoints",
+    ) else {
+        return;
+    };
+    let plane = actor_raster::cube([16, 0, 16], true, false);
+    let mut material = TestMaterial {
+        alpha_test: true,
+        cull: false,
+        emissive: true,
+        only_emissive: true,
+        ..Default::default()
+    }
+    .material(EntityRenderMaterial::Default);
+    let clear = actor_raster::raster_material_target(
+        &gpu,
+        &plane,
+        material,
+        false,
+        [[0; 4]; 2],
+        true,
+        false,
+    );
+    for alpha in [0, 255] {
+        let frame = actor_raster::raster_material_target(
+            &gpu,
+            &plane,
+            material,
+            false,
+            [[200, 120, 40, alpha]; 2],
+            true,
+            false,
+        );
+        assert_eq!(center(&frame), center(&clear), "alpha {alpha}");
+    }
+    let eyes = actor_raster::raster_material_target(
+        &gpu,
+        &plane,
+        material,
+        false,
+        [[200, 120, 40, 128]; 2],
+        true,
+        false,
+    );
+    assert_ne!(center(&eyes), center(&clear));
+    material.state.as_mut().unwrap().only_emissive = false;
+    let ordinary = actor_raster::raster_material_target(
+        &gpu,
+        &plane,
+        material,
+        false,
+        [[200, 120, 40, 128]; 2],
+        true,
+        false,
+    );
+    assert_eq!(center(&eyes), center(&ordinary));
+}
+
+#[test]
+fn authored_depth_equal_and_channel_writes_reach_the_pipeline() {
+    use bevy::render::render_resource::{ColorWrites, CompareFunction};
+    for (disable_alpha_write, disable_color_write, expected) in [
+        (false, false, ColorWrites::ALL),
+        (true, false, ColorWrites::COLOR),
+        (false, true, ColorWrites::empty()),
+        (true, true, ColorWrites::empty()),
+    ] {
+        let state = TestMaterial {
+            depth_equal: true,
+            disable_alpha_write,
+            disable_color_write,
+            ..Default::default()
+        };
+        let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
+        ActorPipelineSpecializer
+            .specialize(
+                ActorPipelineKey {
+                    msaa: Msaa::Off,
+                    hdr: false,
+                    material: state.word(EntityRenderMaterial::Default),
+                    raster: state.raster(),
+                },
+                &mut descriptor,
+            )
+            .unwrap();
+        assert_eq!(
+            descriptor.depth_stencil.unwrap().depth_compare,
+            Some(CompareFunction::Equal)
+        );
+        assert_eq!(
+            descriptor.fragment.unwrap().targets[0]
+                .as_ref()
+                .unwrap()
+                .write_mask,
+            expected
+        );
+    }
+}
+
+#[test]
+fn color_mask_alpha_test_keeps_low_dye_weight_and_rejects_only_zero_alpha() {
+    let Some(gpu) = gpu_snapshot::Gpu::for_fixture(
+        "color_mask_alpha_test_keeps_low_dye_weight_and_rejects_only_zero_alpha",
+    ) else {
+        return;
+    };
+    let plane = actor_raster::cube([16, 0, 16], true, false);
+    let material = |color_mask: bool| {
+        TestMaterial {
+            alpha_test: true,
+            cull: false,
+            color_mask,
+            ..Default::default()
+        }
+        .material(EntityRenderMaterial::Default)
+    };
+    let draw_texel = |color_mask: bool, texel: [u8; 4]| {
+        actor_raster::raster_material_target(
+            &gpu,
+            &plane,
+            material(color_mask),
+            false,
+            [texel; 2],
+            true,
+            false,
+        )
+    };
+    let draw = |color_mask: bool, alpha: u8| draw_texel(color_mask, [200, 120, 40, alpha]);
+    let clear = draw_texel(false, [0; 4]);
+    let opaque = draw(false, 255);
+    // Tamed cat fur stores its collar dye weight as alpha 4 of 255.
+    let fur = draw(true, 4);
+    for (actual, expected) in center(&fur)[..3].iter().zip(&center(&opaque)[..3]) {
+        assert!(
+            (i32::from(*actual) - i32::from(*expected)).abs() <= 1,
+            "a low dye weight must keep the texel: got {:?}, expected {:?}",
+            &center(&fur)[..3],
+            &center(&opaque)[..3]
+        );
+    }
+    assert_eq!(center(&draw(true, 0))[..3], center(&clear)[..3]);
+    assert_eq!(
+        center(&draw(false, 4))[..3],
+        center(&clear)[..3],
+        "an ordinary alpha test still rejects low alpha"
+    );
+}
+
+#[test]
+fn color_mask_alpha_test_never_uses_alpha_to_coverage() {
+    let state = TestMaterial {
+        alpha_test: true,
+        cull: false,
+        color_mask: true,
+        ..Default::default()
+    };
+    let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
+    ActorPipelineSpecializer
+        .specialize(
+            ActorPipelineKey {
+                msaa: Msaa::Sample4,
+                hdr: false,
+                material: state.word(EntityRenderMaterial::Default),
+                raster: state.raster(),
+            },
+            &mut descriptor,
+        )
+        .unwrap();
+    assert!(!descriptor.multisample.alpha_to_coverage_enabled);
 }

@@ -41,6 +41,7 @@ fn native_assets(identifier: &str) -> Arc<RuntimeEntityAssets> {
         rig_bindings: Box::new([]),
         rig_geometries: Box::new([]),
         rig_animations: Box::new([]),
+        clip_schedules: Box::new([]),
         rig_controllers: Box::new([]),
         item_use_profiles: Box::new([]),
         seat_layouts: Box::new([]),

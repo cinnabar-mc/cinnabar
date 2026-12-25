@@ -7,383 +7,28 @@ use std::{
 };
 use web_time::Instant;
 
+pub mod budget_map;
+pub mod history;
+mod samples;
+pub mod sections;
+pub mod stage;
+mod thread_cpu;
+use samples::StageSampleAccumulator;
+use stage::RuntimeStage;
+use thread_cpu::{ThreadCpuProfiler, ThreadCpuStart};
+
 use bevy::prelude::{Res, ResMut, Resource};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(usize)]
-pub enum RuntimeStage {
-    ActorSessionSetup,
-    PackReload,
-    WorldPoll,
-    SurfacePreparation,
-    RenderSubmission,
-    ActorGeometrySetup,
-    ActorArtworkSetup,
-    ActorEquipmentSetup,
-    NetworkIngestion,
-    WorldStream,
-    /// Summed between-frames service polls, received as a sample when the stream returns.
-    WorldService,
-    /// Frame-thread wait for the world-stream service to hand the stream back.
-    WorldServiceReclaim,
-    CaveVisibility,
-    RenderQueueApplication,
-    ChunkExtraction,
-    GpuPreparation,
-    IndirectPreparation,
-    TransparentPreparation,
-    TransparentWorker,
-    OpaqueQueue,
-    OpaqueDiagnostics,
-    OpaqueBatchPlanning,
-    TransparentQueue,
-    AcceptanceTelemetry,
-    /// Main-world wall time from frame-start timing to `Last`, including stream reclaim.
-    MainFrame,
-    /// `MainFrame` split by main-schedule phase, so work outside every named stage still names
-    /// the phase that spent it: `PreUpdate`, the fixed-update loop, `Update`, and `PostUpdate`.
-    MainPreUpdate,
-    MainFixedUpdate,
-    MainUpdate,
-    MainPostUpdate,
-    ActorPublication,
-    /// Fixed-tick actor animation and Molang, inside `ActorPublication`.
-    ActorAnimation,
-    /// Per-frame actor presentation, culling and layers, inside `ActorPublication`.
-    ActorPreparation,
-    /// Bone matrices and instance arena build, inside `ActorPublication`.
-    ActorRigBuild,
-    UiPublication,
-    UiPreparation,
-    Particles,
-    Audio,
-    BlockEntities,
-    /// Render-world wall time for one frame, excluding the drawable-acquisition wait.
-    RenderFrame,
-    /// Update start, when input is sampled, to the end of that frame's render extraction.
-    InputAge,
-    /// Main-thread wait that delays the next input sample to its cadence slot or toward
-    /// render-thread completion.
-    InputPacingWait,
-    /// How far past its deadline the pacing wait woke.
-    FramePacingLateness,
-    /// First to last sampled GPU timestamp; on Metal, the graph submission's marker span.
-    GpuFrame,
-    GpuShadows,
-    GpuOpaque,
-    GpuTransparent,
-    GpuUi,
-    /// Owned UI passes measured only during explicit UI profiling.
-    GpuUiRaster,
-    GpuUiModel,
-    GpuUiComposite,
-    GpuUiInvert,
-    /// The shared scene blur and mod-surface backdrop passes.
-    GpuUiBackdrop,
-    GpuHand,
-    GpuPost,
-    GpuTonemapping,
-    GpuFxaa,
-    GpuBlit,
-    /// Owned GPU-cull passes, measured during per-pass profiling outside Metal.
-    GpuCullEarly,
-    GpuCullHiz,
-    GpuCullLate,
-    GpuTerrainLate,
-    /// Draw categories timed inside passes; only with aggregate profiling on capable adapters.
-    GpuTerrainOpaque,
-    GpuTerrainTransparent,
-    /// Opaque draw categories measured only during explicit profiling.
-    GpuTerrainSolid,
-    GpuTerrainCutout,
-    GpuTerrainModel,
-    GpuTerrainDepthLiquid,
-    GpuOpaqueOther,
-    GpuActors,
-    GpuParticles,
-    GpuSky,
-    GpuPanorama,
-    /// Personal-mod post passes by execution slot, and mod world primitives.
-    GpuModPass0,
-    GpuModPass1,
-    GpuModPass2,
-    GpuModPass3,
-    GpuModPass4,
-    GpuModPass5,
-    GpuModPass6,
-    GpuModPass7,
-    GpuModPrimitives,
-    GpuFarTerrain,
-    /// GPU time between the previous frame's last timestamp and this frame's first, when both
-    /// frames were timed; untimed work between them (uploads, presentation) counts as idle.
-    GpuIdle,
-    /// CPU time from submission admission to its completion callback, including queue and poll delay.
-    GpuFrameCompletionLatency,
-}
-
-impl RuntimeStage {
-    pub const ALL: [Self; 84] = [
-        Self::ActorSessionSetup,
-        Self::PackReload,
-        Self::WorldPoll,
-        Self::SurfacePreparation,
-        Self::RenderSubmission,
-        Self::ActorGeometrySetup,
-        Self::ActorArtworkSetup,
-        Self::ActorEquipmentSetup,
-        Self::NetworkIngestion,
-        Self::WorldStream,
-        Self::WorldService,
-        Self::WorldServiceReclaim,
-        Self::CaveVisibility,
-        Self::RenderQueueApplication,
-        Self::ChunkExtraction,
-        Self::GpuPreparation,
-        Self::IndirectPreparation,
-        Self::TransparentPreparation,
-        Self::TransparentWorker,
-        Self::OpaqueQueue,
-        Self::OpaqueDiagnostics,
-        Self::OpaqueBatchPlanning,
-        Self::TransparentQueue,
-        Self::AcceptanceTelemetry,
-        Self::MainFrame,
-        Self::MainPreUpdate,
-        Self::MainFixedUpdate,
-        Self::MainUpdate,
-        Self::MainPostUpdate,
-        Self::ActorPublication,
-        Self::ActorAnimation,
-        Self::ActorPreparation,
-        Self::ActorRigBuild,
-        Self::UiPublication,
-        Self::UiPreparation,
-        Self::Particles,
-        Self::Audio,
-        Self::BlockEntities,
-        Self::RenderFrame,
-        Self::InputAge,
-        Self::InputPacingWait,
-        Self::FramePacingLateness,
-        Self::GpuFrame,
-        Self::GpuShadows,
-        Self::GpuOpaque,
-        Self::GpuTransparent,
-        Self::GpuUi,
-        Self::GpuUiRaster,
-        Self::GpuUiModel,
-        Self::GpuUiComposite,
-        Self::GpuUiInvert,
-        Self::GpuUiBackdrop,
-        Self::GpuHand,
-        Self::GpuPost,
-        Self::GpuTonemapping,
-        Self::GpuFxaa,
-        Self::GpuBlit,
-        Self::GpuCullEarly,
-        Self::GpuCullHiz,
-        Self::GpuCullLate,
-        Self::GpuTerrainLate,
-        Self::GpuTerrainOpaque,
-        Self::GpuTerrainTransparent,
-        Self::GpuTerrainSolid,
-        Self::GpuTerrainCutout,
-        Self::GpuTerrainModel,
-        Self::GpuTerrainDepthLiquid,
-        Self::GpuOpaqueOther,
-        Self::GpuActors,
-        Self::GpuParticles,
-        Self::GpuSky,
-        Self::GpuPanorama,
-        Self::GpuModPass0,
-        Self::GpuModPass1,
-        Self::GpuModPass2,
-        Self::GpuModPass3,
-        Self::GpuModPass4,
-        Self::GpuModPass5,
-        Self::GpuModPass6,
-        Self::GpuModPass7,
-        Self::GpuModPrimitives,
-        Self::GpuFarTerrain,
-        Self::GpuIdle,
-        Self::GpuFrameCompletionLatency,
-    ];
-
-    /// GPU diagnostics, including labelled completion latency, in the tail of [`Self::ALL`].
-    pub const GPU: [Self; 42] = [
-        Self::GpuFrame,
-        Self::GpuShadows,
-        Self::GpuOpaque,
-        Self::GpuTransparent,
-        Self::GpuUi,
-        Self::GpuUiRaster,
-        Self::GpuUiModel,
-        Self::GpuUiComposite,
-        Self::GpuUiInvert,
-        Self::GpuUiBackdrop,
-        Self::GpuHand,
-        Self::GpuPost,
-        Self::GpuTonemapping,
-        Self::GpuFxaa,
-        Self::GpuBlit,
-        Self::GpuCullEarly,
-        Self::GpuCullHiz,
-        Self::GpuCullLate,
-        Self::GpuTerrainLate,
-        Self::GpuTerrainOpaque,
-        Self::GpuTerrainTransparent,
-        Self::GpuTerrainSolid,
-        Self::GpuTerrainCutout,
-        Self::GpuTerrainModel,
-        Self::GpuTerrainDepthLiquid,
-        Self::GpuOpaqueOther,
-        Self::GpuActors,
-        Self::GpuParticles,
-        Self::GpuSky,
-        Self::GpuPanorama,
-        Self::GpuModPass0,
-        Self::GpuModPass1,
-        Self::GpuModPass2,
-        Self::GpuModPass3,
-        Self::GpuModPass4,
-        Self::GpuModPass5,
-        Self::GpuModPass6,
-        Self::GpuModPass7,
-        Self::GpuModPrimitives,
-        Self::GpuFarTerrain,
-        Self::GpuIdle,
-        Self::GpuFrameCompletionLatency,
-    ];
-
-    /// Owned UI passes separated from the enclosing UI node when explicitly requested.
-    pub const GPU_UI: [Self; 5] = [
-        Self::GpuUiRaster,
-        Self::GpuUiModel,
-        Self::GpuUiComposite,
-        Self::GpuUiInvert,
-        Self::GpuUiBackdrop,
-    ];
-
-    /// Mod post-pass slots; [`mod_api::MAX_RENDER_PASSES`] long.
-    pub const GPU_MOD_PASSES: [Self; mod_api::MAX_RENDER_PASSES] = [
-        Self::GpuModPass0,
-        Self::GpuModPass1,
-        Self::GpuModPass2,
-        Self::GpuModPass3,
-        Self::GpuModPass4,
-        Self::GpuModPass5,
-        Self::GpuModPass6,
-        Self::GpuModPass7,
-    ];
-
-    /// Position within [`Self::GPU`], or `None` for CPU stages.
-    #[must_use]
-    pub const fn gpu_index(self) -> Option<usize> {
-        let index = self as usize;
-        let first = Self::GpuFrame as usize;
-        if index >= first {
-            Some(index - first)
-        } else {
-            None
-        }
-    }
-
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::ActorSessionSetup => "actor_session_setup",
-            Self::PackReload => "pack_reload",
-            Self::WorldPoll => "world_poll",
-            Self::SurfacePreparation => "surface_preparation",
-            Self::RenderSubmission => "render_submission",
-            Self::ActorGeometrySetup => "actor_geometry_setup",
-            Self::ActorArtworkSetup => "actor_artwork_setup",
-            Self::ActorEquipmentSetup => "actor_equipment_setup",
-            Self::NetworkIngestion => "network_ingestion",
-            Self::WorldStream => "world_stream",
-            Self::WorldService => "world_service",
-            Self::WorldServiceReclaim => "world_service_reclaim",
-            Self::CaveVisibility => "cave_visibility",
-            Self::RenderQueueApplication => "render_queue_application",
-            Self::ChunkExtraction => "chunk_extraction",
-            Self::GpuPreparation => "gpu_preparation",
-            Self::IndirectPreparation => "indirect_preparation",
-            Self::TransparentPreparation => "transparent_preparation",
-            Self::TransparentWorker => "transparent_worker",
-            Self::OpaqueQueue => "opaque_queue",
-            Self::OpaqueDiagnostics => "opaque_diagnostics",
-            Self::OpaqueBatchPlanning => "opaque_batch_planning",
-            Self::TransparentQueue => "transparent_queue",
-            Self::AcceptanceTelemetry => "acceptance_telemetry",
-            Self::MainFrame => "main_frame",
-            Self::MainPreUpdate => "main_pre_update",
-            Self::MainFixedUpdate => "main_fixed_update",
-            Self::MainUpdate => "main_update",
-            Self::MainPostUpdate => "main_post_update",
-            Self::ActorPublication => "actor_publication",
-            Self::ActorAnimation => "actor_animation",
-            Self::ActorPreparation => "actor_preparation",
-            Self::ActorRigBuild => "actor_rig_build",
-            Self::UiPublication => "ui_publication",
-            Self::UiPreparation => "ui_preparation",
-            Self::Particles => "particles",
-            Self::Audio => "audio",
-            Self::BlockEntities => "block_entities",
-            Self::RenderFrame => "render_frame",
-            Self::InputAge => "input_age",
-            Self::InputPacingWait => "input_pacing_wait",
-            Self::FramePacingLateness => "frame_pacing_lateness",
-            Self::GpuFrame => "gpu_frame",
-            Self::GpuFrameCompletionLatency => "gpu_frame_completion_latency",
-            Self::GpuIdle => "gpu_idle",
-            Self::GpuShadows => "gpu_shadows",
-            Self::GpuOpaque => "gpu_opaque",
-            Self::GpuTransparent => "gpu_transparent",
-            Self::GpuUi => "gpu_ui",
-            Self::GpuUiRaster => "gpu_ui_raster",
-            Self::GpuUiModel => "gpu_ui_model",
-            Self::GpuUiComposite => "gpu_ui_composite",
-            Self::GpuUiInvert => "gpu_ui_invert",
-            Self::GpuUiBackdrop => "gpu_ui_backdrop",
-            Self::GpuHand => "gpu_hand",
-            Self::GpuPost => "gpu_post",
-            Self::GpuTonemapping => "gpu_tonemapping",
-            Self::GpuFxaa => "gpu_fxaa",
-            Self::GpuBlit => "gpu_blit",
-            Self::GpuCullEarly => "gpu_cull_early",
-            Self::GpuCullHiz => "gpu_cull_hiz",
-            Self::GpuCullLate => "gpu_cull_late",
-            Self::GpuTerrainLate => "gpu_terrain_late",
-            Self::GpuTerrainOpaque => "gpu_terrain_opaque",
-            Self::GpuTerrainTransparent => "gpu_terrain_transparent",
-            Self::GpuTerrainSolid => "gpu_terrain_solid",
-            Self::GpuTerrainCutout => "gpu_terrain_cutout",
-            Self::GpuTerrainModel => "gpu_terrain_model",
-            Self::GpuTerrainDepthLiquid => "gpu_terrain_depth_liquid",
-            Self::GpuOpaqueOther => "gpu_opaque_other",
-            Self::GpuActors => "gpu_actors",
-            Self::GpuParticles => "gpu_particles",
-            Self::GpuSky => "gpu_sky",
-            Self::GpuPanorama => "gpu_panorama",
-            Self::GpuModPass0 => "gpu_mod_pass_0",
-            Self::GpuModPass1 => "gpu_mod_pass_1",
-            Self::GpuModPass2 => "gpu_mod_pass_2",
-            Self::GpuModPass3 => "gpu_mod_pass_3",
-            Self::GpuModPass4 => "gpu_mod_pass_4",
-            Self::GpuModPass5 => "gpu_mod_pass_5",
-            Self::GpuModPass6 => "gpu_mod_pass_6",
-            Self::GpuModPass7 => "gpu_mod_pass_7",
-            Self::GpuModPrimitives => "gpu_mod_primitives",
-            Self::GpuFarTerrain => "gpu_far_terrain",
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RuntimeStageSample {
     pub count: u64,
     pub total: Duration,
     pub maximum: Duration,
+    /// Number of spans with comparable calling-thread CPU counters.
+    pub thread_cpu_count: u64,
+    /// CPU time for those spans, including nested work.
+    pub thread_cpu_total: Duration,
+    pub thread_cpu_maximum: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -404,44 +49,11 @@ pub(super) fn initialized_mutex<T>(value: T) -> Mutex<T> {
 }
 
 #[derive(Debug)]
-struct StageSampleAccumulator {
-    sample: Mutex<RuntimeStageSample>,
-}
-
-impl Default for StageSampleAccumulator {
-    /// Prepares the sample and its lock before any timed stage runs.
-    fn default() -> Self {
-        Self {
-            sample: initialized_mutex(RuntimeStageSample::default()),
-        }
-    }
-}
-
-impl StageSampleAccumulator {
-    fn record(&self, elapsed: Duration) {
-        let mut sample = self
-            .sample
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        sample.count = sample.count.saturating_add(1);
-        sample.total = sample.total.saturating_add(elapsed);
-        sample.maximum = sample.maximum.max(elapsed);
-    }
-
-    fn take(&self) -> RuntimeStageSample {
-        let mut sample = self
-            .sample
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        std::mem::take(&mut *sample)
-    }
-}
-
-#[derive(Debug)]
 struct RuntimeStageProfileState {
     enabled: bool,
     frame_id: AtomicU64,
     diagnostic_sink: OnceLock<DiagnosticSink>,
+    thread_cpu: OnceLock<ThreadCpuProfiler>,
     slow: Option<crate::runtime_profile_slow::SlowFrameRecorder>,
     trace: Option<crate::runtime_profile_trace::FrameTrace>,
     started: Instant,
@@ -492,6 +104,7 @@ impl RuntimeStageProfiler {
                 enabled,
                 frame_id: AtomicU64::new(0),
                 diagnostic_sink: OnceLock::new(),
+                thread_cpu: OnceLock::new(),
                 slow: slow.then(crate::runtime_profile_slow::SlowFrameRecorder::default),
                 trace: (slow || enabled && path.is_some()).then(|| {
                     crate::runtime_profile_trace::FrameTrace::new(path.filter(|_| enabled), started)
@@ -511,6 +124,21 @@ impl RuntimeStageProfiler {
     pub fn with_diagnostic_sink(self, sink: DiagnosticSink) -> Self {
         let _ = self.state.diagnostic_sink.set(sink);
         self
+    }
+
+    /// Installs an edge-owned CPU clock for opt-in aggregate profiling only.
+    pub fn with_thread_cpu_clock(self, clock: fn() -> Option<Duration>) -> Self {
+        if self.state.enabled {
+            let _ = self.state.thread_cpu.set(ThreadCpuProfiler::new(clock));
+        }
+        self
+    }
+
+    /// Copies aggregate samples since the last stage-profile drain without consuming them.
+    pub fn stage_samples(&self) -> Option<[RuntimeStageSample; RuntimeStage::ALL.len()]> {
+        self.state
+            .enabled
+            .then(|| std::array::from_fn(|index| self.state.stages[index].snapshot()))
     }
 
     /// Current input identity, or the identity retained by an extracted render-world copy.
@@ -546,6 +174,11 @@ impl RuntimeStageProfiler {
             stage,
             frame_id: self.frame_id(),
             started: self.active().then(Instant::now),
+            cpu_started: self
+                .state
+                .thread_cpu
+                .get()
+                .and_then(ThreadCpuProfiler::start),
             #[cfg(any(test, feature = "alloc-stats"))]
             allocations: self
                 .active()
@@ -556,6 +189,11 @@ impl RuntimeStageProfiler {
     /// Reports the preceding slow frame and starts a new attribution window.
     pub fn begin_frame(&self, focused: bool, occluded: bool) {
         crate::runtime_profile_uploads::finish_frame();
+        let thread_cpu = self
+            .state
+            .thread_cpu
+            .get()
+            .map(ThreadCpuProfiler::finish_frame);
         #[cfg(any(test, feature = "alloc-stats"))]
         let allocations = self.state.allocations.finish_frame();
         #[cfg(any(test, feature = "alloc-stats"))]
@@ -573,6 +211,7 @@ impl RuntimeStageProfiler {
             {
                 self.report(diagnostic::SlowFrameDiagnostic {
                     timing: report,
+                    thread_cpu,
                     #[cfg(any(test, feature = "alloc-stats"))]
                     allocations,
                     uploads: crate::runtime_profile_uploads::snapshot(),
@@ -610,7 +249,7 @@ impl RuntimeStageProfiler {
         }
         for (stage, elapsed) in frame.iter() {
             if self.state.enabled {
-                self.state.stages[stage as usize].record(elapsed);
+                self.state.stages[stage as usize].record(elapsed, None);
             }
             if let Some(event) = self
                 .state
@@ -622,14 +261,7 @@ impl RuntimeStageProfiler {
                 trace.slow_frame(event);
             }
         }
-        if frame.iter().any(|(stage, _)| {
-            !matches!(
-                stage,
-                RuntimeStage::GpuFrame
-                    | RuntimeStage::GpuIdle
-                    | RuntimeStage::GpuFrameCompletionLatency
-            )
-        }) {
+        if frame.iter().any(|(stage, _)| stage.is_gpu_pass()) {
             *self
                 .state
                 .latest_gpu
@@ -652,14 +284,21 @@ impl RuntimeStageProfiler {
     /// Records a span measured outside a system, such as across the render handoff.
     pub fn record(&self, stage: RuntimeStage, started: Instant, elapsed: Duration) {
         if self.active() {
-            record_elapsed(&self.state, self.frame_id(), stage, started, elapsed);
+            record_elapsed(&self.state, self.frame_id(), stage, started, elapsed, None);
+        }
+    }
+
+    /// Marks the current main frame as one that advanced the fixed-rate simulation.
+    pub fn mark_simulation_tick(&self) {
+        if let Some(slow) = &self.state.slow {
+            slow.mark_simulation_tick();
         }
     }
 
     /// Records accumulated worker time as a counter received on the calling thread.
     pub fn record_background_sample(&self, stage: RuntimeStage, elapsed: Duration) {
         if self.state.enabled {
-            self.state.stages[stage as usize].record(elapsed);
+            self.state.stages[stage as usize].record(elapsed, None);
         }
         if let Some(slow) = &self.state.slow {
             slow.record(stage, elapsed);
@@ -681,6 +320,20 @@ impl RuntimeStageProfiler {
                 self.report(report);
             }
         }
+    }
+
+    /// Records a workload boundary and returns its exact offset on the existing trace clock.
+    pub fn trace_marker(&self, name: &'static str) -> Duration {
+        if let Some(trace) = &self.state.trace {
+            trace.marker(name, self.frame_id())
+        } else {
+            self.elapsed()
+        }
+    }
+
+    /// Reads elapsed monotonic time on the same clock used by exported stage records.
+    pub fn elapsed(&self) -> Duration {
+        self.state.started.elapsed()
     }
 
     /// Starts optional trace export on a worker without blocking the update loop.
@@ -732,6 +385,8 @@ pub struct RuntimeStageSpans {
     open: [Option<(Instant, u64)>; RuntimeStage::ALL.len()],
     /// Each stage's most recently closed span.
     last: [Duration; RuntimeStage::ALL.len()],
+    cpu_open: [Option<ThreadCpuStart>; RuntimeStage::ALL.len()],
+    cpu_last: [Option<(std::thread::ThreadId, Duration)>; RuntimeStage::ALL.len()],
     #[cfg(any(test, feature = "alloc-stats"))]
     allocations: [Option<test_alloc::Allocations>; RuntimeStage::ALL.len()],
 }
@@ -749,6 +404,8 @@ impl Default for RuntimeStageSpans {
         Self {
             open: [None; RuntimeStage::ALL.len()],
             last: [Duration::ZERO; RuntimeStage::ALL.len()],
+            cpu_open: [None; RuntimeStage::ALL.len()],
+            cpu_last: [None; RuntimeStage::ALL.len()],
             #[cfg(any(test, feature = "alloc-stats"))]
             allocations: [None; RuntimeStage::ALL.len()],
         }
@@ -765,6 +422,10 @@ pub fn begin_stage_span<const S: usize>(
             Instant::now(),
             profiler.as_ref().map_or(0, |profiler| profiler.frame_id()),
         ));
+        spans.cpu_open[S] = profiler
+            .as_ref()
+            .and_then(|profiler| profiler.state.thread_cpu.get())
+            .and_then(ThreadCpuProfiler::start);
         #[cfg(any(test, feature = "alloc-stats"))]
         {
             spans.allocations[S] = Some(test_alloc::global_allocations());
@@ -785,6 +446,10 @@ pub fn end_stage_span<const S: usize>(
     };
     let elapsed = started.elapsed();
     spans.last[S] = elapsed;
+    let cpu = spans.cpu_open[S]
+        .take()
+        .and_then(|start| profiler.as_ref()?.state.thread_cpu.get()?.elapsed(start));
+    spans.cpu_last[S] = cpu.map(|cpu| (std::thread::current().id(), cpu));
     if let Some(profiler) = profiler
         && profiler.active()
     {
@@ -801,6 +466,7 @@ pub fn end_stage_span<const S: usize>(
             RuntimeStage::ALL[S],
             started,
             elapsed,
+            cpu,
         );
     }
 }
@@ -821,6 +487,10 @@ pub fn end_render_frame_span(
     let wait = std::mem::take(&mut spans.last[SURFACE]);
     let elapsed = render_frame_elapsed(started, Instant::now(), wait);
     spans.last[FRAME] = elapsed;
+    let cpu = spans.cpu_open[FRAME].take().and_then(|start| {
+        let total = profiler.as_ref()?.state.thread_cpu.get()?.elapsed(start)?;
+        thread_cpu::excluding_wait(total, wait, spans.cpu_last[SURFACE].take())
+    });
     if let Some(profiler) = profiler
         && profiler.active()
     {
@@ -837,6 +507,7 @@ pub fn end_render_frame_span(
             RuntimeStage::RenderFrame,
             started,
             elapsed,
+            cpu,
         );
     }
 }
@@ -847,6 +518,7 @@ pub struct RuntimeStageTimer<'a> {
     stage: RuntimeStage,
     frame_id: u64,
     started: Option<Instant>,
+    cpu_started: Option<ThreadCpuStart>,
     #[cfg(any(test, feature = "alloc-stats"))]
     allocations: Option<crate::runtime_profile_alloc::ThreadSnapshot>,
 }
@@ -858,7 +530,11 @@ impl Drop for RuntimeStageTimer<'_> {
             if let Some(before) = self.allocations {
                 state.allocations.record_since(self.stage, before);
             }
-            record_elapsed(state, self.frame_id, self.stage, started, started.elapsed());
+            let elapsed = started.elapsed();
+            let cpu = self
+                .cpu_started
+                .and_then(|start| state.thread_cpu.get()?.elapsed(start));
+            record_elapsed(state, self.frame_id, self.stage, started, elapsed, cpu);
         }
     }
 }
@@ -876,15 +552,21 @@ fn record_elapsed(
     stage: RuntimeStage,
     started: Instant,
     elapsed: Duration,
+    thread_cpu: Option<Duration>,
 ) {
     if state.enabled {
-        state.stages[stage as usize].record(elapsed);
+        state.stages[stage as usize].record(elapsed, thread_cpu);
+    }
+    if let Some(cpu) = thread_cpu
+        && let Some(recorder) = state.thread_cpu.get()
+    {
+        recorder.record(stage, elapsed, cpu);
     }
     if let Some(slow) = &state.slow {
         slow.record(stage, elapsed);
     }
     if let Some(trace) = &state.trace {
-        trace.record(frame_id, stage, started, elapsed);
+        trace.record_with_cpu(frame_id, stage, started, elapsed, thread_cpu);
     }
 }
 
@@ -899,3 +581,6 @@ mod diagnostic;
 
 #[cfg(test)]
 mod allocation_tests;
+
+#[cfg(test)]
+mod thread_cpu_tests;

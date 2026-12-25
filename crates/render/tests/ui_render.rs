@@ -11,6 +11,11 @@ use bevy::ecs::system::RunSystemOnce;
     reason = "the UI fixture uses only camera and empty-view helpers"
 )]
 mod render_test_support;
+// `device_poll`'s unit tests build their render app from the library's queue fixture.
+#[path = "../src/queue_review_support.rs"]
+#[allow(dead_code, reason = "device_poll's tests use only the app fixture")]
+mod queue_review_support;
+use render::required_vertex_storage_buffers;
 
 #[global_allocator]
 static ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAllocator;
@@ -26,6 +31,8 @@ mod device_poll;
 mod gpu_allocation;
 #[path = "it/support/gpu_snapshot.rs"]
 mod gpu_snapshot;
+#[path = "../src/startup_presentation.rs"]
+mod startup_presentation;
 
 #[path = "../src/material_shader.rs"]
 #[allow(dead_code, reason = "shared checked shader constructor dependencies")]
@@ -35,6 +42,8 @@ mod material_shader;
 mod pipeline_warmup;
 #[path = "../src/render_bounds.rs"]
 mod render_bounds;
+#[path = "../src/render_scale.rs"]
+mod render_scale;
 #[path = "../src/scene_target.rs"]
 #[allow(
     dead_code,
@@ -44,6 +53,10 @@ mod scene_target;
 #[path = "../src/shader_safety.rs"]
 #[allow(dead_code, reason = "shared checked shader constructors")]
 mod shader_safety;
+#[path = "../src/strict_webgpu.rs"]
+mod strict_webgpu;
+#[path = "../src/swap_chain.rs"]
+mod swap_chain;
 #[path = "../src/ui_render.rs"]
 #[allow(
     unused_imports,
@@ -65,6 +78,60 @@ mod screen_overlay_render {
         _: &mut bevy::render::renderer::RenderContext,
         _: &bevy::prelude::World,
     ) {
+    }
+}
+
+/// The standalone UI fixture prepares no actors.
+mod actor_render {
+    pub(crate) mod phase {
+        pub(crate) fn opaque_draws_replace_samples(
+            _: &bevy::prelude::World,
+            _: bevy::prelude::Entity,
+            _: impl Fn(bevy::render::render_resource::CachedRenderPipelineId) -> bool,
+        ) -> bool {
+            true
+        }
+    }
+}
+
+mod atmosphere_render {
+    /// The standalone UI fixture draws no sky.
+    pub(crate) mod sky_pass {
+        #[derive(PartialEq, Eq)]
+        pub(crate) enum SkyHost {
+            Own,
+            Opaque,
+        }
+        pub(crate) fn host(_: &bevy::prelude::World, _: bevy::prelude::Entity) -> SkyHost {
+            SkyHost::Own
+        }
+        pub(crate) fn precedes_geometry(_: &bevy::prelude::World) -> bool {
+            true
+        }
+        pub(crate) fn draw_with_alpha(
+            _: &bevy::prelude::World,
+            _: bevy::prelude::Entity,
+            _: &mut bevy::render::render_phase::TrackedRenderPass,
+            _: bool,
+        ) {
+        }
+        pub(crate) fn covers_with_opaque_alpha(
+            _: &bevy::prelude::World,
+            _: bevy::prelude::Entity,
+        ) -> bool {
+            false
+        }
+    }
+}
+
+mod shaderpack {
+    /// Standalone UI views use the ordinary scene boundary without a shader pack.
+    pub(crate) fn native_pass_enabled(
+        _: &bevy::prelude::World,
+        _: bevy::prelude::Entity,
+        after_pack: bool,
+    ) -> bool {
+        !after_pack
     }
 }
 
@@ -131,7 +198,9 @@ use bevy::{
     render::{
         ExtractSchedule, Render, RenderApp, RenderStartup,
         render_phase::DrawFunctions,
-        render_resource::BlendFactor,
+        render_resource::{
+            BindingType, BlendFactor, BufferBindingType, ShaderStages, VertexFormat,
+        },
         renderer::{RenderDevice, RenderQueue},
     },
 };
@@ -144,6 +213,10 @@ use ui_render::UiRenderPlugin;
 use ui_render::harness::UiRenderHarness;
 use ui_render::pipeline::{ui_bind_group_layout, ui_pipeline_descriptor};
 use ui_render::resources::prepare_ui_resources;
+
+/// Validation of the UI model shader's depth scopes, cutoffs, light, fire overlay and UVs.
+#[path = "ui_render/model_validation.rs"]
+mod model_validation;
 
 #[test]
 fn repeated_draw_lists_reuse_shared_gpu_resources_and_preserve_batch_order() {
@@ -163,9 +236,10 @@ fn repeated_draw_lists_reuse_shared_gpu_resources_and_preserve_batch_order() {
 }
 
 #[test]
-fn shader_parses_and_declares_premultiplied_texture_sampling() {
+fn shader_validates_all_entry_points() {
     let source = ui_render::shader::source(include_str!("../src/ui.wgsl"));
-    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    let module = naga::front::wgsl::parse_str(&source)
+        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),
@@ -177,10 +251,10 @@ fn shader_parses_and_declares_premultiplied_texture_sampling() {
     assert!(source.contains("viewport_size"));
     assert!(source.contains(&format!(
         "const STYLE_ALPHA_TEST: u32 = {}u;",
-        render_model::UI_STYLE_ALPHA_TEST
+        render_api::UI_STYLE_ALPHA_TEST
     )));
     assert!(source.contains("sample.a < 0.5"));
-    assert!(source.find("discard;").unwrap() < source.find("let alpha =").unwrap());
+    assert_eq!(module.entry_points.len(), 3);
     let (_, viewport) = module
         .types
         .iter()
@@ -211,8 +285,20 @@ fn composite_shader_blends_in_gamma_space() {
 #[test]
 fn pipeline_is_one_depth_neutral_premultiplied_overlay_family() {
     let layout = ui_bind_group_layout();
-    // Viewport, pages, UI samplers, page format, and the independent item glint pair.
-    assert_eq!(layout.entries.len(), 7);
+    let palette = layout
+        .entries
+        .iter()
+        .find(|entry| entry.binding == 7)
+        .unwrap();
+    assert_eq!(palette.visibility, ShaderStages::VERTEX);
+    assert!(matches!(
+        palette.ty,
+        BindingType::Buffer {
+            ty: BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            ..
+        }
+    ));
     let descriptor = ui_pipeline_descriptor(layout);
     assert!(
         descriptor.depth_stencil.is_none(),
@@ -245,110 +331,6 @@ fn homogeneous_world_vertices_validate_without_dividing_at_the_camera() {
     vertices[0].clip_w = f32::NAN;
     input.vertices = vertices.into();
     assert_eq!(input.validate(), Err(UiRenderRejectReason::NonFiniteVertex));
-}
-
-#[test]
-fn ui_model_depth_scopes_are_ordered_private_and_cannot_reenter_after_overlay() {
-    let mut input = fixture_draw_list(1);
-    let mut batches = input.batches.to_vec();
-    batches[0] = batches[0]
-        .with_depth_test(true)
-        .with_depth_write(true)
-        .with_isolated_depth_scope(Some(7));
-    batches[1] = batches[1]
-        .with_depth_test(true)
-        .with_isolated_depth_scope(Some(7));
-    input.batches = batches.clone().into();
-    input.validate().unwrap();
-    assert_eq!(input.batches[0].world_projection, 0);
-    batches[0].world_projection = 1;
-    input.batches = batches.clone().into();
-    assert_eq!(
-        input.validate(),
-        Err(UiRenderRejectReason::UnsupportedWorldProjection { batch: 0 })
-    );
-    batches[0].world_projection = 0;
-    batches[1] = batches[1]
-        .with_depth_test(false)
-        .with_world_projection(false)
-        .with_isolated_depth_scope(None);
-    batches[2] = batches[2].with_isolated_depth_scope(Some(7));
-    input.batches = batches.into();
-    assert_eq!(
-        input.validate(),
-        Err(UiRenderRejectReason::InvalidIsolatedDepthScope { batch: 2 })
-    );
-}
-
-#[test]
-fn ui_model_material_cutoff_is_finite_and_independent_of_glyph_half_alpha() {
-    let mut input = fixture_draw_list(1);
-    let mut vertices = input.vertices.to_vec();
-    vertices[0].alpha_cutoff = 0.1;
-    input.vertices = vertices.clone().into();
-    input.validate().unwrap();
-    vertices[0].alpha_cutoff = f32::NAN;
-    input.vertices = vertices.into();
-    assert_eq!(input.validate(), Err(UiRenderRejectReason::NonFiniteVertex));
-    let source = ui_render::shader::source(include_str!("../src/ui.wgsl"));
-    assert!(source.contains("if input.alpha_cutoff >= 0.0"));
-    assert!(source.contains("sample.a < input.alpha_cutoff"));
-    assert!(source.contains("else if (input.style_flags & STYLE_ALPHA_TEST)"));
-}
-
-#[test]
-fn ui_model_light_preserves_float_vertex_values_and_rejects_invalid_multipliers() {
-    let mut input = fixture_draw_list(1);
-    let mut vertices = input.vertices.to_vec();
-    vertices[0].model_light = 0.718_629;
-    input.vertices = vertices.clone().into();
-    input.validate().unwrap();
-    assert_eq!(
-        input.vertices[0].model_light.to_bits(),
-        0.718_629_f32.to_bits()
-    );
-    for value in [f32::NAN, f32::INFINITY, -0.1] {
-        vertices[0].model_light = value;
-        input.vertices = vertices.clone().into();
-        assert_eq!(input.validate(), Err(UiRenderRejectReason::NonFiniteVertex));
-    }
-    let source = ui_render::shader::source(include_str!("../src/ui.wgsl"));
-    assert!(source.contains("@location(5) model_light: f32"));
-    assert!(source.contains("straight_color.a * input.model_light"));
-}
-
-#[test]
-fn ui_model_fire_overlay_is_float_and_rejects_non_finite_channels() {
-    let mut input = fixture_draw_list(1);
-    let mut vertices = input.vertices.to_vec();
-    vertices[0].overlay_color = [0.8, 0.248_176, 0.0, 0.7];
-    input.vertices = vertices.clone().into();
-    input.validate().unwrap();
-    assert_eq!(input.vertices[0].overlay_color, vertices[0].overlay_color);
-    for channel in 0..4 {
-        vertices[0].overlay_color[channel] = f32::NAN;
-        input.vertices = vertices.clone().into();
-        assert_eq!(input.validate(), Err(UiRenderRejectReason::NonFiniteVertex));
-        vertices[0].overlay_color[channel] = 0.0;
-    }
-}
-
-#[test]
-fn ui_model_uv_keeps_native_side_pixel_centers_without_rounding_or_half_texel_shift() {
-    let mut input = fixture_draw_list(1);
-    let mut vertices = input.vertices.to_vec();
-    vertices[0].uv = [8.5, 4.5];
-    input.vertices = vertices.clone().into();
-    input.validate().unwrap();
-    assert_eq!(input.vertices[0].uv, [8.5, 4.5]);
-    vertices[0].uv[1] = f32::NAN;
-    input.vertices = vertices.into();
-    assert_eq!(input.validate(), Err(UiRenderRejectReason::NonFiniteVertex));
-    let source = ui_render::shader::source(include_str!("../src/ui.wgsl"));
-    assert!(source.contains("@location(1) uv: vec2<f32>"));
-    assert!(source.contains("output.uv = uv;"));
-    assert!(source.contains("var sample_uv = input.uv + input.atlas_offset;"));
-    assert!(source.contains("let normalized_uv = sample_uv / dimensions;"));
 }
 
 #[test]
@@ -838,6 +820,7 @@ fn fixture_draw_list(revision: u64) -> UiRenderInput {
     ]
     .into();
     UiRenderInput {
+        models: Default::default(),
         revision,
         viewport_size: [64, 64],
         safe_area: [0, 0, 0, 0],

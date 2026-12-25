@@ -171,7 +171,38 @@ impl InputPlan {
 
 /// Shortest signed turn from `from` to `to`, in degrees.
 pub fn yaw_difference(from: f32, to: f32) -> f32 {
-    (to - from + 180.0).rem_euclid(360.0) - 180.0
+    (to % 360.0 - from % 360.0 + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// Forward unit vector for Bedrock view degrees. Yaw 0 faces +Z, yaw 90 faces -X;
+/// a positive pitch points the vector down, so a target above the eye gives negative `y`.
+pub fn bedrock_forward(yaw_degrees: f32, pitch_degrees: f32) -> [f32; 3] {
+    let yaw = yaw_degrees.to_radians();
+    let pitch = pitch_degrees.to_radians();
+    let horizontal = pitch.cos();
+    [
+        -yaw.sin() * horizontal,
+        -pitch.sin(),
+        yaw.cos() * horizontal,
+    ]
+}
+
+/// Bedrock angles that aim an eye at a world target. Pitch spans ±90, so the caller applies
+/// its own view limit.
+pub fn look_at_angles(eye: [f32; 3], target: [f32; 3]) -> Result<Look, String> {
+    let delta = [0, 1, 2].map(|axis| target[axis] - eye[axis]);
+    if !delta.into_iter().all(f32::is_finite) {
+        return Err("look_at coordinates must be finite".into());
+    }
+    let horizontal = delta[0].hypot(delta[2]);
+    let yaw = (-delta[0]).atan2(delta[2]).to_degrees().rem_euclid(360.0);
+    let pitch = (-delta[1]).atan2(horizontal).to_degrees();
+    Ok(Look {
+        yaw,
+        pitch,
+        relative: false,
+        frames: 0,
+    })
 }
 
 #[cfg(test)]
@@ -350,5 +381,64 @@ mod tests {
         assert_eq!(yaw_difference(350.0, 10.0), 20.0);
         assert_eq!(yaw_difference(10.0, 350.0), -20.0);
         assert_eq!(yaw_difference(0.0, 90.0), 90.0);
+    }
+
+    #[test]
+    fn look_at_recovers_bedrock_angles_from_a_target_point() {
+        let eye = [10.0, 64.0, -5.0];
+        for yaw in [0.0, 60.0, 90.0, 180.0, 270.0] {
+            for pitch in [-60.0, 0.0, 60.0] {
+                let forward = bedrock_forward(yaw, pitch);
+                let target = [0, 1, 2].map(|axis| eye[axis] + forward[axis] * 12.0);
+                let look = look_at_angles(eye, target).unwrap();
+                assert!(
+                    yaw_difference(yaw, look.yaw).abs() < 0.01,
+                    "yaw {yaw} -> {} at pitch {pitch}",
+                    look.yaw
+                );
+                assert!(
+                    (pitch - look.pitch).abs() < 0.01,
+                    "pitch {pitch} -> {}",
+                    look.pitch
+                );
+                assert_eq!(look.frames, 0);
+                assert!(!look.relative);
+            }
+        }
+    }
+
+    #[test]
+    fn aim_forward_y_follows_bedrock_pitch_sign() {
+        let down = bedrock_forward(0.0, 60.0);
+        let level = bedrock_forward(0.0, 0.0);
+        let up = bedrock_forward(0.0, -60.0);
+        assert!(down[1] < level[1] && level[1] < up[1]);
+        assert!(down[1] < 0.0 && up[1] > 0.0);
+        let eye = [0.0, 0.0, 0.0];
+        assert!(look_at_angles(eye, [0.0, -10.0, 10.0]).unwrap().pitch > 0.0);
+        assert!(look_at_angles(eye, [0.0, 10.0, 10.0]).unwrap().pitch < 0.0);
+    }
+
+    #[test]
+    fn look_at_reaches_vertical_targets_and_rejects_non_finite_ones() {
+        let eye = [0.0; 3];
+        for (target, pitch) in [([0.0, 8.0, 0.0], -90.0), ([0.0, -8.0, 0.0], 90.0)] {
+            let look = look_at_angles(eye, target).unwrap();
+            assert!((look.pitch - pitch).abs() < 0.001, "{}", look.pitch);
+        }
+        assert!(look_at_angles(eye, [f32::NAN, 1.0, 1.0]).is_err());
+    }
+
+    #[test]
+    fn raw_look_stays_available_for_angle_tests() {
+        let command: InputCommand =
+            serde_json::from_str(r#"{"look":{"yaw":90,"pitch":-60}}"#).unwrap();
+        let plan = InputPlan::from_command(&command).unwrap();
+        let look = plan.look.unwrap();
+        assert_eq!((look.yaw, look.pitch), (90.0, -60.0));
+        assert_eq!(
+            bedrock_forward(90.0, look.pitch)[0],
+            -look.pitch.to_radians().cos()
+        );
     }
 }

@@ -2,7 +2,7 @@ use crate::material_shader;
 use crate::shader_source;
 
 #[test]
-fn native_leaf_face_policy_uses_the_carrier_flag_in_both_colour_and_depth() {
+fn native_leaf_face_policy_uses_the_carrier_flag() {
     let material = material_shader::source(include_str!("../../src/material.wesl"));
     assert!(material.contains(&format!(
         "const TWO_SIDED: u32 = {}u;",
@@ -12,46 +12,34 @@ fn native_leaf_face_policy_uses_the_carrier_flag_in_both_colour_and_depth() {
     let chunk = include_str!("../../src/chunk.wesl");
     assert_eq!(
         chunk.matches("@builtin(front_facing) front: bool").count(),
-        2
+        1
     );
     assert_eq!(
         chunk
             .matches("if (!material_face_is_visible(in.material_flags, front)) { discard; }")
             .count(),
-        2
+        1
     );
     // Installed native RenderChunk AlphaTest passes (1.26.51.01 Metal) test
     // alpha at .5. SeasonsOn writes opaque alpha; SeasonsOff preserves the
     // sampled alpha. This test does not claim native MSAA/A2C coverage parity.
     // Deep leaves have no cutout flag.
-    for definitions in [&[][..], &["ENHANCED_SHADOW"][..]] {
-        let source = shader_source::standalone(chunk, definitions);
-        assert_eq!(
-            shader_source::alpha_discard_threshold(&source, "fragment"),
-            Some(0.5)
-        );
-        if definitions.contains(&"ENHANCED_SHADOW") {
-            assert_eq!(
-                shader_source::alpha_discard_threshold(&source, "fragment_shadow"),
-                Some(0.5)
-            );
-        }
-        let module = naga::front::wgsl::parse_str(&source).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap();
-    }
-    let pipeline = include_str!("../../src/chunk/pipeline/layouts.rs");
-    let cube = pipeline.split("let mut model_descriptor").next().unwrap();
-    assert!(cube.contains("cull_mode: None"));
-    assert!(cube.contains("depth_write_enabled: Some(true)"));
+    let source = shader_source::standalone(chunk, &[]);
+    assert_eq!(
+        shader_source::alpha_discard_threshold(&source, "fragment"),
+        Some(0.5)
+    );
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap();
 }
 
 #[test]
-fn native_leaf_colour_is_world_material_gated_and_enhanced_keeps_its_existing_path() {
+fn native_leaf_colour_is_world_material_gated() {
     let material = material_shader::source(include_str!("../../src/material.wesl"));
     assert!(material.contains(&format!(
         "const NATIVE_LEAF_COLOUR: u32 = {}u;",
@@ -60,16 +48,11 @@ fn native_leaf_colour_is_world_material_gated_and_enhanced_keeps_its_existing_pa
     assert!(material.contains("return (flags & NATIVE_LEAF_COLOUR) != 0u;"));
     let chunk = include_str!("../../src/chunk.wesl");
     let ordinary = shader_source::preprocess(chunk, &[]);
-    let enhanced = shader_source::preprocess(chunk, &["ENHANCED"]);
-    assert!(ordinary.contains("let native_colour = native_cube_colour("));
+    assert!(ordinary.contains("let native_colour = native_masked_cube_colour("));
     assert!(ordinary.contains("out.native_light_levels = terrain_light_levels(light_sample);"));
     assert!(ordinary.contains("if (tint_kind != 0u)"));
-    assert!(!enhanced.contains("let native_colour = native_cube_colour("));
-    assert!(!enhanced.contains("out.native_light_levels ="));
-    assert!(enhanced.contains("let shaded = shade_surface("));
     assert!(ordinary.contains("textureSampleGrad(native_leaf_textures_page_0"));
     assert!(ordinary.contains("textureSampleGrad(native_leaf_textures_page_1"));
-    assert!(!enhanced.contains("textureSampleGrad(native_leaf_textures_page_"));
     assert!(!ordinary.contains("tint_to_gamma(vec4(texture_gamma"));
 }
 

@@ -17,13 +17,27 @@ pub(super) const MILLIS_PER_SERVER_TICK: u64 = simulation_clock::TICK_DURATION.a
 /// approximation pending the native comparison gallery.
 const MOUNT_JUMP_CHARGE_FULL_MILLIS: u64 = 500;
 
+/// The local player's displayed values: see [`UiRuntime::local_display`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalDisplay {
+    stats: [Option<BoundedStat>; 4],
+    experience: Option<ui::HudExperience>,
+    gameplay: super::gameplay_hud::LocalValues,
+    alive: Option<bool>,
+    health_available: bool,
+    respawn_ready: bool,
+    hurt_pending: bool,
+    /// Set only while a frame draws from the tick.
+    tick_anchor: Option<(u64, u64)>,
+}
+
 impl UiRuntime {
     pub fn set_hardcore(&mut self, hardcore: bool) {
-        self.gameplay_hud.set_hardcore(hardcore);
+        self.session.gameplay_hud.set_hardcore(hardcore);
     }
 
     pub fn apply_hud_rules(&mut self, rules: protocol::HudRules) {
-        self.gameplay_hud.apply_hud_rules(rules);
+        self.session.gameplay_hud.apply_hud_rules(rules);
     }
 
     pub(super) fn apply_game_mode_update(
@@ -34,7 +48,7 @@ impl UiRuntime {
         if player_runtime.facts.apply_game_mode_update(update) {
             super::UiApplyOutcome::Applied
         } else {
-            self.gameplay_hud.note_odd_hud_packet();
+            self.session.gameplay_hud.note_odd_hud_packet();
             super::UiApplyOutcome::IgnoredByReceiveStore
         }
     }
@@ -47,59 +61,88 @@ impl UiRuntime {
         if player_runtime.facts.apply_default_game_mode_update(update) {
             super::UiApplyOutcome::Applied
         } else {
-            self.gameplay_hud.note_odd_hud_packet();
+            self.session.gameplay_hud.note_odd_hud_packet();
             super::UiApplyOutcome::IgnoredByReceiveStore
         }
     }
 
     pub const fn gameplay_hud(&self) -> &GameplayHudState {
-        &self.gameplay_hud
+        &self.session.gameplay_hud
     }
 
     /// The presentation tick at `now_millis`, advancing at 20 tps from its real-time anchor.
     /// Equal or lagging packet ticks never rewind this clock or discard fractional elapsed time.
     /// Effect durations start when received; a server Remove remains authoritative for early clears.
     pub fn estimated_server_tick(&self, now_millis: u64) -> Option<u64> {
-        let (tick, observed) = self.presentation_tick_anchor?;
+        let (tick, observed) = self.session.presentation_tick_anchor?;
         Some(tick.saturating_add(now_millis.saturating_sub(observed) / MILLIS_PER_SERVER_TICK))
+    }
+
+    /// [`Self::estimated_server_tick`] at a frame build's clock, which holds until the next tick.
+    pub fn estimated_server_tick_at(
+        &self,
+        clock: &super::presentation::frame_clock::FrameClock,
+    ) -> Option<u64> {
+        let (tick, observed) = self.session.presentation_tick_anchor?;
+        Some(tick.saturating_add(clock.steps_since(observed, MILLIS_PER_SERVER_TICK)))
+    }
+
+    /// [`Self::estimated_server_tick_at`] for drawing only the retained effects and what they
+    /// recolor: it holds until one of them next blinks or expires.
+    pub fn effects_tick_at(
+        &self,
+        clock: &super::presentation::frame_clock::FrameClock,
+    ) -> Option<u64> {
+        let (tick, observed) = self.session.presentation_tick_anchor?;
+        let steps = clock.steps_until(observed, MILLIS_PER_SERVER_TICK, |steps| {
+            let now = tick.saturating_add(steps);
+            let effects = self.gameplay_hud().effects().iter();
+            let next = effects.filter_map(|effect| effect.next_change(now)).min()?;
+            Some(next.saturating_sub(tick))
+        });
+        Some(tick.saturating_add(steps))
     }
 
     /// Retains specified wire ticks and advances the presentation clock when they lead it.
     /// Zero timestamps leave the last nonzero ordering fence intact.
     pub(super) fn observe_presentation_tick(&mut self, tick: u64, now_millis: u64) -> u64 {
         if tick != 0 {
-            self.last_server_tick = Some(self.last_server_tick.unwrap_or(0).max(tick));
+            self.session.last_server_tick =
+                Some(self.session.last_server_tick.unwrap_or(0).max(tick));
         }
         let estimated = self.estimated_server_tick(now_millis);
         if estimated.is_none_or(|estimated| tick > estimated) {
-            self.presentation_tick_anchor = Some((tick, now_millis));
+            self.session.presentation_tick_anchor = Some((tick, now_millis));
         }
         self.estimated_server_tick(now_millis).unwrap()
     }
 
     /// Drops effects that expired on the estimated session clock.
-    pub fn expire_gameplay_effects(&mut self, now_millis: u64) {
+    /// Whether any effect expired.
+    pub fn expire_gameplay_effects(&mut self, now_millis: u64) -> bool {
         let now_tick = self.estimated_server_tick(now_millis);
-        self.gameplay_hud.expire_effects(now_tick);
+        self.session.gameplay_hud.expire_effects(now_tick)
     }
 
     /// Observes the held state of the jump action for the mount jump-charge
     /// ramp. Holding jump while mounted starts the charge clock; releasing
     /// it, or losing the mount, resets the charge to empty.
-    pub fn set_mount_jump_held(&mut self, held: bool, now_millis: u64) {
-        if !held || self.gameplay_hud.mount_unique_id().is_none() {
-            self.mount_jump_hold_started_millis = None;
-            return;
+    /// Whether the charge clock started or reset.
+    pub fn set_mount_jump_held(&mut self, held: bool, now_millis: u64) -> bool {
+        if !held || self.session.gameplay_hud.mount_unique_id().is_none() {
+            return self.session.mount_jump_hold_started_millis.take().is_some();
         }
-        if self.mount_jump_hold_started_millis.is_none() {
-            self.mount_jump_hold_started_millis = Some(now_millis);
+        if self.session.mount_jump_hold_started_millis.is_none() {
+            self.session.mount_jump_hold_started_millis = Some(now_millis);
+            return true;
         }
+        false
     }
 
     /// The current jump charge in `0.0..=1.0`: a linear ramp over the pinned
     /// hold window, zero while jump is not held.
     pub fn mount_jump_charge(&self, now_millis: u64) -> f32 {
-        let Some(started) = self.mount_jump_hold_started_millis else {
+        let Some(started) = self.session.mount_jump_hold_started_millis else {
             return 0.0;
         };
         let elapsed = now_millis.saturating_sub(started);
@@ -109,48 +152,84 @@ impl UiRuntime {
     /// Publishes the armor bar derived from the authoritative equipped armor
     /// identifiers. `None` means armor equipment is unknown, which clears the
     /// row (fail closed) rather than retaining a stale value.
-    pub fn set_derived_armor(&mut self, points: Option<u16>) {
+    /// Whether the armor stat changed.
+    pub fn set_derived_armor(&mut self, points: Option<u16>) -> bool {
         let armor = points.and_then(|points| BoundedStat::new(points.min(20), 20));
-        self.hud
-            .set_stats(self.hud.health(), self.hud.hunger(), armor, self.hud.air());
+        if self.session.hud.armor() == armor {
+            return false;
+        }
+        self.session.hud.set_stats(
+            self.session.hud.health(),
+            self.session.hud.hunger(),
+            armor,
+            self.session.hud.air(),
+        );
+        true
     }
 
     /// Current local actor damage state, absent when its session has no player actor.
     pub const fn local_actor_damage(&self) -> Option<client_world::ActorDamageState> {
-        self.local_actor_damage
+        self.session.local_actor_damage
     }
 
     /// Publishes the current local actor's damage snapshot after its completed ticks.
     pub fn publish_local_actor_damage(&mut self, damage: Option<client_world::ActorDamageState>) {
-        self.local_actor_damage = damage;
+        self.session.local_actor_damage = damage;
     }
 
-    /// Projects health from its actor attribute range alongside the completed damage countdown.
-    pub fn publish_local_actor_health(&mut self, actor: Option<&client_world::ActorSnapshot>) {
+    /// Projects actor health and damage; life transitions stay in committed packet order.
+    /// Returns whether anything the heart row draws changed. The damage countdown moves on every
+    /// tick after a hit, but only its flash and the health before it draw.
+    pub fn publish_local_actor_health(
+        &mut self,
+        actor: Option<&client_world::ActorSnapshot>,
+    ) -> bool {
+        let before = self.drawn_health();
+        self.project_local_actor_health(actor);
+        before != self.drawn_health()
+    }
+
+    /// The health before the flashing damage, whether health is known, and the health.
+    fn drawn_health(&self) -> (Option<f32>, bool, Option<BoundedStat>) {
+        (
+            self.flashing_damage().map(|damage| damage.previous_health),
+            self.session.local_player_health_available,
+            self.session.hud.health(),
+        )
+    }
+
+    /// The local actor's damage while the heart row flashes it.
+    pub(super) fn flashing_damage(&self) -> Option<client_world::ActorDamageState> {
+        self.session
+            .local_actor_damage
+            .filter(|damage| damage.flash_active())
+    }
+
+    /// Writes the projection [`Self::publish_local_actor_health`] compares.
+    fn project_local_actor_health(&mut self, actor: Option<&client_world::ActorSnapshot>) {
         self.publish_local_actor_damage(actor.map(|actor| actor.status.damage));
-        if let Some((attribute, health)) = actor
+        if let Some(health) = actor
             .and_then(|actor| actor.attributes.get("minecraft:health"))
-            .and_then(|attribute| {
-                hud_adapter::attribute_stat(attribute).map(|health| (attribute, health))
-            })
+            .and_then(hud_adapter::attribute_stat)
         {
-            self.publish_local_player_alive(attribute.current > 0.0);
-            self.hud.set_health(Some(health));
+            self.session.local_player_health_available =
+                self.session.last_known_local_player_alive.is_some();
+            self.session.hud.set_health(Some(health));
         } else if actor.is_none() {
-            self.local_player_health_available = false;
+            self.session.local_player_health_available = false;
         }
     }
 
-    /// Millis timestamp when the selected slot or item identity last changed,
-    /// for the selected-item label fade.
+    /// Millis timestamp when a nonempty selected item last changed, for its label fade.
+    /// Empty selections preserve the clock so superseded popups stay dismissed.
     pub const fn selected_item_changed_millis(&self) -> Option<u64> {
-        self.last_selected_identity_change_millis
+        self.session.last_selected_identity_change_millis
     }
 
     /// Refreshes the selected-item identity clock. Runs before presentation so
     /// the label timer starts when the selection or item identity changes.
     /// Bedrock's HUD tick notices slot changes even between identical items.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn observe_selected_item_identity(
         &mut self,
         player_runtime: &player_state::PlayerState,
@@ -172,67 +251,89 @@ impl UiRuntime {
         &mut self,
         identity: Option<(u8, i32, u32)>,
         now_millis: u64,
-    ) {
-        if identity != self.last_selected_identity {
-            self.last_selected_identity = identity;
-            self.last_selected_identity_change_millis = if identity.is_some() {
-                Some(now_millis)
-            } else {
-                None
-            };
+    ) -> bool {
+        if identity == self.session.last_selected_identity {
+            return false;
         }
+        self.session.last_selected_identity = identity;
+        if identity.is_some() {
+            self.session.last_selected_identity_change_millis = Some(now_millis);
+        }
+        true
     }
 
-    /// Applies every queued authoritative inventory event to the retained
-    /// hotbar/offhand mirror. Runs once per frame before presentation; the
+    /// Applies every queued authoritative inventory event to the inventory
+    /// ledger and HUD diagnostics. Runs once per frame before presentation; the
     /// queue would otherwise grow without a consumer until the container store
     /// takes over this drain.
-    pub fn drain_pending_inventory(&mut self, player_runtime: &mut player_state::PlayerState) {
-        self.drain_inventory_prefix(player_runtime, None);
-        player_runtime.inventory.finish_drain();
-        self.sample_crafting_observation(player_runtime);
-        self.sync_anvil_name(player_runtime);
+    /// Whether the runtime or the player changed.
+    pub fn drain_pending_inventory(
+        &mut self,
+        player_runtime: &mut player_state::PlayerState,
+    ) -> bool {
+        let mut changed = self.drain_inventory_prefix(player_runtime, None);
+        changed |= player_runtime.inventory.finish_drain();
+        changed | self.sync_anvil_name(player_runtime)
     }
 
-    /// Updates inventory presentation only through the transport prefix before an item event.
+    /// Updates inventory presentation only through the transport prefix before an item event;
+    /// whether any event applied.
     pub(super) fn drain_inventory_prefix(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
         before: Option<u64>,
-    ) {
+    ) -> bool {
+        let mut applied = false;
         while let Some(sequenced) = match before {
             Some(sequence) => player_runtime.inventory.apply_next_before(sequence),
             None => player_runtime.inventory.apply_next(),
         } {
-            let event = match sequenced.event {
-                inventory::InventoryAuthorityEvent::Inventory(event) => event,
-                inventory::InventoryAuthorityEvent::Registry(registry) => {
-                    self.observe_use_on_identity(
-                        player_runtime,
-                        sequenced.session_generation,
-                        sequenced.fifo_sequence,
-                        &inventory::InventoryAuthorityEvent::Registry(registry),
-                    );
-                    continue;
-                }
+            applied = true;
+            let inventory::InventoryAuthorityEvent::Inventory(event) = sequenced.event else {
+                continue;
             };
             let ledger = player_runtime.inventory.ledger();
-            self.inventory_open = self.screen.book.is_some()
+            self.session.inventory_open = self.session.screen.book.is_some()
                 || ledger.personal_inventory_desired_open()
                 || ledger.storage_inventory_desired_open();
-            if self.inventory_open {
-                self.chat_focused = false;
+            if self.session.inventory_open {
+                self.session.chat_focused = false;
             }
             self.observe_inventory_window(player_runtime);
-            self.gameplay_hud
-                .apply_inventory(&event, player_runtime.inventory.ledger());
-            self.observe_use_on_identity(
-                player_runtime,
-                sequenced.session_generation,
-                sequenced.fifo_sequence,
-                &inventory::InventoryAuthorityEvent::Inventory(event),
-            );
+            self.session.gameplay_hud.apply_inventory(&event);
         }
+        applied
+    }
+
+    /// What applying local attributes and metadata can change that a UI frame may draw. Servers
+    /// resend both with only movement values or actor flags in them, and a caller that finds this
+    /// unchanged leaves the UI unmarked.
+    pub fn local_display(&self) -> LocalDisplay {
+        let session = &self.session;
+        LocalDisplay {
+            stats: [
+                session.hud.health(),
+                session.hud.hunger(),
+                session.hud.air(),
+                session.hud.absorption(),
+            ],
+            experience: session.hud.experience(),
+            gameplay: session.gameplay_hud.local_values(),
+            alive: session.last_known_local_player_alive,
+            health_available: session.local_player_health_available,
+            respawn_ready: session.local_player_respawn_ready,
+            hurt_pending: session.hurt_pending,
+            tick_anchor: session
+                .presentation_tick_anchor
+                .filter(|_| self.draws_by_tick()),
+        }
+    }
+
+    /// Whether a frame draws anything from the presentation tick: an effect's blink and expiry,
+    /// or hearts moving at low health. Servers lead the tick by a little on many packets.
+    fn draws_by_tick(&self) -> bool {
+        !self.session.gameplay_hud.effects().is_empty()
+            || super::presentation::hud_layout::low_hearts_move(self)
     }
 
     pub fn apply_local_attributes(
@@ -246,11 +347,12 @@ impl UiRuntime {
             envelope.local_millis,
             Some(envelope.server_tick),
         )?;
-        let mut health = self.hud.health();
-        let mut hunger = self.hud.hunger();
-        let mut absorption = self.hud.absorption();
-        let mut xp_level = self.hud.experience().map(|xp| xp.level);
-        let mut xp_progress = self.hud.experience().map(|xp| xp.progress);
+        let mut health = self.session.hud.health();
+        let mut hunger = self.session.hud.hunger();
+        let mut absorption = self.session.hud.absorption();
+        let old_experience = self.session.hud.experience();
+        let mut xp_level = old_experience.map(|xp| xp.level);
+        let mut xp_progress = self.session.hud.experience().map(|xp| xp.progress);
         for attribute in envelope.attributes.iter() {
             match attribute.name.as_ref() {
                 // A semantically odd value (non-finite, inverted range) in a
@@ -261,7 +363,7 @@ impl UiRuntime {
                         self.publish_local_player_alive(attribute.current > 0.0);
                         health = Some(stat);
                     }
-                    None => self.gameplay_hud.note_odd_attribute(),
+                    None => self.session.gameplay_hud.note_odd_attribute(),
                 },
                 "minecraft:player.hunger" => {
                     if player_runtime.facts.apply_hunger_attribute(attribute) {
@@ -269,17 +371,17 @@ impl UiRuntime {
                             BoundedStat::new_scaled(stat.current(), stat.maximum(), stat.scale())
                         });
                     } else {
-                        self.gameplay_hud.note_odd_attribute();
+                        self.session.gameplay_hud.note_odd_attribute();
                     }
                 }
                 "minecraft:player.saturation" => {
-                    self.gameplay_hud.set_saturation(attribute.current);
+                    self.session.gameplay_hud.set_saturation(attribute.current);
                 }
                 // The native heart renderer reads current absorption, independently
                 // of the attribute range; zero clears the golden hearts.
                 "minecraft:absorption" => match hud_adapter::attribute_stat(attribute) {
                     Some(stat) => absorption = Some(stat),
-                    None => self.gameplay_hud.note_odd_attribute(),
+                    None => self.session.gameplay_hud.note_odd_attribute(),
                 },
                 // Bedrock sends experience as attributes, not a dedicated packet: progress in
                 // 0.0..=1.0 and an integer level. `f32 as u32` saturates, so a stray value is bounded.
@@ -293,22 +395,44 @@ impl UiRuntime {
             }
         }
         // An authoritative health decrease can dismiss screens that close when hurt.
-        if let (Some(previous), Some(next)) = (self.hud.health(), health)
+        if let (Some(previous), Some(next)) = (self.session.hud.health(), health)
             && u32::from(next.current()) * u32::from(previous.scale())
                 < u32::from(previous.current()) * u32::from(next.scale())
         {
             self.note_player_hurt();
         }
-        self.hud
-            .set_stats(health, hunger, self.hud.armor(), self.hud.air());
-        self.hud.set_absorption(absorption);
+        self.session.hud.set_stats(
+            health,
+            hunger,
+            self.session.hud.armor(),
+            self.session.hud.air(),
+        );
+        self.session.hud.set_absorption(absorption);
         if xp_level.is_some() || xp_progress.is_some() {
-            self.hud
+            self.session
+                .hud
                 .set_experience(xp_level.unwrap_or(0), xp_progress.unwrap_or(0.0));
+            if old_experience.is_some() && old_experience != self.session.hud.experience() {
+                self.session
+                    .locator
+                    .experience_changed(envelope.local_millis);
+            }
         }
-        self.last_fifo_sequence = Some(envelope.fifo_sequence);
-        self.last_local_millis = Some(envelope.local_millis);
+        self.session.last_fifo_sequence = Some(envelope.fifo_sequence);
+        self.session.last_local_millis = Some(envelope.local_millis);
         self.observe_presentation_tick(envelope.server_tick, envelope.local_millis);
+        Ok(())
+    }
+
+    /// Applies accepted spawn health and its resulting mount at one FIFO position.
+    pub fn apply_local_spawn(
+        &mut self,
+        player_runtime: &mut player_state::PlayerState,
+        envelope: SequencedLocalAttributes,
+        ridden_unique_id: Option<i64>,
+    ) -> Result<(), UiRuntimeError> {
+        self.apply_local_attributes(player_runtime, envelope)?;
+        self.publish_mount(player_runtime, ridden_unique_id);
         Ok(())
     }
 
@@ -322,11 +446,11 @@ impl UiRuntime {
         metadata: &[ActorMetadata],
     ) -> Result<(), UiRuntimeError> {
         self.guard_local_apply(session_id, fifo_sequence)?;
-        self.gameplay_hud.apply_metadata(metadata);
-        if let Some((current, maximum)) = self.gameplay_hud.air_ticks() {
-            self.hud.set_air(BoundedStat::new(current, maximum));
+        self.session.gameplay_hud.apply_metadata(metadata);
+        if let Some((current, maximum)) = self.session.gameplay_hud.air_ticks() {
+            self.session.hud.set_air(BoundedStat::new(current, maximum));
         }
-        self.last_fifo_sequence = Some(fifo_sequence);
+        self.session.last_fifo_sequence = Some(fifo_sequence);
         Ok(())
     }
 
@@ -342,8 +466,8 @@ impl UiRuntime {
         self.guard_local_apply(session_id, fifo_sequence)?;
         let event_tick = event.tick;
         event.tick = self.observe_presentation_tick(event_tick, local_millis);
-        self.gameplay_hud.apply_effect(event);
-        self.last_fifo_sequence = Some(fifo_sequence);
+        self.session.gameplay_hud.apply_effect(event);
+        self.session.last_fifo_sequence = Some(fifo_sequence);
         Ok(())
     }
 
@@ -363,6 +487,47 @@ impl UiRuntime {
         }
     }
 
+    /// The local offhand as the inventory presents it, `None` while unobserved or empty. The
+    /// offhand cell, its tooltip, the HUD frame and the hand all read this one cell.
+    pub fn local_offhand_stack<'a>(
+        &self,
+        player_runtime: &'a player_state::PlayerState,
+    ) -> Option<&'a protocol::NetworkItemStack> {
+        self.inventory_ledger(player_runtime)
+            .target_stack(inventory::inventory_ledger::InventoryTarget::Offhand)
+            .filter(|stack| !stack.is_empty())
+    }
+
+    /// The server-confirmed local offhand without pending screen moves, for item-use checks that
+    /// read backing inventory cells; `None` while unobserved or empty.
+    pub fn local_backing_offhand_stack<'a>(
+        &self,
+        player_runtime: &'a player_state::PlayerState,
+    ) -> Option<&'a protocol::NetworkItemStack> {
+        match self
+            .inventory_ledger(player_runtime)
+            .authoritative_gear_slot_state(inventory::inventory_ledger::InventoryTarget::Offhand)?
+        {
+            inventory::PlayerInventorySlot::Present(stack) if !stack.is_empty() => Some(stack),
+            _ => None,
+        }
+    }
+
+    /// Whether the presented local offhand is empty; `None` until the server has stated it.
+    pub fn local_offhand_is_empty(
+        &self,
+        player_runtime: &player_state::PlayerState,
+    ) -> Option<bool> {
+        match self
+            .inventory_ledger(player_runtime)
+            .gear_slot_state(inventory::inventory_ledger::InventoryTarget::Offhand)?
+        {
+            inventory::PlayerInventorySlot::Unknown => None,
+            inventory::PlayerInventorySlot::Empty => Some(true),
+            inventory::PlayerInventorySlot::Present(stack) => Some(stack.is_empty()),
+        }
+    }
+
     /// Applies the committed local mount change from SetActorLink.
     pub fn apply_local_mount(
         &mut self,
@@ -372,20 +537,29 @@ impl UiRuntime {
         ridden_unique_id: Option<i64>,
     ) -> Result<(), UiRuntimeError> {
         self.guard_local_apply(session_id, fifo_sequence)?;
-        player_runtime.facts.set_mount(ridden_unique_id);
-        self.gameplay_hud.set_mount(ridden_unique_id);
-        self.last_fifo_sequence = Some(fifo_sequence);
+        self.publish_mount(player_runtime, ridden_unique_id);
+        self.session.last_fifo_sequence = Some(fifo_sequence);
         Ok(())
     }
 
+    /// Publishes accepted mount facts and their HUD target together.
+    fn publish_mount(
+        &mut self,
+        player_runtime: &mut player_state::PlayerState,
+        ridden_unique_id: Option<i64>,
+    ) {
+        player_runtime.facts.set_mount(ridden_unique_id);
+        self.session.gameplay_hud.set_mount(ridden_unique_id);
+    }
+
     fn guard_local_apply(&self, session_id: u64, fifo_sequence: u64) -> Result<(), UiRuntimeError> {
-        if session_id != self.session_id {
+        if session_id != self.session.session_id {
             return Err(UiRuntimeError::WrongSession {
-                expected: self.session_id,
+                expected: self.session.session_id,
                 actual: session_id,
             });
         }
-        if let Some(previous) = self.last_fifo_sequence
+        if let Some(previous) = self.session.last_fifo_sequence
             && fifo_sequence <= previous
         {
             return Err(UiRuntimeError::StaleFifoSequence {
@@ -412,34 +586,56 @@ impl UiRuntime {
     }
 
     pub fn set_server_lang(&mut self, overlay: Option<Arc<assets::ServerLangOverlay>>) {
-        self.server_lang = overlay;
+        self.session.server_lang = overlay;
         self.item_name_generation = self.item_name_generation.wrapping_add(1);
     }
 
     pub fn set_session_icons(&mut self, icons: Option<Arc<super::presentation::SessionIcons>>) {
-        self.session_icons = icons;
+        self.session.session_icons = icons;
     }
 
+    /// Replaces the glyph sheets during a session. World entry waits for them only when they
+    /// replace a join's set that never became ready.
     pub fn set_session_glyphs(
         &mut self,
         glyphs: Option<Arc<super::presentation::SessionGlyphSheets>>,
     ) {
-        self.session_glyphs = glyphs;
+        self.session.entry_awaits_glyphs = !self.entry_glyphs_ready();
+        self.session.session_glyphs = glyphs;
     }
 
-    pub fn session_glyphs(&self) -> Option<&Arc<super::presentation::SessionGlyphSheets>> {
-        self.session_glyphs.as_ref()
+    /// Installs the glyph sheets a join compiled, whose widths world entry waits for.
+    pub fn set_join_glyphs(
+        &mut self,
+        glyphs: Option<Arc<super::presentation::SessionGlyphSheets>>,
+    ) {
+        self.session.entry_awaits_glyphs = true;
+        self.session.session_glyphs = glyphs;
+    }
+
+    /// Whether the world can be entered without text changing width once its glyphs decode.
+    pub fn entry_glyphs_ready(&self) -> bool {
+        !self.session.entry_awaits_glyphs || self.session_glyphs().is_ready()
+    }
+
+    /// The glyph sheets text draws with: the session's, or the built-in emoticon glyphs when
+    /// its packs carry none.
+    pub fn session_glyphs(&self) -> &Arc<super::presentation::SessionGlyphSheets> {
+        self.session
+            .session_glyphs
+            .as_ref()
+            .unwrap_or_else(|| super::presentation::SessionGlyphSheets::builtin())
     }
 
     pub fn session_icons(&self) -> Option<&Arc<super::presentation::SessionIcons>> {
-        self.session_icons.as_ref()
+        self.session.session_icons.as_ref()
     }
 
     pub fn set_session_items(
         &mut self,
         items: Option<Arc<super::item_facts::SessionItemComponents>>,
     ) {
-        self.session_items = items;
+        self.session.session_items = items;
         self.item_name_generation = self.item_name_generation.wrapping_add(1);
     }
 
@@ -448,14 +644,19 @@ impl UiRuntime {
         self.item_name_generation
     }
 
+    /// The server's item components this session, when any item declares them.
+    pub fn session_items(&self) -> Option<&Arc<super::item_facts::SessionItemComponents>> {
+        self.session.session_items.as_ref()
+    }
+
     /// The server's components for `identifier` this session.
     pub fn item_components(&self, identifier: &str) -> Option<&protocol::ItemComponents> {
-        self.session_items.as_ref()?.get(identifier)
+        self.session.session_items.as_ref()?.get(identifier)
     }
 
     /// The semantic item-name colour resolved when session components were admitted.
     pub fn item_name_color(&self, identifier: &str) -> Option<ui::BedrockColor> {
-        self.session_items.as_ref()?.name_color(identifier)
+        self.session.session_items.as_ref()?.name_color(identifier)
     }
 
     /// Combines cached enchantments with the current numeric registry's shine fact.
@@ -486,11 +687,11 @@ impl UiRuntime {
     }
 
     pub fn set_server_ui(&mut self, pack: Option<Arc<super::presentation::ServerUiPack>>) {
-        self.server_ui = pack;
+        self.session.server_ui = pack;
     }
 
     pub fn server_ui(&self) -> Option<&Arc<super::presentation::ServerUiPack>> {
-        self.server_ui.as_ref()
+        self.session.server_ui.as_ref()
     }
 
     /// Identifies the language tables [`Self::translation`] reads; any
@@ -502,13 +703,13 @@ impl UiRuntime {
         [
             address(self.lang_catalog.as_ref()),
             address(self.active_lang.as_ref()),
-            address(self.server_lang.as_ref()),
+            address(self.session.server_lang.as_ref()),
         ]
     }
 
     pub(super) fn translation(&self, key: &str) -> Option<Arc<str>> {
         translate(
-            self.server_lang.as_deref(),
+            self.session.server_lang.as_deref(),
             self.active_lang.as_deref(),
             self.lang_catalog.as_deref(),
             key,
@@ -518,7 +719,7 @@ impl UiRuntime {
     /// The language tables [`Self::translation`] reads, detached for another thread.
     pub fn translator(&self) -> Translator {
         Translator {
-            server: self.server_lang.clone(),
+            server: self.session.server_lang.clone(),
             active: self.active_lang.clone(),
             base: self.lang_catalog.clone(),
         }
@@ -535,7 +736,10 @@ impl UiRuntime {
                 .translation(name)
                 .map_or_else(|| name.to_owned(), |text| text.as_ref().to_owned());
         }
-        if self.server_lang.is_some() || self.active_lang.is_some() || self.lang_catalog.is_some() {
+        if self.session.server_lang.is_some()
+            || self.active_lang.is_some()
+            || self.lang_catalog.is_some()
+        {
             if let Some(ids) = assets::item::names::serialization_ids(identifier) {
                 for id in ids.into_iter().filter(|id| !id.is_empty()) {
                     let key = if id.starts_with("item.record_") {

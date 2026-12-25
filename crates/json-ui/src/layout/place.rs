@@ -6,9 +6,37 @@ use serde_json::Value;
 
 use std::sync::Arc;
 
-use super::{Axis, LayoutEnv, Rect, ResolvedControl, axis_index, measure};
-use crate::anim::{AnimGraph, AnimKind, ControlAnims, GRAPH_KEY, Inherited, NodeAnim};
+use super::{Axis, LayoutEnv, Rect, ResolvedControl, axis_index, geometry, grid, measure, stack};
+use crate::anim::{AnimGraph, AnimKind, ControlAnims, GRAPH_KEY, Inherited, Motion, NodeAnim};
 use crate::expr::{self, AxisContext, Length};
+
+/// Resolve the rects of `parent`'s direct children within `parent_rect`.
+pub(super) fn layout_children<'a>(
+    parent: &'a ResolvedControl,
+    parent_rect: Rect,
+    env: &LayoutEnv,
+) -> Vec<(&'a ResolvedControl, Rect)> {
+    if grid::is_grid(parent) {
+        return grid::grid_children(parent, parent_rect, env);
+    }
+    if stack::orientation(parent).is_some() {
+        return stack::stack_children(parent, parent_rect, env);
+    }
+    let extent = [Some(parent_rect.w), Some(parent_rect.h)];
+    let sizes = measure::sizes(parent, extent, env);
+    let siblings = measure::sibling_maxima(parent, &sizes);
+    parent
+        .children
+        .iter()
+        .zip(sizes.iter())
+        .map(|(child, own)| {
+            (
+                child,
+                place_by_anchor(child, parent_rect, *own, siblings, env),
+            )
+        })
+        .collect()
+}
 
 /// The child's rect from its resolved size and anchor/offset within `parent_rect`:
 /// its `anchor_to` point lands on the parent's `anchor_from` point.
@@ -19,6 +47,9 @@ pub(super) fn place_by_anchor(
     siblings: [f64; 2],
     env: &LayoutEnv,
 ) -> Rect {
+    if let Some(rect) = crate::position::place(control, parent_rect, size) {
+        return rect;
+    }
     let from = anchor_from(control);
     // An anchored offset pins `anchor_to` to `anchor_from`.
     let to = if anchored_offset(control).is_some() {
@@ -32,7 +63,7 @@ pub(super) fn place_by_anchor(
     Rect::new(x, y, size[0], size[1])
 }
 
-/// The static `offset` in pixels. An anchored offset replaces an edge-anchored
+/// The `offset` in pixels, sampled or authored. An anchored offset replaces an edge-anchored
 /// axis with that fraction of the parent, measured in from the anchored edge.
 fn offset(
     control: &ResolvedControl,
@@ -41,9 +72,14 @@ fn offset(
     siblings: [f64; 2],
     env: &LayoutEnv,
 ) -> [f64; 2] {
-    let mut offset = control.properties.get("offset").map_or([0.0; 2], |pair| {
-        offset_pixels(control, pair, parent_rect, size, siblings, env)
-    });
+    let mut offset = if let Some(sampled) = geometry::offset(control) {
+        let contexts = offset_contexts(control, parent_rect, size, siblings, env);
+        std::array::from_fn(|axis| sampled[axis].eval_pixels(&contexts[axis]))
+    } else {
+        control.properties.get("offset").map_or([0.0; 2], |pair| {
+            offset_pixels(control, pair, parent_rect, size, siblings, env)
+        })
+    };
     if let Some(value) = anchored_offset(control) {
         let from = anchor_from(control);
         let parent = [parent_rect.w, parent_rect.h];
@@ -167,56 +203,95 @@ fn offset_pixels(
     siblings: [f64; 2],
     env: &LayoutEnv,
 ) -> [f64; 2] {
+    if !pair.is_array() {
+        return [0.0; 2];
+    }
+    offset_values(
+        pair,
+        &offset_contexts(control, parent_rect, size, siblings, env),
+    )
+}
+
+/// Evaluates an offset pair against already measured dimensions; keywords add no offset.
+fn offset_values(pair: &Value, contexts: &[AxisContext; 2]) -> [f64; 2] {
     let Value::Array(items) = pair else {
         return [0.0; 2];
     };
-    let children = measure::children(control, env, [Some(size[0]), Some(size[1])]);
     let axis_value = |axis: Axis| {
         let index = axis_index(axis);
         let Some(Length::Terms(terms)) = items.get(index).map(expr::length_from_value) else {
             return 0.0;
         };
-        let ctx = AxisContext {
-            parent: [parent_rect.w, parent_rect.h][index],
-            own_width: Some(size[0]),
-            own_height: Some(size[1]),
-            children: Some(children.content[index]),
-            children_max: Some(children.maximum[index]),
-            sibling_max: Some(siblings[index]),
-            natural: None,
-        };
-        Length::Terms(terms).eval_pixels(&ctx)
+        Length::Terms(terms).eval_pixels(&contexts[index])
     };
     [axis_value(Axis::X), axis_value(Axis::Y)]
 }
 
+/// The resolved dimensions shared by offset evaluation and animation endpoints.
+fn offset_contexts(
+    control: &ResolvedControl,
+    parent_rect: Rect,
+    size: [f64; 2],
+    siblings: [f64; 2],
+    env: &LayoutEnv,
+) -> [AxisContext; 2] {
+    let children = measure::children(control, env, size.map(Some));
+    std::array::from_fn(|index| AxisContext {
+        parent: [parent_rect.w, parent_rect.h][index],
+        own_width: Some(size[0]),
+        own_height: Some(size[1]),
+        children: Some(children.content[index]),
+        children_max: Some(children.maximum[index]),
+        sibling_max: Some(siblings[index]),
+        natural: None,
+    })
+}
+
 /// The control's animations with offset and size ends in pixels, `%` of the
-/// parent and `%x`/`%y` of the control's own size.
+/// parent and `%x`/`%y` of the control's own size. Packed children ignore offset;
+/// a replaced rect belongs to a widget or pointer rather than ordinary placement.
 pub(super) fn control_anims(
     control: &ResolvedControl,
     key: &str,
     rect: Rect,
     parent_rect: Rect,
     inherited: &Inherited,
-    packed: bool,
+    (packed, replaced): (bool, bool),
     env: &LayoutEnv,
 ) -> Option<Arc<ControlAnims>> {
     let mut graph: AnimGraph = AnimGraph::deserialize(control.properties.get(GRAPH_KEY)?).ok()?;
     if !graph.valid() {
         return None;
     }
+    let driven = geometry::drives(control);
+    let motion = |kind, placed: bool| match (graph.writes(kind), placed, driven) {
+        (false, ..) => Motion::Still,
+        (true, true, true) => Motion::Layout,
+        (true, true, false) if !replaced => Motion::Placeable,
+        _ => Motion::Paint,
+    };
+    let size_motion = motion(AnimKind::Size, true);
+    let offset_motion = if packed {
+        Motion::Still
+    } else {
+        motion(AnimKind::Offset, anchored_offset(control).is_none())
+    };
     let size = [rect.w, rect.h];
     let rest_offset = offset(control, parent_rect, size, [0.0; 2], env);
+    let mut contexts = None;
     for node in &mut graph.nodes {
-        let ends = match node.kind {
-            AnimKind::Offset => [&node.from_expr, &node.to_expr]
-                .map(|pair| offset_pixels(control, pair, parent_rect, size, [0.0; 2], env)),
-            AnimKind::Size => [&node.from_expr, &node.to_expr].map(|pair| match pair {
-                Value::Array(_) => offset_pixels(control, pair, parent_rect, size, [0.0; 2], env),
-                _ => size,
-            }),
-            _ => continue,
-        };
+        if !matches!(node.kind, AnimKind::Offset | AnimKind::Size) {
+            continue;
+        }
+        let contexts = contexts
+            .get_or_insert_with(|| offset_contexts(control, parent_rect, size, [0.0; 2], env));
+        let ends = [&node.from_expr, &node.to_expr].map(|pair| {
+            if node.kind == AnimKind::Size && !pair.is_array() {
+                size
+            } else {
+                offset_values(pair, contexts)
+            }
+        });
         // A stack item or grid cell has no offset term, so its offset animation is inert.
         let ends = if packed && node.kind == AnimKind::Offset {
             [rest_offset; 2]
@@ -225,6 +300,17 @@ pub(super) fn control_anims(
         };
         node.from = [ends[0][0] as f32, ends[0][1] as f32, 0.0, 0.0];
         node.to = [ends[1][0] as f32, ends[1][1] as f32, 0.0, 0.0];
+        for expression in [&mut node.from_expr, &mut node.to_expr] {
+            if packed && node.kind == AnimKind::Offset {
+                *expression = serde_json::json!(rest_offset);
+            } else if let Value::Array(axes) = expression {
+                for (axis, ctx) in axes.iter_mut().zip(contexts.iter()) {
+                    *axis = expr::length_from_value(axis)
+                        .animation_terms(ctx, node.kind == AnimKind::Size)
+                        .to_value();
+                }
+            }
+        }
     }
     let context = inherited.own(control);
     let wait_scale = control
@@ -241,6 +327,7 @@ pub(super) fn control_anims(
         node.duration *= wait_scale;
     }
     let anchor = anchor_to(control);
+    let needs_texture = graph.flips() || graph.nodes.iter().any(|node| node.wait_until_rendered);
     Some(Arc::new(ControlAnims {
         key: key.to_owned(),
         graph,
@@ -263,6 +350,12 @@ pub(super) fn control_anims(
             .filter(|name| !name.is_empty())
             .map(str::to_owned),
         has_sprite: control.control_type.as_deref() == Some("image"),
+        render_texture: needs_texture
+            .then(|| crate::emit::sprite_texture(control))
+            .flatten()
+            .map(str::to_owned),
+        size_motion,
+        offset_motion,
     }))
 }
 

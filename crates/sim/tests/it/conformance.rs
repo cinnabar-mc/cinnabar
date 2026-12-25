@@ -657,6 +657,9 @@ fn terrain_trace_audits_observed_ticks_without_claiming_unsupported_conformance(
                 Some("soul_sand") => Some(
                     "Vanilla differs from Go: soul sand multiplies acceleration friction by 1.225",
                 ),
+                Some("ladder_wall_climb") => Some(
+                    "Vanilla differs from Go: a wall climb carries its speed in the velocity, not the retained collision",
+                ),
                 Some("slime_walk") => Some(
                     "Vanilla differs from Go: standing on slime damps velocity by 0.4 + |vy| * 0.2 after friction",
                 ),
@@ -678,12 +681,12 @@ fn terrain_trace_audits_observed_ticks_without_claiming_unsupported_conformance(
         .join("\n");
     let audit = audit_scenario_trace_jsonl(&retained, &Simulator::default(), 1.0e-6).unwrap();
     assert_eq!(audit.scripts, 31);
-    assert_eq!(audit.observed_steps, 22);
+    assert_eq!(audit.observed_steps, 20);
     // Only the strata bedsim v0.1.3 genuinely implements are observed. Fluids,
     // bubble columns, scaffolding, honey, cobweb sensing, the step-correction
     // divergences, bounce gravity, and the unloaded-chunk error contract have no bedsim oracle,
     // so they stay an explicit coverage ledger rather than a parity claim.
-    assert_eq!(audit.unsupported_scripts, 20);
+    assert_eq!(audit.unsupported_scripts, 21);
     assert!(matches!(
         verify_scenario_trace_jsonl(&retained, &Simulator::default(), 1.0e-6),
         Err(ConformanceError::UnsupportedEvidence { count }) if count == audit.unsupported_scripts
@@ -803,4 +806,52 @@ fn terrain_scenario_audit_detects_environment_and_content_identity_mutations() {
             "identity did not bind {path:?}"
         );
     }
+}
+
+/// A scenario world's registry must match its query identities, or merging them fails the tick.
+#[test]
+fn scenario_world_registry_identity_matches_its_queries() {
+    let world = sim::ScenarioWorld {
+        name: "floor".into(),
+        origin: [0; 3],
+        revision: 1,
+        boxes: Box::new([Aabb::new(
+            Vec3::new(-1.0, -1.0, -1.0),
+            Vec3::new(2.0, 0.0, 2.0),
+        )]),
+        physics: BlockPhysicsFacts {
+            friction: 0.6,
+            horizontal_speed_factor: 1.0,
+            vertical_speed_factor: 1.0,
+            fluid_height_blocks: 0.0,
+            flags: Default::default(),
+            surface_response: sim::SurfaceResponse::None,
+        },
+        unloaded: false,
+    };
+    let feet = Vec3::new(0.5, 0.0, 0.5);
+    let player = Aabb::player_at(feet);
+    let query = player.grown(1.0);
+    assert_eq!(
+        world.collision_boxes(query).unwrap().identity.registry,
+        world.registry_identity()
+    );
+    let colliders = sim::mover_collision_boxes_with_provenance(
+        &world,
+        &PlayerState::new(feet),
+        &MovementInput::default(),
+        player,
+        query,
+    )
+    .unwrap();
+    assert_eq!(colliders.identity.registry, world.registry_identity());
+    assert_eq!(colliders.value.len(), 1);
+    // An immobile tick seeds its identity from the registry, then samples climber terrain.
+    let immobile = MovementInput {
+        immobile: true,
+        ..MovementInput::default()
+    };
+    Simulator::default()
+        .tick(&mut PlayerState::new(feet), immobile, &world)
+        .unwrap();
 }

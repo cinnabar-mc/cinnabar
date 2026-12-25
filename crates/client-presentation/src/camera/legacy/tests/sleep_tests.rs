@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::local_player::{CameraPose, CameraPublicationContext, LocalPlayerFrameCarrier};
 use crate::local_player_camera_receipt::{
-    CameraPublicationAttempt, begin_camera_publication_attempt, published_default_camera,
+    CameraPublicationAttempt, begin_camera_publication_attempt,
 };
 use crate::observations::{CollisionLookup, SessionObservation};
 
@@ -26,33 +26,6 @@ fn bed_collisions(app: &mut App, bed: [i32; 3], direction: usize) -> TestCollisi
         registry,
         bed_rotation: Some([90.0, 0.0, 270.0, 180.0][direction]),
     }
-}
-
-/// Applies camera effects with the same world observation used to sample hand motion.
-#[allow(clippy::too_many_arguments)]
-fn present(
-    time: Res<Time>,
-    settings: Res<CameraSettingsAuthority>,
-    hand: Res<FirstPersonHandMotion>,
-    view: Res<LocalViewPose>,
-    world: Res<TestWorld>,
-    server: ResMut<ServerCameraView>,
-    cameras: Query<(&mut Transform, Option<&mut Projection>), With<FlyCamera>>,
-) {
-    crate::camera::presentation::apply_camera_presentation(
-        time,
-        settings,
-        None,
-        hand,
-        None,
-        view,
-        Some(WorldObservation {
-            stream: Some(&world.0),
-        }),
-        None,
-        server,
-        cameras,
-    );
 }
 
 #[derive(Resource, Default)]
@@ -150,28 +123,6 @@ fn publish(
     );
 }
 
-/// Reads the camera through the same publication gate used by named audio.
-fn audio_camera(
-    world: Res<TestWorld>,
-    receipt: Res<CameraPublicationAttempt>,
-    frame: Res<LocalPlayerFrameCarrier>,
-    camera: Res<CameraPose>,
-    physics: Res<TestPhysics>,
-    cameras: Query<&Transform, With<FlyCamera>>,
-) -> Option<[f32; 3]> {
-    published_default_camera(
-        WorldObservation {
-            stream: Some(&world.0),
-        },
-        SESSION,
-        &receipt,
-        &frame,
-        &camera,
-        &*physics,
-        &cameras,
-    )
-}
-
 #[test]
 fn sleeping_pose_is_shared_before_camera_publication_and_reanchors_only_on_transitions() {
     let bed = BED;
@@ -260,7 +211,7 @@ fn sleeping_pose_is_shared_before_camera_publication_and_reanchors_only_on_trans
                         look
                     };
                     // These getters also supply both actor query publication passes.
-                    assert!(view.camera_rotation().abs_diff_eq(rotation, 1e-5));
+                    assert!(view.player_camera_rotation().abs_diff_eq(rotation, 1e-5));
                     let expected = crate::camera::perspective_pose(eye, rotation, perspective);
                     assert!(captured.translation.abs_diff_eq(expected.translation, 1e-5));
                     assert!(captured.rotation.abs_diff_eq(expected.rotation, 1e-5));
@@ -277,11 +228,14 @@ fn sleeping_pose_is_shared_before_camera_publication_and_reanchors_only_on_trans
                             .pose(),
                         captured
                     );
-                    let eligible = app.world_mut().run_system_cached(audio_camera).unwrap();
+                    let proof = app
+                        .world()
+                        .resource::<CameraPublicationAttempt>()
+                        .published()
+                        .unwrap();
                     assert_eq!(
-                        eligible,
-                        (perspective == PerspectiveMode::FirstPerson)
-                            .then_some(captured.translation.to_array())
+                        (proof.transform, proof.perspective),
+                        (captured, perspective)
                     );
                     assert_eq!(*app.world().resource::<LocalViewPose>(), view);
                     assert_eq!(app.world().resource::<TestPhysics>().state, physics);
@@ -371,7 +325,7 @@ fn sleep_state(app: &mut App, sequence: u64, sleeping: bool, bed: Option<[i32; 3
 }
 
 #[test]
-fn sleeping_camera_keeps_its_published_eye_height_and_restores_java_adjustment_on_waking() {
+fn sleeping_camera_keeps_its_published_eye_height_in_both_animation_modes() {
     let bed = BED;
     let (eye, feet) = crate::local_player::sleeping_subject_position(bed);
     for java in [false, true] {
@@ -399,7 +353,7 @@ fn sleeping_camera_keeps_its_published_eye_height_and_restores_java_adjustment_o
                     .world_mut()
                     .spawn((FlyCamera::default(), Transform::from_translation(eye)))
                     .id();
-                // Keep the same lowered eye to check that only awake Java poses are corrected.
+                // Keep the same lowered eye: neither animation mode moves the camera off it.
                 for (sequence, sleeping) in [(2, false), (3, true), (4, false)] {
                     sleep_state(&mut app, sequence, sleeping, bed_metadata);
                     *app.world_mut().get_mut::<Transform>(camera).unwrap() =
@@ -407,23 +361,8 @@ fn sleeping_camera_keeps_its_published_eye_height_and_restores_java_adjustment_o
                     app.world_mut().run_system_cached(sample).unwrap();
                     app.world_mut().run_system_cached(present).unwrap();
 
-                    let adjustment = if java && !sleeping {
-                        protocol::STANDING_PLAYER_EYE_HEIGHT - (eye.y - feet.y)
-                    } else {
-                        0.0
-                    };
-                    assert_eq!(
-                        app.world()
-                            .resource::<FirstPersonHandMotion>()
-                            .eye_height_adjustment,
-                        adjustment
-                    );
                     let rendered = app.world().get::<Transform>(camera).unwrap();
-                    assert!(
-                        rendered
-                            .translation
-                            .abs_diff_eq(eye + Vec3::Y * adjustment, 1e-5)
-                    );
+                    assert!(rendered.translation.abs_diff_eq(eye, 1e-5));
                     assert_eq!(rendered.rotation, Quat::IDENTITY);
                     assert_eq!(*app.world().resource::<LocalViewPose>(), view);
                     assert_eq!(app.world().resource::<TestPhysics>().state, physics);
@@ -498,6 +437,10 @@ fn sleep_entry_after_freelook_reanchors_the_first_person_hand() {
                 .resource_mut::<CameraSettingsAuthority>()
                 .replace(1, &user)
                 .unwrap();
+            // Every sample below is one 60 Hz frame, which would move an unsettled spring.
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs_f32(1.0 / 60.0));
             let collisions = bed_collisions(&mut app, BED, 0);
             app.insert_resource(collisions);
             app.world_mut()
@@ -582,7 +525,10 @@ fn sleep_entry_after_freelook_reanchors_the_first_person_hand() {
                 .unwrap();
             assert_sway(&mut app, 0.0, 0.0);
             let view = app.world().resource::<LocalViewPose>();
-            assert!(view.camera_rotation().abs_diff_eq(view.rotation(), 1e-5));
+            assert!(
+                view.player_camera_rotation()
+                    .abs_diff_eq(view.rotation(), 1e-5)
+            );
             assert_eq!(app.world().resource::<TestPhysics>().state, physics);
             // A real turn immediately after waking must retain its ordinary hand lag.
             app.world_mut()
@@ -594,64 +540,63 @@ fn sleep_entry_after_freelook_reanchors_the_first_person_hand() {
             app.world_mut()
                 .run_system_cached(resolve_presentation)
                 .unwrap();
-            assert_sway(&mut app, 0.0, 3.0);
+            // Java lags a tenth of the turn; Bedrock's spring is one saturated frame in.
+            assert_sway(&mut app, 0.0, if java { 3.0 } else { 0.808_594 });
         }
     }
 }
 
 #[test]
-fn awake_presentation_preserves_normal_turn_sway_across_perspectives() {
-    for java in [false, true] {
-        let mut app = camera_app();
-        let mut user = ui::UserSettings::default();
-        user.video.java_animations = java;
-        app.world_mut()
-            .resource_mut::<CameraSettingsAuthority>()
-            .replace(1, &user)
-            .unwrap();
-        app.insert_resource(TestCollisions::default());
-        tick(&mut app, 1);
+fn awake_presentation_preserves_java_turn_sway_across_perspectives() {
+    let mut app = camera_app();
+    let mut user = ui::UserSettings::default();
+    user.video.java_animations = true;
+    app.world_mut()
+        .resource_mut::<CameraSettingsAuthority>()
+        .replace(1, &user)
+        .unwrap();
+    app.insert_resource(TestCollisions::default());
+    tick(&mut app, 1);
+    app.world_mut()
+        .run_system_cached(resolve_presentation)
+        .unwrap();
+    assert_sway(&mut app, 0.0, 0.0);
+    let anchor = app
+        .world()
+        .resource::<LocalViewPose>()
+        .camera_reanchor_epoch();
+    app.world_mut()
+        .resource_mut::<LocalViewPose>()
+        .turn_look_rotation(
+            Quat::from_euler(
+                EulerRot::YXZ,
+                -30.0_f32.to_radians(),
+                -20.0_f32.to_radians(),
+                0.0,
+            ),
+            -30.0_f32.to_radians(),
+        );
+    for _ in 0..3 {
         app.world_mut()
             .run_system_cached(resolve_presentation)
             .unwrap();
-        assert_sway(&mut app, 0.0, 0.0);
-        let anchor = app
-            .world()
-            .resource::<LocalViewPose>()
-            .camera_reanchor_epoch();
+        assert_sway(&mut app, 2.0, 3.0);
+        assert_eq!(
+            app.world()
+                .resource::<LocalViewPose>()
+                .camera_reanchor_epoch(),
+            anchor
+        );
         app.world_mut()
-            .resource_mut::<LocalViewPose>()
-            .turn_look_rotation(
-                Quat::from_euler(
-                    EulerRot::YXZ,
-                    -30.0_f32.to_radians(),
-                    -20.0_f32.to_radians(),
-                    0.0,
-                ),
-                -30.0_f32.to_radians(),
-            );
-        for _ in 0..3 {
-            app.world_mut()
-                .run_system_cached(resolve_presentation)
-                .unwrap();
-            assert_sway(&mut app, 2.0, 3.0);
-            assert_eq!(
-                app.world()
-                    .resource::<LocalViewPose>()
-                    .camera_reanchor_epoch(),
-                anchor
-            );
-            app.world_mut()
-                .resource_mut::<CameraSettingsAuthority>()
-                .cycle_perspective();
-        }
-        tick(&mut app, 2);
-        for (alpha, gain) in [(0.0, 1.0), (0.5, 0.75), (1.0, 0.5)] {
-            app.world_mut().resource_mut::<TestPhysics>().alpha = alpha;
-            app.world_mut()
-                .run_system_cached(resolve_presentation)
-                .unwrap();
-            assert_sway(&mut app, 2.0 * gain, 3.0 * gain);
-        }
+            .resource_mut::<CameraSettingsAuthority>()
+            .cycle_perspective();
+    }
+    tick(&mut app, 2);
+    for (alpha, gain) in [(0.0, 1.0), (0.5, 0.75), (1.0, 0.5)] {
+        app.world_mut().resource_mut::<TestPhysics>().alpha = alpha;
+        app.world_mut()
+            .run_system_cached(resolve_presentation)
+            .unwrap();
+        assert_sway(&mut app, 2.0 * gain, 3.0 * gain);
     }
 }

@@ -1,11 +1,15 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use assets::{
     AssetError, EntityAnimationChannel, EntityAnimationClip, EntityAnimationController,
     EntityAnimationKeyframe, EntityAssetKind, EntityAssetSource, EntityAssetSymbol,
-    EntityControllerAnimation, EntityControllerAnimationTarget, EntityControllerState,
-    EntityControllerTransition, EntityGeometry, EntityRenderData, EntityRigAnimationBinding,
-    EntityRigBinding, EntityRigControllerBinding, EntityRigGeometryBinding,
+    EntityClipSchedule, EntityControllerAnimation, EntityControllerAnimationTarget,
+    EntityControllerState, EntityControllerTransition, EntityGeometry, EntityRenderData,
+    EntityRigAnimationBinding, EntityRigBinding, EntityRigControllerBinding,
+    EntityRigGeometryBinding,
 };
 use serde_json::Value;
 
@@ -18,6 +22,7 @@ mod outcome;
 mod render;
 mod rig;
 pub(crate) mod roots;
+mod schedule;
 mod selection;
 
 use clip::{
@@ -47,9 +52,70 @@ pub(super) struct AnimationPayload {
     pub rig_bindings: Box<[EntityRigBinding]>,
     pub rig_geometries: Box<[EntityRigGeometryBinding]>,
     pub rig_animations: Box<[EntityRigAnimationBinding]>,
+    pub clip_schedules: Box<[EntityClipSchedule]>,
     pub rig_controllers: Box<[EntityRigControllerBinding]>,
     pub render: EntityRenderData,
+    /// Materials left unresolved past their bounds; they draw as layers without one.
+    pub unresolved_materials: u32,
+    /// Entity material counts the pack compile reports once.
+    pub material_diagnostics: assets::EntityMaterialDiagnostics,
+    pub material_provenance: Box<[assets::entity::material_report::EntityMaterialProvenance]>,
     pub outcomes: Box<[CompileReferenceOutcome<u32>]>,
+}
+
+impl AnimationPayload {
+    /// Rejects a symbol that has neither compiled output nor an explicit fallback or rejection.
+    pub(super) fn validate_reference_coverage(
+        &self,
+        symbols: &[EntityAssetSymbol],
+    ) -> Result<(), AssetError> {
+        let attributed = self
+            .outcomes
+            .iter()
+            .filter_map(|outcome| match outcome {
+                CompileReferenceOutcome::Resolved(_) => None,
+                CompileReferenceOutcome::OptionalStaticFallback { symbol, .. }
+                | CompileReferenceOutcome::RequiredRigRejected { symbol, .. } => Some(*symbol),
+            })
+            .collect::<BTreeSet<_>>();
+        let compiled_clips = self
+            .clips
+            .iter()
+            .map(|clip| clip.symbol)
+            .collect::<BTreeSet<_>>();
+        let compiled_controllers = self
+            .controllers
+            .iter()
+            .map(|controller| controller.symbol)
+            .collect::<BTreeSet<_>>();
+        let compiled_entities = self
+            .rig_bindings
+            .iter()
+            .map(|rig| rig.entity_symbol)
+            .collect::<BTreeSet<_>>();
+        for (index, symbol) in symbols.iter().enumerate() {
+            let index = index as u32;
+            let covered = match symbol.kind {
+                EntityAssetKind::Animation => {
+                    compiled_clips.contains(&index) || attributed.contains(&index)
+                }
+                EntityAssetKind::AnimationController => {
+                    compiled_controllers.contains(&index) || attributed.contains(&index)
+                }
+                EntityAssetKind::Entity | EntityAssetKind::Attachable => {
+                    compiled_entities.contains(&index) || attributed.contains(&index)
+                }
+                _ => true,
+            };
+            if !covered {
+                return Err(invalid(format!(
+                    "unexplained entity asset loss for {:?} `{}`",
+                    symbol.kind, symbol.identifier
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 type ClipIndices = BTreeMap<(Box<str>, u32), u32>;
@@ -84,6 +150,26 @@ pub(super) fn compile(
     let geometry_selections =
         compile_geometry_selections(root, payloads, sources, geometries, &environments, molang)?;
 
+    let animation_symbols = rig::unique_symbol_indices(
+        &RigSources {
+            root,
+            payloads,
+            sources,
+            symbols,
+            geometries,
+        },
+        EntityAssetKind::Animation,
+    )?;
+    let controller_symbols = rig::unique_symbol_indices(
+        &RigSources {
+            root,
+            payloads,
+            sources,
+            symbols,
+            geometries,
+        },
+        EntityAssetKind::AnimationController,
+    )?;
     let mut pending_clips = Vec::new();
     for source in sources
         .iter()
@@ -108,9 +194,41 @@ pub(super) fn compile(
     let mut clips = Vec::new();
     let mut channels = Vec::new();
     let mut keyframes = Vec::new();
+    let mut clip_schedules = Vec::new();
     let mut clip_indices = ClipIndices::new();
+    // A player's skin can replace its model with one that adds bones, whichever geometry the
+    // player's controllers select, so every player geometry keeps those bones' channels.
+    let player = assets::facts::entity::NativeEntityClass::Player.identifier();
+    let mut skin_modelled = std::collections::BTreeSet::<u32>::new();
+    for environment in environments.iter().filter(|environment| {
+        Some(
+            symbols[environment.entity_symbol as usize]
+                .identifier
+                .as_ref(),
+        ) == player
+    }) {
+        skin_modelled.extend(environment.geometry);
+        if let Some(GeometrySelection::Supported(selectable)) =
+            selection_for(environment, &geometry_selections)
+        {
+            skin_modelled.extend(selectable.iter().map(|candidate| candidate.geometry));
+        }
+        skin_modelled.extend(environment.alias_geometries.iter().copied());
+    }
     for (symbol, source, definition) in pending_clips {
         let identifier = symbols[symbol as usize].identifier.as_ref();
+        // Omit conflicting definitions from every lookup path, including server requests.
+        if animation_symbols
+            .get(identifier)
+            .is_some_and(Option::is_none)
+        {
+            outcomes.push(fallback(
+                source,
+                symbol,
+                FallbackReason::AmbiguousAnimationReference,
+            ));
+            continue;
+        }
         let used_geometries = environments
             .iter()
             .flat_map(|environment| {
@@ -155,9 +273,12 @@ pub(super) fn compile(
             ));
             continue;
         }
-        let definition = definition
-            .as_object()
-            .ok_or_else(|| invalid("animation definition must be an object"))?;
+        // An invalid definition loses only its own clips; the stack's other animations and
+        // entities still apply.
+        let Some(definition) = definition.as_object() else {
+            outcomes.push(fallback(source, symbol, FallbackReason::InvalidDefinition));
+            continue;
+        };
         if definition
             .get("animation_length")
             .and_then(Value::as_str)
@@ -170,59 +291,87 @@ pub(super) fn compile(
             ));
             continue;
         }
-        let mut partial = false;
-        if retain_server_clips {
-            let names: Vec<Box<str>> = definition
-                .get("bones")
-                .and_then(Value::as_object)
-                .into_iter()
-                .flat_map(|bones| bones.keys())
-                .map(|name| name.to_ascii_lowercase().into())
-                .collect();
-            match compile_clip_for_geometry(
-                symbol,
-                source,
-                definition,
-                (None, &names),
-                ClipOutputs {
-                    clips: &mut clips,
-                    channels: &mut channels,
-                    keyframes: &mut keyframes,
-                    molang,
-                },
-            ) {
-                Ok((_, dropped)) => partial |= dropped > 0,
-                Err(ClipCompileError::Invalid(error)) => return Err(error),
+        let checkpoint = (clips.len(), channels.len(), keyframes.len(), molang.mark());
+        let mut compiled = Vec::new();
+        let result: Result<bool, AssetError> = 'clip: {
+            let mut partial = false;
+            if retain_server_clips {
+                let names: Vec<Box<str>> = definition
+                    .get("bones")
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flat_map(|bones| bones.keys())
+                    .map(|name| name.to_ascii_lowercase().into())
+                    .collect();
+                match compile_clip_for_geometry(
+                    symbol,
+                    source,
+                    definition,
+                    (None, &names, false),
+                    ClipOutputs {
+                        clips: &mut clips,
+                        channels: &mut channels,
+                        keyframes: &mut keyframes,
+                        molang,
+                    },
+                ) {
+                    Ok((_, dropped)) => partial |= dropped > 0,
+                    Err(ClipCompileError::Invalid(error)) => break 'clip Err(error),
+                }
             }
-        }
-        for geometry in used_geometries {
-            match compile_clip_for_geometry(
-                symbol,
-                source,
-                definition,
-                (Some(geometry), &effective_bones[geometry as usize]),
-                ClipOutputs {
-                    clips: &mut clips,
-                    channels: &mut channels,
-                    keyframes: &mut keyframes,
-                    molang,
-                },
-            ) {
-                Ok((clip, dropped)) => {
-                    partial |= dropped > 0;
+            for geometry in used_geometries {
+                match compile_clip_for_geometry(
+                    symbol,
+                    source,
+                    definition,
+                    (
+                        Some(geometry),
+                        &effective_bones[geometry as usize],
+                        skin_modelled.contains(&geometry),
+                    ),
+                    ClipOutputs {
+                        clips: &mut clips,
+                        channels: &mut channels,
+                        keyframes: &mut keyframes,
+                        molang,
+                    },
+                ) {
+                    Ok((clip, dropped)) => {
+                        partial |= dropped > 0;
+                        compiled.push((geometry, clip));
+                    }
+                    Err(ClipCompileError::Invalid(error)) => break 'clip Err(error),
+                }
+            }
+            Ok(partial)
+        };
+        match result {
+            Ok(partial) => {
+                let (schedule, dropped) = schedule::compile(symbol, definition, molang);
+                clip_schedules.extend(schedule);
+                let partial = partial || dropped > 0;
+                for (geometry, clip) in compiled {
                     clip_indices.insert((identifier.into(), geometry), clip);
                 }
-                Err(ClipCompileError::Invalid(error)) => return Err(error),
+                if partial {
+                    outcomes.push(fallback(
+                        source,
+                        symbol,
+                        FallbackReason::UnsupportedOptionalExpression,
+                    ));
+                }
+            }
+            Err(_) => {
+                let (clip_count, channel_count, keyframe_count, mark) = checkpoint;
+                clips.truncate(clip_count);
+                channels.truncate(channel_count);
+                keyframes.truncate(keyframe_count);
+                molang.rollback(mark);
+                outcomes.push(fallback(source, symbol, FallbackReason::InvalidDefinition));
             }
         }
-        if partial {
-            outcomes.push(fallback(
-                source,
-                symbol,
-                FallbackReason::UnsupportedOptionalExpression,
-            ));
-        }
     }
+    clip_schedules.sort_by_key(|schedule: &EntityClipSchedule| schedule.animation);
     let PendingControllers {
         controllers: pending_controllers,
         failed: controller_fallbacks,
@@ -233,6 +382,7 @@ pub(super) fn compile(
         sources,
         ControllerInputs {
             symbol_indices: &symbol_indices,
+            controller_symbols: &controller_symbols,
             clip_indices: &clip_indices,
             environments: &environments,
             geometry_selections: &geometry_selections,
@@ -267,7 +417,12 @@ pub(super) fn compile(
         outcomes.push(fallback(
             definition.source_index,
             symbol as u32,
-            if referenced {
+            if controller_symbols
+                .get(definition.identifier.as_ref())
+                .is_some_and(Option::is_none)
+            {
+                FallbackReason::AmbiguousAnimationReference
+            } else if referenced {
                 FallbackReason::UnsupportedOptionalExpression
             } else {
                 FallbackReason::UnreferencedDefinition
@@ -289,6 +444,7 @@ pub(super) fn compile(
             geometries,
         },
         RigInputs {
+            animation_symbols: &animation_symbols,
             clip_indices: &clip_indices,
             controllers: &pending_controllers,
             geometry_selections: &geometry_selections,
@@ -318,7 +474,12 @@ pub(super) fn compile(
     }
     let finalized_rigs = rig_payload.finalize(&name_index, &finalized.indices)?;
     outcomes.extend(finalized_rigs.outcomes);
-    let render = compile_render(
+    let render::RenderOutput {
+        render,
+        unresolved: unresolved_materials,
+        diagnostics: material_diagnostics,
+        provenance: material_provenance,
+    } = compile_render(
         RenderSources {
             root,
             payloads,
@@ -342,8 +503,12 @@ pub(super) fn compile(
         rig_bindings: finalized_rigs.bindings,
         rig_geometries: finalized_rigs.geometries,
         rig_animations: finalized_rigs.animations,
+        clip_schedules: clip_schedules.into(),
         rig_controllers: finalized_rigs.controllers,
         render,
+        unresolved_materials,
+        material_diagnostics,
+        material_provenance,
         outcomes: outcomes.into_boxed_slice(),
     })
 }

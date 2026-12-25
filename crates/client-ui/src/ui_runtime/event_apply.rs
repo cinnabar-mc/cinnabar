@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use launcher::menu::settings_options::{ExpandedTextTooLarge, SettingId};
 use protocol::{
     CommandOutputEvent, HudEvent, TextEvent, TextKind, TitleAction, TitleEvent, UiEvent,
 };
@@ -39,15 +40,60 @@ impl UiRuntime {
                 fifo_sequence: envelope.fifo_sequence,
             });
         }
-        let event_millis = envelope.local_millis;
         let outcome = match envelope.event {
+            UiEvent::GameMode(event) => self.apply_game_mode_update(player_runtime, event.update),
+            UiEvent::DefaultGameMode(event) => {
+                self.apply_default_game_mode_update(player_runtime, event.update)
+            }
+            event => self.apply_display_event(
+                player_runtime,
+                event,
+                envelope.fifo_sequence,
+                envelope.local_millis,
+            )?,
+        };
+        self.session.last_fifo_sequence = Some(envelope.fifo_sequence);
+        self.session.last_local_millis = Some(envelope.local_millis);
+        if let Some(server_tick) = envelope.server_tick {
+            self.observe_presentation_tick(server_tick, envelope.local_millis);
+        }
+        Ok(outcome)
+    }
+
+    /// Whether [`Self::apply`] with `event` may write the player as well as the UI.
+    pub const fn event_writes_player(event: &UiEvent) -> bool {
+        matches!(event, UiEvent::GameMode(_) | UiEvent::DefaultGameMode(_))
+    }
+
+    /// Applies an event that only reads the player.
+    fn apply_display_event(
+        &mut self,
+        player_runtime: &player_state::PlayerState,
+        event: UiEvent,
+        fifo_sequence: u64,
+        event_millis: u64,
+    ) -> Result<UiApplyOutcome, UiRuntimeError> {
+        Ok(match event {
+            UiEvent::Locator(events) => {
+                let before = self.session.locator.skipped;
+                for event in events {
+                    self.session.locator.apply(event);
+                }
+                if self.session.locator.skipped != before {
+                    tracing::warn!(
+                        skipped = self.session.locator.skipped - before,
+                        "skipped invalid locator data"
+                    );
+                }
+                UiApplyOutcome::Applied
+            }
             UiEvent::DeathInfo(event) => {
                 self.apply_death_info(event);
                 UiApplyOutcome::Applied
             }
-            UiEvent::Text(event) => self.apply_text(event, envelope.fifo_sequence, event_millis)?,
+            UiEvent::Text(event) => self.apply_text(event, fifo_sequence, event_millis)?,
             UiEvent::CommandOutput(event) => {
-                self.apply_command_output(event, envelope.fifo_sequence, event_millis)?
+                self.apply_command_output(event, fifo_sequence, event_millis)?
             }
             UiEvent::RawText(event) if event.document.has_unresolved_components() => {
                 // Score/selector/translation components resolve against the
@@ -56,10 +102,10 @@ impl UiRuntime {
                 let resolved = self.resolve_raw_text(&event.document);
                 let mut text = event.text;
                 text.message = Arc::from(resolved.text);
-                self.apply_resolved_text(text, envelope.fifo_sequence, event_millis)?
+                self.apply_resolved_text(text, fifo_sequence, event_millis)?
             }
             UiEvent::RawText(event) => {
-                self.apply_resolved_text(event.text, envelope.fifo_sequence, event_millis)?
+                self.apply_resolved_text(event.text, fifo_sequence, event_millis)?
             }
             UiEvent::Title(mut event)
                 if event
@@ -70,47 +116,50 @@ impl UiRuntime {
                 let document = event.document.clone().expect("guard checked the document");
                 let resolved = self.resolve_raw_text(&document);
                 event.text = Arc::from(resolved.text);
-                self.apply_title(event, envelope.fifo_sequence, event_millis)?;
+                self.apply_title(event, fifo_sequence, event_millis)?;
                 UiApplyOutcome::Applied
             }
             UiEvent::Title(event) => {
-                self.apply_title(event, envelope.fifo_sequence, event_millis)?;
+                self.apply_title(event, fifo_sequence, event_millis)?;
                 UiApplyOutcome::Applied
             }
             UiEvent::Hud(event) => {
-                self.apply_hud(event, envelope.fifo_sequence, event_millis)?;
+                self.apply_hud(event, fifo_sequence, event_millis)?;
                 UiApplyOutcome::Applied
             }
             UiEvent::ChatAutocomplete(event) => {
-                self.chat_autocomplete_catalog
+                self.session
+                    .chat_autocomplete_catalog
                     .apply(event)
                     .map_err(UiRuntimeError::ChatAutocompleteCatalog)?;
                 UiApplyOutcome::Applied
             }
             UiEvent::AvailableCommands(event) => {
-                self.chat_autocomplete_catalog.apply_commands(event);
+                self.session.chat_autocomplete_catalog.apply_commands(event);
                 UiApplyOutcome::Applied
             }
             UiEvent::Objective(event) => scoreboard_adapter::apply_outcome(
-                self.scoreboards
-                    .apply(envelope.fifo_sequence, scoreboard_adapter::objective(event))
+                self.session
+                    .scoreboards
+                    .apply(fifo_sequence, scoreboard_adapter::objective(event))
                     .map_err(UiRuntimeError::RetainedUiSequence)?,
             ),
             UiEvent::Score(event) => scoreboard_adapter::apply_outcome(
-                self.scoreboards
-                    .apply(envelope.fifo_sequence, scoreboard_adapter::score(event))
+                self.session
+                    .scoreboards
+                    .apply(fifo_sequence, scoreboard_adapter::score(event))
                     .map_err(UiRuntimeError::RetainedUiSequence)?,
             ),
-            UiEvent::Boss(event) => self.apply_boss(envelope.fifo_sequence, event)?,
-            UiEvent::GameMode(event) => self.apply_game_mode_update(player_runtime, event.update),
+            UiEvent::Boss(event) => self.apply_boss(fifo_sequence, event)?,
+            // `apply` keeps the events that write the player.
+            UiEvent::GameMode(_) | UiEvent::DefaultGameMode(_) => {
+                UiApplyOutcome::IgnoredByReceiveStore
+            }
             // Targeted mode updates must pass the world stream's local-unique-ID
             // admission first; a direct UI injection cannot establish that identity.
             UiEvent::PlayerGameMode { .. } => {
-                self.gameplay_hud.note_odd_hud_packet();
+                self.session.gameplay_hud.note_odd_hud_packet();
                 UiApplyOutcome::IgnoredByReceiveStore
-            }
-            UiEvent::DefaultGameMode(event) => {
-                self.apply_default_game_mode_update(player_runtime, event.update)
             }
             UiEvent::GameRules { hud, death } => {
                 self.apply_hud_rules(hud);
@@ -119,8 +168,9 @@ impl UiRuntime {
             }
             UiEvent::SleepStatus(event) => self.apply_sleep_status(&event),
             UiEvent::ShowCredits(event) => {
-                self.credits
-                    .open(event.runtime_id, envelope.fifo_sequence, event_millis);
+                self.session
+                    .credits
+                    .open(event.runtime_id, fifo_sequence, event_millis);
                 UiApplyOutcome::Applied
             }
             UiEvent::Form(event) => {
@@ -131,28 +181,42 @@ impl UiRuntime {
                     title = ?event.title,
                     "form received"
                 );
-                self.forms.admit(
-                    event,
-                    envelope.fifo_sequence,
-                    self.session_id,
-                    self.chat_focused || self.inventory_open,
-                );
+                let busy = self.session.chat_focused
+                    || self.container_shows_menu(player_runtime)
+                    || self.command_block_shows_menu()
+                    || self.session.data_driven.owns_input();
+                self.session
+                    .forms
+                    .admit(event, fifo_sequence, self.session.session_id, busy);
+                // A form over a container takes the pointer, so the container never sees the
+                // release that would end a drag in flight; forget the gesture instead.
+                if !busy && self.session.inventory_open && self.session.forms.owns_input() {
+                    self.session.screen.pointer.reset();
+                }
                 UiApplyOutcome::Applied
             }
-        };
-        self.last_fifo_sequence = Some(envelope.fifo_sequence);
-        self.last_local_millis = Some(envelope.local_millis);
-        if let Some(server_tick) = envelope.server_tick {
-            self.observe_presentation_tick(server_tick, envelope.local_millis);
-        }
-        Ok(outcome)
+            UiEvent::DataDrivenUi(event) => {
+                let busy = self.data_driven_busy(player_runtime);
+                self.apply_data_driven_ui(event, busy)
+            }
+        })
     }
+
     pub(super) fn apply_text(
         &mut self,
         mut event: TextEvent,
         fifo_sequence: u64,
         event_millis: u64,
     ) -> Result<UiApplyOutcome, UiRuntimeError> {
+        if event.kind == TextKind::Chat
+            && self.control_settings.value(SettingId::FilterProfanity) != 0
+            && let Some(filtered) = event
+                .filtered_message
+                .take()
+                .filter(|text| !text.is_empty())
+        {
+            event.message = filtered;
+        }
         if event.needs_translation && event.kind != TextKind::Translation {
             let translate = |key: &str| self.translation(key);
             let template = json_ui::localize_text_chars(&event.message, &translate);
@@ -177,11 +241,11 @@ impl UiRuntime {
         fifo_sequence: u64,
         event_millis: u64,
     ) -> Result<UiApplyOutcome, UiRuntimeError> {
-        // A tip text rides its own `hud_tip_text` slot; a popup shares the
-        // action bar's, as both draw above the hotbar.
+        // Text-packet popup channels must not replace SetTitle's action bar.
         let slot = match event.kind {
             TextKind::Tip => HudStore::set_tip,
-            TextKind::Popup | TextKind::JukeboxPopup => HudStore::set_actionbar,
+            TextKind::Popup => HudStore::set_popup,
+            TextKind::JukeboxPopup => HudStore::set_jukebox_popup,
             TextKind::Chat
             | TextKind::Whisper
             | TextKind::Announcement
@@ -194,7 +258,12 @@ impl UiRuntime {
                 return self.push_chat(event, fifo_sequence, event_millis);
             }
         };
-        slot(&mut self.hud, event.message, fifo_sequence, event_millis);
+        slot(
+            &mut self.session.hud,
+            event.message,
+            fifo_sequence,
+            event_millis,
+        );
         Ok(UiApplyOutcome::Applied)
     }
 
@@ -213,19 +282,32 @@ impl UiRuntime {
             TextKind::Raw | TextKind::System | TextKind::Json => ChatMessageKind::System,
             TextKind::Popup | TextKind::JukeboxPopup | TextKind::Tip => unreachable!(),
         };
-        match self.chat.push(ChatMessage {
+        let row = ChatMessage {
             fifo_sequence,
             received_millis: event_millis,
             kind,
             source: event.source,
             message: event.message,
             parameters: event.parameters,
-        }) {
+        };
+        // Vanilla shows raw text as a client message, which keeps its placeholders.
+        let row = if event.kind == TextKind::Raw {
+            row
+        } else {
+            match self.expand_chat_placeholders(row) {
+                Ok(row) => row,
+                Err(ExpandedTextTooLarge) => {
+                    self.session.gameplay_hud.note_oversized_chat_row();
+                    return Ok(UiApplyOutcome::IgnoredByReceiveStore);
+                }
+            }
+        };
+        match self.session.chat.push(row) {
             ChatApplyResult::Applied { .. } => Ok(UiApplyOutcome::Applied),
             // An oversized server row is odd data, not a wire fault: skip the
             // whole row, count it, keep the session alive.
             ChatApplyResult::RejectedTooLarge => {
-                self.gameplay_hud.note_oversized_chat_row();
+                self.session.gameplay_hud.note_oversized_chat_row();
                 Ok(UiApplyOutcome::IgnoredByReceiveStore)
             }
             result => Err(UiRuntimeError::ChatRejected(result)),
@@ -234,7 +316,7 @@ impl UiRuntime {
 
     /// Adds a client-generated system line that consumes no server sequence.
     pub fn push_local_chat_line(&mut self, message: Arc<str>, now_millis: u64) {
-        let _ = self.chat.push_local(ChatMessage {
+        let _ = self.session.chat.push_local(ChatMessage {
             fifo_sequence: 0,
             received_millis: now_millis,
             kind: ChatMessageKind::System,
@@ -262,10 +344,10 @@ impl UiRuntime {
                 parameters: Arc::clone(&message.parameters),
             })
             .collect();
-        match self.chat.push_batch(messages) {
+        match self.session.chat.push_batch(messages) {
             ChatApplyResult::Applied { .. } => Ok(UiApplyOutcome::Applied),
             ChatApplyResult::RejectedTooLarge => {
-                self.gameplay_hud.note_oversized_chat_row();
+                self.session.gameplay_hud.note_oversized_chat_row();
                 Ok(UiApplyOutcome::IgnoredByReceiveStore)
             }
             result => Err(UiRuntimeError::ChatRejected(result)),
@@ -278,19 +360,32 @@ impl UiRuntime {
         fifo_sequence: u64,
         event_millis: u64,
     ) -> Result<(), UiRuntimeError> {
+        let text = match event.action {
+            TitleAction::SetTitle
+            | TitleAction::SetTitleJson
+            | TitleAction::SetSubtitle
+            | TitleAction::SetSubtitleJson
+            | TitleAction::ActionBar
+            | TitleAction::ActionBarJson => self.expand_hud_placeholders(event.text),
+            TitleAction::Clear | TitleAction::Reset | TitleAction::SetDurations => event.text,
+        };
         match event.action {
-            TitleAction::Clear => self.hud.clear_titles(),
-            TitleAction::Reset => self.hud.reset_titles(),
+            TitleAction::Clear => self.session.hud.clear_titles(),
+            TitleAction::Reset => self.session.hud.reset_titles(),
             TitleAction::SetTitle | TitleAction::SetTitleJson => {
-                self.hud.set_title(event.text, fifo_sequence, event_millis);
+                self.session
+                    .hud
+                    .set_title(text, fifo_sequence, event_millis);
             }
             TitleAction::SetSubtitle | TitleAction::SetSubtitleJson => {
-                self.hud
-                    .set_subtitle(event.text, fifo_sequence, event_millis);
+                self.session
+                    .hud
+                    .set_subtitle(text, fifo_sequence, event_millis);
             }
             TitleAction::ActionBar | TitleAction::ActionBarJson => {
-                self.hud
-                    .set_actionbar(event.text, fifo_sequence, event_millis);
+                self.session
+                    .hud
+                    .set_actionbar(text, fifo_sequence, event_millis);
             }
             TitleAction::SetDurations => {
                 // Negative tick counts are semantically odd but well-formed:
@@ -300,12 +395,67 @@ impl UiRuntime {
                     event.stay_ticks,
                     event.fade_out_ticks,
                 ) {
-                    Some(durations) => self.hud.set_durations(durations),
-                    None => self.gameplay_hud.note_odd_hud_packet(),
+                    Some(durations) => self.session.hud.set_durations(durations),
+                    None => self.session.gameplay_hud.note_odd_hud_packet(),
                 }
             }
         }
         Ok(())
+    }
+
+    /// Names the player's bound controls in `:_input_<binding>:` and `:_gamepad_<button>:`
+    /// placeholders and draws `:name:` emoticons as glyphs, as vanilla does for titles,
+    /// subtitles, the action bar and chat other than raw text when they arrive. Tips and
+    /// popups keep their text unchanged. A result that would exceed the largest chat
+    /// row the client retains is refused.
+    fn expand_input_placeholders(
+        &self,
+        text: &str,
+    ) -> Result<Option<String>, ExpandedTextTooLarge> {
+        const UNASSIGNED: &str = "controllerLayoutScreen.unassigned";
+        if !text.contains(':') {
+            return Ok(None);
+        }
+        let unassigned = self.translation(UNASSIGNED);
+        self.control_settings.emoticonify_text(
+            text,
+            self.input_mode,
+            assets::emoticons::EmoticonList::builtin(),
+            unassigned.as_deref().unwrap_or(UNASSIGNED),
+            ui::MAX_CHAT_RETAINED_BYTES,
+        )
+    }
+
+    /// Expands a title or action bar, keeping the received text and counting the packet as odd
+    /// when the expansion is too large.
+    fn expand_hud_placeholders(&mut self, text: Arc<str>) -> Arc<str> {
+        match self.expand_input_placeholders(&text) {
+            Ok(Some(expanded)) => Arc::from(expanded),
+            Ok(None) => text,
+            Err(ExpandedTextTooLarge) => {
+                self.session.gameplay_hud.note_odd_hud_packet();
+                text
+            }
+        }
+    }
+
+    /// Expands a chat row as it will read. A translated row whose localized line names a
+    /// control is kept as that expanded line, as vanilla localizes before expanding.
+    fn expand_chat_placeholders(
+        &self,
+        mut row: ChatMessage,
+    ) -> Result<ChatMessage, ExpandedTextTooLarge> {
+        if row.kind == ChatMessageKind::Translation {
+            let line = ui_screens::text::resolve_chat_line(&row, |key| self.translation(key));
+            if let Some(expanded) = self.expand_input_placeholders(&line)? {
+                row.kind = ChatMessageKind::System;
+                row.message = Arc::from(expanded);
+                row.parameters = Arc::from([]);
+            }
+        } else if let Some(expanded) = self.expand_input_placeholders(&row.message)? {
+            row.message = Arc::from(expanded);
+        }
+        Ok(row)
     }
 
     pub(super) fn apply_hud(
@@ -316,11 +466,7 @@ impl UiRuntime {
     ) -> Result<(), UiRuntimeError> {
         match event {
             HudEvent::Toast { title, message } => {
-                let mut toast = Toast::new(title, message, fifo_sequence, event_millis);
-                toast.expires_millis = event_millis
-                    .saturating_add(self.toast_display_millis)
-                    .saturating_add(ui::TOAST_SLIDE_OUT_MILLIS);
-                self.hud.push_toast(toast);
+                self.queue_toast(title, message, fifo_sequence, event_millis);
             }
             HudEvent::Health { health } => {
                 // A negative or overflowing SetHealth is semantically odd but
@@ -329,26 +475,50 @@ impl UiRuntime {
                     Ok(health) => {
                         let maximum = health.max(20);
                         self.publish_local_player_alive(health > 0);
-                        self.hud.set_health(BoundedStat::new(health, maximum));
+                        self.session
+                            .hud
+                            .set_health(BoundedStat::new(health, maximum));
                     }
-                    Err(_) => self.gameplay_hud.note_odd_hud_packet(),
+                    Err(_) => self.session.gameplay_hud.note_odd_hud_packet(),
                 }
             }
             HudEvent::PlayerStatus(status) => {
-                self.hud
+                self.session
+                    .hud
                     .set_player_status(hud_adapter::player_status(status));
             }
         }
         Ok(())
     }
 
+    /// Queues a client-raised toast at `now_millis`; it shows for the player's toast
+    /// duration in turn with server toasts.
+    pub fn push_client_toast(&mut self, title: Arc<str>, message: Arc<str>, now_millis: u64) {
+        self.queue_toast(title, message, 0, now_millis);
+    }
+
+    /// Queues a toast received at `received_millis` for the configured duration.
+    fn queue_toast(
+        &mut self,
+        title: Arc<str>,
+        message: Arc<str>,
+        fifo_sequence: u64,
+        received_millis: u64,
+    ) {
+        let mut toast = Toast::new(title, message, fifo_sequence, received_millis);
+        toast.expires_millis = received_millis
+            .saturating_add(self.toast_display_millis)
+            .saturating_add(ui::TOAST_SLIDE_OUT_MILLIS);
+        self.session.hud.push_toast(toast);
+    }
+
     /// Stands a client toast that stays while its cause lasts.
     pub fn stand_toast(&mut self, toast: ui::StandingToast) {
-        self.hud.stand_toast(toast);
+        self.session.hud.stand_toast(toast);
     }
 
     /// Slides the standing toast out from `now_millis`.
     pub fn retire_standing_toast(&mut self, now_millis: u64) {
-        self.hud.retire_standing_toast(now_millis);
+        self.session.hud.retire_standing_toast(now_millis);
     }
 }

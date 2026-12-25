@@ -1,19 +1,25 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use world::{ChunkCollisionRevision, ChunkKey};
 
 use super::{
     MAX_COLLISION_QUERY_EXTENT, PaletteWorld, WorldCollisionIdentity, WorldQueryError,
-    section::SectionCache,
+    section::BlockLayers,
 };
 use crate::{Aabb, Vec3};
 
 mod camera;
+mod inspected;
+mod overlays;
 mod placement;
 mod precision;
+mod reads;
 pub use camera::CameraBlockHit;
+use inspected::InspectedCells;
+pub use overlays::OverlayHit;
 pub use placement::{BLOCK_USE_SUPPORT_DEPTH, BLOCK_USE_SUPPORT_MAX_Y};
 use precision::FloatRay;
+use reads::RayReads;
 
 // Normalization plus boundary subtraction/division can separate one exact
 // geometric event by several representable values. Eight ULPs covers those
@@ -37,6 +43,9 @@ pub struct BlockHit {
     pub distance: f64,
     /// Exact registry and inspected-column revisions that authorize the hit.
     pub identity: WorldCollisionIdentity,
+    /// The cell overlay of the block that the ray met, when it met one rather than the block's
+    /// own shape ([`PaletteWorld::with_cell_overlays`]).
+    pub overlay: Option<OverlayHit>,
 }
 
 #[derive(Debug, Clone)]
@@ -49,9 +58,10 @@ struct Candidate {
     distance: f64,
     fraction: f32,
     shape_index: usize,
+    overlay: Option<OverlayHit>,
 }
 
-impl PaletteWorld<'_> {
+impl<'a> PaletteWorld<'a> {
     /// Finds the nearest hit and freezes the exact registry and column
     /// revisions inspected through that hit.
     pub fn block_interaction_ray_current(
@@ -61,6 +71,24 @@ impl PaletteWorld<'_> {
         max_distance: f64,
     ) -> Result<Option<BlockHit>, WorldQueryError> {
         self.block_interaction_ray_with_identity(origin, direction, max_distance, None)
+    }
+
+    /// Searches a distance-limited prefix while keeping the full ray's rounded geometry.
+    pub fn block_interaction_ray_prefix_current(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        max_distance: f64,
+        prefix_distance: f64,
+    ) -> Result<Option<BlockHit>, WorldQueryError> {
+        if !prefix_distance.is_finite() || prefix_distance < 0.0 {
+            return Err(WorldQueryError::InvalidRayDistance);
+        }
+        let prefix_distance = (prefix_distance < max_distance).then_some(prefix_distance);
+        let origin = origin.rounded();
+        let max_distance = f64::from(max_distance as f32);
+        let direction = validate_ray(origin, direction, max_distance)?;
+        self.trace_block_segment(origin, direction, max_distance, None, prefix_distance)
     }
 
     /// Finds the nearest selection-shape intercept along a caller-bounded ray.
@@ -95,29 +123,56 @@ impl PaletteWorld<'_> {
         let origin = origin.rounded();
         let max_distance = f64::from(max_distance as f32);
         let direction = validate_ray(origin, direction, max_distance)?;
+        self.trace_block_segment(origin, direction, max_distance, expected_identity, None)
+    }
+
+    /// Reclips a stored hit to its exact endpoint without normalizing and rebuilding that segment.
+    pub fn block_interaction_segment_current(
+        &self,
+        origin: Vec3,
+        endpoint: Vec3,
+    ) -> Result<Option<BlockHit>, WorldQueryError> {
+        let origin = origin.rounded();
+        let endpoint = endpoint.rounded();
+        validate_ray_origin(origin)?;
+        validate_ray_origin(endpoint)?;
+        let delta = endpoint - origin;
+        if delta == Vec3::ZERO {
+            return Ok(None);
+        }
+        if delta.length_squared() > MAX_COLLISION_QUERY_EXTENT * MAX_COLLISION_QUERY_EXTENT {
+            return Err(WorldQueryError::InvalidRayDistance);
+        }
+        self.trace_block_segment(origin, delta, 1.0, None, None)
+    }
+
+    /// Traverses and clips one already validated float segment, retaining all query evidence.
+    fn trace_block_segment(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        max_distance: f64,
+        expected_identity: Option<&WorldCollisionIdentity>,
+        prefix_distance: Option<f64>,
+    ) -> Result<Option<BlockHit>, WorldQueryError> {
+        let ray = FloatRay::new(origin, direction, max_distance);
         let halo = self.registry.selection_ray_halo();
-        let inspection_limit =
-            inspection_limit(FloatRay::new(origin, direction, max_distance), halo)?;
+        let inspection_limit = inspection_limit(ray, halo)?;
         let mut state = TraversalState::new(origin, direction, max_distance)?;
-        let mut inspected = BTreeSet::new();
+        let mut inspected = InspectedCells::new(ray, halo);
         let mut inspected_count = 0_usize;
-        let mut revisions = BTreeMap::new();
+        let mut reads = RayReads::new(expected_identity);
         let mut best: Option<Candidate> = None;
-        let mut section = SectionCache::default();
 
         loop {
             self.inspect_halo(
                 state.cell,
-                origin,
-                direction,
-                max_distance,
-                expected_identity,
+                (ray, direction),
                 &mut inspected,
                 &mut inspected_count,
                 inspection_limit,
-                &mut revisions,
+                &mut reads,
                 &mut best,
-                &mut section,
             )?;
 
             let next = state.next_crossing();
@@ -125,31 +180,30 @@ impl PaletteWorld<'_> {
                 .as_ref()
                 .is_some_and(|hit| crossing_order(hit.fraction, next).is_lt())
                 || next > 1.0
+                || prefix_distance.is_some_and(|limit| ray.distance(ray.point(next)) > limit)
             {
                 break;
             }
             for tied_cell in state.advance(next)? {
                 self.inspect_halo(
                     tied_cell,
-                    origin,
-                    direction,
-                    max_distance,
-                    expected_identity,
+                    (ray, direction),
                     &mut inspected,
                     &mut inspected_count,
                     inspection_limit,
-                    &mut revisions,
+                    &mut reads,
                     &mut best,
-                    &mut section,
                 )?;
             }
         }
 
-        let Some(best) = best else {
+        let Some(best) =
+            best.filter(|hit| prefix_distance.is_none_or(|limit| hit.distance <= limit))
+        else {
             return Ok(None);
         };
         let identity =
-            WorldCollisionIdentity::new(self.registry.identity(), revisions.into_values())?;
+            WorldCollisionIdentity::new(self.registry.identity(), reads.revisions.into_values())?;
         Ok(Some(BlockHit {
             block_pos: best.block_pos,
             face: best.face,
@@ -158,28 +212,33 @@ impl PaletteWorld<'_> {
             runtime_id: best.runtime_id,
             distance: best.distance,
             identity,
+            overlay: best.overlay,
         }))
     }
 
+    /// Inspects the cells within the registry's halo of `cell` that this ray has not met yet.
     #[allow(clippy::too_many_arguments)]
     fn inspect_halo(
         &self,
         cell: [i32; 3],
-        origin: Vec3,
-        direction: Vec3,
-        max_distance: f64,
-        expected: Option<&WorldCollisionIdentity>,
-        inspected: &mut BTreeSet<[i32; 3]>,
+        trace: (FloatRay, Vec3),
+        inspected: &mut InspectedCells,
         inspected_count: &mut usize,
         inspection_limit: usize,
-        revisions: &mut BTreeMap<ChunkKey, ChunkCollisionRevision>,
+        reads: &mut RayReads<'a, '_>,
         best: &mut Option<Candidate>,
-        section: &mut SectionCache,
     ) -> Result<(), WorldQueryError> {
         let halo = self.registry.selection_ray_halo();
+        let [x_met, y_met, z_met] = inspected.enter(cell);
         for x in halo[0].0..=halo[0].1 {
             for y in halo[1].0..=halo[1].1 {
-                for z in halo[2].0..=halo[2].1 {
+                let row_met = x_met.contains(&x) && y_met.contains(&y);
+                let mut z = halo[2].0;
+                while z <= halo[2].1 {
+                    if row_met && z_met.contains(&z) {
+                        z = z_met.end;
+                        continue;
+                    }
                     let block = checked_offset(cell, [x, y, z])?;
                     if inspected.insert(block) {
                         *inspected_count = inspected_count
@@ -188,64 +247,57 @@ impl PaletteWorld<'_> {
                         if *inspected_count > inspection_limit {
                             return Err(WorldQueryError::RayInspectionLimitExceeded);
                         }
-                        self.inspect_block(
-                            block,
-                            origin,
-                            direction,
-                            max_distance,
-                            expected,
-                            revisions,
-                            best,
-                            section,
-                        )?;
+                        self.inspect_block(block, trace, reads, best)?;
                     }
+                    z += 1;
                 }
             }
         }
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Offers the ray's hits on one block's pickable layers and overlays as candidates.
     fn inspect_block(
         &self,
         block: [i32; 3],
-        origin: Vec3,
-        direction: Vec3,
-        max_distance: f64,
-        expected: Option<&WorldCollisionIdentity>,
-        revisions: &mut BTreeMap<ChunkKey, ChunkCollisionRevision>,
+        (ray, direction): (FloatRay, Vec3),
+        reads: &mut RayReads<'a, '_>,
         best: &mut Option<Candidate>,
-        section: &mut SectionCache,
     ) -> Result<(), WorldQueryError> {
-        let chunk = ChunkKey::new(self.dimension, block[0] >> 4, block[2] >> 4);
-        self.inspect_pick_revision(chunk, expected, revisions)?;
-
-        let offset = Vec3::new(
-            f64::from(block[0]),
-            f64::from(block[1]),
-            f64::from(block[2]),
-        );
-        for runtime_id in self.layers_at(block, section)?.iter() {
-            let physics = self
-                .registry
-                .physics(runtime_id)
-                .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })?;
-            if !self.may_pick(physics) {
+        let section = reads.section(self, block)?;
+        // Bedrock's ordinary pick reads only the cell's primary block; extra
+        // blocks join only a liquid pick. A plant left in the extra layer under
+        // air therefore stays untargetable, and the ray reaches what is behind.
+        let layers = if self.pick_context.liquids {
+            usize::MAX
+        } else {
+            1
+        };
+        for runtime_id in BlockLayers::new(section.blocks, block, self.registry.air_runtime_id)
+            .iter()
+            .take(layers)
+        {
+            let Some(physics) = reads.pickable(self, runtime_id, block)? else {
                 continue;
-            }
+            };
             if let Some(owner) = self.actor_selection_owner(block, physics)? {
                 self.inspect_pick_revision(
                     ChunkKey::new(self.dimension, owner[0] >> 4, owner[2] >> 4),
-                    expected,
-                    revisions,
+                    reads.expected,
+                    &mut reads.revisions,
                 )?;
             }
+            let offset = Vec3::new(
+                f64::from(block[0]),
+                f64::from(block[1]),
+                f64::from(block[2]),
+            );
             let pickable = match physics.pick_shapes.as_deref() {
                 Some(_) => self.selection_shapes_with_lookup(block, physics, |neighbour| {
                     self.inspect_pick_revision(
                         ChunkKey::new(self.dimension, neighbour[0] >> 4, neighbour[2] >> 4),
-                        expected,
-                        revisions,
+                        reads.expected,
+                        &mut reads.revisions,
                     )?;
                     self.primary_runtime_id(neighbour)
                 })?,
@@ -255,6 +307,10 @@ impl PaletteWorld<'_> {
                     Aabb::new(offset, offset + Vec3::ONE),
                 )?,
             };
+            if pickable.is_empty() {
+                continue;
+            }
+            let shape_offset = physics.shape_offset(block);
             for (shape_index, shape) in pickable.iter().copied().enumerate() {
                 if shape.min.x == shape.max.x
                     || shape.min.y == shape.max.y
@@ -263,12 +319,11 @@ impl PaletteWorld<'_> {
                     continue;
                 }
                 let Some((fraction, distance, face, point)) = ray_union_box(
-                    origin,
+                    ray,
                     direction,
-                    max_distance,
-                    shape.translated(physics.shape_offset(block)),
+                    shape.translated(shape_offset),
                     &pickable,
-                    physics.shape_offset(block),
+                    shape_offset,
                 ) else {
                     continue;
                 };
@@ -286,6 +341,7 @@ impl PaletteWorld<'_> {
                     distance,
                     fraction,
                     shape_index,
+                    overlay: None,
                 };
                 if best
                     .as_ref()
@@ -294,6 +350,9 @@ impl PaletteWorld<'_> {
                     *best = Some(candidate);
                 }
             }
+        }
+        if let Some(column) = section.actors {
+            self.inspect_overlays(block, column, (ray, direction), best)?;
         }
         Ok(())
     }
@@ -329,7 +388,8 @@ impl PaletteWorld<'_> {
     }
 }
 
-fn validate_ray(origin: Vec3, direction: Vec3, max_distance: f64) -> Result<Vec3, WorldQueryError> {
+/// Rejects nonfinite or unrepresentable coordinates before tracing any segment.
+fn validate_ray_origin(origin: Vec3) -> Result<(), WorldQueryError> {
     let coordinate_min = f64::from(i32::MIN) + 2.0;
     let coordinate_max = f64::from(i32::MAX) - 2.0;
     if !origin.is_finite()
@@ -339,6 +399,11 @@ fn validate_ray(origin: Vec3, direction: Vec3, max_distance: f64) -> Result<Vec3
     {
         return Err(WorldQueryError::InvalidRayOrigin);
     }
+    Ok(())
+}
+
+fn validate_ray(origin: Vec3, direction: Vec3, max_distance: f64) -> Result<Vec3, WorldQueryError> {
+    validate_ray_origin(origin)?;
     if !direction.is_finite() {
         return Err(WorldQueryError::InvalidRayDirection);
     }
@@ -349,13 +414,7 @@ fn validate_ray(origin: Vec3, direction: Vec3, max_distance: f64) -> Result<Vec3
     let normalized =
         precision::normalized(direction).ok_or(WorldQueryError::InvalidRayDirection)?;
     let endpoint = origin + normalized * max_distance;
-    if !endpoint.is_finite()
-        || [endpoint.x, endpoint.y, endpoint.z]
-            .into_iter()
-            .any(|value| value < coordinate_min || value > coordinate_max)
-    {
-        return Err(WorldQueryError::InvalidRayOrigin);
-    }
+    validate_ray_origin(endpoint)?;
     Ok(normalized)
 }
 
@@ -402,9 +461,17 @@ pub(super) fn checked_offset(
 }
 
 fn candidate_precedes(candidate: &Candidate, previous: &Candidate) -> bool {
+    // At an equal distance an overlay wins over its host's own shape, and the lower slot wins
+    // among overlays.
+    let overlay_rank = |candidate: &Candidate| {
+        candidate
+            .overlay
+            .map_or(u16::MAX, |hit| u16::from(hit.slot))
+    };
     crossing_order(candidate.fraction, previous.fraction)
         .then_with(|| candidate.block_pos.cmp(&previous.block_pos))
         .then_with(|| candidate.runtime_id.cmp(&previous.runtime_id))
+        .then_with(|| overlay_rank(candidate).cmp(&overlay_rank(previous)))
         .then_with(|| candidate.shape_index.cmp(&previous.shape_index))
         .then_with(|| candidate.face.cmp(&previous.face))
         .is_lt()
@@ -435,34 +502,27 @@ fn simultaneous_crossing(left: f32, right: f32) -> bool {
     left.to_bits().abs_diff(right.to_bits()) <= SIMULTANEOUS_CROSSING_ULPS
 }
 
-/// Clips a single box while rejecting rays parallel to an exposed face.
-fn ray_box(
-    origin: Vec3,
-    direction: Vec3,
-    max_distance: f64,
-    bounds: Aabb,
-) -> Option<(f32, f64, u8, Vec3)> {
+/// Clips a single box with closed face bounds.
+fn ray_box(ray: FloatRay, direction: Vec3, bounds: Aabb) -> Option<(f32, f64, u8, Vec3)> {
     ray_union_box(
-        origin,
+        ray,
         direction,
-        max_distance,
         bounds,
         std::slice::from_ref(&bounds),
         Vec3::ZERO,
     )
 }
 
-/// Clips one piece, admitting parallel faces only where the surrounding union is solid.
+/// Clips one piece with closed face bounds; a ray that starts on an exposed face plane and slides
+/// along it misses unless the surrounding union is solid there.
 fn ray_union_box(
-    origin: Vec3,
+    ray: FloatRay,
     direction: Vec3,
-    max_distance: f64,
     bounds: Aabb,
     pieces: &[Aabb],
     offset: Vec3,
 ) -> Option<(f32, f64, u8, Vec3)> {
     let bounds = Aabb::new(bounds.min.rounded(), bounds.max.rounded());
-    let ray = FloatRay::new(origin, direction, max_distance);
     let origin = ray.point(0.0);
     let low = [
         bounds.min.x as f32,
@@ -504,6 +564,9 @@ fn ray_union_box(
                 max_face(axis),
             )
         };
+        if near > 1.0 || far <= 0.0 {
+            return None;
+        }
         match crossing_order(near, entry) {
             std::cmp::Ordering::Greater => {
                 entry = near;
@@ -536,14 +599,18 @@ fn ray_union_box(
     if distance == 0.0 && union_covers_parallel_neighbourhood(origin, Vec3::ZERO, pieces, offset) {
         return Some((0.0, 0.0, opposite_dominant_face(direction), origin));
     }
-    let delta = Vec3::new(
-        f64::from(ray.delta[0]),
-        f64::from(ray.delta[1]),
-        f64::from(ray.delta[2]),
-    );
-    if parallel_face && !union_covers_parallel_neighbourhood(geometric_point, delta, pieces, offset)
-    {
-        return None;
+    // Vanilla clips each face plane the segment crosses with closed bounds, so a ray lying in an
+    // exposed face plane still meets a face it crosses. It only misses when it starts on that
+    // plane and never crosses a face.
+    if parallel_face && entry <= 0.0 {
+        let delta = Vec3::new(
+            f64::from(ray.delta[0]),
+            f64::from(ray.delta[1]),
+            f64::from(ray.delta[2]),
+        );
+        if !union_covers_parallel_neighbourhood(geometric_point, delta, pieces, offset) {
+            return None;
+        }
     }
     let face = if pieces.len() > 1 && entry_faces.count_ones() > 1 {
         exposed_entry_face(
@@ -784,3 +851,6 @@ impl TraversalState {
         Ok(tied_cells.into_iter().take(length))
     }
 }
+
+#[cfg(test)]
+mod shared_reads_tests;

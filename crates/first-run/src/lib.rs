@@ -1,12 +1,19 @@
-//! First-run preparation of the Mojang-derived asset carriers, which installers never ship.
+//! First-run preparation of the game resources, which installers never ship.
 //!
-//! Runs before the game window: consent, a download of the pinned public pack, then one
-//! `assetc prepare`. A setup window in a child process shows it; without one, native dialogs do.
+//! Runs before the game window: the ownership gate on every launch, then, when needed, consent,
+//! a download of the pinned public pack and one `assetc prepare`. Android also tries to prepare
+//! local worlds before starting the game. A setup window in a child process shows desktop setup;
+//! without one, native dialogs do. Android's setup activity draws setup, gate included, on its
+//! startup screen.
 //! Progress is mirrored to `logs/first-run-status.json`.
 
 mod download;
 mod fs_retry;
+mod headless;
+mod next;
+mod ownership;
 mod prepare;
+mod progress;
 mod runner;
 mod screen;
 mod status;
@@ -19,7 +26,11 @@ use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
+pub use headless::prepare_headless;
+pub use next::prepare_next_release;
+pub use ownership::{Button, GateHost, Prompt, verify_with_host};
 use prepare::prepare;
+pub use progress::Progress;
 use status::Status;
 pub use window::{SETUP_FLAG, run_setup_process};
 use {
@@ -28,7 +39,10 @@ use {
 };
 
 const CONSENT_ENV: &str = "CINNABAR_ACCEPT_MOJANG_EULA";
-const CONSENT_BODY: &str = "Cinnabar needs Minecraft's official sample resource pack. It is downloaded from Mojang's public release (a large one-time download), converted on this computer, and never redistributed by Cinnabar.\n\nContinuing confirms you accept the Minecraft EULA (https://www.minecraft.net/eula). Setup runs once and takes a few minutes.";
+#[cfg(not(target_os = "android"))]
+const CONSENT_BODY: &str = "Cinnabar is for people who own Minecraft. It needs Minecraft's official sample resource pack. It is downloaded from Mojang's public release (a large one-time download), converted on this computer, and never redistributed by Cinnabar.\n\nContinuing confirms you accept the Minecraft EULA (https://www.minecraft.net/eula). Setup runs once and takes a few minutes.";
+#[cfg(target_os = "android")]
+const CONSENT_BODY: &str = "Cinnabar is for people who own Minecraft. It needs Minecraft's official sample resource pack and dedicated server. They are downloaded from Mojang (a large one-time download) and prepared on this device for game assets and local worlds. Cinnabar never redistributes these downloads. Local worlds are prepared during setup and may need preparation again after an app update.\n\nContinuing confirms you accept the Minecraft EULA (https://www.minecraft.net/eula). Setup takes a few minutes.";
 const EULA_URL: &str = "https://www.minecraft.net/eula";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,64 +53,102 @@ pub enum Outcome {
     Quit,
 }
 
-/// Prepares the per-user carriers when a packaged install has none or they predate the pins this
-/// build carries; a no-op for development checkouts.
+/// Runs the ownership gate, then prepares a packaged install's resources when they are missing or
+/// stale; a no-op for development checkouts. Carriers the previous version built in the
+/// background are promoted without setup. Android's setup activity also tries to prepare local
+/// worlds before starting the game.
 pub fn ensure_prepared(layout: &InstallLayout) -> Result<Outcome> {
-    if !needs_preparation(layout) {
-        return Ok(Outcome::NotNeeded);
+    ensure(layout, true)
+}
+
+/// Runs only the ownership gate, for launches that bring their own carriers.
+pub fn ensure_owned(layout: &InstallLayout) -> Result<Outcome> {
+    ensure(layout, false)
+}
+
+fn ensure(layout: &InstallLayout, prepare: bool) -> Result<Outcome> {
+    // This launch's one probe of the device decides whether to ask.
+    let local = launcher_host::ownership::probe_local();
+    let verify = layout.is_installed() && !ownership::open_without_asking(layout, local);
+    let promoted = prepare && next::promote(layout);
+    let plan = window::Plan {
+        verify,
+        prepare: prepare && needs_preparation(layout),
+    };
+    if !plan.verify && !plan.prepare {
+        return Ok(if promoted {
+            Outcome::Prepared
+        } else {
+            Outcome::NotNeeded
+        });
     }
     if cfg!(target_os = "android") {
-        // Android's setup activity runs `prepare_headless` before the game activity starts.
-        bail!("game assets are not prepared; close and reopen the app to finish setup");
+        // Android's setup activity runs the gate and `prepare_headless` before the game activity
+        // starts; a game restored after the process ended can only point back to it.
+        if plan.verify {
+            bail!(
+                "{}",
+                ownership::restored_refusal(ownership::local_refusal(local), local.sources())
+            );
+        }
+        bail!("setup is incomplete; close and reopen the app to finish setup");
     }
     // An earlier run's report must not describe this one.
     let _ = fs::remove_file(progress_file(layout));
-    match window::run_in_child() {
-        window::ChildOutcome::Prepared => Ok(Outcome::Prepared),
-        window::ChildOutcome::Quit => Ok(Outcome::Quit),
-        window::ChildOutcome::Failed(code) => bail!(
-            "first-time setup failed (exit {code}); details: {}",
-            layout.log_dir().join("first-run.log").display()
-        ),
-        window::ChildOutcome::Unavailable => ensure_with(layout, &NativePrompter, env_consent()),
-    }
+    after_window(
+        layout,
+        window::run_in_child(plan),
+        &NativePrompter,
+        env_consent(),
+        plan,
+    )
 }
 
-/// Prepares without a window or dialogs, as Android's setup activity does: `consent` asks with a
-/// title and body only when none is recorded, `progress` receives each status line, and setting
-/// `cancel` quits without publishing.
-pub fn prepare_headless(
+/// Finishes setup once the setup window process has ended with `child`. A window that could not
+/// open, or whose process crashed (often inside a graphics driver), leaves the rest of `plan` to
+/// `prompter`.
+fn after_window(
     layout: &InstallLayout,
-    cancel: &AtomicBool,
-    consent: impl FnOnce(&str, &str) -> bool,
-    mut progress: impl FnMut(&str),
+    child: window::ChildOutcome,
+    prompter: &dyn Prompter,
+    env_consent: bool,
+    plan: window::Plan,
 ) -> Result<Outcome> {
-    if !needs_preparation(layout) {
-        return Ok(Outcome::NotNeeded);
+    match child {
+        window::ChildOutcome::Prepared => return Ok(Outcome::Prepared),
+        window::ChildOutcome::Verified => return Ok(Outcome::NotNeeded),
+        window::ChildOutcome::Quit => return Ok(Outcome::Quit),
+        window::ChildOutcome::Crashed(code) => tracing::warn!(
+            exit_code = ?code,
+            "first-time setup window crashed; continuing setup with system dialogs"
+        ),
+        window::ChildOutcome::Unavailable => {}
     }
-    let mut report = reporter(layout, |status: &Status| {
-        progress(status.summary().as_str())
-    });
-    if !consent_recorded(layout) {
-        report(Status::awaiting_consent());
-        if !consent(setup_title(None).as_str(), CONSENT_BODY) {
-            report(Status::failed("Declined", "setup declined"));
+    if plan.verify {
+        let title = setup_title(
+            std::env::var(bootstrap_ui::window::TITLE_ENV)
+                .ok()
+                .as_deref(),
+        );
+        // The prompts wait on the player, which an update helper must not take for a hang.
+        reporter(layout, |_| {})(Status::awaiting_ownership());
+        let owned = ownership::with_dialogs(prompter, &title, &mut |sign_in, on_code| {
+            ownership::verify(layout, sign_in, &AtomicBool::new(false), on_code)
+        });
+        if !owned {
             return Ok(Outcome::Quit);
         }
-        record_consent(layout)?;
     }
-    report(Status::starting());
-    match prepare(layout, cancel, &mut report) {
-        Ok(()) => Ok(Outcome::Prepared),
-        Err(error) if error.is::<runner::Cancelled>() => Ok(Outcome::Quit),
-        Err(error) => Err(error),
+    if !plan.prepare {
+        return Ok(Outcome::NotNeeded);
     }
+    ensure_with(layout, prompter, env_consent)
 }
 
-/// An unreadable kit counts as needing preparation, which then reports it.
+/// Whether required assets need setup. Local worlds are optional, so an unprepared server
+/// never blocks remote play. An unreadable kit is reported during setup.
 fn needs_preparation(layout: &InstallLayout) -> bool {
-    layout.is_installed()
-        && !prepare::selection(layout).is_ok_and(|selection| selection.is_current())
+    headless::assets_needed(layout)
 }
 
 /// An earlier set exists, so this run updates rather than sets up.
@@ -218,7 +270,7 @@ fn ensure_with(
                 &title,
                 &format!(
                     "Setup failed: {message}\n\nDetails: {}",
-                    layout.log_dir().join("first-run.log").display()
+                    prepare::log_path(layout).display()
                 ),
             );
             Err(error)

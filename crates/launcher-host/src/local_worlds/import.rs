@@ -39,10 +39,8 @@ pub(super) const WORLD_LIMITS: UnpackLimits = UnpackLimits {
 
 const LEVEL_DAT: &str = "level.dat";
 const LEVEL_NAME_FILE: &str = "levelname.txt";
-/// Finder's resource-fork folder beside the world in archives zipped on macOS.
-const MAC_METADATA_DIR: &str = "__MACOSX";
-/// `level.dat` holds a few kilobytes of settings; anything far larger is not read.
-const MAX_LEVEL_DAT_BYTES: u64 = 1 << 20;
+/// Finder's resource-fork folder beside the real files in archives zipped on macOS.
+pub(super) const MAC_METADATA_DIR: &str = "__MACOSX";
 const FALLBACK_NAME: &str = "Imported world";
 
 /// Unpacks `archive` into a new world on `backend`. A refused or cancelled import leaves nothing
@@ -59,6 +57,9 @@ pub(super) fn import(
     extract_archive(&unpacked, archive, limits, cancelled)?;
     let level = world_root(&unpacked)?;
     let settings = read_level_dat(&level.join(LEVEL_DAT));
+    if backend != Backend::Bds {
+        return Err(WorldError::LegacyWorld);
+    }
     let name = [
         read_level_name(&level),
         settings.name.clone(),
@@ -74,12 +75,14 @@ pub(super) fn import(
         &staging,
         &level,
         &NewWorld {
+            options: super::level_dat::read_options(&level.join(LEVEL_DAT)),
             name,
             game_mode: settings.game_mode,
             generator: settings.generator,
             difficulty: settings.difficulty,
             backend: Some(backend),
             seed: settings.seed,
+            packs: Vec::new(),
         },
         cancelled,
     )
@@ -137,16 +140,18 @@ struct LevelSettings {
     seed: Option<i64>,
 }
 
-/// Reads `level.dat`: an 8-byte header, then a little-endian NBT compound. An unreadable file
-/// yields what was read before the damage.
+/// Reads `level.dat`: an 8-byte header, then a little-endian NBT compound. A damaged or
+/// oversized file yields what was read before the damage or the bound.
 fn read_level_dat(path: &Path) -> LevelSettings {
     let mut settings = LevelSettings {
         generator: Generator::Normal,
         ..LevelSettings::default()
     };
     let mut bytes = Vec::new();
-    let read = fs::File::open(path)
-        .and_then(|file| file.take(MAX_LEVEL_DAT_BYTES).read_to_end(&mut bytes));
+    let read = fs::File::open(path).and_then(|file| {
+        file.take(super::level_dat::MAX_LEVEL_DAT_BYTES)
+            .read_to_end(&mut bytes)
+    });
     if read.is_ok() {
         let _ = Nbt(bytes.get(8..).unwrap_or_default()).root(&mut settings);
     }

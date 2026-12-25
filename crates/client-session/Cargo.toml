@@ -17,7 +17,6 @@ bytes.workspace = true
 protocol = { path = "../protocol" }
 server-experience = { path = "../server-experience", default-features = false }
 serde_json = "1"
-thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 web-time.workspace = true
@@ -31,7 +30,6 @@ protocol-ids = { path = "../protocol-ids" }
 test-alloc = { path = "../test-alloc" }
 tracing-subscriber.workspace = true
 tempfile = "3"
-uuid.workspace = true
 
 [lints]
 workspace = true

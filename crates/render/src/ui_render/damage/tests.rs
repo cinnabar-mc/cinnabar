@@ -4,6 +4,7 @@ use render_model::{UI_BLEND_INVERT, UiRenderBatch, UiTextureCatalog, UiTexturePa
 /// A reusable two-triangle quad whose shared texture catalog has stable identity.
 fn quad() -> UiRenderInput {
     UiRenderInput {
+        models: Default::default(),
         revision: 1,
         viewport_size: [100, 80],
         safe_area: [0; 4],
@@ -150,7 +151,7 @@ fn depth_style_uv_color_and_material_edits_damage_existing_triangle_bounds() {
         let vertex = &mut Arc::make_mut(&mut next.vertices)[1];
         match change {
             0 => vertex.clip_z = 0.5,
-            1 => vertex.style_flags = render_model::UI_STYLE_ALPHA_TEST,
+            1 => vertex.style_flags = render_api::UI_STYLE_ALPHA_TEST,
             2 => vertex.uv[0] = 0.5,
             3 => vertex.color[0] = 128,
             4 => vertex.alpha_cutoff = 0.25,
@@ -179,6 +180,98 @@ fn positive_homogeneous_coordinates_are_divided_before_bounding() {
         plan(&previous, &next),
         UiDamage::Rect(UiScissor::new(9, 19, 32, 22))
     );
+}
+
+/// A half-precision quad whose viewport includes both sides of the rounding boundary.
+fn half_precision_quad([low, high]: [f32; 2], w: f32) -> UiRenderInput {
+    let mut input = quad();
+    input.viewport_size = [24_576; 2];
+    let [width, height] = input.viewport_size;
+    Arc::make_mut(&mut input.batches)[0].scissor = UiScissor::new(0, 0, width, height);
+    for (vertex, position) in Arc::make_mut(&mut input.vertices).iter_mut().zip([
+        [low, low],
+        [high, low],
+        [high, high],
+        [low, high],
+    ]) {
+        vertex.position = position;
+        vertex.clip_w = w;
+        vertex.style_flags = render_api::UI_STYLE_HALF_FLOAT_XY;
+    }
+    input
+}
+
+/// Requires a partial replay covering every pixel in the shader's projected bounds.
+fn assert_covers(damage: UiDamage, expected: UiScissor) {
+    let UiDamage::Rect(actual) = damage else {
+        panic!("expected partial damage covering {expected:?}, got {damage:?}");
+    };
+    assert!(actual.x <= expected.x && actual.y <= expected.y);
+    assert!(actual.x + actual.width >= expected.x + expected.width);
+    assert!(actual.y + actual.height >= expected.y + expected.height);
+}
+
+#[test]
+fn half_precision_motion_damage_covers_old_and_new_edges_before_dividing_by_w() {
+    for w in [0.5, 1.0, 2.0] {
+        let previous = half_precision_quad([4098.0, 4099.0], w);
+        let next = moved(&previous, [8.0; 2]);
+        // The old edges round to 4096 and 4100; the new edges to 4104 and 4108.
+        let low = (4096.0 / w) as u32;
+        let size = (12.0 / w) as u32;
+        assert_covers(
+            plan_segment(&previous, &next, 0..1),
+            UiScissor::new(low, low, size, size),
+        );
+    }
+}
+
+#[test]
+fn half_precision_glint_damage_covers_rounded_edges_and_respects_scissors() {
+    for w in [0.5, 1.0, 2.0] {
+        let mut input = half_precision_quad([4098.0, 4099.0], w);
+        for vertex in Arc::make_mut(&mut input.vertices) {
+            vertex.style_flags |= UI_STYLE_GLINT;
+        }
+        let low = (4096.0 / w) as u32;
+        let size = (4.0 / w) as u32;
+        assert_covers(
+            animated_batches(&input)[0],
+            UiScissor::new(low, low, size, size),
+        );
+        let scissor = UiScissor::new(low, low, 1, 1);
+        Arc::make_mut(&mut input.batches)[0].scissor = scissor;
+        assert_eq!(animated_batches(&input), [UiDamage::Rect(scissor)]);
+    }
+}
+
+#[test]
+fn half_precision_subnormal_rounding_still_bounds_homogeneous_coverage() {
+    let mut previous = half_precision_quad(
+        [1.0 / 33_554_432.0, 3.0 / 33_554_432.0],
+        1.0 / 137_438_953_472.0,
+    );
+    for vertex in Arc::make_mut(&mut previous.vertices) {
+        vertex.style_flags |= UI_STYLE_GLINT;
+    }
+    let mut next = previous.clone();
+    Arc::make_mut(&mut next.vertices)[0].color[0] = 128;
+    // The coordinates round to 0 and 2^-23, projecting to 0 and 16384.
+    let expected = UiScissor::new(0, 0, 16_384, 16_384);
+    assert_covers(plan_segment(&previous, &next, 0..1), expected);
+    assert_covers(animated_batches(&previous)[0], expected);
+}
+
+#[test]
+fn half_precision_overflow_falls_back_to_full_damage() {
+    for coordinate in [65_520.0, -65_520.0, f32::MAX] {
+        let mut input = half_precision_quad([coordinate; 2], 1.0);
+        for vertex in Arc::make_mut(&mut input.vertices) {
+            vertex.style_flags |= UI_STYLE_GLINT;
+        }
+        assert_eq!(plan_segment(&input, &input, 0..1), UiDamage::Full);
+        assert_eq!(animated_batches(&input), [UiDamage::Full]);
+    }
 }
 
 #[test]
@@ -320,4 +413,327 @@ fn changed_vertices_in_another_segment_preserve_independent_static_pixels() {
         plan_segment(&previous, &current, 2..3),
         UiDamage::Rect(_)
     ));
+}
+
+/// The quick test may only admit what the exact one does, at every viewport and magnitude.
+#[test]
+fn plainly_supported_vertices_are_supported() {
+    let values = [
+        0.0,
+        -0.0,
+        f32::from_bits(1),
+        f32::MIN_POSITIVE,
+        1.0e-21,
+        1.0e-20,
+        0.3,
+        1.0,
+        1.5,
+        2.0,
+        960.0,
+        65_519.0,
+        65_520.0,
+        65_536.0,
+        65_537.0,
+        f32::MAX,
+        f32::INFINITY,
+        f32::NAN,
+    ];
+    let mut plain = 0;
+    for viewport in [[1, 1], [100, 80], [u32::MAX, u32::MAX]] {
+        for position in values {
+            for clip_w in values {
+                for sign in [1.0, -1.0] {
+                    let vertex = UiRenderVertex {
+                        position: [sign * position, 1.0],
+                        clip_w,
+                        style_flags: render_api::UI_STYLE_HALF_FLOAT_XY,
+                        ..quad().vertices[0]
+                    };
+                    if plainly_supported(&vertex) {
+                        plain += 1;
+                        assert!(
+                            supported_vertex(&vertex, viewport),
+                            "{vertex:?} {viewport:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(plain > 0);
+    assert!(plainly_supported(&quad().vertices[0]));
+}
+
+/// Changes past the first compared run are found, and an unsupported vertex there still redraws
+/// the layer whether or not it changed.
+#[test]
+fn long_layers_find_late_changes_and_late_unsupported_vertices() {
+    let mut previous = quad();
+    let corners = previous.vertices.to_vec();
+    previous.vertices = corners.iter().cycle().take(4 * 50).copied().collect();
+    previous.indices = (0..50_u32)
+        .flat_map(|quad| [0, 1, 2, 0, 2, 3].map(|corner| quad * 4 + corner))
+        .collect();
+    Arc::make_mut(&mut previous.batches)[0].index_count = 300;
+    let mut next = previous.clone();
+    Arc::make_mut(&mut next.vertices)[197].color[0] = 7;
+    assert_eq!(
+        plan(&previous, &next),
+        UiDamage::Rect(UiScissor::new(9, 19, 22, 22))
+    );
+    assert_eq!(plan(&previous, &previous.clone()), UiDamage::Unchanged);
+    let mut broken = previous.clone();
+    Arc::make_mut(&mut broken.vertices)[198].clip_w = f32::NAN;
+    assert_eq!(plan(&broken, &broken), UiDamage::Full);
+    assert_eq!(plan(&broken, &previous), UiDamage::Full);
+    assert_eq!(plan(&previous, &broken), UiDamage::Full);
+}
+
+/// Text labels as a HUD draws them, over `template`'s textures: a quad per glyph, 5 px wide on a
+/// 6 px pitch and 8 px tall, in one batch per label or, when `merged`, one batch for all.
+fn labels(template: &UiRenderInput, texts: &[(&str, [f32; 2])], merged: bool) -> UiRenderInput {
+    let (mut vertices, mut indices, mut batches) = (Vec::new(), Vec::<u32>::new(), Vec::new());
+    for (text, [x, y]) in texts {
+        let first = if merged { 0 } else { indices.len() as u32 };
+        for (column, glyph) in text.bytes().enumerate() {
+            let base = vertices.len() as u32;
+            let left = x + column as f32 * 6.0;
+            vertices.extend(
+                [
+                    [left, *y],
+                    [left + 5.0, *y],
+                    [left + 5.0, y + 8.0],
+                    [left, y + 8.0],
+                ]
+                .map(|position| UiRenderVertex {
+                    position,
+                    uv: [f32::from(glyph) / 128.0; 2],
+                    ..template.vertices[0]
+                }),
+            );
+            indices.extend([0, 1, 2, 0, 2, 3].map(|corner| base + corner));
+        }
+        if merged {
+            batches.clear();
+        }
+        batches.push(UiRenderBatch::new(
+            0,
+            UiScissor::new(0, 0, 100, 80),
+            first,
+            indices.len() as u32 - first,
+            UI_BLEND_ALPHA,
+        ));
+    }
+    UiRenderInput {
+        vertices: vertices.into(),
+        indices: indices.into(),
+        batches: batches.into(),
+        ..template.clone()
+    }
+}
+
+/// A growing or shrinking label used to clear and redraw the whole layer.
+#[test]
+fn a_label_changing_length_damages_only_its_old_and_new_glyphs() {
+    let template = quad();
+    let hud = |ping, merged| {
+        let texts = [
+            ("Score", [10.0, 10.0]),
+            (ping, [10.0, 30.0]),
+            ("Lobby", [10.0, 60.0]),
+        ];
+        labels(&template, &texts, merged)
+    };
+    for merged in [false, true] {
+        let (short, long) = (hud("Ping: 9", merged), hud("Ping: 10", merged));
+        assert_ne!(short.vertices.len(), long.vertices.len());
+        assert_ne!(short.indices.len(), long.indices.len());
+        // The 9 or 1 starts at x 46 and the 0 ends at 57, each padded by a pixel.
+        let digits = UiDamage::Rect(UiScissor::new(45, 29, 13, 10));
+        assert_eq!(plan(&short, &long), digits, "merged {merged}");
+        assert_eq!(plan(&long, &short), digits, "merged {merged}");
+        // A label that also moves damages where it was and where it is.
+        let mut moved = long.clone();
+        for vertex in &mut Arc::make_mut(&mut moved.vertices)[20..52] {
+            vertex.position[0] += 20.0;
+        }
+        assert_eq!(
+            plan(&short, &moved),
+            UiDamage::Rect(UiScissor::new(9, 29, 69, 10)),
+            "merged {merged}"
+        );
+    }
+}
+
+/// Batches after an inserted one keep their pixels though every index of theirs moves.
+#[test]
+fn a_label_appearing_or_leaving_damages_only_its_own_bounds() {
+    let template = quad();
+    let (first, second, last) = (
+        ("Score", [10.0, 10.0]),
+        ("Ping", [10.0, 30.0]),
+        ("Lobby", [10.0, 60.0]),
+    );
+    let without = labels(&template, &[first, last], false);
+    for texts in [
+        [first, second, last],
+        [second, first, last],
+        [first, last, second],
+    ] {
+        let with = labels(&template, &texts, false);
+        assert_ne!(without.batches.len(), with.batches.len());
+        let label = UiDamage::Rect(UiScissor::new(9, 29, 25, 10));
+        assert_eq!(plan(&without, &with), label);
+        assert_eq!(plan(&with, &without), label);
+    }
+    let empty = labels(&template, &[], false);
+    assert_eq!(
+        plan(&empty, &labels(&template, &[second], false)),
+        UiDamage::Rect(UiScissor::new(9, 29, 25, 10))
+    );
+}
+
+/// Blending the same quad once more changes its pixels, so equal draws match at most once.
+#[test]
+fn another_copy_of_a_repeated_draw_still_damages_it() {
+    let template = quad();
+    let copies = |count| labels(&template, &vec![("A", [10.0, 10.0]); count], false);
+    let glyph = UiDamage::Rect(UiScissor::new(9, 9, 7, 10));
+    assert_eq!(plan(&copies(2), &copies(3)), glyph);
+    assert_eq!(plan(&copies(3), &copies(1)), glyph);
+}
+
+/// Geometry before a segment moves its batches along without damaging it.
+#[test]
+fn a_segment_after_a_longer_one_keeps_its_pixels() {
+    let template = quad();
+    let last = ("Lobby", [10.0, 60.0]);
+    let previous = labels(&template, &[("Ping", [10.0, 10.0]), last], false);
+    let texts = [("Score", [10.0, 10.0]), ("Ping: 10", [10.0, 30.0]), last];
+    let current = labels(&template, &texts, false);
+    assert_eq!(
+        plan_layer((&previous, 1..2), (&current, 2..3)),
+        UiDamage::Unchanged
+    );
+    assert!(matches!(
+        plan_layer((&previous, 0..1), (&current, 0..2)),
+        UiDamage::Rect(_)
+    ));
+}
+
+#[test]
+fn a_longer_label_still_redraws_everything_under_other_layer_state() {
+    let template = quad();
+    let previous = labels(&template, &[("Ping: 9", [10.0, 30.0])], false);
+    let longer = labels(&template, &[("Ping: 10", [10.0, 30.0])], false);
+    for change in 0..9 {
+        let mut next = longer.clone();
+        match change {
+            0 => next.viewport_size[0] += 1,
+            1 => next.safe_area[0] += 1,
+            2 => next.textures = Arc::new((*previous.textures).clone()),
+            3 => Arc::make_mut(&mut next.batches)[0].blend_mode = render_model::UI_BLEND_FILTER,
+            4 => Arc::make_mut(&mut next.batches)[0].blend_mode = UI_BLEND_INVERT,
+            5 => Arc::make_mut(&mut next.batches)[0].depth_write = 1,
+            6 => Arc::make_mut(&mut next.indices)[47] = u32::MAX,
+            7 => Arc::make_mut(&mut next.vertices)[0].clip_w = f32::NAN,
+            8 => {
+                Arc::make_mut(&mut next.vertices)[0].style_flags = render_api::UI_STYLE_MODEL_VERTEX
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(plan(&previous, &next), UiDamage::Full, "change {change}");
+    }
+}
+
+/// A clip change beside the growth is bounded by both clips.
+#[test]
+fn a_longer_label_under_a_new_clip_damages_both_clipped_bounds() {
+    let template = quad();
+    let mut previous = labels(&template, &[("Ping: 9", [10.0, 30.0])], false);
+    let mut current = labels(&template, &[("Ping: 10", [10.0, 30.0])], false);
+    Arc::make_mut(&mut previous.batches)[0].scissor = UiScissor::new(0, 0, 20, 80);
+    Arc::make_mut(&mut current.batches)[0].scissor = UiScissor::new(40, 32, 60, 48);
+    assert_eq!(
+        plan(&previous, &current),
+        UiDamage::Rect(UiScissor::new(9, 29, 49, 10))
+    );
+}
+
+/// A model that leaves with its palette damages the bounds it had.
+#[test]
+fn a_removed_model_damages_its_retired_bounds() {
+    let template = quad();
+    let label = ("Lobby", [10.0, 60.0]);
+    let without = labels(&template, &[label], false);
+    let mut with = labels(&template, &[label, ("M", [40.0, 10.0])], false);
+    for vertex in &mut Arc::make_mut(&mut with.vertices)[20..] {
+        vertex.style_flags = render_api::UI_STYLE_MODEL_VERTEX;
+    }
+    Arc::make_mut(&mut with.batches)[1].isolated_depth_scope = Some(3);
+    let bounds = UiScissor::new(38, 8, 20, 22);
+    with.models = Arc::from([render_model::UiModelPose {
+        scope: 3,
+        bones: Arc::from([]),
+        bounds,
+    }]);
+    assert_eq!(plan(&with, &without), UiDamage::Rect(bounds));
+    assert_eq!(plan(&without, &with), UiDamage::Rect(bounds));
+}
+
+/// Places compact model vertices at binary16 ties on a wide framebuffer.
+fn compact_quad(clip_w: f32) -> UiRenderInput {
+    let mut input = quad();
+    input.viewport_size = [5120; 2];
+    Arc::make_mut(&mut input.batches)[0].scissor = UiScissor::new(0, 0, 5120, 5120);
+    for (vertex, position) in Arc::make_mut(&mut input.vertices).iter_mut().zip([
+        [4098.0, 4098.0],
+        [4126.0, 4098.0],
+        [4126.0, 4126.0],
+        [4098.0, 4126.0],
+    ]) {
+        vertex.position = position.map(|coordinate| coordinate * clip_w);
+        vertex.clip_w = clip_w;
+        vertex.style_flags = render_api::UI_STYLE_HALF_FLOAT_XY;
+    }
+    input
+}
+
+#[test]
+fn compact_model_edits_damage_old_and_new_rounded_edges() {
+    for clip_w in [0.5, 1.0, 2.0] {
+        let previous = compact_quad(clip_w);
+        for change in 0..3 {
+            let mut current = previous.clone();
+            for vertex in Arc::make_mut(&mut current.vertices) {
+                match change {
+                    0 => vertex.color[0] = 128,
+                    1 => vertex.position = vertex.position.map(|value| value + 32.0 * clip_w),
+                    2 => vertex.style_flags = 0,
+                    _ => unreachable!(),
+                }
+            }
+            let UiDamage::Rect(rect) = plan_segment(&previous, &current, 0..1) else {
+                panic!("compact model edit must damage its rounded coverage");
+            };
+            let end = if change == 1 { 4160 } else { 4128 };
+            assert!(rect.x <= 4096 && rect.y <= 4096);
+            assert!(rect.x + rect.width >= end && rect.y + rect.height >= end);
+        }
+    }
+}
+
+#[test]
+fn compact_model_glint_damages_rounded_edges() {
+    for clip_w in [0.5, 1.0, 2.0] {
+        let mut input = compact_quad(clip_w);
+        for vertex in Arc::make_mut(&mut input.vertices) {
+            vertex.style_flags |= UI_STYLE_GLINT;
+        }
+        let [UiDamage::Rect(rect)] = animated_batches(&input)[..] else {
+            panic!("compact model glint must damage its rounded coverage");
+        };
+        assert!(rect.x <= 4096 && rect.y <= 4096);
+        assert!(rect.x + rect.width >= 4128 && rect.y + rect.height >= 4128);
+    }
 }

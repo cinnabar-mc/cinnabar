@@ -7,10 +7,11 @@ use render_model::block_entity::PreparedHeldBlockModels;
 /// Builds startup geometry and bindings from the immutable static atlas.
 pub(super) fn build(
     atlas: Option<&BlockEntityAtlas>,
+    entities: &RuntimeEntityAssets,
     location: Option<ActorArtworkLocation>,
     pages: &mut ActorArtworkPages,
 ) -> PreparedHeldBlockEntities {
-    let source = atlas.map(PreparedHeldBlockModels::new);
+    let source = atlas.map(|atlas| PreparedHeldBlockModels::from_entity_assets(atlas, entities));
     if let Some((source, location)) = source.as_ref().zip(location) {
         pages.register_equipment_artwork(source.identity(), location);
     }
@@ -67,13 +68,14 @@ impl EquipmentRuntime {
         &mut self,
         prepared: Option<&PreparedHeldBlockEntities>,
     ) {
-        let prepared = prepared.unwrap_or(&self.startup_held_block_entities);
-        if self.held_block_entities.identity == prepared.identity
-            && self.held_block_entities.models == prepared.models
+        let prepared = prepared.unwrap_or(&self.block_entities.startup_held);
+        if self.block_entities.held.identity == prepared.identity
+            && self.block_entities.held.models == prepared.models
         {
             return;
         }
-        self.held_block_entities = prepared.clone();
+        self.block_entities.held = prepared.clone();
+        self.worn.frame_reaches.clear();
         self.pending.extend(prepared.geometries.iter().cloned());
     }
 }

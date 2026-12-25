@@ -1,13 +1,16 @@
 use protocol::ActorMetadataValue;
-use protocol_ids::ActorDataKey;
+use protocol_ids::{ActorDataKey, ActorFlag};
 
 use super::ActorStore;
 
 /// Head turn, in degrees either side of the body, at or beyond which a seat does not limit it.
 const UNLOCKED_HEAD_DEGREES: f32 = 180.0;
 
+/// Adult players lower their riding origin by this amount.
+const PLAYER_RIDING_HEIGHT_OFFSET: f32 = -0.4;
+
 /// World offset of a mount-local seat `[right, up, forward]` for a mount facing `yaw_degrees`.
-pub(super) fn seat_world_offset(local: [f32; 3], yaw_degrees: f32) -> [f32; 3] {
+pub fn seat_world_offset(local: [f32; 3], yaw_degrees: f32) -> [f32; 3] {
     let (sin, cos) = yaw_degrees.to_radians().sin_cos();
     [
         local[0] * cos - local[2] * sin,
@@ -37,7 +40,9 @@ impl super::movement_interpolation::MotionState {
     /// Holds a rider on its seat: position and body follow the mount, the head within the lock.
     fn seat(&mut self, placement: &Placement) {
         self.received.position = placement.position;
+        self.received.y_origin = Default::default();
         self.pose.position = placement.position;
+        self.pose.y_origin = Default::default();
         self.pose.yaw = placement.body_yaw;
         self.received.yaw = placement.body_yaw;
         if let Some(limit) = placement.lock_degrees {
@@ -47,6 +52,26 @@ impl super::movement_interpolation::MotionState {
             self.received.head_yaw = head;
         }
         self.remaining = 0;
+    }
+}
+
+/// How a locked seat holds its rider's view, in degrees: the vehicle's render yaw, the
+/// seat's facing, and how far either side of that facing the view may turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeatViewLock {
+    /// The vehicle the seat belongs to; a different vehicle's yaw is no turn of this one.
+    pub vehicle_runtime_id: u64,
+    pub vehicle_yaw: f32,
+    /// The seat's facing relative to the vehicle.
+    pub offset: f32,
+    pub limit: f32,
+}
+
+impl SeatViewLock {
+    /// The seat's facing in the world.
+    #[must_use]
+    pub fn facing(&self) -> f32 {
+        wrap_degrees(self.vehicle_yaw + self.offset)
     }
 }
 
@@ -74,7 +99,9 @@ impl ActorStore {
         };
         actor.position = position;
         actor.previous_pose.position = position;
+        actor.previous_pose.y_origin = Default::default();
         actor.received_pose.position = position;
+        actor.received_pose.y_origin = Default::default();
         actor.interpolation_ticks_remaining = 0;
         actor.status.movement_interpolation = Default::default();
         self.effect_members.collidable.update(actor);
@@ -84,7 +111,8 @@ impl ActorStore {
     }
 
     /// Streamed seat of a rider, else the mount type's default for its rider index (riders of
-    /// one mount are ordered by unique id).
+    /// one mount are ordered by unique id). A rider of a mount type with no seats sits at a
+    /// zero offset, at the mount's own origin.
     fn seat_for(
         &self,
         rider_unique_id: i64,
@@ -95,52 +123,138 @@ impl ActorStore {
             Some(ActorMetadataValue::Float(value)) if value.is_finite() => Some(*value),
             _ => None,
         };
-        if let Some(ActorMetadataValue::Vector(seat)) =
+        let streamed = |position: [f32; 3]| RideSeat {
+            position,
+            min_riders: 0,
+            max_riders: u32::MAX,
+            rotate_by: degrees(ActorDataKey::SeatRotationOffsetDegrees.wire_value()),
+            lock_degrees: degrees(ActorDataKey::SeatLockPassengerRotationDegrees.wire_value()),
+        };
+        let descriptor = self
+            .riding
+            .seat_bindings
+            .get(&mount.runtime_id)
+            .copied()
+            .flatten();
+        let admission = descriptor.and_then(|descriptor| {
+            self.facts
+                .entity_assets
+                .as_ref()?
+                .seat_descriptor(descriptor)
+        });
+        // A mount type is seatless when it has no seat descriptor, or its admitted behavior
+        // authors no seat layout; an unresolved descriptor stays unknown.
+        let seatless = match admission {
+            None => descriptor.is_none(),
+            Some(assets::entity_seats::EntitySeatAdmission::Provisional { layouts, .. }) => {
+                layouts.iter().all(|layout| layout.seats.is_empty())
+            }
+            Some(assets::entity_seats::EntitySeatAdmission::Unresolved) => false,
+        };
+        let mut seat = if let Some(ActorMetadataValue::Vector(seat)) =
             rider.metadata.get(&ActorDataKey::SeatOffset.wire_value())
         {
-            return seat.iter().all(|axis| axis.is_finite()).then(|| RideSeat {
-                // Streamed offsets join native actor origins; the store keeps collision feet.
-                position: [
-                    seat[0],
-                    seat[1] + mount.network_position_offset() - rider.network_position_offset(),
-                    seat[2],
-                ],
-                min_riders: 0,
-                max_riders: u32::MAX,
-                rotate_by: degrees(ActorDataKey::SeatRotationOffsetDegrees.wire_value()),
-                lock_degrees: degrees(ActorDataKey::SeatLockPassengerRotationDegrees.wire_value()),
-            });
-        }
-        let descriptor = self.seat_bindings.get(&mount.runtime_id)?.as_ref()?;
-        let admission = self.entity_assets.as_ref()?.seat_descriptor(*descriptor)?;
-        let mut riders = 0_u32;
-        let mut index = 0_usize;
-        let mut linked = false;
-        for (&id, &ridden) in &self.rider_to_ridden {
-            if ridden == mount.unique_id {
-                riders += 1;
-                index += usize::from(id < rider_unique_id);
-                linked |= id == rider_unique_id;
+            seat.iter()
+                .all(|axis| axis.is_finite())
+                .then(|| streamed(*seat))?
+        } else if seatless {
+            // The client positions every passenger from its synced seat offset, which is zero
+            // until the server sets one.
+            streamed([0.0; 3])
+        } else {
+            let admission = admission?;
+            // Seats follow the seated passenger order, the same order that picks the driver.
+            let passengers = self.seated_passengers(mount.unique_id);
+            let index = passengers.iter().position(|&id| id == rider_unique_id)?;
+            let mut seat = compiled_seat(
+                admission,
+                u32::try_from(passengers.len()).unwrap_or(u32::MAX),
+                index,
+            )?;
+            seat.position = seat.position.map(|axis| axis * mount.render_scale());
+            let mut riding_height = rider.network_position_offset();
+            if matches!(rider.kind, protocol::ActorKind::Player { .. })
+                && !rider.flag(ActorFlag::Baby.wire_value())
+            {
+                riding_height += PLAYER_RIDING_HEIGHT_OFFSET;
             }
-        }
-        linked
-            .then(|| compiled_seat(admission, riders, index))
-            .flatten()
+            seat.position[1] += riding_height;
+            seat
+        };
+        // Resolved seats join native actor origins; the store keeps collision feet.
+        seat.position[1] =
+            seat.position[1] + mount.network_position_offset() - rider.network_position_offset();
+        Some(seat)
     }
 
     /// Feet position and body yaw of `rider_unique_id` on its mount's seat, when linked and known.
     pub(crate) fn rider_seat_pose(&self, rider_unique_id: i64) -> Option<([f32; 3], f32)> {
-        let ridden = self.rider_to_ridden.get(&rider_unique_id)?;
+        let ridden = self.ridden_unique_id(rider_unique_id)?;
+        let mount = self.actors.get(self.unique_to_runtime.get(&ridden)?)?;
+        self.rider_seat_on(rider_unique_id, mount.position, mount.yaw)
+    }
+
+    /// Feet position and body yaw of `rider_unique_id` on its mount's seat, were the mount's
+    /// feet at `mount_feet` facing `mount_yaw`.
+    pub(crate) fn rider_seat_on(
+        &self,
+        rider_unique_id: i64,
+        mount_feet: [f32; 3],
+        mount_yaw: f32,
+    ) -> Option<([f32; 3], f32)> {
+        let ridden = self.ridden_unique_id(rider_unique_id)?;
         let rider = self
             .actors
             .get(self.unique_to_runtime.get(&rider_unique_id)?)?;
-        let mount = self.actors.get(self.unique_to_runtime.get(ridden)?)?;
+        let mount = self.actors.get(self.unique_to_runtime.get(&ridden)?)?;
         let seat = self.seat_for(rider_unique_id, rider, mount)?;
-        let offset = seat_world_offset(seat.position, mount.yaw);
+        let offset = seat_world_offset(seat.position, mount_yaw);
         Some((
-            std::array::from_fn(|axis| mount.position[axis] + offset[axis]),
-            wrap_degrees(mount.yaw + seat.rotate_by.unwrap_or(0.0)),
+            std::array::from_fn(|axis| mount_feet[axis] + offset[axis]),
+            wrap_degrees(mount_yaw + seat.rotate_by.unwrap_or(0.0)),
         ))
+    }
+
+    /// The view lock of `rider_unique_id`'s seat, with its vehicle's yaw `alpha` of the way
+    /// through the current tick; `None` unless the server locks the seat's rotation.
+    pub(crate) fn rider_view_lock(&self, rider_unique_id: i64, alpha: f32) -> Option<SeatViewLock> {
+        let rider = self.snapshot_by_unique(rider_unique_id)?;
+        let locked = match rider
+            .metadata
+            .get(&ActorDataKey::SeatLockPassengerRotation.wire_value())
+        {
+            Some(ActorMetadataValue::Byte(value)) => *value != 0,
+            Some(ActorMetadataValue::Int(value)) => *value != 0,
+            _ => false,
+        };
+        let degrees = |key: ActorDataKey| match rider.metadata.get(&key.wire_value()) {
+            Some(ActorMetadataValue::Float(value)) if value.is_finite() => Some(*value),
+            _ => None,
+        };
+        let limit = degrees(ActorDataKey::SeatLockPassengerRotationDegrees)?;
+        if !locked || limit < 0.0 {
+            return None;
+        }
+        let offset = degrees(ActorDataKey::SeatRotationOffsetDegrees).unwrap_or(0.0);
+        let mount = self.snapshot_by_unique(self.ridden_unique_id(rider_unique_id)?)?;
+        // A predicted boat turns as its latest feed renders it. Before the live actors
+        // advance this frame, any other mount turns as picks predict it.
+        let (previous, current) = if let Some(yaw) = self.local_vehicle_render_yaw(mount.runtime_id)
+        {
+            (yaw, yaw)
+        } else {
+            self.pick_ahead(mount.runtime_id)
+                .map_or((mount.previous_pose.yaw, mount.yaw), |pick| {
+                    (pick.previous_yaw, pick.state.pose.yaw)
+                })
+        };
+        let vehicle_yaw = previous + wrap_degrees(current - previous) * alpha.clamp(0.0, 1.0);
+        vehicle_yaw.is_finite().then_some(SeatViewLock {
+            vehicle_runtime_id: mount.runtime_id,
+            vehicle_yaw,
+            offset,
+            limit,
+        })
     }
 
     /// Seats for every linked rider from the mount poses `mount_pose` reports; the local rig is
@@ -149,8 +263,16 @@ impl ActorStore {
         &self,
         mount_pose: impl Fn(&super::ActorSnapshot) -> ([f32; 3], f32),
     ) -> Vec<Placement> {
-        self.rider_to_ridden
-            .iter()
+        self.placements_of(self.riding.rider_to_ridden.iter(), mount_pose)
+    }
+
+    /// Seats for the given `(rider, vehicle)` links from the mount poses `mount_pose` reports.
+    fn placements_of<'a>(
+        &self,
+        links: impl Iterator<Item = (&'a i64, &'a i64)>,
+        mount_pose: impl Fn(&super::ActorSnapshot) -> ([f32; 3], f32),
+    ) -> Vec<Placement> {
+        links
             .filter_map(|(rider_unique_id, ridden)| {
                 let rider_id = *self.unique_to_runtime.get(rider_unique_id)?;
                 if self.remote_state_excluded_runtime_id == Some(rider_id) {
@@ -177,7 +299,7 @@ impl ActorStore {
     /// Places each linked rider at its seat and turns its body with the mount; riders with no
     /// known seat keep their streamed pose. The local rig is client-fed and skipped.
     pub(super) fn seat_riders(&mut self) {
-        if self.rider_to_ridden.is_empty() {
+        if self.riding.rider_to_ridden.is_empty() {
             return;
         }
         for placement in self.rider_placements(|mount| (mount.position, mount.yaw)) {
@@ -191,9 +313,52 @@ impl ActorStore {
         }
     }
 
+    /// Seats the riders of `vehicle_runtime_id` at its current pose and holds them there
+    /// whatever the actor clock's point between ticks, as the predicted boat is held.
+    /// A locked passenger's body is drawn at its seat's facing on the boat's render heading.
+    /// Returns the passengers held.
+    pub(super) fn hold_passengers_on(&mut self, vehicle_runtime_id: u64) -> Vec<u64> {
+        let Some(vehicle) = self
+            .actors
+            .get(&vehicle_runtime_id)
+            .map(|actor| actor.unique_id)
+        else {
+            return Vec::new();
+        };
+        let riders = self
+            .riding
+            .vehicle_riders
+            .get(&vehicle)
+            .cloned()
+            .unwrap_or_default();
+        let placements = self
+            .placements_of(riders.iter().map(|rider| (rider, &vehicle)), |mount| {
+                (mount.position, mount.yaw)
+            });
+        let mut held = Vec::with_capacity(placements.len());
+        for placement in placements {
+            let facing = self
+                .actors
+                .get(&placement.runtime_id)
+                .and_then(|rider| self.rider_view_lock(rider.unique_id, 1.0))
+                .map(|lock| lock.facing());
+            let Some(rider) = self.actors.get_mut(&placement.runtime_id) else {
+                continue;
+            };
+            let mut state = rider.motion_state();
+            state.seat(&placement);
+            rider.apply_motion_state(state);
+            rider.previous_pose = rider.current_pose();
+            rider.status.predicted_render_yaw = facing;
+            self.effect_members.collidable.update(rider);
+            held.push(placement.runtime_id);
+        }
+        held
+    }
+
     /// Seats predicted riders exactly as [`Self::seat_riders`] seats live ones.
     pub(super) fn seat_pick_riders(&mut self) {
-        if self.rider_to_ridden.is_empty() {
+        if self.riding.rider_to_ridden.is_empty() {
             return;
         }
         let placements = self.rider_placements(|mount| {
@@ -205,9 +370,9 @@ impl ActorStore {
         for placement in placements {
             if let Ok(index) = self
                 .pick_states
-                .binary_search_by_key(&placement.runtime_id, |(runtime_id, _)| *runtime_id)
+                .binary_search_by_key(&placement.runtime_id, |pick| pick.runtime_id)
             {
-                self.pick_states[index].1.seat(&placement);
+                self.pick_states[index].state.seat(&placement);
             }
         }
     }
@@ -251,28 +416,46 @@ impl ActorStore {
 
     /// Records the view's `[pitch, yaw]` (degrees) for camera-facing animations.
     pub(crate) fn set_camera_rotation(&mut self, rotation: [f32; 2]) {
-        if rotation.iter().all(|value| value.is_finite()) {
-            self.camera_rotation = rotation;
+        if rotation.iter().all(|value| value.is_finite())
+            && rotation.map(f32::to_bits) != self.view.camera_rotation.map(f32::to_bits)
+        {
+            self.view.camera_rotation = rotation;
+            self.view.view_revision =
+                super::tracked_actors::ViewStamp(super::tracked_actors::next_revision());
         }
     }
 
     pub(crate) fn set_animation_view(&mut self, view: Option<actor_animation::ActorAnimationView>) {
-        self.animation_view = view;
+        self.view.animation_view = view;
+    }
+
+    /// Selects the attack rules; a change refreshes the local rig without waiting for a tick.
+    pub(crate) fn set_combat_visuals(&mut self, visuals: render_api::CombatVisuals) {
+        self.local_feed.local_view_dirty |= self.view.combat_visuals != visuals;
+        self.view.combat_visuals = visuals;
     }
 
     /// Records the view's world position for camera-relative animation queries.
     pub(crate) fn set_camera_position(&mut self, position: [f32; 3]) {
-        if position.iter().all(|value| value.is_finite()) {
-            self.camera_position = position;
+        if position.iter().all(|value| value.is_finite())
+            && position.map(f32::to_bits) != self.view.camera_position.map(f32::to_bits)
+        {
+            self.view.camera_position = position;
+            self.view.view_revision =
+                super::tracked_actors::ViewStamp(super::tracked_actors::next_revision());
         }
     }
 
     /// Stores `(runtime_id, in_water, in_lava)` samples on their actors.
     pub(crate) fn set_fluids(&mut self, samples: &[(u64, bool, bool)]) {
         for &(runtime_id, water, lava) in samples {
-            if let Some(actor) = self.actors.get_mut(&runtime_id) {
-                actor.status.fluid = Some((water, lava));
-            }
+            // An unchanged sample keeps the actor's revision, so presentation reuse survives it.
+            self.actors.update(runtime_id, |actor| {
+                let sample = Some((water, lava));
+                let changed = actor.status.fluid != sample;
+                actor.status.fluid = sample;
+                (changed, ())
+            });
         }
     }
 }
@@ -323,8 +506,8 @@ mod tests {
             store.apply(1, sequence, spawn(runtime_id, runtime_id as i64 * 10));
         }
         // 90 rides 80, which rides 70; turned seats make every level depend on the one below.
-        store.rider_to_ridden.insert(80, 70);
-        store.rider_to_ridden.insert(90, 80);
+        store.riding.rider_to_ridden.insert(80, 70);
+        store.riding.rider_to_ridden.insert(90, 80);
         for runtime_id in [8, 9] {
             let rider = store.actors.get_mut(&runtime_id).unwrap();
             rider.metadata.insert(
@@ -349,6 +532,7 @@ mod tests {
                 head_yaw: Some(90.0),
                 on_ground: None,
                 teleported: false,
+                force_local_move: false,
                 player_mode: None,
                 source_tick: None,
                 interpolation: protocol::ActorInterpolation {
@@ -359,7 +543,10 @@ mod tests {
         );
 
         store.predict_remote_motion(3);
-        let predicted = [8, 9].map(|runtime_id| store.pick_pose(runtime_id).unwrap());
+        let predicted = [8, 9].map(|runtime_id| {
+            let pose = store.pick_pose(runtime_id).unwrap();
+            (pose.position, pose.yaw)
+        });
         store.advance_interpolation_ticks(3);
         let live = [8, 9].map(|runtime_id| {
             let actor = &store.actors[&runtime_id];
@@ -420,24 +607,31 @@ impl ActorStore {
     pub(super) fn bind_actor_seat(&mut self, actor: &super::ActorSnapshot) {
         let descriptor = match &actor.kind {
             protocol::ActorKind::Entity { identifier } => self
+                .riding
                 .seat_bases
                 .get(identifier.as_ref())
                 .copied()
                 .unwrap_or_else(|| {
-                    self.entity_assets
+                    self.facts
+                        .entity_assets
                         .as_ref()?
                         .seat_descriptor_index(identifier)
                 }),
             protocol::ActorKind::Player { .. } => None,
         };
-        self.seat_bindings.insert(actor.runtime_id, descriptor);
+        self.riding
+            .seat_bindings
+            .insert(actor.runtime_id, descriptor);
     }
 
     /// Retains the first advertised base and refreshes actors that preceded the registry.
     pub(super) fn apply_seat_bases(&mut self, registry: &protocol::ActorIdentifierRegistry) {
         for entry in registry.entries.iter() {
-            if self.seat_bases.contains_key(entry.identifier.as_ref())
-                || self.seat_bases.len() >= protocol::MAX_ACTOR_IDENTIFIERS
+            if self
+                .riding
+                .seat_bases
+                .contains_key(entry.identifier.as_ref())
+                || self.riding.seat_bases.len() >= protocol::MAX_ACTOR_IDENTIFIERS
             {
                 continue;
             }
@@ -447,180 +641,39 @@ impl ActorStore {
                 &entry.base_identifier
             };
             let descriptor = self
+                .facts
                 .entity_assets
                 .as_ref()
                 .and_then(|assets| assets.seat_descriptor_index(base));
-            self.seat_bases
+            self.riding
+                .seat_bases
                 .insert(std::sync::Arc::clone(&entry.identifier), descriptor);
         }
         for actor in self.actors.values() {
             let descriptor = match &actor.kind {
                 protocol::ActorKind::Entity { identifier } => self
+                    .riding
                     .seat_bases
                     .get(identifier.as_ref())
                     .copied()
                     .unwrap_or_else(|| {
-                        self.entity_assets
+                        self.facts
+                            .entity_assets
                             .as_ref()?
                             .seat_descriptor_index(identifier)
                     }),
                 protocol::ActorKind::Player { .. } => None,
             };
-            self.seat_bindings.insert(actor.runtime_id, descriptor);
+            self.riding
+                .seat_bindings
+                .insert(actor.runtime_id, descriptor);
         }
     }
 }
 
 #[cfg(test)]
-mod compiled_seat_tests {
-    use super::*;
-    use assets::entity_seats::{
-        CompiledRideSeat, CompiledSeatLayout, EntitySeatAdmission, SeatRotation, SeatSelector,
-    };
-
-    /// Creates an original static count interval without installed carrier data.
-    fn seat(z: f32, min: u32, max: u32) -> CompiledRideSeat {
-        CompiledRideSeat {
-            position: [0.0, 1.0, z].map(|value| assets::ItemDisplayScalar::new(value).unwrap()),
-            min_riders: min,
-            max_riders: max,
-            rotation: SeatRotation::Absent,
-            lock_degrees: None,
-        }
-    }
-
-    /// Gives the store an original checked literal seat instead of an installed behavior pack.
-    fn store() -> ActorStore {
-        let mut compiled = assets::carriers::startup::test_carriers::synthetic_entity_assets(1);
-        compiled.sources = Box::from([
-            assets::EntityAssetSource {
-                path: "behavior/entities/fixture.json".into(),
-                source_bytes: 1,
-                source_sha256: [2; 32],
-            },
-            compiled.sources[0].clone(),
-        ]);
-        compiled.symbols[0].source_index = 1;
-        compiled.seat_layouts[0].admission = EntitySeatAdmission::Provisional {
-            source: 0,
-            layouts: Box::from([CompiledSeatLayout {
-                selector: SeatSelector::Base,
-                seats: Box::from([seat(0.5, 0, 2)]),
-            }]),
-        };
-        let bytes = assets::encode_entity_blob(&compiled).unwrap();
-        ActorStore::new_with_entity_assets(
-            1,
-            0,
-            std::sync::Arc::new(assets::RuntimeEntityAssets::decode(&bytes).unwrap()),
-        )
-    }
-
-    /// Admits one authored custom base through the real streamed registry path.
-    fn advertise(store: &mut ActorStore, sequence: u64, base: &str) {
-        store.apply(
-            1,
-            sequence,
-            protocol::ActorEvent::Identifiers(protocol::ActorIdentifierRegistry {
-                entries: std::sync::Arc::from([protocol::ActorIdentifier {
-                    identifier: "fixture:mount".into(),
-                    base_identifier: base.into(),
-                }]),
-                skipped: 0,
-            }),
-        );
-    }
-
-    /// Spawns the same network identity with an unrelated display name.
-    fn spawn_mount(store: &mut ActorStore, sequence: u64) {
-        let protocol::ActorEvent::Spawn(mut event) = super::super::tests::spawn(8, 80) else {
-            unreachable!();
-        };
-        event.kind = protocol::ActorKind::Entity {
-            identifier: "fixture:mount".into(),
-        };
-        store.apply(1, sequence, protocol::ActorEvent::Spawn(event));
-    }
-
-    #[test]
-    fn seat_base_admission_refreshes_early_actors_and_keeps_the_first_definition() {
-        let mut store = store();
-        spawn_mount(&mut store, 1);
-        assert_eq!(store.seat_bindings.get(&8), Some(&None));
-        advertise(&mut store, 2, "minecraft:allay");
-        assert_eq!(store.seat_bindings.get(&8), Some(&Some(0)));
-        advertise(&mut store, 3, "fixture:unadmitted");
-        assert_eq!(store.seat_bindings.get(&8), Some(&Some(0)));
-        spawn_mount(&mut store, 4);
-        assert_eq!(store.seat_bindings.get(&8), Some(&Some(0)));
-        store.begin_session(2, 0);
-        assert!(store.seat_bindings.is_empty());
-        assert!(store.seat_bases.is_empty());
-    }
-
-    #[test]
-    fn an_unknown_declared_seat_base_stays_unresolved_after_actor_admission() {
-        let mut store = store();
-        advertise(&mut store, 1, "fixture:unadmitted");
-        spawn_mount(&mut store, 2);
-        assert_eq!(store.seat_bindings.get(&8), Some(&None));
-        advertise(&mut store, 3, "minecraft:allay");
-        assert_eq!(store.seat_bindings.get(&8), Some(&None));
-    }
-
-    #[test]
-    fn compiled_base_seats_preserve_count_intervals_and_compatibility_order() {
-        let admission = EntitySeatAdmission::Provisional {
-            source: 0,
-            layouts: Box::from([CompiledSeatLayout {
-                selector: SeatSelector::Base,
-                seats: Box::from([seat(0.5, 0, 2), seat(-0.5, 2, 2)]),
-            }]),
-        };
-        assert_eq!(
-            compiled_seat(&admission, 1, 0).unwrap().position,
-            [0.0, 1.0, 0.5]
-        );
-        assert_eq!(
-            compiled_seat(&admission, 2, 1).unwrap().position,
-            [0.0, 1.0, -0.5]
-        );
-        assert_eq!(
-            compiled_seat(&admission, 2, 7).unwrap().position,
-            [0.0, 1.0, -0.5]
-        );
-        assert_eq!(compiled_seat(&admission, 3, 0), None);
-    }
-
-    #[test]
-    fn unknown_group_or_rotation_does_not_silently_use_a_base_or_zero_angle() {
-        let admission = EntitySeatAdmission::Provisional {
-            source: 0,
-            layouts: Box::from([
-                CompiledSeatLayout {
-                    selector: SeatSelector::Base,
-                    seats: Box::from([seat(0.5, 0, 2)]),
-                },
-                CompiledSeatLayout {
-                    selector: SeatSelector::UnresolvedComponentGroup { group: 2 },
-                    seats: Box::from([seat(2.0, 0, 2)]),
-                },
-            ]),
-        };
-        assert_eq!(compiled_seat(&admission, 1, 0), None);
-        let mut expression_seat = seat(0.5, 0, 2);
-        expression_seat.rotation = SeatRotation::Expression { expression: 0 };
-        let admission = EntitySeatAdmission::Provisional {
-            source: 0,
-            layouts: Box::from([CompiledSeatLayout {
-                selector: SeatSelector::Base,
-                seats: Box::from([expression_seat]),
-            }]),
-        };
-        assert_eq!(compiled_seat(&admission, 1, 0), None);
-        assert_eq!(compiled_seat(&EntitySeatAdmission::Unresolved, 1, 0), None);
-    }
-}
+#[path = "placement_seat_tests.rs"]
+mod compiled_seat_tests;
 
 impl super::ActorSnapshot {
     /// The bed block the server streams for this actor.

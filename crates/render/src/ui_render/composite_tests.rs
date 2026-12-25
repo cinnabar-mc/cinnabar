@@ -1,6 +1,122 @@
 use super::*;
 use render_model::{UiRenderBatch, UiScissor, UiTextureCatalog, UiTexturePage};
 
+/// A world that prepares UI layers for views without recording any draw.
+fn layer_world() -> World {
+    use bevy::render::{camera::CameraMainPassTextureFormats, texture::TextureCache};
+    let mut world = super::super::ordered_command_tests::binding_world();
+    world.init_resource::<UiLayerStore>();
+    world.init_resource::<TextureCache>();
+    world.init_resource::<ClearColor>();
+    world.init_resource::<CameraMainPassTextureFormats>();
+    world
+}
+
+/// The normalized target of a camera on `window`.
+fn window_target(window: Entity) -> bevy::camera::NormalizedRenderTarget {
+    bevy::camera::RenderTarget::Window(bevy::window::WindowRef::Entity(window))
+        .normalize(None)
+        .unwrap()
+}
+
+/// An extracted 800x600 camera drawing to `target`.
+fn camera_view(target: bevy::camera::NormalizedRenderTarget) -> impl bevy::prelude::Bundle {
+    use bevy::{
+        camera::CameraMainTextureUsages,
+        math::UVec4,
+        prelude::{GlobalTransform, Mat4},
+        render::view::RetainedViewEntity,
+    };
+    let size = UVec2::new(800, 600);
+    let mut camera = crate::render_test_support::camera(false);
+    camera.target = Some(target);
+    camera.physical_target_size = Some(size);
+    camera.physical_viewport_size = Some(size);
+    (
+        camera,
+        ExtractedView {
+            retained_view_entity: RetainedViewEntity::new(Entity::PLACEHOLDER.into(), None, 0),
+            clip_from_view: Mat4::IDENTITY,
+            world_from_view: GlobalTransform::default(),
+            clip_from_world: None,
+            target_format: render_scene::SCENE_COLOR_FORMAT,
+            viewport: UVec4::new(0, 0, size.x, size.y),
+            color_grading: default(),
+            invert_culling: false,
+        },
+        CameraMainTextureUsages::default(),
+        Msaa::Off,
+    )
+}
+
+#[test]
+fn reduced_layers_defer_full_output_to_the_upscaler_and_follow_resize() {
+    use bevy::{
+        ecs::system::RunSystemOnce,
+        render::{
+            texture::OutputColorAttachment,
+            view::{ViewTargetAttachments, prepare_view_targets},
+        },
+    };
+    let mut world = layer_world();
+    let device = world.resource::<RenderDevice>().clone();
+    let output = retained_layer(
+        &device,
+        Extent3d {
+            width: 800,
+            height: 600,
+            depth_or_array_layers: 1,
+        },
+    )
+    .unwrap();
+    let target = window_target(Entity::PLACEHOLDER);
+    let mut attachments = ViewTargetAttachments::default();
+    attachments.insert(
+        target.clone(),
+        OutputColorAttachment::new(output.view.clone(), output.texture.format()),
+    );
+    world.insert_resource(attachments);
+    let entity = world.spawn(camera_view(target)).id();
+    for size in [[800, 600], [400, 300], [536, 402], [800, 600]] {
+        let mut camera = world.get_mut::<ExtractedCamera>(entity).unwrap();
+        camera.physical_target_size = Some(UVec2::from_array(size));
+        camera.physical_viewport_size = Some(UVec2::from_array(size));
+        world.run_system_once(prepare_view_targets).unwrap();
+        world.run_system_once(prepare_ui_layers).unwrap();
+        let layer = world.get::<UiLayerTexture>(entity).unwrap();
+        assert_eq!([layer.texture.width(), layer.texture.height()], size);
+        assert_eq!(
+            layer.direct_output,
+            size == [800, 600],
+            "integer-load composite needs matching output pixels"
+        );
+    }
+}
+
+/// Without a texture to compare while preparing, only a window's sole camera composites straight
+/// to its output; a second one would lose the first one's pixels.
+#[test]
+fn a_deferred_swap_chain_keeps_direct_output_for_its_only_camera() {
+    use crate::swap_chain::tests::surface;
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = layer_world();
+    let window = world.spawn_empty().id();
+    surface::open_window(&mut world, window, [800, 600], || {});
+    world.init_resource::<bevy::render::view::window::DeferSwapChainAcquisition>();
+    let entity = world.spawn(camera_view(window_target(window))).id();
+    for direct in [true, false] {
+        if !direct {
+            world.spawn(camera_view(window_target(window)));
+        }
+        surface::prepare_views(&mut world);
+        world.run_system_once(prepare_ui_layers).unwrap();
+        let target = world.get::<ViewTarget>(entity).unwrap();
+        assert!(target.out_texture().is_none(), "nothing is acquired yet");
+        let layer = world.get::<UiLayerTexture>(entity).unwrap();
+        assert_eq!(layer.direct_output, direct);
+    }
+}
+
 #[test]
 fn composite_bindings_reuse_both_scene_orientations_and_expire_replaced_sources() {
     let world = super::super::ordered_command_tests::binding_world();
@@ -13,8 +129,11 @@ fn composite_bindings_reuse_both_scene_orientations_and_expire_replaced_sources(
         height: 2,
         depth_or_array_layers: 1,
     };
-    let layer = retained_layer(device, size);
-    let scenes = [retained_layer(device, size), retained_layer(device, size)];
+    let layer = retained_layer(device, size).unwrap();
+    let scenes = [
+        retained_layer(device, size).unwrap(),
+        retained_layer(device, size).unwrap(),
+    ];
     let frame = frame_layer(&layer, false);
     let live_scenes = scenes.each_ref().map(|scene| scene.view.id());
     let first = frame.bindings.lock().unwrap().get(
@@ -48,7 +167,7 @@ fn composite_bindings_reuse_both_scene_orientations_and_expire_replaced_sources(
         );
     }
     assert_eq!(test_alloc::thread_allocations(), allocated);
-    let replacement = retained_layer(device, size);
+    let replacement = retained_layer(device, size).unwrap();
     let changed = frame.bindings.lock().unwrap().get(
         device,
         &layout,
@@ -58,7 +177,10 @@ fn composite_bindings_reuse_both_scene_orientations_and_expire_replaced_sources(
     assert_ne!(changed, first);
     assert_ne!(changed, second);
     assert_eq!(frame.bindings.lock().unwrap().entries.len(), 2);
-    let next_pair = [retained_layer(device, size), retained_layer(device, size)];
+    let next_pair = [
+        retained_layer(device, size).unwrap(),
+        retained_layer(device, size).unwrap(),
+    ];
     frame.bindings.lock().unwrap().get(
         device,
         &layout,
@@ -80,6 +202,7 @@ fn composite_bindings_reuse_both_scene_orientations_and_expire_replaced_sources(
 /// Supplies one valid triangle with an immutable texture catalog.
 fn input() -> Arc<UiRenderInput> {
     Arc::new(UiRenderInput {
+        models: Default::default(),
         revision: 1,
         viewport_size: [40; 2],
         safe_area: [0; 4],
@@ -127,6 +250,7 @@ fn held(input: Arc<UiRenderInput>) -> HeldLayer {
             model_depth: false,
         },
         encoded: true,
+        nonempty: true,
         publication: Some(input),
     }
 }
@@ -149,6 +273,37 @@ fn unchanged_publication_pixels_reuse_across_revisions_but_motion_has_damage() {
     assert_eq!(
         held.damage(&content, &current, [40; 2]),
         super::super::damage::UiDamage::Rect(UiScissor::new(7, 9, 14, 12))
+    );
+}
+
+/// A layer whose next segment holds another batch replays only what that batch covers.
+#[test]
+fn an_added_batch_damages_its_own_bounds() {
+    let input = input();
+    let held = held(Arc::clone(&input));
+    let mut current = (*input).clone();
+    current.revision = 2;
+    let added = input.vertices.iter().map(|vertex| UiRenderVertex {
+        position: vertex.position.map(|position| position + 15.0),
+        ..*vertex
+    });
+    current.vertices = input.vertices.iter().copied().chain(added).collect();
+    current.indices = Arc::from([0, 1, 2, 3, 4, 5]);
+    current.batches = Arc::from([
+        input.batches[0],
+        UiRenderBatch {
+            first_index: 3,
+            ..input.batches[0]
+        },
+    ]);
+    let content = UiLayerContent {
+        revision: 2,
+        segment: 0..2,
+        ..held.content.clone()
+    };
+    assert_eq!(
+        held.damage(&content, &current, [40; 2]),
+        super::super::damage::UiDamage::Rect(UiScissor::new(24, 24, 12, 12))
     );
 }
 
@@ -183,6 +338,33 @@ fn partial_replay_requires_matching_complete_full_target_content() {
             "change {change}"
         );
     }
+}
+
+#[test]
+fn unscissored_composites_skip_the_destination_load() {
+    let clear = LoadOp::Clear(wgpu::Color::BLACK);
+    for outside in [clear, LoadOp::Load] {
+        assert_eq!(
+            matches!(composite_load(outside, None), LoadOp::DontCare(_)),
+            !crate::strict_webgpu::enabled()
+        );
+        let scissor = UiScissor::new(4, 8, 16, 32);
+        assert_eq!(composite_load(outside, Some(scissor)), outside);
+    }
+}
+
+#[test]
+fn composite_replaces_every_destination_pixel_without_blending() {
+    let layout = BindGroupLayoutDescriptor::new("UI composite layout", &[]);
+    let descriptor = composite_pipeline_descriptor(layout);
+    assert!(descriptor.vertex.buffers.is_empty());
+    assert_eq!(descriptor.multisample.count, 1);
+    assert!(descriptor.depth_stencil.is_none());
+    let fragment = descriptor.fragment.unwrap();
+    assert_eq!(fragment.targets.len(), 1);
+    let target = fragment.targets[0].clone().unwrap();
+    assert!(target.blend.is_none());
+    assert_eq!(target.write_mask, ColorWrites::ALL);
 }
 
 #[test]
@@ -221,7 +403,7 @@ fn damage_clear_warmup_and_drawing_reuse_one_pipeline() {
                     WarmView {
                         msaa,
                         hdr,
-                        enhanced: false,
+                        shader_pack: false,
                         output: None,
                     },
                     &mut ids,
@@ -246,7 +428,10 @@ fn independent_segment_rasters_reuse_and_invalidate_separately() {
         height: 40,
         depth_or_array_layers: 1,
     };
-    let layers = [retained_layer(device, size), retained_layer(device, size)];
+    let layers = [
+        retained_layer(device, size).unwrap(),
+        retained_layer(device, size).unwrap(),
+    ];
     let mut frame = frame_layer(&layers[1], false);
     frame.segments.push(frame_layer(&layers[0], false));
     let content = UiLayerContent {
@@ -367,7 +552,10 @@ fn retained_segments_leave_no_orphan_publication_after_view_or_device_removal() 
     for remove_device in [false, true] {
         let publication = input();
         let weak = Arc::downgrade(&publication);
-        let layers = vec![retained_layer(device, size), retained_layer(device, size)];
+        let layers = vec![
+            retained_layer(device, size).unwrap(),
+            retained_layer(device, size).unwrap(),
+        ];
         let content = UiLayerContent {
             revision: 1,
             texture_generation: 0,
@@ -377,7 +565,8 @@ fn retained_segments_leave_no_orphan_publication_after_view_or_device_removal() 
             segment: 0..1,
             inverted: None,
         };
-        frame_layer(&layers[0], false).hold_publication(Some((content, true)), Some(publication));
+        frame_layer(&layers[0], false)
+            .hold_publication(Some((content, true, true)), Some(publication));
         store.views.insert(owner, layers);
         assert!(weak.upgrade().is_some());
         if remove_device {
@@ -389,5 +578,166 @@ fn retained_segments_leave_no_orphan_publication_after_view_or_device_removal() 
         }
         assert!(store.views.is_empty());
         assert!(weak.upgrade().is_none());
+    }
+}
+
+/// Startup handoff needs complete content, and a retained raster is not a new presentation.
+#[test]
+fn destination_readiness_rejects_incomplete_segments_and_previous_frame_presentation() {
+    let world = super::super::ordered_command_tests::binding_world();
+    let device = world.resource::<RenderDevice>();
+    let raster = retained_layer(
+        device,
+        Extent3d {
+            width: 2,
+            height: 2,
+            depth_or_array_layers: 1,
+        },
+    )
+    .unwrap();
+    let frame = frame_layer(&raster, true);
+    assert!(!frame.complete_content());
+    assert!(!frame.presented_complete_content());
+    frame.record_content_draw(true, true);
+    assert!(
+        frame.held.lock().unwrap().is_none(),
+        "scratch output need not be cached"
+    );
+    assert!(frame.complete_content());
+    assert!(
+        !frame.presented_complete_content(),
+        "encoding alone is not presentation"
+    );
+    frame.record_content_draw(false, true);
+    assert!(
+        !frame.complete_content(),
+        "partial encoding must keep feedback visible"
+    );
+    frame.record_content_draw(true, false);
+    assert!(
+        !frame.complete_content(),
+        "empty encoding must keep feedback visible"
+    );
+    frame.content_presented.store(true, Ordering::Relaxed);
+    assert!(frame.presented_complete_content());
+    assert!(!frame_layer(&raster, true).presented_complete_content());
+}
+
+/// Out of memory drops extra UI segments to the single-layer replay, or to no layer at all,
+/// instead of quitting.
+#[test]
+fn layer_allocation_failure_falls_back_to_full_replay() {
+    let world = super::super::ordered_command_tests::binding_world();
+    let device = world.resource::<RenderDevice>();
+    let size = Extent3d {
+        width: 40,
+        height: 40,
+        depth_or_array_layers: 1,
+    };
+    let allocated = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut layers = Vec::new();
+    {
+        let allocated = allocated.clone();
+        let _failure = crate::gpu_allocation::inject(move |label, _| {
+            if label != "retained gamma-space UI layer" {
+                return false;
+            }
+            allocated.set(allocated.get() + 1);
+            allocated.get() > 1
+        });
+        synchronize_layers(&mut layers, device, size, 3);
+    }
+    assert_eq!(layers.len(), 1);
+    layers.clear();
+    {
+        let _failure =
+            crate::gpu_allocation::inject(|label, _| label == "retained gamma-space UI layer");
+        synchronize_layers(&mut layers, device, size, 3);
+    }
+    assert!(layers.is_empty());
+}
+
+/// Extra rasters that ran out of memory back off as a set instead of reallocating every frame,
+/// while the content raster stays resident, and the segments return once memory frees.
+#[test]
+fn failed_segment_rasters_back_off_then_recover() {
+    let world = super::super::ordered_command_tests::binding_world();
+    let device = world.resource::<RenderDevice>();
+    let size = Extent3d {
+        width: 40,
+        height: 40,
+        depth_or_array_layers: 1,
+    };
+    let view = Entity::PLACEHOLDER;
+    let mut layers = Vec::new();
+    let mut failed = crate::gpu_allocation::FailedRequests::default();
+    let allocations = std::rc::Rc::new(std::cell::Cell::new(0));
+    {
+        let allocations = allocations.clone();
+        let _failure = crate::gpu_allocation::inject(move |label, _| {
+            if label != "retained gamma-space UI layer" {
+                return false;
+            }
+            allocations.set(allocations.get() + 1);
+            allocations.get() == 3
+        });
+        for _ in 0..3 {
+            synchronize_view_layers(&mut layers, &mut failed, view, device, size, 3);
+            assert_eq!(layers.len(), 1);
+        }
+    }
+    assert_eq!(allocations.get(), 3, "the backed-off set was reallocated");
+    for _ in 0..4 {
+        synchronize_view_layers(&mut layers, &mut failed, view, device, size, 3);
+    }
+    assert_eq!(layers.len(), 3);
+}
+
+/// The base raster uses the same retry policy even when every allocation fails.
+#[test]
+fn base_raster_allocation_failure_backs_off_then_recovers() {
+    let world = super::super::ordered_command_tests::binding_world();
+    let device = world.resource::<RenderDevice>();
+    for count in [1, 3] {
+        let size = Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        };
+        let mut layers = Vec::new();
+        let mut failed = crate::gpu_allocation::FailedRequests::default();
+        let attempts = std::rc::Rc::new(std::cell::Cell::new(0));
+        let failure = crate::gpu_allocation::inject({
+            let attempts = attempts.clone();
+            move |label, _| {
+                if label != "retained gamma-space UI layer" {
+                    return false;
+                }
+                attempts.set(attempts.get() + 1);
+                true
+            }
+        });
+        for _ in 0..3 {
+            synchronize_view_layers(
+                &mut layers,
+                &mut failed,
+                Entity::PLACEHOLDER,
+                device,
+                size,
+                count,
+            );
+            assert!(layers.is_empty());
+        }
+        assert_eq!(attempts.get(), 1, "base raster bypassed retry backoff");
+        drop(failure);
+        synchronize_view_layers(
+            &mut layers,
+            &mut failed,
+            Entity::PLACEHOLDER,
+            device,
+            size,
+            count,
+        );
+        assert_eq!(layers.len(), count);
     }
 }

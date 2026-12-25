@@ -1,5 +1,8 @@
 //! Actor inputs decoded once, before collision and interaction queries.
 
+use std::sync::Arc;
+
+use super::PistonMotion;
 use crate::block_state_identity::{StateValue, state_identity};
 use crate::{BlockEntityNbt, NbtValue};
 
@@ -11,8 +14,11 @@ mod tests;
 pub enum ShapeActor {
     #[default]
     None,
+    /// A piston's arm actor: the client motion its reported `State` drives, and the positions
+    /// its `AttachedBlocks` held before the motion.
     Piston {
-        progress_bits: u32,
+        motion: PistonMotion,
+        attached: Arc<[[i32; 3]]>,
     },
     Moving {
         state_identity: [u8; 32],
@@ -31,16 +37,15 @@ impl ShapeActor {
             return Self::None;
         };
         if nbt.id() == Some("PistonArm") {
-            let progress = match root.get("Progress") {
-                Some(NbtValue::Float(value)) => *value,
-                _ => 0.0,
+            // A client reads only the state (`PistonBlockActor::load`); a missing or mistyped
+            // byte loads as retracted.
+            let state = match root.get("State") {
+                Some(NbtValue::Byte(value)) => value.to_le_bytes()[0],
+                _ => 0,
             };
-            return if progress.is_finite() && (0.0..=1.0).contains(&progress) {
-                Self::Piston {
-                    progress_bits: progress.to_bits(),
-                }
-            } else {
-                Self::None
+            return Self::Piston {
+                motion: PistonMotion::reported_state(state),
+                attached: attached_blocks(root.list("AttachedBlocks").unwrap_or(&[])),
             };
         }
         let Some(block) = root.compound("movingBlock") else {
@@ -74,4 +79,18 @@ impl ShapeActor {
             expanding: matches!(root.get("expanding"), Some(NbtValue::Byte(value)) if *value != 0),
         }
     }
+}
+
+/// Reads consecutive X, Y and Z integers, dropping an incomplete last position.
+fn attached_blocks(coordinates: &[NbtValue]) -> Arc<[[i32; 3]]> {
+    let coordinate = |value: &NbtValue| match value {
+        NbtValue::Int(value) => *value,
+        _ => 0,
+    };
+    coordinates
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|position| position.each_ref().map(coordinate))
+        .collect()
 }

@@ -18,13 +18,13 @@ fn session(player_runtime: &mut player_state::PlayerState, objective: &str) -> U
         .facts
         .publish_player_game_mode(PlayerGameMode::Survival);
     player_runtime.inventory.set_local_selected_slot(0);
-    runtime.hud.set_stats(
+    runtime.session.hud.set_stats(
         BoundedStat::new(20, 20),
         BoundedStat::new(20, 20),
         BoundedStat::new(20, 20),
         None,
     );
-    runtime.hud.set_experience(12, 0.3);
+    runtime.session.hud.set_experience(12, 0.3);
     super::retained_hud_tests::install_mixed_scoreboard_slot(
         player_runtime,
         &mut runtime,
@@ -93,9 +93,9 @@ fn session(player_runtime: &mut player_state::PlayerState, objective: &str) -> U
             )
             .unwrap();
     }
-    runtime.hud.set_title(Arc::from("Round 1"), 20, 0);
+    runtime.session.hud.set_title(Arc::from("Round 1"), 20, 0);
     // The tip text: the Lumine array list rides it, on its own slot.
-    runtime.hud.set_tip(
+    runtime.session.hud.set_tip(
         Arc::from("LUMINE PROXY\nAnti Forced Packs\nJava\nJava"),
         21,
         0,
@@ -275,95 +275,6 @@ fn server_pack_stack_hud_dump() {
                 Draw::Solid { color } => format!("solid {color:?}"),
             }
         );
-    }
-}
-
-/// Local diagnosis: Zeqa's glyph-built sidebar entries under `CINNABAR_HUD_PACK_STACK`
-/// with that pack's `font/glyph_XX.png` sheets, painted to `zeqa_top_bar.png`.
-#[test]
-fn zeqa_top_bar_snapshot() {
-    let mut player_runtime = player_state::PlayerState::new(1);
-
-    let Ok(stack) = std::env::var("CINNABAR_HUD_PACK_STACK") else {
-        eprintln!(
-            "skipping zeqa_top_bar_snapshot: fixture unavailable; requires installed local carriers (make assets) and CINNABAR_HUD_PACK_STACK"
-        );
-        return;
-    };
-    let Some(mut presentation) = engine_presentation() else {
-        eprintln!(
-            "skipping zeqa_top_bar_snapshot: fixture unavailable; requires installed local carriers (make assets) and CINNABAR_HUD_PACK_STACK"
-        );
-        return;
-    };
-    presentation.set_server_ui_pack(&dir_pack(stack.split(':').filter(|dir| !dir.is_empty())));
-    let mut cells = Vec::new();
-    for high_byte in 0..=u8::MAX {
-        let path = std::path::Path::new(&stack).join(format!("font/glyph_{high_byte:02X}.png"));
-        let Ok(image) = image::open(&path) else {
-            continue;
-        };
-        let image = image.into_rgba8();
-        cells.extend(assets::extract_cells(&assets::GlyphSheet {
-            high_byte,
-            width: image.width(),
-            height: image.height(),
-            rgba8: image.into_raw().into_boxed_slice(),
-        }));
-    }
-    let mut runtime = UiRuntime::new(1);
-    runtime.set_session_glyphs(Some(Arc::new(
-        crate::ui_runtime::presentation::SessionGlyphSheets::new(cells),
-    )));
-    let names = [
-        "\u{e15e}\u{e700}\u{e38e}\u{e391}\u{e384}\u{e381}\u{e388}\u{e393}\u{e392}\u{ea39}\u{e700}\u{eaa3}",
-        "\u{e107}\u{e700}\u{e38a}\u{e383}\u{e391}\u{ea39}\u{e700}\u{eaa3}\u{eabe}\u{ea9d}\u{eaa2}",
-        "\u{e149}\u{e700}\u{e38b}\u{e384}\u{e395}\u{e384}\u{e38b}\u{ea39}\u{e700}\u{ea9a}",
-        "\u{e143}\u{e700}\u{e38b}\u{e38e}\u{e381}\u{e381}\u{e398}\u{ea39}\u{e700}\u{ea84}\u{ea94}\u{ea9e}",
-        "\u{e00f}\u{e700}",
-    ];
-    let rows: Vec<_> = names
-        .iter()
-        .enumerate()
-        .map(|(index, name)| {
-            (
-                index as i64,
-                ProtocolScoreIdentity::FakePlayer(Arc::from(*name)),
-                index as i32,
-            )
-        })
-        .collect();
-    super::retained_hud_tests::install_mixed_scoreboard_slot(
-        &mut player_runtime,
-        &mut runtime,
-        "sidebar",
-        &rows,
-    );
-    for now in [500, 516] {
-        let input = presentation
-            .build(
-                &player_runtime,
-                &runtime,
-                now,
-                [1920, 1080],
-                DpiScale::new(1.0).unwrap(),
-            )
-            .unwrap();
-        super::super::forms::snapshot::write(&input, "zeqa_top_bar");
-    }
-    for node in presentation.hud_draw_nodes() {
-        if node.dest.y < 40.0 && node.alpha > 0.0 {
-            eprintln!(
-                "{:40} {:7.1} {:7.1} {:6.1} {:6.1} a={:.2} {:?}",
-                node.name,
-                node.dest.x,
-                node.dest.y,
-                node.dest.w,
-                node.dest.h,
-                node.alpha,
-                node.draw
-            );
-        }
     }
 }
 

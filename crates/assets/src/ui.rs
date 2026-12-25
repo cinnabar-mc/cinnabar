@@ -20,7 +20,13 @@ mod item_glint;
 
 pub const UI_CARRIER_MAGIC: [u8; 8] = *b"MCBEUI01";
 pub const UI_CARRIER_VERSION: u32 = 2;
-pub const SPLASH_RESOURCE_PATH: &str = "splashes.json";
+/// Shared gameplay touch layout, used for rendering and compiled image retention.
+pub const TOUCH_LAYOUT: &[u8] = include_bytes!("../../../assets/touch-controls.json");
+/// Original icon on the touch utility dropdown's button, by extensionless pack path.
+pub const TOUCH_UTILITIES_ICON: (&str, &[u8]) = (
+    "textures/ui/cinnabar_touch_utilities",
+    include_bytes!("../../../assets/touch/cinnabar_touch_utilities.png"),
+);
 pub const MAX_UI_ATLAS_PAGES: usize = 16;
 /// Bound on an atlas page's width and height in pixels.
 pub const MAX_UI_ATLAS_SIDE: u32 = 4096;
@@ -863,5 +869,19 @@ mod tests {
             encode_ui_catalog(manifest, &pages, &textures, &sidecars, &files).unwrap();
         versioned[8..12].copy_from_slice(&(UI_CARRIER_VERSION + 1).to_le_bytes());
         assert!(RuntimeUiAssets::decode(&versioned).is_err());
+    }
+
+    #[test]
+    fn touch_utilities_icon_fills_its_button_from_the_layout() {
+        let (path, bytes) = TOUCH_UTILITIES_ICON;
+        let info = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        assert_eq!([info.info().width, info.info().height], [18, 18]);
+        let layout: serde_json::Value = serde_json::from_slice(TOUCH_LAYOUT).unwrap();
+        assert_eq!(
+            layout["utilities_button@cinnabar_touch.utility_button"]["$texture"],
+            path
+        );
     }
 }

@@ -96,6 +96,79 @@ fn correction_replays_the_launch_once_and_rebuilds_spin_flags() {
     );
 }
 
+/// [`VersionedFloor`] with one mob standing over it.
+struct MobAhead(Aabb);
+
+impl CollisionWorld for MobAhead {
+    fn registry_identity(&self) -> sim::CollisionRegistryIdentity {
+        VersionedFloor(1).registry_identity()
+    }
+
+    fn mobs_within(&self, region: Aabb) -> u32 {
+        self.0.intersects(region).into()
+    }
+
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        VersionedFloor(1).collision_boxes(query)
+    }
+
+    fn block_physics(&self, block: [i32; 3]) -> Result<sim::BlockPhysicsSample, WorldQueryError> {
+        VersionedFloor(1).block_physics(block)
+    }
+}
+
+#[test]
+fn a_spin_bounces_off_a_mob_and_replays_the_strike_after_the_mob_moves() {
+    let mut physics = LocalPhysicsController::default();
+    let mut ticker = MovementTicker::default();
+    let origin = [0.0, 65.620_01, 0.0];
+    physics.reanchor_network_position(origin, 100, false);
+    ticker.reset(7, 100, origin);
+    ticker.set_source(MovementSource::Physics);
+    let world = MobAhead(Aabb::new(
+        Vec3::new(-0.5, 64.0, 3.5),
+        Vec3::new(0.5, 65.0, 4.5),
+    ));
+    let before = physics.advance(
+        simulation_clock::TICK_DURATION,
+        MovementInput::default(),
+        &world,
+    );
+    ticker
+        .enqueue_completed_physics(before.samples[0].clone())
+        .unwrap();
+    physics.request_riptide(3, [0.0; 2]);
+    for spinning in [true, false] {
+        let frame = physics.advance(
+            simulation_clock::TICK_DURATION,
+            MovementInput::default(),
+            &world,
+        );
+        assert_eq!(
+            physics.state().unwrap().spin_attack_ticks.is_some(),
+            spinning
+        );
+        for sample in frame.samples {
+            ticker.enqueue_completed_physics(sample).unwrap();
+        }
+    }
+    let expected = physics.state().unwrap().clone();
+    assert!(expected.velocity.z < 0.0);
+    let anchor = ticker.pending_samples()[0].clone();
+    reconcile_candidate_physics_correction(
+        &mut ticker,
+        &mut physics,
+        anchor.snapshot.position,
+        101,
+        false,
+        PhysicsCorrectionMode::ReplayIfRetained,
+        &VersionedFloor(1),
+    )
+    .unwrap();
+    assert_eq!(physics.state().unwrap().velocity, expected.velocity);
+    assert_eq!(physics.state().unwrap().spin_attack_ticks, None);
+}
+
 #[test]
 fn riptide_keeps_release_facing_when_look_changes_and_replays() {
     let mut physics = LocalPhysicsController::default();
@@ -157,7 +230,7 @@ fn riptide_keeps_release_facing_when_look_changes_and_replays() {
 }
 
 #[test]
-fn unsupported_riptide_is_retired_without_stalling_later_ticks() {
+fn the_strongest_riptide_launches_without_stalling_later_ticks() {
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position([0.0, 65.620_01, 0.0], 100, false);
     physics.request_riptide(u8::MAX, [0.0; 2]);
@@ -169,46 +242,30 @@ fn unsupported_riptide_is_retired_without_stalling_later_ticks() {
         );
         assert!(
             frame.blocked.is_none(),
-            "an unsupported release must not block later movement: {:?}",
+            "a strong release must not block later movement: {:?}",
             frame.blocked
         );
         assert_eq!(frame.samples.len(), 1);
         assert_eq!(frame.samples[0].tick, tick);
-        assert!(!frame.samples[0].processed.spin_started);
-        assert_eq!(physics.state().unwrap().spin_attack_ticks, None);
+        assert_eq!(frame.samples[0].processed.spin_started, tick == 101);
+        assert!(physics.state().unwrap().spin_attack_ticks.is_some());
     }
 }
 
 #[test]
-fn riptide_that_exceeds_the_budget_with_existing_motion_is_retired() {
-    let origin = [0.0, 65.620_01, 0.0];
+fn riptide_launches_from_any_existing_speed() {
     let mut physics = LocalPhysicsController::default();
-    physics.reanchor_network_position(origin, 100, false);
+    physics.reanchor_network_position([0.0, 65.620_01, 0.0], 100, false);
     physics.queue_server_motion([0.0, 0.0, 120.0], 0);
-    let mut ordinary = physics.clone();
     physics.request_riptide(20, [0.0; 2]);
-    for tick in 101..=103 {
-        let frame = physics.advance(
-            simulation_clock::TICK_DURATION,
-            MovementInput::default(),
-            &VersionedFloor(1),
-        );
-        let baseline = ordinary.advance(
-            simulation_clock::TICK_DURATION,
-            MovementInput::default(),
-            &VersionedFloor(1),
-        );
-        assert!(
-            frame.blocked.is_none(),
-            "the launch must not keep retrying: {:?}",
-            frame.blocked
-        );
-        assert_eq!(frame.samples.len(), 1);
-        assert_eq!(frame.samples[0].tick, tick);
-        assert!(!frame.samples[0].processed.spin_started);
-        assert_eq!(physics.state(), ordinary.state());
-        assert_eq!(frame.samples[0].position, baseline.samples[0].position);
-    }
+    let frame = physics.advance(
+        simulation_clock::TICK_DURATION,
+        MovementInput::default(),
+        &VersionedFloor(1),
+    );
+    assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
+    assert!(frame.samples[0].processed.spin_started);
+    assert!(physics.state().unwrap().velocity.z > 120.0);
 }
 
 #[test]
@@ -302,4 +359,205 @@ fn riptide_release_slowdown_ends_inside_a_two_tick_frame() {
     assert_eq!(frame.samples.len(), 2);
     assert_eq!(frame.samples[0].move_vector, using.move_vector);
     assert_eq!(frame.samples[1].move_vector, idle.move_vector);
+}
+
+/// A snap that cancels an unsent release also ends the spin its predicted
+/// launch started, since the release and its start action never reach the
+/// server; a snap otherwise keeps the spin.
+#[test]
+fn a_snap_ends_the_spin_of_a_cancelled_unsent_launch() {
+    let origin = [0.0, 65.620_01, 0.0];
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position(origin, 100, false);
+    let mut ticker = MovementTicker::default();
+    ticker.reset(7, 100, origin);
+    ticker.set_source(MovementSource::Physics);
+    let advance = |physics: &mut LocalPhysicsController| {
+        physics
+            .advance(
+                simulation_clock::TICK_DURATION,
+                MovementInput::default(),
+                &VersionedFloor(1),
+            )
+            .samples
+            .remove(0)
+    };
+    let facing = advance(&mut physics);
+    ticker.enqueue_completed_physics(facing).unwrap();
+    ticker.hold_release_after_tick(101, vec![protocol::stop_sleeping_packet(42)]);
+    ticker.request_riptide(&mut physics, 3, [0.0; 2]);
+    let launch = advance(&mut physics);
+    assert!(launch.processed.spin_started);
+    ticker.enqueue_completed_physics(launch).unwrap();
+    reconcile_candidate_physics_correction(
+        &mut ticker,
+        &mut physics,
+        origin,
+        102,
+        false,
+        PhysicsCorrectionMode::Snap,
+        &VersionedFloor(1),
+    )
+    .unwrap();
+    assert!(!ticker.has_held_release());
+    assert_eq!(physics.state().unwrap().spin_attack_ticks, None);
+    assert_eq!(
+        physics.prediction_sync_size(),
+        Some([sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32]),
+    );
+}
+
+/// A cancelled launch's spin ends with its snap only while it is still that
+/// launch's spin: a later server spin survives, and the launch is tracked even
+/// after its input leaves a short rewind window.
+#[test]
+fn a_snap_ends_only_the_cancelled_launch_spin() {
+    for (history, server_restart) in [(12, true), (1, false)] {
+        let origin = [0.0, 65.620_01, 0.0];
+        let mut physics = LocalPhysicsController::default();
+        physics.set_rewind_history_size(history);
+        physics.reanchor_network_position(origin, 100, false);
+        let mut ticker = MovementTicker::default();
+        ticker.reset(7, 100, origin);
+        ticker.set_source(MovementSource::Physics);
+        let advance = |physics: &mut LocalPhysicsController, ticker: &mut MovementTicker| {
+            let sample = physics
+                .advance(
+                    simulation_clock::TICK_DURATION,
+                    MovementInput::default(),
+                    &VersionedFloor(1),
+                )
+                .samples
+                .remove(0);
+            ticker.enqueue_completed_physics(sample).unwrap();
+        };
+        advance(&mut physics, &mut ticker);
+        ticker.hold_release_after_tick(101, vec![protocol::stop_sleeping_packet(42)]);
+        ticker.request_riptide(&mut physics, 3, [0.0; 2]);
+        advance(&mut physics, &mut ticker);
+        let spin = |value| client_world::MovementFlagUpdate {
+            spinning: Some(value),
+            ..Default::default()
+        };
+        if server_restart {
+            physics.apply_server_movement_flags(0, spin(false));
+            advance(&mut physics, &mut ticker);
+            physics.apply_server_movement_flags(0, spin(true));
+        } else {
+            advance(&mut physics, &mut ticker);
+        }
+        let tick = physics.state().unwrap().tick;
+        reconcile_candidate_physics_correction(
+            &mut ticker,
+            &mut physics,
+            origin,
+            tick,
+            false,
+            PhysicsCorrectionMode::Snap,
+            &VersionedFloor(1),
+        )
+        .unwrap();
+        assert_eq!(
+            physics.state().unwrap().spin_attack_ticks.is_some(),
+            server_restart,
+            "history {history}"
+        );
+    }
+}
+
+/// A launch the simulator rejects, as for a spectator, does not claim an
+/// active server spin, so a snap cancelling its unsent release keeps the spin.
+#[test]
+fn a_rejected_launch_does_not_claim_a_server_spin() {
+    let origin = [0.0, 65.620_01, 0.0];
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position(origin, 100, false);
+    let mut ticker = MovementTicker::default();
+    ticker.reset(7, 100, origin);
+    ticker.set_source(MovementSource::Physics);
+    let advance =
+        |physics: &mut LocalPhysicsController, ticker: &mut MovementTicker, spectator: bool| {
+            let context = PhysicsSampleContext {
+                mode_intent: super::super::ModeIntent {
+                    spectator,
+                    ..Default::default()
+                },
+                ..PhysicsSampleContext::default()
+            };
+            let sample = physics
+                .advance_with_context(
+                    simulation_clock::TICK_DURATION,
+                    MovementInput::default(),
+                    context,
+                    &VersionedFloor(1),
+                )
+                .samples
+                .remove(0);
+            ticker.enqueue_completed_physics(sample).unwrap();
+        };
+    advance(&mut physics, &mut ticker, false);
+    let spin = client_world::MovementFlagUpdate {
+        spinning: Some(true),
+        ..Default::default()
+    };
+    physics.apply_server_movement_flags(0, spin);
+    ticker.hold_release_after_tick(101, vec![protocol::stop_sleeping_packet(42)]);
+    ticker.request_riptide(&mut physics, 3, [0.0; 2]);
+    advance(&mut physics, &mut ticker, true);
+    assert!(physics.state().unwrap().spin_attack_ticks.is_some());
+    let tick = physics.state().unwrap().tick;
+    reconcile_candidate_physics_correction(
+        &mut ticker,
+        &mut physics,
+        origin,
+        tick,
+        false,
+        PhysicsCorrectionMode::Snap,
+        &VersionedFloor(1),
+    )
+    .unwrap();
+    assert!(physics.state().unwrap().spin_attack_ticks.is_some());
+}
+
+/// A retained server spin start that matches the live spin still makes the
+/// spin the server's, so a snap cancelling an unsent launch keeps it.
+#[test]
+fn a_retained_server_spin_that_matches_live_survives_a_cancelling_snap() {
+    let origin = [0.0, 65.620_01, 0.0];
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position(origin, 100, false);
+    let mut ticker = MovementTicker::default();
+    ticker.reset(7, 100, origin);
+    ticker.set_source(MovementSource::Physics);
+    let advance = |physics: &mut LocalPhysicsController, ticker: &mut MovementTicker| {
+        let sample = physics
+            .advance(
+                simulation_clock::TICK_DURATION,
+                MovementInput::default(),
+                &VersionedFloor(1),
+            )
+            .samples
+            .remove(0);
+        ticker.enqueue_completed_physics(sample).unwrap();
+    };
+    advance(&mut physics, &mut ticker);
+    ticker.hold_release_after_tick(101, vec![protocol::stop_sleeping_packet(42)]);
+    ticker.request_riptide(&mut physics, 3, [0.0; 2]);
+    advance(&mut physics, &mut ticker);
+    let spin = client_world::MovementFlagUpdate {
+        spinning: Some(true),
+        ..Default::default()
+    };
+    physics.apply_server_movement_flags(101, spin);
+    reconcile_candidate_physics_correction(
+        &mut ticker,
+        &mut physics,
+        origin,
+        102,
+        false,
+        PhysicsCorrectionMode::Snap,
+        &VersionedFloor(1),
+    )
+    .unwrap();
+    assert!(physics.state().unwrap().spin_attack_ticks.is_some());
 }

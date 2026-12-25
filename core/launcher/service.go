@@ -46,9 +46,11 @@ type Config struct {
 	// Injectable for tests; nil selects the real implementation.
 	RealmMembership func(context.Context, *authcache.Account, string, bool) (catalog.Realm, error)
 	Realms          func(context.Context, *authcache.Account) ([]catalog.Realm, error)
+	LeaveRealm      func(context.Context, *authcache.Account, int) error
 	Friends         func(context.Context, *authcache.Account) ([]catalog.Friend, error)
 	People          func(context.Context, *authcache.Account) ([]catalog.Person, error)
 	Gamertag        func(context.Context, *authcache.Account) (string, error)
+	AccountXUID     func(context.Context, *authcache.Account) string
 	Remove          func(path string) error
 
 	Featured                  func(context.Context, *authcache.Account) ([]catalog.FeaturedServer, error)
@@ -89,6 +91,9 @@ func New(cfg Config) *Service {
 	if cfg.Realms == nil {
 		cfg.Realms = catalog.Realms
 	}
+	if cfg.LeaveRealm == nil {
+		cfg.LeaveRealm = catalog.LeaveRealm
+	}
 	if cfg.Friends == nil {
 		cfg.Friends = catalog.Friends
 	}
@@ -97,6 +102,11 @@ func New(cfg Config) *Service {
 	}
 	if cfg.Gamertag == nil {
 		cfg.Gamertag = catalog.Gamertag
+	}
+	if cfg.AccountXUID == nil {
+		cfg.AccountXUID = func(ctx context.Context, src *authcache.Account) string {
+			return src.XUID(ctx)
+		}
 	}
 	if cfg.Remove == nil {
 		cfg.Remove = os.Remove
@@ -248,7 +258,7 @@ func (s *Service) Target(ctx context.Context, kind, value string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if kind != control.TargetRakNet {
+	if kind != control.TargetServer {
 		account, err := s.source()
 		if err != nil {
 			return "", err
@@ -266,7 +276,10 @@ func (s *Service) Target(ctx context.Context, kind, value string) (string, error
 func upstreamTarget(kind, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	switch kind {
-	case control.TargetRakNet:
+	case control.TargetServer:
+		if proxy.IsNetherNetTarget(value) {
+			return value, nil
+		}
 		host, port, err := net.SplitHostPort(value)
 		number, portErr := strconv.ParseUint(port, 10, 16)
 		if err != nil || portErr != nil || number == 0 || host == "" || strings.ContainsAny(host, " \t/\\") {
@@ -309,23 +322,32 @@ func (s *Service) joinGathering(ctx context.Context, account *authcache.Account,
 	return target, nil
 }
 
-// gatheringTarget names the transport the assignment selects: host:port for RakNet, or the
-// NetherNet ID with its signaling dialect.
+// gatheringTarget names the signaling the assignment selects, as gophertunnel's
+// realms.Networks.Experience reads it: HTTP signaling probed at host:port for NETHERNET, and JSON-RPC
+// signaling to the NetherNet ID for NETHERNET_JSONRPC. DEFAULT names a RakNet server and is refused.
 func gatheringTarget(address *gatherings.Address) (string, error) {
 	if address == nil {
 		return "", errors.New("launcher: gathering returned no address")
 	}
-	dial, err := address.DialAddress()
-	if err != nil {
-		return "", err
-	}
-	switch realms.ParseNetworkProtocol(string(address.NetworkProtocol)) {
+	switch protocol := realms.ParseNetworkProtocol(string(address.NetworkProtocol)); protocol {
+	case realms.NetworkProtocolDefault, "":
+		return "", errors.New("launcher: gathering assigned a RakNet server, which is no longer supported")
 	case realms.NetworkProtocolNetherNet:
-		return bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingWebSocket + "/" + dial, nil
+		host := strings.TrimSpace(address.IPv4Address)
+		if host == "" || address.Port == 0 {
+			return "", fmt.Errorf("launcher: %s assignment has no host or port", protocol)
+		}
+		return bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingHTTP + "/" +
+			net.JoinHostPort(host, strconv.Itoa(int(address.Port))), nil
 	case realms.NetworkProtocolNetherNetJSONRPC:
-		return bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingJSONRPC + "/" + dial, nil
+		id := strings.TrimSpace(address.NetherNetID)
+		if id == "" {
+			return "", errors.New("launcher: NetherNet assignment has no NetherNet ID")
+		}
+		return bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingJSONRPC + "/" + id, nil
+	default:
+		return "", fmt.Errorf("launcher: unsupported gathering network protocol %q", address.NetworkProtocol)
 	}
-	return dial, nil
 }
 
 // SignOut deletes the cached Microsoft tokens and reports the signed-out state. The running

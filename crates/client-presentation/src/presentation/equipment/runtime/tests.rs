@@ -1,5 +1,14 @@
 //! Isolated camera-item routing tests; no optional installed carriers or native art.
 
+#[path = "item_mesh_tests.rs"]
+mod item_mesh_tests;
+
+#[path = "map_mesh_tests.rs"]
+mod map_mesh_tests;
+
+#[path = "retained_block_tests.rs"]
+mod retained_block_tests;
+
 #[path = "external_armor_tests.rs"]
 mod external_armor_tests;
 
@@ -22,13 +31,21 @@ mod held_model_residency_tests;
 mod held_block_entity_reload_tests;
 
 #[path = "block_reload_tests.rs"]
-mod block_reload_tests;
+pub(super) mod block_reload_tests;
 
 #[path = "texture_artwork_tests.rs"]
 mod texture_artwork_tests;
 
 #[path = "held_scale_tests.rs"]
 mod held_scale_tests;
+
+#[path = "third_person_hand_tests.rs"]
+mod third_person_hand_tests;
+
+#[path = "shield_tests.rs"]
+mod shield_tests;
+#[path = "trim_tests.rs"]
+mod trim_tests;
 
 use actor_animation::ItemAnimationState;
 use bevy::math::Quat;
@@ -58,7 +75,7 @@ fn held_blocks_draw_only_their_outward_faces() {
     let HeldKind::Block(visual) = item.kind else {
         unreachable!()
     };
-    Arc::make_mut(&mut runtime.blocks.source)
+    Arc::make_mut(&mut runtime.artwork.blocks.source)
         .alpha
         .insert(visual, render_model::HandItemAlphaMode::Cutout);
     runtime.held_mesh(&item, true).unwrap();
@@ -91,9 +108,9 @@ fn held_block_faces_keep_local_glint_origins_after_atlas_placement() {
                 },
             ]);
             let (_, locations) = ActorArtworkPages::default().with_equipment_rasters(&atlas.layers);
-            Arc::make_mut(&mut runtime.blocks.source).placements = atlas.placements;
-            runtime.blocks.locations = locations;
-            let placement = Arc::make_mut(&mut runtime.blocks.source).placements[0]
+            Arc::make_mut(&mut runtime.artwork.blocks.source).placements = atlas.placements;
+            runtime.artwork.blocks.locations = locations;
+            let placement = Arc::make_mut(&mut runtime.artwork.blocks.source).placements[0]
                 .as_mut()
                 .unwrap();
             placement.x = 64;
@@ -106,7 +123,7 @@ fn held_block_faces_keep_local_glint_origins_after_atlas_placement() {
                 render_model::equipment::blocks::face_rects([0.0, 0.0, 1.0, 1.0]),
             );
             if authored {
-                Arc::make_mut(&mut runtime.blocks.source)
+                Arc::make_mut(&mut runtime.artwork.blocks.source)
                     .models
                     .insert(visual, reference.clone());
             }
@@ -149,6 +166,7 @@ fn unchanged_authored_pose_sampling_allocates_nothing_and_keeps_matrix_identity(
     for endpoints in [[transform, transform], [transform, translated]] {
         let pose = runtime
             .poses
+            .memo
             .sample_pair(&body, LAYER_MAIN_HAND, 1, |endpoint, _| {
                 Some(endpoints[endpoint])
             })
@@ -156,6 +174,7 @@ fn unchanged_authored_pose_sampling_allocates_nothing_and_keeps_matrix_identity(
         let allocated = test_alloc::thread_allocations();
         let repeated = runtime
             .poses
+            .memo
             .sample_pair(&body, LAYER_MAIN_HAND, 1, |endpoint, _| {
                 Some(endpoints[endpoint])
             })
@@ -217,6 +236,7 @@ fn block_fixture_with_visuals(
             rig_bindings: Box::new([]),
             rig_geometries: Box::new([]),
             rig_animations: Box::new([]),
+            clip_schedules: Box::new([]),
             rig_controllers: Box::new([]),
             item_visuals: item_visuals.into(),
             item_visual_aliases: Box::new([]),
@@ -246,10 +266,10 @@ fn block_fixture_with_visuals(
     };
     let atlas = SpriteAtlas::pack(&[sheet]);
     let (_, locations) = pages.with_equipment_rasters(&atlas.layers);
-    Arc::make_mut(&mut runtime.blocks.source).placements = atlas.placements;
-    runtime.blocks.locations = locations;
+    Arc::make_mut(&mut runtime.artwork.blocks.source).placements = atlas.placements;
+    runtime.artwork.blocks.locations = locations;
     let visual = 7;
-    Arc::make_mut(&mut runtime.blocks.source)
+    Arc::make_mut(&mut runtime.artwork.blocks.source)
         .sheets
         .insert(visual, 0);
     let rig = EntityRigId(0x7000_0000);
@@ -267,7 +287,7 @@ fn block_fixture_with_visuals(
                 session_id: 1,
                 dimension: 0,
                 runtime_id: 2,
-                spawn_revision: 1,
+                spawn_revision: std::num::NonZeroU64::MIN,
                 ingress_sequence: 1,
                 source_tick: None,
                 movement_revision: 1,
@@ -293,6 +313,9 @@ fn block_fixture_with_visuals(
         overlay_rgba8: 0,
     };
     let item = WornItem {
+        trim: None,
+        map_id: None,
+        shield_pattern: None,
         charged_projectile: None,
         use_facts: client_world::EffectiveItemUse::default(),
         grip: assets::item::grip::builtin_item_grip("test:opaque_cube"),
@@ -335,7 +358,7 @@ fn carried_block_sheet_is_admitted_without_untinted_world_materials() {
     };
     let sheet = assets::compose_block_item_sheet(&std::array::from_fn(|_| face.clone())).unwrap();
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             base.assets.source_manifest_sha256(),
             &[sheet],
             &[],
@@ -343,6 +366,9 @@ fn carried_block_sheet_is_admitted_without_untinted_world_materials() {
                 visual: assets::BlockVisualId(7),
                 sprite: 0,
             }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -355,7 +381,7 @@ fn carried_block_sheet_is_admitted_without_untinted_world_materials() {
         None,
         ActorArtworkPages::default(),
     );
-    assert_eq!(runtime.blocks.source.sheets.get(&7), Some(&0));
+    assert_eq!(runtime.artwork.blocks.source.sheets.get(&7), Some(&0));
     runtime.register_skin_rig(body.input.rig, vec!["rightItem".into()]);
     let first = runtime
         .first_person_item(&body, &item, ItemAnimationState::default())
@@ -375,7 +401,7 @@ fn carried_block_sheet_rejects_a_stale_manifest_or_out_of_range_visual() {
     };
     for (manifest, visual) in [([2; 32], 7), ([1; 32], base.assets.block_visual_count())] {
         let icons = RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_block_sheets(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 manifest,
                 std::slice::from_ref(&sheet),
                 &[],
@@ -383,6 +409,9 @@ fn carried_block_sheet_rejects_a_stale_manifest_or_out_of_range_visual() {
                     visual: assets::BlockVisualId(visual),
                     sprite: 0,
                 }],
+                &[],
+                &[],
+                &[],
             )
             .unwrap(),
         )
@@ -395,7 +424,7 @@ fn carried_block_sheet_rejects_a_stale_manifest_or_out_of_range_visual() {
             None,
             ActorArtworkPages::default(),
         );
-        assert!(runtime.blocks.source.sheets.is_empty());
+        assert!(runtime.artwork.blocks.source.sheets.is_empty());
     }
 }
 
@@ -465,11 +494,14 @@ fn carried_cube_alpha_mode_follows_world_materials_for_both_hands() {
         })
         .collect::<Vec<_>>();
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             base.assets.source_manifest_sha256(),
             &[sheet],
             &[],
             &mappings,
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -610,6 +642,68 @@ fn unplaced_session_block_sheets_keep_startup_alpha_modes_for_both_hands() {
 }
 
 #[test]
+fn carried_buttons_keep_their_first_person_panel_anchor() {
+    use bevy::math::Vec3;
+    let records = assets::registry::read_registry_for_protocol(
+        assets::pinned_block_registry_bytes(),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap();
+    let mut names = std::collections::BTreeSet::new();
+    let (mut runtime, body, mut item) = block_fixture();
+    for record in records
+        .iter()
+        .filter(|record| record.model_family == assets::ModelFamily::Button)
+    {
+        if !names.insert(record.name.clone()) {
+            continue;
+        }
+        Arc::make_mut(&mut runtime.artwork.blocks.source)
+            .sheets
+            .insert(record.sequential_id, 0);
+        for kind in [
+            HeldKind::Block(record.sequential_id),
+            HeldKind::RetainedBlock {
+                state: Some(record.sequential_id),
+                item: Some(record.sequential_id),
+            },
+        ] {
+            item.identifier = record.name.clone().into();
+            item.kind = kind;
+            for profile in [
+                render_api::CombatVisuals::Legacy112,
+                render_api::CombatVisuals::Modern,
+            ] {
+                let first = runtime
+                    .first_person_item_for_profile(
+                        &body,
+                        &item,
+                        ItemAnimationState::default().into(),
+                        profile,
+                    )
+                    .unwrap();
+                let pose = first.presentation.submission.input.current_bones[0];
+                let anchor = Vec3::from_array(pose.translation_scale[..3].try_into().unwrap());
+                assert!(
+                    anchor.abs_diff_eq(Vec3::new(0.7155635, -0.72, -0.8472792), 1.0e-6),
+                    "{} profile={profile:?} kind={kind:?}: {anchor:?}",
+                    item.identifier
+                );
+                assert!((pose.translation_scale[3] - 0.4).abs() < 1.0e-6);
+            }
+            item.identifier = Arc::from("custom:ordinary");
+            let ordinary = runtime
+                .first_person_item(&body, &item, ItemAnimationState::default())
+                .unwrap();
+            let pose = ordinary.presentation.submission.input.current_bones[0];
+            let anchor = Vec3::from_array(pose.translation_scale[..3].try_into().unwrap());
+            assert!(anchor.abs_diff_eq(Vec3::new(0.56, -0.52, -0.72), 1.0e-6));
+        }
+    }
+    assert!(!names.is_empty());
+}
+
+#[test]
 fn first_person_block_uses_camera_space_and_reuses_the_cube_atlas_and_rig() {
     let (mut runtime, body, item) = block_fixture();
     let first = runtime
@@ -708,46 +802,16 @@ fn third_person_block_retains_the_existing_grip_on_the_avatar_bone() {
 }
 
 #[test]
-fn review_render_pack_replacement_reclaims_mesh_slots_without_reusing_vanilla_ids() {
-    let (mut runtime, _, _) = block_fixture();
-    runtime.next_mesh = MAX_ITEM_MESHES as u32;
-    for index in 0..MAX_ITEM_MESHES as u32 - 1 {
-        runtime
-            .meshes
-            .insert(MeshKey::Block(index), Some(item_mesh_rig_id(index)));
-    }
-    let retired = item_mesh_rig_id(MAX_ITEM_MESHES as u32 - 1);
-    let placement = runtime.blocks.source.placements[0].unwrap();
-    for _ in 0..8 {
-        runtime.attachable_meshes.insert((true, 0, (1, 0)), retired);
-        runtime.set_pack_layer(None);
-        assert_eq!(
-            runtime.build_mesh(MeshKey::Block(7), 0, placement),
-            Some(retired)
-        );
-        assert_eq!(
-            runtime.meshes[&MeshKey::Block(0)],
-            Some(item_mesh_rig_id(0))
-        );
-    }
-}
-
-#[test]
 fn review_render_pack_replacement_invalidates_only_pack_armor_maps() {
     let (mut runtime, _, _) = block_fixture();
-    runtime
-        .armor_maps
-        .insert((1, "vanilla".into()), Arc::from([Some(0)]));
-    runtime.armor_maps.insert(
-        (
-            1,
-            format!("{}geometry.armor", pack::ARMOR_CACHE_PREFIX).into(),
-        ),
-        Arc::from([Some(1)]),
-    );
+    let vanilla = (1, equipment_rig_id(0));
+    let pack = (1, render_model::pack_equipment_rig_id(0));
+    for key in [vanilla, pack] {
+        runtime.worn.armor_maps.insert(key, Arc::from([Some(0)]));
+    }
     runtime.set_pack_layer(None);
-    assert_eq!(runtime.armor_maps.len(), 1);
-    assert!(runtime.armor_maps.contains_key(&(1, "vanilla".into())));
+    assert_eq!(runtime.worn.armor_maps.len(), 1);
+    assert!(runtime.worn.armor_maps.contains_key(&vanilla));
 }
 
 #[test]
@@ -871,7 +935,7 @@ fn held_blocks_skip_the_hurt_overlay_in_both_views_and_hands() {
 fn attachment_placement_reuses_unchanged_inputs_and_invalidates_owner_and_local_pose() {
     let (runtime, mut body, _) = block_fixture();
     let assets = Arc::clone(&runtime.assets);
-    let bones = body_bones(vec!["rightItem".into()]);
+    let bones = Arc::new(body_bones(vec!["rightItem".into()]));
     let hidden = Arc::from([]);
     let mut local = [actor_animation::BoneTransform {
         rotation: [0.0, 0.0, 0.0, 1.0],
@@ -890,6 +954,8 @@ fn attachment_placement_reuses_unchanged_inputs_and_invalidates_owner_and_local_
                     assets: &assets,
                     bones: &bones,
                     owner_names: &bones.names,
+                    owner_revision: Default::default(),
+                    owner_layers: &[],
                     geometry: (0, 0),
                     local,
                     paired: true,
@@ -899,7 +965,7 @@ fn attachment_placement_reuses_unchanged_inputs_and_invalidates_owner_and_local_
                 },
                 |endpoint, index| {
                     work.set(work.get() + 1);
-                    modern::compose_parent(
+                    actor_animation::attachment::compose_parent(
                         if endpoint == 0 {
                             body.input.previous_bones[index]
                         } else {
@@ -907,6 +973,7 @@ fn attachment_placement_reuses_unchanged_inputs_and_invalidates_owner_and_local_
                         },
                         local[index],
                     )
+                    .map(placement_cache::Placed::Following)
                 },
             )
             .unwrap()
@@ -927,7 +994,7 @@ fn attachment_placement_reuses_unchanged_inputs_and_invalidates_owner_and_local_
     let changed = sample(&body, &local);
     assert_eq!(work.replace(0), 2);
     assert_ne!(changed[1], moved[1]);
-    body.input.identity.spawn_revision += 1;
+    body.input.identity.spawn_revision = body.input.identity.spawn_revision.checked_add(1).unwrap();
     sample(&body, &local);
     assert_eq!(work.get(), 2);
 }
@@ -935,7 +1002,7 @@ fn attachment_placement_reuses_unchanged_inputs_and_invalidates_owner_and_local_
 #[test]
 fn attachment_placement_shared_endpoint_composes_once() {
     let (runtime, body, _) = block_fixture();
-    let bones = body_bones(vec!["rightItem".into()]);
+    let bones = Arc::new(body_bones(vec!["rightItem".into()]));
     let local = [actor_animation::BoneTransform::default()];
     let mut cache = placement_cache::PlacementCache::default();
     let mut work = 0;
@@ -948,6 +1015,8 @@ fn attachment_placement_shared_endpoint_composes_once() {
                 assets: &runtime.assets,
                 bones: &bones,
                 owner_names: &bones.names,
+                owner_revision: Default::default(),
+                owner_layers: &[],
                 geometry: (0, 0),
                 local: &local,
                 hidden: &Arc::from([]),
@@ -958,10 +1027,165 @@ fn attachment_placement_shared_endpoint_composes_once() {
             |endpoint, _| {
                 assert_eq!(endpoint, 0);
                 work += 1;
-                Some(body.input.current_bones[0])
+                Some(placement_cache::Placed::Following(
+                    body.input.current_bones[0],
+                ))
             },
         )
         .unwrap();
     assert_eq!(work, 1);
     assert!(Arc::ptr_eq(&poses[0], &poses[1]));
+}
+/// An owner controller layer drawing `geometry` (the body when `None`) between two poses.
+fn owner_layer(
+    geometry: Option<u32>,
+    previous: actor_animation::BoneTransform,
+    current: actor_animation::BoneTransform,
+) -> actor_animation::RenderTextureLayer {
+    actor_animation::RenderTextureLayer {
+        material: Default::default(),
+        material_state: None,
+        render_state: None,
+        masks: None,
+        source: 0,
+        trimmed: false,
+        texture_slot: 0,
+        multitexture: None,
+        color: [1.0; 4],
+        overlay: [0.0; 4],
+        hidden_bones: Arc::from([]),
+        uv_anim: render_model::IDENTITY_UV_ANIM,
+        geometry,
+        previous_pose: Arc::from([previous]),
+        pose: Arc::from([current]),
+        ignore_lighting: false,
+        light_color_multiplier: 1.0,
+        sampled_scale: None,
+        runtime_skin: false,
+        pack: true,
+    }
+}
+
+const STILL: actor_animation::BoneTransform = actor_animation::BoneTransform {
+    rotation: [0.0, 0.0, 0.0, 1.0],
+    translation_scale: [0.0, 0.0, 0.0, 1.0],
+    axis_scale: [1.0; 3],
+};
+
+/// A root may follow a controller model's bone, so that model moving makes placement depend on
+/// the frame time even while the body stands still.
+#[test]
+fn attachment_placement_interpolates_a_moving_controller_model_on_a_still_body() {
+    let (_, mut body, _) = block_fixture();
+    body.input.current_bones = Arc::clone(&body.input.previous_bones);
+    let moved = actor_animation::BoneTransform {
+        translation_scale: [0.0, 1.0, 0.0, 1.0],
+        ..STILL
+    };
+    assert!(!placement_cache::owner_changing(&body, &[]));
+    assert!(!placement_cache::owner_changing(
+        &body,
+        &[owner_layer(Some(1), STILL, STILL)]
+    ));
+    assert!(placement_cache::owner_changing(
+        &body,
+        &[owner_layer(Some(1), STILL, moved)]
+    ));
+}
+
+/// A root takes the first drawing layer that has its bone, so a body layer ahead of an
+/// unchanged model turning off moves the root even though no pose changed.
+#[test]
+fn attachment_placement_recomposes_when_the_body_layer_leaves_the_controller_order() {
+    let (runtime, body, _) = block_fixture();
+    let bones = Arc::new(body_bones(vec!["rightItem".into()]));
+    let local = [STILL];
+    let hidden = Arc::from([]);
+    let model = owner_layer(Some(1), STILL, STILL);
+    let ahead = [owner_layer(None, STILL, STILL), model.clone()];
+    let alone = [model];
+    let mut cache = placement_cache::PlacementCache::default();
+    let mut work = 0;
+    let mut sample = |owner_layers: &[actor_animation::RenderTextureLayer]| {
+        cache
+            .sample(
+                &body,
+                (true, 0),
+                1,
+                placement_cache::Inputs {
+                    assets: &runtime.assets,
+                    bones: &bones,
+                    owner_names: &bones.names,
+                    owner_revision: Default::default(),
+                    owner_layers,
+                    geometry: (0, 0),
+                    local: &local,
+                    hidden: &hidden,
+                    scale: [1.0; 3],
+                    alpha: None,
+                    paired: false,
+                },
+                |_, _| {
+                    work += 1;
+                    Some(placement_cache::Placed::Following(
+                        body.input.current_bones[0],
+                    ))
+                },
+            )
+            .unwrap();
+    };
+    sample(&ahead);
+    // Body layers carry no pose of their own, so fresh empty poses still match.
+    sample(&[owner_layer(None, STILL, STILL), alone[0].clone()]);
+    sample(&alone);
+    drop(sample);
+    assert_eq!(work, 2);
+}
+
+mod placement;
+mod walls;
+
+#[test]
+fn held_dial_frames_draw_without_a_static_item_icon() {
+    for strip in &assets::icon::dial::DIAL_STRIPS {
+        let (base, _, mut item) = block_fixture();
+        let icons = RuntimeIconCatalog::decode(
+            &assets::encode_icon_catalog(
+                base.assets.source_manifest_sha256(),
+                &[IconSprite {
+                    width: 16,
+                    height: 16,
+                    rgba8: vec![255; 16 * 16 * 4].into(),
+                }],
+                &[assets::IconEntry {
+                    identifier: strip.frames_identifier.into(),
+                    metadata: 0,
+                    sprite: 0,
+                }],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let (mut runtime, _, _) = EquipmentRuntime::build(
+            Arc::clone(&base.assets),
+            None,
+            Arc::new(icons),
+            None,
+            None,
+            ActorArtworkPages::default(),
+        );
+        runtime.set_dial_frames(inventory::DialFrames {
+            compass: Some(0),
+            recovery_compass: Some(0),
+            clock: Some(0),
+        });
+        item.identifier = strip.item.into();
+        item.kind = HeldKind::Sprite;
+        assert!(runtime.icons.lookup_held_index(strip.item, 0).is_none());
+        assert!(runtime.held_icon_index(&item).is_some());
+        let (_, _, block, _) = runtime
+            .held_mesh(&item, true)
+            .expect("the selected dial frame remains drawable");
+        assert!(!block);
+    }
 }

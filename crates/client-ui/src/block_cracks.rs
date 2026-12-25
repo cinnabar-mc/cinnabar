@@ -3,7 +3,7 @@
 use crate::ui_runtime::{SequencedBlockCrackEvent, UiRuntime, UiRuntimeError};
 use protocol::BlockCrackEvent;
 
-use chunk_pipeline::BlockCrackStatus;
+use client_world::BlockCrackStatus;
 
 pub fn consume_committed_block_crack(
     ui: &mut UiRuntime,
@@ -23,13 +23,9 @@ pub fn consume_committed_block_crack(
     })
 }
 
-pub fn reconcile_world_block_cracks(ui: &mut UiRuntime, stream: &chunk_pipeline::WorldStream) {
-    ui.project_block_cracks(stream.block_crack_snapshot());
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct BlockCracks {
-    snapshot: Option<chunk_pipeline::BlockCrackSnapshot>,
+    snapshot: Option<client_world::BlockCrackSnapshot>,
     reported_status: Option<BlockCrackStatus>,
 }
 
@@ -41,8 +37,15 @@ impl BlockCracks {
     }
 
     /// The active cracks and the dimension they belong to; empty before the first projection.
-    pub fn snapshot(&self) -> Option<&chunk_pipeline::BlockCrackSnapshot> {
+    pub fn snapshot(&self) -> Option<&client_world::BlockCrackSnapshot> {
         self.snapshot.as_ref()
+    }
+
+    /// Whether [`Self::synchronize_dimension`] with `dimension` would change nothing.
+    pub fn dimension_synchronized(&self, dimension: Option<i32>) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_none_or(|snapshot| Some(snapshot.dimension) == dimension)
     }
 
     pub fn synchronize_dimension(&mut self, dimension: Option<i32>) {
@@ -55,7 +58,7 @@ impl BlockCracks {
         }
     }
 
-    pub fn project(&mut self, snapshot: chunk_pipeline::BlockCrackSnapshot) {
+    pub fn project(&mut self, snapshot: client_world::BlockCrackSnapshot) {
         self.snapshot = Some(snapshot);
     }
 

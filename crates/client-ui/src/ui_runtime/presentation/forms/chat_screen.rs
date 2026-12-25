@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use launcher::menu::settings_options::SettingsOptions;
+use launcher::menu::settings_options::{SettingId, SettingsOptions};
 use ui::{UiNode, UiPoint};
 
 use super::super::{UiPresentationError, UiPresentationRuntime};
@@ -29,10 +29,10 @@ impl UiPresentationRuntime {
         let annotations = self.screens.mod_ui.mod_chat_actions().to_vec();
         let translate = |key: &str| runtime.translation(key);
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &translate,
@@ -45,13 +45,19 @@ impl UiPresentationRuntime {
         self.screens.chat.paint(
             renderer,
             ChatInput {
+                local_player: &runtime.session.local_player_display_name,
                 editor: runtime.chat_editor(),
                 messages: runtime.chat().messages(),
+                first_message_id: runtime
+                    .chat()
+                    .observed_rows()
+                    .next()
+                    .map_or(0, |(id, _)| id),
                 suggestions: runtime.chat_suggestions(),
                 usage: runtime.chat_usage_hint(),
                 selected_suggestion: runtime.chat_selected_suggestion(),
                 annotations: &annotations,
-                clocks: &self.scene_clock,
+                clocks: &self.time.scene_clock,
                 now_millis,
             },
             &mut paint_frame,
@@ -59,14 +65,43 @@ impl UiPresentationRuntime {
         Ok(true)
     }
 
+    /// Identifies the painted chat-settings slider under an initial touch.
+    pub fn chat_slider_at(&self, point: UiPoint) -> Option<u16> {
+        self.screens.chat.slider_at(point)
+    }
+
+    /// Follows a captured chat-settings slider, clamping outside its horizontal track.
+    pub fn chat_slider_action(
+        &self,
+        index: u16,
+        point: UiPoint,
+    ) -> Option<launcher::menu::MenuAction> {
+        self.screens.chat.slider_action(index, point)
+    }
+
+    /// Whether the visible chat history owns a finger's initial contact.
+    pub fn chat_history_contains(&self, point: UiPoint) -> bool {
+        self.screens.chat.history_contains(point)
+    }
+
     /// Returns a displayed web target from the last chat frame.
     pub fn chat_link(&self, index: usize) -> Option<&str> {
         self.screens.chat.link(index)
     }
 
+    /// Returns the command carried by a clicked message's Send control.
+    pub fn chat_submission(&self, index: usize) -> Option<&str> {
+        self.screens.chat.submission(index)
+    }
+
     /// Forget the open chat's scroll and hover once the screen closes.
     pub(in super::super) fn close_chat_screen(&mut self) {
         self.screens.chat.close();
+    }
+
+    /// Whether the last frame drew the open chat.
+    pub fn chat_drawn(&self) -> bool {
+        self.screens.chat.drawn()
     }
 
     /// What a press at the window-logical `position` hits on the open chat.
@@ -75,8 +110,9 @@ impl UiPresentationRuntime {
     }
 
     /// Track the pointer for next frame's hover state.
-    pub fn set_chat_pointer(&mut self, position: Option<UiPoint>) {
-        self.screens.chat.set_pointer(position);
+    /// Whether the pointer changed.
+    pub fn set_chat_pointer(&mut self, position: Option<UiPoint>) -> bool {
+        self.screens.chat.set_pointer(position)
     }
 
     /// Scroll the history by a wheel delta in notches, or logical px when
@@ -114,8 +150,27 @@ impl UiPresentationRuntime {
     }
 
     /// Keeps gameplay chat bound to current settings without opening the launcher menu.
-    pub fn set_chat_settings_snapshot(&mut self, snapshot: (Arc<SettingsOptions>, Option<u16>)) {
-        self.screens.chat.settings.set_snapshot(snapshot);
+    /// Whether anything changed.
+    pub fn set_chat_settings_snapshot(
+        &mut self,
+        snapshot: (Arc<SettingsOptions>, Option<u16>),
+    ) -> bool {
+        let mut changed = false;
+        if &self.screens.touch.saved != snapshot.0.touch_layout() {
+            self.screens.touch.saved = snapshot.0.touch_layout().clone();
+            changed = true;
+        }
+        changed |= self.set_touch_control_mode(snapshot.0.touch_control_mode());
+        changed |= self
+            .set_touch_controls_opacity(snapshot.0.value(SettingId::TouchControlsOpacity) as u8);
+        let snapshot_changed = self.screens.chat.settings.set_snapshot(snapshot);
+        changed |= self.sync_hotbar_texture_setting();
+        changed | snapshot_changed
+    }
+
+    /// Borrows the persisted gameplay preferences even while the launcher menu is closed.
+    pub(in crate::ui_runtime::presentation) fn gameplay_settings(&self) -> &SettingsOptions {
+        self.screens.chat.settings.options()
     }
 
     /// Opens or closes only the native chat settings popup, retaining the chat draft.

@@ -3,7 +3,7 @@
 use std::{
     fs::File,
     io::{BufRead, BufReader, Write},
-    net::{Ipv4Addr, UdpSocket},
+    net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc,
@@ -36,6 +36,14 @@ pub struct Launch<'a> {
 impl Client {
     /// Starts the client and waits until it publishes `launch.endpoint`.
     pub fn launch(launch: Launch<'_>) -> Result<(Self, Endpoint), String> {
+        Self::launch_observed(launch, |_| {})
+    }
+
+    /// Starts observation immediately after spawning, before waiting for the control endpoint.
+    pub(crate) fn launch_observed(
+        launch: Launch<'_>,
+        observe: impl FnOnce(u32),
+    ) -> Result<(Self, Endpoint), String> {
         if !launch.binary.is_file() {
             return Err(format!(
                 "{} does not exist; build it with `cargo build -p cinnabar --features developer-control`",
@@ -59,6 +67,7 @@ impl Client {
             child,
             log: launch.log,
         };
+        observe(client.pid());
         let deadline = Instant::now() + launch.timeout;
         loop {
             if let Ok(Some(status)) = client.child.try_wait() {
@@ -96,6 +105,24 @@ impl Client {
     pub fn stop(&mut self) {
         wait_or_kill(&mut self.child);
     }
+
+    /// Waits for an acknowledged exit and rejects a forced termination or unsuccessful status.
+    pub(crate) fn finish(&mut self) -> Result<(), String> {
+        let deadline = Instant::now() + EXIT_GRACE;
+        loop {
+            if let Some(status) = self.child.try_wait().map_err(|error| error.to_string())? {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("client exited: {status}"))
+                };
+            }
+            if Instant::now() >= deadline {
+                return Err("client did not finish shutdown and trace export".into());
+            }
+            thread::sleep(POLL);
+        }
+    }
 }
 
 impl Drop for Client {
@@ -127,7 +154,7 @@ impl LocalServer {
             ));
         }
         std::fs::create_dir_all(world).map_err(|error| error.to_string())?;
-        let address = format!("127.0.0.1:{}", free_udp_port()?);
+        let address = format!("127.0.0.1:{}", free_tcp_port()?);
         let mut log_file = File::create(&log).map_err(|error| error.to_string())?;
         let mut child = Command::new(binary)
             .arg("-dir")
@@ -196,10 +223,10 @@ fn wait_or_kill(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// RakNet listens on UDP; borrow a port the OS just proved free.
-fn free_udp_port() -> Result<u16, String> {
-    UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .and_then(|socket| socket.local_addr())
+/// The server signals over TCP; borrow a port the OS just proved free.
+fn free_tcp_port() -> Result<u16, String> {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .and_then(|listener| listener.local_addr())
         .map(|address| address.port())
-        .map_err(|error| format!("no free loopback UDP port: {error}"))
+        .map_err(|error| format!("no free loopback TCP port: {error}"))
 }

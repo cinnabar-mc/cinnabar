@@ -27,9 +27,12 @@ pub(super) struct Shape {
 /// One maximum particle frame, derived from the simulation cap and actual GPU record.
 const PARTICLE_FRAME_BYTES: u64 =
     (particles::MAX_LIVE_PARTICLES * std::mem::size_of::<particles::ParticleInstance>()) as u64;
-/// Additional recurring hand/UI writes and mapping-alignment padding per frame.
-const FRAME_OTHER_BYTES: u64 = 64 * 1024;
-const FRAME_SLOTS_PER_FRAME: u64 = 2;
+/// Every other recurring write of a crowded fight, mostly actor instances and bones, and
+/// mapping-alignment padding per frame.
+const FRAME_OTHER_BYTES: u64 = 256 * 1024;
+/// A frame holds every slot it touches until the GPU finishes, so small slots leave quiet frames
+/// more room for a burst behind them.
+const FRAME_SLOTS_PER_FRAME: u64 = 4;
 const FRAME_IN_FLIGHT_FRAMES: usize = 4;
 const FRAME_SLOT_COUNT: usize = FRAME_IN_FLIGHT_FRAMES * FRAME_SLOTS_PER_FRAME as usize;
 const FRAME_SLOT_GRANULE: u64 = 64 * 1024;
@@ -37,11 +40,15 @@ const FRAME_SLOT_BYTES: u64 = (PARTICLE_FRAME_BYTES + FRAME_OTHER_BYTES)
     .div_ceil(FRAME_SLOTS_PER_FRAME * FRAME_SLOT_GRANULE)
     * FRAME_SLOT_GRANULE;
 
+/// Mapped memory every client pays up front, whatever it draws.
+const FRAME_INITIAL_BYTES: u64 = 4 * 1024 * 1024;
+const _: () = assert!(FRAME_SLOT_COUNT as u64 * FRAME_SLOT_BYTES <= FRAME_INITIAL_BYTES);
+
 /// Retained frame storage stops at 64 MiB even under sustained overflow.
 const FRAME_MAX_SLOTS: usize = (64_u64 * 1024 * 1024 / FRAME_SLOT_BYTES) as usize;
 
-/// Initial storage covers particles and small recurring writes; missed frames can grow
-/// toward a bounded retained budget for actors, models and the other frame owners.
+/// Initial storage covers the particle cap and a crowded fight in every frame in flight; missed
+/// frames can grow toward a bounded retained budget for larger crowds.
 pub(super) const FRAME: Shape = Shape {
     name: "retained frame upload staging",
     slots: FRAME_SLOT_COUNT,
@@ -140,6 +147,12 @@ impl Pool {
         self.shape.slot_bytes
     }
 
+    /// Destroys a slot's buffer as a lost device does, leaving its recorded state unchanged.
+    #[cfg(test)]
+    pub(super) fn destroy_slot(&self, index: usize) {
+        self.slots[index].buffer.destroy();
+    }
+
     /// Names the pool in trace zones.
     #[cfg(feature = "tracy")]
     pub(super) fn name(&self) -> &'static str {
@@ -149,8 +162,20 @@ impl Pool {
     /// Stages writes in issue order until the pool fills, without allocating staging storage or polling.
     /// Returns the first write not wholly staged and how many of its bytes were.
     #[track_caller]
+    #[cfg(test)]
     pub(super) fn stage_prefix(&mut self, writes: &[BufferWrite<'_>]) -> Option<(usize, u64)> {
-        for (index, &(target, offset, bytes)) in writes.iter().enumerate() {
+        self.stage_generated(writes.len(), &|index| writes[index])
+    }
+
+    /// Stages a generated batch without first collecting borrowed write descriptors.
+    #[track_caller]
+    pub(super) fn stage_generated<'a>(
+        &mut self,
+        count: usize,
+        write: &impl Fn(usize) -> BufferWrite<'a>,
+    ) -> Option<(usize, u64)> {
+        for index in 0..count {
+            let (target, offset, bytes) = write(index);
             if bytes.is_empty() {
                 continue;
             }
@@ -196,13 +221,23 @@ impl Pool {
         )
         .entered();
         for _ in 0..added {
-            self.slots.push(Self::slot(&self.device, self.shape));
+            // Out of memory: writes keep taking the queue path and growth retries after misses.
+            let Some(slot) = crate::gpu_allocation::checked(
+                &self.device,
+                self.shape.name,
+                self.shape.slot_bytes,
+                || Self::slot(&self.device, self.shape),
+            ) else {
+                break;
+            };
+            self.slots.push(slot);
+            self.stats.grown_slots += 1;
         }
-        self.stats.grown_slots += added as u64;
     }
 
     /// Copies as many of `bytes` as fit, extending the newest copy when it abuts; returns
-    /// the staged length, always a whole number of copy-aligned words.
+    /// the staged length, always a whole number of copy-aligned words. A slot that cannot be
+    /// written is retired and ends the write there.
     fn stage(&mut self, target: &wgpu::Buffer, mut offset: u64, mut bytes: &[u8]) -> u64 {
         let mut staged = 0;
         while !bytes.is_empty() {
@@ -214,16 +249,24 @@ impl Pool {
             }
             let (head, rest) = bytes.split_at(piece.bytes as usize);
             let slot = &mut self.slots[piece.slot];
-            slot.state.store(ACTIVE, Ordering::Release);
-            slot.offset = piece.start + piece.bytes;
+            let end = piece.start + piece.bytes;
             // An extending piece may start mid-word of the mapping granularity.
             let mapped = piece.start - piece.start % wgpu::MAP_ALIGNMENT;
-            slot.buffer
-                .slice(mapped..slot.offset)
+            let written = slot
+                .buffer
+                .slice(mapped..end)
                 .get_mapped_range_mut()
-                .expect("staging range is mapped and unaliased")
-                .slice((piece.start - mapped) as usize..)
-                .copy_from_slice(head);
+                .map(|mut range| {
+                    range
+                        .slice((piece.start - mapped) as usize..)
+                        .copy_from_slice(head);
+                });
+            if let Err(error) = written {
+                self.retire(piece.slot, &error);
+                break;
+            }
+            slot.state.store(ACTIVE, Ordering::Release);
+            slot.offset = end;
             if piece.extends {
                 let newest = self
                     .copies
@@ -245,6 +288,22 @@ impl Pool {
             bytes = rest;
         }
         staged
+    }
+
+    /// Quarantines a slot whose buffer a lost device destroyed. Its queued copies go too: their
+    /// bytes are gone, and copying from it would invalidate the whole command buffer.
+    #[cold]
+    fn retire(&mut self, index: usize, error: &wgpu::MapRangeError) {
+        let slot = &mut self.slots[index];
+        slot.state.store(FAILED, Ordering::Release);
+        slot.offset = 0;
+        self.copies.retain(|copy| copy.slot != index);
+        // Losing the device fails every slot at once.
+        bevy::log::warn_once!(
+            pool = self.shape.name,
+            %error,
+            "Upload staging slot is no longer mapped; using queue writes"
+        );
     }
 
     /// Reports pending command work without creating an encoder for an empty frame.
@@ -360,11 +419,19 @@ impl Pool {
             total_fallback_bytes = self.stats.fallback_bytes,
         )
         .entered();
-        for slot in self.slots.iter() {
-            if slot.state.load(Ordering::Acquire) == ACTIVE {
-                slot.buffer.unmap();
-                slot.state.store(PENDING, Ordering::Release);
+        for index in 0..self.slots.len() {
+            let slot = &self.slots[index];
+            if slot.state.load(Ordering::Acquire) != ACTIVE {
+                continue;
             }
+            // Unmapping a destroyed buffer raises a validation error, so check it first.
+            let mapped = slot.buffer.slice(..wgpu::MAP_ALIGNMENT).get_mapped_range();
+            if let Some(error) = mapped.err() {
+                self.retire(index, &error);
+                continue;
+            }
+            slot.buffer.unmap();
+            slot.state.store(PENDING, Ordering::Release);
         }
         self.stats.encoded_copies += self.copies.len() as u64;
         for copy in self.copies.drain(..) {

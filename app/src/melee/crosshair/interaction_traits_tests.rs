@@ -144,6 +144,7 @@ fn snapshot(selected: bool) {
         [255; 4],
     );
     let input = UiRenderInput {
+        models: Default::default(),
         revision: 1,
         viewport_size: [128; 2],
         safe_area: [0; 4],
@@ -178,7 +179,6 @@ fn interaction_traits_do_not_pick_an_advertised_projectile() {
     let world = checked_world();
     let hit = gameplay::melee::pick_actor(
         world.remote_actors(),
-        None,
         [0.0, 1.4, 0.0],
         [0.0, 0.0, -1.0],
         3.0,

@@ -1,7 +1,7 @@
 //! Inactive, committed crafting projection. This owns no request, journal or UI.
 mod budget;
-mod observation;
 mod policy;
+pub(crate) use policy::BookDiscoveryKey;
 mod projection;
 
 use projection::{
@@ -104,7 +104,6 @@ impl CraftingAuthority {
     }
 
     fn clear_cells(&mut self) {
-        observation::clear_cells();
         self.grid = std::array::from_fn(|_| None);
         self.cursor = None;
         self.changed_cells();
@@ -125,7 +124,6 @@ impl CraftingAuthority {
     }
 
     fn lose(&mut self, incoming: u64, domain: u8) {
-        observation::loss();
         let mut domains = domain;
         let mut barrier = self
             .barrier
@@ -203,7 +201,12 @@ impl CraftingAuthority {
 
     /// Retains the committed recipe allocation for numeric inventory admission.
     pub(super) fn catalog_snapshot(&self) -> Option<Arc<RecipeCatalog>> {
-        self.catalog().map(|_| Arc::clone(&self.catalog))
+        self.catalog_allocation().cloned()
+    }
+
+    /// The committed recipe allocation while it is available, borrowed.
+    pub(super) fn catalog_allocation(&self) -> Option<&Arc<RecipeCatalog>> {
+        self.catalog().map(|_| &self.catalog)
     }
 
     /// The committed name authority; recipe and unlock observations share one FIFO.
@@ -238,12 +241,14 @@ impl CraftingAuthority {
         })
     }
 
-    pub(super) fn synchronize(&mut self, identity: Option<(u64, u64, Option<u64>)>) {
-        observation::synchronize(self.session, identity);
+    /// Follows the stream's committed frontier; whether anything shown changed. The frontier
+    /// moves with every world packet and only admits queued observations, which
+    /// [`Self::advance`] applies and reports.
+    pub(super) fn synchronize(&mut self, identity: Option<(u64, u64, Option<u64>)>) -> bool {
         let Some((stream, epoch, Some(through))) = identity else {
             self.through = None;
             self.lose(self.observed, ALL_DOMAINS);
-            return;
+            return true;
         };
         if stream == 0 || epoch > through || self.stream.is_some_and(|old| old != stream) {
             self.lose(through, ALL_DOMAINS);
@@ -254,14 +259,16 @@ impl CraftingAuthority {
         {
             self.through = None;
             self.lose(through, ALL_DOMAINS);
-            return;
+            return true;
         }
-        self.stream = Some(stream);
+        let mut changed = self.stream.replace(stream) != Some(stream);
         self.through = Some(through);
         if epoch != self.epoch {
             self.epoch = epoch;
             self.clear_cells();
+            changed = true;
         }
+        changed
     }
 
     fn registry_owner(
@@ -306,7 +313,6 @@ impl CraftingAuthority {
         self.cache_key = None;
         if retired {
             self.changed_cells();
-            observation::forget_absent_cells(self);
         }
     }
 
@@ -322,7 +328,6 @@ impl CraftingAuthority {
         self.registry = registry.and_then(|event| self.registry_owner(event));
         self.authority = Some(authority);
         self.unlock_component = Some(false);
-        observation::bootstrap(self.session, self.registry.is_some());
     }
 
     /// Bootstrap facts are admissible only before the stream or an authority loss begins.
@@ -408,58 +413,44 @@ impl CraftingAuthority {
             &self.credits,
         );
         match replacement {
-            Some(queue) => {
-                self.queue = Some(queue);
-                let mask = writes.iter().enumerate().fold(0, |mask, (index, cell)| {
-                    mask | if cell.is_some() { 1 << index } else { 0 }
-                });
-                observation::stage(session, sequence, event, mask);
-            }
+            Some(queue) => self.queue = Some(queue),
             None => self.lose(sequence, domain),
         }
     }
 
-    pub(super) fn advance(&mut self) {
+    /// Applies queued observations through the frontier; whether anything changed.
+    pub(super) fn advance(&mut self) -> bool {
         if self.exhausted {
-            return;
+            return false;
         }
         let Some(through) = self.through else {
-            return;
+            return false;
         };
         let Some(queue) = self.queue.take() else {
-            self.match_if_changed();
-            return;
+            return self.match_if_changed();
         };
         let split = queue
             .records
             .partition_point(|record| record.sequence <= through);
         if split == 0 {
             self.queue = Some(queue);
-            self.match_if_changed();
-            return;
+            return self.match_if_changed();
         }
         for record in &queue.records[..split] {
             self.consumed = self.consumed.max(record.sequence);
             if record.sequence <= self.barrier {
-                observation::discard(record.sequence);
                 continue;
             }
             match &record.observation {
-                Observation::Registry(registry) => {
-                    self.replace_registry(registry.clone());
-                    observation::registry(record.sequence);
-                }
+                Observation::Registry(registry) => self.replace_registry(registry.clone()),
                 Observation::Recipes(update) => {
                     if !self.catalog_lost || update.clears_catalog() {
-                        let applied = Arc::make_mut(&mut self.catalog).apply(
+                        Arc::make_mut(&mut self.catalog).apply(
                             self.session,
                             record.sequence,
                             update,
                         );
                         self.catalog_lost = !self.catalog.is_available();
-                        if applied {
-                            observation::recipe(record.sequence, self.catalog.is_available());
-                        }
                     }
                 }
                 Observation::RecipeUnlocks(update) => {
@@ -485,7 +476,6 @@ impl CraftingAuthority {
                 Observation::Cells(cells)
                     if record.sequence > self.epoch.max(self.authority_loss) =>
                 {
-                    let mut mask = 0;
                     for (index, stack) in cells.iter().enumerate() {
                         if let Some(stack) = stack {
                             if index < self.grid.len() {
@@ -493,18 +483,15 @@ impl CraftingAuthority {
                             } else {
                                 self.cursor = Some(Arc::clone(stack));
                             }
-                            mask |= 1 << index;
                         }
                     }
                     self.changed_cells();
-                    observation::cells(self.session, record.sequence, self.epoch, mask);
                 }
                 Observation::Cells(_) => {}
             }
-            observation::discard(record.sequence);
             if self.exhausted {
                 self.lose(self.observed, ALL_DOMAINS);
-                return;
+                return true;
             }
         }
         if split < queue.records.len() {
@@ -521,9 +508,11 @@ impl CraftingAuthority {
             }
         }
         self.match_if_changed();
+        true
     }
 
-    fn match_if_changed(&mut self) {
+    /// Matches the grid again when its inputs changed; whether anything changed.
+    fn match_if_changed(&mut self) -> bool {
         if self.exhausted
             || self.authority != Some(InventoryAuthority::Server)
             || self
@@ -533,13 +522,10 @@ impl CraftingAuthority {
             || self.grid.iter().any(Option::is_none)
             || self.catalog_lost
         {
-            self.preview = None;
-            self.cache_key = None;
-            return;
+            return self.preview.take().is_some() | self.cache_key.take().is_some();
         }
         let Some(registry) = self.registry.as_ref() else {
-            self.preview = None;
-            return;
+            return self.preview.take().is_some();
         };
         let key = (
             self.epoch,
@@ -548,14 +534,14 @@ impl CraftingAuthority {
             self.revision,
         );
         if self.cache_key == Some(key) {
-            return;
+            return false;
         }
         let Some(permit) = self
             .credits
             .reserve(std::mem::size_of::<PreviewOwner>() + 128)
         else {
             self.lose(self.observed, 0);
-            return;
+            return true;
         };
         let verified = self.grid.each_ref().map(|cell| {
             let stack = &cell.as_ref().expect("known grid gate").stack;
@@ -596,6 +582,7 @@ impl CraftingAuthority {
             _permit: permit,
         }));
         self.cache_key = Some(key);
+        true
     }
 }
 

@@ -2,7 +2,8 @@
 
 use super::*;
 
-/// Restores retained surfaces from the remaining hosts after a registration transition.
+/// Restores retained surfaces from the remaining hosts after a registration transition. It also
+/// runs every frame, so it marks the presentation changed only for a changed or rejected output.
 pub(in crate::modding) fn refresh_presentation(world: &mut World) {
     if !world.contains_resource::<ModRuntime>() {
         return;
@@ -11,26 +12,33 @@ pub(in crate::modding) fn refresh_presentation(world: &mut World) {
         let Some(mut presentation) = world.get_resource_mut::<UiPresentationResource>() else {
             return;
         };
-        presentation.set_mod_menu_branding(runtime.menu_branding());
-        let owner = runtime.hosts.panel_owner();
-        let _ = presentation.set_mod_panel_font(runtime.metadata[owner].font.clone());
-        let _ = presentation.mod_ui_mut().set_mod_panel(
-            runtime.panel_ui_owner(owner),
-            runtime.hosts.host(owner).panel(),
-        );
-        presentation
-            .mod_ui_mut()
-            .set_mod_panel_open(runtime.hosts.host(owner).panel_open());
-        let hud = runtime.hosts.merged_hud();
-        let _ = presentation.set_shared_mod_hud(hud);
-        let crosshair = runtime
-            .hosts
-            .crosshair_owner()
-            .and_then(|index| runtime.hosts.host(index).crosshair());
-        let _ = presentation.mod_ui_mut().set_mod_crosshair(crosshair);
-        let _ = presentation
-            .mod_ui_mut()
-            .set_mod_label(runtime.hosts.merged_label());
+        client_shell::ui_resources::update(&mut presentation, |presentation| {
+            let mut changed = presentation.set_mod_menu_branding(runtime.menu_branding());
+            let owner = runtime.hosts.panel_owner();
+            changed |= presentation
+                .set_mod_panel_font(runtime.metadata[owner].font.clone())
+                .unwrap_or(true);
+            changed |= presentation
+                .mod_ui_mut()
+                .set_mod_panel(
+                    runtime.panel_ui_owner(owner),
+                    runtime.hosts.host(owner).panel(),
+                )
+                .unwrap_or(true);
+            changed |= presentation
+                .mod_ui_mut()
+                .set_mod_panel_open(runtime.hosts.host(owner).panel_open());
+            let hidden = runtime.hosts.hidden_hud_elements();
+            let mod_ui = presentation.mod_ui_mut();
+            changed |= mod_ui.set_hud_surfaces(runtime.hud_surfaces());
+            changed |= mod_ui.set_hidden_hud_elements(hidden);
+            changed |= presentation.set_mod_presentation(runtime.hosts.merged_presentation());
+            changed |= presentation
+                .mod_ui_mut()
+                .set_mod_label(runtime.hosts.merged_label())
+                .unwrap_or(true);
+            changed
+        });
     });
 }
 
@@ -47,7 +55,7 @@ pub(super) fn clear_presentation(world: &mut World) {
         physics.set_jump_pulse_scope(None);
     }
     if let Some(mut policy) = world.get_resource_mut::<crate::item_use::ModItemUsePolicy>() {
-        policy.scope = None;
+        policy.pulse = false;
     }
     if let Some(mut scene) = world.get_resource_mut::<render_scene::ModRenderScene>() {
         scene.clear();
@@ -59,16 +67,23 @@ pub(super) fn clear_presentation(world: &mut World) {
         world.get_resource_mut::<client_presentation::camera::CameraSettingsAuthority>()
     {
         camera.set_rig(None);
-        camera.set_preserve_teleport_rotation(false);
+        camera.set_presented_view(None);
+        camera.set_mod_perspective(None);
+        camera.set_view_yaw_offset(None);
         camera.set_view_scale(1.0, 1.0);
-        camera.set_hurt_camera_style(None);
+        camera.set_view_tilt(None);
     }
     if let Some(mut presentation) = world.get_resource_mut::<UiPresentationResource>() {
         presentation.set_mod_menu_branding(None);
         presentation.mod_ui_mut().clear_mod_panels();
+        presentation
+            .mod_ui_mut()
+            .set_hud_surfaces(std::iter::empty());
+        presentation
+            .mod_ui_mut()
+            .set_hidden_hud_elements(Default::default());
         let _ = presentation.mod_ui_mut().set_mod_label(None);
-        let _ = presentation.set_mod_hud(None);
-        let _ = presentation.mod_ui_mut().set_mod_crosshair(None);
+        presentation.set_mod_presentation(Default::default());
         if let Err(error) = presentation.set_mod_panel_font(None) {
             bevy::log::warn!("Personal-panel font could not be released: {error}");
         }

@@ -148,7 +148,7 @@ fn join_request_toast_stands_around_server_toasts_and_takes_presses() {
         id: 7,
         title: Arc::from(title.as_str()),
         message: Arc::from(hint.as_str()),
-        press: ui::ToastPress::JoinRequests,
+        press: Some(ui::ToastPress::JoinRequests),
         since_millis: 0,
         until_millis: 30_000,
     });
@@ -187,38 +187,4 @@ fn join_request_toast_stands_around_server_toasts_and_takes_presses() {
     let drawn = super::super::forms::pack_harness::drawn_texts(frame);
     assert!(!drawn.contains(&title), "{drawn:?}");
     assert_eq!(presentation.toast_press_at(top_middle), None);
-}
-
-/// Local-only: writes `toast_screen.png` when `CINNABAR_FORM_SNAPSHOT_DIR` is set.
-#[test]
-fn toast_screen_snapshot() {
-    let mut player_runtime = player_state::PlayerState::new(1);
-
-    let Some(mut presentation) = super::engine_hud_tests::engine_presentation_with(
-        super::super::forms::pack_harness::font(),
-    ) else {
-        eprintln!(
-            "skipping toast_screen_snapshot: fixture unavailable; requires installed local carriers (make assets)"
-        );
-        return;
-    };
-    let mut runtime = UiRuntime::new(1);
-    push_toast(
-        &mut player_runtime,
-        &mut runtime,
-        1,
-        "Welcome",
-        "to the server",
-    );
-    let start = runtime.hud().toasts()[0].received_millis;
-    let input = presentation
-        .build(
-            &player_runtime,
-            &runtime,
-            start + 1_000,
-            [1280, 720],
-            DpiScale::new(1.0).unwrap(),
-        )
-        .unwrap();
-    super::super::forms::snapshot::write(&input, "toast_screen");
 }

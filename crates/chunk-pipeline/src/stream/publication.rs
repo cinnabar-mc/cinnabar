@@ -4,12 +4,12 @@ use {super::*, render_api::PublicationAllowance};
 impl WorldStream {
     /// Distinguishes proven air data from withdrawing a non-empty column's near drawer.
     pub fn terrain_removal_kind(&self, key: SubChunkKey) -> render_api::TerrainRemovalKind {
-        if self.known_air.contains(&key)
+        if self.residency.known_air.contains(&key)
             || self
                 .authority
                 .terrain()
                 .sub_chunk(key)
-                .is_some_and(|source| self.classifier.is_sub_chunk_air(&source))
+                .is_some_and(|source| self.mesh_inputs.classifier.is_sub_chunk_air(&source))
         {
             render_api::TerrainRemovalKind::Empty
         } else {
@@ -21,6 +21,23 @@ impl WorldStream {
     pub fn set_local_actor_presentation_position(&mut self, position: [f32; 3], reanchor: bool) {
         self.authority
             .set_local_actor_presentation_position(position, reanchor);
+    }
+
+    /// Takes the local player off its vehicle on the client, ahead of the server's unlink; see
+    /// [`client_world::WorldAuthority::leave_local_mount`].
+    pub fn leave_local_mount(&mut self) {
+        self.authority.leave_local_mount();
+    }
+
+    /// Makes movement collide with the vehicle the local player got off again; see
+    /// [`client_world::WorldAuthority::release_local_passed_through_vehicle`].
+    pub fn release_local_passed_through_vehicle(&mut self) {
+        self.authority.release_local_passed_through_vehicle();
+    }
+
+    /// Retains StartGame's binding of the local player's mode to the world default.
+    pub fn set_local_game_mode_follows_default(&mut self, follows: bool) {
+        self.authority.set_local_game_mode_follows_default(follows);
     }
 
     /// Retains StartGame's level mode for remote-player target admission.
@@ -41,12 +58,17 @@ impl WorldStream {
         self.authority.pop_primitive_shapes()
     }
 
+    /// Delivers each server-started item cooldown once in network order.
+    pub fn pop_item_cooldown(&mut self) -> Option<client_world::ingestion::ItemCooldownEvent> {
+        self.authority.pop_item_cooldown()
+    }
+
     pub fn set_publication_allowance(&mut self, allowance: PublicationAllowance) {
-        self.publication_allowance = Some(allowance);
+        self.mesh.publication_allowance = Some(allowance);
     }
 
     pub fn take_mesh_changes(&mut self) -> Vec<WorldMeshChange> {
-        let changes = self.mesh_changes.drain().collect::<Vec<_>>();
+        let changes = self.mesh.mesh_changes.drain().collect::<Vec<_>>();
         self.stats.publication_stages.mesh_changes_dequeued = self
             .stats
             .publication_stages
@@ -55,7 +77,7 @@ impl WorldStream {
         changes
     }
     pub fn pop_mesh_change(&mut self) -> Option<WorldMeshChange> {
-        let change = self.mesh_changes.pop_front();
+        let change = self.mesh.mesh_changes.pop_front();
         if change.is_some() {
             self.stats.publication_stages.mesh_changes_dequeued = self
                 .stats
@@ -66,13 +88,13 @@ impl WorldStream {
         change
     }
     pub fn pending_mesh_change_count(&self) -> usize {
-        self.mesh_changes.len()
+        self.mesh.mesh_changes.len()
     }
     pub fn unacknowledged_mesh_count(&self) -> usize {
-        self.revisions.entries.len()
+        self.mesh.revisions.entries.len()
     }
     pub fn is_mesh_clean(&self, key: SubChunkKey) -> bool {
-        self.resident.contains(&key) && self.revisions.dirty(key).is_none()
+        self.residency.resident.contains(&key) && self.mesh.revisions.dirty(key).is_none()
     }
     // A rejected change stays intact so the caller can retry without cloning
     // packed streams or adding an allocation to this hot ownership path.
@@ -81,15 +103,15 @@ impl WorldStream {
         &mut self,
         change: WorldMeshChange,
     ) -> Result<(), WorldMeshChange> {
-        if self.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES {
+        if self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES {
             return Err(change);
         }
-        let superseded = self.mesh_changes.push_front(change);
+        let superseded = self.mesh.mesh_changes.push_front(change);
         self.count_queued_mesh_change(superseded);
         Ok(())
     }
     pub(super) fn queue_mesh_change(&mut self, change: WorldMeshChange) {
-        let superseded = self.mesh_changes.push(change);
+        let superseded = self.mesh.mesh_changes.push(change);
         self.count_queued_mesh_change(superseded);
     }
     /// A superseded change counts as dequeued so queued minus dequeued stays the pending count.
@@ -99,7 +121,7 @@ impl WorldStream {
         self.count_discarded_mesh_changes(usize::from(superseded));
     }
     pub(super) fn retain_mesh_changes(&mut self, keep: impl FnMut(&WorldMeshChange) -> bool) {
-        let discarded = self.mesh_changes.retain(keep);
+        let discarded = self.mesh.mesh_changes.retain(keep);
         self.count_discarded_mesh_changes(discarded);
     }
     fn count_discarded_mesh_changes(&mut self, discarded: usize) {
@@ -115,7 +137,7 @@ impl WorldStream {
         dirty_since: Instant,
         applied_at: Instant,
     ) {
-        let Some(dirty) = self.revisions.dirty(key) else {
+        let Some(dirty) = self.mesh.revisions.dirty(key) else {
             return;
         };
         if dirty.revision != generation || dirty.since != dirty_since {
@@ -131,19 +153,14 @@ impl WorldStream {
                 .map_or(applied_at, |latest| latest.max(applied_at)),
         );
         // An evicted key's removal ack must not re-enter the map its eviction just pruned.
-        if self.resident.contains(&key) || self.known_air.contains(&key) {
-            self.applied_mesh_generations.insert(key, generation);
+        if self.residency.resident.contains(&key) || self.residency.known_air.contains(&key) {
             // A column that wants no mesh was meshed as a removal.
-            if self.wants_mesh(key.chunk()) {
-                self.withdrawn_meshes.remove(&key);
-            } else {
-                self.withdrawn_meshes.insert(key);
-            }
+            let withdrawn = !self.wants_mesh(key.chunk());
+            self.mesh.sections.acknowledge(key, generation, withdrawn);
         } else {
-            self.applied_mesh_generations.remove(&key);
-            self.withdrawn_meshes.remove(&key);
+            self.mesh.sections.retire(key);
         }
-        self.revisions.clear_if_current(key, generation);
+        self.mesh.revisions.clear_if_current(key, generation);
         self.note_near_drawn(key.chunk());
         self.acknowledge_actor_block_syncs(key, generation);
         self.stats.publication_stages.mesh_uploads_acknowledged = self
@@ -162,6 +179,10 @@ impl WorldStream {
 
     pub fn take_committed_controls(&mut self) -> Vec<CommittedControlEvent> {
         self.authority.take_committed_controls()
+    }
+    /// Drains the mods disabled by any server policy committed since the last call.
+    pub fn take_disabled_mods(&mut self) -> std::collections::BTreeSet<String> {
+        self.authority.take_disabled_mods()
     }
     pub fn take_committed_ui(&mut self) -> Vec<CommittedUiEvent> {
         self.authority.take_committed_ui()
@@ -190,7 +211,7 @@ impl WorldStream {
     pub fn advance_actor_interpolation_ticks(&mut self, ticks: u32) {
         self.authority.advance_actor_interpolation_ticks(ticks)
     }
-    /// Predicts remote actor positions for this frame's picks without advancing them.
+    /// Stages remote motion for vehicle and collision queries without advancing live actors.
     pub fn predict_remote_actor_motion(&mut self, ticks: u32) {
         self.authority.predict_remote_actor_motion(ticks)
     }
@@ -198,9 +219,17 @@ impl WorldStream {
     pub fn advance_actor_interpolation_frame(&mut self, ticks: u32) {
         self.authority.advance_actor_interpolation_frame(ticks)
     }
+    /// Re-evaluates visuals without a tick if the local view changed since the last advance.
+    pub fn refresh_local_view(&mut self) {
+        self.authority.refresh_local_view()
+    }
     /// Drains decoded actor status events (hurt, death, taming, totem, ...) for particle and sound consumers.
     pub fn take_actor_status_notices(&mut self) -> Vec<client_world::ActorStatusNotice> {
         self.authority.take_actor_status_notices()
+    }
+    /// Drains the sounds and particles actor animations scheduled and passed.
+    pub fn take_actor_clip_effects(&mut self) -> Vec<actor_animation::ActorClipEffects> {
+        self.authority.take_actor_clip_effects()
     }
     /// Drains where MobEquipment and MobArmorEquipment events landed, for diagnostics.
     pub fn take_equipment_notices(&mut self) -> Vec<client_world::EquipmentNotice> {
@@ -223,13 +252,13 @@ impl WorldStream {
     pub fn set_actor_camera_rotation(&mut self, rotation: [f32; 2]) {
         self.authority.set_actor_camera_rotation(rotation)
     }
-    /// Activates or clears the current world's optional native totem-use counting interval.
-    pub fn set_totem_tracking(&mut self, enabled: bool) {
-        self.authority.set_totem_tracking(enabled);
-    }
     /// Sets the view outside which rigs hold their pose at each tick; `None` animates all.
     pub fn set_actor_animation_view(&mut self, view: Option<actor_animation::ActorAnimationView>) {
         self.authority.set_actor_animation_view(view)
+    }
+    /// Selects the attack rules actors animate with: the local rig at once, others at their tick.
+    pub fn set_actor_combat_visuals(&mut self, visuals: render_api::CombatVisuals) {
+        self.authority.set_actor_combat_visuals(visuals)
     }
     /// Sets the view's world position that camera-relative queries sample per tick.
     pub fn set_actor_camera_position(&mut self, position: [f32; 3]) {
@@ -242,13 +271,18 @@ impl WorldStream {
         self.authority.sync_local_player_pose(feed)
     }
 
+    /// Drives the predicted pose of the boat the local player steers.
+    pub fn sync_local_vehicle_pose(&mut self, feed: Option<client_world::LocalVehicleFeed>) {
+        self.authority.sync_local_vehicle_pose(feed)
+    }
+
     /// Publishes a client-selected appearance against the retained local player profile.
     pub fn update_local_player_skin(&mut self, profile: &client_world::PlayerProfile) -> bool {
         self.authority
             .update_local_player_skin(profile.skin.clone())
     }
     /// Arm swings the server sent for the local player since the last call.
-    pub fn take_local_server_swings(&mut self) -> u8 {
+    pub fn take_local_server_swings(&mut self) -> Vec<Option<std::sync::Arc<str>>> {
         self.authority.take_local_server_swings()
     }
     /// Starts the local arm swing lasting `ticks`, the duration its packet guard used.
@@ -266,7 +300,7 @@ impl WorldStream {
     ) {
         self.authority.set_local_motion_authority(authority);
     }
-    /// Advances local torso motion with each admitted physical tick's matching swing samples.
+    /// Advances local torso and legs with each admitted physical tick's matching swing samples.
     pub fn sync_local_swing_motion(
         &mut self,
         authority: (SessionGeneration, PositionAuthorityGeneration),
@@ -334,40 +368,32 @@ impl WorldStream {
     /// of [`Self::stats`] without its request-queue walks, for per-frame callers.
     #[must_use]
     pub fn mesh_job_counts(&self) -> (usize, usize) {
-        (self.mesh_jobs.pending.len(), self.mesh_jobs.in_flight.len())
+        (
+            self.mesh.mesh_jobs.pending.len(),
+            self.mesh.mesh_jobs.in_flight.len(),
+        )
     }
     pub fn stats(&self) -> WorldStreamStats {
         let completed_decode_results = self
             .order
             .heavy_count()
-            .saturating_sub(self.pending_decode.len())
-            .saturating_sub(self.in_flight_decode_jobs);
-        let [
-            adjudicated_static_block_entities,
-            adjudicated_logical_block_entities,
-            deferred_block_entities,
-            unknown_block_entities,
-        ] = self.block_entity_visuals.counts();
+            .saturating_sub(self.decode.pending_decode.len())
+            .saturating_sub(self.decode.in_flight_decode_jobs);
         WorldStreamStats {
-            audio_nondefault_camera_observed: self.authority.audio_nondefault_camera_observed(),
-            received_radius_chunks: self.chunk_radius,
+            received_radius_chunks: self.retention.chunk_radius,
             publisher_radius_chunks: self.publisher.radius_chunks,
-            resident_sub_chunks: self.resident.len(),
-            adjudicated_static_block_entities,
-            adjudicated_logical_block_entities,
-            deferred_block_entities,
-            unknown_block_entities,
-            pending_mesh_jobs: self.mesh_jobs.pending.len(),
-            in_flight_mesh_jobs: self.mesh_jobs.in_flight.len(),
+            resident_sub_chunks: self.residency.resident.len(),
+            pending_mesh_jobs: self.mesh.mesh_jobs.pending.len(),
+            in_flight_mesh_jobs: self.mesh.mesh_jobs.in_flight.len(),
             pending_light_jobs: self.lighting.jobs.pending.len(),
             in_flight_light_jobs: self.lighting.jobs.in_flight.len(),
-            terminal_light_failures: self.lighting.failures.len(),
+            terminal_light_failures: usize::from(self.lighting.failed_section.is_some()),
             admitted_world_events: self.order.admitted_count(),
             admitted_heavy_events: self.order.heavy_count(),
             committed_audio_events: self.authority.committed_audio_count(),
             committed_camera_events: self.authority.committed_camera_count(),
-            queued_decode_jobs: self.pending_decode.len(),
-            in_flight_decode_jobs: self.in_flight_decode_jobs,
+            queued_decode_jobs: self.decode.pending_decode.len(),
+            in_flight_decode_jobs: self.decode.in_flight_decode_jobs,
             completed_decode_results,
             pending_retry_requests: self.requests.queued_retry_count(),
             awaiting_sub_chunk_responses: self.requests.deadlines.len(),

@@ -63,6 +63,7 @@ func relayPreLoginDisconnect(downstream packetDisconnecter, err error) {
 
 // joinFailureKey names the lang key a failed join reads as. A sign-in token the local clock
 // sees as not yet issued or valid means this device's clock is behind the identity service's.
+// A server that goes silent during the login reads as that, even for a Realm.
 func joinFailureKey(err error) string {
 	var realm *realmJoinError
 	var admission *PackAdmissionError
@@ -71,6 +72,10 @@ func joinFailureKey(err error) string {
 		return bridgecontract.DisconnectKeyResourcePack
 	case errors.Is(err, jwt.ErrIssuedInTheFuture), errors.Is(err, jwt.ErrNotValidYet):
 		return bridgecontract.DisconnectKeyDeviceClock
+	case errors.Is(err, errLocalServerNoRoute):
+		return bridgecontract.DisconnectKeyLocalWorldOffline
+	case errors.Is(err, errLoginUnanswered):
+		return bridgecontract.DisconnectKeyLoginUnanswered
 	case errors.As(err, &realm):
 		return bridgecontract.DisconnectKeyCantConnectToRealm
 	default:

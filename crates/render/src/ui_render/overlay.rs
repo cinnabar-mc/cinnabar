@@ -3,6 +3,7 @@ use super::pipeline::{UiPipeline, UiPipelineKey};
 #[cfg(test)]
 use super::segments::UiSegment;
 use super::segments::plan_ui_passes;
+use super::target::{NativeUiTarget, UiTarget};
 use super::*;
 use super::{
     damage::UiDamage,
@@ -28,8 +29,6 @@ use std::{collections::BTreeMap, ops::Range, sync::Mutex};
 pub(crate) struct UiOverlayLabel;
 #[derive(Debug, Clone, Hash, Eq, PartialEq, SystemSet)]
 pub(crate) struct UiWorldLabel;
-#[derive(Debug, Clone, Hash, Eq, PartialEq, SystemSet)]
-pub(crate) struct UiOverlayPostLabel;
 /// Per-frame draw encoding coverage, not queue completion or presentation.
 /// The optional producer must independently require its prior completion gate.
 #[derive(Default, Resource)]
@@ -115,12 +114,6 @@ pub(crate) fn retained_batch_ranges(
         [Some(batch.first_index..end), None]
     }
 }
-/// Selects the ordinary or enhanced stage for the current camera.
-pub(crate) fn grade_stage<const POST: bool>(
-    view: bevy::render::renderer::ViewQuery<Has<render_scene::EnhancedRendering>>,
-) -> bool {
-    (render_model::enhanced_rendering_enabled() && view.into_inner()) == POST
-}
 
 /// Orders projected UI before hands and the HUD after all world post-processing.
 pub(crate) fn install_overlay_graph(world: &mut World) {
@@ -131,7 +124,7 @@ pub(crate) fn install_overlay_graph(world: &mut World) {
         .try_schedule_scope(Core3d, |_, schedule| {
             schedule.add_systems((
                 crate::gpu_timing::profiled(
-                    world::ui_world,
+                    world::ui_world::<false>,
                     Some(render_scene::RuntimeStage::GpuUi),
                     "UiWorldLabel",
                 )
@@ -146,23 +139,13 @@ pub(crate) fn install_overlay_graph(world: &mut World) {
                 )
                 .in_set(UiOverlayLabel)
                 .after(Core3dSystems::PostProcess)
-                .before(bevy::core_pipeline::upscaling::upscaling)
-                .run_if(grade_stage::<false>),
-                crate::gpu_timing::profiled(
-                    ui_overlay,
-                    Some(render_scene::RuntimeStage::GpuUi),
-                    "UiOverlayPostLabel",
-                )
-                .in_set(UiOverlayPostLabel)
-                .after(Core3dSystems::PostProcess)
-                .before(bevy::core_pipeline::upscaling::upscaling)
-                .run_if(grade_stage::<true>),
+                .before(bevy::core_pipeline::upscaling::upscaling),
             ));
         })
         .is_ok();
     if installed {
         world.insert_resource(OverlayPassesInstalled);
-        super::composite::install_present_node(world);
+        super::composite::output::install_present_node(world);
     }
 }
 
@@ -179,6 +162,60 @@ type UiOverlayView = (
     Option<&'static ViewTarget>,
 );
 
+/// What the last queue of UI pipelines read, and whether it found every pipeline it needed. A
+/// queue reading the same again would specialize the same pipelines and keep the same entries.
+#[derive(Default)]
+pub(super) struct QueuedPipelines {
+    /// Held weakly, so later batches never reuse its address.
+    batches: Option<std::sync::Weak<[UiRenderBatch]>>,
+    buffers: bool,
+    views: Vec<QueuedView>,
+    complete: bool,
+}
+
+/// What queueing reads of one view.
+#[derive(Clone, Copy, PartialEq)]
+struct QueuedView {
+    entity: Entity,
+    hdr: bool,
+    msaa: Msaa,
+    output: Option<TextureFormat>,
+    depth: bool,
+    layer: Option<bevy::render::render_resource::TextureId>,
+}
+
+impl QueuedView {
+    fn of(
+        (entity, _, camera, msaa, depth, layer, target): <UiOverlayView as bevy::ecs::query::QueryData>::Item<'_, '_>,
+    ) -> Self {
+        Self {
+            entity,
+            hdr: camera.hdr,
+            msaa: *msaa,
+            output: target.and_then(ViewTarget::out_texture_view_format),
+            depth: depth.is_some(),
+            layer: layer.map(|layer| layer.texture.id()),
+        }
+    }
+}
+
+impl QueuedPipelines {
+    /// Whether a queue of `gpu`'s batches for `views` would read exactly what the last one did,
+    /// which found every pipeline.
+    fn repeats(&self, gpu: &UiGpu, views: &Query<'_, '_, UiOverlayView>) -> bool {
+        self.complete
+            && self.batches.as_ref().is_some_and(|batches| {
+                std::ptr::addr_eq(batches.as_ptr(), Arc::as_ptr(&gpu.batches))
+            })
+            && self.buffers == (gpu.vertex_buffer.is_some() && gpu.index_buffer.is_some())
+            && self.views.len() == views.iter().len()
+            && views
+                .iter()
+                .zip(&self.views)
+                .all(|(view, queued)| QueuedView::of(view) == *queued)
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // Independent Bevy render resources and view query.
 pub(super) fn queue_ui_overlay(
     pipeline_cache: Res<PipelineCache>,
@@ -189,6 +226,7 @@ pub(super) fn queue_ui_overlay(
     render_device: Res<RenderDevice>,
     mut model_depths: ResMut<super::model_depth::UiModelDepths>,
     coverage: Option<Res<UiHandCoverage>>,
+    mut queued: bevy::prelude::Local<QueuedPipelines>,
 ) {
     #[cfg(test)]
     gpu.world_passes
@@ -197,6 +235,13 @@ pub(super) fn queue_ui_overlay(
     // unchanged accepted revisions, before any preparation/queue early return.
     if let Some(coverage) = coverage {
         coverage.clear();
+    }
+    // A new device dropped the model depth targets, which only a full queue recreates.
+    if model_depths.synchronize_device(&render_device) {
+        queued.complete = false;
+    }
+    if queued.repeats(&gpu, &views) {
+        return;
     }
     // Retain unchanged view entries rather than freeing/reallocating tree nodes
     // every frame; only departed views release their cached pair.
@@ -207,11 +252,14 @@ pub(super) fn queue_ui_overlay(
         .retain(|(view, _, _, _), _| views.contains(*view));
     gpu.model_view_pipelines
         .retain(|(view, _, _), _| views.contains(*view));
-    model_depths.synchronize_device(&render_device);
     model_depths.views.retain(|view, _| views.contains(*view));
     if gpu.batches.is_empty() || gpu.vertex_buffer.is_none() || gpu.index_buffer.is_none() {
         return;
     }
+    let needs_invert = gpu
+        .batches
+        .iter()
+        .any(|batch| batch.blend_mode == UI_BLEND_INVERT);
     let needs_models = gpu
         .batches
         .iter()
@@ -222,6 +270,7 @@ pub(super) fn queue_ui_overlay(
     if !needs_model_depth {
         model_depths.views.clear();
     }
+    let mut complete = true;
     for (view_entity, _view, camera, msaa, depth, layer, target) in &views {
         let Ok(pipeline_id) = pipeline.variants.specialize(
             &pipeline_cache,
@@ -237,14 +286,21 @@ pub(super) fn queue_ui_overlay(
             },
         ) else {
             gpu.view_pipelines.remove(&view_entity);
+            complete = false;
             continue;
         };
-        let Ok(invert_pipeline_id) = pipeline
-            .variants
-            .specialize(&pipeline_cache, hud_invert_pipeline_key(camera.hdr))
-        else {
-            gpu.view_pipelines.remove(&view_entity);
-            continue;
+        let invert_pipeline_id = if needs_invert {
+            let Ok(id) = pipeline
+                .variants
+                .specialize(&pipeline_cache, hud_invert_pipeline_key(camera.hdr))
+            else {
+                gpu.view_pipelines.remove(&view_entity);
+                complete = false;
+                continue;
+            };
+            id
+        } else {
+            pipeline_id
         };
         cache_view_pipeline_pair(
             &mut gpu.view_pipelines,
@@ -261,15 +317,28 @@ pub(super) fn queue_ui_overlay(
             }
             None => {
                 gpu.composite_pipelines.remove(&view_entity);
+                complete = false;
             }
         }
-        if needs_model_depth && let Some(layer) = layer {
-            model_depths.ensure(view_entity, layer, &render_device);
+        // A missing depth surface leaves the queue incomplete, so an identical later frame
+        // queues again and retries the allocation.
+        if needs_model_depth
+            && let Some(layer) = layer
+            && !model_depths.ensure(view_entity, layer, &render_device)
+        {
+            complete = false;
         }
         if needs_models {
             for (depth_test, depth_write) in
                 [(false, false), (true, false), (false, true), (true, true)]
             {
+                if !gpu.batches.iter().any(|batch| {
+                    batch.isolated_depth_scope.is_some()
+                        && (batch.depth_test != 0, batch.depth_write != 0)
+                            == (depth_test, depth_write)
+                }) {
+                    continue;
+                }
                 let key = UiPipelineKey {
                     msaa: *msaa,
                     hdr: camera.hdr,
@@ -280,10 +349,19 @@ pub(super) fn queue_ui_overlay(
                     isolated_depth: true,
                     attached_depth: false,
                 };
+                let invert = gpu.batches.iter().any(|batch| {
+                    batch.isolated_depth_scope.is_some()
+                        && batch.blend_mode == UI_BLEND_INVERT
+                        && (batch.depth_test != 0, batch.depth_write != 0)
+                            == (depth_test, depth_write)
+                });
                 let pair = pipeline
                     .variants
                     .specialize(&pipeline_cache, key)
                     .and_then(|alpha| {
+                        if !invert {
+                            return Ok((alpha, alpha));
+                        }
                         pipeline
                             .variants
                             .specialize(
@@ -303,6 +381,7 @@ pub(super) fn queue_ui_overlay(
                 } else {
                     gpu.model_view_pipelines
                         .remove(&(view_entity, depth_test, depth_write));
+                    complete = false;
                 }
             }
         } else {
@@ -367,11 +446,17 @@ pub(super) fn queue_ui_overlay(
                             depth_write,
                             attached_depth,
                         ));
+                        complete = false;
                     }
                 }
             }
         }
     }
+    queued.batches = Some(Arc::downgrade(&gpu.batches));
+    queued.buffers = true;
+    queued.views.clear();
+    queued.views.extend(views.iter().map(QueuedView::of));
+    queued.complete = complete;
 }
 
 pub(crate) fn retain_view_pipeline_entries(
@@ -411,6 +496,8 @@ type UiOverlayQuery = (
     &'static ExtractedCamera,
     Option<&'static MainPassResolutionOverride>,
     Option<&'static super::composite::UiLayerTexture>,
+    Option<&'static crate::render_scale::RenderScaleOutput>,
+    Option<&'static NativeUiTarget>,
 );
 
 /// Draws the retained HUD after world post-processing.
@@ -420,7 +507,8 @@ pub(crate) fn ui_overlay(
     mut context: RenderContext,
 ) -> bevy::ecs::error::Result {
     let view_entity = query.entity();
-    let (target, main, camera, resolution_override, layer) = query.into_inner();
+    let (target, main, camera, resolution_override, layer, output, native) = query.into_inner();
+    let view_target = target;
     let context = &mut context;
     crate::screen_overlay_render::draw_before_hud(
         view_entity,
@@ -430,6 +518,19 @@ pub(crate) fn ui_overlay(
         context,
         world,
     );
+    if native.is_some_and(NativeUiTarget::is_available) {
+        crate::scene_target::ensure_resolved(world, view_entity, context);
+    }
+    // Keep screen UI reachable in the reduced view if native composition is unavailable.
+    let native = native.filter(|native| {
+        UiTarget::new(target, Some(native)).is_native() && native.seed(world, context, target)
+    });
+    let target = UiTarget::new(target, native);
+    let output_extent = if target.is_native() {
+        None
+    } else {
+        output.map(|output| output.0.to_array())
+    };
     let (Some(gpu), Some(pipeline_cache), Some(composite)) = (
         world.get_resource::<UiGpu>(),
         world.get_resource::<PipelineCache>(),
@@ -453,6 +554,7 @@ pub(crate) fn ui_overlay(
     ) else {
         return Ok(());
     };
+    let pages_complete = screen_pages_complete(gpu);
     let batches = batches.filter(|(_, batch, _)| {
         gpu.textures
             .page_binding(batch.texture_page as usize)
@@ -482,6 +584,7 @@ pub(crate) fn ui_overlay(
         .filter(|(_, batch, _)| batch.world_projection == 0)
         .partition(|(_, batch, _)| super::backdrop::is_backdrop(batch));
     if !backdrops.is_empty() {
+        crate::scene_target::ensure_resolved(world, view_entity, context);
         super::backdrop::apply_backdrops(
             context,
             &super::backdrop::BackdropDraw {
@@ -491,6 +594,7 @@ pub(crate) fn ui_overlay(
                 indices,
                 view: view_entity,
                 viewport: viewport.as_ref(),
+                output_extent,
             },
             target,
             &backdrops,
@@ -502,17 +606,39 @@ pub(crate) fn ui_overlay(
     let mut model_lifetime = super::model_depth::ModelDepthLifetime::default();
     let plan = plan_ui_passes(
         &batches,
-        world.contains_resource::<super::composite::UiPresentInstalled>(),
+        world.contains_resource::<super::composite::output::UiPresentInstalled>(),
     );
     let publication = gpu
         .last_admitted_publication
         .upgrade()
         .filter(|input| Some(input.revision) == gpu.accepted_revision);
     let profile = world.get_resource::<super::profile::UiProfile>();
+    // A leading invert whose pixels the deferred layer never covers draws in the final
+    // composite's pass instead of its own; see `deferred_invert`.
+    let postponed = super::deferred_invert::plan(
+        &plan,
+        &batches,
+        &super::deferred_invert::PlanInputs {
+            world,
+            view: view_entity,
+            view_target,
+            target,
+            layer,
+            gpu,
+            cache: pipeline_cache,
+            invert: *invert,
+            publication: publication.as_deref(),
+            full_viewport: viewport.is_none(),
+            output_extent,
+            skip: skip.as_ref(),
+        },
+    );
     // Alpha batches blend in the gamma-space layer; an invert batch (the
     // crosshair) must see the scene, so the layer composites before it.
     let raster_count = plan.layer_count();
     let mut raster_index = 0;
+    let mut frame_complete = pages_complete;
+    let mut frame_encoded = false;
     for segment in &plan.segments {
         let layered = &batches[segment.layered.clone()];
         let retained = if layered.is_empty() {
@@ -524,6 +650,13 @@ pub(crate) fn ui_overlay(
         };
         let raster = retained.unwrap_or(layer);
         let inverted = segment.inverted.map(|index| &batches[index]);
+        let inverted = match (inverted, &postponed) {
+            (Some(inverted), Some((position, _))) if segment.inverted == Some(*position) => {
+                frame_encoded |= inverted.1.index_count > 0;
+                None
+            }
+            (inverted, _) => inverted,
+        };
         let layer_draw = UiLayerDraw {
             world,
             gpu,
@@ -535,6 +668,7 @@ pub(crate) fn ui_overlay(
             layer: raster,
             model_depth,
             viewport: viewport.as_ref(),
+            output_extent,
             skip: skip.as_ref(),
             clear: composite.clear_pipeline(pipeline_cache),
             keep: false,
@@ -573,7 +707,8 @@ pub(crate) fn ui_overlay(
             _ if held.is_some() => animation,
             (Some(content), Some(input)) => raster.damage(content, input).union(animation),
             _ => UiDamage::Full,
-        };
+        }
+        .for_projection(output_extent.is_none());
         let damage = super::layer::damage_for_passes(
             proposed,
             layered.first().map(|(_, batch, _)| *batch),
@@ -594,22 +729,30 @@ pub(crate) fn ui_overlay(
                 profile.record_damage(rect);
             }
         }
-        let encoded = if layered.is_empty() {
-            false
+        let (complete, encoded, nonempty) = if layered.is_empty() {
+            (true, false, false)
         } else if damage == UiDamage::Unchanged {
             // Color reuse must still advance scope transitions before the next invert.
             for (_, batch, _) in layered {
                 model_lifetime.enter(batch.isolated_depth_scope);
             }
             let encoded = held.unwrap_or(!layered.is_empty());
+            let nonempty = raster.retained_nonempty();
             if held.is_none() {
                 raster.hold_publication(
-                    content.clone().map(|content| (content, encoded)),
+                    content.clone().map(|content| (content, encoded, nonempty)),
                     publication.clone(),
                 );
             }
-            encoded
+            (true, encoded, nonempty)
         } else {
+            // Element filters may sample the scene.
+            if layered
+                .iter()
+                .any(|(_, batch, _)| batch.filter_group.is_some())
+            {
+                crate::scene_target::ensure_resolved(world, view_entity, context);
+            }
             let drawn = super::filter::draw_layer(
                 context,
                 &layer_draw,
@@ -626,15 +769,66 @@ pub(crate) fn ui_overlay(
                 content
                     .clone()
                     .filter(|_| drawn.complete)
-                    .map(|content| (content, drawn.encoded)),
+                    .map(|content| (content, drawn.encoded, drawn.nonempty)),
                 publication.clone(),
             );
-            drawn.encoded
+            (drawn.complete, drawn.encoded, drawn.nonempty)
         };
-        if encoded {
-            if segment.present {
-                layer.defer_present();
-            } else {
+        frame_complete &= complete;
+        frame_encoded |= nonempty;
+        // Resolve the invert first: one with no depth attachment draws into the
+        // composite's own pass, which already targets the new main texture.
+        let invert = match inverted {
+            Some(inverted) => {
+                let batch = inverted.1;
+                let scoped = batch.isolated_depth_scope.is_some();
+                model_lifetime.enter(batch.isolated_depth_scope);
+                let depth = super::segments::invert_needs_depth(batch);
+                let id = if scoped {
+                    gpu.model_view_pipelines
+                        .get(&(view_entity, batch.depth_test != 0, batch.depth_write != 0))
+                        .map(|pair| pair.1)
+                } else {
+                    Some(*invert)
+                };
+                match id
+                    .filter(|_| !depth || model_depth.is_some())
+                    .and_then(|id| pipeline_cache.get_render_pipeline(id))
+                {
+                    Some(pipeline) => Some((inverted, depth, pipeline)),
+                    None => {
+                        // Still compiling: skip the crosshair rather than blend it wrong.
+                        frame_complete = false;
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
+        if encoded && segment.present {
+            layer.defer_present();
+        }
+        let composited = encoded && !segment.present;
+        // Both read or write the resolved scene.
+        if composited || invert.is_some() {
+            crate::scene_target::ensure_resolved(world, view_entity, context);
+        }
+        let shared = super::segments::invert_shares_composite(
+            composited,
+            invert.as_ref().map(|(_, depth, _)| *depth),
+        );
+        if composited && !shared {
+            super::composite::composite(
+                context,
+                world,
+                target,
+                raster,
+                composite_pipeline,
+                &composite_layout,
+            );
+        }
+        if let Some((inverted, depth, pipeline)) = invert {
+            let mut pass = if shared {
                 super::composite::composite(
                     context,
                     world,
@@ -642,72 +836,70 @@ pub(crate) fn ui_overlay(
                     raster,
                     composite_pipeline,
                     &composite_layout,
-                );
-            }
-        }
-        if let Some(inverted) = inverted {
-            let batch = inverted.1;
-            let scoped = batch.isolated_depth_scope.is_some();
-            model_lifetime.enter(batch.isolated_depth_scope);
-            let needs_depth = batch.depth_test != 0 || batch.depth_write != 0;
-            if scoped && needs_depth && model_depth.is_none() {
-                continue;
-            }
-            let id = if scoped {
-                gpu.model_view_pipelines
-                    .get(&(view_entity, batch.depth_test != 0, batch.depth_write != 0))
-                    .map(|pair| pair.1)
+                )
             } else {
-                Some(*invert)
-            };
-            let Some(pipeline) = id.and_then(|id| pipeline_cache.get_render_pipeline(id)) else {
-                // Still compiling: skip the crosshair rather than blend it wrong.
-                continue;
-            };
-            // HUD layers and invert batches share the current resolved scene texture.
-            let attachments = [Some(
-                bevy::render::render_resource::RenderPassColorAttachment {
-                    view: target.main_texture_view(),
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: LoadOp::Load,
-                        store: StoreOp::Store,
+                // HUD layers and invert batches share the current resolved scene texture.
+                let attachments = [Some(
+                    bevy::render::render_resource::RenderPassColorAttachment {
+                        view: target.main_texture_view(),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: LoadOp::Load,
+                            store: StoreOp::Store,
+                        },
                     },
-                },
-            )];
-            let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
-                label: Some("retained depth-free HUD invert"),
-                color_attachments: &attachments,
-                depth_stencil_attachment: (scoped && needs_depth)
-                    .then(|| model_depth_attachment(model_depth.unwrap(), &model_lifetime)),
-                timestamp_writes: crate::gpu_timing::ui_pass_timestamps(
-                    world,
-                    render_scene::RuntimeStage::GpuUiInvert,
-                ),
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            if scoped && needs_depth {
+                )];
+                let pass = context.begin_tracked_render_pass(RenderPassDescriptor {
+                    label: Some("retained depth-free HUD invert"),
+                    color_attachments: &attachments,
+                    depth_stencil_attachment: depth
+                        .then(|| model_depth_attachment(model_depth.unwrap(), &model_lifetime)),
+                    timestamp_writes: crate::gpu_timing::ui_pass_timestamps(
+                        world,
+                        render_scene::RuntimeStage::GpuUiInvert,
+                    ),
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                if let Some(profile) = profile {
+                    profile.record_pass(render_scene::RuntimeStage::GpuUiInvert);
+                }
+                pass
+            };
+            if depth {
                 model_lifetime.encoded();
             }
             pass.set_render_pipeline(pipeline);
-            draw_batches(
+            frame_encoded |= draw_batches(
                 &mut pass,
                 gpu,
                 vertices,
                 indices,
                 viewport.as_ref(),
                 crate::render_bounds::extent(target.main_texture_view()),
+                output_extent,
                 std::slice::from_ref(inverted),
                 skip.as_ref(),
                 None,
-                world
-                    .get_resource::<super::profile::UiProfile>()
-                    .map(|profile| (profile, render_scene::RuntimeStage::GpuUiInvert)),
+                profile.map(|profile| (profile, render_scene::RuntimeStage::GpuUiInvert)),
             );
         }
     }
+    if let Some((_, invert)) = postponed {
+        if layer.present_deferred() {
+            layer.deferred_invert.set(Some(invert));
+        } else {
+            crate::scene_target::ensure_resolved(world, view_entity, context);
+            frame_encoded |= super::deferred_invert::own_pass(
+                context,
+                world,
+                target.main_texture_view(),
+                &invert,
+            );
+        }
+    }
+    layer.record_content_draw(frame_complete, frame_encoded);
     Ok(())
 }
 
@@ -733,80 +925,6 @@ pub(super) fn hud_invert_pipeline_key(hdr: bool) -> UiPipelineKey {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn retained_hand_split_keeps_mixed_bucket_layer_blend_and_shadow_fill_order() {
-        let plan = render_model::UiTexturePlan::new(&[
-            [1024, 1024],
-            [2048, 2048],
-            [256, 256],
-            [2048, 2048],
-        ])
-        .unwrap();
-        let batches = [1, 0, 3, 2, 1]
-            .into_iter()
-            .enumerate()
-            .map(|(index, page)| {
-                UiRenderBatch::new(
-                    page,
-                    render_model::UiScissor::new(index as u32, 0, 20, 20),
-                    index as u32 * 18,
-                    18,
-                    if index == 2 {
-                        UI_BLEND_INVERT
-                    } else {
-                        UI_BLEND_ALPHA
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        let trace = resolved_batches(Some(7), &batches, plan.locations(), plan.buckets())
-            .unwrap()
-            .flat_map(|(index, batch, location)| {
-                retained_batch_ranges(batch, Some(&(60..66)))
-                    .into_iter()
-                    .flatten()
-                    .map(move |range| {
-                        (
-                            index,
-                            location.bucket,
-                            location.layer,
-                            batch.blend_mode,
-                            batch.scissor.x,
-                            range,
-                        )
-                    })
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            trace,
-            vec![
-                (0, 1, 0, UI_BLEND_ALPHA, 0, 0..18),
-                (1, 0, 0, UI_BLEND_ALPHA, 1, 18..36),
-                (2, 1, 1, UI_BLEND_INVERT, 2, 36..54),
-                (3, 2, 0, UI_BLEND_ALPHA, 3, 54..60),
-                (3, 2, 0, UI_BLEND_ALPHA, 3, 66..72),
-                (4, 1, 0, UI_BLEND_ALPHA, 4, 72..90),
-            ]
-        );
-        let full = resolved_batches(Some(7), &batches, plan.locations(), plan.buckets())
-            .unwrap()
-            .flat_map(|(_, batch, _)| retained_batch_ranges(batch, None).into_iter().flatten())
-            .collect::<Vec<_>>();
-        assert_eq!(full, vec![0..18, 18..36, 36..54, 54..72, 72..90]);
-        assert!(resolved_batches(None, &batches, plan.locations(), plan.buckets()).is_none());
-        let mut locations = plan.locations().to_vec();
-        locations[1].layer = 2;
-        assert!(
-            resolved_batches(Some(7), &batches, &locations, plan.buckets()).is_none(),
-            "late invalid physical layer must emit no prefix"
-        );
-    }
-}
-
-#[cfg(test)]
 #[path = "frame_pass_tests.rs"]
 mod frame_pass_tests;
 
@@ -825,3 +943,19 @@ mod review_tests {
         assert_eq!(descriptor.multisample.count, 1);
     }
 }
+
+/// Requires bindings only for screen-space pages referenced by the accepted publication.
+pub(super) fn screen_pages_complete(gpu: &UiGpu) -> bool {
+    gpu.batches
+        .iter()
+        .filter(|batch| batch.world_projection == 0 && batch.index_count != 0)
+        .all(|batch| {
+            gpu.textures
+                .page_binding(batch.texture_page as usize)
+                .is_some()
+        })
+}
+
+#[cfg(test)]
+#[path = "overlay_tests.rs"]
+mod tests;

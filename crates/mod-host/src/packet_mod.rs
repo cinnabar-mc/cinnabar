@@ -8,6 +8,12 @@ pub mod capture;
 mod component;
 mod core;
 mod limits;
+pub(crate) mod native_capabilities;
+mod native_frame;
+mod native_observation;
+pub use native_observation::NativeFrame;
+mod native_render;
+pub mod panel;
 mod wasi;
 
 pub use adapt::packet_mod_component;
@@ -52,7 +58,43 @@ trait Guest: Send {
     ) -> Result<Result<Option<Vec<u8>>, String>>;
     fn tick(&mut self) -> Result<Result<Outbound, String>>;
     fn stop(&mut self) -> Result<()>;
+    /// Whether startup negotiated the optional input-owned native frame capability.
+    fn has_native_frame(&self) -> bool {
+        false
+    }
+    /// Runs the optional core native callback with bounded UTF-8 JSON.
+    fn frame(&mut self, _json: &[u8]) -> Result<Result<Option<Vec<u8>>, String>> {
+        Ok(Ok(None))
+    }
+    /// Whether the optional general camera callback was negotiated.
+    fn has_native_camera(&self) -> bool {
+        false
+    }
+    /// Whether frame observations may include remote player positions.
+    fn native_camera_players(&self) -> bool {
+        self.has_native_frame()
+    }
+    /// Exchanges bounded generic camera effects, independently of legacy rotation support.
+    fn camera_frame(&mut self, _json: &[u8]) -> Result<Result<Option<Vec<u8>>, String>> {
+        Ok(Ok(None))
+    }
+    /// Whether startup admitted the independent drawing callback.
+    /// Consent bits for optional actor and block output in the drawing callback.
+    fn native_render_capabilities(&self) -> u32 {
+        0
+    }
 
+    fn has_native_render(&self) -> bool {
+        false
+    }
+    /// Exchanges a bounded desired world scene.
+    fn render_frame(&mut self, _json: &[u8]) -> Result<Result<Option<Vec<u8>>, String>> {
+        Ok(Ok(None))
+    }
+    /// Shares grant-gated surface state without calling guest code on the frame thread.
+    fn panel(&self) -> Option<panel::PanelHandle> {
+        None
+    }
     /// The largest linear memory the guest has requested.
     fn peak_memory(&self) -> usize;
 }
@@ -71,9 +113,24 @@ pub struct CompiledPacketMod {
     engine: Engine,
     ticker: Arc<execution::EpochTicker>,
     program: Program,
+    current_frame_wire: bool,
+    id: Option<Arc<str>>,
 }
 
 impl CompiledPacketMod {
+    /// The stable identifier servers address this mod by, as [`crate::ModHost::id`] gives for a
+    /// frame component.
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+
+    /// Replaces the declared identity with that of the signed release it was admitted from.
+    #[must_use]
+    pub fn with_signed_id(mut self, id: Option<Arc<str>>) -> Self {
+        self.id = id.or(self.id);
+        self
+    }
+
     /// Reads a bounded local file without following a linked final entry, then compiles it,
     /// reusing an admitted program retained in this process when available.
     pub fn load(path: &Path, grants: &ModGrants) -> Result<Self> {
@@ -105,6 +162,10 @@ impl CompiledPacketMod {
                     engine,
                     ticker: Arc::new(ticker),
                     program,
+                    current_frame_wire: native_observation::current_wire(bytes)?,
+                    id: crate::declarations::bounded_declarations(bytes)
+                        .ok()
+                        .and_then(|declarations| declarations.id),
                 },
                 image_bytes,
             ))
@@ -121,6 +182,7 @@ impl CompiledPacketMod {
         .context("initialize packet mod")?;
         Ok(PacketMod {
             guest,
+            current_frame_wire: self.current_frame_wire,
             status: Status::Active,
             call_deadline: PACKET_MOD_CALL_DEADLINE,
             _ticker: Arc::clone(&self.ticker),
@@ -138,12 +200,18 @@ enum Status {
 /// One session's packet-mod instance. Every call is synchronous and bounded by a deadline.
 pub struct PacketMod {
     guest: Box<dyn Guest>,
+    current_frame_wire: bool,
     status: Status,
     call_deadline: Duration,
     _ticker: Arc<execution::EpochTicker>,
 }
 
 impl PacketMod {
+    /// Returns the generic panel/input mailbox for this live instance.
+    pub fn panel(&self) -> Option<panel::PanelHandle> {
+        self.is_active().then(|| self.guest.panel()).flatten()
+    }
+
     /// Begins the session and returns the packs the mod adds; none once inactive.
     pub fn start(
         &mut self,
@@ -190,6 +258,9 @@ impl PacketMod {
     pub fn stop(&mut self) {
         let deadline = self.call_deadline;
         let _ = self.call("stop", deadline, |guest| guest.stop().map(Ok));
+        if let Some(panel) = self.guest.panel() {
+            panel.deactivate();
+        }
         if self.status == Status::Active {
             self.status = Status::Stopped;
         }
@@ -223,6 +294,9 @@ impl PacketMod {
             })
         });
         result.map(Some).map_err(|error| {
+            if let Some(panel) = self.guest.panel() {
+                panel.deactivate();
+            }
             self.status = Status::Quarantined;
             tracing::warn!(
                 call = name,

@@ -1,13 +1,5 @@
 use {super::*, render_api::MAX_VIEW_RADIUS_CHUNKS};
 
-/// Tracks new data in one publisher cohort without treating re-sends as progress.
-pub(super) struct ArrivalCohort {
-    epoch: u64,
-    view: ViewCohort,
-    seen: HashSet<(ChunkKey, Option<i32>)>,
-    deadline: Instant,
-}
-
 impl WorldStream {
     pub(super) fn provisionally_rebase_for_local_teleport(&mut self, position: [f32; 3]) {
         let center = position.map(floor_to_i32);
@@ -22,27 +14,26 @@ impl WorldStream {
 
         // Vanilla keeps chunk data across a teleport and drops only what the moved view no
         // longer covers, so overlap stays presented.
-        self.arrival_cohort = None;
         self.publisher.center = Some(center);
         // The same resumable scan retires the old view before the next ordered commit.
-        self.retention_due = true;
-        self.retention_cursor = None;
+        self.retention.retention_due = true;
+        self.retention.retention_cursor = None;
         self.publisher.begin_local_rebase();
     }
 
     pub(super) fn sync_resident(&mut self, key: SubChunkKey) {
         if self.authority.terrain().sub_chunk(key).is_some() {
-            self.resident.insert(key);
-            self.known_air.remove(&key);
+            self.residency.resident.insert(key);
+            self.residency.known_air.remove(&key);
         } else {
             self.record_known_air(key);
         }
     }
     pub(super) fn record_known_air(&mut self, key: SubChunkKey) -> bool {
-        let became_resident = self.resident.insert(key);
-        let became_known_air = self.known_air.insert(key);
+        let became_resident = self.residency.resident.insert(key);
+        let became_known_air = self.residency.known_air.insert(key);
         if became_known_air {
-            self.mesh_dependency_masks.remove(&key);
+            self.mesh.sections.forget_dependencies(key);
         }
         self.set_connectivity(key, Some(FaceConnectivity::all()));
         became_resident || became_known_air
@@ -67,21 +58,30 @@ impl WorldStream {
         for &column in &columns {
             self.light_diagnostics.remove_column(column);
             self.evict_block_crack_column(column);
-            self.loaded_columns.remove(&column);
+            self.residency.loaded_columns.remove(&column);
             self.requests.collision_failures.remove(&column);
+            self.retention.unmarked_neighbours.remove(&column);
         }
-        self.block_entity_visuals.remove_chunks(&columns);
         self.requests.purge_columns(&columns);
         // A sorted, deduplicated Vec visits keys in the same ascending order a BTreeSet
         // would, without a node allocation per key on a full-view teleport.
         let mut changed = self.resident_keys_in_columns(&columns);
-        let removing_all = changed.len() == self.resident.len();
+        // Capture acknowledged absence before detaching sources and pruning applied state.
+        let mut skip_removals = changed
+            .iter()
+            .copied()
+            .filter(|&key| self.has_settled_air_publication(key))
+            .collect::<HashSet<_>>();
+        let removing_all = changed.len() == self.residency.resident.len();
         for &column in &columns {
             if let Some(range) = self.authority.dimension_range(column.dimension) {
                 for offset in 0..range.sub_chunk_count {
                     let key =
                         SubChunkKey::from_chunk(column, range.base_sub_chunk_y + offset as i32);
                     if self.authority.terrain().biome_storage(key).is_some() {
+                        if !self.has_mesh_retirement_work(key) {
+                            skip_removals.insert(key);
+                        }
                         changed.push(key);
                     }
                 }
@@ -95,15 +95,13 @@ impl WorldStream {
         changed.extend(removed);
         changed.sort_unstable();
         changed.dedup();
-        let old_connectivity_len = self.connectivity.len();
+        let old_connectivity_len = self.residency.connectivity.len();
         let retired_indexes = removing_all.then(|| {
             (
-                self.resident.retire(),
-                self.known_air.retire(),
-                std::mem::take(&mut self.applied_mesh_generations),
-                std::mem::take(&mut self.withdrawn_meshes),
-                std::mem::take(&mut self.mesh_dependency_masks),
-                std::mem::take(&mut self.connectivity),
+                self.residency.resident.retire(),
+                self.residency.known_air.retire(),
+                std::mem::take(&mut self.mesh.sections),
+                std::mem::take(&mut self.residency.connectivity),
             )
         });
         // Taking every index above already retired each record; the sweep would visit
@@ -113,27 +111,29 @@ impl WorldStream {
             // earlier retire their own records when their removal publishes.
             let retiring = columns
                 .iter()
-                .flat_map(|&column| self.known_air.column(column).copied())
+                .flat_map(|&column| self.residency.known_air.column(column).copied())
                 .chain(changed.iter().copied())
                 .collect::<Vec<_>>();
             for key in &retiring {
-                self.resident.remove(key);
-                self.known_air.remove(key);
-                self.applied_mesh_generations.remove(key);
-                self.withdrawn_meshes.remove(key);
-                self.mesh_dependency_masks.remove(key);
+                self.residency.resident.remove(key);
+                self.residency.known_air.remove(key);
+                self.mesh.sections.retire(*key);
                 if columns.len() == 1 {
-                    self.connectivity.remove(key);
+                    self.residency.connectivity.remove(key);
                 }
             }
             // Bulk retirement sweeps once; a resumable column avoids a whole-grid sweep.
             if columns.len() != 1 {
-                self.connectivity
+                self.residency
+                    .connectivity
                     .retain(|key| !columns.contains(&key.chunk()));
             }
         }
-        if self.connectivity.len() != old_connectivity_len {
+        if self.residency.connectivity.len() != old_connectivity_len {
             self.bump_connectivity_generation();
+        }
+        if removing_all {
+            self.reserve_connectivity_for_view();
         }
         let (light_dirty, mesh_dirty) = if removing_all {
             self.lighting.retire_all();
@@ -147,18 +147,20 @@ impl WorldStream {
                 self.lighting.remove_key(key);
             }
             // Removals publish whatever detail the column had, so no mesh outlives it.
-            self.mark_dirty_exact_ungated(key, now, false);
+            if !skip_removals.contains(&key) {
+                self.mark_dirty_exact_ungated(key, now, false);
+            }
         }
         for key in light_dirty {
             self.mark_light_dirty_exact_with_priority(key, false);
         }
         for key in mesh_dirty {
-            self.mark_dirty_exact(key, now);
+            self.invalidate_mesh_with_priority(key, now, false);
         }
         if !retired.is_empty() || retired_indexes.is_some() {
             #[cfg(feature = "tracy")]
             let _zone = tracing::info_span!("stream.retire_drop_dispatch").entered();
-            workers::retire(move || {
+            workers::detach(move || {
                 #[cfg(feature = "tracy")]
                 let _zone = tracing::info_span!("stream.retired_drop").entered();
                 drop((retired, retired_indexes));
@@ -167,9 +169,38 @@ impl WorldStream {
         self.spawn_far_summaries(far_retiring);
     }
 
+    /// Proves current air was acknowledged with no newer or unfinished mesh work.
+    pub(super) fn has_settled_air_publication(&self, key: SubChunkKey) -> bool {
+        self.is_mesh_clean(key)
+            && self.mesh.sections.applied_generation(key).is_some()
+            && !self.mesh.mesh_jobs.pending.contains_key(&key)
+            && !self.mesh.mesh_jobs.in_flight.contains_key(&key)
+            && self.terrain_removal_kind(key) == render_api::TerrainRemovalKind::Empty
+    }
+
+    /// Whether current air has published its removal, or its dirty revision still will. A
+    /// neighbour's retirement cannot change that removal, so marking it again only repeats it.
+    fn owns_air_publication(&self, key: SubChunkKey) -> bool {
+        (self.mesh.revisions.dirty(key).is_some()
+            || self.mesh.sections.applied_generation(key).is_some())
+            && self.terrain_removal_kind(key) == render_api::TerrainRemovalKind::Empty
+    }
+
+    /// Checks section and publication ownership before eviction prunes it. Dirty revisions
+    /// cover pending jobs and staged, queued or extracted output until acknowledgement;
+    /// an in-flight predecessor can survive a newer acknowledgement.
+    fn has_mesh_retirement_work(&self, key: SubChunkKey) -> bool {
+        self.residency.resident.contains(&key)
+            || self.authority.terrain().contains_sub_chunk(key)
+            || self.mesh.revisions.dirty(key).is_some()
+            || self.mesh.sections.applied_generation(key).is_some()
+            || self.mesh.mesh_jobs.in_flight.contains_key(&key)
+    }
+
     /// Resident keys outside the removed columns that sample a removed key: face neighbours
     /// for light, and the full 3×3×3 neighbourhood for meshing. Every removed key belongs to
-    /// a retired column, so only the eight surrounding columns can hold survivors.
+    /// a retired column, so only the eight surrounding columns can hold survivors. Air stays
+    /// empty whatever surrounds it, and `unmarked_neighbours` wait for their pass.
     fn surviving_neighbours_of(
         &self,
         removed: &[SubChunkKey],
@@ -189,8 +220,12 @@ impl WorldStream {
                     if dx == 0 && dz == 0 {
                         continue;
                     }
+                    let neighbour = ChunkKey::new(column.dimension, x, z);
+                    if self.retention.unmarked_neighbours.contains(&neighbour) {
+                        continue;
+                    }
                     let face = dx == 0 || dz == 0;
-                    for &key in self.resident.column(ChunkKey::new(column.dimension, x, z)) {
+                    for &key in self.residency.resident.column(neighbour) {
                         if face
                             && removed_heights.contains(&key.y)
                             && self.removal_can_change_light(
@@ -202,7 +237,9 @@ impl WorldStream {
                         }
                         let below = key.y.saturating_sub(1);
                         let above = key.y.saturating_add(1);
-                        if removed_heights.range(below..=above).next().is_some() {
+                        if removed_heights.range(below..=above).next().is_some()
+                            && !self.owns_air_publication(key)
+                        {
                             mesh.insert(key);
                         }
                     }
@@ -212,34 +249,56 @@ impl WorldStream {
         (light, mesh)
     }
 
+    /// Relights and remeshes one column that retention left unmarked but ended up keeping.
+    fn mark_kept_neighbour(&mut self, column: ChunkKey, now: Instant) {
+        let keys = self
+            .residency
+            .resident
+            .column(column)
+            .copied()
+            .collect::<Vec<_>>();
+        for key in keys {
+            self.mark_light_dirty_exact_with_priority(key, false);
+            if !self.owns_air_publication(key) {
+                self.invalidate_mesh_with_priority(key, now, false);
+            }
+        }
+    }
+
+    /// Marks a column incomplete, so its sections stop being required of near terrain.
+    pub(super) fn unload_column(&mut self, column: ChunkKey) {
+        self.residency.loaded_columns.remove(&column);
+        self.near_drawn.requirement_changes.note(column);
+    }
+
     /// Collects only the sections belonging to the columns being retired, each once.
     fn resident_keys_in_columns(&self, columns: &BTreeSet<ChunkKey>) -> Vec<SubChunkKey> {
         columns
             .iter()
-            .flat_map(|column| self.resident.column(*column).copied())
+            .flat_map(|column| self.residency.resident.column(*column).copied())
             .collect()
     }
     pub(super) fn evict_all_resident(&mut self) {
         self.light_diagnostics.columns.clear();
-        self.unsent_column_deadlines.clear();
-        self.arrival_cohort = None;
+        self.retention.unsent_column_deadlines.clear();
         let mut columns = self.tracked_columns();
         columns.extend(self.requests.collision_failures.iter().copied());
         self.evict_columns(columns);
     }
     pub(super) fn tracked_columns(&self) -> BTreeSet<ChunkKey> {
-        let mut columns = self.loaded_columns.clone();
+        let mut columns = self.residency.loaded_columns.clone();
         columns.extend(self.requests.requested.keys().copied());
-        columns.extend(self.resident.columns());
-        columns.extend(self.known_air.columns());
+        columns.extend(self.residency.resident.columns());
+        columns.extend(self.residency.known_air.columns());
         columns
     }
     /// Records the view radius the player asked the server for, in chunks. The render distance
     /// follows it whatever radius the server grants, and retention keeps at least that radius.
     pub fn set_requested_radius(&mut self, chunks: i32) {
         let chunks = chunks.clamp(0, MAX_VIEW_RADIUS_CHUNKS);
-        if self.requested_radius != Some(chunks) {
-            self.requested_radius = Some(chunks);
+        if self.retention.requested_radius != Some(chunks) {
+            self.retention.requested_radius = Some(chunks);
+            self.reserve_connectivity_for_view();
             self.request_chunk_retention();
         }
     }
@@ -247,24 +306,38 @@ impl WorldStream {
     /// The view radius the player last asked for, in chunks.
     #[must_use]
     pub const fn requested_radius(&self) -> Option<i32> {
-        self.requested_radius
+        self.retention.requested_radius
     }
 
     /// The radius retention keeps once the server confirms one: the wider of the server's and the
     /// player's. A server granting less never shrinks the player's view of what it does send, and
     /// one granting more keeps every column it still considers sent, so none goes missing.
     pub(super) fn retained_radius(&self) -> Option<i32> {
-        self.chunk_radius.map(|server| {
-            self.requested_radius
+        self.retention.chunk_radius.map(|server| {
+            self.retention
+                .requested_radius
                 .map_or(server, |player| server.max(player))
         })
     }
 
-    /// Retires columns outside the player grid, skipping each retained row interior.
+    /// Reports whether the confirmed retention grid keeps `column`: the local
+    /// player's view plus the server's published scope. The server does not
+    /// resend a column it still publishes, so dropping one here leaves a
+    /// permanent hole until the server's own view leaves and returns.
+    fn retention_keeps_column(&self, column: ChunkKey, center: ChunkKey, radius: i32) -> bool {
+        column.dimension == center.dimension
+            && (chunk_in_view(radius, [column.x, column.z], [center.x, center.z])
+                || (self.publisher.center.is_some()
+                    && self.publisher.radius_chunks.is_some()
+                    && self.column_is_active(column)))
+    }
+
+    /// Retires columns outside the player grid and the server's published scope,
+    /// skipping each retained row interior, then marks each kept column still left unmarked.
     /// Polls resume between columns; no later ordered commit passes unfinished retention.
     pub(super) fn reevaluate_chunk_retention(&mut self) -> bool {
         let grid_radius = self.retained_radius();
-        if grid_radius.is_none() && !self.retention_due {
+        if grid_radius.is_none() && !self.retention.retention_due {
             return false;
         }
         let radius = grid_radius.unwrap_or_else(|| self.active_radius_chunks());
@@ -281,18 +354,18 @@ impl WorldStream {
                 center[2].div_euclid(16),
             )
         };
-        let changed =
-            self.last_retention_center != Some(center) || self.last_retention_radius != grid_radius;
-        if !changed && !self.retention_due {
+        let changed = self.retention.last_retention_center != Some(center)
+            || self.retention.last_retention_radius != grid_radius;
+        if !changed && !self.retention.retention_due {
             return false;
         }
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("stream.retention").entered();
         if changed {
-            self.last_retention_center = Some(center);
-            self.last_retention_radius = grid_radius;
-            self.retention_cursor = None;
-            self.retention_due = true;
+            self.retention.last_retention_center = Some(center);
+            self.retention.last_retention_radius = grid_radius;
+            self.retention.retention_cursor = None;
+            self.retention.retention_due = true;
         }
         let mut items = 0;
         while !self.maintenance_should_yield(items) {
@@ -301,57 +374,96 @@ impl WorldStream {
             let _item =
                 tracing::info_span!("stream.service_item_max", kind = "retention").entered();
             let Some(column) = self.next_retention_column() else {
-                self.retention_due = false;
-                self.retention_cursor = None;
+                if let Some(kept) = self.retention.unmarked_neighbours.pop_first() {
+                    self.mark_kept_neighbour(kept, started);
+                    self.finish_maintenance_item(started);
+                    items += 1;
+                    continue;
+                }
+                self.retention.retention_due = false;
+                self.retention.retention_cursor = None;
                 break;
             };
-            let retained = |column: ChunkKey| {
+            let player_retains = |column: ChunkKey| {
                 column.dimension == center.dimension
-                    && if grid_radius.is_some() {
-                        chunk_in_view(radius, [column.x, column.z], [center.x, center.z])
-                    } else {
-                        self.column_is_data_interesting(column)
-                    }
+                    && chunk_in_view(radius, [column.x, column.z], [center.x, center.z])
+            };
+            let retained = |column: ChunkKey| {
+                if grid_radius.is_some() {
+                    self.retention_keeps_column(column, center, radius)
+                } else {
+                    self.column_is_data_interesting(column)
+                }
             };
             if retained(column) {
-                let (_, last) = column_scan::row_span(
-                    center,
-                    radius + world::CHUNK_VIEW_SLACK,
-                    column.x,
-                    retained,
-                )
-                .expect("a retained column has a retained row");
-                self.retention_cursor = Some(ChunkKey::new(column.dimension, column.x, last));
+                let last = if grid_radius.is_none() {
+                    column_scan::row_span(
+                        center,
+                        radius + world::CHUNK_VIEW_SLACK,
+                        column.x,
+                        retained,
+                    )
+                    .expect("a retained column has a retained row")
+                    .1
+                } else if player_retains(column) {
+                    column_scan::row_span(
+                        center,
+                        radius + world::CHUNK_VIEW_SLACK,
+                        column.x,
+                        player_retains,
+                    )
+                    .expect("a retained column has a retained row")
+                    .1
+                } else {
+                    // Retained only by the publisher scope. The two grids can be
+                    // disjoint, so visit each such column instead of skipping a row.
+                    column.z
+                };
+                self.retention.retention_cursor =
+                    Some(ChunkKey::new(column.dimension, column.x, last));
             } else {
-                self.retention_cursor = Some(column);
+                let unvisited = [(0, 1), (1, -1), (1, 0), (1, 1)]
+                    .into_iter()
+                    .filter_map(|(dx, dz)| {
+                        Some(ChunkKey::new(
+                            column.dimension,
+                            column.x.checked_add(dx)?,
+                            column.z.checked_add(dz)?,
+                        ))
+                    })
+                    .filter(|&neighbour| {
+                        !retained(neighbour)
+                            && self.residency.resident.column(neighbour).next().is_some()
+                    })
+                    .collect::<Vec<_>>();
+                self.retention.retention_cursor = Some(column);
                 self.light_diagnostics.columns.remove(&column);
                 self.publisher.required_columns.remove(&column);
-                self.unsent_column_deadlines.remove(&column);
+                self.retention.unsent_column_deadlines.remove(&column);
                 self.requests.collision_failures.remove(&column);
                 self.requests.unencodable.remove(&column);
-                if self.loaded_columns.contains(&column)
+                if self.residency.loaded_columns.contains(&column)
                     || self.requests.requested.contains_key(&column)
-                    || self.resident.column(column).next().is_some()
-                    || self.known_air.column(column).next().is_some()
+                    || self.residency.resident.column(column).next().is_some()
+                    || self.residency.known_air.column(column).next().is_some()
                 {
+                    self.retention.unmarked_neighbours.extend(unvisited);
                     #[cfg(feature = "tracy")]
                     let _zone = tracing::info_span!("stream.retention_item", ?column).entered();
                     self.evict_column(column);
                 }
             }
-            self.record_service_item(started);
-            self.maintenance_guarantee = false;
+            self.finish_maintenance_item(started);
             items += 1;
-            self.maintenance_items += 1;
         }
         changed
     }
 
     /// Merges live column indexes without allocating a union or visiting resident sections.
     fn next_retention_column(&self) -> Option<ChunkKey> {
-        let bounds = column_scan::after(self.retention_cursor);
+        let bounds = column_scan::after(self.retention.retention_cursor);
         [
-            self.loaded_columns.range(bounds).next().copied(),
+            self.residency.loaded_columns.range(bounds).next().copied(),
             self.publisher
                 .required_columns
                 .range(bounds)
@@ -367,7 +479,8 @@ impl WorldStream {
                 .range(bounds)
                 .next()
                 .copied(),
-            self.unsent_column_deadlines
+            self.retention
+                .unsent_column_deadlines
                 .range(bounds)
                 .next()
                 .map(|(key, _)| *key),
@@ -376,8 +489,12 @@ impl WorldStream {
                 .range(bounds)
                 .next()
                 .map(|(key, _)| *key),
-            self.resident.next_column(self.retention_cursor),
-            self.known_air.next_column(self.retention_cursor),
+            self.residency
+                .resident
+                .next_column(self.retention.retention_cursor),
+            self.residency
+                .known_air
+                .next_column(self.retention.retention_cursor),
         ]
         .into_iter()
         .flatten()
@@ -400,7 +517,7 @@ impl WorldStream {
         {
             return false;
         }
-        self.local_player_chunk = Some(ChunkKey::new(
+        self.retention.local_player_chunk = Some(ChunkKey::new(
             dimension,
             floor_to_i32(position[0]).div_euclid(16),
             floor_to_i32(position[2]).div_euclid(16),
@@ -410,7 +527,7 @@ impl WorldStream {
 
     /// Retains terrain around the committed server position while no local physics owns the player.
     pub fn retain_for_server_position(&mut self) -> bool {
-        self.local_player_chunk = None;
+        self.retention.local_player_chunk = None;
         self.request_chunk_retention()
     }
 
@@ -418,40 +535,38 @@ impl WorldStream {
     /// due so the terrain eviction runs before the next commit or poll, usually on the service.
     /// Returns whether the retained grid changed.
     fn request_chunk_retention(&mut self) -> bool {
-        if !self.between_frames_service {
+        if !self.budget.between_frames_service {
             return self.reevaluate_chunk_retention();
         }
         let Some(radius) = self.retained_radius() else {
             return false;
         };
         let center = self.player_chunk();
-        if self.last_retention_center == Some(center) && self.last_retention_radius == Some(radius)
+        if self.retention.last_retention_center == Some(center)
+            && self.retention.last_retention_radius == Some(radius)
         {
             return false;
         }
-        self.retention_due = true;
+        self.retention.retention_due = true;
         self.retire_dropped_requests(center, radius);
         true
     }
 
     /// The frame flushes requests before a deferred eviction runs, so requests the new grid
-    /// drops retire now. A column holding only requests evicts whole, as no terrain work is
-    /// deferred for it; one holding terrain loses only its requests until the eviction.
+    /// and published scope drop retire now. A column holding only requests evicts whole, as
+    /// no terrain work is deferred for it; one holding terrain loses only its requests until
+    /// the eviction.
     fn retire_dropped_requests(&mut self, center: ChunkKey, radius: i32) {
-        let dimension = self.authority.current_dimension();
         let (request_only, with_terrain): (BTreeSet<_>, BTreeSet<_>) = self
             .requests
             .requested
             .keys()
             .copied()
-            .filter(|key| {
-                key.dimension != dimension
-                    || !chunk_in_view(radius, [key.x, key.z], [center.x, center.z])
-            })
+            .filter(|key| !self.retention_keeps_column(*key, center, radius))
             .partition(|column| {
-                !self.loaded_columns.contains(column)
-                    && self.resident.column(*column).next().is_none()
-                    && self.known_air.column(*column).next().is_none()
+                !self.residency.loaded_columns.contains(column)
+                    && self.residency.resident.column(*column).next().is_none()
+                    && self.residency.known_air.column(*column).next().is_none()
             });
         self.evict_columns(request_only);
         self.requests.purge_columns(&with_terrain);
@@ -459,14 +574,14 @@ impl WorldStream {
 
     /// Runs a retention re-evaluation deferred by [`Self::request_chunk_retention`].
     pub(super) fn apply_due_chunk_retention(&mut self) {
-        if self.retention_due {
+        if self.retention.retention_due {
             self.reevaluate_chunk_retention();
         }
     }
 
     /// Local physics advances the player grid between server corrections.
     pub(super) fn player_chunk(&self) -> ChunkKey {
-        if let Some(chunk) = self.local_player_chunk {
+        if let Some(chunk) = self.retention.local_player_chunk {
             return chunk;
         }
         let position = self.authority.resolved_server_position().position;
@@ -477,7 +592,7 @@ impl WorldStream {
         )
     }
     pub(super) fn active_radius_chunks(&self) -> i32 {
-        match (self.publisher.radius_chunks, self.chunk_radius) {
+        match (self.publisher.radius_chunks, self.retention.chunk_radius) {
             (Some(publisher), Some(chunk)) => publisher.min(chunk),
             (Some(radius), None) | (None, Some(radius)) => radius,
             (None, None) => render_api::UNGRANTED_VIEW_RADIUS_CHUNKS,
@@ -516,59 +631,40 @@ impl WorldStream {
     }
     /// Drops deadlines outside the current retained view and publisher scope.
     pub(super) fn prune_column_deadlines(&mut self) {
-        self.unsent_column_deadlines = std::mem::take(&mut self.unsent_column_deadlines)
-            .into_iter()
-            .filter(|(key, _)| self.column_is_data_interesting(*key))
-            .collect();
+        self.retention.unsent_column_deadlines =
+            std::mem::take(&mut self.retention.unsent_column_deadlines)
+                .into_iter()
+                .filter(|(key, _)| self.column_is_data_interesting(*key))
+                .collect();
     }
 
-    /// Starts a missing column's deadline only when adjacent data first arrives.
+    /// Starts or renews the wait for columns the server has not sent around `column`.
+    /// Call before `column` is loaded or requested: only its first arrival renews, so re-sends
+    /// and distant columns never prolong a wait.
     pub(super) fn record_column_arrival(&mut self, column: ChunkKey, now: Instant) {
-        self.record_cohort_progress(column, None, now);
-        for dx in -1..=1 {
-            for dz in -1..=1 {
+        let first = !self.residency.loaded_columns.contains(&column)
+            && !self.requests.requested.contains_key(&column);
+        // A mesh waits on adjacent columns, so its other neighbours are up to two from the gap.
+        let reach = if first { 2 } else { 1 };
+        let deadline = now + UNSENT_COLUMN_GRACE;
+        for dx in -reach..=reach {
+            for dz in -reach..=reach {
                 let Some((x, z)) = column.x.checked_add(dx).zip(column.z.checked_add(dz)) else {
                     continue;
                 };
-                let neighbour = ChunkKey::new(column.dimension, x, z);
-                if self.column_is_data_interesting(neighbour) {
-                    self.unsent_column_deadlines
-                        .entry(neighbour)
-                        .or_insert(now + UNSENT_COLUMN_GRACE);
+                let nearby = ChunkKey::new(column.dimension, x, z);
+                if !self.column_is_data_interesting(nearby) {
+                    continue;
+                }
+                let wait = self
+                    .retention
+                    .unsent_column_deadlines
+                    .entry(nearby)
+                    .or_insert(deadline);
+                if first {
+                    *wait = deadline;
                 }
             }
-        }
-    }
-
-    /// Counts each delivered slot once in the current cohort's quiet period.
-    pub(super) fn record_sub_chunk_arrival(&mut self, key: SubChunkKey, now: Instant) {
-        self.record_column_arrival(key.chunk(), now);
-        self.record_cohort_progress(key.chunk(), Some(key.y), now);
-    }
-
-    /// Renews only for new data in the current publisher epoch and bounds.
-    fn record_cohort_progress(&mut self, column: ChunkKey, y: Option<i32>, now: Instant) {
-        let Some(view) = self.publisher.cohort else {
-            return;
-        };
-        if !view.contains_column(column.dimension, [column.x, column.z]) {
-            return;
-        }
-        if self
-            .arrival_cohort
-            .as_ref()
-            .is_none_or(|cohort| cohort.epoch != self.publisher.epoch || cohort.view != view)
-        {
-            self.arrival_cohort = Some(ArrivalCohort {
-                epoch: self.publisher.epoch,
-                view,
-                seen: HashSet::new(),
-                deadline: now + UNSENT_COLUMN_GRACE,
-            });
-        }
-        let cohort = self.arrival_cohort.as_mut().expect("cohort initialized");
-        if cohort.seen.insert((column, y)) {
-            cohort.deadline = now + UNSENT_COLUMN_GRACE;
         }
     }
 
@@ -604,22 +700,15 @@ impl WorldStream {
 
     /// The column facts [`Self::sub_chunk_is_due`] reads once a key's own state is undecided.
     pub(super) fn column_due(&self, column: ChunkKey, now: Instant) -> ColumnDue {
-        let loaded = self.loaded_columns.contains(&column);
+        let loaded = self.residency.loaded_columns.contains(&column);
         let requested = self.requests.requested.contains_key(&column);
         let unsent_owes = !loaded
             && !requested
-            && (self
+            && self
+                .retention
                 .unsent_column_deadlines
                 .get(&column)
                 .is_some_and(|deadline| now < *deadline)
-                || self.arrival_cohort.as_ref().is_some_and(|cohort| {
-                    cohort.epoch == self.publisher.epoch
-                        && Some(cohort.view) == self.publisher.cohort
-                        && cohort
-                            .view
-                            .contains_column(column.dimension, [column.x, column.z])
-                        && now < cohort.deadline
-                }))
             && self.column_is_data_interesting(column)
             && self.publisher.cohort.is_none_or(|cohort| {
                 let dx = i64::from(column.x) - i64::from(cohort.center[0]);
@@ -640,7 +729,7 @@ impl WorldStream {
 pub(super) struct ColumnDue {
     loaded: bool,
     requested: bool,
-    /// Unloaded and unrequested, yet inside an unsent-column or cohort grace window.
+    /// Unloaded and unrequested, yet inside its unsent-column grace window.
     unsent_owes: bool,
 }
 

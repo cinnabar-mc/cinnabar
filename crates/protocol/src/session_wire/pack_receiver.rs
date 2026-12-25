@@ -11,11 +11,52 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::{CoreMessage, SessionHandoff, decode_core_message, invalid};
 
+/// One complete archive and the SHA-256 this client checked over exactly these bytes, if any.
+/// Only [`HandoffPackReceiver`] records a digest, and the bytes cannot change while it is held.
+#[derive(Clone)]
+pub struct HandoffArchive {
+    bytes: Vec<u8>,
+    verified_sha256: Option<[u8; 32]>,
+}
+
+impl HandoffArchive {
+    /// The digest checked when these bytes were received; `None` when nothing was declared.
+    #[must_use]
+    pub fn verified_sha256(&self) -> Option<[u8; 32]> {
+        self.verified_sha256
+    }
+
+    /// Releases the bytes without their digest.
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
+impl From<Vec<u8>> for HandoffArchive {
+    /// Wraps bytes whose digest was never checked.
+    fn from(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            verified_sha256: None,
+        }
+    }
+}
+
+impl std::ops::Deref for HandoffArchive {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
 /// One admitted archive, with its digest updated as bytes arrive.
 struct Archive {
     size: u64,
     bytes: Vec<u8>,
     digest: Option<(Sha256, [u8; 32])>,
+    verified_sha256: Option<[u8; 32]>,
 }
 
 /// Loads cached archives and reassembles streamed ones in handoff order.
@@ -50,6 +91,7 @@ impl HandoffPackReceiver {
                     size: pack.size,
                     bytes,
                     digest,
+                    verified_sha256: pack.cache.as_ref().map(|reference| reference.sha256),
                 })
             })
             .collect::<Result<Vec<_>, BridgeError>>()?;
@@ -134,14 +176,17 @@ impl HandoffPackReceiver {
     }
 
     /// Returns verified archives in handoff order; partial or corrupt archives cannot escape.
-    pub fn into_archives(self) -> Result<Vec<Vec<u8>>, BridgeError> {
+    pub fn into_archives(self) -> Result<Vec<HandoffArchive>, BridgeError> {
         if !self.is_complete() {
             return Err(invalid("pack data incomplete"));
         }
         Ok(self
             .archives
             .into_iter()
-            .map(|archive| archive.bytes)
+            .map(|archive| HandoffArchive {
+                bytes: archive.bytes,
+                verified_sha256: archive.verified_sha256,
+            })
             .collect())
     }
 
@@ -151,11 +196,14 @@ impl HandoffPackReceiver {
             if archive.bytes.len() as u64 != archive.size {
                 break;
             }
+            // Chunks grew the buffer as they arrived; the session keeps only the archive.
+            archive.bytes.shrink_to_fit();
             if let Some((hash, expected)) = &mut archive.digest {
                 let actual: [u8; 32] = std::mem::take(hash).finalize().into();
                 if actual != *expected {
                     return Err(invalid("streamed archive hash mismatch"));
                 }
+                archive.verified_sha256 = Some(actual);
             }
             self.next += 1;
         }

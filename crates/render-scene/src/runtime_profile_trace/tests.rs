@@ -1,5 +1,16 @@
 use super::*;
 
+#[test]
+fn workload_marker_returns_the_exact_exported_monotonic_origin() {
+    let trace = FrameTrace::build(None, Instant::now(), 4);
+    let origin = trace.marker("benchmark_path_start", 7);
+    let snapshot = trace
+        .snapshot(&trace.events.lock().unwrap(), usize::MAX, None)
+        .json();
+    assert_eq!(snapshot["traceEvents"][0]["ts"], origin.as_secs_f64() * 1e6);
+    assert_eq!(snapshot["traceEvents"][0]["frame_id"], 7);
+}
+
 /// Missing frame boundaries cannot grow pending windows or hide dropped requests.
 #[test]
 fn pending_hitches_stay_bounded_without_frame_markers() {
@@ -102,6 +113,37 @@ fn every_late_hitch_gets_a_window_even_when_they_overlap() {
         );
     }
     assert!(trace.take_hitches(None).is_empty());
+}
+
+/// Tiny spans fill most of a report, so it only counts them; markers have no length and stay.
+#[test]
+fn hitch_reports_count_short_spans_instead_of_listing_them() {
+    let trace = FrameTrace::build(None, Instant::now(), 16);
+    trace.frame(1, true, false, 0.0);
+    for (stage, micros) in [
+        (RuntimeStage::Audio, 3),
+        (RuntimeStage::Audio, 19),
+        (RuntimeStage::WorldStream, 21),
+    ] {
+        trace.record(1, stage, Instant::now(), Duration::from_micros(micros));
+    }
+    trace.slow_frame(SlowFrameEvent {
+        frame_id: 1,
+        hard_hitch: true,
+        reasons: 1,
+        frame: Duration::from_millis(40),
+    });
+    let text = trace.take_hitches(None)[0].to_string();
+    let saved: serde_json::Value =
+        serde_json::from_str(text.strip_prefix("CINNABAR_HITCH ").unwrap()).unwrap();
+    let names: Vec<_> = saved["traceEvents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["frame_start", "world_stream", "slow_frame"]);
+    assert_eq!(saved["hitch"]["omitted_short_spans"], 2);
 }
 
 /// Startup, eviction and shutdown never claim a full pre/post window.

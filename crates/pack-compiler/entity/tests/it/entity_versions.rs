@@ -222,6 +222,38 @@ fn legacy_bed_geometry_is_retained_without_overriding_modern_actor_geometry() {
 }
 
 #[test]
+fn legacy_chalkboard_models_retain_supplied_geometry_for_every_size() {
+    use assets::block_entity_geometry::chalkboard::ChalkboardSize;
+    let pack = pack(
+        json!([1, 20, 0]),
+        &[("entity/horse.json", Value::Null, "geometry.fixture")],
+    );
+    let mut catalog = json!({"format_version":"1.8.0"});
+    for size in ChalkboardSize::ALL {
+        catalog[size.geometry()] = json!({
+            "texturewidth":32,"textureheight":32,
+            "bones":[{"name":"body","cubes":[{
+                "origin":[-3,7,1],"size":[6,9,3],"uv":[0,0]
+            }]}]
+        });
+    }
+    write(pack.path(), assets::LEGACY_ENTITY_GEOMETRY_PATH, catalog);
+    let compiled = compile_entity_assets(pack.path(), MANIFEST).unwrap();
+    let runtime = RuntimeEntityAssets::from_compiled(compiled).unwrap();
+    for size in ChalkboardSize::ALL {
+        let geometry = runtime
+            .geometries()
+            .iter()
+            .find(|geometry| geometry.identifier.as_ref() == size.geometry())
+            .expect("the active pack's chalkboard model must reach its block renderer");
+        assert_eq!(
+            geometry.bones[0].cubes[0].size.map(|value| value.get()),
+            [6.0, 9.0, 3.0]
+        );
+    }
+}
+
+#[test]
 fn horse_uses_the_highest_compatible_definition_instead_of_the_first_filename() {
     let pack = pack(
         json!([1, 20, 0]),
@@ -483,5 +515,40 @@ fn obsolete_only_legacy_catalog_is_ignored() {
         refs.geometry_files
             .iter()
             .all(|file| file.path != assets::LEGACY_ENTITY_GEOMETRY_PATH)
+    );
+}
+
+#[test]
+fn the_reference_sidecar_carries_every_compatible_version_of_each_entity() {
+    let definition = |minimum: &str| {
+        json!({
+            "format_version": "1.10.0",
+            "minecraft:client_entity": { "description": {
+                "identifier": "minecraft:player",
+                "min_engine_version": minimum,
+                "animations": { "bob": format!("animation.player.bob.{minimum}") }
+            }}
+        })
+    };
+    let pack = tempfile::tempdir().unwrap();
+    write(
+        pack.path(),
+        "manifest.json",
+        json!({"header":{"min_engine_version":[1, 20, 0]}}),
+    );
+    // Two versions may share a minimum; they merge as they load.
+    for (path, minimum) in [
+        ("entity/a.json", "1.12.0"),
+        ("entity/b.json", "1.14.0"),
+        ("entity/c.json", "1.12.0"),
+        ("entity/d.json", "1.21.0"),
+    ] {
+        write(pack.path(), path, definition(minimum));
+    }
+    let refs = pack_entity_compiler::compile_vanilla_entity_refs(pack.path()).unwrap();
+    let refs = assets::VanillaEntityRefs::from_json(&refs.to_json()).unwrap();
+    assert_eq!(
+        refs.entities["minecraft:player"],
+        ["1.12.0", "1.14.0", "1.12.0"].map(definition)
     );
 }

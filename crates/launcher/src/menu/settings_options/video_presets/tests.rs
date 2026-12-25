@@ -3,6 +3,8 @@ use crate::menu::settings_options::SettingsGroup;
 use std::collections::BTreeSet;
 
 use super::SettingId;
+use HardwareTier::{High, Low, Mid};
+
 /// Looks up the same option index used by UI edits and persistence.
 fn index(name: &str) -> usize {
     SETTINGS_OPTIONS
@@ -19,6 +21,33 @@ fn device(ram_gib: u64, gpu_gib: u64) -> ui::RenderDistanceDevice {
         use_full_graphics_memory: false,
     }
 }
+
+/// Settings on an unnamed device. Explicit distances keep cases independent of the Android cap.
+fn settings_on(tier: HardwareTier, recommended: u8, native_maximum: u8) -> SettingsOptions {
+    let mut settings = SettingsOptions::default();
+    settings.set_detected_hardware(DetectedHardware {
+        tier,
+        adapter: None,
+    });
+    settings.set_render_distance_defaults(ui::RenderDistanceDefaults {
+        recommended,
+        native_maximum,
+    });
+    settings
+}
+
+/// Devices as name, tier, recommended distance, RAM distance limit and each preset's distance.
+const DEVICES: [(&str, HardwareTier, u8, u8, [i32; VideoPreset::ALL.len()]); 9] = [
+    ("unknown", Low, 5, 5, [5, 5, 5, 5, 5]),
+    ("2 GB shared", Low, 9, 14, [6, 9, 9, 14, 14]),
+    ("Android", Low, 8, 64, [6, 8, 8, 16, 24]),
+    ("UHD 620 8 GB", Low, 10, 51, [6, 10, 10, 16, 24]),
+    ("MX150 2 GB", Low, 25, 51, [6, 12, 25, 25, 25]),
+    ("Apple M1 8 GB", Mid, 10, 51, [6, 10, 10, 24, 48]),
+    ("GTX 1650 4 GB", Mid, 28, 51, [6, 12, 28, 28, 48]),
+    ("M4 Max 64 GB", High, 10, 96, [6, 10, 10, 32, 64]),
+    ("RTX 4060 8 GB", High, 48, 96, [6, 12, 48, 48, 64]),
+];
 
 #[test]
 fn every_preset_has_one_valid_value_for_every_controlled_setting() {
@@ -91,38 +120,154 @@ fn balanced_matches_all_defaults_and_keeps_the_device_recommendation_live() {
     }
 }
 
+/// Quality once read High-tier Apple silicon as constrained because its recommendation is short.
 #[test]
-fn presets_respect_device_distance_and_antialiasing_limits() {
-    for device in [
-        ui::RenderDistanceDevice::default(),
-        device(8, 0),
-        device(16, 4),
-        device(32, 8),
+fn presets_size_distance_and_msaa_from_the_hardware_tier() {
+    for (device, tier, recommended, native_maximum, distances) in DEVICES {
+        let mut settings = settings_on(tier, recommended, native_maximum);
+        let quality_samples = if tier == High { 8 } else { 4 };
+        let samples = [1, 1, settings.value(SettingId::Msaa), quality_samples, 8];
+        for (preset, (distance, samples)) in VideoPreset::ALL
+            .into_iter()
+            .zip(distances.into_iter().zip(samples))
+        {
+            settings.apply_video_preset(preset);
+            assert_eq!(
+                (
+                    settings.value(SettingId::RenderDistance),
+                    settings.value(SettingId::Msaa)
+                ),
+                (distance, samples),
+                "{device}: {preset:?}"
+            );
+        }
+    }
+}
+
+/// Quality once rendered less than Balanced on Low-tier cards with their own memory.
+#[test]
+fn render_distance_never_decreases_from_lighter_to_heavier_presets() {
+    for (device, tier, recommended, native_maximum, _) in DEVICES {
+        let mut settings = settings_on(tier, recommended, native_maximum);
+        let distances = VideoPreset::ALL.map(|preset| {
+            settings.apply_video_preset(preset);
+            settings.value(SettingId::RenderDistance)
+        });
+        assert!(distances.is_sorted(), "{device}: {distances:?}");
+    }
+}
+
+/// Equal rows would highlight the wrong preset, even where device limits flatten distance and MSAA.
+#[test]
+fn every_preset_is_distinct_on_every_device() {
+    for (device, tier, recommended, native_maximum, _) in DEVICES {
+        for counts in [
+            vec![1],
+            vec![1, 4],
+            ui::ANTI_ALIASING_SAMPLE_COUNTS.to_vec(),
+        ] {
+            let mut settings = settings_on(tier, recommended, native_maximum);
+            settings.set_anti_aliasing_support(ui::AntiAliasingSupport::from_counts(counts));
+            let mut seen = BTreeSet::new();
+            for preset in VideoPreset::ALL {
+                settings.apply_video_preset(preset);
+                assert_eq!(settings.video_preset(), Some(preset), "{device}");
+                let values: Vec<_> = PRESET_OPTIONS
+                    .iter()
+                    .map(|option| settings.value(option.id))
+                    .collect();
+                assert!(seen.insert(values), "{device}: {preset:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn light_presets_turn_effects_off_and_heavy_presets_turn_them_on() {
+    for (preset, enabled) in [
+        (VideoPreset::Minimum, 0),
+        (VideoPreset::Performance, 0),
+        (VideoPreset::Quality, 1),
+        (VideoPreset::Ultra, 1),
     ] {
-        let mut settings = SettingsOptions::default();
-        settings.set_render_distance_device(device);
-        let defaults = settings.render_distance_defaults();
-        settings.set_anti_aliasing_support(ui::AntiAliasingSupport::from_counts([1, 4]));
-        settings.apply_video_preset(VideoPreset::Performance);
-        assert_eq!(
-            settings.value(SettingId::RenderDistance),
-            defaults.recommended.min(12) as i32
-        );
-        assert_eq!(settings.user_settings().video.anti_aliasing_samples, 1);
-        assert_eq!(settings.user_settings().video.smaa_mode, ui::SmaaMode::Off);
-        assert_eq!(
-            settings.user_settings().video.frame_rate_limit,
-            render_api::FrameRateLimit::Unlimited
-        );
-        assert_eq!(settings.video_preset(), Some(VideoPreset::Performance));
+        let mut settings = settings_on(High, 10, 96);
+        settings.set(SettingId::ChunkOcclusionCulling.index(), 0);
+        settings.apply_video_preset(preset);
+        for id in [
+            SettingId::GraphicsMode,
+            SettingId::SmoothLighting,
+            SettingId::FancySkies,
+            SettingId::RenderClouds,
+            SettingId::TransparentLeaves,
+        ] {
+            assert_eq!(settings.value(id), enabled, "{id:?}: {preset:?}");
+        }
+        let smaa = if enabled == 1 {
+            ui::SmaaMode::Smaa
+        } else {
+            ui::SmaaMode::Off
+        };
+        assert_eq!(settings.user_settings().video.smaa_mode, smaa);
+        assert_eq!(settings.value(SettingId::ChunkOcclusionCulling), 1);
+    }
+}
+
+/// Quality below the High tier keeps to 4x MSAA when the device skips that count.
+#[test]
+fn quality_limits_msaa_below_the_high_tier() {
+    for tier in [Low, Mid] {
+        for (counts, samples) in [
+            (ui::ANTI_ALIASING_SAMPLE_COUNTS.to_vec(), 4),
+            (vec![1, 2, 8], 2),
+            (vec![1, 8], 1),
+        ] {
+            let mut settings = settings_on(tier, 10, 51);
+            settings.set_anti_aliasing_support(ui::AntiAliasingSupport::from_counts(counts));
+            settings.apply_video_preset(VideoPreset::Quality);
+            assert_eq!(settings.value(SettingId::Msaa), samples, "{tier:?}");
+        }
+    }
+}
+
+#[test]
+fn quality_keeps_full_distance_and_msaa_on_high_tier_devices() {
+    for (recommended, native_maximum, distance) in [
+        (16, 51, 32),
+        (25, 51, 32),
+        (35, 77, 35),
+        (48, 96, 48),
+        (80, 96, 64),
+        (10, 20, 20),
+    ] {
+        let mut settings = settings_on(High, recommended, native_maximum);
         settings.apply_video_preset(VideoPreset::Quality);
-        let distance = settings.value(SettingId::RenderDistance);
-        assert!(distance >= defaults.recommended as i32);
-        assert!(distance <= defaults.native_maximum as i32);
-        assert!(distance <= 64);
-        assert_eq!(settings.user_settings().video.anti_aliasing_samples, 4);
-        assert_eq!(settings.user_settings().video.smaa_mode, ui::SmaaMode::Smaa);
+        assert_eq!(settings.value(SettingId::RenderDistance), distance);
+        assert_eq!(settings.value(SettingId::Msaa), 8);
         assert_eq!(settings.video_preset(), Some(VideoPreset::Quality));
+    }
+}
+
+/// The adapter name must never reach the settings file.
+#[test]
+fn detected_hardware_is_never_saved() {
+    let mut settings = SettingsOptions::default();
+    let unidentified = serde_json::to_value(&settings).unwrap();
+    settings.set_detected_hardware(DetectedHardware {
+        tier: High,
+        adapter: Some("Apple M4 Max".into()),
+    });
+    assert_eq!(serde_json::to_value(&settings).unwrap(), unidentified);
+}
+
+#[test]
+fn presets_never_control_frame_pacing_or_render_resolution() {
+    for id in [
+        SettingId::MaxFramerate,
+        SettingId::Vsync,
+        SettingId::Vrr,
+        SettingId::RenderResolution,
+    ] {
+        assert!(!VideoPreset::controls(id), "{id:?}");
     }
 }
 
@@ -130,7 +275,8 @@ fn presets_respect_device_distance_and_antialiasing_limits() {
 fn editing_each_controlled_setting_derives_custom_and_restoring_it_recovers_the_preset() {
     for preset in VideoPreset::ALL {
         for option in PRESET_OPTIONS {
-            let mut settings = SettingsOptions::default();
+            // Presets differ in several settings here, so one edit cannot reach another preset.
+            let mut settings = settings_on(High, 10, 96);
             settings.apply_video_preset(preset);
             let index = option.index();
             let original = settings.get(index);
@@ -158,12 +304,38 @@ fn switching_presets_preserves_vsync() {
             .chain(VideoPreset::ALL.into_iter().rev())
         {
             settings.apply_video_preset(preset);
-            assert_eq!(settings.user_settings().video.vsync, vsync, "{preset:?}");
+            assert_eq!(
+                settings.user_settings().video.vsync,
+                vsync.into(),
+                "{preset:?}"
+            );
             assert_eq!(settings.video_preset(), Some(preset));
 
             let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
-            assert_eq!(loaded.user_settings().video.vsync, vsync, "{preset:?}");
+            assert_eq!(
+                loaded.user_settings().video.vsync,
+                vsync.into(),
+                "{preset:?}"
+            );
             assert_eq!(loaded.video_preset(), Some(preset));
+        }
+    }
+}
+
+/// Presets once cleared or replaced the player's saved cap.
+#[test]
+fn switching_presets_preserves_the_saved_frame_rate_cap() {
+    let mut settings = SettingsOptions::default();
+    settings.set(SettingId::MaxFramerate.index(), 60);
+    for preset in VideoPreset::ALL
+        .into_iter()
+        .chain(VideoPreset::ALL.into_iter().rev())
+    {
+        settings.apply_video_preset(preset);
+        let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        for options in [&settings, &loaded] {
+            assert_eq!(options.value(SettingId::MaxFramerate), 60, "{preset:?}");
+            assert_eq!(options.video_preset(), Some(preset));
         }
     }
 }
@@ -226,7 +398,8 @@ fn persistence_round_trips_presets_and_custom_without_a_preset_field() {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert!(document.get("preset").is_none());
         assert!(document["values"].get("video_preset").is_none());
-        settings.set(index("max_framerate"), super::super::MIN_FIXED_FRAME_RATE);
+        let smooth_lighting = index("smooth_lighting");
+        settings.set(smooth_lighting, 1 - settings.get(smooth_lighting));
         settings.save(&path).unwrap();
         assert_eq!(SettingsOptions::load(&path).video_preset(), None);
         assert!(settings.reset_group(SettingsGroup::Video));

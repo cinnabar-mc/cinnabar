@@ -20,6 +20,7 @@ pub struct CapeRig {
     pub(crate) binding_key: [u8; 32],
     bone_names: Vec<Box<str>>,
     pose_frames: Vec<CapePoseFrame>,
+    reach: f32,
 }
 
 #[derive(Clone)]
@@ -61,12 +62,27 @@ fn pose_frames(bones: &[assets::EntityGeometryBone], pivots: &[[f32; 3]]) -> Vec
 impl CapeRig {
     /// Retains a resolved mesh with its matching authored bone order and bind frames.
     pub fn new(geometry: ActorRigGeometry, bones: &[assets::EntityGeometryBone]) -> Self {
+        let pose_frames = pose_frames(bones, &geometry.bone_pivots);
+        let reach = geometry
+            .bone_reaches()
+            .into_iter()
+            .zip(&pose_frames)
+            .filter(|(reach, _)| *reach > 0.0)
+            .map(|(reach, frame)| reach + frame.pivot_offset.length())
+            .fold(0.0, f32::max);
         Self {
             binding_key: crate::actor_bindings::cape_binding_key(bones),
-            pose_frames: pose_frames(bones, &geometry.bone_pivots),
+            pose_frames,
+            reach,
             bone_names: bones.iter().map(|bone| bone.name.clone()).collect(),
             geometry,
         }
+    }
+
+    /// How far the cape can swing from the shoulder it hangs on, in blocks.
+    #[must_use]
+    pub fn reach(&self) -> f32 {
+        self.reach
     }
 
     /// Resolves the cape mesh and attachment frames from the active entity catalog.
@@ -118,9 +134,28 @@ impl CapeRig {
         body: &[RenderBoneTransform],
         java: Option<&JavaCapeInput>,
     ) -> Arc<[RenderBoneTransform]> {
+        let mut output = Vec::new();
+        self.pose_bound_into(bindings, rest, body, java, &mut output);
+        output.into()
+    }
+
+    /// Retargets a cape into caller-owned scratch without allocating another frame.
+    pub fn pose_bound_into(
+        &self,
+        bindings: &[crate::CapeBoneBinding],
+        rest: impl Fn(usize) -> Option<RenderBoneTransform>,
+        body: &[RenderBoneTransform],
+        java: Option<&JavaCapeInput>,
+        output: &mut Vec<RenderBoneTransform>,
+    ) {
         match java {
-            Some(input) => pose::java_cape_pose(self, bindings, &rest, body, input),
-            None => pose::cape_pose(self, bindings, &rest, body),
+            Some(input) => pose::java_cape_pose(self, bindings, &rest, body, input, output),
+            None => pose::cape_pose(self, bindings, &rest, body, output),
         }
+    }
+
+    /// Identifies the names and parents used to bind this cape to a body skeleton.
+    pub fn binding_key(&self) -> [u8; 32] {
+        self.binding_key
     }
 }

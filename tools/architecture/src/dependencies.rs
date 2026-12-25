@@ -1,14 +1,17 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use crate::{
     ArchitectureError,
-    paths::{in_tree, is_vendored, relative_slash},
+    paths::{in_tree, is_vendored, normal_path, relative_slash},
     policy::Policy,
     read,
 };
+
+/// Packages only `engine_crates` may reach.
+const ENGINE_PACKAGES: [&str; 3] = ["bevy", "bevy_*", "wgpu*"];
 
 pub(super) fn check_dependencies(
     root: &Path,
@@ -64,6 +67,7 @@ pub(super) fn check_dependencies(
     )?;
     check_test_support_features(policy, &graph, &rule_paths, diagnostics);
     check_vendor_owners(root, policy, &graph, diagnostics);
+    check_engine_crates(policy, &graph, &rule_paths, diagnostics);
     for rule in &policy.crate_rules {
         let dependencies = &graph[rule.name.as_str()].production;
         if rule.dependency_free {
@@ -74,14 +78,20 @@ pub(super) fn check_dependencies(
                 ));
             }
         }
-        if !rule.forbidden_transitive_dependencies.is_empty() {
-            check_transitive_dependencies(
-                &rule.name,
-                &rule.forbidden_transitive_dependencies,
-                &graph,
-                &rule_paths,
-                diagnostics,
-            );
+        for (forbidden, include_tests) in [
+            (&rule.forbidden_transitive_dependencies, true),
+            (&rule.forbidden_production_transitive_dependencies, false),
+        ] {
+            if !forbidden.is_empty() {
+                check_transitive_dependencies(
+                    &rule.name,
+                    forbidden,
+                    include_tests,
+                    &graph,
+                    &rule_paths,
+                    diagnostics,
+                );
+            }
         }
         for forbidden in &rule.forbidden_dependencies {
             if dependencies.iter().any(|dependency| {
@@ -112,6 +122,44 @@ pub(super) fn check_dependencies(
         }
     }
     Ok(())
+}
+
+/// Denies the engine to every crate absent from `engine_crates`, and rejects entries that no
+/// longer reach it.
+fn check_engine_crates(
+    policy: &Policy,
+    graph: &BTreeMap<String, CrateDependencies>,
+    rule_paths: &BTreeMap<PathBuf, String>,
+    diagnostics: &mut Vec<String>,
+) {
+    let packages = ENGINE_PACKAGES.map(str::to_owned);
+    for rule in &policy.crate_rules {
+        let mut found = Vec::new();
+        let reaches = check_transitive_dependencies(
+            &rule.name, &packages, true, graph, rule_paths, &mut found,
+        );
+        if policy.engine_crates.contains(&rule.name) {
+            if !reaches {
+                diagnostics.push(format!(
+                    "engine_crates: `{}` no longer reaches Bevy or wgpu; remove it",
+                    rule.name
+                ));
+            }
+            continue;
+        }
+        diagnostics.append(&mut found);
+        if reaches {
+            diagnostics.push(format!(
+                "{}: only crates listed in `engine_crates` may reach Bevy or wgpu",
+                rule.name
+            ));
+        }
+    }
+    for name in &policy.engine_crates {
+        if !policy.crate_rules.iter().any(|rule| rule.name == *name) {
+            diagnostics.push(format!("engine_crates: `{name}` has no crate rule"));
+        }
+    }
 }
 
 /// Rejects any crate other than a vendored tree's owner declaring a package from that tree.
@@ -262,14 +310,17 @@ fn check_test_support_features(
     }
 }
 
-/// Follow local build edges and reject forbidden packages at any depth.
+/// Follow local build edges and reject forbidden packages at any depth, returning whether any
+/// was reached.
 fn check_transitive_dependencies(
     origin: &str,
     forbidden: &[String],
+    include_tests: bool,
     graph: &BTreeMap<String, CrateDependencies>,
     rule_paths: &BTreeMap<PathBuf, String>,
     diagnostics: &mut Vec<String>,
-) {
+) -> bool {
+    let mut reached = false;
     let mut pending = vec![(origin.to_owned(), vec![origin.to_owned()])];
     let mut visited = BTreeSet::new();
     while let Some((name, chain)) = pending.pop() {
@@ -277,8 +328,8 @@ fn check_transitive_dependencies(
             continue;
         }
         let dependencies = &graph[&name];
-        // Cargo builds the origin's tests, but does not inherit dependencies' tests.
-        let dependencies = if name == origin {
+        // Test-inclusive rules follow only the origin's fixtures, never dependencies' tests.
+        let dependencies = if include_tests && name == origin {
             &dependencies.all
         } else {
             &dependencies.production
@@ -303,6 +354,7 @@ fn check_transitive_dependencies(
                         .as_ref()
                         .is_some_and(|name| forbidden_package(forbidden, name))
             }) {
+                reached = true;
                 diagnostics.push(format!("{origin}: forbidden dependency path `{path}`"));
             }
             if let Some(local_name) = local_name {
@@ -314,6 +366,7 @@ fn check_transitive_dependencies(
             }
         }
     }
+    reached
 }
 
 /// Loads declared vendored path dependencies so transitive bans also cover their manifests.
@@ -516,18 +569,4 @@ fn append_dependency_table(
             features: feature_names(details.and_then(|table| table.get("features"))),
         });
     }
-}
-
-fn normal_path(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            component => normalized.push(component.as_os_str()),
-        }
-    }
-    normalized
 }

@@ -41,15 +41,12 @@ impl Fixture {
         // Material 0 textures water, material 1 the models; neither animates.
         let materials = gpu.words(
             &[
-                [0, 0, assets::NO_ANIMATION, 0, 0, 0],
-                [
+                crate::material_records::plain_material(0, 0, assets::NO_ANIMATION),
+                crate::material_records::plain_material(
                     0,
                     assets::MATERIAL_FLAG_ISOTROPIC,
                     assets::NO_ANIMATION,
-                    0,
-                    0,
-                    0,
-                ],
+                ),
             ]
             .concat(),
             storage,
@@ -137,8 +134,7 @@ impl Fixture {
         let animations = gpu.words(&[0; 8], storage);
         let frames = gpu.words(&[0; 4], storage);
         let clock = gpu.words(&[0; 4], uniform);
-        let frame = render_scene::AtmosphereFrame::default();
-        let atmosphere = gpu.buffer(bytemuck::cast_slice(std::slice::from_ref(&frame)), uniform);
+        let atmosphere = gpu.atmosphere(render_scene::AtmosphereFrame::default());
         let lightmap = gpu.lightmap(bytemuck::cast_slice(
             &render_model::LightmapInputs::default().build(),
         ));
@@ -151,6 +147,10 @@ impl Fixture {
         let view = gpu.buffer(&gpu_snapshot::view(clip_from_world, eye), uniform);
         let atlas = solid_terrain_raster::pattern_texture(gpu);
         let sampler = gpu.device.create_sampler(&Default::default());
+        let point_light = gpu.disabled_point_light(&shader_source::standalone(
+            include_str!("../../src/liquid.wesl"),
+            &[],
+        ));
 
         let buffer = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -213,6 +213,7 @@ impl Fixture {
                         wgpu::BufferBindingType::Uniform,
                     ),
                     buffer(27, wgpu::BufferBindingType::Uniform),
+                    buffer(28, wgpu::BufferBindingType::Uniform),
                 ],
             });
         let entries = [
@@ -263,6 +264,7 @@ impl Fixture {
                 query_tables.as_entire_binding(),
             ),
             (27, lightmap.as_entire_binding()),
+            (28, point_light.as_entire_binding()),
         ]
         .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
         let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -473,82 +475,93 @@ fn shared_transparent_pipeline_draws_water_and_models_like_their_own_pipelines()
         return;
     };
     let fixture = Fixture::new(&gpu);
-    let lightmap =
-        |source: String| source.replace("@group(1) @binding(0)", "@group(0) @binding(27)");
-    let defs = ["NATIVE_GAMMA_BLEND"];
-    // Each family's own program, as its dedicated pipeline ran it before the merge.
-    let liquid = lightmap(format!(
-        "{}\n{LIQUID_REFERENCE}",
-        shader_source::standalone(include_str!("../../src/liquid.wesl"), &defs)
-    ));
-    let model = lightmap(format!(
-        "{}\n{MODEL_REFERENCE}",
-        shader_source::standalone(include_str!("../../src/model.wesl"), &defs)
-    ));
-    let shared = lightmap(shader_source::composed(
-        include_str!("../../src/transparent_terrain.wesl"),
-        &defs,
-    ));
-    let liquid = fixture.pipeline(
-        &gpu,
-        &liquid,
-        ("reference_vertex", "fragment"),
-        wgpu::FrontFace::Cw,
-    );
-    let model = fixture.pipeline(
-        &gpu,
-        &model,
-        ("reference_vertex", "fragment_blend"),
-        wgpu::FrontFace::Ccw,
-    );
-    let shared = fixture.pipeline(&gpu, &shared, ("vertex", "fragment"), wgpu::FrontFace::Ccw);
+    let lightmap = |source: String| {
+        source
+            .replace("@group(1) @binding(0)", "@group(0) @binding(27)")
+            .replace("@group(1) @binding(2)", "@group(0) @binding(28)")
+    };
+    // Encoded blending for ordinary views, linear output for HDR views.
+    for defs in [&["NATIVE_GAMMA_BLEND"][..], &[]] {
+        // Each family's own program, as its dedicated pipeline ran it before the merge.
+        let liquid = lightmap(format!(
+            "{}\n{LIQUID_REFERENCE}",
+            shader_source::standalone(include_str!("../../src/liquid.wesl"), defs)
+        ));
+        let model = lightmap(format!(
+            "{}\n{MODEL_REFERENCE}",
+            shader_source::standalone(include_str!("../../src/model.wesl"), defs)
+        ));
+        let shared = lightmap(shader_source::composed(
+            include_str!("../../src/transparent_terrain.wesl"),
+            defs,
+        ));
+        let liquid = fixture.pipeline(
+            &gpu,
+            &liquid,
+            ("reference_vertex", "fragment"),
+            wgpu::FrontFace::Cw,
+        );
+        let model = fixture.pipeline(
+            &gpu,
+            &model,
+            ("reference_vertex", "fragment_blend"),
+            wgpu::FrontFace::Ccw,
+        );
+        let shared = fixture.pipeline(&gpu, &shared, ("vertex", "fragment"), wgpu::FrontFace::Ccw);
 
-    // Back to front: each block's model face, then the water face above it.
-    let order = [
-        Quad::Model(0),
-        Quad::Water(0),
-        Quad::Model(1),
-        Quad::Water(1),
-    ];
-    // A water record's sorted ref slot; refs list the records in reverse.
-    let slot = |record: u32| WATER_QUADS - 1 - record;
-    let expected = fixture.render(&gpu, &order, |quad| match quad {
-        Quad::Water(index) => (&liquid, 0, slot(index)),
-        Quad::Model(index) => (&model, 0, MODEL_INSTANCE_BASE + index),
-    });
-    let actual = fixture.render(&gpu, &order, |quad| match quad {
-        Quad::Water(index) => (&shared, 0, slot(index) | TRANSPARENT_WATER_DRAW_FLAG),
-        Quad::Model(index) => (&shared, 0, MODEL_INSTANCE_BASE + index),
-    });
-    // Direct water names its record at base vertex 0.
-    let direct = fixture.render(&gpu, &order, |quad| match quad {
-        Quad::Water(index) => (
-            &shared,
+        // Back to front: each block's model face, then the water face above it.
+        let order = [
+            Quad::Model(0),
+            Quad::Water(0),
+            Quad::Model(1),
+            Quad::Water(1),
+        ];
+        // A water record's sorted ref slot; refs list the records in reverse.
+        let slot = |record: u32| WATER_QUADS - 1 - record;
+        let expected = fixture.render(&gpu, &order, |quad| match quad {
+            Quad::Water(index) => (&liquid, 0, slot(index)),
+            Quad::Model(index) => (&model, 0, MODEL_INSTANCE_BASE + index),
+        });
+        let actual = fixture.render(&gpu, &order, |quad| match quad {
+            Quad::Water(index) => (&shared, 0, slot(index) | TRANSPARENT_WATER_DRAW_FLAG),
+            Quad::Model(index) => (&shared, 0, MODEL_INSTANCE_BASE + index),
+        });
+        // Direct water names its record at base vertex 0.
+        let direct = fixture.render(&gpu, &order, |quad| match quad {
+            Quad::Water(index) => (
+                &shared,
+                0,
+                index | TRANSPARENT_WATER_DRAW_FLAG | TRANSPARENT_WATER_RECORD_FLAG,
+            ),
+            Quad::Model(index) => (&shared, 0, MODEL_INSTANCE_BASE + index),
+        });
+        let models_only = fixture.render(&gpu, &order[..1], |_| (&model, 0, MODEL_INSTANCE_BASE));
+        if !defs.is_empty() {
+            gpu_snapshot::save("transparent_terrain_expected", &expected);
+            gpu_snapshot::save("transparent_terrain_actual", &actual);
+            gpu_snapshot::save("transparent_terrain_direct", &direct);
+        }
+        let background = &expected[..4];
+        assert!(
+            expected
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel != background),
+            "{defs:?}: the fixture draws something"
+        );
+        assert_ne!(
+            mismatches(&expected, &models_only),
             0,
-            index | TRANSPARENT_WATER_DRAW_FLAG | TRANSPARENT_WATER_RECORD_FLAG,
-        ),
-        Quad::Model(index) => (&shared, 0, MODEL_INSTANCE_BASE + index),
-    });
-    let models_only = fixture.render(&gpu, &order[..1], |_| (&model, 0, MODEL_INSTANCE_BASE));
-    gpu_snapshot::save("transparent_terrain_expected", &expected);
-    gpu_snapshot::save("transparent_terrain_actual", &actual);
-    gpu_snapshot::save("transparent_terrain_direct", &direct);
-    let background = &expected[..4];
-    assert!(
-        expected
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|pixel| pixel != background),
-        "the fixture draws something"
-    );
-    assert_ne!(
-        mismatches(&expected, &models_only),
-        0,
-        "water must blend over the models"
-    );
-    assert_eq!(mismatches(&expected, &actual), 0, "sorted refs");
-    assert_eq!(mismatches(&expected, &direct), 0, "direct records");
+            "{defs:?}: water must blend over the models"
+        );
+        assert_eq!(mismatches(&expected, &actual), 0, "{defs:?}: sorted refs");
+        assert_eq!(
+            mismatches(&expected, &direct),
+            0,
+            "{defs:?}: direct records"
+        );
+    }
 }
 
 const LIQUID_REFERENCE: &str = r#"
@@ -556,7 +569,7 @@ const LIQUID_REFERENCE: &str = r#"
     @builtin(vertex_index) vertex_index: u32,
     @builtin(instance_index) instance_index: u32,
 ) -> VertexOutput {
-    return vertex_for_record(transparent_refs[instance_index].liquid_record_index, vertex_index);
+    return vertex_for_record(transparent_refs(instance_index).liquid_record_index, vertex_index);
 }
 "#;
 

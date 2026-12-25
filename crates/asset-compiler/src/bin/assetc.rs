@@ -5,7 +5,7 @@
 )]
 
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{self, Read},
     path::Path,
 };
@@ -17,8 +17,8 @@ use assets::{
 };
 use clap::Parser;
 use pack_compiler::{
-    AnimationInventory, AtmosphereCompileOptions, compile_atmosphere_assets_with_options,
-    compile_pack_with_material_keys, inspect_animation_inventory,
+    AtmosphereCompileOptions, compile_atmosphere_assets_with_options,
+    compile_pack_with_material_keys,
 };
 use pack_entity_compiler::{
     CompileReferenceOutcome, compile_entity_assets_with_behavior_report,
@@ -34,8 +34,6 @@ mod actor_command;
 mod audio_bank_command;
 #[path = "assetc/audio_command.rs"]
 mod audio_command;
-#[path = "assetc/audio_pcm_command.rs"]
-mod audio_pcm_command;
 #[path = "assetc/block_entity_command.rs"]
 mod block_entity_command;
 #[path = "assetc/cli.rs"]
@@ -76,7 +74,6 @@ mod vocabulary_command;
 
 use audio_bank_command::compile_audio_bank_command;
 use audio_command::compile_audio_assets_command;
-use audio_pcm_command::compile_audio_pcm_command;
 use cli::{Cli, Command};
 use equipment_command::compile_equipment_assets_command;
 use hud_command::compile_hud_assets_command;
@@ -88,21 +85,6 @@ use ui_command::compile_ui_assets_command;
 
 const MAX_REGISTRY_FILE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_SOURCE_MANIFEST_BYTES: usize = 1024 * 1024;
-
-#[derive(Serialize)]
-struct AnimationInventoryReport {
-    schema: u32,
-    source_manifest_sha256: Box<str>,
-    canonical_pack_path: Box<str>,
-    limits: AnimationInventoryLimits,
-    inventory: AnimationInventory,
-}
-
-#[derive(Serialize)]
-struct AnimationInventoryLimits {
-    max_layers_per_page: u32,
-    max_pages: u32,
-}
 
 #[derive(Serialize)]
 struct AtmosphereReport {
@@ -134,6 +116,11 @@ struct EntityAssetsReport<'a> {
     counts: EntityAssetCounts,
     sources: &'a [EntityAssetSource],
     symbols: &'a [EntityAssetSymbol],
+    /// Resolved material definitions, indexed by each render layer's `material_definition`.
+    materials: &'a [assets::entity::material::EntityMaterialDefinition],
+    /// Each material actors draw: its source file, inheritance chain, variant, drawn and carried
+    /// defines, and why it draws approximately, if it does.
+    material_provenance: &'a [assets::entity::material_report::EntityMaterialProvenance],
     reference_outcomes: &'a [CompileReferenceOutcome<u32>],
 }
 
@@ -221,8 +208,8 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             out,
         } => {
             let breg = read_bounded(&registry)?;
-            let (records, protocol) =
-                registry_version::read_block_registry_input(&registry, &breg)?;
+            let protocol = registry_version::require_active_protocol(&registry, &breg)?;
+            let records = assets::read_registry_for_protocol(&breg, protocol)?;
             let input = assets::read_physics_registry_seed_for_protocol(
                 &read_bounded(&seed)?,
                 &breg,
@@ -308,10 +295,6 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let count = pack_compiler::compile_oreui_icons_to_file(&source_manifest, &out)?;
             println!("compiled {count} OreUI images to {}", out.display());
-        }
-        Command::HudExtrasAssets { pack, out } => {
-            pack_compiler::compile_hud_extras_to_file(&pack, &out)?;
-            println!("compiled HUD extras to {}", out.display());
         }
         Command::StarterSkinAssets { pack, out } => {
             pack_entity_compiler::compile_starter_skins_to_file(&pack, &out)?;
@@ -406,32 +389,6 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
         Command::AudioBank { pack, out, report } => {
             compile_audio_bank_command(&pack, &out, &report)?;
         }
-        Command::AudioPcmAssets {
-            pack,
-            catalog,
-            source_manifest,
-            out,
-            report,
-        } => {
-            compile_audio_pcm_command(&pack, &catalog, &source_manifest, &out, &report)?;
-        }
-        Command::OutlineFontAssets {
-            font,
-            fallback_font,
-            primary_only,
-            source_manifest,
-            out,
-            report,
-        } => {
-            compile_outline_font_assets_command(
-                &font,
-                fallback_font.as_deref(),
-                primary_only,
-                &source_manifest,
-                &out,
-                &report,
-            )?;
-        }
         Command::Compile {
             pack,
             source_manifest,
@@ -452,16 +409,15 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
                 }
             })?;
             let registry_bytes = read_bounded(&registry)?;
-            let (records, block_registry_protocol) =
-                registry_version::read_block_registry_input(&registry, &registry_bytes)?;
+            let protocol = registry_version::require_active_protocol(&registry, &registry_bytes)?;
+            let records = assets::read_registry_for_protocol(&registry_bytes, protocol)?;
             let light_registry_bytes = read_bounded(&light_registry)?;
-            let light_properties = registry_version::read_light_registry_input(
-                &light_registry,
+            registry_version::require_active_protocol(&light_registry, &light_registry_bytes)?;
+            let light_properties = assets::read_light_registry_for_protocol(
                 &light_registry_bytes,
-                &registry,
                 &registry_bytes,
-                block_registry_protocol,
                 records.len(),
+                protocol,
             )?;
             let biome_registry_bytes = read_bounded(&biome_registry)?;
             let biome_records = read_biome_registry(&biome_registry_bytes)?;
@@ -475,7 +431,7 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
                 &records,
                 &biome_records,
                 &light_properties,
-                block_registry_protocol,
+                protocol,
             )?;
             compiled.provenance = BlobProvenance {
                 source_manifest_sha256: assets::canonical_source_manifest_sha256(&manifest_bytes),
@@ -520,6 +476,8 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             json,
             accept_eula,
             clouds_override,
+            jobs,
+            lifeline,
         } => prepare::prepare(prepare::Options {
             root,
             kit,
@@ -530,6 +488,8 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             json,
             accept_eula,
             clouds_override,
+            jobs: jobs.map(usize::from),
+            lifeline,
         })?,
         Command::KitFiles { root } => {
             for file in prepare_plan::kit_files(&assets::carriers::Sources::Checkout(root))? {
@@ -541,60 +501,6 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             accept_eula,
         } => {
             vanilla_pack_command::acquire(&source_manifest, &std::env::current_dir()?, accept_eula)?
-        }
-        Command::AnimationInventory {
-            pack,
-            source_manifest,
-            max_layers_per_page,
-            max_pages,
-            out,
-        } => {
-            let canonical_pack = fs::canonicalize(&pack).map_err(|source| AssetError::Io {
-                path: pack.clone(),
-                source,
-            })?;
-            let manifest_bytes = read_bounded_with_limit(
-                &source_manifest,
-                MAX_SOURCE_MANIFEST_BYTES,
-                "source manifest",
-            )?;
-            serde_json::from_slice::<serde_json::Value>(&manifest_bytes).map_err(|source| {
-                AssetError::Json {
-                    path: source_manifest.clone(),
-                    source,
-                }
-            })?;
-            let source_manifest_sha256 = format!("{:x}", Sha256::digest(&manifest_bytes));
-            let inventory =
-                inspect_animation_inventory(&canonical_pack, max_layers_per_page, max_pages)?;
-            let report = AnimationInventoryReport {
-                schema: 1,
-                source_manifest_sha256: source_manifest_sha256.into_boxed_str(),
-                canonical_pack_path: canonical_pack
-                    .to_string_lossy()
-                    .into_owned()
-                    .into_boxed_str(),
-                limits: AnimationInventoryLimits {
-                    max_layers_per_page,
-                    max_pages,
-                },
-                inventory,
-            };
-            let mut bytes =
-                serde_json::to_vec_pretty(&report).map_err(|source| AssetError::Json {
-                    path: out.clone(),
-                    source,
-                })?;
-            bytes.push(b'\n');
-            write_blob_atomic(&out, &bytes)?;
-            println!(
-                "inspected {} reachable animations, {} physical frames, {} deduplicated layers across {} pages to {}",
-                report.inventory.reachable_animations,
-                report.inventory.physical_animation_frames,
-                report.inventory.deduplicated_layers,
-                report.inventory.pages,
-                out.display()
-            );
         }
     }
     Ok(())
@@ -628,26 +534,7 @@ fn compile_font_assets_command(
     if compiled.report.source_manifest_sha256 != source_manifest_sha256 {
         return Err(FontCompileError::SourceManifestMismatch.into());
     }
-    write_compiled_font_assets(source, source_manifest_sha256, compiled, out, report, &[])
-}
-
-fn compile_outline_font_assets_command(
-    font: &Path,
-    fallback: Option<&Path>,
-    primary_only: bool,
-    source_manifest: &Path,
-    out: &Path,
-    report: &Path,
-) -> Result<(), Box<dyn std::error::Error>> {
-    font_command::compile(font, fallback, primary_only, source_manifest, out, report)
-}
-
-fn required_u32(value: &serde_json::Value, field: &str) -> Result<u32, Box<dyn std::error::Error>> {
-    value
-        .get(field)
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or_else(|| format!("font rasterization field '{field}' is invalid").into())
+    write_compiled_font_assets(source, source_manifest_sha256, compiled, out, report)
 }
 
 fn write_compiled_font_assets(
@@ -656,7 +543,6 @@ fn write_compiled_font_assets(
     compiled: pack_font_compiler::CompiledFontCarrier,
     out: &Path,
     report: &Path,
-    sidecars: &[(&Path, &[u8])],
 ) -> Result<(), Box<dyn std::error::Error>> {
     if compiled.report.source_manifest_sha256 != source_manifest_sha256 {
         return Err(FontCompileError::SourceManifestMismatch.into());
@@ -680,12 +566,7 @@ fn write_compiled_font_assets(
         })?;
     report_bytes.push(b'\n');
     validate_output_bundle(out, report)?;
-    let mut outputs = vec![
-        (out, compiled.bytes.as_ref()),
-        (report, report_bytes.as_slice()),
-    ];
-    outputs.extend_from_slice(sidecars);
-    write_output_bundle(&outputs)?;
+    write_output_bundle(&[(out, &compiled.bytes), (report, &report_bytes)])?;
     println!(
         "compiled {} bitmap-font glyphs across {} pages to {} and {}",
         report_data.counts.glyphs,
@@ -726,7 +607,7 @@ fn compile_entity_assets_command(
     let compiled = &compilation.assets;
     let blob = encode_entity_blob(compiled)?;
     let report_data = EntityAssetsReport {
-        schema: 4,
+        schema: 6,
         source,
         source_manifest_sha256: hex(&compiled.source_manifest_sha256).into_boxed_str(),
         blob_sha256: format!("{:x}", Sha256::digest(&blob)).into_boxed_str(),
@@ -799,6 +680,8 @@ fn compile_entity_assets_command(
         },
         sources: &compiled.sources,
         symbols: &compiled.symbols,
+        materials: &compiled.render.materials,
+        material_provenance: &compilation.material_provenance,
         reference_outcomes: &compilation.reference_outcomes,
     };
     let mut report_bytes =

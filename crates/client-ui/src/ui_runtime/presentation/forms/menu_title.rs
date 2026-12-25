@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::ui_runtime::presentation::{UiPresentationRuntime, menu_artwork::SERVER_ART_PREFIX};
+use crate::ui_runtime::presentation::UiPresentationRuntime;
 use ui::IconRef;
 use ui_engine::{
     engine::FormEngine,
@@ -12,7 +12,6 @@ use ui_engine::{
 /// Where the active catalog's title image draws from; rebuilt with each installed catalog.
 pub(super) struct TitleSource {
     texture: String,
-    artwork: String,
 }
 
 impl TitleSource {
@@ -26,8 +25,7 @@ impl TitleSource {
             .and_then(serde_json::Value::as_str)
             .unwrap_or(TITLE_KEY);
         let texture = ui_engine::textures::texture_key(path).to_owned();
-        let artwork = format!("{SERVER_ART_PREFIX}{texture}");
-        Self { texture, artwork }
+        Self { texture }
     }
 
     /// Native menus use the same server-first title lookup as JSON screens.
@@ -41,9 +39,6 @@ impl TitleSource {
         if !atlas.has_image(key) {
             return images.get(TITLE_KEY).copied();
         }
-        if let Some(icon) = images.get(&self.artwork) {
-            return Some(*icon);
-        }
         atlas.require([key]);
         let textures = Textures {
             assets: engine.assets(),
@@ -53,6 +48,7 @@ impl TitleSource {
         };
         let (page, [x, y, width, height]) = textures.sprite(key)?;
         Some(IconRef {
+            color_mask: None,
             page,
             uv: [x as u16, y as u16, (x + width) as u16, (y + height) as u16],
             glint: false,
@@ -104,6 +100,7 @@ mod tests {
             ..Default::default()
         });
         let shipped = IconRef {
+            color_mask: None,
             page: 999,
             uv: [0, 0, 30, 10],
             glint: false,
@@ -125,6 +122,7 @@ mod tests {
         let mut presentation = crate::test_support::mini_engine_presentation();
         let key = "textures/ui/original_large_brand";
         let shipped = IconRef {
+            color_mask: None,
             page: 999,
             uv: [0, 0, 30, 10],
             glint: false,
@@ -157,7 +155,7 @@ mod tests {
             let icon = presentation.title_icon(&artwork).unwrap();
             assert_ne!(icon, shipped);
             presentation.sync_server_ui_pages();
-            let page = &presentation.textures.pages()[usize::from(icon.page)];
+            let page = &presentation.images.textures.pages()[usize::from(icon.page)];
             let offset = (usize::from(icon.uv[1]) * page.dimensions()[0] as usize
                 + usize::from(icon.uv[0]))
                 * 4;

@@ -1,7 +1,8 @@
 //! Env-gated lobby frame benchmark: replays a captured server session into a world stream and
 //! times the real actor publication system per frame.
 //! Run: `CINNABAR_LOBBY_CAPTURE=<raw.bin> CINNABAR_RENDER_PACK=<uuid_version.zip> cargo test -p
-//! cinnabar --features reports --lib lobby_frame_bench -- --ignored --nocapture`.
+//! cinnabar --features reports --lib lobby_frame_bench -- --ignored --nocapture`; the pack may
+//! also be a directory of such archives, stacked by file name.
 
 use std::{
     path::{Path, PathBuf},
@@ -299,22 +300,18 @@ fn build_world(
     .unwrap();
     scene.configure_artwork(artwork.clone());
     let hand = HandRigBuilder::from_runtime_assets(&entity_runtime).unwrap();
-    if let Some(refs) = std::fs::read(compiled.join("vanilla-v1.vanillarefs.json"))
+    let vanilla_refs = std::fs::read(compiled.join("vanilla-v1.vanillarefs.json"))
         .ok()
         .and_then(|bytes| assets::VanillaEntityRefs::from_json(&bytes))
-    {
-        pack_runtime::entity_pack::set_vanilla_refs(refs);
-    }
+        .or_else(|| loaded.vanilla_entity_refs.take());
     let pack = pack_path.map(|path| {
-        let view = super::super::local_pack::local_pack_view_at(path).unwrap();
-        let pack = pack_runtime::entity_pack::compile(
-            &view,
-            pack_runtime::entity_pack::vanilla_refs().as_deref(),
-            pack_runtime::entity_pack::vanilla_pack_dir().as_deref(),
-            None,
+        let view = client_packs::local_pack::local_pack_view_at(path).unwrap();
+        let pack = pack_runtime::entity_pack::compile(&view, vanilla_refs.as_ref(), None, None)
+            .expect("the pack defines entities");
+        (
+            pack,
+            client_packs::property_defaults::pack_property_defaults(&view),
         )
-        .expect("the pack defines entities");
-        (pack, super::pack_property_defaults(&view))
     });
 
     let mut stream = WorldStream::new_with_asset_sets(
@@ -351,12 +348,12 @@ fn build_world(
     let eye = Vec3::from_array(replay.local_position) + Vec3::Y * 1.62;
     let target = entity_centroid(&stream).unwrap_or(eye + Vec3::NEG_Z);
     let target = if away { eye * 2.0 - target } else { target };
-    let mut client_world = crate::runtime::world::ClientWorld::new_with_entity_assets(
+    let mut client_world = session_world::ClientWorld::new_with_entity_assets(
         Arc::clone(&loaded.runtime),
         entity_runtime,
     );
-    client_world.pack_entities = pack.map(|(pack, _)| pack);
-    client_world.stream = Some(stream);
+    client_world.connection.pack_entities = pack.map(|(pack, _)| pack);
+    client_world.set_stream(stream);
     let mut world = crate::tests::actor_frame_allocations::actor_frame_world(
         client_world,
         scene,
@@ -542,8 +539,8 @@ fn lobby_frame_bench() {
         let frame = frame_index;
         let due = rest.len() * (frame + 1) / frames;
         {
-            let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
-            let stream = client_world.stream.as_mut().unwrap();
+            let mut client_world = world.resource_mut::<session_world::ClientWorld>();
+            let stream = client_world.stream_mut().unwrap();
             while next_packet < due {
                 let (id, body) = &rest[next_packet];
                 replay.apply(stream, *id, body);
@@ -611,9 +608,8 @@ fn lobby_frame_bench() {
         vertex_invocations.0.push(invocations as f64);
     }
     let stream = world
-        .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .resource::<session_world::ClientWorld>()
+        .stream()
         .unwrap();
     let population = population(stream);
     eprintln!(

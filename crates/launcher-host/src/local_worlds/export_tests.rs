@@ -10,7 +10,7 @@ use zip::ZipArchive;
 
 use super::{
     export::export,
-    store::{LEVEL_DIR, Store, THUMBNAIL_FILE},
+    store::{LEVEL_DIR, META_FILE, Store, THUMBNAIL_FILE},
     test_support::scratch,
     world::WorldError,
 };
@@ -83,6 +83,9 @@ fn test_export_bds_world() {
             ("db/000001.ldb", b"chunk-data-1"),
             ("db/CURRENT", b"MANIFEST-000001\n"),
             ("LOCK", b""),
+            ("world_behavior_packs.json", b"[]"),
+            ("behavior_packs/a/manifest.json", b"{}"),
+            ("behavior_packs/a/entities/world.json", b"{}"),
         ],
     );
 
@@ -99,6 +102,12 @@ fn test_export_bds_world() {
     assert!(names.contains(&"db/CURRENT"));
     assert!(!names.contains(&"LOCK"), "LOCK file must be skipped");
     assert!(!names.contains(&"world.json"), "world.json must be skipped");
+    assert!(names.contains(&"world_behavior_packs.json"));
+    assert!(names.contains(&"behavior_packs/a/manifest.json"));
+    assert!(
+        names.contains(&"behavior_packs/a/entities/world.json"),
+        "pack files keep names the world folder skips"
+    );
 
     let level_name = entries.iter().find(|(n, _)| n == "levelname.txt").unwrap();
     assert_eq!(level_name.1, b"BDS Survival");
@@ -111,7 +120,6 @@ fn test_export_dragonfly_world() {
         .store
         .create(&NewWorld {
             name: "Dragonfly Flat".to_owned(),
-            backend: Some(Backend::Dragonfly),
             ..NewWorld::default()
         })
         .expect("create");
@@ -125,6 +133,14 @@ fn test_export_dragonfly_world() {
     );
 
     fs::write(world_dir.join(THUMBNAIL_FILE), b"icon-jpeg-bytes").expect("thumbnail");
+    // Only worlds saved by earlier releases have this backend; none can be created.
+    let metadata = world_dir.join(META_FILE);
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&metadata).expect("metadata")).expect("record");
+    record["backend"] = "dragonfly".into();
+    fs::write(&metadata, record.to_string()).expect("legacy metadata");
+    fs::create_dir_all(world_dir.join("resources")).expect("resources");
+    fs::write(world_dir.join("resources/pack.mcpack"), b"pack").expect("pack");
 
     let dest = fix.exports.join("dragonfly.mcworld");
     export(&fix.store, &world.id, &dest).expect("export");
@@ -142,6 +158,7 @@ fn test_export_dragonfly_world() {
         "thumbnail should be included at root"
     );
     assert!(names.contains(&"db/000002.ldb"));
+    assert!(names.contains(&"resource_packs/pack.mcpack"));
 
     let level_name = entries.iter().find(|(n, _)| n == "levelname.txt").unwrap();
     assert_eq!(level_name.1, b"Dragonfly Flat");

@@ -18,7 +18,27 @@ pub(super) struct DrawSpace<'a> {
     pub(super) filter: Option<u32>,
 }
 
-impl DrawSpace<'_> {
+impl<'a> DrawSpace<'a> {
+    /// Where `node` draws when laid out at `bounds` under `clip`, at `scale` frame units per
+    /// node unit.
+    pub(super) fn for_node(
+        node: &'a super::UiNode,
+        bounds: UiRect,
+        clip: UiRect,
+        scale: f32,
+    ) -> Self {
+        Self {
+            clip,
+            projection: node.world_projection.as_ref(),
+            node: node.id,
+            transform: node
+                .transform
+                .as_ref()
+                .map(|transform| FrameAffine::for_node(transform, bounds, scale)),
+            filter: node.filter_group,
+        }
+    }
+
     /// The filter group a batch of `blend` draws into: only alpha draws filter, while
     /// inverted, backdrop and filter geometry keep their own compositing.
     pub(super) fn filter_for(&self, blend: UiBlendMode) -> Option<u32> {
@@ -50,10 +70,38 @@ impl FrameAffine {
         }
     }
 
+    /// The box around the points this map sends into `rect`, as `[left, top, right, bottom]`;
+    /// not finite when the map flattens the plane.
+    fn preimage(&self, rect: UiRect) -> [f32; 4] {
+        let [a, b, c, d] = self.linear;
+        let determinant = a * d - b * c;
+        let corners = [rect.min().x(), rect.max().x()]
+            .into_iter()
+            .flat_map(|x| [[x, rect.min().y()], [x, rect.max().y()]])
+            .map(|[x, y]| {
+                let [x, y] = [x - self.translation[0], y - self.translation[1]];
+                [(d * x - c * y) / determinant, (a * y - b * x) / determinant]
+            });
+        corners.fold(
+            [
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ],
+            |[left, top, right, bottom], [x, y]| {
+                [left.min(x), top.min(y), right.max(x), bottom.max(y)]
+            },
+        )
+    }
+
     /// Maps each vertex's screen position, preserving its homogeneous `clip_w`.
     fn apply(&self, vertices: &mut [UiVertex]) {
         let [a, b, c, d] = self.linear;
         for vertex in vertices {
+            if vertex.style_flags & render_api::UI_STYLE_MODEL_VERTEX != 0 {
+                continue;
+            }
             let w = vertex.clip_w;
             if w == 0.0 {
                 continue;
@@ -66,10 +114,6 @@ impl FrameAffine {
         }
     }
 }
-
-/// Design-pixel lean of an italic glyph's top edge, scaled by the layout
-/// scale. Native visual confirmation pending.
-const ITALIC_SHEAR_PX: f32 = 1.0;
 
 /// Emits `visual` at `bounds`, then moves its vertices by the space's paint transform; the
 /// batch clip stays a frame-space scissor.
@@ -102,6 +146,16 @@ fn emit_untransformed(
     match visual {
         UiVisual::None => Ok(()),
         UiVisual::Mesh(mesh) => mesh::emit_mesh(mesh, bounds, clip, vertices, indices, batches),
+        UiVisual::TintedMesh { mesh, color } => {
+            let start = vertices.len();
+            mesh::emit_mesh(mesh, bounds, clip, vertices, indices, batches)?;
+            if !mesh.is_skinned() {
+                for vertex in &mut vertices[start..] {
+                    vertex.color = *color;
+                }
+            }
+            Ok(())
+        }
         UiVisual::Solid {
             texture_page,
             color,
@@ -122,7 +176,52 @@ fn emit_untransformed(
                 batches,
             )
         }
+        UiVisual::ColorMaskSprite {
+            texture_page,
+            uv,
+            color,
+            tint,
+            glint,
+        } => {
+            if is_empty(bounds) {
+                return Ok(());
+            }
+            let start = vertices.len();
+            emit_quad(
+                bounds,
+                [
+                    [uv[0], uv[1]],
+                    [uv[2], uv[1]],
+                    [uv[2], uv[3]],
+                    [uv[0], uv[3]],
+                ],
+                *texture_page,
+                *color,
+                if *glint { super::UI_STYLE_GLINT } else { 0 },
+                UiBlendMode::Alpha,
+                clip,
+                vertices,
+                indices,
+                batches,
+            )?;
+            for vertex in &mut vertices[start..] {
+                vertex.style_flags |= render_api::UI_STYLE_SPRITE_COLOR_MASK;
+                vertex.overlay_color = [
+                    f32::from(tint[0]) / 255.0,
+                    f32::from(tint[1]) / 255.0,
+                    f32::from(tint[2]) / 255.0,
+                    0.0,
+                ];
+                vertex.alpha_cutoff = 1.0 / 255.0;
+            }
+            Ok(())
+        }
         UiVisual::Sprite {
+            texture_page,
+            uv,
+            color,
+        }
+        | UiVisual::RgbCoverageSprite {
             texture_page,
             uv,
             color,
@@ -140,6 +239,7 @@ fn emit_untransformed(
             } else {
                 0
             };
+            let start = vertices.len();
             emit_quad(
                 bounds,
                 [
@@ -156,7 +256,13 @@ fn emit_untransformed(
                 vertices,
                 indices,
                 batches,
-            )
+            )?;
+            if matches!(visual, UiVisual::RgbCoverageSprite { .. }) {
+                for vertex in &mut vertices[start..] {
+                    vertex.style_flags |= render_api::UI_STYLE_RGB_COVERAGE;
+                }
+            }
+            Ok(())
         }
         UiVisual::Gradient {
             texture_page,
@@ -213,13 +319,52 @@ fn emit_untransformed(
                 ],
                 *texture_page,
                 [*color; 4],
-                *style,
+                u16::from(*style),
                 UiBlendMode::Alpha,
                 clip,
                 vertices,
                 indices,
                 batches,
             )
+        }
+        UiVisual::RepeatedSprite {
+            texture_page,
+            tile_uv: uv,
+            source,
+            color,
+            style,
+        } => {
+            if is_empty(bounds) {
+                return Ok(());
+            }
+            let first = vertices.len();
+            emit_colored_quad(
+                [
+                    [bounds.min().x(), bounds.min().y()],
+                    [bounds.max().x(), bounds.min().y()],
+                    [bounds.max().x(), bounds.max().y()],
+                    [bounds.min().x(), bounds.max().y()],
+                ],
+                [
+                    [uv[0], uv[1]],
+                    [uv[2], uv[1]],
+                    [uv[2], uv[3]],
+                    [uv[0], uv[3]],
+                ],
+                *texture_page,
+                [*color; 4],
+                0,
+                UiBlendMode::Alpha,
+                clip,
+                vertices,
+                indices,
+                batches,
+            )?;
+            for vertex in &mut vertices[first..] {
+                vertex.style_flags |= u32::from(*style);
+                vertex.overlay_color = *source;
+            }
+            Ok(())
         }
         UiVisual::RotatedSprite {
             texture_page,
@@ -328,6 +473,67 @@ impl Rotation {
     }
 }
 
+/// Labels with more glyphs than this skip those outside their clip. Shorter ones emit every
+/// glyph, so scrolling patches their vertices in place instead of rebuilding the list.
+const UNCULLED_GLYPHS: usize = 1_024;
+
+/// The part of a long label that can reach its clip, in the layout's 1/64 pixels.
+#[derive(Clone, Copy)]
+pub(super) struct TextWindow([f32; 4]);
+
+impl TextWindow {
+    /// `None` when every glyph draws: short labels, and projections, which the GPU clips.
+    pub(super) fn new(
+        layout: &crate::TextLayout,
+        shadow: TextShadow,
+        bounds: UiRect,
+        space: DrawSpace<'_>,
+    ) -> Option<Self> {
+        if layout.glyphs().len() <= UNCULLED_GLYPHS || space.projection.is_some() {
+            return None;
+        }
+        let clip = space.clip;
+        let [left, top, right, bottom] = match space.transform {
+            Some(transform) => transform.preimage(clip),
+            None => [
+                clip.min().x(),
+                clip.min().y(),
+                clip.max().x(),
+                clip.max().y(),
+            ],
+        };
+        // Shadow, bold and italic ink leaves the glyph's box, and device snapping can move it.
+        let key = layout.key();
+        let shadow = match shadow {
+            TextShadow::None => 0.0,
+            TextShadow::Offset64(offset) => {
+                f32::from(key.scale_1024) / 1_024.0 * offset as f32 / 64.0
+            }
+        };
+        let styles = TEXT_BOLD_OFFSET_64 as f32 / 64.0 + crate::TEXT_ITALIC_SHEAR_PX;
+        let reach = 2.0 + shadow + styles * key.effect_scale();
+        let [x, y] = [bounds.min().x(), bounds.min().y()];
+        let edges = [
+            left - x - reach,
+            top - y - reach,
+            right - x + reach,
+            bottom - y + reach,
+        ]
+        .map(|edge| edge * 64.0);
+        edges
+            .iter()
+            .all(|edge| edge.is_finite())
+            .then_some(Self(edges))
+    }
+
+    /// Whether `glyph`'s ink can reach the clip.
+    pub(super) fn shows(self, glyph: &GlyphQuad) -> bool {
+        let [left, top, right, bottom] = self.0;
+        let ink = glyph.bounds_64.map(|edge| edge as f32);
+        ink[2] > left && ink[3] > top && ink[0] < right && ink[1] < bottom
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_text(
     layout: &crate::TextLayout,
@@ -354,12 +560,20 @@ fn emit_text(
         && clip.projection.is_none()
         && clip.transform.is_none())
     .then_some(wrap.device_scale_65536 as f32 / 65_536.0);
+    let window = if rotation.is_none() {
+        TextWindow::new(layout, shadow, bounds, clip)
+    } else {
+        None
+    };
     let shadow_pass = match shadow {
         TextShadow::None => None,
         TextShadow::Offset64(offset_64) => Some((scale * offset_64 as f32 / 64.0, true)),
     };
     for (offset, shadowed) in shadow_pass.into_iter().chain(std::iter::once((0.0, false))) {
         for (index, glyph) in layout.glyphs().iter().enumerate() {
+            if window.is_some_and(|window| !window.shows(glyph)) {
+                continue;
+            }
             let glyph_bounds = UiRect::new(
                 UiPoint::new(
                     bounds.min().x() + glyph.bounds_64[0] as f32 / 64.0 + offset,
@@ -391,9 +605,9 @@ fn emit_text(
             };
             // §k swaps to a same-width raster, stable within a frame
             // (so both passes agree) and animated across frames.
-            let (page, uv) = obfuscated_raster(glyph, index, layout_id, effects);
+            let (page, uv) = effects.glyph_raster(glyph, index, layout_id);
             let shear = if glyph.style.italic {
-                ITALIC_SHEAR_PX * effect_scale
+                crate::TEXT_ITALIC_SHEAR_PX * effect_scale
             } else {
                 0.0
             };
@@ -406,7 +620,7 @@ fn emit_text(
                 uv,
                 page,
                 glyph_color,
-                (u8::from(glyph.linear_sampling) * UI_STYLE_BILINEAR)
+                u16::from(u8::from(glyph.linear_sampling) * UI_STYLE_BILINEAR)
                     | glyph.rendering.style_flags(),
                 shear,
                 bold_offset,
@@ -422,24 +636,21 @@ fn emit_text(
     Ok(())
 }
 
-/// The `(page, uv)` to draw for one glyph: a same-width scramble target when
-/// obfuscated and a pool is present, otherwise the glyph's own raster.
-fn obfuscated_raster(
-    glyph: &GlyphQuad,
-    index: usize,
-    layout_id: u64,
-    effects: TextEffects<'_>,
-) -> (u16, [u16; 4]) {
-    if glyph.style.obfuscated
-        && let Some(pool) = effects.obfuscation
-    {
-        let width = glyph.uv[2].saturating_sub(glyph.uv[0]);
-        let selector = obfuscation_selector(effects.obfuscation_seed, layout_id, index);
-        if let Some(swapped) = pool.pick(width, selector) {
-            return swapped;
+impl TextEffects<'_> {
+    /// The `(page, uv)` to draw for one glyph: a same-width scramble target when
+    /// obfuscated and a pool is present, otherwise the glyph's own raster.
+    pub fn glyph_raster(self, glyph: &GlyphQuad, index: usize, layout_id: u64) -> (u16, [u16; 4]) {
+        if glyph.style.obfuscated
+            && let Some(pool) = self.obfuscation
+        {
+            let width = glyph.uv[2].saturating_sub(glyph.uv[0]);
+            let selector = obfuscation_selector(self.obfuscation_seed, layout_id, index);
+            if let Some(swapped) = pool.pick(width, selector) {
+                return swapped;
+            }
         }
+        (glyph.page, glyph.uv)
     }
-    (glyph.page, glyph.uv)
 }
 
 /// splitmix64 mix so a `(seed, layout, glyph)` triple selects one pool slot;
@@ -456,14 +667,14 @@ fn obfuscation_selector(seed: u64, layout_id: u64, index: usize) -> u64 {
 
 /// Emits one glyph: italic leans the top edge right by `shear`, and a
 /// `Some(bold_offset)` draws a second copy shifted right to embolden it. Styles
-/// are pure geometry; glyph vertices carry no style bits (bit 1 is the glint).
+/// use geometry; vertices retain the font's sampling and coverage flags.
 #[allow(clippy::too_many_arguments)]
 fn emit_text_glyph(
     glyph_bounds: UiRect,
     uv: [u16; 4],
     page: u16,
     color: [u8; 4],
-    style_flags: u8,
+    style_flags: u16,
     shear: f32,
     bold_offset: Option<f32>,
     device_grid: Option<f32>,
@@ -532,7 +743,7 @@ fn emit_quad(
         uv,
         texture_page,
         color,
-        style_flags,
+        u16::from(style_flags),
         blend,
         clip,
         vertices,
@@ -583,7 +794,7 @@ fn emit_rotated_quad(
         uv,
         texture_page,
         color,
-        style_flags,
+        u16::from(style_flags),
         blend,
         clip,
         vertices,
@@ -598,7 +809,7 @@ fn emit_positioned_quad(
     uv: [[u16; 2]; 4],
     texture_page: u16,
     color: [u8; 4],
-    style_flags: u8,
+    style_flags: u16,
     blend: UiBlendMode,
     clip: DrawSpace<'_>,
     vertices: &mut Vec<UiVertex>,
@@ -626,7 +837,7 @@ fn emit_colored_quad(
     uv: [[f32; 2]; 4],
     texture_page: u16,
     colors: [[u8; 4]; 4],
-    style_flags: u8,
+    style_flags: u16,
     blend: UiBlendMode,
     clip: DrawSpace<'_>,
     vertices: &mut Vec<UiVertex>,
@@ -667,10 +878,15 @@ fn emit_colored_quad(
             clip_w,
             uv,
             color,
-            style_flags: u16::from(style_flags),
-            alpha_test: clip
-                .projection
-                .is_some_and(|projection| projection.alpha_test),
+            style_flags: u32::from(style_flags)
+                | if clip
+                    .projection
+                    .is_some_and(|projection| projection.alpha_test)
+                {
+                    render_api::UI_STYLE_ALPHA_TEST
+                } else {
+                    0
+                },
             alpha_cutoff: -1.0,
             model_light: 1.0,
             overlay_color: [0.0; 4],

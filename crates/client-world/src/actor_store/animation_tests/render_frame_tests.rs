@@ -1,5 +1,6 @@
 //! Render frames sampled from actors that packets spawned and ticks completed.
-use std::{borrow::Cow, collections::HashMap, sync::Arc};
+use hashbrown::HashMap;
+use std::{borrow::Cow, sync::Arc};
 
 use assets::{EntityAssetKind, RuntimeEntityAssets};
 
@@ -7,10 +8,11 @@ use crate::actor_store::ActorStore;
 use actor_animation::{MAX_MOLANG_OPS_PER_RENDER_FRAME, test_support};
 
 mod camera_tests;
+mod dye_color_tests;
 mod first_presentation_tests;
 mod multi_tick_tests;
 mod orb_tests;
-mod wolf_color_tests;
+mod sheep_color_tests;
 
 /// Spawns one completed counting rig with the ordinary material contract.
 fn fixture() -> ActorStore {
@@ -72,10 +74,18 @@ fn occluded_ordinary_rigs_preserve_the_budget_for_visible_frame_layers() {
     marker_layer.rig = 1;
     marker_layer.condition = Some(3);
     marker_layer.first_slot = 1;
-    marker_layer.material_state = Some(assets::EntityRenderMaterialState {
-        depth_always: true,
-        ..Default::default()
-    });
+    marker_layer.material_state = Some(assets::EntityRenderMaterialState::default());
+    marker_layer.material_definition = Some(compiled.render.materials.len() as u32);
+    compiled.render.materials = compiled
+        .render
+        .materials
+        .iter()
+        .cloned()
+        .chain([assets::entity::material::EntityMaterialDefinition {
+            depth_func: assets::entity::material::EntityMaterialCompare::Always,
+            ..Default::default()
+        }])
+        .collect();
     compiled.render.layers = vec![compiled.render.layers[0], marker_layer].into_boxed_slice();
     let mut marker_slot = compiled.render.slots[0];
     marker_slot.first_candidate = 1;
@@ -118,14 +128,18 @@ fn occluded_ordinary_rigs_preserve_the_budget_for_visible_frame_layers() {
     assert!(store.actor_rig(2).unwrap().render.is_empty());
     let mut probe = store.render_frame(0.5);
     let marker_layers = probe.layers(2).unwrap();
-    assert!(marker_layers[0].material_state.unwrap().depth_always);
+    assert!(
+        marker_layers[0]
+            .render_state
+            .is_some_and(|raster| raster.ignores_stored_depth())
+    );
     let marker_cost = MAX_MOLANG_OPS_PER_RENDER_FRAME - probe.remaining_ops();
     assert!(marker_cost > 0);
 
     let mut frame = store.render_frame(0.5);
     frame.set_remaining_ops(marker_cost);
-    assert!(!frame.has_always_depth_material(1));
-    assert!(frame.has_always_depth_material(2));
+    assert!(!frame.has_occlusion_bypass_material(1));
+    assert!(frame.has_occlusion_bypass_material(2));
     assert_eq!(frame.layers(2).unwrap(), marker_layers);
 }
 
@@ -161,6 +175,7 @@ fn render_frame_variables_and_rng_never_advance_the_completed_tick_state() {
     assert_eq!(store.actor_rig(1).unwrap().render, tick_layers);
     assert_eq!(store.get(1).unwrap(), &actor);
     assert_eq!(store.animation_stats(), stats);
+    drop(frame);
     store.advance_interpolation_ticks(1);
     assert_eq!(store.actor_rig(1).unwrap().render[0].color[0], 2.0);
     assert_eq!(store.render_frame(0.5).layers(1).unwrap()[0].color[0], 2.0);

@@ -1,15 +1,23 @@
-//! Item tooltip text: name, potion effects, enchantments and lore.
+//! Item tooltip text: name, potion effects, enchantments, equipment stats, firework details,
+//! shulker box contents and lore.
 
 use assets::facts::PotionForm;
+use inventory::inventory_ledger::PlayerInventoryLedger;
 use protocol::NetworkItemStack;
 
 use super::UiRuntime;
 use super::hud_layout::TooltipLine;
 
+mod contents;
+mod equipment;
+mod fireworks;
+
 const NAME_COLOR: [u8; 4] = [255, 255, 255, 255];
 const ENCHANT_COLOR: [u8; 4] = [170, 170, 170, 255];
 const LORE_COLOR: [u8; 4] = [170, 0, 170, 255];
-const BENEFICIAL_EFFECT_COLOR: [u8; 4] = [85, 85, 255, 255];
+/// The fallback colour of the `§9` (blue) format code.
+const BLUE_TEXT_COLOR: [u8; 4] = [85, 85, 255, 255];
+const BENEFICIAL_EFFECT_COLOR: [u8; 4] = BLUE_TEXT_COLOR;
 const HARMFUL_EFFECT_COLOR: [u8; 4] = [255, 85, 85, 255];
 
 /// The potion form of a vanilla potion item identifier.
@@ -82,12 +90,16 @@ fn level_text(runtime: &UiRuntime, level: u8) -> String {
         .map_or_else(|| level.to_string(), |text| text.to_string())
 }
 
-/// An enchantment's localized name and level numeral (`Sharpness II`).
+/// An enchantment's localized name and level, omitting level 1 for single-level enchantments.
 pub(super) fn enchantment_name(runtime: &UiRuntime, id: i16, level: u8) -> String {
-    let label = inventory::enchantments::enchantment(id)
+    let enchantment = inventory::enchantments::enchantment(id);
+    let label = enchantment
         .map(|enchantment| enchantment.lang_key)
         .and_then(|key| runtime.translation(key))
         .map_or_else(|| format!("Enchantment {id}"), |text| text.to_string());
+    if level == 1 && enchantment.is_some_and(|e| e.max_level == 1) {
+        return label;
+    }
     format!("{label} {}", level_text(runtime, level))
 }
 
@@ -150,9 +162,18 @@ pub(super) fn name_line(
     Some(TooltipLine { text: name, color })
 }
 
-/// The tooltip for one stack; a server-stated name wins over the item's own.
+/// The heading of a creative catalog group, independent of its preview stack.
+pub(super) fn group_heading(name: &str) -> TooltipLine {
+    TooltipLine {
+        text: format!("{name}§r"),
+        color: NAME_COLOR,
+    }
+}
+
+/// The tooltip for one stack. A server-stated name wins over the item's own.
 pub(super) fn tooltip_lines(
     runtime: &UiRuntime,
+    ledger: &PlayerInventoryLedger,
     stack: &NetworkItemStack,
     identifier: Option<&str>,
     stated_name: Option<&str>,
@@ -175,6 +196,11 @@ pub(super) fn tooltip_lines(
             text: enchantment_name(runtime, *id, *level),
             color: ENCHANT_COLOR,
         });
+    }
+    if let Some(identifier) = identifier {
+        lines.extend(equipment::lines(runtime, ledger, identifier, stack));
+        lines.extend(fireworks::lines(runtime, identifier, &stack.extra_data));
+        lines.extend(contents::lines(runtime, ledger, identifier, &facts));
     }
     lines.extend(display.lore.iter().map(|line| TooltipLine {
         text: line.to_string(),

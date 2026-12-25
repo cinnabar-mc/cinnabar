@@ -1,16 +1,8 @@
 //! Retained block-use picks and placement observations.
-use crate::{
-    mining::verified_selection,
-    movement::{MovementTicker, PhysicsCollisionRegistries},
-};
-use bevy::prelude::{Res, ResMut, Resource};
+use bevy::prelude::Resource;
 use client_presentation::local_player::{InteractionOriginSnapshot, LocalViewPose};
 use client_ui::ui_runtime::UiRuntime;
-use gameplay::{
-    block_use::UseSurroundings, interaction_authority::FrozenBlockObservation,
-    mining::FrozenMiningSelection,
-};
-use sim::PaletteWorld;
+use gameplay::mining::{FrozenMiningSelection, verified_selection};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
 mod prediction_frames;
@@ -19,8 +11,9 @@ mod prediction_frames;
 #[derive(Resource, Debug, Default)]
 pub struct BlockUseRuntime {
     owner: gameplay::block_use::BlockUseRuntime,
-    /// The latest published frame pick; build actions run before the next publication.
     previous_pick: Option<FramePick>,
+    pending_picks: Vec<FramePick>,
+    last_actor_use: Option<(u64, u64, std::time::Duration)>,
     pub prediction_frames: prediction_frames::PredictionFrames,
 }
 impl std::ops::Deref for BlockUseRuntime {
@@ -40,48 +33,99 @@ impl std::ops::DerefMut for BlockUseRuntime {
 /// One frame's eye ray; vanilla builds from the picks of the frames before each tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FramePick {
-    /// Movement authority when the pick was taken; a correction or reanchor retires it.
+    /// Position authority when the pick was taken; any correction or reanchor retires it.
     authority: (SessionGeneration, PositionAuthorityGeneration),
     pub session_generation: SessionGeneration,
     pub actor_session_id: u64,
     pub origin: bevy::prelude::Vec3,
     pub direction: bevy::prelude::Vec3,
+    pub hits: FrameHits,
+}
+
+/// Independent frame picks; None means that query was unavailable, not a clear miss.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameHits {
+    /// Full float segment endpoint captured before choosing or trimming either hit.
+    pub endpoint: [f32; 3],
+    pub ordinary: Option<gameplay::block_use::PickResult>,
+    pub liquid: Option<gameplay::block_use::PickResult>,
 }
 
 impl BlockUseRuntime {
+    /// Records an actor interaction only after its packet was admitted.
+    pub fn record_actor_use(&mut self, session: u64, actor: u64, now: std::time::Duration) {
+        self.last_actor_use = Some((session, actor, now));
+    }
+
+    /// Returns a recent interaction from this session for a newly opened screen.
+    pub fn recent_actor_use(&self, session: u64, now: std::time::Duration) -> Option<u64> {
+        let (saved_session, actor, at) = self.last_actor_use?;
+        (saved_session == session
+            && now
+                .checked_sub(at)
+                .is_some_and(|age| age <= std::time::Duration::from_secs(5)))
+        .then_some(actor)
+    }
     /// Keeps this frame's published pick for the build actions before the next tick.
     pub fn retain_pick(
         &mut self,
         origin: &InteractionOriginSnapshot,
         authority: (SessionGeneration, PositionAuthorityGeneration),
+        hits: FrameHits,
     ) {
+        if self
+            .pending_picks
+            .last()
+            .is_some_and(|pick| pick.authority != authority)
+        {
+            self.pending_picks.clear();
+        }
         self.previous_pick = origin.outbound_ray().map(|ray| FramePick {
             authority,
             session_generation: ray.session_generation(),
             actor_session_id: ray.actor_session_id(),
             origin: ray.origin(),
             direction: ray.direction(),
+            hits,
         });
+        if let Some(pick) = self.previous_pick {
+            self.pending_picks.push(pick);
+        }
     }
 
-    /// The retained pick, if it was taken under `authority`.
-    pub fn pick(
-        &self,
-        authority: (SessionGeneration, PositionAuthorityGeneration),
-    ) -> Option<FramePick> {
+    /// Consumes the accumulated frame picks once, retiring observations from older authority.
+    pub fn take_picks(&mut self, movement: &gameplay::movement::MovementTicker) -> Vec<FramePick> {
+        let authority = movement.position_authority_identity();
+        std::mem::take(&mut self.pending_picks)
+            .into_iter()
+            .filter(|pick| pick.authority == authority)
+            .collect()
+    }
+
+    /// Retires only the tick's buffered observations, preserving the latest pick for presses.
+    pub fn discard_pending_picks(&mut self) {
+        self.pending_picks.clear();
+    }
+
+    /// Marks a failed frame query without discarding the earlier observations awaiting a tick.
+    pub fn unavailable_pick(&mut self) {
+        self.previous_pick = None;
+    }
+
+    /// Drops observations when a frame has no usable interaction origin or world.
+    pub fn clear_picks(&mut self) {
+        self.previous_pick = None;
+        self.pending_picks.clear();
+    }
+
+    /// The retained pick, unless any reanchor (a replayed correction included) moved the
+    /// player since it was taken.
+    pub fn pick(&self, movement: &gameplay::movement::MovementTicker) -> Option<FramePick> {
         self.previous_pick
-            .filter(|previous| previous.authority == authority)
+            .filter(|previous| previous.authority == movement.position_authority_identity())
     }
 }
 
-/// Retains each frame's published (and assisted) pick for the next tick's build actions.
-pub fn retain_block_use_pick(
-    origin: Res<InteractionOriginSnapshot>,
-    movement: Res<MovementTicker>,
-    mut runtime: ResMut<BlockUseRuntime>,
-) {
-    runtime.retain_pick(&origin, movement.interaction_authority_identity());
-}
 /// Freezes player backing unless its local mutation or hotbar change still awaits transport.
 pub fn verified_use_selection(
     player_runtime: &client_state::PlayerRuntime,
@@ -101,58 +145,20 @@ pub fn verified_use_selection(
 }
 
 #[cfg(test)]
+mod pick_tests;
+#[cfg(test)]
 mod tests;
 
-/// Adapts the published world to gameplay's switch prediction.
-pub fn predicted_toggle(
-    collisions: &PhysicsCollisionRegistries,
-    stream: &chunk_pipeline::WorldStream,
-    clicked: u32,
-) -> Option<u32> {
-    gameplay::block_use::predicted_toggle(
-        collisions,
-        &crate::movement::world_view::GameplayWorldView(stream),
-        clicked,
-    )
-}
-/// Resolves placement through the caller's palette view, preserving its query observation.
-pub fn predicted_placement(
-    collisions: &PhysicsCollisionRegistries,
-    stream: &chunk_pipeline::WorldStream,
-    world: &PaletteWorld<'_>,
-    item_block: i32,
-    observed: &FrozenBlockObservation,
-    surroundings: &UseSurroundings,
-    view: LocalViewPose,
-) -> Option<gameplay::block_use::PredictedPlacement> {
-    let mode = stream.network_id_mode();
-    let range = stream
-        .authority()
-        .dimension_range(stream.current_dimension())?;
+/// The player's pitch and yaw in vanilla's convention: degrees, yaw clockwise from south.
+pub fn player_rotation(view: LocalViewPose) -> [f32; 2] {
     let (yaw, pitch, _) = view.rotation().to_euler(bevy::math::EulerRot::YXZ);
-    gameplay::block_use::predicted_placement(
-        collisions,
-        mode,
-        held_block_store_id(stream, item_block)?,
-        world,
-        &gameplay::block_use::PlacementContext {
-            clicked: observed.target.position,
-            input: gameplay::placement_state::PlacementInput {
-                face: observed.target.face,
-                click_position: observed.target.relative_hit,
-                yaw: gameplay::movement::wire_yaw(180.0 - yaw.to_degrees()),
-                pitch: -pitch.to_degrees(),
-            },
-            surroundings,
-            build_height: range.base_sub_chunk_y * 16
-                ..(range.base_sub_chunk_y + range.sub_chunk_count as i32) * 16,
-        },
-    )
+    [
+        -pitch.to_degrees(),
+        sim::wrap_degrees(180.0 - yaw.to_degrees()),
+    ]
 }
+
 /// Resolves an item block through the production gameplay boundary.
 pub fn held_block_store_id(stream: &chunk_pipeline::WorldStream, item_block: i32) -> Option<u32> {
-    gameplay::block_use::held_block_store_id(
-        &crate::movement::world_view::GameplayWorldView(stream),
-        item_block,
-    )
+    gameplay::block_use::held_block_store_id(stream.authority(), item_block)
 }

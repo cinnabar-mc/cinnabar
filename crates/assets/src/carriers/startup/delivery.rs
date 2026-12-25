@@ -6,7 +6,7 @@ use crate::{
     RuntimeEntityAssets, RuntimeHudCatalog, RuntimeIconCatalog, RuntimeLangCatalog,
     RuntimeUiAssets, UiAtlasPage, VANILLA_EN_US_LANG_SHA256, VANILLA_SOURCE_MANIFEST,
     active_content_registry_protocol, canonical_source_manifest_sha256,
-    pinned_block_registry_bytes, read_physics_registry_for_protocol, read_registry_for_protocol,
+    pinned_block_registry_bytes,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -238,16 +238,14 @@ impl MemoryCarriers {
             }
             let registry = pinned_block_registry_bytes();
             let protocol = active_content_registry_protocol();
-            let records = read_registry_for_protocol(registry, protocol)?;
             if format!("{:x}", Sha256::digest(self.read(&carriers::BLOCK_PHYSICS)?))
-                != include_str!("../../../data/block-physics-v2193.sha256").trim()
+                != include_str!("../../../data/block-physics-v2259.sha256").trim()
             {
                 return Err("physics carrier does not match its startup pin".into());
             }
-            let physics = read_physics_registry_for_protocol(
+            let (_, physics) = PhysicsRegistry::read_with_blocks(
                 self.read(&carriers::BLOCK_PHYSICS)?,
                 registry,
-                &records,
                 protocol,
             )?;
             Ok(StartupCarriers {

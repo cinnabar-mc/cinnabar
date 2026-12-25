@@ -34,7 +34,7 @@ func writeBlockItemRouteTable(output, bregPath string) error {
 	if err != nil {
 		return err
 	}
-	table, err := generateBlockItemRouteTable(world.Items(), records, breg, world.DefaultBlockRegistry, protocol, protocol == v2193BlockProtocol)
+	table, err := generateBlockItemRouteTable(world.Items(), records, breg, world.DefaultBlockRegistry, protocol, protocol == v2259BlockProtocol)
 	if err != nil {
 		return err
 	}
@@ -57,7 +57,7 @@ func encodeBlockItemRouteTable(table BlockItemRouteTable, protocol uint32) ([]by
 		return nil, err
 	}
 	encoded = append(encoded, '\n')
-	if protocol == v2193BlockProtocol {
+	if protocol == v2259BlockProtocol {
 		// This semantic-neutral byte revision forces existing autocrlf checkouts
 		// to rematerialize the active carrier after its tracked-LF pin lands.
 		encoded = bytes.Replace(encoded, []byte(`"schema":`), []byte(`"schema" :`), 1)
@@ -145,4 +145,24 @@ func registeredBlockRuntimeID(registry world.BlockRegistry, block world.Block) (
 		}
 	}()
 	return registry.BlockRuntimeID(block), true
+}
+
+func readBREG1003IdentitiesForProtocol(data []byte, expectedProtocol uint32) ([]bregLightIdentity, error) {
+	_, records, err := decodeBREGRecords(data, expectedProtocol)
+	if err != nil {
+		return nil, err
+	}
+	identities := make([]bregLightIdentity, len(records))
+	for index, record := range records {
+		identities[index] = bregLightIdentity{
+			SequentialID: record.SequentialID, NetworkHash: record.NetworkHash,
+			Name: record.Name, StateJSON: record.StateJSON,
+		}
+	}
+	return identities, nil
+}
+
+func slicesContainsKey[V any](values map[string]V, key string) bool {
+	_, ok := values[key]
+	return ok
 }

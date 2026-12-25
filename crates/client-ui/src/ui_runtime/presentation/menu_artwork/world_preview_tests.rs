@@ -70,7 +70,7 @@ fn scrolling_past_the_atlas_budget_installs_the_revealed_world_preview() {
     let view = catalog();
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
-    presentation.menu_hit_targets = vec![row(0)];
+    presentation.menu.menu_hit_targets = vec![row(0)];
     presentation.sync_menu_artwork_view(&view);
     presentation.finish_menu_artwork();
     let first = thumbnail_key(&format!("{:016x}", 0));
@@ -78,12 +78,12 @@ fn scrolling_past_the_atlas_budget_installs_the_revealed_world_preview() {
     let last = thumbnail_key(&format!("{last_index:016x}"));
     assert!(presentation.menu_artwork_icon(&first).is_some());
     assert!(presentation.menu_artwork_icon(&last).is_none());
-    presentation.menu_hit_targets = vec![row(last_index - 1), row(last_index)];
+    presentation.menu.menu_hit_targets = vec![row(last_index - 1), row(last_index)];
     presentation.sync_menu_artwork_view(&view);
     presentation.finish_menu_artwork();
     assert!(presentation.menu_artwork_icon(&last).is_some());
     assert!(presentation.menu_artwork_icon(&first).is_none());
-    assert_eq!(presentation.menu_artwork_set.images.len(), 2);
+    assert_eq!(presentation.menu.menu_artwork_set.images.len(), 2);
 }
 
 #[test]
@@ -93,21 +93,23 @@ fn the_edited_world_gets_atlas_space_from_play_and_storage() {
     let id = format!("{last_index:016x}");
     view.local.screen = Screen::Edit;
     view.local.edited = Some(World {
+        options: Default::default(),
         id: id.clone(),
         name: "Preview".into(),
         game_mode: bridge::GameMode::Survival,
         generator: Default::default(),
         difficulty: Default::default(),
-        backend: bridge::Backend::Dragonfly,
+        backend: bridge::Backend::LegacyDragonfly,
         seed: 0,
         created_unix: 0,
         last_played_unix: 0,
+        options_unavailable: false,
         size_bytes: 0,
     });
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     // Row geometry from the old list must not take space from the edited preview.
-    presentation.menu_hit_targets = (0..MAX_ARTWORKS).map(row).collect();
+    presentation.menu.menu_hit_targets = (0..MAX_ARTWORKS).map(row).collect();
     for screen in [MenuScreen::Play, MenuScreen::Settings] {
         view.screen = screen;
         presentation.sync_menu_artwork_view(&view);
@@ -117,10 +119,15 @@ fn the_edited_world_gets_atlas_space_from_play_and_storage() {
                 .menu_artwork_icon(&thumbnail_key(&id))
                 .is_some()
         );
-        assert_eq!(presentation.menu_artwork_set.images.len(), 1);
+        assert_eq!(presentation.menu.menu_artwork_set.images.len(), 1);
     }
-    view.local.screen = Screen::ConfirmDelete;
-    assert_eq!(view_images(&view, &presentation.menu_hit_targets).len(), 1);
+    for modal in [Screen::ConfirmDelete, Screen::ExportSucceeded] {
+        view.local.screen = modal;
+        assert_eq!(
+            view_images(&view, &presentation.menu.menu_hit_targets).len(),
+            1
+        );
+    }
     view.local.screen = Screen::Create;
-    assert!(view_images(&view, &presentation.menu_hit_targets).is_empty());
+    assert!(view_images(&view, &presentation.menu.menu_hit_targets).is_empty());
 }

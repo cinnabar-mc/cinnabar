@@ -8,10 +8,10 @@ use {
 impl UiPresentationRuntime {
     /// Counts and rate-limits rejected UI frames without changing session authority.
     pub fn record_frame_failure(&mut self, error: &UiPresentationError) {
-        self.rejected_frames = self.rejected_frames.saturating_add(1);
-        if self.rejected_frames.is_power_of_two() {
+        self.publication.rejected_frames = self.publication.rejected_frames.saturating_add(1);
+        if self.publication.rejected_frames.is_power_of_two() {
             tracing::warn!(
-                rejected_frames = self.rejected_frames,
+                rejected_frames = self.publication.rejected_frames,
                 ?error,
                 "skipped invalid UI frame"
             );
@@ -20,24 +20,52 @@ impl UiPresentationRuntime {
 
     /// Returns the number of rejected UI frames in this presentation runtime.
     pub const fn rejected_frame_count(&self) -> u64 {
-        self.rejected_frames
+        self.publication.rejected_frames
     }
 
     pub fn set_loading_stage(&mut self, stage: Option<LoadingStage>) {
         self.loading_stage = stage;
     }
 
-    pub fn set_menu_view(&mut self, view: Option<MenuView>) {
-        if let (Some(current), Some(incoming)) = (&self.menu_view, &view)
-            && current.as_ref() == incoming
+    /// Whether anything changed.
+    pub fn set_menu_view(&mut self, view: Option<MenuView>) -> bool {
+        let mut changed = false;
+        if !view
+            .as_ref()
+            .is_some_and(|view| view.visible && view.touch_editor_open)
         {
-            return;
+            changed = self.close_touch_editor();
         }
-        self.menu_view = view.map(Arc::new);
+        let Some(mut incoming) = view else {
+            return self.menu.menu_view.take().is_some() || changed;
+        };
+        if let Some(current) = &self.menu.menu_view {
+            let before = current.settings.pointer;
+            let after = incoming.settings.pointer;
+            incoming.settings.pointer = before;
+            let same = current.as_ref() == &incoming;
+            incoming.settings.pointer = after;
+            if same && before == after {
+                return changed;
+            }
+            if same && self.favorite_at(before) == self.favorite_at(after) {
+                let updated = Arc::new(incoming);
+                if let Some(saved) = &mut self.menu.retained_menu
+                    && Arc::ptr_eq(&saved.view, current)
+                {
+                    saved.view = Arc::clone(&updated);
+                }
+                self.menu.menu_view = Some(updated);
+                return changed;
+            }
+        }
+        self.menu.menu_view = Some(Arc::new(incoming));
+        true
     }
 
     pub fn hit_test_menu(&self, position: UiPoint) -> Option<MenuAction> {
-        self.menu_hit_targets
+        self.menu
+            .menu_hit_targets
             .iter()
             .rev()
             .find_map(|(action, bounds)| bounds.contains(position).then_some(*action))
@@ -50,29 +78,44 @@ impl UiPresentationRuntime {
 
     /// Applies the platform safe area to layout and render clipping.
     /// A viewport too small for the fixed HUD shows no HUD.
-    pub fn set_safe_area(&mut self, safe_area: SafeArea) {
-        self.safe_area = safe_area;
+    /// Whether the insets changed.
+    pub fn set_safe_area(&mut self, safe_area: SafeArea) -> bool {
+        std::mem::replace(&mut self.safe_area, safe_area) != safe_area
+    }
+
+    /// Authored native panels use fixed design-pixel units inside the platform safe area.
+    pub fn mod_panel_viewport(&self, logical_size: [f32; 2]) -> [f32; 2] {
+        [
+            (logical_size[0] - self.safe_area.left() - self.safe_area.right()).max(0.0),
+            (logical_size[1] - self.safe_area.top() - self.safe_area.bottom()).max(0.0),
+        ]
+        .map(|extent| extent / ui::FONT_DESIGN_PIXEL_TEXELS as f32)
     }
 
     /// Borrows the captured HUD values for the app's publication adapters.
     pub fn hud_frame(&self) -> &HudFrame {
-        &self.hud_frame
+        &self.hud.hud_frame
     }
 
     pub fn hud_frame_mut(&mut self) -> &mut HudFrame {
-        &mut self.hud_frame
+        &mut self.hud.hud_frame
     }
 
-    /// Supplies the world-query adapter's projected nametag anchors for this frame.
-    pub fn set_nametag_anchors(&mut self, anchors: Vec<nametags::NametagAnchor>) {
+    /// Installs this frame's anchors and returns the retired buffer for reuse.
+    pub fn set_nametag_anchors(
+        &mut self,
+        anchors: Vec<nametags::NametagAnchor>,
+    ) -> Vec<nametags::NametagAnchor> {
+        self.nametags.nametag_bounds.finish_frame();
         if tracing::enabled!(tracing::Level::DEBUG) {
             let badges = anchors.iter().filter(|tag| tag.cinnabar_badge).count();
             let previous = self
+                .nametags
                 .nametag_anchors
                 .iter()
                 .filter(|tag| tag.cinnabar_badge)
                 .count();
-            if (anchors.len(), badges) != (self.nametag_anchors.len(), previous) {
+            if (anchors.len(), badges) != (self.nametags.nametag_anchors.len(), previous) {
                 tracing::debug!(
                     tags = anchors.len(),
                     badges,
@@ -80,51 +123,76 @@ impl UiPresentationRuntime {
                 );
             }
         }
-        self.nametag_anchors = anchors;
+        std::mem::replace(&mut self.nametags.nametag_anchors, anchors)
     }
 
     /// Selects the local actor identity for a separate own-tag cosmetic colour.
+    /// Name tags only, which the UI frame never draws.
     pub fn set_nametag_local_actor(&mut self, runtime_id: Option<u64>) {
-        self.nametag_local_actor = runtime_id;
+        self.nametags.nametag_local_actor = runtime_id;
     }
 
     /// The world-space tag quads for this frame's anchors.
     pub fn nametag_scene(&mut self) -> render_model::NametagScene {
         let palette = self.formatting_palette().copied().unwrap_or_default();
-        self.nametag_atlas.set_palette(palette);
-        let (font, glyphs) = (&self.font, &self.session_glyphs);
-        let dynamic_start = self.textures.dynamic_start();
-        let style = self
-            .screens
-            .mod_ui
-            .mod_actor_style()
-            .and_then(|style| style.nametags.as_ref());
+        self.nametags.nametag_atlas.set_palette(palette);
+        let (font, glyphs) = (&self.text.font, &self.images.session_glyphs);
+        let dynamic_start = self.images.textures.dynamic_start();
+        let style = self.screens.mod_ui.mod_nametag_style();
         let mut scene = nametags::build_nametag_scene(
-            &self.nametag_anchors,
-            style.map_or(1.0, |style| style.scale),
+            &self.nametags.nametag_anchors,
+            style,
             font,
-            &mut self.layouts,
-            &mut self.nametag_atlas,
+            &mut self.text.layouts,
+            &mut self.nametags.nametag_atlas,
             &|page| {
                 nametag_atlas::font_page(font, page).or_else(|| glyphs.page(dynamic_start, page))
             },
         );
+        let opacity = self
+            .gameplay_settings()
+            .value(launcher::menu::settings_options::SettingId::NametagBackgroundOpacity)
+            as f32
+            / 100.0;
+        nametags::style::background_opacity(&mut scene, opacity);
         if let Some(style) = style {
-            let own_anchor = self
-                .nametag_anchors
-                .iter()
-                .find(|anchor| Some(anchor.runtime_id) == self.nametag_local_actor)
-                .map(|anchor| anchor.position.to_array());
-            nametags::style_scene(&mut scene, style, own_anchor);
+            nametags::style::style_scene(&mut scene, style, self.nametags.nametag_local_actor);
         }
         scene
+    }
+
+    /// Installs this session's font before label bounds reserve presentation resources; whether
+    /// the session's art or fonts changed, which the UI frame also draws.
+    pub fn prepare_nametag_layout(&mut self, runtime: &UiRuntime) -> bool {
+        let changed = dynamic_textures::observe_session(self, runtime.session_id())
+            | session_glyphs::observe(self, Some(runtime.session_glyphs()));
+        self.nametags.nametag_bounds.begin_frame();
+        changed
+    }
+
+    /// Tests painted label bounds without changing actor eligibility or depth policy.
+    pub fn nametag_intersects_view(
+        &mut self,
+        anchor: &nametags::NametagAnchor,
+        clip_from_world: glam::Mat4,
+        rotation: glam::Quat,
+    ) -> bool {
+        let style = self.screens.mod_ui.mod_nametag_style();
+        self.nametags.nametag_bounds.intersects_view(
+            anchor,
+            clip_from_world,
+            rotation,
+            &self.text.font,
+            &mut self.text.layouts,
+            style,
+        )
     }
 
     /// Retained text-layout cache entries, exposed for the bounded-memory
     /// steady-state witnesses.
     #[cfg(test)]
     pub fn layout_cache_len(&self) -> usize {
-        self.layouts.len()
+        self.text.layouts.len()
     }
 
     /// Borrows loading readiness for the app's existing ordered preparation stage.
@@ -140,12 +208,47 @@ impl UiPresentationRuntime {
         self.loading_stage
     }
     /// Advances paper-doll presentation from the app's synchronous movement observation.
-    pub fn observe_paper_doll(&mut self, now: u64, state: Option<paper_doll::State>) {
-        self.hud_frame.paper_doll_visible = self.paper_doll.update(now, state);
+    /// Whether the doll's visibility changed; only it reaches a frame.
+    pub fn observe_paper_doll(&mut self, now: u64, state: Option<paper_doll::State>) -> bool {
+        let visible = self.preview.paper_doll.update(now, state);
+        std::mem::replace(&mut self.hud.hud_frame.paper_doll_visible, visible) != visible
     }
 
     /// The effective GUI preference consumed by the app scale adapter.
     pub fn gui_scale_preference(&self) -> Option<u8> {
         self.gui_scale_preference
+    }
+
+    /// The gameplay HUD root's size in GUI units for a window, inset by the safe area; none
+    /// when the window cannot hold the HUD.
+    pub fn hud_gui_viewport(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<[f32; 2]> {
+        let geometry = HudGeometry::new(
+            physical_size,
+            dpi_scale,
+            self.safe_area,
+            self.gui_scale_preference,
+        )?;
+        Some([geometry.gui_width, geometry.gui_height])
+    }
+
+    /// A window-logical point in the gameplay HUD root's GUI units, from the root's top left:
+    /// the space of [`Self::hud_gui_viewport`], independent of any panel's own scaling.
+    pub fn hud_gui_point(
+        &self,
+        logical: [f32; 2],
+        physical_size: [u32; 2],
+        dpi_scale: f32,
+    ) -> Option<[f32; 2]> {
+        let geometry = HudGeometry::new(
+            physical_size,
+            dpi_scale,
+            self.safe_area,
+            self.gui_scale_preference,
+        )?;
+        let point = [
+            (logical[0] - self.safe_area.left()) / geometry.scale,
+            (logical[1] - self.safe_area.top()) / geometry.scale,
+        ];
+        point.iter().all(|value| value.is_finite()).then_some(point)
     }
 }

@@ -53,15 +53,75 @@ Cinnabar previously let received Instabuild override `instant_break`, so surviva
 could take the creative mining route after a mode change despite the correct HUD.
 The capability now follows the confirmed game mode only. Regressions cover
 Survival with Instabuild enabled, Creative with it disabled, and a committed
-Creative → Survival → Creative transition while retaining the same wire evidence.
-Other ability grants and the passive evidence owner are unchanged. Vanilla mode-layer
-refresh is a separate incomplete gate; clearing all received layers
-would incorrectly discard higher-priority server grants.
+Creative → Survival → Creative transition.
 
 In the October 4 macOS/Metal scratch-BDS run, the console confirmed the local
 player's Creative-to-Survival transition. The user tested the rebuilt client and
 confirmed that breaking and dropped-item testing now work correctly. The
 capability matrix and retained-evidence transition regressions also pass.
+
+## Mode changes rewrite the mode-owned ability layers
+
+A vanilla game-mode change rewrites the player's ability layers in place; the
+server need not follow it with `UpdateAbilities`.
+Every change first clears the whole spectator layer. Survival and Adventure
+then define Flying, MayFly, Instabuild, Invulnerable and NoClip as false in the
+base layer. Creative grants MayFly, Instabuild and Invulnerable there and clears
+NoClip, leaving Flying as it was. Spectator defines its own layer instead. Higher
+layers, such as command grants, keep outranking the base layer, and a later
+`UpdateAbilities` replaces every layer again.
+
+Cinnabar applies the same assignment to its retained ability layers when it
+commits a mode. Before, it kept the last received layers, so a player who
+joined in Survival could not fly after `/gamemode creative`, and one who joined
+in Creative could still double-jump into flight after `/gamemode survival`.
+
+## Adventure block permission
+
+Before a destroy starts or a placement is predicted, the vanilla client runs its
+block-permission check. In Adventure that check does not read the Build or Mine grant
+first: with an empty hand it needs the PrivilegedBuilder ability, and while holding an
+item it needs that item's CanDestroy (destroying) or CanPlaceOn (placing) list to name
+the target block. Only then does the Mine or Build grant apply. Survival and Creative
+use the grants alone. A server that grants Mine to Adventure players therefore does
+not let a vanilla client start mining; Cinnabar previously did and sent destroy
+actions the server could only explain as a different game mode.
+
+List entries without a namespace name `minecraft:` blocks. A denied start reports a
+`DenyDestroyBlock` action, an attack swing and a missed swing. The immutable-world
+setting and border blocks remain unmodeled, and live acceptance against a real
+Bedrock server is outstanding.
+
+## Allow and deny block authority
+
+Allow and deny blocks govern their own cell and the whole column above it, and
+nothing below. The highest marker at or below the edited cell decides; markers above
+the cell, and markers in other columns, do not. Vanilla scans from the edited cell
+itself down to the dimension's minimum Y; Cinnabar stops at the first unloaded cell,
+so missing terrain below never applies a marker. Placement reads the destination
+cell; destroying and requested breaks read the destroyed cell, so breaking a deny
+block is refused by that block itself.
+
+An allow marker waives Adventure's held-item rule for that cell but does not grant
+Build or Mine, so a player without those grants still cannot edit. A deny marker
+refuses the edit. Without a marker, the ordinary game-mode rule stands. Neither
+marker affects item use, so doors, levers and containers still work above them.
+
+Marker authority is the WorldBuilder ability, or the OperatorCommands ability while in
+Creative. Both read through the ability layers; when no layer defines them, nobody has
+them. Operator authority therefore follows the ability bit, not the permission level: a
+Creative player whose custom permissions keep operator commands qualifies, and a Survival
+operator does not. Both authorities bypass the Adventure rule and marker authority and can
+edit the marker blocks themselves, while Build and Mine still decide their edit. Marker
+hardness is -1; because the shared destroy carrier records them as breakable, Cinnabar
+substitutes that hardness so a destroy the gate admits without marker authority makes no
+progress.
+
+Cinnabar applies this rule to predicted placement, local destroy prediction and
+mod-requested breaks. Server-owned world changes, such as commands, pistons and
+endermen, are not gated. Immutable-world off remains unmodeled: Cinnabar applies the
+Adventure held-item rule whenever Adventure lacks Build or Mine, which matches the
+immutable-world-on case. Border blocks and live acceptance remain incomplete.
 
 ## Incomplete historical replay
 

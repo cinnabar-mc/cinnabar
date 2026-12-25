@@ -17,6 +17,20 @@ mod picker;
 #[cfg(test)]
 mod tests;
 
+/// The player's skin, its dressing room and unsent skin updates.
+#[derive(Debug)]
+pub(super) struct SkinMenu {
+    /// The client's own skin, cloned into every reconnection's `NetworkConfig`.
+    pub(super) player_skin: crate::player_skin::LocalPlayerSkin,
+    pub(super) dressing_room: Arc<DressingRoomView>,
+    pub(super) dressing_room_worker: Option<Worker>,
+    /// Fallback pixels for catalog entries created before world assets were ready.
+    pub(super) default_player_skin: Option<render_api::StandardSkin>,
+    pub(super) skin_update_pending: bool,
+    pub(super) skin_outbound: Option<(u64, protocol::Packet)>,
+    pub(super) skin_packet_pending: Option<protocol::Packet>,
+}
+
 #[derive(Debug)]
 pub(super) struct Worker {
     commands: crossbeam_channel::Sender<Job>,
@@ -89,6 +103,25 @@ impl Outcome {
             packet,
             completed_command,
         }
+    }
+}
+
+/// Refreshes only the synthetic current entry, preserving catalog skins and cape choices.
+fn refresh_default_entries(view: &mut DressingRoomView, default: &render_api::StandardSkin) {
+    if !view
+        .skins
+        .iter()
+        .any(|entry| entry.id == "current" && entry.skin.rgba8 != default.rgba8)
+    {
+        return;
+    }
+    for entry in Arc::make_mut(&mut view.skins)
+        .iter_mut()
+        .filter(|entry| entry.id == "current")
+    {
+        entry.skin.rgba8 = default.rgba8.clone();
+        entry.skin.width = default.width;
+        entry.skin.height = default.height;
     }
 }
 
@@ -207,15 +240,19 @@ fn apply_job(layout: &InstallLayout, view: &mut DressingRoomView, job: Job) -> R
     match job {
         Job::Select(index) => catalog::select(layout, view, index),
         Job::Model(model) => catalog::set_model(layout, view, model),
-        Job::Import(None) => picker::pick(false)
-            .and_then(|path| path.map_or(Ok(()), |path| catalog::import(layout, view, &path))),
+        Job::Import(None) => picker::pick(false).and_then(|path| {
+            path.map_or(Ok(()), |path| catalog::import(layout, view, path.as_ref()))
+        }),
         Job::Import(Some(path)) => catalog::import(layout, view, &path),
         Job::Rename(index, name) => catalog::rename(layout, view, index, &name),
         Job::Delete(index) => catalog::delete(layout, view, index),
         Job::SelectCape(index) => catalog::select_cape(layout, view, index),
         Job::SelectCosmetic(hat) => catalog::select_cosmetic(layout, view, hat),
-        Job::ImportCape(None) => picker::pick(true)
-            .and_then(|path| path.map_or(Ok(()), |path| catalog::import_cape(layout, view, &path))),
+        Job::ImportCape(None) => picker::pick(true).and_then(|path| {
+            path.map_or(Ok(()), |path| {
+                catalog::import_cape(layout, view, path.as_ref())
+            })
+        }),
         Job::ImportCape(Some(path)) => catalog::import_cape(layout, view, &path),
         Job::RenameCape(index, name) => catalog::rename_cape(layout, view, index, &name),
         Job::DeleteCape(index) => catalog::delete_cape(layout, view, index),
@@ -227,57 +264,71 @@ type SkinPacketSender<'a> =
     dyn Fn(u64, protocol::Packet) -> Result<(), client_session::PacketSendError> + 'a;
 
 impl MenuRuntime {
+    /// Replaces the startup fallback with the validated carrier skin before joins are admitted.
+    pub fn refresh_default_player_skin(&mut self, skin: render_api::StandardSkin) {
+        let Some(default) = self.skins.default_player_skin.as_mut() else {
+            return;
+        };
+        *default = skin;
+        refresh_default_entries(Arc::make_mut(&mut self.skins.dressing_room), default);
+        if self.skins.player_skin.refresh_default_player_skin(default) {
+            self.skins.skin_update_pending = true;
+            self.skins.skin_packet_pending = None;
+            self.skins.skin_outbound = None;
+        }
+    }
+
     pub(super) fn ensure_dressing_room(&mut self) {
-        if self.dressing_room_worker.is_some() {
+        if self.skins.dressing_room_worker.is_some() {
             return;
         }
-        match Worker::start(self.layout.clone(), self.player_skin.clone()) {
+        match Worker::start(self.layout.clone(), self.skins.player_skin.clone()) {
             Ok(worker) => {
-                self.dressing_room_worker = Some(worker);
-                Arc::make_mut(&mut self.dressing_room).busy = true;
+                self.skins.dressing_room_worker = Some(worker);
+                Arc::make_mut(&mut self.skins.dressing_room).busy = true;
             }
-            Err(error) => Arc::make_mut(&mut self.dressing_room).message = Some(error),
+            Err(error) => Arc::make_mut(&mut self.skins.dressing_room).message = Some(error),
         }
     }
 
     fn queue_skin_job(&mut self, job: Job) {
         self.ensure_dressing_room();
-        let Some(worker) = self.dressing_room_worker.as_mut() else {
+        let Some(worker) = self.skins.dressing_room_worker.as_mut() else {
             return;
         };
         match worker.commands.try_send(job) {
             Ok(()) => {
                 worker.pending += 1;
-                let view = Arc::make_mut(&mut self.dressing_room);
+                let view = Arc::make_mut(&mut self.skins.dressing_room);
                 view.busy = true;
                 view.message = None;
             }
             Err(_) => {
-                Arc::make_mut(&mut self.dressing_room).message =
+                Arc::make_mut(&mut self.skins.dressing_room).message =
                     Some("Please wait for the current skin change to finish.".to_owned())
             }
         }
     }
 
     pub(super) fn activate_dressing_room(&mut self, action: Action) {
-        if self.dressing_room.busy && action != Action::Cancel {
+        if self.skins.dressing_room.busy && action != Action::Cancel {
             return;
         }
         match action {
             Action::SetSection(section) => {
-                let view = Arc::make_mut(&mut self.dressing_room);
+                let view = Arc::make_mut(&mut self.skins.dressing_room);
                 view.section = section;
                 view.cosmetic_filter_open = false;
-                self.field = None;
-                self.hovered = None;
-                self.pressed = None;
-                self.focused = 0;
+                self.text.field = None;
+                self.nav.hovered = None;
+                self.nav.pressed = None;
+                self.nav.focused = 0;
             }
             Action::ToggleCosmeticFilter => {
-                self.set_cosmetic_filter_open(!self.dressing_room.cosmetic_filter_open);
+                self.set_cosmetic_filter_open(!self.skins.dressing_room.cosmetic_filter_open);
             }
             Action::SetCosmeticCategory(category) => {
-                Arc::make_mut(&mut self.dressing_room).cosmetic_category = category;
+                Arc::make_mut(&mut self.skins.dressing_room).cosmetic_category = category;
                 self.set_cosmetic_filter_open(false);
             }
             Action::Select(index) => self.queue_skin_job(Job::Select(index)),
@@ -314,27 +365,27 @@ impl MenuRuntime {
 
     /// Opens category choices or restores focus to their filter button after dismissal.
     fn set_cosmetic_filter_open(&mut self, open: bool) {
-        Arc::make_mut(&mut self.dressing_room).cosmetic_filter_open = open;
-        self.field = None;
-        self.hovered = None;
-        self.pressed = None;
+        Arc::make_mut(&mut self.skins.dressing_room).cosmetic_filter_open = open;
+        self.text.field = None;
+        self.nav.hovered = None;
+        self.nav.pressed = None;
         let action = MenuAction::DressingRoom(if open {
-            Action::SetCosmeticCategory(self.dressing_room.cosmetic_category)
+            Action::SetCosmeticCategory(self.skins.dressing_room.cosmetic_category)
         } else {
             Action::ToggleCosmeticFilter
         });
-        self.focused = self
+        self.nav.focused = self
             .dressing_room_focus()
             .iter()
             .position(|candidate| *candidate == action)
             .unwrap_or_default();
-        self.navigation_focus.record_input(Some(action));
+        self.nav.navigation_focus.record_input(Some(action));
     }
 
     /// Uses the same skin importer as the Dressing Room file picker.
     #[cfg(any(test, feature = "developer-control"))]
     pub fn import_skin_path(&mut self, path: PathBuf) {
-        if self.dressing_room.editor.is_some() {
+        if self.skins.dressing_room.editor.is_some() {
             return;
         }
         self.queue_skin_job(Job::Import(Some(path)));
@@ -342,7 +393,7 @@ impl MenuRuntime {
 
     #[cfg(any(test, feature = "developer-control"))]
     pub fn import_cape_path(&mut self, path: PathBuf) {
-        if self.dressing_room.editor.is_none() {
+        if self.skins.dressing_room.editor.is_none() {
             self.queue_skin_job(Job::ImportCape(Some(path)));
         }
     }
@@ -357,70 +408,100 @@ impl MenuRuntime {
     ) {
         #[cfg(not(any(test, feature = "test-support")))]
         self.ensure_dressing_room();
-        if let Some(worker) = self.dressing_room_worker.as_mut() {
+        if let Some(worker) = self.skins.dressing_room_worker.as_mut() {
             for _ in 0..MAX_SKIN_COMMANDS + 2 {
                 let Ok(mut result) = worker.results.try_recv() else {
                     break;
                 };
+                if let Some(default) = &self.skins.default_player_skin {
+                    let before = result.view.active_skin();
+                    refresh_default_entries(&mut result.view, default);
+                    if before != result.view.active_skin() {
+                        result = Outcome::new(
+                            &result.view,
+                            Some(self.skins.player_skin.standard_skin()),
+                            Some((
+                                self.skins.player_skin.model(),
+                                self.skins.player_skin.engine_version.clone(),
+                                self.skins.player_skin.skin_id.clone(),
+                            )),
+                            self.skins.player_skin.local_uuid,
+                            result.completed_command,
+                        );
+                    }
+                }
                 if result.completed_command {
                     worker.pending = worker.pending.saturating_sub(1);
                 }
                 result.view.busy = worker.pending != 0;
-                result.view.section = self.dressing_room.section;
-                result.view.cosmetic_category = self.dressing_room.cosmetic_category;
-                result.view.cosmetic_filter_open = self.dressing_room.cosmetic_filter_open;
+                result.view.section = self.skins.dressing_room.section;
+                result.view.cosmetic_category = self.skins.dressing_room.cosmetic_category;
+                result.view.cosmetic_filter_open = self.skins.dressing_room.cosmetic_filter_open;
                 if !result.completed_command {
-                    result.view.editor = self.dressing_room.editor.clone();
-                    result.view.message = self.dressing_room.message.clone();
+                    result.view.editor = self.skins.dressing_room.editor.clone();
+                    result.view.message = self.skins.dressing_room.message.clone();
                 } else if result.view.message.is_some() {
-                    result.view.editor = self.dressing_room.editor.clone();
-                } else if self.dressing_room.editor.is_some() {
-                    self.field = None;
-                    self.focused = 0;
+                    result.view.editor = self.skins.dressing_room.editor.clone();
+                } else if self.skins.dressing_room.editor.is_some() {
+                    self.text.field = None;
+                    self.nav.focused = 0;
                 }
                 if result.changed
                     && let Some(selected) = result.view.selected_skin()
                 {
                     if let Some(active) = result.view.active_skin() {
-                        self.player_skin.set_selection(&active, selected.model);
-                        self.player_skin.skin_id = crate::player_skin::selected_skin_id(selected);
-                        self.player_skin.engine_version = selected.engine_version.clone();
+                        self.skins
+                            .player_skin
+                            .set_selection(&active, selected.model);
+                        self.skins.player_skin.default_fallback =
+                            selected.id == "current" && self.skins.default_player_skin.is_some();
+                        self.skins.player_skin.skin_id =
+                            crate::player_skin::selected_skin_id(selected);
+                        self.skins.player_skin.engine_version = selected.engine_version.clone();
                     }
-                    self.skin_update_pending = true;
-                    self.skin_outbound = None;
-                    self.skin_packet_pending = result.packet;
+                    self.skins.skin_update_pending = true;
+                    self.skins.skin_outbound = None;
+                    self.skins.skin_packet_pending = result.packet;
                 }
-                if self.player_skin.cosmetics
+                if self.skins.player_skin.cosmetics
                     != cosmetics::resolve(&result.view.selected_cosmetics, cosmetics::owns)
                 {
-                    self.player_skin.cosmetics =
+                    self.skins.player_skin.cosmetics =
                         cosmetics::resolve(&result.view.selected_cosmetics, cosmetics::owns);
                     if let Some(local) = local.as_deref_mut() {
-                        local.cosmetics.clone_from(&self.player_skin.cosmetics);
+                        local
+                            .cosmetics
+                            .clone_from(&self.skins.player_skin.cosmetics);
                     }
                 }
-                self.dressing_room = Arc::new(result.view);
+                self.skins.dressing_room = Arc::new(result.view);
             }
         }
         // Account grant changes also update an already-open wardrobe without a new appearance job.
-        let resolved = cosmetics::resolve(&self.dressing_room.selected_cosmetics, cosmetics::owns);
-        if self.player_skin.cosmetics != resolved {
-            self.player_skin.cosmetics = resolved;
+        let resolved = cosmetics::resolve(
+            &self.skins.dressing_room.selected_cosmetics,
+            cosmetics::owns,
+        );
+        if self.skins.player_skin.cosmetics != resolved {
+            self.skins.player_skin.cosmetics = resolved;
             if let Some(local) = local.as_deref_mut() {
-                local.cosmetics.clone_from(&self.player_skin.cosmetics);
+                local
+                    .cosmetics
+                    .clone_from(&self.skins.player_skin.cosmetics);
             }
         }
-        if !self.skin_update_pending {
+        if !self.skins.skin_update_pending {
             self.flush_skin_packet(send);
             return;
         }
         if let Some(local) = local {
-            *local = self.player_skin.clone();
+            *local = self.skins.player_skin.clone();
         }
         let Some(stream) = stream else {
-            self.skin_update_pending = self.is_connecting();
-            if !self.skin_update_pending {
-                self.skin_packet_pending = None;
+            self.skins.skin_update_pending =
+                self.is_connecting() && self.skins.skin_packet_pending.is_some();
+            if !self.skins.skin_update_pending {
+                self.skins.skin_packet_pending = None;
             }
             return;
         };
@@ -431,44 +512,55 @@ impl MenuRuntime {
                 protocol::ActorKind::Player { uuid, .. } => Some(*uuid),
                 _ => None,
             })
-            .unwrap_or(self.player_skin.local_uuid);
+            .unwrap_or(self.skins.player_skin.local_uuid);
         if let Some(mut profile) = stream
             .authority()
             .actor_player_profile(stream.local_player_runtime_id())
             .cloned()
         {
-            profile.skin = self.player_skin.player_skin();
+            profile.skin = self.skins.player_skin.player_skin();
             stream.update_local_player_skin(&profile);
         }
         if session == 0 {
             return;
         }
-        let Some(mut packet) = self.skin_packet_pending.take() else {
+        let Some(mut packet) = self.skins.skin_packet_pending.take() else {
             return;
         };
         protocol::set_skin_packet_uuid(&mut packet, uuid);
-        self.skin_update_pending = false;
-        self.skin_outbound = Some((session, packet));
+        self.skins.skin_update_pending = false;
+        self.skins.skin_outbound = Some((session, packet));
         self.flush_skin_packet(send);
+    }
+
+    /// Whether a skin change is being prepared by the worker or waits to reach the server.
+    pub(super) fn skin_change_in_progress(&self) -> bool {
+        self.skins
+            .dressing_room_worker
+            .as_ref()
+            .is_some_and(|worker| worker.pending != 0)
+            || self.skins.skin_update_pending
+            || self.skins.skin_outbound.is_some()
+            || self.skins.skin_packet_pending.is_some()
     }
 
     /// Retains a skin packet only while the current sender reports backpressure.
     fn flush_skin_packet(&mut self, send: Option<&SkinPacketSender<'_>>) {
         let Some(send) = send else { return };
-        let Some((session, packet)) = self.skin_outbound.take() else {
+        let Some((session, packet)) = self.skins.skin_outbound.take() else {
             return;
         };
         match send(session, packet) {
             Ok(()) | Err(client_session::PacketSendError::Closed(_)) => {}
             Err(client_session::PacketSendError::Full(packet)) => {
-                self.skin_outbound = Some((session, packet))
+                self.skins.skin_outbound = Some((session, packet))
             }
         }
     }
 
     pub(super) fn dressing_room_focus(&self) -> Vec<MenuAction> {
-        if let Some(editor) = &self.dressing_room.editor {
-            if self.dressing_room.busy {
+        if let Some(editor) = &self.skins.dressing_room.editor {
+            if self.skins.dressing_room.busy {
                 return vec![MenuAction::DressingRoom(Action::Cancel)];
             }
             return match editor.mode {
@@ -489,10 +581,10 @@ impl MenuRuntime {
             };
         }
         let mut actions = vec![MenuAction::AddBack];
-        if self.dressing_room.busy {
+        if self.skins.dressing_room.busy {
             return actions;
         }
-        if self.dressing_room.cosmetic_filter_open {
+        if self.skins.dressing_room.cosmetic_filter_open {
             return std::iter::once(MenuAction::DressingRoom(Action::ToggleCosmeticFilter))
                 .chain(
                     launcher::dressing_room::CosmeticCategory::ALL.map(|category| {
@@ -504,20 +596,21 @@ impl MenuRuntime {
         actions.extend(
             launcher::dressing_room::DressingRoomSection::ALL
                 .into_iter()
-                .filter(|section| *section != self.dressing_room.section)
+                .filter(|section| *section != self.skins.dressing_room.section)
                 .map(|section| MenuAction::DressingRoom(Action::SetSection(section))),
         );
-        if self.dressing_room.section == launcher::dressing_room::DressingRoomSection::Capes {
+        if self.skins.dressing_room.section == launcher::dressing_room::DressingRoomSection::Capes {
             actions.extend([
                 MenuAction::DressingRoom(Action::ImportCape),
                 MenuAction::DressingRoom(Action::SelectCape(None)),
             ]);
             actions.extend(
-                (0..self.dressing_room.capes.len())
+                (0..self.skins.dressing_room.capes.len())
                     .map(|index| MenuAction::DressingRoom(Action::SelectCape(Some(index)))),
             );
-            if let Some(index) = self.dressing_room.selected_cape.filter(|index| {
-                self.dressing_room
+            if let Some(index) = self.skins.dressing_room.selected_cape.filter(|index| {
+                self.skins
+                    .dressing_room
                     .capes
                     .get(*index)
                     .is_some_and(|entry| entry.imported)
@@ -529,16 +622,21 @@ impl MenuRuntime {
             }
             return actions;
         }
-        if self.dressing_room.section == launcher::dressing_room::DressingRoomSection::Cosmetics {
+        if self.skins.dressing_room.section
+            == launcher::dressing_room::DressingRoomSection::Cosmetics
+        {
             actions.push(MenuAction::DressingRoom(Action::ToggleCosmeticFilter));
             actions.push(MenuAction::DressingRoom(Action::SelectCosmetic(None)));
             actions.extend(
                 cosmetics::Item::all()
                     .iter()
                     .filter(|item| {
-                        self.dressing_room
-                            .cosmetic_category
-                            .includes_slot(&item.descriptor().slot)
+                        item.is_owned()
+                            && self
+                                .skins
+                                .dressing_room
+                                .cosmetic_category
+                                .includes_slot(&item.descriptor().slot)
                     })
                     .map(|hat| MenuAction::DressingRoom(Action::SelectCosmetic(Some(*hat)))),
             );
@@ -546,10 +644,11 @@ impl MenuRuntime {
         }
         actions.push(MenuAction::DressingRoom(Action::Import));
         actions.extend(
-            (0..self.dressing_room.skins.len())
+            (0..self.skins.dressing_room.skins.len())
                 .map(|index| MenuAction::DressingRoom(Action::Select(index))),
         );
         if self
+            .skins
             .dressing_room
             .selected_skin()
             .is_some_and(|skin| skin.imported)
@@ -561,13 +660,16 @@ impl MenuRuntime {
                 ]
                 .into_iter()
                 .filter(|model| {
-                    self.dressing_room.selected_skin().is_some_and(|selected| {
-                        selected.model != SkinModel::Custom && selected.model != *model
-                    })
+                    self.skins
+                        .dressing_room
+                        .selected_skin()
+                        .is_some_and(|selected| {
+                            selected.model != SkinModel::Custom && selected.model != *model
+                        })
                 })
                 .map(|model| MenuAction::DressingRoom(Action::SetModel(model))),
             );
-            if let Some(index) = self.dressing_room.selected {
+            if let Some(index) = self.skins.dressing_room.selected {
                 actions.extend([
                     MenuAction::DressingRoom(Action::BeginRename(index)),
                     MenuAction::DressingRoom(Action::BeginDelete(index)),

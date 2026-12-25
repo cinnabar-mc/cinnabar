@@ -4,7 +4,7 @@ use crate::chunk::plugin::publication_schedule::{
     ChunkPublicationStage, configure_chunk_publication,
 };
 use crate::chunk::transparent::liquid::{
-    transparent_frame_draw_for_range, transparent_frame_draws,
+    transparent_frame_draws, transparent_frame_draws_for_range,
 };
 use meshing::PackedBiomeRecord;
 use render_scene::{
@@ -245,7 +245,6 @@ fn publication_keeps_complete_transparent_addresses_and_biome_identity() {
         Some(ResourceView {
             entity: view,
             transform: GlobalTransform::IDENTITY,
-            sort_order_independent: false,
         }),
     )
     .unwrap();
@@ -320,7 +319,6 @@ fn reload_seeds_the_live_sort_inputs() {
         Some(ResourceView {
             entity: view,
             transform: GlobalTransform::IDENTITY,
-            sort_order_independent: false,
         }),
     )
     .unwrap();
@@ -332,7 +330,6 @@ fn reload_seeds_the_live_sort_inputs() {
                 Arc::clone(&liquids.state.committed().unwrap().key().sorted_allocations);
             let manifest = liquids.resident_manifest(
                 world.resource::<ChunkGpuArena>(),
-                false,
                 tint,
                 [0; 3],
                 |_| panic!("the reload's sort inputs were rebuilt on the render thread"),
@@ -343,30 +340,23 @@ fn reload_seeds_the_live_sort_inputs() {
         });
 }
 
-/// A view that displaces water sorts flat water after a reload as it does live.
+/// Flat water blends the same in any order, so a reload leaves it out of the sort.
 #[test]
-fn reload_sorts_flat_water_for_views_that_displace_it() {
-    for displaced in [false, true] {
-        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-        let candidate = PreparedResourceGeometry::build(
-            &[water(ChunkBiomeTintIdentity::default())],
-            ChunkTextureAssets::default(),
-            RenderDevice::from(device),
-            RenderQueue::new(queue),
-            Some(ResourceView {
-                entity: Entity::PLACEHOLDER,
-                transform: GlobalTransform::IDENTITY,
-                sort_order_independent: displaced,
-            }),
-        )
-        .unwrap();
-        let liquids = &candidate.liquids;
-        assert_eq!(
-            liquids.state.committed().unwrap().refs().len(),
-            usize::from(displaced)
-        );
-        assert_eq!(liquids.direct_order_independent, !displaced);
-    }
+fn reload_leaves_flat_water_unsorted() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let candidate = PreparedResourceGeometry::build(
+        &[water(ChunkBiomeTintIdentity::default())],
+        ChunkTextureAssets::default(),
+        RenderDevice::from(device),
+        RenderQueue::new(queue),
+        Some(ResourceView {
+            entity: Entity::PLACEHOLDER,
+            transform: GlobalTransform::IDENTITY,
+        }),
+    )
+    .unwrap();
+    let committed = candidate.liquids.state.committed().unwrap();
+    assert!(committed.refs().is_empty());
 }
 
 #[test]
@@ -436,6 +426,7 @@ fn review_render_fairness_overflow_keeps_unchanged_uploads_discoverable() {
         .init_resource::<ChunkGpuRemovalQueue>()
         .init_resource::<TransparentRetirementFence>()
         .insert_resource(GpuUpdateFairness::with_limit(2))
+        .init_resource::<render_scene::ChunkInstanceChanges>()
         .add_systems(Update, prepare_gpu_chunks);
     for x in 0..3 {
         let mut instance = water(ChunkBiomeTintIdentity::default());
@@ -465,14 +456,14 @@ fn review_render_retained_liquid_snapshot_resolves_updated_active_generation() {
         Some(ResourceView {
             entity: Entity::PLACEHOLDER,
             transform: GlobalTransform::IDENTITY,
-            sort_order_independent: false,
         }),
     )
     .unwrap();
     let mut arena = candidate.arena;
     let snapshot = candidate.liquids.state.committed().unwrap();
-    for allocation in arena.allocations.values_mut() {
+    for (entity, mut allocation) in arena.allocations.drain().collect::<Vec<_>>() {
         allocation.gpu.generation += 1;
+        arena.allocations.insert(entity, allocation);
     }
     assert!(transparent_snapshot_addresses_are_resident(
         snapshot.key(),
@@ -482,7 +473,10 @@ fn review_render_retained_liquid_snapshot_resolves_updated_active_generation() {
         ChunkBiomeTintIdentity::default()
     ));
     assert_eq!(transparent_frame_draws(snapshot, &arena).len(), 1);
-    assert!(transparent_frame_draw_for_range(snapshot, &arena, 0..1).is_some());
+    assert_eq!(
+        transparent_frame_draws_for_range(snapshot, &arena, 0..1).len(),
+        1
+    );
 }
 
 /// Builds a resident model sort with a writable stream and one matching view.
@@ -501,9 +495,11 @@ fn model_sort_app() -> (App, Entity, TransparentModelSortKey) {
         .insert_resource(device.clone())
         .insert_resource(RenderQueue::new(queue))
         .init_resource::<ChunkTextureAssets>()
+        .init_resource::<ChunkBiomeTints>()
         .init_resource::<TransparentSortRuntime>()
         .init_resource::<TransparentUploadBudget>()
         .init_resource::<TransparentModelSortRuntime>();
+    install_visible_transparent_tracking(app.world_mut());
     let view = app.world_mut().spawn_empty().id();
     let mut instance = water(ChunkBiomeTintIdentity::default());
     instance.model_refs = Arc::from([PackedModelRef::new(0, 0, 0, 1)]);
@@ -587,6 +583,16 @@ fn model_sort_app() -> (App, Entity, TransparentModelSortKey) {
     (app, view, key)
 }
 
+/// Runs one model-sort frame: the visible transparent tracker, then preparation.
+fn prepare_model_sorts(app: &mut App) {
+    app.world_mut()
+        .run_system_once(track_visible_transparent_chunks)
+        .unwrap();
+    app.world_mut()
+        .run_system_once(prepare_transparent_model_sorts)
+        .unwrap();
+}
+
 #[test]
 fn review_render_model_result_survives_camera_rotation() {
     let (mut app, view, key) = model_sort_app();
@@ -614,9 +620,7 @@ fn review_render_model_result_survives_camera_rotation() {
         .unwrap()
         .world_from_view =
         GlobalTransform::from(Transform::from_rotation(Quat::from_rotation_y(0.5)));
-    app.world_mut()
-        .run_system_once(prepare_transparent_model_sorts)
-        .unwrap();
+    prepare_model_sorts(&mut app);
     assert_eq!(
         app.world()
             .resource::<TransparentModelSortRuntime>()
@@ -640,9 +644,7 @@ fn committed_model_sort_is_reused_for_rotation_only_camera_change() {
             .world_from_view = GlobalTransform::from(Transform::from_rotation(
             Quat::from_rotation_y(yaw) * Quat::from_rotation_x(0.3),
         ));
-        app.world_mut()
-            .run_system_once(prepare_transparent_model_sorts)
-            .unwrap();
+        prepare_model_sorts(&mut app);
         let runtime = app.world().resource::<TransparentModelSortRuntime>();
         assert_eq!(runtime.committed.as_ref(), Some(&key));
         assert!(runtime.requested.is_none());
@@ -668,9 +670,7 @@ fn review_render_model_staged_upload_survives_camera_rotation() {
         .unwrap()
         .world_from_view =
         GlobalTransform::from(Transform::from_rotation(Quat::from_rotation_y(0.5)));
-    app.world_mut()
-        .run_system_once(prepare_transparent_model_sorts)
-        .unwrap();
+    prepare_model_sorts(&mut app);
     assert_eq!(
         app.world()
             .resource::<TransparentModelSortRuntime>()
@@ -687,9 +687,7 @@ fn review_render_model_view_loss_clears_abandoned_request() {
         .resource_mut::<TransparentModelSortRuntime>()
         .requested = Some((ViewSortGeneration(1), key));
     app.world_mut().entity_mut(view).remove::<ExtractedView>();
-    app.world_mut()
-        .run_system_once(prepare_transparent_model_sorts)
-        .unwrap();
+    prepare_model_sorts(&mut app);
     assert!(
         app.world()
             .resource::<TransparentModelSortRuntime>()
@@ -756,9 +754,7 @@ fn far_model_order_in_its_class_commits_without_a_sort_job() {
             .unwrap()
             .world_from_view =
             GlobalTransform::from_translation(camera + Vec3::splat(step as f32 * 0.4));
-        app.world_mut()
-            .run_system_once(prepare_transparent_model_sorts)
-            .unwrap();
+        prepare_model_sorts(&mut app);
         let runtime = app.world().resource::<TransparentModelSortRuntime>();
         assert!(runtime.committed.is_some());
         assert!(runtime.requested.is_none());
@@ -945,9 +941,7 @@ fn queued_model_job_revalidates_groups_an_in_flight_result_overwrites() {
             .unwrap();
     }
     for _ in 0..4 {
-        app.world_mut()
-            .run_system_once(prepare_transparent_model_sorts)
-            .unwrap();
+        prepare_model_sorts(&mut app);
         let runtime = app.world().resource::<TransparentModelSortRuntime>();
         if runtime.committed.as_ref() == Some(&key(camera_b)) {
             break;
@@ -976,9 +970,7 @@ fn queued_model_job_revalidates_groups_an_in_flight_result_overwrites() {
 /// Runs model-sort frames, handing each worker result to the next frame, until `key` commits.
 fn run_model_sorts_until_committed(app: &mut App, key: &TransparentModelSortKey) -> bool {
     for _ in 0..6 {
-        app.world_mut()
-            .run_system_once(prepare_transparent_model_sorts)
-            .unwrap();
+        prepare_model_sorts(app);
         let runtime = app.world().resource::<TransparentModelSortRuntime>();
         if runtime.committed.as_ref() == Some(key) {
             return true;
@@ -1070,5 +1062,49 @@ fn unwitnessed_model_order_resorts_when_its_class_changes() {
             .draw_orders;
         assert!(orders.get(&identity).is_none(), "the group has no CPU copy");
         assert_eq!(orders.class(&identity), Some(metric.class(group)));
+    }
+}
+
+/// Failed invisible uploads reject the candidate without invalidating the active generation.
+#[test]
+fn failed_background_upload_keeps_the_active_arena() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let (device, queue) = (RenderDevice::from(device), RenderQueue::new(queue));
+    let active = PreparedResourceGeometry::build(
+        &[shore(ChunkBiomeTintIdentity::default())],
+        ChunkTextureAssets::default(),
+        device.clone(),
+        queue.clone(),
+        None,
+    )
+    .unwrap();
+    let buffer = active.arena.geometry_stream_buffer.id();
+    let live = crate::gpu_allocation::FailureFlag::new(&device);
+    for site in [
+        "packed chunk quads",
+        "terrain identity vertex offsets",
+        "packed chunk indirect commands",
+        "packed chunk indirect offsets",
+        "terrain arena upload",
+        "terrain resource sorts upload",
+    ] {
+        let _failure = crate::gpu_allocation::inject(move |label, _| label == site);
+        let candidate = PreparedResourceGeometry::build(
+            &[shore(ChunkBiomeTintIdentity::default())],
+            ChunkTextureAssets::default(),
+            device.clone(),
+            queue.clone(),
+            Some(ResourceView {
+                entity: Entity::PLACEHOLDER,
+                transform: GlobalTransform::IDENTITY,
+            }),
+        );
+        assert!(
+            candidate.is_none(),
+            "{site} published an incomplete candidate"
+        );
+        assert!(!live.failed(), "{site} invalidated the active generation");
+        assert_eq!(active.arena.geometry_stream_buffer.id(), buffer);
+        assert_eq!(active.arena.allocations.len(), 1);
     }
 }

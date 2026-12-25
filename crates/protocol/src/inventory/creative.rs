@@ -1,19 +1,22 @@
 //! The server's creative inventory catalog.
 
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
-use bedrock_protocol_1_26_51::enums::CreativeItemCategory as Category;
-use bedrock_protocol_1_26_51::packets::CreativeContent;
+use bedrock_protocol_1_26_70::enums::CreativeItemCategory as Category;
+use bedrock_protocol_1_26_70::packets::CreativeContent;
 
-use super::{InventoryEvent, InventoryPacketError, make_stack, validate_item_user_data};
-use crate::item::NetworkItemStack;
+use super::{InventoryEvent, InventoryPacketError, make_stack};
+use crate::item::{ItemRegistryEntry, NetworkItemStack};
 
 /// Client policy bound on retained creative entries.
 pub const MAX_CREATIVE_ITEMS: usize = 16_384;
 /// Client policy bound on retained creative groups.
 pub const MAX_CREATIVE_GROUPS: usize = 4_096;
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
 pub enum CreativeCategory {
     Construction,
     Nature,
@@ -23,12 +26,46 @@ pub enum CreativeCategory {
     Unknown(u8),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl CreativeCategory {
+    /// Converts the legacy `item_properties.creative_category` value to the
+    /// category used by the CreativeContent packet.
+    #[must_use]
+    pub const fn from_legacy_value(value: u8) -> Self {
+        match value {
+            1 => Self::Construction,
+            2 => Self::Nature,
+            3 => Self::Equipment,
+            4 => Self::Items,
+            5 => Self::CommandOnly,
+            value => Self::Unknown(value),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CreativeGroup {
     pub category: CreativeCategory,
     pub name: Arc<str>,
     /// The item a collapsed named group shows; `None` when absent or malformed.
     pub icon: Option<NetworkItemStack>,
+}
+
+impl CreativeGroup {
+    /// Whether the group lacks a name or an icon item, so its items list without a group head.
+    #[must_use]
+    pub fn is_anonymous(&self) -> bool {
+        self.name.is_empty() || self.icon.as_ref().is_none_or(NetworkItemStack::is_empty)
+    }
+
+    /// Whether the group can fold behind a head: it has a name and an icon item in `registry`.
+    #[must_use]
+    pub fn has_head(&self, registry: &BTreeMap<i32, ItemRegistryEntry>) -> bool {
+        !self.is_anonymous()
+            && self
+                .icon
+                .as_ref()
+                .is_some_and(|icon| registry.contains_key(&icon.network_id))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +97,12 @@ impl CreativeContentEvent {
     }
 }
 
+/// The count of a catalog entry or group icon. Vanilla clamps the signed wire value to `1..=64`,
+/// so a server that sends zero still lists the item.
+fn catalog_count(wire: u16) -> u16 {
+    wire.cast_signed().clamp(1, 64).cast_unsigned()
+}
+
 /// Normalizes a creative publication. Oversized catalogs are refused as a
 /// whole; odd entries are skipped and counted.
 pub fn normalize_creative_content(
@@ -68,16 +111,17 @@ pub fn normalize_creative_content(
     if packet.entries.len() > MAX_CREATIVE_ITEMS || packet.groups.len() > MAX_CREATIVE_GROUPS {
         return Ok(None);
     }
-    let groups = packet
-        .groups
-        .into_iter()
-        .map(|group| CreativeGroup {
+    let mut named_groups = HashMap::with_capacity(packet.groups.len());
+    let mut group_indices = Vec::with_capacity(packet.groups.len());
+    let mut groups = Vec::with_capacity(packet.groups.len());
+    for group in packet.groups {
+        let group = CreativeGroup {
             category: match group.creative_category {
                 Category::Construction => CreativeCategory::Construction,
                 Category::Nature => CreativeCategory::Nature,
                 Category::Equipment => CreativeCategory::Equipment,
                 Category::Items => CreativeCategory::Items,
-                Category::Itemcommandonly => CreativeCategory::CommandOnly,
+                Category::ItemCommandOnly => CreativeCategory::CommandOnly,
                 Category::Unknown(code) => CreativeCategory::Unknown(code),
             },
             name: Arc::from(group.name.to_string_lossy()),
@@ -85,39 +129,48 @@ pub fn normalize_creative_content(
                 group.group_icon_item.id.0,
                 i32::from_ne_bytes(group.group_icon_item.aux_value.0.to_ne_bytes()),
                 -1,
-                group.group_icon_item.stack_size.0,
+                catalog_count(group.group_icon_item.stack_size.0),
                 group.group_icon_item.block_runtime_id.0,
-                group.group_icon_item.user_data_buffer.to_vec(),
+                &group.group_icon_item.user_data_buffer,
             )
             .ok(),
-        })
-        .collect();
+        };
+        let index = if group.is_anonymous() {
+            // Anonymous groups delimit catalog order and may intentionally recur.
+            groups.push(group);
+            groups.len() - 1
+        } else {
+            // A repeat with another icon is a separate group.
+            *named_groups.entry(group).or_insert_with_key(|group| {
+                groups.push(group.clone());
+                groups.len() - 1
+            })
+        };
+        group_indices.push(u32::try_from(index).expect("creative group index fits in u32"));
+    }
     let mut skipped = 0;
     let mut items = Vec::with_capacity(packet.entries.len());
     for entry in packet.entries {
         let item = entry.item_instance;
-        match validate_item_user_data(&item.user_data_buffer) {
-            Err(InventoryPacketError::UnsupportedItemNbtVersion(_)) => {
-                skipped += 1;
-                continue;
-            }
-            result => result?,
-        }
         let Ok(stack) = make_stack(
             item.id.0,
             i32::from_ne_bytes(item.aux_value.0.to_ne_bytes()),
             -1,
-            item.stack_size.0,
+            catalog_count(item.stack_size.0),
             item.block_runtime_id.0,
-            item.user_data_buffer.to_vec(),
+            &item.user_data_buffer,
         ) else {
             skipped += 1;
             continue;
         };
+        let group = usize::try_from(entry.group_index.0)
+            .ok()
+            .and_then(|index| group_indices.get(index).copied())
+            .unwrap_or(entry.group_index.0);
         items.push(CreativeItem {
             creative_network_id: entry.creative_net_id.0,
             stack,
-            group: entry.group_index.0,
+            group,
         });
     }
     items.sort_by_key(|item| item.creative_network_id);
@@ -125,7 +178,7 @@ pub fn normalize_creative_content(
     items.dedup_by_key(|item| item.creative_network_id);
     skipped += before - items.len();
     Ok(Some(InventoryEvent::Creative(CreativeContentEvent {
-        groups,
+        groups: groups.into(),
         items: Arc::from(items),
         skipped,
     })))
@@ -133,15 +186,15 @@ pub fn normalize_creative_content(
 
 #[cfg(test)]
 mod tests {
-    use bedrock_protocol_1_26_51::types::{
+    use bedrock_protocol_1_26_70::types::{
         CreativeGroupInfo, CreativeItemEntry, CreativeItemNetID,
         NetworkItemInstanceDescriptorSerializedData,
     };
-    use bedrock_protocol_1_26_51::wire;
+    use bedrock_protocol_1_26_70::wire;
 
     use super::*;
 
-    fn entry(id: u32, network_id: i32) -> CreativeItemEntry {
+    fn entry_in_group(id: u32, network_id: i32, group: u32) -> CreativeItemEntry {
         CreativeItemEntry {
             creative_net_id: CreativeItemNetID(id),
             item_instance: NetworkItemInstanceDescriptorSerializedData {
@@ -151,7 +204,20 @@ mod tests {
                 block_runtime_id: wire::ZigZag32(0),
                 user_data_buffer: bytes::Bytes::new(),
             },
-            group_index: wire::VarUInt(0),
+            group_index: wire::VarUInt(group),
+        }
+    }
+
+    fn entry(id: u32, network_id: i32) -> CreativeItemEntry {
+        entry_in_group(id, network_id, 0)
+    }
+
+    /// A group whose icon is one item `icon`; network id 0 is the empty item.
+    fn group(category: Category, name: &str, icon: i32) -> CreativeGroupInfo {
+        CreativeGroupInfo {
+            creative_category: category,
+            name: name.into(),
+            group_icon_item: entry(0, icon).item_instance,
         }
     }
 
@@ -179,31 +245,6 @@ mod tests {
     }
 
     #[test]
-    fn review_unsupported_item_nbt_skips_only_its_creative_entry() {
-        let mut unsupported = entry(2, 1);
-        unsupported.item_instance.user_data_buffer = vec![255, 255, 2].into();
-        let packet = CreativeContent {
-            groups: Vec::new(),
-            entries: vec![entry(1, 1), unsupported],
-        };
-        let Some(InventoryEvent::Creative(catalog)) = normalize_creative_content(packet).unwrap()
-        else {
-            panic!("catalog")
-        };
-        assert_eq!(catalog.items.len(), 1);
-        assert_eq!(catalog.skipped, 1);
-        let mut truncated = entry(2, 1);
-        truncated.item_instance.user_data_buffer = vec![255, 255].into();
-        assert!(
-            normalize_creative_content(CreativeContent {
-                groups: Vec::new(),
-                entries: vec![truncated]
-            })
-            .is_err()
-        );
-    }
-
-    #[test]
     fn oversized_creative_catalogs_are_refused_whole() {
         let packet = CreativeContent {
             groups: Vec::new(),
@@ -212,5 +253,119 @@ mod tests {
                 .collect(),
         };
         assert_eq!(normalize_creative_content(packet).unwrap(), None);
+    }
+
+    #[test]
+    fn duplicate_named_groups_share_one_index_and_preserve_anonymous_boundaries() {
+        let packet = CreativeContent {
+            groups: vec![
+                group(Category::Construction, "itemGroup.name.stairs", 1),
+                group(Category::Construction, "itemGroup.name.fence", 3),
+                group(Category::Construction, "itemGroup.name.stairs", 1),
+                group(Category::Nature, "itemGroup.name.stairs", 4),
+                group(Category::Construction, "", 0),
+                group(Category::Construction, "", 0),
+            ],
+            entries: vec![
+                entry_in_group(1, 1, 0),
+                entry_in_group(2, 2, 2),
+                entry_in_group(3, 3, 1),
+                entry_in_group(4, 4, 3),
+                entry_in_group(5, 5, 4),
+                entry_in_group(6, 6, 5),
+            ],
+        };
+        let Some(InventoryEvent::Creative(catalog)) = normalize_creative_content(packet).unwrap()
+        else {
+            panic!("creative catalog")
+        };
+
+        assert_eq!(catalog.groups.len(), 5);
+        assert_eq!(catalog.groups[0].name.as_ref(), "itemGroup.name.stairs");
+        assert_eq!(catalog.groups[1].name.as_ref(), "itemGroup.name.fence");
+        assert_eq!(catalog.groups[2].category, CreativeCategory::Nature);
+        assert!(catalog.groups[3].name.is_empty());
+        assert!(catalog.groups[4].name.is_empty());
+        assert_eq!(catalog.item(1).unwrap().group, 0);
+        assert_eq!(catalog.item(2).unwrap().group, 0);
+        assert_eq!(catalog.item(3).unwrap().group, 1);
+        assert_eq!(catalog.item(4).unwrap().group, 2);
+        assert_eq!(catalog.item(5).unwrap().group, 3);
+        assert_eq!(catalog.item(6).unwrap().group, 4);
+    }
+
+    /// Merging groups with other icons would drop one icon and fold the wrong items behind it.
+    #[test]
+    fn groups_sharing_a_name_merge_only_with_the_same_icon() {
+        for icons in [[0, 1], [1, 0], [1, 2], [2, 1]] {
+            let packet = CreativeContent {
+                groups: icons
+                    .map(|icon| group(Category::Construction, "itemGroup.name.stairs", icon))
+                    .into(),
+                entries: vec![entry_in_group(1, 1, 0), entry_in_group(2, 2, 1)],
+            };
+            let Some(InventoryEvent::Creative(catalog)) =
+                normalize_creative_content(packet).unwrap()
+            else {
+                panic!("creative catalog")
+            };
+
+            let kept: Vec<_> = catalog
+                .groups
+                .iter()
+                .map(|group| group.icon.as_ref().map_or(0, |icon| icon.network_id))
+                .collect();
+            assert_eq!(kept, icons);
+            assert_eq!(catalog.item(1).unwrap().group, 0);
+            assert_eq!(catalog.item(2).unwrap().group, 1);
+        }
+    }
+
+    #[test]
+    fn a_group_needs_a_name_and_an_icon_item_of_any_count() {
+        let mut uncounted = group(Category::Construction, "itemGroup.name.wool", 1);
+        uncounted.group_icon_item.stack_size = wire::U16LE(0);
+        let packet = CreativeContent {
+            groups: vec![
+                uncounted,
+                group(Category::Construction, "anon24", 0),
+                group(Category::Construction, "", 1),
+            ],
+            entries: Vec::new(),
+        };
+        let Some(InventoryEvent::Creative(catalog)) = normalize_creative_content(packet).unwrap()
+        else {
+            panic!("creative catalog")
+        };
+        let anonymous: Vec<_> = catalog
+            .groups
+            .iter()
+            .map(CreativeGroup::is_anonymous)
+            .collect();
+        assert_eq!(anonymous, [false, true, true]);
+    }
+
+    #[test]
+    fn entry_counts_clamp_instead_of_dropping_the_item() {
+        let entries = [0, 1, 64, 65, 0x8000]
+            .into_iter()
+            .zip(1..)
+            .map(|(count, id)| {
+                let mut entry = entry(id, 5);
+                entry.item_instance.stack_size = wire::U16LE(count);
+                entry
+            })
+            .collect();
+        let packet = CreativeContent {
+            groups: Vec::new(),
+            entries,
+        };
+        let Some(InventoryEvent::Creative(catalog)) = normalize_creative_content(packet).unwrap()
+        else {
+            panic!("creative catalog")
+        };
+        let counts: Vec<_> = catalog.items.iter().map(|item| item.stack.count).collect();
+        assert_eq!(counts, [1, 1, 64, 64, 1]);
+        assert_eq!(catalog.skipped, 0);
     }
 }

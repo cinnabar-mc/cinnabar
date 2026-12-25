@@ -20,6 +20,7 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/cinnabarapi"
 	"github.com/hashimthearab/rust-mcbe/core/control"
 	"github.com/hashimthearab/rust-mcbe/core/internal/corelog"
+	_ "github.com/hashimthearab/rust-mcbe/core/internal/httphealth"
 	"github.com/hashimthearab/rust-mcbe/core/internal/latencytrace"
 	"github.com/hashimthearab/rust-mcbe/core/internal/lifeline"
 	"github.com/hashimthearab/rust-mcbe/core/internal/locale"
@@ -29,6 +30,7 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/packcache"
 	"github.com/hashimthearab/rust-mcbe/core/proxy"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/resource"
 	"golang.org/x/oauth2"
 )
 
@@ -105,9 +107,13 @@ type options struct {
 	language                  string
 	catalogFile               string
 	authEvents                bool
+	ownership                 bool
+	ownershipClientID         string
+	ownershipSignIn           bool
 	resourcePackCacheDir      string
 	resourcePackCacheQuota    uint64
 	resourcePackCacheQuotaSet bool
+	installedResourcePackDir  string
 	controlStatus             bool
 	cinnabarAPI               bool
 	xboxPresence              bool
@@ -143,8 +149,12 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	flags.StringVar(&opts.language, "language", locale.Default, "active UI language (BCP 47)")
 	flags.StringVar(&opts.catalogFile, "catalog-file", "", "write the authenticated launcher catalog and exit")
 	flags.BoolVar(&opts.authEvents, "auth-events", false, "perform one-shot authentication and emit bounded JSONL events")
+	flags.BoolVar(&opts.ownership, "ownership", false, "with -auth-events, check that the license account in -auth-cache owns Minecraft")
+	flags.StringVar(&opts.ownershipClientID, "ownership-client-id", "", "the Microsoft app registration that signs in the license account (requires -ownership)")
+	flags.BoolVar(&opts.ownershipSignIn, "ownership-sign-in", false, "sign in a new license account before checking (requires -ownership)")
 	flags.StringVar(&opts.resourcePackCacheDir, "resource-pack-cache-dir", "", "enable the persistent verified resource-pack cache in this directory")
 	flags.Uint64Var(&opts.resourcePackCacheQuota, "resource-pack-cache-quota-bytes", packcache.DefaultQuota, "maximum resource-pack cache bytes (requires -resource-pack-cache-dir)")
+	flags.StringVar(&opts.installedResourcePackDir, "installed-resource-pack-dir", "", "reuse installed resource-pack archives that match an offered pack's UUID, version and size")
 	flags.BoolVar(&opts.controlStatus, "control-status", false, "enable the local read-only Status v1 control endpoint")
 	flags.BoolVar(&opts.xboxPresence, "xbox-presence", false, "own Xbox title presence for the account (requires -control-status)")
 	flags.BoolVar(&opts.cinnabarAPI, "cinnabar-api", false, "connect the account to the Cinnabar API once the control client configures it (requires -control-status)")
@@ -174,6 +184,12 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	}
 	if opts.resourcePackCacheDir != "" && opts.resourcePackCacheQuota == 0 {
 		return options{}, errors.New("resource-pack-cache-quota-bytes must be greater than zero")
+	}
+	if opts.ownership && !opts.authEvents {
+		return options{}, errors.New("ownership requires -auth-events")
+	}
+	if (opts.ownershipClientID != "" || opts.ownershipSignIn) && !opts.ownership {
+		return options{}, errors.New("ownership-client-id and ownership-sign-in require -ownership")
 	}
 	if opts.authEvents && flags.NArg() != 0 {
 		return options{}, errors.New("auth-events mode does not accept positional arguments")
@@ -206,6 +222,7 @@ func installProcessDiagnostics(opts options, logger *slog.Logger) {
 
 type ownedResourcePackCache interface {
 	minecraft.ResourcePackCache
+	Reference(*resource.Pack) (path string, checksum [32]byte, release func(), err error)
 	Close() error
 }
 type resourcePackCacheFactory func(string, ...packcache.Option) (ownedResourcePackCache, error)
@@ -253,11 +270,20 @@ func runWithResourcePackCacheFactory(
 		if opts.authCache == "" {
 			return errors.New("auth-events mode requires -auth-cache")
 		}
-		if opts.socketDir != "" || opts.upstream != "" || opts.catalogFile != "" || opts.resourcePackCacheDir != "" || opts.controlStatus {
+		if opts.socketDir != "" || opts.upstream != "" || opts.catalogFile != "" || opts.resourcePackCacheDir != "" || opts.installedResourcePackDir != "" || opts.controlStatus {
 			return errors.New("auth-events mode cannot be combined with proxy or catalog options")
 		}
+		if opts.ownership {
+			var licenses authflow.Licenses
+			if opts.ownershipClientID != "" {
+				licenses = authflow.MinecraftServices(opts.ownershipClientID)
+			}
+			return authflow.Ownership(ctx, authflow.OwnershipConfig{
+				Path: opts.authCache, SignIn: opts.ownershipSignIn, Licenses: licenses, Writer: stdout, Logger: logger,
+			})
+		}
 		return authflow.Run(ctx, authflow.Config{
-			Path: opts.authCache, Writer: stdout,
+			Path: opts.authCache, Writer: stdout, Logger: logger,
 			CompleteSignIn: func(ctx context.Context, path string, source oauth2.TokenSource) error {
 				return authcache.CompleteSignIn(ctx, path, source, logger)
 			},
@@ -323,7 +349,7 @@ func runWithResourcePackCacheFactory(
 	}
 	logger.Info("authentication ready", "mode", authentication)
 	if opts.catalogFile != "" {
-		if opts.resourcePackCacheDir != "" {
+		if opts.resourcePackCacheDir != "" || opts.installedResourcePackDir != "" {
 			return errors.New("catalog mode cannot be combined with resource-pack cache options")
 		}
 		if account == nil {
@@ -351,16 +377,24 @@ func runWithResourcePackCacheFactory(
 	var resourcePackCache minecraft.ResourcePackCache
 	var closeResourcePackCache func() error
 	if opts.resourcePackCacheDir != "" {
-		cache, cacheErr := openCache(opts.resourcePackCacheDir, packcache.WithQuota(opts.resourcePackCacheQuota))
-		if cacheErr != nil {
-			// Persistence is optional. Keep the cache's permission and integrity
-			// checks fail-closed without turning a cache miss into a join failure.
-			// The underlying error may contain private paths; do not log it.
-			logger.Warn("resource pack cache unavailable; continuing without persistent cache")
-		} else {
-			resourcePackCache = cache
-			closeResourcePackCache = cache.Close
-		}
+		// The previous core can still hold the lease; never log the open error, which may contain private paths.
+		cache := packcache.NewRetrying(func() (packcache.Opened, error) {
+			return openCache(opts.resourcePackCacheDir, packcache.WithQuota(opts.resourcePackCacheQuota))
+		}, func(available bool, err error) {
+			switch {
+			case available:
+				logger.Info("resource pack cache available")
+			case errors.Is(err, packcache.ErrInUse):
+				logger.Warn("resource pack cache unavailable; continuing without persistent cache", "reason", "in_use")
+			default:
+				logger.Warn("resource pack cache unavailable; continuing without persistent cache", "reason", "error")
+			}
+		})
+		resourcePackCache = cache
+		closeResourcePackCache = cache.Close
+	}
+	if opts.installedResourcePackDir != "" {
+		resourcePackCache = packcache.NewInstalled(opts.installedResourcePackDir, resourcePackCache)
 	}
 	// The launcher runs local worlds and reports the open one over local_world.v1.
 	var localWorlds *localworld.Local

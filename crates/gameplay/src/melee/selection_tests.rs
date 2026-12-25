@@ -20,13 +20,17 @@ fn reject_block_press(
         .press_sample(Crosshair::Block, movement, recent_ticks, 1)
         .unwrap();
     let press = PressContext {
+        refused_destroy: None,
+        actor_life: None,
         tick: sample.tick,
         player_position: sample.position,
         input_mode: PlayerInputMode::Mouse,
         local_runtime_id: 1,
         selection: None,
         swing_duration: actor_animation::ACTOR_SWING_TICKS,
+        creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1,
     };
     resolve_and_send(runtime, swings, Crosshair::Block, &press, 1, |packets| {
@@ -212,13 +216,17 @@ fn a_fresh_block_press_expires_while_waiting_for_a_physics_tick() {
         )
         .unwrap();
     let press = PressContext {
+        refused_destroy: None,
+        actor_life: None,
         tick: sample.tick,
         player_position: sample.position,
         input_mode: PlayerInputMode::Mouse,
         local_runtime_id: 1,
         selection: None,
         swing_duration: actor_animation::ACTOR_SWING_TICKS,
+        creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1,
     };
     assert!(
@@ -418,6 +426,8 @@ fn synchronized(movement: &crate::movement::MovementTicker) -> (MeleeRuntime, Sw
 fn press_at(sample: crate::movement::InteractionSample) -> PressContext {
     let stack = protocol::NetworkItemStack::empty();
     PressContext {
+        refused_destroy: None,
+        actor_life: None,
         tick: sample.tick,
         player_position: sample.position,
         input_mode: PlayerInputMode::Mouse,
@@ -428,7 +438,9 @@ fn press_at(sample: crate::movement::InteractionSample) -> PressContext {
                 .unwrap(),
         }),
         swing_duration: actor_animation::ACTOR_SWING_TICKS,
+        creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1,
     }
 }
@@ -516,7 +528,7 @@ fn an_actor_attack_between_ticks_does_not_wait_for_the_next_tick() {
             Ok(())
         },
     );
-    assert_eq!(sent.len(), 2, "swing and attack leave together");
+    assert_eq!(sent.len(), 3, "swings and attack leave together");
     let mut movement = ticker_with_ticks(1);
     assert!(
         movement.between_ticks_sample().is_none(),

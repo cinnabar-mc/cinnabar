@@ -145,7 +145,11 @@ fn culled_solid_runs_match_the_two_sided_discard_path_from_every_side() {
     );
     let no_animation = u32::MAX;
     let materials = gpu.words(
-        &[0, 0, no_animation, 0, 0, 0, 1, 0, no_animation, 0, 0, 0],
+        &[
+            crate::material_records::plain_material(0, 0, no_animation),
+            crate::material_records::plain_material(1, 0, no_animation),
+        ]
+        .concat(),
         storage,
     );
     let animations = gpu.words(&[0; 8], storage);
@@ -161,8 +165,9 @@ fn culled_solid_runs_match_the_two_sided_discard_path_from_every_side() {
         &meshing::biome_lattice::query_table_words(),
         wgpu::BufferUsages::UNIFORM,
     );
-    let mut atmosphere = [0.0; 32];
+    let mut atmosphere = [0.0; 40];
     atmosphere[16..19].copy_from_slice(&[0.6, 0.7, 0.9]);
+    atmosphere[36..39].copy_from_slice(&render_model::celestial::rgb_to_gamma([0.6, 0.7, 0.9]));
     atmosphere[19] = 8.0;
     atmosphere[20] = 60.0;
     let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);

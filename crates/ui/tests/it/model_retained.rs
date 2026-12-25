@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use ui::{
     RetainedDraw, SafeArea, TextEffects, TextLayout, TextLayoutCache, TextLayoutRequest,
     TextShadow, TextStyle, UiBlendMode, UiDrawList, UiError, UiLimits, UiMesh, UiMeshBatch,
-    UiMeshVertex, UiNode, UiNodeId, UiPoint, UiRect, UiScale, UiTree, UiVisual,
+    UiMeshVertex, UiNode, UiNodeId, UiPoint, UiRect, UiScale, UiTransform, UiTree, UiVisual,
 };
 /// Creates finite bounds for a fixture node.
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> UiRect {
@@ -68,6 +68,7 @@ fn text(font: &CompiledFontCatalog, value: &str) -> Arc<TextLayout> {
 /// Creates one triangle whose geometry varies by offset.
 fn mesh(offset: f32) -> Arc<UiMesh> {
     let vertex = |position: [f32; 2]| UiMeshVertex {
+        terrain_mips: false,
         position,
         clip_z: 0.5,
         clip_w: 1.0,
@@ -195,6 +196,31 @@ fn assert_equal(retained: &Retained, nodes: &[UiNode]) {
 fn a_fresh_retained_list_equals_the_full_build() {
     let nodes = hud(&font());
     assert_equal(&retained(&nodes), &nodes);
+}
+
+#[test]
+fn repeated_color_updates_reuse_emission_storage() {
+    let mut nodes = (1..=512)
+        .map(|index| {
+            UiNode::new(id(index), None, rect(0.0, 0.0, 8.0, 8.0)).with_visual(sprite(0, [255; 4]))
+        })
+        .collect::<Vec<_>>();
+    let mut draw = retained(&nodes);
+    for color in [[240; 4], [220; 4], [200; 4]] {
+        for node in &mut nodes {
+            *node = node.clone().with_visual(sprite(0, color));
+        }
+        let (update, allocations) = test_alloc::count(|| redraw(&mut draw, &nodes).unwrap());
+        assert_eq!(update.emitted, nodes.len());
+        assert!(!update.rebuilt);
+        if color != [240; 4] {
+            assert!(
+                allocations < 16,
+                "color update allocated {allocations} times"
+            );
+        }
+        assert_equal(&draw, &nodes);
+    }
 }
 
 #[test]
@@ -531,24 +557,8 @@ fn obfuscated_text_is_emitted_again_for_each_seed_like_a_full_build() {
 }
 
 #[test]
-fn a_new_node_or_viewport_needs_a_full_build() {
+fn a_new_viewport_scale_needs_a_full_build() {
     let nodes = hud(&font());
-    let mut draw = retained(&nodes);
-    let mut grown = nodes.clone();
-    grown.push(UiNode::new(id(10), None, rect(0.0, 0.0, 1.0, 1.0)));
-    assert!(redraw(&mut draw, &grown).is_none());
-    let mut draw = retained(&nodes);
-    let reparented: Vec<_> = nodes
-        .iter()
-        .map(|node| {
-            if node.id() == id(8) {
-                node.clone().with_identity(id(8), Some(id(1)))
-            } else {
-                node.clone()
-            }
-        })
-        .collect();
-    assert!(redraw(&mut draw, &reparented).is_none());
     let mut draw = retained(&nodes);
     assert!(
         draw.draw
@@ -564,14 +574,83 @@ fn a_new_node_or_viewport_needs_a_full_build() {
     );
 }
 
-/// Changing inherited clipping invalidates the whole retained subtree.
+/// `nodes` numbered from one in list order, as a frame's painters number them.
+fn numbered(nodes: &[UiNode]) -> Vec<UiNode> {
+    let number = |old: UiNodeId| {
+        let index = nodes.iter().position(|node| node.id() == old).unwrap();
+        id(u32::try_from(index + 1).unwrap())
+    };
+    nodes
+        .iter()
+        .map(|node| {
+            node.clone()
+                .renumbered(number(node.id()), node.parent().map(number))
+        })
+        .collect()
+}
+
+/// Hearts emptying or flashing add and remove nodes, which renumbers every later one: the list
+/// must match a full build and emit only the nodes whose output changed.
 #[test]
-fn changing_a_parent_clip_rebuilds_before_drawing_its_children() {
-    let mut nodes = hud(&font());
-    let mut draw = retained(&nodes);
-    nodes[5] = nodes[5].clone().with_clip_children(false);
-    assert!(redraw(&mut draw, &nodes).is_none());
-    assert_equal(&retained(&nodes), &nodes);
+fn added_and_removed_nodes_match_a_full_build_and_keep_the_rest() {
+    let base = hud(&font());
+    let mut draw = retained(&base);
+    for removed in [1, 2, 3, 6, 7, 8] {
+        let mut fewer = base.clone();
+        fewer.remove(removed);
+        let fewer = numbered(&fewer);
+        let update = redraw(&mut draw, &fewer).expect("a removed node keeps the list");
+        assert!(update.rebuilt);
+        // The model's batches carry its node's id, so renumbering emits it again.
+        let renumbered = usize::from(removed < 4);
+        assert_eq!(update.emitted, renumbered, "without node {removed}");
+        assert_equal(&draw, &fewer);
+        let update = redraw(&mut draw, &base).expect("an added node keeps the list");
+        assert_eq!(update.emitted, 1 + renumbered, "with node {removed} back");
+        assert_equal(&draw, &base);
+    }
+    // The reshaped list keeps taking ordinary updates.
+    let mut recolored = base.clone();
+    recolored[1] = recolored[1].clone().with_visual(sprite(0, [7; 4]));
+    let update = redraw(&mut draw, &recolored).unwrap();
+    assert_eq!((update.emitted, update.rebuilt), (1, false));
+    assert_equal(&draw, &recolored);
+}
+
+/// A node moving between parents, or a parent ending its clip, changes what its subtree draws
+/// under.
+#[test]
+fn reparented_nodes_and_changed_clips_match_a_full_build() {
+    let base = hud(&font());
+    let mut draw = retained(&base);
+    let mut reparented = base.clone();
+    reparented[7] = reparented[7].clone().with_identity(id(8), Some(id(1)));
+    redraw(&mut draw, &reparented).expect("a reparented node keeps the list");
+    assert_equal(&draw, &reparented);
+    let mut unclipped = base.clone();
+    unclipped[5] = unclipped[5].clone().with_clip_children(false);
+    redraw(&mut draw, &unclipped).expect("a changed clip keeps the list");
+    assert_equal(&draw, &unclipped);
+    redraw(&mut draw, &[]).expect("an empty list keeps drawing");
+    assert_equal(&draw, &[]);
+    redraw(&mut draw, &base).expect("the screen returns");
+    assert_equal(&draw, &base);
+}
+
+/// Ids order siblings, so a list out of id order draws in another order than it lists, and one
+/// with a missing parent is no tree: both fall back to a full build.
+#[test]
+fn lists_out_of_draw_order_need_a_full_build() {
+    let base = hud(&font());
+    let mut swapped = base.clone();
+    swapped.swap(1, 2);
+    let mut orphaned = base.clone();
+    orphaned[7] = orphaned[7].clone().with_identity(id(8), Some(id(40)));
+    let mut repeated = base.clone();
+    repeated.push(base[8].clone());
+    for nodes in [swapped, orphaned, repeated] {
+        assert!(redraw(&mut retained(&base), &nodes).is_none());
+    }
 }
 
 /// Reuses one triangle's source vertices while retaining the requested number of indices.
@@ -661,4 +740,155 @@ fn a_later_shrink_keeps_an_earlier_growth_within_the_final_budget() {
     assert_eq!(retained.draw_list().vertices, expected.vertices);
     assert_eq!(retained.draw_list().indices, expected.indices);
     assert_eq!(retained.draw_list().batches, expected.batches);
+}
+
+/// A GPU model's tint is uniform data and must leave all retained geometry untouched.
+#[test]
+fn changing_gpu_model_tint_emits_no_vertices() {
+    let source = mesh(0.0);
+    let skinned = Arc::new(
+        UiMesh::skinned(
+            source.vertices().into(),
+            source.indices().into(),
+            source.batches().into(),
+        )
+        .unwrap(),
+    );
+    let bounds = rect(0., 0., 64., 64.);
+    let mut last = vec![
+        UiNode::new(id(1), None, bounds).with_visual(UiVisual::TintedMesh {
+            mesh: Arc::clone(&skinned),
+            color: [255; 4],
+        }),
+    ];
+    let mut retained = RetainedDraw::build(
+        &last,
+        bounds,
+        UiScale::default(),
+        SafeArea::ZERO,
+        TextEffects::default(),
+    )
+    .unwrap();
+    let original = retained.draw_list().clone();
+    for alpha in [180, 90, 0, 255] {
+        let next = [
+            UiNode::new(id(1), None, bounds).with_visual(UiVisual::TintedMesh {
+                mesh: Arc::clone(&skinned),
+                color: [255, 255, 255, alpha],
+            }),
+        ];
+        let update = retained
+            .update(
+                &mut last,
+                &next,
+                bounds,
+                UiScale::default(),
+                SafeArea::ZERO,
+                TextEffects::default(),
+            )
+            .unwrap();
+        assert_eq!(update.emitted, 0);
+        assert!(update.vertices.is_empty());
+        assert!(!update.rebuilt);
+        assert_eq!(*retained.draw_list(), original);
+    }
+}
+
+/// A shadowed 80 KiB label of one-pixel lines, `scroll` pixels up inside a ten-pixel clip.
+fn scrolled_label(layout: &Arc<TextLayout>, scroll: f32) -> Vec<UiNode> {
+    let height = layout.size_64()[1] as f32 / 64.0;
+    vec![
+        UiNode::new(id(1), None, rect(0.0, 20.0, 50.0, 30.0)).with_clip_children(true),
+        UiNode::new(
+            id(2),
+            Some(id(1)),
+            rect(0.0, -scroll, 50.0, height - scroll),
+        )
+        .with_visual(UiVisual::Text {
+            layout: Arc::clone(layout),
+            color: [255; 4],
+            shadow: TextShadow::Offset64(64),
+        }),
+    ]
+}
+
+/// Counting every glyph of a long label rejected the whole frame, however little of it showed.
+#[test]
+fn long_labels_draw_only_the_lines_their_clip_shows() {
+    let font = font();
+    let label = text(&font, &"AAA\n".repeat(20 * 1024));
+    let build = |nodes: &[UiNode]| {
+        let mut tree = UiTree::new(nodes.to_vec()).unwrap();
+        tree.layout(viewport(), UiScale::default(), SafeArea::ZERO)
+            .unwrap();
+        tree.build_draw_list().unwrap()
+    };
+    let mut last = scrolled_label(&label, 0.0);
+    let mut retained = RetainedDraw::build(
+        &last,
+        viewport(),
+        UiScale::default(),
+        SafeArea::ZERO,
+        TextEffects::default(),
+    )
+    .unwrap();
+    for scroll in [0.0, 7.5, 10_000.0, 20_000.0] {
+        let next = scrolled_label(&label, scroll);
+        retained
+            .update(
+                &mut last,
+                &next,
+                viewport(),
+                UiScale::default(),
+                SafeArea::ZERO,
+                TextEffects::default(),
+            )
+            .unwrap();
+        let full = build(&next);
+        assert_eq!(retained.draw_list().vertices, full.vertices);
+        assert_eq!(retained.draw_list().indices, full.indices);
+        assert_eq!(retained.draw_list().batches, full.batches);
+        assert!(
+            full.vertices.len() < 200 * 4,
+            "off-clip lines must not draw"
+        );
+        // Every pixel row of the clip still has its line's glyph.
+        for row in 20..30 {
+            let middle = row as f32 + 0.25;
+            assert!(
+                full.vertices
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|quad| quad[0].position[1] <= middle && middle <= quad[2].position[1]),
+                "row {row} is blank at scroll {scroll}"
+            );
+        }
+    }
+}
+
+/// A form's opening animation transforms its labels, so culling must follow the drawn position.
+#[test]
+fn transformed_long_labels_keep_the_lines_moved_into_the_clip() {
+    let font = font();
+    let label = text(&font, &"AAA\n".repeat(20 * 1024));
+    let mut nodes = scrolled_label(&label, 0.0);
+    // Halves the label, then lifts line 1,000 to the top of the clip.
+    nodes[1] = nodes[1].clone().with_transform(UiTransform {
+        linear: [0.5, 0.0, 0.0, 0.5],
+        translation: [0.0, -500.0],
+    });
+    let mut tree = UiTree::new(nodes).unwrap();
+    tree.layout(viewport(), UiScale::default(), SafeArea::ZERO)
+        .unwrap();
+    let draw = tree.build_draw_list().unwrap();
+    assert!(draw.vertices.len() < 400 * 4);
+    let tops = || {
+        draw.vertices
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|quad| quad[0].position[1])
+    };
+    assert!(tops().any(|top| top == 20.0) && tops().any(|top| top == 29.5));
 }

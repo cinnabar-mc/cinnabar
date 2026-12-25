@@ -1,4 +1,4 @@
-use super::{BREG_V2193, active_content_registry_protocol, bind, synthetic_preg};
+use super::{BREG_V2259, active_content_registry_protocol, bind, synthetic_preg};
 use crate::test_support::block_fact;
 use crate::{
     block_use::{PlacementContext, UseSurroundings, predicted_placement},
@@ -12,16 +12,22 @@ use world::{BlockUpdate, ChunkStore, SubChunkKey};
 #[path = "placement/custom.rs"]
 mod custom;
 
+#[path = "placement/toggles.rs"]
+mod toggles;
+
+#[path = "placement/vessels.rs"]
+mod vessels;
+
 /// Shares the pinned palette and synthetic collision fixture across placement tests.
 fn fixtures() -> &'static (Box<[RegistryRecord]>, PhysicsCollisionRegistries) {
     static FIXTURES: OnceLock<(Box<[RegistryRecord]>, PhysicsCollisionRegistries)> =
         OnceLock::new();
     FIXTURES.get_or_init(|| {
         let protocol = active_content_registry_protocol();
-        let records = assets::read_registry_for_protocol(BREG_V2193, protocol).unwrap();
+        let records = assets::read_registry_for_protocol(BREG_V2259, protocol).unwrap();
         let registries = bind(
-            BREG_V2193,
-            &synthetic_preg(protocol, BREG_V2193, &records),
+            BREG_V2259,
+            &synthetic_preg(protocol, BREG_V2259, &records),
             protocol,
         )
         .unwrap();
@@ -184,12 +190,68 @@ fn cobweb_prediction_keeps_independent_support_in_both_identity_modes() {
 }
 
 #[test]
+fn water_surface_prediction_checks_water_depth_for_top_and_shoreline_clicks() {
+    for (mode, item) in [NetworkIdMode::Sequential, NetworkIdMode::Hashed]
+        .into_iter()
+        .flat_map(|mode| {
+            [
+                (mode, "minecraft:frog_spawn"),
+                (mode, "minecraft:waterlily"),
+            ]
+        })
+    {
+        for name in ["minecraft:water", "minecraft:flowing_water"] {
+            for depth in [0, 1] {
+                let mut store = store(mode);
+                let water = id(record(name, &[("liquid_depth", depth.into())]), mode);
+                let air = id(record("minecraft:air", &[]), mode);
+                store
+                    .update_block(
+                        SubChunkKey::new(0, 0, 0, 0),
+                        BlockUpdate::new(8, 8, 8, 0, water),
+                        air,
+                    )
+                    .unwrap();
+                let mut around = surroundings();
+                around.clicked = fixtures().1.block_facts(mode, water);
+                around.held = block_fact(item);
+                let expected = (depth == 0).then_some(([8, 9, 8], id(record(item, &[]), mode)));
+                assert_eq!(
+                    predict(item, &store, mode, &context(&around))
+                        .map(|placement| (placement.position, placement.block)),
+                    expected,
+                    "top: {item} {name} depth={depth} mode={mode:?}"
+                );
+
+                store
+                    .update_block(
+                        SubChunkKey::new(0, 0, 0, 0),
+                        BlockUpdate::new(7, 9, 8, 0, id(record("minecraft:stone", &[]), mode)),
+                        air,
+                    )
+                    .unwrap();
+                around.clicked = block_fact("minecraft:stone");
+                let mut side = context(&around);
+                side.clicked = [7, 9, 8];
+                side.input.face = 5;
+                assert_eq!(
+                    predict(item, &store, mode, &side)
+                        .map(|placement| (placement.position, placement.block)),
+                    expected,
+                    "shoreline: {item} {name} depth={depth} mode={mode:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn carpet_prediction_accepts_materialized_custom_support_in_both_identity_modes() {
     let (records, _) = fixtures();
     let protocol = active_content_registry_protocol();
     let mut registries = bind(
-        BREG_V2193,
-        &synthetic_preg(protocol, BREG_V2193, records),
+        BREG_V2259,
+        &synthetic_preg(protocol, BREG_V2259, records),
         protocol,
     )
     .unwrap();
@@ -672,6 +734,150 @@ fn immediate_vines_attach_to_each_horizontal_clicked_support() {
             );
         }
     }
+}
+
+/// Places one block into the fixture sub-chunk.
+fn set_block(store: &mut ChunkStore, position: [i32; 3], block: u32, mode: NetworkIdMode) {
+    let [x, y, z] = position.map(|axis| axis as u8);
+    store
+        .update_block(
+            SubChunkKey::new(0, 0, 0, 0),
+            BlockUpdate::new(x, y, z, 0, block),
+            id(record("minecraft:air", &[]), mode),
+        )
+        .unwrap();
+}
+
+#[test]
+fn nether_vines_grow_from_full_support_and_from_their_own_kind() {
+    for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
+        for (name, face, step) in [
+            ("minecraft:weeping_vines", 0_u8, -1),
+            ("minecraft:twisting_vines", 1_u8, 1),
+        ] {
+            let held = id(record(name, &[]), mode);
+            let mut store = store(mode);
+            let around = surroundings();
+            let mut click = context(&around);
+            click.input.face = face;
+            let first = predict(name, &store, mode, &click)
+                .unwrap_or_else(|| panic!("{name} mode={mode:?}"));
+            assert_eq!(first.position, [8, 8 + step, 8]);
+            assert_eq!(first.block, held, "{name} keeps the held state");
+            assert!(first.additional.is_empty());
+
+            set_block(&mut store, first.position, held, mode);
+            let mut around = surroundings();
+            around.clicked = fixtures().1.block_facts(mode, held);
+            let mut click = context(&around);
+            click.clicked = first.position;
+            click.input.face = face;
+            let second = predict(name, &store, mode, &click)
+                .unwrap_or_else(|| panic!("{name} on itself mode={mode:?}"));
+            assert_eq!(second.position, [8, 8 + 2 * step, 8]);
+            assert_eq!(second.block, held);
+        }
+    }
+}
+
+#[test]
+fn nether_vines_without_their_growth_support_stay_server_confirmed() {
+    let mode = NetworkIdMode::Sequential;
+    let store = store(mode);
+    let around = surroundings();
+    // Weeping vines need the block above and twisting vines the block below.
+    for (name, faces) in [
+        ("minecraft:weeping_vines", [1_u8, 2, 3, 4, 5]),
+        ("minecraft:twisting_vines", [0_u8, 2, 3, 4, 5]),
+    ] {
+        for face in faces {
+            let mut click = context(&around);
+            click.input.face = face;
+            assert!(
+                predict(name, &store, mode, &click).is_none(),
+                "{name} face={face}"
+            );
+        }
+    }
+
+    // Leaves are not a proven support, and neither is the other kind of vine.
+    for support in ["minecraft:oak_leaves", "minecraft:twisting_vines"] {
+        let mut store = ChunkStore::new();
+        store
+            .mark_sub_chunk_loaded(SubChunkKey::new(0, 0, 0, 0))
+            .unwrap();
+        let block = id(record(support, &[]), mode);
+        set_block(&mut store, [8, 8, 8], block, mode);
+        let mut around = surroundings();
+        around.clicked = fixtures().1.block_facts(mode, block);
+        let mut click = context(&around);
+        click.input.face = 0;
+        assert!(
+            predict("minecraft:weeping_vines", &store, mode, &click).is_none(),
+            "support={support}"
+        );
+    }
+}
+
+#[test]
+fn ladders_predict_against_each_side_face_of_a_full_support() {
+    for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
+        for face in 2..=5_u8 {
+            let store = store(mode);
+            let around = surroundings();
+            let mut click = context(&around);
+            click.input.face = face;
+            let result = predict("minecraft:ladder", &store, mode, &click)
+                .unwrap_or_else(|| panic!("face={face} mode={mode:?}"));
+            assert_eq!(
+                result.position,
+                crate::block_use::placement_cell(click.clicked, face)
+            );
+            assert_eq!(
+                result.block,
+                id(
+                    record(
+                        "minecraft:ladder",
+                        &[("facing_direction", serde_json::json!(face))]
+                    ),
+                    mode
+                )
+            );
+            assert!(result.additional.is_empty());
+        }
+    }
+}
+
+#[test]
+fn ladders_without_a_side_click_or_full_support_stay_server_confirmed() {
+    let mode = NetworkIdMode::Sequential;
+    let store = store(mode);
+    let around = surroundings();
+    for face in [0, 1] {
+        let mut click = context(&around);
+        click.input.face = face;
+        assert!(
+            predict("minecraft:ladder", &store, mode, &click).is_none(),
+            "face={face}"
+        );
+    }
+
+    let mut store = ChunkStore::new();
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    store.mark_sub_chunk_loaded(key).unwrap();
+    let leaves = id(record("minecraft:oak_leaves", &[]), mode);
+    store
+        .update_block(
+            key,
+            BlockUpdate::new(8, 8, 8, 0, leaves),
+            id(record("minecraft:air", &[]), mode),
+        )
+        .unwrap();
+    let mut around = surroundings();
+    around.clicked = fixtures().1.block_facts(mode, leaves);
+    let mut click = context(&around);
+    click.input.face = 2;
+    assert!(predict("minecraft:ladder", &store, mode, &click).is_none());
 }
 
 #[test]

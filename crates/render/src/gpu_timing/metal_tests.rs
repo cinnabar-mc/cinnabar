@@ -217,7 +217,7 @@ fn metal_deferred_pass_markers_emit_readable_timestamps() {
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());
-    let mut timestamps = GpuTimestamps::new(&device, &queue, false).unwrap();
+    let mut timestamps = GpuTimestamps::new(&device, &queue, true).unwrap();
     timestamps.begin(0, |_, _, _| unreachable!("first frame has no readback"));
     let mut world = World::new();
     world.insert_resource(timestamps);
@@ -244,7 +244,7 @@ fn metal_deferred_pass_markers_emit_readable_timestamps() {
     buffers.extend(super::tests::run_readback(&mut world, &device));
     queue.submit(buffers);
     let mut timestamps = world.remove_resource::<GpuTimestamps>().unwrap();
-    timestamps.request_readback(&queue);
+    timestamps.request_readback(&crate::device_poll::FrameWork::immediate(queue.clone()));
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     timestamps.begin(0, |_, _, _| {
         panic!("completed samples still need a readback copy")
@@ -263,7 +263,7 @@ fn metal_deferred_pass_markers_emit_readable_timestamps() {
     buffers.extend(super::tests::run_readback(&mut world, &device));
     queue.submit(buffers);
     let mut timestamps = world.remove_resource::<GpuTimestamps>().unwrap();
-    timestamps.request_readback(&queue);
+    timestamps.request_readback(&crate::device_poll::FrameWork::immediate(queue.clone()));
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let index = timestamps.ring.oldest_in_flight().unwrap();
     assert_eq!(timestamps.slots[index].passes, 1);
@@ -332,9 +332,9 @@ fn metal_depth_resolve_uses_owned_pass_queries_without_extra_passes() {
         Some(0.0),
         None,
     );
-    let mut resolved = ResolvedDepth::new(&device, &depth, RuntimeStage::GpuShadows);
+    let mut resolved = ResolvedDepth::new(&device, &depth, RuntimeStage::GpuShadows, None).unwrap();
     let retained = resolved.view.id();
-    let mut timestamps = GpuTimestamps::new(&device, &queue, false).unwrap();
+    let mut timestamps = GpuTimestamps::new(&device, &queue, true).unwrap();
     timestamps.begin(0, |_, _, _| unreachable!("first frame has no readback"));
     let mut world = World::new();
     world.insert_resource(timestamps);

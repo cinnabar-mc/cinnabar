@@ -74,8 +74,8 @@ impl WorldAuthority {
     pub fn set_custom_block_identities(&mut self, definitions: &CustomBlocks) {
         let prepared = PreparedBlockIdentities::new(
             definitions,
-            self.network_id_mode,
-            self.custom_block_ids.clone(),
+            self.blocks.network_id_mode,
+            self.blocks.custom_block_ids.clone(),
         );
         self.install_custom_block_identities(prepared);
     }
@@ -86,16 +86,16 @@ impl WorldAuthority {
         reason = "SESSION_CUSTOM_BLOCK_IDENTITIES is a stderr marker read during live sessions"
     )]
     pub fn install_custom_block_identities(&mut self, prepared: PreparedBlockIdentities) {
-        assert_eq!(prepared.mode, self.network_id_mode);
-        assert_eq!(prepared.custom_ids, self.custom_block_ids);
-        self.block_names.revision = self.block_names.revision.wrapping_add(1);
-        self.block_names.custom = prepared.names;
-        self.custom_block_identities = prepared.identities;
+        assert_eq!(prepared.mode, self.blocks.network_id_mode);
+        assert_eq!(prepared.custom_ids, self.blocks.custom_block_ids);
+        self.blocks.block_names.revision = self.blocks.block_names.revision.wrapping_add(1);
+        self.blocks.block_names.custom = prepared.names;
+        self.blocks.custom_block_identities = prepared.identities;
         eprintln!(
             "SESSION_CUSTOM_BLOCK_IDENTITIES session={} mode={:?} states={} skipped_definitions={}",
             self.actor_session_id,
-            self.network_id_mode,
-            self.custom_block_identities.len(),
+            self.blocks.network_id_mode,
+            self.blocks.custom_block_identities.len(),
             prepared.skipped,
         );
     }
@@ -103,6 +103,22 @@ impl WorldAuthority {
 
 type NameIndex = HashMap<Box<str>, Box<[u32]>>;
 type SharedNameIndex = Arc<OnceLock<NameIndex>>;
+
+/// Groups the pinned states under their block names, in registry order.
+fn pinned_names(mode: NetworkIdMode) -> NameIndex {
+    let mut names: HashMap<&str, Vec<u32>> = HashMap::new();
+    for record in assets::registry::pinned_block_identities() {
+        let id = match mode {
+            NetworkIdMode::Sequential => record.sequential_id,
+            NetworkIdMode::Hashed => record.network_hash,
+        };
+        names.entry(record.name).or_default().push(id);
+    }
+    names
+        .into_iter()
+        .map(|(name, ids)| (name.into(), ids.into()))
+        .collect()
+}
 
 /// Names resolve to internal store identities, including all admitted custom states.
 #[derive(Debug)]
@@ -129,28 +145,7 @@ impl BlockNames {
         };
         Self::from_loader(
             cache,
-            move || {
-                let records = assets::read_registry_for_protocol(
-                    assets::pinned_block_registry_bytes(),
-                    assets::active_content_registry_protocol(),
-                )
-                .unwrap_or_else(|error| {
-                    tracing::warn!("block name registry unavailable: {error}");
-                    Box::default()
-                });
-                let mut names: HashMap<Box<str>, Vec<u32>> = HashMap::new();
-                for record in records {
-                    let id = match mode {
-                        NetworkIdMode::Sequential => record.sequential_id,
-                        NetworkIdMode::Hashed => record.network_hash,
-                    };
-                    names.entry(record.name).or_default().push(id);
-                }
-                names
-                    .into_iter()
-                    .map(|(name, ids)| (name, ids.into()))
-                    .collect()
-            },
+            move || pinned_names(mode),
             |work| {
                 #[cfg(not(target_arch = "wasm32"))]
                 std::thread::spawn(work);
@@ -201,12 +196,33 @@ impl BlockNames {
 impl WorldAuthority {
     /// Resolves a block identifier to the active session's internal store IDs.
     pub fn block_ids_for_name(&self, name: &str) -> &[u32] {
-        self.block_names.ids(name)
+        self.blocks.block_names.ids(name)
     }
 
     /// Changes when custom names are replaced or the background pinned index becomes ready.
     pub fn block_name_revision(&self) -> u64 {
-        self.block_names.revision()
+        self.blocks.block_names.revision()
+    }
+
+    /// What vanilla's adventure block-permission check sees in the hand for one edit of
+    /// the block with store id `block`: an empty hand, or whether the held item's
+    /// CanPlaceOn or CanDestroy `list` names that block. A malformed list names nothing.
+    pub fn held_edit_item(
+        &self,
+        item: &protocol::VerifiedNetworkItemStack,
+        list: protocol::ItemBlockList,
+        block: u32,
+    ) -> crate::game_mode_capabilities::HeldEditItem {
+        use crate::game_mode_capabilities::HeldEditItem;
+        if item.is_empty() {
+            return HeldEditItem::EmptyHand;
+        }
+        let lists_block = protocol::item_block_list(item.extra_data(), list).is_some_and(|names| {
+            names
+                .iter()
+                .any(|name| self.block_ids_for_name(name).contains(&block))
+        });
+        HeldEditItem::Item { lists_block }
     }
 }
 
@@ -250,6 +266,30 @@ mod tests {
         assert_eq!(names.ids("example:pinned"), [7, 8]);
         assert_eq!(shared.ids("example:pinned"), [7, 8]);
         assert_ne!(names.revision(), before);
+    }
+
+    #[test]
+    fn pinned_names_group_every_registry_state_in_order_for_both_id_modes() {
+        let records = assets::read_registry_for_protocol(
+            assets::pinned_block_registry_bytes(),
+            assets::active_content_registry_protocol(),
+        )
+        .unwrap();
+        for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
+            let mut expected: HashMap<Box<str>, Vec<u32>> = HashMap::new();
+            for record in &records {
+                let id = match mode {
+                    NetworkIdMode::Sequential => record.sequential_id,
+                    NetworkIdMode::Hashed => record.network_hash,
+                };
+                expected.entry(record.name.clone()).or_default().push(id);
+            }
+            let names = pinned_names(mode);
+            assert_eq!(names.len(), expected.len());
+            for (name, ids) in expected {
+                assert_eq!(names[&name].as_ref(), ids, "{name} {mode:?}");
+            }
+        }
     }
 
     #[test]
@@ -312,8 +352,11 @@ mod tests {
             world.set_custom_block_ids(ids.clone());
             let before = world.block_name_revision();
             world.install_custom_block_identities(prepared);
-            assert!(Arc::ptr_eq(&identities, &world.custom_block_identities));
-            assert!(Arc::ptr_eq(&names, &world.block_names.custom));
+            assert!(Arc::ptr_eq(
+                &identities,
+                &world.blocks.custom_block_identities
+            ));
+            assert!(Arc::ptr_eq(&names, &world.blocks.block_names.custom));
             let id = if mode == NetworkIdMode::Sequential {
                 10
             } else {
@@ -328,9 +371,75 @@ mod tests {
                 ids,
             ));
             assert!(world.block_ids_for_name("example:prepared").is_empty());
-            assert!(world.custom_block_identities.is_empty());
+            assert!(world.blocks.custom_block_identities.is_empty());
             assert_eq!(identities.get(&hash), Some(&id));
             assert_eq!(names.get("example:prepared").unwrap(), &[id]);
         }
+    }
+
+    /// A held stack whose user data carries `can_destroy` and an empty CanPlaceOn list.
+    fn stack_listing(can_destroy: &[&str]) -> protocol::VerifiedNetworkItemStack {
+        use sha2::Digest as _;
+        let mut extra = 0_i16.to_le_bytes().to_vec();
+        extra.extend_from_slice(&0_i32.to_le_bytes());
+        extra.extend_from_slice(&(can_destroy.len() as i32).to_le_bytes());
+        for name in can_destroy {
+            extra.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            extra.extend_from_slice(name.as_bytes());
+        }
+        let extra_data: Arc<[u8]> = Arc::from(extra);
+        let stack = protocol::NetworkItemStack {
+            network_id: 5,
+            stack_network_id: 41,
+            count: 1,
+            nbt_digest: sha2::Sha256::digest(&extra_data).into(),
+            extra_data,
+            ..protocol::NetworkItemStack::empty()
+        };
+        protocol::VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).unwrap()
+    }
+
+    #[test]
+    fn held_edit_item_reads_whether_the_item_list_names_the_block() {
+        use crate::game_mode_capabilities::HeldEditItem;
+        let definitions =
+            CustomBlocks::from_definitions([("example:listed", b"\x0a\x00\x00".as_slice())]);
+        let mut world = authority(NetworkIdMode::Sequential);
+        world.set_custom_block_ids(10..11);
+        world.install_custom_block_identities(PreparedBlockIdentities::new(
+            &definitions,
+            NetworkIdMode::Sequential,
+            10..11,
+        ));
+        let destroy = protocol::ItemBlockList::CanDestroy;
+        assert_eq!(
+            world.held_edit_item(&stack_listing(&["example:listed"]), destroy, 10),
+            HeldEditItem::Item { lists_block: true }
+        );
+        assert_eq!(
+            world.held_edit_item(&stack_listing(&["example:listed"]), destroy, 11),
+            HeldEditItem::Item { lists_block: false }
+        );
+        assert_eq!(
+            world.held_edit_item(&stack_listing(&[]), destroy, 10),
+            HeldEditItem::Item { lists_block: false }
+        );
+        assert_eq!(
+            world.held_edit_item(
+                &stack_listing(&["example:listed"]),
+                protocol::ItemBlockList::CanPlaceOn,
+                10
+            ),
+            HeldEditItem::Item { lists_block: false }
+        );
+        let empty = protocol::VerifiedNetworkItemStack::try_new(
+            protocol::NetworkItemStack::empty(),
+            protocol::NetworkItemStack::empty().nbt_digest,
+        )
+        .unwrap();
+        assert_eq!(
+            world.held_edit_item(&empty, destroy, 10),
+            HeldEditItem::EmptyHand
+        );
     }
 }

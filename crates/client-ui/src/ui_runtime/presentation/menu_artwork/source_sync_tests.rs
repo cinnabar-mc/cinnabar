@@ -2,16 +2,22 @@
 
 use super::*;
 use crate::ui_runtime::presentation::dynamic_textures;
+use json_ui::TextureSource as _;
 use ui_engine::{
     atlas::ServerAtlas,
     sources::{ImageWork, RemoteImage, RemoteSource},
     textures::TextureSet,
 };
 
-/// Encodes an original oversized source with deterministic pixels.
+/// Encodes a source too large for a shared page, with deterministic pixels.
 fn png(color: u8) -> Vec<u8> {
+    sized_png([512; 2], color)
+}
+
+/// Encodes a source of one color.
+fn sized_png([width, height]: [u32; 2], color: u8) -> Vec<u8> {
     let mut bytes = Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(512, 512, image::Rgba([color, 2, 3, 255]))
+    image::RgbaImage::from_pixel(width, height, image::Rgba([color, 2, 3, 255]))
         .write_to(&mut bytes, image::ImageFormat::Png)
         .unwrap();
     bytes.into_inner()
@@ -56,197 +62,186 @@ fn install(runtime: &mut UiPresentationRuntime, files: &[(&str, Vec<u8>)]) {
         .require(files.iter().map(|entry| entry.0));
 }
 
-#[test]
-fn unchanged_painted_publications_reuse_metadata_allocate_nothing_and_request_nothing() {
-    let mut runtime = presentation();
-    install(&mut runtime, &[("z", png(1)), ("a", png(2))]);
-    let bytes: Arc<[u8]> = png(3).into();
-    runtime.menu_artwork_set.paths = (0..128)
-        .map(|i| (format!("absent-fixture-{i}"), 128))
-        .collect();
-    runtime.menu_artwork_set.images = vec![("fixture-image".into(), bytes.clone())];
-    runtime.menu_artwork_set.skins = vec![SkinArtwork {
-        key: "skin".into(),
-        skin: render_api::StandardSkin {
-            width: 64,
-            height: 64,
-            rgba8: vec![255; 64 * 64 * 4].into(),
-            cape: None,
-            geometry: None,
-        },
-    }];
-    runtime.menu_artwork_set.capes = vec![CapeArtwork {
-        key: "cape".into(),
-        cape: render_api::CapeImage {
-            width: 64,
-            height: 32,
-            rgba8: vec![255; 64 * 32 * 4].into(),
-        },
-        thumbnail: false,
-    }];
+/// The server's own textures: enough to fill every slot, and icons past the shared pages.
+fn crowded_pack() -> Vec<(String, Vec<u8>)> {
+    let groups = render_model::UI_SERVER_IMAGE_GROUPS;
+    let slots = groups
+        .iter()
+        .flat_map(|group| group.slots().map(move |_| [group.image_side, 8]));
+    let icons = std::iter::repeat_n([128, 128], ui_engine::pages::SERVER_UI_PAGES + 4);
+    (0u8..)
+        .zip(slots.chain(icons))
+        .map(|(index, size)| {
+            (
+                format!("textures/server{index:02}.png"),
+                sized_png(size, index),
+            )
+        })
+        .collect()
+}
+
+/// Installs `files` as a server pack does and draws them all in one frame.
+fn draw_pack(runtime: &mut UiPresentationRuntime, files: &[(String, Vec<u8>)]) {
+    let textures = &mut runtime.engine.as_mut().unwrap().textures;
+    let pages = ui_engine::pages::SERVER_UI_PAGES;
+    textures.set_atlas(ServerAtlas::new(files, None, pages), textures.server_page);
+    let atlas = textures.atlas_mut();
+    atlas.begin_frame();
+    atlas.require(files.iter().map(|(path, _)| path.trim_end_matches(".png")));
     runtime.sync_server_ui_pages();
+}
+
+/// GPU bytes the current catalog allocates.
+fn resident_bytes(runtime: &UiPresentationRuntime) -> usize {
+    runtime.images.textures.resident_plan().bytes()
+}
+
+/// A server that fills every image slot requests no launcher repack and takes no place from
+/// the Dressing Room's thumbnails and gallery textures.
+#[test]
+fn server_images_leave_the_art_pages_to_menu_and_cosmetic_art() {
+    let gallery = render_model::hats::fixture::gallery();
+    let all = cosmetics::Item::all();
+    let visible: Vec<_> = gallery
+        .iter()
+        .map(|item| all.iter().position(|candidate| candidate == item).unwrap())
+        .collect();
+    let mut runtime = presentation();
+    runtime.sync_artwork_set(ArtworkSet {
+        images: vec![("world-thumbnail".into(), png(4).into())],
+        cosmetics: cosmetic_requests::requested(&[], &visible, true),
+        ..Default::default()
+    });
     runtime.finish_menu_artwork();
-    let source = runtime.oversized_ui_textures();
-    let requested = runtime.menu_artwork_loader.requested;
-    let paths = runtime.menu_artwork_set.paths.as_ptr();
+    let requested = runtime.menu.menu_artwork_loader.requested;
+    let keys = |runtime: &UiPresentationRuntime| -> Vec<_> {
+        sources(&runtime.menu.menu_artwork_set)
+            .iter()
+            .map(Source::key)
+            .collect()
+    };
+    let expected = keys(&runtime);
+    for item in gallery {
+        let thumbnail = item.thumbnail_key();
+        assert!(expected.iter().any(|key| key.0 == thumbnail), "{thumbnail}");
+    }
+    let drawn = runtime.menu.menu_artwork.refs.clone();
+    assert!(drawn.contains_key("world-thumbnail"));
+
+    draw_pack(&mut runtime, &crowded_pack());
+    assert_eq!(runtime.menu.menu_artwork_loader.requested, requested);
+    assert!(keys(&runtime) == expected);
+    assert!(runtime.menu.menu_artwork.refs == drawn);
+}
+
+/// Unchanged frames publish nothing: no page rebuild, no artwork request, no allocation.
+#[test]
+fn unchanged_server_images_publish_nothing() {
+    let mut runtime = presentation();
+    draw_pack(&mut runtime, &crowded_pack());
+    let requested = runtime.menu.menu_artwork_loader.requested;
+    let published = Arc::clone(&runtime.images.textures);
     let (_, allocations) = test_alloc::measure(|| {
         for _ in 0..100 {
             runtime.sync_server_ui_pages();
-            assert!(runtime.oversized_ui_textures().shares_storage(&source));
         }
     });
     assert_eq!(allocations.calls, 0);
-    assert_eq!(allocations.bytes, 0);
-    assert_eq!(runtime.menu_artwork_loader.requested, requested);
-    assert!(Arc::ptr_eq(&runtime.menu_artwork_set.images[0].1, &bytes));
-    assert_eq!(runtime.menu_artwork_set.paths.as_ptr(), paths);
-    assert_eq!(
-        source
-            .iter()
-            .map(|entry| entry.0.as_str())
-            .collect::<Vec<_>>(),
-        ["a", "z"]
-    );
+    assert_eq!(runtime.menu.menu_artwork_loader.requested, requested);
+    assert!(Arc::ptr_eq(&runtime.images.textures, &published));
 }
 
+/// Every image a slot holds publishes its own pixels at its source size, on the page its draws
+/// name.
 #[test]
-fn replaced_removed_and_equal_byte_sources_publish_without_generation_collisions() {
+fn slot_images_publish_the_pixels_their_draws_sample() {
     let mut runtime = presentation();
-    let bytes = png(4);
-    install(&mut runtime, &[("art", bytes.clone())]);
-    let local_revision = runtime
-        .engine
-        .as_ref()
-        .unwrap()
-        .textures
-        .lock()
-        .metadata_revision();
-    runtime.sync_server_ui_pages();
-    let original = runtime.menu_artwork_set.oversized.clone();
-    let mut requested = runtime.menu_artwork_loader.requested;
-    for replacement in [bytes.clone(), png(9)] {
-        install(&mut runtime, &[("art", replacement)]);
-        assert_eq!(
-            runtime
-                .engine
-                .as_ref()
-                .unwrap()
-                .textures
-                .lock()
-                .metadata_revision(),
-            local_revision
-        );
-        runtime.sync_server_ui_pages();
-        requested += 1;
-        assert_eq!(runtime.menu_artwork_loader.requested, requested);
-        assert!(!Arc::ptr_eq(
-            &runtime.menu_artwork_set.oversized[0].1,
-            &original[0].1
-        ));
-    }
-    assert_eq!(original[0].1.as_ref(), bytes.as_slice());
-    install(&mut runtime, &[("new", png(7))]);
-    runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_set.oversized[0].0, "new");
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 1);
-    install(&mut runtime, &[]);
-    runtime.sync_server_ui_pages();
-    assert!(runtime.menu_artwork_set.oversized.is_empty());
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 2);
-}
-
-#[test]
-fn completed_download_requests_art_and_evicted_fitted_pages_keep_the_snapshot() {
-    let mut runtime = presentation();
-    let download = Arc::new(Download(std::sync::Mutex::new(RemoteImage::Loading)));
-    let textures = &mut runtime.engine.as_mut().unwrap().textures;
-    textures.remote = download.clone();
-    textures.set_atlas(
-        ServerAtlas::new(&[("other.png".into(), png(2))], None, 1),
-        textures.server_page,
-    );
-    let key = "https://fixture.invalid/art.png";
-    textures.atlas_mut().require([key]);
-    runtime.sync_server_ui_pages();
-    let requested = runtime.menu_artwork_loader.requested;
-    *download.0.lock().unwrap() = RemoteImage::Ready(png(1).into());
-    runtime
-        .engine
-        .as_mut()
-        .unwrap()
-        .textures
-        .atlas_mut()
-        .require([key]);
-    runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 1);
-    runtime
-        .engine
-        .as_mut()
-        .unwrap()
-        .textures
-        .atlas_mut()
-        .require(["other"]);
-    runtime.sync_server_ui_pages();
-    let retained = runtime.menu_artwork_set.oversized.clone();
-    let requested = runtime.menu_artwork_loader.requested;
-    assert!(
-        runtime
-            .engine
-            .as_ref()
-            .unwrap()
-            .textures
-            .lock()
-            .placement(key)
-            .is_none()
-    );
-    runtime
-        .engine
-        .as_mut()
-        .unwrap()
-        .textures
-        .atlas_mut()
-        .require([key]);
-    runtime.sync_server_ui_pages();
-    assert!(runtime.menu_artwork_set.oversized.shares_storage(&retained));
-    assert_eq!(runtime.menu_artwork_loader.requested, requested);
-    runtime.finish_menu_artwork();
-    let art = runtime.menu_artwork.refs[&format!("{SERVER_ART_PREFIX}{key}")];
+    let files = crowded_pack();
+    draw_pack(&mut runtime, &files);
     let engine = runtime.engine.as_ref().unwrap();
-    let lock = engine.textures.lock();
+    let atlas = engine.textures.lock();
     let textures = ui_engine::textures::Textures {
         assets: engine.assets(),
         set: &engine.textures,
-        atlas: &lock,
+        atlas: &atlas,
         images: None,
     };
-    assert_eq!(textures.sprite(key).unwrap().0, art.page);
-    assert_eq!(
-        art.uv[2] - art.uv[0],
-        512,
-        "packing refreshes the full-resolution mapping"
-    );
+    let first_slot =
+        runtime.images.textures.dynamic_start() + render_model::UI_SERVER_IMAGE_PAGE_OFFSET;
+    let slots = first_slot..first_slot + render_model::UI_SERVER_IMAGE_PAGES;
+    let mut slotted = 0;
+    for (color, (path, _)) in (0u8..).zip(&files) {
+        let key = path.trim_end_matches(".png");
+        let Some((page, rect)) = textures.sprite(key) else {
+            assert!(
+                usize::from(color) >= slots.len() + ui_engine::pages::SERVER_UI_PAGES,
+                "{key} is not drawn"
+            );
+            continue;
+        };
+        let page = usize::from(page);
+        slotted += usize::from(slots.contains(&page));
+        let page = &runtime.images.textures.pages()[page];
+        let [left, top, width, height] = rect.map(|edge| edge as usize);
+        assert_eq!(
+            textures.texture(key).unwrap().pixels,
+            [width as f64, height as f64]
+        );
+        for [x, y] in [[left, top], [left + width - 1, top + height - 1]] {
+            let texel = (y * page.dimensions()[0] as usize + x) * 4;
+            assert_eq!(page.pixels()[texel..texel + 4], [color, 2, 3, 255]);
+        }
+    }
+    assert_eq!(slotted, slots.len());
 }
 
+/// Slots cost GPU memory only while a server's images need them: a replaced pack and an ended
+/// session both give all of it back.
 #[test]
-fn absent_engine_and_session_reset_do_not_reuse_a_stale_snapshot() {
+fn pack_reloads_and_session_ends_release_slot_memory() {
     let mut runtime = presentation();
-    install(&mut runtime, &[("art", png(1))]);
-    runtime.sync_server_ui_pages();
-    let engine = runtime.engine.take();
-    let requested = runtime.menu_artwork_loader.requested;
-    runtime.sync_server_ui_pages();
-    assert!(runtime.menu_artwork_set.oversized.is_empty());
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 1);
-    let (_, allocations) = test_alloc::measure(|| runtime.sync_server_ui_pages());
-    assert_eq!(allocations.calls, 0);
-    runtime.engine = engine;
-    runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 2);
     dynamic_textures::observe_session(&mut runtime, 1);
+    draw_pack(&mut runtime, &[]);
+    let idle = resident_bytes(&runtime);
+    let files = crowded_pack();
+    let slot_bytes: usize = render_model::UI_SERVER_IMAGE_GROUPS
+        .iter()
+        .map(|group| group.slots().len() * (group.page_side as usize).pow(2) * 4)
+        .sum();
+    draw_pack(&mut runtime, &files);
+    assert!(resident_bytes(&runtime) >= idle + slot_bytes);
+    draw_pack(&mut runtime, &[]);
+    assert_eq!(resident_bytes(&runtime), idle, "a new pack starts empty");
+
+    draw_pack(&mut runtime, &files);
     dynamic_textures::observe_session(&mut runtime, 2);
-    assert!(runtime.menu_artwork_set.oversized.is_empty());
     runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 3);
+    assert!(runtime.server_ui_slot_pages().is_empty());
+    assert!(resident_bytes(&runtime) < idle + slot_bytes);
+    let first = runtime.images.textures.dynamic_start() + render_model::UI_SERVER_IMAGE_PAGE_OFFSET;
+    let slots =
+        &runtime.images.textures.pages()[first..first + render_model::UI_SERVER_IMAGE_PAGES];
+    assert!(slots.iter().all(|page| page.dimensions() == [1; 2]));
+}
+
+/// A wait with no request in flight must not listen for a result that will never come.
+#[test]
+fn waiting_for_installed_artwork_leaves_the_results_alone() {
+    let mut runtime = presentation();
+    let loader = &mut runtime.menu.menu_artwork_loader;
+    assert!(loader.settled());
+    let (done, results) = crossbeam_channel::unbounded();
+    loader.results = results;
+    done.send(Packed {
+        id: loader.requested + 1,
+        complete: true,
+        pages: Vec::new(),
+        refs: HashMap::new(),
+    })
+    .unwrap();
+    drop(done);
+    loader.wait();
+    assert_eq!(loader.results.len(), 1);
 }
 
 #[test]
@@ -257,10 +252,10 @@ fn unchanged_gallery_polls_and_installs_worker_results_and_resets_its_request() 
     view.screen = MenuScreen::DressingRoom;
     runtime.sync_menu_artwork_view(&view);
     runtime.finish_menu_artwork();
-    assert!(runtime.menu_artwork_loader.gallery.is_some());
-    let requested = runtime.menu_artwork_loader.requested;
+    assert!(runtime.menu.menu_artwork_loader.gallery.is_some());
+    let requested = runtime.menu.menu_artwork_loader.requested;
     let (done, results) = crossbeam_channel::unbounded();
-    runtime.menu_artwork_loader.results = results;
+    runtime.menu.menu_artwork_loader.results = results;
     let side = render_model::UI_ART_PAGE_SIDE;
     done.send(Packed {
         id: requested,
@@ -275,6 +270,7 @@ fn unchanged_gallery_polls_and_installs_worker_results_and_resets_its_request() 
         refs: HashMap::from([(
             "completed-gallery".into(),
             IconRef {
+                color_mask: None,
                 page: 0,
                 uv: [0, 0, 2, 2],
                 glint: false,
@@ -283,44 +279,18 @@ fn unchanged_gallery_polls_and_installs_worker_results_and_resets_its_request() 
     })
     .unwrap();
     runtime.sync_menu_artwork_view(&view);
-    assert_eq!(runtime.menu_artwork_loader.requested, requested);
+    assert_eq!(runtime.menu.menu_artwork_loader.requested, requested);
     let icon = runtime.menu_artwork_icon("completed-gallery").unwrap();
     assert_eq!(
-        runtime.textures.pages()[usize::from(icon.page)].pixels()[..4],
+        runtime.images.textures.pages()[usize::from(icon.page)].pixels()[..4],
         [71; 4]
     );
-    assert!(runtime.menu_artwork_loader.pending().is_none());
+    assert!(runtime.menu.menu_artwork_loader.pending().is_none());
     dynamic_textures::observe_session(&mut runtime, 1);
     dynamic_textures::observe_session(&mut runtime, 2);
-    assert!(runtime.menu_artwork_loader.gallery.is_none());
+    assert!(runtime.menu.menu_artwork_loader.gallery.is_none());
     runtime.sync_menu_artwork_view(&view);
-    assert!(runtime.menu_artwork_loader.gallery.is_some());
-}
-
-#[test]
-fn same_sources_restore_full_resolution_after_an_atlas_reinstallation() {
-    let mut runtime = presentation();
-    install(&mut runtime, &[("art", png(1))]);
-    runtime.sync_server_ui_pages();
-    runtime.finish_menu_artwork();
-    let requested = runtime.menu_artwork_loader.requested;
-    let engine = runtime.engine.as_mut().unwrap();
-    let atlas = std::mem::take(engine.textures.atlas_mut());
-    engine
-        .textures
-        .set_atlas(atlas, engine.textures.server_page);
-    runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested);
-    let engine = runtime.engine.as_ref().unwrap();
-    let lock = engine.textures.lock();
-    let textures = ui_engine::textures::Textures {
-        assets: engine.assets(),
-        set: &engine.textures,
-        atlas: &lock,
-        images: None,
-    };
-    let sprite = textures.sprite("art").unwrap();
-    assert_eq!(sprite.1[2..], [512.0, 512.0]);
+    assert!(runtime.menu.menu_artwork_loader.gallery.is_some());
 }
 
 /// An installed source whose encoded length exercises background file completion.
@@ -339,7 +309,7 @@ impl ui_engine::sources::LocalPack for LocalImage {
 }
 
 #[test]
-fn asynchronous_file_completion_still_polls_and_requests_new_artwork() {
+fn a_file_read_in_the_background_publishes_its_slot_page() {
     let mut runtime = presentation();
     let mut bytes = png(19);
     bytes.resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
@@ -354,7 +324,7 @@ fn asynchronous_file_completion_still_polls_and_requests_new_artwork() {
     textures.set_fallbacks(HashMap::new(), Arc::new(LocalImage(bytes)));
     assert!(textures.lock().fallback_size("textures/async").is_none());
     runtime.sync_server_ui_pages();
-    let requested = runtime.menu_artwork_loader.requested;
+    let requested = runtime.menu.menu_artwork_loader.requested;
     test_time::eventually(
         "installed image completion reaches the presentation",
         || {
@@ -369,22 +339,16 @@ fn asynchronous_file_completion_still_polls_and_requests_new_artwork() {
                 .is_some()
         },
     );
-    runtime
-        .engine
-        .as_mut()
-        .unwrap()
-        .textures
-        .atlas_mut()
-        .require(["textures/async"]);
-    runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested + 1);
-    assert_eq!(runtime.menu_artwork_set.oversized[0].0, "textures/async");
-    runtime.finish_menu_artwork();
-    assert!(
+    test_time::eventually("the installed image reaches the texture catalog", || {
+        let atlas = runtime.engine.as_mut().unwrap().textures.atlas_mut();
+        atlas.require(["textures/async"]);
+        runtime.sync_server_ui_pages();
         runtime
-            .menu_artwork_icon(&format!("{SERVER_ART_PREFIX}textures/async"))
-            .is_some()
-    );
+            .server_ui_slot_pages()
+            .iter()
+            .any(|page| page.pixels()[..4] == [19, 2, 3, 255])
+    });
+    assert_eq!(runtime.menu.menu_artwork_loader.requested, requested);
 }
 
 #[test]
@@ -427,10 +391,10 @@ fn simultaneous_mod_modal_and_server_pages_all_publish_without_an_artwork_change
     let mut nodes = Vec::new();
     let mut next = 1;
     let mut paint = PaintFrame {
-        layouts: &mut runtime.layouts,
-        font: &runtime.font,
+        layouts: &mut runtime.text.layouts,
+        font: &runtime.text.font,
         metrics: TextMetrics::for_viewport([640, 480], ui::DpiScale::new(1.0).unwrap(), None),
-        solid_page: runtime.solid_texture_page,
+        solid_page: runtime.images.solid_texture_page,
         safe_area: runtime.safe_area,
         content: [640.0, 480.0],
         translate: &|_| None,
@@ -465,9 +429,9 @@ fn simultaneous_mod_modal_and_server_pages_all_publish_without_an_artwork_change
             bytes.into_inner()
         })],
     );
-    let requested = runtime.menu_artwork_loader.requested;
+    let requested = runtime.menu.menu_artwork_loader.requested;
     runtime.sync_server_ui_pages();
-    assert_eq!(runtime.menu_artwork_loader.requested, requested);
+    assert_eq!(runtime.menu.menu_artwork_loader.requested, requested);
     for pages in [
         runtime.screens.mod_ui.experience_modal_pages(),
         runtime.screens.mod_ui.mod_screen_pages(),
@@ -480,6 +444,7 @@ fn simultaneous_mod_modal_and_server_pages_all_publish_without_an_artwork_change
         let published = &pages[0];
         assert!(
             runtime
+                .images
                 .textures
                 .pages()
                 .iter()
@@ -489,17 +454,46 @@ fn simultaneous_mod_modal_and_server_pages_all_publish_without_an_artwork_change
 }
 
 #[test]
-fn equivalent_source_metadata_is_compared_once_then_retained_without_requests() {
-    let mut runtime = presentation();
-    install(&mut runtime, &[("art", png(3))]);
-    runtime.sync_server_ui_pages();
-    let source = runtime.oversized_ui_textures();
-    runtime.menu_artwork_set.oversized = source.iter().cloned().collect();
-    assert!(!source.shares_storage(&runtime.menu_artwork_set.oversized));
-    let requested = runtime.menu_artwork_loader.requested;
-    runtime.sync_server_ui_pages();
-    assert!(source.shares_storage(&runtime.menu_artwork_set.oversized));
-    let (_, allocations) = test_alloc::measure(|| runtime.sync_server_ui_pages());
-    assert_eq!(allocations.calls, 0);
-    assert_eq!(runtime.menu_artwork_loader.requested, requested);
+fn storage_icons_follow_filtered_rows_and_corrupt_images_leave_the_placeholder() {
+    use launcher::menu::{
+        MenuAction, MenuScreen,
+        settings_storage::{SECTION_INDEX, StorageAction, StorageItem},
+    };
+    let mut view = launcher::menu::MenuView::new(true, "Player".into());
+    view.screen = MenuScreen::Settings;
+    view.settings.section = SECTION_INDEX;
+    Arc::make_mut(&mut view.storage).cached = vec![
+        StorageItem {
+            name: "Cloud Islands".into(),
+            path: "first.mcpack".into(),
+            icon: Some(png(7).into()),
+            ..Default::default()
+        },
+        StorageItem {
+            name: "Harbor".into(),
+            path: "second.mcpack".into(),
+            icon: Some(Arc::from(b"broken PNG".as_slice())),
+            ..Default::default()
+        },
+    ];
+    view.storage_query = "harbor".into();
+    let visible = view_images(&view, &[]);
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].0, view.storage.cached[1].icon_key());
+    let source = Source::Bytes(visible[0].0.clone(), visible[0].1.clone());
+    let mut cache = DecodeCache::default();
+    cache.decode(std::slice::from_ref(&source));
+    assert!(cache.get(&source.key()).is_none());
+    let hits = [(
+        MenuAction::SettingsStorage(StorageAction::DeletePack(0)),
+        ui::UiRect::new(
+            ui::UiPoint::new(0.0, 0.0).unwrap(),
+            ui::UiPoint::new(10.0, 10.0).unwrap(),
+        )
+        .unwrap(),
+    )];
+    let source = view_images(&view, &hits).into_iter().next().unwrap();
+    let source = Source::Bytes(source.0, source.1);
+    cache.decode(std::slice::from_ref(&source));
+    assert!(cache.get(&source.key()).is_some());
 }

@@ -54,10 +54,10 @@ fn ordered_frame_local_new_use_forgets_the_previous_block_resolution() {
     let (mut world, mut captured) = mouse_fixture();
     tap(&mut world, MouseButton::Right);
     mouse_frame(&mut world, MouseButton::Right, &[]);
-    assert!(world.resource::<BlockUseRuntime>().press_interacted());
+    assert!(world.resource::<BlockUseRuntime>().press_consumed());
     captured.drain();
-    let scope = item_use_tests::hold_snowball(&mut world);
-    world.insert_resource(crate::item_use::ModItemUsePolicy { scope: Some(scope) });
+    item_use_tests::hold_snowball(&mut world);
+    world.insert_resource(crate::item_use::ModItemUsePolicy { pulse: true });
     mouse_frame(&mut world, MouseButton::Left, &[ButtonState::Pressed]);
     captured.drain();
     tap(&mut world, MouseButton::Right);
@@ -90,10 +90,12 @@ fn ordered_frame_local_overflow_cannot_restore_a_cancelled_attack() {
     );
     // Keep a different physical button down so the overflow cannot rearm on neutrality.
     mouse_frame(app.world_mut(), MouseButton::Back, &[ButtonState::Pressed]);
-    for _ in 0..semantic_input::MAX_PENDING_ACTION_EVENTS {
-        tap(app.world_mut(), MouseButton::Middle);
-    }
-    mouse_frame(app.world_mut(), MouseButton::Left, &[ButtonState::Released]);
+    mouse_frame_after_collection(
+        app.world_mut(),
+        MouseButton::Left,
+        &[ButtonState::Released],
+        semantic_input::DesktopEvents::invalidate,
+    );
     assert!(!crate::ordered_interactions::held(
         app.world()
             .get_resource::<crate::ordered_interactions::InteractionRuntime>(),
@@ -136,10 +138,8 @@ fn ordered_frame_local_overflow_ends_accepted_item_use_before_neutral_rearm() {
                 .facts
                 .publish_player_game_mode(PlayerGameMode::Creative);
             {
-                let mut client = app
-                    .world_mut()
-                    .resource_mut::<crate::runtime::world::ClientWorld>();
-                let stream = client.stream.as_mut().unwrap();
+                let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
+                let stream = client.stream_mut().unwrap();
                 stream.predict_block([4, 2, 6], 0, stream.air_block_id());
             }
             mouse_frame(app.world_mut(), MouseButton::Right, &[ButtonState::Pressed]);
@@ -158,15 +158,17 @@ fn ordered_frame_local_overflow_ends_accepted_item_use_before_neutral_rearm() {
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::KeyW);
-            for _ in 0..semantic_input::MAX_PENDING_ACTION_EVENTS {
-                tap(app.world_mut(), MouseButton::Middle);
-            }
             let states = if release {
                 &[ButtonState::Released][..]
             } else {
                 &[]
             };
-            mouse_frame(app.world_mut(), MouseButton::Right, states);
+            mouse_frame_after_collection(
+                app.world_mut(),
+                MouseButton::Right,
+                states,
+                semantic_input::DesktopEvents::invalidate,
+            );
             after_physics(&mut app);
             let mut packets = captured.drain();
             for _ in 0..2 {
@@ -206,4 +208,38 @@ fn ordered_frame_local_overflow_ends_accepted_item_use_before_neutral_rearm() {
             );
         }
     }
+}
+
+#[test]
+fn ordered_frame_local_idle_frames_keep_the_runtime_at_every_drain() {
+    let (mut app, mut captured) = app_fixture(8);
+    tap(app.world_mut(), MouseButton::Left);
+    frame(&mut app);
+    captured.drain();
+    let added = |app: &App| {
+        app.world()
+            .get_resource_change_ticks::<crate::ordered_interactions::InteractionRuntime>()
+            .map(|ticks| ticks.added)
+    };
+    let before = added(&app);
+    assert!(before.is_some(), "ordered input keeps its runtime");
+    for _ in 0..3 {
+        // Block use drains before physics; attacks and item use drain after it.
+        frame(&mut app);
+        assert!(captured.drain().is_empty());
+        assert_eq!(
+            added(&app),
+            before,
+            "an idle drain must not remove and reinsert the runtime"
+        );
+    }
+    tap(app.world_mut(), MouseButton::Left);
+    frame(&mut app);
+    assert!(
+        captured
+            .drain()
+            .iter()
+            .any(|packet| observe_transaction(packet).is_some()),
+        "a later tap still reaches its transaction"
+    );
 }

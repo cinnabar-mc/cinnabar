@@ -3,7 +3,10 @@ use crate::{Action, InputContext, TouchControlLayout, touch};
 pub const MAX_BINDINGS: usize = 128;
 
 /// Vanilla's mouse sensitivity option default; the option spans `0.0..=1.0`.
-pub const DEFAULT_MOUSE_SENSITIVITY: f32 = 0.5;
+pub const DEFAULT_LOOK_SENSITIVITY: f32 = 0.5;
+
+/// How far a controller stick rests from its centre before it counts as pushed.
+pub const DEFAULT_GAMEPAD_DEADZONE: f32 = 0.15;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum MouseAxis {
@@ -68,6 +71,7 @@ pub struct ControlSettings {
     bindings: Box<[ActionBinding]>,
     /// Vanilla mouse sensitivity option value; the camera applies the look curve, not the router.
     pub mouse_sensitivity: f32,
+    /// Vanilla controller sensitivity option value, applied by the camera like the mouse's.
     pub gamepad_look_sensitivity: f32,
     pub touch_look_sensitivity: f32,
     pub invert_mouse_y: bool,
@@ -87,6 +91,35 @@ pub enum BindingError {
 }
 
 impl ControlSettings {
+    /// The built-in controls, built and validated once; equal to [`Self::default`].
+    #[must_use]
+    pub fn builtin() -> &'static Self {
+        static BUILTIN: std::sync::LazyLock<ControlSettings> =
+            std::sync::LazyLock::new(ControlSettings::default);
+        &BUILTIN
+    }
+
+    /// For each binding, the bindings in its context on the same control that need more
+    /// modifiers, in binding order; the router consults only these for chord precedence.
+    pub(crate) fn more_specific_chords(&self) -> Box<[Box<[usize]>]> {
+        self.bindings
+            .iter()
+            .map(|binding| {
+                self.bindings
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, candidate)| {
+                        candidate.context == binding.context
+                            && candidate.chord.control == binding.chord.control
+                            && candidate.chord.modifiers.specificity()
+                                > binding.chord.modifiers.specificity()
+                    })
+                    .map(|(index, _)| index)
+                    .collect()
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         bindings: Vec<ActionBinding>,
@@ -148,15 +181,14 @@ impl ControlSettings {
                 maximum: MAX_BINDINGS,
             });
         }
-        let multipliers = [self.gamepad_look_sensitivity, self.touch_look_sensitivity];
-        if !self.mouse_sensitivity.is_finite() || multipliers.iter().any(|value| !value.is_finite())
+        let options = [self.mouse_sensitivity, self.gamepad_look_sensitivity];
+        if !self.touch_look_sensitivity.is_finite()
+            || options.iter().any(|value| !value.is_finite())
         {
             return Err(BindingError::NonFiniteSensitivity);
         }
-        if !(0.0..=1.0).contains(&self.mouse_sensitivity)
-            || multipliers
-                .iter()
-                .any(|value| !(0.01..=10.0).contains(value))
+        if !(0.01..=10.0).contains(&self.touch_look_sensitivity)
+            || options.iter().any(|value| !(0.0..=1.0).contains(value))
         {
             return Err(BindingError::SensitivityOutOfRange);
         }
@@ -178,13 +210,13 @@ impl Default for ControlSettings {
     fn default() -> Self {
         Self::new(
             default_bindings(),
-            DEFAULT_MOUSE_SENSITIVITY,
-            1.0,
+            DEFAULT_LOOK_SENSITIVITY,
+            DEFAULT_LOOK_SENSITIVITY,
             1.0,
             false,
             false,
-            0.15,
-            0.15,
+            DEFAULT_GAMEPAD_DEADZONE,
+            DEFAULT_GAMEPAD_DEADZONE,
         )
         .expect("built-in controls are valid")
     }
@@ -334,6 +366,7 @@ fn default_bindings() -> Vec<ActionBinding> {
         (Back, 6),
         (Menu, 7),
         (Sprint, 8),
+        (FlyDownSlow, 9),
         (CyclePerspective, 11),
     ] {
         bind(&mut bindings, action, Gameplay, GamepadButton(button));

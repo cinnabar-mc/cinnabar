@@ -1,8 +1,19 @@
-//! Mixed equipment changes bind installed attachables; texture-only changes keep startup bindings.
+//! Changed binding dependencies load installed definitions; texture-only changes keep startup bindings.
 
 use super::*;
 
-/// Collects authored bindings and the installed bindings needed by mixed equipment changes.
+const PLAYER: &str = assets::facts::VanillaEntity::Player.identifier();
+
+/// The wearers an attachable's item condition admits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wearers {
+    Players,
+    Others,
+    /// Unconditioned, or conditioned on more than the owner's identifier.
+    Any,
+}
+
+/// Collects authored bindings and installed definitions whose binding dependencies change.
 pub(super) fn collect(
     view: &LayeredPackView,
     vanilla_pack_dir: Option<&Path>,
@@ -16,30 +27,18 @@ pub(super) fn collect(
         .filter(|path| path.ends_with(".json"))
         .filter_map(|path| Some((Box::<str>::from(path), canonical_json(&view.read(path)?)?)))
         .collect::<Vec<_>>();
-    // Track the directory even when empty so adding a texture invalidates compilation.
-    let texture_stems = view
-        .list("textures/")
-        .into_iter()
-        .filter_map(|path| {
-            path.strip_suffix(".png")
-                .or_else(|| path.strip_suffix(".tga"))
-        })
-        .collect::<BTreeSet<_>>();
-    let Some(root) = vanilla_pack_dir.filter(|_| !texture_stems.is_empty()) else {
+    let Some(root) = vanilla_pack_dir.filter(|_| !overrides.is_empty()) else {
         return files;
     };
     let authored_paths = files
         .iter()
         .map(|(path, _)| path.clone())
         .collect::<BTreeSet<_>>();
-    let authored_items = files
-        .iter()
-        .filter_map(|(_, bytes)| parse_pack_json(bytes))
-        .flat_map(|value| bound_items(&value))
-        .collect::<BTreeSet<_>>();
+    let mut authored = Authored::default();
+    for value in files.iter().filter_map(|(_, bytes)| parse_pack_json(bytes)) {
+        authored.insert(&value);
+    }
     let mut installed = Vec::new();
-    let mut changed_items = BTreeSet::new();
-    let mut textured_items = BTreeSet::new();
     let mut directories = vec![root.join("attachables")];
     while let Some(directory) = directories.pop() {
         let Ok(entries) = std::fs::read_dir(directory) else {
@@ -61,9 +60,6 @@ pub(super) fn collect(
                 continue;
             };
             let relative = relative.to_string_lossy().replace('\\', "/");
-            if authored_paths.contains(relative.as_str()) {
-                continue;
-            }
             let Ok(file) = std::fs::File::open(&path) else {
                 continue;
             };
@@ -79,27 +75,35 @@ pub(super) fn collect(
             let Some(value) = parse_pack_json(&bytes) else {
                 continue;
             };
-            let items = bound_items(&value);
-            if items.iter().any(|item| authored_items.contains(item)) {
-                continue;
-            }
-            let mut referenced = BTreeSet::new();
-            collect_texture_strings(&value, &mut referenced);
-            if referenced
-                .iter()
-                .any(|stem| texture_stems.contains(stem.as_str()))
-            {
-                textured_items.extend(items.iter().cloned());
-            }
-            if !binding_inputs_unchanged(&value, &authored_items, overrides, vanilla, inputs) {
-                changed_items.extend(items.iter().cloned());
-            }
-            installed.push((relative, items, value));
+            installed.push((relative, value));
         }
     }
+    installed.sort_by(|a, b| a.0.cmp(&b.0));
+    if let Ok(missing) = pack_entity_compiler::missing_equipment_bindings(
+        |path| root.join(path).is_file(),
+        installed.iter().map(|(_, value)| value),
+    ) {
+        installed.extend(
+            missing
+                .into_iter()
+                .map(|(path, value)| (path.into_string(), value)),
+        );
+    }
+    let mut candidates = Vec::new();
+    let mut changed_items = BTreeSet::new();
+    for (path, value) in installed {
+        let items = bound_items(&value);
+        if authored_paths.contains(path.as_str()) || authored.replaces(&value) {
+            continue;
+        }
+        // Replaced variants are gone, so only the remaining variants' inputs decide.
+        if !binding_inputs_unchanged(&value, &BTreeSet::new(), overrides, vanilla, inputs) {
+            changed_items.extend(items.iter().cloned());
+        }
+        candidates.push((path, items, value));
+    }
     // Each item's variants share the decision, preserving the compiler's player preference.
-    changed_items.retain(|item| textured_items.contains(item));
-    for (path, items, value) in installed {
+    for (path, items, value) in candidates {
         if items.iter().any(|item| changed_items.contains(item))
             && let Ok(bytes) = serde_json::to_vec(&value)
         {
@@ -111,14 +115,89 @@ pub(super) fn collect(
     files
 }
 
+/// The definitions and wearers a stack's own attachables claim.
+#[derive(Default)]
+struct Authored {
+    identifiers: BTreeSet<String>,
+    items: BTreeMap<String, Vec<Wearers>>,
+}
+
+impl Authored {
+    /// Records one authored definition.
+    fn insert(&mut self, value: &Value) {
+        self.identifiers
+            .extend(definition_identifier(value).map(str::to_owned));
+        let wearers = wearers(value);
+        for item in bound_items(value) {
+            self.items.entry(item).or_default().push(wearers);
+        }
+    }
+
+    /// Whether an installed variant shares an authored identifier, or an authored definition of
+    /// its item covers its wearers. An unconditioned installed variant serves the others, because
+    /// selection tries it after every conditioned one.
+    fn replaces(&self, installed: &Value) -> bool {
+        let players = wearers(installed) == Wearers::Players;
+        definition_identifier(installed)
+            .is_some_and(|identifier| self.identifiers.contains(identifier))
+            || bound_items(installed)
+                .iter()
+                .filter_map(|item| self.items.get(item))
+                .flatten()
+                .any(|authored| match authored {
+                    Wearers::Players => players,
+                    Wearers::Others => !players,
+                    Wearers::Any => true,
+                })
+    }
+}
+
+/// Reads an attachable's own definition identifier.
+fn definition_identifier(value: &Value) -> Option<&str> {
+    value["minecraft:attachable"]["description"]["identifier"].as_str()
+}
+
+/// Reads the wearers an attachable's item condition admits. The compiler rejects definitions
+/// that bind several items, so those stay [`Wearers::Any`].
+fn wearers(value: &Value) -> Wearers {
+    let items = value["minecraft:attachable"]["description"]["item"].as_object();
+    let mut conditions = items.into_iter().flat_map(Map::values);
+    match (conditions.next().and_then(Value::as_str), conditions.next()) {
+        (Some(condition), None) => condition_wearers(condition),
+        _ => Wearers::Any,
+    }
+}
+
+/// Classifies a condition that is exactly one owner comparison. Anything narrower or unrecognised
+/// is [`Wearers::Any`]: a player it rejects must not fall through to a kept mob variant.
+fn condition_wearers(condition: &str) -> Wearers {
+    let condition = condition
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let (equal, sides) = match condition.split_once("==") {
+        Some(sides) => (true, Some(sides)),
+        None => (false, condition.split_once("!=")),
+    };
+    let owner = sides
+        .filter(|(left, _)| ["query.owner_identifier", "q.owner_identifier"].contains(left))
+        .and_then(|(_, right)| right.strip_prefix('\'')?.strip_suffix('\''))
+        .filter(|owner| !owner.contains('\''));
+    match (owner, equal) {
+        (Some(PLAYER), true) => Wearers::Players,
+        (Some(PLAYER), false) | (Some(_), true) => Wearers::Others,
+        _ => Wearers::Any,
+    }
+}
+
 /// Identifies every item an attachable binds, including owner-specific variants.
 fn bound_items(value: &Value) -> Vec<String> {
     let description = &value["minecraft:attachable"]["description"];
     if let Some(items) = description["item"].as_object() {
         return items.keys().cloned().collect();
     }
-    description["identifier"]
-        .as_str()
+    definition_identifier(value)
         .map(str::to_owned)
         .into_iter()
         .collect()

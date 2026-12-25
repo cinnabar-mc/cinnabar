@@ -1,14 +1,23 @@
 # Driving and recording the client (cinnabar-mcp)
 
+## Angle conventions (read before aiming)
+
+- `state.rotation`, `input.look` and `camera_path` use Bedrock view degrees: yaw 0 faces +Z (south), +90 faces -X (west); pitch is **positive looking down**. The client clamps the pitch of `input.look` and `look_at`, never of `camera_path`.
+- `state.view_tilt.pitch_degrees` is an **additive picture tilt**, **positive up**. It never reaches packets; never use it as aim.
+- Prefer `look_at` with an actor `unique_id` or a world `position`; it resolves the sign for you. The [renderer-free client](../../crates/headless/README.md) rejects it as unsupported, so send `input.look` there.
+- `state.aim_forward` is the exact forward vector of `state.rotation`, not the quantized ray picks follow. See the [full reference](../reference/angle-conventions.md).
+
 `tools/cinnabar-mcp` is a stdio MCP server that launches a client built with
 `cargo build -p cinnabar --features developer-control` and drives
 it over a loopback, token-authenticated endpoint written under `.local/developer-control/`. The tool
 schemas document every argument. Agents drive the client only through this endpoint, headless
 (`headless: true`); never with OS-level input or window automation.
 
-- `connect` with `local_server` runs `make local-server`'s binary on a free loopback port. Remote
+- `connect` with `local_server` runs `make local-server`'s binary on a free loopback port. The client
+  trusts servers on this machine without asking. Remote
   joins need `allow_remote`, since they sign in with the configured account; ask the owner first.
-  The local server accepts `/give <item> [count] [data]`, `/fly`, `/speed`, and `/tp` for captures.
+  The local server accepts `/give <item> [count] [data]`, `/fly`, `/speed`, `/tp`, `/weather` and
+  `/time set <ticks|noon|midnight|…>` (frozen until `/time cycle`) for captures.
 - `input` sends real key and mouse events, so mods' ability keys (`Digit1`…) work; `F1` hides the HUD.
   To test Retina rendering headlessly, pass `CINNABAR_WINDOW_SCALE_FACTOR=2` in the
   launch environment. Capture sizes stay in physical pixels; pointer input uses
@@ -18,6 +27,7 @@ schemas document every argument. Agents drive the client only through this endpo
   `wheel: {y: -3}` scrolls down three lines; add `unit: "pixel"` for precise scrolling.
 - `test_cape` with `enabled: true` installs an original cape on the local player for captures;
   `false` removes it. This presentation fixture does not modify the server or saved skin.
+  `import_cape` imports and equips a PNG cape as the Dressing Room does, sending it in a world.
 - Sign-in captures launch with `headless: true`, an isolated `CINNABAR_USER_ROOT`, and
   `env: {"CINNABAR_SIGN_IN_FIXTURE": "opened"}`. `sign_in_fixture` switches between
   `waiting`, `opened`, `browser_failed`, `success`, `expired`, and `error`. These fixed states accept no account
@@ -32,21 +42,60 @@ schemas document every argument. Agents drive the client only through this endpo
   `category=level` directives (such as `net=debug`; the tool description lists the categories)
   and raw tracing `EnvFilter` directives, layered over the defaults and `RUST_LOG`.
   `log_filter_get` reports the runtime `spec` and the `effective` filter.
+- `state.hud` reports the latest `title` and `subtitle`, and the `action_bar` text until its title
+  timing ends or it is cleared (then null), whatever a pack keeps drawn.
 - `state.player_motion` includes the simulation tick, velocity, accepted motion sequence, jump
   eligibility, physical jump state, processed sprint state, active item use and the selected
   item's resolved use profile. `state.local_mods` also reports bounded
   host status and validated panel controls, so tests can verify module toggles and settings
   directly before sending a stimulus. These diagnostics do not grant movement authority.
+- `state.hand_draw` reports the last published main-hand and offhand item instance counts.
+  Check these alongside the selected item when verifying held-item captures; skin arms do not count.
+- `state.client_part_screens` lists each running client part's open modal screen: its `bundle`,
+  its `template` (such as `ui/terminal.json`), whether it is `focused` (owns input) and whether
+  the last frame `drawn` it. `state.screens` lists only the client's own scenes.
+- The endpoint's inventory commands drive the inventory screen through the player's own
+  click path. `inventory_open` opens the inventory as its key does and replies once the screen
+  accepts clicks. `inventory_click` takes `container` (`inventory` 0–35 with the hotbar at 0–8,
+  `armor`, `offhand`, `container`, `crafting_input` in row-major order, `crafting_output`),
+  `slot`, `button` (`left` or `right`) and `shift`. `inventory_close` closes the screen as Escape
+  does. Clicks reply once the client has predicted them, without waiting for the server.
+  `inventory` and `state.inventory` report the screen, cursor, slots and crafting grid as
+  `{identifier, count}` or null; `crafting.output` is the crafting grid's result, never a
+  station's. `wait_for` `inventory_settled` waits for the server's answers. Like the player's
+  input, the commands refuse while another screen (a form, sign editor, menu or a mod's view)
+  is in front.
+- `form_respond` answers a server form in the [renderer-free client](../../crates/headless/README.md)
+  only; here, click the targets `state.form.hits` reports.
 - `record_start` needs `ffmpeg` on PATH. Its default fixed clock steps game time exactly 1/fps per
   rendered frame, so it suits the local showcase server; record remote servers with
-  `fixed_clock: false`. Audio is captured to a WAV and muxed in.
+  `fixed_clock: false`. Audio is captured to a WAV and muxed in. A real-time recording never
+  waits for a lagging encoder: frames it has no room for are dropped and repeat the previous
+  frame, and `record_stop` reports them as `dropped_frames`. A fixed-clock recording instead
+  holds the game until the encoder catches up. Screenshots answer during either.
+- A `screenshot` reply also names the frame its pixels show: `frame_count` is the counter `state`
+  reports during that frame, so screenshots served on one frame share it, and `client_tick` is the
+  last movement tick simulated before the frame was drawn; outside a world it is 0 or the last
+  session's tick. A window that cannot be captured yet, such as a minimized one, serves the
+  request on a later frame, and the reply names that frame.
+- In a hidden client with an active movement session, the developer-control socket accepts
+  `sample_screen` with `rect: [left, top, right, bottom]`
+  in whole percentages, `min_delta` in 8-bit color levels, and `ticks` from 1 to 120. An optional
+  `input` object uses the same fields as the input command. It applies in the update that starts
+  sampling. The clip includes that update's frame even if movement catches up past
+  `end_tick` before rendering, then every subsequent frame through the inclusive end tick.
+  The reply includes `start_tick`, `end_tick` and each frame's `frame_count`, `client_tick` and
+  `dominant_rgb` counts for pixels where that channel exceeds both others by at least
+  `min_delta`. Separate frames can share a tick.
+  The command uses the live render cadence and saves no PNGs. A rewind while sampling, a missed
+  readback, or a window that cannot complete within eight seconds yields an error.
 
 ```json
 { "mcpServers": { "cinnabar": { "command": "target/debug/cinnabar-mcp", "args": ["--repo", "."] } } }
 ```
 
 Keep default features enabled for client MCP builds so acceptance evidence remains available.
-`make package-binaries` excludes the acceptance harness and developer control.
+`make package-binaries` excludes acceptance runs and developer control.
 
 ## Join timing logs
 

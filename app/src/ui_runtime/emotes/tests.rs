@@ -2,10 +2,70 @@
 
 use super::*;
 use bevy::input::keyboard::{Key, NativeKey};
+use bevy::window::CursorGrabMode;
 use semantic_input::Action;
 
 mod controller_inventory;
 mod network;
+
+#[test]
+fn mouse_back_bound_to_emote_toggles_the_wheel_once_per_press() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut h = Harness::new();
+    let mut menu = MenuRuntime::new(false, 2, "Bindings".into());
+    let row = launcher::menu::settings_options::KEY_BINDINGS.len()
+        + launcher::menu::settings_options::EXTRA_KEYS
+            .iter()
+            .position(|(name, _)| *name == BindingId::Emote.name())
+            .unwrap();
+    assert!(client_shell::menu::test_support::remap_control(
+        &mut menu,
+        row,
+        semantic_input::PhysicalControl::MouseButton(
+            client_shell::physical_input::mouse_button_code(MouseButton::Back).unwrap()
+        )
+    ));
+    h.app.insert_resource(menu);
+    for open in [true, false] {
+        h.app
+            .world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Back);
+        h.app.update();
+        assert_eq!(h.runtime().emotes().is_open(), open);
+        assert!(
+            !h.app
+                .world()
+                .resource::<ButtonInput<MouseButton>>()
+                .just_pressed(MouseButton::Back)
+        );
+        h.app
+            .world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+        h.app.update();
+    }
+}
+
+#[test]
+fn mouse_back_dismisses_the_emote_wheel_and_consumes_its_press() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut h = Harness::new();
+    h.press(KeyCode::KeyB);
+    assert!(h.runtime().emotes().is_open());
+    h.app
+        .world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Back);
+    h.app.update();
+    assert!(!h.runtime().emotes().is_open());
+    assert!(
+        !h.app
+            .world()
+            .resource::<ButtonInput<MouseButton>>()
+            .just_pressed(MouseButton::Back)
+    );
+}
 
 #[test]
 fn catalog_shortcut_honors_the_configured_xy_button_swap() {
@@ -73,6 +133,15 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::build(false)
+    }
+
+    /// Runs the wheel's driver behind the idle screen-reader gate, as the app does.
+    fn idle_gated() -> Self {
+        Self::build(true)
+    }
+
+    fn build(gated: bool) -> Self {
         let mut runtime = UiRuntime::new(1);
         let mut player = PlayerRuntime(player_state::PlayerState::new(1));
         runtime
@@ -80,6 +149,7 @@ impl Harness {
             .unwrap();
         let mut app = App::new();
         app.add_message::<KeyboardInput>()
+            .add_message::<bevy::input::keyboard::KeyboardFocusLost>()
             .init_resource::<Time<Real>>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
@@ -90,7 +160,8 @@ impl Harness {
             .init_resource::<SemanticRouteState>()
             .init_resource::<SemanticInputRuntime>()
             .init_resource::<SemanticInputSnapshot>()
-            .init_resource::<EmoteInputConsumed>()
+            .init_resource::<ScreenInputConsumed>()
+            .init_resource::<client_shell::ui_resources::FrameInputOwner>()
             .insert_resource(UiRuntimeResource(runtime))
             .insert_resource(player)
             .add_systems(
@@ -98,13 +169,21 @@ impl Harness {
                 (
                     collect_raw_input,
                     route_semantic_input,
-                    drive_emote_input,
+                    crate::ui_runtime::input_owner::decide_input_owner,
+                    drive_emote_input.in_set(crate::ui_runtime::idle_screens::IdleScreenReaders),
                     crate::ui_runtime::interaction::drive_chat_keyboard_input,
                     finalize_semantic_input_after_ui_authority,
                     cancel_emote_from_gameplay,
                 )
                     .chain(),
             );
+        if gated {
+            app.configure_sets(
+                Update,
+                crate::ui_runtime::idle_screens::IdleScreenReaders
+                    .run_if(crate::ui_runtime::idle_screens::screen_readers_due),
+            );
+        }
         let window = app
             .world_mut()
             .spawn((
@@ -158,6 +237,36 @@ impl Harness {
     }
 }
 
+/// A sign editor's closing frame, standing in for any screen's: its keys are not the game's.
+#[test]
+fn the_frame_a_screen_closes_does_not_open_the_wheel() {
+    use crate::ui_runtime::input_owner::decide_input_owner;
+    fn close_sign(mut runtime: ResMut<UiRuntimeResource>) {
+        runtime.sign_editor_mut().close();
+    }
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut h = Harness::new();
+    h.app.add_systems(
+        Update,
+        close_sign
+            .after(decide_input_owner)
+            .before(drive_emote_input),
+    );
+    h.app
+        .world_mut()
+        .resource_mut::<UiRuntimeResource>()
+        .sign_editor_mut()
+        .open(client_ui::ui_runtime::sign_editor::SignEdit::new(
+            [0, 64, 0],
+            true,
+            Default::default(),
+        ));
+    h.press(KeyCode::KeyB);
+    assert!(!h.runtime().emotes().is_open());
+    h.press(KeyCode::KeyB);
+    assert!(h.runtime().emotes().is_open());
+}
+
 #[test]
 fn closing_wheel_consumes_the_full_raw_keyboard_batch_before_chat_or_inventory() {
     let _catalog = cosmetics::test_support::playback_catalog();
@@ -181,7 +290,7 @@ fn closing_wheel_consumes_the_full_raw_keyboard_batch_before_chat_or_inventory()
             !h.runtime().inventory_open(),
             "owned batch opened inventory with {trailing_key:?}"
         );
-        assert!(h.app.world().resource::<EmoteInputConsumed>().0);
+        assert!(h.app.world().resource::<ScreenInputConsumed>().0);
         assert!(
             h.app
                 .world()
@@ -200,7 +309,7 @@ fn closing_wheel_consumes_the_full_raw_keyboard_batch_before_chat_or_inventory()
         // Consumption is frame-scoped, so a new physical chat edge still works.
         h.press(KeyCode::KeyT);
         assert!(h.runtime().chat_focused());
-        assert!(!h.app.world().resource::<EmoteInputConsumed>().0);
+        assert!(!h.app.world().resource::<ScreenInputConsumed>().0);
     }
 }
 
@@ -215,7 +324,7 @@ fn cancel_closing_frame_also_consumes_later_raw_ui_shortcuts() {
     assert!(!h.runtime().emotes().is_open());
     assert!(!h.runtime().inventory_open());
     assert!(!h.runtime().chat_focused());
-    assert!(h.app.world().resource::<EmoteInputConsumed>().0);
+    assert!(h.app.world().resource::<ScreenInputConsumed>().0);
 }
 
 #[test]
@@ -449,5 +558,38 @@ fn new_session_cannot_resume_an_old_emote() {
     assert!(
         h.runtime().emotes().is_open(),
         "new session's input remains usable"
+    );
+}
+
+/// An identity change on an idle frame, such as a new session or a replaced skin model resetting
+/// the local rig, is settled on that frame, so a wheel the touch button opens later stays open.
+#[test]
+fn a_wheel_opened_after_an_idle_identity_change_stays_open() {
+    let mut h = Harness::idle_gated();
+    h.app.update();
+    h.app.update();
+    h.app
+        .world_mut()
+        .resource_scope(|world, mut runtime: Mut<UiRuntimeResource>| {
+            let mut player = world.resource_mut::<PlayerRuntime>();
+            player.begin_session(2);
+            runtime.begin_session(2);
+            runtime
+                .publish_local_runtime_id(&mut player, 2, 43)
+                .unwrap();
+        });
+    for _ in 0..3 {
+        h.app.update();
+    }
+    // The touch emote button opens the wheel in the raw-input phase, before the screen drivers.
+    h.app
+        .world_mut()
+        .resource_mut::<UiRuntimeResource>()
+        .emotes_mut()
+        .open();
+    h.app.update();
+    assert!(
+        h.runtime().emotes().is_open(),
+        "the wheel is not retired for an identity change settled frames earlier"
     );
 }

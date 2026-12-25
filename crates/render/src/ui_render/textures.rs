@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use bevy::prelude::{Res, ResMut};
 use bevy::render::render_resource::{BindGroupEntry, BindingResource, PipelineCache};
+use render_api::Stamp;
 use render_model::UiRenderRejectReason;
 
 use super::{UiGpu, pipeline::UiPipeline};
@@ -159,9 +160,29 @@ pub(super) struct UiGpuTextures {
     allocation_plan: Option<UiTexturePlan>,
     retry: Option<(Duration, u64)>,
     pub(super) residency_generation: u64,
+    /// Changes whenever anything [`Self::resident`] reads may have changed.
+    residency_epoch: Stamp,
+    /// The catalog last found resident, at [`Self::residency_epoch`]; held weakly so a later
+    /// catalog never reuses its address.
+    resident_memo: Option<(std::sync::Weak<UiTextureCatalog>, Stamp)>,
 }
 
 impl UiGpuTextures {
+    /// [`Self::resident`] for a shared catalog, answered without comparing plans while it is
+    /// the catalog last found resident and nothing it reads has changed since.
+    pub(super) fn shared_resident(&mut self, catalog: &std::sync::Arc<UiTextureCatalog>) -> bool {
+        if let Some((memo, epoch)) = &self.resident_memo
+            && std::ptr::eq(memo.as_ptr(), std::sync::Arc::as_ptr(catalog))
+            && *epoch == self.residency_epoch
+        {
+            return true;
+        }
+        let resident = self.resident(catalog);
+        self.resident_memo =
+            resident.then(|| (std::sync::Arc::downgrade(catalog), self.residency_epoch));
+        resident
+    }
+
     /// Reports whether the requested page has successfully uploaded storage.
     pub(super) fn page_resident(&self, page: usize) -> bool {
         self.state.uploaded.get(page).is_some_and(Option::is_some)
@@ -174,6 +195,7 @@ impl UiGpuTextures {
 
     /// Invalidates failed glyph writes and delays another attempt on the same plan.
     pub(super) fn failed_font_uploads(&mut self, pages: &[usize], bytes: u64, now: Duration) {
+        self.residency_epoch.bump();
         self.state.forget(pages);
         self.fonts.clear();
         self.retry = Some((now.saturating_add(TEXTURE_RETRY_DELAY), bytes));
@@ -185,10 +207,12 @@ impl UiGpuTextures {
         if !self.page_resident(page) {
             return None;
         }
-        self.buckets[self.locations[page].bucket]
-            .as_ref()?
-            .bind_group
-            .as_ref()
+        self.bucket_binding(self.locations[page].bucket)
+    }
+
+    /// The bind group every page in `bucket` shares.
+    pub(super) fn bucket_binding(&self, bucket: usize) -> Option<&BindGroup> {
+        self.buckets.get(bucket)?.as_ref()?.bind_group.as_ref()
     }
 
     pub(super) fn allocated_buckets(&self) -> &[render_model::UiTextureBucket] {
@@ -218,6 +242,8 @@ impl UiGpuTextures {
         profile: Option<&super::profile::UiProfile>,
         now: Duration,
     ) -> Result<(), UiRenderRejectReason> {
+        // Preparing may upload, forget, rebind or reallocate pages.
+        self.residency_epoch.bump();
         let limits = device.limits();
         catalog.plan().validate_device(
             limits.max_texture_dimension_2d,
@@ -273,11 +299,10 @@ impl UiGpuTextures {
             failed_bytes += self.reallocate(catalog, device);
         }
         let dirty = self.state.dirty(catalog)?;
-        if dirty
-            .iter()
-            .any(|&page| catalog.pages()[page].font_atlas_side().is_some())
-        {
-            self.fonts.clear();
+        for &page in &dirty {
+            if catalog.pages()[page].font_atlas_side().is_some() {
+                self.fonts.forget(page);
+            }
         }
         for (index, bucket) in self.buckets.iter().enumerate() {
             let Some(bucket) = bucket else {
@@ -293,11 +318,16 @@ impl UiGpuTextures {
             }
             let bytes = pages
                 .iter()
-                .map(|&page| catalog.pages()[page].pixels().len() as u64)
+                .map(|&page| catalog.pages()[page].byte_len() as u64)
                 .sum();
             let state = &mut self.state;
             let issued = gpu_allocation::checked(device, "UI texture page upload", bytes, || {
                 state.execute(catalog, &pages, |_, page, location| {
+                    queue.profiled_write_buffer(
+                        &bucket.format_uniform,
+                        render_model::ui_page_uniform::offset(location.layer),
+                        bytemuck::cast_slice(&render_model::ui_page_uniform::region(page)),
+                    );
                     write_page(queue, &bucket.texture, page, location, profile);
                     Ok::<(), UiRenderRejectReason>(())
                 })
@@ -338,10 +368,10 @@ impl UiGpuTextures {
                 previous[old].take()
             }));
         }
-        // Moving the plan invalidates pages in all superseded or missing buckets.
+        // Moving the plan invalidates pages in all superseded or missing buckets. Glyphs stay
+        // resident unless their own page is among them, which `prepare` sees as a dirty page.
         self.state.rebind(plan, &kept);
         self.residency_generation = self.residency_generation.wrapping_add(1);
-        self.fonts.clear();
         self.allocation_identity = Some(catalog.static_identity());
         self.allocation_plan = Some(plan.clone());
         self.locations = plan.locations().to_vec();
@@ -377,10 +407,7 @@ impl UiGpuTextures {
 
 /// Counts the storage requested by a validated dimension bucket.
 fn bucket_bytes(bucket: &render_model::UiTextureBucket) -> u64 {
-    u64::from(bucket.dimensions[0])
-        * u64::from(bucket.dimensions[1])
-        * u64::from(bucket.layers)
-        * bucket.format.bytes_per_texel() as u64
+    bucket.byte_len() as u64
 }
 
 /// Creates bindings only after a bucket's texture has passed its allocation scope.
@@ -414,7 +441,7 @@ fn create_texture(device: &RenderDevice, bucket: &render_model::UiTextureBucket)
             height: bucket.dimensions[1],
             depth_or_array_layers: bucket.layers,
         },
-        mip_level_count: 1,
+        mip_level_count: bucket.mip_level_count,
         sample_count: 1,
         dimension: TextureDimension::D2,
         format: match bucket.format {
@@ -437,12 +464,13 @@ fn bind_texture(
         dimension: Some(TextureViewDimension::D2Array),
         ..Default::default()
     });
-    let coverage = u32::from(bucket.format == UiTextureFormat::Coverage);
+    let format = render_model::ui_page_uniform::words(bucket.format == UiTextureFormat::Coverage);
     let format_uniform =
         device.create_buffer_with_data(&bevy::render::render_resource::BufferInitDescriptor {
             label: Some("UI bucket page format"),
-            contents: bytemuck::cast_slice(&[coverage, 0, 0, 0]),
-            usage: bevy::render::render_resource::BufferUsages::UNIFORM,
+            contents: bytemuck::cast_slice(&format),
+            usage: bevy::render::render_resource::BufferUsages::UNIFORM
+                | bevy::render::render_resource::BufferUsages::COPY_DST,
         });
     GpuBucket {
         texture,
@@ -465,6 +493,7 @@ fn write_page(
     if page.font_atlas_side().is_some() {
         return;
     }
+    #[cfg(feature = "tracy")]
     let [width, height] = page.dimensions();
     #[cfg(feature = "tracy")]
     let _span = bevy::log::info_span!(
@@ -477,34 +506,33 @@ fn write_page(
     )
     .entered();
     if let Some(profile) = profile {
-        profile.record_upload(
-            super::profile::UploadKind::Texture,
-            page.pixels().len() as u64,
+        profile.record_upload(super::profile::UploadKind::Texture, page.byte_len() as u64);
+    }
+    for (level, ([width, height], pixels)) in page.mip_levels().enumerate() {
+        queue.profiled_write_texture(
+            TexelCopyTextureInfo {
+                texture,
+                mip_level: level as u32,
+                origin: Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: location.layer,
+                },
+                aspect: Default::default(),
+            },
+            pixels,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * page.format().bytes_per_texel() as u32),
+                rows_per_image: Some(height),
+            },
+            Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
         );
     }
-    queue.profiled_write_texture(
-        TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin: Origin3d {
-                x: 0,
-                y: 0,
-                z: location.layer,
-            },
-            aspect: Default::default(),
-        },
-        page.pixels(),
-        TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(width * page.format().bytes_per_texel() as u32),
-            rows_per_image: Some(height),
-        },
-        Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
 }
 
 /// Bind each page bucket with the viewport and both samplers once the frame is accepted.
@@ -536,7 +564,7 @@ pub(super) fn prepare_ui_bind_group(
             stats.retained_gpu_bytes = super::resources::retained_gpu_bytes(
                 gpu.vertex_capacity,
                 gpu.index_capacity,
-                gpu.textures.bytes + gpu.item_glint.bytes,
+                gpu.textures.bytes + gpu.item_glint.bytes + gpu.models.bytes(),
             );
         });
     }
@@ -547,6 +575,7 @@ pub(super) fn prepare_ui_bind_group(
         linear_sampler,
         item_glint,
         textures,
+        models,
         ..
     } = &mut *gpu;
     let (viewport, sampler, linear_sampler) = (&*viewport, &*sampler, &*linear_sampler);
@@ -586,6 +615,10 @@ pub(super) fn prepare_ui_bind_group(
                 BindGroupEntry {
                     binding: 6,
                     resource: BindingResource::Sampler(glint_sampler),
+                },
+                BindGroupEntry {
+                    binding: 7,
+                    resource: models.buffer.as_entire_binding(),
                 },
             ],
         ));

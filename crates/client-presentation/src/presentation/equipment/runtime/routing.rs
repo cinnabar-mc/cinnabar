@@ -16,6 +16,9 @@ pub(super) enum EquipmentRoute {
     HeadBlock,
     Armor(pack::BindingSource),
     Elytra(pack::BindingSource),
+    /// An attachable whose item names no worn slot. Native sets up every armor slot's
+    /// attachable, so it is worn wherever the server put it.
+    SlotAttachable(pack::BindingSource),
     Hidden,
 }
 
@@ -31,19 +34,17 @@ impl EquipmentRuntime {
         let slot = match slot {
             EquipmentSlot::Worn(slot) => slot,
             EquipmentSlot::Held { off_hand } => {
-                if self.uses_native_item_mesh(&item.identifier) {
+                if self.uses_native_item_mesh(&item.identifier, equipment.java.is_some()) {
                     return EquipmentRoute::NativeHeld;
                 }
                 let source = self
                     .held_binding_source(item, equipment, animation, off_hand)
                     .filter(|source| {
-                        matches!(
-                            self.effective_category(
-                                &item.identifier,
-                                source.catalog.bindings()[source.index].category
-                            ),
-                            EquipmentCategory::Held | EquipmentCategory::Shield
+                        self.effective_category(
+                            &item.identifier,
+                            source.catalog.bindings()[source.index].category,
                         )
+                        .draws_in_hand()
                     });
                 return EquipmentRoute::Held(source);
             }
@@ -54,7 +55,11 @@ impl EquipmentRuntime {
             return EquipmentRoute::Skull(kind);
         }
         let Some(source) = self.worn_binding_source(item, equipment, animation, slot) else {
-            return if slot == ArmorSlot::Helmet && matches!(item.kind, HeldKind::Block(_)) {
+            return if slot == ArmorSlot::Helmet
+                && matches!(
+                    item.kind,
+                    HeldKind::Block(_) | HeldKind::RetainedBlock { .. }
+                ) {
                 EquipmentRoute::HeadBlock
             } else {
                 EquipmentRoute::Hidden
@@ -67,9 +72,13 @@ impl EquipmentRuntime {
             EquipmentCategory::Elytra if slot == ArmorSlot::Chestplate => {
                 EquipmentRoute::Elytra(source)
             }
-            EquipmentCategory::Armor { slot: admitted } if slot == admitted => {
+            EquipmentCategory::Armor { slot: admitted }
+            | EquipmentCategory::ArmorAndHeld { slot: admitted }
+                if slot == admitted =>
+            {
                 EquipmentRoute::Armor(source)
             }
+            EquipmentCategory::Held => EquipmentRoute::SlotAttachable(source),
             _ => EquipmentRoute::Hidden,
         }
     }

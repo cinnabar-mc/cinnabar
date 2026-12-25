@@ -3,14 +3,13 @@
 use super::super::theme::{self, BODY, CAPTION, EDGE, NEUTRAL80, TEXT, TEXT_DIMMER};
 use super::super::widgets::{self, Interaction};
 use super::{Content, button};
-use launcher::menu::settings_options::SettingId;
 use launcher::menu::settings_sections::SettingSection;
 use launcher::menu::{
     MenuAction, MenuField,
     settings_options::{
         COMMAND_MACRO_COUNT, EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, GAMEPAD_OFFSET,
-        KEY_BINDINGS, SettingsGroup, SettingsOptions, custom_key_label, key_name,
-        layout::SettingPanel, macro_message, macro_row, macro_row_index, macro_title,
+        KEY_BINDINGS, SettingsGroup, key_name, layout::SettingPanel, macro_message, macro_row,
+        macro_row_index, macro_title,
     },
     settings_support::{SupportAction, SupportDialog, SupportLink},
 };
@@ -26,12 +25,20 @@ pub(super) fn draw(
     match section {
         SettingSection::Accessibility => accessibility(content),
         SettingSection::Video => video(content),
+        SettingSection::Appearance => {
+            content.heading("Appearance", "")?;
+            options(content, SettingPanel::Appearance)
+        }
+        SettingSection::Shaders => super::renderer::shaders(content),
         SettingSection::Sound => audio(content),
         SettingSection::KeyboardAndMouse => keyboard(content),
         SettingSection::ControllerAndSwitch => controller(content),
         SettingSection::General => general(content),
         SettingSection::Updates => super::updates::draw(content),
+        SettingSection::Game => super::world::draw(content),
         SettingSection::Creator => creator(content),
+        SettingSection::Chat => chat(content),
+        SettingSection::Discord => discord(content),
         SettingSection::Server => content.heading(
             section.title(),
             "Settings supplied by the connected server appear here when available.",
@@ -48,23 +55,53 @@ fn options(content: &mut Content<'_, '_>, panel: SettingPanel) -> Result<(), Pai
     Ok(())
 }
 
+/// Returns the heading that identifies a panel in its category and in search.
+/// Panels found by their category title alone return an empty string.
+pub(super) const fn panel_heading(panel: SettingPanel) -> &'static str {
+    match panel {
+        SettingPanel::AccessibilityGameplay => "menu.accessibility.tab.gameplay.title",
+        SettingPanel::AccessibilityUi => "menu.accessibility.tab.ui.title",
+        SettingPanel::VideoOverview => "Quick settings",
+        SettingPanel::VideoClouds => "Sky & terrain",
+        SettingPanel::VideoCrosshair => "Crosshair & names",
+        SettingPanel::VideoAccessibility => "Motion",
+        SettingPanel::VideoGraphics => "Quality",
+        SettingPanel::VideoDisplay => "Window & refresh rate",
+        SettingPanel::VideoPerformance => "Frame rate & rendering",
+        SettingPanel::VideoCamera => "Perspective",
+        SettingPanel::VideoHud => "Interface",
+        SettingPanel::VideoAdvanced | SettingPanel::GeneralAdvanced => "options.cinnabar.advanced",
+        SettingPanel::Appearance
+        | SettingPanel::Audio
+        | SettingPanel::Keyboard
+        | SettingPanel::Controller
+        | SettingPanel::Touch
+        | SettingPanel::General
+        | SettingPanel::GeneralPause
+        | SettingPanel::GeneralNetwork
+        | SettingPanel::Replays
+        | SettingPanel::GlobalResources
+        | SettingPanel::Updates
+        | SettingPanel::ModUpdates
+        | SettingPanel::CreatorCoordinates
+        | SettingPanel::Chat
+        | SettingPanel::Discord
+        | SettingPanel::DiscordDetails => "",
+    }
+}
+
 fn accessibility(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     content.heading(
         "menu.accessibility.tab.title",
         "menu.accessibility.tab.description",
     )?;
     content.heading(
-        "menu.accessibility.tab.tts.title",
-        "menu.accessibility.tab.tts.description",
-    )?;
-    options(content, SettingPanel::AccessibilityTts)?;
-    content.heading(
-        "menu.accessibility.tab.gameplay.title",
+        panel_heading(SettingPanel::AccessibilityGameplay),
         "menu.accessibility.tab.gameplay.description",
     )?;
     options(content, SettingPanel::AccessibilityGameplay)?;
     content.heading(
-        "menu.accessibility.tab.ui.title",
+        panel_heading(SettingPanel::AccessibilityUi),
         "menu.accessibility.tab.ui.description",
     )?;
     options(content, SettingPanel::AccessibilityUi)?;
@@ -76,46 +113,53 @@ fn accessibility(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
 }
 
 fn video(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading("menu.video.tab.title", "menu.video.tab.description")?;
-    super::presets::draw(content)?;
-    content.option(SettingId::GraphicsApi)?;
-    content.heading(
-        "menu.video.group.general",
-        "menu.video.group.general.description",
-    )?;
-    options(content, SettingPanel::VideoGeneral)?;
-    content.heading(
-        "menu.video.group.performance",
-        "menu.video.group.performance.description",
-    )?;
-    options(content, SettingPanel::VideoPerformance)?;
-    let graphics = if content.view.settings_options.value(SettingId::GraphicsMode) == 0 {
-        "options.graphicsModeOptions.simple"
-    } else {
-        "options.graphicsModeOptions.fancy"
-    };
-    content.heading(graphics, "")?;
+    use launcher::menu::settings_options::layout::VideoTab;
+    let tab = content.view.settings.video_tab;
+    if tab == VideoTab::Overview {
+        super::presets::draw(content)?;
+    }
+    if tab == VideoTab::Graphics {
+        super::renderer::draw(content)?;
+    }
+    for &panel in SettingPanel::ALL
+        .iter()
+        .filter(|panel| panel.video_tab() == Some(tab))
     {
-        content.nested = true;
-        options(content, SettingPanel::VideoGraphics)?;
-        content.nested = false;
+        if !panel
+            .options()
+            .any(|option| content.option_available(option.id))
+        {
+            continue;
+        }
+        let heading = panel_heading(panel);
+        if panel == SettingPanel::VideoAdvanced {
+            let expanded = content.view.settings.advanced_graphics;
+            let title = content.word(heading);
+            super::services::action_row_text(
+                content,
+                &title,
+                "",
+                &content.word(if expanded { "Hide" } else { "Show" }),
+                Some(MenuAction::SettingsAdvancedGraphics),
+            )?;
+            if !expanded {
+                continue;
+            }
+        } else {
+            content.heading(heading, "")?;
+        }
+        options(content, panel)?;
     }
-    options(content, SettingPanel::VideoClouds)?;
-    content.heading(
-        "menu.video.group.customization",
-        "menu.video.group.customization.description",
-    )?;
-    options(content, SettingPanel::VideoCustomization)?;
-    content.heading(
-        "menu.video.group.accessibility",
-        "menu.video.group.accessibility.description",
-    )?;
-    options(content, SettingPanel::VideoAccessibility)?;
-    if SettingPanel::VideoAdvanced.options().next().is_some() {
-        content.heading("options.cinnabar.advanced", "")?;
-        options(content, SettingPanel::VideoAdvanced)?;
+    if tab == VideoTab::Overview {
+        super::services::action_row(
+            content,
+            "options.video.resetSettings",
+            "Restore Video and Appearance settings to their defaults.",
+            "options.video.resetSettings.buttonLabel",
+            Some(MenuAction::SettingsResetGroup(SettingsGroup::Video)),
+        )?;
     }
-    reset(content, SettingsGroup::Video, "options.video.resetSettings")
+    Ok(())
 }
 
 fn audio(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
@@ -167,13 +211,15 @@ fn draw_macros(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
 }
 
 /// One macro slot: its title with the bound key, then the command box beneath.
-fn draw_macro_slot(content: &mut Content<'_, '_>, slot: usize) -> Result<(), PaintError> {
+pub(super) fn draw_macro_slot(
+    content: &mut Content<'_, '_>,
+    slot: usize,
+) -> Result<(), PaintError> {
     draw_macro_binding(content, slot)?;
     draw_macro_command(content, slot)
 }
 
 fn draw_macro_binding(content: &mut Content<'_, '_>, slot: usize) -> Result<(), PaintError> {
-    let capture = MenuAction::SettingsKey(macro_row_index(slot) as u16);
     let control = content.view.settings_options.macro_control(slot);
     let capturing = content
         .view
@@ -181,60 +227,6 @@ fn draw_macro_binding(content: &mut Content<'_, '_>, slot: usize) -> Result<(), 
         .key_remap
         .is_some_and(|index| macro_row(usize::from(index)) == Some(slot));
     let title = content.word(&macro_title(slot));
-    let [left, right] = content.inset();
-    let field_width = ((right - left) * 0.5).min(content.canvas.r(24.0));
-    let reset_width = if control.is_some() && !capturing {
-        content.canvas.r(5.2)
-    } else {
-        0.0
-    };
-    let label_width = (right - left - field_width - reset_width - content.canvas.r(0.8)).max(1.0);
-    let bounds = content.row(
-        &title,
-        "",
-        label_width,
-        Some(capture),
-        content.canvas.r(2.8),
-    )?;
-    let middle = (bounds[1] + bounds[3]) * 0.5;
-    content.canvas.text(
-        &title,
-        [left, middle - content.canvas.r(1.0)],
-        label_width,
-        BODY,
-        TEXT,
-        false,
-    )?;
-    let field = [
-        right - field_width,
-        middle - content.canvas.r(2.4),
-        right,
-        middle + content.canvas.r(2.4),
-    ];
-    let state = Interaction::of(content.view, Some(capture));
-    content.canvas.fill(field, theme::BORDER)?;
-    let edge = content.canvas.r(EDGE);
-    let face = [
-        field[0] + edge,
-        field[1] + edge,
-        field[2] - edge,
-        field[3] - edge,
-    ];
-    content.canvas.fill(
-        face,
-        if state.hovered {
-            NEUTRAL80.hovered
-        } else {
-            NEUTRAL80.fill
-        },
-    )?;
-    content.canvas.fill(
-        [face[0], face[1], face[2], face[1] + content.canvas.r(0.4)],
-        NEUTRAL80.shadow,
-    )?;
-    if state.focused || capturing {
-        content.canvas.frame(field, EDGE, theme::OUTLINE)?;
-    }
     let value = if capturing {
         "...".to_owned()
     } else {
@@ -243,25 +235,14 @@ fn draw_macro_binding(content: &mut Content<'_, '_>, slot: usize) -> Result<(), 
             |control| content.view.settings_options.key_name(control),
         )
     };
-    content
-        .canvas
-        .text_centred(&value, face, BODY, TEXT, false)?;
-    content.canvas.hit(capture, field)?;
-    if control.is_some() && !capturing {
-        let reset = [
-            field[0] - content.canvas.r(5.2),
-            middle - content.canvas.r(2.0),
-            field[0] - content.canvas.r(0.8),
-            middle + content.canvas.r(2.4),
-        ];
-        button::binding_reset(
-            content.canvas,
-            content.view,
-            reset,
-            MenuAction::SettingsResetKey(macro_row_index(slot) as u16),
-        )?;
-    }
-    Ok(())
+    binding_field(
+        content,
+        macro_row_index(slot),
+        &title,
+        &value,
+        control.is_some(),
+        capturing,
+    )
 }
 
 fn draw_macro_command(content: &mut Content<'_, '_>, slot: usize) -> Result<(), PaintError> {
@@ -358,41 +339,75 @@ fn controller(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     )
 }
 
-fn bindings(content: &mut Content<'_, '_>, gamepad: bool) -> Result<(), PaintError> {
-    let defaults = SettingsOptions::default();
-    if gamepad {
-        for (index, label) in GAMEPAD_BINDINGS
-            .iter()
-            .map(|(_, label)| *label)
-            .chain(EXTRA_GAMEPAD.iter().map(|(label, _)| *label))
-            .enumerate()
-        {
-            binding(content, &defaults, GAMEPAD_OFFSET + index, label)?;
-        }
+/// Uses the same device row indices for section controls and search links.
+pub(super) fn binding_rows(gamepad: bool) -> impl Iterator<Item = (usize, &'static str)> {
+    let (rows, extras, offset) = if gamepad {
+        (GAMEPAD_BINDINGS, EXTRA_GAMEPAD.len(), GAMEPAD_OFFSET)
     } else {
-        for (index, label) in KEY_BINDINGS
-            .iter()
-            .map(|(_, label)| *label)
-            .chain(EXTRA_KEYS.iter().map(|(label, _)| *label))
-            .enumerate()
-        {
-            binding(content, &defaults, index, label)?;
-        }
+        (KEY_BINDINGS, EXTRA_KEYS.len(), 0)
+    };
+    rows.iter()
+        .map(|(_, label)| *label)
+        .chain((0..extras).map(move |i| {
+            if gamepad {
+                EXTRA_GAMEPAD[i].0
+            } else {
+                EXTRA_KEYS[i].0
+            }
+        }))
+        .enumerate()
+        .map(move |(i, label)| (offset + i, label))
+}
+
+fn bindings(content: &mut Content<'_, '_>, gamepad: bool) -> Result<(), PaintError> {
+    for (index, label) in binding_rows(gamepad) {
+        binding(content, index, label)?;
     }
     Ok(())
 }
 
-fn binding(
+/// Draws one binding with its existing capture and reset actions.
+pub(super) fn binding(
     content: &mut Content<'_, '_>,
-    defaults: &SettingsOptions,
     index: usize,
     key: &str,
 ) -> Result<(), PaintError> {
-    let action = MenuAction::SettingsKey(index as u16);
     let capturing = content.view.settings.key_remap == Some(index as u16);
     let control = content.view.settings_options.key_control(index);
-    let changed = control != defaults.key_control(index);
+    let changed = content.view.settings_options.key_modified(index);
     let title = content.word(key);
+    let value = if capturing {
+        "...".to_owned()
+    } else if index >= GAMEPAD_OFFSET {
+        control
+            .map(key_name)
+            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"))
+    } else {
+        let mut value = control
+            .map(|control| content.view.settings_options.key_name(control))
+            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"));
+        if let Some(secondary) = content.view.settings_options.secondary_key_control(
+            launcher::menu::settings_options::BindingId::from_name(key)
+                .expect("registered binding row"),
+        ) {
+            value.push_str(" / ");
+            value.push_str(&content.view.settings_options.key_name(secondary));
+        }
+        value
+    };
+    binding_field(content, index, &title, &value, changed, capturing)
+}
+
+/// The reveal spans the wrapped label while only the button accepts a click.
+fn binding_field(
+    content: &mut Content<'_, '_>,
+    index: usize,
+    title: &str,
+    value: &str,
+    changed: bool,
+    capturing: bool,
+) -> Result<(), PaintError> {
+    let action = MenuAction::SettingsKey(index as u16);
     let [left, right] = content.inset();
     let field_width = ((right - left) * 0.5).min(content.canvas.r(24.0));
     let reset_width = if changed && !capturing {
@@ -401,11 +416,12 @@ fn binding(
         0.0
     };
     let label_width = (right - left - field_width - reset_width - content.canvas.r(0.8)).max(1.0);
-    let bounds = content.row(&title, "", label_width, Some(action), content.canvas.r(2.8))?;
+    let bounds = content.row(title, "", label_width, Some(action), content.canvas.r(2.8))?;
     let middle = (bounds[1] + bounds[3]) * 0.5;
+    let label_half = content.title_height(title, label_width)? * 0.5;
     content.canvas.text(
-        &title,
-        [left, middle - content.canvas.r(1.0)],
+        title,
+        [left, middle - label_half],
         label_width,
         BODY,
         TEXT,
@@ -441,29 +457,14 @@ fn binding(
     if state.focused || capturing {
         content.canvas.frame(field, EDGE, theme::OUTLINE)?;
     }
-    let value = if capturing {
-        "...".to_owned()
-    } else if index >= GAMEPAD_OFFSET {
-        control
-            .map(key_name)
-            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"))
-    } else {
-        let mut value = control
-            .map(|control| content.view.settings_options.key_name(control))
-            .unwrap_or_else(|| content.word("controllerLayoutScreen.unassigned"));
-        if let Some(secondary) = content.view.settings_options.secondary_key_control(
-            launcher::menu::settings_options::BindingId::from_name(key)
-                .expect("registered binding row"),
-        ) {
-            value.push_str(" / ");
-            value.push_str(&content.view.settings_options.key_name(secondary));
-        }
-        value
-    };
     content
         .canvas
-        .text_centred(&value, face, BODY, TEXT, false)?;
-    content.canvas.hit(action, field)?;
+        .text_centred(value, face, BODY, TEXT, false)?;
+    let half = label_half.max(content.canvas.r(2.4));
+    content
+        .canvas
+        .focus_target(action, [field[0], middle - half, field[2], middle + half])?;
+    content.canvas.pointer_hit(action, field)?;
     if changed && !capturing {
         let reset = [
             field[0] - content.canvas.r(5.2),
@@ -494,11 +495,17 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         "menu.general.tab.network.description",
     )?;
     options(content, SettingPanel::GeneralNetwork)?;
+    if content.view.replays.available {
+        content.heading(
+            "Replays",
+            "Keep the last 30 seconds of gameplay in memory. Press F10 or use the game menu to save them.",
+        )?;
+        options(content, SettingPanel::Replays)?;
+    }
     content.heading(
         "menu.general.tab.miscellaneous.title",
         "menu.general.tab.miscellaneous.description",
     )?;
-    options(content, SettingPanel::GeneralMisc)?;
     super::services::action_row(
         content,
         "Import from Minecraft",
@@ -545,252 +552,98 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             Some(MenuAction::SettingsSupport(action)),
         )?;
     }
-    content.heading("options.cinnabar.advanced", "")?;
-    options(content, SettingPanel::GeneralAdvanced)
+    content.heading(panel_heading(SettingPanel::GeneralAdvanced), "")?;
+    options(content, SettingPanel::GeneralAdvanced)?;
+    super::services::action_row(
+        content,
+        "Copy performance report",
+        "Copy hardware, settings and recent frame timing for a bug report, without private details.",
+        "Copy",
+        Some(MenuAction::SettingsSupport(
+            SupportAction::CopyPerformanceReport,
+        )),
+    )
 }
 
 fn creator(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading("menu.creator.tab.title", "menu.creator.tab.description")?;
-    options(content, SettingPanel::CreatorCoordinates)?;
-    for (title, panel) in [
-        (
-            "menu.creator.group.contentLog",
-            SettingPanel::CreatorContentLog,
-        ),
-        (
-            "menu.creator.group.scriptDebugger",
-            SettingPanel::CreatorDebugger,
-        ),
-        (
-            "menu.creator.group.scriptDiagnostic",
-            SettingPanel::CreatorDiagnostic,
-        ),
-        (
-            "menu.creator.group.scriptWatchdog",
-            SettingPanel::CreatorWatchdog,
-        ),
-        ("menu.creator.group.deviceInfo", SettingPanel::CreatorDevice),
-        ("menu.creator.group.editor", SettingPanel::CreatorEditor),
-        (
-            "menu.creator.group.textFiltering",
-            SettingPanel::CreatorFiltering,
-        ),
-    ] {
-        content.heading(title, "")?;
-        options(content, panel)?;
-    }
-    Ok(())
+    // Vanilla's tab description lists content-log and script tools the client does not have.
+    content.heading("menu.creator.tab.title", "")?;
+    options(content, SettingPanel::CreatorCoordinates)
 }
 
-pub(super) fn fallback(key: &str) -> &str {
-    match key {
-        "options.renderClouds" => "Render Clouds",
-        "options.cinnabar.advanced" => "Advanced",
-        "options.framerateLimit.description" => {
-            "Choose an FPS limit or Unlimited. VSync and Variable Refresh Rate may still limit the frame rate."
+/// Exposes the existing chat preferences and their shared reset route in the launcher.
+fn chat(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
+    content.heading(
+        SettingSection::Chat.title(),
+        "options.chat.title.description",
+    )?;
+    options(content, SettingPanel::Chat)?;
+    reset(content, SettingsGroup::Chat, "chat.settings.reset")
+}
+
+fn discord(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
+    content.heading(
+        SettingSection::Discord.title(),
+        "discord.settings.description",
+    )?;
+    options(content, SettingPanel::Discord)?;
+    content.heading(
+        "discord.settings.details.title",
+        "discord.settings.details.description",
+    )?;
+    options(content, SettingPanel::DiscordDetails)?;
+    reset(content, SettingsGroup::Discord, "discord.settings.reset")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review_tests::paint;
+    use launcher::menu::{
+        MenuView,
+        settings_options::{SettingId, layout::VideoTab},
+    };
+    use std::collections::HashMap;
+
+    /// Far Terrain and its near-detail radius follow Render Distance at both row widths.
+    #[test]
+    fn far_terrain_rows_follow_render_distance() {
+        let mut view = MenuView::new(true, "Player".into());
+        view.settings.video_tab = VideoTab::Performance;
+        for width in [400.0, 800.0] {
+            let mut tracks = HashMap::new();
+            let (_, hits, _) = paint(HashMap::new(), |canvas| {
+                let mut content = Content {
+                    canvas,
+                    view: &view,
+                    span: [100.0, 100.0 + width],
+                    column_width: width,
+                    y: 100.0,
+                    translate: &|_| None,
+                    nested: false,
+                };
+                draw(&mut content, SettingSection::Video).unwrap();
+                for (action, track, _) in &content.canvas.slider_tracks {
+                    if let MenuAction::SettingsOption(index, _) = action {
+                        tracks.insert(usize::from(*index), *track);
+                    }
+                }
+            });
+            let render = tracks[&SettingId::RenderDistance.index()];
+            let full = tracks[&SettingId::FullDetailDistance.index()];
+            let far = hits
+                .iter()
+                .find_map(|(action, bounds)| match action {
+                    MenuAction::SettingsDropdown(index) | MenuAction::SettingsOption(index, _)
+                        if usize::from(*index) == SettingId::FarTerrain.index() =>
+                    {
+                        Some(*bounds)
+                    }
+                    _ => None,
+                })
+                .expect("far terrain selector");
+            assert!(render.max().y() < far.min().y());
+            assert!(far.max().y() < full.min().y());
         }
-        "options.showExactServerPing" => "Show exact server ping",
-        "options.oreuiDarkMode" => "Dark Mode",
-        "options.oreuiDarkMode.description" => "Use dark surfaces for menus, settings and dialogs.",
-        "options.showExactServerPing.description" => {
-            "Show server latency in milliseconds instead of Low, Medium or High ping."
-        }
-        "options.renderClouds.description" => "Show clouds in the sky.",
-        "hbui.Settings.title" => "Settings",
-        "hbui.Settings.category.controls" | "options.controls" | "options.group.input" => {
-            "Controls"
-        }
-        "hbui.Settings.category.social" | "options.social" => "Social",
-        "hbui.Settings.category.general" => "General",
-        "menu.accessibility.tab.title" | "options.accessibility" => "Accessibility",
-        "menu.accessibility.tab.description" => "Minecraft is for everyone, including you",
-        "menu.accessibility.tab.tts.title" => "Text to Speech",
-        "menu.accessibility.tab.tts.description" => "Adjust how you hear on-screen text",
-        "menu.accessibility.tab.gameplay.title" => "Gameplay",
-        "menu.accessibility.tab.gameplay.description" => {
-            "Change accessibility options for in-game visuals and camera movements"
-        }
-        "menu.accessibility.tab.ui.title" => "User Interface",
-        "menu.accessibility.tab.ui.description" => "Set the game’s UI to fit your playing style",
-        "menu.keyboardAndMouse.tab.title" | "options.keyboardAndMouse" => "Keyboard & Mouse",
-        "menu.keyboardAndMouse.tab.description" => "Adjust input and mapping options",
-        "menu.keyboardAndMouse.tab.mappings.title" => "Keyboard & Mouse Mappings",
-        "menu.keyboardAndMouse.tab.mappings.description" => {
-            "Remap any and all keyboard & mouse buttons to play your way"
-        }
-        "menu.keyboardAndMouse.tab.macros.title" => "Macros",
-        "menu.keyboardAndMouse.tab.macros.description" => {
-            "Run a command with its bound control and the Macro Modifier selected above. Choose None to use the control alone."
-        }
-        "options.commandMacro.placeholder" => "Command to run",
-        "menu.controller.tab.title" | "options.controller" => "Controller",
-        "menu.controller.tab.description" => {
-            "Input options, sensitivity settings and button mapping for controllers"
-        }
-        "menu.controller.tab.mappings.title" => "Button mapping",
-        "menu.controller.tab.mappings.description" => {
-            "Remap any and all controller buttons to play your way"
-        }
-        "menu.general.tab.title" | "options.general" => "General",
-        "menu.general.tab.description" => "A bunch of stuff, from network settings to game credits",
-        "menu.general.tab.pause.title" => "Pause",
-        "menu.general.tab.pause.description" => "Take a break while playing on your own",
-        "menu.general.tab.network.title" => "Network Settings",
-        "menu.general.tab.network.description" => {
-            "Adjust the online experience on a technical and social level"
-        }
-        "menu.general.tab.miscellaneous.title" => "Miscellaneous",
-        "menu.general.tab.miscellaneous.description" => {
-            "We didn’t know where else to put these settings"
-        }
-        "menu.general.tab.tutorial.title" => "Tutorial",
-        "menu.general.tab.tutorial.description" => "Help learning the game",
-        "menu.creator.tab.title" | "options.creator" => "Creator",
-        "menu.creator.tab.description" => "Adjust logs, debuggers, diagnostics, and more",
-        "menu.creator.group.contentLog" => "Content log settings",
-        "menu.creator.group.scriptDebugger" => "Script debugger settings",
-        "menu.creator.group.scriptDiagnostic" => "Script diagnostics settings",
-        "menu.creator.group.scriptWatchdog" => "Script watchdog settings",
-        "menu.creator.group.deviceInfo" => "Device info settings",
-        "menu.creator.group.editor" => "Editor settings",
-        "menu.creator.group.textFiltering" => "Text Filtering",
-        "menu.video.tab.title" | "options.video" => "Video",
-        "menu.video.tab.description" => "Adjust graphics and visual quality",
-        "menu.video.group.general" => "General",
-        "menu.video.group.general.description" => "Common video settings",
-        "menu.video.group.performance" => "Graphics, performance and layout",
-        "menu.video.group.performance.description" => "Control how Minecraft looks and runs",
-        "menu.video.group.customization" => "View customization",
-        "menu.video.group.customization.description" => {
-            "Build, stream, or take screenshots without distractions"
-        }
-        "menu.video.group.accessibility" => "Accessibility: Video",
-        "menu.video.group.accessibility.description" => {
-            "Controls to make Minecraft more comfortable to play"
-        }
-        "menu.video.mode" => "Mode",
-        "options.graphicsModeOptions.fancy" => "Fancy Graphics Options",
-        "options.graphicsModeOptions.simple" => "Simple Graphics Options",
-        "menu.audio.tab.title" | "options.audio" => "Audio",
-        "menu.audio.tab.description" => "Adjust volume settings for music and sound effects",
-        "menu.account.tab.title" | "options.account" => "Account",
-        "menu.account.tab.description" => "Access your account information",
-        "menu.account.gamertag.title" => "Gamertag",
-        "menu.account.changeGamertag.title" => "Change Gamertag",
-        "menu.account.manageAccount.title" => "Manage Account",
-        "menu.account.privacyAndSafety.title" => "Privacy & online safety",
-        "menu.account.realmMembershipInvites.title" => "Manage Realms membership invites",
-        "menu.account.signOutOfMicrosoft.title" => "Sign out of your Microsoft account",
-        "menu.account.signIn.title" => "Sign in for free",
-        "menu.account.changeGamertag.buttonLabel"
-        | "menu.account.manageAccount.buttonLabel"
-        | "menu.account.privacyAndSafety.buttonLabel" => "Open",
-        "menu.account.realmMembershipInvites.buttonLabel" => "Manage",
-        "menu.account.signOutOfMicrosoft.buttonLabel" => "Sign Out",
-        "menu.account.signIn.buttonLabel" => "Sign In",
-        "menu.account.clearSignInData.buttonLabel" => "Clear data",
-        "menu.language.tab.title" | "options.language" => "Language",
-        "menu.language.tab.description" => "Select your preferred language for Minecraft",
-        "menu.storage.tab.title" | "options.storage" => "Storage",
-        "menu.storage.tab.description" => {
-            "Manage worlds, world templates, resource packs, behavior packs and cached data"
-        }
-        "hbui.Settings.storage.worlds.title" => "Worlds",
-        "hbui.Settings.storage.worldTemplates.title" => "World templates",
-        "hbui.Settings.storage.resourcePacks.title" => "Resource packs",
-        "hbui.Settings.storage.behaviorPacks.title" => "Behavior packs",
-        "storageManager.contentType.skinPacks" => "Skin Packs",
-        "hbui.Settings.storage.cachedData.title" => "Cached data",
-        "hbui.Settings.storage.emptyList.title" => "No %1$s found",
-        "hbui.Settings.storage.listHeader.delete" => "Delete",
-        "options.cinnabar.worldsFolder" => "Worlds folder",
-        "options.cinnabar.worldsFolder.description" => "Where your worlds are saved",
-        "options.cinnabar.resourcePacksFolder" => "Resource packs folder",
-        "options.cinnabar.resourcePacksFolder.description" => {
-            "Where your imported resource packs are stored"
-        }
-        "options.cinnabar.openFolder.buttonLabel" => "Open folder",
-        "options.dev_clearAllCache" => "Clear All Cache",
-        "options.dev_clearDownloadeCache.name" => "Clear download cache",
-        "options.dev_deleteLocalScreenshots" => "Delete Local Screenshots",
-        "playscreen.fileSize.GB" => "GB",
-        "playscreen.fileSize.MB" => "MB",
-        "menu.touch.tab.title" | "options.touch" => "Touch",
-        "menu.touch.tab.description" => {
-            "Input options, sensitivity settings and button mapping for touch screens"
-        }
-        "hudScreen.controlCustomization.tooltip.notouch" => {
-            "Use a touch device to customize controls"
-        }
-        "menu.party.tab.title" | "options.party" => "Party",
-        "options.partyInviteReceivedFilter" => "Receive party invites from",
-        "options.partyPrivacy" => "Default party privacy",
-        "options.partyInviteSendPrivileges" => "Who can send party invites in your party",
-        "options.globalResources" | "menu.globalpacks" | "options.resourcepacks" => {
-            "Global Resources"
-        }
-        "resourcePack.selected.title.packs" => "Active",
-        "resourcePack.available.title.packs" => "My Packs",
-        "resourcePack.message.noneFound.packs" => "There are no available packs on this device.",
-        "resourcePack.selected.remove" => "Deactivate",
-        "resourcePack.available.add" => "Activate",
-        "resourcePack.description.bottom.global" => {
-            "Resource packs are applied bottom to top. This means any asset that is in two packs will be overridden by the higher pack. Packs in your worlds will apply on top of these global packs. These resources are just for you. No one else will see the resources you set here. Resource Packs in your worlds or worlds you join will apply on top of these global resources."
-        }
-        "menu.settings" => "Settings",
-        "gui.select" => "Select",
-        "gui.clear" => "Clear",
-        "gui.back" => "Back",
-        "options.helpCenter" => "Help Center",
-        "options.helpCenter.description" => "Get answers to all of your burning support queries",
-        "options.attribution" => "Attribution",
-        "options.attribution.description" => "Technology partners and systems",
-        "options.licensed_content" => "Licensed Content",
-        "options.licensed_content.description" => "All licensed content available in Minecraft",
-        "options.font_license" => "Font License",
-        "options.font_license.description" => "A license for third-party fonts",
-        "options.helpCenter.buttonLabel"
-        | "options.attribution.buttonLabel"
-        | "options.licensed_content.buttonLabel" => "Open",
-        "options.font_license.buttonLabel" => "View",
-        "options.guiScale.optionName.name" => "UI scale modifier",
-        "options.guiScale.disabled" => {
-            "UI scaling is unsupported on this monitor, most likely because of a low resolution."
-        }
-        "options.renderDistanceFormat" => "%s chunks",
-        "options.framerateLimit.max" => "Unlimited",
-        "options.guiScale.optionName.description" => {
-            "Select the size of the HUD and other UI elements to make them easier to use on different devices"
-        }
-        "options.guiAccessibilityScaling.name" => "Extra large new UI",
-        "options.guiAccessibilityScaling.description" => {
-            "Increase the size of the UI for clarity and easy reading"
-        }
-        "options.keyboardAndMouse.resetMappings" => "Reset to default mapping",
-        "options.keyboardAndMouse.resetMappings.description" => {
-            "Restore all keyboard & mouse button mappings to their original values"
-        }
-        "options.controller.resetMappings" => "Reset mapping to default",
-        "options.controller.resetMappings.description" => {
-            "Restore all controller button mappings to their original values"
-        }
-        "options.accessibility.resetSettings"
-        | "options.video.resetSettings"
-        | "options.sound.resetSettings" => "Reset to default",
-        "options.accessibility.resetSettings.description" => {
-            "Return all accessibility settings and sliders to their original values"
-        }
-        "options.video.resetSettings.description" => {
-            "Restore all video settings to their original values"
-        }
-        "options.sound.resetSettings.description" => "Set all options to their original values",
-        "options.keyboardAndMouse.resetMappings.buttonLabel"
-        | "options.controller.resetMappings.buttonLabel"
-        | "options.accessibility.resetSettings.buttonLabel"
-        | "options.video.resetSettings.buttonLabel"
-        | "options.sound.resetSettings.buttonLabel"
-        | "options.key.reset.buttonLabel" => "Reset",
-        "controllerLayoutScreen.unassigned" => "Unassigned",
-        _ => custom_key_label(key).unwrap_or(key),
     }
 }

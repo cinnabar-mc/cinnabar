@@ -37,6 +37,11 @@ pub enum Control {
         session: String,
         world_epoch: u64,
     },
+    WorldAck {
+        session: String,
+        world_epoch: u64,
+        requested_epoch: u64,
+    },
     Disabled,
 }
 // END GENERATED EXTENSION CONTRACT
@@ -208,6 +213,11 @@ impl Session {
         self.state = State::Disabled;
         self.outbound = None;
         self.rate = None;
+    }
+
+    /// Whether an authorized handshake packet waits for [`Self::take_outbound`].
+    pub fn outbound_pending(&self) -> bool {
+        self.outbound.is_some()
     }
 
     /// Takes only an already authorized handshake packet.

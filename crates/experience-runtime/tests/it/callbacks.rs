@@ -185,6 +185,8 @@ fn unloaded_cell_is_unavailable() {
         owned: false,
         data: None,
         states: Vec::new(),
+        overlays: Vec::new(),
+        power: 0,
     };
     assert_eq!(
         outcome(&with_cell(interact(5), unloaded)),
@@ -277,14 +279,17 @@ fn place_break_neighbor_reach_guest() {
         },
     );
     assert_eq!(outcome(&place), committed(vec![tell("placed")]));
-    let broken = callback(
-        p(0),
-        Call::Break {
-            change: change(COUNTER, AIR, Some("0a")),
-        },
-    );
-    let broken = with_cell(broken, cell(p(0), AIR, false, None));
-    assert_eq!(outcome(&broken), committed(vec![tell("broke 1")]));
+    for (harvest, told) in [(false, "broke 1"), (true, "broke 1 harvested")] {
+        let broken = callback(
+            p(0),
+            Call::Break {
+                change: change(COUNTER, AIR, Some("0a")),
+                harvest,
+            },
+        );
+        let broken = with_cell(broken, cell(p(0), AIR, false, None));
+        assert_eq!(outcome(&broken), committed(vec![tell(told)]));
+    }
     let neighbor = callback(
         p(0),
         Call::Neighbor {
@@ -293,6 +298,15 @@ fn place_break_neighbor_reach_guest() {
         },
     );
     assert_eq!(outcome(&neighbor), committed(vec![]));
+}
+
+/// x=36 passes its interaction's click on.
+#[test]
+fn an_interaction_passes_its_click_on() {
+    assert_eq!(
+        outcome(&interact(36)),
+        committed(vec![Op::PassInteraction {}, tell("ok")])
+    );
 }
 
 /// x=17 replaces the owned `up`, which holds data, with the same block, then reads its data.
@@ -359,6 +373,7 @@ fn non_canonical_player_ids_are_rejected_unrun() {
             player: shouted.clone(),
             pos: p(0),
             face: Face::Up,
+            hit: None,
         },
     );
     let malformed = [
@@ -424,6 +439,26 @@ fn client_message_reaches_guest_without_world_access() {
         committed(vec![
             send("probe.echo", 7, payload),
             tell("client probe.echo 7 4 focus none read denied write denied echo ok"),
+        ])
+    );
+}
+
+/// A reply through `send-control` commits like an ordinary send, marked for retained delivery.
+#[test]
+fn control_reply_commits_as_retained() {
+    let payload = vec![Scalar::Text("registry fingerprint".to_owned())];
+    let reply = Op::SendClient {
+        control: true,
+        player: ACTOR.to_owned(),
+        channel: "probe.control".to_owned(),
+        schema: 1,
+        payload: payload.clone(),
+    };
+    assert_eq!(
+        outcome(&client_message("probe.control", 1, payload)),
+        committed(vec![
+            reply,
+            tell("client probe.control 1 1 focus none read denied write denied echo ok"),
         ])
     );
 }

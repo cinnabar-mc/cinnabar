@@ -83,6 +83,15 @@ fn world_projection_specializes_native_test_and_write_modes_at_each_msaa_sample_
         descriptor.vertex.buffers[0].attributes[2].offset,
         std::mem::offset_of!(UiRenderVertex, color) as u64
     );
+    let layer = descriptor.vertex.buffers[0].attributes.last().unwrap();
+    assert_eq!(
+        (layer.format, layer.offset, layer.shader_location),
+        (
+            VertexFormat::Uint32,
+            std::mem::offset_of!(FontAtlasVertex, texture_layer) as u64,
+            8
+        )
+    );
     assert_eq!(
         std::mem::offset_of!(UiRenderVertex, clip_z),
         std::mem::size_of::<[f32; 2]>()
@@ -140,6 +149,7 @@ fn actual_rejected_and_empty_preparation_cannot_bind_withheld_texture_resources(
     use bevy::ecs::system::RunSystemOnce;
     let mut world = binding_world();
     let input = UiRenderInput {
+        models: Default::default(),
         revision: 1,
         viewport_size: [64, 64],
         safe_area: [0; 4],
@@ -222,6 +232,7 @@ fn actual_preparation_uploads_changed_spans_and_refills_reallocated_arenas() {
         overlay_color: [0.0; 4],
     };
     let mut input = UiRenderInput {
+        models: Default::default(),
         revision: 1,
         viewport_size: [64; 2],
         safe_area: [0; 4],

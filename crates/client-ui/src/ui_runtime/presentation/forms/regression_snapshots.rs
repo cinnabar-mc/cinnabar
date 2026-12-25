@@ -23,17 +23,18 @@ fn populated_hotbar_snapshot() {
         .publish_player_game_mode(protocol::PlayerGameMode::Survival);
     player_runtime.inventory.set_local_selected_slot(0);
     let icon = IconRef {
-        page: presentation.solid_texture_page,
+        color_mask: None,
+        page: presentation.images.solid_texture_page,
         uv: [0, 0, 1, 1],
         glint: false,
     };
-    for index in 0..presentation.hud_frame.hotbar_stacks.len() {
-        presentation.hud_frame.hotbar_stacks[index] = Some(protocol::NetworkItemStack {
+    for index in 0..presentation.hud.hud_frame.hotbar_stacks.len() {
+        presentation.hud.hud_frame.hotbar_stacks[index] = Some(protocol::NetworkItemStack {
             network_id: 1,
             count: 1,
             ..protocol::NetworkItemStack::empty()
         });
-        presentation.hud_frame.hotbar_icons[index] = Some(icon);
+        presentation.hud.hud_frame.hotbar_icons[index] = Some(icon);
     }
     let input = presentation
         .build(

@@ -80,7 +80,7 @@ pub(super) struct RigPlan {
     pub(super) swing: bool,
     pub(super) frames: bool,
     pub(super) presentation: evaluation::PresentationReads,
-    pub(super) always_depth: bool,
+    pub(super) occlusion_bypass: bool,
 }
 
 impl Default for Cache {
@@ -342,14 +342,11 @@ impl RigPlan {
             controllers: controllers.into(),
             camera,
             swing,
-            frames: camera || render_frame::sampling::needs_frame_sampling(assets, binding),
+            frames: camera || render_frame::sampling::needs_frame_sampling(assets, layout, binding),
             presentation: render_frame::camera::presentation_expressions(
                 assets, layout, binding, geometry,
             ),
-            always_depth: assets
-                .render_layers(binding)
-                .iter()
-                .any(|layer| layer.material_state.is_some_and(|state| state.depth_always)),
+            occlusion_bypass: assets.may_draw_behind_terrain(binding),
         })
     }
 
@@ -369,7 +366,7 @@ impl RigPlan {
             swing: _,
             frames: _,
             presentation: _,
-            always_depth: _,
+            occlusion_bypass: _,
         } = self;
         let arrays = arc_bytes::<pose::Composition>(
             size_of::<pose::Composition>().checked_add(composition.heap_bytes())?,
@@ -435,4 +432,4 @@ fn arc_bytes<T>(payload: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

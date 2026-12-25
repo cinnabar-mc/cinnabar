@@ -1,7 +1,7 @@
 //! Service projections and original artwork for offline launcher frames.
 use launcher::menu::{
-    LiveEventCard, LocalWorldCard, MenuFriendCard, MenuGameCard, MenuRealmCard, MenuServerCard,
-    MenuView, PingInfo, SavedServer, ServerDetails, auth::AuthState,
+    LocalWorldCard, MenuFriendCard, MenuGameCard, MenuRealmCard, MenuServerCard, MenuView,
+    PingInfo, SavedServer, ServerDetails, auth::AuthState,
 };
 use std::collections::HashMap;
 
@@ -119,7 +119,7 @@ pub fn fixture_view(dir: &std::path::Path) -> MenuView {
         name: "My World".to_owned(),
         game_mode: "Survival".to_owned(),
         world_type: launcher::local_worlds::NORMAL_WORLD_LABEL.to_owned(),
-        server: launcher::local_worlds::backend_label(bridge::Backend::Dragonfly).to_owned(),
+        server: launcher::local_worlds::backend_label(bridge::Backend::LegacyDragonfly).to_owned(),
         date: "9/30/2026".to_owned(),
         size: "12 MB".to_owned(),
         thumbnail: None,
@@ -181,14 +181,5 @@ pub fn fixture_view(dir: &std::path::Path) -> MenuView {
     view.feeds.profile.gamertag = "Steve".to_owned();
     view.feeds.home.realm_invites = 2;
     view.feeds.home.inbox_unread = 1;
-    view.feeds.home.live_event = Some(LiveEventCard {
-        button_text: "Learn More".to_owned(),
-        caption: "Minecraft Live".to_owned(),
-        countdown: false,
-        start_unix: 0,
-        badge_path: art(dir, "badge", [256, 128], [40, 90, 200]),
-        address: "live.example.net:19132".to_owned(),
-        route_to_servers: false,
-    });
     view
 }

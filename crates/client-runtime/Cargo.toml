@@ -10,7 +10,6 @@ test-support = ["client-session/test-support"]
 
 [dependencies]
 web-time.workspace = true
-env-compat = { path = "../env-compat" }
 anyhow.workspace = true
 bevy.workspace = true
 bridge = { path = "../bridge" }
@@ -27,12 +26,17 @@ tracing.workspace = true
 render = { path = "../render" }
 render-scene = { path = "../render-scene" }
 render-api = { path = "../render-api" }
+session-scope = { path = "../session-scope" }
 simulation-clock = { path = "../simulation-clock" }
 tokio.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 launcher-host = { path = "../launcher-host" }
 redb = "4.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "0.6"
+wayland-client = { version = "0.31", features = ["system", "dlopen"] }
 
 [dev-dependencies]
 protocol-ids = { path = "../protocol-ids" }

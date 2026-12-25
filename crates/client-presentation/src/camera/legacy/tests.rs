@@ -1,8 +1,13 @@
 //! Scheduled camera contracts with original actors and resolved movement observations.
 use super::*;
 use crate::actor_publication::ActorFramePartialTick;
+use crate::camera::actor_effects::PresentedDamageShake;
 use crate::camera::{CameraSettingsAuthority, FirstPersonHandMotion, FlyCamera, ServerCameraView};
-use crate::camera::{bob::WalkBobState, hurt::CameraHurtState, java::JavaCameraState};
+use crate::camera::{
+    bob::WalkBobState,
+    hurt::CameraHurtState,
+    java::{JavaCameraState, java_hurt_roll},
+};
 use crate::local_player::LocalViewPose;
 use crate::observations::{CameraMovementTick, PhysicsObservation, WorldObservation};
 use crate::presentation::combat::tests::{event, player_stream};
@@ -11,6 +16,8 @@ use protocol::ActorStatusKind;
 
 const WALK_BLOCKS_PER_TICK: f32 = 0.2;
 
+mod damage_shake_tests;
+mod hand_motion_tests;
 mod sleep_tests;
 
 #[derive(Resource)]
@@ -21,6 +28,7 @@ struct TestPhysics {
     ticks: Vec<CameraMovementTick>,
     alpha: f32,
     world_identity: Option<sim::WorldCollisionIdentity>,
+    sneaking: bool,
 }
 impl PhysicsObservation for TestPhysics {
     /// Returns the deterministic completed state.
@@ -35,13 +43,17 @@ impl PhysicsObservation for TestPhysics {
             }
         }
     }
-    /// The fixture never sneaks or sprints.
+    /// Reports the fixture's sneak flag; it never sprints.
     fn latest_sneak_sprint(&self) -> Option<(bool, bool)> {
-        Some((false, false))
+        Some((self.sneaking, false))
     }
     /// The fixture uses ordinary walking.
     fn mode(&self) -> sim::MovementMode {
         sim::MovementMode::Walking
+    }
+    /// The fixture uses the current sneaking dimensions.
+    fn sneak_profile(&self) -> sim::SneakProfile {
+        sim::SneakProfile::Current
     }
     /// No glide state is present.
     fn fall_fly_ticks(&self) -> u32 {
@@ -92,12 +104,40 @@ fn sample(
     );
 }
 
+/// Applies camera effects with the same world observation used to sample hand motion.
+#[allow(clippy::too_many_arguments)]
+fn present(
+    time: Res<Time>,
+    settings: Res<CameraSettingsAuthority>,
+    view: Res<LocalViewPose>,
+    world: Res<TestWorld>,
+    server: ResMut<ServerCameraView>,
+    cameras: Query<(&mut Transform, Option<&mut Projection>), With<FlyCamera>>,
+) {
+    crate::camera::presentation::apply_camera_presentation(
+        time,
+        settings,
+        None,
+        None,
+        view,
+        0,
+        Some(WorldObservation {
+            stream: Some(&world.0),
+        }),
+        None,
+        server,
+        cameras,
+    );
+}
+
 /// Shares the late effect with the hand while retaining each owner's clock fraction.
 #[allow(clippy::too_many_arguments)]
 fn apply(
     settings: Res<CameraSettingsAuthority>,
     hand: ResMut<FirstPersonHandMotion>,
+    shake: ResMut<PresentedDamageShake>,
     legacy: Res<LegacyCameraMotion>,
+    java: Res<JavaCameraState>,
     server: Res<ServerCameraView>,
     world: Res<TestWorld>,
     physics: Res<TestPhysics>,
@@ -107,7 +147,9 @@ fn apply(
     crate::camera::actor_effects::apply_actor_damage_camera_rotation(
         settings,
         hand,
+        shake,
         Some(legacy),
+        Some(java),
         server,
         Some(WorldObservation {
             stream: Some(&world.0),
@@ -129,6 +171,7 @@ fn camera_app() -> App {
         .init_resource::<JavaCameraState>()
         .init_resource::<LegacyCameraMotion>()
         .init_resource::<FirstPersonHandMotion>()
+        .init_resource::<PresentedDamageShake>()
         .init_resource::<ServerCameraView>()
         .insert_resource(ActorFramePartialTick(0.5))
         .insert_resource(TestWorld(player_stream()))
@@ -137,6 +180,7 @@ fn camera_app() -> App {
             ticks: Vec::new(),
             alpha: 0.5,
             world_identity: None,
+            sneaking: false,
         });
     app
 }
@@ -151,6 +195,7 @@ fn tick(app: &mut App, index: u64) {
         f64::from(position[1] - protocol::PLAYER_NETWORK_OFFSET),
         f64::from(position[2]),
     );
+    physics.state.velocity = sim::Vec3::new(f64::from(WALK_BLOCKS_PER_TICK), -0.0784, 0.0);
     physics.state.on_ground = true;
     physics.ticks.push(CameraMovementTick {
         tick: index,
@@ -161,6 +206,40 @@ fn tick(app: &mut App, index: u64) {
         riding: false,
         walks: true,
     });
+}
+
+/// Walks four ticks at one frame a tick, which every profile's bob follows.
+fn walk(app: &mut App) {
+    for index in 0..4 {
+        tick(app, index);
+        app.world_mut().run_system_cached(sample).unwrap();
+    }
+}
+
+/// The selected profile's walk bob at the fixture's physics fraction.
+fn profile_bob(app: &App, java: bool) -> Mat4 {
+    let alpha = app.world().resource::<TestPhysics>().alpha;
+    if java {
+        app.world()
+            .resource::<JavaCameraState>()
+            .bob(alpha)
+            .matrix()
+    } else {
+        app.world()
+            .resource::<LegacyCameraMotion>()
+            .state
+            .endpoints
+            .bob_matrix(alpha)
+    }
+}
+
+/// The selected profile's hurt motion five and a half ticks after an undirected hit.
+fn profile_hurt(java: bool) -> Mat4 {
+    if java {
+        java_hurt_roll(0.45)
+    } else {
+        render_model::legacy_combat::legacy_hurt_matrix(5, 0.0, None, 0.5, 1.0)
+    }
 }
 
 #[test]
@@ -201,8 +280,9 @@ fn native_frame_bob_receives_the_real_dead_gate() {
     assert!(app.world().resource::<WalkBobState>().bob() < previous);
 }
 
+/// A crouched first-person camera stays on the gameplay eye that picks blocks, in both animation modes.
 #[test]
-fn java_poses_keep_one_legacy_effect_for_world_and_hand_without_changing_aim() {
+fn crouched_camera_stays_on_the_interaction_eye() {
     for java in [false, true] {
         let mut app = camera_app();
         let mut user = ui::UserSettings::default();
@@ -211,10 +291,45 @@ fn java_poses_keep_one_legacy_effect_for_world_and_hand_without_changing_aim() {
             .resource_mut::<CameraSettingsAuthority>()
             .replace(1, &user)
             .unwrap();
+        app.world_mut().resource_mut::<TestPhysics>().sneaking = true;
+        let feet = Vec3::new(0.0, 64.0, 0.0);
+        let eye = feet + Vec3::Y * (protocol::PLAYER_NETWORK_OFFSET - 0.35);
+        app.world_mut()
+            .resource_mut::<LocalViewPose>()
+            .set_subject_position(eye, feet);
+        let camera = app
+            .world_mut()
+            .spawn((FlyCamera::default(), Transform::from_translation(eye)))
+            .id();
         for index in 0..4 {
             tick(&mut app, index);
+            app.world_mut().run_system_cached(sample).unwrap();
+            *app.world_mut().get_mut::<Transform>(camera).unwrap() =
+                Transform::from_translation(eye);
+            app.world_mut().run_system_cached(present).unwrap();
+            let rendered = app.world().get::<Transform>(camera).unwrap().translation;
+            assert!(
+                rendered.abs_diff_eq(
+                    app.world().resource::<LocalViewPose>().eye_translation(),
+                    1e-5
+                ),
+                "java {java}, tick {index}: {rendered} != {eye}"
+            );
         }
-        app.world_mut().run_system_cached(sample).unwrap();
+    }
+}
+
+#[test]
+fn each_profile_keeps_one_effect_for_world_and_hand_without_changing_aim() {
+    for java in [false, true] {
+        let mut app = camera_app();
+        let mut user = ui::UserSettings::default();
+        user.video.java_animations = java;
+        app.world_mut()
+            .resource_mut::<CameraSettingsAuthority>()
+            .replace(1, &user)
+            .unwrap();
+        walk(&mut app);
         event(
             &mut app.world_mut().resource_mut::<TestWorld>().0,
             2,
@@ -247,11 +362,14 @@ fn java_poses_keep_one_legacy_effect_for_world_and_hand_without_changing_aim() {
         assert_eq!(hand.hurt, Mat4::IDENTITY);
         assert_eq!(*app.world().resource::<LocalViewPose>(), aim);
         assert_eq!(app.world().resource::<TestPhysics>().state, physics);
-        let endpoints = app.world().resource::<LegacyCameraMotion>().state.endpoints;
-        let expected = render_model::legacy_combat::legacy_hurt_matrix(5, 0.0, None, 0.5, 1.0)
-            * endpoints.bob_matrix(0.5);
+        let expected = profile_hurt(java) * profile_bob(&app, java);
         assert!(shared.abs_diff_eq(expected, 3e-6));
-        user.video.view_bobbing = false;
+        let other = profile_hurt(!java) * profile_bob(&app, !java);
+        assert!(
+            !shared.abs_diff_eq(other, 5e-3),
+            "Java 1.7 bobs less sideways than Bedrock 1.12"
+        );
+        user.video.view_bobbing = ui::ViewBobbing::Off;
         user.video.damage_bob = 0.0;
         app.world_mut()
             .resource_mut::<CameraSettingsAuthority>()
@@ -259,88 +377,272 @@ fn java_poses_keep_one_legacy_effect_for_world_and_hand_without_changing_aim() {
             .unwrap();
         *app.world_mut().get_mut::<Transform>(camera).unwrap() = base;
         app.world_mut().run_system_cached(apply).unwrap();
-        assert_eq!(
-            app.world()
-                .resource::<FirstPersonHandMotion>()
-                .legacy_effect,
-            Some(Mat4::IDENTITY)
-        );
+        let still = app
+            .world()
+            .resource::<FirstPersonHandMotion>()
+            .legacy_effect
+            .unwrap();
+        assert!(still.abs_diff_eq(Mat4::IDENTITY, 1e-6));
     }
 }
 
+/// Minimal retains the Full hand effect while the world receives only hurt/death motion.
 #[test]
-fn third_person_and_free_server_camera_preserve_their_base_pose() {
+fn minimal_bobbing_keeps_the_hand_moving_without_bobbing_the_camera() {
+    for java in [false, true] {
+        for hurt in [false, true] {
+            let mut app = camera_app();
+            let mut user = ui::UserSettings::default();
+            user.video.java_animations = java;
+            walk(&mut app);
+            if hurt {
+                event(
+                    &mut app.world_mut().resource_mut::<TestWorld>().0,
+                    2,
+                    ActorStatusKind::Hurt,
+                );
+                app.world_mut()
+                    .resource_mut::<TestWorld>()
+                    .0
+                    .advance_actor_interpolation_frame(5);
+            }
+            let base = Transform::from_xyz(3.0, 6.0, -8.0).with_rotation(Quat::from_euler(
+                EulerRot::YXZ,
+                0.7,
+                -0.4,
+                0.0,
+            ));
+            let camera = app.world_mut().spawn((FlyCamera::default(), base)).id();
+            let aim = *app.world().resource::<LocalViewPose>();
+            let mut full_hand = None;
+            for (generation, mode) in [
+                ui::ViewBobbing::Full,
+                ui::ViewBobbing::Minimal,
+                ui::ViewBobbing::Off,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                user.video.view_bobbing = mode;
+                app.world_mut()
+                    .resource_mut::<CameraSettingsAuthority>()
+                    .replace(generation as u64 + 1, &user)
+                    .unwrap();
+                app.world_mut().run_system_cached(sample).unwrap();
+                *app.world_mut().get_mut::<Transform>(camera).unwrap() = base;
+                app.world_mut().run_system_cached(apply).unwrap();
+                let hand = app.world().resource::<FirstPersonHandMotion>();
+                let effect = hand.legacy_effect.unwrap();
+                let bob = profile_bob(&app, java);
+                assert_ne!(bob, Mat4::IDENTITY);
+                let damage = if hurt {
+                    profile_hurt(java)
+                } else {
+                    Mat4::IDENTITY
+                };
+                match mode {
+                    ui::ViewBobbing::Full => {
+                        assert!(effect.abs_diff_eq(damage * bob, 3e-6));
+                        full_hand = Some(effect);
+                    }
+                    ui::ViewBobbing::Minimal => assert_eq!(Some(effect), full_hand),
+                    ui::ViewBobbing::Off => assert!(effect.abs_diff_eq(damage, 3e-6)),
+                }
+                let camera_effect = if mode.camera_enabled() {
+                    damage * bob
+                } else {
+                    damage
+                };
+                let rendered = app
+                    .world()
+                    .get::<Transform>(camera)
+                    .unwrap()
+                    .to_matrix()
+                    .inverse();
+                assert!(rendered.abs_diff_eq(camera_effect * base.to_matrix().inverse(), 3e-5));
+                assert_eq!(*app.world().resource::<LocalViewPose>(), aim);
+            }
+        }
+    }
+}
+
+/// Third-person views bob the orbiting camera only under Full bobbing and never take the hurt
+/// shake or the first-person hand effect.
+#[test]
+fn third_person_camera_bobs_only_with_full_bobbing() {
+    for (perspective, java) in [
+        (semantic_input::PerspectiveMode::ThirdPersonBack, false),
+        (semantic_input::PerspectiveMode::ThirdPersonFront, false),
+        (semantic_input::PerspectiveMode::ThirdPersonBack, true),
+        (semantic_input::PerspectiveMode::ThirdPersonFront, true),
+    ] {
+        let mut app = camera_app();
+        walk(&mut app);
+        event(
+            &mut app.world_mut().resource_mut::<TestWorld>().0,
+            2,
+            ActorStatusKind::Hurt,
+        );
+        app.world_mut()
+            .resource_mut::<TestWorld>()
+            .0
+            .advance_actor_interpolation_frame(5);
+        let base = Transform::from_xyz(2.0, 5.0, 8.0).with_rotation(Quat::from_rotation_y(0.7));
+        let camera = app.world_mut().spawn((FlyCamera::default(), base)).id();
+        let bob = profile_bob(&app, java);
+        assert_ne!(bob, Mat4::IDENTITY);
+        let mut user = ui::UserSettings::default();
+        user.video.java_animations = java;
+        user.gameplay.default_perspective = perspective;
+        for (generation, mode) in ui::ViewBobbing::ALL.into_iter().enumerate() {
+            user.video.view_bobbing = mode;
+            app.world_mut()
+                .resource_mut::<CameraSettingsAuthority>()
+                .replace(generation as u64 + 1, &user)
+                .unwrap();
+            *app.world_mut().get_mut::<Transform>(camera).unwrap() = base;
+            app.world_mut().run_system_cached(apply).unwrap();
+            let view = app
+                .world()
+                .get::<Transform>(camera)
+                .unwrap()
+                .to_matrix()
+                .inverse();
+            let expected = if mode.camera_enabled() {
+                bob
+            } else {
+                Mat4::IDENTITY
+            };
+            assert!(
+                view.abs_diff_eq(expected * base.to_matrix().inverse(), 3e-5),
+                "{perspective:?} {mode:?} Java {java}"
+            );
+            assert_eq!(
+                app.world()
+                    .resource::<FirstPersonHandMotion>()
+                    .legacy_effect,
+                None
+            );
+        }
+    }
+}
+
+/// A mod's detached presented view reports third person but keeps its absolute pose while the
+/// body walks under Full bobbing.
+#[test]
+fn detached_presented_view_does_not_bob_with_the_body() {
     let mut app = camera_app();
-    tick(&mut app, 0);
-    tick(&mut app, 1);
+    for index in 0..4 {
+        tick(&mut app, index);
+    }
     app.world_mut().run_system_cached(sample).unwrap();
-    let mut user = ui::UserSettings::default();
-    user.gameplay.default_perspective = semantic_input::PerspectiveMode::ThirdPersonBack;
+    assert_ne!(
+        app.world()
+            .resource::<LegacyCameraMotion>()
+            .state
+            .endpoints
+            .bob_matrix(0.5),
+        Mat4::IDENTITY
+    );
+    let base = Transform::from_xyz(2.0, 5.0, 8.0).with_rotation(Quat::from_rotation_y(0.7));
     app.world_mut()
         .resource_mut::<CameraSettingsAuthority>()
-        .replace(1, &user)
-        .unwrap();
-    let base = Transform::from_xyz(2.0, 5.0, 8.0);
+        .set_presented_view(Some(crate::camera::PresentedView {
+            position: base.translation,
+            rotation: base.rotation,
+            capture_look: false,
+            capture_movement: false,
+        }));
+    assert_eq!(
+        app.world()
+            .resource::<CameraSettingsAuthority>()
+            .perspective(),
+        semantic_input::PerspectiveMode::ThirdPersonBack
+    );
     let camera = app.world_mut().spawn((FlyCamera::default(), base)).id();
     app.world_mut().run_system_cached(apply).unwrap();
     assert_eq!(*app.world().get::<Transform>(camera).unwrap(), base);
-    assert_eq!(
-        app.world()
-            .resource::<FirstPersonHandMotion>()
-            .legacy_effect,
-        None
-    );
-    user.gameplay.default_perspective = semantic_input::PerspectiveMode::FirstPerson;
-    app.world_mut()
-        .resource_mut::<CameraSettingsAuthority>()
-        .replace(2, &user)
-        .unwrap();
-    let context = crate::camera::ViewContext {
-        base,
-        subject: base,
-        base_fov: 60.0,
-        actors: &|_| None,
-    };
-    let mut server = ServerCameraView::default();
-    server.apply(
-        1,
-        &protocol::CameraEvent::Presets(
-            vec![protocol::CameraPreset {
-                name: "minecraft:free".into(),
-                ..Default::default()
-            }]
-            .into(),
-        ),
-        &context,
-    );
-    server.apply(
-        2,
-        &protocol::CameraEvent::Instruction(Box::new(protocol::CameraInstructionEvent {
-            set: Some(protocol::CameraSetInstruction {
-                preset_id: 0,
-                ease: None,
-                position: None,
-                rotation_degrees: None,
-                facing_position: None,
-                view_offset: None,
-                entity_offset: None,
-                default_preset: None,
-                remove_ignore_starting_values: false,
-            }),
-            ..Default::default()
-        })),
-        &context,
-    );
-    assert!(!server.renders_first_person(true));
-    app.insert_resource(server);
-    app.world_mut().run_system_cached(apply).unwrap();
-    assert_eq!(*app.world().get::<Transform>(camera).unwrap(), base);
-    assert_eq!(
-        app.world()
-            .resource::<FirstPersonHandMotion>()
-            .legacy_effect,
-        None
-    );
+}
+
+/// Server free, follow-orbit and fixed-boom rigs keep their own poses while the body walks under
+/// Full bobbing, even when the preset enables player effects.
+#[test]
+fn server_camera_rigs_preserve_their_base_pose() {
+    for name in [
+        "minecraft:free",
+        "minecraft:follow_orbit",
+        "minecraft:fixed_boom",
+    ] {
+        for player_effects in [None, Some(true)] {
+            let mut app = camera_app();
+            for index in 0..4 {
+                tick(&mut app, index);
+            }
+            app.world_mut().run_system_cached(sample).unwrap();
+            assert_ne!(
+                app.world()
+                    .resource::<LegacyCameraMotion>()
+                    .state
+                    .endpoints
+                    .bob_matrix(0.5),
+                Mat4::IDENTITY
+            );
+            let base = Transform::from_xyz(2.0, 5.0, 8.0);
+            let camera = app.world_mut().spawn((FlyCamera::default(), base)).id();
+            let context = crate::camera::ViewContext {
+                base,
+                subject: base,
+                base_fov: 60.0,
+                actors: &|_| None,
+            };
+            let mut server = ServerCameraView::default();
+            server.apply(
+                1,
+                &protocol::CameraEvent::Presets(
+                    vec![protocol::CameraPreset {
+                        name: name.into(),
+                        player_effects,
+                        ..Default::default()
+                    }]
+                    .into(),
+                ),
+                &context,
+            );
+            server.apply(
+                2,
+                &protocol::CameraEvent::Instruction(Box::new(protocol::CameraInstructionEvent {
+                    set: Some(protocol::CameraSetInstruction {
+                        preset_id: 0,
+                        ease: None,
+                        position: None,
+                        rotation_degrees: None,
+                        facing_position: None,
+                        view_offset: None,
+                        entity_offset: None,
+                        default_preset: None,
+                        remove_ignore_starting_values: false,
+                    }),
+                    ..Default::default()
+                })),
+                &context,
+            );
+            assert!(!server.renders_first_person(true), "{name}");
+            assert!(!server.renders_native_third_person(), "{name}");
+            app.insert_resource(server);
+            app.world_mut().run_system_cached(apply).unwrap();
+            assert_eq!(
+                *app.world().get::<Transform>(camera).unwrap(),
+                base,
+                "{name} {player_effects:?}"
+            );
+            assert_eq!(
+                app.world()
+                    .resource::<FirstPersonHandMotion>()
+                    .legacy_effect,
+                None
+            );
+        }
+    }
 }
 
 #[test]
@@ -396,7 +698,6 @@ fn reanchored_bob_does_not_rewind_when_the_actor_fraction_wraps() {
         [0.0, rules.walk_gain * WALK_BLOCKS_PER_TICK]
     );
     assert_eq!(endpoints.bob, [0.0, rules.bob_follow * rules.bob_cap]);
-    assert_eq!(endpoints.fall_degrees, [0.0; 2]);
     let expected = endpoints.bob_matrix(0.75);
     assert_ne!(expected, Mat4::IDENTITY);
     assert!(!expected.abs_diff_eq(endpoints.bob_matrix(0.0), 1e-5));
@@ -429,183 +730,177 @@ fn reanchored_bob_does_not_rewind_when_the_actor_fraction_wraps() {
 }
 
 #[test]
-fn shared_hand_sway_uses_java_ticks_with_either_animation_option_and_bob_preference() {
-    for java_mode in [false, true] {
-        for view_bobbing in [false, true] {
-            let mut app = camera_app();
-            let mut user = ui::UserSettings::default();
-            user.video.java_animations = java_mode;
-            user.video.view_bobbing = view_bobbing;
-            app.world_mut()
-                .resource_mut::<CameraSettingsAuthority>()
-                .replace(1, &user)
-                .unwrap();
-            tick(&mut app, 1);
-            app.world_mut().run_system_cached(sample).unwrap();
-            tick(&mut app, 2);
-            app.insert_resource(LocalViewPose::new(
-                Vec3::ZERO,
-                Quat::from_euler(
-                    EulerRot::YXZ,
-                    20.0_f32.to_radians(),
-                    -40.0_f32.to_radians(),
-                    0.0,
-                ),
-            ));
-            app.world_mut().run_system_cached(sample).unwrap();
-            let motion = app.world().resource::<FirstPersonHandMotion>();
-            assert!((motion.sway_pitch_radians.to_degrees() - 3.0).abs() < 1e-5);
-            assert!((motion.sway_yaw_radians.to_degrees() + 1.5).abs() < 1e-5);
-            let camera = *app.world().resource::<JavaCameraState>();
-            app.world_mut().run_system_cached(sample).unwrap();
-            assert_eq!(*app.world().resource::<JavaCameraState>(), camera);
-        }
+fn java_hand_sway_uses_ticks_with_every_bob_preference() {
+    for view_bobbing in ui::ViewBobbing::ALL {
+        let mut app = camera_app();
+        let mut user = ui::UserSettings::default();
+        user.video.java_animations = true;
+        user.video.view_bobbing = view_bobbing;
+        app.world_mut()
+            .resource_mut::<CameraSettingsAuthority>()
+            .replace(1, &user)
+            .unwrap();
+        tick(&mut app, 1);
+        app.world_mut().run_system_cached(sample).unwrap();
+        tick(&mut app, 2);
+        app.insert_resource(LocalViewPose::new(
+            Vec3::ZERO,
+            Quat::from_euler(
+                EulerRot::YXZ,
+                20.0_f32.to_radians(),
+                -40.0_f32.to_radians(),
+                0.0,
+            ),
+        ));
+        app.world_mut().run_system_cached(sample).unwrap();
+        let motion = app.world().resource::<FirstPersonHandMotion>();
+        assert!((motion.sway_pitch_radians.to_degrees() - 3.0).abs() < 1e-5);
+        assert!((motion.sway_yaw_radians.to_degrees() + 1.5).abs() < 1e-5);
+        let camera = *app.world().resource::<JavaCameraState>();
+        app.world_mut().run_system_cached(sample).unwrap();
+        assert_eq!(*app.world().resource::<JavaCameraState>(), camera);
     }
 }
 
-/// The hand follows complete fast turns at 20, 60 and 240 rendered frames per second.
+/// Java's hand follows complete fast turns at 20, 60 and 240 rendered frames per second.
 #[test]
-fn shared_hand_sway_retains_turn_direction_at_high_and_low_frame_rates() {
-    for java_mode in [false, true] {
-        for frames_per_tick in [1, 3, 12] {
-            let mut app = camera_app();
-            let mut user = ui::UserSettings::default();
-            user.video.java_animations = java_mode;
-            app.world_mut()
-                .resource_mut::<CameraSettingsAuthority>()
-                .replace(1, &user)
-                .unwrap();
-            tick(&mut app, 1);
-            app.world_mut().run_system_cached(sample).unwrap();
-            let mut previous = Vec2::ZERO;
-            let mut current = Vec2::ZERO;
-            let mut from = Vec2::ZERO;
-            for (index, to) in [
-                Vec2::new(80.0, 240.0),
-                Vec2::new(-80.0, 480.0),
-                Vec2::new(0.0, 720.0),
-                Vec2::new(-80.0, 480.0),
-                Vec2::new(80.0, 240.0),
-                Vec2::ZERO,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                for frame in 1..=frames_per_tick {
-                    let look = from.lerp(to, frame as f32 / frames_per_tick as f32);
-                    app.world_mut()
-                        .resource_mut::<LocalViewPose>()
-                        .turn_look_rotation(
-                            Quat::from_euler(
-                                EulerRot::YXZ,
-                                -look.y.to_radians(),
-                                -look.x.to_radians(),
-                                0.0,
-                            ),
-                            -(to.y - from.y).to_radians() / frames_per_tick as f32,
-                        );
-                    if frame == frames_per_tick {
-                        tick(&mut app, index as u64 + 2);
-                        previous = current;
-                        current += (look - current) * 0.5;
-                    }
-                    let alpha = (frame % frames_per_tick) as f32 / frames_per_tick as f32;
-                    app.world_mut().resource_mut::<TestPhysics>().alpha = alpha;
-                    app.world_mut().run_system_cached(sample).unwrap();
-                    let motion = app.world().resource::<FirstPersonHandMotion>();
-                    let expected = (look - previous.lerp(current, alpha)) * 0.1;
-                    let expected = Mat4::from_rotation_x(expected.x.to_radians())
-                        * Mat4::from_rotation_y(expected.y.to_radians());
-                    let actual = Mat4::from_rotation_x(motion.sway_pitch_radians)
-                        * Mat4::from_rotation_y(motion.sway_yaw_radians);
-                    assert!(
-                        actual.abs_diff_eq(expected, 3e-6),
-                        "Java {java_mode}, frames per tick {frames_per_tick}, tick {index}, frame {frame}"
+fn java_hand_sway_retains_turn_direction_at_high_and_low_frame_rates() {
+    for frames_per_tick in [1, 3, 12] {
+        let mut app = camera_app();
+        let mut user = ui::UserSettings::default();
+        user.video.java_animations = true;
+        app.world_mut()
+            .resource_mut::<CameraSettingsAuthority>()
+            .replace(1, &user)
+            .unwrap();
+        tick(&mut app, 1);
+        app.world_mut().run_system_cached(sample).unwrap();
+        let mut previous = Vec2::ZERO;
+        let mut current = Vec2::ZERO;
+        let mut from = Vec2::ZERO;
+        for (index, to) in [
+            Vec2::new(80.0, 240.0),
+            Vec2::new(-80.0, 480.0),
+            Vec2::new(0.0, 720.0),
+            Vec2::new(-80.0, 480.0),
+            Vec2::new(80.0, 240.0),
+            Vec2::ZERO,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for frame in 1..=frames_per_tick {
+                let look = from.lerp(to, frame as f32 / frames_per_tick as f32);
+                app.world_mut()
+                    .resource_mut::<LocalViewPose>()
+                    .turn_look_rotation(
+                        Quat::from_euler(
+                            EulerRot::YXZ,
+                            -look.y.to_radians(),
+                            -look.x.to_radians(),
+                            0.0,
+                        ),
+                        -(to.y - from.y).to_radians() / frames_per_tick as f32,
                     );
+                if frame == frames_per_tick {
+                    tick(&mut app, index as u64 + 2);
+                    previous = current;
+                    current += (look - current) * 0.5;
                 }
-                from = to;
-            }
-        }
-    }
-}
-
-/// Returning from freelook adds only the physical return angle to settled hand sway.
-#[test]
-fn freelook_release_preserves_hand_sway_winding() {
-    for java_mode in [false, true] {
-        for (turn, return_angle) in [
-            (360.0_f32, 0.0_f32),
-            (-720.0, 0.0),
-            (405.0, -45.0),
-            (-405.0, 45.0),
-        ] {
-            let mut app = camera_app();
-            let mut user = ui::UserSettings::default();
-            user.video.java_animations = java_mode;
-            app.world_mut()
-                .resource_mut::<CameraSettingsAuthority>()
-                .replace(1, &user)
-                .unwrap();
-            let actor_yaw = 135.0_f32;
-            app.insert_resource(LocalViewPose::new(
-                Vec3::ZERO,
-                Quat::from_rotation_y(-actor_yaw.to_radians()),
-            ));
-            let actor_rotation = app.world().resource::<LocalViewPose>().rotation();
-            tick(&mut app, 1);
-            app.world_mut().run_system_cached(sample).unwrap();
-            {
-                let mut view = app.world_mut().resource_mut::<LocalViewPose>();
-                view.set_freelook(true);
-                view.turn_look_rotation(
-                    Quat::from_rotation_y(-(actor_yaw + turn).to_radians()),
-                    -turn.to_radians(),
-                );
-            }
-            for index in 2..=34 {
-                tick(&mut app, index);
-                app.world_mut().run_system_cached(sample).unwrap();
-            }
-            assert!(
-                app.world()
-                    .resource::<FirstPersonHandMotion>()
-                    .sway_yaw_radians
-                    .abs()
-                    < 2e-6
-            );
-            app.world_mut()
-                .resource_mut::<LocalViewPose>()
-                .set_freelook(false);
-            let view = *app.world().resource::<LocalViewPose>();
-            assert_eq!(view.rotation(), actor_rotation);
-            assert_eq!(view.camera_rotation(), actor_rotation);
-            for alpha in [0.0, 0.5, 1.0] {
+                let alpha = (frame % frames_per_tick) as f32 / frames_per_tick as f32;
                 app.world_mut().resource_mut::<TestPhysics>().alpha = alpha;
                 app.world_mut().run_system_cached(sample).unwrap();
-                let actual = app
-                    .world()
-                    .resource::<FirstPersonHandMotion>()
-                    .sway_yaw_radians;
-                let expected = (return_angle * 0.1).to_radians();
+                let motion = app.world().resource::<FirstPersonHandMotion>();
+                let expected = (look - previous.lerp(current, alpha)) * 0.1;
+                let expected = Mat4::from_rotation_x(expected.x.to_radians())
+                    * Mat4::from_rotation_y(expected.y.to_radians());
+                let actual = Mat4::from_rotation_x(motion.sway_pitch_radians)
+                    * Mat4::from_rotation_y(motion.sway_yaw_radians);
                 assert!(
-                    (actual - expected).abs() < 2e-6,
-                    "Java {java_mode}, turn {turn}, alpha {alpha}: {actual} != {expected}"
+                    actual.abs_diff_eq(expected, 3e-6),
+                    "frames per tick {frames_per_tick}, tick {index}, frame {frame}"
                 );
             }
-            {
-                let mut view = app.world_mut().resource_mut::<LocalViewPose>();
-                view.set_freelook(false);
-                view.turn_look_rotation(
-                    Quat::from_rotation_y(-(actor_yaw + 30.0).to_radians()),
-                    -30.0_f32.to_radians(),
-                );
-            }
+            from = to;
+        }
+    }
+}
+
+/// Returning from freelook adds only the physical return angle to Java's settled hand sway.
+#[test]
+fn freelook_release_preserves_java_hand_sway_winding() {
+    for (turn, return_angle) in [
+        (360.0_f32, 0.0_f32),
+        (-720.0, 0.0),
+        (405.0, -45.0),
+        (-405.0, 45.0),
+    ] {
+        let mut app = camera_app();
+        let mut user = ui::UserSettings::default();
+        user.video.java_animations = true;
+        app.world_mut()
+            .resource_mut::<CameraSettingsAuthority>()
+            .replace(1, &user)
+            .unwrap();
+        let actor_yaw = 135.0_f32;
+        app.insert_resource(LocalViewPose::new(
+            Vec3::ZERO,
+            Quat::from_rotation_y(-actor_yaw.to_radians()),
+        ));
+        let actor_rotation = app.world().resource::<LocalViewPose>().rotation();
+        tick(&mut app, 1);
+        app.world_mut().run_system_cached(sample).unwrap();
+        {
+            let mut view = app.world_mut().resource_mut::<LocalViewPose>();
+            view.set_freelook(true);
+            view.turn_look_rotation(
+                Quat::from_rotation_y(-(actor_yaw + turn).to_radians()),
+                -turn.to_radians(),
+            );
+        }
+        for index in 2..=34 {
+            tick(&mut app, index);
+            app.world_mut().run_system_cached(sample).unwrap();
+        }
+        assert!(
+            app.world()
+                .resource::<FirstPersonHandMotion>()
+                .sway_yaw_radians
+                .abs()
+                < 2e-6
+        );
+        app.world_mut()
+            .resource_mut::<LocalViewPose>()
+            .set_freelook(false);
+        let view = *app.world().resource::<LocalViewPose>();
+        assert_eq!(view.rotation(), actor_rotation);
+        assert_eq!(view.player_camera_rotation(), actor_rotation);
+        for alpha in [0.0, 0.5, 1.0] {
+            app.world_mut().resource_mut::<TestPhysics>().alpha = alpha;
             app.world_mut().run_system_cached(sample).unwrap();
             let actual = app
                 .world()
                 .resource::<FirstPersonHandMotion>()
                 .sway_yaw_radians;
-            assert!((actual - ((return_angle + 30.0) * 0.1).to_radians()).abs() < 2e-6);
+            let expected = (return_angle * 0.1).to_radians();
+            assert!(
+                (actual - expected).abs() < 2e-6,
+                "turn {turn}, alpha {alpha}: {actual} != {expected}"
+            );
         }
+        {
+            let mut view = app.world_mut().resource_mut::<LocalViewPose>();
+            view.set_freelook(false);
+            view.turn_look_rotation(
+                Quat::from_rotation_y(-(actor_yaw + 30.0).to_radians()),
+                -30.0_f32.to_radians(),
+            );
+        }
+        app.world_mut().run_system_cached(sample).unwrap();
+        let actual = app
+            .world()
+            .resource::<FirstPersonHandMotion>()
+            .sway_yaw_radians;
+        assert!((actual - ((return_angle + 30.0) * 0.1).to_radians()).abs() < 2e-6);
     }
 }

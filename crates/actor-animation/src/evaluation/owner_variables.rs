@@ -2,6 +2,12 @@
 use super::*;
 
 impl<'a> ActorAnimationVariables<'a> {
+    /// Changes the script component while retaining its actor clocks and query inputs.
+    pub(crate) fn with_variables(mut self, variables: &'a MolangVariables) -> Self {
+        self.variables = Some(variables);
+        self
+    }
+
     /// Selects the ordinary legacy attack path using the owner's retained posture and equipment.
     pub fn uses_legacy_swing(self, actor: &dyn AnimatedActor) -> bool {
         self.item_context.is_some_and(|context| {
@@ -12,6 +18,22 @@ impl<'a> ActorAnimationVariables<'a> {
             )
         })
     }
+
+    /// The attack profile the owner's last evaluated context used.
+    pub fn combat_visuals(self) -> render_api::CombatVisuals {
+        self.item_context
+            .map_or_else(Default::default, |context| context.combat_visuals)
+    }
+
+    /// The variables of a rig from `assets` that ran no script.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn of_catalog(assets: &'a RuntimeEntityAssets) -> Self {
+        Self {
+            assets: Some(assets),
+            ..Self::default()
+        }
+    }
+
     /// Borrows completed owner script values and retains its query clocks.
     pub(crate) fn new(
         assets: Option<&'a RuntimeEntityAssets>,

@@ -165,7 +165,7 @@ impl MockData {
             (Some(form), _) => {
                 let model = form.model();
                 context = json_ui::form_context(&model, &context);
-                let mut data = json_ui::form_data_source(&model);
+                let mut data = json_ui::form_data_source(&model, &context);
                 if let Some(id) = json_ui::form_factory_id(&model) {
                     data.set_factory_id(id);
                 }
@@ -316,14 +316,21 @@ impl MockElement {
             MockElement::Label { text } => CustomElement::Label { text },
             MockElement::Header { text } => CustomElement::Header { text },
             MockElement::Divider => CustomElement::Divider,
-            MockElement::Toggle { text, on } => CustomElement::Toggle { text, on, tooltip },
+            MockElement::Toggle { text, on } => CustomElement::Toggle {
+                text,
+                on,
+                tooltip,
+                enabled: true,
+            },
             MockElement::Slider { text, fraction } => CustomElement::Slider {
+                enabled: true,
                 text,
                 fraction,
                 timeout: 0.0,
                 tooltip,
             },
             MockElement::StepSlider { text, steps, index } => CustomElement::StepSlider {
+                enabled: true,
                 text,
                 steps,
                 index,
@@ -345,6 +352,7 @@ impl MockElement {
                 value,
                 placeholder,
             } => CustomElement::Input {
+                enabled: true,
                 text,
                 value,
                 placeholder,
@@ -389,9 +397,8 @@ impl MockHud {
             sidebar: self.sidebar.as_ref().map(|sidebar| Sidebar {
                 title: sidebar.title.clone(),
                 rows: sidebar.rows.clone(),
-                background_opacity: 0.3,
-                title_background_opacity: 0.4,
             }),
+            text_background_alpha: 0.5,
             boss_bars: self
                 .boss_bars
                 .iter()

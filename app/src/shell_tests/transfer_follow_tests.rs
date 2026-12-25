@@ -1,4 +1,4 @@
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::menu::test_support as menu_fixture;
 use client_shell::ui_resources::UiRuntimeResource;
@@ -12,14 +12,12 @@ use bevy::prelude::{App, Update};
 
 use client_ui::ui_runtime::UiRuntime;
 use {
-    crate::{
-        runtime::world::{ClientWorld, TransferNotice},
-        session::{SessionController, drive_session, follow_server_transfer},
-    },
+    crate::session::{SessionController, drive_session, follow_server_transfer},
     client_runtime::{
         blob_cache::ClientBlobCacheOwner, pack_admission::ResourcePackAdmissionState,
     },
     launcher::install_layout::{InstallEnvironment, InstallLayout, Platform},
+    session_world::{ClientWorld, TransferNotice},
 };
 use {
     client_shell::menu::MenuRuntime,
@@ -132,13 +130,13 @@ fn explicit_disconnect_discards_queued_terminal_events_and_closes_the_old_receiv
         .insert_resource(network)
         .insert_resource(ClientBlobCacheOwner::default())
         .insert_resource(ResourcePackAdmissionState::default())
-        .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
+        .insert_resource(crate::runtime::network::registry_test_support::collision_resource())
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
         .insert_resource(ClientWorld::default())
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(client_interaction::movement::MovementTicker::default())
         .insert_resource(client_interaction::movement::LocalPhysicsController::default())
         .insert_resource(client_presentation::local_player::LocalPlayerFrameCarrier::default())
@@ -159,6 +157,7 @@ fn explicit_disconnect_discards_queued_terminal_events_and_closes_the_old_receiv
     assert!(
         app.world()
             .resource::<ClientWorld>()
+            .connection
             .transfer_notice
             .is_none()
     );
@@ -188,13 +187,13 @@ fn app_with_core(root: &Path, script: &str) -> App {
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .insert_resource(ClientBlobCacheOwner::default())
         .insert_resource(ResourcePackAdmissionState::default())
-        .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
+        .insert_resource(crate::runtime::network::registry_test_support::collision_resource())
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
         .insert_resource(ClientWorld::default())
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(client_interaction::movement::MovementTicker::default())
         .insert_resource(client_interaction::movement::LocalPhysicsController::default())
         .insert_resource(client_presentation::local_player::LocalPlayerFrameCarrier::default())
@@ -322,6 +321,7 @@ fn a_core_that_exits_early_fails_the_join_promptly() {
     );
 }
 
+/// A failed replacement retires the old session and keeps retry and dismissal in the launcher.
 fn failed_automatic_replacement(
     player_runtime: &mut client_state::PlayerRuntime,
     from_settings: bool,
@@ -350,8 +350,8 @@ fn failed_automatic_replacement(
         menu.activate(MenuAction::PauseSettings);
     }
 
-    let client_world = ClientWorld {
-        stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+    let mut client_world =
+        ClientWorld::with_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
             local_player_unique_id: 1,
@@ -359,13 +359,11 @@ fn failed_automatic_replacement(
             world_spawn_position: [0, 64, 0],
             air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
             block_network_ids_are_hashes: false,
-        })),
-        transfer_notice: Some(TransferNotice {
-            host: "transfer.example.net".to_owned(),
-            port: 19132,
-        }),
-        ..ClientWorld::default()
-    };
+        }));
+    client_world.connection.transfer_notice = Some(TransferNotice {
+        host: "transfer.example.net".to_owned(),
+        port: 19132,
+    });
     let mut runtime = UiRuntime::new(old_generation);
     let _ = runtime.open_chat(player_runtime);
     runtime.insert_chat_text("old session draft").unwrap();
@@ -376,11 +374,11 @@ fn failed_automatic_replacement(
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .insert_resource(ClientBlobCacheOwner::default())
         .insert_resource(ResourcePackAdmissionState::default())
-        .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
+        .insert_resource(crate::runtime::network::registry_test_support::collision_resource())
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
         .insert_resource(client_world)
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(client_interaction::movement::MovementTicker::default())
         .insert_resource(client_interaction::movement::LocalPhysicsController::default())
         .insert_resource(client_presentation::local_player::LocalPlayerFrameCarrier::default())
@@ -388,7 +386,7 @@ fn failed_automatic_replacement(
         .add_systems(Update, follow_server_transfer);
     app.update();
 
-    assert!(app.world().resource::<ClientWorld>().stream.is_none());
+    assert!(app.world().resource::<ClientWorld>().session.is_none());
     let runtime = app.world().resource::<UiRuntimeResource>();
     assert_ne!(runtime.session_id(), old_generation);
     assert!(!runtime.chat_focused());
@@ -396,7 +394,7 @@ fn failed_automatic_replacement(
 
     let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
     assert!(menu.is_visible());
-    assert_eq!(menu.view().screen, MenuScreen::Home);
+    assert_eq!(menu.view().screen, MenuScreen::Play);
     assert!(
         menu.view()
             .disconnect_message
@@ -417,8 +415,9 @@ fn failed_automatic_replacement(
         menu.take_join_intent().unwrap().address,
         "transfer.example.net:19132"
     );
-    menu.show_home();
     menu.show_join_failure("Could not start transfer.example.net".into());
+    menu.activate(MenuAction::AddBack);
+    assert_eq!(menu.view().screen, MenuScreen::Play);
     menu.activate(MenuAction::AddBack);
     assert_eq!(menu.view().screen, MenuScreen::Home);
 }

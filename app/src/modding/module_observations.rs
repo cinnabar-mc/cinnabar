@@ -3,7 +3,8 @@ use super::gameplay::GameplayContext;
 use client_ui::ui_runtime::UiRuntime;
 use mod_host::{
     ActorObservation, ActorObservationBounds, CombatKind, CombatObservation, MotionObservation,
-    ObservedActor, VitalsObservation, WorldObservation, module_observations::ModuleObservations,
+    ObservedActor, VitalsObservation, WorldObservation,
+    module_observations::{ModuleObservations, RecordedCombatObservation},
 };
 use simulation_clock::identity::SessionGeneration;
 use std::{
@@ -20,8 +21,19 @@ pub(super) struct ModuleObserver {
     server_revision: u64,
     attack_revision: u64,
     sequence: u64,
-    history: VecDeque<CombatObservation>,
+    history: VecDeque<RecordedCombatObservation>,
     ping: PingPoll,
+    /// Every admitted actor's life, reused between frames once mods release it.
+    lives: std::sync::Arc<Vec<mod_host::module_observations::ActorLifeObservation>>,
+}
+
+/// Converts a HUD stat's retained counters back to attribute points, as mods read them.
+fn stat_points(stat: ui::BoundedStat) -> (f32, f32) {
+    let scale = f32::from(stat.scale());
+    (
+        f32::from(stat.current()) / scale,
+        f32::from(stat.maximum()) / scale,
+    )
 }
 
 /// Keeps observed identifiers bounded at a valid UTF-8 prefix.
@@ -46,12 +58,12 @@ pub(super) fn current_target(
     let origin = context.origin.as_deref()?;
     let ray = origin.outbound_ray()?;
     let world = context.world.as_deref()?;
-    let stream = world.stream.as_ref()?;
+    let stream = world.stream()?;
     let movement = context.movement.as_deref()?;
     let input = context.input.as_deref()?.snapshot()?;
     let player = context.player.as_deref()?;
     if !movement.accepts_block_interactions()
-        || !crate::interaction_authority::ray_is_current(
+        || !session_world::interaction_authority::ray_is_current(
             ray,
             SessionGeneration::new(ui.session_id()),
             stream,
@@ -74,8 +86,8 @@ pub(super) fn current_target(
         ),
         interaction,
     );
-    let selection = client_interaction::mining::hand_interaction_selection(player)?;
-    let observed = crate::interaction_authority::observe_block_ray(
+    let selection = gameplay::mining::hand_interaction_selection(player)?;
+    let observed = session_world::interaction_authority::observe_block_ray(
         origin,
         ui,
         world,
@@ -86,7 +98,7 @@ pub(super) fn current_target(
             mode,
             super::interaction::block_pick_reach(reach, actor_reach),
             (input.authority_generation, input.frame_sequence),
-            movement.interaction_authority_identity().1,
+            movement.position_authority_identity().1,
         ),
     )
     .ok()?;
@@ -96,7 +108,7 @@ pub(super) fn current_target(
     let authority = stream.authority();
     let hit = gameplay::melee::pick_actor_by(
         authority
-            .remote_actors()
+            .pick_candidates()
             .filter(|actor| match aim.target.map(|target| target.kind) {
                 Some(client_presentation::aim_assist::TargetKind::Actor(lifetime)) => {
                     actor.runtime_id == lifetime.runtime_id
@@ -105,13 +117,20 @@ pub(super) fn current_target(
                 None => true,
             }),
         |actor| authority.pick_hit_boxes(actor),
-        ui.gameplay_hud().mount_unique_id(),
         ray_origin,
         ray.direction().to_array(),
         actor_reach,
     );
     Some(
-        match gameplay::melee::classify(hit, block_distance, attack_reach) {
+        match gameplay::melee::classify(
+            hit,
+            block_distance,
+            gameplay::melee::TargetRange::new(
+                actor_reach,
+                attack_reach,
+                caps.is_some_and(|caps| caps.creative_reach),
+            ),
+        ) {
             gameplay::melee::Crosshair::Actor(hit) => Some(hit.runtime_id),
             _ => None,
         },
@@ -266,6 +285,15 @@ impl Ord for NearbyActor<'_> {
     }
 }
 
+/// Squared distance between an actor's latest position and the observation origin.
+fn squared_distance(position: [f32; 3], origin: [f32; 3]) -> f32 {
+    position
+        .iter()
+        .zip(origin)
+        .map(|(a, b)| (a - b).powi(2))
+        .sum()
+}
+
 /// Returns the nearest in-range actors in order, retaining only the observation limit.
 fn nearest_observed_actors<'a>(
     actors: impl Iterator<Item = &'a client_world::ActorSnapshot>,
@@ -273,13 +301,8 @@ fn nearest_observed_actors<'a>(
 ) -> impl ExactSizeIterator<Item = &'a client_world::ActorSnapshot> {
     let mut nearby = BinaryHeap::new();
     for actor in actors {
-        let distance = actor
-            .position
-            .iter()
-            .zip(origin)
-            .map(|(a, b)| (a - b).powi(2))
-            .sum::<f32>();
-        if !distance.is_finite() || distance > 128. * 128. {
+        let distance = squared_distance(actor.position, origin);
+        if !distance.is_finite() || distance > mod_api::OBSERVED_ACTOR_RANGE_BLOCKS.powi(2) {
             continue;
         }
         let candidate = NearbyActor { distance, actor };
@@ -298,9 +321,119 @@ fn nearest_observed_actors<'a>(
         .map(|candidate| candidate.actor)
 }
 
+/// The nearest `MAX_OBSERVED_ACTORS` players and the nearest `MAX_OBSERVED_ACTORS` other
+/// actors around the local feet, merged nearest first, so the prefix a mod's grants admit holds
+/// the nearest actors of its kinds. Positions are presented at the frame's actor `partial` tick.
+fn observed_actors(
+    authority: &client_world::WorldAuthority,
+    world: &WorldObservation,
+    partial: f32,
+    target: Option<Option<u64>>,
+) -> Vec<ObservedActor> {
+    let origin = [world.position.0, world.position.1, world.position.2];
+    let player = |actor: &&client_world::ActorSnapshot| {
+        matches!(actor.kind, protocol::ActorKind::Player { .. })
+    };
+    let mut nearest: Vec<_> =
+        nearest_observed_actors(authority.remote_actors().filter(player), origin)
+            .chain(nearest_observed_actors(
+                authority.remote_actors().filter(|actor| !player(actor)),
+                origin,
+            ))
+            .map(|actor| NearbyActor {
+                distance: squared_distance(actor.position, origin),
+                actor,
+            })
+            .collect();
+    nearest.sort_unstable();
+    nearest
+        .into_iter()
+        .map(|NearbyActor { actor, .. }| observed_actor(authority, world, actor, partial, target))
+        .collect()
+}
+
+/// One actor's row: identity, presented pose and boxes, targeting facts and replicated health.
+fn observed_actor(
+    authority: &client_world::WorldAuthority,
+    world: &WorldObservation,
+    actor: &client_world::ActorSnapshot,
+    partial: f32,
+    target: Option<Option<u64>>,
+) -> ObservedActor {
+    let presented = actor
+        .interpolated_position(partial)
+        .unwrap_or(client_world::Presented::new(actor.position));
+    let position = presented.into_inner();
+    let name = authority
+        .actor_name_tag(actor.unique_id)
+        .or_else(|| authority.actor_display_name(actor.unique_id));
+    let name = name.as_deref().unwrap_or("");
+    let mut end = name.len().min(mod_api::MAX_OBSERVED_ACTOR_NAME_BYTES);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    ObservedActor {
+        actor: ActorObservation {
+            session: world.session,
+            dimension: world.dimension,
+            identifier: match &actor.kind {
+                protocol::ActorKind::Player { .. } => {
+                    assets::facts::entity::NativeEntityClass::Player
+                        .identifier()
+                        .expect("pinned player identity")
+                        .into()
+                }
+                protocol::ActorKind::Entity { identifier } => bounded_text(identifier),
+            },
+            yaw: actor.yaw,
+            pitch: actor.pitch,
+            pickable: gameplay::melee::actor_is_pickable(actor),
+            hittable: target.map(|target| target == Some(actor.runtime_id)),
+            look_origin: look_origin(authority, actor, position)
+                .map(|point| (point[0], point[1], point[2])),
+            look_direction: {
+                let yaw = actor.head_yaw.to_radians();
+                let pitch = actor.pitch.to_radians();
+                Some((
+                    -yaw.sin() * pitch.cos(),
+                    -pitch.sin(),
+                    yaw.cos() * pitch.cos(),
+                ))
+            },
+            runtime_id: actor.runtime_id,
+            player: matches!(actor.kind, protocol::ActorKind::Player { .. }),
+            position: (position[0], position[1], position[2]),
+            boxes: actor
+                .hit_boxes_at(presented)
+                .into_inner()
+                .take(mod_api::MAX_OBSERVED_ACTOR_BOXES)
+                .map(|(min, max)| ActorObservationBounds {
+                    min: (min[0], min[1], min[2]),
+                    max: (max[0], max[1], max[2]),
+                })
+                .collect(),
+            name: name[..end]
+                .chars()
+                .filter(|character| !character.is_control())
+                .collect(),
+            invisible: actor.is_invisible(),
+            sneaking: actor.is_sneaking(),
+            hurt: actor.hurt_overlay_active(),
+            health: authority
+                .actor_health_by_unique(actor.unique_id)
+                .map(|(current, _)| current),
+        },
+        max_health: authority
+            .actor_health_by_unique(actor.unique_id)
+            .map(|(_, maximum)| maximum)
+            .filter(|maximum| maximum.is_finite() && *maximum > 0.),
+        unique_id: actor.unique_id,
+    }
+}
+
 impl ModuleObserver {
     /// Appends retained facts with a monotonic cursor, allowing independent incremental consumers.
-    fn push(&mut self, mut event: CombatObservation) {
+    fn push(&mut self, mut event: CombatObservation, life: Option<u64>) {
         let Some(sequence) = self.sequence.checked_add(1) else {
             return;
         };
@@ -309,9 +442,57 @@ impl ModuleObserver {
         if self.history.len() == mod_api::MAX_OBSERVED_COMBAT_EVENTS {
             self.history.pop_front();
         }
-        self.history.push_back(event);
+        self.history
+            .push_back(RecordedCombatObservation { event, life });
     }
-    /// Observes native owners without depending on gameplay input capture.
+    /// Copies the authority's recorded lives without reading the actor's later state.
+    fn collect_combat(
+        &mut self,
+        authority: &client_world::WorldAuthority,
+        world: &WorldObservation,
+    ) {
+        for event in authority
+            .combat_evidence()
+            .filter(|event| event.revision > self.server_revision)
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            self.server_revision = event.revision;
+            if event.dimension == world.dimension {
+                self.push(
+                    CombatObservation {
+                        sequence: 0,
+                        session: world.session,
+                        dimension: world.dimension,
+                        kind: match event.kind {
+                            client_world::ActorCombatKind::Hurt => CombatKind::Hurt,
+                            client_world::ActorCombatKind::Death => CombatKind::Death,
+                            client_world::ActorCombatKind::Totem => CombatKind::Totem,
+                        },
+                        player: event.player,
+                        local: event.runtime_id == authority.local_player_runtime_id(),
+                        runtime_id: event.runtime_id,
+                        distance: None,
+                        position: (event.position[0], event.position[1], event.position[2]),
+                    },
+                    Some(event.life),
+                );
+            }
+        }
+    }
+
+    /// Fences retained evidence to one session and dimension while keeping cursors unique.
+    fn bind_scope(&mut self, scope: (u64, i32), server_revision: u64, attack_revision: u64) {
+        if self.scope != Some(scope) {
+            self.scope = Some(scope);
+            self.history.clear();
+            self.server_revision = server_revision;
+            self.attack_revision = attack_revision;
+        }
+    }
+
+    /// Observes native owners without depending on gameplay input capture. Actor lives are
+    /// published only when a mod may read them.
     pub(super) fn capture(
         &mut self,
         gameplay: &GameplayContext<'_>,
@@ -319,6 +500,7 @@ impl ModuleObserver {
         world: Option<&WorldObservation>,
         player: &player_state::PlayerState,
         interaction: Option<&super::interaction::ModInteraction>,
+        actor_reads: bool,
     ) -> ModuleObservations {
         let Some(world) = world else {
             self.scope = None;
@@ -329,26 +511,24 @@ impl ModuleObserver {
         let Some(authority) = gameplay
             .world
             .as_ref()
-            .and_then(|world| world.stream.as_ref())
+            .and_then(|world| world.stream())
             .map(|stream| stream.authority())
         else {
             return ModuleObservations::default();
         };
         let scope = (world.session, world.dimension);
-        if self.scope != Some(scope) {
-            self.scope = Some(scope);
-            self.history.clear();
-            // Old dimension/session evidence must not replay into the newly opened scope.
-            self.server_revision = authority
+        self.bind_scope(
+            scope,
+            authority
                 .combat_evidence()
                 .last()
-                .map_or(0, |event| event.revision);
-            self.attack_revision = gameplay
+                .map_or(0, |event| event.revision),
+            gameplay
                 .melee
                 .as_ref()
                 .and_then(|melee| melee.admitted_attack())
-                .map_or(0, |attack| attack.sequence);
-        }
+                .map_or(0, |attack| attack.sequence),
+        );
         let motion = gameplay
             .physics
             .as_ref()
@@ -373,8 +553,8 @@ impl ModuleObserver {
         let vitals = Some(VitalsObservation {
             session: world.session,
             dimension: world.dimension,
-            hunger: hunger.map(|stat| stat.current() as f32),
-            max_hunger: hunger.map(|stat| stat.maximum() as f32),
+            hunger: hunger.map(|stat| stat_points(stat).0),
+            max_hunger: hunger.map(|stat| stat_points(stat).1),
             saturation: ui.gameplay_hud().saturation(),
             held_food: player
                 .selected_stack()
@@ -386,80 +566,9 @@ impl ModuleObserver {
                     saturation_modifier: food.saturation_modifier(),
                 }),
         });
-        let origin = [world.position.0, world.position.1, world.position.2];
         let target = current_target(gameplay, ui, interaction);
-        let actors = nearest_observed_actors(authority.remote_actors(), origin)
-            .map(|actor| {
-                let position = actor
-                    .interpolated_position(
-                        gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0),
-                    )
-                    .unwrap_or(actor.position);
-                let name = authority
-                    .actor_name_tag(actor.unique_id)
-                    .or_else(|| authority.actor_display_name(actor.unique_id));
-                let name = name.as_deref().unwrap_or("");
-                let mut end = name.len().min(mod_api::MAX_OBSERVED_ACTOR_NAME_BYTES);
-                while !name.is_char_boundary(end) {
-                    end -= 1;
-                }
-                ObservedActor {
-                    actor: ActorObservation {
-                        session: world.session,
-                        dimension: world.dimension,
-                        identifier: match &actor.kind {
-                            protocol::ActorKind::Player { .. } => {
-                                assets::facts::entity::NativeEntityClass::Player
-                                    .identifier()
-                                    .expect("pinned player identity")
-                                    .into()
-                            }
-                            protocol::ActorKind::Entity { identifier } => bounded_text(identifier),
-                        },
-                        yaw: actor.yaw,
-                        pitch: actor.pitch,
-                        pickable: gameplay::melee::actor_is_pickable(actor),
-                        hittable: target.map(|target| target == Some(actor.runtime_id)),
-                        look_origin: look_origin(authority, actor, position)
-                            .map(|point| (point[0], point[1], point[2])),
-                        look_direction: {
-                            let yaw = actor.head_yaw.to_radians();
-                            let pitch = actor.pitch.to_radians();
-                            Some((
-                                -yaw.sin() * pitch.cos(),
-                                -pitch.sin(),
-                                yaw.cos() * pitch.cos(),
-                            ))
-                        },
-                        runtime_id: actor.runtime_id,
-                        player: matches!(actor.kind, protocol::ActorKind::Player { .. }),
-                        position: (position[0], position[1], position[2]),
-                        boxes: actor
-                            .hit_boxes_at(position)
-                            .take(mod_api::MAX_OBSERVED_ACTOR_BOXES)
-                            .map(|(min, max)| ActorObservationBounds {
-                                min: (min[0], min[1], min[2]),
-                                max: (max[0], max[1], max[2]),
-                            })
-                            .collect(),
-                        name: name[..end]
-                            .chars()
-                            .filter(|character| !character.is_control())
-                            .collect(),
-                        invisible: actor.is_invisible(),
-                        sneaking: actor.is_sneaking(),
-                        hurt: actor.hurt_overlay_active(),
-                        health: authority
-                            .actor_health_by_unique(actor.unique_id)
-                            .map(|(current, _)| current),
-                    },
-                    max_health: authority
-                        .actor_health_by_unique(actor.unique_id)
-                        .map(|(_, maximum)| maximum)
-                        .filter(|maximum| maximum.is_finite() && *maximum > 0.),
-                }
-            })
-            .collect();
+        let partial = gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0);
+        let actors = observed_actors(authority, world, partial, target);
         if let Some(attack) = gameplay
             .melee
             .as_ref()
@@ -467,64 +576,45 @@ impl ModuleObserver {
             .filter(|attack| attack.sequence > self.attack_revision)
         {
             self.attack_revision = attack.sequence;
-            self.push(CombatObservation {
-                sequence: 0,
-                session: world.session,
-                dimension: world.dimension,
-                kind: CombatKind::AttackAdmitted,
-                local: false,
-                player: authority
-                    .actor(attack.hit.runtime_id)
-                    .is_some_and(|actor| matches!(actor.kind, protocol::ActorKind::Player { .. })),
-                runtime_id: attack.hit.runtime_id,
-                distance: Some(attack.hit.distance as f32),
-                position: (
-                    attack.hit.point[0],
-                    attack.hit.point[1],
-                    attack.hit.point[2],
-                ),
-            });
-        }
-        for event in authority
-            .combat_evidence()
-            .filter(|event| event.revision > self.server_revision)
-            .copied()
-            .collect::<Vec<_>>()
-        {
-            self.server_revision = event.revision;
-            if event.dimension == world.dimension {
-                self.push(CombatObservation {
+            self.push(
+                CombatObservation {
                     sequence: 0,
                     session: world.session,
                     dimension: world.dimension,
-                    kind: match event.kind {
-                        client_world::ActorCombatKind::Hurt => CombatKind::Hurt,
-                        client_world::ActorCombatKind::Death => CombatKind::Death,
-                    },
-                    player: event.player,
-                    local: event.runtime_id == authority.local_player_runtime_id(),
-                    runtime_id: event.runtime_id,
-                    distance: None,
-                    position: (event.position[0], event.position[1], event.position[2]),
-                });
-            }
+                    kind: CombatKind::AttackAdmitted,
+                    local: false,
+                    player: authority.actor(attack.hit.runtime_id).is_some_and(|actor| {
+                        matches!(actor.kind, protocol::ActorKind::Player { .. })
+                    }),
+                    runtime_id: attack.hit.runtime_id,
+                    distance: Some(attack.hit.distance as f32),
+                    position: (
+                        attack.hit.point[0],
+                        attack.hit.point[1],
+                        attack.hit.point[2],
+                    ),
+                },
+                attack.life,
+            );
         }
+        self.collect_combat(authority, world);
         let ping_ms = self.ping.sample(
             world.session,
             authority.local_player_runtime_id(),
-            gameplay
-                .session
-                .as_ref()
-                .and_then(|session| session.socket_directory())
-                .map(PathBuf::from),
+            gameplay.core_socket_directory().map(PathBuf::from),
         );
         ModuleObservations {
-            local_totem_uses: authority.totem_activations(authority.local_player_runtime_id()),
+            world_time: gameplay.world_time(world),
             motion,
             vitals,
             ping_ms,
             actors,
             combat: self.history.iter().cloned().collect(),
+            actor_lives: if actor_reads {
+                super::actor_lives::publish(&mut self.lives, Some(authority))
+            } else {
+                Default::default()
+            },
         }
     }
 }
@@ -572,6 +662,14 @@ mod tests {
         stream.authority().remote_actors().next().unwrap().clone()
     }
 
+    #[test]
+    fn hunger_reaches_mods_in_attribute_points() {
+        let stat = ui::BoundedStat::new_scaled(1_450, 2_000, 100).unwrap();
+        assert_eq!(stat_points(stat), (14.5, 20.));
+        let unscaled = ui::BoundedStat::new_scaled(700, 1_000, 1).unwrap();
+        assert_eq!(stat_points(unscaled), (700., 1_000.));
+    }
+
     /// Retains the full-sort selection as a behavior and allocation reference.
     fn full_sort_nearest<'a>(
         actors: impl Iterator<Item = &'a client_world::ActorSnapshot>,
@@ -585,7 +683,8 @@ mod tests {
                     .zip(origin)
                     .map(|(a, b)| (a - b).powi(2))
                     .sum::<f32>();
-                (distance.is_finite() && distance <= 128. * 128.).then_some((distance, actor))
+                (distance.is_finite() && distance <= mod_api::OBSERVED_ACTOR_RANGE_BLOCKS.powi(2))
+                    .then_some((distance, actor))
             })
             .collect();
         nearby.sort_by(|a, b| {
@@ -737,7 +836,7 @@ mod tests {
     fn nearest_observations_allocation_benchmark() {
         let template = actor_template();
         let mut bounded_bytes = None;
-        for count in [16, 100, 1000] {
+        for count in [mod_api::MAX_OBSERVED_ACTORS, 100, 1000] {
             let actors = crowd(&template, count);
             let (old, before) = test_alloc::measure(|| full_sort_nearest(actors.iter(), [0.; 3]));
             let (new, after) =
@@ -774,3 +873,10 @@ mod tests {
         assert_eq!(poll.sample(5, 7, None), None);
     }
 }
+
+#[cfg(test)]
+#[path = "module_observations/actor_tests.rs"]
+mod actor_tests;
+#[cfg(test)]
+#[path = "module_observations/combat_tests.rs"]
+mod combat_tests;

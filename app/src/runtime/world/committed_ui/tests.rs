@@ -5,7 +5,6 @@ use super::*;
 use crate::acceptance::AcceptanceRun;
 use crate::app::authority::configure_client_authority_systems;
 use crate::game_frame::configure_client_frame_schedule;
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use bevy::{
@@ -17,6 +16,7 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, bind_session_generation};
 use client_presentation::server_camera::ServerCameraInstructions;
 use client_runtime::network::NetworkHandle;
@@ -32,13 +32,9 @@ use render_scene::ChunkUploadBudget;
 use semantic_input::Action;
 use std::sync::Arc;
 use {
-    crate::{
-        runtime::movement_evidence::MovementEvidenceEmitter,
-        semantic_controls::{
-            PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
-        },
+    crate::semantic_controls::{
+        PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
     },
-    acceptance::model_witness::ModelWitnessFileSource,
     client_interaction::movement::{
         LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
         MovementTicker, PhysicsCollisionRegistries,
@@ -56,9 +52,13 @@ use {
 };
 
 mod boss_lifetime;
+mod command_block;
 mod credits_identity;
+mod item_use;
 mod npc_identity;
 mod player_authority;
+mod quiet_updates;
+mod respawn;
 
 #[derive(Clone, Copy, Debug)]
 enum InputCase {
@@ -85,10 +85,10 @@ pub(crate) fn fixture_app() -> (App, Entity) {
         air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
         block_network_ids_are_hashes: false,
     });
-    let breg = include_bytes!("../../../../../crates/assets/data/block-registry-v2193.bin");
-    let preg = include_bytes!("../../../../../crates/assets/data/block-physics-v2193.bin");
-    let records = assets::read_registry_for_protocol(breg, 2193).unwrap();
-    let collisions = PhysicsCollisionRegistries::from_assets(breg, &records, preg, 2193).unwrap();
+    let breg = include_bytes!("../../../../../crates/assets/data/block-registry-v2259.bin");
+    let preg = include_bytes!("../../../../../crates/assets/data/block-physics-v2259.bin");
+    let records = assets::read_registry_for_protocol(breg, 2259).unwrap();
+    let collisions = PhysicsCollisionRegistries::from_assets(breg, &records, preg, 2259).unwrap();
     let mut menu = MenuRuntime::new(false, 2, "Test".into());
     menu.set_visible(false);
     let mut app = App::new();
@@ -103,23 +103,19 @@ pub(crate) fn fixture_app() -> (App, Entity) {
     app.insert_non_send(command_receiver);
     app.add_message::<KeyboardInput>()
         .add_message::<AppExit>()
-        .insert_resource(ClientWorld {
-            stream: Some(stream),
-            ..ClientWorld::default()
-        })
+        .insert_resource(ClientWorld::with_stream(stream))
         .init_resource::<FatalError>()
         .insert_resource(clock)
         .insert_resource(weather)
         .insert_resource(collisions)
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime)
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(menu)
         .insert_resource(network)
-        .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
-        .insert_resource(ModelWitnessFileSource::new(None))
+        .insert_resource(AcceptanceRun::new(Some(900), None, false))
         .init_resource::<MovementTicker>()
         .init_resource::<LocalPhysicsController>()
         .init_resource::<LocalMovementEffectTimeline>()
@@ -131,7 +127,6 @@ pub(crate) fn fixture_app() -> (App, Entity) {
         .init_resource::<LocalViewPose>()
         .init_resource::<LocalPlayerFrameCarrier>()
         .init_resource::<InteractionOriginSnapshot>()
-        .init_resource::<MovementEvidenceEmitter>()
         .init_resource::<ServerCameraInstructions>()
         .init_resource::<crate::session::SessionController>()
         .init_resource::<ClientBlobCacheOwner>()
@@ -173,8 +168,7 @@ fn submit_form(app: &mut App, sequence: u64) {
 fn submit_form_id(app: &mut App, sequence: u64, form_id: u32) {
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             sequence,
@@ -198,8 +192,7 @@ fn submit_form_id(app: &mut App, sequence: u64, form_id: u32) {
 fn submit_transition(app: &mut App, sequence: u64, dimension: i32) {
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             sequence,
@@ -220,8 +213,7 @@ fn rapid_dimension_return_skips_old_form_but_preserves_new_form_and_non_form_ui(
     submit_transition(&mut app, 3, 0);
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             4,
@@ -552,8 +544,7 @@ fn committed_hunger_waits_for_fifo_and_rejected_updates_preserve_domain_facts() 
     };
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             2,
@@ -577,8 +568,7 @@ fn committed_hunger_waits_for_fifo_and_rejected_updates_preserve_domain_facts() 
     );
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .commit(1)
         .unwrap();
@@ -629,8 +619,7 @@ fn committed_block_cracks_reach_frame_authority_once_in_fifo_order() {
     };
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(2, WorldEvent::BlockCrack(event))
         .unwrap();
@@ -638,8 +627,7 @@ fn committed_block_cracks_reach_frame_authority_once_in_fifo_order() {
     assert!(
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .take_committed_ui()
             .is_empty()
@@ -647,8 +635,7 @@ fn committed_block_cracks_reach_frame_authority_once_in_fifo_order() {
 
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(1, WorldEvent::BlockCrack(event))
         .unwrap();
@@ -674,12 +661,5 @@ fn committed_block_cracks_reach_frame_authority_once_in_fifo_order() {
     app.update();
     assert!(app.world().resource::<FatalError>().0.is_none());
     let mut world = app.world_mut().resource_mut::<ClientWorld>();
-    assert!(
-        world
-            .stream
-            .as_mut()
-            .unwrap()
-            .take_committed_ui()
-            .is_empty()
-    );
+    assert!(world.stream_mut().unwrap().take_committed_ui().is_empty());
 }

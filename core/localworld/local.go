@@ -21,8 +21,7 @@ const (
 	GameModeCreative  = bridgecontract.GameModeCreative
 	GameModeAdventure = bridgecontract.GameModeAdventure
 
-	BackendBDS       = bridgecontract.BackendBds       // Bedrock Dedicated Server: vanilla worldgen and mobs
-	BackendDragonfly = bridgecontract.BackendDragonfly // built-in server
+	BackendBDS = bridgecontract.BackendBds // Bedrock Dedicated Server: vanilla worldgen and mobs
 )
 
 // State is the lifecycle of the launcher's open world.
@@ -38,10 +37,11 @@ const (
 
 // World identifies the open world to Xbox friends.
 type World struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	GameMode string `json:"game_mode"`
-	Backend  string `json:"backend"`
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	GameMode            string `json:"game_mode"`
+	Backend             string `json:"backend"`
+	MultiplayerDisabled bool   `json:"multiplayer_disabled,omitempty"`
 }
 
 // Status is the launcher's report of its open world; Error never carries paths.
@@ -63,7 +63,7 @@ func (s Status) Validate() error {
 			return fmt.Errorf("%w: a running world needs a target", ErrInvalid)
 		}
 		switch s.Target.Transport {
-		case TransportRakNet, TransportNetherNetHTTP, TransportNetherNetLAN:
+		case TransportNetherNetHTTP, TransportNetherNetLAN:
 		default:
 			return fmt.Errorf("%w: unknown transport %q", ErrInvalid, s.Target.Transport)
 		}

@@ -156,6 +156,71 @@ fn deep_leaves_are_opaque_with_unchanged_fancy_texture_and_keep_faces_against_no
     }
 }
 
+/// Shader-pack leaves stay cutout even when enclosed, with one two-sided quad per shared plane.
+#[test]
+fn cutout_leaves_keep_enclosed_leaves_cutout_without_duplicate_shared_planes() {
+    let assets = seasonal_leaf_fixture();
+    let origin = [8, 8, 8];
+    let mode = NetworkIdMode::Sequential;
+    let mut placements = vec![(origin, 1)];
+    placements.extend(Face::ALL.map(|face| (leaf_neighbour(origin, face), 1)));
+    let chunk = seasonal_leaf_chunk(mode, &placements);
+    let mesh = meshing::mesh_sub_chunk_in_neighbourhood_with_options(
+        &BlockClassifier::new(0),
+        &assets,
+        mode,
+        &MeshNeighbourhood::new(&chunk),
+        &meshing::lighting::FullBrightLightSampler,
+        meshing::MeshOptions {
+            cutout_leaves: true,
+            ..meshing::MeshOptions::default()
+        },
+    );
+    for cell in std::iter::once(origin).chain(Face::ALL.map(|face| leaf_neighbour(origin, face))) {
+        assert_leaf_layer(&mesh, &assets, cell, false);
+    }
+    for (face, opposite) in [
+        (Face::PositiveX, Face::NegativeX),
+        (Face::PositiveY, Face::NegativeY),
+        (Face::PositiveZ, Face::NegativeZ),
+    ] {
+        // Seven cubes have fourteen faces on each axis, with two shared planes.
+        let faces: u32 = mesh
+            .cube_quads()
+            .iter()
+            .filter(|quad| [face, opposite].contains(&quad.face()))
+            .map(|quad| u32::from(quad.width()) * u32::from(quad.height()))
+            .sum();
+        assert_eq!(faces, 12, "{face:?}");
+        for (cell, direction) in [(origin, face), (leaf_neighbour(origin, opposite), face)] {
+            let neighbour = leaf_neighbour(cell, direction);
+            let shared: u32 = mesh
+                .cube_quads()
+                .iter()
+                .filter(|quad| {
+                    (quad.face() == direction
+                        && leaf_span_covers_cell(
+                            quad.origin(),
+                            quad.face(),
+                            quad.width(),
+                            quad.height(),
+                            cell,
+                        ))
+                        || (quad.face() == opposite
+                            && leaf_span_covers_cell(
+                                quad.origin(),
+                                quad.face(),
+                                quad.width(),
+                                quad.height(),
+                                neighbour,
+                            ))
+                })
+                .count() as u32;
+            assert_eq!(shared, 1, "{cell:?} {direction:?}");
+        }
+    }
+}
+
 #[test]
 fn deep_leaves_above_exception_is_top_snow_only_and_primary_layer_only() {
     let assets = seasonal_leaf_fixture();
@@ -356,5 +421,77 @@ fn opaque_leaves_use_solid_materials_and_remove_both_shared_faces() {
             }),
             "{face:?} shared plane must disappear"
         );
+    }
+}
+
+/// Remeshing one section with reused scratch follows leaves that appear and disappear on either
+/// side of a border, including beside a section whose own palette holds no leaf.
+#[test]
+fn faces_beside_a_border_follow_leaves_as_either_section_changes() {
+    const LEAF: u32 = 1;
+    const STONE: u32 = 2;
+    const SNOW: u32 = 3;
+    let assets = seasonal_leaf_fixture();
+    let opaque_leaves = meshing::MeshOptions {
+        rendering: meshing::MeshRenderSettings {
+            transparent_leaves: false,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let single = |cell: [u8; 3], id: u32| {
+        let mut data = vec![9, 1, 0];
+        data.extend(packed_storage(1, &[0, id], &[(cell, 1)]));
+        SubChunk::decode(&data, &RawBlockIds { air: 0 })
+    };
+    let mut scratch = meshing::MeshScratch::default();
+    for face in Face::ALL {
+        let (axis, positive) = match face {
+            Face::NegativeX => (0, false),
+            Face::PositiveX => (0, true),
+            Face::NegativeY => (1, false),
+            Face::PositiveY => (1, true),
+            Face::NegativeZ => (2, false),
+            Face::PositiveZ => (2, true),
+        };
+        let mut origin = [8, 8, 8];
+        origin[axis] = if positive { 15 } else { 0 };
+        let mut adjacent = origin;
+        adjacent[axis] = 15 - origin[axis];
+        let mut offset = [0_i8; 3];
+        offset[axis] = if positive { 1 } else { -1 };
+        for (center, neighbour, options, drawn) in [
+            (STONE, None, opaque_leaves, true),
+            (STONE, Some(LEAF), opaque_leaves, false),
+            (STONE, Some(SNOW), opaque_leaves, true),
+            (STONE, Some(LEAF), meshing::MeshOptions::default(), true),
+            (LEAF, Some(LEAF), opaque_leaves, false),
+            (LEAF, Some(SNOW), opaque_leaves, true),
+            (LEAF, None, opaque_leaves, true),
+            (STONE, None, opaque_leaves, true),
+        ] {
+            let center_section = single(origin, center);
+            let neighbour_section = neighbour.map(|id| single(adjacent, id));
+            let mut neighbourhood = MeshNeighbourhood::new(&center_section);
+            if let Some(section) = &neighbour_section {
+                assert!(neighbourhood.insert(offset, section));
+            }
+            let mesh = meshing::mesh_sub_chunk_in_neighbourhood_with_scratch(
+                &BlockClassifier::new(0),
+                &assets,
+                NetworkIdMode::Sequential,
+                &neighbourhood,
+                &meshing::FullBrightLightSampler,
+                options,
+                &mut scratch,
+            );
+            for other in Face::ALL {
+                assert_eq!(
+                    mesh.cube_quads().iter().any(|quad| quad.face() == other),
+                    drawn || other != face,
+                    "{center} beside {neighbour:?} across {face:?}: {other:?}"
+                );
+            }
+        }
     }
 }

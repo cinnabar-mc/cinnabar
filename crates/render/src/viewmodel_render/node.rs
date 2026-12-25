@@ -8,16 +8,20 @@ type HandViewQuery = (
     &'static ViewTarget,
     &'static crate::scene_target::SceneTarget,
     &'static Msaa,
+    Option<&'static crate::render_scale::RenderScaleOutput>,
 );
 
 /// Draws the accepted hand frame and records coverage only after encoding its draw.
-pub(crate) fn hand_view(
+pub(crate) fn hand_view<const AFTER_PACK: bool>(
     world: &World,
     query: bevy::render::renderer::ViewQuery<HandViewQuery>,
     mut context: RenderContext,
 ) -> bevy::ecs::error::Result {
     let view_entity = query.entity();
-    let (owner, view, camera, target, scene_target, msaa) = query.into_inner();
+    if !crate::shaderpack::native_pass_enabled(world, view_entity, AFTER_PACK) {
+        return Ok(());
+    }
+    let (owner, view, camera, target, scene_target, msaa, scaled) = query.into_inner();
     let context = &mut context;
     let (Some(gpu), Some(gate), Some(drawn), Some(cache)) = (
         world.get_resource::<HandGpu>(),
@@ -25,29 +29,37 @@ pub(crate) fn hand_view(
         world.get_resource::<HandDrawn>(),
         world.get_resource::<PipelineCache>(),
     ) else {
-        ViewmodelCompletionGate::observe_stage(3, 1, None);
         return Ok(());
     };
     let Some(token) = gpu.token else {
-        ViewmodelCompletionGate::observe_stage(3, 2, None);
         return Ok(());
     };
     if owner.id() != token.owner {
-        ViewmodelCompletionGate::observe_stage(3, 3, Some(token));
         return Ok(());
     }
-    if camera.hdr != token.hdr
-        || msaa.samples() != token.samples
-        || view.viewport != UVec4::new(0, 0, token.viewport[0], token.viewport[1])
-    {
-        ViewmodelCompletionGate::observe_stage(3, 4, Some(token));
+    if camera.hdr != token.hdr || msaa.samples() != token.samples {
         gate.reject(token);
         return Ok(());
     }
     let color = &scene_target.texture;
     let extent = color.size();
-    if [extent.width, extent.height] != token.viewport || color.sample_count() != token.samples {
-        ViewmodelCompletionGate::observe_stage(3, 5, Some(token));
+    let main = target.main_texture().size();
+    let render_size = [extent.width, extent.height];
+    if hand_render_extent(
+        token,
+        view.viewport,
+        target
+            .out_texture()
+            .map(|output| crate::render_bounds::extent(output)),
+        scaled.map(|scaled| scaled.0.to_array()),
+        [main.width, main.height],
+    ) != Some(render_size)
+        || color.sample_count() != token.samples
+        || gpu
+            .depth
+            .as_ref()
+            .is_none_or(|depth| depth.size != render_size || depth.samples != token.samples)
+    {
         gate.reject(token);
         return Ok(());
     }
@@ -57,7 +69,6 @@ pub(crate) fn hand_view(
         &gpu.bind_group,
         gpu.pipeline.and_then(|id| cache.get_render_pipeline(id)),
     ) else {
-        ViewmodelCompletionGate::observe_stage(3, 6, Some(token));
         gate.reject(token);
         return Ok(());
     };
@@ -101,7 +112,6 @@ pub(crate) fn hand_view(
     }
     *drawn.0.lock().expect("hand drawn lock") = Some(token);
     drop(pass);
-    ViewmodelCompletionGate::observe_stage(3, 0, Some(token));
     Ok(())
 }
 

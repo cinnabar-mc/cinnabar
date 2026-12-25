@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use json_ui::{
-    CollectionItem, ControlLibrary, ControlRef, DataSource, EmptyLibrary, ResolvedControl, Scalar,
-    bind, scoped_key,
+    BindState, CollectionItem, ControlLibrary, ControlRef, DataSource, EmptyLibrary, FactoryItem,
+    ResolvedControl, Scalar, bind, bind_stateful, scoped_key,
 };
 use serde_json::{Value, json};
 
@@ -866,15 +866,104 @@ fn cyclic_factory_references_skip_only_the_recursive_creation() {
 fn review_templated_grid_creation_checks_the_node_budget() {
     let template = ctrl("cell", Some("panel"), json!({}));
     let library = StubLibrary(BTreeMap::from([("a.cell".to_owned(), template)]));
-    for dims in [json!([5000, 1]), json!([i64::MAX, 3])] {
+    // The full grid also keeps its template; the oversized one stops at the budget.
+    for (dims, children) in [(json!([4_200, 1]), 4_201), (json!([i64::MAX, 3]), 4_999)] {
         let grid = ctrl(
             "grid",
             Some("grid"),
             json!({"grid_dimensions":dims, "grid_item_template":"a.cell"}),
         );
-        let bound = bind(&grid, &DataSource::default(), &library);
-        assert!(bound.children.len() < 5000);
+        let mut state = BindState::new().with_node_limit(5_000);
+        let (bound, _) = bind_stateful(
+            &std::sync::Arc::new(grid),
+            &DataSource::default(),
+            &library,
+            &mut state,
+        );
+        assert_eq!(bound.children.len(), children);
     }
+}
+
+/// A list creating `count` instances of `template`.
+fn counted_factory(count: i32, template: &str) -> ResolvedControl {
+    let mut control = ctrl(
+        "list",
+        Some("stack_panel"),
+        json!({ "property_bag": { "#collection_length": count } }),
+    );
+    control.factory = Some(json_ui::Factory {
+        control_name: Some(ControlRef::parse(template, "a")),
+        ..Default::default()
+    });
+    control
+}
+
+// Every way of sizing a factory creates all its items, past the old 4,096 truncation.
+#[test]
+fn factories_create_every_item_past_4096() {
+    const ITEMS: usize = 4_200;
+    let row = ControlRef::parse("a.row", "a");
+    let library = StubLibrary([("a.row".to_owned(), ctrl("row", Some("panel"), json!({})))].into());
+    let collection = factory_panel("list", "items", &[("row", row.clone())]);
+    let mut listed = factory_panel("list", "unsupplied", &[("row", row.clone())]);
+    listed.properties.insert(
+        "property_bag".into(),
+        json!({ "#collection_length": vec!["row"; ITEMS] }),
+    );
+    let mut data = DataSource::default();
+    data.set_collection("items", vec![CollectionItem::new("row"); ITEMS]);
+    for list in [collection, listed, counted_factory(ITEMS as i32, "a.row")] {
+        let bound = bind(&list, &data, &library);
+        assert_eq!(bound.children.len(), ITEMS);
+        assert_eq!(
+            prop(&bound.children[ITEMS - 1], "collection_index"),
+            &json!(ITEMS - 1)
+        );
+    }
+
+    let mut feed = ctrl("feed", Some("panel"), json!({}));
+    feed.factory = Some(json_ui::Factory {
+        name: Some("feed".to_owned()),
+        control_ids: [("row".to_owned(), row)].into(),
+        ..Default::default()
+    });
+    data.set_factory("feed", vec![FactoryItem::new("row", 0.0); ITEMS]);
+    assert_eq!(bind(&feed, &data, &library).children.len(), ITEMS);
+}
+
+// A capped factory keeps the newest cursors of a count too large to materialize.
+#[test]
+fn a_capped_factory_keeps_the_newest_items_of_a_huge_count() {
+    let library = StubLibrary([("a.row".to_owned(), ctrl("row", Some("panel"), json!({})))].into());
+    let mut list = counted_factory(i32::MAX, "a.row");
+    list.factory.as_mut().unwrap().max_children_size = Some(2);
+    let bound = bind(&list, &DataSource::default(), &library);
+    let indices: Vec<_> = bound
+        .children
+        .iter()
+        .map(|child| prop(child, "collection_index").clone())
+        .collect();
+    assert_eq!(indices, [json!(i32::MAX - 2), json!(i32::MAX - 1)]);
+}
+
+// A huge count neither recurses, retries a failing control per item, nor passes the node budget.
+#[test]
+fn huge_counts_of_cyclic_or_missing_controls_stop() {
+    let root = std::sync::Arc::new(counted_factory(i32::MAX, "a.loop"));
+    let library = StubLibrary([("a.loop".to_owned(), (*root).clone())].into());
+    let mut state = BindState::new().with_node_limit(1_000);
+    let (bound, notes) = bind_stateful(&root, &DataSource::default(), &library, &mut state);
+    assert_eq!(bound.children.len(), 999);
+    assert!(bound.children.iter().all(|child| child.children.is_empty()));
+    for expected in ["factory expansion", "node limit"] {
+        assert!(
+            notes.iter().any(|note| note.contains(expected)),
+            "{notes:?}"
+        );
+    }
+
+    let missing = bind(&root, &DataSource::default(), &EmptyLibrary);
+    assert!(missing.children.is_empty());
 }
 
 // A rescaling grid whose item cap a view computes from another control's value
@@ -955,4 +1044,75 @@ fn grid_cap_from_a_view_on_another_control_creates_its_cells() {
             .count();
         assert_eq!(cells, 4, "revealed {revealed}");
     }
+}
+
+/// Selecting a radio overrides the state a global `#toggle_state` binding left on the toggle's
+/// native properties, so its look follows the selection.
+#[test]
+fn a_selected_radio_replaces_its_bound_toggle_state() {
+    let tab = |name: &str, index: u64, default_state: bool| {
+        ctrl(
+            name,
+            Some("toggle"),
+            json!({
+                "radio_toggle_group": true, "toggle_name": "navigation_tab",
+                "toggle_group_forced_index": index, "toggle_default_state": default_state,
+                "bindings": [ { "binding_type": "global", "binding_name": "#toggle_state",
+                    "binding_name_override": "#toggle_state" } ]
+            }),
+        )
+    };
+    let screen = ctrl_children(
+        "tabs",
+        Some("stack_panel"),
+        json!({}),
+        vec![tab("first", 0, true), tab("second", 1, false)],
+    );
+    let mut data = DataSource::new();
+    data.set_strict(true);
+    data.select_radio("navigation_tab", 1);
+    let bound = bind(&screen, &data, &EmptyLibrary);
+    assert_eq!(
+        prop(bound.child("first").unwrap(), "#toggle_state"),
+        &json!(false)
+    );
+    assert_eq!(
+        prop(bound.child("second").unwrap(), "#toggle_state"),
+        &json!(true)
+    );
+}
+
+/// A `view` binding writes after the toggle's other bindings, and the selection still wins.
+#[test]
+fn a_selected_radio_replaces_its_view_bound_toggle_state() {
+    let tab = |name: &str, index: u64, authored: bool| {
+        ctrl(
+            name,
+            Some("toggle"),
+            json!({
+                "radio_toggle_group": true, "toggle_name": "navigation_tab",
+                "toggle_group_forced_index": index,
+                "property_bag": { "#authored": authored },
+                "bindings": [ { "binding_type": "view", "source_property_name": "#authored",
+                    "target_property_name": "#toggle_state" } ]
+            }),
+        )
+    };
+    let screen = ctrl_children(
+        "tabs",
+        Some("stack_panel"),
+        json!({}),
+        vec![tab("first", 0, true), tab("second", 1, false)],
+    );
+    let mut data = DataSource::new();
+    data.select_radio("navigation_tab", 1);
+    let bound = bind(&screen, &data, &EmptyLibrary);
+    assert_eq!(
+        prop(bound.child("first").unwrap(), "#toggle_state"),
+        &json!(false)
+    );
+    assert_eq!(
+        prop(bound.child("second").unwrap(), "#toggle_state"),
+        &json!(true)
+    );
 }

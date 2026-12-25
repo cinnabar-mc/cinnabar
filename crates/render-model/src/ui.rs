@@ -1,6 +1,7 @@
 use std::{
     fmt,
     mem::size_of,
+    ops::Range,
     sync::{Arc, Mutex},
 };
 
@@ -11,7 +12,11 @@ pub const MAX_UI_INDICES: usize = 393_216;
 pub const MAX_UI_BATCHES: usize = 8_192;
 pub const MAX_UI_DRAW_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_UI_TEXTURE_SIDE: u32 = assets::texture::policy::MAX_TEXTURE_SIDE;
+/// Layers in one bucket's texture array; further pages of its extent start another bucket.
 pub const MAX_UI_TEXTURE_LAYERS: u32 = 256;
+/// Logical pages in one catalog. Server image slots are added to the count every other page
+/// shares, so reserving them never rejects a font or carrier.
+pub const MAX_UI_TEXTURE_PAGES: u32 = 256 + crate::ui_textures::UI_SERVER_IMAGE_PAGES as u32;
 /// Fixed artwork and blank native slots retain the ordinary UI budget.
 pub const MAX_UI_FIXED_TEXTURE_BYTES: usize = 128 * 1024 * 1024;
 /// Native slot growth has dedicated capacity without allocating unused reserves.
@@ -28,9 +33,9 @@ pub struct UiRenderVertex {
     pub uv: [f32; 2],
     pub color: [u8; 4],
     pub style_flags: u32,
-    /// Negative disables explicit model-material sampled alpha testing.
+    /// Negative disables model-material alpha testing.
     pub alpha_cutoff: f32,
-    /// Native linear lighting, or border area for coverage paint, without byte quantization.
+    /// Linear lighting or coverage border area, without quantization.
     pub model_light: f32,
     /// Entity overlay RGB and mix amount, coverage paint colors, or particle source bounds
     /// (x, y, width, height) in texture-page texels.
@@ -73,8 +78,6 @@ pub const UI_BLEND_FILTER: u32 = 3;
 pub const UI_STYLE_RADIAL_GRADIENT: u32 = 1;
 /// Animated item glint; the only vertex style that changes pixels without a new revision.
 pub const UI_STYLE_GLINT: u32 = 1 << 1;
-/// Reject sampled texture alpha below one half before multiplying vertex alpha.
-pub const UI_STYLE_ALPHA_TEST: u32 = 1 << 4;
 /// Texture alpha weights dye color; every surviving sampled texel is opaque.
 pub const UI_STYLE_COLOR_MASK: u32 = 1 << 7;
 /// Premultiplied RGB contributes light while preserving destination coverage.
@@ -101,7 +104,7 @@ mod style_tests {
     use super::*;
 
     #[test]
-    fn font_coverage_never_enables_opaque_model_color_masks() {
+    fn font_coverage_never_enables_model_or_compositing_styles() {
         for rendering in [
             assets::FontRendering::Coverage,
             assets::FontRendering::OutlineCoverage,
@@ -109,9 +112,20 @@ mod style_tests {
             assets::FontRendering::NativeSdf,
         ] {
             assert_eq!(
-                u32::from(rendering.style_flags()) & UI_STYLE_COLOR_MASK,
+                u32::from(rendering.style_flags())
+                    & (UI_STYLE_COLOR_MASK
+                        | render_api::UI_STYLE_RGB_COVERAGE
+                        | render_api::UI_STYLE_SPRITE_COLOR_MASK
+                        | UI_STYLE_ADDITIVE
+                        | UI_STYLE_PARTICLE
+                        | render_api::UI_STYLE_ALPHA_TEST
+                        | render_api::UI_STYLE_TERRAIN_MIPS
+                        | render_api::UI_STYLE_HALF_FLOAT_XY
+                        | render_api::UI_STYLE_UNORM16_UV
+                        | UI_STYLE_RADIAL_GRADIENT
+                        | UI_STYLE_GLINT),
                 0,
-                "text coverage must remain transparent outside glyphs"
+                "text coverage must retain ordinary alpha compositing"
             );
         }
     }
@@ -214,6 +228,8 @@ pub struct UiRenderInput {
     pub indices: Arc<[u32]>,
     pub batches: Arc<[UiRenderBatch]>,
     pub textures: Arc<UiRenderTextureArray>,
+    /// Poses change independently of retained model vertices, indices, materials and textures.
+    pub models: Arc<[crate::UiModelPose]>,
 }
 
 impl UiRenderInput {
@@ -236,23 +252,11 @@ impl UiRenderInput {
         {
             return Err(UiRenderRejectReason::InvalidSafeArea);
         }
-        if self.vertices.iter().any(|vertex| {
-            !vertex.position.iter().all(|value| value.is_finite())
-                || !vertex.clip_z.is_finite()
-                || !vertex.clip_w.is_finite()
-                || !vertex.uv.iter().all(|value| value.is_finite())
-                || !vertex.alpha_cutoff.is_finite()
-                || vertex.alpha_cutoff > 1.0
-                || !vertex.model_light.is_finite()
-                || vertex.model_light < 0.0
-                || !vertex.overlay_color.iter().all(|value| value.is_finite())
-        }) {
-            return Err(UiRenderRejectReason::NonFiniteVertex);
-        }
-        if self
-            .indices
-            .iter()
-            .any(|index| *index as usize >= self.vertices.len())
+        let model_vertices =
+            admit_vertices(&self.vertices).ok_or(UiRenderRejectReason::NonFiniteVertex)?;
+        if !self.indices.is_empty()
+            && self.indices.iter().fold(0, |max, &index| max.max(index)) as usize
+                >= self.vertices.len()
         {
             return Err(UiRenderRejectReason::VertexIndexOutOfBounds);
         }
@@ -260,6 +264,101 @@ impl UiRenderInput {
         // Texture catalogs have private fields and checked constructors; no
         // raster hashing or immutable byte traversal occurs during publication.
         validate_batches(self)?;
+        self.validate_palettes()?;
+        self.validate_bone_addresses(model_vertices)
+    }
+
+    /// [`Self::validate`] for an input following `previous`, which must have been admitted: what
+    /// both share was checked then, so only vertices and palettes that differ are checked again.
+    pub fn validate_update(&self, previous: &Self) -> Result<(), UiRenderRejectReason> {
+        let same_palettes = self.models.len() == previous.models.len()
+            && self
+                .models
+                .iter()
+                .zip(previous.models.iter())
+                .all(|(next, old)| next.scope == old.scope && next.bones.len() == old.bones.len());
+        if !same_palettes
+            || !self.shares_topology(previous)
+            || self.vertices.len() != previous.vertices.len()
+        {
+            return self.validate();
+        }
+        if !Arc::ptr_eq(&self.vertices, &previous.vertices) {
+            match admit_changed_vertices(&previous.vertices, &self.vertices) {
+                VertexUpdate::Admitted => {}
+                VertexUpdate::NonFinite => return Err(UiRenderRejectReason::NonFiniteVertex),
+                VertexUpdate::Readdressed => return self.validate(),
+            }
+        }
+        let finite = self
+            .models
+            .iter()
+            .zip(previous.models.iter())
+            .all(|(next, old)| {
+                Arc::ptr_eq(&next.bones, &old.bones) || next.bones.iter().all(|b| b.is_finite())
+            });
+        if finite {
+            Ok(())
+        } else {
+            Err(UiRenderRejectReason::InvalidModelPose)
+        }
+    }
+
+    /// Whether geometry, texture addresses and viewport share a previously admitted publication.
+    pub fn shares_draw_buffers(&self, previous: &Self) -> bool {
+        self.shares_topology(previous) && Arc::ptr_eq(&self.vertices, &previous.vertices)
+    }
+
+    /// Whether everything but vertices and palettes is shared with `previous`.
+    fn shares_topology(&self, previous: &Self) -> bool {
+        self.viewport_size == previous.viewport_size
+            && self.safe_area == previous.safe_area
+            && Arc::ptr_eq(&self.indices, &previous.indices)
+            && Arc::ptr_eq(&self.batches, &previous.batches)
+            && Arc::ptr_eq(&self.textures, &previous.textures)
+    }
+
+    /// Requires every drawn model vertex, all of which lie in `model_vertices`, to name a bone of
+    /// its batch's palette.
+    fn validate_bone_addresses(
+        &self,
+        model_vertices: Range<usize>,
+    ) -> Result<(), UiRenderRejectReason> {
+        if model_vertices.is_empty() {
+            return Ok(());
+        }
+        for batch in self.batches.iter() {
+            let bones = batch
+                .isolated_depth_scope
+                .and_then(|scope| self.models.iter().find(|model| model.scope == scope))
+                .map_or(0, |pose| pose.bones.len());
+            for &index in &self.indices
+                [batch.first_index as usize..(batch.first_index + batch.index_count) as usize]
+            {
+                if !model_vertices.contains(&(index as usize)) {
+                    continue;
+                }
+                let vertex = &self.vertices[index as usize];
+                if is_model_vertex(vertex) && !addresses_bone(vertex.clip_w, bones) {
+                    return Err(UiRenderRejectReason::InvalidModelPose);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks finite bone data without walking the immutable vertex stream again.
+    fn validate_palettes(&self) -> Result<(), UiRenderRejectReason> {
+        for (index, model) in self.models.iter().enumerate() {
+            if model.bones.is_empty()
+                || self.models[..index]
+                    .iter()
+                    .any(|earlier| earlier.scope == model.scope)
+                || model.bones.iter().any(|bone| !bone.is_finite())
+            {
+                return Err(UiRenderRejectReason::InvalidModelPose);
+            }
+        }
         Ok(())
     }
 
@@ -272,6 +371,7 @@ impl UiRenderInput {
             && Arc::ptr_eq(&self.indices, &other.indices)
             && Arc::ptr_eq(&self.batches, &other.batches)
             && Arc::ptr_eq(&self.textures, &other.textures)
+            && Arc::ptr_eq(&self.models, &other.models)
     }
 }
 
@@ -295,6 +395,7 @@ pub enum UiRenderRejectReason {
     UnsupportedDepthWrite { batch: usize },
     UnsupportedWorldProjection { batch: usize },
     InvalidIsolatedDepthScope { batch: usize },
+    InvalidModelPose,
     InvalidTextureExtent,
     TextureByteLengthInvalid { actual: usize, expected: usize },
     TextureByteLimitExceeded { actual: usize, limit: usize },
@@ -330,6 +431,7 @@ pub struct UiRenderScene {
     pub input: Option<Arc<UiRenderInput>>,
     rejected_since_publish: bool,
     admitted_static_identity: Option<[u8; 32]>,
+    publications: crate::ui_publication_pool::UiPublicationPool,
 }
 
 impl UiRenderScene {
@@ -348,32 +450,39 @@ impl UiRenderScene {
             return Ok(());
         }
         let revision = input.revision;
-        let result = input.validate().and_then(|()| {
-            if revision < self.revision
-                || (self.rejected_since_publish && revision == self.revision)
-            {
-                Err(UiRenderRejectReason::StaleRevision {
-                    current: self.revision,
-                    rejected: revision,
-                })
-            } else if revision == self.revision
-                && self
-                    .input
-                    .as_deref()
-                    .is_some_and(|current| current != &input)
-            {
-                Err(UiRenderRejectReason::RevisionConflict { revision })
-            } else if self
-                .admitted_static_identity
-                .is_some_and(|identity| identity != input.textures.static_identity())
-            {
-                Err(UiRenderRejectReason::TextureIdentityConflict {
-                    identity: input.textures.identity(),
-                })
-            } else {
-                Ok(())
-            }
-        });
+        let result = self
+            .input
+            .as_deref()
+            .map_or_else(
+                || input.validate(),
+                |previous| input.validate_update(previous),
+            )
+            .and_then(|()| {
+                if revision < self.revision
+                    || (self.rejected_since_publish && revision == self.revision)
+                {
+                    Err(UiRenderRejectReason::StaleRevision {
+                        current: self.revision,
+                        rejected: revision,
+                    })
+                } else if revision == self.revision
+                    && self
+                        .input
+                        .as_deref()
+                        .is_some_and(|current| current != &input)
+                {
+                    Err(UiRenderRejectReason::RevisionConflict { revision })
+                } else if self
+                    .admitted_static_identity
+                    .is_some_and(|identity| identity != input.textures.static_identity())
+                {
+                    Err(UiRenderRejectReason::TextureIdentityConflict {
+                        identity: input.textures.identity(),
+                    })
+                } else {
+                    Ok(())
+                }
+            });
         if let Err(reason) = result {
             self.input = None;
             self.rejected_since_publish = true;
@@ -395,7 +504,7 @@ impl UiRenderScene {
         self.revision = revision;
         self.admitted_static_identity = Some(input.textures.static_identity());
         self.rejected_since_publish = false;
-        self.input = Some(Arc::new(input));
+        self.input = Some(self.publications.publish(self.input.take(), input));
         stats.update(|snapshot| {
             snapshot.rejected_revision = None;
             snapshot.rejected_reason = None;
@@ -407,9 +516,13 @@ impl UiRenderScene {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct UiRenderStatsSnapshot {
     pub accepted_revision: Option<u64>,
+    /// Written by the latest publication; zero when it reuses resident geometry.
     pub uploaded_vertices: u32,
     pub uploaded_indices: u32,
     pub draw_calls: u32,
+    /// In the accepted frame behind `draw_calls`, uploaded or resident. Includes vertices left
+    /// unreferenced by fully clipped batches, which the frame drops.
+    pub drawn_vertices: u32,
     pub retained_gpu_bytes: u64,
     pub vertex_arena_capacity: u32,
     pub index_arena_capacity: u32,
@@ -442,6 +555,99 @@ impl UiRenderStats {
                 .unwrap_or_else(|poison| poison.into_inner()),
         );
     }
+}
+
+/// Vertices compared at a time when looking for changed ones.
+const COMPARED_VERTICES: usize = 64;
+
+/// What checking the vertices that differ from an admitted buffer found.
+enum VertexUpdate {
+    Admitted,
+    NonFinite,
+    /// A model vertex may name another bone, which only the batches can check.
+    Readdressed,
+}
+
+/// The span holding every model vertex, or none when a vertex is not drawable. Every vertex is
+/// visited without an early exit, so the common all-valid scan stays branch-free.
+fn admit_vertices(vertices: &[UiRenderVertex]) -> Option<Range<usize>> {
+    let mut valid = true;
+    let mut models = 0..0;
+    for (index, vertex) in vertices.iter().enumerate() {
+        valid &= is_drawable(vertex);
+        if is_model_vertex(vertex) {
+            if models.is_empty() {
+                models.start = index;
+            }
+            models.end = index + 1;
+        }
+    }
+    valid.then_some(models)
+}
+
+/// Checks the vertices of `next` that differ from `previous`, an admitted buffer as long.
+fn admit_changed_vertices(previous: &[UiRenderVertex], next: &[UiRenderVertex]) -> VertexUpdate {
+    let mut readdressed = false;
+    let chunks = previous
+        .chunks(COMPARED_VERTICES)
+        .zip(next.chunks(COMPARED_VERTICES));
+    for (old, new) in chunks {
+        if bytemuck::cast_slice::<_, u8>(old) == bytemuck::cast_slice::<_, u8>(new) {
+            continue;
+        }
+        for (old, new) in old.iter().zip(new) {
+            // An unchanged vertex passes again, so the chunk needs no finer comparison.
+            if !is_drawable(new) {
+                return VertexUpdate::NonFinite;
+            }
+            readdressed |=
+                is_model_vertex(new) && !(is_model_vertex(old) && old.clip_w == new.clip_w);
+        }
+    }
+    if readdressed {
+        VertexUpdate::Readdressed
+    } else {
+        VertexUpdate::Admitted
+    }
+}
+
+/// Whether every float is finite and the material values are in range, without branching.
+fn is_drawable(vertex: &UiRenderVertex) -> bool {
+    let [x, y] = vertex.position;
+    let [u, v] = vertex.uv;
+    let [r, g, b, a] = vertex.overlay_color;
+    let floats = [
+        x,
+        y,
+        vertex.clip_z,
+        vertex.clip_w,
+        u,
+        v,
+        vertex.alpha_cutoff,
+        vertex.model_light,
+        r,
+        g,
+        b,
+        a,
+    ];
+    all_finite(&floats) & (vertex.alpha_cutoff <= 1.0) & (vertex.model_light >= 0.0)
+}
+
+/// Whether every value is finite, folded so the compiler can check several at once.
+pub(crate) fn all_finite(values: &[f32]) -> bool {
+    values
+        .iter()
+        .fold(true, |finite, value| finite & value.is_finite())
+}
+
+fn is_model_vertex(vertex: &UiRenderVertex) -> bool {
+    vertex.style_flags & render_api::UI_STYLE_MODEL_VERTEX != 0
+}
+
+/// Whether `clip_w` is a whole one-based index into `bones` bones. The integer round trip avoids
+/// `fract`, a library call on x86-64 without SSE4.1.
+fn addresses_bone(clip_w: f32, bones: usize) -> bool {
+    clip_w >= 1.0 && clip_w <= bones as f32 && (clip_w as u32) as f32 == clip_w
 }
 
 fn validate_limit(

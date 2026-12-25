@@ -1,13 +1,10 @@
 //! The writable-book, written-book and lectern reading screens.
 
-use protocol::{BookEdit, MAX_BOOK_PAGE_BYTES, MAX_BOOK_PAGES, Packet};
+use protocol::{BookEdit, MAX_BOOK_PAGES, Packet};
 use semantic_input::KeyboardKey;
 
 use super::UiRuntime;
-
-/// Characters a writable page holds.
-const MAX_PAGE_CHARS: usize = 256;
-const MAX_TITLE_CHARS: usize = 16;
+use super::screen_state::{FieldKind, FieldLimit};
 /// Client packets held for the network flush; extras are dropped.
 pub(super) const MAX_QUEUED_CLIENT_PACKETS: usize = 32;
 
@@ -58,35 +55,43 @@ impl BookState {
         }
     }
 
-    /// Types into the current page, or the title while signing.
+    /// Appends typed text to the current page, or the title while signing, within its limits.
     pub fn type_text(&mut self, text: &str) {
         if !self.editable {
             return;
         }
-        let (field, limit, newlines) = if self.signing {
-            (&mut self.title, MAX_TITLE_CHARS, false)
+        let (field, limit, _) = self.focused_field_mut();
+        let admitted = limit.admit(field.chars().count(), field.len(), text);
+        field.push_str(&admitted);
+    }
+
+    /// The text typing reaches: the title while signing, else the current page.
+    pub(super) fn focused_field(&self) -> (&str, FieldLimit, FieldKind) {
+        if self.signing {
+            (&self.title, FieldLimit::BOOK_TITLE, FieldKind::BookTitle)
         } else {
-            (&mut self.pages[self.page], MAX_PAGE_CHARS, true)
-        };
-        for ch in text.chars() {
-            let allowed = !ch.is_control() || (newlines && ch == '\n');
-            if allowed
-                && field.chars().count() < limit
-                && field.len() + ch.len_utf8() <= MAX_BOOK_PAGE_BYTES
-            {
-                field.push(ch);
-            }
+            (
+                &self.pages[self.page],
+                FieldLimit::BOOK_PAGE,
+                FieldKind::BookPage(self.page),
+            )
         }
     }
 
-    pub fn backspace(&mut self) {
-        if !self.editable {
-            return;
-        }
+    /// [`Self::focused_field`], to edit.
+    pub(super) fn focused_field_mut(&mut self) -> (&mut String, FieldLimit, FieldKind) {
         if self.signing {
-            self.title.pop();
+            (
+                &mut self.title,
+                FieldLimit::BOOK_TITLE,
+                FieldKind::BookTitle,
+            )
         } else {
-            self.pages[self.page].pop();
+            (
+                &mut self.pages[self.page],
+                FieldLimit::BOOK_PAGE,
+                FieldKind::BookPage(self.page),
+            )
         }
     }
 
@@ -201,29 +206,41 @@ impl BookState {
 impl UiRuntime {
     /// Queues a client packet for the next flush; returns false when the queue is full.
     pub fn queue_client_packet(&mut self, packet: Packet) -> bool {
-        if self.client_packets.len() >= MAX_QUEUED_CLIENT_PACKETS {
+        if self.session.client_packets.len() >= MAX_QUEUED_CLIENT_PACKETS {
             return false;
         }
-        self.client_packets.push_back(packet);
+        self.session.client_packets.push_back(packet);
         true
     }
 
     pub fn take_client_packet(&mut self) -> Option<Packet> {
-        self.client_packets
+        self.session
+            .client_packets
             .pop_front()
-            .or_else(|| self.book_packets.pop_front())
+            .or_else(|| self.session.book_packets.pop_front())
+            .or_else(|| self.session.data_driven.take_packet())
+    }
+
+    /// Whether [`Self::take_client_packet`] would return a packet.
+    pub fn has_client_packet(&self) -> bool {
+        !self.session.client_packets.is_empty()
+            || !self.session.book_packets.is_empty()
+            || self.session.data_driven.has_packet()
     }
 
     pub fn requeue_client_packet(&mut self, packet: Packet) {
-        self.client_packets.push_front(packet);
+        self.session.client_packets.push_front(packet);
     }
 
     /// Shows a book screen over the world.
     pub fn open_book(&mut self, state: BookState) {
-        self.screen.container_close_armed = false;
-        self.screen.book = Some(state);
-        self.inventory_open = true;
-        self.chat_focused = false;
+        self.session.screen.container_close_armed = false;
+        self.session.screen.reset_field_keyboard();
+        // A new book never inherits the caret of the last one, even with identical text.
+        self.session.screen.release_field_editor();
+        self.session.screen.book = Some(state);
+        self.session.inventory_open = true;
+        self.session.chat_focused = false;
     }
 
     /// Opens the selected backing book after its item-use transaction is admitted.
@@ -320,18 +337,18 @@ impl UiRuntime {
 
     /// Retains a complete book commit before closing; false preserves the editor on refusal.
     pub fn commit_book(&mut self, sign: bool) -> bool {
-        let Some(book) = self.screen.book.as_ref() else {
+        let Some(book) = self.session.screen.book.as_ref() else {
             return true;
         };
         let BookSource::Held(slot) = book.source else {
-            self.screen.book = None;
+            self.session.screen.book = None;
             return true;
         };
         if !book.editable {
-            self.screen.book = None;
+            self.session.screen.book = None;
             return true;
         }
-        if !self.book_packets.is_empty()
+        if !self.session.book_packets.is_empty()
             || book.pages.len() > MAX_BOOK_PAGES
             || book.baseline.len() > MAX_BOOK_PAGES
         {
@@ -360,8 +377,8 @@ impl UiRuntime {
             };
             packets.push_back(packet);
         }
-        self.book_packets = packets;
-        self.screen.book = None;
+        self.session.book_packets = packets;
+        self.session.screen.book = None;
         true
     }
 
@@ -379,7 +396,7 @@ impl UiRuntime {
         player_runtime: &mut player_state::PlayerState,
         key: KeyboardKey,
     ) -> bool {
-        let Some(book) = self.screen.book.as_mut() else {
+        let Some(book) = self.session.screen.book.as_mut() else {
             return false;
         };
         match key {
@@ -387,7 +404,7 @@ impl UiRuntime {
                 if book.signing {
                     self.finish_book(player_runtime, true);
                 } else {
-                    book.type_text("\n");
+                    self.session.screen.type_text("\n");
                 }
                 true
             }
@@ -407,7 +424,7 @@ impl UiRuntime {
 
     /// Reports a lectern page turn to the server.
     pub fn report_lectern_page(&mut self) {
-        let Some(book) = self.screen.book.as_ref() else {
+        let Some(book) = self.session.screen.book.as_ref() else {
             return;
         };
         let BookSource::Lectern(position) = book.source else {
@@ -499,24 +516,26 @@ mod tests {
     fn page_text_is_bounded() {
         let mut state = book(true);
         state.type_text(&"a".repeat(400));
-        assert_eq!(state.pages[0].chars().count(), MAX_PAGE_CHARS);
+        assert_eq!(state.pages[0].chars().count(), FieldLimit::BOOK_PAGE.chars);
         state.signing = true;
         state.type_text(&"t".repeat(40));
-        assert_eq!(state.title.chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(state.title.chars().count(), FieldLimit::BOOK_TITLE.chars);
     }
 
     #[test]
     fn unicode_page_typing_obeys_both_character_and_wire_byte_limits() {
+        use protocol::MAX_BOOK_PAGE_BYTES;
+        let max_page_chars = FieldLimit::BOOK_PAGE.chars;
         for character in ['a', 'é', '€', '🦀'] {
             let mut state = book(true);
             state.pages[0].clear();
-            state.type_text(&character.to_string().repeat(MAX_PAGE_CHARS + 1));
+            state.type_text(&character.to_string().repeat(max_page_chars + 1));
             assert_eq!(
                 state.pages[0].chars().count(),
-                MAX_PAGE_CHARS.min(MAX_BOOK_PAGE_BYTES / character.len_utf8())
+                max_page_chars.min(MAX_BOOK_PAGE_BYTES / character.len_utf8())
             );
             assert!(protocol::book_edit_packet(0, &state.edits()[0]).is_some());
-            state.backspace();
+            state.pages[0].pop();
             state.type_text("a");
             assert!(state.pages[0].len() <= MAX_BOOK_PAGE_BYTES);
         }

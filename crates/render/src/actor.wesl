@@ -1,7 +1,7 @@
 import bevy_render::view::View;
 import render::actor_rig::{BoneMatrix, transform_point, posed_point, posed_normal, placed_point, placed_normal};
 import render::glint::glint_layer_uvs;
-import render::lighting::{actor_lighting, actor_distance_fog, actor_light_colour, tint_to_gamma, tint_to_linear};
+import render::lighting::{actor_lighting, actor_distance_fog, actor_light_colour, point_lit_actor_light_colour, tint_to_gamma, tint_to_linear};
 @if(ALPHA_TO_COVERAGE)
 import render::lighting::{CutoutSample, cutout_alpha_array_region};
 
@@ -10,24 +10,38 @@ struct GeometrySpan {
     vertex_count: u32,
 }
 
+// What every draw of one bound page shares. Player layers drawn with the first-person hand are
+// posed in the camera's space: `w` projects them from there with the hand's field of view and
+// places them in the world for lighting and fog only.
+struct ActorMaterialClass {
+    x: u32,
+    y: u32,
+    z: u32,
+    w: u32,
+    world_from_hand: array<vec4<f32>, 3>,
+    clip_scale: vec4<f32>,
+}
+
 // ActorGpuInstance is read as packed words; the loader substitutes its Rust layout stride.
 // A WGSL struct containing vec4 rows would pad the array differently.
+// Group 0 holds the frame's buffers, 1 lighting, 2 the drawn page's artwork and 3 the pass's own.
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> instance_words: array<u32>;
 @group(0) @binding(2) var<storage, read> vertex_words: array<u32>;
 @group(0) @binding(3) var<storage, read> geometry_spans: array<GeometrySpan>;
 @group(0) @binding(4) var<storage, read> previous_bones: array<BoneMatrix>;
+@if(!COMPACT_BONES)
 @group(0) @binding(5) var<storage, read> current_bones: array<BoneMatrix>;
-@group(0) @binding(6) var skins: texture_2d_array<f32>;
-@group(0) @binding(7) var skin_sampler: sampler;
-@group(0) @binding(8) var<uniform> material_class: vec4<u32>;
-@group(0) @binding(9) var skins_64: texture_2d_array<f32>;
-@group(0) @binding(10) var skins_128: texture_2d_array<f32>;
-@group(0) @binding(11) var skins_256: texture_2d_array<f32>;
+@group(2) @binding(6) var skins: texture_2d_array<f32>;
+@group(2) @binding(7) var skin_sampler: sampler;
+@group(2) @binding(8) var<uniform> material_class: ActorMaterialClass;
+@group(2) @binding(9) var skins_64: texture_2d_array<f32>;
+@group(2) @binding(10) var skins_128: texture_2d_array<f32>;
+@group(2) @binding(11) var skins_256: texture_2d_array<f32>;
 
-@group(0) @binding(12) var actor_glint: texture_2d<f32>;
-@group(0) @binding(13) var glint_sampler: sampler;
-@group(0) @binding(14) var item_glint: texture_2d<f32>;
+@group(2) @binding(12) var actor_glint: texture_2d<f32>;
+@group(2) @binding(13) var glint_sampler: sampler;
+@group(2) @binding(14) var item_glint: texture_2d<f32>;
 
 @if(ACTOR_MOTION)
 struct MotionInstance {
@@ -36,9 +50,9 @@ struct MotionInstance {
     pose: vec4<u32>,
 }
 @if(ACTOR_MOTION)
-@group(2) @binding(0) var<storage, read> actor_motion: array<MotionInstance>;
+@group(3) @binding(0) var<storage, read> actor_motion: array<MotionInstance>;
 @if(ACTOR_MOTION)
-@group(2) @binding(1) var<storage, read> rendered_previous_bones: array<BoneMatrix>;
+@group(3) @binding(1) var<storage, read> rendered_previous_bones: array<BoneMatrix>;
 
 struct VertexOutput {
     @builtin(position) @invariant position: vec4<f32>,
@@ -57,10 +71,10 @@ struct VertexOutput {
     @location(8) world_position: vec3<f32>,
     @location(9) @interpolate(flat) multitexture_layers: vec2<u32>,
     @location(10) native_lighting: vec3<f32>,
-    @location(11) @interpolate(flat) material: u32,
-    // Stored float bits and surface kind share a slot within default motion interface limits.
-    @location(12) @interpolate(flat) material_parameters: vec2<u32>,
-    @location(14) back_native_lighting: vec3<f32>,
+    // Dissolve float bits, surface kind and material word share one flat varying, keeping
+    // the interface within fifteen slots including front-facing.
+    @location(12) @interpolate(flat) material_parameters: vec3<u32>,
+    @location(11) back_native_lighting: vec3<f32>,
     @if(ALPHA_TO_COVERAGE)
     @location(13) @interpolate(flat) chart_bounds: vec4<u32>,
     @if(ACTOR_MOTION)
@@ -145,6 +159,9 @@ fn instance_row(base: u32, row: u32) -> vec4<f32> {
     );
 }
 
+@if(ACTOR_MASK)
+@group(3) @binding(0) var<uniform> mask_displacement: vec4<f32>;
+
 @vertex
 fn actor_vertex(
     @builtin(vertex_index) vertex_index: u32,
@@ -168,10 +185,12 @@ fn actor_vertex(
     out.back_native_lighting = vec3(1.0);
     out.material_parameters.y = 0u;
     out.multitexture_layers = vec2(instance_words[instance_base + 25u], instance_words[instance_base + 26u]);
-    out.material = instance_words[instance_base + 27u];
-    if ((out.material & ACTOR_MATERIAL_DISABLE_OVERLAY_FLAG) != 0u) { out.overlay = vec4(0.0); }
-    let has_glint = (out.material & ACTOR_MATERIAL_KIND_MASK) == ACTOR_MATERIAL_GLINT || word_f32(instance_base + 35u) != 0.0;
-    out.skin_info.z = select(0xffffffffu, instance_index, has_glint);
+    out.material_parameters.z = instance_words[instance_base + 27u];
+    if ((out.material_parameters.z & ACTOR_MATERIAL_DISABLE_OVERLAY_FLAG) != 0u) { out.overlay = vec4(0.0); }
+    let has_glint = (out.material_parameters.z & ACTOR_MATERIAL_KIND_MASK) == ACTOR_MATERIAL_GLINT || (out.material_parameters.z & ACTOR_GLINT_DEFINE_FLAG) != 0u || word_f32(instance_base + 35u) != 0.0;
+    // Cinnabar material masks name layers of the draw's page; MAX names none.
+    let has_masks = instance_words[instance_base + 37u] != 0xffffffffu || instance_words[instance_base + 38u] != 0xffffffffu;
+    out.skin_info.z = select(0xffffffffu, instance_index, has_glint || has_masks);
     out.material_parameters.x = instance_words[instance_base + 28u];
     let light_color_multiplier = word_f32(instance_base + 29u);
     // Render-controller uv_anim, applied as vanilla's entity shader does: offset + uv * scale.
@@ -225,7 +244,10 @@ fn actor_vertex(
     let bone_index = vertex_words[vertex_base + 10u];
     out.material_parameters.y = vertex_words[vertex_base + 11u];
     let previous_bone = previous_bones[previous_bone_base + bone_index];
+    @if(!COMPACT_BONES)
     let current_bone = current_bones[current_bone_base + bone_index];
+    @if(COMPACT_BONES)
+    let current_bone = previous_bones[ACTOR_COMPACT_CURRENT_BONE_BASE + current_bone_base + bone_index];
     let posed = posed_point(previous_bone, current_bone, local, partial_tick);
     let bone_normal = posed_normal(previous_bone, current_bone, local_normal, partial_tick);
     let placement = BoneMatrix(
@@ -233,8 +255,21 @@ fn actor_vertex(
         instance_row(instance_base, 1u),
         instance_row(instance_base, 2u),
     );
-    let world = vec4(placed_point(placement, posed), 1.0);
+    let placed = vec4(placed_point(placement, posed), 1.0);
+    var world = placed;
+    var world_normal = placed_normal(placement, bone_normal);
+    if (material_class.w != 0u) {
+        let world_from_hand = BoneMatrix(material_class.world_from_hand[0], material_class.world_from_hand[1], material_class.world_from_hand[2]);
+        world = vec4(placed_point(world_from_hand, placed.xyz), 1.0);
+        world_normal = placed_normal(world_from_hand, world_normal);
+    }
+    @if(ACTOR_MASK)
+    { world = vec4(world.xyz + mask_displacement.xyz, 1.0); }
     out.position = view.clip_from_world * world;
+    if (material_class.w != 0u) {
+        // World coordinates far from spawn are too coarse to hold a hand's detail.
+        out.position = view.clip_from_view * placed * material_class.clip_scale;
+    }
     @if(ACTOR_MOTION)
     {
         let motion = actor_motion[instance_index];
@@ -246,7 +281,6 @@ fn actor_vertex(
         }
     }
     out.world_position = world.xyz;
-    let world_normal = placed_normal(placement, bone_normal);
     @if(!ACTOR_MOTION)
     out.world_normal = world_normal;
     out.native_lighting = actor_lighting(out.light, world_normal, out.overlay.a) * light_color_multiplier;
@@ -294,19 +328,21 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     // Gradients precede per-pixel rejection and remain valid inside material branches.
     let uv_dx = dpdx(uv);
     let uv_dy = dpdy(uv);
-    let material = input.material & ACTOR_MATERIAL_KIND_MASK;
-    let legacy = (input.material & ACTOR_MATERIAL_LEGACY112_FLAG) != 0u;
-    let color_mask_material = material_class.y != 0u || (input.material & ACTOR_COLOR_MASK_MATERIAL_FLAG) != 0u;
-    let legacy_mask = legacy && (input.material & ACTOR_COLOR_MASK_MATERIAL_FLAG) != 0u;
-    let authored = (input.material & ACTOR_MATERIAL_AUTHORED_FLAG) != 0u;
-    let emissive = material == ACTOR_MATERIAL_DRAGON || (input.material & ACTOR_MATERIAL_EMISSIVE_FLAG) != 0u;
+    let material = input.material_parameters.z & ACTOR_MATERIAL_KIND_MASK;
+    let legacy = (input.material_parameters.z & ACTOR_MATERIAL_LEGACY112_FLAG) != 0u;
+    let color_mask_material = (input.material_parameters.z & (ACTOR_MATERIAL_COLOR_MASK_FLAG | ACTOR_COLOR_MASK_MATERIAL_FLAG)) != 0u;
+    // Worn leather: texture alpha weights the dye in every profile, so only zero is a hole.
+    let dye_mask = (input.material_parameters.z & ACTOR_COLOR_MASK_MATERIAL_FLAG) != 0u;
+    let authored = (input.material_parameters.z & ACTOR_MATERIAL_AUTHORED_FLAG) != 0u;
+    let authored_mask = authored && (input.material_parameters.z & ACTOR_MATERIAL_COLOR_MASK_FLAG) != 0u;
+    let emissive = material == ACTOR_MATERIAL_DRAGON || (input.material_parameters.z & ACTOR_MATERIAL_EMISSIVE_FLAG) != 0u;
     if (input.skin_info.y == 0u) {
         discard;
     }
     if (!front && input.back_uv.x < -1.0e8) {
         discard;
     }
-    if (!front && authored && (input.material & ACTOR_MATERIAL_CULL_FLAG) != 0u) { discard; }
+    if (!front && authored && (input.material_parameters.z & ACTOR_MATERIAL_CULL_FLAG) != 0u) { discard; }
     let one_sided_material = material == ACTOR_MATERIAL_DRAGON || material == ACTOR_MATERIAL_DISSOLVE_DEPTH || material == ACTOR_MATERIAL_DISSOLVE_COLOR;
     if (!front && one_sided_material && input.material_parameters.y == 0u) {
         discard;
@@ -319,6 +355,15 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     // decode before dye/overlay products, then transfer once at the output.
     let texel = sample_actor_texture(uv, input.skin_info.x);
     var color = tint_to_gamma(texel);
+    let masked_multitexture = (input.material_parameters.z & ACTOR_TEXTURE_MASK_FLAG) != 0u
+        && input.multitexture_layers.x != 0xffffffffu;
+    if (masked_multitexture) {
+        let clothes = tint_to_gamma(textureSampleGrad(skins, skin_sampler, uv, i32(input.multitexture_layers.x), uv_dx, uv_dy));
+        // Colored transparent texels keep the underlying clothes; black transparent
+        // texels cut them away. Other texels replace both RGB and coverage.
+        let keep_base = (clothes.r + clothes.g + clothes.b) * (1.0 - clothes.a) > 0.0;
+        color = select(clothes, color, keep_base);
+    }
     @if(ALPHA_TO_COVERAGE)
     let cutout = actor_alpha_footprint(uv, input.skin_info.x, uv_dx, uv_dy, texel, input.skin_info.w != 0u, actor_fragment_chart_bounds(input.chart_bounds, front));
     @if(ALPHA_TO_COVERAGE)
@@ -332,17 +377,23 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     if (material == ACTOR_MATERIAL_DISSOLVE_COLOR && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
     if (material == ACTOR_MATERIAL_DRAGON && all(color == vec4(0.0))) { discard; }
     @if(!ALPHA_TO_COVERAGE)
-    if (material == ACTOR_MATERIAL_GLINT && !legacy_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
-    if (legacy_mask && color.a == 0.0) { discard; }
-    let multitexture_material = material_class.z != 0u && all(input.multitexture_layers != vec2(0xffffffffu));
-    if (authored && (input.material & ACTOR_MATERIAL_ALPHA_TEST_FLAG) != 0u) {
+    if (material == ACTOR_MATERIAL_GLINT && !dye_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
+    if (dye_mask && color.a == 0.0) { discard; }
+    let multitexture_material = material_class.z != 0u && all(input.multitexture_layers != vec2(0xffffffffu)) && !masked_multitexture;
+    if (authored && (input.material_parameters.z & ACTOR_MATERIAL_ALPHA_TEST_FLAG) != 0u) {
+        if (emissive && (input.material_parameters.z & ACTOR_MATERIAL_ONLY_EMISSIVE_FLAG) != 0u && (color.a == 0.0 || color.a == 1.0)) { discard; }
         if (emissive && all(color == vec4(0.0))) { discard; }
+        // Under USE_COLOR_MASK texture alpha weights the dye, so the alpha test rejects only zero.
+        if (!emissive && authored_mask && color.a == 0.0) { discard; }
         @if(!ALPHA_TO_COVERAGE)
-        if (!emissive && !legacy_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
+        if (!emissive && !dye_mask && !authored_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
     }
     if (!authored && !color_mask_material && !multitexture_material && material == ACTOR_MATERIAL_DEFAULT && ((material_class.x == 0u && color.a < 0.1) || (material_class.x == 1u && color.a == 0.0))) {
         discard;
     }
+    // Materials that compose a second texture never dye the base; MASKED_MULTITEXTURE has
+    // already composed its clothes over it above.
+    let second_texture_material = multitexture_material || masked_multitexture;
     if (input.tint != 0u) {
         let change_color = unpack4x8unorm(input.tint);
         let dye = change_color.rgb;
@@ -350,28 +401,67 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
             // Native entity_change_color: alpha weights dye, never coverage/opacity. The
             // material has no alpha test and the pipeline has no blending, with depth writes.
             color = vec4(mix(color.rgb, color.rgb * dye, color.a), color.a * change_color.a);
-        } else if (!multitexture_material && authored && (input.material & ACTOR_MATERIAL_BLEND_FLAG) != 0u) {
+        } else if (!second_texture_material && authored && (input.material_parameters.z & ACTOR_MATERIAL_BLEND_FLAG) != 0u) {
             color *= change_color;
-        } else if (!multitexture_material && color.a > 0.99) {
+        } else if (!second_texture_material && color.a > 0.99) {
             color = vec4(color.rgb * dye, color.a);
         }
     }
     if (multitexture_material) {
-        // Native llama:entity_multitexture has three samplers, no ALPHA_TEST and no blend.
-        // Coverage never comes from the base alpha; overlay alpha weights RGB instead.
         let tex1 = tint_to_gamma(textureSampleGrad(skins, skin_sampler, uv, i32(input.multitexture_layers.x), uv_dx, uv_dy));
-        let tex2 = tint_to_gamma(textureSampleGrad(skins, skin_sampler, uv, i32(input.multitexture_layers.y), uv_dx, uv_dy));
-        color = vec4(mix(mix(color.rgb, tex1.rgb, tex1.a), tex2.rgb, tex2.a), color.a);
+        let multiplier = select(vec3(1.0), unpack4x8unorm(input.tint).rgb, input.tint != 0u);
+        // MASKED_MULTITEXTURE composes before the alpha test above, so it never reaches here.
+        if ((input.material_parameters.z & ACTOR_TEXTURE_TINT_FLAG) != 0u) {
+            // MULTIPLICATIVE_TINT: the tinted second texture lies over the base by its alpha.
+            color = vec4(mix(color.rgb, tex1.rgb * multiplier, tex1.a), color.a);
+        } else {
+            // Native llama:entity_multitexture has three samplers, no ALPHA_TEST and no blend.
+            // Coverage never comes from the base alpha; overlay alpha weights RGB instead.
+            let tex2 = tint_to_gamma(textureSampleGrad(skins, skin_sampler, uv, i32(input.multitexture_layers.y), uv_dx, uv_dy));
+            color = vec4(mix(color.rgb, tex1.rgb, tex1.a), color.a);
+            if ((input.material_parameters.z & ACTOR_COLOR_SECOND_TEXTURE_FLAG) != 0u) {
+                // COLOR_SECOND_TEXTURE: a visible third texture replaces the mix, dyed by the
+                // change colour by its own alpha.
+                if (tex2.a > ACTOR_FP_EPSILON) { color = vec4(mix(tex2.rgb, tex2.rgb * multiplier, tex2.a), color.a); }
+            } else {
+                color = vec4(mix(color.rgb, tex2.rgb, tex2.a), color.a);
+            }
+        }
     }
     // Actor/Entity overlays blend BEFORE the shaded lightmap product. Vertex
     // shading preserves its interpolation and the explicit zero/unlit override.
     let overlay = select(input.overlay, vec4(0.0), material == ACTOR_MATERIAL_DISSOLVE_COLOR);
     let native_lighting = select(input.native_lighting, input.back_native_lighting, !front && input.material_parameters.y != 0u);
-    let lighting = select(native_lighting, mix(vec3(1.0), native_lighting, color.a), emissive);
-    var lit_gamma = mix(color.rgb, overlay.rgb, overlay.a) * lighting;
+    // Cinnabar masks: glow adds after lighting; emissive draws masked texels unlit.
+    var glow = vec3(0.0);
+    var unlit = 0.0;
+    if (input.skin_info.z != 0xffffffffu) {
+        let base = input.skin_info.z * ACTOR_GPU_INSTANCE_WORDS;
+        let strength = word_f32(base + 39u);
+        let glow_layer = instance_words[base + 37u];
+        let emissive_layer = instance_words[base + 38u];
+        if (glow_layer != 0xffffffffu) {
+            let mask = tint_to_gamma(textureSampleGrad(skins, skin_sampler, uv, i32(glow_layer), uv_dx, uv_dy));
+            glow = mask.rgb * mask.a * strength;
+        }
+        if (emissive_layer != 0xffffffffu) {
+            unlit = clamp(textureSampleGrad(skins, skin_sampler, uv, i32(emissive_layer), uv_dx, uv_dy).a * strength, 0.0, 1.0);
+        }
+    }
+    var point_lit_native_lighting = native_lighting;
+    if ((input.light & ACTOR_LIGHT_WORLD_FLAG) != 0u) {
+        let vanilla_light = actor_light_colour(input.light);
+        let dynamic_light = point_lit_actor_light_colour(input.light, input.world_position);
+        point_lit_native_lighting *= dynamic_light / max(vanilla_light, vec3(0.0001));
+    }
+    let lighting = mix(select(point_lit_native_lighting, mix(vec3(1.0), point_lit_native_lighting, color.a), emissive), vec3(1.0), unlit);
+    var lit_gamma = mix(color.rgb, overlay.rgb, overlay.a) * lighting + glow;
     var legacy_foil = vec3(0.0);
     var legacy_alpha = color.a;
-    if (input.skin_info.z != 0xffffffffu) {
+    // A `GLINT` material adds two layers of the glint texture summed, tinted and lit, squared
+    // and added before fog with the alpha unchanged. Its colour, rotation, scroll and scale are
+    // unknown, so the client's actor glint supplies them.
+    if (input.skin_info.z != 0xffffffffu && (material == ACTOR_MATERIAL_GLINT || (input.material_parameters.z & ACTOR_GLINT_DEFINE_FLAG) != 0u || word_f32(input.skin_info.z * ACTOR_GPU_INSTANCE_WORDS + 35u) != 0.0)) {
         let base = input.skin_info.z * ACTOR_GPU_INSTANCE_WORDS;
         let offsets = vec2(word_f32(base + 30u), word_f32(base + 31u));
         let strength = word_f32(base + 32u);
@@ -384,7 +474,7 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
         } else {
             foil_tex = glint_layers(uv, input.uv.zw, offsets, glint_scale, item_extent, legacy);
         }
-        let foil_light = select(vec3(1.0), actor_light_colour(input.light), (input.light & ACTOR_LIGHT_WORLD_FLAG) != 0u);
+        let foil_light = select(vec3(1.0), point_lit_actor_light_colour(input.light, input.world_position), (input.light & ACTOR_LIGHT_WORLD_FLAG) != 0u);
         let foil = foil_tex * GLINT_TINT_RGB * strength * foil_light;
         if (worn_legacy) {
             legacy_foil = foil * foil;
@@ -409,9 +499,9 @@ fn actor_fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @l
 }
 
 @if(MASK_DISSOLVE && !MASK_DISSOLVE_MSAA)
-@group(2) @binding(0) var mask_dissolve_depth: texture_depth_2d;
+@group(3) @binding(1) var mask_dissolve_depth: texture_depth_2d;
 @if(MASK_DISSOLVE_MSAA)
-@group(2) @binding(0) var mask_dissolve_depth: texture_depth_multisampled_2d;
+@group(3) @binding(1) var mask_dissolve_depth: texture_depth_multisampled_2d;
 
 @fragment
 fn actor_mask_fragment(input: VertexOutput, @builtin(front_facing) front: bool,

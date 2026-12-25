@@ -3,47 +3,75 @@ use std::{
     sync::Arc,
 };
 
-use bedrock_protocol_1_26_51::enums::{
+use bedrock_protocol_1_26_70::enums::{
     AnimateAction as AnimatePacketAction, ItemVersion as ItemDataItemVersion,
 };
-use bedrock_protocol_1_26_51::packets::{
+use bedrock_protocol_1_26_70::packets::{
     Animate as AnimatePacket, AnimateEntity as AnimateEntityPacket,
     ItemRegistry as ItemRegistryPacket, MobEquipment as MobEquipmentPacket,
 };
-use bedrock_protocol_1_26_51::types::ActorRuntimeID;
-use bedrock_protocol_1_26_51::wire;
+use bedrock_protocol_1_26_70::types::ActorRuntimeID;
+use bedrock_protocol_1_26_70::wire;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 #[cfg(test)]
 mod animation_tests;
+mod armor_trim;
 mod attack;
 mod banner;
+mod block_items;
+pub(crate) use block_items::with_block_items;
 mod components;
+mod contents;
+mod digger;
 mod display;
 mod equipment;
 mod facts;
+mod fireworks;
+mod render_offsets;
+mod seed;
+mod shield;
+mod shooter;
 pub use equipment::{held_items_match, offhand_equipment_packet, select_hotbar_slot_packet};
 mod icons;
+mod map;
 pub use facts::{ItemStackFacts, ItemStackFactsCache};
+pub use map::{item_map_id, map_id_from_decimal};
 mod nbt_edit;
 mod nbt_equal;
+mod registry;
 mod registry_properties;
 mod user_data;
 
-pub use attack::{ItemAttackCooldown, ItemAttackTiming, KineticWeaponTiming};
-pub use banner::{ItemBannerPattern, item_banner_patterns, item_banner_type};
+pub use armor_trim::{CustomArmorTrim, TRIMMABLE_ARMORS_TAG};
+pub use attack::{
+    ItemAttackCooldown, ItemAttackTiming, ItemCooldownEvent, KineticWeaponTiming, cooldown_category,
+};
+pub use banner::{item_banner_patterns, item_banner_type};
 pub use components::{FoodProperties, ItemComponents, ItemUseCooldown};
+use contents::item_contents;
+pub use contents::{ContainedItem, ContainedItems};
+pub use digger::{DiggerBlock, DiggerSpeed, DiggerStates, ItemDigger};
 pub use display::{
     ItemBook, ItemDisplay, MAX_BOOK_PAGES, item_book, item_bundle_id, item_display,
-    item_has_enchantment_list,
+    item_enchantment_mask, item_has_enchantment_list, item_id_aux,
 };
+pub use fireworks::{FireworkExplosion, ItemFireworks, item_firework_star, item_fireworks};
 pub(crate) use icons::item_icon_keys;
 pub use nbt_edit::{
-    ItemAnvilData, ItemNbtEdit, book_init_extra, book_needs_init, edit_item_extra, item_anvil_data,
-    item_custom_name, item_filtered_custom_name, item_repair_cost,
+    ItemAnvilData, ItemNbtEdit, apply_banner_to_shield, apply_item_trim, book_init_extra,
+    book_needs_init, edit_item_extra, item_anvil_data, item_custom_name, item_filtered_custom_name,
+    item_has_trim, item_repair_cost, item_trim,
 };
-pub use user_data::item_user_data_equal;
+pub use registry::{
+    ItemRegistryEntry, ItemRegistryEvent, ItemRegistryVersion, vanilla_item_registry,
+};
+pub use seed::ItemSeed;
+pub use shield::item_shield_pattern;
+pub use shooter::ItemShooter;
+pub use user_data::{ItemBlockList, item_block_list, item_user_data_equal};
+pub(crate) use user_data::{item_user_data_complete, item_user_data_identity, readable_user_data};
 
 /// The single item shape 1.26.40 puts on the wire.
 ///
@@ -53,16 +81,16 @@ pub use user_data::item_user_data_equal;
 /// descriptor whose trailing user data is an opaque length-prefixed buffer, so
 /// the shield ID is no longer needed to decode an item.
 type ItemStackDescriptor =
-    bedrock_protocol_1_26_51::types::NetworkItemStackDescriptorSerializedData;
+    bedrock_protocol_1_26_70::types::NetworkItemStackDescriptorSerializedData;
 
 /// Number of hotbar slots on the vanilla survival hotbar.
 pub const HOTBAR_SLOT_COUNT: u8 = 9;
 
 /// Packs a held-use particle event from the negotiated item ID and signed auxiliary value.
 pub fn item_use_progress_packet(runtime_id: u64, item_id: i16, auxiliary: i16) -> crate::Packet {
-    crate::Packet::new(bedrock_protocol_1_26_51::packets::ActorEvent {
+    crate::Packet::new(bedrock_protocol_1_26_70::packets::ActorEvent {
         target_runtime_id: ActorRuntimeID(runtime_id),
-        event_id: bedrock_protocol_1_26_51::enums::ActorEventType::Feed,
+        event_id: bedrock_protocol_1_26_70::enums::ActorEventType::Feed,
         data: wire::ZigZag32((i32::from(item_id as u16) << 16) | i32::from(auxiliary)),
         fire_at_position: None,
     })
@@ -80,7 +108,13 @@ pub enum ActorHandedness {
     Right,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// SHA-256 of no bytes: the digest of a stack without NBT.
+const EMPTY_NBT_DIGEST: [u8; 32] = [
+    0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+    0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NetworkItemStack {
     pub network_id: i32,
     pub metadata: u32,
@@ -100,14 +134,17 @@ impl Default for NetworkItemStack {
 impl NetworkItemStack {
     #[must_use]
     pub fn empty() -> Self {
+        /// Shared so an empty stack never allocates.
+        static NO_EXTRA_DATA: std::sync::LazyLock<Arc<[u8]>> =
+            std::sync::LazyLock::new(|| Arc::from([]));
         Self {
             network_id: 0,
             metadata: 0,
             stack_network_id: -1,
             count: 0,
-            nbt_digest: Sha256::digest([]).into(),
+            nbt_digest: EMPTY_NBT_DIGEST,
             block_runtime_id: 0,
-            extra_data: Arc::from([]),
+            extra_data: Arc::clone(&NO_EXTRA_DATA),
         }
     }
 
@@ -397,71 +434,6 @@ fn skip_le_payload(cursor: &mut &[u8], tag: u8, depth: u32) -> Option<()> {
     Some(())
 }
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub enum ItemRegistryVersion {
-    Legacy,
-    DataDriven,
-    None,
-    Unknown(i32),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemRegistryEntry {
-    /// Client-facing components parsed once from the validated registry payload.
-    pub components: Option<Arc<ItemComponents>>,
-    pub identifier: Arc<str>,
-    pub network_id: i32,
-    pub component_based: bool,
-    pub version: ItemRegistryVersion,
-    pub component_digest: [u8; 32],
-    /// Exact positive stack capacity retained from the negotiated component path.
-    ///
-    /// This is evidence only: it neither supplies a fallback nor binds a later
-    /// inventory decision to the registry or session generation.
-    pub negotiated_max_stack_size: Option<u8>,
-    /// Whether the component payload is the exact canonical empty compound.
-    pub canonical_empty_component_data: bool,
-    /// Item tags a component-based entry declares for itself.
-    pub item_tags: Arc<[Arc<str>]>,
-}
-
-/// Returns the retail-positive item registry for the pinned Bedrock protocol.
-///
-/// The compact table contains only entries referenced by the default creative
-/// inventory. Numeric network IDs come from the matching ItemRegistry packet;
-/// omitted entries remain unsupported gaps and are never renumbered.
-#[must_use]
-pub fn vanilla_item_registry() -> Arc<[ItemRegistryEntry]> {
-    const RETAIL_ITEMS: &str = include_str!("../data/retail_items_1_26_50.tsv");
-
-    let mut entries = Vec::with_capacity(RETAIL_ITEMS.lines().count());
-    for line in RETAIL_ITEMS.lines() {
-        let (network_id, identifier) = line
-            .split_once('\t')
-            .expect("retail item row must contain an ID and identifier");
-        let network_id = network_id
-            .parse::<i32>()
-            .expect("retail item ID must be an i32");
-        entries.push(ItemRegistryEntry {
-            identifier: Arc::from(identifier),
-            network_id,
-            component_based: false,
-            version: ItemRegistryVersion::Legacy,
-            components: None,
-            component_digest: [0; 32],
-            negotiated_max_stack_size: None,
-            canonical_empty_component_data: true,
-            item_tags: std::sync::Arc::from([]),
-        });
-    }
-    Arc::from(entries)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemRegistryEvent {
-    pub entries: Arc<[ItemRegistryEntry]>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EquipmentEvent {
     pub actor_runtime_id: u64,
@@ -523,8 +495,6 @@ pub enum ItemPacketError {
     TooManyRegistryEntries { count: usize, max: usize },
     #[error("item identifier has {bytes} UTF-8 bytes, exceeding {max}")]
     ItemIdentifierTooLong { bytes: usize, max: usize },
-    #[error("item registry contains duplicate network ID")]
-    DuplicateRegistryEntry,
     #[error("item network ID {0} is invalid")]
     InvalidItemNetworkId(i32),
     #[error("non-empty item network ID has an empty stack count")]
@@ -537,14 +507,10 @@ pub enum ItemPacketError {
     ItemExtraTooLarge { bytes: usize, max: usize },
     #[error("item extra string has {bytes} UTF-8 bytes, exceeding {max}")]
     ItemExtraStringTooLarge { bytes: usize, max: usize },
-    #[error("item NBT has unsupported version {0}; expected version 1")]
-    UnsupportedItemNbtVersion(u8),
-    #[error("item NBT is malformed")]
+    #[error("item registry NBT is malformed")]
     InvalidItemNbt,
     #[error("item packet has malformed or truncated canonical wire data")]
     MalformedWire,
-    #[error("failed to encode validated item data")]
-    ItemEncodingFailed,
     #[error("actor runtime ID {0} is invalid")]
     InvalidRuntimeId(i64),
     #[error("equipment container ID {0} is unknown")]
@@ -579,7 +545,12 @@ pub enum ItemPacketError {
 pub(crate) fn normalize_item(
     item: ItemStackDescriptor,
 ) -> Result<NetworkItemStack, ItemPacketError> {
-    validate_item_user_data(&item.user_data_buffer)?;
+    if item.user_data_buffer.len() > MAX_ITEM_EXTRA_BYTES {
+        return Err(ItemPacketError::ItemExtraTooLarge {
+            bytes: item.user_data_buffer.len(),
+            max: MAX_ITEM_EXTRA_BYTES,
+        });
+    }
     if item.id.0 == 0 {
         return Ok(NetworkItemStack::empty());
     }
@@ -619,12 +590,7 @@ fn make_stack(
         return Err(ItemPacketError::InvalidStackNetworkId(stack_network_id));
     }
     let metadata = u32::from_ne_bytes(metadata.to_ne_bytes());
-    if extra.len() > MAX_ITEM_EXTRA_BYTES {
-        return Err(ItemPacketError::ItemExtraTooLarge {
-            bytes: extra.len(),
-            max: MAX_ITEM_EXTRA_BYTES,
-        });
-    }
+    let extra = readable_user_data(extra);
     Ok(NetworkItemStack {
         network_id,
         metadata,
@@ -634,64 +600,6 @@ fn make_stack(
         block_runtime_id,
         extra_data: Arc::from(extra),
     })
-}
-
-/// Encodes `value` through a writer capped at [`MAX_ITEM_EXTRA_BYTES`].
-fn encode_extra<T: wire::Encode>(value: &T) -> Result<Vec<u8>, ItemPacketError> {
-    let mut bytes = Vec::new();
-    match value.encode(&mut wire::Writer::with_limit(
-        &mut bytes,
-        MAX_ITEM_EXTRA_BYTES,
-    )) {
-        Ok(()) => Ok(bytes),
-        Err(wire::EncodeError::OutputLimitExceeded { needed, .. }) => {
-            Err(ItemPacketError::ItemExtraTooLarge {
-                bytes: needed,
-                max: MAX_ITEM_EXTRA_BYTES,
-            })
-        }
-        Err(_) => Err(ItemPacketError::ItemEncodingFailed),
-    }
-}
-
-/// Bounds an item's user-data buffer and checks the compound it may carry.
-///
-/// The generated decoder hands this over as opaque bytes, so the header
-/// is interpreted here exactly as gophertunnel's `Writer.itemUserData` writes it
-/// (`minecraft/protocol/writer.go`): an `int16` of `-1` introduces a `uint8`
-/// version and a fixed little-endian compound, and `0` means no compound.
-/// Anything else is malformed. The trailing `canPlaceOn` / `canBreak` lists and
-/// the shield blocking tick are not re-validated: they are carried through
-/// verbatim and never re-encoded field-by-field, which is what made the
-/// protocol-1001 per-string length checks necessary.
-fn validate_item_user_data(extra: &[u8]) -> Result<(), ItemPacketError> {
-    if extra.len() > MAX_ITEM_EXTRA_BYTES {
-        return Err(ItemPacketError::ItemExtraTooLarge {
-            bytes: extra.len(),
-            max: MAX_ITEM_EXTRA_BYTES,
-        });
-    }
-    if extra.is_empty() {
-        return Ok(());
-    }
-    let header = extra.get(..2).ok_or(ItemPacketError::InvalidItemNbt)?;
-    match i16::from_le_bytes([header[0], header[1]]) {
-        0 => Ok(()),
-        -1 => {
-            let version = *extra.get(2).ok_or(ItemPacketError::InvalidItemNbt)?;
-            if version != 1 {
-                return Err(ItemPacketError::UnsupportedItemNbtVersion(version));
-            }
-            // Only the compound is validated. The canPlaceOn/canBreak lists and
-            // the shield blocking tick follow it in the same buffer, so unlike
-            // the standalone NBT checks trailing bytes here are expected.
-            wire::Reader::new(&extra[3..])
-                .read_nbt(wire::NbtVariant::Persistent)
-                .map_err(|_| ItemPacketError::InvalidItemNbt)?;
-            Ok(())
-        }
-        _ => Err(ItemPacketError::InvalidItemNbt),
-    }
 }
 
 fn validate_registry_nbt(nbt: &wire::NetworkNbt) -> Result<(), ItemPacketError> {
@@ -705,6 +613,8 @@ fn validate_registry_nbt(nbt: &wire::NetworkNbt) -> Result<(), ItemPacketError> 
     Ok(())
 }
 
+/// Normalizes a server item registry. Repeated entries for one network ID merge
+/// when they describe the same item; otherwise the later entry keeps the ID.
 pub(crate) fn normalize_item_registry(
     packet: ItemRegistryPacket,
 ) -> Result<ItemRegistryEvent, ItemPacketError> {
@@ -716,6 +626,7 @@ pub(crate) fn normalize_item_registry(
     }
     let mut network_ids = HashMap::with_capacity(packet.item_data.len());
     let mut entries = Vec::with_capacity(packet.item_data.len());
+    let mut reassigned_ids = 0usize;
     for item in packet.item_data {
         if item.item_name.len() > MAX_ACTION_IDENTIFIER_BYTES {
             return Err(ItemPacketError::ItemIdentifierTooLong {
@@ -725,22 +636,25 @@ pub(crate) fn normalize_item_registry(
         }
         let network_id = i32::from(item.item_id.0);
         validate_registry_nbt(&item.item_component_data)?;
-        let component_bytes = encode_extra(&item.item_component_data)?;
+        // Bedrock reads the component compound straight from the packet with no
+        // size cap of its own, so any size the packet carries is admitted.
+        let component_bytes = item.item_component_data.0;
         let version = match item.item_version {
             ItemDataItemVersion::Legacy => ItemRegistryVersion::Legacy,
-            ItemDataItemVersion::Datadriven => ItemRegistryVersion::DataDriven,
+            ItemDataItemVersion::DataDriven => ItemRegistryVersion::DataDriven,
             ItemDataItemVersion::None => ItemRegistryVersion::None,
             ItemDataItemVersion::Unknown(value) => ItemRegistryVersion::Unknown(value),
         };
+        let identifier: Arc<str> = Arc::from(item.item_name.to_string_lossy());
         let canonical_empty_component_data =
-            component_bytes == registry_properties::CANONICAL_EMPTY_COMPONENT_DATA;
+            registry_properties::is_empty_root_compound(&component_bytes);
         let negotiated_max_stack_size = if matches!(version, ItemRegistryVersion::Unknown(_)) {
             None
         } else {
             registry_properties::negotiated_max_stack_size(&component_bytes)
         };
         let entry = ItemRegistryEntry {
-            identifier: Arc::from(item.item_name.to_string_lossy()),
+            identifier,
             network_id,
             component_based: item.is_component_based,
             version,
@@ -765,15 +679,23 @@ pub(crate) fn normalize_item_registry(
                 || (!current.canonical_empty_component_data
                     && !entry.canonical_empty_component_data)
             {
-                return Err(ItemPacketError::DuplicateRegistryEntry);
-            }
-            if current.canonical_empty_component_data {
+                // Bedrock maps IDs in packet order, so a later entry takes
+                // over an ID that an earlier entry named.
+                *current = entry;
+                reassigned_ids += 1;
+            } else if current.canonical_empty_component_data {
                 *current = entry;
             }
         } else {
             network_ids.insert(network_id, entries.len());
             entries.push(entry);
         }
+    }
+    if reassigned_ids > 0 {
+        tracing::warn!(
+            reassigned_ids,
+            "item registry repeats network IDs for different items; the later entries keep them"
+        );
     }
     Ok(ItemRegistryEvent {
         entries: Arc::from(entries),
@@ -839,6 +761,7 @@ pub(crate) fn normalize_actor_attack(
     normalize_animate(AnimatePacket {
         action: AnimatePacketAction::Swing,
         target_actor_runtime_id: runtime_id,
+        swing_source: Some("attack".into()),
         ..Default::default()
     })
 }
@@ -852,12 +775,12 @@ pub(crate) fn normalize_animate(packet: AnimatePacket) -> Result<ItemActorEvent,
     }
     let kind = match packet.action {
         AnimatePacketAction::Swing => ActorActionKind::SwingArm,
-        AnimatePacketAction::Wakeup => ActorActionKind::Wake,
-        AnimatePacketAction::Criticalhit => ActorActionKind::CriticalHit,
-        AnimatePacketAction::Magiccriticalhit => ActorActionKind::MagicCriticalHit,
+        AnimatePacketAction::WakeUp => ActorActionKind::Wake,
+        AnimatePacketAction::CriticalHit => ActorActionKind::CriticalHit,
+        AnimatePacketAction::MagicCriticalHit => ActorActionKind::MagicCriticalHit,
         AnimatePacketAction::Unknown(128u8) => ActorActionKind::RowRight,
         AnimatePacketAction::Unknown(129u8) => ActorActionKind::RowLeft,
-        AnimatePacketAction::Noaction => ActorActionKind::Ignored { action_id: 0 },
+        AnimatePacketAction::NoAction => ActorActionKind::Ignored { action_id: 0 },
         AnimatePacketAction::Unknown(action_id) => ActorActionKind::Ignored { action_id },
     };
     Ok(ItemActorEvent::Action(ActorActionEvent {

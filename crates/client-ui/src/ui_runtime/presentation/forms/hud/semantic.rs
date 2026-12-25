@@ -8,32 +8,47 @@ use ui::{BossBarView, IconRef, TimedText};
 use ui_screens::text::bounded_text;
 
 use super::super::super::{HudFrame, bounded_visible_text, resolve_chat_line};
-use super::{ITEM_NAME_MILLIS, MAX_BOSS_BARS, MAX_CHAT_LINES};
-use crate::ui_runtime::{Translator, UiRuntime};
+use super::{ITEM_NAME_MILLIS, MAX_BOSS_BARS, MAX_CHAT_LINES, popups_allowed};
+use crate::ui_runtime::{Translator, UiRuntime, presentation::frame_clock::FrameClock};
 
 mod components;
 use components::{boss_model, sidebar_model, world_text_input, world_text_lines};
+
+/// Vanilla's HUD binds `#item_durability_visible` false in Creative unless the item opts in
+/// (`Item::showsDurabilityInCreative`, which only chemistry sticks override); containers still
+/// show the bar. Chemistry sticks carry no durability maximum here, so no opt-in is reachable.
+fn hud_durability(player: &player_state::PlayerState, durability: Option<f32>) -> Option<f32> {
+    durability
+        .filter(|_| player.facts.player_game_mode() != Some(protocol::PlayerGameMode::Creative))
+}
 
 /// The current HUD model and the exact icon table its item references index.
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct SemanticHud {
     pub(super) model: HudModel,
-    pub(super) icons: Vec<IconRef>,
+    pub(in crate::ui_runtime::presentation) icons: Vec<IconRef>,
     session: Option<u64>,
     catalog: Option<Arc<Catalog>>,
     language: [usize; 3],
     // Keep the language tables alive so their addresses cannot be reused under this key.
     _translator: Translator,
     chat_rows: Vec<u64>,
-    chat_options: Option<(f64, char, bool)>,
+    chat_options: Option<(f64, char, char, bool)>,
     sidebar_key: Option<(u64, u64, bool)>,
     bosses: Vec<BossBarView>,
     world_text: components::WorldTextInput,
+    /// Whether vanilla shows the position line this frame, ignoring a mod hiding it.
+    position_shown: bool,
     #[cfg(test)]
     pub(in crate::ui_runtime::presentation) constructions: [usize; json_ui::HudChanges::COUNT],
 }
 
 impl SemanticHud {
+    /// Whether vanilla showed the position line at the last refresh, ignoring a mod hiding it.
+    pub(super) fn position_shown(&self) -> bool {
+        self.position_shown
+    }
+
     /// Updates only changed semantic components; paint and preview state stay with the caller.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn refresh(
@@ -41,10 +56,12 @@ impl SemanticHud {
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
         frame: &HudFrame,
+        clock: &FrameClock,
         sidebar: Option<&super::super::super::retained_hud::PresentedScoreboard>,
         sidebar_key: (u64, u64, bool),
         settings: &SettingsOptions,
         hide_effects: bool,
+        hide_position: bool,
         catalog: &Arc<Catalog>,
     ) -> HudChanges {
         let reset = self.session != Some(runtime.session_id())
@@ -65,7 +82,8 @@ impl SemanticHud {
         let old_hotbar_visible = self.model.hotbar_visible;
         let old_survival = self.model.survival_ui;
         let mut changes = HudChanges {
-            status: self.refresh_status(player, runtime, frame, settings, hide_effects) || reset,
+            status: self.refresh_status(player, runtime, frame, clock, settings, hide_effects)
+                || reset,
             ..Default::default()
         };
         if reset || !self.hotbar_matches(player, runtime, frame) {
@@ -73,15 +91,10 @@ impl SemanticHud {
             changes.hotbar = true;
         }
         changes.hotbar |= old_hotbar_visible != self.model.hotbar_visible;
-        changes.text = self.refresh_text(player, runtime, frame) || reset;
+        changes.text = self.refresh_text(player, runtime, frame, clock) || reset;
         // Item-name controls bind survival padding at creation.
         changes.text |= old_survival != self.model.survival_ui;
-        changes.chat = self.refresh_chat(
-            runtime,
-            frame.now_millis,
-            settings,
-            reset || language_changed,
-        );
+        changes.chat = self.refresh_chat(runtime, clock, settings, reset || language_changed);
         if reset || self.sidebar_key != Some(sidebar_key) {
             self.model.sidebar = sidebar.map(sidebar_model);
             self.sidebar_key = Some(sidebar_key);
@@ -103,6 +116,12 @@ impl SemanticHud {
             changes.boss_bars = true;
         }
         let world_text = world_text_input(runtime, frame);
+        self.position_shown = world_text.shows_position();
+        let world_text = if hide_position {
+            world_text.without_position()
+        } else {
+            world_text
+        };
         if reset || language_changed || world_text != self.world_text {
             (self.model.player_position, self.model.days_played) =
                 world_text_lines(runtime, world_text);
@@ -126,6 +145,7 @@ impl SemanticHud {
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
         frame: &HudFrame,
+        clock: &FrameClock,
         settings: &SettingsOptions,
         hide_effects: bool,
     ) -> bool {
@@ -143,6 +163,11 @@ impl SemanticHud {
                 .air()
                 .is_some_and(|air| air.current() < air.maximum());
         let mut changed = replace(&mut model.survival_ui, survival);
+        let locator = hotbar
+            && frame.mount_jump.is_none()
+            && frame.locator_view.is_some()
+            && runtime.session.locator.visible_at(frame.dimension, clock);
+        changed |= replace(&mut model.locator_bar, locator);
         changed |= replace(
             &mut model.armor_visible,
             runtime
@@ -156,7 +181,7 @@ impl SemanticHud {
         );
         changed |= replace(
             &mut model.xp_bar,
-            survival && experience.is_some() && frame.mount_jump.is_none(),
+            survival && experience.is_some() && frame.mount_jump.is_none() && !locator,
         );
         changed |= replace(
             &mut model.exp_progress,
@@ -167,14 +192,17 @@ impl SemanticHud {
         changed |= replace(&mut model.bubbles_visible, bubbles);
         changed |= replace(
             &mut model.paper_doll,
-            frame.paper_doll_visible && hotbar && settings.value(SettingId::HidePaperdoll) == 0,
+            frame.paper_doll_requested(player.facts.player_game_mode(), settings),
         );
+        let effects_tick = runtime.effects_tick_at(clock);
         changed |= replace(
             &mut model.effects_visible,
             !hide_effects
-                && runtime.gameplay_hud().effects().iter().any(|effect| {
-                    effect.visible_at_tick(runtime.estimated_server_tick(frame.now_millis))
-                }),
+                && runtime
+                    .gameplay_hud()
+                    .effects()
+                    .iter()
+                    .any(|effect| effect.visible_at_tick(effects_tick)),
         );
         changed |= replace(&mut model.spectator, !hotbar);
         changed
@@ -187,23 +215,26 @@ impl SemanticHud {
         runtime: &UiRuntime,
         frame: &HudFrame,
     ) -> bool {
+        let facts = player.inventory.ledger().item_facts();
         self.model.hotbar.len() == frame.hotbar_stacks.len()
             && self.model.hotbar.iter().enumerate().all(|(index, slot)| {
                 self.slot_matches(
+                    facts,
                     slot,
                     frame.hotbar_stacks[index].as_ref(),
                     frame.hotbar_icons[index],
-                    frame.hotbar_durability[index],
+                    hud_durability(player, frame.hotbar_durability[index]),
                     player.selected_hotbar_slot() == Some(index as u8),
                 )
             })
-            && match (&self.model.offhand, runtime.gameplay_hud().offhand_stack()) {
+            && match (&self.model.offhand, runtime.local_offhand_stack(player)) {
                 (None, None) => true,
                 (Some(slot), Some(stack)) => self.slot_matches(
+                    facts,
                     slot,
                     Some(stack),
                     frame.offhand_icon,
-                    frame.offhand_durability,
+                    hud_durability(player, frame.offhand_durability),
                     false,
                 ),
                 _ => false,
@@ -213,6 +244,7 @@ impl SemanticHud {
     /// Checks an item cell against its retained icon index and displayed stack values.
     fn slot_matches(
         &self,
+        facts: &inventory::SessionItemFacts,
         slot: &HudSlot,
         stack: Option<&protocol::NetworkItemStack>,
         icon: Option<IconRef>,
@@ -220,6 +252,7 @@ impl SemanticHud {
         selected: bool,
     ) -> bool {
         slot.count == stack.map_or(0, |stack| u32::from(stack.count))
+            && slot.id_aux == stack.map(|stack| facts.id_aux(stack))
             && slot.selected == selected
             && slot.durability == stack.and(durability).map(f64::from)
             && slot.icon.and_then(|index| self.icons.get(index).copied()) == stack.and(icon)
@@ -233,6 +266,7 @@ impl SemanticHud {
         frame: &HudFrame,
     ) {
         self.icons.clear();
+        let facts = player.inventory.ledger().item_facts();
         let mut slot = |stack: Option<&protocol::NetworkItemStack>,
                         icon: Option<IconRef>,
                         durability: Option<f32>,
@@ -243,9 +277,10 @@ impl SemanticHud {
             });
             HudSlot {
                 icon,
+                id_aux: stack.map(|stack| facts.id_aux(stack)),
                 count: stack.map_or(0, |stack| u32::from(stack.count)),
                 selected,
-                durability: stack.and(durability).map(f64::from),
+                durability: stack.and(hud_durability(player, durability)).map(f64::from),
             }
         };
         self.model.hotbar = (0..frame.hotbar_stacks.len())
@@ -258,7 +293,7 @@ impl SemanticHud {
                 )
             })
             .collect();
-        self.model.offhand = runtime.gameplay_hud().offhand_stack().map(|stack| {
+        self.model.offhand = runtime.local_offhand_stack(player).map(|stack| {
             slot(
                 Some(stack),
                 frame.offhand_icon,
@@ -274,37 +309,61 @@ impl SemanticHud {
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
         frame: &HudFrame,
+        clock: &FrameClock,
     ) -> bool {
-        let now = frame.now_millis;
-        let title = runtime.hud().title().filter(|text| text.visible_at(now));
-        let subtitle = runtime.hud().subtitle().filter(|text| text.visible_at(now));
+        let visible = |text: &&TimedText| clock.before(text.expires_millis);
+        let popups = popups_allowed(player.facts.player_game_mode());
+        let title = runtime.hud().title().filter(visible);
+        let subtitle = runtime.hud().subtitle().filter(visible);
         let mut changed = refresh_title(&mut self.model.title, title, subtitle);
         changed |= refresh_controller_text(&mut self.model.title_text, runtime.hud().title_text());
         changed |=
             refresh_controller_text(&mut self.model.subtitle_text, runtime.hud().subtitle_text());
+        let actionbar = runtime.hud().actionbar_request();
+        changed |= replace(
+            &mut self.model.actionbar_creation_id,
+            actionbar.map(|text| text.fifo_sequence),
+        );
         changed |= refresh_timed(
             &mut self.model.actionbar,
-            runtime
-                .hud()
-                .actionbar()
-                .filter(|text| text.visible_at(now))
-                .map(|text| (text.text.as_ref(), text.started_millis)),
+            actionbar.map(|text| (text.text.as_ref(), text.started_millis)),
         );
         changed |= refresh_timed(
             &mut self.model.tip,
             runtime
                 .hud()
-                .tip()
-                .filter(|text| text.visible_at(now))
+                .tip_request()
+                .map(|text| (text.text.as_ref(), text.started_millis)),
+        );
+        changed |= refresh_timed(
+            &mut self.model.jukebox_popup,
+            runtime
+                .hud()
+                .jukebox_popup()
+                .filter(|text| popups && visible(text))
                 .map(|text| (text.text.as_ref(), text.started_millis)),
         );
         let item_name = runtime
             .selected_item_changed_millis()
-            .filter(|changed| now.saturating_sub(*changed) < ITEM_NAME_MILLIS)
+            .filter(|changed| clock.before(changed.saturating_add(ITEM_NAME_MILLIS)))
             .zip(frame.selected_item_name.as_deref())
             .filter(|_| self.model.hotbar_visible && player.selected_hotbar_slot().is_some())
             .map(|(changed, name)| (bounded_visible_text(name), changed));
-        changed |= refresh_timed(&mut self.model.item_name, item_name);
+        let popup = runtime
+            .hud()
+            .popup()
+            .filter(|text| popups && visible(text))
+            .filter(|text| {
+                runtime
+                    .selected_item_changed_millis()
+                    .is_none_or(|changed| text.started_millis >= changed)
+            })
+            .map(|text| (text.text.as_ref(), text.started_millis));
+        changed |= refresh_timed(&mut self.model.popup, popup);
+        changed |= refresh_timed(
+            &mut self.model.item_name,
+            item_name.filter(|_| popup.is_none()),
+        );
         changed
     }
 
@@ -312,13 +371,31 @@ impl SemanticHud {
     fn refresh_chat(
         &mut self,
         runtime: &UiRuntime,
-        now: u64,
+        clock: &FrameClock,
         settings: &SettingsOptions,
         reset: bool,
     ) -> bool {
         let hidden = settings.value(SettingId::HideChat) != 0;
-        let options = (settings.chat_lifetime(), settings.chat_color_code(), hidden);
-        let horizon = seconds(now) - options.0 - 1.0;
+        let mention_code = settings.mentions_color_code();
+        let options = (
+            settings.chat_lifetime(),
+            settings.chat_color_code(),
+            mention_code,
+            hidden,
+        );
+        // A row shows until a second after its lifetime: the answer holds until a millisecond
+        // before that, against rounding in the seconds comparison, and from a millisecond after.
+        let shown_millis = ((options.0 + 1.0) * 1_000.0).max(0.0) as u64;
+        let shows = |received_millis: u64| {
+            let leaves = received_millis.saturating_add(shown_millis);
+            if clock.before(leaves.saturating_sub(1)) {
+                true
+            } else if !clock.before(leaves.saturating_add(1)) {
+                false
+            } else {
+                seconds(received_millis) > clock.seconds() - options.0 - 1.0
+            }
+        };
         let rows = || {
             runtime
                 .chat()
@@ -330,11 +407,20 @@ impl SemanticHud {
                         .len()
                         .saturating_sub(MAX_CHAT_LINES),
                 )
-                .filter(|(_, line)| !hidden && seconds(line.received_millis) > horizon)
+                .filter(|(_, line)| !hidden && shows(line.received_millis))
         };
         let mut changed = replace(
             &mut self.model.chat_color,
             ui_screens::settings_chat::default_color(settings),
+        );
+        changed |= replace(&mut self.model.chat_mention_color, Some(mention_code));
+        changed |= replace(
+            &mut self.model.chat_mentions_only_self,
+            settings.mentions_only_self(),
+        );
+        changed |= replace(
+            &mut self.model.chat_local_player,
+            Arc::clone(&runtime.session.local_player_display_name),
         );
         if reset
             || self.chat_options != Some(options)
@@ -343,11 +429,11 @@ impl SemanticHud {
             self.chat_rows.clear();
             self.model.chat = rows()
                 .map(|(id, line)| {
-                    let born = line.received_millis.min(now);
+                    let born = born(clock, line.received_millis);
                     self.chat_rows.push(id);
                     let text = resolve_chat_line(line, |key| runtime.translation(key));
                     Timed {
-                        text: bounded_visible_text(text.as_ref()).to_owned(),
+                        text: text.into_owned(),
                         born: seconds(born),
                     }
                 })
@@ -357,7 +443,7 @@ impl SemanticHud {
         }
         // A future timestamp advances only the row clock, keeping its resolved text.
         for ((_, line), model) in rows().zip(&mut self.model.chat) {
-            changed |= replace(&mut model.born, seconds(line.received_millis.min(now)));
+            changed |= replace(&mut model.born, seconds(born(clock, line.received_millis)));
         }
         changed |= replace(
             &mut self.model.chat_visible,
@@ -367,6 +453,10 @@ impl SemanticHud {
         changed |= replace(
             &mut self.model.chat_background_opacity,
             f64::from(settings.value(SettingId::ChatBackgroundOpacity)) / 100.0,
+        );
+        changed |= replace(
+            &mut self.model.chat_text,
+            ui_screens::settings_chat::chat_text(settings),
         );
         changed
     }
@@ -379,6 +469,15 @@ fn replace<T: PartialEq>(value: &mut T, next: T) -> bool {
     } else {
         *value = next;
         true
+    }
+}
+
+/// A chat row's clock: its arrival, or the time itself while that is still ahead.
+fn born(clock: &FrameClock, received_millis: u64) -> u64 {
+    if clock.before(received_millis) {
+        clock.millis()
+    } else {
+        received_millis
     }
 }
 

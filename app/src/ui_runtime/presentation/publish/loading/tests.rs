@@ -1,6 +1,7 @@
 use super::*;
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
+use client_ui::ui_runtime::presentation::{GlyphPublication, SessionGlyphSheets};
 use protocol::{
     LevelChunkEvent, LevelChunkMode, SubChunkBatchEvent, SubChunkEntryEvent, SubChunkResult,
     WorldBootstrap, WorldEvent,
@@ -9,6 +10,30 @@ use render_model::VisibilityKeyDigest;
 
 #[test]
 fn sparse_startup_waits_for_mesh_acknowledgement_and_a_fresh_gpu_frame() {
+    complete_sparse_startup(false, None);
+}
+
+/// The server waits for loading to finish, so a pause may cover it but never hold it up.
+#[test]
+fn pausing_while_building_terrain_still_finishes_loading() {
+    complete_sparse_startup(true, None);
+}
+
+/// Text must not change width after the world appears, so entry waits for a join's glyphs.
+#[test]
+fn loading_waits_for_the_joins_glyphs_and_finishes_once_they_are_ready() {
+    complete_sparse_startup(false, Some(GlyphPublication::publish_builtin));
+}
+
+/// A dead glyph decode must not leave the player on the loading screen.
+#[test]
+fn a_dead_glyph_decode_still_finishes_loading() {
+    complete_sparse_startup(false, Some(drop));
+}
+
+/// Takes an all-air spawn from its first loading frame to the queued completion. With
+/// `finish_glyphs`, the join's glyphs still decode when everything else is ready.
+fn complete_sparse_startup(paused: bool, finish_glyphs: Option<fn(GlyphPublication)>) {
     let mut stream = chunk_pipeline::WorldStream::new(WorldBootstrap {
         dimension: 0,
         local_player_runtime_id: 42,
@@ -32,11 +57,13 @@ fn sparse_startup_waits_for_mesh_acknowledgement_and_a_fresh_gpu_frame() {
     assert!(!stream.local_terrain_ready());
     assert!(stream.committed_view_cohort().is_none());
 
-    let mut client_world = ClientWorld {
-        stream: Some(stream),
-        ..ClientWorld::default()
-    };
-    let runtime = UiRuntime::new(7);
+    let mut client_world = ClientWorld::with_stream(stream);
+    let mut runtime = UiRuntime::new(7);
+    let decode = finish_glyphs.map(|finish| {
+        let (sheets, publication) = SessionGlyphSheets::pending();
+        runtime.set_join_glyphs(Some(sheets));
+        (finish, publication)
+    });
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     let (network, _receiver) = NetworkHandle::<PackApplication>::with_command_capacity(1);
@@ -52,7 +79,7 @@ fn sparse_startup_waits_for_mesh_acknowledgement_and_a_fresh_gpu_frame() {
             &network,
             LoadingObservation {
                 restart: false,
-                menu_visible: false,
+                menu_visible: paused,
                 snapshot: VisibilityDiagnosticSnapshot {
                     frame_generation,
                     gpu_completed_opaque: Some(VisibilityKeyDigest { count: 0, hash: 0 }),
@@ -67,24 +94,25 @@ fn sparse_startup_waits_for_mesh_acknowledgement_and_a_fresh_gpu_frame() {
         );
         (
             presentation.loading_stage(),
-            presentation.startup_mut().completion_queued,
+            presentation.startup_mut().completion_queued(),
         )
     };
-    let loading = (Some(LoadingStage::BuildingTerrain), false);
+    // The pause screen stays on top of the loading it covers.
+    let loading = ((!paused).then_some(LoadingStage::BuildingTerrain), false);
     assert_eq!(observe(&mut client_world, 1, true), loading);
 
-    client_world
-        .stream
-        .as_mut()
-        .unwrap()
-        .acknowledge_mesh_upload(
-            key,
-            identity.generation,
-            identity.dirty_since,
-            identity.dirty_since,
-        );
+    client_world.stream_mut().unwrap().acknowledge_mesh_upload(
+        key,
+        identity.generation,
+        identity.dirty_since,
+        identity.dirty_since,
+    );
     assert_eq!(observe(&mut client_world, 2, false), loading);
     assert_eq!(observe(&mut client_world, 3, true), loading);
+    if let Some((finish, publication)) = decode {
+        assert_eq!(observe(&mut client_world, 4, true), loading);
+        finish(publication);
+    }
     assert_eq!(observe(&mut client_world, 4, true), (None, true));
     assert_eq!(observe(&mut client_world, 5, true), (None, true));
     assert!(fatal_error.is_none());
@@ -174,16 +202,14 @@ fn release_local_terrain(
     });
     assert!(stream.dimension_transfer_ready(position));
     assert!(!stream.dimension_loading_columns_ready());
-    let mut client_world = ClientWorld {
-        stream: Some(stream),
-        ..ClientWorld::default()
-    };
+    let mut client_world = ClientWorld::with_stream(stream);
     let runtime = UiRuntime::new(7);
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     let (network, _receiver) =
         NetworkHandle::<PackApplication>::with_command_capacity(command_capacity);
-    client_world.dimension_transfer.begin(
+    let transfer = &mut client_world.session_mut().dimension_transfer;
+    transfer.begin(
         runtime.session_id(),
         sequence + 1,
         protocol::ChangeDimensionEvent {
@@ -193,16 +219,19 @@ fn release_local_terrain(
             ..Default::default()
         },
         42,
+        true,
         Duration::ZERO,
     );
-    client_world.dimension_transfer.acknowledge(sequence + 1);
-    client_world
-        .dimension_transfer
-        .queue_switch(Duration::ZERO, true, &network)
+    transfer.acknowledge(sequence + 1);
+    transfer
+        .queue_switch(Duration::ZERO, true, |packet| {
+            network.send_dimension_packet(packet)
+        })
         .unwrap();
-    client_world
-        .dimension_transfer
-        .queue_switch(Duration::ZERO, true, &network)
+    transfer
+        .queue_switch(Duration::ZERO, true, |packet| {
+            network.send_dimension_packet(packet)
+        })
         .unwrap();
     let mut diagnostics = VisibilityDiagnosticsInput::default();
     let mut fatal_error = None;
@@ -230,19 +259,18 @@ fn release_local_terrain(
             },
         );
         assert_eq!(
-            client_world.dimension_transfer.active(),
+            client_world.dimension_transfer_active(),
             frame_generation < if wait_for_actor_pipelines { 12 } else { 11 }
         );
         assert_eq!(
             presentation.loading_stage(),
             client_world
-                .dimension_transfer
-                .active()
+                .dimension_transfer_active()
                 .then_some(LoadingStage::ChangingDimension)
         );
     }
     assert_eq!(
-        presentation.startup_mut().completion_queued,
+        presentation.startup_mut().completion_queued(),
         completion_queued
     );
     assert!(fatal_error.is_none());

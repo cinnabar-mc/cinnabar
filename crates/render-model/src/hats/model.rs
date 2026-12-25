@@ -1,6 +1,45 @@
 //! Builds bounded catalog attachments from verified geometry, texture and animation bytes.
 use super::*;
 
+/// Catalog meshes keep two conventions that vanilla's add-on meshes do not share: unnormalized UVs
+/// address texels, which vanilla multiplies by the texture size, and triangle normals point the
+/// same way as quad normals, where vanilla's Y signs differ. Rewrites both to the shared mesh form.
+fn adapt_catalog_meshes(model: &mut assets::SkinGeometry) {
+    use assets::EntityGeometryScalar as Scalar;
+
+    let size = [model.texture_width, model.texture_height].map(f32::from);
+    let scalar = |value| Scalar::new(value).unwrap_or(Scalar::ZERO);
+    let meshes = model
+        .bones
+        .iter_mut()
+        .filter_map(|bone| bone.poly_mesh.as_deref_mut());
+    for mesh in meshes {
+        if !mesh.normalized_uvs {
+            for uv in &mut mesh.uvs {
+                let texel = [uv[0].get() / size[0], 1.0 - (1.0 - uv[1].get()) / size[1]];
+                *uv = texel.map(scalar);
+            }
+            mesh.normalized_uvs = true;
+        }
+        let Ok(offset) = u32::try_from(mesh.normals.len()) else {
+            continue;
+        };
+        if mesh.triangles.is_empty() {
+            continue;
+        }
+        let mut normals = mesh.normals.to_vec();
+        normals.extend(
+            mesh.normals
+                .iter()
+                .map(|normal| [normal[0], scalar(-normal[1].get()), normal[2]]),
+        );
+        mesh.normals = normals.into();
+        for corner in mesh.triangles.iter_mut().flatten() {
+            corner[1] = corner[1].saturating_add(offset);
+        }
+    }
+}
+
 /// Decodes an admitted attachment and checks parents before producing immutable render data.
 pub(super) fn build(
     item: &cosmetics::Descriptor,
@@ -12,10 +51,11 @@ pub(super) fn build(
         r#"{{"geometry":{{"default":{}}}}}"#,
         serde_json::to_string(&item.geometry_id).ok()?
     );
-    let model = assets::parse_skin_geometry(&patch, geometry).ok()??;
+    let mut model = assets::parse_skin_geometry(&patch, geometry).ok()??;
     if model.bones.is_empty() {
         return None;
     }
+    adapt_catalog_meshes(&mut model);
     let mut original = crate::skin_geometry(&model, EntityRigId(0)).ok()?;
     if original.vertices.len() > 24_576
         || original.vertices.iter().any(|vertex| {
@@ -158,6 +198,40 @@ pub(super) fn build(
             .map(|asset| asset.sha256.as_str()),
         (&texture, &item.assets.texture.sha256),
     )?;
+    if emitters
+        .iter()
+        .any(|e| e.trigger != super::emitters::CosmeticTrigger::Continuous)
+        && (item.slot != "aura"
+            || emitters
+                .iter()
+                .any(|e| e.trigger == super::emitters::CosmeticTrigger::Continuous)
+            || definition.companion.is_some()
+            || definition.cloth.is_some()
+            || definition.wind.is_some()
+            || definition.tip_flex.is_some()
+            || !definition.animations.is_empty()
+            || definition.playback.is_some())
+    {
+        return None;
+    }
+    let companion = match definition.companion.take() {
+        Some(controller) => {
+            if item.slot != "pet"
+                || definition.cloth.is_some()
+                || definition.tip_flex.is_some()
+                || definition.wind.is_some()
+                || definition.playback.is_some()
+            {
+                return None;
+            }
+            Some(super::companion::Rig::build(
+                controller,
+                std::mem::take(&mut definition.animations),
+                &names,
+            )?)
+        }
+        None => None,
+    };
     let playback =
         cosmetics_animation::Playback::build(&mut definition, &names, &mut original, &mut parents)?;
     while flex.len() < parents.len() {
@@ -184,8 +258,10 @@ pub(super) fn build(
     };
     flex.resize(parents.len(), 0.0);
     rest_rotations.resize(parents.len(), Quat::IDENTITY);
+    original.revalidate().ok()?;
     let mut rig = HatRig {
         playback,
+        companion,
         geometry: original,
         parents,
         flex,
@@ -204,8 +280,14 @@ pub(super) fn build(
         emitters,
         cloth,
         wind: definition.wind,
+        reach: f32::INFINITY,
     };
+    rig.reach = rig.measured_reach();
     rig.rest_vertices = rig.preview_vertices(rig.preview_motion(0.0)).into();
+    let clearance = super::companion::clearance::build(&rig);
+    if let Some(companion) = &mut rig.companion {
+        companion.clearance = clearance;
+    }
     Some(rig)
 }
 
@@ -226,6 +308,36 @@ pub(super) fn emissive_raster(rgba8: &[u8]) -> Arc<[u8]> {
 }
 
 impl HatRig {
+    /// Sums each joint chain's lengths, which wind bending and rest rotations never change.
+    fn measured_reach(&self) -> f32 {
+        if self.companion.is_some()
+            || self.cloth.is_some()
+            || self.playback.is_some()
+            || !self.emitters.is_empty()
+        {
+            return f32::INFINITY;
+        }
+        let pivots = &self.geometry.bone_pivots;
+        let mut chains = vec![0.0_f32; self.parents.len()];
+        for (index, parent) in self.parents.iter().enumerate() {
+            if index != self.head
+                && let Some(parent) = *parent
+            {
+                let link = Vec3::from_array(pivots[index]) - Vec3::from_array(pivots[parent]);
+                chains[index] = chains[parent] + link.length();
+            }
+        }
+        let drawn = self
+            .geometry
+            .bone_reaches()
+            .into_iter()
+            .zip(chains)
+            .filter(|(reach, _)| *reach > 0.0)
+            .map(|(reach, chain)| reach + chain)
+            .fold(0.0, f32::max);
+        Vec3::from_array(self.offset).length() + drawn
+    }
+
     /// Whether the world draws this item fullbright from [`Self::world_pixels`].
     pub fn emissive(&self) -> bool {
         self.world_pixels.is_some()

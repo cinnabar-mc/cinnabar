@@ -13,11 +13,20 @@ use crate::ui_runtime::presentation::publish::capture_hud_frame;
 
 mod empty_ack;
 
-#[test]
-fn server_menu_title_keeps_actor_formatting_and_clears_empty_names() {
+const NAME: u32 = protocol_ids::ActorDataKey::Name.wire_value();
+const FILTERED_NAME: u32 = protocol_ids::ActorDataKey::FilteredName.wire_value();
+
+/// The local player, UI runtime, presentation and world stream, with a server chest menu
+/// opened on a chest minecart whose unique and runtime IDs differ.
+fn open_actor_menu() -> (
+    player_state::PlayerState,
+    UiRuntime,
+    UiPresentationRuntime,
+    chunk_pipeline::WorldStream,
+) {
     let mut player = player_state::PlayerState::new(1);
     let mut runtime = UiRuntime::new(1);
-    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
     let mut stream = chunk_pipeline::WorldStream::new(WorldBootstrap {
         local_player_unique_id: 1,
         local_player_runtime_id: 1,
@@ -78,36 +87,78 @@ fn server_menu_title_keeps_actor_formatting_and_clears_empty_names() {
         runtime.inventory_ledger(&player).storage_slot_count(),
         Some(45)
     );
-    for (sequence, title) in [(2, "§r§aServer menu\n§lPick a game"), (3, "")] {
-        stream
-            .submit(
-                sequence,
-                WorldEvent::Actor(ActorEvent::Metadata(ActorMetadataUpdateEvent {
-                    dimension: 0,
-                    runtime_id: 7,
-                    metadata: Arc::from([ActorMetadata {
-                        key: 4,
-                        value: ActorMetadataValue::String(title.into()),
-                    }]),
-                    properties: Arc::from([]),
-                    tick: sequence,
-                })),
-            )
-            .unwrap();
-        capture_hud_frame(
-            &player,
-            &mut runtime,
-            &mut presentation,
-            Some(&stream),
-            semantic_input::PerspectiveMode::FirstPerson,
+    (player, runtime, presentation, stream)
+}
+
+/// Syncs `names` as `(actor data key, value)` onto the menu's actor, then returns the
+/// captured screen's custom title.
+fn title_after(
+    menu: &mut (
+        player_state::PlayerState,
+        UiRuntime,
+        UiPresentationRuntime,
+        chunk_pipeline::WorldStream,
+    ),
+    sequence: u64,
+    names: &[(u32, &str)],
+) -> Option<String> {
+    let (player, runtime, presentation, stream) = menu;
+    stream
+        .submit(
             sequence,
-            Default::default(),
-        );
-        let expected = (!title.is_empty()).then_some(title);
-        let text = &presentation.hud_frame().window_text;
-        assert_eq!(text.custom_title.as_deref(), expected);
-        assert_eq!(text.title.as_deref(), expected);
+            WorldEvent::Actor(ActorEvent::Metadata(ActorMetadataUpdateEvent {
+                dimension: 0,
+                runtime_id: 7,
+                metadata: names
+                    .iter()
+                    .map(|&(key, name)| ActorMetadata {
+                        key,
+                        value: ActorMetadataValue::String(name.into()),
+                    })
+                    .collect(),
+                properties: Arc::from([]),
+                tick: sequence,
+            })),
+        )
+        .unwrap();
+    capture_hud_frame(
+        player,
+        runtime,
+        presentation,
+        Some(stream.authority().inventory_ui()),
+        true,
+        sequence,
+        Default::default(),
+    );
+    presentation.hud_frame().window_text.custom_title.clone()
+}
+
+#[test]
+fn server_menu_title_keeps_actor_formatting_and_clears_empty_names() {
+    let mut menu = open_actor_menu();
+    for (sequence, title) in [(2, "§r§aServer menu\n§lPick a game"), (3, "")] {
+        let expected = (!title.is_empty()).then(|| title.to_owned());
+        assert_eq!(title_after(&mut menu, sequence, &[(NAME, title)]), expected);
     }
+}
+
+#[test]
+fn server_menu_title_prefers_a_non_empty_filtered_actor_name() {
+    let mut menu = open_actor_menu();
+    assert_eq!(
+        title_after(
+            &mut menu,
+            2,
+            &[(NAME, "Raw title"), (FILTERED_NAME, "F****d title")]
+        )
+        .as_deref(),
+        Some("F****d title")
+    );
+    // An empty filtered name falls back to the name tag.
+    assert_eq!(
+        title_after(&mut menu, 3, &[(FILTERED_NAME, "")]).as_deref(),
+        Some("Raw title")
+    );
 }
 
 #[test]
@@ -223,4 +274,93 @@ fn assert_rendered_chest(retries: u64, snapshot_name: &str, require_delivery_ack
         hit.collection.as_deref() == Some("container_items") && hit.collection_index == Some(53)
     });
     assert!(last.is_some(), "the last chest cell remains interactive");
+}
+
+#[test]
+fn virtual_container_opens_resolves_title_and_emits_virtual_close() {
+    use crate::ui_runtime::presentation::{forms, inventory_pointer::InventoryScreen};
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = crate::test_support::inventory_session(&mut player);
+    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+
+    runtime
+        .enqueue_inventory_event(
+            &mut player,
+            1,
+            1,
+            InventoryEvent::VirtualOpen(protocol::VirtualContainerOpenEvent {
+                container: ContainerIdentity::window(6),
+                session_id: 303,
+                title: Arc::from("§eBedWars Shop"),
+                slots: vec![NetworkItemStack::empty(); 27].into(),
+            }),
+        )
+        .unwrap();
+    runtime.drain_pending_inventory(&mut player);
+
+    assert!(runtime.inventory_open());
+    assert_eq!(
+        InventoryScreen::of_runtime(&player, &runtime),
+        InventoryScreen::Window(protocol::WindowKind::VirtualContainer, 27)
+    );
+    assert_eq!(
+        forms::container_screen_reference(&player, &runtime),
+        Some(json_ui::vanilla::Reference::VirtualContainerVirtualContainerScreen.as_str())
+    );
+    capture_hud_frame(
+        &player,
+        &mut runtime,
+        &mut presentation,
+        None,
+        true,
+        1,
+        Default::default(),
+    );
+    assert_eq!(
+        presentation.hud_frame().window_text.custom_title.as_deref(),
+        Some("§eBedWars Shop")
+    );
+
+    // An empty title stays blank instead of substituting a block-chest fallback.
+    runtime
+        .enqueue_inventory_event(
+            &mut player,
+            1,
+            2,
+            InventoryEvent::VirtualOpen(protocol::VirtualContainerOpenEvent {
+                container: ContainerIdentity::window(6),
+                session_id: 304,
+                title: Arc::from(""),
+                slots: vec![NetworkItemStack::empty(); 9].into(),
+            }),
+        )
+        .unwrap();
+    runtime.drain_pending_inventory(&mut player);
+    capture_hud_frame(
+        &player,
+        &mut runtime,
+        &mut presentation,
+        None,
+        true,
+        2,
+        Default::default(),
+    );
+    assert_eq!(
+        presentation.hud_frame().window_text.custom_title.as_deref(),
+        Some("")
+    );
+
+    runtime.close_inventory(&mut player);
+    assert!(!runtime.inventory_open());
+    assert_eq!(
+        runtime.inventory_ledger(&player).pending_batch().unwrap(),
+        Some((
+            protocol::virtual_container_close_packet(
+                304,
+                protocol::VirtualContainerCloseCause::UserClosed,
+            )
+            .unwrap(),
+            1
+        ))
+    );
 }

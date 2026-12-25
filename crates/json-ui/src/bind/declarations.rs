@@ -44,15 +44,7 @@ pub(super) fn get(src: &Src) -> Arc<Declaration> {
         let declaration = Arc::new(Declaration {
             bags: bag::Bags::new(control),
             observes_scroll: spec::observes_scroll(control, &bindings),
-            uses_visibility: bindings.iter().any(|binding| {
-                !matches!(binding.kind, spec::Kind::View { .. })
-                    && matches!(
-                        binding.condition,
-                        spec::Condition::Visible
-                            | spec::Condition::AlwaysWhenVisible
-                            | spec::Condition::VisibilityChanged
-                    )
-            }),
+            uses_visibility: bindings.iter().any(Binding::uses_visibility),
             radio_group: control.properties.get("radio_toggle_group")
                 == Some(&serde_json::Value::Bool(true)),
             bindings,

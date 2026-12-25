@@ -7,32 +7,28 @@ mod tests;
 
 use super::{
     CharacterPreview, focus,
-    motion::{Kind, mix, opacity},
     paint::{Bounds, Canvas},
-    theme::{CAPTION, EDGE, HEADER5, NEUTRAL80, OUTLINE, TEXT, TEXT_DIMMER, TEXT_DIMMEST},
+    theme::{CAPTION, EDGE, HEADER5, NEUTRAL80, TEXT, TEXT_DIMMER, TEXT_DIMMEST},
     widgets::{self, Variant},
 };
 use launcher::menu::{MenuAction, MenuScreen, MenuView};
 use ui::IconRef;
 use ui_engine::engine::screen::PaintError;
-use ui_engine::engine::screen::Translate;
 
 pub(super) fn draw(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
     size: [f32; 2],
     portrait: Option<IconRef>,
-    translate: Translate<'_>,
 ) -> Result<Option<CharacterPreview>, PaintError> {
     let layout = layout::Layout::new(
         canvas.rem,
         size,
         canvas.title_artwork,
-        view.feeds.home.live_event.is_some(),
         super::updates::available(view),
     );
     let preview = canvas.with_scale(layout.scale, |canvas| {
-        draw_layout(canvas, view, size, portrait, translate, layout)
+        draw_layout(canvas, view, size, portrait, layout)
     })?;
     super::updates::notice(canvas, view, size)?;
     Ok(preview)
@@ -44,7 +40,6 @@ fn draw_layout(
     view: &MenuView,
     size: [f32; 2],
     portrait: Option<IconRef>,
-    translate: Translate<'_>,
     layout: layout::Layout,
 ) -> Result<Option<CharacterPreview>, PaintError> {
     canvas.overlay(size, [0, 0, 0, 96])?;
@@ -101,7 +96,7 @@ fn draw_layout(
     )?;
     canvas.focus_delegate(Some(MenuAction::Navigate(MenuScreen::Play)), None);
     let actions = [left, top, action_right, bottom];
-    action_panel(canvas, view, actions, compact, translate)?;
+    action_panel(canvas, view, actions, compact)?;
     let preview = if compact {
         None
     } else {
@@ -184,7 +179,6 @@ fn action_panel(
     view: &MenuView,
     bounds: Bounds,
     compact: bool,
-    translate: Translate<'_>,
 ) -> Result<(), PaintError> {
     panel(canvas, bounds)?;
     let pad = layout::action_padding(canvas.rem, bounds[2] - bounds[0], compact);
@@ -202,25 +196,11 @@ fn action_panel(
     )?;
     canvas.focus_delegate(Some(MenuAction::Navigate(MenuScreen::Play)), None);
     let clip = canvas.begin_clip(viewport)?;
-    let event_height = if view.feeds.home.live_event.is_some() {
-        layout::LIVE_EVENT_HEIGHT
-    } else {
-        0.0
-    };
     let x = bounds[0] + pad;
     let right = bounds[2] - pad;
-    let mut y = bounds[1] + pad + canvas.r(event_height);
-    if let Some(event) = &view.feeds.home.live_event {
-        let b = [
-            x,
-            y - canvas.r(layout::LIVE_EVENT_HEIGHT),
-            right,
-            y - canvas.r(1.2),
-        ];
-        live_event(canvas, view, b, event, translate)?;
-    }
+    let mut y = bounds[1] + pad;
     canvas.text_line("LET'S PLAY", [x, y], right - x, HEADER5, TEXT)?;
-    y += canvas.r(HEADER5.line + 0.8);
+    y += canvas.r(HEADER5.line + layout::HEADING_GAP);
     canvas.text_line(
         "Your worlds, friends and favorite servers.",
         [x, y],
@@ -228,22 +208,24 @@ fn action_panel(
         CAPTION,
         TEXT_DIMMER,
     )?;
-    y += canvas.r(CAPTION.line + 1.6);
+    y += canvas.r(CAPTION.line + layout::CAPTION_GAP);
     widgets::button(
         canvas,
         view,
-        [x, y, right, y + canvas.r(6.4)],
+        [x, y, right, y + canvas.r(layout::HERO_HEIGHT)],
         Variant::Hero,
         "Play",
         Some(MenuAction::Navigate(MenuScreen::Play)),
     )?;
-    y += canvas.r(7.6);
+    y += canvas.r(layout::HERO_HEIGHT + layout::HERO_GAP);
+    let row = canvas.r(layout::ROW_HEIGHT);
+    let row_step = canvas.r(layout::ROW_HEIGHT + layout::ROW_GAP);
     let midpoint = (x + right) * 0.5;
     let gap = canvas.r(1.2);
     widgets::button(
         canvas,
         view,
-        [x, y, midpoint - gap * 0.5, y + canvas.r(4.8)],
+        [x, y, midpoint - gap * 0.5, y + row],
         Variant::Secondary,
         "Servers",
         Some(MenuAction::Navigate(MenuScreen::Servers)),
@@ -251,25 +233,38 @@ fn action_panel(
     widgets::button(
         canvas,
         view,
-        [midpoint + gap * 0.5, y, right, y + canvas.r(4.8)],
+        [midpoint + gap * 0.5, y, right, y + row],
         Variant::Secondary,
         "Settings",
         Some(MenuAction::Navigate(MenuScreen::Settings)),
     )?;
-    y += canvas.r(5.6);
-    link(
+    y += row_step;
+    let replays = view.replays.available;
+    if replays {
+        widgets::button(
+            canvas,
+            view,
+            [midpoint + gap * 0.5, y, right, y + row],
+            Variant::Secondary,
+            "Replays",
+            Some(MenuAction::Navigate(MenuScreen::Replays)),
+        )?;
+    }
+    let realms_right = if replays { midpoint - gap * 0.5 } else { right };
+    widgets::button(
         canvas,
         view,
-        [x, y, right, y + canvas.r(3.6)],
+        [x, y, realms_right, y + row],
+        Variant::Secondary,
         "Realms",
-        MenuAction::Navigate(MenuScreen::Social),
+        Some(MenuAction::Navigate(MenuScreen::Social)),
     )?;
-    y += canvas.r(4.4);
+    y += row_step;
     if compact {
         widgets::button(
             canvas,
             view,
-            [x, y, right, y + canvas.r(4.8)],
+            [x, y, right, y + row],
             Variant::Neutral,
             "Dressing Room",
             Some(MenuAction::Navigate(MenuScreen::DressingRoom)),
@@ -328,84 +323,4 @@ fn character_panel(
         control: preview,
         clip: preview,
     })
-}
-
-/// Draws a text link with interaction feedback and no idle Realms backing.
-fn link(
-    canvas: &mut Canvas<'_>,
-    view: &MenuView,
-    bounds: Bounds,
-    label: &str,
-    action: MenuAction,
-) -> Result<(), PaintError> {
-    let state = canvas.interaction(view, Some(action));
-    let motion = canvas.feedback(state, true, false, Kind::Surface);
-    let down = canvas.r(0.2) * motion.press;
-    let face = [bounds[0], bounds[1] + down, bounds[2], bounds[3]];
-    let role = canvas.role(NEUTRAL80);
-    let mut fill = role.fill;
-    if action == MenuAction::Navigate(MenuScreen::Social) {
-        fill[3] = 0;
-    }
-    canvas.fill(face, motion.color(fill, role.hovered, role.pressed))?;
-    if motion.focus > 0.0 {
-        canvas.frame(face, EDGE, opacity(OUTLINE, motion.focus))?;
-    }
-    canvas.text_centred(
-        label,
-        face,
-        CAPTION,
-        mix(TEXT_DIMMER, TEXT, motion.hover.max(motion.focus)),
-        false,
-    )?;
-    canvas.hit(action, bounds)
-}
-
-fn live_event(
-    canvas: &mut Canvas<'_>,
-    view: &MenuView,
-    b: Bounds,
-    event: &launcher::menu::LiveEventCard,
-    translate: Translate<'_>,
-) -> Result<(), PaintError> {
-    let label = translate(&event.button_text).map_or_else(
-        || {
-            if event.button_text.starts_with("gathering.") {
-                "Live event"
-            } else {
-                event.button_text.as_str()
-            }
-            .to_owned()
-        },
-        |value| value.to_string(),
-    );
-    let badge = canvas
-        .artwork
-        .and_then(|art| art.get(&event.badge_path))
-        .copied();
-    let label_right = if badge.is_some() {
-        b[2] - canvas.r(6.4)
-    } else {
-        b[2]
-    };
-    link(
-        canvas,
-        view,
-        [b[0], b[1], label_right, b[3]],
-        &label,
-        MenuAction::OpenLiveEvent,
-    )?;
-    if let Some(badge) = badge {
-        canvas.icon_ref(
-            badge,
-            [
-                b[2] - canvas.r(5.6),
-                b[1] + canvas.r(0.8),
-                b[2] - canvas.r(0.8),
-                b[3] - canvas.r(0.8),
-            ],
-        )?;
-        canvas.hit(MenuAction::OpenLiveEvent, [label_right, b[1], b[2], b[3]])?;
-    }
-    Ok(())
 }

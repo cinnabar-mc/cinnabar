@@ -6,8 +6,26 @@ use std::{
     path::{Component, Path},
 };
 
+mod observation;
+pub use observation::{CONTENT_REVALIDATION_INTERVAL, ObservationCache, Snapshot};
+pub(crate) use observation::{ContentDeadline, Identity};
+
 /// Reads a selected regular file with a byte ceiling and refuses a linked final entry.
 pub fn read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    open(path)?.read(limit)
+}
+
+/// Resolves directory aliases and opens the leaf without following links.
+#[cfg(unix)]
+fn open(path: &Path) -> io::Result<Opened> {
+    // A macOS file picker grants only the chosen file, so opening its folder could be denied.
+    let file = regular(open_unix(rustix::fs::CWD, path, false)?)?;
+    Ok(Opened { file })
+}
+
+/// Resolves directory aliases, then opens the leaf without following links.
+#[cfg(not(unix))]
+fn open(path: &Path) -> io::Result<Opened> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -16,7 +34,7 @@ pub fn read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::other("source has no file name"))?;
-    Directory::open(&parent)?.read(Path::new(name), limit)
+    Directory::open(&parent)?.open_file(Path::new(name))
 }
 
 /// An open directory that anchors all reads of one package snapshot.
@@ -56,6 +74,11 @@ impl Directory {
 
     /// Reads one normal relative path through directory handles and bounds growing files.
     pub(crate) fn read(&self, path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+        self.open_file(path)?.read(limit)
+    }
+
+    /// Keeps traversed Windows parents fixed until the leaf observation finishes.
+    pub(crate) fn open_file(&self, path: &Path) -> io::Result<Opened> {
         let components = path
             .components()
             .map(|component| match component {
@@ -78,17 +101,7 @@ impl Directory {
             let directory = index + 1 < components.len();
             #[cfg(unix)]
             {
-                use rustix::fs::{Mode, OFlags, openat};
-                let flags = OFlags::RDONLY
-                    | OFlags::NOFOLLOW
-                    | OFlags::CLOEXEC
-                    | OFlags::NONBLOCK
-                    | if directory {
-                        OFlags::DIRECTORY
-                    } else {
-                        OFlags::empty()
-                    };
-                opened = File::from(openat(&opened, Path::new(name), flags, Mode::empty())?);
+                opened = open_unix(&opened, Path::new(name), directory)?;
             }
             #[cfg(windows)]
             {
@@ -105,20 +118,55 @@ impl Directory {
                 ));
             }
         }
-        if !opened.metadata()?.is_file() {
-            return Err(io::Error::other("source is not a regular file"));
+        Ok(Opened {
+            file: regular(opened)?,
+            #[cfg(windows)]
+            _parents: parents,
+        })
+    }
+}
+
+/// A selected leaf and any parent handles needed to keep its traversal fixed.
+pub(crate) struct Opened {
+    pub(crate) file: File,
+    #[cfg(windows)]
+    _parents: Vec<File>,
+}
+
+impl Opened {
+    /// Reads the already selected regular file within the existing admission ceiling.
+    pub(crate) fn read(&mut self, limit: usize) -> io::Result<Vec<u8>> {
+        if self.file.metadata()?.len() > limit as u64 {
+            return Err(io::Error::other("source exceeds byte limit"));
         }
         let ceiling = u64::try_from(limit)
             .ok()
             .and_then(|limit| limit.checked_add(1))
             .ok_or_else(|| io::Error::other("invalid source byte limit"))?;
         let mut bytes = Vec::new();
-        opened.take(ceiling).read_to_end(&mut bytes)?;
+        (&mut self.file).take(ceiling).read_to_end(&mut bytes)?;
         if bytes.len() > limit {
             return Err(io::Error::other("source exceeds byte limit"));
         }
         Ok(bytes)
     }
+}
+
+/// Refuses directories, FIFOs, sockets and devices.
+fn regular(file: File) -> io::Result<File> {
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("source is not a regular file"));
+    }
+    Ok(file)
+}
+
+/// Opens a Unix entry itself, relative to `base`, without waiting for a FIFO's writer.
+#[cfg(unix)]
+fn open_unix(base: impl std::os::fd::AsFd, path: &Path, directory: bool) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags, openat};
+    let mut flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    flags.set(OFlags::DIRECTORY, directory);
+    Ok(File::from(openat(base, path, flags, Mode::empty())?))
 }
 
 /// Opens a Windows entry itself; directories stay fixed while leaf files allow replacement.

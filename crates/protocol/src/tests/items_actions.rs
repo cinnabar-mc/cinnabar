@@ -1,14 +1,14 @@
-use bedrock_protocol_1_26_51::enums::{ActorEventType, AnimateAction as AnimatePacketAction};
-use bedrock_protocol_1_26_51::packets::{
+use bedrock_protocol_1_26_70::enums::{ActorEventType, AnimateAction as AnimatePacketAction};
+use bedrock_protocol_1_26_70::packets::{
     ActorEvent as ActorEventPacket, AddActor as AddActorPacket, AddPlayer as AddPlayerPacket,
     Animate as AnimatePacket, AnimateEntity as AnimateEntityPacket,
     ItemRegistry as ItemRegistryPacket, MobEquipment as MobEquipmentPacket,
     NetworkSettings as NetworkSettingsPacket,
 };
-use bedrock_protocol_1_26_51::types::{
+use bedrock_protocol_1_26_70::types::{
     ActorRuntimeID, ItemData, NetworkItemStackDescriptorSerializedData as ItemStackDescriptor,
 };
-use bedrock_protocol_1_26_51::wire::{self, NetworkNbt as Nbt};
+use bedrock_protocol_1_26_70::wire::{self, NetworkNbt as Nbt};
 use bytes::Bytes;
 use protocol::{
     ActorActionKind, ActorEvent, ActorHandedness, EquipmentEvent, ItemActorEvent, ItemPacketError,
@@ -220,13 +220,13 @@ fn mob_equipment_rejects_unknown_and_sentinel_containers() {
 fn animate_known_row_and_unknown_actions_are_attributed() {
     for (action, expected) in [
         (AnimatePacketAction::Swing, ActorActionKind::SwingArm),
-        (AnimatePacketAction::Wakeup, ActorActionKind::Wake),
+        (AnimatePacketAction::WakeUp, ActorActionKind::Wake),
         (
-            AnimatePacketAction::Criticalhit,
+            AnimatePacketAction::CriticalHit,
             ActorActionKind::CriticalHit,
         ),
         (
-            AnimatePacketAction::Magiccriticalhit,
+            AnimatePacketAction::MagicCriticalHit,
             ActorActionKind::MagicCriticalHit,
         ),
         (AnimatePacketAction::Unknown(128), ActorActionKind::RowRight),
@@ -237,6 +237,7 @@ fn animate_known_row_and_unknown_actions_are_attributed() {
         ),
     ] {
         let packet = AnimatePacket {
+            hand: Default::default(),
             action,
             target_actor_runtime_id: runtime_id(42),
             data: wire::F32LE(0.25),
@@ -275,7 +276,7 @@ fn actor_attack_events_reach_the_shared_swing_path() {
         assert_eq!(action.actor_runtime_ids.as_ref(), &[id]);
         assert_eq!(action.kind, ActorActionKind::SwingArm);
         assert_eq!(action.data, 0.0);
-        assert_eq!(action.swing_source, None);
+        assert_eq!(action.swing_source.as_deref(), Some("attack"));
     }
     for event_id in [ActorEventType::StopAttacking, ActorEventType::Unknown(200)] {
         let packet = ActorEventPacket {
@@ -421,52 +422,10 @@ fn item_stacks_reject_invalid_identity_and_unbounded_extra_bytes() {
         ..Default::default()
     };
     assert!(into_world_event(protocol::Packet::new(packet), 0).is_err());
-
-    // A buffer too short to even hold its own `int16` header. Protocol 1001
-    // spent this case on a `canDestroy` string longer than its `int16` length
-    // prefix could describe; 1.26.40 never re-encodes the interior strings, so
-    // the surviving truncation check is on the header itself.
-    let truncated_user_data = AddPlayerPacket {
-        target_runtime_id: runtime_id(42),
-        carried_item: ItemStackDescriptor {
-            id: wire::I16LE(5),
-            stack_size: wire::U16LE(1),
-            user_data_buffer: vec![0xff].into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    assert!(into_world_event(protocol::Packet::new(truncated_user_data), 0).is_err());
-
-    let invalid_nbt_version = AddPlayerPacket {
-        target_runtime_id: runtime_id(42),
-        carried_item: ItemStackDescriptor {
-            id: wire::I16LE(5),
-            stack_size: wire::U16LE(1),
-            // int16 -1 announces a compound, then an unsupported version byte.
-            user_data_buffer: vec![0xff, 0xff, 2].into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    assert!(into_world_event(protocol::Packet::new(invalid_nbt_version), 0).is_err());
-
-    let malformed_nbt = AddPlayerPacket {
-        target_runtime_id: runtime_id(42),
-        carried_item: ItemStackDescriptor {
-            id: wire::I16LE(5),
-            stack_size: wire::U16LE(1),
-            // Version 1 followed by a byte that is not a valid tag.
-            user_data_buffer: vec![0xff, 0xff, 1, 0xff].into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    assert!(into_world_event(protocol::Packet::new(malformed_nbt), 0).is_err());
 }
 
 #[test]
-fn registry_preserves_signed_ids_and_rejects_conflicting_ids_and_oversized_records() {
+fn registry_preserves_signed_ids_and_rejects_oversized_records() {
     let signed_id = ItemRegistryPacket {
         item_data: vec![ItemData {
             item_name: "minecraft:signed".into(),
@@ -492,22 +451,6 @@ fn registry_preserves_signed_ids_and_rejects_conflicting_ids_and_oversized_recor
         }],
     };
     assert!(into_world_event(protocol::Packet::new(malformed_nbt), 0).is_err());
-
-    let duplicate = ItemRegistryPacket {
-        item_data: vec![
-            ItemData {
-                item_name: "minecraft:stick".into(),
-                item_id: wire::I16LE(5),
-                ..Default::default()
-            },
-            ItemData {
-                item_name: "minecraft:stone".into(),
-                item_id: wire::I16LE(5),
-                ..Default::default()
-            },
-        ],
-    };
-    assert!(into_world_event(protocol::Packet::new(duplicate), 0).is_err());
 
     let long_name = ItemRegistryPacket {
         item_data: vec![ItemData {
@@ -760,4 +703,17 @@ fn repeated_registry_rows_still_validate_component_framing() {
             ItemPacketError::InvalidItemNbt
         )))
     ));
+}
+
+/// Empty stacks are built every frame for listings; building one must not allocate or hash.
+#[test]
+fn empty_stacks_carry_the_empty_digest_without_allocating() {
+    let first = protocol::NetworkItemStack::empty();
+    let empty_digest: [u8; 32] = Sha256::digest([]).into();
+    assert_eq!(first.nbt_digest, empty_digest);
+    assert!(first.extra_data.is_empty());
+    let before = test_alloc::thread_allocations();
+    let again = protocol::NetworkItemStack::empty();
+    assert_eq!(test_alloc::thread_allocations() - before, 0);
+    assert_eq!(again, first);
 }

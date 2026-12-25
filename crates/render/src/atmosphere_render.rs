@@ -2,6 +2,9 @@ use bevy::render::render_resource::ShaderType;
 use bytemuck::Zeroable;
 use std::collections::HashMap;
 
+mod uniform;
+pub(crate) use uniform::AtmosphereUniform;
+
 use assets::{AtmosphereRole, AtmosphereTexture};
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
@@ -109,6 +112,7 @@ pub(crate) fn install_atmosphere(app: &mut App) {
     crate::media_screen::install_media_screen_render(app);
 
     crate::install_opaque_phase_reset(app.sub_app_mut(RenderApp));
+    crate::world_passes::install(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
         .insert_resource(AtmosphereRenderInstalled)
         .init_resource::<AtmospherePipeline>()
@@ -117,10 +121,12 @@ pub(crate) fn install_atmosphere(app: &mut App) {
             Render,
             (
                 prepare_atmosphere_uniform.in_set(RenderSystems::PrepareResources),
-                prepare_atmosphere_textures.in_set(RenderSystems::PrepareResources),
+                prepare_atmosphere_textures
+                    .in_set(RenderSystems::PrepareResources)
+                    .run_if(render_scene::startup_work::world_work_allowed),
                 prepare_atmosphere_bind_group.in_set(RenderSystems::PrepareBindGroups),
                 queue_atmosphere
-                    .run_if(render_scene::panorama::world_passes_enabled)
+                    .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
             ),
         );
@@ -161,10 +167,10 @@ struct PreparedAtmosphereAssets {
 }
 
 fn init_atmosphere_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
-    AtmosphereFrame::assert_uniform_compat();
+    AtmosphereUniform::assert_uniform_compat();
     let buffer = render_device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("global atmosphere frame"),
-        contents: bytemuck::bytes_of(&AtmosphereFrame::default()),
+        contents: bytemuck::bytes_of(&AtmosphereUniform::from(AtmosphereFrame::default())),
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     });
     let skybox = render_device.create_buffer_with_data(&BufferInitDescriptor {
@@ -206,9 +212,7 @@ fn prepare_atmosphere_uniform(
     uploads: crate::upload_staging::FrameUploads,
 ) {
     let gpu = &mut *gpu;
-    let mask = assets
-        .skybox(crate::pack_skybox::dimension(*frame))
-        .map_or(0, assets::PackSkybox::face_mask);
+    let mask = crate::pack_skybox::face_mask(*frame, &assets);
     gpu.skybox_active = mask != 0 && settings.visible;
     let skybox = crate::pack_skybox::SkyboxUniform::new(*frame, *settings, mask);
     let (frame_changed, skybox_changed) = gpu.uploaded.as_ref().map_or((true, true), |old| {
@@ -218,7 +222,11 @@ fn prepare_atmosphere_uniform(
         )
     });
     if frame_changed {
-        uploads.write(&gpu.buffer, 0, bytemuck::bytes_of(&*frame));
+        uploads.write(
+            &gpu.buffer,
+            0,
+            bytemuck::bytes_of(&AtmosphereUniform::from(*frame)),
+        );
         #[cfg(test)]
         {
             gpu.uniform_writes[0] += 1;
@@ -264,7 +272,7 @@ impl FromWorld for AtmospherePipeline {
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: Some(AtmosphereFrame::min_size()),
+                    min_binding_size: Some(AtmosphereUniform::min_size()),
                 },
                 count: None,
             },
@@ -386,6 +394,8 @@ struct AtmospherePipelineKey {
     hdr: bool,
     stars: bool,
     skybox: bool,
+    /// The stock sky also writes its opaque alpha, so it can stand in for the scene clear.
+    opaque_alpha: bool,
 }
 
 // Target Stars material uses OneMinusDestColor→One and disables alpha writes.
@@ -426,7 +436,11 @@ impl Specializer<RenderPipeline> for AtmospherePipelineSpecializer {
         } else {
             None
         };
-        target.write_mask = ColorWrites::RED | ColorWrites::GREEN | ColorWrites::BLUE;
+        target.write_mask = if key.opaque_alpha && !key.stars && !key.skybox {
+            ColorWrites::ALL
+        } else {
+            ColorWrites::RED | ColorWrites::GREEN | ColorWrites::BLUE
+        };
         if key.skybox {
             descriptor.depth_stencil.as_mut().unwrap().depth_compare =
                 Some(CompareFunction::Greater);
@@ -451,7 +465,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for AtmospherePipeline {
         view: crate::pipeline_warmup::WarmView,
         ids: &mut crate::pipeline_warmup::WarmupIds,
     ) -> Result<(), BevyError> {
-        for (stars, skybox) in [(false, false), (true, false), (false, true)] {
+        for (stars, skybox, opaque_alpha) in SKY_VARIANTS {
             ids.push(self.variants.specialize(
                 cache,
                 AtmospherePipelineKey {
@@ -459,6 +473,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for AtmospherePipeline {
                     hdr: view.hdr,
                     stars,
                     skybox,
+                    opaque_alpha,
                 },
             )?);
         }
@@ -549,6 +564,14 @@ fn prepare_atmosphere_bind_group(
     gpu.bound_asset_identity = Some(asset_identity);
 }
 
+/// Stars, pack skybox and opaque-alpha flags of every sky pipeline a view draws with.
+const SKY_VARIANTS: [(bool, bool, bool); 4] = [
+    (false, false, false),
+    (false, false, true),
+    (true, false, false),
+    (false, true, false),
+];
+
 /// Prepares only the current views' sky pipelines for the ordered sky pass.
 fn queue_atmosphere(
     pipeline_cache: Res<PipelineCache>,
@@ -558,12 +581,13 @@ fn queue_atmosphere(
 ) {
     gpu.pipelines.clear();
     for (view, msaa) in &views {
-        for (stars, skybox) in [(false, false), (true, false), (false, true)] {
+        for (stars, skybox, opaque_alpha) in SKY_VARIANTS {
             let key = AtmospherePipelineKey {
                 msaa: *msaa,
                 hdr: view.hdr,
                 stars,
                 skybox,
+                opaque_alpha,
             };
             if let Ok(id) = pipeline.variants.specialize(&pipeline_cache, key) {
                 gpu.pipelines.insert(key, id);
@@ -580,6 +604,10 @@ mod tests;
 #[cfg(test)]
 #[path = "atmosphere_render/sky_pass_tests.rs"]
 mod sky_pass_tests;
+
+#[cfg(test)]
+#[path = "scene_target/clear_tests.rs"]
+mod scene_clear_tests;
 
 #[cfg(test)]
 #[path = "atmosphere_pipeline_tests.rs"]

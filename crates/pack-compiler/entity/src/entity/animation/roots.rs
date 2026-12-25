@@ -40,6 +40,57 @@ pub(super) fn animation_aliases(value: &Value) -> Result<BTreeMap<Box<str>, Box<
     Ok(aliases)
 }
 
+/// Rewrites a client entity in the schema whose animations and activation roots are named
+/// fields. Returns whether the document is in that schema, and so can merge with another.
+pub fn upgrade_legacy_entity(value: &mut Value) -> bool {
+    let legacy = match schema_version(value) {
+        Some(version) if version >= (1, 10) => false,
+        Some(version) if version >= (1, 8) => true,
+        _ => return false,
+    };
+    let aliases = animation_aliases(value);
+    if !legacy {
+        let animations = value.pointer_mut("/minecraft:client_entity/description/animations");
+        if let (Some(animations @ Value::Array(_)), Ok(aliases)) = (animations, aliases) {
+            *animations = named_animations(aliases);
+        }
+        return true;
+    }
+    let (Ok(aliases), Some(roots)) = (aliases, activation_roots(value)) else {
+        return false;
+    };
+    let description = &mut value["minecraft:client_entity"]["description"];
+    let Some(fields) = description.as_object_mut() else {
+        return false;
+    };
+    fields.remove("animation_controllers");
+    if !aliases.is_empty() {
+        fields.insert("animations".into(), named_animations(aliases));
+    }
+    match fields.get_mut("scripts") {
+        Some(Value::Object(scripts)) => {
+            scripts.remove("animate");
+        }
+        _ => {
+            fields.remove("scripts");
+        }
+    }
+    if !roots.is_empty() {
+        let animate = roots.into_iter().map(|root| Value::from(root.alias));
+        description["scripts"]["animate"] = animate.collect::<Vec<_>>().into();
+    }
+    value["format_version"] = "1.10.0".into();
+    true
+}
+
+fn named_animations(aliases: BTreeMap<Box<str>, Box<str>>) -> Value {
+    aliases
+        .into_iter()
+        .map(|(alias, target)| (alias.into(), Value::from(target.as_ref())))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
 pub(crate) fn description(value: &Value) -> Option<&serde_json::Map<String, Value>> {
     value
         .get("minecraft:client_entity")
@@ -52,6 +103,11 @@ pub(crate) fn description(value: &Value) -> Option<&serde_json::Map<String, Valu
 pub(crate) struct ActivationRoot {
     pub alias: String,
     pub condition: Option<String>,
+}
+
+/// Reports whether the entity schema activates any animation or controller aliases.
+pub fn has_entity_animation_roots(value: &Value) -> bool {
+    activation_roots(value).is_some_and(|roots| !roots.is_empty())
 }
 
 /// Returns the aliases a rig plays each tick, or `None` for an unrecognized schema.

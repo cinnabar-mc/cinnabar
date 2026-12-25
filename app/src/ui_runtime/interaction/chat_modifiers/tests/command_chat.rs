@@ -1,11 +1,32 @@
 //! The command shortcut opens the editor with its prefix and consumes the opening key.
 
 use super::*;
+use bevy::window::CursorGrabMode;
 
 #[test]
 fn slash_opens_chat_with_one_prefix_and_typing_continues_after_it() {
     command_chat_opens(KeyCode::Slash, false);
     command_chat_opens(KeyCode::Slash, true);
+}
+
+#[test]
+fn command_shortcut_opens_a_command_after_dismissing_chat() {
+    for (draft, expected) in [
+        ("unfinished", "/"),
+        ("/help", "/help"),
+        ("  /help", "  /help"),
+    ] {
+        let mut h = Harness::new();
+        h.press(KeyCode::KeyT, None);
+        h.press(KeyCode::KeyH, Some(draft));
+        h.app
+            .world_mut()
+            .resource_mut::<UiRuntimeResource>()
+            .dismiss_chat();
+        h.press(KeyCode::Slash, Some("/"));
+        assert_eq!(h.text(), expected);
+        assert!(h.app.world().resource::<UiRuntimeResource>().chat_focused());
+    }
 }
 
 #[test]

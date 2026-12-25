@@ -1,8 +1,6 @@
-use bevy::camera::RenderTarget;
-
 use super::*;
 use crate::chunk::gpu_cull::app_tests::{
-    KEYS, camera_transform, chunk_app, frame, insert_meshes, noop_render_plugin,
+    KEYS, camera_transform, chunk_app, frame, insert_meshes, noop_render_plugin, spawn_camera,
 };
 
 /// Builds a visible class in the main-entity order required by Bevy's lookup.
@@ -69,6 +67,89 @@ fn a_still_view_reuses_its_lists_until_its_visible_terrain_changes() {
             ..default()
         }
     );
+}
+
+/// Queues a view that draws every sub-chunk; returns the ones it had to admit.
+fn admitted(
+    retained: &mut RetainedTerrainBatches,
+    view: Entity,
+    visible: &[Entity],
+    changed: &[Entity],
+) -> Vec<Entity> {
+    for &entity in changed {
+        retained
+            .changes
+            .record(entity, Some(MainEntity::from(entity)));
+    }
+    let changes = retained.begin_frame();
+    let mut admitted = Vec::new();
+    let drawable = retained
+        .refresh_view(view, Some(&class(visible)), &changes, true)
+        .drawable(|entity, main| {
+            admitted.push(entity);
+            Some(DrawableTerrain {
+                entity,
+                main,
+                key: KEYS[0],
+                solid: true,
+                cutout: false,
+                model: false,
+                depth_liquid: false,
+            })
+        })
+        .iter()
+        .map(|terrain| terrain.entity)
+        .collect::<Vec<_>>();
+    let expected = class(visible).entities_cpu_culling;
+    assert!(
+        drawable
+            .iter()
+            .eq(expected.iter().map(|(entity, _)| entity))
+    );
+    admitted
+}
+
+#[test]
+fn only_terrain_that_entered_the_view_or_changed_is_admitted_again() {
+    let mut world = World::new();
+    let [a, b, c, view] = [(); 4].map(|_| world.spawn_empty().id());
+    let mut retained = RetainedTerrainBatches::default();
+    let sorted = |entities: &[Entity]| {
+        class(entities)
+            .iter_visible()
+            .map(|(&entity, _)| entity)
+            .collect::<Vec<_>>()
+    };
+    let queue = &mut |visible: &[Entity], changed: &[Entity]| {
+        admitted(&mut retained, view, visible, changed)
+    };
+    assert_eq!(queue(&[a, b], &[]), sorted(&[a, b]));
+    assert_eq!(queue(&[b, c], &[]), [c]);
+    assert_eq!(queue(&[b, c], &[b]), [b]);
+    assert_eq!(queue(&[a, b, c], &[c]), sorted(&[a, c]));
+    assert_eq!(queue(&[b], &[a]), []);
+    assert_eq!(queue(&[a, b], &[]), [a], "a change while hidden is read");
+    retained.changes.record(c, None);
+    let before = retained.stats.lists_rebuilt;
+    assert_eq!(admitted(&mut retained, view, &[a, b], &[]), []);
+    assert_eq!(retained.stats.lists_rebuilt, before + 1);
+    retained.changes.record(a, Some(MainEntity::from(a)));
+    retained.changes.record(a, None);
+    assert_eq!(admitted(&mut retained, view, &[a, b], &[]), [a]);
+    retained.changes.invalidate_all();
+    assert_eq!(admitted(&mut retained, view, &[a, b], &[]), sorted(&[a, b]));
+}
+
+#[test]
+fn lists_left_unbuilt_after_going_stale_are_admitted_in_full() {
+    let mut world = World::new();
+    let [a, b, view] = [(); 3].map(|_| world.spawn_empty().id());
+    let mut retained = RetainedTerrainBatches::default();
+    admitted(&mut retained, view, &[a, b], &[]);
+    retained.changes.record(a, Some(MainEntity::from(a)));
+    let changes = retained.begin_frame();
+    retained.refresh_view(view, Some(&class(&[b])), &changes, true);
+    assert_eq!(admitted(&mut retained, view, &[a, b], &[]).len(), 2);
 }
 
 #[test]
@@ -235,27 +316,6 @@ fn a_still_direct_view_rebuilds_its_lists_only_for_visible_changes() {
     }
     assert!(stats(&app).lists_rebuilt > still.lists_rebuilt);
     assert!(queued_terrain(&app) > queued);
-}
-
-fn spawn_camera(app: &mut App, transform: Transform, order: isize) -> Entity {
-    let image = app
-        .world_mut()
-        .resource_mut::<Assets<Image>>()
-        .add(Image::new_target_texture(
-            64,
-            48,
-            TextureFormat::Rgba8Unorm,
-            None,
-        ));
-    app.world_mut()
-        .spawn((
-            Camera3d::default(),
-            Camera { order, ..default() },
-            RenderTarget::Image(image.into()),
-            Msaa::Off,
-            transform,
-        ))
-        .id()
 }
 
 /// The CPU-planned indirect path: a still view rebuilds no pass, a move inside one facing cell

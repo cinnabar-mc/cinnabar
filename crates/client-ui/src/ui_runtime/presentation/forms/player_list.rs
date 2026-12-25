@@ -14,10 +14,10 @@ impl UiPresentationRuntime {
     pub(in super::super) fn clear_player_list(&mut self) {
         self.screens.player_list = None;
         if let Some(engine) = self.engine.as_deref() {
-            engine
-                .textures
-                .lock()
-                .set_client_rasters(&Default::default());
+            engine.textures.lock().set_client_rasters(
+                ui_screens::player_list::PORTRAIT_RASTER_NAMESPACE,
+                &Default::default(),
+            );
         }
     }
 
@@ -33,7 +33,7 @@ impl UiPresentationRuntime {
     ) -> Result<(), UiPresentationError> {
         if !runtime.player_list_held()
             || runtime.ui_focused(player)
-            || self.menu_view.is_some()
+            || self.menu.menu_view.is_some()
             || self.loading_stage.is_some()
             || self
                 .screens
@@ -45,6 +45,7 @@ impl UiPresentationRuntime {
         {
             return Ok(());
         }
+        let available_y = self.touch_roster_region(runtime, nodes, next, metrics, content)?;
         let Some(renderer) = self.engine.as_deref() else {
             return Ok(());
         };
@@ -53,10 +54,10 @@ impl UiPresentationRuntime {
             .player_list
             .get_or_insert_with(PlayerList::default);
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &|_| None,
@@ -66,7 +67,13 @@ impl UiPresentationRuntime {
             next,
             renderers: &mut [],
         };
-        list.paint(renderer, runtime.player_roster.rows(), &mut paint_frame)?;
+        list.set_header(runtime.session.player_roster.level_name());
+        list.paint(
+            renderer,
+            runtime.session.player_roster.rows(),
+            &mut paint_frame,
+            available_y,
+        )?;
         Ok(())
     }
 }

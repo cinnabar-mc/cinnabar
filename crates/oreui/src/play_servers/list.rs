@@ -1,5 +1,6 @@
 //! Group headers retain visibility and order preferences independently of the picked server.
 
+use super::super::icons::{self, Icon};
 use super::super::motion::{Feedback, Kind, mix, opacity};
 use super::super::theme::TEXT_DIMMEST;
 use crate::images::CHEVRON_DOWN_IMAGE;
@@ -55,8 +56,16 @@ pub(super) fn draw(
         let bottom = y + total * progress;
         let clip_top = y.max(viewport[0]);
         let clip_bottom = bottom.min(viewport[1]);
-        if progress > 0.0 && clip_bottom > clip_top {
-            let clip = canvas.begin_clip([span[0], clip_top, span[1], clip_bottom])?;
+        let visible = progress > 0.0 && clip_bottom > clip_top;
+        // Rows scrolled out of an open group keep their place in the focus
+        // order, so keyboard focus reaches and reveals them instead of skipping ahead.
+        let focus_hidden = !collapsed;
+        if visible || focus_hidden {
+            let clip = if visible {
+                Some(canvas.begin_clip([span[0], clip_top, span[1], clip_bottom])?)
+            } else {
+                None
+            };
             let alpha = canvas.alpha;
             canvas.alpha *= progress;
             let first_hit = canvas.hits.len();
@@ -65,16 +74,13 @@ pub(super) fn draw(
             let mut row_top = y;
             for &index in entries {
                 let height = row_height(canvas, view, *group, index, images);
-                if row_top + height > clip_top && row_top < clip_bottom {
-                    entry(
-                        canvas,
-                        view,
-                        *group,
-                        index,
-                        [span[0], row_top, span[1], row_top + height],
-                        selected,
-                        images,
-                    )?;
+                let bounds = [span[0], row_top, span[1], row_top + height];
+                if visible && row_top + height > clip_top && row_top < clip_bottom {
+                    entry(canvas, view, *group, index, bounds, selected, images)?;
+                } else if focus_hidden {
+                    for (action, area) in targets(canvas, *group, index, bounds) {
+                        canvas.focus_target(action, area)?;
+                    }
                 }
                 row_top += height;
             }
@@ -84,7 +90,9 @@ pub(super) fn draw(
                 canvas.focus_hits.truncate(first_focus_hit);
             }
             canvas.alpha = alpha;
-            canvas.end_clip(clip);
+            if let Some(clip) = clip {
+                canvas.end_clip(clip);
+            }
         }
         if let Some(transitions) = canvas.transitions.as_deref_mut() {
             transitions
@@ -133,10 +141,22 @@ pub(super) fn draw(
 }
 
 fn entries(view: &MenuView, group: ServerGroup) -> Vec<usize> {
-    match group {
+    let mut indices = match group {
         ServerGroup::Featured => group_entries(view, "featured"),
         ServerGroup::Creator => group_entries(view, "creator"),
         ServerGroup::Saved => (0..view.servers.len()).collect(),
+    };
+    indices.sort_by_key(|&index| !pinned(view, group, index));
+    indices
+}
+
+fn pinned(view: &MenuView, group: ServerGroup, index: usize) -> bool {
+    match group {
+        ServerGroup::Saved => view.servers[index].favorite,
+        ServerGroup::Featured | ServerGroup::Creator => view
+            .settings_options
+            .server_list()
+            .catalog_pinned(&view.featured[index].address),
     }
 }
 
@@ -154,6 +174,30 @@ fn row_height(
     canvas.r(if tall { 6.0 } else { 4.0 })
 }
 
+/// Keep selection and pinning separate even outside the scroll viewport.
+fn targets(
+    canvas: &Canvas<'_>,
+    group: ServerGroup,
+    index: usize,
+    b: Bounds,
+) -> [(MenuAction, Bounds); 2] {
+    let (row, pin) = match group {
+        ServerGroup::Saved => (
+            MenuAction::SelectSaved(index),
+            MenuAction::ToggleFavorite(index),
+        ),
+        ServerGroup::Featured | ServerGroup::Creator => (
+            MenuAction::SelectFeatured(index),
+            MenuAction::ToggleCatalogPin(index),
+        ),
+    };
+    let right = b[2] - canvas.r(4.4);
+    [
+        (row, [b[0], b[1], right, b[3]]),
+        (pin, [right, b[1], b[2], b[3]]),
+    ]
+}
+
 fn entry(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
@@ -163,16 +207,32 @@ fn entry(
     selected: Option<Selection>,
     images: &HashMap<String, IconRef>,
 ) -> Result<(), PaintError> {
+    let [(action, row), (pin, slot)] = targets(canvas, group, index, b);
+    canvas.hit(action, row)?;
+    canvas.hit(pin, slot)?;
+    let right = row[2];
+    let selection = match group {
+        ServerGroup::Saved => Selection::Saved(index),
+        ServerGroup::Featured | ServerGroup::Creator => Selection::Featured(index),
+    };
+    server_row(canvas, view, b, selected == Some(selection), action)?;
+    let state = canvas.interaction(view, Some(pin));
+    let (icon, color) = if pinned(view, group, index) {
+        (Icon::Pinned, super::super::theme::SUCCESS_TINT)
+    } else {
+        (Icon::Pin, TEXT_DIMMEST)
+    };
+    icons::draw_centred(canvas, icon, slot, if state.hovered { TEXT } else { color })?;
+    if state.focused {
+        canvas.frame(
+            slot,
+            super::super::theme::EDGE,
+            super::super::theme::OUTLINE,
+        )?;
+    }
     let pad = canvas.r(1.6);
     if group == ServerGroup::Saved {
         let server = &view.servers[index];
-        server_row(
-            canvas,
-            view,
-            b,
-            selected == Some(Selection::Saved(index)),
-            MenuAction::SelectSaved(index),
-        )?;
         let caption = view
             .feeds
             .pings
@@ -181,19 +241,12 @@ fn entry(
             .map_or(server.address.as_str(), |p| p.motd.as_str());
         return server_text(
             canvas,
-            [b[0] + pad, b[1], b[2] - pad, b[3]],
+            [b[0] + pad, b[1], right, b[3]],
             &server.name,
             caption,
         );
     }
     let server = &view.featured[index];
-    server_row(
-        canvas,
-        view,
-        b,
-        selected == Some(Selection::Featured(index)),
-        MenuAction::SelectFeatured(index),
-    )?;
     let mut text_left = b[0] + pad;
     if let Some(icon) = images.get(&server.image_path) {
         let side = 40.0 * super::super::icons::native_scale(canvas);
@@ -222,7 +275,7 @@ fn entry(
     }
     server_text(
         canvas,
-        [text_left, b[1], b[2] - pad, b[3]],
+        [text_left, b[1], right, b[3]],
         &server.name,
         &server_caption(view, server),
     )

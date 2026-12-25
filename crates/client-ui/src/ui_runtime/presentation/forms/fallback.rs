@@ -36,7 +36,8 @@ impl UiPresentationRuntime {
         let list_top = top + 64.0;
         let list_height = (panel_height - 80.0 - base_row).max(1.0);
         let list_bottom = list_top + list_height;
-        let resolve = |text: &protocol::FormText| runtime.resolve_form_text(text);
+        let budget = protocol::FormTextBudget::default();
+        let resolve = |text: &protocol::FormText| runtime.resolve_form_text(text, &budget);
         let (title, body_text, labels): (String, String, Vec<Arc<str>>) = match &entry.model {
             ServerFormModel::TextMenu(menu) => (
                 resolve(&menu.title),
@@ -52,9 +53,12 @@ impl UiPresentationRuntime {
                 }).collect(),
             ),
             ServerFormModel::NpcDialogue(npc) => (
-                npc.npc_name.to_string(),
-                npc.dialogue.to_string(),
-                npc.buttons.iter().map(|button| Arc::clone(&button.text)).collect(),
+                resolve(&npc.npc_name),
+                resolve(&npc.dialogue),
+                npc.buttons
+                    .iter()
+                    .map(|button| Arc::from(resolve(&button.text)))
+                    .collect(),
             ),
             ServerFormModel::Modal(modal) => (
                 resolve(&modal.title),
@@ -84,12 +88,13 @@ impl UiPresentationRuntime {
             _ => None,
         };
         // Controlled diagnostic text has its own layout budget, never reducing
-        // the valid server-authored body's 16 KiB text budget.
+        // the valid server-authored body's text budget.
         let notice_layout = notice
             .as_deref()
             .map(|notice| {
-                self.layouts
-                    .layout(metrics.request(notice, (text_width * 64.0) as u32, &self.font))
+                self.text
+                    .layouts
+                    .layout(metrics.request(notice, (text_width * 64.0) as u32, &self.text.font))
                     .map_err(UiPresentationError::Text)
             })
             .transpose()?;
@@ -97,22 +102,22 @@ impl UiPresentationRuntime {
             .as_ref()
             .map_or(0.0, |layout| layout.size_64()[1] as f32 / 64.0 + 16.0);
         let title_layout = fit_line(self, metrics, &title, text_width)?;
-        let body_layout =
-            match self
-                .layouts
-                .layout(metrics.request(body, (text_width * 64.0) as u32, &self.font))
-            {
-                Ok(layout) => layout,
-                Err(_) => {
-                    // Server-authored formatting can exhaust the renderer's own
-                    // span budget. Remain nonfatal and offer cancel, not fake controls.
-                    body = "The server's text could not be displayed. Close this form.";
-                    buttons = &[];
-                    self.layouts
-                        .layout(metrics.request(body, (text_width * 64.0) as u32, &self.font))
-                        .map_err(UiPresentationError::Text)?
-                }
-            };
+        let body_layout = match self.text.layouts.layout(metrics.request(
+            body,
+            (text_width * 64.0) as u32,
+            &self.text.font,
+        )) {
+            Ok(layout) => layout,
+            Err(_) => {
+                // Remain nonfatal and offer cancel, not fake controls.
+                body = "The server's text could not be displayed. Close this form.";
+                buttons = &[];
+                self.text
+                    .layouts
+                    .layout(metrics.request(body, (text_width * 64.0) as u32, &self.text.font))
+                    .map_err(UiPresentationError::Text)?
+            }
+        };
         let body_height = if body.is_empty() {
             0.0
         } else {
@@ -133,14 +138,14 @@ impl UiPresentationRuntime {
         solid(
             nodes,
             next,
-            self.solid_texture_page,
+            self.images.solid_texture_page,
             rect(0.0, 0.0, width, height)?,
             [4, 6, 10, 214],
         );
         solid(
             nodes,
             next,
-            self.solid_texture_page,
+            self.images.solid_texture_page,
             rect(left, top, left + panel_width, top + panel_height)?,
             [22, 29, 39, 255],
         );
@@ -216,7 +221,7 @@ impl UiPresentationRuntime {
             nodes.push(
                 UiNode::new(UiNodeId::new(*next), Some(list_clip), bounds).with_visual(
                     UiVisual::Solid {
-                        texture_page: self.solid_texture_page,
+                        texture_page: self.images.solid_texture_page,
                         color: if runtime.server_forms().focus() == index {
                             [55, 112, 151, 255]
                         } else {
@@ -270,7 +275,7 @@ impl UiPresentationRuntime {
         solid(
             nodes,
             next,
-            self.solid_texture_page,
+            self.images.solid_texture_page,
             cancel,
             if runtime.server_forms().focus() == buttons.len() {
                 [55, 112, 151, 255]
@@ -307,6 +312,9 @@ pub(super) fn fit_line(
     value: &str,
     width: f32,
 ) -> Result<Arc<TextLayout>, UiPresentationError> {
+    // The few lines a label shows never need more than this prefix.
+    let full = value.len();
+    let value = &value[..value.floor_char_boundary(ui::UiLimits::MAX_TEXT_BYTES.min(full))];
     let ends = value
         .char_indices()
         .map(|(index, _)| index)
@@ -316,21 +324,23 @@ pub(super) fn fit_line(
     let mut low = 0;
     let mut high = ends.len();
     let mut best = presentation
+        .text
         .layouts
-        .layout(metrics.request("", wrap, &presentation.font))
+        .layout(metrics.request("", wrap, &presentation.text.font))
         .map_err(UiPresentationError::Text)?;
     while low < high {
         let middle = low + (high - low) / 2;
         let end = ends[middle];
-        let text = if end < value.len() {
+        let text = if end < full {
             format!("{}…", &value[..end])
         } else {
             value.to_owned()
         };
         let candidate =
             presentation
+                .text
                 .layouts
-                .layout(metrics.request(&text, wrap, &presentation.font));
+                .layout(metrics.request(&text, wrap, &presentation.text.font));
         let Ok(candidate) = candidate else {
             high = middle;
             continue;

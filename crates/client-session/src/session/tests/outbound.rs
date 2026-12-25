@@ -103,7 +103,7 @@ fn a_rejected_batch_does_not_emit_an_empty_frame_or_lose_packet_capacity() {
     handle.commands = commands;
     assert!(matches!(
         handle.send_inventory_packets(vec![test_packet(), test_packet()]),
-        Err(super::super::BatchSendError::Full)
+        Err(protocol::BatchSendError::Full)
     ));
     assert_eq!(handle.pending_command_count(), 0);
     handle.flush_frame();
@@ -400,8 +400,9 @@ async fn chat_send_failure_identifies_the_exact_outbox_item() {
     ));
 }
 
+/// A transfer whose write failed never happened, so the blob cache keeps its state.
 #[tokio::test]
-async fn fast_transfer_trace_arms_before_send_and_cancels_after_send_failure() {
+async fn failed_transfer_write_does_not_reset_the_blob_cache() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let (world_event_tx, _world_events) = mpsc::channel(WORLD_EVENT_CAPACITY);
     let (commands, command_rx) = mpsc::channel(COMMAND_CAPACITY);
@@ -428,7 +429,7 @@ async fn fast_transfer_trace_arms_before_send_and_cancels_after_send_failure() {
         })
         .unwrap();
     run_network_pump(
-        TraceOrderingFailSession {
+        TransferFailSession {
             calls: Arc::clone(&calls),
         },
         NetworkSequencer::new(SessionGeneration::new(7), 0, 42),
@@ -439,7 +440,7 @@ async fn fast_transfer_trace_arms_before_send_and_cancels_after_send_failure() {
     )
     .await;
 
-    assert_eq!(*calls.lock().unwrap(), ["begin", "send", "cancel"]);
+    assert_eq!(*calls.lock().unwrap(), ["send"]);
 }
 
 #[tokio::test]
@@ -699,7 +700,7 @@ async fn transfer_barrier_waits_for_its_write_to_complete() {
         .iter()
         .position(|event| matches!(event, WorldIngress::FastTransferBarrier { .. }))
         .unwrap();
-    // Whatever was decoded before the trace armed precedes the barrier; nothing decoded while
+    // Whatever was decoded before the pause precedes the barrier; nothing decoded while
     // the write was pending may slip ahead of it.
     assert!(events[..barrier].len() <= 1);
     shutdown.send_replace(true);
@@ -884,4 +885,75 @@ fn command_queued_during_a_blocked_inbound_decode_is_written_before_the_decode_e
         driver.join().unwrap(),
         "the batch must be written while the inbound decode still holds the pump"
     );
+}
+
+/// Ordinary gameplay packet families keep call order and share the explicit frame boundary.
+#[test]
+fn gameplay_packet_families_share_a_batch_in_admission_order() {
+    let (handle, mut captured) = NetworkHandle::stub_capturing_packets();
+    let movement = protocol::player_auth_input(protocol::PlayerAuthInputSnapshot {
+        tick: 11,
+        position: [0.0; 3],
+        delta: [0.0; 3],
+        move_vector: [0.0; 2],
+        analogue_move_vector: [0.0; 2],
+        raw_move_vector: [0.0; 2],
+        pitch: 0.0,
+        yaw: 0.0,
+        head_yaw: 0.0,
+        interact_rotation: [0.0, 0.0],
+        camera_orientation: [0.0, 0.0, 1.0],
+        flags: protocol::PlayerInputFlags::NONE,
+        input_mode: protocol::PlayerInputMode::Mouse,
+        interaction_model: protocol::PlayerInteractionModel::Crosshair,
+        vehicle: None,
+    })
+    .unwrap();
+    let transaction = protocol::click_air_packet(
+        protocol::HeldItemRequest {
+            hand: protocol::ItemUseHand::Mainhand,
+            selected_slot: 0,
+            selected_item: protocol::VerifiedNetworkItemStack::try_new(
+                protocol::NetworkItemStack::empty(),
+                protocol::NetworkItemStack::empty().nbt_digest,
+            )
+            .unwrap(),
+            player_position: [0.0; 3],
+        },
+        None,
+    )
+    .unwrap();
+    let expected = [
+        movement,
+        transaction,
+        protocol::swing_arm_packet(42, protocol::SwingSource::Attack),
+        protocol::entity_hover_packet(Some((9, [0.0; 3]))),
+        protocol::stop_sleeping_packet(42),
+        protocol::select_hotbar_slot_packet(42, 0, &protocol::NetworkItemStack::empty()).unwrap(),
+        protocol::network_stack_latency_reply(17),
+    ];
+    // Repeat with latency at each boundary; it must never split or reorder the surrounding sends.
+    for latency_index in 0..expected.len() {
+        for packet in &expected[..latency_index] {
+            handle.send_inventory_packet(packet.clone()).unwrap();
+        }
+        handle.send_latency_reply(99).unwrap();
+        for packet in &expected[latency_index..] {
+            handle.send_inventory_packet(packet.clone()).unwrap();
+        }
+        assert!(captured.take_flushed_frame().is_none());
+        handle.flush_frame();
+        let frame = captured.take_flushed_frame().expect("one frame");
+        let ordered = expected[..latency_index]
+            .iter()
+            .cloned()
+            .chain([protocol::network_stack_latency_reply(99)])
+            .chain(expected[latency_index..].iter().cloned());
+        let bytes = |packet: &protocol::Packet| protocol::encode(packet).unwrap();
+        assert_eq!(
+            frame.iter().map(bytes).collect::<Vec<_>>(),
+            ordered.map(|packet| bytes(&packet)).collect::<Vec<_>>()
+        );
+        assert!(captured.take_flushed_frame().is_none());
+    }
 }

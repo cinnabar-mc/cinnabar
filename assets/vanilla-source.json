@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "tag": "v1.26.50.4",
-  "commit": "46ba6ea985fb5a92d79a9419198f10dda14c199d",
-  "archive": "bedrock-samples-v1.26.50.4-full.zip",
-  "url": "https://github.com/Mojang/bedrock-samples/releases/download/v1.26.50.4/bedrock-samples-v1.26.50.4-full.zip",
-  "sha256": "c0b6151f5f9a0c31ebe3c909dfc82d97f12473ed2c6e039aa7e22d667042026c",
+  "tag": "v1.26.70.3",
+  "commit": "8f675ac1018d3c170a8cc1027421275c7867ad2b",
+  "archive": "bedrock-samples-v1.26.70.3-full.zip",
+  "url": "https://github.com/Mojang/bedrock-samples/releases/download/v1.26.70.3/bedrock-samples-v1.26.70.3-full.zip",
+  "sha256": "59544a21ded3fe7dc1ba94b9c64b1dc1d8e1faf606d935af2919ad977890f3f7",
   "artifact_policy": "local-only",
-  "cache_dir": ".local/assets/bedrock-samples/v1.26.50.4/full"
+  "cache_dir": ".local/assets/bedrock-samples/v1.26.70.3/full"
 }

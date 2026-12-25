@@ -98,6 +98,10 @@ impl VariableLayout {
             .get(clip)
             .copied()
             .unwrap_or(PresentationReads {
+                frame: true,
+                time: true,
+                walk: true,
+                rotation: true,
                 camera: true,
                 swing: true,
             })

@@ -144,8 +144,10 @@ impl ModHost {
         session: Option<mod_api::drawing::DrawingSession>,
     ) -> Result<Self> {
         let authorized_grants = grants.clone();
+        let declarations = crate::declarations::declarations_snapshot(bytes)?;
+        let declared_id = declarations.id;
         let grants = if matches!(source, Source::Component(_)) {
-            let request = crate::declarations::declarations_snapshot(bytes)?
+            let request = declarations
                 .requested?
                 .map(|request| request.drawing_permissions())
                 .unwrap_or_default();
@@ -156,7 +158,7 @@ impl ModHost {
         let assets = ComponentAssets::read(bytes)?;
         grants.validate()?;
         let path = &source.settings_anchor();
-        let (engine, ticker) = execution::engine()?;
+        let compiled = crate::compiled::CompiledComponent::get(&source, bytes, &assets.executable)?;
         let settings_writer = if grants.settings {
             Some(settings::SettingsWriter::prepare(path).context("start mod settings writer")?)
         } else {
@@ -178,8 +180,8 @@ impl ModHost {
         };
         let settings_seed = grants.settings.then(|| seed.clone());
         let instance = Instance::new_with_drawing_policy(
-            &engine,
-            &assets.executable,
+            &compiled.engine,
+            &compiled.component,
             grants.clone(),
             seed,
             declared,
@@ -187,8 +189,7 @@ impl ModHost {
             session,
         )?;
         Ok(Self {
-            engine,
-            _ticker: ticker,
+            compiled,
             instance,
             embedded_font: assets.font,
             embedded_logo: assets.logo,
@@ -204,10 +205,13 @@ impl ModHost {
             settings_seed,
             pending_events: Vec::new(),
             package: None,
+            declared_id,
+            signed_id: None,
             layout: None,
             session: Arc::default(),
             drawing_session: session,
             drawing_restart: DrawingRestart::None,
+            drawing_world_active: session.is_some_and(|session| session.connection != 0),
         })
     }
 
@@ -263,8 +267,10 @@ impl ModHost {
             || self.authorized_grants.clone(),
             |package| self.authorized_grants.with_manifest(&package.manifest),
         );
+        let declarations = crate::declarations::declarations_snapshot(bytes)?;
+        let declared_id = declarations.id;
         let grants = if package.is_none() {
-            let request = crate::declarations::declarations_snapshot(bytes)?
+            let request = declarations
                 .requested?
                 .map(|request| request.drawing_permissions())
                 .unwrap_or_default();
@@ -278,11 +284,13 @@ impl ModHost {
             .clone()
             .or(assets.panel_bundle)
             .filter(|_| grants.controls);
+        let compiled =
+            crate::compiled::CompiledComponent::get(&self.source, bytes, &assets.executable)?;
         let mut candidate = self
             .instance
             .replacement(
-                &self.engine,
-                &assets.executable,
+                &compiled.engine,
+                &compiled.component,
                 grants.clone(),
                 self.instance.settings().to_owned(),
                 declared,
@@ -290,13 +298,16 @@ impl ModHost {
             )
             .context("reload rejected; previous mod retained")?;
         candidate.set_session(Arc::clone(&self.session));
+        candidate.set_food_catalog(self.instance.food_catalog());
         self.instance = candidate;
+        self.compiled = compiled;
         self.admitted_digest = digest;
         self.drawing_restart = DrawingRestart::None;
         self.embedded_font = assets.font;
         self.embedded_logo = assets.logo;
         self.embedded_title = assets.title;
         self.embedded_notices = assets.notices;
+        self.declared_id = declared_id;
         self.pending_events.clear();
         self.grants = grants;
         if let Some(package) = package {

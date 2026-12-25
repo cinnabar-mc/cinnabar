@@ -5,6 +5,8 @@ pub(in crate::stream) struct PendingLight {
     pub(in crate::stream) revision: u64,
     pub(in crate::stream) queued_at: Instant,
     pub(in crate::stream) urgent: bool,
+    /// A dependency landed or an urgent change joined, so ingress makes this revision ready.
+    pub(in crate::stream) woken: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,13 +34,6 @@ pub(in crate::stream) enum LightSourceState<'a> {
         ownership: LightOwnership,
         light: &'a Arc<SubChunkLight>,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::stream) struct LightFailure {
-    pub(in crate::stream) revision: u64,
-    pub(in crate::stream) block_generation: u64,
-    pub(in crate::stream) error: LightJobError,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,7 +104,16 @@ pub(in crate::stream) struct LightBlockSnapshot {
 
 impl LightBlockSnapshot {
     pub(in crate::stream) fn resolve_palette_light(&mut self) {
-        for block in self.blocks.values() {
+        self.resolve_palette_light_where(|_| true);
+    }
+
+    /// Resolves only section `key`'s palettes, for a solve that reads no other section's blocks.
+    fn resolve_section_light(&mut self, key: SubChunkKey) {
+        self.resolve_palette_light_where(|section| *section == key);
+    }
+
+    fn resolve_palette_light_where(&mut self, wanted: impl Fn(&SubChunkKey) -> bool) {
+        for (_, block) in self.blocks.iter().filter(|(key, _)| wanted(key)) {
             let SnapshotBlock::Resident(sub_chunk) = block else {
                 continue;
             };
@@ -321,6 +325,10 @@ impl LightBlockAccess for LightBlockSnapshot {
         self.blocks.get(&key).is_some()
     }
 
+    fn is_section_known(&self, key: SubChunkKey) -> Option<bool> {
+        (key.dimension == self.dimension).then(|| self.blocks.contains_key(&key))
+    }
+
     fn sky_seed(&self, position: BlockPos) -> u8 {
         if self.overworld_top_y == Some(position.y)
             && matches!(self.profile, DimensionLightProfile::Overworld { .. })
@@ -366,24 +374,12 @@ impl LightReadAccess for LightPriorSnapshot {
         channel: LightChannel,
     ) -> BoundaryLightSample {
         let (key, [x, y, z]) = split_light_position(dimension, position);
-        if !self.trusted_boundaries.contains_key(&key) {
-            return if self.light.kind(key) == LightSubChunkKind::Unknown {
-                BoundaryLightSample::unknown()
-            } else {
-                BoundaryLightSample::untrusted()
-            };
-        }
-        let Some(light) = self.light.light(key) else {
-            return BoundaryLightSample::unknown();
-        };
-        BoundaryLightSample::trusted(
-            light.get(channel, x, y, z).unwrap_or(0),
-            channel == LightChannel::Sky
-                && self.direct_sky.get(&key).is_some_and(|direct| {
-                    direct.light_revision == light.generation() && direct.mask.get(x, y, z)
-                }),
-        )
-        .expect("stored light is nibble-bounded")
+        self.boundary(key, channel == LightChannel::Sky)
+            .sample(channel, light_local_index(x, y, z))
+    }
+
+    fn boundary_section(&self, key: SubChunkKey) -> Option<BoundaryLightSection<'_>> {
+        Some(self.boundary(key, true))
     }
 }
 
@@ -410,6 +406,7 @@ pub(in crate::stream) struct SolvedLightJob {
     pub(in crate::stream) light_levels_changed: bool,
     pub(in crate::stream) direct_sky_changed: bool,
     pub(in crate::stream) changed_faces: [bool; 6],
+    pub(in crate::stream) equal_prior: Option<super::equality::EqualLightPrior>,
 }
 
 pub(in crate::stream) struct PreparedLightJob {
@@ -431,12 +428,12 @@ pub(in crate::stream) struct SolvedLightBatchEntry {
     pub(in crate::stream) result: Result<SolvedLightJob, LightJobError>,
 }
 
-struct LightBatchTarget {
+pub(in crate::stream) struct LightBatchTarget {
     key: SubChunkKey,
     identity: LightJobIdentity,
     queued_at: Instant,
-    old_light: Option<Arc<SubChunkLight>>,
-    old_direct: Option<StoredDirectSky>,
+    pub(super) old_light: Option<Arc<SubChunkLight>>,
+    pub(super) old_direct: Option<StoredDirectSky>,
 }
 
 /// Solves one captured input with fresh scratch for isolated test callers.
@@ -457,29 +454,19 @@ fn solve_prepared_light_job_with_scratch(
         if let Some((light, direct)) = uniform_known_air_light(&job) {
             (light, Arc::new(direct), true)
         } else {
-            job.blocks.resolve_palette_light();
-            let profile = job.blocks.profile;
-            let output = match &job.changed {
-                Some(changed) => world::solve_light_changes_with_scratch(
-                    &job.blocks,
-                    &job.prior,
-                    job.bounds,
-                    job.identity.revision,
-                    profile,
-                    LIGHT_SOLVE_LIMITS,
-                    scratch,
-                    changed,
-                ),
-                None => world::solve_light_full_with_scratch(
-                    &job.blocks,
-                    &job.prior,
-                    job.bounds,
-                    job.identity.revision,
-                    profile,
-                    LIGHT_SOLVE_LIMITS,
-                    scratch,
-                ),
+            job.blocks.resolve_section_light(job.key);
+            if let Some(solved) = job.solve_changes(&target, scratch) {
+                return solved;
             }
+            let output = world::solve_light_full_with_scratch(
+                &job.blocks,
+                &job.prior,
+                job.bounds,
+                job.identity.revision,
+                job.blocks.profile,
+                LIGHT_SOLVE_LIMITS,
+                scratch,
+            )
             .map_err(LightJobError::Solve)?;
             let light = output
                 .sub_chunks()
@@ -606,8 +593,6 @@ pub(in crate::stream) fn solve_prepared_light_batch_with_scratch(
     let mut min = first.bounds.min();
     let mut max = first.bounds.max();
     let mut targets = vec![light_batch_target(&first)];
-    // The batch solves together, so it revisits only changed cells when every member knows them.
-    let mut changed = first.changed.as_deref().map(<[BlockPos]>::to_vec);
     let mut blocks = first.blocks;
     let mut prior = first.prior;
     for job in jobs {
@@ -624,10 +609,6 @@ pub(in crate::stream) fn solve_prepared_light_batch_with_scratch(
             max.z.max(job_max.z),
         );
         targets.push(light_batch_target(&job));
-        changed = changed.zip(job.changed.as_deref()).map(|(mut all, cells)| {
-            all.extend_from_slice(cells);
-            all
-        });
         blocks.blocks.extend(job.blocks.blocks);
         blocks.resolved_light.extend(job.blocks.resolved_light);
         prior.light.extend(job.prior.light);
@@ -647,27 +628,15 @@ pub(in crate::stream) fn solve_prepared_light_batch_with_scratch(
     blocks.resolve_palette_light();
     let profile = blocks.profile;
     let generation = targets[0].identity.revision;
-    let output = match match &changed {
-        Some(changed) => world::solve_light_changes_with_scratch(
-            &blocks,
-            &prior,
-            bounds,
-            generation,
-            profile,
-            LIGHT_COLUMN_SOLVE_LIMITS,
-            scratch,
-            changed,
-        ),
-        None => world::solve_light_full_with_scratch(
-            &blocks,
-            &prior,
-            bounds,
-            generation,
-            profile,
-            LIGHT_COLUMN_SOLVE_LIMITS,
-            scratch,
-        ),
-    } {
+    let output = match world::solve_light_full_with_scratch(
+        &blocks,
+        &prior,
+        bounds,
+        generation,
+        profile,
+        LIGHT_COLUMN_SOLVE_LIMITS,
+        scratch,
+    ) {
         Ok(output) => output,
         Err(error) => {
             solved_prefix.extend(failed_light_batch(targets, LightJobError::Solve(error)));
@@ -699,7 +668,8 @@ pub(in crate::stream) fn solve_prepared_light_batch_with_scratch(
     solved_prefix
 }
 
-fn light_batch_target(job: &PreparedLightJob) -> LightBatchTarget {
+/// Retains the captured light and only its matching direct-sky provenance for finalization.
+pub(in crate::stream) fn light_batch_target(job: &PreparedLightJob) -> LightBatchTarget {
     let old_light = job.prior.light.light(job.key).cloned();
     let old_direct = job
         .prior
@@ -735,7 +705,8 @@ fn failed_light_batch(
         .collect()
 }
 
-fn finish_solved_light_job(
+/// Classifies solved output and retains equality evidence only for valid unchanged snapshots.
+pub(in crate::stream) fn finish_solved_light_job(
     target: LightBatchTarget,
     replacement: SubChunkLight,
     direct_sky: Arc<DirectSkyMask>,
@@ -749,18 +720,31 @@ fn finish_solved_light_job(
         .old_direct
         .as_ref()
         .is_none_or(|previous| previous.mask.as_ref() != direct_sky.as_ref());
-    let changed_faces = std::array::from_fn(|index| {
-        light_face_changed(
-            target.old_light.as_deref(),
-            &replacement,
+    let equal_prior = (!light_levels_changed && !direct_sky_changed).then(|| {
+        super::equality::EqualLightPrior::new(
+            target.old_light.as_ref().expect("equal light has a prior"),
             target
                 .old_direct
                 .as_ref()
-                .map(|direct| direct.mask.as_ref()),
-            direct_sky.as_ref(),
-            LIGHT_NEIGHBOUR_OFFSETS[index],
+                .expect("equal provenance has a valid prior"),
         )
     });
+    let changed_faces = if equal_prior.is_some() {
+        [false; 6]
+    } else {
+        std::array::from_fn(|index| {
+            light_face_changed(
+                target.old_light.as_deref(),
+                &replacement,
+                target
+                    .old_direct
+                    .as_ref()
+                    .map(|direct| direct.mask.as_ref()),
+                direct_sky.as_ref(),
+                LIGHT_NEIGHBOUR_OFFSETS[index],
+            )
+        })
+    };
     SolvedLightJob {
         replacement,
         direct_sky,
@@ -768,6 +752,7 @@ fn finish_solved_light_job(
         light_levels_changed,
         direct_sky_changed,
         changed_faces,
+        equal_prior,
     }
 }
 

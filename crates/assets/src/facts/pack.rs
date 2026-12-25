@@ -1,7 +1,7 @@
 //! Typed pack rules shared by registry validation and cold asset compilation.
 
 use super::rules::BLOCK_POLICY_BYTES;
-use crate::{EntityRenderMaterial, EntityRenderMaterialState};
+use crate::EntityRenderMaterial;
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,6 +20,7 @@ macro_rules! domain {
 }
 
 domain!(PackTexture {
+    Missing,
     PaleMossCarpetSide,
     BambooFenceGate,
     BeaconCore,
@@ -46,20 +47,50 @@ domain!(PackTexture {
     GrassSide,
     MyceliumSide,
     ResinClump,
-    PowderSnow
+    PowderSnow,
+    StrawBed
 });
 domain!(PackBlock {
+    RedstoneTorch,
+    RedstoneWire,
+    UnlitRedstoneTorch,
+    Beacon,
+    Obsidian,
+    Glass,
+    GlassPane,
     BeeNest,
     Beehive,
     ChiseledBookshelf,
     Cactus,
+    Sunflower,
     Cake,
     Farmland,
     ResinClump,
     Dirt,
+    ChorusPlant,
+    EndStone,
+    SporeBlossom,
+    CarvedPumpkin,
+    ChorusFlower,
+    PointedDripstone,
+    SulfurSpike,
+    WeepingVines,
+    TwistingVines,
     CobblestoneWall,
     Air,
-    Stone
+    Stone,
+    HeavyCore,
+    Crafter,
+    DriedGhast,
+    TurtleEgg,
+    TripWire,
+    SculkSensor,
+    CalibratedSculkSensor,
+    SculkShrieker,
+    BigDripleaf,
+    SmallDripleaf,
+    StrawBed,
+    Observer
 });
 domain!(TextureSelector {
     Door,
@@ -73,15 +104,147 @@ domain!(TextureSelector {
     Torchflower
 });
 
+/// How a built-in block's world faces pick its authored face slots.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FaceSlots {
+    /// The front on the cardinal face reads south, or east when lit; other sides read north.
+    Furnace { lit: bool },
+    /// The front on the cardinal face reads south, other sides north and both caps up.
+    Pumpkin,
+}
+
+/// Selects cardinal face-slot rules, deriving furnace membership from the registry policy.
+pub fn face_slots(identifier: &str) -> Option<FaceSlots> {
+    match super::block_render_fact(identifier).kind {
+        super::BlockRenderKind::Furnace => Some(FaceSlots::Furnace { lit: false }),
+        super::BlockRenderKind::LitFurnace => Some(FaceSlots::Furnace { lit: true }),
+        _ => match identifier {
+            "minecraft:pumpkin" | "minecraft:carved_pumpkin" | "minecraft:lit_pumpkin" => {
+                Some(FaceSlots::Pumpkin)
+            }
+            _ => None,
+        },
+    }
+}
+
+/// A built-in material's declared states and defines, as the generated table records them.
+/// Entity material resolution lowers it to a complete definition.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NativeMaterialState {
+    /// `ALPHA_TEST` is defined.
+    pub alpha_test: bool,
+    /// `DisableCulling` is absent.
+    pub cull: bool,
+    /// `Blending` is present.
+    pub blend: bool,
+    /// `DisableDepthWrite` is absent.
+    pub depth_write: bool,
+    /// `USE_EMISSIVE` is defined.
+    #[serde(default)]
+    pub emissive: bool,
+    /// `USE_ONLY_EMISSIVE` is defined.
+    #[serde(default)]
+    pub only_emissive: bool,
+    /// Blending adds to the destination (`One`, `One`).
+    #[serde(default)]
+    pub additive: bool,
+    /// Additive blending weights the source by its alpha (`SourceAlpha`, `One`).
+    #[serde(default)]
+    pub additive_alpha: bool,
+    /// `USE_OVERLAY` is absent.
+    #[serde(default)]
+    pub disable_overlay: bool,
+    /// `depthFunc` is `Always`.
+    #[serde(default)]
+    pub depth_always: bool,
+    /// `depthFunc` is `Equal`.
+    #[serde(default)]
+    pub depth_equal: bool,
+    /// `depthFunc` is `LessEqual`: the layer draws over an earlier one at the same depth.
+    #[serde(default)]
+    pub depth_less_equal: bool,
+    /// `DisableAlphaWrite` is present.
+    #[serde(default)]
+    pub disable_alpha_write: bool,
+    /// `DisableColorWrite` is present.
+    #[serde(default)]
+    pub disable_color_write: bool,
+    /// `MASKED_MULTITEXTURE` is defined.
+    #[serde(default)]
+    pub masked_multitexture: bool,
+}
+
+impl NativeMaterialState {
+    /// The complete definition these declared states, defines, comparison and blend factors
+    /// resolve to.
+    #[must_use]
+    pub fn definition(self) -> crate::entity::material::EntityMaterialDefinition {
+        use crate::entity::material::{
+            EntityMaterialBlendFactor as Factor, EntityMaterialCompare, EntityMaterialDefinition,
+            EntityMaterialState as State,
+        };
+        let states: BTreeSet<_> = [
+            (!self.cull, State::DisableCulling),
+            (self.blend, State::Blending),
+            (!self.depth_write, State::DisableDepthWrite),
+            (self.disable_alpha_write, State::DisableAlphaWrite),
+            (self.disable_color_write, State::DisableColorWrite),
+        ]
+        .into_iter()
+        .filter_map(|(enabled, state)| enabled.then_some(state))
+        .collect();
+        let defines: BTreeSet<&str> = [
+            (self.alpha_test, "ALPHA_TEST"),
+            (self.emissive, "USE_EMISSIVE"),
+            (self.only_emissive, "USE_ONLY_EMISSIVE"),
+            (!self.disable_overlay, "USE_OVERLAY"),
+            (self.masked_multitexture, "MASKED_MULTITEXTURE"),
+        ]
+        .into_iter()
+        .filter_map(|(enabled, define)| enabled.then_some(define))
+        .collect();
+        let mut definition = EntityMaterialDefinition {
+            states: states.into_iter().collect(),
+            defines: defines.into_iter().map(Box::from).collect(),
+            ..Default::default()
+        };
+        if self.depth_always {
+            definition.depth_func = EntityMaterialCompare::Always;
+        } else if self.depth_equal {
+            definition.depth_func = EntityMaterialCompare::Equal;
+        } else if self.depth_less_equal {
+            definition.depth_func = EntityMaterialCompare::LessEqual;
+        }
+        if self.additive {
+            let source = if self.additive_alpha {
+                Factor::SourceAlpha
+            } else {
+                Factor::One
+            };
+            definition.blend = [source, Factor::One, source, Factor::One];
+        }
+        definition
+    }
+}
+
+/// Material used by the missing harness attachables supplied by the compiler.
+pub const HARNESS_MATERIAL: &str = "harness";
+
+/// The alpha-tested entity material that compiler-completed bindings draw with.
+pub const ALPHA_TEST_MATERIAL: &str = "entity_alphatest";
+
 /// Native material aliases whose names overlap actor and item identifiers.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 pub enum MaterialKind {
+    /// A referenced material without an admitted declaration.
+    Provisional,
+    Actor,
     UnmaskedArmor,
-    AlphaTestNoCull,
-    AlphaTest,
-    AlphaBlend,
-    Wind,
-    Charged,
+    /// `USE_COLOR_MASK`: texture alpha weights the dye multiplier.
+    ColorMask,
+    /// `USE_MULTITEXTURE`: three textures draw together.
+    Multitexture,
     Dragon,
     DissolveDepth,
     DissolveColor,
@@ -130,7 +293,26 @@ pub struct PackRules {
     superseded_eggs: BTreeMap<String, String>,
     pub minerals: Vec<MineralRule>,
     item_visuals: BTreeMap<String, ItemVisualKind>,
+    default_item_tints: BTreeMap<String, [u8; 3]>,
     empty_hand: PackBlock,
+    /// Render controllers vanilla entities reference but the pinned samples omit, each mapped
+    /// to the pack controller it is completed from.
+    omitted_render_controllers: BTreeMap<String, String>,
+}
+
+/// The pinned vanilla pack's names by domain (`material`, `actor`, `terrain_texture`, ...).
+fn vocabulary() -> &'static BTreeMap<&'static str, BTreeSet<&'static str>> {
+    static VOCABULARY: OnceLock<BTreeMap<&str, BTreeSet<&str>>> = OnceLock::new();
+    VOCABULARY.get_or_init(|| {
+        let mut vocabulary = BTreeMap::<&str, BTreeSet<&str>>::new();
+        for row in include_str!("../../data/vanilla-pack-vocabulary-1.26.70.tsv").lines() {
+            let (domain, name) = row
+                .split_once('\t')
+                .expect("pack vocabulary rows are tabbed");
+            vocabulary.entry(domain).or_default().insert(name);
+        }
+        vocabulary
+    })
 }
 
 /// Loads the compiler's embedded pack contracts once for asset admission.
@@ -166,6 +348,10 @@ impl PackBlock {
     }
 }
 impl PackRules {
+    /// Returns the default RGB for an item whose sprite alpha stores a dye mask.
+    pub fn default_item_tint(&self, identifier: &str) -> Option<[u8; 3]> {
+        self.default_item_tints.get(identifier).copied()
+    }
     /// Resolves the exact source shape of a retained selector-alias cube.
     pub fn alias_cube(&self, identifier: &str) -> Option<&AliasCubeSource> {
         self.alias_cubes.get(identifier)
@@ -211,9 +397,19 @@ impl PackRules {
             .iter()
             .any(|slot| self.textures[slot] == key)
     }
-    /// Resolves a native material alias without reclassifying it as an actor.
+    /// Resolves a material class while keeping undeclared aliases explicit.
     pub fn material(&self, name: &str) -> Option<MaterialKind> {
-        self.materials.get(name).copied()
+        let name = material_name(name);
+        self.materials.get(name).copied().or_else(|| {
+            if material_states().contains_key(name) {
+                return Some(MaterialKind::Actor);
+            }
+            vocabulary()
+                .get("material")?
+                .iter()
+                .any(|known| *known == name || known.strip_suffix(".skinning") == Some(name))
+                .then_some(MaterialKind::Provisional)
+        })
     }
     /// Selects the shader contract for exact authored native material targets.
     pub fn raster(&self, name: &str) -> EntityRenderMaterial {
@@ -224,40 +420,39 @@ impl PackRules {
             _ => EntityRenderMaterial::Default,
         }
     }
-    /// Supplies the native fallback state only for aliases covered by the policy.
-    pub fn material_state(&self, name: &str) -> Option<EntityRenderMaterialState> {
-        let mut state = EntityRenderMaterialState::default();
-        match self.material(name)? {
-            MaterialKind::AlphaTestNoCull => {
-                state.alpha_test = true;
-                state.cull = false;
-            }
-            MaterialKind::AlphaTest => state.alpha_test = true,
-            MaterialKind::AlphaBlend => state.blend = true,
-            MaterialKind::Wind => {
-                state.alpha_test = true;
-                state.blend = true;
-                state.cull = false;
-                state.depth_write = false;
-                state.disable_overlay = true;
-            }
-            MaterialKind::Charged => {
-                state.alpha_test = true;
-                state.cull = false;
-                state.blend = true;
-                state.additive = true;
-                state.disable_overlay = true;
-            }
-            _ => return None,
+    /// Resolves generated declaration states, including their skinning aliases.
+    pub fn material_state(&self, name: &str) -> Option<NativeMaterialState> {
+        if matches!(
+            self.raster(name),
+            EntityRenderMaterial::DissolveDepth | EntityRenderMaterial::DissolveColor
+        ) {
+            // Paired passes retain the dedicated renderer's comparison and write contracts.
+            return None;
         }
-        Some(state)
+        material_states().get(material_name(name)).copied()
+    }
+    /// Every generated declaration state by name, including the paired dissolve passes that
+    /// [`Self::material_state`] leaves to their dedicated renderer contracts.
+    pub fn generated_material_states(
+        &self,
+    ) -> impl Iterator<Item = (&'static str, NativeMaterialState)> {
+        material_states()
+            .iter()
+            .map(|(name, state)| (name.as_str(), *state))
+    }
+    /// Enumerates generated states so pipeline preparation follows the material catalog.
+    pub fn material_states(&self) -> impl Iterator<Item = (&str, NativeMaterialState)> {
+        material_states().keys().filter_map(|name| {
+            self.material_state(name)
+                .map(|state| (name.as_str(), state))
+        })
     }
     /// Resolves the actor-to-retail egg rename, retaining ordinary suffix routing.
     pub fn egg_identifier(&self, actor: &str) -> String {
         self.egg_aliases
             .get(actor)
             .cloned()
-            .unwrap_or_else(|| format!("{actor}_spawn_egg"))
+            .unwrap_or_else(|| format!("{actor}{}", super::SPAWN_EGG_SUFFIX))
     }
     /// Returns the newer actor definition that supersedes a compatibility egg.
     pub fn superseding_egg(&self, actor: &str) -> Option<&str> {
@@ -271,6 +466,12 @@ impl PackRules {
             self.item_visuals.get(identifier).copied()
         }
     }
+    /// Each omitted render controller and the pack controller that completes it.
+    pub fn omitted_render_controllers(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.omitted_render_controllers
+            .iter()
+            .map(|(name, template)| (name.as_str(), template.as_str()))
+    }
     /// Returns the canonical empty-hand item identity for constructing its route.
     pub fn empty_hand(&self) -> &str {
         &self.blocks[&self.empty_hand]
@@ -283,6 +484,23 @@ impl PackRules {
     }
 }
 
+/// Loads generated declaration states independently of pack-authored overrides.
+fn material_states() -> &'static BTreeMap<String, NativeMaterialState> {
+    static STATES: OnceLock<BTreeMap<String, NativeMaterialState>> = OnceLock::new();
+    STATES.get_or_init(|| {
+        serde_json::from_str(include_str!("../../data/entity-material-states.json"))
+            .expect("valid entity material states")
+    })
+}
+
+/// Normalizes skinning variants and the material used by synthesized harness bindings.
+fn material_name(name: &str) -> &str {
+    match name.strip_suffix(".skinning").unwrap_or(name) {
+        HARNESS_MATERIAL => ALPHA_TEST_MATERIAL,
+        name => name,
+    }
+}
+
 /// Derives native leather sprite tinting from the admitted item material.
 pub fn leather_sprite(path: &str) -> bool {
     let Some(stem) = path.strip_prefix("textures/items/").and_then(|name| {
@@ -291,10 +509,40 @@ pub fn leather_sprite(path: &str) -> bool {
     }) else {
         return false;
     };
-    let facts = super::ItemFacts::builtin().expect("valid item facts");
-    facts
-        .by_identifier(&format!("minecraft:{stem}"))
+    leather_item(&format!("minecraft:{stem}"))
+}
+
+/// Whether `identifier` is a dyeable leather item, whose artwork the client tints with the
+/// stack's dye or the default leather colour.
+pub fn leather_item(identifier: &str) -> bool {
+    super::ItemFacts::builtin()
+        .expect("valid item facts")
+        .by_identifier(identifier)
         .is_some_and(|fact| fact.is_leather())
+}
+
+/// How a built-in block's native class picks its terrain texture array entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextureVariant {
+    /// One entry for every state of the block.
+    Fixed(usize),
+    /// Entry one while the boolean state is set, else entry zero.
+    Flag(super::BlockProperty),
+}
+
+/// The class-selected terrain array entry of a built-in block; entries past an array draw its first.
+pub fn texture_variant(identifier: &str) -> Option<TextureVariant> {
+    use TextureVariant::{Fixed, Flag};
+    Some(match identifier {
+        "minecraft:carved_pumpkin" | "minecraft:cave_vines" => Fixed(0),
+        "minecraft:lit_pumpkin"
+        | "minecraft:cave_vines_body_with_berries"
+        | "minecraft:cave_vines_head_with_berries" => Fixed(1),
+        "minecraft:pumpkin" => Fixed(2),
+        "minecraft:pale_hanging_moss" => Flag(super::BlockProperty::Tip),
+        "minecraft:mangrove_propagule" => Flag(super::BlockProperty::Hanging),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 use super::*;
+use bevy::ecs::system::RunSystemOnce;
 use bevy::{
     asset::{AssetPlugin, Assets},
     camera::{CameraPlugin, RenderTarget},
@@ -6,6 +7,7 @@ use bevy::{
     image::ImagePlugin,
     mesh::MeshPlugin,
     prelude::{Camera, Camera3d, Image, MinimalPlugins, Transform, Vec3},
+    render::render_resource::TextureFormat,
     window::WindowPlugin,
 };
 use meshing::{ChunkBiomeTintIdentity, ChunkMesh, PackedBiomeRecord};
@@ -90,6 +92,7 @@ fn fixture() -> App {
             height: 1,
             rgba8: Arc::from([255u8; 4]),
         })]),
+        &[],
         &[],
         &[],
         1.0,
@@ -194,6 +197,7 @@ fn current_frame_item_appearance_queues_without_prior_gpu_draws() {
         1,
         Arc::from([]),
         &[instance()],
+        &[],
         &[],
         1.0,
     );
@@ -377,6 +381,7 @@ fn terrain_and_ordinary_items_share_the_gpu_instance_capacity() {
         Arc::from([]),
         &vec![instance(); MAX_DROPPED_ITEM_INSTANCES],
         &[],
+        &[],
         1.0,
     );
     app.world_mut()
@@ -435,4 +440,34 @@ fn immediate_empty_mesh_handoff_survives_ack_mailbox_draining() {
         .drain();
     settle_publication_noop_frame(&mut app);
     assert_eq!(draw_count(&app), 1);
+}
+
+#[test]
+fn a_settled_item_is_neither_extracted_nor_uploaded_until_it_changes() {
+    let mut app = fixture();
+    let mut lit = instance();
+    let mut scroll = 0.0;
+    let mut frame = |app: &mut App, lit: render_model::DroppedItemInstance| {
+        scroll += 0.125;
+        app.world_mut()
+            .run_system_once(move |mut scene: ResMut<DroppedItemScene>| {
+                let mut scene = render_scene::DroppedItemRepublish::new(&mut scene);
+                scene.publish(1, Arc::from([]), &[lit], &[], &[], 1.0);
+                scene.set_glint(None, [scroll, 0.0, 1.0]);
+                scene.publish_terrain_instances(1, &[]);
+            })
+            .unwrap();
+        settle_publication_noop_frame(app);
+        let gpu = app.sub_app(RenderApp).world().resource::<ItemGpu>();
+        assert_eq!(gpu.draws.len(), 1);
+        assert_eq!(gpu.instance_scratch[0].meta[1], lit.block_level);
+        assert_eq!(queued_items(app), 1);
+        gpu.upload_calls
+    };
+    let first = frame(&mut app, lit);
+    for _ in 0..3 {
+        assert_eq!(frame(&mut app, lit), first);
+    }
+    lit.block_level = 2;
+    assert!(frame(&mut app, lit) > first);
 }

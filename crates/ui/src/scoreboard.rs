@@ -217,6 +217,14 @@ pub struct ScoreboardStore {
 }
 
 impl ScoreboardStore {
+    /// Starts an empty scoreboard publication with a newer revision.
+    pub fn next_session(&self) -> Self {
+        Self {
+            revision: self.revision.saturating_add(1),
+            ..Self::default()
+        }
+    }
+
     pub fn clear(&mut self) {
         let revision = self.revision.saturating_add(1);
         *self = Self::default();
@@ -365,6 +373,16 @@ impl ScoreboardStore {
             .map(|score| score.score)
     }
 
+    /// Whether a displayed objective already holds `entry`'s score for the same owner.
+    pub fn displays(&self, entry: &ScoreEntry) -> bool {
+        let objective = (self.slots.values())
+            .find(|name| **name == entry.objective_name)
+            .and_then(|name| self.objectives.get(name))
+            .filter(|objective| !matches!(objective.sort_order, ScoreSortOrder::Unsupported(_)));
+        let held = objective.and_then(|objective| objective.scores.get(&entry.scoreboard_id));
+        held.is_some_and(|held| held.score == entry.score && held.owner == entry.owner)
+    }
+
     pub fn projection(&self, slot: DisplaySlot) -> Option<ScoreboardProjection> {
         self.projection_bounded(slot, MAX_SCORES, |_| true)
     }
@@ -438,24 +456,22 @@ impl ScoreboardStore {
         criteria_name: Arc<str>,
         raw_sort_order: i32,
     ) -> RetainedUiApply {
-        if ![
-            &display_slot,
-            &objective_name,
-            &display_name,
-            &criteria_name,
-        ]
-        .into_iter()
-        .all(|text| text_is_bounded(text))
-        {
-            self.diagnostics.text_field_rejections =
-                self.diagnostics.text_field_rejections.saturating_add(1);
-            return RetainedUiApply::Ignored;
-        }
         let Some(slot) = DisplaySlot::parse(&display_slot) else {
             self.diagnostics.unsupported_display_slots =
                 self.diagnostics.unsupported_display_slots.saturating_add(1);
             return RetainedUiApply::Ignored;
         };
+        if objective_name.is_empty() {
+            return self.clear_display_slot(slot);
+        }
+        if ![&objective_name, &display_name, &criteria_name]
+            .into_iter()
+            .all(|text| text_is_bounded(text))
+        {
+            self.diagnostics.text_field_rejections =
+                self.diagnostics.text_field_rejections.saturating_add(1);
+            return RetainedUiApply::Ignored;
+        }
         let sort_order = ScoreSortOrder::from(raw_sort_order);
         let render_type = ScoreRenderType::from_criteria_name(&criteria_name);
         let old_bytes = self.objectives.get(&objective_name).map_or(0, |objective| {
@@ -512,6 +528,18 @@ impl ScoreboardStore {
                 self.diagnostics.unsupported_sort_orders.saturating_add(1);
         }
         RetainedUiApply::Applied
+    }
+
+    /// Clears one slot, retiring its objective only after the last display reference is gone.
+    fn clear_display_slot(&mut self, slot: DisplaySlot) -> RetainedUiApply {
+        let Some(objective_name) = self.slots.remove(&slot) else {
+            return RetainedUiApply::Ignored;
+        };
+        if self.slots.values().any(|name| name == &objective_name) {
+            RetainedUiApply::Applied
+        } else {
+            self.remove_objective(&objective_name)
+        }
     }
 
     fn remove_objective(&mut self, objective_name: &str) -> RetainedUiApply {
@@ -756,6 +784,11 @@ pub struct BossBarStore {
 impl BossBarStore {
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Whether every bar's actor passes `has_actor`, so [`Self::retain_actors`] would keep all.
+    pub fn retains_all(&self, mut has_actor: impl FnMut(i64) -> bool) -> bool {
+        self.bars.keys().all(|id| has_actor(*id))
     }
 
     /// Retires local actor lifetimes without advancing the received wire sequence.

@@ -58,6 +58,26 @@ const RAW_IDS: RawBlockIds = RawBlockIds {
 };
 const RAW_BIOMES: RawBiomeIds = RawBiomeIds { default_biome: 0 };
 
+/// Solves `bounds` whole with fresh worker buffers.
+fn solve_light(
+    blocks: &impl LightBlockAccess,
+    prior: &impl LightReadAccess,
+    bounds: LightBounds,
+    generation: u64,
+    profile: DimensionLightProfile,
+    limits: SolverLimits,
+) -> Result<LightSolveOutput, LightSolveError> {
+    world::solve_light_full_with_scratch(
+        blocks,
+        prior,
+        bounds,
+        generation,
+        profile,
+        limits,
+        &mut world::LightSolverScratch::default(),
+    )
+}
+
 fn test_decode_ids() -> super::DecodeIds {
     WorldStream::new(WorldBootstrap {
         dimension: 0,
@@ -101,7 +121,7 @@ fn level_chunk_bytes_submit_moves_backing_allocation_into_decode_job() {
     let Some(QueuedDecodeJob {
         job: DecodeJob::InlineLevelChunk { payload, .. },
         ..
-    }) = stream.pending_decode.front()
+    }) = stream.decode.pending_decode.front()
     else {
         panic!("inline LevelChunk must enqueue one decode job")
     };
@@ -113,6 +133,7 @@ mod column_residency;
 mod commit_budget;
 mod dimension_ranges;
 mod dimension_transfer;
+mod empty_retirement;
 mod job_snapshots;
 mod light_scheduler;
 mod local_retention;
@@ -436,7 +457,8 @@ fn block_entity_runtime_id(name: &str) -> u32 {
         .sequential_id
 }
 
-/// Gives synthetic cube artwork the pinned registry's state and hash identities.
+/// Gives synthetic artwork the pinned registry's state and hash identities: cubes, except
+/// model-only block-entity backings, which are models.
 fn block_entity_visual_assets() -> RuntimeAssets {
     let visual = BlockVisual {
         native_material: assets::native_material::NativeMaterialFacts::Unresolved,
@@ -450,6 +472,7 @@ fn block_entity_visual_assets() -> RuntimeAssets {
         variant: 0,
         destroy: assets::compiled::block_destroy::BlockDestroyFacts::Unresolved,
     };
+    let (side, uv) = (assets::MODEL_POSITION_SCALE, assets::MODEL_UV_SCALE);
     let records = block_entity_visual_registry();
     let count = records
         .iter()
@@ -463,7 +486,27 @@ fn block_entity_visual_assets() -> RuntimeAssets {
         .collect::<Vec<_>>();
     hashed.sort_unstable();
     let compiled = CompiledAssets {
-        visuals: vec![visual; count].into_boxed_slice(),
+        visuals: (0..count as u32)
+            .map(|sequential_id| {
+                let model_only = assets::facts::BlockEntityFacts::pinned()
+                    .get(sequential_id)
+                    .is_some_and(|backing| {
+                        let geometry = backing.entity.geometry;
+                        !geometry.accepts(VisualKind::Cube, false)
+                            && geometry.accepts(VisualKind::Model, false)
+                    });
+                if model_only {
+                    BlockVisual {
+                        kind: VisualKind::Model,
+                        flags: BlockFlags::empty(),
+                        model_template: 0,
+                        ..visual
+                    }
+                } else {
+                    visual
+                }
+            })
+            .collect(),
         light_properties: vec![assets::LightProperties::default(); count].into_boxed_slice(),
         hashed: hashed.into_boxed_slice(),
         materials: vec![Material {
@@ -473,8 +516,17 @@ fn block_entity_visual_assets() -> RuntimeAssets {
             ..assets::Material::unvaried()
         }]
         .into_boxed_slice(),
-        model_templates: Box::new([]),
-        model_quads: Box::new([]),
+        model_templates: Box::new([assets::ModelTemplate {
+            quad_start: 0,
+            quad_count: 1,
+            flags: 0,
+        }]),
+        model_quads: Box::new([assets::ModelQuad {
+            positions: [[0, 0, 0], [0, side, 0], [side, side, 0], [side, 0, 0]],
+            uvs: [[0, 0], [0, uv], [uv, uv], [uv, 0]],
+            material: 0,
+            flags: 0,
+        }]),
         animations: Box::new([]),
         animation_frames: Box::new([]),
         texture_pages: vec![TexturePage::new(TextureArray {
@@ -486,7 +538,7 @@ fn block_entity_visual_assets() -> RuntimeAssets {
                     rgba8: vec![0xff; size as usize * size as usize * 4].into_boxed_slice(),
                 })
                 .collect::<Vec<_>>()
-                .into_boxed_slice(),
+                .into(),
         })]
         .into_boxed_slice(),
         biomes: CompiledBiomeAssets::diagnostic(),
@@ -568,9 +620,9 @@ fn requested_block_entity_sub_chunk_event(
 
 /// Runs one poll's commit pass after its deadline: light work plus its one heavy step.
 fn apply_spent_slice(stream: &mut WorldStream) {
-    stream.poll_deadline = Some(Instant::now());
-    stream.polling = true;
-    stream.poll_heavy_guarantee = true;
+    stream.budget.poll_deadline = Some(Instant::now());
+    stream.budget.polling = true;
+    stream.budget.poll_heavy_guarantee = true;
     stream.apply_ready();
 }
 
@@ -592,8 +644,8 @@ fn worker_block_batch(chunk_x: i32, network_id: u32) -> WorldEvent {
 fn complete_pending_decode_jobs(stream: &mut WorldStream) {
     loop {
         stream.promote_deferred_ingress();
-        let Some(job) = stream.pending_decode.pop_front() else {
-            if !settle_ready_commits(stream) || stream.pending_decode.is_empty() {
+        let Some(job) = stream.decode.pending_decode.pop_front() else {
+            if !settle_ready_commits(stream) || stream.decode.pending_decode.is_empty() {
                 break;
             }
             continue;
@@ -796,7 +848,7 @@ fn cave_test_assets() -> RuntimeAssets {
                     rgba8: vec![0xff; size as usize * size as usize * 4].into_boxed_slice(),
                 })
                 .collect::<Vec<_>>()
-                .into_boxed_slice(),
+                .into(),
         })]
         .into_boxed_slice(),
         biomes: CompiledBiomeAssets::diagnostic(),
@@ -847,6 +899,7 @@ mod column_admission;
 mod entity_occlusion;
 mod environment_admission;
 mod environment_sampling;
+mod eviction_neighbours;
 mod far_summaries;
 mod forced_remesh;
 mod full_detail;
@@ -860,6 +913,7 @@ mod mesh_dispatch;
 mod mesh_publication;
 mod mesh_removal;
 mod near_drawn;
+mod placed_block_entities;
 mod player_grid_interest;
 mod player_retention;
 mod prediction;
@@ -871,6 +925,7 @@ mod render_distance;
 mod request_admission;
 mod request_lifecycle;
 mod request_order;
+mod sample_cache;
 mod service;
 mod streaming_harness;
 mod sub_chunk_recovery;

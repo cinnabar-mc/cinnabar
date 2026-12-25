@@ -3,13 +3,8 @@ use std::collections::BTreeMap;
 
 fn panel() -> Panel {
     Panel {
-        surface: None,
+        surface: surface("mod.control:0"),
         reference_size: None,
-        theme: Default::default(),
-        style: Default::default(),
-        title: "Personal controls".into(),
-        toggle_key: "ShiftRight".into(),
-        dark: true,
         controls: vec![Control::Slider {
             id: "distance".into(),
             label: "Distance".into(),
@@ -18,25 +13,72 @@ fn panel() -> Panel {
             max: 6.0,
             step: 0.1,
         }],
-        sections: Vec::new(),
+        widget_colors: None,
         capture_key: false,
+        show_gameplay_hud: false,
         motion: false,
     }
 }
 
 #[test]
-fn finite_slider_and_physical_key_are_accepted() {
+fn finite_slider_is_accepted() {
     assert!(panel().validate().is_ok());
+}
+
+#[test]
+fn relative_axis_extent_bindings_require_a_declared_positive_numeric_value() {
+    let mut panel = panel();
+    panel.surface = Surface { collections: Default::default(),
+screen:"extent.root".into(),
+        document:serde_json::json!({"namespace":"extent","root":{
+            "type":"button","size":[10,10],"button_mappings":[{
+                "from_button_id":"button.menu_select","to_button_id":"mod.drag_axis:0:x:#resize_extent","mapping_type":"pressed"
+            }]
+        }}).to_string(),
+        bindings:Default::default(),transitions:Default::default()
+    };
+    assert!(
+        panel.validate().is_err(),
+        "missing extent is not an implicit zero"
+    );
+    for value in [
+        SurfaceValue::Bool(true),
+        SurfaceValue::Text("112".into()),
+        SurfaceValue::Vector(vec![112.0, 112.0]),
+        SurfaceValue::Number(0.0),
+        SurfaceValue::Number(-1.0),
+        SurfaceValue::Number(f64::NAN),
+        SurfaceValue::Number(1_000_001.0),
+    ] {
+        panel
+            .surface
+            .bindings
+            .insert("#resize_extent".into(), value);
+        assert!(panel.validate().is_err());
+    }
+    for value in [0.5, 112.0, 224.0, 1_000_000.0] {
+        panel
+            .surface
+            .bindings
+            .insert("#resize_extent".into(), SurfaceValue::Number(value));
+        assert!(panel.validate().is_ok(), "extent={value}");
+    }
+}
+
+/// A bundle of two routes on one document: `main` with the slider schema of [`panel`] and
+/// `options` with one toggle.
+fn route_bundle() -> PanelBundle {
+    let surface = serde_json::json!({"screen":"local.page","document":
+        serde_json::json!({"namespace":"local","page":{"type":"button","button_mappings":[{"from_button_id":"button.menu_select","mapping_type":"pressed","to_button_id":"mod.control:0"}]}}).to_string()});
+    let bundle = serde_json::json!({"panel":panel(),"surfaces":{"main":surface,"options":surface},
+        "control_schemas":{"options":[{"kind":"toggle","id":"enabled","label":"Enabled","value":false}]}});
+    PanelBundle::parse(&bundle.to_string()).unwrap()
 }
 
 /// Each route admits its own bounded controls before any sparse changes are applied.
 #[test]
 fn route_schemas_switch_atomically_and_keep_repeated_values() {
-    let surface = serde_json::json!({"screen":"local.page","document":
-        serde_json::json!({"namespace":"local","page":{"type":"button","button_mappings":[{"from_button_id":"button.menu_select","mapping_type":"pressed","to_button_id":"mod.control:0"}]}}).to_string()});
-    let bundle = serde_json::json!({"panel":panel(),"surfaces":{"main":surface,"options":surface},
-        "control_schemas":{"options":[{"kind":"toggle","id":"enabled","label":"Enabled","value":false}]}});
-    let bundle = PanelBundle::parse(&bundle.to_string()).unwrap();
+    let bundle = route_bundle();
     let changed =
         PanelPatch::parse(r#"{"surface":"options","controls":[{"id":"enabled","value":true}]}"#)
             .unwrap()
@@ -82,6 +124,55 @@ fn route_schemas_switch_atomically_and_keep_repeated_values() {
     assert!(invalid.validate().is_err());
 }
 
+/// A patch naming `show_gameplay_hud` changes it; patches without it, route switches
+/// included, keep it, and a rejected patch changes nothing.
+#[test]
+fn patches_change_the_gameplay_hud_flag_until_changed_again() {
+    let bundle = route_bundle();
+    let patch = |json: &str, current: &Panel| {
+        PanelPatch::parse(json).and_then(|patch| patch.apply_bundle(current, &bundle))
+    };
+    let shown = patch(
+        r#"{"surface":"options","show_gameplay_hud":true}"#,
+        &bundle.panel,
+    )
+    .unwrap();
+    assert!(shown.show_gameplay_hud);
+    let switched = patch(
+        r#"{"surface":"main","controls":[{"id":"distance","value":4}]}"#,
+        &shown,
+    )
+    .unwrap();
+    assert!(switched.show_gameplay_hud, "a route switch keeps the flag");
+    assert!(
+        patch(
+            r#"{"show_gameplay_hud":false,"surface":"missing"}"#,
+            &switched
+        )
+        .is_err(),
+        "a rejected patch keeps the flag"
+    );
+    let hidden = patch(r#"{"show_gameplay_hud":false}"#, &switched).unwrap();
+    assert!(!hidden.show_gameplay_hud);
+    assert_eq!(
+        hidden,
+        Panel {
+            show_gameplay_hud: false,
+            ..switched.clone()
+        },
+        "nothing else changes"
+    );
+    let plain = PanelPatch::parse(r#"{"show_gameplay_hud":true}"#)
+        .unwrap()
+        .apply(&panel(), &Default::default())
+        .unwrap();
+    assert!(
+        plain.show_gameplay_hud,
+        "panels without a bundle change it too"
+    );
+    assert!(PanelPatch::parse(r#"{"show_gameplay_hud":1}"#).is_err());
+}
+
 /// Selecting or repeating a route preserves capture until a patch explicitly changes it.
 #[test]
 fn bundled_routes_keep_sparse_capture_updates() {
@@ -116,7 +207,7 @@ fn bundled_routes_keep_sparse_capture_updates() {
                 .apply_bundle(&current, &bundle)
                 .unwrap();
             assert_eq!(current.capture_key, !initial_capture, "route {route}");
-            assert_eq!(current.surface.as_ref(), Some(&bundle.surfaces[route]));
+            assert_eq!(current.surface, bundle.surfaces[route]);
             assert!(bundle.matches_schema(&current));
             current.validate().unwrap();
         }
@@ -136,13 +227,12 @@ fn bundled_routes_keep_sparse_capture_updates() {
 #[test]
 fn indexed_control_values_are_typed_bounded_and_unambiguous() {
     let mut original = panel();
-    original.controls.push(Control::Choice {
-        id: "choice".into(),
-        label: "Choice".into(),
-        index: 0,
-        options: vec!["A".into(), "B".into()],
+    original.controls.push(Control::Toggle {
+        id: "enabled".into(),
+        label: "Enabled".into(),
+        value: false,
     });
-    let changed = PanelPatch::parse(r#"{"control_values":[[0,4],[1,1]]}"#)
+    let changed = PanelPatch::parse(r#"{"control_values":[[0,4],[1,true]]}"#)
         .unwrap()
         .apply(&original, &Default::default())
         .unwrap();
@@ -152,15 +242,14 @@ fn indexed_control_values_are_typed_bounded_and_unambiguous() {
     ));
     assert!(matches!(
         changed.controls[1],
-        Control::Choice { index: 1, .. }
+        Control::Toggle { value: true, .. }
     ));
     for json in [
         r#"{"control_values":[[0,true]]}"#,
         r#"{"control_values":[[0,8]]}"#,
         r#"{"control_values":[[2,1]]}"#,
-        r#"{"control_values":[[1,-1]]}"#,
-        r#"{"control_values":[[1,0.5]]}"#,
-        r#"{"control_values":[[1,2]]}"#,
+        r#"{"control_values":[[1,1]]}"#,
+        r#"{"control_values":[[1,"true"]]}"#,
         r#"{"control_values":[[0,4],[0,5]]}"#,
         r#"{"controls":[{"id":"distance","value":4}],"control_values":[[0,5]]}"#,
     ] {
@@ -194,14 +283,8 @@ fn sparse_panel_updates_validate_every_change_before_replacement() {
             key: "KeyA".into(),
             capturing: false,
         },
-        Control::Choice {
-            id: "choice".into(),
-            label: "Choice".into(),
-            index: 0,
-            options: vec!["A".into(), "B".into()],
-        },
     ]);
-    let patch = PanelPatch::parse(r#"{"controls":[{"id":"enabled","value":true},{"id":"key","key":"KeyC","capturing":true},{"id":"choice","index":1}],"capture_key":true}"#).unwrap();
+    let patch = PanelPatch::parse(r#"{"controls":[{"id":"enabled","value":true},{"id":"key","key":"KeyC","capturing":true}],"capture_key":true}"#).unwrap();
     let changed = patch.apply(&original, &Default::default()).unwrap();
     assert_eq!(changed.controls[0], original.controls[0]);
     assert!(matches!(
@@ -211,17 +294,12 @@ fn sparse_panel_updates_validate_every_change_before_replacement() {
     assert!(
         matches!(&changed.controls[2], Control::Keybind { key, capturing: true, .. } if key == "KeyC")
     );
-    assert!(matches!(
-        changed.controls[3],
-        Control::Choice { index: 1, .. }
-    ));
     assert!(changed.capture_key);
     for invalid in [
         r#"{"controls":[{"id":"enabled","value":true},{"id":"missing","value":1}]}"#,
         r#"{"controls":[{"id":"enabled","value":1}]}"#,
         r#"{"controls":[{"id":"distance","value":8}]}"#,
         r#"{"controls":[{"id":"distance","key":"KeyB"}]}"#,
-        r#"{"controls":[{"id":"choice","index":9}]}"#,
         r#"{"controls":[{"id":"enabled","value":true},{"id":"enabled","value":false}]}"#,
         r#"{"surface":"missing"}"#,
     ] {
@@ -260,7 +338,7 @@ fn local_panel_bundle_checks_routes_and_replaces_custom_bindings() {
     let patch = PanelPatch::parse(r##"{"surface":"main","bindings":{"#custom":true}}"##).unwrap();
     let changed = patch.apply(&bundle.panel, &bundle.surfaces).unwrap();
     assert_eq!(
-        changed.surface.as_ref().unwrap().bindings["#custom"],
+        changed.surface.bindings["#custom"],
         SurfaceValue::Bool(true)
     );
     let unchanged = PanelPatch::parse(r#"{"surface":"main"}"#)
@@ -268,7 +346,7 @@ fn local_panel_bundle_checks_routes_and_replaces_custom_bindings() {
         .apply(&changed, &bundle.surfaces)
         .unwrap();
     assert_eq!(
-        unchanged.surface.as_ref().unwrap().bindings["#custom"],
+        unchanged.surface.bindings["#custom"],
         SurfaceValue::Bool(true)
     );
     let updated = PanelPatch::parse(r##"{"binding_changes":{"#other":2}}"##)
@@ -276,21 +354,11 @@ fn local_panel_bundle_checks_routes_and_replaces_custom_bindings() {
         .apply(&unchanged, &bundle.surfaces)
         .unwrap();
     assert_eq!(
-        updated.surface.as_ref().unwrap().bindings["#custom"],
+        updated.surface.bindings["#custom"],
         SurfaceValue::Bool(true)
     );
-    assert_eq!(
-        updated.surface.as_ref().unwrap().bindings["#other"],
-        SurfaceValue::Number(2.)
-    );
-    assert!(
-        !unchanged
-            .surface
-            .as_ref()
-            .unwrap()
-            .bindings
-            .contains_key("#other")
-    );
+    assert_eq!(updated.surface.bindings["#other"], SurfaceValue::Number(2.));
+    assert!(!unchanged.surface.bindings.contains_key("#other"));
     assert!(
         PanelPatch::parse(r##"{"binding_changes":{"bad":true}}"##)
             .unwrap()
@@ -301,6 +369,27 @@ fn local_panel_bundle_checks_routes_and_replaces_custom_bindings() {
         PanelPatch::parse(r##"{"surface":"main","bindings":{"bad":true}}"##)
             .unwrap()
             .apply(&bundle.panel, &bundle.surfaces)
+            .is_err()
+    );
+}
+
+/// Scalar binding updates fill a panel up to its binding budget and no further.
+#[test]
+fn panel_binding_updates_stop_at_the_panel_budget() {
+    let update = |count: usize| {
+        let changes: serde_json::Map<_, _> = (0..count)
+            .map(|i| (format!("#value_{i}"), serde_json::json!(i)))
+            .collect();
+        PanelPatch::parse(&serde_json::json!({ "binding_changes": changes }).to_string()).unwrap()
+    };
+    let panel = panel();
+    let full = update(MAX_SURFACE_BINDINGS)
+        .apply(&panel, &Default::default())
+        .unwrap();
+    assert_eq!(full.surface.bindings.len(), MAX_SURFACE_BINDINGS);
+    assert!(
+        update(MAX_SURFACE_BINDINGS + 1)
+            .apply(&panel, &Default::default())
             .is_err()
     );
 }
@@ -329,63 +418,43 @@ fn ambiguous_identifiers_and_unbounded_text_are_rejected() {
     panel.controls.push(panel.controls[0].clone());
     assert!(panel.validate().is_err());
     panel.controls.pop();
-    panel.title.push('\n');
-    assert!(panel.validate().is_err());
-    panel.title = "x".repeat(MAX_PANEL_TEXT_BYTES + 1);
-    assert!(panel.validate().is_err());
-    panel.title = "Controls".into();
-    panel.toggle_key = "Shift Right".into();
-    assert!(panel.validate().is_err());
-}
-
-#[test]
-fn choices_require_a_valid_selection_and_bounded_options() {
-    let mut panel = panel();
-    panel.controls = vec![Control::Choice {
-        id: "mode".into(),
-        label: "Mode".into(),
-        index: 0,
-        options: vec!["Continuous".into(), "While clicking".into()],
-    }];
-    assert!(panel.validate().is_ok());
-    if let Control::Choice { index, .. } = &mut panel.controls[0] {
-        *index = 2;
+    if let Control::Slider { label, .. } = &mut panel.controls[0] {
+        label.push('\n');
     }
     assert!(panel.validate().is_err());
-    if let Control::Choice { index, options, .. } = &mut panel.controls[0] {
-        *index = 0;
-        options.clear();
+    if let Control::Slider { label, .. } = &mut panel.controls[0] {
+        *label = "x".repeat(MAX_PANEL_TEXT_BYTES + 1);
     }
     assert!(panel.validate().is_err());
-}
-
-#[test]
-fn sections_require_complete_unique_control_references() {
-    let mut panel = panel();
-    panel.sections = vec![Section {
-        icon: Default::default(),
-        id: "distance_section".into(),
-        label: "Distance".into(),
-        category: "Tools".into(),
-        toggle: None,
-        controls: vec!["distance".into()],
-    }];
+    if let Control::Slider { label, .. } = &mut panel.controls[0] {
+        *label = "Distance".into();
+    }
     assert!(panel.validate().is_ok());
-    panel.sections[0].controls.push("distance".into());
-    assert!(panel.validate().is_err());
-    panel.sections[0].controls = vec!["missing".into()];
-    assert!(panel.validate().is_err());
-    panel.sections[0].controls.clear();
-    assert!(panel.validate().is_err());
-    panel.sections[0].toggle = Some("distance".into());
-    assert!(panel.validate().is_err());
+}
+
+/// Option lists are drawn by mods, so panels and patches carrying the former host choice
+/// control or its selected-index field are rejected rather than ignored.
+#[test]
+fn host_choice_controls_and_index_patches_are_rejected() {
+    let bundle = |control: serde_json::Value| {
+        let mut panel = serde_json::to_value(panel()).unwrap();
+        panel["controls"] = serde_json::json!([control]);
+        PanelBundle::parse(&serde_json::json!({"panel":panel,"surfaces":{}}).to_string())
+    };
+    assert!(
+        bundle(serde_json::json!({"kind":"toggle","id":"mode","label":"Mode","value":false}))
+            .is_ok()
+    );
+    let choice = serde_json::json!({"kind":"choice","id":"mode","label":"Mode","index":0,
+        "options":["Continuous","While clicking"]});
+    assert!(bundle(choice).is_err());
+    assert!(PanelPatch::parse(r#"{"controls":[{"id":"mode","index":1}]}"#).is_err());
 }
 
 #[test]
-fn compact_style_and_keybind_labels_are_bounded_and_opt_in() {
+fn keybind_labels_are_bounded() {
     let mut settings = panel();
-    assert_eq!(settings.style, Style::Standard);
-    settings.style = Style::Compact;
+    settings.surface = surface("mod.close");
     settings.controls = vec![Control::Keybind {
         id: "binding".into(),
         label: "Keybind".into(),
@@ -423,8 +492,7 @@ fn expanded_panels_still_reject_controls_above_the_capacity() {
 
 /// Supplies a small extension-authored screen with one declared button route.
 fn surface(action: &str) -> Surface {
-    Surface { collections: Default::default(),
-        transitions: Default::default(),
+    Surface { collections: Default::default(),        transitions: Default::default(),
         screen: "extension.screen".into(),
         document: serde_json::json!({"namespace":"extension","screen":{
             "type":"screen","size":["100%","100%"],"controls":[{"action":{
@@ -438,28 +506,24 @@ fn surface(action: &str) -> Surface {
 }
 
 #[test]
-fn authored_surfaces_require_known_control_routes_and_keep_legacy_defaults() {
+fn authored_surfaces_require_known_control_routes() {
     let mut panel = panel();
-    assert!(panel.surface.is_none());
     assert!(panel.reference_size.is_none());
-    panel.surface = Some(surface("mod.control:0"));
     panel.validate().unwrap();
-    panel.surface = Some(surface("mod.edit:0"));
+    panel.surface = surface("mod.edit:0");
     panel.validate().unwrap();
     for action in ["mod.control:1", "mod.edit:1", "hud.save", "unknown"] {
-        panel.surface = Some(surface(action));
+        panel.surface = surface(action);
         assert!(panel.validate().is_err(), "unexpected route {action}");
     }
-    panel.surface = Some(surface("mod.close"));
+    panel.surface = surface("mod.close");
     panel.validate().unwrap();
 }
 
 #[test]
-fn reference_size_requires_a_surface_and_finite_positive_bounded_dimensions() {
+fn reference_size_requires_finite_positive_bounded_dimensions() {
     let mut panel = panel();
     panel.reference_size = Some([495.0, 304.0]);
-    assert!(panel.validate().is_err());
-    panel.surface = Some(surface("mod.control:0"));
     panel.validate().unwrap();
     panel.reference_size = Some([1_000_000.0; 2]);
     panel.validate().unwrap();
@@ -591,11 +655,11 @@ fn scrollbar_track_actions_are_native_only_on_track_controls() {
     let mut document: serde_json::Value = serde_json::from_str(&authored.document).unwrap();
     document["screen"]["controls"][0]["action"]["type"] = serde_json::json!("scroll_track");
     authored.document = document.to_string();
-    panel.surface = Some(authored.clone());
+    panel.surface = authored.clone();
     assert!(panel.validate().is_ok());
     document["screen"]["controls"][0]["action"]["type"] = serde_json::json!("button");
     authored.document = document.to_string();
-    panel.surface = Some(authored);
+    panel.surface = authored;
     assert!(panel.validate().is_err());
 }
 
@@ -619,9 +683,9 @@ fn bounded_large_external_catalog_rejects_one_excess_control() {
 #[test]
 fn resolved_template_routes_still_require_declared_panel_controls() {
     let mut spec = panel();
-    spec.surface=Some(Surface { collections: Default::default(),transitions:Default::default(),screen:"extension.screen".into(),bindings:Default::default(),document:serde_json::json!({"namespace":"extension","button":{"type":"button","$action|default":"mod.control:0","button_mappings":[{"from_button_id":"button.menu_select","mapping_type":"pressed","to_button_id":"$action"}]},"screen":{"type":"panel","controls":[{"chosen@extension.button":{"$action":"mod.control:7"}}]}}).to_string()});
+    spec.surface = Surface { collections: Default::default(), transitions:Default::default(),screen:"extension.screen".into(),bindings:Default::default(),document:serde_json::json!({"namespace":"extension","button":{"type":"button","$action|default":"mod.control:0","button_mappings":[{"from_button_id":"button.menu_select","mapping_type":"pressed","to_button_id":"$action"}]},"screen":{"type":"panel","controls":[{"chosen@extension.button":{"$action":"mod.control:7"}}]}}).to_string()};
     assert!(spec.validate().is_err());
-    let surface = spec.surface.as_mut().unwrap();
+    let surface = &mut spec.surface;
     surface.document = surface.document.replace("mod.control:7", "mod.control:0");
     assert!(spec.validate().is_ok());
 }
@@ -692,6 +756,7 @@ fn surfaces_reject_rotated_collection_viewports() {
     surface.collections.insert(
         "items".into(),
         SurfaceCollection {
+            reveal: None,
             definition: std::sync::Arc::new(CollectionDefinition {
                 template,
                 columns: 1,
@@ -734,4 +799,159 @@ fn surfaces_reject_rotated_collection_viewports() {
         surface.resolved_document().is_err(),
         "rotated placeholder document admitted"
     );
+}
+
+/// The document belongs to the immutable route definition; scalar bindings do not.
+#[test]
+fn surface_definition_tracks_the_document_but_not_scalar_bindings() {
+    let original = surface("mod.control:0");
+    let mut changed = original.clone();
+    changed
+        .bindings
+        .insert("#value".into(), SurfaceValue::Number(2.));
+    assert!(original.same_definition(&changed));
+    changed.document = changed.document.replace("32,16", "32,17");
+    assert!(!original.same_definition(&changed));
+}
+
+/// Live and navigation capabilities are additive defaults and part of immutable route schemas.
+#[test]
+fn text_field_capabilities_default_off_and_preserve_schema() {
+    let control: Control = serde_json::from_value(
+        serde_json::json!({"kind":"text", "id":"search", "label":"Search", "value":""}),
+    )
+    .unwrap();
+    assert!(matches!(
+        &control,
+        Control::Text {
+            live: false,
+            navigation_keys: false,
+            ..
+        }
+    ));
+    for flag in ["live", "navigation_keys"] {
+        let mut changed = serde_json::to_value(&control).unwrap();
+        changed[flag] = true.into();
+        let changed: Control = serde_json::from_value(changed).unwrap();
+        assert!(!control.same_schema(&changed));
+    }
+}
+
+/// Motion is an optional typed value; failed transactions cannot change the retained panel.
+#[test]
+fn motion_patches_are_optional_typed_and_atomic() {
+    for enabled in [false, true] {
+        let mut original = panel();
+        original.motion = enabled;
+        for json in ["{}", r#"{"motion":null}"#] {
+            let changed = PanelPatch::parse(json)
+                .unwrap()
+                .apply(&original, &Default::default())
+                .unwrap();
+            assert_eq!(changed, original);
+        }
+        for next in [false, true] {
+            let patch = serde_json::json!({"motion":next,"control_values":[[0,4]]});
+            let changed = PanelPatch::parse(&patch.to_string())
+                .unwrap()
+                .apply(&original, &Default::default())
+                .unwrap();
+            assert_eq!(changed.motion, next);
+            assert!(matches!(
+                changed.controls[0],
+                Control::Slider { value: 4., .. }
+            ));
+            for invalid in [
+                serde_json::json!({"motion":next,"control_values":[[0,8]]}),
+                serde_json::json!({"motion":next,"surface":"missing"}),
+                serde_json::json!({"motion":next,"control_values":[[0,4]],
+                    "collection_order":{"missing":[0]}}),
+            ] {
+                let retained = original.clone();
+                assert!(
+                    PanelPatch::parse(&invalid.to_string())
+                        .unwrap()
+                        .apply(&original, &Default::default())
+                        .is_err()
+                );
+                assert_eq!(original, retained);
+            }
+        }
+    }
+    for json in [
+        r#"{"motion":0}"#,
+        r#"{"motion":"false"}"#,
+        r#"{"motion":[]}"#,
+    ] {
+        assert!(PanelPatch::parse(json).is_err());
+    }
+}
+
+/// Route defaults and control schema switches cannot overwrite an existing motion preference.
+#[test]
+fn route_patches_retain_motion_until_explicitly_changed() {
+    let surface = serde_json::json!({"screen":"local.page","document":
+        serde_json::json!({"namespace":"local","page":{"type":"panel"}}).to_string()});
+    for default in [false, true] {
+        let mut initial = panel();
+        initial.motion = default;
+        let bundle = PanelBundle::parse(
+            &serde_json::json!({
+                "panel":initial,"surfaces":{"main":surface,"options":surface},
+                "control_schemas":{"options":[{"kind":"button","id":"back","label":"Back"}]}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut current = PanelPatch::parse(&serde_json::json!({"motion":!default}).to_string())
+            .unwrap()
+            .apply_bundle(&bundle.panel, &bundle)
+            .unwrap();
+        for route in ["main", "options", "options", "main"] {
+            let patch = serde_json::json!({"surface":route});
+            current = PanelPatch::parse(&patch.to_string())
+                .unwrap()
+                .apply_bundle(&current, &bundle)
+                .unwrap();
+            assert_eq!(current.motion, !default);
+            let direct = PanelPatch::parse(&patch.to_string())
+                .unwrap()
+                .apply(&current, &bundle.surfaces)
+                .unwrap();
+            assert_eq!(direct.motion, !default);
+        }
+        let restored = PanelPatch::parse(
+            &serde_json::json!({
+                "surface":"options","motion":default
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .apply_bundle(&current, &bundle)
+        .unwrap();
+        assert_eq!(restored.motion, default);
+        let retained = current.clone();
+        assert!(
+            PanelPatch::parse(
+                &serde_json::json!({
+                    "surface":"options","motion":default,"control_values":[[0,1]]
+                })
+                .to_string()
+            )
+            .unwrap()
+            .apply_bundle(&current, &bundle)
+            .is_err()
+        );
+        assert_eq!(current, retained);
+    }
+}
+
+#[path = "surface_tests.rs"]
+mod surface_tests;
+
+#[test]
+fn legacy_panel_shortcuts_are_rejected_instead_of_silently_ignored() {
+    let mut json = serde_json::to_value(panel()).unwrap();
+    json["toggle_key"] = "F10".into();
+    assert!(serde_json::from_value::<Panel>(json).is_err());
 }

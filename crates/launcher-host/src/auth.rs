@@ -1,7 +1,7 @@
 use std::{
     io::Read,
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -18,17 +18,18 @@ use url::Url;
 use crate::lifecycle::children::Spawned;
 
 const MAX_LINE_BYTES: usize = 4096;
-const EVENT_CAPACITY: usize = 8;
+pub(crate) const EVENT_CAPACITY: usize = 8;
 const AUTH_SUCCESS_EXIT_GRACE: Duration = Duration::from_millis(500);
 
-use launcher::menu::auth::AuthState;
+use launcher::{menu::auth::AuthState, ownership::Check};
 
 #[cfg(test)]
 mod signup_tests;
 
+/// One `-auth-events` line from the core, for sign-in and ownership helpers alike.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "event", deny_unknown_fields)]
-enum WireEvent {
+pub(crate) enum WireEvent {
     #[serde(rename = "checking_cache")]
     CheckingCache { v: u8 },
     #[serde(rename = "device_code")]
@@ -47,18 +48,39 @@ enum WireEvent {
         stage: ErrorStage,
         message: String,
     },
+    #[serde(rename = "ownership")]
+    Ownership {
+        v: u8,
+        result: Check,
+        reason: String,
+        #[serde(default)]
+        account: String,
+    },
+}
+
+impl WireEvent {
+    pub(crate) const fn version(&self) -> u8 {
+        match self {
+            Self::CheckingCache { v }
+            | Self::DeviceCode { v, .. }
+            | Self::XboxSignup { v, .. }
+            | Self::Authenticated { v, .. }
+            | Self::Error { v, .. }
+            | Self::Ownership { v, .. } => *v,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum AuthMethod {
+pub(crate) enum AuthMethod {
     Cached,
     DeviceCode,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum ErrorStage {
+pub(crate) enum ErrorStage {
     Configuration,
     Cache,
     DeviceCode,
@@ -67,7 +89,7 @@ enum ErrorStage {
 }
 
 #[derive(Debug)]
-enum ReaderMessage {
+pub(crate) enum ReaderMessage {
     Line(Vec<u8>),
     Invalid(&'static str),
     End,
@@ -146,9 +168,7 @@ impl AuthSupervisor {
             Command::new(executable)
                 .arg("-auth-events")
                 .arg("-auth-cache")
-                .arg(cache)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped()),
+                .arg(cache),
             crate::lifecycle::core_output::CoreRole::SignIn,
         )
         .with_context(|| format!("start sign-in helper {}", executable.display()))?;
@@ -322,14 +342,7 @@ fn apply_event(state: &mut AuthState, terminal: &mut bool, checking_seen: &mut b
         fail_state(state, terminal, "Sign-in helper returned malformed data.");
         return;
     };
-    let version = match &event {
-        WireEvent::CheckingCache { v }
-        | WireEvent::DeviceCode { v, .. }
-        | WireEvent::XboxSignup { v, .. }
-        | WireEvent::Authenticated { v, .. }
-        | WireEvent::Error { v, .. } => *v,
-    };
-    if version != 1 {
+    if event.version() != 1 {
         fail_state(
             state,
             terminal,
@@ -414,7 +427,7 @@ impl Drop for AuthSupervisor {
     }
 }
 
-fn read_events(mut reader: impl Read, sender: Sender<ReaderMessage>) {
+pub(crate) fn read_events(mut reader: impl Read, sender: Sender<ReaderMessage>) {
     let mut decoder = LineDecoder::default();
     let mut chunk = [0u8; 512];
     loop {
@@ -427,7 +440,7 @@ fn read_events(mut reader: impl Read, sender: Sender<ReaderMessage>) {
     decoder.finish(&sender);
 }
 
-fn valid_https_uri(value: &str) -> bool {
+pub(crate) fn valid_https_uri(value: &str) -> bool {
     Url::parse(value).is_ok_and(|uri| {
         uri.scheme() == "https"
             && uri.host_str().is_some()
@@ -436,7 +449,7 @@ fn valid_https_uri(value: &str) -> bool {
     })
 }
 
-fn valid_code(value: &str) -> bool {
+pub(crate) fn valid_code(value: &str) -> bool {
     !value.is_empty() && value.len() <= 64 && value.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
@@ -457,6 +470,7 @@ fn safe_message(value: &str) -> String {
 mod tests {
     use std::{
         fs,
+        process::Stdio,
         time::{Duration, Instant},
     };
 
@@ -602,11 +616,14 @@ mod tests {
         let child = command.stdout(Stdio::piped()).spawn().unwrap();
         let mut supervisor = AuthSupervisor::from_child(child).unwrap();
         supervisor.request_cancel();
-        test_time::wait_until(Duration::from_secs(5), || {
-            supervisor.poll();
-            supervisor.cleanup_handed_off()
-        });
-        assert!(supervisor.cleanup_handed_off());
+        test_time::eventually_within(
+            Duration::from_secs(5),
+            "cleanup of the cancelled helper",
+            || {
+                supervisor.poll();
+                supervisor.cleanup_handed_off()
+            },
+        );
         assert_eq!(supervisor.state, AuthState::SignedOut);
         assert!(supervisor.reader.is_none());
     }
@@ -615,23 +632,28 @@ mod tests {
     fn cancellation_discards_buffered_events_and_remains_signed_out() {
         let (child, directory) = event_child_holding(&[r#"{"v":1,"event":"checking_cache"}"#]);
         let mut supervisor = AuthSupervisor::from_child(child).unwrap();
-        test_time::wait_until(Duration::from_secs(5), || !supervisor.receiver.is_empty());
-        assert!(!supervisor.receiver.is_empty(), "event was not buffered");
+        test_time::eventually_within(Duration::from_secs(5), "a buffered event", || {
+            !supervisor.receiver.is_empty()
+        });
 
         supervisor.request_cancel();
         assert_eq!(supervisor.state, AuthState::SignedOut);
-        test_time::wait_until(Duration::from_secs(5), || {
-            supervisor.poll();
-            assert_eq!(supervisor.state, AuthState::SignedOut);
-            supervisor.cleanup_handed_off()
-        });
-        assert!(supervisor.cleanup_handed_off());
+        test_time::eventually_within(
+            Duration::from_secs(5),
+            "cleanup of the cancelled helper",
+            || {
+                supervisor.poll();
+                assert_eq!(supervisor.state, AuthState::SignedOut);
+                supervisor.cleanup_handed_off()
+            },
+        );
         assert_eq!(supervisor.state, AuthState::SignedOut);
 
-        test_time::wait_until(Duration::from_secs(5), || {
-            supervisor.reaped.load(Ordering::Acquire)
-        });
-        assert!(supervisor.reaped.load(Ordering::Acquire));
+        test_time::eventually_within(
+            Duration::from_secs(5),
+            "the cancelled helper to be reaped",
+            || supervisor.reaped.load(Ordering::Acquire),
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -655,7 +677,7 @@ mod tests {
         ] {
             let (child, directory) = event_child(lines);
             let mut supervisor = AuthSupervisor::from_child(child).unwrap();
-            test_time::wait_until(Duration::from_secs(5), || {
+            test_time::eventually_within(Duration::from_secs(5), "the helper to finish", || {
                 supervisor.poll();
                 supervisor.reader.is_none()
             });
@@ -665,13 +687,9 @@ mod tests {
                 supervisor.cleanup_handed_off(),
                 "cleanup was not handed off"
             );
-            test_time::wait_until(Duration::from_secs(5), || {
+            test_time::eventually_within(Duration::from_secs(5), "the helper to be reaped", || {
                 supervisor.reaped.load(Ordering::Acquire)
             });
-            assert!(
-                supervisor.reaped.load(Ordering::Acquire),
-                "helper was not reaped and reader was not joined"
-            );
             fs::remove_dir_all(directory).unwrap();
         }
     }
@@ -684,30 +702,28 @@ mod tests {
         ]);
         let mut supervisor = AuthSupervisor::from_child(child).unwrap();
         let mut authenticated = false;
-        test_time::wait_until(Duration::from_secs(5), || {
-            let poll_started = Instant::now();
-            supervisor.poll();
-            assert!(poll_started.elapsed() < Duration::from_millis(100));
-            if authenticated {
-                assert_eq!(supervisor.state, AuthState::Authenticated);
-            } else {
-                authenticated = matches!(supervisor.state, AuthState::Authenticated);
-            }
-            supervisor.cleanup_handed_off()
-        });
+        test_time::eventually_within(
+            Duration::from_secs(5),
+            "cleanup after the grace window",
+            || {
+                let poll_started = Instant::now();
+                supervisor.poll();
+                assert!(poll_started.elapsed() < Duration::from_millis(100));
+                if authenticated {
+                    assert_eq!(supervisor.state, AuthState::Authenticated);
+                } else {
+                    authenticated = matches!(supervisor.state, AuthState::Authenticated);
+                }
+                supervisor.cleanup_handed_off()
+            },
+        );
         assert!(authenticated, "cached authentication was not observed");
         assert_eq!(supervisor.state, AuthState::Authenticated);
-        assert!(
-            supervisor.cleanup_handed_off(),
-            "successful helper cleanup was not handed off after the grace window"
-        );
 
-        test_time::wait_until(Duration::from_secs(5), || {
-            supervisor.reaped.load(Ordering::Acquire)
-        });
-        assert!(
-            supervisor.reaped.load(Ordering::Acquire),
-            "successful helper was not reaped and its reader was not joined"
+        test_time::eventually_within(
+            Duration::from_secs(5),
+            "the successful helper to be reaped",
+            || supervisor.reaped.load(Ordering::Acquire),
         );
         fs::remove_dir_all(directory).unwrap();
     }
@@ -734,11 +750,14 @@ mod tests {
         supervisor.request_cancel();
         supervisor.poll();
         assert!(started.elapsed() < Duration::from_millis(100));
-        test_time::wait_until(Duration::from_secs(2), || {
-            supervisor.poll();
-            supervisor.reaped.load(Ordering::Acquire)
-        });
-        assert!(supervisor.reaped.load(Ordering::Acquire));
+        test_time::eventually_within(
+            Duration::from_secs(2),
+            "the delayed reader to be joined",
+            || {
+                supervisor.poll();
+                supervisor.reaped.load(Ordering::Acquire)
+            },
+        );
     }
 }
 

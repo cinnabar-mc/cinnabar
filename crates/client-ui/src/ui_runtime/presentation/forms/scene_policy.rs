@@ -4,7 +4,11 @@ use json_ui::ScreenSettings;
 
 use ui_screens::menu_screens;
 use {
-    crate::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime},
+    crate::ui_runtime::{
+        UiRuntime,
+        presentation::UiPresentationRuntime,
+        scene_stack::{Scene, SceneHost},
+    },
     launcher::menu::MenuView,
 };
 
@@ -44,7 +48,7 @@ impl UiPresentationRuntime {
         menu: &dyn MenuScene,
     ) -> bool {
         runtime.ui_focused(player_runtime)
-            || (menu.is_visible() && self.menu_settings(runtime, &menu.view()).absorbs_input)
+            || (menu.is_visible() && self.menu_settings(&menu.view()).absorbs_input)
             || self.screens.mod_ui.experience_modal_open()
     }
 
@@ -61,45 +65,29 @@ impl UiPresentationRuntime {
         {
             return false;
         }
-        let engine = self.engine.as_deref();
-        let settings = |reference: &str| {
-            engine.map_or_else(ScreenSettings::default, |engine| {
-                engine.scene_settings(reference, engine.context())
-            })
-        };
         if let Some(menu) = menu
             && menu.is_visible()
-            && (!self.menu_settings(runtime, &menu.view()).render_game_behind
-                || menu.uses_panorama())
+            && (!self.menu_settings(&menu.view()).render_game_behind || menu.uses_panorama())
         {
             return false;
         }
-        if runtime.chat_focused()
-            && !settings(ui_screens::chat_screen::CHAT_SCREEN).render_game_behind
-        {
-            return false;
-        }
-        if runtime.emotes().is_open()
-            && !settings(ui_screens::emote_screen::EMOTE_SCREEN).render_game_behind
-        {
-            return false;
-        }
-        if runtime.inventory_open()
-            && let Some(layout) = super::containers::screen_layout(player_runtime, runtime, None)
-            && !settings(layout.screen().0).render_game_behind
-        {
-            return false;
-        }
-        if runtime.server_forms().owns_input()
-            && !settings("server_form.third_party_server_screen").render_game_behind
-        {
-            return false;
-        }
-        true
+        // Every other screen follows its resolved pack policy through the same scene
+        // construction that composes the frame; menus resolve their overlays above.
+        let mut covered = false;
+        runtime.visit_scenes_in(
+            player_runtime,
+            SceneHost::of(menu, runtime),
+            &self.screen_settings,
+            |scene, settings| {
+                covered |= !matches!(scene, Scene::Menu(_) | Scene::Loading)
+                    && !settings.render_game_behind;
+            },
+        );
+        !covered
     }
 
     /// Resolves the menu and any popup above it; a popup cannot uncover an opaque parent.
-    fn menu_settings(&self, runtime: &UiRuntime, view: &MenuView) -> ScreenSettings {
+    fn menu_settings(&self, view: &MenuView) -> ScreenSettings {
         if view.out_of_game() {
             return ScreenSettings::default();
         }
@@ -109,23 +97,12 @@ impl UiPresentationRuntime {
         let Some(engine) = self.engine.as_deref() else {
             return ScreenSettings::default();
         };
-        let Some(mut screen) = menu_screens::screen_data(
-            view,
-            &|key| runtime.translation(key),
-            super::menus::unix_seconds(),
-        ) else {
+        let Some((reference, context)) = menu_screens::scene_target(view) else {
             return ScreenSettings::default();
         };
-        let mut policy = engine.scene_settings(screen.reference, &screen.context);
-        while let Some(overlay) = screen.overlay.take() {
-            screen = *overlay;
-            let next = engine.scene_settings(screen.reference, &screen.context);
-            policy.absorbs_input |= next.absorbs_input;
-            policy.render_game_behind &= next.render_game_behind;
-            policy.render_only_when_topmost = next.render_only_when_topmost;
-        }
+        let mut policy = engine.scene_settings(reference, &context);
         if view.popup_open() {
-            let popup = engine.scene_settings("popup_dialog.modal_dialog_popup", &screen.context);
+            let popup = engine.scene_settings("popup_dialog.modal_dialog_popup", &context);
             policy.absorbs_input |= popup.absorbs_input;
             policy.render_game_behind &= popup.render_game_behind;
         }
@@ -137,11 +114,7 @@ impl UiPresentationRuntime {
 pub mod test_support {
     use {super::*, launcher::menu::MenuView};
     /// Reads the resolved menu policy for app transition integration tests.
-    pub fn menu_settings(
-        presentation: &UiPresentationRuntime,
-        runtime: &UiRuntime,
-        view: &MenuView,
-    ) -> ScreenSettings {
-        presentation.menu_settings(runtime, view)
+    pub fn menu_settings(presentation: &UiPresentationRuntime, view: &MenuView) -> ScreenSettings {
+        presentation.menu_settings(view)
     }
 }

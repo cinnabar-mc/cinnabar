@@ -13,10 +13,227 @@ use ui_screens::container_actions::ReaderButton;
 
 const SIZE: [u32; 2] = [800, 600];
 
+mod controller;
+mod controller_pointer;
+mod ordered;
+mod scrollbar;
+mod sign_over;
+
+#[test]
+fn mouse_back_preserves_an_earlier_inventory_click_in_the_same_frame() {
+    use bevy::input::mouse::MouseButtonInput;
+    let (mut app, window) = ordered::personal_app(2);
+    for button in [MouseButton::Left, MouseButton::Back] {
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(button);
+        app.world_mut()
+            .write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+                button,
+                state: ButtonState::Pressed,
+                window,
+            }));
+    }
+    app.update();
+    assert!(!app.world().resource::<UiRuntimeResource>().inventory_open());
+    let player = app.world().resource::<client_state::PlayerRuntime>();
+    // The pickup survives closing, followed by the usual cursor return request.
+    assert_eq!(player.inventory.ledger().pending_request_count(), 2);
+    assert!(player.inventory.ledger().cursor_stack().is_none());
+}
+
+#[test]
+fn mouse_back_closes_inventory_with_or_without_ordered_pointer_events() {
+    use super::super::{drive_chat_keyboard_input, drive_inventory_ui_actions};
+    use bevy::input::{keyboard::KeyboardInput, mouse::MouseButtonInput};
+    for ordered in [false, true] {
+        let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
+        let mut runtime = client_ui::test_support::inventory_session(&mut player);
+        runtime.toggle_inventory(&mut player, None);
+        let presentation = presentation(&player, &runtime);
+        let mut app = App::new();
+        app.add_message::<KeyboardInput>()
+            .add_message::<WindowEvent>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .insert_resource(player)
+            .insert_resource(UiRuntimeResource(runtime))
+            .insert_resource(UiPresentationResource(Box::new(presentation)))
+            .add_systems(
+                Update,
+                (drive_chat_keyboard_input, drive_inventory_ui_actions).chain(),
+            );
+        let window = app
+            .world_mut()
+            .spawn((
+                Window {
+                    focused: true,
+                    ..Default::default()
+                },
+                CursorOptions::default(),
+                PrimaryWindow,
+            ))
+            .id();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Back);
+        if ordered {
+            app.world_mut()
+                .write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+                    button: MouseButton::Back,
+                    state: ButtonState::Pressed,
+                    window,
+                }));
+        }
+        app.update();
+        assert!(
+            !app.world().resource::<UiRuntimeResource>().inventory_open(),
+            "ordered={ordered}"
+        );
+        assert!(
+            !app.world()
+                .resource::<ButtonInput<MouseButton>>()
+                .just_pressed(MouseButton::Back)
+        );
+        app.update();
+        assert!(!app.world().resource::<UiRuntimeResource>().inventory_open());
+    }
+}
+
+/// Binding a hotbar slot to Mouse 4 takes the button from Menu Cancel, so it moves the item and
+/// the inventory stays open.
+#[test]
+fn mouse_back_bound_to_hotbar_swaps_without_closing_inventory() {
+    use bevy::input::mouse::MouseButtonInput;
+    use launcher::menu::settings_options::BindingId;
+    use semantic_input::PhysicalControl;
+
+    for ordered in [false, true] {
+        let (mut app, window) = ordered::personal_app(2);
+        let mut menu = client_shell::menu::MenuRuntime::new(false, 2, "Bindings".into());
+        assert!(client_shell::menu::test_support::remap_control(
+            &mut menu,
+            BindingId::Hotbar4.row(false).unwrap(),
+            PhysicalControl::MouseButton(
+                client_shell::physical_input::mouse_button_code(MouseButton::Back).unwrap(),
+            ),
+        ));
+        app.insert_resource(menu);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Back);
+        if ordered {
+            app.world_mut()
+                .write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+                    button: MouseButton::Back,
+                    state: ButtonState::Pressed,
+                    window,
+                }));
+        }
+
+        app.update();
+
+        assert!(
+            app.world().resource::<UiRuntimeResource>().inventory_open(),
+            "ordered={ordered}"
+        );
+        let player = app.world().resource::<client_state::PlayerRuntime>();
+        let ledger = player.inventory.ledger();
+        assert!(ledger.displayed_stack(0).is_none(), "ordered={ordered}");
+        assert_eq!(
+            ledger.displayed_stack(3).map(|stack| stack.count),
+            Some(2),
+            "ordered={ordered}"
+        );
+        assert_eq!(ledger.pending_request_count(), 1, "ordered={ordered}");
+    }
+}
+
+/// Rebinding Menu Cancel moves screen cancelling to the new mouse button or key: it closes the
+/// inventory, and the Back button it left closes nothing.
+#[test]
+fn remapped_menu_cancel_closes_inventory() {
+    use bevy::input::{keyboard::KeyboardInput, mouse::MouseButtonInput};
+    use launcher::menu::settings_options::BindingId;
+    use semantic_input::PhysicalControl;
+
+    let forward = PhysicalControl::MouseButton(
+        client_shell::physical_input::mouse_button_code(MouseButton::Forward).unwrap(),
+    );
+    let x = PhysicalControl::KeyboardUsage(
+        client_shell::physical_input::keyboard_usage(KeyCode::KeyX).unwrap(),
+    );
+    for (control, ordered) in [(forward, false), (forward, true), (x, false)] {
+        let (mut app, window) = ordered::personal_app(2);
+        let mut menu = client_shell::menu::MenuRuntime::new(false, 2, "Bindings".into());
+        assert!(client_shell::menu::test_support::remap_control(
+            &mut menu,
+            BindingId::MenuCancel.row(false).unwrap(),
+            control,
+        ));
+        app.insert_resource(menu);
+        let press_mouse = |app: &mut App, button: MouseButton| {
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(button);
+            if ordered {
+                app.world_mut()
+                    .write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+                        button,
+                        state: ButtonState::Pressed,
+                        window,
+                    }));
+            }
+        };
+
+        press_mouse(&mut app, MouseButton::Back);
+        app.update();
+        assert!(
+            app.world().resource::<UiRuntimeResource>().inventory_open(),
+            "{control:?} ordered={ordered}"
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        if control == forward {
+            press_mouse(&mut app, MouseButton::Forward);
+        } else {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::KeyX);
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::KeyX,
+                logical_key: Key::Character("x".into()),
+                state: ButtonState::Pressed,
+                text: Some("x".into()),
+                repeat: false,
+                window,
+            });
+        }
+        app.update();
+        assert!(
+            !app.world().resource::<UiRuntimeResource>().inventory_open(),
+            "{control:?} ordered={ordered}"
+        );
+    }
+}
+
 /// Draws original inventory and book fixtures with a close control on each screen.
 fn presentation(
     player: &client_state::PlayerRuntime,
     runtime: &UiRuntime,
+) -> UiPresentationRuntime {
+    presentation_with_controls(player, runtime, &[])
+}
+
+/// Extends the original screen fixture with controls used by pointer-routing tests.
+fn presentation_with_controls(
+    player: &client_state::PlayerRuntime,
+    runtime: &UiRuntime,
+    extra: &[serde_json::Value],
 ) -> UiPresentationRuntime {
     let files = [
         ("ui/_global_variables.json".to_owned(), b"{}".to_vec()),
@@ -33,7 +250,7 @@ fn presentation(
             ("crafting", "inventory_screen", "button.menu_exit"),
         ]
         .map(|(namespace, root, action)| {
-            let source = serde_json::json!({
+            let mut source = serde_json::json!({
                 "namespace": namespace,
                 (root): {
                     "type": "screen", "size": [160, 100],
@@ -46,6 +263,10 @@ fn presentation(
                     }}]
                 }
             });
+            source[root]["controls"]
+                .as_array_mut()
+                .unwrap()
+                .extend_from_slice(extra);
             (
                 format!("ui/{namespace}.json"),
                 serde_json::to_vec(&source).unwrap(),
@@ -151,59 +372,15 @@ fn pointer_edge(
         presentation,
         None,
         &mut buttons,
-        (released, false),
+        PointerEdges {
+            primary_released: released,
+            ..Default::default()
+        },
         (Vec::new(), false, false),
         &[],
         None,
         0,
     );
-}
-
-#[test]
-fn fallback_recipe_hits_follow_the_controller_layout() {
-    use client_ui::ui_runtime::presentation::screens;
-
-    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
-    let mut runtime = client_ui::test_support::inventory_session(&mut player);
-    runtime.toggle_inventory(&mut player, None);
-    let mut presentation = UiPresentationRuntime::with_hud(
-        ui_engine::test_support::fixture_font(),
-        client_ui::test_support::fixture_hud(),
-    )
-    .unwrap();
-    let gui_size = presentation
-        .inventory_gui_point(
-            UiPoint::new(SIZE[0] as f32, SIZE[1] as f32).unwrap(),
-            SIZE,
-            1.0,
-        )
-        .unwrap();
-    let origin = screens::panel_origin(InventoryScreen::Personal, gui_size);
-    let cell = screens::book_cell_origin(4, screens::book_origin(origin));
-    let window = window(window_point(&presentation, [cell[0] + 1.0, cell[1] + 1.0]));
-    for (layout, expected) in [
-        (2, Some(InventoryCellHit::Widget(Widget::BookRecipe(4)))),
-        (1, None),
-        (2, Some(InventoryCellHit::Widget(Widget::BookRecipe(4)))),
-    ] {
-        runtime.perform_pointer_action(
-            &mut player,
-            client_ui::ui_runtime::inventory_drag::PointerAction::Click(InventoryCellHit::Widget(
-                Widget::InventoryLayout(layout),
-            )),
-        );
-        redraw(&mut presentation, &player, &runtime);
-        assert!(presentation.engine_container_frame().is_none());
-        pointer_edge(
-            &mut player,
-            &mut runtime,
-            &window,
-            &presentation,
-            false,
-            false,
-        );
-        assert_eq!(runtime.screen_state().hover, expected);
-    }
 }
 
 #[test]
@@ -256,6 +433,34 @@ fn book_exit_retains_written_pages_before_closing() {
     assert!(runtime.take_client_packet().is_none());
 }
 
+/// Gives `presentation` a mod view that fills the screen, or takes it away; the next redraw shows
+/// the change.
+fn set_mod_view(presentation: &mut UiPresentationRuntime, shown: bool) {
+    if !shown {
+        presentation.set_mod_screens(None);
+        return;
+    }
+    let view = "ui/view.json".to_owned();
+    let files = Arc::new(server_experience::screen::Files {
+        namespace: "pointer_test".into(),
+        templates: [(
+            view.clone(),
+            br#"{"namespace":"pointer_test","view":{"type":"panel","size":["100%","100%"]}}"#
+                .to_vec(),
+        )]
+        .into(),
+        textures: Vec::new(),
+    });
+    presentation.set_mod_screens(Some(mod_ui::mod_screens::ModScreensInput {
+        id: "pointer_test",
+        files: &files,
+        overlay: None,
+        view: Some(&view),
+        focus: None,
+        data: &server_experience::screen::Modal::default(),
+    }));
+}
+
 #[test]
 fn hidden_inventory_close_control_does_not_take_a_mod_views_pointer() {
     let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
@@ -276,25 +481,7 @@ fn hidden_inventory_close_control_does_not_take_a_mod_views_pointer() {
                 false,
             );
         }
-        let view = "ui/view.json".to_owned();
-        let files = Arc::new(server_experience::screen::Files {
-            namespace: "pointer_test".into(),
-            templates: [(
-                view.clone(),
-                br#"{"namespace":"pointer_test","view":{"type":"panel","size":["100%","100%"]}}"#
-                    .to_vec(),
-            )]
-            .into(),
-            textures: Vec::new(),
-        });
-        presentation.set_mod_screens(Some(mod_ui::mod_screens::ModScreensInput {
-            id: "pointer_test",
-            files: &files,
-            overlay: None,
-            view: Some(&view),
-            focus: None,
-            data: &server_experience::screen::Modal::default(),
-        }));
+        set_mod_view(&mut presentation, true);
         redraw(&mut presentation, &player, &runtime);
         assert!(presentation.engine_container_frame().is_some());
         assert!(presentation.mod_ui().mod_screens_own(at.to_array()));
@@ -315,7 +502,7 @@ fn hidden_inventory_close_control_does_not_take_a_mod_views_pointer() {
             true,
         );
         assert!(runtime.inventory_open());
-        presentation.set_mod_screens(None);
+        set_mod_view(&mut presentation, false);
         redraw(&mut presentation, &player, &runtime);
         pointer_edge(
             &mut player,
@@ -351,7 +538,7 @@ fn ordered_close_press_survives_keyboard_dispatch_until_frame_release() {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(
             Update,
             (drive_chat_keyboard_input, drive_inventory_ui_actions).chain(),
@@ -392,6 +579,74 @@ fn ordered_close_press_survives_keyboard_dispatch_until_frame_release() {
     assert!(!app.world().resource::<UiRuntimeResource>().inventory_open());
 }
 
+/// A pressed container control plays the sound its definition declares; one that declares
+/// none stays silent.
+#[test]
+fn pressing_a_container_control_plays_only_its_declared_sound() {
+    const SOUND: &str = "test.container_press";
+    let queued = || {
+        client_ui::sound_requests::take_sounds()
+            .into_iter()
+            .filter(|(name, ..)| name == SOUND)
+            .collect::<Vec<_>>()
+    };
+    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
+    let mut runtime = client_ui::test_support::inventory_session(&mut player);
+    runtime.toggle_inventory(&mut player, None);
+    let presentation = presentation_with_controls(
+        &player,
+        &runtime,
+        &[serde_json::json!({"declares_sound": {
+            "type": "button", "size": [10, 10], "offset": [50, 30],
+            "sound_name": SOUND, "sound_volume": 0.5, "sound_pitch": 1.25,
+            "button_mappings": [{"from_button_id": "button.menu_select",
+                "to_button_id": "button.test_press", "mapping_type": "pressed"}]
+        }})],
+    );
+    let declared = presentation
+        .engine_container_frame()
+        .expect("fixture container frame")
+        .hits
+        .iter()
+        .find(|hit| hit.sound.is_some())
+        .expect("fixture control declares a sound");
+    let at = window_point(
+        &presentation,
+        [
+            (declared.rect.x + declared.rect.w / 2.0) as f32,
+            (declared.rect.y + declared.rect.h / 2.0) as f32,
+        ],
+    );
+    pointer_edge(
+        &mut player,
+        &mut runtime,
+        &window(at),
+        &presentation,
+        true,
+        false,
+    );
+    pointer_edge(
+        &mut player,
+        &mut runtime,
+        &window(at),
+        &presentation,
+        false,
+        true,
+    );
+    assert_eq!(queued(), [(SOUND.to_owned(), 0.5, 1.25)]);
+
+    let close = control_point(&presentation, InventoryCellHit::Widget(Widget::Close));
+    pointer_edge(
+        &mut player,
+        &mut runtime,
+        &window(close),
+        &presentation,
+        true,
+        false,
+    );
+    assert_eq!(queued(), []);
+}
+
 /// Plays one touch through the pointer emulation, delivering each edge at its own position.
 fn batched_tap(
     player: &mut client_state::PlayerRuntime,
@@ -415,6 +670,88 @@ fn batched_tap(
             pressed,
             !pressed,
         );
+    }
+}
+
+#[test]
+fn touch_recipe_search_requests_a_keyboard_until_tapping_outside() {
+    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
+    let mut runtime = client_ui::test_support::inventory_session(&mut player);
+    player
+        .inventory
+        .set_inventory_options(protocol::InventoryOptions {
+            inventory_layout: protocol::InventoryLayout::RecipeBook,
+            ..Default::default()
+        });
+    runtime.toggle_inventory(&mut player, None);
+    let presentation = presentation_with_controls(
+        &player,
+        &runtime,
+        &[serde_json::json!({
+            "search": {"type":"edit_box", "size":[40,12], "offset":[35,0]}
+        })],
+    );
+    let search = control_point(&presentation, InventoryCellHit::CreativeSearch);
+    batched_tap(&mut player, &mut runtime, &presentation, (search, search));
+    let first = runtime
+        .screen_state()
+        .keyboard_activation()
+        .expect("search requests keyboard");
+    runtime.screen_state_mut().type_text("iron");
+    assert_eq!(runtime.screen_state().search, "iron");
+    batched_tap(&mut player, &mut runtime, &presentation, (search, search));
+    assert!(
+        runtime
+            .screen_state()
+            .keyboard_activation()
+            .is_some_and(|next| next != first)
+    );
+    let outside = Vec2::new(1.0, 1.0);
+    batched_tap(&mut player, &mut runtime, &presentation, (outside, outside));
+    assert_eq!(runtime.screen_state().keyboard_activation(), None);
+    assert!(runtime.inventory_open());
+    assert_eq!(runtime.screen_state().search, "iron");
+}
+
+#[test]
+fn book_text_reopens_the_keyboard_after_tapping_outside() {
+    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
+    let mut runtime = client_ui::test_support::inventory_session(&mut player);
+    runtime.open_book(BookState::new(
+        BookSource::Held(0),
+        vec!["page".into()],
+        true,
+        String::new(),
+        String::new(),
+    ));
+    let presentation = presentation_with_controls(
+        &player,
+        &runtime,
+        &[serde_json::json!({
+            "page": {"type":"edit_box", "size":[40,12], "offset":[35,0]}
+        })],
+    );
+    let page = presentation
+        .engine_container_frame()
+        .expect("fixture book frame")
+        .hits
+        .iter()
+        .find(|hit| hit.kind == json_ui::HitKind::EditBox)
+        .expect("fixture book page");
+    let field = window_point(
+        &presentation,
+        [
+            (page.rect.x + page.rect.w / 2.0) as f32,
+            (page.rect.y + page.rect.h / 2.0) as f32,
+        ],
+    );
+    let outside = Vec2::new(1.0, 1.0);
+    for signing in [false, true] {
+        runtime.screen_state_mut().book.as_mut().unwrap().signing = signing;
+        batched_tap(&mut player, &mut runtime, &presentation, (outside, outside));
+        assert_eq!(runtime.screen_state().keyboard_activation(), None);
+        batched_tap(&mut player, &mut runtime, &presentation, (field, field));
+        assert!(runtime.screen_state().keyboard_activation().is_some());
     }
 }
 

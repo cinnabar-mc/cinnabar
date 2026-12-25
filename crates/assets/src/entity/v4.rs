@@ -13,26 +13,28 @@ use super::{
     RuntimeEntityAssets, invalid, validate_compiled, validate_geometry_scalar, validate_scalars,
 };
 
-/// Clips are geometry-specific instances and share the retained rig animation instance budget.
-pub const MAX_ENTITY_ANIMATION_CLIPS: usize = MAX_ENTITY_RIG_ANIMATIONS;
-/// One channel per animated bone property of each clip; merged server packs reach six figures.
-pub const MAX_ENTITY_ANIMATION_CHANNELS: usize = 262_144;
-pub const MAX_ENTITY_ANIMATION_KEYFRAMES: usize = 524_288;
-pub const MAX_ENTITY_CONTROLLERS: usize = 2_048;
-pub const MAX_ENTITY_CONTROLLER_STATES: usize = 16_384;
-pub const MAX_ENTITY_CONTROLLER_TRANSITIONS: usize = 32_768;
+/// Most animation clips, channels, keyframes and rig animation bindings a catalog holds. They
+/// are addressed by `u32` indices and counts, which is the format's only limit on them: vanilla
+/// keeps every animation a pack defines, and the source and catalog byte limits bound memory.
+pub const MAX_ENTITY_ANIMATION_ENTRIES: usize = u32::MAX as usize;
+/// Controllers compile once per owning entity and geometry, so a server pack whose hundreds of
+/// attachables share the same controllers multiplies them; these bounds leave that room.
+pub const MAX_ENTITY_CONTROLLERS: usize = 65_536;
+pub const MAX_ENTITY_CONTROLLER_STATES: usize = 262_144;
+pub const MAX_ENTITY_CONTROLLER_TRANSITIONS: usize = 524_288;
 pub const MAX_ENTITY_CONTROLLER_ANIMATIONS: usize = 524_288;
-pub const MAX_MOLANG_EXPRESSIONS: usize = 65_536;
-pub const MAX_MOLANG_OPS_PER_EXPRESSION: usize = 2_048;
+pub const MAX_MOLANG_EXPRESSIONS: usize = 262_144;
+/// Expression lengths and jump targets are stored as `u16`; large authored scripts use all of it.
+pub const MAX_MOLANG_OPS_PER_EXPRESSION: usize = u16::MAX as usize;
 pub const MAX_MOLANG_OPS: usize = 1_048_576;
-pub const MAX_MOLANG_STACK_DEPTH: u8 = 32;
+/// Leaves room for the longest query call's arguments beside the values under it.
+pub const MAX_MOLANG_STACK_DEPTH: u8 = 254;
 pub const MAX_MOLANG_COLLECTION_ITEMS: usize = 32;
 pub const MAX_MOLANG_COLLECTIONS: usize = 16_384;
 pub const MAX_MOLANG_COLLECTION_ITEMS_TOTAL: usize =
     MAX_MOLANG_COLLECTIONS * MAX_MOLANG_COLLECTION_ITEMS;
 pub const MAX_ENTITY_RIG_BINDINGS: usize = 8_192;
 pub const MAX_ENTITY_RIG_GEOMETRIES: usize = 262_144;
-pub const MAX_ENTITY_RIG_ANIMATIONS: usize = 262_144;
 pub const MAX_ENTITY_RIG_CONTROLLERS: usize = 262_144;
 
 #[path = "v4/preflight.rs"]
@@ -41,12 +43,15 @@ pub(super) use preflight::payload_counts;
 #[path = "v4/encode.rs"]
 mod encode;
 pub(super) use encode::{encode_compiled, encode_runtime};
+#[path = "v4/material.rs"]
+pub mod material;
 #[path = "v4/render.rs"]
 mod render;
 use render::validate_render_payload;
 pub use render::{
-    ENTITY_ALPHA_TEST_THRESHOLD, EntityRenderCandidate, EntityRenderData, EntityRenderGeometry,
-    EntityRenderLayer, EntityRenderMaterial, EntityRenderMaterialState, EntityRenderSlot,
+    ENTITY_ALPHA_TEST_THRESHOLD, EntityMaterialMasks, EntityRenderCandidate, EntityRenderData,
+    EntityRenderExpressions, EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial,
+    EntityRenderMaterialSelection, EntityRenderMaterialState, EntityRenderSlot,
     EntityRenderVisibility, MAX_ENTITY_RENDER_CANDIDATES, MAX_ENTITY_RENDER_LAYERS,
     MAX_ENTITY_RENDER_PATTERN_BYTES, MAX_ENTITY_RENDER_SLOTS, MAX_ENTITY_RENDER_VISIBILITY,
     entity_render_pattern_matches,
@@ -54,6 +59,9 @@ pub use render::{
 #[path = "v4/rig.rs"]
 mod rig;
 use rig::{validate_controller_nesting, validate_rig_payload};
+#[path = "v4/schedule.rs"]
+mod schedule;
+pub use schedule::{EntityClipEvent, EntityClipSchedule, EntityOffscreenUpdate, timeline_key_time};
 #[path = "v4/molang.rs"]
 mod molang;
 #[path = "v4/molang_math.rs"]
@@ -267,6 +275,44 @@ pub struct EntityRigBinding {
     /// Optional main-hand item scale expression; omitted descriptions retain unit scale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_item_scale: Option<u32>,
+    /// Optional held-item visibility expression, evaluated in the actor render context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_held_items: Option<u32>,
+    /// What the description keeps updating while it is out of view.
+    #[serde(default, skip_serializing_if = "EntityOffscreenUpdate::holds")]
+    pub offscreen: EntityOffscreenUpdate,
+}
+
+impl EntityRigBinding {
+    /// Every description expression reference, with exhaustive field classification.
+    pub(super) fn expressions(self) -> impl Iterator<Item = u32> {
+        let Self {
+            placement_frame: _,
+            entity_symbol: _,
+            render_controller: _,
+            first_geometry: _,
+            geometry_count: _,
+            fallback: _,
+            scale: _,
+            offscreen: _,
+            initialize,
+            pre_animation,
+            item_condition,
+            scale_expressions,
+            held_item_scale,
+            hide_held_items,
+        } = self;
+        [
+            initialize,
+            pre_animation,
+            item_condition,
+            held_item_scale,
+            hide_held_items,
+        ]
+        .into_iter()
+        .flatten()
+        .chain(scale_expressions.into_iter().flatten())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -433,6 +479,11 @@ impl RuntimeEntityAssets {
     }
 
     #[must_use]
+    pub fn clip_schedules(&self) -> &[EntityClipSchedule] {
+        &self.clip_schedules
+    }
+
+    #[must_use]
     pub fn rig_controllers(&self) -> &[EntityRigControllerBinding] {
         &self.rig_controllers
     }
@@ -452,6 +503,18 @@ impl RuntimeEntityAssets {
         let start = layers.partition_point(|layer| layer.rig < rig);
         let length = layers[start..].partition_point(|layer| layer.rig == rig);
         &layers[start..start + length]
+    }
+
+    /// Whether any material a rig's layers can select may draw behind terrain.
+    #[must_use]
+    pub fn may_draw_behind_terrain(&self, rig_binding: usize) -> bool {
+        self.render_layers(rig_binding)
+            .iter()
+            .flat_map(|layer| self.render.materials(layer))
+            .any(|(_, _, definition)| {
+                definition
+                    .is_some_and(|definition| definition.render_state().may_pass_behind_terrain())
+            })
     }
 
     #[must_use]
@@ -504,6 +567,7 @@ pub(super) fn validate_extended_payload(compiled: &CompiledEntityAssets) -> Resu
     crate::item::fuel::validate(&compiled.item_visuals, &compiled.sources)?;
     super::seats::validate(compiled)?;
     validate_animation_payload(compiled)?;
+    schedule::validate(compiled)?;
     validate_molang_payload(compiled)?;
     validate_controller_payload(compiled)?;
     validate_rig_payload(compiled)?;
@@ -523,7 +587,7 @@ pub(super) fn validate_extended_payload(compiled: &CompiledEntityAssets) -> Resu
     let durability_hash: [u8; 32] =
         Sha256::digest(crate::item::durability::ITEM_DURABILITY_SOURCE_BYTES).into();
     let facts_hash: [u8; 32] = Sha256::digest(crate::item::armour::ITEM_ARMOUR_SOURCE_BYTES).into();
-    let retail = include_str!("../../../protocol/data/retail_items_1_26_50.tsv")
+    let retail = include_str!("../../../protocol/data/retail_items_1_26_70.tsv")
         .lines()
         .filter_map(|line| line.split('\t').nth(1))
         .collect::<std::collections::BTreeSet<_>>();
@@ -612,6 +676,15 @@ pub(super) fn validate_extended_payload(compiled: &CompiledEntityAssets) -> Resu
                     "compiled item facts source requires a missing retail visual",
                 ));
             }
+        } else if defining_path.as_ref() == crate::item::names::SOURCE_PATH {
+            if visual.key.metadata != 0
+                || crate::item::names::serialization_ids(&visual.key.identifier).is_none()
+                || visual.route != ItemVisualDefinitionRoute::Missing
+            {
+                return Err(invalid(
+                    "item registry source requires a missing registry visual",
+                ));
+            }
         } else if !valid_item_definition_source(defining_path) {
             return Err(invalid("item visual defining source is not reviewed"));
         }
@@ -628,8 +701,13 @@ pub(super) fn validate_extended_payload(compiled: &CompiledEntityAssets) -> Resu
 const LEGACY_ICON_ROUTES_PATH: &str = "registry/legacy-icon-routes-26.30.tsv";
 const LEGACY_ICON_ROUTES: &[u8] = include_bytes!("../../data/legacy-icon-routes-26.30.tsv");
 
-/// Whether the embedded legacy table lists `(identifier, metadata)`.
+/// Whether the embedded legacy table lists `(identifier, metadata)`, or it is a tipped arrow.
 fn legacy_icon_route_listed(identifier: &str, metadata: u32) -> bool {
+    if identifier == crate::facts::ARROW_IDENTIFIER
+        && (1..=crate::potion::MAX_TIPPED_ARROW_AUXILIARY).contains(&metadata)
+    {
+        return true;
+    }
     std::str::from_utf8(LEGACY_ICON_ROUTES)
         .into_iter()
         .flat_map(str::lines)
@@ -640,9 +718,9 @@ fn legacy_icon_route_listed(identifier: &str, metadata: u32) -> bool {
         .any(|row| row == (identifier, metadata))
 }
 
-const DEFAULT_SPRITE_BINDINGS_PATH: &str = "registry/default-sprite-bindings-1.26.50.json";
+const DEFAULT_SPRITE_BINDINGS_PATH: &str = "registry/default-sprite-bindings-1.26.70.json";
 const DEFAULT_SPRITE_BINDINGS: &[u8] =
-    include_bytes!("../../data/default-sprite-bindings-1.26.50.json");
+    include_bytes!("../../data/default-sprite-bindings-1.26.70.json");
 
 #[derive(Deserialize)]
 struct DefaultSpriteBindings {
@@ -657,18 +735,20 @@ struct DefaultSpriteBinding {
 fn valid_item_definition_source(path: &str) -> bool {
     (path.starts_with("entity/") && path.ends_with(".json"))
         || path == "textures/item_texture.json"
-        || path == "registry/block-item-routes-v2193.json"
+        || path == "registry/block-item-routes-v2259.json"
 }
 
 fn valid_item_raster_source(path: &str) -> bool {
-    (path.starts_with("textures/items/") || path.starts_with("textures/entity/"))
+    (path.starts_with("textures/items/")
+        || path.starts_with("textures/entity/")
+        || path.starts_with("textures/blocks/"))
         && (path.ends_with(".png") || path.ends_with(".tga"))
 }
 
 fn validate_animation_payload(compiled: &CompiledEntityAssets) -> Result<(), AssetError> {
-    if compiled.animation_clips.len() > MAX_ENTITY_ANIMATION_CLIPS
-        || compiled.animation_channels.len() > MAX_ENTITY_ANIMATION_CHANNELS
-        || compiled.animation_keyframes.len() > MAX_ENTITY_ANIMATION_KEYFRAMES
+    if compiled.animation_clips.len() > MAX_ENTITY_ANIMATION_ENTRIES
+        || compiled.animation_channels.len() > MAX_ENTITY_ANIMATION_ENTRIES
+        || compiled.animation_keyframes.len() > MAX_ENTITY_ANIMATION_ENTRIES
     {
         return Err(invalid("entity animation payload count exceeds bound"));
     }
@@ -743,7 +823,14 @@ fn validate_controller_payload(compiled: &CompiledEntityAssets) -> Result<(), As
         || compiled.controller_animations.len() > MAX_ENTITY_CONTROLLER_ANIMATIONS
         || compiled.controller_transitions.len() > MAX_ENTITY_CONTROLLER_TRANSITIONS
     {
-        return Err(invalid("entity controller payload count exceeds bound"));
+        return Err(invalid(format!(
+            "entity controller payload count exceeds bound: {} controllers, {} states, {} \
+             animations, {} transitions",
+            compiled.controllers.len(),
+            compiled.controller_states.len(),
+            compiled.controller_animations.len(),
+            compiled.controller_transitions.len(),
+        )));
     }
     for controller in &compiled.controllers {
         if controller.state_count == 0

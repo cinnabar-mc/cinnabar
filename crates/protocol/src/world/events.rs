@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_51::enums::{
+use bedrock_protocol_1_26_70::enums::{
     PlayerPositionModeComponentPositionMode as MovePlayerPacketPositionMode, RewindType,
 };
 
@@ -17,8 +17,14 @@ use crate::{
 
 use protocol_ids::{HASHED_AIR_NETWORK_ID, SEQUENTIAL_AIR_NETWORK_ID};
 
+/// Native vanilla Overworld dimension identifier.
+pub const OVERWORLD_DIMENSION_ID: i32 = 0;
+
 /// Native vanilla Nether dimension identifier.
 pub const NETHER_DIMENSION_ID: i32 = 1;
+
+/// Native vanilla End dimension identifier.
+pub const END_DIMENSION_ID: i32 = 2;
 
 /// Vertical sub-chunk span for one dimension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,21 +37,36 @@ pub struct DimensionRange {
 #[must_use]
 pub const fn vanilla_dimension_range(dimension: i32) -> Option<DimensionRange> {
     match dimension {
-        0 => Some(DimensionRange {
-            base_sub_chunk_y: -4,
-            sub_chunk_count: 24,
-        }),
+        OVERWORLD_DIMENSION_ID => Some(MODERN_OVERWORLD_RANGE),
         NETHER_DIMENSION_ID => Some(DimensionRange {
             base_sub_chunk_y: 0,
             sub_chunk_count: 8,
         }),
-        2 => Some(DimensionRange {
+        END_DIMENSION_ID => Some(DimensionRange {
             base_sub_chunk_y: 0,
             sub_chunk_count: 16,
         }),
         _ => None,
     }
 }
+
+/// The modern overworld: Y -64 up to (excluding) 320.
+pub const MODERN_OVERWORLD_RANGE: DimensionRange = DimensionRange {
+    base_sub_chunk_y: -4,
+    sub_chunk_count: 24,
+};
+
+/// The pre-1.18 overworld: Y 0 up to (excluding) 256.
+pub const CLASSIC_OVERWORLD_RANGE: DimensionRange = DimensionRange {
+    base_sub_chunk_y: 0,
+    sub_chunk_count: 16,
+};
+
+/// The Legacy ("Old") generator's Pocket Edition overworld: Y 0 up to (excluding) 128.
+pub const LEGACY_OVERWORLD_RANGE: DimensionRange = DimensionRange {
+    base_sub_chunk_y: 0,
+    sub_chunk_count: 8,
+};
 
 /// Returns the raw network value that represents air for this StartGame mode.
 #[must_use]
@@ -62,6 +83,18 @@ pub enum LevelChunkMode {
     Inline { count: usize },
     LimitedRequests { highest: u16 },
     LimitlessRequests,
+}
+
+impl LevelChunkMode {
+    /// Request count and whether sections above it are known air. Inline columns need no request.
+    #[must_use]
+    pub fn requests(self, height: usize) -> Option<(usize, bool)> {
+        match self {
+            Self::LimitedRequests { highest } => Some((usize::from(highest).min(height), true)),
+            Self::LimitlessRequests => Some((height, false)),
+            Self::Inline { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,11 +203,13 @@ pub struct BlockEntityUpdateEvent {
 /// Side of a map image in pixels.
 pub const MAP_IMAGE_SIDE: u32 = 128;
 
-/// A pixel rectangle of a map image from `ClientboundMapItemData`; pixels are packed RGBA with
-/// red in the low byte.
+/// A received map image rectangle, with RGBA pixels and red in the low byte. An empty rectangle
+/// announces saved map data without changing any pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapDataEvent {
     pub map_id: i64,
+    /// Primary and enclosing maps whose saved data this packet initializes.
+    pub initialized_ids: Arc<[i64]>,
     pub start_x: u32,
     pub start_y: u32,
     pub width: u32,
@@ -189,6 +224,14 @@ pub struct OpenSignEvent {
     /// Absolute block coordinates in X/Y/Z order.
     pub position: [i32; 3],
     pub front: bool,
+}
+
+/// The server opening the command block editor for the block at `position`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenCommandBlockEvent {
+    pub dimension: i32,
+    /// Absolute block coordinates in X/Y/Z order.
+    pub position: [i32; 3],
 }
 
 /// A `BlockEventPacket`: a per-block client cue such as a container lid moving.
@@ -284,6 +327,12 @@ impl MovePlayerMode {
     pub const fn is_teleport(self) -> bool {
         matches!(self, Self::Teleport)
     }
+
+    /// Whether the move only turns the player and leaves every spatial state alone.
+    #[must_use]
+    pub const fn is_rotation_only(self) -> bool {
+        matches!(self, Self::Rotation)
+    }
 }
 
 impl From<MovePlayerPacketPositionMode> for MovePlayerMode {
@@ -294,7 +343,7 @@ impl From<MovePlayerPacketPositionMode> for MovePlayerMode {
             MovePlayerPacketPositionMode::Normal => Self::Normal,
             MovePlayerPacketPositionMode::Respawn => Self::Reset,
             MovePlayerPacketPositionMode::Teleport => Self::Teleport,
-            MovePlayerPacketPositionMode::Onlyheadrot => Self::Rotation,
+            MovePlayerPacketPositionMode::OnlyHeadRot => Self::Rotation,
             MovePlayerPacketPositionMode::Unknown(value) => Self::Unknown(value),
         }
     }
@@ -399,6 +448,11 @@ impl MovementCorrectionSubject {
     pub const fn is_player(self) -> bool {
         matches!(self, Self::Player)
     }
+
+    #[must_use]
+    pub const fn is_vehicle(self) -> bool {
+        matches!(self, Self::Vehicle)
+    }
 }
 
 impl From<RewindType> for MovementCorrectionSubject {
@@ -418,10 +472,7 @@ impl From<RewindType> for MovementCorrectionSubject {
 /// is a pitch/yaw pair only; the packet carries no head-yaw field. `position`
 /// keeps its raw value including non-finite sentinels because downstream
 /// resolution owns that documented recovery policy, while `delta` and the
-/// rotation are validated finite before this event exists. The wire's optional
-/// `vehicle_angular_velocity` is decoded and deliberately dropped here because
-/// vehicle-subject records are not admitted downstream yet; riding rewind will
-/// need to retain it.
+/// rotation are validated finite before this event exists.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayerMovementCorrectionEvent {
     pub position: [f32; 3],
@@ -431,6 +482,8 @@ pub struct PlayerMovementCorrectionEvent {
     pub subject: MovementCorrectionSubject,
     pub on_ground: bool,
     pub tick: u64,
+    /// A vehicle correction's turn rate in degrees per tick; non-finite values are dropped.
+    pub vehicle_angular_velocity: Option<f32>,
 }
 
 /// One live biome definition reduced to the fields required by tint lookup.
@@ -475,6 +528,8 @@ pub enum WorldEvent {
     /// Advertised vertical definitions admitted by the session's world authority.
     DimensionHeights(Vec<super::DimensionHeightDiagnostic>),
     Experience(crate::ExperienceMessage),
+    /// A complete snapshot, committed only when its revision is newer.
+    ServerPolicy(crate::ServerPolicy),
     Abilities(crate::AbilitiesUpdate),
     BiomeDefinitions(BiomeDefinitionsEvent),
     LevelChunk(LevelChunkEvent),
@@ -488,6 +543,7 @@ pub enum WorldEvent {
     BlockEvent(BlockEventEvent),
     MapData(MapDataEvent),
     OpenSign(OpenSignEvent),
+    OpenCommandBlock(OpenCommandBlockEvent),
     ChunkRadiusUpdated(i32),
     PublisherUpdate(PublisherUpdateEvent),
     ChangeDimension(ChangeDimensionEvent),
@@ -504,6 +560,8 @@ pub enum WorldEvent {
     NetworkStackLatency(u64),
     SetTime(SetTimeEvent),
     WorldSpawn(WorldSpawnEvent),
+    /// The server's fog stack, lowest first. It replaces the previous stack.
+    ServerFog(std::sync::Arc<[std::sync::Arc<str>]>),
     WorldClocks(Vec<super::WorldClockUpdateEvent>),
     GameRules(GameRulesEvent),
     Weather(WeatherUpdateEvent),
@@ -521,5 +579,6 @@ pub enum WorldEvent {
     Inventory(InventoryEvent),
     ItemActor(ItemActorEvent),
     Particle(crate::ParticleEvent),
-    PrimitiveShapes(crate::PrimitiveShapesEvent),
+    PrimitiveShapes(render_api::primitive_shapes::PrimitiveShapesEvent),
+    ItemCooldown(crate::ItemCooldownEvent),
 }

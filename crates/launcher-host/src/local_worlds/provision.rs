@@ -17,8 +17,11 @@ use super::{
 
 /// Probes how the dedicated server can run here.
 pub(crate) type Detector = Arc<dyn Fn() -> RuntimeInfo + Send + Sync>;
-/// Runs for each detection result that becomes current.
-pub(crate) type DetectedHook = Arc<dyn Fn(&RuntimeInfo) + Send + Sync>;
+/// Prepares an installed server before setup can report readiness.
+pub(crate) type Preparation =
+    Arc<dyn Fn(&Path, &Provisioner, &Cancel) -> Result<(), WorldError> + Send + Sync>;
+/// Whether the installed server has completed preparation for its current runtime.
+pub(crate) type Prepared = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 /// Accepts the hosts downloads and their redirects may reach.
 pub(crate) type HostCheck = Arc<dyn Fn(&Url) -> bool + Send + Sync>;
 
@@ -29,6 +32,8 @@ pub(crate) enum RuntimeKind {
     Native,
     /// The Linux build in a Docker-compatible container (macOS).
     Container,
+    /// The Linux build translated by an APK-bundled runtime.
+    Translated,
     None,
 }
 
@@ -37,6 +42,7 @@ impl RuntimeKind {
         match self {
             Self::Native => "native",
             Self::Container => "container",
+            Self::Translated => "translated",
             Self::None => "none",
         }
     }
@@ -52,6 +58,15 @@ pub(crate) struct RuntimeInfo {
 }
 
 impl RuntimeInfo {
+    /// An experimental runtime that translates the Linux server on this host.
+    pub(crate) fn translated() -> Self {
+        Self {
+            kind: RuntimeKind::Translated,
+            reason: "experimental translated Bedrock Dedicated Server".to_owned(),
+            unavailable: None,
+        }
+    }
+
     pub(crate) fn native() -> Self {
         Self {
             kind: RuntimeKind::Native,
@@ -104,6 +119,11 @@ impl Platform {
     pub(crate) fn runs_bds(self) -> bool {
         matches!(self.os, "windows" | "linux") && self.arch == "amd64"
     }
+
+    /// Whether this host can use the desktop container runtime for BDS.
+    pub(crate) fn runs_containers(self) -> bool {
+        !matches!(self.os, "android" | "ios")
+    }
 }
 
 /// Downloads the official Bedrock Dedicated Server on first use, after explicit EULA acceptance.
@@ -131,7 +151,8 @@ pub(crate) struct Provisioner {
 #[derive(Default)]
 struct Hooks {
     detect: Option<Detector>,
-    on_detected: Option<DetectedHook>,
+    prepare: Option<Preparation>,
+    prepared: Option<Prepared>,
 }
 
 #[derive(Default)]
@@ -183,8 +204,17 @@ impl Provisioner {
         lock(&self.hooks).detect = Some(detect);
     }
 
-    pub(crate) fn on_detected(&self, hook: DetectedHook) {
-        lock(&self.hooks).on_detected = Some(hook);
+    /// Adds runtime preparation, performed after installation and reused across worlds.
+    pub(crate) fn set_preparer(&self, prepare: Preparation, prepared: Prepared) {
+        let mut hooks = lock(&self.hooks);
+        hooks.prepare = Some(prepare);
+        hooks.prepared = Some(prepared);
+    }
+
+    /// Checks runtime preparation without launching a server or changing the cache.
+    fn prepared(&self, binary: &Path) -> bool {
+        let check = lock(&self.hooks).prepared.clone();
+        check.is_none_or(|check| check(binary))
     }
 
     /// Re-probes the runtime (after the user starts Docker) and returns the runtime in effect, which
@@ -233,23 +263,15 @@ impl Provisioner {
     /// Applies `info` (`None` for no result) unless a newer generation already took effect.
     fn finish_detect(&self, generation: u64, info: Option<RuntimeInfo>) {
         let order = lock(&self.detect_order);
-        let fresh = {
+        {
             let mut state = lock(&self.state);
-            match info {
-                Some(info) if generation > state.applied => {
-                    state.applied = generation;
-                    state.runtime = Some(info.clone());
-                    Some(info)
-                }
-                _ => None,
+            if let Some(info) = info
+                && generation > state.applied
+            {
+                state.applied = generation;
+                state.runtime = Some(info);
             }
         };
-        let hook = lock(&self.hooks).on_detected.clone();
-        if let Some(info) = fresh
-            && let Some(hook) = hook
-        {
-            hook(&info);
-        }
         drop(order);
         let mut state = lock(&self.state);
         state.probing -= 1;
@@ -295,10 +317,21 @@ impl Provisioner {
     }
 
     pub(super) fn binary_name(&self) -> &'static str {
-        if self.platform.os == "windows" {
+        if self.download_platform().os == "windows" {
             "bedrock_server.exe"
         } else {
             "bedrock_server"
+        }
+    }
+
+    /// The server archive's platform, independently of the host that runs it.
+    pub(super) fn download_platform(&self) -> Platform {
+        match self.runtime_info().kind {
+            RuntimeKind::Container | RuntimeKind::Translated => Platform {
+                os: "linux",
+                arch: "amd64",
+            },
+            _ => self.platform,
         }
     }
 
@@ -336,7 +369,7 @@ impl Provisioner {
                 continue;
             }
             let dir = entry.path();
-            if fs::metadata(dir.join("manifest.json")).is_err() {
+            if fs::metadata(dir.join(super::unpack::INSTALL_MANIFEST)).is_err() {
                 continue;
             }
             let binary = dir.join(self.binary_name());
@@ -381,9 +414,15 @@ impl Provisioner {
             setup.state = op;
         } else if probing {
             setup.state = SetupState::CheckingRuntime;
-        } else if let Some((_, version)) = self.installed() {
-            setup.state = SetupState::Ready;
+        } else if let Some((binary, version)) = self.installed() {
             setup.version = Some(version);
+            setup.state = SetupState::Ready;
+            if !self.prepared(&binary)
+                && let Some(error) = last_error
+            {
+                setup.state = SetupState::Failed;
+                setup.error = Some(error);
+            }
         } else if !accepted {
             setup.state = SetupState::EulaRequired;
         } else if let Some(error) = last_error {
@@ -426,23 +465,38 @@ impl Provisioner {
         self.fail_with("dedicated server download failed", error)
     }
 
-    /// The server binary, downloading and unpacking it first if needed. The container runtime gets
-    /// the Linux build, which runs inside the container.
+    /// The server binary, downloading and unpacking it first if needed. Container and translated
+    /// runtimes acquire the Linux build independently of the host platform.
     pub(crate) fn ensure(&self, cancel: &Cancel) -> Result<PathBuf, WorldError> {
+        self.ensure_for(cancel, false)
+    }
+
+    /// Installs the server and prepares startup code during Android setup. Normal world starts
+    /// only require the install: unavailable optional code must never prevent them from running.
+    pub(crate) fn ensure_prepared(&self, cancel: &Cancel) -> Result<PathBuf, WorldError> {
+        self.ensure_for(cancel, true)
+    }
+
+    /// Serializes installation and optional setup preparation without adding a scratch launch to
+    /// a normal world open.
+    fn ensure_for(&self, cancel: &Cancel, prepare: bool) -> Result<PathBuf, WorldError> {
         let _ensuring = lock(&self.ensure_lock);
         if !matches!(
             self.runtime_info().kind,
-            RuntimeKind::Native | RuntimeKind::Container
+            RuntimeKind::Native | RuntimeKind::Container | RuntimeKind::Translated
         ) {
             return Err(WorldError::BackendUnavailable);
         }
         if !self.eula_accepted() {
             return Err(WorldError::EulaRequired);
         }
-        if let Some((binary, _)) = self.installed() {
-            return Ok(binary);
+        if cancel.is_cancelled() {
+            return Err(WorldError::Cancelled);
         }
         lock(&self.state).last_error = None;
+        if let Some((binary, version)) = self.installed() {
+            return self.finish_setup(binary, &version, cancel, prepare);
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -461,7 +515,37 @@ impl Provisioner {
             .unpack(&archive, &version, &link, &digest, size)
             .map_err(|error| self.fail(error))?;
         self.prune_old_installs(&version);
-        self.set_op(None, Some(&version), size, size);
+        self.finish_setup(binary, &version, cancel, prepare)
+    }
+
+    /// Keeps setup pending until the installed server's runtime preparation has finished. The
+    /// ensure lock serializes this with other setup and world-start requests.
+    fn finish_setup(
+        &self,
+        binary: PathBuf,
+        version: &str,
+        cancel: &Cancel,
+        preparing: bool,
+    ) -> Result<PathBuf, WorldError> {
+        let prepare = preparing
+            .then(|| lock(&self.hooks).prepare.clone())
+            .flatten();
+        if let Some(prepare) = prepare {
+            self.set_op(Some(SetupState::Unpacking), Some(version), 0, 0);
+            if let Err(error) = prepare(&binary, self, cancel) {
+                return Err(self.fail_with("local world preparation failed", error));
+            }
+            if !self.prepared(&binary) {
+                tracing::warn!(
+                    "local world preparation deferred; starting without prepared startup code"
+                );
+            }
+        }
+        if cancel.is_cancelled() {
+            self.set_op(None, Some(version), 0, 0);
+            return Err(WorldError::Cancelled);
+        }
+        self.set_op(None, Some(version), 0, 0);
         Ok(binary)
     }
 }

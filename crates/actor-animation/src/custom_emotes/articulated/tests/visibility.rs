@@ -5,9 +5,12 @@ use crate::{RenderTextureLayer, SkinRenderLayer};
 /// Creates a body draw with an independent render-controller visibility mask.
 fn body_layer(hidden_bones: Arc<[u32]>) -> RenderTextureLayer {
     RenderTextureLayer {
+        render_state: None,
+        masks: None,
         material: assets::EntityRenderMaterial::Default,
         material_state: None,
         source: 0,
+        trimmed: false,
         texture_slot: 0,
         multitexture: None,
         color: [1.0; 4],
@@ -20,6 +23,8 @@ fn body_layer(hidden_bones: Arc<[u32]>) -> RenderTextureLayer {
         ignore_lighting: false,
         light_color_multiplier: 1.0,
         sampled_scale: None,
+        runtime_skin: true,
+        pack: false,
     }
 }
 

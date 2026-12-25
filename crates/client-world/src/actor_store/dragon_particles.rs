@@ -33,7 +33,7 @@ impl ActorStore {
                 let offset = death_offset(&mut seed);
                 let position = std::array::from_fn(|axis| actor.position[axis] + offset[axis]);
                 push_effect(
-                    &mut self.particle_effects,
+                    &mut self.notices.particle_effects,
                     self.latest_sequence,
                     self.dimension,
                     SpawnParticleEffectEvent {
@@ -46,7 +46,7 @@ impl ActorStore {
                 );
             }
             actor.status.native_velocity = [0.0; 3];
-            actor.position[1] += DEATH_LIFT_PER_TICK;
+            actor.translate_native_height(DEATH_LIFT_PER_TICK);
             self.effect_members.collidable.update(actor);
             let Some(dimension) = dimension else {
                 continue;
@@ -54,7 +54,7 @@ impl ActorStore {
             let offset = death_offset(&mut seed);
             let position = std::array::from_fn(|axis| actor.position[axis] + offset[axis]);
             push_effect(
-                &mut self.particle_effects,
+                &mut self.notices.particle_effects,
                 self.latest_sequence,
                 self.dimension,
                 SpawnParticleEffectEvent {
@@ -69,7 +69,7 @@ impl ActorStore {
     }
 
     pub(crate) fn take_particle_effects(&mut self) -> Vec<crate::CommittedParticleEvent> {
-        self.particle_effects.drain(..).collect()
+        self.notices.particle_effects.drain(..).collect()
     }
 }
 

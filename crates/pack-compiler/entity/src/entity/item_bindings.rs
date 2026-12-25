@@ -12,13 +12,13 @@ use sha2::{Digest, Sha256};
 
 use super::invalid;
 
-pub(super) const SOURCE_PATH: &str = "registry/default-sprite-bindings-1.26.50.json";
+pub(super) const SOURCE_PATH: &str = "registry/default-sprite-bindings-1.26.70.json";
 pub(super) const SOURCE_BYTES: &[u8] =
-    include_bytes!("../../../../assets/data/default-sprite-bindings-1.26.50.json");
+    include_bytes!("../../../../assets/data/default-sprite-bindings-1.26.70.json");
 
-const RETAIL_SHA256: &str = "6f186e8f781c611722cd28ece47f643112732a89e18cd9beab9d414243750821";
-const ATLAS_SHA256: &str = "b203a6a4daef52efe98a1e7569a1b69ac7c1a08ca824e8556d141be34233107a";
-const ROUTE_COUNT: usize = 44;
+const RETAIL_SHA256: &str = "360ce4ceddea9cc33cfd5cd35c95e7ddd03a8779917c101b5eaade44a75be418";
+const ATLAS_SHA256: &str = "c67d0a8249c01576b7e575a009fb40d0356c2bc0ea1b39e6e76e2bf51b50de7d";
+const ROUTE_COUNT: usize = 47;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,7 +84,9 @@ fn parse(bytes: &[u8]) -> Result<Box<[DefaultBinding]>, AssetError> {
         .collect::<BTreeSet<_>>();
     let mut previous: Option<&str> = None;
     for binding in &table.routes {
-        if !retail.contains(binding.identifier.as_ref())
+        let admitted = retail.contains(binding.identifier.as_ref())
+            || binding.identifier.as_ref() == assets::facts::FILLED_MAP_IDENTIFIER;
+        if !admitted
             || previous.is_some_and(|value| value >= binding.identifier.as_ref())
             || binding.atlas_variant != 0
             || binding.default_alias.is_empty()
@@ -175,5 +177,54 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    /// Every pinned behavior-pack icon component has its binding, so a pack bump cannot drop one.
+    #[test]
+    fn bindings_cover_every_pinned_behavior_pack_icon() {
+        let items = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join(assets::vanilla_source().cache_dir.as_ref())
+            .join("behavior_pack/items");
+        let Ok(entries) = std::fs::read_dir(&items) else {
+            eprintln!(
+                "skipping missing fixture: pinned behavior pack items at {}",
+                items.display()
+            );
+            return;
+        };
+        let bindings = reviewed()
+            .unwrap()
+            .iter()
+            .map(|binding| {
+                (
+                    binding.identifier.to_string(),
+                    binding.default_alias.to_string(),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut icons = 0;
+        for entry in entries {
+            let path = entry.unwrap().path();
+            let item = pack_compile_input::json::parse_semantic_json(
+                &path,
+                &std::fs::read(&path).unwrap(),
+            )
+            .unwrap();
+            let item = &item["minecraft:item"];
+            let Some(default) =
+                item["components"]["minecraft:icon"]["textures"]["default"].as_str()
+            else {
+                continue;
+            };
+            let identifier = item["description"]["identifier"].as_str().unwrap();
+            icons += 1;
+            assert_eq!(
+                bindings.get(identifier).map(String::as_str),
+                Some(default),
+                "{identifier}"
+            );
+        }
+        assert!(icons > 0, "no icon components under {}", items.display());
     }
 }

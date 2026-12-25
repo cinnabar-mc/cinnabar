@@ -1,19 +1,21 @@
 //! Camera input routing and deterministic acceptance movement.
 
 use bevy::{
-    prelude::{EulerRot, Quat, Res, ResMut, Resource, Single, Time, Transform, Vec2, Vec3},
+    prelude::{EulerRot, Quat, Res, ResMut, Resource, Time, Transform, Vec2, Vec3},
     window::{CursorGrabMode, CursorOptions, Window},
 };
 use semantic_input::Action;
-use std::f32::consts::TAU;
+#[cfg(feature = "developer-control")]
+use {bevy::prelude::Single, std::f32::consts::TAU};
 
-use super::{
-    AUTO_FLY_MAX_HORIZONTAL_BLOCKS, AUTO_FLY_PERIOD_SECONDS, CameraSettingsAuthority, FlyCamera,
-    PITCH_LIMIT, ServerCameraView, fov, look,
-};
+#[cfg(feature = "developer-control")]
+use super::{AUTO_FLY_MAX_HORIZONTAL_BLOCKS, AUTO_FLY_PERIOD_SECONDS, FlyCamera};
+use super::{CameraSettingsAuthority, PITCH_LIMIT, ServerCameraView, fov, look};
 use crate::local_player::LocalViewPose;
 
+#[cfg(feature = "developer-control")]
 const AUTO_FLY_RADIUS_BLOCKS: f32 = AUTO_FLY_MAX_HORIZONTAL_BLOCKS * 0.5;
+#[cfg(feature = "developer-control")]
 const AUTO_FLY_VERTICAL_BLOCKS: f32 = 8.0;
 
 /// Enables deterministic camera movement for `--auto-fly` acceptance runs.
@@ -22,9 +24,12 @@ pub struct AutoFly {
     enabled: bool,
     capture_pending: bool,
     presentation_paused: bool,
+    #[cfg(feature = "developer-control")]
     path_anchor: Option<Vec3>,
+    #[cfg(feature = "developer-control")]
     last_path_position: Option<Vec3>,
     look_target: Option<Vec3>,
+    #[cfg(feature = "developer-control")]
     elapsed_seconds: f32,
 }
 
@@ -42,9 +47,12 @@ impl AutoFly {
             enabled,
             capture_pending,
             presentation_paused: false,
+            #[cfg(feature = "developer-control")]
             path_anchor: None,
+            #[cfg(feature = "developer-control")]
             last_path_position: None,
             look_target: None,
+            #[cfg(feature = "developer-control")]
             elapsed_seconds: 0.0,
         }
     }
@@ -99,6 +107,7 @@ impl AutoFly {
 
 #[must_use]
 /// Samples the deterministic closed acceptance path.
+#[cfg(feature = "developer-control")]
 pub fn auto_fly_offset(seconds: f32) -> Vec3 {
     let phase = seconds.rem_euclid(AUTO_FLY_PERIOD_SECONDS) / AUTO_FLY_PERIOD_SECONDS;
     let angle = phase * TAU;
@@ -138,7 +147,7 @@ pub fn update_perspective(
         settings.set_death_view(death_view.then_some(body_rotation));
     }
     if !input.phase(Action::CyclePerspective).pressed
-        || input.phase(Action::Freelook).held
+        || (input.phase(Action::Freelook).held && !settings.freelook_denied)
         || settings.death_view()
     {
         return;
@@ -176,7 +185,8 @@ pub fn update_look(
 ) {
     let death_view = settings.death_view();
     let camera_locked = input_locks.blocks(protocol::ClientInputLock::Camera);
-    let held = input.phase(Action::Freelook).held
+    let user_held = input.phase(Action::Freelook).held && !settings.freelook_denied;
+    let held = (user_held || settings.captures_look())
         && (!camera_locked || settings.freelook)
         && !auto_fly.presentation_paused()
         && !death_view;
@@ -198,30 +208,30 @@ pub fn update_look(
             snapshot.input_mode
         });
     let dt = time.delta_secs();
-    let raw = Vec2::from_array(input.look_delta()) * look::analog_frame_scale(mode, dt);
-    let look_delta = if settings.feel().cinematic_camera {
-        smoother.filter(raw, dt)
-    } else {
-        smoother.reset();
-        raw
-    };
-    if look_delta == Vec2::ZERO {
-        return;
-    }
-
-    let (yaw, pitch, roll) = view.look_rotation().to_euler(EulerRot::YXZ);
-    let feel = settings.feel();
-    let degrees = match mode {
+    let look_delta = Vec2::from_array(input.look_delta());
+    let turned = match mode {
         semantic_input::InputMode::KeyboardMouse => {
             look::mouse_turn_degrees(look_delta, window_width, settings.game_sensitivity())
         }
         semantic_input::InputMode::GamePad => {
-            look_delta * look::analog_degrees_per_routed_unit(feel.gamepad_look_sensitivity)
+            look::gamepad_turn_degrees(look_delta, dt, settings.gamepad_game_sensitivity())
         }
         semantic_input::InputMode::Touch => {
-            look_delta * look::analog_degrees_per_routed_unit(feel.touch_look_sensitivity)
+            look_delta * look::touch_degrees_per_routed_unit(settings.feel().touch_look_sensitivity)
         }
-    } * settings.look_scale();
+    };
+    let degrees = if settings.feel().cinematic_camera {
+        smoother.filter(turned, dt)
+    } else {
+        smoother.reset();
+        turned
+    };
+    if degrees == Vec2::ZERO {
+        return;
+    }
+
+    let (yaw, pitch, roll) = view.look_rotation().to_euler(EulerRot::YXZ);
+    let degrees = degrees * settings.look_scale();
     let (damping, facts) = spyglass;
     let degrees = look::spyglass_turn_delta(
         degrees,
@@ -243,6 +253,7 @@ pub fn update_look(
 }
 
 /// Advances acceptance movement or the local non-physics fly camera.
+#[cfg(feature = "developer-control")]
 #[allow(
     clippy::too_many_arguments,
     reason = "Input permissions and independently scheduled resources have separate owners."
@@ -254,6 +265,7 @@ pub fn update_movement(
     mut auto_fly: ResMut<AutoFly>,
     local_physics: Option<&dyn crate::observations::PhysicsObservation>,
     camera: Single<&FlyCamera>,
+    settings: Res<CameraSettingsAuthority>,
     mut view: ResMut<LocalViewPose>,
 ) {
     if auto_fly.presentation_paused() {
@@ -279,7 +291,7 @@ pub fn update_movement(
         return;
     }
 
-    if local_physics.is_some_and(|physics| physics.is_active()) {
+    if local_physics.is_some_and(|physics| physics.is_active()) || settings.captures_movement() {
         return;
     }
 

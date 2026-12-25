@@ -23,8 +23,7 @@ fn world(device: &RenderDevice, queue: &RenderQueue) -> World {
     render.insert_resource(device.clone());
     render.insert_resource(queue.clone());
     render.insert_resource(PipelineCache::new(device.clone(), true));
-    render.init_resource::<render_scene::WorldLighting>();
-    render.init_resource::<render_scene::WorldFullbright>();
+    crate::lighting::init_inputs(render.world_mut());
     crate::lighting::install(&mut app);
     let render = app.sub_app_mut(RenderApp);
     render.world_mut().run_schedule(Render);
@@ -88,14 +87,17 @@ fn covered_pixel(device: &RenderDevice, queue: &RenderQueue, range: Range<f32>) 
         }],
     );
     let mut descriptor = actor_pipeline_descriptor(uniform_layout.clone());
+    // The witness shader samples nothing, so its artwork group is empty.
+    let artwork_layout = BindGroupLayoutDescriptor::new("unused artwork", &[]);
+    descriptor.layout[2] = artwork_layout.clone();
     descriptor.layout.push(layout());
     MotionSpecializer
         .specialize(
             ActorPipelineKey {
                 msaa: Msaa::Off,
                 hdr: false,
-                enhanced: false,
                 material: assets::EntityRenderMaterial::Default as u32,
+                raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
             },
             &mut descriptor,
         )
@@ -143,7 +145,14 @@ fn covered_pixel(device: &RenderDevice, queue: &RenderQueue, range: Range<f32>) 
             resource: uniform.as_entire_binding(),
         }],
     );
-    world.resource_mut::<ActorGpu>().bind_group = Some(bind_group);
+    let artwork = device.create_bind_group(
+        "unused artwork",
+        &cache.get_bind_group_layout(&artwork_layout),
+        &[],
+    );
+    let mut gpu = world.resource_mut::<ActorGpu>();
+    gpu.bind_group = Some(bind_group);
+    gpu.artwork.player_bind_group = Some(artwork);
     let mut motion = MotionView::new(device, &depth).unwrap();
     motion.texture = texture(
         MOTION_FORMAT,
@@ -170,6 +179,7 @@ fn covered_pixel(device: &RenderDevice, queue: &RenderQueue, range: Range<f32>) 
     motion.draws.push((
         crate::actor::gpu::ActorDrawSpan {
             material: 0,
+            raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
             page: 0,
             first: 0,
             count: 1,

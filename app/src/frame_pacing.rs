@@ -1,21 +1,26 @@
 //! Chooses the frame admission cadence from the session's frame-rate limit and window state.
 
 mod display;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) mod display_link;
 #[cfg(target_os = "macos")]
-pub(crate) mod macos_display_link;
+pub(crate) mod macos_presentation;
+pub(crate) mod refresh_cap;
 
 use std::time::{Duration, Instant};
 
 use bevy::{
-    ecs::system::NonSendMarker,
+    ecs::system::{NonSendMarker, SystemParam},
     prelude::{Entity, Local, MessageReader, Query, Res, ResMut, Resource, With},
     window::{PresentMode, PrimaryWindow, Window, WindowOccluded},
     winit::WINIT_WINDOWS,
 };
 use render::FramePacing;
 use render_api::FrameRateLimit;
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
+use render_model::FrameRate;
 use render_model::{
-    DisplayTiming, FrameRate, PresentationIntent, WindowActivity, effective_frame_rate,
+    DisplayTiming, FrameRateContext, PresentationIntent, WindowActivity, effective_frame_rate,
     frame_rate_target,
 };
 
@@ -24,16 +29,48 @@ use crate::present_mode::{DisplayRefresh, PresentModeRuntime};
 /// Monitors can change refresh while a window stays put, so it is re-read this often.
 const DISPLAY_RECHECK: Duration = Duration::from_secs(1);
 
+/// Display and session facts used to choose the current frame-rate context.
+#[derive(SystemParam)]
+pub(crate) struct FramePacingEnvironment<'w> {
+    display: Res<'w, DisplayRefresh>,
+    world: Option<Res<'w, session_world::ClientWorld>>,
+    ui: Option<Res<'w, client_shell::ui_resources::UiPresentationResource>>,
+    failure: Option<Res<'w, session_world::FatalError>>,
+}
+
+impl FramePacingEnvironment<'_> {
+    /// Uses the menu ceiling outside a ready world, while diagnostic runs keep their cadence.
+    pub(crate) fn context(&self, ignore_window_state: bool) -> FrameRateContext {
+        if ignore_window_state
+            || (self
+                .world
+                .as_ref()
+                .is_some_and(|world| world.session.is_some())
+                && self
+                    .ui
+                    .as_ref()
+                    .is_none_or(|ui| ui.loading_stage().is_none())
+                && self
+                    .failure
+                    .as_ref()
+                    .is_none_or(|failure| failure.0.is_none()))
+        {
+            FrameRateContext::Gameplay
+        } else {
+            FrameRateContext::Menus
+        }
+    }
+}
+
 /// Session inputs to the cadence that the saved settings do not carry.
 #[derive(Resource, Debug)]
 pub(crate) struct FramePacingRuntime {
     /// Hidden developer surfaces and acceptance runs keep their requested cadence in the
     /// background, so window state never skews their measurements.
     ignore_window_state: bool,
-    /// Fixed-clock recordings lift ordinary pacing while retaining required limits.
+    /// Fixed-clock recordings lift pacing.
     suspended: bool,
     occluded: bool,
-    required_limit: Option<FrameRate>,
 }
 
 impl FramePacingRuntime {
@@ -42,23 +79,22 @@ impl FramePacingRuntime {
             ignore_window_state,
             suspended: false,
             occluded: false,
-            required_limit: None,
         }
-    }
-
-    /// Sets an immutable upper rate that remains active when recordings lift ordinary pacing.
-    #[cfg(any(test, feature = "enhanced-diagnostics"))]
-    pub(crate) fn require_limit(&mut self, rate: FrameRate) {
-        self.required_limit = Some(
-            self.required_limit
-                .map_or(rate, |current| current.min(rate)),
-        );
     }
 
     /// Lifts the cadence while a fixed-clock recording steps time per frame.
     #[cfg(any(test, feature = "developer-control"))]
     pub(crate) fn set_suspended(&mut self, suspended: bool) {
         self.suspended = suspended;
+    }
+
+    /// Whether hidden, acceptance or fixed-clock work needs a fixed amount of rendering.
+    pub(crate) fn measuring(&self) -> bool {
+        self.ignore_window_state || self.suspended
+    }
+
+    pub(crate) fn occluded(&self) -> bool {
+        self.occluded
     }
 
     fn pacing(
@@ -68,6 +104,7 @@ impl FramePacingRuntime {
         limit: FrameRateLimit,
         display: DisplayTiming,
         focused: bool,
+        context: FrameRateContext,
     ) -> FramePacing {
         let activity = if self.ignore_window_state {
             WindowActivity::Focused
@@ -78,14 +115,10 @@ impl FramePacingRuntime {
         } else {
             WindowActivity::Unfocused
         };
-        let requested = frame_rate_target(intent, limit, display);
-        let ordinary = (!self.suspended)
+        let requested = frame_rate_target(intent, limit, display, context);
+        let rate = (!self.suspended)
             .then(|| effective_frame_rate(requested, activity))
             .flatten();
-        let rate = match (ordinary, self.required_limit) {
-            (Some(ordinary), Some(required)) => Some(ordinary.min(required)),
-            (ordinary, required) => ordinary.or(required),
-        };
         FramePacing {
             rate,
             precise: activity == WindowActivity::Focused,
@@ -98,7 +131,7 @@ impl FramePacingRuntime {
 
     /// Requests the display's full cadence for focused, synchronized native windows,
     /// bounded by the same limits that admit frames. Hidden and fixed-clock runs opt out.
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "ios", test))]
     fn display_link_rate(
         &self,
         intent: PresentationIntent,
@@ -125,7 +158,7 @@ pub(crate) fn update_frame_pacing(
     mut runtime: ResMut<FramePacingRuntime>,
     presentation: Res<PresentModeRuntime>,
     settings: Res<client_state::RuntimeSettings>,
-    display: Res<DisplayRefresh>,
+    environment: FramePacingEnvironment,
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     mut occlusion: MessageReader<WindowOccluded>,
     mut pacing: ResMut<FramePacing>,
@@ -137,14 +170,17 @@ pub(crate) fn update_frame_pacing(
         }
     }
     let focused = primary.is_none_or(|(_, window)| window.focused);
+    let context = environment.context(runtime.ignore_window_state);
     let next = runtime.pacing(
         presentation.intent(),
         presentation.window_present_mode(),
         presentation.limit(),
-        display
+        environment
+            .display
             .0
             .with_vrr_preference(settings.user_settings_update().1.video.vrr),
         focused,
+        context,
     );
     if *pacing != next {
         *pacing = next;
@@ -178,4 +214,4 @@ pub(crate) fn track_display_refresh(
 
 #[cfg(test)]
 #[path = "frame_pacing/tests.rs"]
-mod tests;
+pub(crate) mod tests;

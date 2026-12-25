@@ -127,7 +127,6 @@ fn install_ping_cells(presentation: &mut UiPresentationRuntime) {
             sprites: Arc::new(sprites),
             loading_frames: Default::default(),
             animations: Default::default(),
-            source: None,
         })
         .unwrap();
 }
@@ -172,9 +171,9 @@ fn missing_and_offline_selected_pings_keep_publishing_spinner_cells() {
         }
         settle(&mut presentation, &view, 0);
         let before = frame(&mut presentation, &view, 1500);
-        let paints = presentation.oreui_paints;
+        let paints = presentation.publication.oreui_paints;
         let after = frame(&mut presentation, &view, 1700);
-        assert!(presentation.oreui_paints > paints);
+        assert!(presentation.publication.oreui_paints > paints);
         assert_ne!(
             before.revision, after.revision,
             "the selected spinner advances"
@@ -194,17 +193,17 @@ fn retained_hover_and_settings_changes_repaint_then_settle() {
     let address = view.featured[0].address.clone();
     pong(&mut view, address, true);
     settle(&mut presentation, &view, 0);
-    let paints = presentation.oreui_paints;
+    let paints = presentation.publication.oreui_paints;
     view.hovered = Some(MenuAction::PlayAddServer);
     frame(&mut presentation, &view, 1500);
     assert!(
-        presentation.oreui_paints > paints,
+        presentation.publication.oreui_paints > paints,
         "hover invalidates the saved output"
     );
     let hovered = settle(&mut presentation, &view, 1600);
-    let paints = presentation.oreui_paints;
+    let paints = presentation.publication.oreui_paints;
     let again = frame(&mut presentation, &view, 2700);
-    assert_eq!(presentation.oreui_paints, paints);
+    assert_eq!(presentation.publication.oreui_paints, paints);
     assert!(Arc::ptr_eq(&hovered.vertices, &again.vertices));
     let option = launcher::menu::settings_options::SETTINGS_OPTIONS
         .iter()
@@ -214,13 +213,13 @@ fn retained_hover_and_settings_changes_repaint_then_settle() {
     assert!(Arc::make_mut(&mut view.settings_options).set(option, next));
     let changed = frame(&mut presentation, &view, 2800);
     assert!(
-        presentation.oreui_paints > paints,
+        presentation.publication.oreui_paints > paints,
         "settings invalidate the saved output"
     );
     assert_ne!(changed.revision, hovered.revision);
     let settled = settle(&mut presentation, &view, 2900);
-    let paints = presentation.oreui_paints;
+    let paints = presentation.publication.oreui_paints;
     let again = frame(&mut presentation, &view, 4000);
-    assert_eq!(presentation.oreui_paints, paints);
+    assert_eq!(presentation.publication.oreui_paints, paints);
     assert!(Arc::ptr_eq(&settled.vertices, &again.vertices));
 }

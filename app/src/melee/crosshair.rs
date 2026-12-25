@@ -1,61 +1,136 @@
 use actor_animation::ActorLifetimeId;
-use bevy::prelude::Quat;
+use bevy::{
+    platform::{collections::HashMap, hash::RandomState},
+    prelude::Quat,
+};
 use client_presentation::{
     aim_assist::{AimAssistTarget, TargetKind},
     local_player::InteractionOriginSnapshot,
 };
-use gameplay::melee::{ActorHit, Crosshair, classify, pick_actor_by, pick_distance};
+use client_world::Observed;
+use gameplay::melee::{ActorHit, Crosshair, TargetRange, classify, pick_actor_by, pick_distance};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc};
 
 use super::MeleeContext;
-use crate::{
-    interaction_authority::{BlockRayUnavailable, observe_block_ray_using, ray_is_current},
-    interaction_override::{block_pick_reach, effective_reach},
+use crate::interaction_override::{block_pick_reach, effective_reach};
+use gameplay::mining::{
+    creative_reach, hand_interaction_selection, protocol_input_mode, survival_reach,
 };
-use client_interaction::mining::hand_interaction_selection;
-use gameplay::mining::{creative_reach, protocol_input_mode, survival_reach};
+use session_world::interaction_authority::{
+    BlockRayUnavailable, observe_nearest_block_ray, ray_is_current,
+};
+
+/// Attaches a frozen pick only to actor attacks built from that pick.
+pub(crate) fn capture_packets(
+    mut packets: Vec<protocol::Packet>,
+    state: Option<protocol::capture::PickState>,
+) -> Vec<protocol::Packet> {
+    if let Some(state) = state {
+        for packet in &mut packets {
+            if protocol::is_actor_attack(packet) {
+                packet.capture_pick(state);
+            }
+        }
+    }
+    packets
+}
+
+/// Numeric input identity at the transaction or publication boundary.
+pub(super) fn capture_identity(context: &MeleeContext) -> [u64; 2] {
+    context.input.snapshot().map_or([0; 2], |input| {
+        [
+            input.authority_generation.get().get(),
+            input.frame_sequence.get(),
+        ]
+    })
+}
 
 /// One actor's identity and its ordered boxes in the frame's geometry buffer.
 #[derive(Clone)]
 struct FrameActor {
     identity: ActorLifetimeId,
     boxes: Range<usize>,
+    capture: Option<protocol::capture::PickState>,
 }
 
 /// Published picking inputs contain no hit, classification or admission result.
 #[derive(Default, Clone)]
 struct Frame {
     origin: InteractionOriginSnapshot,
+    pick_position: Option<[f32; 3]>,
     action_rotation: Option<Quat>,
     position_authority: PositionAuthorityGeneration,
     actors: Vec<FrameActor>,
-    index: HashMap<u64, usize>,
-    boxes: Vec<([f32; 3], [f32; 3])>,
+    index: HashMap<u64, usize, RandomState>,
+    boxes: Vec<Observed<([f32; 3], [f32; 3])>>,
     assisted: Option<AimAssistTarget>,
+    capture: Option<protocol::capture::PickState>,
 }
 
 impl Frame {
     /// Refreshes a reusable geometry buffer from one coherent published action boundary.
     fn publish(&mut self, context: &MeleeContext, position_authority: PositionAuthorityGeneration) {
         self.origin.clone_from(&context.origin);
+        self.pick_position = context
+            .physics
+            .as_deref()
+            .and_then(|physics| physics.network_position());
         self.action_rotation =
             client_interaction::camera::aim_assist::action_rotation(&context.aim, &context.camera);
         self.position_authority = position_authority;
         self.assisted = context.aim.target;
+        let trace = context.network.pick_trace().map(AsRef::as_ref);
+        self.capture = trace.map(|_| protocol::capture::PickState {
+            pick_frame: capture_identity(context),
+            ..Default::default()
+        });
+        if let Some(stream) = context.client_world.stream() {
+            self.publish_actors(stream, trace);
+        } else {
+            self.actors.clear();
+            self.index.clear();
+            self.boxes.clear();
+        }
+    }
+
+    /// Retains completed actor geometry and its diagnostics without changing the camera ray.
+    fn publish_actors(
+        &mut self,
+        stream: &chunk_pipeline::WorldStream,
+        trace: Option<&protocol::capture::PickTrace>,
+    ) {
+        self.capture = self.capture.and_then(|mut state| {
+            let trace = trace?;
+            (state.remote_tick, state.frame_alpha) = trace.clock();
+            state.applied_sequence = trace.packet_sequence(stream.committed_sequence());
+            Some(state)
+        });
         self.actors.clear();
         self.index.clear();
         self.boxes.clear();
-        if let Some(stream) = context.client_world.stream.as_ref() {
-            let world = stream.authority();
-            for actor in world.remote_actors() {
-                let start = self.boxes.len();
-                self.boxes.extend(world.pick_hit_boxes(actor));
-                self.actors.push(FrameActor {
-                    identity: world.actor_lifetime(actor.runtime_id).unwrap(),
-                    boxes: start..self.boxes.len(),
-                });
-            }
+        let world = stream.authority();
+        for actor in world.remote_actors() {
+            let start = self.boxes.len();
+            self.boxes.extend(world.pick_hit_boxes(actor));
+            self.actors.push(FrameActor {
+                identity: world.actor_lifetime(actor.runtime_id).unwrap(),
+                boxes: start..self.boxes.len(),
+                capture: self.capture.map(|mut state| {
+                    let trace = trace.expect("capture publication");
+                    state.target = actor.runtime_id;
+                    state.last_movement_sequence = trace.packet_sequence(actor.movement_revision);
+                    (
+                        state.previous_position,
+                        state.current_position,
+                        state.interpolation_steps,
+                    ) = world.pick_motion(actor);
+                    state
+                }),
+            });
+        }
+        if let Some(trace) = trace {
+            trace.retire(stream.committed_sequence());
         }
         self.index.extend(
             self.actors
@@ -66,7 +141,7 @@ impl Frame {
     }
 
     /// Borrows the actor's ordered published boxes through the index derived from this frame.
-    fn hit_boxes(&self, runtime_id: u64) -> impl Iterator<Item = ([f32; 3], [f32; 3])> {
+    fn hit_boxes(&self, runtime_id: u64) -> impl Iterator<Item = Observed<([f32; 3], [f32; 3])>> {
         let actor = &self.actors[self.index[&runtime_id]];
         self.boxes[actor.boxes.clone()].iter().copied()
     }
@@ -81,6 +156,15 @@ pub(crate) struct FrameInputs {
 }
 
 impl FrameInputs {
+    /// Updates next frame's retained geometry after the remote actor step completes.
+    pub(super) fn complete_actor_frame(
+        &mut self,
+        stream: &chunk_pipeline::WorldStream,
+        trace: Option<&protocol::capture::PickTrace>,
+    ) {
+        Arc::make_mut(&mut self.current).publish_actors(stream, trace);
+    }
+
     /// Identifies a complete published frame without advancing the two frame buffers.
     pub(super) fn has_current(&self, position: PositionAuthorityGeneration) -> bool {
         self.current.position_authority == position && self.current.origin.outbound_ray().is_some()
@@ -131,6 +215,7 @@ pub(crate) struct ResolvedTarget {
     pub(crate) direction: [f32; 3],
     pub(crate) action_rotation: Option<Quat>,
     pub(super) reach: AttackReach,
+    pub(crate) capture: Option<protocol::capture::PickState>,
 }
 
 /// Effective picking and attack distances that authorize one frozen actor action.
@@ -189,6 +274,13 @@ pub(super) fn resolve_crosshair(
 #[derive(Clone)]
 pub(crate) struct CapturedInputs(Arc<Frame>);
 
+impl CapturedInputs {
+    /// Keeps block mining on the same camera ray and ticked position as attack classification.
+    pub(crate) fn block_pick(&self) -> (&InteractionOriginSnapshot, Option<[f32; 3]>) {
+        (&self.0.origin, self.0.pick_position)
+    }
+}
+
 /// Captures the early dispatch boundary from the normal published-frame history.
 pub(super) fn capture_ordered_inputs(
     frames: &FrameInputs,
@@ -236,7 +328,7 @@ fn resolve_frame(
     ),
 ) -> Option<(ResolvedTarget, Option<sim::WorldCollisionIdentity>)> {
     let ray = frame.origin.outbound_ray()?;
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     if !ray_is_current(ray, SessionGeneration::new(context.ui.session_id()), stream) {
         return None;
     }
@@ -247,13 +339,12 @@ fn resolve_frame(
     let actor_reach = reach.actor;
     let attack_reach = reach.attack;
     let origin = ray.origin().to_array();
-    let mount = context.ui.gameplay_hud().mount_unique_id();
     let eligible = |identity: ActorLifetimeId| {
         world.actor(identity.runtime_id).filter(|actor| {
             world.actor_lifetime(identity.runtime_id) == Some(identity)
                 && !actor.status.dead
                 && identity.runtime_id != stream.local_player_runtime_id()
-                && Some(actor.unique_id) != mount
+                && world.ride_allows_pick(actor)
                 && gameplay::melee::actor_is_pickable(actor)
         })
     };
@@ -264,13 +355,13 @@ fn resolve_frame(
                 .iter()
                 .filter_map(|actor| eligible(actor.identity)),
             |actor| frame.hit_boxes(actor.runtime_id),
-            mount,
             origin,
             ray.direction().to_array(),
             actor_reach,
         )
     };
     let mut obstruction_origin = frame.origin.clone();
+    let mut assisted_actor = false;
     let actor = match frame.assisted {
         Some(target) => match target.kind {
             TargetKind::Actor(identity) => eligible(identity)
@@ -278,8 +369,20 @@ fn resolve_frame(
                     world.camera_aim_assist_eligible(actor) == Some(true)
                         && frame.actors.iter().any(|actor| actor.identity == identity)
                         && target.within_pick_range(ray.origin(), actor_reach as f32)
+                        && frame
+                            .hit_boxes(actor.runtime_id)
+                            .map(Observed::into_inner)
+                            .any(|(minimum, maximum)| {
+                                (0..3).all(|axis| {
+                                    target.point[axis]
+                                        >= minimum[axis] - actor.entity_fact.pick_radius
+                                        && target.point[axis]
+                                            <= maximum[axis] + actor.entity_fact.pick_radius
+                                })
+                            })
                 })
                 .map(|_| {
+                    assisted_actor = true;
                     obstruction_origin.assist_direction(target.point - ray.origin());
                     ActorHit {
                         runtime_id: identity.runtime_id,
@@ -292,23 +395,19 @@ fn resolve_frame(
         },
         None => normal(),
     };
-    let observed = match observe_block_ray_using(
+    let observed = match observe_nearest_block_ray(
         &obstruction_origin,
         &context.ui,
         &context.client_world,
         &context.collisions,
         selection,
         player.facts.player_game_mode(),
-        false,
         (
             input_mode,
             block_pick_reach(reach.block, actor_reach),
             identity,
             frame.position_authority,
         ),
-        |world, origin, direction, reach| {
-            world.block_interaction_ray_current(origin, direction, reach)
-        },
     ) {
         Ok(observed) => Some(observed),
         Err(BlockRayUnavailable) => {
@@ -320,17 +419,88 @@ fn resolve_frame(
         .as_ref()
         .and_then(|observed| observed.value.as_ref())
         .map(|block| block.hit_distance());
-    let hover = match classify(actor, block_distance, actor_reach) {
-        Crosshair::Actor(hit) => Some(gameplay::entity_hover::HoveredActor {
-            unique_id: world.actor(hit.runtime_id)?.unique_id,
-            runtime_id: hit.runtime_id,
-            point: hit.point,
-        }),
+    // Hover, attack and interaction share one target.
+    let creative = player
+        .facts
+        .game_mode_capabilities()
+        .is_some_and(|caps| caps.creative_reach);
+    // An assisted actor was admitted by its box, so its selected point may lie past the pick range.
+    let pick = if assisted_actor {
+        attack_reach
+    } else {
+        actor_reach
+    };
+    let range = TargetRange::new(pick, attack_reach, creative);
+    let mut crosshair = classify(actor, block_distance, range);
+    // The longer ray checks actor obstructions without extending block targeting.
+    if actor_reach > reach.block
+        && crosshair == Crosshair::Block
+        && block_distance.is_some_and(|distance| distance > reach.block)
+    {
+        crosshair = Crosshair::Miss;
+    }
+    if !assisted_actor && let Some(position) = frame.pick_position {
+        crosshair = gameplay::melee::trim_actor_pick(crosshair, position, actor_reach);
+    }
+    if crosshair == Crosshair::Block
+        && observed
+            .as_ref()
+            .and_then(|observed| observed.value.as_ref())
+            .is_some_and(|block| {
+                !block.in_pick_range(frame.pick_position.unwrap_or(origin), reach.block)
+            })
+    {
+        crosshair = Crosshair::Miss;
+    }
+    let hover = match crosshair {
+        Crosshair::Actor(hit) => {
+            let actor = world.actor(hit.runtime_id)?;
+            Some(gameplay::entity_hover::HoveredActor {
+                unique_id: actor.unique_id,
+                identity: frame.actors[frame.index[&hit.runtime_id]].identity,
+                point: hit.point,
+                metadata_revision: actor.metadata_revision,
+            })
+        }
         _ => None,
     };
+    let capture = frame
+        .capture
+        .filter(|_| context.network.pick_trace().is_some())
+        .map(|mut state| {
+            state.press_frame = [identity.0.get().get(), identity.1.get()];
+            state.transaction_frame = capture_identity(context);
+            state.eye = origin;
+            state.direction = ray.direction().to_array();
+            state.assisted = assisted_actor;
+            if let Crosshair::Actor(hit) = crosshair {
+                let retained = &frame.actors[frame.index[&hit.runtime_id]];
+                let actor_state = retained.capture.expect("capture actor publication");
+                state.target = actor_state.target;
+                state.previous_position = actor_state.previous_position;
+                state.current_position = actor_state.current_position;
+                state.interpolation_steps = actor_state.interpolation_steps;
+                state.last_movement_sequence = actor_state.last_movement_sequence;
+                state.applied_sequence = actor_state.applied_sequence;
+                state.hit = hit.point;
+                if !assisted_actor {
+                    let actor = world.actor(hit.runtime_id).expect("eligible actor");
+                    state.pick_box = gameplay::melee::pick_box(
+                        frame.hit_boxes(hit.runtime_id),
+                        actor.entity_fact.pick_radius,
+                        origin,
+                        ray.direction().to_array(),
+                        actor_reach,
+                    )
+                    .map(|(_, bounds)| bounds);
+                }
+            }
+            state
+        });
     let value = ResolvedTarget {
+        capture,
         hover,
-        crosshair: classify(actor, block_distance, attack_reach),
+        crosshair,
         action_rotation: frame.action_rotation,
         direction: ray.direction().to_array(),
         reach,
@@ -338,6 +508,9 @@ fn resolve_frame(
     Some((value, observed.map(|observed| observed.identity)))
 }
 
+#[cfg(test)]
+#[path = "crosshair/index_tests.rs"]
+mod index_tests;
 #[cfg(test)]
 #[path = "crosshair/interaction_traits_tests.rs"]
 mod interaction_traits_tests;

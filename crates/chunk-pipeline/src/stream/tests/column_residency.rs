@@ -15,11 +15,98 @@ fn stream_with_unrelated_columns(count: i32) -> WorldStream {
     });
     for z in 10..10 + count {
         for y in [-64, -4, 0, 19, 64] {
-            stream.resident.insert(SubChunkKey::new(0, 0, y, z));
-            stream.known_air.insert(SubChunkKey::new(0, 0, y, z));
+            stream
+                .residency
+                .resident
+                .insert(SubChunkKey::new(0, 0, y, z));
+            stream
+                .residency
+                .known_air
+                .insert(SubChunkKey::new(0, 0, y, z));
         }
     }
     stream
+}
+
+/// Observes receipt membership without depending on duplicate or iteration order.
+fn publication_columns(
+    stream: &mut WorldStream,
+    cursor: &TerrainPublicationCursor,
+) -> (bool, HashMap<ChunkKey, BTreeSet<SubChunkKey>>) {
+    let (reset, columns) = stream.take_terrain_publication_columns(cursor);
+    (
+        reset,
+        columns
+            .map(|(column, keys)| (column, keys.into_iter().collect()))
+            .collect(),
+    )
+}
+
+#[test]
+fn publication_residency_deltas_visit_only_changed_columns_and_preserve_the_union() {
+    for unrelated in [1, 4096] {
+        let mut stream = stream_with_unrelated_columns(unrelated);
+        let cursor = TerrainPublicationCursor::default();
+        let first = SubChunkKey::new(0, 0, i32::MIN, 0);
+        let second = SubChunkKey {
+            y: i32::MAX,
+            ..first
+        };
+        let added = SubChunkKey { y: 19, ..first };
+        stream.residency.resident.extend([first, second]);
+        stream.residency.known_air.insert(first);
+        let (reset, columns) = publication_columns(&mut stream, &cursor);
+        assert!(reset);
+        assert_eq!(columns.len(), unrelated as usize + 1);
+        assert_eq!(columns[&first.chunk()], BTreeSet::from([first, second]));
+
+        stream
+            .residency
+            .resident
+            .replace_column(first.chunk(), [second, added]);
+        stream.residency.known_air.remove(&first);
+        take_visited_keys();
+        let (reset, columns) = publication_columns(&mut stream, &cursor);
+        assert!(!reset);
+        assert_eq!(
+            columns,
+            HashMap::from([(first.chunk(), BTreeSet::from([added, second]))])
+        );
+        assert_eq!(take_visited_keys(), 2, "unrelated sections were copied");
+
+        stream.residency.known_air.insert(first);
+        let (reset, columns) = publication_columns(&mut stream, &cursor);
+        assert!(!reset);
+        assert_eq!(
+            columns,
+            HashMap::from([(first.chunk(), BTreeSet::from([first, added, second]))])
+        );
+        stream.residency.resident.retire();
+        let (reset, columns) = publication_columns(&mut stream, &cursor);
+        assert!(reset);
+        assert_eq!(columns.len(), unrelated as usize + 1);
+        assert_eq!(columns[&first.chunk()], BTreeSet::from([first]));
+        stream.residency.known_air.remove(&first);
+        let (reset, columns) = publication_columns(&mut stream, &cursor);
+        assert!(!reset);
+        assert_eq!(columns, HashMap::from([(first.chunk(), BTreeSet::new())]));
+        let (reset, columns) = publication_columns(&mut stream, &cursor);
+        assert!(!reset);
+        assert!(columns.is_empty());
+
+        stream.residency.resident.retire();
+        stream.residency.known_air.retire();
+        let (reset, columns) = publication_columns(&mut stream, &cursor);
+        assert!(reset);
+        assert!(columns.is_empty());
+        stream.record_known_air(first);
+        let (reset, columns) = publication_columns(&mut stream, &cursor);
+        assert!(!reset);
+        assert_eq!(
+            columns,
+            HashMap::from([(first.chunk(), BTreeSet::from([first]))])
+        );
+    }
 }
 
 #[test]
@@ -28,7 +115,7 @@ fn light_column_queries_visit_only_the_requested_column_at_any_world_height() {
     let column = ChunkKey::new(0, 0, 0);
     let expected =
         [i32::MIN, -64, -4, 19, 64, i32::MAX].map(|y| SubChunkKey::from_chunk(column, y));
-    stream.resident.extend(expected);
+    stream.residency.resident.extend(expected);
     take_visited_keys();
     assert_eq!(
         stream.light_column_sources(expected[2]).collect::<Vec<_>>(),
@@ -36,11 +123,21 @@ fn light_column_queries_visit_only_the_requested_column_at_any_world_height() {
     );
     let before = take_visited_keys();
 
+    stream.residency.resident.extend(
+        stream_with_unrelated_columns(4096)
+            .residency
+            .resident
+            .iter()
+            .copied(),
+    );
     stream
+        .residency
         .resident
-        .extend(stream_with_unrelated_columns(4096).resident.iter().copied());
-    stream.resident.insert(SubChunkKey::new(1, 0, 0, 0));
-    stream.resident.insert(SubChunkKey::new(0, 1, 0, 0));
+        .insert(SubChunkKey::new(1, 0, 0, 0));
+    stream
+        .residency
+        .resident
+        .insert(SubChunkKey::new(0, 1, 0, 0));
     take_visited_keys();
     assert_eq!(
         stream.light_column_sources(expected[2]).collect::<Vec<_>>(),
@@ -80,22 +177,32 @@ fn inline_replacement_visits_no_unrelated_resident_or_known_air_sections() {
         complete_pending_decode_jobs(&mut stream);
         visits.push(take_visited_keys());
 
-        assert!(!stream.resident.contains(&old_solid));
-        assert!(!stream.resident.contains(&old_air));
-        assert!(!stream.known_air.contains(&old_air));
+        assert!(!stream.residency.resident.contains(&old_solid));
+        assert!(!stream.residency.resident.contains(&old_air));
+        assert!(!stream.residency.known_air.contains(&old_air));
         assert!(stream.authority.terrain().sub_chunk(old_solid).is_none());
         let range = vanilla_dimension_range(0).unwrap();
         assert_eq!(
-            stream.resident.column(column).count(),
+            stream.residency.resident.column(column).count(),
             range.sub_chunk_count as usize
         );
         assert_eq!(
-            stream.known_air.column(column).count(),
+            stream.residency.known_air.column(column).count(),
             range.sub_chunk_count as usize
         );
         for z in 10..10 + unrelated {
-            assert!(stream.resident.contains(&SubChunkKey::new(0, 0, 64, z)));
-            assert!(stream.known_air.contains(&SubChunkKey::new(0, 0, 64, z)));
+            assert!(
+                stream
+                    .residency
+                    .resident
+                    .contains(&SubChunkKey::new(0, 0, 64, z))
+            );
+            assert!(
+                stream
+                    .residency
+                    .known_air
+                    .contains(&SubChunkKey::new(0, 0, 64, z))
+            );
         }
     }
     assert_eq!(
@@ -117,10 +224,16 @@ fn column_eviction_removes_custom_height_air_without_visiting_other_columns() {
         take_visited_keys();
         stream.evict_column(column);
         visits.push(take_visited_keys());
-        assert_eq!(stream.resident.len(), unrelated as usize * 5);
-        assert_eq!(stream.known_air.len(), unrelated as usize * 5);
-        assert!(keys.iter().all(|key| !stream.resident.contains(key)));
-        assert!(keys.iter().all(|key| !stream.known_air.contains(key)));
+        assert_eq!(stream.residency.resident.len(), unrelated as usize * 5);
+        assert_eq!(stream.residency.known_air.len(), unrelated as usize * 5);
+        assert!(
+            keys.iter()
+                .all(|key| !stream.residency.resident.contains(key))
+        );
+        assert!(
+            keys.iter()
+                .all(|key| !stream.residency.known_air.contains(key))
+        );
     }
     assert_eq!(visits[1], visits[0], "eviction visited unrelated residency");
 }
@@ -152,6 +265,7 @@ fn bulk_eviction_marks_removed_sections_in_key_order_before_survivors() {
             .map(|&key| {
                 (
                     stream
+                        .mesh
                         .revisions
                         .dirty(key)
                         .expect("removal marked")
@@ -165,11 +279,11 @@ fn bulk_eviction_marks_removed_sections_in_key_order_before_survivors() {
             marked.iter().map(|(_, key)| *key).collect::<Vec<_>>(),
             removed
         );
-        if let Some(dirty) = stream.revisions.dirty(survivor) {
+        if let Some(dirty) = stream.mesh.revisions.dirty(survivor) {
             assert!(dirty.revision > marked.last().expect("removed keys").0);
         }
-        assert_eq!(stream.resident.contains(&survivor), keep_survivor);
-        assert_eq!(stream.resident.len(), usize::from(keep_survivor));
+        assert_eq!(stream.residency.resident.contains(&survivor), keep_survivor);
+        assert_eq!(stream.residency.resident.len(), usize::from(keep_survivor));
     }
 }
 

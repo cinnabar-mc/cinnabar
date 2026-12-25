@@ -80,10 +80,8 @@ pub fn physical_memory() -> Option<u64> {
     (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.ullTotalPhys)
 }
 
-/// Shows the Open dialog; `Ok(None)` on cancel, `Err` with the dialog error code on failure.
-/// `filter` is a double-NUL-terminated list of `name\0patterns\0` pairs.
-/// Empty input disables filtering; malformed pairs return `ERROR_INVALID_PARAMETER`.
-/// Shows the Save dialog; \Ok(None)\ on cancel, \Err\ with the dialog error code on failure.
+/// Shows the Save dialog; `Ok(None)` on cancel, `Err` with the dialog error code on failure.
+/// `filter` has the same double-NUL-terminated format as `pick_file`.
 pub fn pick_save_file(
     title: &str,
     default_name: &str,
@@ -106,15 +104,20 @@ pub fn pick_save_file(
         Flags: OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT,
         ..Default::default()
     };
+    // SAFETY: every pointer in `dialog` refers to a live, NUL-terminated buffer owned above.
     if unsafe { GetSaveFileNameW(&mut dialog) } != 0 {
         return Ok(selected_paths(&file).into_iter().next());
     }
+    // SAFETY: reads the calling thread's last common-dialog error.
     match unsafe { CommDlgExtendedError() } {
         0 => Ok(None),
         code => Err(code),
     }
 }
 
+/// Shows the Open dialog; `Ok(None)` on cancel, `Err` with the dialog error code on failure.
+/// `filter` is a double-NUL-terminated list of `name\0patterns\0` pairs.
+/// Empty input disables filtering; malformed pairs return `ERROR_INVALID_PARAMETER`.
 pub fn pick_file(title: &str, filter: &str) -> Result<Option<PathBuf>, u32> {
     file_chooser(title, filter, false).map(|paths| paths.into_iter().next())
 }

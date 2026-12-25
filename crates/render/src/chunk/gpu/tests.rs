@@ -14,13 +14,6 @@ fn chunk_sampler_uses_point_texels_and_linear_mip_interpolation() {
 }
 
 #[test]
-fn gpu_binding_and_pipeline_owners_are_global_resources() {
-    fn assert_resource<T: Resource>() {}
-    assert_resource::<ChunkGpuArena>();
-    assert_resource::<ChunkPipeline>();
-}
-
-#[test]
 fn allocation_is_atomic_across_streams() {
     let free_cube = std::iter::once(0..1).collect::<Vec<_>>();
     let required = GeometryStreamCounts {
@@ -175,7 +168,11 @@ fn shared_geometry_tail_alignment_is_included_in_arena_accounting() {
     assert_eq!(plan.liquid_lighting_start, 8);
     assert_eq!(plan.geometry_stream_capacity, 6);
     assert_eq!(plan.geometry_stream_len, 10);
-    assert_eq!(plan.free_geometry_stream_words, vec![2..4]);
+    assert!(
+        plan.free_geometry_stream_words
+            .iter()
+            .eq(std::iter::once(2..4))
+    );
 }
 
 #[test]

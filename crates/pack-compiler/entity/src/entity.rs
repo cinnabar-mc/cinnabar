@@ -8,37 +8,49 @@ use assets::{
     AssetError, CompiledEntityAssets, EntityAssetKind, EntityAssetSource, EntityAssetSymbol,
     EntityDependency, EntityDependencyKind, EntityDependencyResolution, EntityGeometry,
     EntityGeometryBone, EntityGeometryInheritance, EquipmentBinding, MAX_ENTITY_ASSET_SOURCES,
-    MAX_ENTITY_ASSET_SYMBOLS, MAX_ENTITY_DEPENDENCIES, MAX_ENTITY_TOTAL_SOURCE_BYTES,
-    validate_entity_geometry_inheritance,
+    MAX_ENTITY_DEPENDENCIES, MAX_ENTITY_TOTAL_SOURCE_BYTES, validate_entity_geometry_inheritance,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 mod animation;
+pub use animation::roots::{has_entity_animation_roots, upgrade_legacy_entity};
 mod attachable;
 pub(crate) mod collect;
 mod geometry;
 mod geometry_layers;
+mod offered_use;
 mod seats;
 pub use geometry_layers::select_entity_geometry;
 mod item;
 mod item_bindings;
 mod legacy_block_geometry;
 mod legacy_icons;
-mod materials;
+pub(crate) mod materials;
+use assets::EntityMaterialDiagnostics;
 mod molang;
 mod mount;
 mod native_bind_pose;
+mod native_boat;
 mod native_dragon_geometry;
 mod native_held_items;
+mod native_thrown_trident;
 mod pack;
 mod painting;
 mod policy_sources;
+mod sample_omissions;
 mod sanitize;
+mod symbols;
 mod vanilla_refs;
 mod versions;
-pub use molang::{BlockMolang, BlockStateValue, compile_molang_expression};
+pub use item::spawn_eggs::{GenericSpawnEggSelector, generic_spawn_egg_selectors};
+pub use molang::{BlockMolang, BlockStateValue, ItemTagMolang, compile_molang_expression};
+pub use sample_omissions::missing_equipment_bindings;
 pub use vanilla_refs::compile_vanilla_entity_refs;
+pub use versions::{
+    Version as EngineVersion, load_vanilla_entity_definitions, minimum_engine_version,
+    target_engine_version,
+};
 
 pub(crate) use pack::compile_entity_pack_unless;
 pub use pack::{
@@ -52,15 +64,18 @@ use pack_compile_input::json::parse_fully_unique_json;
 use pack_compile_input::json::{parse_semantic_json, parse_unique_json, validate_root_fields};
 use pack_compile_input::source::read_bounded_source;
 use pack_compile_input::source::validate_source_manifest;
+use symbols::{PendingSymbol, check_symbol_count, insert_symbol, parse_named_map};
 
 #[allow(unused_imports)] // Integration publishes this private leaf after review.
 pub use animation::{CompileReferenceOutcome, FallbackReason, RejectReason};
 pub use attachable::{
-    EquipmentBindingDependencies, compile_item_attack_timings, compile_item_foods,
+    EquipmentBindingDependencies, EquipmentRasterDrops, EquipmentRasterRefusal,
+    compile_item_attack_timings, compile_item_foods,
     compile_item_use as compile_item_use_durations, compile_item_use_profiles,
     compile_textures as compile_equipment_textures,
     compile_textures_for_assets as compile_equipment_textures_for_assets,
     compile_textures_for_assets_with as compile_equipment_textures_for_assets_with,
+    compile_textures_for_assets_with_priorities as compile_equipment_textures_for_assets_with_priorities,
     compile_textures_with as compile_equipment_textures_with, decode_equipment_raster,
 };
 
@@ -73,17 +88,17 @@ pub struct EntityAssetCompilation {
     pub assets: CompiledEntityAssets,
     pub reference_outcomes: Box<[CompileReferenceOutcome<u32>]>,
     pub equipment_bindings: Box<[EquipmentBinding]>,
+    /// Materials left unresolved past their bounds; they draw as layers without one.
+    pub unresolved_materials: u32,
+    /// Attachables a lenient compile left out because they could not be read.
+    pub unusable_attachables: u32,
+    /// Entity material counts the pack compile reports once.
+    pub material_diagnostics: EntityMaterialDiagnostics,
+    /// How each material actors draw was declared and draws.
+    pub material_provenance: Box<[assets::entity::material_report::EntityMaterialProvenance]>,
 }
 
 const MAX_ENTITY_SOURCE_DIRECTORY_DEPTH: usize = 32;
-
-#[derive(Clone)]
-struct PendingSymbol {
-    kind: EntityAssetKind,
-    identifier: Box<str>,
-    source_path: Box<str>,
-    dependencies: Box<[EntityDependency]>,
-}
 
 #[derive(Clone)]
 struct PendingGeometry {
@@ -161,6 +176,11 @@ fn compile_with_behavior(
     collect_family(root, "animation_controllers", &["json"], &mut selected)?;
     collect_family(root, "render_controllers", &["json"], &mut selected)?;
     collect_optional_family(root, "materials", &["material"], &mut selected)?;
+    collect_optional_file(
+        root,
+        materials::list::ENTITY_MATERIAL_LIST_PATH,
+        &mut selected,
+    )?;
     collect_family(
         root,
         "textures/entity",
@@ -182,18 +202,23 @@ fn compile_with_behavior(
     collect_optional_family(root, "attachables", &["json"], &mut selected)?;
     collect_optional_family(
         root,
+        assets::item::trim::TEXTURE_DIRECTORY.trim_end_matches('/'),
+        &["png", "tga"],
+        &mut selected,
+    )?;
+    collect_optional_family(
+        root,
         "textures/models/armor",
         &["json", "png", "tga"],
         &mut selected,
     )?;
-    for identifier in assets::entity::GLINT_TEXTURE_IDENTIFIERS {
+    for identifier in assets::entity::shared_equipment_textures() {
         for extension in ["png", "tga"] {
             let path = format!("{identifier}.{extension}");
             collect_optional_file(root, &path, &mut selected)?;
         }
     }
-    collect_optional_file(root, "textures/item_texture.json", &mut selected)?;
-    collect_optional_file(root, "manifest.json", &mut selected)?;
+    collect::collect_root_documents(root, &mut selected)?;
     if let Some(behavior) = behavior {
         let mut definitions = Vec::new();
         collect_family(behavior, "entities", &["json"], &mut definitions)?;
@@ -269,6 +294,29 @@ fn compile_with_behavior(
         &mut geometries,
         None,
     )?;
+    total_source_bytes += native_boat::complete_bindings(
+        root,
+        &mut sources,
+        &mut source_payloads,
+        &mut symbols,
+        &mut geometries,
+        None,
+    )?;
+    total_source_bytes += native_thrown_trident::complete_bindings(
+        root,
+        &mut sources,
+        &mut source_payloads,
+        &mut symbols,
+        &mut geometries,
+        None,
+    )?;
+    total_source_bytes += sample_omissions::complete_bindings(
+        root,
+        &mut sources,
+        &mut source_payloads,
+        &mut symbols,
+        &mut geometries,
+    )?;
     total_source_bytes = total_source_bytes
         .checked_add(native_binding_bytes)
         .ok_or_else(|| invalid("entity source-byte total overflow"))?;
@@ -281,7 +329,7 @@ fn compile_with_behavior(
     {
         return Err(invalid("entity source-byte total or count exceeds bound"));
     }
-    let route_path: Box<str> = "registry/block-item-routes-v2193.json".into();
+    let route_path: Box<str> = "registry/block-item-routes-v2259.json".into();
     sources.push(EntityAssetSource {
         path: route_path.clone(),
         source_bytes: route_bytes.len() as u32,
@@ -324,6 +372,10 @@ fn compile_with_behavior(
             use_hash,
         ),
         raw(legacy_icons::SOURCE_PATH, legacy_icons::SOURCE_BYTES),
+        raw(
+            assets::item::names::SOURCE_PATH,
+            assets::item::names::SOURCE_BYTES,
+        ),
     ] {
         total_source_bytes = total_source_bytes
             .checked_add(source_bytes)
@@ -365,9 +417,7 @@ fn assemble(
     sources.extend(policy_sources::records());
     mount::admit(&mut sources, include_items);
     sources.sort_by(|left, right| left.path.cmp(&right.path));
-    if symbols.len() > MAX_ENTITY_ASSET_SYMBOLS {
-        return Err(invalid("entity asset symbol count exceeds bound"));
-    }
+    check_symbol_count(symbols.len())?;
     let source_indices = sources
         .iter()
         .enumerate()
@@ -477,12 +527,15 @@ fn assemble(
         &mut molang_compiler,
         !include_items,
     )?;
-    validate_reference_coverage(&symbols, &animation)?;
+    animation.validate_reference_coverage(&symbols)?;
     let seat_layouts = seats::compile(&symbols, &sources, source_payloads, &mut molang_compiler)?;
     let mut molang = molang_compiler.finish()?;
     let controller_resources =
         attachable::controller_resources(&animation, &symbols, &sources, &geometries);
-    let equipment_bindings = attachable::compile_bindings(
+    let attachable::CompiledBindings {
+        bindings: equipment_bindings,
+        unusable: unusable_attachables,
+    } = attachable::compile_bindings(
         &documents,
         &symbols,
         &sources,
@@ -493,14 +546,17 @@ fn assemble(
         let item_transforms = attachable::transform_lookup(&equipment_bindings);
         item::compile(root, source_payloads, &sources, &item_transforms)?
     } else {
-        item::ItemPayload {
-            block_visual_count: 0,
-            visuals: Box::default(),
-            aliases: Box::default(),
-        }
+        item::ItemPayload::default()
     };
     let reference_outcomes = animation.outcomes;
-    let interaction_traits = assets::interactions::compile(&symbols);
+    let unresolved_materials = animation.unresolved_materials;
+    let material_diagnostics = animation.material_diagnostics;
+    let material_provenance = animation.material_provenance;
+    let mut interaction_traits = assets::interactions::compile(&symbols);
+    let mut offered_uses = offered_use::compile(&symbols, &sources, source_payloads)?;
+    for entry in &mut interaction_traits {
+        entry.offered_use = offered_uses.remove(&entry.identifier).unwrap_or_default();
+    }
     let assets = CompiledEntityAssets {
         seat_layouts,
         interaction_traits,
@@ -524,6 +580,7 @@ fn assemble(
         rig_bindings: animation.rig_bindings,
         rig_geometries: animation.rig_geometries,
         rig_animations: animation.rig_animations,
+        clip_schedules: animation.clip_schedules,
         rig_controllers: animation.rig_controllers,
         item_use_profiles: if include_items {
             assets::item_use::compile(&items.visuals)
@@ -541,59 +598,11 @@ fn assemble(
         assets,
         reference_outcomes,
         equipment_bindings,
+        unresolved_materials,
+        unusable_attachables,
+        material_diagnostics,
+        material_provenance,
     })
-}
-
-fn validate_reference_coverage(
-    symbols: &[EntityAssetSymbol],
-    animation: &animation::AnimationPayload,
-) -> Result<(), AssetError> {
-    let attributed = animation
-        .outcomes
-        .iter()
-        .filter_map(|outcome| match outcome {
-            CompileReferenceOutcome::Resolved(_) => None,
-            CompileReferenceOutcome::OptionalStaticFallback { symbol, .. }
-            | CompileReferenceOutcome::RequiredRigRejected { symbol, .. } => Some(*symbol),
-        })
-        .collect::<BTreeSet<_>>();
-    let compiled_clips = animation
-        .clips
-        .iter()
-        .map(|clip| clip.symbol)
-        .collect::<BTreeSet<_>>();
-    let compiled_controllers = animation
-        .controllers
-        .iter()
-        .map(|controller| controller.symbol)
-        .collect::<BTreeSet<_>>();
-    let compiled_entities = animation
-        .rig_bindings
-        .iter()
-        .map(|rig| rig.entity_symbol)
-        .collect::<BTreeSet<_>>();
-    for (index, symbol) in symbols.iter().enumerate() {
-        let index = index as u32;
-        let covered = match symbol.kind {
-            EntityAssetKind::Animation => {
-                compiled_clips.contains(&index) || attributed.contains(&index)
-            }
-            EntityAssetKind::AnimationController => {
-                compiled_controllers.contains(&index) || attributed.contains(&index)
-            }
-            EntityAssetKind::Entity | EntityAssetKind::Attachable => {
-                compiled_entities.contains(&index) || attributed.contains(&index)
-            }
-            _ => true,
-        };
-        if !covered {
-            return Err(invalid(format!(
-                "unexplained entity asset loss for {:?} `{}`",
-                symbol.kind, symbol.identifier
-            )));
-        }
-    }
-    Ok(())
 }
 
 fn parse_source(
@@ -605,12 +614,17 @@ fn parse_source(
 ) -> Result<(), AssetError> {
     if matches!(
         relative_path,
-        "textures/item_texture.json" | "manifest.json"
+        "textures/item_texture.json"
+            | "manifest.json"
+            | materials::extension::MATERIAL_BINDINGS_PATH
+            | materials::list::ENTITY_MATERIAL_LIST_PATH
     ) {
         parse_unique_json(absolute_path, bytes)?;
         return Ok(());
     }
-    if relative_path.starts_with("textures/items/") {
+    // Item sprites, including block art the item atlas names, are rasters, not entity textures.
+    if relative_path.starts_with("textures/items/") || relative_path.starts_with("textures/blocks/")
+    {
         if relative_path.ends_with(".png") || relative_path.ends_with(".tga") {
             return Ok(());
         }
@@ -623,7 +637,7 @@ fn parse_source(
         )?;
         return Ok(());
     }
-    if relative_path.starts_with("attachables/") {
+    if relative_path.starts_with("attachables/") && relative_path.ends_with(".json") {
         let value = parse_unique_json(absolute_path, bytes)?;
         attachable::validate_source(&value)?;
         return parse_entity(
@@ -642,20 +656,20 @@ fn parse_source(
             .map(|_| ())
             .ok_or_else(|| invalid("entity material definitions must be an object"));
     }
+    if relative_path.ends_with(".png") || relative_path.ends_with(".tga") {
+        let identifier = relative_path
+            .strip_suffix(".png")
+            .or_else(|| relative_path.strip_suffix(".tga"))
+            .ok_or_else(|| invalid("texture source lacks a canonical raster extension"))?;
+        return insert_symbol(
+            symbols,
+            EntityAssetKind::Texture,
+            identifier,
+            relative_path,
+            Box::new([]),
+        );
+    }
     if relative_path.starts_with("textures/") {
-        if relative_path.ends_with(".png") || relative_path.ends_with(".tga") {
-            let identifier = relative_path
-                .strip_suffix(".png")
-                .or_else(|| relative_path.strip_suffix(".tga"))
-                .ok_or_else(|| invalid("texture source lacks a canonical raster extension"))?;
-            return insert_symbol(
-                symbols,
-                EntityAssetKind::Texture,
-                identifier,
-                relative_path,
-                Box::new([]),
-            );
-        }
         let value = parse_unique_json(absolute_path, bytes)?;
         validate_root_fields(
             &value,
@@ -911,58 +925,6 @@ fn collect_string_leaves<'a>(
     }
     if output.len() > MAX_ENTITY_DEPENDENCIES {
         return Err(invalid("entity dependency count exceeds bound"));
-    }
-    Ok(())
-}
-fn parse_named_map(
-    relative_path: &str,
-    path: &Path,
-    value: &Value,
-    field: &'static str,
-    kind: EntityAssetKind,
-    symbols: &mut BTreeMap<(EntityAssetKind, Box<str>, Box<str>), PendingSymbol>,
-) -> Result<(), AssetError> {
-    validate_root_fields(
-        value,
-        path,
-        &["format_version", field],
-        &["format_version", field],
-    )?;
-    let entries = value
-        .get(field)
-        .and_then(Value::as_object)
-        .ok_or_else(|| invalid(format!("invalid {field} map in {}", path.display())))?;
-    for identifier in entries.keys() {
-        insert_symbol(symbols, kind, identifier, relative_path, Box::new([]))?;
-    }
-    Ok(())
-}
-
-fn insert_symbol(
-    symbols: &mut BTreeMap<(EntityAssetKind, Box<str>, Box<str>), PendingSymbol>,
-    kind: EntityAssetKind,
-    identifier: &str,
-    source_path: &str,
-    dependencies: Box<[EntityDependency]>,
-) -> Result<(), AssetError> {
-    let identifier: Box<str> = identifier.into();
-    let source_path: Box<str> = source_path.into();
-    let symbol = PendingSymbol {
-        kind,
-        identifier: identifier.clone(),
-        source_path: source_path.clone(),
-        dependencies,
-    };
-    if symbols
-        .insert((kind, identifier.clone(), source_path), symbol)
-        .is_some()
-    {
-        return Err(invalid(format!(
-            "duplicate {kind:?} entity asset symbol `{identifier}` within one source"
-        )));
-    }
-    if symbols.len() > MAX_ENTITY_ASSET_SYMBOLS {
-        return Err(invalid("entity asset symbol count exceeds bound"));
     }
     Ok(())
 }

@@ -7,10 +7,12 @@ impl WorldStream {
         replacement: &SubChunkLight,
         replacement_direct: &DirectSkyMask,
     ) -> [bool; 6] {
+        #[cfg(test)]
+        super::equality::work::record(2);
         let Some(previous) = self.lighting.store.light(key) else {
             return [false; 6];
         };
-        let previous_direct = match self.lighting.direct_sky.get(&key) {
+        let previous_direct = match self.lighting.sections.direct_sky(key) {
             Some(direct) if direct.light_revision == previous.generation() => Some(&direct.mask),
             Some(_) => return [false; 6],
             None if previous.channel(LightChannel::Sky).is_uniform()
@@ -53,6 +55,8 @@ impl WorldStream {
         }
         std::array::from_fn(|face| {
             face_cells(face).all(|(source, _)| {
+                #[cfg(test)]
+                super::equality::work::record(3);
                 [LightChannel::Block, LightChannel::Sky]
                     .into_iter()
                     .all(|channel| {
@@ -99,16 +103,16 @@ impl WorldStream {
         };
         let Some(source_direct) = self
             .lighting
-            .direct_sky
-            .get(&source_key)
+            .sections
+            .direct_sky(source_key)
             .filter(|direct| direct.light_revision == source.generation())
         else {
             return false;
         };
         let Some(destination_direct) = self
             .lighting
-            .direct_sky
-            .get(&destination_key)
+            .sections
+            .direct_sky(destination_key)
             .filter(|direct| direct.light_revision == destination.generation())
         else {
             return false;
@@ -235,7 +239,7 @@ impl WorldStream {
         position: [u8; 3],
         filters: &mut DestinationFilters,
     ) -> Option<u8> {
-        if self.known_air.contains(&key) {
+        if self.residency.known_air.contains(&key) {
             return Some(0);
         }
         if filters.sub_chunk.is_none() {
@@ -243,20 +247,25 @@ impl WorldStream {
         }
         let sub_chunk = filters.sub_chunk.as_deref()?;
         let resolved = &mut filters.resolved;
-        match sample_resident_light(sub_chunk, position, self.classifier, |runtime_id| {
-            if let Some(&(_, properties)) = resolved.iter().find(|(id, _)| *id == runtime_id) {
-                return properties;
-            }
-            let light = self
-                .authority
-                .runtime_assets()
-                .resolve(self.authority.network_id_mode(), runtime_id)
-                .light_properties();
-            let properties = SolverLightProperties::new(light.emission(), light.filter())
-                .expect("runtime light properties are nibble-bounded");
-            resolved.push((runtime_id, properties));
-            properties
-        }) {
+        match sample_resident_light(
+            sub_chunk,
+            position,
+            self.mesh_inputs.classifier,
+            |runtime_id| {
+                if let Some(&(_, properties)) = resolved.iter().find(|(id, _)| *id == runtime_id) {
+                    return properties;
+                }
+                let light = self
+                    .authority
+                    .runtime_assets()
+                    .resolve(self.authority.network_id_mode(), runtime_id)
+                    .light_properties();
+                let properties = SolverLightProperties::new(light.emission(), light.filter())
+                    .expect("runtime light properties are nibble-bounded");
+                resolved.push((runtime_id, properties));
+                properties
+            },
+        ) {
             LightBlockSample::KnownAir => Some(0),
             LightBlockSample::Resident(properties) => Some(properties.filter()),
             LightBlockSample::Unknown => None,

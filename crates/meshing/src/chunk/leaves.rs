@@ -2,10 +2,11 @@
 //!
 //! Vanilla leaves test six neighbours for depth and keep only one of the
 //! two coincident non-deep leaf faces, whose material disables backface culling.
+//! Shader-pack leaves have no deep leaves. One two-sided quad covers each shared plane.
 
 use std::cell::Cell;
 
-use super::opaque::face_offset;
+use super::opaque::{FULL_COLUMN, boundary_bit, face_offset};
 use crate::{
     Face, SIDE,
     palette_bits::{
@@ -23,19 +24,41 @@ pub(crate) struct LeafOcclusion<'assets, 'chunks> {
     transparent: bool,
     known: [Cell<u64>; CACHE_WORDS],
     deep: [Cell<u64>; CACHE_WORDS],
+    cutout_only: bool,
+    center_may_hold_leaf: bool,
 }
 
 impl<'assets, 'chunks> LeafOcclusion<'assets, 'chunks> {
     /// Captures the leaf mode so every face of this mesh uses one opacity policy.
+    /// `cutout_only` outranks it: no leaf is deep, and shared planes stay two-sided.
     pub(crate) fn new(
         bits: &'assets NeighbourhoodBlockBits<'assets, 'chunks>,
         transparent: bool,
+        cutout_only: bool,
     ) -> Self {
         Self {
             bits,
             transparent,
             known: std::array::from_fn(|_| Cell::new(0)),
             deep: std::array::from_fn(|_| Cell::new(0)),
+            cutout_only,
+            center_may_hold_leaf: bits.may_hold_leaf([0; 3]),
+        }
+    }
+
+    /// Column bits of the slices whose neighbour toward `face` may be a leaf: the only
+    /// slices where [`Self::culls_face`] can answer true.
+    pub(crate) fn cullable_slices(&self, face: Face) -> u64 {
+        let boundary = boundary_bit(face);
+        let interior = if self.center_may_hold_leaf {
+            FULL_COLUMN & !boundary
+        } else {
+            0
+        };
+        if self.bits.may_hold_leaf(face_offset(face)) {
+            interior | boundary
+        } else {
+            interior
         }
     }
 
@@ -45,6 +68,9 @@ impl<'assets, 'chunks> LeafOcclusion<'assets, 'chunks> {
     }
 
     pub(crate) fn is_deep(&self, coordinate: [i32; 3]) -> bool {
+        if self.cutout_only {
+            return false;
+        }
         if !self.transparent {
             return self.primary(coordinate) & ENTRY_LEAF_VARIANT != 0;
         }
@@ -77,7 +103,7 @@ impl<'assets, 'chunks> LeafOcclusion<'assets, 'chunks> {
         if self.primary(neighbour) & ENTRY_LEAF == 0 {
             return false;
         }
-        if !self.transparent {
+        if !self.cutout_only && !self.transparent {
             return true;
         }
         if self.is_deep(neighbour) {
@@ -104,3 +130,7 @@ fn cache_index(coordinate: [i32; 3]) -> Option<usize> {
     }
     Some((x as usize * CACHE_SIDE + y as usize) * CACHE_SIDE + z as usize)
 }
+
+#[cfg(test)]
+#[path = "leaves/tests.rs"]
+mod tests;

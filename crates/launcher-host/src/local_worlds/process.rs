@@ -1,5 +1,4 @@
 use std::{
-    ffi::OsString,
     io::{self, BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::{ChildStdin, Command, ExitStatus, Stdio},
@@ -11,18 +10,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, TryRecvError};
+use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use launcher::local_worlds::world::World;
 
 use crate::lifecycle::children::{self, Spawned};
 
 use super::{
     Cancel, lock,
-    ports::{free_loopback_port, loopback},
-    world::{WorldError, failed, wire_name},
+    world::{WorldError, failed},
 };
 
-const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a server may take to save and exit after its stop request; BDS saves the world
 /// before exiting. Exit sweeps wait this long before signalling a server.
 pub(crate) const SAVE_BUDGET: Duration = Duration::from_secs(30);
@@ -33,15 +30,33 @@ const EXIT_POLL: Duration = Duration::from_millis(10);
 pub(crate) struct StartSpec {
     pub world: World,
     pub dir: PathBuf,
-    /// Chunks; `None` takes the backend's default.
+    /// The largest radius a player may be granted, in chunks; `None` allows the client's maximum.
     pub view_distance: Option<u32>,
+    /// No start has applied the world's options yet, so creation-only ones still apply.
+    pub options_unapplied: bool,
+    /// The signed-in host's XUID that BDS writes as its operator, as a vanilla world owner is. A
+    /// [`HostGrant::AtLaunch`] runner gets the host resolved first; a [`HostGrant::WhenReady`] one
+    /// gets the host known at launch, `None` while it still loads.
+    pub host_xuid: Option<String>,
+}
+
+/// When a runner's servers apply the host's operator grant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HostGrant {
+    /// The server makes nobody an operator, so its starts never wait for the host.
+    None,
+    /// The operator list is fixed at launch, so a start waits out a loading host before launching.
+    AtLaunch,
+    /// The server launches with the host known then, and takes [`Instance::grant_host`] after it
+    /// is ready and before its world is reported running.
+    WhenReady,
 }
 
 /// One running local server.
 pub(crate) trait Instance: Send + Sync {
     /// The loopback game address.
     fn address(&self) -> &str;
-    fn set_paused(&self, paused: bool) -> io::Result<()>;
+
     /// Asks the server to save and stop without waiting.
     fn request_stop(&self);
     /// Stops gracefully, killing the server once `timeout` passes, and joins backend cleanup
@@ -49,10 +64,6 @@ pub(crate) trait Instance: Send + Sync {
     fn stop(&self, timeout: Duration) -> Result<(), String>;
     /// Disconnects once the server has exited.
     fn exited(&self) -> Receiver<()>;
-    /// False when [`Self::set_paused`] has no effect.
-    fn can_pause(&self) -> bool {
-        true
-    }
     /// The player limit, the host included, when the runner sets one.
     fn max_players(&self) -> Option<u32> {
         None
@@ -61,155 +72,94 @@ pub(crate) trait Instance: Send + Sync {
     fn lan_address(&self) -> Option<&str> {
         None
     }
+    /// Whether the server has exited with success, so it saved its world on the way out.
+    fn exited_cleanly(&self) -> bool {
+        false
+    }
+    /// Runs one server console command; unsupported unless the server takes commands.
+    fn console(&self, _command: &str) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// Makes `xuid` the running server's only operator, or nobody, replacing its launch grant.
+    /// Returns once the server acknowledges it, or cancellation or failure ends the wait. Servers of
+    /// runners other than [`HostGrant::WhenReady`] cannot change their grant and return an error.
+    fn grant_host(&self, xuid: Option<&str>, cancel: &Cancel) -> Result<(), WorldError>;
 }
 
 /// Launches local servers; `start` returns once the server accepts connections.
 pub(crate) trait Runner: Send + Sync {
     fn start(&self, spec: &StartSpec, cancel: &Cancel) -> Result<Arc<dyn Instance>, WorldError>;
-    /// Readies a server ahead of a likely open, so the open skips the process's startup work.
-    fn prepare(&self) {}
-    /// Ends a readied server at once, as the client exits; a lock held by the exiting thread
-    /// leaves it to the exit sweep.
-    fn discard_standby(&self) {}
+    /// When this runner's next start applies the host's operator grant.
+    fn host_grant(&self) -> HostGrant;
 }
 
-/// Hosts each Dragonfly world in `bedrock-local-server`, which prints `ready` once listening and
-/// reads `pause`, `resume` and `stop` lines; stdin EOF also stops it, so it cannot outlive us.
-/// Started with `-standby`, it warms its world generation and waits for a `start <JSON args>` line.
-pub(crate) struct ProcessRunner {
-    pub binary: PathBuf,
-    /// Added to the inherited environment.
-    pub env: Vec<(OsString, OsString)>,
-    pub start_timeout: Duration,
-    /// A standby server the next start takes over.
-    standby: Mutex<Option<Spawn>>,
+/// How a launched child ended, as its [`ExitHook`] learns it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Ending {
+    /// It exited successfully.
+    Clean,
+    /// Its start was cancelled before it was ready, and the kill that followed ended it.
+    Cancelled,
+    /// It could not be started.
+    Unstarted,
+    /// Anything else: an unsuccessful exit or crash, also during a stop, a start timeout, or a kill
+    /// after a stop or exit sweep ran out of time.
+    Failed,
 }
 
-impl ProcessRunner {
-    pub(crate) fn new(binary: PathBuf) -> Self {
-        Self {
-            binary,
-            env: Vec::new(),
-            start_timeout: DEFAULT_START_TIMEOUT,
-            standby: Mutex::new(None),
-        }
-    }
-
-    fn command(&self) -> Command {
-        let mut command = Command::new(&self.binary);
-        command.envs(self.env.iter().map(|(key, value)| (key, value)));
-        command
-    }
-
-    /// Hands `args` to a live standby server; `None` when there is none or it cannot take them.
-    fn take_standby(&self, args: &[OsString], address: &str) -> Option<Spawn> {
-        let standby = lock(&self.standby).take()?;
-        let args: Option<Vec<&str>> = args.iter().map(|arg| arg.to_str()).collect();
-        let line = serde_json::to_string(&args?).ok()?;
-        if standby.process.has_exited() || standby.process.send(&format!("start {line}")).is_err() {
-            standby.process.kill();
-            return None;
-        }
-        let _ = standby.process.address.set(address.to_owned());
-        Some(standby)
-    }
-}
-
-/// The line `bedrock-local-server` prints once it accepts connections.
-fn ready_line(line: &str) -> bool {
-    line.trim() == "ready"
-}
-
-impl Runner for ProcessRunner {
-    fn start(&self, spec: &StartSpec, cancel: &Cancel) -> Result<Arc<dyn Instance>, WorldError> {
-        let address = loopback(free_loopback_port()?);
-        let world = &spec.world;
-        let mut args: Vec<OsString> = vec!["-dir".into(), spec.dir.clone().into()];
-        for (flag, value) in [
-            ("-addr", address.clone()),
-            ("-name", world.name.clone()),
-            ("-game-mode", wire_name(world.game_mode)),
-            ("-difficulty", wire_name(world.difficulty)),
-            ("-generator", wire_name(world.generator)),
-            ("-seed", world.seed.to_string()),
-        ] {
-            args.extend([flag.into(), value.into()]);
-        }
-        let spawned = match self.take_standby(&args, &address) {
-            Some(standby) => standby,
-            None => {
-                let mut command = self.command();
-                command.args(&args);
-                spawn(
-                    command,
-                    Some(address),
-                    true,
-                    ready_line,
-                    format!("local-server {}", world.id),
-                )?
-            }
-        };
-        let process: Arc<dyn Instance> = await_ready(spawned, self.start_timeout, cancel)?;
-        Ok(process)
-    }
-
-    fn prepare(&self) {
-        let mut standby = lock(&self.standby);
-        if standby
-            .as_ref()
-            .is_some_and(|standby| !standby.process.has_exited())
-        {
-            return;
-        }
-        let mut command = self.command();
-        command.arg("-standby");
-        match spawn(
-            command,
-            None,
-            true,
-            ready_line,
-            "local-server standby".to_owned(),
-        ) {
-            Ok(spawned) => *standby = Some(spawned),
-            Err(error) => tracing::warn!("prepare a standby local server: {error}"),
-        }
-    }
-
-    fn discard_standby(&self) {
-        let standby = match self.standby.try_lock() {
-            Ok(mut standby) => standby.take(),
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner().take(),
-            Err(std::sync::TryLockError::WouldBlock) => None,
-        };
-        if let Some(standby) = standby {
-            // A standby holds no world, so nothing needs saving.
-            standby.process.kill();
-        }
-    }
-}
+/// Runs once with how a launched child ended: after it has been reaped and before its exit is
+/// reported, or before the launch returns when it could not be started.
+pub(crate) type ExitHook = Box<dyn FnOnce(Ending) + Send>;
 
 /// A child that announces readiness on stdout and reads the `stop` line protocol on stdin.
 pub(crate) struct Launch {
     pub address: String,
     pub timeout: Duration,
-    /// False when the server has no faithful pause; pausing is then a no-op.
-    pub can_pause: bool,
+    pub save_budget: Duration,
     pub ready: fn(&str) -> bool,
     /// Prefixes the server's log lines.
     pub label: String,
+    /// Learns how the child ended. It must not wait for anything that waits for this child's exit.
+    pub on_exit: Option<ExitHook>,
 }
 
 /// A launched server process.
 pub(crate) struct Process {
     /// Tracked so the client's exit sweep ends it even when no destructor runs.
     child: Arc<Spawned>,
+    extra_write_time: Duration,
+    cache_exit: OnceLock<children::ExitHookGuard<'static>>,
     stdin: Mutex<Option<ChildStdin>>,
-    /// Set at launch, or when a standby server is given its world.
-    address: OnceLock<String>,
-    can_pause: bool,
+    /// Serializes acknowledged commands while output readers can independently deliver a reply.
+    console: Mutex<()>,
+    output_ack: Arc<OutputAck>,
+    address: String,
     exited: Receiver<()>,
     status: Arc<Mutex<Option<ExitStatus>>>,
     stop_requested: AtomicBool,
+    /// Set before a cancelled start kills the child, so its ending reads as cancelled.
+    start_cancelled: Arc<AtomicBool>,
+}
+
+/// One pending console response; registration always precedes writing the command.
+#[derive(Default)]
+struct OutputAck(Mutex<Option<(&'static str, Sender<()>)>>);
+
+impl OutputAck {
+    /// Delivers an exact response after stripping the server's optional log prefix.
+    fn observe(&self, line: &str) {
+        let line = line.trim();
+        let message = if line.starts_with('[') {
+            line.split_once("] ").map_or(line, |(_, message)| message)
+        } else {
+            line
+        };
+        if let Some((expected, sender)) = lock(&self.0).as_ref()
+            && message == *expected
+        {
+            let _ = sender.try_send(());
+        }
+    }
 }
 
 /// Starts `command` as a tracked child and waits for its ready line, killing it on exit, timeout
@@ -221,10 +171,11 @@ pub(crate) fn launch(
 ) -> Result<Arc<Process>, WorldError> {
     let spawned = spawn(
         command,
-        Some(spec.address),
-        spec.can_pause,
+        spec.address,
         spec.ready,
         spec.label,
+        spec.on_exit,
+        spec.save_budget,
     )?;
     await_ready(spawned, spec.timeout, cancel)
 }
@@ -235,31 +186,49 @@ struct Spawn {
     ready: Receiver<()>,
 }
 
-/// Starts `command` as a tracked child whose output is logged under `label`.
+/// Starts `command` as a tracked child whose output is logged under `label`; `on_exit` runs once
+/// on every path, as [`ExitHook`] describes.
 fn spawn(
     mut command: Command,
-    address: Option<String>,
-    can_pause: bool,
+    address: String,
     is_ready: fn(&str) -> bool,
     label: String,
+    on_exit: Option<ExitHook>,
+    save_budget: Duration,
 ) -> Result<Spawn, WorldError> {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = children::spawn_saving(&mut command, SAVE_BUDGET)
-        .map_err(|error| failed(format!("start local server: {error}")))?;
+    let started = Instant::now();
+    let (exit_sender, exited) = crossbeam_channel::bounded::<()>(0);
+    let finalizer = (save_budget > SAVE_BUDGET).then(|| exited.clone());
+    let child = match children::spawn_saving(&mut command, save_budget, finalizer) {
+        Ok(child) => child,
+        Err(error) => {
+            if let Some(hook) = on_exit {
+                hook(Ending::Unstarted);
+            }
+            return Err(failed(format!("start local server: {error}")));
+        }
+    };
+    tracing::info!(label, pid = child.id(), "local server spawned");
     let (stdin, stdout, stderr) = (child.take_stdin(), child.take_stdout(), child.take_stderr());
     let child = Arc::new(child);
     let status = Arc::new(Mutex::new(None));
+    let start_cancelled = Arc::new(AtomicBool::new(false));
     let (ready_sender, ready) = crossbeam_channel::bounded(1);
-    let (exit_sender, exited) = crossbeam_channel::bounded::<()>(0);
+    let output_ack = Arc::new(OutputAck::default());
     let mut readers = Vec::new();
     if let Some(stdout) = stdout {
         let label = label.clone();
+        let mut timing = super::startup_timing::StartupTiming::new(started, child.id());
+        let output_ack = Arc::clone(&output_ack);
         readers.push(thread::spawn(move || {
             for_each_line(stdout, |line| {
                 tracing::debug!("{label}: {line}");
+                output_ack.observe(line);
+                timing.observe(&label, line);
                 if is_ready(line) {
                     let _ = ready_sender.try_send(());
                 }
@@ -274,6 +243,7 @@ fn spawn(
     }
     {
         let (child, status) = (Arc::clone(&child), Arc::clone(&status));
+        let start_cancelled = Arc::clone(&start_cancelled);
         thread::spawn(move || {
             for reader in readers {
                 let _ = reader.join();
@@ -288,19 +258,63 @@ fn spawn(
                     Err(_) => break,
                 }
             }
+            if let Some(hook) = on_exit {
+                let exit = *lock(&status);
+                hook(ending(exit, start_cancelled.load(Ordering::SeqCst)));
+            }
+            // Disconnects only after the hook, or while unwinding from a panicking one.
             drop(exit_sender);
         });
     }
     let process = Arc::new(Process {
         child,
+        extra_write_time: save_budget.saturating_sub(SAVE_BUDGET),
+        cache_exit: OnceLock::new(),
         stdin: Mutex::new(stdin),
-        address: address.map_or_else(OnceLock::new, OnceLock::from),
-        can_pause,
+        console: Mutex::new(()),
+        output_ack,
+        address,
         exited,
         status,
         stop_requested: AtomicBool::new(false),
+        start_cancelled,
     });
+    // The OS child exits before the reaper publishes the cache seal.
+    if !process.extra_write_time.is_zero() {
+        let weak = Arc::downgrade(&process);
+        process.cache_exit.get_or_init(|| {
+            children::on_exit(move || {
+                if let Some(process) = weak.upgrade() {
+                    process.request_stop();
+                }
+            })
+        });
+    }
     Ok(Spawn { process, ready })
+}
+
+/// Classifies a reaped child's `exit`; `cancelled` is set when a cancelled start killed it. A
+/// cancelled child that ended any other way, such as a crash, is a failure.
+fn ending(exit: Option<ExitStatus>, cancelled: bool) -> Ending {
+    match exit {
+        Some(exit) if exit.success() => Ending::Clean,
+        Some(exit) if cancelled && killed(exit) => Ending::Cancelled,
+        _ => Ending::Failed,
+    }
+}
+
+/// Whether `exit` is the result of this process's kill.
+#[cfg(unix)]
+fn killed(exit: ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    exit.signal() == Some(libc::SIGKILL)
+}
+
+/// Whether `exit` is the result of this process's kill; Windows reports a killed child only as
+/// an unsuccessful exit.
+#[cfg(not(unix))]
+fn killed(exit: ExitStatus) -> bool {
+    !exit.success()
 }
 
 /// Waits for `spawned`'s ready line, killing it on exit, timeout or cancellation.
@@ -329,7 +343,10 @@ fn await_ready(
             recv(exit) -> _ => {
                 break failed(format!("local server exited during startup: {}", process.exit_text()));
             }
-            recv(cancelled) -> _ => break WorldError::Cancelled,
+            recv(cancelled) -> _ => {
+                process.start_cancelled.store(true, Ordering::SeqCst);
+                break WorldError::Cancelled;
+            }
             recv(crossbeam_channel::at(deadline)) -> _ => {
                 break failed("local server did not become ready in time");
             }
@@ -354,13 +371,74 @@ fn for_each_line(reader: impl Read, mut line: impl FnMut(&str)) {
 }
 
 impl Process {
-    fn send(&self, line: &str) -> io::Result<()> {
+    /// Sends a command and waits for its response, process exit, cancellation or the caller's budget.
+    pub(crate) fn send_confirmed(
+        &self,
+        line: &str,
+        response: &'static str,
+        timeout: Duration,
+        cancel: &Cancel,
+    ) -> Result<(), WorldError> {
+        let _console = lock(&self.console);
+        if cancel.is_cancelled() {
+            return Err(WorldError::Cancelled);
+        }
+        let (sender, replied) = crossbeam_channel::bounded(1);
+        *lock(&self.output_ack.0) = Some((response, sender));
+        let result = self
+            .send(line)
+            .map_err(|error| failed(format!("send local server command: {error}")))
+            .and_then(|()| {
+                crossbeam_channel::select! {
+                    recv(replied) -> _ => Ok(()),
+                    recv(self.exited) -> _ => Err(failed("local server exited before confirming its command")),
+                    recv(cancel.receiver()) -> _ => Err(WorldError::Cancelled),
+                    recv(crossbeam_channel::after(timeout)) -> _ => Err(failed("local server did not confirm its command in time")),
+                }
+            });
+        lock(&self.output_ack.0).take();
+        if cancel.is_cancelled() {
+            return Err(WorldError::Cancelled);
+        }
+        result
+    }
+
+    /// Writes `line` and a newline to the server's console input; succeeding means only that the
+    /// pipe took it, not that the server has read or applied it.
+    pub(crate) fn send(&self, line: &str) -> io::Result<()> {
+        if line.contains(['\n', '\r']) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let mut stdin = lock(&self.stdin);
         let pipe = stdin
             .as_mut()
             .ok_or_else(|| io::Error::other("the server's stdin is closed"))?;
         pipe.write_all(format!("{line}\n").as_bytes())?;
         pipe.flush()
+    }
+
+    /// Only disposable setup worlds may abandon their write on cancellation.
+    pub(super) fn stop_scratch(&self, cancel: &Cancel) -> Result<(), WorldError> {
+        let stopped = self.stop_inner(SAVE_BUDGET, cancel);
+        if cancel.is_cancelled() {
+            return Err(WorldError::Cancelled);
+        }
+        stopped.map_err(|error| failed(format!("stop the translated server setup run: {error}")))
+    }
+
+    fn stop_inner(&self, timeout: Duration, cancel: &Cancel) -> Result<(), String> {
+        if self.has_exited() {
+            return Ok(());
+        }
+        self.request_stop();
+        crossbeam_channel::select! {
+            recv(self.exited) -> _ => return Ok(()),
+            recv(cancel.receiver()) -> _ => self.start_cancelled.store(true, Ordering::SeqCst),
+            default(timeout.saturating_add(self.extra_write_time)) => {}
+        }
+        self.kill();
+        let _ = self.exited.recv();
+        Err("local server killed after shutdown timeout".to_owned())
     }
 
     fn kill(&self) {
@@ -378,14 +456,7 @@ impl Process {
 
 impl Instance for Process {
     fn address(&self) -> &str {
-        self.address.get().map_or("", String::as_str)
-    }
-
-    fn set_paused(&self, paused: bool) -> io::Result<()> {
-        if !self.can_pause {
-            return Ok(());
-        }
-        self.send(if paused { "pause" } else { "resume" })
+        &self.address
     }
 
     fn request_stop(&self) {
@@ -395,24 +466,20 @@ impl Instance for Process {
     }
 
     fn stop(&self, timeout: Duration) -> Result<(), String> {
-        if self.has_exited() {
-            return Ok(());
-        }
-        self.request_stop();
-        if self.exited.recv_timeout(timeout) != Err(RecvTimeoutError::Timeout) {
-            return Ok(());
-        }
-        self.kill();
-        let _ = self.exited.recv();
-        Err("local server killed after shutdown timeout".to_owned())
+        self.stop_inner(timeout, &Cancel::never())
     }
 
     fn exited(&self) -> Receiver<()> {
         self.exited.clone()
     }
 
-    fn can_pause(&self) -> bool {
-        self.can_pause
+    fn exited_cleanly(&self) -> bool {
+        self.has_exited() && lock(&self.status).is_some_and(|status| status.success())
+    }
+
+    /// The BDS wrapper owns operator reconciliation; a raw child cannot grant it.
+    fn grant_host(&self, _xuid: Option<&str>, _cancel: &Cancel) -> Result<(), WorldError> {
+        Err(failed("this local server grants no operator"))
     }
 }
 

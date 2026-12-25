@@ -47,20 +47,33 @@ pub(crate) fn install_lightning_render(app: &mut App) {
         crate::shader_safety::from_wesl
     );
     crate::transparent_phase::install(app.sub_app_mut(RenderApp));
+    crate::world_passes::install(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
         .init_resource::<LightningPipeline>()
         .add_render_command::<Transparent3d, DrawLightningCommands>()
         .add_systems(RenderStartup, init_lightning_gpu)
+        .configure_sets(Render, LightningSystems.run_if(has_bolts))
         .add_systems(
             Render,
             (
                 prepare_lightning_records.in_set(RenderSystems::PrepareResources),
                 prepare_lightning_bind_group.in_set(RenderSystems::PrepareBindGroups),
                 queue_lightning
-                    .run_if(render_scene::panorama::world_passes_enabled)
+                    .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
-            ),
+            )
+                .in_set(LightningSystems),
         );
+}
+
+/// The lightning systems: they upload bolt records and queue draws only for bolts.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct LightningSystems;
+
+/// Without bolts the lightning systems queue nothing, and the bind group they cache is rebuilt
+/// on the next frame with bolts.
+fn has_bolts(scene: Res<LightningScene>) -> bool {
+    !scene.records.is_empty()
 }
 
 #[derive(Resource)]
@@ -245,6 +258,10 @@ fn prepare_lightning_bind_group(
     gpu.view_buffer_id = Some(view_buffer.id());
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a queue system's render-world inputs"
+)]
 fn queue_lightning(
     pipeline_cache: Res<PipelineCache>,
     mut pipeline: ResMut<LightningPipeline>,
@@ -258,12 +275,16 @@ fn queue_lightning(
         &bevy::render::camera::ExtractedCamera,
         &Msaa,
     )>,
+    pack: render_scene::shaderpack::ShaderPackDrawnEffects,
 ) {
     if scene.records.is_empty() {
         return;
     }
     let draw_function = draw_functions.read().id::<DrawLightningCommands>();
     for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+        if pack.replaces(view_entity, |drawn| drawn.lightning) {
+            continue;
+        }
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -435,5 +456,42 @@ mod review_tests {
         assert_ne!(items[0].distance, items[1].distance);
         assert_eq!(items[0].batch_range, 0..1);
         assert_eq!(items[1].batch_range, 1..2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::upload_staging::BufferUploadStaging;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// Without bolts the lightning systems stage nothing, so the frame skips them.
+    #[test]
+    fn a_scene_without_bolts_skips_the_lightning_systems() {
+        let (mut app, _) = crate::queue_review_support::app();
+        let world = app.world_mut();
+        let staging = BufferUploadStaging::new(world.resource());
+        world.insert_resource(staging);
+        world.insert_resource(LightningScene::default());
+        world.run_system_once(init_lightning_gpu).unwrap();
+        world.run_system_once(prepare_lightning_records).unwrap();
+        assert_eq!(
+            world
+                .resource::<BufferUploadStaging>()
+                .stats()
+                .staged_writes,
+            0
+        );
+        assert!(!world.run_system_once(has_bolts).unwrap());
+        world.resource_mut::<LightningScene>().records = vec![bytemuck::Zeroable::zeroed()];
+        world.run_system_once(prepare_lightning_records).unwrap();
+        assert_eq!(
+            world
+                .resource::<BufferUploadStaging>()
+                .stats()
+                .staged_writes,
+            1
+        );
+        assert!(world.run_system_once(has_bolts).unwrap());
     }
 }

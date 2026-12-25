@@ -12,11 +12,6 @@ pub(super) fn prepare_frame_thread() {
     }
 }
 
-/// Exclusive execution keeps this one-time policy on the render schedule's own thread.
-pub(super) fn prepare_render_thread(_world: &mut bevy::prelude::World) {
-    prepare_frame_thread();
-}
-
 #[cfg(test)]
 mod tests {
     use crate::thread_budget::ThreadBudget;
@@ -84,7 +79,7 @@ mod tests {
             let mut render = SubApp::new();
             render.init_schedule(Render);
             app.insert_sub_app(RenderApp, render);
-            ThreadBudget::configure_render_thread(&mut app);
+            ThreadBudget::configure_frame_threads(&mut app);
             assert_qos(libc::qos_class_t::QOS_CLASS_DEFAULT);
             app.sub_app_mut(RenderApp).world_mut().run_schedule(Render);
             assert_qos(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE);

@@ -1,6 +1,8 @@
 //! Renderer ownership at the session boundary.
 
-use super::{MenuView, menu_reference};
+use json_ui::vanilla::Reference;
+
+use super::{MenuDialog, MenuScreen, MenuView};
 
 /// Declares the flow states and their exhaustive traversal together.
 macro_rules! menu_flows {
@@ -15,7 +17,84 @@ macro_rules! menu_flows {
 }
 menu_flows! { Screen, LocalProgress, Connecting, Disconnect, SignIn, RealmMembership }
 
+/// The one menu layer that takes focus and Back and paints on top.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MenuInputOwner {
+    ServerTrust,
+    Dialog(MenuDialog),
+    SignIn,
+    JoinRequest,
+    Disconnect,
+    RealmMembership,
+    /// The route itself, including join and local world progress.
+    Screen,
+}
+
+impl MenuInputOwner {
+    /// Whether this layer covers the route's own controls while the route stays open beneath it.
+    pub fn is_popup(self) -> bool {
+        match self {
+            Self::ServerTrust | Self::Dialog(_) | Self::SignIn | Self::JoinRequest => true,
+            Self::Disconnect | Self::RealmMembership | Self::Screen => false,
+        }
+    }
+}
+
+/// Every menu layer that is currently pending, whether or not another one hides it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PendingLayers {
+    /// A join is queued or in progress.
+    pub connecting: bool,
+    /// A local world is being prepared.
+    pub local_progress: bool,
+    pub server_trust: bool,
+    pub dialog: Option<MenuDialog>,
+    pub sign_in: bool,
+    pub join_request: bool,
+    pub disconnect: bool,
+    pub realm_membership: bool,
+}
+
+impl PendingLayers {
+    /// The top layer. Focus, Back and paint all resolve through this one order.
+    pub fn owner(self) -> MenuInputOwner {
+        let progress = self.connecting || self.local_progress;
+        if self.connecting && self.server_trust {
+            MenuInputOwner::ServerTrust
+        } else if let Some(dialog) = self.dialog {
+            MenuInputOwner::Dialog(dialog)
+        } else if self.sign_in && !progress && !self.disconnect {
+            MenuInputOwner::SignIn
+        } else if self.join_request {
+            MenuInputOwner::JoinRequest
+        } else if progress {
+            MenuInputOwner::Screen
+        } else if self.disconnect {
+            MenuInputOwner::Disconnect
+        } else if self.realm_membership {
+            MenuInputOwner::RealmMembership
+        } else {
+            MenuInputOwner::Screen
+        }
+    }
+}
+
 impl MenuView {
+    /// The layer this view paints on top and takes input for.
+    pub fn input_owner(&self) -> MenuInputOwner {
+        PendingLayers {
+            connecting: self.connecting,
+            local_progress: self.local.progress.is_some(),
+            server_trust: self.feeds.server_trust.is_some(),
+            dialog: self.dialog,
+            sign_in: self.auth_state.prompts_sign_in(self.sign_in_requested),
+            join_request: self.join_request.is_some(),
+            disconnect: self.disconnect_message.is_some(),
+            realm_membership: self.realm_membership.is_some(),
+        }
+        .owner()
+    }
+
     /// Resolves the screen-replacing flows in their presentation priority.
     pub fn flow(&self) -> MenuFlow {
         if self.local.progress.is_some() {
@@ -46,4 +125,24 @@ impl MenuView {
             menu_reference(self.screen)
         }
     }
+}
+
+/// The vanilla screen family used by both menu history and scene composition.
+pub fn menu_reference(screen: MenuScreen) -> Option<&'static str> {
+    Some(match screen {
+        MenuScreen::Death => Reference::DeathDeathScreen.as_str(),
+        MenuScreen::Pause => Reference::PausePauseScreen.as_str(),
+        MenuScreen::Home => Reference::StartStartScreen.as_str(),
+        MenuScreen::Play | MenuScreen::Social | MenuScreen::Servers => {
+            Reference::PlayPlayScreen.as_str()
+        }
+        MenuScreen::AddServer => Reference::AddExternalServerAddExternalServerScreenNew.as_str(),
+        MenuScreen::Settings => Reference::SettingsScreenControlsAndSettings.as_str(),
+        MenuScreen::Invite => Reference::InviteInviteScreen.as_str(),
+        MenuScreen::Profile
+        | MenuScreen::DressingRoom
+        | MenuScreen::Inbox
+        | MenuScreen::Friends
+        | MenuScreen::Replays => return None,
+    })
 }

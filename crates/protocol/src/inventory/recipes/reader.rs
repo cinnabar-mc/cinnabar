@@ -14,6 +14,8 @@ pub(super) struct Reader<'a> {
     nodes: usize,
     strings: usize,
     opaque: usize,
+    /// Bytes the item data copied from every admitted result read so far allocates.
+    pub(super) copied_item_data: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -27,6 +29,7 @@ impl<'a> Reader<'a> {
             nodes: 0,
             strings: 0,
             opaque: 0,
+            copied_item_data: 0,
         })
     }
     pub(super) fn take(&mut self, count: usize) -> ReadResult<&'a [u8]> {
@@ -34,6 +37,14 @@ impl<'a> Reader<'a> {
         let value = self.bytes.get(self.offset..end).ok_or(Refusal::Wire)?;
         self.offset = end;
         Ok(value)
+    }
+    /// The read offset, for [`Self::since`].
+    pub(super) const fn position(&self) -> usize {
+        self.offset
+    }
+    /// The bytes read since `start`, a prior [`Self::position`].
+    pub(super) fn since(&self, start: usize) -> &'a [u8] {
+        &self.bytes[start..self.offset]
     }
     pub(super) fn byte(&mut self) -> ReadResult<u8> {
         Ok(self.take(1)?[0])

@@ -7,16 +7,22 @@ import (
 	sharedblock "github.com/cinnabar-mc/protocolgen/generated/data/block"
 )
 
+const (
+	collisionFixedScale   = 100_000_000.0
+	collisionLocalHaloMin = -100_000_000
+	collisionLocalHaloMax = 200_000_000
+)
+
 // sharedCollisionSeed projects the catalog's collision boxes into the carrier's fixed point format.
 func sharedCollisionSeed(record Record, properties sharedblock.Properties) (CollisionSeed, error) {
-	boxes, ok := sharedblock.Shape(properties.CollisionShape)
+	shape, boxes, ok := sharedCollision(record, properties)
 	if !ok {
 		return CollisionSeed{}, fmt.Errorf("shared collision shape is unavailable for %s at %#x", record.Name, record.NetworkHash)
 	}
 	if len(boxes) > maxCollisionBoxesPerRecord {
 		return CollisionSeed{}, fmt.Errorf("shared collision shape for %s exceeds carrier box limit", record.Name)
 	}
-	seed := CollisionSeed{ShapeID: properties.CollisionShape, Confidence: CollisionConfidenceCollisionOnly, Boxes: make([]CollisionBox, len(boxes))}
+	seed := CollisionSeed{ShapeID: shape, Confidence: CollisionConfidenceCollisionOnly, Boxes: make([]CollisionBox, len(boxes))}
 	for i, raw := range boxes {
 		var fixed [6]int32
 		for j, v := range raw {
@@ -62,7 +68,7 @@ func applySharedBlockFacts(records []Record) ([]byte, error) {
 	}
 	// These corrections describe the client's selected BaseGameVersion and
 	// dynamic light states. They do not fill gaps in the shared catalog.
-	if _, err := applyRetailLightCorrections(records, lights, nil); err != nil {
+	if _, err := applyRetailLightCorrections(records, lights); err != nil {
 		return nil, err
 	}
 	return lights, nil

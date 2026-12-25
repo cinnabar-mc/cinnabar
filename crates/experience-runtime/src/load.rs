@@ -1,11 +1,16 @@
 //! Loading a server artifact: verify it, compile it against the `server` world, run `register`
 //! and validate the blocks it declares.
 
+use experience_sdk::artifact::{ASSETS_DIR, SERVER_WASM};
 mod block_type;
+mod content_rules;
+pub(crate) mod entities;
 mod geometry;
 mod items;
+mod overlays;
+pub(crate) mod worlds;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
@@ -16,18 +21,18 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use sha2::{Digest, Sha256};
-use wasmtime::component::Component;
+use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine};
 use wit_component::ComponentEncoder;
 
 use crate::hex;
 use crate::host::cinnabar::experience_server::types as wit;
-use crate::host::{Api, HostState, Pre};
+use crate::host::{self, HostState, Server, ServerPre};
 use crate::limits::{
     EPOCH_PERIOD, MAX_BLOCK_NAME_BYTES, MAX_BLOCKS, MAX_COMPONENT_BYTES, MAX_DISPLAY_NAME_BYTES,
     MAX_NAME_BYTES, MAX_WASM_STACK_BYTES, REGISTER_DEADLINE, REGISTER_FUEL,
 };
-use crate::manifest::{ASSETS_DIR, Manifest, SERVER_WASM, read_manifest, resolve};
+use crate::manifest::{Manifest, read_manifest, resolve};
 use crate::protocol::{self, PlacementState, StateDef, StateValues};
 
 pub(crate) use block_type::holds;
@@ -39,20 +44,31 @@ const ALL_FACES: &str = "*";
 const FACES: [&str; 6] = ["up", "down", "north", "south", "east", "west"];
 
 /// What an Experience's callbacks may name: its blocks with their state axes ([`axes`] of their
-/// states), its items with the most one stack of each holds, and the server's items, which the
-/// adapter lists when it loads the Experience.
+/// states), its items with the most one stack of each holds, the server's items, which the
+/// adapter lists when it loads the Experience, and its overlay hosts and types.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Catalog {
+    pub entities: Vec<protocol::EntityDefinition>,
     pub blocks: HashMap<String, Vec<StateDef>>,
+    /// The blocks without an item, of which no stack may be made.
+    pub itemless_blocks: HashSet<String>,
+    /// The blocks that take part in redstone.
+    pub redstone_blocks: HashSet<String>,
     pub items: HashMap<String, u8>,
     pub server: HashMap<String, HashMap<u16, protocol::ServerItem>>,
     /// The server's crafting-table recipes, in the order it tries them.
     pub recipes: Vec<protocol::Recipe>,
+    pub worlds: protocol::WorldRegistration,
+    /// The blocks that may carry overlays.
+    pub overlay_hosts: HashSet<String>,
+    /// The overlay types by id.
+    pub overlays: HashMap<String, protocol::OverlayDef>,
 }
 
 /// A verified artifact: its manifest, its validated blocks, and the component pre-linked against
-/// the `server` world of its `api`, ready for a fresh instance per callback.
+/// the `server` world, ready for a fresh instance per callback.
 pub struct Loaded {
+    pub entities: Vec<protocol::EntityDefinition>,
     pub manifest: Manifest,
     /// Asset paths are absolute.
     pub blocks: Vec<protocol::BlockDef>,
@@ -60,9 +76,10 @@ pub struct Loaded {
     pub items: Vec<protocol::ItemDef>,
     /// What callbacks may name, shared by every callback.
     pub(crate) catalog: Arc<Catalog>,
-    /// Whether the world of its `api` takes its player's focus in client messages and epochs.
-    pub focus: bool,
-    pub(crate) pre: Pre,
+    pub worlds: protocol::WorldRegistration,
+    /// Asset paths are absolute.
+    pub overlays: protocol::OverlayRegistration,
+    pub(crate) pre: ServerPre<HostState>,
 }
 
 /// Advances the engine's epoch once per elapsed [`EPOCH_PERIOD`]; dropping it stops and joins
@@ -132,16 +149,64 @@ pub fn load(engine: &Engine, dir: &Path) -> Result<Loaded> {
 
 fn load_dir(engine: &Engine, dir: &Path) -> Result<Loaded> {
     let manifest = read_manifest(dir)?;
-    let api = Api::of(&manifest.api).expect("read_manifest admits only implemented apis");
     let module = read_module(dir, &manifest)?;
-    let pre = link(engine, &module, api)
-        .with_context(|| format!("{SERVER_WASM} is not a {} server component", api.package()))?;
+    let package = host::package();
+    let pre = link(engine, &module)
+        .with_context(|| format!("{SERVER_WASM} is not a {package} server component"))?;
     let registration = register(engine, &pre, &manifest.id)?;
-    let (blocks, items) = validate_registration(dir, &manifest, registration)?;
+    let root = std::path::absolute(dir).context("resolving the artifact directory")?;
+    let mut assets = block_type::Assets {
+        root: &root,
+        files: &manifest.files,
+        id: &manifest.id,
+        geometries: HashMap::new(),
+    };
+    let (blocks, items) = validate_registration(&mut assets, registration)?;
+    // Each startup export runs on its own fresh instance, dropped before the next one starts.
+    let store = || HostState::store(engine, &manifest.id, REGISTER_FUEL, REGISTER_DEADLINE);
+    let declared = {
+        let mut guest = store()?;
+        pre.instantiate(&mut guest)?
+            .call_world_definitions(&mut guest)?
+            .map_err(|error| anyhow!("world definitions failed: {error:?}"))?
+    };
+    let worlds = worlds::validate(&manifest.id, declared)?;
+    let declared = {
+        let mut guest = store()?;
+        pre.instantiate(&mut guest)?
+            .call_entity_definitions(&mut guest)?
+            .map_err(|error| anyhow!("entity definitions failed: {error:?}"))?
+    };
+    let entities = entities::validate(dir, &manifest, declared)?;
+    let declared = {
+        let mut guest = store()?;
+        pre.instantiate(&mut guest)?
+            .call_overlays(&mut guest)?
+            .map_err(|error| anyhow!("overlays failed: {error:?}"))?
+    };
+    let overlays = overlays::validate(&mut assets, &blocks, declared)?;
+    let rules = {
+        let mut guest = store()?;
+        pre.instantiate(&mut guest)?
+            .call_content_rules(&mut guest)?
+            .map_err(|error| anyhow!("content rules failed: {error:?}"))?
+    };
+    let (blocks, items) = content_rules::apply(blocks, items, rules)?;
     let catalog = Catalog {
+        entities: entities.clone(),
         blocks: blocks
             .iter()
             .map(|block| (block.id.clone(), axes(&block.states, &block.placement)))
+            .collect(),
+        itemless_blocks: blocks
+            .iter()
+            .filter(|block| block.item == protocol::BlockItem::None)
+            .map(|block| block.id.clone())
+            .collect(),
+        redstone_blocks: blocks
+            .iter()
+            .filter(|block| block.redstone)
+            .map(|block| block.id.clone())
             .collect(),
         items: items
             .iter()
@@ -149,13 +214,22 @@ fn load_dir(engine: &Engine, dir: &Path) -> Result<Loaded> {
             .collect(),
         server: HashMap::new(),
         recipes: Vec::new(),
+        worlds: worlds.clone(),
+        overlay_hosts: overlays.hosts.iter().cloned().collect(),
+        overlays: overlays
+            .types
+            .iter()
+            .map(|overlay| (overlay.id.clone(), overlay.clone()))
+            .collect(),
     };
     Ok(Loaded {
+        entities,
         manifest,
         blocks,
         items,
         catalog: Arc::new(catalog),
-        focus: api.focus(),
+        worlds,
+        overlays,
         pre,
     })
 }
@@ -185,21 +259,29 @@ fn read_module(dir: &Path, manifest: &Manifest) -> Result<Vec<u8>> {
     Ok(module)
 }
 
-/// Turns the core module into a component and links it against exactly the imports of `api`'s
+/// Turns the core module into a component and links it against exactly the imports of the hosted
 /// `server` world; a client world, a WASI import, another version's world or a missing export
 /// fails here.
-fn link(engine: &Engine, module: &[u8], api: Api) -> Result<Pre> {
+fn link(engine: &Engine, module: &[u8]) -> Result<ServerPre<HostState>> {
     let component = ComponentEncoder::default()
         .module(module)?
         .validate(true)
         .encode()?;
-    Pre::link(engine, &Component::new(engine, &component)?, api)
+    let component = Component::new(engine, &component)?;
+    let mut linker = Linker::<HostState>::new(engine);
+    Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
+    ServerPre::new(linker.instantiate_pre(&component)?)
 }
 
 /// Runs `register` once on a fresh instance under the register fuel and deadline.
-fn register(engine: &Engine, pre: &Pre, id: &str) -> Result<wit::Registration> {
+fn register(engine: &Engine, pre: &ServerPre<HostState>, id: &str) -> Result<wit::Registration> {
     let mut store = HostState::store(engine, id, REGISTER_FUEL, REGISTER_DEADLINE)?;
-    match pre.register(&mut store)? {
+    let result = pre
+        .instantiate(&mut store)
+        .with_context(|| format!("instantiating {SERVER_WASM}"))?
+        .call_register(&mut store)
+        .context("register trapped")?;
+    match result {
         Ok(registration) => Ok(registration),
         Err(wit::GuestError::Rejected(reason) | wit::GuestError::Failed(reason)) => {
             bail!("register failed: {reason}")
@@ -249,16 +331,14 @@ impl Loaded {
 /// Checks what `register` declared, its blocks and then its items; asset paths become absolute
 /// under the artifact directory.
 fn validate_registration(
-    dir: &Path,
-    manifest: &Manifest,
+    assets: &mut block_type::Assets<'_>,
     registration: wit::Registration,
 ) -> Result<(Vec<protocol::BlockDef>, Vec<protocol::ItemDef>)> {
-    let blocks = validate_blocks(dir, manifest, registration.blocks)?;
-    let root = std::path::absolute(dir).context("resolving the artifact directory")?;
+    let blocks = validate_blocks(assets, registration.blocks)?;
     let items = items::validate_items(
-        &root,
-        &manifest.files,
-        &manifest.id,
+        assets.root,
+        assets.files,
+        assets.id,
         &blocks,
         registration.items,
     )?;
@@ -267,8 +347,7 @@ fn validate_registration(
 
 /// Checks every declared block; asset paths become absolute under the artifact directory.
 fn validate_blocks(
-    dir: &Path,
-    manifest: &Manifest,
+    assets: &mut block_type::Assets<'_>,
     types: Vec<wit::BlockType>,
 ) -> Result<Vec<protocol::BlockDef>> {
     ensure!(
@@ -276,14 +355,7 @@ fn validate_blocks(
         "register declared {} blocks; the limit is {MAX_BLOCKS}",
         types.len()
     );
-    let root = std::path::absolute(dir).context("resolving the artifact directory")?;
-    let namespace = format!("{}:", manifest.id);
-    let mut assets = block_type::Assets {
-        root: &root,
-        files: &manifest.files,
-        id: &manifest.id,
-        geometries: HashMap::new(),
-    };
+    let namespace = format!("{}:", assets.id);
     let mut blocks: Vec<protocol::BlockDef> = Vec::with_capacity(types.len());
     for block in types {
         let id = &block.def.id;
@@ -300,7 +372,7 @@ fn validate_blocks(
             "block \"{id}\" is declared twice"
         );
         let context = format!("block \"{id}\"");
-        blocks.push(validate_block(&mut assets, block).context(context)?);
+        blocks.push(validate_block(assets, block).context(context)?);
     }
     Ok(blocks)
 }
@@ -383,6 +455,9 @@ fn validate_block(
         visual,
         permutations,
         network,
+        drops: protocol::BlockDrops::Itself,
+        item: protocol::BlockItem::Listed,
+        redstone: false,
     })
 }
 

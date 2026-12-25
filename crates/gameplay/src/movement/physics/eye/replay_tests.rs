@@ -143,6 +143,7 @@ fn release(
             inventory_revision: Some(1),
             charge_projectile: None,
             press_consumed: false,
+            target_takes_use: false,
         };
         runtime.observe_press(index == 0);
         admit_on_tick(&mut runtime, &mut swings, ticker, &frame, 42, 6, |_| Ok(()));
@@ -184,7 +185,7 @@ fn release(
         for receipt in receipts {
             assert!(ticker.acknowledge_physics_send(receipt));
         }
-        ticker.send_held_release(|_| Err(crate::BatchSendError::Full));
+        ticker.send_held_release(|_| Err(protocol::BatchSendError::Full));
     }
     assert!(ticker.has_held_release());
 }
@@ -214,7 +215,7 @@ fn corrected_pair(
     if !written {
         equivalent.riptide_pending = None;
         // The equivalent trajectory never released, so it carries no release fence.
-        equivalent_ticker.held_release = None;
+        equivalent_ticker.release.held_release = None;
     }
     for index in 0..predicted {
         advance(&mut physics, &mut ticker, controls(pose, index), &world);
@@ -228,6 +229,7 @@ fn corrected_pair(
     assert!(physics.state().unwrap().spin_attack_ticks.is_some());
     let tick = (facing as i64 + anchor_offset) as u64;
     let position = equivalent.sample_at(tick).unwrap().position;
+    let before = physics.clone();
     let retained = written.then(|| physics.clone());
     for (ticker, physics) in [
         (&mut ticker, &mut physics),
@@ -253,8 +255,9 @@ fn corrected_pair(
         physics.state().unwrap().spin_attack_ticks.is_some(),
         written
     );
+    // Vanilla's replay never ticks or copies back the live camera eye offset.
+    assert_camera(&physics, &before);
     if let Some(retained) = retained {
-        assert_camera(&physics, &retained);
         // The accepted network anchor rounds body coordinates through f32; pose offsets stay exact.
         assert_eye_history(&physics, &retained, facing, &world);
     }
@@ -265,14 +268,14 @@ fn corrected_pair(
 fn assert_camera(physics: &LocalPhysicsController, equivalent: &LocalPhysicsController) {
     for alpha in [0.0, 0.25, 0.5, 1.0] {
         assert_eq!(
-            physics.eye_offset.height(alpha),
-            equivalent.eye_offset.height(alpha),
+            physics.view.eye_offset.height(alpha),
+            equivalent.view.eye_offset.height(alpha),
             "camera eye differs at alpha {alpha}"
         );
         let mut actual = physics.clone();
         let mut expected = equivalent.clone();
-        actual.accumulated_seconds = f64::from(alpha) * LOCAL_PHYSICS_TICK_SECONDS;
-        expected.accumulated_seconds = actual.accumulated_seconds;
+        actual.clock.accumulated_seconds = f64::from(alpha) * LOCAL_PHYSICS_TICK_SECONDS;
+        expected.clock.accumulated_seconds = actual.clock.accumulated_seconds;
         let height = |controller: &LocalPhysicsController| {
             controller.render_eye_position().unwrap()[1]
                 - controller.render_feet_position().unwrap()[1]
@@ -311,11 +314,13 @@ fn assert_eye_history(
 ) {
     let end = physics.state().unwrap().tick;
     let expected_poses: Vec<_> = physics
+        .retained
         .sample_history
         .iter()
         .filter(|sample| sample.tick > facing - 2 && sample.tick <= end)
         .map(|sample| {
             let expected = equivalent
+                .retained
                 .controller_history
                 .iter()
                 .find(|frame| frame.tick == sample.tick)
@@ -335,8 +340,9 @@ fn assert_eye_history(
             .collect::<Vec<_>>(),
         expected_poses
     );
-    for frame in &physics.controller_history {
+    for frame in &physics.retained.controller_history {
         let expected = equivalent
+            .retained
             .controller_history
             .iter()
             .find(|other| other.tick == frame.tick)
@@ -354,15 +360,19 @@ fn assert_eye_history(
             "controller liquid attachment at {}",
             frame.tick
         );
-        let actual_input = physics.history.input_at(frame.tick).unwrap();
-        let expected_input = equivalent.history.input_at(frame.tick).unwrap();
+        let actual_input = physics.retained.history.input_at(frame.tick).unwrap();
+        let expected_input = equivalent.retained.history.input_at(frame.tick).unwrap();
         assert_eq!(
             actual_input.liquid_attach_height, expected_input.liquid_attach_height,
             "retained liquid attachment at {}",
             frame.tick
         );
-        if let Some(previous) = physics.history.state_at(frame.tick - 1) {
-            let expected_previous = equivalent.history.state_at(frame.tick - 1).unwrap();
+        if let Some(previous) = physics.retained.history.state_at(frame.tick - 1) {
+            let expected_previous = equivalent
+                .retained
+                .history
+                .state_at(frame.tick - 1)
+                .unwrap();
             assert_eq!(
                 sim::sample_water_head(
                     world,
@@ -383,13 +393,16 @@ fn assert_eye_history(
     }
 }
 
+/// Replay leaves the live camera eye blend, as vanilla ticks the eye offset
+/// only on its temporary replay entity and copy-back leaves the live one;
+/// live ticks then ease it toward the replayed pose.
 #[test]
-fn riptide_cancelled_release_rebuilds_camera_eye_interpolation() {
+fn riptide_cancelled_release_replay_leaves_the_live_camera_eye() {
     for pose in [Pose::Standing, Pose::Sneaking, Pose::Swimming] {
         for predicted in [1, 4] {
             for offset in [-1, 0, predicted as i64] {
-                let (physics, equivalent, _, _) = corrected_pair(pose, predicted, offset, false);
-                assert_camera(&physics, &equivalent);
+                // `corrected_pair` checks the camera against the pre-correction one.
+                corrected_pair(pose, predicted, offset, false);
             }
         }
     }
@@ -420,15 +433,17 @@ fn riptide_written_release_replay_retains_eye_and_liquid_history() {
 #[test]
 fn riptide_eye_replay_preserves_nonzero_anchors_and_repeated_rewinds() {
     let (mut physics, mut equivalent, facing, world) = corrected_pair(Pose::Sneaking, 4, 0, false);
-    let oldest = physics.sample_history.front().unwrap().tick;
+    let oldest = physics.retained.sample_history.front().unwrap().tick;
     assert!(
         oldest > 101,
         "the initial neutral eye is outside the retained window"
     );
     for tick in [oldest, physics.state().unwrap().tick, facing, oldest] {
+        let (live, equivalent_live) = (physics.clone(), equivalent.clone());
         physics.replay_retained_from(tick, &world).unwrap();
         equivalent.replay_retained_from(tick, &world).unwrap();
-        assert_camera(&physics, &equivalent);
+        assert_camera(&physics, &live);
+        assert_camera(&equivalent, &equivalent_live);
         assert_history(&physics, &equivalent, facing, &world);
     }
 }
@@ -442,8 +457,10 @@ fn riptide_eye_replay_preserves_a_collision_pause() {
         &Unloaded,
     );
     assert!(frame.blocked.is_some());
-    assert!(frame.samples.is_empty());
-    let held = physics.clone();
+    assert_eq!(frame.samples.len(), 1);
+    // The waiting tick retained the live eye, which a replay rebuilds like any other tick's.
+    let mut held = physics.clone();
+    held.replay_retained_from(facing, &world).unwrap();
     for tick in [facing, physics.state().unwrap().tick, facing] {
         physics.replay_retained_from(tick, &world).unwrap();
         assert_camera(&physics, &held);
@@ -473,4 +490,92 @@ fn riptide_eye_replay_preserves_a_collision_pause() {
         &world,
     );
     assert_camera(&physics, &expected);
+}
+
+/// A timeline rewind whose preparatory riptide replay fails still schedules the vanilla sync.
+#[test]
+fn a_failed_riptide_preparation_keeps_the_prediction_sync() {
+    let world = Pool(false);
+    let origin = [0.0, PLAYER_NETWORK_OFFSET + 0.1, 0.0];
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position(origin, 100, false);
+    let mut ticker = MovementTicker::default();
+    ticker.reset(7, 100, origin);
+    ticker.set_source(MovementSource::Physics);
+    release(&mut physics, &mut ticker, Pose::Standing, false, &world);
+    let facing = ticker.completed_tick();
+    // The launch must be retained so discarding the unsent release replays history.
+    for index in 0..2 {
+        advance(
+            &mut physics,
+            &mut ticker,
+            controls(Pose::Standing, index),
+            &world,
+        );
+    }
+    assert!(physics.state().unwrap().spin_attack_ticks.is_some());
+    assert!(ticker.has_held_release());
+    let scheduled = |physics: &LocalPhysicsController| {
+        let mut countdown = physics.prediction_sync.clone();
+        (0..400).any(|_| {
+            countdown.tick();
+            countdown.due()
+        })
+    };
+    assert!(!scheduled(&physics));
+    assert!(
+        crate::movement::reconcile_timeline_rewind(&mut ticker, &mut physics, facing, &Unloaded)
+            .is_err()
+    );
+    assert!(scheduled(&physics));
+}
+
+/// A rewind starts its first frame from the eye that frame started with live,
+/// not from an earlier replay's rebuilt eye for the frame before it, so the
+/// liquid attach height the frame used survives.
+#[test]
+fn a_later_rewind_starts_from_the_frame_entry_eye() {
+    let world = Pool(false);
+    let origin = [0.0, PLAYER_NETWORK_OFFSET + 0.1, 0.0];
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position(origin, 100, false);
+    let step = |physics: &mut LocalPhysicsController| {
+        assert_eq!(
+            physics
+                .advance(
+                    simulation_clock::TICK_DURATION,
+                    MovementInput::default(),
+                    &world
+                )
+                .samples
+                .len(),
+            1
+        );
+    };
+    for _ in 0..3 {
+        step(&mut physics);
+    }
+    let spin = client_world::MovementFlagUpdate {
+        spinning: Some(true),
+        ..Default::default()
+    };
+    physics.apply_server_movement_flags(101, spin);
+    physics.replay_retained_from(101, &world).unwrap();
+    step(&mut physics);
+    let live = physics
+        .retained
+        .history
+        .input_at(104)
+        .unwrap()
+        .liquid_attach_height;
+    physics.replay_retained_from(103, &world).unwrap();
+    assert_eq!(
+        physics
+            .retained
+            .history
+            .input_at(104)
+            .unwrap()
+            .liquid_attach_height,
+        live
+    );
 }

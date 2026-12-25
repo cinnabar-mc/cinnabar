@@ -199,9 +199,8 @@ fn steady_uploads_cloud_colour_ignores_clock_only_changes() {
 }
 
 #[test]
-fn viewport_records_are_identity_cached_with_exact_diagnostic_layout() {
+fn viewport_records_are_identity_cached() {
     let mut world = world();
-    world.resource_mut::<CloudGpu>().diagnostics = true;
     let view = spawn_view(&mut world, Vec3::ZERO);
     world.run_system_once(prepare_cloud_records).unwrap();
     let gpu = world.resource::<CloudGpu>();
@@ -210,23 +209,6 @@ fn viewport_records_are_identity_cached_with_exact_diagnostic_layout() {
     let expected_count = u32::from(config.mesh_size()).pow(2) + 4 * u32::from(config.mesh_size());
     assert_eq!(prepared.record_count, expected_count);
     assert_eq!(gpu.upload_count, 1);
-    let diagnostic = prepared.geometry_diagnostic.as_ref().unwrap();
-    assert_eq!(diagnostic.quad_count(), expected_count);
-    assert_eq!(
-        diagnostic.quad_bytes(),
-        expected_count * size_of::<ViewportCloudQuad>() as u32
-    );
-    assert_eq!(diagnostic.instance_count(), 1);
-    assert_eq!(
-        diagnostic.occupied_texels(),
-        meshing::CLOUD_MASK_SIZE.pow(2)
-    );
-    assert!(
-        diagnostic
-            .marker_fields()
-            .contains("geometry=viewport record_stride_bytes=16")
-    );
-    assert!(diagnostic.marker_fields().contains("calibrated=false"));
     let first = buffer_id(&world, view);
     world.insert_resource(AtmosphereTextureAssets::new(runtime(254), [0x41; 32]));
     world.run_system_once(prepare_cloud_records).unwrap();
@@ -326,16 +308,10 @@ fn window_bounds_use_admitted_sampling_centre_and_current_subpixel_scroll() {
 }
 
 #[test]
-fn diagnostics_are_opt_in_and_hidden_views_cancel_speculation() {
+fn hidden_views_cancel_speculation() {
     let mut world = world();
-    world.resource_mut::<CloudGpu>().diagnostics = false;
     let view = spawn_view(&mut world, Vec3::ZERO);
     world.run_system_once(prepare_cloud_records).unwrap();
-    assert!(
-        world.resource::<CloudGpu>().views[&view]
-            .geometry_diagnostic
-            .is_none()
-    );
     world.insert_resource(CloudVisibility(false));
     world
         .get_mut::<ExtractedView>(view)
@@ -384,14 +360,13 @@ fn worker_records_match_direct_meshing_above_inside_and_below_the_layer() {
         );
         let mut gpu = world.resource_mut::<CloudGpu>();
         let prepared = gpu.views.get_mut(&view).unwrap();
-        let (mesh, waited) = prepared
-            .mesh_cache
-            .get(
-                &runtime,
-                prepared.viewport,
-                y >= CLOUD_UNDERSIDE_Y.ceil(),
-                false,
-            )
+        // The cold frame meshed its window inline; a prefetched worker must produce the same.
+        let mut worker = mesh_cache::CloudMeshCache::default();
+        worker.set_identity([0x41; 32]);
+        worker.prefetch(&runtime, prepared.viewport);
+        worker.finish_pending();
+        let (mesh, waited) = worker
+            .get(&runtime, prepared.viewport, y >= CLOUD_UNDERSIDE_Y.ceil())
             .unwrap();
         assert!(!waited);
         assert_ne!(mesh.worker_thread, std::thread::current().id());
@@ -403,7 +378,6 @@ fn worker_records_match_direct_meshing_above_inside_and_below_the_layer() {
             )
             .unwrap()
         );
-        assert!(mesh.diagnostic.is_none());
         assert!(prepared.mesh_cache.len() <= mesh_cache::MAX_CACHED_WINDOWS);
     }
 }
@@ -524,4 +498,88 @@ fn frame_uploads_stage_cloud_records_and_colour() {
     let stats = world.resource::<BufferUploadStaging>().stats();
     assert_eq!(stats.staged_writes, 2);
     assert_eq!(stats.fallback_writes, 0);
+}
+
+/// A cold window must not wait behind unrelated work occupying every shared worker.
+#[test]
+fn cold_cloud_window_does_not_wait_for_a_busy_worker_pool() {
+    use meshing::cloud_viewport::mesh_cloud_viewport;
+    let _world = world();
+    let pool = bevy::tasks::AsyncComputeTaskPool::get();
+    let workers = pool.thread_num();
+    let release = Arc::new(std::sync::Barrier::new(workers + 1));
+    let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let blockers = (0..workers)
+        .map(|_| {
+            let release = Arc::clone(&release);
+            let started = Arc::clone(&started);
+            pool.spawn(async move {
+                started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                release.wait();
+            })
+        })
+        .collect::<Vec<_>>();
+    test_time::eventually("every shared worker is busy", || {
+        started.load(std::sync::atomic::Ordering::SeqCst) == workers
+    });
+    let runtime = runtime(255);
+    let config = CloudRenderConfig::legacy_fancy();
+    let viewport = CloudViewport::try_new(
+        [100.0, -40.0],
+        config.mesh_size(),
+        config.grid_size(),
+        false,
+        false,
+    )
+    .unwrap();
+    let mut cache = mesh_cache::CloudMeshCache::default();
+    cache.set_identity([0x41; 32]);
+    cache.prefetch(&runtime, viewport);
+    let (mesh, missed) = cache.get(&runtime, viewport, false).unwrap();
+    release.wait();
+    for blocker in blockers {
+        bevy::tasks::block_on(blocker);
+    }
+    assert!(missed);
+    assert_eq!(
+        mesh.records.as_ref(),
+        mesh_cloud_viewport(runtime.texture(AtmosphereRole::Clouds).unwrap(), viewport).unwrap()
+    );
+}
+
+/// Distance changes replace cached spans and prefetch neighbours at the new size.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn cloud_cache_refreshes_distance_without_camera_movement() {
+    use meshing::cloud_viewport::mesh_cloud_viewport;
+    let _world = world();
+    let runtime = runtime(255);
+    let texture = runtime.texture(AtmosphereRole::Clouds).unwrap();
+    let mut cache = mesh_cache::CloudMeshCache::default();
+    cache.set_identity([0x41; 32]);
+    for span in [16, 32, 16, 64] {
+        let viewport = CloudViewport::try_new([0.0; 2], span, 1, false, false).unwrap();
+        let (mesh, _) = cache.get(&runtime, viewport, false).unwrap();
+        assert_eq!(
+            mesh.records.as_ref(),
+            mesh_cloud_viewport(texture, viewport).unwrap()
+        );
+        cache.prefetch(&runtime, viewport);
+        assert!(cache.len() <= mesh_cache::MAX_CACHED_WINDOWS);
+        cache.finish_pending();
+        let neighbour = CloudViewport::try_new(
+            [f64::from(meshing::CLOUD_CELL_BLOCKS), 0.0],
+            span,
+            1,
+            false,
+            false,
+        )
+        .unwrap();
+        let (mesh, missed) = cache.get(&runtime, neighbour, false).unwrap();
+        assert!(!missed);
+        assert_eq!(
+            mesh.records.as_ref(),
+            mesh_cloud_viewport(texture, neighbour).unwrap()
+        );
+    }
 }

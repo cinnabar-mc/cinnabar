@@ -120,7 +120,6 @@ fn snapshot() -> GameplaySnapshot {
         pitch: 0.,
         attack_held: false,
         frame_seconds: 0.016,
-        players: vec![],
     }
 }
 
@@ -213,6 +212,7 @@ fn observe(host: &mut ModHost) {
         world: "fixture".into(),
         position: (16., 64., 16.),
         alive: true,
+        runtime_id: 1,
     };
     host.observe_presentation(Some(world), None, None, Vec::new())
         .unwrap();

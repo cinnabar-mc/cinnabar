@@ -3,7 +3,7 @@
 use crate::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
 use assets::{
     HudTexture, HudTextureRole, RuntimeFontCatalog, RuntimeHudCatalog, RuntimeUiAssets,
-    UiAtlasPage, UiFile, encode_hud_catalog, encode_ui_catalog,
+    UiAtlasPage, UiFile, UiTexturePlacement, encode_hud_catalog, encode_ui_catalog,
 };
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -32,7 +32,7 @@ pub fn fixture_hud() -> Arc<RuntimeHudCatalog> {
             }
         })
         .collect::<Vec<_>>();
-    let manifest = assets::HUD_SOURCE_MANIFEST_SHA256;
+    let manifest = assets::hud_source_manifest_sha256();
     let bytes = encode_hud_catalog(manifest, &textures).unwrap();
     Arc::new(RuntimeHudCatalog::decode(&bytes).unwrap())
 }
@@ -60,31 +60,222 @@ const SERVER_FORM: &str = r##"{
 
 /// Builds a minimal in-memory server-form carrier.
 pub fn mini_carrier() -> Arc<RuntimeUiAssets> {
-    let files = [
+    mini_carrier_with_textures(&[])
+}
+
+pub(crate) fn mini_carrier_with_textures(textures: &[UiTexturePlacement]) -> Arc<RuntimeUiAssets> {
+    carrier(&[("ui/server_form.json", SERVER_FORM)], textures)
+}
+
+/// Encodes `documents`, sorted by path as the format requires, with the index that lists them.
+fn carrier(documents: &[(&str, &str)], textures: &[UiTexturePlacement]) -> Arc<RuntimeUiAssets> {
+    let paths: Vec<_> = documents.iter().map(|(path, _)| *path).collect();
+    let index = serde_json::json!({ "ui_defs": paths }).to_string();
+    let files: Vec<_> = [
         ("ui/_global_variables.json", "{}"),
-        (
-            "ui/_ui_defs.json",
-            r#"{ "ui_defs": ["ui/server_form.json"] }"#,
-        ),
-        ("ui/server_form.json", SERVER_FORM),
+        ("ui/_ui_defs.json", index.as_str()),
     ]
+    .iter()
+    .chain(documents)
     .map(|(path, text)| UiFile {
-        path: path.into(),
+        path: (*path).into(),
         bytes: text.as_bytes().into(),
-    });
+    })
+    .collect();
     let page = UiAtlasPage {
         width: 4,
         height: 4,
         rgba8: vec![255; 64].into(),
     };
-    let bytes = encode_ui_catalog([1; 32], &[page], &[], &[], &files).unwrap();
+    let bytes = encode_ui_catalog([1; 32], &[page], textures, &[], &files).unwrap();
     Arc::new(RuntimeUiAssets::decode(&bytes).unwrap())
+}
+
+/// A fixture grid of item cells: its collection, `[columns, rows]` and top-left corner in GUI px.
+type CellGrid = (&'static str, [u32; 2], [u32; 2]);
+
+/// The width and height of a fixture item cell in GUI px.
+const CELL: u32 = 18;
+
+/// A screen document in vanilla's collections. Each item cell is a button that draws its icon and
+/// stack count, and presses between the grids reach nothing.
+fn container_document(namespace: &str, screens: &[(&str, &[CellGrid])]) -> String {
+    let mut document = serde_json::Map::new();
+    document.insert("namespace".into(), namespace.into());
+    for (screen, grids) in screens {
+        let mut controls = Vec::new();
+        for (collection, [columns, rows], offset) in *grids {
+            let binding = |name: &str| {
+                serde_json::json!([{"binding_type": "collection",
+                    "binding_collection_name": collection, "binding_name": name}])
+            };
+            document.insert(
+                format!("{collection}_cell"),
+                serde_json::json!({"type": "button", "size": [CELL, CELL], "controls": [
+                    {"icon": {"type": "custom", "renderer": "inventory_item_renderer",
+                        "size": [16, 16], "bindings": binding("#item_renderer_data")}},
+                    {"count": {"type": "label", "text": "#inventory_stack_count",
+                        "localize": false, "bindings": binding("#inventory_stack_count")}}
+                ]}),
+            );
+            controls.push(serde_json::json!({(*collection): {
+                "type": "grid", "size": [columns * CELL, rows * CELL], "offset": offset,
+                "anchor_from": "top_left", "anchor_to": "top_left",
+                "grid_dimensions": [columns, rows], "collection_name": collection,
+                "grid_item_template": format!("{namespace}.{collection}_cell")
+            }}));
+        }
+        document.insert(
+            (*screen).into(),
+            serde_json::json!({"type": "screen", "controls": controls}),
+        );
+    }
+    serde_json::Value::Object(document).to_string()
+}
+
+/// A carrier holding the personal inventory, crafting table and chest screens, so container tests
+/// draw and press real engine cells without the installed carriers.
+pub fn container_carrier() -> Arc<RuntimeUiAssets> {
+    const INVENTORY: CellGrid = ("inventory_items", [9, 3], [20, 140]);
+    const HOTBAR: CellGrid = ("hotbar_items", [9, 1], [20, 200]);
+    const RESULT: CellGrid = ("crafting_output_items", [1, 1], [180, 30]);
+    let chest = container_document(
+        "chest",
+        &[
+            (
+                "small_chest_screen",
+                &[("container_items", [9, 3], [20, 20]), INVENTORY, HOTBAR],
+            ),
+            (
+                "large_chest_screen",
+                &[("container_items", [9, 6], [20, 20]), INVENTORY, HOTBAR],
+            ),
+        ],
+    );
+    let crafting = container_document(
+        "crafting",
+        &[
+            (
+                "inventory_screen",
+                &[
+                    ("armor_items", [1, 4], [20, 20]),
+                    ("offhand_items", [1, 1], [60, 20]),
+                    ("crafting_input_items", [2, 2], [100, 20]),
+                    RESULT,
+                    INVENTORY,
+                    HOTBAR,
+                ],
+            ),
+            (
+                "crafting_screen",
+                &[
+                    ("crafting_input_items", [3, 3], [100, 20]),
+                    RESULT,
+                    INVENTORY,
+                    HOTBAR,
+                ],
+            ),
+        ],
+    );
+    carrier(
+        &[
+            ("ui/chest.json", chest.as_str()),
+            ("ui/crafting.json", crafting.as_str()),
+        ],
+        &[],
+    )
+}
+
+/// A presentation over [`container_carrier`] that has drawn nothing, as in gameplay.
+pub fn undrawn_container() -> UiPresentationRuntime {
+    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+    presentation
+        .enable_json_ui_inline(container_carrier())
+        .unwrap();
+    presentation
+}
+
+/// A presentation that last drew a throwaway session's container at `size`: a chest with
+/// `storage` slots, else the personal inventory. Input tests press its cells.
+pub fn drawn_container(storage: Option<usize>, size: [u32; 2]) -> UiPresentationRuntime {
+    use protocol::{
+        ContainerIdentity, ContainerOpenEvent, InventoryContentEvent, InventoryEvent,
+        NetworkItemStack,
+    };
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = inventory_session(&mut player);
+    if let Some(slots) = storage {
+        let window = ContainerIdentity::window(7);
+        let open = InventoryEvent::Open(ContainerOpenEvent {
+            container: window,
+            window_type: protocol::WINDOW_TYPE_CONTAINER,
+            position: [0, 64, 0],
+            runtime_entity_id: -1,
+        });
+        let content = InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity {
+                slot_type: Some(protocol::CONTAINER_NAME_LEVEL_ENTITY),
+                ..window
+            },
+            slots: vec![NetworkItemStack::empty(); slots].into(),
+            storage_item: NetworkItemStack::empty(),
+        });
+        for (sequence, event) in [(1, open), (2, content)] {
+            runtime
+                .enqueue_inventory_event(&mut player, 1, sequence, event)
+                .unwrap();
+        }
+        runtime.drain_pending_inventory(&mut player);
+    } else {
+        runtime.toggle_inventory(&mut player, None);
+    }
+    let mut presentation = undrawn_container();
+    presentation
+        .build(&player, &runtime, 0, size, ui::DpiScale::new(1.0).unwrap())
+        .unwrap();
+    assert!(
+        presentation.engine_container_frame().is_some(),
+        "the fixture draws its container"
+    );
+    presentation
+}
+
+/// The window-logical point that presses `cell` in the container `presentation` last drew.
+pub fn container_cell_point(
+    presentation: &UiPresentationRuntime,
+    cell: ui_screens::container_actions::InventoryCellHit,
+) -> [f32; 2] {
+    let (_, gui) = presentation
+        .inventory_screen_cells()
+        .into_iter()
+        .find(|(hit, _)| *hit == cell)
+        .unwrap_or_else(|| panic!("{cell:?} is not drawn"));
+    presentation.engine_container_logical_point(gui).unwrap()
 }
 
 /// Enables the minimal carrier on a deterministic font fixture.
 pub fn mini_engine_presentation() -> UiPresentationRuntime {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    presentation.enable_json_ui(mini_carrier()).unwrap();
+    presentation.enable_json_ui_inline(mini_carrier()).unwrap();
+    presentation
+}
+
+/// Supplies a HUD scene while retaining the deterministic in-memory carrier.
+pub fn mini_hud_presentation() -> UiPresentationRuntime {
+    let mut presentation = mini_engine_presentation();
+    presentation.set_server_ui_pack(&crate::ui_runtime::presentation::ServerUiPack {
+        ui_layers: vec![vec![
+            (
+                "ui/_ui_defs.json".into(),
+                br#"{"ui_defs":["ui/hud_screen.json"]}"#.to_vec(),
+            ),
+            (
+                "ui/hud_screen.json".into(),
+                br#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[]}}"#.to_vec(),
+            ),
+        ]],
+        ..Default::default()
+    });
     presentation
 }
 
@@ -99,7 +290,7 @@ pub fn engine_presentation_with(font: Arc<RuntimeFontCatalog>) -> Option<UiPrese
     let mut presentation =
         UiPresentationRuntime::with_hud(font, fixture_hud()).expect("build fixture HUD");
     presentation
-        .enable_json_ui(carrier)
+        .enable_json_ui_inline(carrier)
         .expect("enable installed UI fixture");
     Some(presentation)
 }
@@ -142,31 +333,34 @@ pub fn creative_with(player_runtime: &mut player_state::PlayerState, count: u32)
         CreativeCategory::Equipment,
         CreativeCategory::Items,
     ];
-    let group = |category: CreativeCategory, name: &str| CreativeGroup {
+    let stack = |network_id| protocol::NetworkItemStack {
+        network_id,
+        count: 1,
+        ..protocol::NetworkItemStack::empty()
+    };
+    let group = |category: CreativeCategory, name: &str, icon: Option<i32>| CreativeGroup {
         category,
         name: name.into(),
-        icon: None,
+        icon: icon.map(stack),
     };
     let mut groups: Vec<CreativeGroup> = categories
         .iter()
-        .map(|category| group(*category, ""))
+        .map(|category| group(*category, "", None))
         .collect();
     groups.push(group(
         CreativeCategory::Construction,
         "itemGroup.name.planks",
+        Some(1),
     ));
     groups.push(group(
         CreativeCategory::Construction,
         "itemGroup.name.stone",
+        Some(21),
     ));
     let items = (0..count)
         .map(|index| CreativeItem {
             creative_network_id: index + 1,
-            stack: protocol::NetworkItemStack {
-                network_id: 1 + index as i32,
-                count: 1,
-                ..protocol::NetworkItemStack::empty()
-            },
+            stack: stack(1 + index as i32),
             group: match index {
                 0..20 if index % 4 == 0 => 4,
                 20..40 if index % 4 == 0 => 5,
@@ -187,8 +381,7 @@ pub fn creative_with(player_runtime: &mut player_state::PlayerState, count: u32)
 }
 
 pub use crate::ui_runtime::presentation::forms::test_support::{
-    draw_menu_actions, settings_section_index, settings_view, snapshot_menu, snapshot_menu_after,
-    snapshot_menu_at, snapshot_menu_vanilla,
+    draw_menu_actions, settings_section_index, settings_view, snapshot_menu,
 };
 
 pub use crate::ui_runtime::presentation::{
@@ -201,3 +394,23 @@ pub use play_flow::fixture_view;
 pub use crate::ui_runtime::presentation::forms::test_support::{menu_hit_targets, screen_settings};
 
 pub use crate::ui_runtime::presentation::forms::test_support::{text_metrics, text_scale};
+
+/// Constructs a named UI fixture item with unrelated registry traits explicitly unresolved.
+pub fn fixture_item(identifier: &str) -> client_world::CanonicalItemStack {
+    client_world::CanonicalItemStack {
+        trim: None,
+        identifier: Some(identifier.into()),
+        use_animation: assets::item_use::ItemUseAnimation::None,
+        grip: assets::item::grip::ItemGrip::Unresolved,
+        glint: assets::item::glint::ItemGlint::Unresolved,
+        identity: assets::ItemStackIdentity::empty(),
+        visual: assets::ItemVisualRoute::Missing,
+        charged_projectile: None,
+        charged_projectile_role: assets::item_use::ItemProjectileRole::None,
+        damage: None,
+        durability: assets::item::durability::ItemDurability::NotDamageable,
+        enchanted: false,
+        map_id: None,
+        shield_pattern: None,
+    }
+}

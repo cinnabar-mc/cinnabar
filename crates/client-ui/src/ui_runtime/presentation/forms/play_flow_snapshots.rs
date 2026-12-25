@@ -1,89 +1,12 @@
-//! Local-only renders of the launcher's play flow against fixture service data
-//! (Realms, friends, featured servers, pings, saved servers).
-//! Skips without the gitignored carrier; PNGs go to `CINNABAR_FORM_SNAPSHOT_DIR`.
+//! The launcher's play flow against fixture service data (Realms, friends, featured servers,
+//! pings, saved servers). Skips without the gitignored carrier.
 
 use ui::{DpiScale, UiVisual};
 
 use super::pack_harness::engine_presentation;
 use crate::ui_runtime::UiRuntime;
 use launcher::menu::MenuAction;
-use launcher::menu::{MenuScreen, auth::AuthState};
-
-/// Captures the shipped menu routes without account or server fixtures.
-#[test]
-fn snapshot_shipped_font_routes() {
-    let player = player_state::PlayerState::new(1);
-    for (screen, name) in [
-        (MenuScreen::Home, "fonts-home"),
-        (MenuScreen::Play, "fonts-play"),
-        (MenuScreen::Settings, "fonts-settings"),
-        (MenuScreen::Profile, "fonts-profile"),
-        (MenuScreen::Pause, "fonts-pause"),
-    ] {
-        let mut view = launcher::menu::MenuView::new(true, "Player".into());
-        view.screen = screen;
-        view.over_world = screen == MenuScreen::Pause;
-        snapshot(&player, &view, name);
-    }
-}
-
-// Writes PNGs of each play-flow state (local only).
-#[test]
-fn snapshot_play_flow() {
-    let player_runtime = player_state::PlayerState::new(1);
-
-    let dir = std::env::temp_dir().join("cinnabar-play-flow-art");
-    std::fs::create_dir_all(&dir).unwrap();
-    let base = fixture_view(&dir);
-    let at = |screen: MenuScreen| {
-        let mut view = base.clone();
-        view.screen = screen;
-        view
-    };
-    snapshot(&player_runtime, &at(MenuScreen::Home), "flow-home");
-    snapshot(&player_runtime, &at(MenuScreen::Play), "flow-play-worlds");
-    snapshot(&player_runtime, &at(MenuScreen::Social), "flow-play-realms");
-    let mut closed = at(MenuScreen::Social);
-    closed.feeds.selected_realm = Some(1);
-    snapshot(&player_runtime, &closed, "flow-play-realms-closed");
-    let mut servers = at(MenuScreen::Servers);
-    snapshot(&player_runtime, &servers, "flow-play-servers");
-    servers.feeds.selected_featured = Some(0);
-    snapshot(&player_runtime, &servers, "flow-play-servers-featured");
-    servers.feeds.select_saved(0);
-    snapshot(&player_runtime, &servers, "flow-play-servers-saved");
-    servers.dialog = Some(launcher::menu::MenuDialog::RemoveSaved(0));
-    snapshot(&player_runtime, &servers, "flow-remove-server");
-    snapshot(&player_runtime, &at(MenuScreen::Friends), "flow-friends");
-    let mut add = at(MenuScreen::AddServer);
-    add.name = "Home server".to_owned();
-    add.address = "192.168.1.20:19132".to_owned();
-    add.editing = Some(0);
-    snapshot(&player_runtime, &add, "flow-edit-server");
-}
-
-// Writes PNGs of the settings screen, the signing-in start screen and two
-// frames of the connecting screen's loading indicator (local only).
-#[test]
-fn snapshot_settings_signing_in_and_progress() {
-    let player_runtime = player_state::PlayerState::new(1);
-
-    let dir = std::env::temp_dir().join("cinnabar-play-flow-art");
-    std::fs::create_dir_all(&dir).unwrap();
-    let base = fixture_view(&dir);
-    let mut settings = base.clone();
-    settings.screen = MenuScreen::Settings;
-    snapshot(&player_runtime, &settings, "flow-settings");
-    let mut signing_in = base.clone();
-    signing_in.screen = MenuScreen::Home;
-    signing_in.auth_state = AuthState::Checking;
-    snapshot(&player_runtime, &signing_in, "flow-home-signing-in");
-    let mut connecting = base;
-    connecting.connecting = true;
-    connecting.message = Some("Connecting...".to_owned());
-    snapshot_at(&player_runtime, &connecting, "flow-connecting-0", 1_000);
-    snapshot_at(&player_runtime, &connecting, "flow-connecting-1", 1_350);
-}
+use launcher::menu::MenuScreen;
 
 // The connecting screen advances the installed loader without rebuilding text
 // layouts or moving the status card.
@@ -124,7 +47,7 @@ fn the_connecting_loader_animates_over_its_cached_layout() {
         .iter()
         .find(|(_, sprite)| *sprite != first_sprite)
         .expect("installed loading animation has distinct frames");
-    let page = presentation.textures.dynamic_start() as u16;
+    let page = presentation.images.textures.dynamic_start() as u16;
     presentation.enable_oreui_originals(images).unwrap();
     let mut view = launcher::menu::MenuView::new(true, "Test".into());
     view.connecting = true;
@@ -279,7 +202,7 @@ fn the_server_list_scrolls_under_the_wheel() {
         let input = presentation
             .build(&player_runtime, &runtime, millis, [1280, 720], dpi)
             .unwrap();
-        (presentation.menu_hit_targets.clone(), input)
+        (presentation.menu.menu_hit_targets.clone(), input)
     };
     let row = |hits: &[(MenuAction, ui::UiRect)], index| {
         hits.iter()
@@ -306,7 +229,7 @@ fn the_server_list_scrolls_under_the_wheel() {
     assert!(row(&after, 0).is_none(), "the first row scrolled out");
 }
 
-// The settings screen's JSON-UI scroll views take the wheel like the OreUI lists.
+// The settings panes take the wheel like the server list.
 #[test]
 fn the_settings_panes_take_the_wheel() {
     let player_runtime = player_state::PlayerState::new(1);
@@ -336,104 +259,6 @@ fn the_settings_panes_take_the_wheel() {
     super::snapshot::write(&input, "flow-settings-scrolled");
 }
 
-// Writes PNGs of the local-world screens driven through the module (local only).
-#[test]
-fn snapshot_local_worlds() {
-    let player_runtime = player_state::PlayerState::new(1);
-
-    use bridge::{Backend, GameMode, WorldState};
-    use launcher::local_worlds::world::{
-        Difficulty, Generator, Prefs, Setup, SetupState, UnavailableReason, World, WorldStatus,
-    };
-    use launcher::local_worlds::{Event, Input, PromptButton, Tab, WorldsMenu};
-    let dir = std::env::temp_dir().join("cinnabar-play-flow-art");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut base = fixture_view(&dir);
-    base.screen = MenuScreen::Play;
-    let world = World {
-        id: "0123456789abcdef".to_owned(),
-        name: "My World".to_owned(),
-        game_mode: GameMode::Survival,
-        generator: Generator::Normal,
-        difficulty: Difficulty::Normal,
-        backend: Backend::Bds,
-        seed: 1,
-        created_unix: 1_790_553_600,
-        last_played_unix: 1_790_553_600,
-        size_bytes: 12 * 1024 * 1024,
-    };
-    let shot = |menu: &WorldsMenu, name: &str| {
-        let mut view = base.clone();
-        view.local = menu.view();
-        snapshot(&player_runtime, &view, name);
-    };
-    let mut menu = WorldsMenu::default();
-    menu.update(Input::Refresh);
-    menu.apply(Event::Listed(vec![world]));
-    menu.update(Input::BeginCreate);
-    shot(&menu, "local-create-general");
-    menu.update(Input::SelectTab(Tab::Advanced));
-    shot(&menu, "local-create-advanced");
-    menu.update(Input::Back);
-    menu.update(Input::OpenTemplates);
-    shot(&menu, "local-templates");
-    menu.update(Input::Back);
-    menu.update(Input::BeginEdit(0));
-    shot(&menu, "local-edit");
-    menu.update(Input::RequestDelete);
-    shot(&menu, "local-delete-confirm");
-    menu.update(Input::Back);
-    menu.update(Input::Back);
-    let status = |state: WorldState, setup: Option<Setup>, reason| WorldStatus {
-        state,
-        world_id: Some("0123456789abcdef".to_owned()),
-        backend: Some(Backend::Bds),
-        paused: false,
-        pause_supported: false,
-        error: None,
-        setup,
-        backend_unavailable_reason: reason,
-        max_players: None,
-    };
-    menu.update(Input::Play);
-    let mut download = Setup {
-        state: SetupState::Downloading,
-        version: Some("1.26.52.3".to_owned()),
-        bytes_done: 40 * 1024 * 1024,
-        bytes_total: 90 * 1024 * 1024,
-        layers_done: 0,
-        layers_total: 0,
-        eula_accepted: true,
-        error: None,
-        runtime: "container".to_owned(),
-        reason: None,
-    };
-    menu.apply(Event::Status(status(
-        WorldState::Starting,
-        Some(download.clone()),
-        None,
-    )));
-    let mut progress = base.clone();
-    progress.local = menu.view();
-    snapshot_after(&player_runtime, &progress, "local-progress-download", 0, 40);
-    menu.update(Input::Back);
-    download.state = SetupState::Unsupported;
-    menu.apply(Event::Prefs(
-        Prefs::default(),
-        status(
-            WorldState::Idle,
-            Some(download),
-            Some(UnavailableReason::DockerMissing),
-        ),
-    ));
-    menu.update(Input::BeginCreate);
-    menu.update(Input::SetBackend(Backend::Bds));
-    menu.update(Input::SubmitCreate);
-    shot(&menu, "local-docker-missing");
-    menu.update(Input::Prompt(PromptButton::UseDragonfly));
-    shot(&menu, "local-create-flat-only");
-}
-
 #[test]
 fn review_artwork_fixtures_are_immutable_across_calls() {
     let dir = std::env::temp_dir().join(format!(
@@ -450,115 +275,7 @@ fn review_artwork_fixtures_are_immutable_across_calls() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-pub(super) use crate::test_support::{
-    snapshot_menu as snapshot, snapshot_menu_after as snapshot_after,
-    snapshot_menu_at as snapshot_at, snapshot_menu_vanilla as snapshot_vanilla,
-};
+pub(super) use crate::test_support::snapshot_menu as snapshot;
 
 pub(super) use crate::test_support::fixture_view;
 use crate::test_support::play_flow::{art, server};
-
-/// Captures matched font fixtures at desktop scales without contacting services.
-#[test]
-fn snapshot_shipped_font_routes_parity() {
-    if std::env::var_os("CINNABAR_FORM_SNAPSHOT_DIR").is_none() {
-        eprintln!("skipping font parity snapshots: missing CINNABAR_FORM_SNAPSHOT_DIR");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let base = fixture_view(dir.path());
-    for (physical, dpi, suffix) in [
-        ([2560, 1440], 2.0, ""),
-        ([1280, 720], 1.0, "-scale2"),
-        ([3024, 1964], 2.0, "-scale7"),
-    ] {
-        for (screen, name) in [
-            (MenuScreen::Home, "home"),
-            (MenuScreen::Play, "play"),
-            (MenuScreen::Servers, "servers"),
-            (MenuScreen::Settings, "settings"),
-            (MenuScreen::Pause, "pause"),
-        ] {
-            let mut view = base.clone();
-            view.screen = screen;
-            view.over_world = screen == MenuScreen::Pause;
-            if screen == MenuScreen::Servers {
-                view.feeds.selected_featured = Some(0);
-            }
-            font_grid_snapshot(&view, physical, dpi, &format!("grid-{name}{suffix}"));
-        }
-    }
-}
-
-/// Captures supplied discovery text without loading account data or contacting a server.
-#[test]
-fn snapshot_shipped_font_motds() {
-    let dir = tempfile::tempdir().unwrap();
-    let base = fixture_view(dir.path());
-    let Ok(path) = std::env::var("CINNABAR_FONT_MOTD_FIXTURE") else {
-        eprintln!("skipping font MOTD snapshot: missing CINNABAR_FONT_MOTD_FIXTURE");
-        return;
-    };
-    let rows: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    let mut view = base;
-    view.screen = MenuScreen::Servers;
-    view.feeds.pings.clear();
-    view.featured = rows
-        .as_array()
-        .unwrap()
-        .iter()
-        .enumerate()
-        .map(|(index, row)| {
-            crate::test_support::play_flow::server(
-                row["name"].as_str().unwrap(),
-                &format!("fixture-{index}.invalid"),
-                row["motd"].as_str().unwrap(),
-                String::new(),
-            )
-        })
-        .collect();
-    font_grid_snapshot(&view, [2560, 1440], 2.0, "grid-motds");
-}
-
-/// Publishes and rasterizes a fixed offline screen at its physical size and DPI.
-fn font_grid_snapshot(view: &launcher::menu::MenuView, physical: [u32; 2], dpi: f32, name: &str) {
-    let Some(mut presentation) = engine_presentation() else {
-        return;
-    };
-    let runtime = super::pack_harness::menu_runtime();
-    let player = player_state::PlayerState::new(1);
-    presentation.sync_menu_artwork(crate::ui_runtime::presentation::menu_artwork::view_paths(
-        view,
-    ));
-    presentation.finish_menu_artwork();
-    let dpi = DpiScale::new(dpi).unwrap();
-    for _ in 0..2 {
-        presentation.set_menu_view(Some(view.clone()));
-        presentation
-            .build(&player, &runtime, 0, physical, dpi)
-            .unwrap();
-    }
-    let input = presentation
-        .build(&player, &runtime, 0, physical, dpi)
-        .unwrap();
-    super::snapshot::write(&input, name);
-}
-
-/// Captures the ready notice without account data for the launcher owner's visual review.
-#[test]
-fn snapshot_update_ready_notice() {
-    let player = player_state::PlayerState::new(1);
-    let mut view = launcher::menu::MenuView::new(true, "Player".into());
-    view.screen = MenuScreen::Home;
-    snapshot(&player, &view, "updater-home-before");
-    view.updates.ready = Some(launcher::menu::updates::Ready {
-        version: "2.0.0".into(),
-        writable: true,
-        protocol_required: false,
-    });
-    snapshot(&player, &view, "updater-home-ready");
-    view.screen = MenuScreen::Settings;
-    view.settings.section =
-        super::test_support::settings_section_index("general_forced_index").unwrap();
-    snapshot(&player, &view, "updater-settings-ready");
-}

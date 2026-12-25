@@ -1,7 +1,5 @@
 use super::*;
-use crate::{
-    ActorEquipmentSnapshot, RemoteActionSnapshot, RemoteActionStats, item::ActorArmorSnapshot,
-};
+use crate::{ActorEquipmentSnapshot, item::ActorArmorSnapshot};
 use actor_animation::{ActorAnimationStats, ActorRigSnapshot};
 use protocol_ids::{ActorDataKey, Attribute};
 
@@ -11,8 +9,35 @@ impl ActorStore {
         self.latest_sequence
     }
 
+    /// The vehicle `rider_unique_id` rides as the client shows it: its link, unless it is the
+    /// local player and got off on the client before the server's links for it changed.
+    /// Seats, views, animation, picking, collision and movement all read this.
     pub(crate) fn ridden_unique_id(&self, rider_unique_id: i64) -> Option<i64> {
-        self.rider_to_ridden.get(&rider_unique_id).copied()
+        self.linked_unique_id(rider_unique_id)
+            .filter(|_| self.riding.local_vehicle.left_rider != Some(rider_unique_id))
+    }
+
+    /// Whether `rider_unique_id` is a direct passenger of `vehicle_unique_id` as the client shows
+    /// it. A rider of that passenger does not count.
+    pub(crate) fn rides(&self, rider_unique_id: i64, vehicle_unique_id: i64) -> bool {
+        self.ridden_unique_id(rider_unique_id) == Some(vehicle_unique_id)
+    }
+
+    /// Every direct passenger of `vehicle_unique_id`.
+    pub(crate) fn riders_of(
+        &self,
+        vehicle_unique_id: i64,
+    ) -> impl Iterator<Item = i64> + Clone + '_ {
+        self.riding
+            .rider_to_ridden
+            .keys()
+            .copied()
+            .filter(move |rider| self.rides(*rider, vehicle_unique_id))
+    }
+
+    /// The server's link for `rider_unique_id`, which mount changes are published from.
+    pub(crate) fn linked_unique_id(&self, rider_unique_id: i64) -> Option<i64> {
+        self.riding.rider_to_ridden.get(&rider_unique_id).copied()
     }
 
     pub(crate) fn player_profile(&self, runtime_id: u64) -> Option<&PlayerProfile> {
@@ -21,11 +46,12 @@ impl ActorStore {
             return None;
         };
         let profile = if self.animation.has_skin_preparation() {
-            self.ready_appearances.profiles.get(uuid)
+            self.roster.ready_appearances.profiles.get(uuid)
         } else {
-            self.players
+            self.roster
+                .players
                 .get(uuid)
-                .or_else(|| self.unlisted_players.get(uuid))
+                .or_else(|| self.roster.unlisted_players.get(uuid))
         };
         profile.filter(|profile| profile.unique_id == actor.unique_id)
     }
@@ -36,7 +62,8 @@ impl ActorStore {
         let ActorKind::Player { uuid, .. } = &actor.kind else {
             return None;
         };
-        self.players
+        self.roster
+            .players
             .get(uuid)
             .filter(|profile| profile.unique_id == actor.unique_id)
             .map(|profile| (&*profile.xuid, uuid))
@@ -60,9 +87,12 @@ impl ActorStore {
     }
 
     /// Rendered name tags use synced actor data, including overrides on players.
-    /// An explicitly empty tag hides it; a missing player tag uses its spawn name.
+    /// An empty tag hides it; a missing player tag uses its spawn name after appearance readiness.
     pub(crate) fn actor_name_tag(&self, unique_id: i64) -> Option<std::sync::Arc<str>> {
         let actor = self.snapshot_by_unique(unique_id)?;
+        if !self.appearance_ready(actor) {
+            return None;
+        }
         let name = match actor.metadata.get(&ActorDataKey::Name.wire_value()) {
             Some(ActorMetadataValue::String(name)) => std::sync::Arc::clone(name),
             _ => match &actor.kind {
@@ -73,10 +103,26 @@ impl ActorStore {
         (!name.is_empty()).then_some(name)
     }
 
+    /// The name a container screen shows for an actor-backed container: the synced filtered
+    /// name when it is non-empty, otherwise the synced name tag. `None` when neither is set,
+    /// so the caller supplies its own default title.
+    pub(crate) fn actor_container_name(&self, unique_id: i64) -> Option<std::sync::Arc<str>> {
+        let actor = self.snapshot_by_unique(unique_id)?;
+        [ActorDataKey::FilteredName, ActorDataKey::Name]
+            .into_iter()
+            .find_map(|key| match actor.metadata.get(&key.wire_value()) {
+                Some(ActorMetadataValue::String(name)) if !name.is_empty() => {
+                    Some(std::sync::Arc::clone(name))
+                }
+                _ => None,
+            })
+    }
+
     /// Every username on the retained authoritative player list, sorted for
     /// deterministic presentation (the `@a` selector's known answer).
     pub(crate) fn player_list_usernames(&self) -> Vec<std::sync::Arc<str>> {
         let mut names = self
+            .roster
             .players
             .values()
             .map(|profile| std::sync::Arc::clone(&profile.username))
@@ -91,6 +137,7 @@ impl ActorStore {
         &self,
     ) -> Vec<(std::sync::Arc<str>, std::sync::Arc<str>, [u8; 16])> {
         let mut roster = self
+            .roster
             .players
             .iter()
             .filter(|(_, profile)| !profile.username.is_empty())
@@ -106,14 +153,23 @@ impl ActorStore {
         roster
     }
 
+    /// The entity ID the player list sent for `uuid`, even if its actor spawned with another.
+    pub(crate) fn listed_unique_id(&self, uuid: &[u8; 16]) -> Option<i64> {
+        self.roster
+            .players
+            .get(uuid)
+            .map(|profile| profile.listed_unique_id)
+    }
+
     /// Borrows the retained skin of a listed UUID, whether or not its actor has spawned.
     pub(crate) fn player_list_skin(&self, uuid: &[u8; 16]) -> Option<&PlayerSkin> {
-        self.players.get(uuid).map(|profile| &profile.skin)
+        self.roster.players.get(uuid).map(|profile| &profile.skin)
     }
 
     /// Counts named entries in the authoritative roster.
     pub(crate) fn player_list_count(&self) -> usize {
-        self.players
+        self.roster
+            .players
             .values()
             .filter(|profile| !profile.username.is_empty())
             .count()
@@ -197,12 +253,32 @@ impl ActorStore {
         self.items.canonicalize(stack)
     }
 
+    /// Resolves a named block-entity stack through the current compiled item routes.
+    pub(crate) fn named_item_visual(
+        &self,
+        identifier: &str,
+        metadata: u32,
+    ) -> assets::ItemVisualRoute {
+        self.items.resolve_visual(identifier, metadata, 0)
+    }
+
     /// Reads the current numeric registry's intrinsic shine disposition.
     pub(crate) fn item_glint(&self, network_id: i32) -> assets::item::glint::ItemGlint {
         self.items.item_glint(network_id)
     }
     pub(crate) fn item_identifier(&self, network_id: i32) -> Option<std::sync::Arc<str>> {
         self.items.identifier_for_network_id(network_id)
+    }
+
+    pub(crate) fn stack_identifier(
+        &self,
+        stack: &protocol::NetworkItemStack,
+    ) -> Option<std::sync::Arc<str>> {
+        self.items.stack_identifier(stack)
+    }
+
+    pub(crate) fn item_network_id(&self, identifier: &str) -> Option<i32> {
+        self.items.network_id_for_identifier(identifier)
     }
 
     /// Reads protection resolved for this numeric item registry entry.
@@ -234,6 +310,9 @@ impl ActorStore {
     pub(crate) fn item_use_profile(&self, network_id: i32) -> crate::EffectiveItemUse {
         self.items.item_use_profile(network_id)
     }
+    pub(crate) fn use_cooldown_category(&self, name: &str) -> Option<crate::UseCooldownCategory> {
+        self.items.use_cooldown_category(name)
+    }
     /// Retrieves the item's effective attack facts without guessing from its name.
     pub(crate) fn item_attack_timing(
         &self,
@@ -252,14 +331,57 @@ impl ActorStore {
             .then(|| self.animation.get(runtime_id))
             .flatten()
     }
+    /// Identifies the actor's snapshot and its rig.
+    pub(crate) fn presentation_revision(
+        &self,
+        runtime_id: u64,
+    ) -> Option<super::ActorPresentationRevision> {
+        Some(super::ActorPresentationRevision {
+            runtime_id,
+            actor: self.actors.revision(runtime_id)?,
+            rig: self.animation.presentation_revision(runtime_id),
+            appearance_ready: self.appearance_ready(self.actors.get(&runtime_id)?),
+        })
+    }
+    /// Advances whenever the camera rotation or position that frame samples read changes.
+    pub(crate) fn view_revision(&self) -> u64 {
+        self.view.view_revision.0
+    }
+    /// Whether the rig's sampled visibility may differ between frames with equal revisions.
+    pub(crate) fn visibility_reads_frame(&self, runtime_id: u64) -> bool {
+        self.actors
+            .get(&runtime_id)
+            .is_none_or(|actor| self.animation.visibility_reads_frame(actor))
+    }
     pub(crate) fn render_frame(&self, partial_tick: f32) -> actor_animation::ActorRenderFrame<'_> {
         actor_animation::ActorRenderFrame::new(
             &self.animation,
             &self.actors,
-            self.camera_rotation,
-            self.camera_position,
+            self.view.camera_rotation,
+            self.view.camera_position,
             partial_tick,
         )
+    }
+    /// Borrows the live UI component for owner-dependent attachment evaluation.
+    pub(crate) fn actor_ui_rig(
+        &self,
+        runtime_id: u64,
+    ) -> Option<actor_animation::ActorRigSnapshot<'_>> {
+        self.animation.ui_rig(runtime_id)
+    }
+
+    /// Full-body controller layers paired with the actor's UI pose.
+    pub(crate) fn actor_ui_layers(
+        &self,
+        runtime_id: u64,
+    ) -> Option<actor_animation::ActorRenderLayers<'_>> {
+        self.animation.ui_layers(runtime_id)
+    }
+    pub(crate) fn actor_paper_doll_layers(
+        &self,
+        runtime_id: u64,
+    ) -> Option<actor_animation::ActorRenderLayers<'_>> {
+        self.animation.paper_doll_layers(runtime_id)
     }
     /// Full-body pose for the local HUD while first-person hands have a separate pose.
     pub(crate) fn actor_ui_pose(
@@ -267,6 +389,16 @@ impl ActorStore {
         runtime_id: u64,
     ) -> Option<&[actor_animation::BoneTransform]> {
         self.animation.ui_pose(runtime_id)
+    }
+    /// Whether `bone` is `ancestor` or one of its descendants in the actor's rig.
+    pub(crate) fn actor_bone_descends_from(
+        &self,
+        runtime_id: u64,
+        bone: usize,
+        ancestor: usize,
+    ) -> bool {
+        self.animation
+            .bone_descends_from(runtime_id, bone, ancestor)
     }
     pub(crate) fn actor_retargeted_pose(
         &self,
@@ -313,6 +445,9 @@ impl ActorStore {
     ) -> impl Iterator<Item = actor_animation::ActorParticleController<'_>> {
         self.animation.particle_controllers()
     }
+    pub(crate) fn take_clip_effects(&mut self) -> Vec<actor_animation::ActorClipEffects> {
+        self.animation.take_clip_effects()
+    }
     pub(crate) const fn animation_stats(&self) -> ActorAnimationStats {
         self.animation.stats()
     }
@@ -329,16 +464,6 @@ impl ActorStore {
     pub(crate) fn armor(&self, runtime_id: u64) -> Option<&ActorArmorSnapshot> {
         self.items.armor(runtime_id)
     }
-    pub(crate) fn action(&self, runtime_id: u64) -> Option<&RemoteActionSnapshot> {
-        self.actions.get(self.lifetime(runtime_id)?)
-    }
-    pub(crate) fn action_history(&self, runtime_id: u64) -> &[RemoteActionSnapshot] {
-        self.lifetime(runtime_id)
-            .map_or(&[], |lifetime| self.actions.history(lifetime))
-    }
-    pub(crate) const fn action_stats(&self) -> RemoteActionStats {
-        self.actions.stats()
-    }
     pub(crate) fn pending_item_resolution_count(&self) -> usize {
         self.items.pending_count()
     }
@@ -348,6 +473,6 @@ impl ActorStore {
     }
     #[cfg(test)]
     pub(crate) fn player_count(&self) -> usize {
-        self.players.len()
+        self.roster.players.len()
     }
 }

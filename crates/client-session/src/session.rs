@@ -14,13 +14,13 @@ use web_time::Instant;
 
 use bytes::Bytes;
 use protocol::{
-    BlobCacheStats, CustomBlocks, InventoryEvent, ItemRegistryEvent, Packet, PacketIdTraceSnapshot,
-    PlayerGameMode, ServerDisconnectEvent, WorldBootstrap, WorldEnvironmentBootstrap, WorldEvent,
+    BlobCacheStats, CustomBlocks, InventoryEvent, ItemRegistryEvent, Packet, PlayerGameMode,
+    ServerDisconnectEvent, WorldBootstrap, WorldEnvironmentBootstrap, WorldEvent,
 };
 use tokio::sync::{mpsc, watch};
 
 use crate::SessionTrace;
-use protocol::{FastTransferAction, InteractionPacketGuard, PhysicsSendIdentity};
+use protocol::{BatchSendError, FastTransferAction, InteractionPacketGuard, PhysicsSendIdentity};
 
 /// Holds a frame's light burst; terrain admission, not this bound, paces chunk ingress.
 pub const WORLD_EVENT_CAPACITY: usize = 256;
@@ -38,8 +38,8 @@ pub struct NetworkConfig {
     pub display_name: String,
     /// The user storage owner's opaque persisted login identifier.
     pub client_random_id: protocol::ClientRandomId,
-    /// Verified blobs outlive a Play session; each login creates a fresh resolver around this cache.
-    pub client_blob_cache: protocol::ClientBlobCache,
+    /// Verified blobs outlive play; absent when this connection needs inline chunk bodies.
+    pub client_blob_cache: Option<protocol::ClientBlobCache>,
     /// The client's own skin, uploaded in the ClientData login payload.
     pub player_skin: protocol::ClientSkin,
     /// The player's language, input mode and GUI scale, reported at login.
@@ -83,7 +83,11 @@ pub struct SessionTransferTarget {
 pub enum NetworkControlEvent<P = ()> {
     Bootstrap {
         session_generation: SessionGeneration,
+        /// The login identity for this connection, independent of actor display names.
+        identity: protocol::session_wire::SessionIdentity,
         world: WorldBootstrap,
+        /// Initial local-player pitch and yaw in degrees.
+        player_rotation: [f32; 2],
         environment: WorldEnvironmentBootstrap,
         custom_blocks: CustomBlocks,
         inventory: InventoryEvent,
@@ -94,6 +98,11 @@ pub enum NetworkControlEvent<P = ()> {
         server_authoritative_block_breaking: bool,
         /// StartGame `RewindHistorySize`, raw.
         rewind_history_size: i32,
+        /// StartGame's level base game version, resolved for version gates.
+        base_game_version: protocol::BaseGameVersion,
+        /// The overworld range StartGame's generator selects; a server overworld
+        /// definition replaces it.
+        overworld_range: protocol::DimensionRange,
         hardcore: bool,
         hud_rules: protocol::HudRules,
         death_rules: protocol::DeathRules,
@@ -103,6 +112,8 @@ pub enum NetworkControlEvent<P = ()> {
         terrain_before_spawn: bool,
         /// StartGame's hashed world identity, absent when no level ID was supplied.
         level_identity: Option<u64>,
+        /// The level display name supplied at login.
+        level_name: Arc<str>,
     },
     SubChunkRequestSent {
         receipt: SubChunkRequestReceipt,
@@ -347,8 +358,6 @@ impl PacketSendError {
     }
 }
 
-pub use protocol::BatchSendError;
-
 pub struct NetworkHandle<P = ()> {
     session_generation: u64,
     control_events: mpsc::Receiver<NetworkControlEvent<P>>,
@@ -361,9 +370,18 @@ pub struct NetworkHandle<P = ()> {
     readiness_ingress: Arc<ReadinessIngressCounter>,
     experience_gate: Arc<experience::ExperienceGate>,
     unflushed: Mutex<frame_flush::FrameFlush>,
+    pick_trace: Option<Arc<std::sync::OnceLock<Arc<protocol::capture::PickTrace>>>>,
 }
 
 impl<P> NetworkHandle<P> {
+    /// Capture diagnostics are absent unless the session's opt-in file started successfully.
+    pub fn pick_trace(&self) -> Option<&Arc<protocol::capture::PickTrace>> {
+        self.pick_trace
+            .as_ref()?
+            .get()
+            .filter(|trace| trace.active())
+    }
+
     /// Queues the readiness boundary after the loading screen can close.
     pub fn finish_loading(&self) -> bool {
         let mut frame = self.unflushed.lock().expect("outbound frame lock");
@@ -608,6 +626,7 @@ impl<P> NetworkHandle<P> {
         let Some(thread) = self.thread.take() else {
             return;
         };
+        let shutdown = bridge::leave_profile::LeaveProfile::current().section("network_shutdown");
         if thread.is_finished() {
             let _ = thread.join();
             return;
@@ -617,6 +636,8 @@ impl<P> NetworkHandle<P> {
         let _ = thread::Builder::new()
             .name("bedrock-network-reaper".to_owned())
             .spawn(move || {
+                let _shutdown = shutdown;
+                let _span = tracing::info_span!("session.network_shutdown").entered();
                 let _ = thread.join();
             });
     }
@@ -645,6 +666,7 @@ fn empty_network_channels<P>() -> (
             readiness_ingress: Arc::new(ReadinessIngressCounter::default()),
             experience_gate: Arc::default(),
             unflushed: Default::default(),
+            pick_trace: Default::default(),
         },
         physics_reanchor_rx,
     )
@@ -688,6 +710,16 @@ trait NetworkSession: execution::SessionOwner {
         }
     }
 
+    /// The capture packet sequence behind the world event just delivered.
+    fn ingress_capture_sequence(&self) -> u64 {
+        0
+    }
+
+    /// Capture-only mapping for the world event just delivered.
+    fn pick_trace(&self) -> Option<Arc<protocol::capture::PickTrace>> {
+        None
+    }
+
     fn decode_error_count(&self) -> u64;
 
     /// Buffers bounded raw input without decoding world events while their consumer is full.
@@ -717,20 +749,12 @@ trait NetworkSession: execution::SessionOwner {
         BlobCacheStats::default()
     }
 
-    fn begin_packet_id_trace(&mut self) {}
-
     /// The latency-trace connection, core frame and in-frame index of the packet received last.
     fn latency_trace_position(&self) -> (u64, u64, u32) {
         (0, 0, 0)
     }
 
-    fn cancel_packet_id_trace(&mut self) {}
-
     fn arm_blob_cache_reset_for_fast_transfer(&mut self) {}
-
-    fn drain_packet_id_trace(&mut self) -> Option<PacketIdTraceSnapshot> {
-        None
-    }
 }
 
 impl<R: execution::SessionRead> NetworkSession for protocol::PlaySession<R> {
@@ -757,6 +781,14 @@ impl<R: execution::SessionRead> NetworkSession for protocol::PlaySession<R> {
             InboundWorldEvent::Event,
             |event, payload| InboundWorldEvent::LevelChunk { event, payload },
         )
+    }
+
+    fn ingress_capture_sequence(&self) -> u64 {
+        protocol::PlaySession::ingress_capture_sequence(self)
+    }
+
+    fn pick_trace(&self) -> Option<Arc<protocol::capture::PickTrace>> {
+        protocol::PlaySession::pick_trace(self)
     }
 
     fn decode_error_count(&self) -> u64 {
@@ -788,24 +820,12 @@ impl<R: execution::SessionRead> NetworkSession for protocol::PlaySession<R> {
         protocol::PlaySession::blob_cache_stats(self)
     }
 
-    fn begin_packet_id_trace(&mut self) {
-        protocol::PlaySession::begin_packet_id_trace(self);
-    }
-
     fn latency_trace_position(&self) -> (u64, u64, u32) {
         protocol::PlaySession::latency_trace_position(self)
     }
 
-    fn cancel_packet_id_trace(&mut self) {
-        protocol::PlaySession::cancel_packet_id_trace(self);
-    }
-
     fn arm_blob_cache_reset_for_fast_transfer(&mut self) {
         protocol::PlaySession::arm_blob_cache_reset_for_fast_transfer(self);
-    }
-
-    fn drain_packet_id_trace(&mut self) -> Option<PacketIdTraceSnapshot> {
-        protocol::PlaySession::drain_packet_id_trace(self)
     }
 }
 
@@ -894,27 +914,12 @@ fn write_stdout_marker(writer: &mut impl Write, marker: &str) {
     let _ = writer.flush();
 }
 
-fn emit_packet_id_trace<S: NetworkSession>(session: &mut S, observation: &SessionTrace) {
-    let Some(trace) = session.drain_packet_id_trace() else {
-        return;
-    };
-    let marker = serde_json::json!({
-        "schema": "rust-mcbe-fast-transfer-packet-trace-v1",
-        "packet_ids": trace.packet_ids,
-        "overflow": trace.overflow,
-        "timed_out": trace.timed_out,
-    });
-    (observation.packet_trace)(&marker.to_string());
-}
-
 mod blob_cache_telemetry;
 #[cfg(test)]
 use blob_cache_telemetry::bounded_counter_log_due;
-use blob_cache_telemetry::{
-    emit_blob_cache_telemetry, send_final_blob_cache_telemetry, try_emit_blob_cache_telemetry,
-};
+use blob_cache_telemetry::{BlobCacheTelemetry, send_final_blob_cache_telemetry};
 mod bootstrap;
-mod experience;
+pub(crate) mod experience;
 mod forms;
 mod frame_flush;
 pub(crate) mod handle_state;

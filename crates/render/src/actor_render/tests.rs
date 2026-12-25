@@ -17,12 +17,15 @@ use bevy::{
 
 use super::{
     ACTOR_SHADER_SOURCE, ActorGpu, ActorPipelineKey, ActorPipelineSpecializer,
-    ActorRenderInstalled, ActorRenderPlugin, actor_bind_group_layout, actor_pipeline_descriptor,
-    player_skins_resident,
+    ActorRenderInstalled, ActorRenderPlugin, actor_artwork_layout, actor_bind_group_layout,
+    actor_pipeline_descriptor, player_skins_resident,
 };
 
 #[path = "pipeline_prewarm_tests.rs"]
 mod pipeline_prewarm_tests;
+
+#[path = "pipeline_raster_tests.rs"]
+mod pipeline_raster_tests;
 
 #[path = "pipeline_material_gpu_tests.rs"]
 mod pipeline_material_gpu_tests;
@@ -80,8 +83,8 @@ fn dragon_dissolve_depth_and_color_passes_keep_their_distinct_depth_contracts() 
                 ActorPipelineKey {
                     msaa: Msaa::Off,
                     hdr: false,
-                    enhanced: false,
                     material: material as u32,
+                    raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                 },
                 &mut descriptor,
             )
@@ -109,24 +112,22 @@ fn actor_material_states_specialize_culling_blending_and_depth_write_independent
         (false, true, true),
         (true, true, false),
     ] {
-        let material = render_model::ActorMaterial {
-            state: Some(assets::EntityRenderMaterialState {
-                alpha_test: true,
-                cull,
-                blend,
-                depth_write,
-                ..Default::default()
-            }),
+        let material = crate::actor::test_material::TestMaterial {
+            alpha_test: true,
+            cull,
+            blend,
+            depth_write,
             ..Default::default()
-        };
+        }
+        .material(assets::EntityRenderMaterial::Default);
         let mut descriptor = actor_pipeline_descriptor(actor_bind_group_layout());
         ActorPipelineSpecializer
             .specialize(
                 ActorPipelineKey {
                     msaa: Msaa::Off,
                     hdr: false,
-                    enhanced: false,
                     material: material.gpu_word(),
+                    raster: material.raster(),
                 },
                 &mut descriptor,
             )
@@ -182,7 +183,7 @@ fn generic_only_frames_do_not_require_or_reinterpret_player_skins() {
 }
 
 /// Builds one valid generic draw without player skin residency or installed assets.
-fn generic_frame() -> render_scene::ActorRenderFrame {
+pub(super) fn generic_frame() -> render_scene::ActorRenderFrame {
     use render_model::{ActorDrawManifestEntry, ActorRenderIdentity, ActorRigRoute};
     use render_model::{ActorRigVertex, EntityRigId};
     let mut frame = render_scene::ActorRenderFrame::default();
@@ -201,7 +202,7 @@ fn generic_frame() -> render_scene::ActorRenderFrame {
             session_id: 1,
             dimension: 0,
             runtime_id: 2,
-            spawn_revision: 3,
+            spawn_revision: std::num::NonZeroU64::new(3).unwrap(),
             ingress_sequence: 4,
             source_tick: None,
             movement_revision: 0,
@@ -239,7 +240,6 @@ fn generic_frame() -> render_scene::ActorRenderFrame {
         width: 16,
         height: 16,
         layers: 1,
-        color_mask: false,
         multitexture: false,
         rgba8: vec![255; 1024].into(),
     }]);
@@ -264,18 +264,6 @@ fn first_generic_only_frame_prepares_after_an_empty_skin_revision() {
     let gpu = world.resource::<ActorGpu>();
     assert_eq!(gpu.instance_count, 1);
     assert_eq!(gpu.artwork.pages.len(), 1);
-    let draw = render_scene::ActorDrawFrame {
-        artwork_identity: gpu.artwork_identity,
-        skin_revision: gpu.skin_revision,
-        geometry_revision: gpu.geometry_revision,
-        frame_generation: gpu.frame_generation,
-        draw_generation: 1,
-        manifest: Arc::clone(&gpu.manifest),
-    };
-    let gate = world
-        .resource::<render_scene::ActorPresentationGate>()
-        .clone();
-    let old = gate.try_reserve_callback(draw).unwrap();
     let mut replacement = world
         .resource::<render_scene::ActorRenderFrame>()
         .artwork
@@ -295,9 +283,6 @@ fn first_generic_only_frame_prepares_after_an_empty_skin_revision() {
     assert_eq!(gpu.artwork_identity, [3; 32]);
     assert_eq!(gpu.artwork.pages.len(), 1);
     assert!(gpu.artwork.page(0).unwrap().bind_group.is_none());
-    let now = std::time::Instant::now();
-    assert!(!gate.publish_reserved(old, now, now));
-    assert!(gate.drain().is_empty());
 
     let mut next = world
         .resource::<render_scene::ActorRenderFrame>()
@@ -314,9 +299,9 @@ fn first_generic_only_frame_prepares_after_an_empty_skin_revision() {
     assert!(world.resource::<ActorGpu>().artwork_current);
 }
 
-/// Texels written into an already allocated skin layer keep the actor bindings.
+/// Texels written into an already allocated skin layer keep the player bindings.
 #[test]
-fn in_place_skin_updates_keep_the_actor_bind_group() {
+fn in_place_skin_updates_keep_the_player_bind_group() {
     use bevy::ecs::system::RunSystemOnce;
     let mut app = app_with_noop_render_sub_app();
     app.add_plugins(ActorRenderPlugin);
@@ -332,7 +317,7 @@ fn in_place_skin_updates_keep_the_actor_bind_group() {
         .unwrap();
     let device = world.resource::<RenderDevice>().clone();
     let layout = device.create_bind_group_layout("test actor layout", &[]);
-    world.resource_mut::<ActorGpu>().bind_group =
+    world.resource_mut::<ActorGpu>().artwork.player_bind_group =
         Some(device.create_bind_group("test actor bindings", &layout, &[]));
 
     let skin = render_api::SkinRgba8::from(vec![7; render_model::STANDARD_SKIN_BYTES]);
@@ -350,10 +335,11 @@ fn in_place_skin_updates_keep_the_actor_bind_group() {
         .unwrap();
     let gpu = world.resource::<ActorGpu>();
     assert_eq!(gpu.skin_revision, 2);
-    assert!(gpu.bind_group.is_some());
+    assert!(gpu.artwork.player_bind_group.is_some());
 }
 
-fn app_with_noop_render_sub_app() -> App {
+/// Installs a headless validation device and the render schedules used by actor fixtures.
+pub(super) fn app_with_noop_render_sub_app() -> App {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let mut render_app = SubApp::new();
     render_app
@@ -488,8 +474,8 @@ fn initial_actor_allocation_failure_still_prepares_actor_pipelines() {
             .draw_variant(
                 Msaa::Off,
                 false,
-                false,
-                assets::EntityRenderMaterial::Default as u32
+                assets::EntityRenderMaterial::Default as u32,
+                assets::entity::material::UNAUTHORED_RENDER_STATE
             )
             .is_some(),
         "actor pipelines are requested without actor resources"
@@ -521,17 +507,50 @@ fn skin_array_allocation_failure_keeps_old_view_and_does_not_publish_residency()
     assert!(gpu.is_synced(&retry));
 }
 
+/// Skin arrays allow the pack's raw view only while a pack draws, re-homed by GPU copies.
+#[test]
+fn skin_arrays_allow_raw_views_only_while_a_pack_draws() {
+    use crate::actor::gpu::{ArtworkRawViews, permits_raw_view};
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let device = RenderDevice::from(device);
+    let queue = RenderQueue::new(queue);
+    let mut gpu = super::GpuSkinArrays::new(&device).unwrap();
+    let skins = one_resident_skin();
+    gpu.sync(&skins, &device, &queue);
+    assert!(
+        gpu.raw_texture(0).is_none(),
+        "Vanilla arrays keep one view format"
+    );
+    let uploaded = gpu.uploaded_bytes;
+    for pack in [true, false] {
+        gpu.set_raw_views(ArtworkRawViews(pack));
+        assert!(!gpu.is_synced(&skins), "a change resyncs");
+        assert!(gpu.sync(&skins, &device, &queue), "the array is replaced");
+        assert!(gpu.is_synced(&skins));
+        assert_eq!(gpu.raw_texture(0).is_some(), pack);
+        assert_eq!(gpu.uploaded_bytes, uploaded, "layers move by GPU copy");
+    }
+    gpu.set_raw_views(ArtworkRawViews(true));
+    gpu.sync(&skins, &device, &queue);
+    assert!(permits_raw_view(
+        device.wgpu_device(),
+        gpu.raw_texture(0).unwrap()
+    ));
+}
+
 #[test]
 fn pipeline_descriptor_specializes_and_noop_backend_accepts_the_binding_layout() {
     use bevy::prelude::Msaa;
     use bevy::render::render_resource::Specializer;
 
     let layout = actor_bind_group_layout();
-    crate::shader_test_support::assert_binding_visibility(
-        &standalone_actor_shader_source(),
-        0,
-        &layout,
-    );
+    for (group, layout) in [(0, &layout), (2, &actor_artwork_layout())] {
+        crate::shader_test_support::assert_binding_visibility(
+            &standalone_actor_shader_source(),
+            group,
+            layout,
+        );
+    }
 
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
         let mut descriptor = actor_pipeline_descriptor(layout.clone());
@@ -539,9 +558,9 @@ fn pipeline_descriptor_specializes_and_noop_backend_accepts_the_binding_layout()
             .specialize(
                 ActorPipelineKey {
                     material: 0,
+                    raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                     msaa,
                     hdr: true,
-                    enhanced: false,
                 },
                 &mut descriptor,
             )
@@ -559,6 +578,56 @@ fn pipeline_descriptor_specializes_and_noop_backend_accepts_the_binding_layout()
     let app = app_with_noop_render_sub_app();
     let render_device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
     render_device.create_bind_group_layout("actor layout validation", &layout.entries);
+}
+
+#[test]
+fn compact_actor_layout_preserves_both_endpoints_with_four_storage_buffers() {
+    use bevy::prelude::{FromWorld, World};
+    let Some(gpu) = crate::gpu_snapshot::Gpu::for_fixture_with_limits(
+        "compact actor endpoints",
+        wgpu::Features::empty(),
+        wgpu::Limits {
+            max_storage_buffers_per_shader_stage: 4,
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
+    let device = RenderDevice::from(gpu.device);
+    let mut world = World::new();
+    world.insert_resource(device.clone());
+    let pipeline = super::pipeline::ActorPipeline::from_world(&mut world);
+    assert!(pipeline.compact);
+    assert!(!pipeline.motion_supported);
+    assert_eq!(
+        crate::device_settings::vertex_storage_buffers(&pipeline.bind_group_layout),
+        4
+    );
+    let (previous, current, offset) = super::bones::gpu_buffers(&device).unwrap();
+    assert_eq!(previous.id(), current.id());
+    assert_eq!(
+        offset as usize,
+        render_model::actor::MAX_ACTOR_POSE_BONES * render_model::actor::ACTOR_BONE_MATRIX_BYTES
+    );
+    assert!(offset * 2 <= previous.size());
+    let shader = crate::shader_safety::from_actor_wesl(
+        ACTOR_SHADER_SOURCE,
+        "actor.wesl",
+        render_model::ACTOR_GPU_INSTANCE_WORDS,
+        render_model::ACTOR_RIG_VERTEX_WORDS,
+    );
+    let bevy::shader::Source::Wesl(source) = shader.source else {
+        panic!("actor source is WESL");
+    };
+    crate::shader_test_support::assert_binding_visibility(
+        &shader_source::standalone(&source, &["COMPACT_BONES"]),
+        0,
+        &pipeline.bind_group_layout,
+    );
+    device.create_bind_group_layout(
+        "compact actor layout validation",
+        &pipeline.bind_group_layout.entries,
+    );
 }
 
 #[test]
@@ -604,9 +673,6 @@ fn native_multitexture_mixes_rgb_once_without_using_base_alpha_as_coverage() {
     assert!(
         ACTOR_SHADER_SOURCE.contains("material_class.z != 0u && all(input.multitexture_layers")
     );
-    assert!(
-        ACTOR_SHADER_SOURCE.contains("mix(mix(color.rgb, tex1.rgb, tex1.a), tex2.rgb, tex2.a)")
-    );
     assert!(ACTOR_SHADER_SOURCE.contains("!color_mask_material && !multitexture_material &&"));
     assert_eq!(
         std::mem::offset_of!(render_model::ActorGpuInstance, multitexture_layers) / 4,
@@ -629,7 +695,7 @@ fn diagnostic_body(runtime_id: u64, texture_layer: u32) -> render_model::ActorRi
                 session_id: 1,
                 dimension: 0,
                 runtime_id,
-                spawn_revision: 1,
+                spawn_revision: std::num::NonZeroU64::MIN,
                 ingress_sequence: 1,
                 source_tick: Some(1),
                 movement_revision: 1,
@@ -784,6 +850,7 @@ fn failed_actor_buffer_publications_skip_draws_and_later_publications_recover() 
             frame.rig.geometry_vertices = render_model::ActorRigVertexSegments::from_vertices(
                 vec![render_model::ActorRigVertex::default(); 12],
             );
+            frame.rig.geometry_spans = vec![frame.rig.geometry_spans[0]; 2].into();
         }
         {
             let _failure = crate::gpu_allocation::inject(move |owner, _| owner == label);

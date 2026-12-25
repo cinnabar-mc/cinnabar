@@ -4,6 +4,11 @@ use super::{UiRuntime, UiRuntimeError};
 
 use inventory::SequencedInventoryEvent;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static CRAFTING_MATCH_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl UiRuntime {
     pub fn enqueue_inventory_event(
         &mut self,
@@ -38,12 +43,13 @@ impl UiRuntime {
         player_runtime.inventory.pop_inventory_event()
     }
 
+    /// Follows the stream's committed crafting frontier; whether anything changed.
     pub fn synchronize_crafting_frontier(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
         session: u64,
         identity: Option<(u64, u64, Option<u64>)>,
-    ) {
+    ) -> bool {
         player_runtime
             .inventory
             .synchronize_crafting_frontier(session, identity)
@@ -76,6 +82,8 @@ impl UiRuntime {
         &self,
         player_runtime: &player_state::PlayerState,
     ) -> inventory::CraftGridMatch {
+        #[cfg(test)]
+        CRAFTING_MATCH_CALLS.with(|calls| calls.set(calls.get() + 1));
         player_runtime.inventory.crafting_match()
     }
 

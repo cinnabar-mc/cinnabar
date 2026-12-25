@@ -11,8 +11,10 @@ mod ci;
 mod cli;
 mod commands;
 mod diagnostic_bundle;
+mod instruction_budgets;
 mod metadata;
 mod selection;
+mod startup;
 mod symbolicate;
 mod web;
 mod worktrees;
@@ -38,7 +40,7 @@ pub enum DevtoolError {
     #[error("workspace package manifest `{0}` has no parent directory")]
     ManifestWithoutParent(PathBuf),
     #[error(
-        "{0}\nusage: devtool verify-affected --base <git-ref> [--dry-run] | ci-plan --base <git-ref> | capture | trace-summary --trace <file> | wt-gc | diag [--data-root <path>] | symbolicate <crash folder|minidump> [--symbols <dir|zip>] | check-web | build-web --assets <dir> --out <new-dir> [--release]"
+        "{0}\nusage: devtool verify-affected --base <git-ref> [--dry-run] | ci-plan --base <git-ref> | startup [--client <release-client>] [--runs <N>] | instruction-budgets [--out <dir>] [--base-counts <file>] [--accepted-in <file>] [--fail-on increase|never] [--cargo-profile <name>] | instruction-budgets --packages-with-budgets | instruction-budgets [--record] [--ratchet] --counts <file> | capture | trace-summary --trace <file> | wt-gc | diag [--data-root <path>] | symbolicate <crash folder|minidump> [--symbols <dir|zip>] | check-web | build-web --assets <dir> --out <new-dir> [--release] | mod new <name> | mod build [--project <directory>] [--release] | mod install <file.cmod> --server <world> | mod run [--project <directory>] [--release]"
     )]
     Usage(String),
     #[error("failed to run `{command}`: {source}")]
@@ -61,7 +63,11 @@ pub enum DevtoolError {
 /// Dispatches repository commands without requiring a Git base for utility commands.
 pub fn dispatch(args: Vec<String>) -> Result<(), DevtoolError> {
     match args.first().map(String::as_str) {
+        Some("mod") => cinnabar_cxb::project::run(&args[1..])
+            .map_err(|error| DevtoolError::Usage(format!("{error:#}"))),
         Some("diag") => diagnostic_bundle::run(&args[1..]),
+        Some("startup") => startup::run(&args[1..]),
+        Some("instruction-budgets") => instruction_budgets::run(&args[1..]),
         Some("capture") => capture::run(&args[1..], false),
         Some("trace-summary") => capture::run(&args[1..], true),
         Some("wt-gc") => worktrees::run(&args[1..]),

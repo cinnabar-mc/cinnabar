@@ -4,7 +4,6 @@ use assets::{
     TextureMip,
 };
 use bevy::{
-    camera::visibility::{self, VisibilityClass},
     prelude::{Changed, Component, Resource, Vec3},
     render::{
         extract_component::ExtractComponent, extract_resource::ExtractResource,
@@ -31,10 +30,9 @@ pub use api::{
     AcknowledgementSlot, AcknowledgementState, ChunkGpuRemovalQueue, ChunkUploadAcknowledgement,
     ChunkUploadAcknowledgements, ChunkUploadBudget, ChunkUploadPriority, ChunkUploadToken,
     CompletedFrameProbe, DEFAULT_ACKNOWLEDGEMENT_CAPACITY, DEFAULT_PRESENTED_FRAME_ACK_CAPACITY,
-    DEFAULT_ZERO_BYTE_OPERATIONS_PER_FRAME, FrameCompletionEvidence, ModelWitnessFrameEvaluation,
-    PendingGpuRemoval, PendingRemoval, PendingUpload, PresentedFrameAck, PresentedFrameGate,
-    PresentedFrameGateState, PublicationPermitSlot, RenderViewCohort, TargetRenderExpectation,
-    evaluate_model_witness_frame,
+    DEFAULT_ZERO_BYTE_OPERATIONS_PER_FRAME, FrameCompletionEvidence, PendingGpuRemoval,
+    PendingRemoval, PendingUpload, PresentedFrameAck, PresentedFrameGate, PresentedFrameGateState,
+    PublicationPermitSlot, RenderViewCohort, TargetRenderExpectation,
 };
 pub mod biome_tints;
 pub use biome_tints::{
@@ -44,6 +42,8 @@ pub use biome_tints::{
 };
 pub mod instance;
 pub use instance::ChunkRenderInstance;
+pub mod instance_changes;
+pub use instance_changes::ChunkInstanceChanges;
 pub mod texture_reload;
 pub use texture_reload::{ChunkTexturePreparation, ChunkTextureReload};
 pub mod textures;
@@ -61,22 +61,8 @@ pub use queue::{
     pending_upload_byte_len,
 };
 pub mod frame_evidence;
-pub use frame_evidence::{
-    ChunkStreamMask, MAX_MODEL_WITNESS_KEYS, MAX_TRANSPARENT_WITNESS_KEYS,
-    build_presented_frame_ack,
-};
+pub use frame_evidence::{ChunkStreamMask, build_presented_frame_ack};
 pub mod metrics;
 pub use metrics::{ModelWorkloadMetrics, TransparentSortMetrics};
-pub mod model_witness;
-pub use model_witness::{
-    ModelWitnessEvent, ModelWitnessEvidence, ModelWitnessEvidenceState, ModelWitnessFrameAck,
-    ModelWitnessManifestRecord, ModelWitnessRequest, ModelWitnessRequestError,
-};
-pub mod transparent_witness;
-pub use transparent_witness::{
-    TransparentWitnessEvent, TransparentWitnessEvidence, TransparentWitnessEvidenceState,
-    TransparentWitnessIncompleteEvent, TransparentWitnessRequest, TransparentWitnessRequestError,
-    TransparentWitnessStageEvent, TransparentWitnessStageRecord, TransparentWitnessToken,
-};
 pub mod schedule;
 pub use schedule::ChunkRenderApplySet;

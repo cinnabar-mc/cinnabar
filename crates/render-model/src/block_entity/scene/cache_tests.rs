@@ -79,16 +79,18 @@ fn reference_frame(
     let text = scene.text.as_ref().unwrap();
     let mut builder = MeshBuilder::new(atlas.size());
     for submission in submissions {
-        submission.light.apply(&mut builder);
+        submission
+            .light
+            .apply(&mut builder, submission.kind.culls_back_faces());
         emit_submission(
             &mut builder,
             atlas,
-            (&scene.heads, scene.bed.as_ref()),
+            (&scene.heads, scene.bed.as_ref(), &scene.chalkboards),
             submission,
             clock,
         );
     }
-    BlockEntityLight::Scalar(1.0).apply(&mut builder);
+    BlockEntityLight::Scalar(1.0).apply(&mut builder, false);
     for crack in cracks {
         emit_crack(&mut builder, atlas, crack);
     }
@@ -98,13 +100,7 @@ fn reference_frame(
             revision: scene.frame.revision.wrapping_add(1),
             atlas: scene.image.clone(),
             dynamic_revision: text.revision(),
-            dynamic_rgba8: if scene.frame.dynamic_revision != text.revision()
-                || scene.frame.dynamic_rgba8.is_empty()
-            {
-                Arc::from(text.pixels())
-            } else {
-                Arc::clone(&scene.frame.dynamic_rgba8)
-            },
+            canvases: text.canvases(),
             solid: builder.solid.into(),
             overlay: builder.overlay.into(),
             crack: builder.crack.into(),
@@ -115,6 +111,15 @@ fn reference_frame(
                 as f32,
         },
         rejected,
+    )
+}
+
+/// The dynamic atlas rows as `frame` publishes them.
+pub(super) fn dynamic_pixels(frame: &BlockEntityFrame) -> Vec<u8> {
+    let atlas = frame.atlas.as_ref().unwrap();
+    crate::block_entity::atlas::compose_canvases(
+        &frame.canvases,
+        [atlas.size[0], atlas.size[1] - atlas.static_height],
     )
 }
 
@@ -136,7 +141,7 @@ fn assert_matches_reference(
     assert_eq!(frame.portal_star_rect, expected.portal_star_rect);
     assert_eq!(frame.portal_time_seconds, expected.portal_time_seconds);
     assert_eq!(frame.dynamic_revision, expected.dynamic_revision);
-    assert_eq!(frame.dynamic_rgba8, expected.dynamic_rgba8);
+    assert_eq!(frame.canvases, expected.canvases);
     assert_eq!(scene.rejected_quads(), rejected);
 }
 
@@ -239,7 +244,7 @@ fn dynamic_atlas_updates_keep_static_meshes_and_asset_installs_invalidate_them()
     assert_matches_reference(&mut scene, 1.0, &[], &submissions);
     assert_eq!(scene.static_rebuilds, 3);
     assert_ne!(scene.frame.dynamic_revision, first.dynamic_revision);
-    assert_ne!(scene.frame.dynamic_rgba8, first.dynamic_rgba8);
+    assert_ne!(scene.frame.canvases, first.canvases);
     scene.install_assets(&assets_with_chest_offset(384));
     assert!(scene.cached_submissions.is_empty());
     assert_matches_reference(&mut scene, 2.0, &[], &submissions);
@@ -289,11 +294,12 @@ fn every_distinct_sign_text_keeps_its_own_canvas_and_an_unchanged_frame_rasteriz
     let first = scene.frame.clone();
     let image = first.atlas.as_ref().unwrap();
     assert!(image.size[1] > scene.atlas.as_ref().unwrap().static_height());
+    let pixels = dynamic_pixels(&first);
     for (key, rect) in rects.iter().enumerate() {
         let row = rect.y as usize - image.static_height as usize;
         let start = (row * image.size[0] as usize + rect.x as usize) * 4;
         assert_eq!(
-            &first.dynamic_rgba8[start..start + 4],
+            &pixels[start..start + 4],
             &canvas(key as u64)[..4],
             "sign {key} shows another sign's text"
         );
@@ -364,7 +370,7 @@ fn assert_cached_fragment_capacity(
         emit_submission(
             builder,
             atlas,
-            (&scene.heads, scene.bed.as_ref()),
+            (&scene.heads, scene.bed.as_ref(), &scene.chalkboards),
             &submission,
             SceneClock::default(),
         );
@@ -379,12 +385,12 @@ fn assert_cached_fragment_capacity(
         MAX_BLOCK_ENTITY_VERTICES - emitted,
         BlockEntityVertex::default(),
     );
-    assert!(fragment.matches(&submission, &fitting_prefix));
+    assert!(fragment.fits(&fitting_prefix));
     fragment.append_to(&mut fitting_prefix);
     assert_eq!(layer(&mut fitting_prefix).len(), MAX_BLOCK_ENTITY_VERTICES);
 
     assert!(
-        !fragment.matches(&submission, &fitting_prefix),
+        !fragment.fits(&fitting_prefix),
         "a moved cached fragment cannot bypass its saturated draw-layer budget"
     );
     emit(&mut fitting_prefix);
@@ -551,7 +557,8 @@ fn lobby_block_entity_frame_cost() {
                                 pattern: "stripe_bottom",
                                 color: [0.9, 0.1, 0.1],
                             },
-                        ],
+                        ]
+                        .into(),
                     }),
                 });
             }
@@ -623,7 +630,7 @@ fn identical_atlas_reinstalls_publish_fresh_sign_and_map_pixels() {
             let old_atlas = previous.atlas.as_ref().unwrap();
             assert_eq!(atlas.identity, old_atlas.identity);
             assert_eq!(atlas.size, old_atlas.size);
-            assert_ne!(frame.dynamic_rgba8, previous.dynamic_rgba8);
+            assert_ne!(dynamic_pixels(&frame), dynamic_pixels(&previous));
             assert!(frame.dynamic_revision > previous.dynamic_revision);
         }
         previous = Some(frame);
@@ -634,7 +641,7 @@ fn identical_atlas_reinstalls_publish_fresh_sign_and_map_pixels() {
     scene.install_assets(&assets);
     let empty = scene.update(SceneClock::default(), &[], &[]);
     assert!(empty.dynamic_revision > revision);
-    assert!(empty.dynamic_rgba8.iter().all(|pixel| *pixel == 0));
+    assert!(empty.canvases.is_empty());
     let revision = empty.dynamic_revision;
     let unchanged = scene.update(SceneClock::default(), &[], &[]);
     assert_eq!(unchanged.dynamic_revision, revision);
@@ -677,7 +684,7 @@ fn live_chest_artwork_reload_keeps_every_cached_sign_visible() {
             },
         )
         .unwrap();
-        scene.reload_assets(&replacement);
+        assert!(scene.reload_assets(&replacement));
         assert_eq!(scene.atlas().unwrap().text_pages(), pages);
         let shift = scene.atlas().unwrap().static_height() as f32
             - before.atlas.as_ref().unwrap().static_height as f32;
@@ -737,7 +744,7 @@ fn live_chest_artwork_reload_keeps_every_cached_sign_visible() {
                 &submissions,
             );
             assert_eq!(frame.solid.len(), count * 6);
-            assert_eq!(frame.dynamic_rgba8, before.dynamic_rgba8);
+            assert_eq!(frame.canvases, before.canvases);
             assert_eq!(frame.dynamic_revision, before.dynamic_revision);
             assert_ne!(
                 frame.atlas.as_ref().unwrap().identity,
@@ -848,7 +855,7 @@ fn artwork_publication_shares_prepared_static_pixels() {
         scene.atlas().unwrap().identity(),
         prepared.atlas().identity()
     );
-    scene.reload_prepared_assets(&prepared);
+    assert!(scene.reload_prepared_assets(&prepared));
     assert!(Arc::ptr_eq(
         prepared.atlas().static_rgba8(),
         scene.atlas().unwrap().static_rgba8()
@@ -859,3 +866,26 @@ fn artwork_publication_shares_prepared_static_pixels() {
     );
     assert_eq!(scene.atlas().unwrap().texel("mob/test", 0, 0), Some([7; 4]));
 }
+
+/// Sixty 60 Hz frames of 400 static chests beside a few animated portals.
+#[test]
+fn instruction_budget_settled_block_entity_frames() {
+    let mut scene = scene();
+    let submissions: Vec<_> = (0..400)
+        .map(|index| chest(index, 1.0))
+        .chain((400..408).map(portal))
+        .collect();
+    scene.update(SceneClock::default(), &[], &submissions);
+    test_instructions::count(|| {
+        for frame in 1..=60 {
+            let clock = SceneClock {
+                ticks: f64::from(frame) / 3.0,
+            };
+            std::hint::black_box(scene.update(clock, &[], &submissions));
+        }
+    });
+    assert!(!scene.frame.solid.is_empty(), "the chests draw");
+}
+
+#[path = "animated_tests.rs"]
+mod animated_tests;

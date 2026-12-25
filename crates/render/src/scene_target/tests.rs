@@ -46,8 +46,8 @@ fn shared_colour_retains_samples_until_one_discarding_resolve() {
             eprintln!("missing fixture: shared scene {samples}x MSAA format support");
             continue;
         }
-        let scene = SceneTarget::new(&device, size(), format, samples);
-        let resolved = SceneTarget::new(&device, size(), format, 1);
+        let scene = SceneTarget::new(&device, size(), format, samples).unwrap();
+        let resolved = SceneTarget::new(&device, size(), format, 1).unwrap();
         let mut resolves = 0;
         for encoded in [false, true, false, true, false] {
             let attachment = scene.attachment(encoded, LoadOp::Load, None);
@@ -62,7 +62,15 @@ fn shared_colour_retains_samples_until_one_discarding_resolve() {
             resolves += usize::from(final_attachment.resolve_target.is_some());
             assert_eq!(final_attachment.ops.store, StoreOp::Discard);
             assert_eq!(resolves, 1);
-            assert_eq!(scene.texture.usage(), TextureUsages::RENDER_ATTACHMENT);
+            // Two samples stay sampleable for the fused UI composite.
+            assert_eq!(
+                scene.texture.usage(),
+                if samples == 2 {
+                    TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING
+                } else {
+                    TextureUsages::RENDER_ATTACHMENT
+                }
+            );
             assert!(!scene.resolved.load(Ordering::Relaxed));
             let folded = scene.final_attachment(resolved.color_view(false));
             assert!(folded.resolve_target.is_some());
@@ -269,8 +277,8 @@ struct Hand { @location(0) colour: vec4f, @builtin(sample_mask) coverage: u32 }
                 .into(),
             ),
         });
-    let scene = SceneTarget::new(device, size(), format, samples);
-    let resolved = SceneTarget::new(device, size(), format, 1);
+    let scene = SceneTarget::new(device, size(), format, samples).unwrap();
+    let resolved = SceneTarget::new(device, size(), format, 1).unwrap();
     let opaque = pipeline(device, &shader, format, samples, "opaque", None);
     let transparent = pipeline(
         device,
@@ -381,9 +389,15 @@ fn an_unprepared_view_submits_no_scene_work_after_repeated_installation() {
     crate::render_test_support::assert_empty_render(&mut world);
 }
 
-/// An MSAA view keeps exactly one multisampled colour texture: the shared scene attachment.
-#[test]
-fn msaa_view_allocates_one_multisampled_colour_target() {
+/// As [`view_fixture`] in a world without a render adapter.
+fn msaa_view_fixture() -> (World, Entity, Schedule) {
+    let (world, view, schedule, _) = view_fixture();
+    (world, view, schedule)
+}
+
+/// A noop-device MSAA camera with Bevy's view targets and the scene attachment systems, and the
+/// adapter for tests that need its capabilities.
+pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
     use bevy::{
         camera::{
             CameraOutputMode, ClearColorConfig, MsaaWriteback, NormalizedRenderTarget, RenderTarget,
@@ -408,11 +422,13 @@ fn msaa_view_allocates_one_multisampled_colour_target() {
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
     let adapter = bevy::tasks::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, _) = bevy::tasks::block_on(adapter.request_device(&Default::default())).unwrap();
+    let (device, queue) =
+        bevy::tasks::block_on(adapter.request_device(&Default::default())).unwrap();
     let device = RenderDevice::from(device);
-    let mut world = World::new();
-    let world = &mut world;
+    let mut owned = World::new();
+    let world = &mut owned;
     world.insert_resource(device.clone());
+    world.insert_resource(bevy::render::renderer::RenderQueue::new(queue));
     let output = device.create_texture(&TextureDescriptor {
         label: Some("scene sample ownership output"),
         size: size(),
@@ -436,6 +452,7 @@ fn msaa_view_allocates_one_multisampled_colour_target() {
     world.insert_resource(TextureCache::default());
     world.insert_resource(ClearColor::default());
     world.init_resource::<WithheldSamples>();
+    world.init_resource::<MultisampleFallback>();
     world.init_resource::<CameraMainPassTextureFormats>();
     let view = world
         .spawn((
@@ -476,6 +493,15 @@ fn msaa_view_allocates_one_multisampled_colour_target() {
         prepare_view_targets.in_set(RenderSystems::PrepareViews),
         render_systems(),
     ));
+    (owned, view, schedule, RenderAdapter::new(adapter))
+}
+
+/// An MSAA view keeps exactly one multisampled colour texture: the shared scene attachment.
+#[test]
+fn msaa_view_allocates_one_multisampled_colour_target() {
+    use bevy::render::{camera::ExtractedCamera, view::ViewTarget};
+    let (mut owned, view, mut schedule) = msaa_view_fixture();
+    let world = &mut owned;
     schedule.run(world);
     let view = world.entity(view);
     assert_eq!(
@@ -536,4 +562,255 @@ fn msaa_view_allocates_one_multisampled_colour_target() {
             .main_texture_format(),
         render_scene::SCENE_HDR_FORMAT
     );
+}
+
+/// Running out of memory for multisampled scene colour must not quit: the view skips its world
+/// passes for that frame, renders single-sampled after, and retries MSAA on a resize.
+#[test]
+fn scene_colour_out_of_memory_falls_back_to_single_sample_until_resize() {
+    use bevy::{ecs::schedule::SingleThreadedExecutor, render::camera::ExtractedCamera};
+    let (mut owned, view, mut schedule) = msaa_view_fixture();
+    schedule.set_executor(SingleThreadedExecutor::new());
+    let world = &mut owned;
+    {
+        let _failure = crate::gpu_allocation::inject(|label, _| label == "shared main-pass colour");
+        schedule.run(world);
+    }
+    assert!(world.get::<SceneTarget>(view).is_none());
+    assert!(world.get::<SceneTargetUnavailable>(view).is_some());
+
+    schedule.run(world);
+    assert_eq!(world.get::<Msaa>(view), Some(&Msaa::Off));
+    assert_eq!(
+        world
+            .get::<SceneTarget>(view)
+            .unwrap()
+            .texture
+            .sample_count(),
+        1
+    );
+    assert!(world.get::<SceneTargetUnavailable>(view).is_none());
+
+    // Extraction restores the requested samples each frame; a new extent retries them.
+    *world.get_mut::<Msaa>(view).unwrap() = Msaa::Sample4;
+    world
+        .get_mut::<ExtractedCamera>(view)
+        .unwrap()
+        .physical_target_size = Some(UVec2::new(3, 3));
+    schedule.run(world);
+    assert_eq!(
+        world
+            .get::<SceneTarget>(view)
+            .unwrap()
+            .texture
+            .sample_count(),
+        4
+    );
+}
+
+/// A single-sample failure backs off instead of retrying every frame, then recovers.
+#[test]
+fn failed_scene_colour_backs_off_then_recovers() {
+    use bevy::ecs::schedule::SingleThreadedExecutor;
+    let (mut owned, view, mut schedule) = msaa_view_fixture();
+    schedule.set_executor(SingleThreadedExecutor::new());
+    let world = &mut owned;
+    *world.get_mut::<Msaa>(view).unwrap() = Msaa::Off;
+    let attempts = std::rc::Rc::new(std::cell::Cell::new(0));
+    let failure = crate::gpu_allocation::inject({
+        let attempts = attempts.clone();
+        move |label, _| {
+            let scene = label == "shared main-pass colour";
+            attempts.set(attempts.get() + usize::from(scene));
+            scene
+        }
+    });
+    for _ in 0..3 {
+        *world.get_mut::<Msaa>(view).unwrap() = Msaa::Off;
+        schedule.run(world);
+    }
+    assert_eq!(attempts.get(), 1);
+    assert!(world.get::<SceneTarget>(view).is_none());
+    drop(failure);
+    for _ in 0..8 {
+        *world.get_mut::<Msaa>(view).unwrap() = Msaa::Off;
+        schedule.run(world);
+    }
+    assert!(world.get::<SceneTarget>(view).is_some());
+    assert!(world.get::<SceneTargetUnavailable>(view).is_none());
+}
+
+/// Applies a reduced size after extraction has republished native camera dimensions.
+fn reduce_fallback_test_camera(mut views: Query<&mut ExtractedCamera>) {
+    for mut camera in &mut views {
+        camera.physical_target_size = camera.physical_target_size.map(|size| size / 2);
+        camera.physical_viewport_size = camera.physical_target_size;
+    }
+}
+
+#[test]
+fn scaled_allocation_failure_keeps_msaa_disabled_until_the_scaled_size_changes() {
+    let (mut owned, view, mut schedule) = msaa_view_fixture();
+    let world = &mut owned;
+    let native = UVec2::new(80, 60);
+    let scaled = native / 2;
+    world
+        .resource_mut::<MultisampleFallback>()
+        .0
+        .insert(view, scaled);
+    schedule.add_systems(
+        reduce_fallback_test_camera
+            .in_set(RenderSystems::CreateViews)
+            .in_set(crate::render_scale::RenderScaleSystems),
+    );
+    for _ in 0..3 {
+        world
+            .get_mut::<ExtractedCamera>(view)
+            .unwrap()
+            .physical_target_size = Some(native);
+        *world.get_mut::<Msaa>(view).unwrap() = Msaa::Sample4;
+        schedule.run(world);
+        assert_eq!(world.get::<Msaa>(view), Some(&Msaa::Off));
+        assert_eq!(
+            world.resource::<MultisampleFallback>().0.get(&view),
+            Some(&scaled)
+        );
+    }
+    world
+        .get_mut::<ExtractedCamera>(view)
+        .unwrap()
+        .physical_target_size = Some(native * 2);
+    *world.get_mut::<Msaa>(view).unwrap() = Msaa::Sample4;
+    schedule.run(world);
+    assert_eq!(world.get::<Msaa>(view), Some(&Msaa::Sample4));
+    assert!(
+        !world
+            .resource::<MultisampleFallback>()
+            .0
+            .contains_key(&view)
+    );
+}
+
+#[test]
+fn retained_passes_refuse_fallback_colour_while_the_msaa_scene_is_unavailable() {
+    let (mut world, view, mut schedule) = msaa_view_fixture();
+    schedule.run(&mut world);
+    assert_eq!(
+        world
+            .get::<SceneTarget>(view)
+            .unwrap()
+            .texture
+            .sample_count(),
+        4
+    );
+    for encoded in [false, true] {
+        let target = world.get::<ViewTarget>(view).unwrap();
+        let attachment = retained_color_attachment(&world, view, target, encoded).unwrap();
+        assert!(std::ptr::eq(
+            attachment.view,
+            &**world.get::<SceneTarget>(view).unwrap().color_view(encoded)
+        ));
+    }
+    world
+        .entity_mut(view)
+        .remove::<SceneTarget>()
+        .insert(SceneTargetUnavailable);
+    for encoded in [false, true] {
+        assert!(
+            retained_color_attachment(
+                &world,
+                view,
+                world.get::<ViewTarget>(view).unwrap(),
+                encoded
+            )
+            .is_none()
+        );
+    }
+    world.entity_mut(view).remove::<SceneTargetUnavailable>();
+    let target = world.get::<ViewTarget>(view).unwrap();
+    let attachment = retained_color_attachment(&world, view, target, false).unwrap();
+    assert!(std::ptr::eq(
+        attachment.view,
+        target.get_color_attachment().view
+    ));
+}
+
+/// The final resolve waits only for views whose every pass after the scene finish can ask for it.
+#[test]
+fn only_plain_sdr_views_with_a_resolve_table_and_ui_output_resolve_lazily() {
+    use bevy::prelude::World;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::NOOP,
+        backend_options: wgpu::BackendOptions {
+            noop: wgpu::NoopBackendOptions {
+                enable: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapter = bevy::tasks::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let (device, _) = bevy::tasks::block_on(adapter.request_device(&Default::default())).unwrap();
+    let table = device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default());
+    let mut world = World::new();
+    let plain = world.spawn(crate::render_test_support::camera(false)).id();
+    assert!(
+        !super::nodes::resolves_lazily(&world, plain),
+        "no table yet"
+    );
+    world.insert_resource(super::resolve_lut::ResolveLut { view: table.into() });
+    assert!(
+        !super::nodes::resolves_lazily(&world, plain),
+        "no UI output pass"
+    );
+    world.insert_resource(crate::ui_render::composite::output::UiPresentInstalled);
+    assert!(super::nodes::resolves_lazily(&world, plain));
+    let reserved = world
+        .spawn((
+            crate::render_test_support::camera(false),
+            crate::render_scale::RenderScaleReserve(bevy::math::UVec2::ONE),
+        ))
+        .id();
+    assert!(
+        super::nodes::resolves_lazily(&world, reserved),
+        "a warm UI target must not cost a full-size view its lazy resolve"
+    );
+    let hdr = world.spawn(crate::render_test_support::camera(true)).id();
+    let fxaa = world
+        .spawn((
+            crate::render_test_support::camera(false),
+            bevy::anti_alias::fxaa::Fxaa::default(),
+        ))
+        .id();
+    let pack = world
+        .spawn((
+            crate::render_test_support::camera(false),
+            render_scene::shaderpack::ShaderPackRendering,
+        ))
+        .id();
+    let scaled = world
+        .spawn((
+            crate::render_test_support::camera(false),
+            crate::render_scale::RenderScaleOutput(bevy::math::UVec2::ONE),
+        ))
+        .id();
+    for view in [hdr, fxaa, pack, scaled] {
+        assert!(!super::nodes::resolves_lazily(&world, view));
+    }
 }

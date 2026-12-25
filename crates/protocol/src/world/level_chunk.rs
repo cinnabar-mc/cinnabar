@@ -1,5 +1,5 @@
-use bedrock_protocol_1_26_51::enums::SubChunkRequestResult;
-use bedrock_protocol_1_26_51::packets::{LevelChunk, SubChunk};
+use bedrock_protocol_1_26_70::enums::SubChunkRequestResult;
+use bedrock_protocol_1_26_70::packets::{LevelChunk, SubChunk};
 
 use super::requests::checked_sub_chunk_position;
 use super::{
@@ -59,6 +59,17 @@ pub(super) fn normalize_level_chunk(
     Ok(event)
 }
 
+/// Takes over a payload no one else holds and copies a shared one. The result never keeps more
+/// than its own bytes, so a slice of a received batch cannot keep that batch alive.
+fn owned_payload(payload: bytes::Bytes) -> Vec<u8> {
+    if !payload.is_unique() {
+        return payload.to_vec();
+    }
+    let mut payload = Vec::from(payload);
+    payload.shrink_to_fit();
+    payload
+}
+
 /// Normalizes an uncached SubChunk reply, resolving each entry's absolute position.
 pub(super) fn normalize_sub_chunks(
     packet: SubChunk,
@@ -89,23 +100,23 @@ pub(super) fn normalize_sub_chunks(
             SubChunkRequestResult::Success => SubChunkResult::Success {
                 payload: entry
                     .serialized_sub_chunk
-                    .map(|payload| payload.to_vec())
+                    .map(owned_payload)
                     .unwrap_or_default(),
             },
-            SubChunkRequestResult::Successallair => SubChunkResult::AllAir,
+            SubChunkRequestResult::SuccessAllAir => SubChunkResult::AllAir,
             SubChunkRequestResult::Unknown(0) => {
                 SubChunkResult::Unavailable(SubChunkUnavailable::Undefined)
             }
-            SubChunkRequestResult::Levelchunkdoesntexist => {
+            SubChunkRequestResult::LevelChunkDoesntExist => {
                 SubChunkResult::Unavailable(SubChunkUnavailable::ChunkNotFound)
             }
-            SubChunkRequestResult::Wrongdimension => {
+            SubChunkRequestResult::WrongDimension => {
                 SubChunkResult::Unavailable(SubChunkUnavailable::InvalidDimension)
             }
-            SubChunkRequestResult::Playerdoesntexist => {
+            SubChunkRequestResult::PlayerDoesntExist => {
                 SubChunkResult::Unavailable(SubChunkUnavailable::PlayerNotFound)
             }
-            SubChunkRequestResult::Indexoutofbounds => {
+            SubChunkRequestResult::IndexOutOfBounds => {
                 SubChunkResult::Unavailable(SubChunkUnavailable::YIndexOutOfBounds)
             }
             SubChunkRequestResult::Unknown(value) => {

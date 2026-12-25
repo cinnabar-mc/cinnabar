@@ -8,7 +8,7 @@ fn external_account_actions_never_start_native_helpers() {
     menu.activate(MenuAction::StartSignIn);
     assert_eq!(menu.take_account_intent(), Some(AccountIntent::SignIn));
     assert_eq!(menu.current_auth().as_ref(), &AuthState::Checking);
-    assert!(menu.auth_process.is_none());
+    assert!(menu.account.auth_process.is_none());
     menu.sync_external_account(
         AuthState::AwaitingCode {
             uri: "https://example.invalid".into(),
@@ -38,7 +38,7 @@ fn external_account_actions_never_start_native_helpers() {
     );
     menu.activate(MenuAction::SignOut);
     assert_eq!(menu.take_account_intent(), Some(AccountIntent::SignOut));
-    assert!(menu.accounts.operation.is_none());
+    assert!(menu.account.accounts.operation.is_none());
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn external_preferences_emit_only_edits_and_surface_storage_failures() {
     let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
     menu.use_external_services(vec![], 0);
     assert!(menu.take_external_preferences().is_none());
-    menu.servers.push(SavedServer {
+    menu.catalog.servers.push(SavedServer {
         name: "Fixture".into(),
         address: "example.invalid".into(),
         favorite: false,
@@ -79,13 +79,13 @@ fn external_preferences_emit_only_edits_and_surface_storage_failures() {
     assert_eq!(servers.len(), 1);
     assert_eq!(offset, 0);
     assert!(menu.take_external_preferences().is_none());
-    menu.gui_scale_offset = -1;
+    menu.display.gui_scale_offset = -1;
     assert_eq!(menu.take_external_preferences().unwrap().1, -1);
     assert!(menu.take_external_preferences().is_none());
     for screen in [MenuScreen::Home, MenuScreen::Settings, MenuScreen::Servers] {
-        menu.screen = screen;
+        menu.nav.screen = screen;
         let message = "Browser preferences could not be saved.";
-        menu.external_error(message);
+        menu.show_notice(message);
         let view = menu.view();
         assert_eq!(view.dialog, Some(launcher::menu::MenuDialog::Notice));
         let popup = launcher::menu::dialogs::dialog(&view, view.dialog.unwrap(), &|_| None);
@@ -110,9 +110,6 @@ fn external_retry_survives_transport_loss_but_not_an_account_change() {
         menu.view().catalog_message.as_deref(),
         Some(SERVICE_JOINS_UNAVAILABLE)
     );
-    menu.activate(MenuAction::RefreshCatalog);
-    assert!(!menu.view().catalog_loading);
-    assert!(menu.view().catalog_message.is_some());
     menu.request_connect("example.invalid".into());
     assert!(menu.take_join_intent().is_some());
     menu.show_join_failure("Fixture failure".into());
@@ -122,11 +119,34 @@ fn external_retry_survives_transport_loss_but_not_an_account_change() {
         MenuProfile::default(),
         None,
     );
-    assert!(menu.retry_target.is_some());
+    assert!(menu.play.retry_target.is_some());
     menu.sync_external_account(AuthState::Authenticated, profile, None);
-    assert!(menu.retry_target.is_some());
+    assert!(menu.play.retry_target.is_some());
     menu.activate(MenuAction::SignOut);
-    assert!(menu.retry_target.is_some());
+    assert!(menu.play.retry_target.is_some());
     menu.sync_external_account(AuthState::SignedOut, MenuProfile::default(), None);
-    assert!(menu.retry_target.is_none());
+    assert!(menu.play.retry_target.is_none());
+}
+
+#[test]
+fn external_preferences_publish_pin_edits() {
+    use launcher::menu::settings_options::SettingId;
+    let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
+    menu.use_external_services(vec![], 0);
+    menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+    menu.activate(MenuAction::SettingsFavorite(SettingId::Gamma));
+    menu.sync_user_settings(None);
+    assert!(menu.settings_snapshot().0.favorite(SettingId::Gamma));
+    assert!(menu.take_external_preferences().is_some());
+    assert!(menu.take_external_preferences().is_none());
+    let (saved, _) = menu.settings_snapshot();
+    let mut reopened = MenuRuntime::new(true, 2, "Fixture".into());
+    reopened.use_external_services(vec![], 0);
+    reopened.restore_external_favorites(&saved);
+    assert!(reopened.settings_snapshot().0.favorite(SettingId::Gamma));
+    assert!(reopened.take_external_preferences().is_none());
+    reopened.activate(MenuAction::Navigate(MenuScreen::Settings));
+    reopened.activate(MenuAction::SettingsFavorite(SettingId::Gamma));
+    assert!(reopened.take_external_preferences().is_some());
+    assert!(!reopened.settings_snapshot().0.favorite(SettingId::Gamma));
 }

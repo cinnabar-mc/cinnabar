@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{MovementEffects, MovementMode, SimulationError, VerticalPhysics};
+use super::{MovementEffects, MovementMode, SimulationError, SneakProfile, VerticalPhysics};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -11,9 +11,22 @@ pub struct MovementInput {
     /// Spectator travel ignores terrain collision and block contact effects.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spectator: bool,
-    /// Bypasses terrain clipping while preserving the selected travel physics.
+    /// Bypasses terrain clipping and block movement slowdowns while preserving
+    /// the selected travel physics.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_clip: bool,
+    /// Server actor flag that replaces ejection from overlapped blocks with a gentle push.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push_towards_closest_space: bool,
+    /// Independent pose flags request a compact body even when flight owns travel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub horizontal_pose: bool,
+    /// The swimming flag, which ability flight keeps and still steers by in water.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub swim_flag: bool,
+    /// The swim-or-crawl flag after this tick's pose producers have run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swim_pose_active: Option<bool>,
     pub strafe: f64,
     pub forward: f64,
     pub yaw_degrees: f64,
@@ -21,9 +34,16 @@ pub struct MovementInput {
     pub jump_pressed: bool,
     pub sprinting: bool,
     pub sneaking: bool,
+    /// Level sneaking dimensions, retained with each tick for deterministic replay.
+    #[serde(default, skip_serializing_if = "SneakProfile::is_current")]
+    pub sneak_profile: SneakProfile,
     /// Tick-captured authority that disables travel without discarding device input.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub immobile: bool,
+    /// The terrain around the player is not loaded, so this tick samples no block: the body
+    /// holds its place, velocity, jump delay and last collisions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terrain_wait: bool,
     /// Suppresses this tick's travel while jump state and block contacts still update.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip_travel: bool,
@@ -48,7 +68,12 @@ pub struct MovementInput {
     /// Client-selected locomotion mode; `Walking` runs the oracle-validated path.
     #[serde(default, skip_serializing_if = "is_walking")]
     pub mode: MovementMode,
-    /// Look pitch, degrees positive downward. Read only by swimming and gliding.
+    /// Mode whose physics this tick runs. A local flight toggle reaches the vertical controls and
+    /// hover through `mode` at once but travel only on the next tick; `None` uses `mode`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub travel_mode: Option<MovementMode>,
+    /// Look pitch, degrees positive downward. Read by gliding and by the swim
+    /// steering that a flyer keeps.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pitch_degrees: f64,
     /// Tick-captured height of the pose-adjusted eye anchor above the feet. The
@@ -80,9 +105,29 @@ pub struct MovementInput {
     /// Swift Sneak level on the leggings, captured for this tick and replay.
     #[serde(default, skip_serializing_if = "is_zero_level")]
     pub swift_sneak: u8,
+    /// Whether the sneak control is held, whatever the pose: flight descends, water sinks and
+    /// edges are guarded by the control alone. `None` uses `sneaking`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sneak_control: Option<bool>,
+    /// Factor the preceding tick's pose applies to the move vector. `None` derives it from this
+    /// tick's `sneaking` and `mode`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose_speed_factor: Option<f32>,
+    /// The input mode's request to descend through a climbable block, as
+    /// vanilla's descent action reads it; `None` uses `sneaking`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub descent_request: Option<bool>,
+    /// Snow-standing capability (leather boots): powder snow climbs like a
+    /// ladder and counts as a block-climber ascending and descending block.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_stand_on_snow: bool,
     /// Ability vertical flight speed (per-tick acceleration scale); `None` selects 1.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_fly_speed: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fly_up_slow: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fly_down_slow: bool,
     /// Creative flight hovers with stronger damping than other flying modes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub creative_flight: bool,
@@ -91,9 +136,34 @@ pub struct MovementInput {
     pub fly_speed: Option<f64>,
     #[serde(default, skip_serializing_if = "VerticalPhysics::is_default")]
     pub vertical_physics: VerticalPhysics,
+    /// An Instabuild glider is holding jump after the glide's first ten ticks,
+    /// so the glide input pushes it upward before this tick's travel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub glide_ascent: bool,
+    /// Mobs within [`super::PlayerState::spin_reach`] when the tick ran live. Replay reuses the
+    /// count instead of searching for mobs that have moved since.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub struck_mobs: u32,
 }
 
 impl MovementInput {
+    pub(super) fn sneak_control(&self) -> bool {
+        self.sneak_control.unwrap_or(self.sneaking)
+    }
+
+    pub(super) fn travel(&self) -> MovementMode {
+        self.travel_mode.unwrap_or(self.mode)
+    }
+
+    pub(super) fn flight_controls(&self) -> bool {
+        self.mode == MovementMode::Flying
+    }
+
+    /// Flight climbs ledges from midair, every other mode has to start on the ground.
+    pub(super) fn can_step(&self, grounded: bool) -> bool {
+        grounded || self.flight_controls()
+    }
+
     /// Returns the item- and pose-adjusted controls used by the simulator for this input.
     #[must_use]
     pub fn processed_controls(self) -> super::ProcessedControls {
@@ -106,6 +176,10 @@ fn is_walking(mode: &MovementMode) -> bool {
 }
 
 fn is_zero_level(value: &u8) -> bool {
+    *value == 0
+}
+
+fn is_zero_count(value: &u32) -> bool {
     *value == 0
 }
 
@@ -138,14 +212,20 @@ pub(super) fn validate(input: MovementInput) -> Result<(), SimulationError> {
     {
         return Err(SimulationError::InvalidLiquidContactHeight);
     }
-    if input
-        .vertical_physics
-        .air_drag_modifier
-        .is_some_and(|modifier| !modifier.is_finite())
-    {
-        return Err(SimulationError::NonFiniteInput {
-            field: "air_drag_modifier",
-        });
+    for (field, modifier) in [
+        (
+            "air_drag_modifier",
+            input.vertical_physics.air_drag_modifier,
+        ),
+        (
+            "friction_modifier",
+            input.vertical_physics.friction_modifier,
+        ),
+        ("bounciness", input.vertical_physics.bounciness),
+    ] {
+        if modifier.is_some_and(|modifier| !modifier.is_finite()) {
+            return Err(SimulationError::NonFiniteInput { field });
+        }
     }
     if input
         .item_use_movement_modifier

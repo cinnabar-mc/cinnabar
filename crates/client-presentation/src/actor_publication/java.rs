@@ -14,12 +14,14 @@ use render_model::{
     },
 };
 
-use super::hand::{HandInputs, HandSource, hand_progress, item_atlas, vanilla_hand_source};
+use super::hand::{
+    HandInputs, HandSource, decorated_item_atlas, hand_progress, vanilla_hand_source,
+};
 use crate::presentation::{
     actors::{ActorRigPresentation, convert_bones, convert_bones_with, lerp_degrees, wrap_degrees},
     equipment::{
         ActorEquipmentInput, EquipmentRuntime, FirstPersonArms, FirstPersonHand, WornItem,
-        java_draws_attachable, remote_input,
+        java_draws_attachable,
     },
 };
 
@@ -230,7 +232,7 @@ impl PoseScratch {
 }
 
 /// Java's body-yaw rig, pose and animated skin layers for a player at the frame, unless
-/// vanilla keeps its posture; `local` holds the client's own equipment.
+/// vanilla keeps its posture.
 pub(super) struct ThirdPerson<'a> {
     pub(super) rig: ActorRigSnapshot<'a>,
     pub(super) bones: Arc<[RenderBoneTransform]>,
@@ -244,11 +246,13 @@ pub(super) struct Posed {
     pub(super) cape: JavaCapeInput,
 }
 
+/// Poses `actor` holding the item named `main`; `local` marks the client's own player.
 pub(super) fn third_person<'a>(
     stream: &WorldStream,
     rig: &ActorRigSnapshot<'a>,
     actor: &ActorSnapshot,
-    local: Option<&ActorEquipmentInput>,
+    main: Option<&str>,
+    local: bool,
     alpha: f32,
     scratch: &mut PoseScratch,
 ) -> Option<ThirdPerson<'a>> {
@@ -267,23 +271,12 @@ pub(super) fn third_person<'a>(
         java_rig.previous_body_yaw = body_yaw;
         java_rig.body_yaw = body_yaw;
     }
-    let head_yaw = head_look(actor, alpha, local.is_some()).0;
+    let head_yaw = head_look(actor, alpha, local).0;
     if let Some(body_yaw) = mounted::body_yaw(stream, actor, head_yaw, alpha) {
         java_rig.previous_body_yaw = body_yaw;
         java_rig.body_yaw = body_yaw;
     }
-    let main = match local {
-        Some(equipment) => equipment.main.clone(),
-        None => remote_input(stream, actor.runtime_id).main,
-    }
-    .map(|item| item.identifier);
-    let pose = java::java_biped(&third_person_input(
-        &java_rig,
-        actor,
-        main.as_deref(),
-        alpha,
-        local.is_some(),
-    ));
+    let pose = java::java_biped(&third_person_input(&java_rig, actor, main, alpha, local));
     let parts = [0, 1, 2, 3, 4, 5];
     let bones = scratch.retargeted(stream, &java_rig, &pose, &parts, alpha)?;
     let skin_layers = if rig.skin_layers.is_empty() {
@@ -383,13 +376,13 @@ fn third_person_input(
     local: bool,
 ) -> JavaBipedInput {
     let motion = rig.java;
-    let lerp = |[from, to]: [f32; 2]| from + (to - from) * alpha;
+    let (limb_swing, limb_amount) = motion.limb_motion(alpha);
     let body_yaw = lerp_degrees(rig.previous_body_yaw, rig.body_yaw, alpha);
     let (head_yaw, head_pitch) = head_look(actor, alpha, local);
     let using = actor.is_using_item();
     JavaBipedInput {
-        limb_swing: motion.limb_swing[1] - motion.limb_amount[1] * (1.0 - alpha),
-        limb_amount: lerp(motion.limb_amount).min(1.0),
+        limb_swing,
+        limb_amount,
         age: actor.status.age_ticks as f32 + alpha,
         head_yaw: wrap_degrees(head_yaw - body_yaw),
         head_pitch,
@@ -581,6 +574,7 @@ pub(super) fn hand_source(
             stream.authority().actor(runtime_id)?,
             &rig,
             main_attachable_input,
+            true,
         ))
     });
     if vanilla_draws(main.as_ref(), equipment_input.off.as_ref(), |item| {
@@ -620,73 +614,99 @@ pub(super) fn hand_source(
         return Some(source);
     }
     let main_layer = main.as_ref().and_then(|item| {
-        let attachable =
-            (retained == selected && java_draws_attachable(&item.identifier)).then(|| {
-                item_animation?;
-                let (use_ticks, _) =
-                    use_clock(rig.hand[1].use_ticks, alpha, item_animation.as_ref());
-                let main_attachable_input = actor_animation::AttachableAnimationInput {
-                    animation_frame: java_bow_frame(use_ticks),
-                    ..main_attachable_input
-                };
-                let actor = stream.authority().actor(runtime_id)?;
-                cache.native_pose.apply(&mut inputs);
-                equipment.first_person_selected_attachable(
-                    &inputs.presentation.submission,
-                    item,
-                    main_selection.as_ref()?,
-                    actor,
-                    &rig,
-                    main_attachable_input,
-                    Some(hand),
-                )
-            });
-        let layer = attachable.flatten().or_else(|| {
-            equipment.first_person_java_item_with_use(
+        let icon_fallback = main_selection
+            .as_ref()
+            .is_some_and(|selected| selected.uses_icon_fallback());
+        let attachable = (!icon_fallback
+            && retained == selected
+            && java_draws_attachable(&item.identifier))
+        .then(|| {
+            item_animation?;
+            let (use_ticks, _) = use_clock(rig.hand[1].use_ticks, alpha, item_animation.as_ref());
+            let main_attachable_input = actor_animation::AttachableAnimationInput {
+                animation_frame: java_bow_frame(use_ticks),
+                ..main_attachable_input
+            };
+            let actor = stream.authority().actor(runtime_id)?;
+            cache.native_pose.apply(&mut inputs);
+            equipment.first_person_selected_attachable(
                 &inputs.presentation.submission,
                 item,
-                hand,
-                item_animation
-                    .map(|input| {
-                        super::hand::attachable_hand_input(
-                            &retained_equipment,
-                            owner_equipment,
-                            input,
-                            false,
-                        )
-                    })
-                    .map(|input| actor_animation::AttachableAnimationInput {
-                        held_item_scale: rig.held_item_scale,
-                        ..input
-                    })
-                    .unwrap_or(actor_animation::AttachableAnimationInput {
-                        held_item_scale: rig.held_item_scale,
-                        ..Default::default()
-                    }),
+                main_selection.as_ref()?,
+                actor,
+                &rig,
+                main_attachable_input,
+                Some(hand),
             )
+        });
+        let mut layer = attachable.flatten().or_else(|| {
+            let input = item_animation
+                .map(|input| {
+                    super::hand::attachable_hand_input(
+                        &retained_equipment,
+                        owner_equipment,
+                        input,
+                        false,
+                    )
+                })
+                .map(|input| actor_animation::AttachableAnimationInput {
+                    held_item_scale: rig.held_item_scale,
+                    ..input
+                })
+                .unwrap_or(actor_animation::AttachableAnimationInput {
+                    held_item_scale: rig.held_item_scale,
+                    ..Default::default()
+                });
+            if icon_fallback {
+                equipment.first_person_java_icon_with_use(
+                    &inputs.presentation.submission,
+                    item,
+                    hand,
+                    input,
+                )
+            } else {
+                equipment.first_person_java_item_with_use(
+                    &inputs.presentation.submission,
+                    item,
+                    hand,
+                    input,
+                )
+            }
         })?;
-        let atlas = item_atlas(&layer, artwork)?;
+        let atlas = decorated_item_atlas(equipment, item, &mut layer, artwork)?;
         Some((layer, atlas))
     });
     let off_layer = equipment_input.off.as_ref().and_then(|item| {
+        let mut icon_fallback = false;
         let attachable = item_animation.and_then(|mut input| {
             input.frame_alpha = alpha;
             let input =
                 super::hand::attachable_hand_input(equipment_input, owner_equipment, input, true);
             let actor = stream.authority().actor(runtime_id)?;
+            let selected = equipment.select_held_item(item, actor, &rig, input, true);
+            icon_fallback = selected.uses_icon_fallback();
+            if icon_fallback {
+                return None;
+            }
             cache.native_pose.apply(&mut inputs);
-            equipment.first_person_attachable(
+            equipment.first_person_selected_attachable(
                 &inputs.presentation.submission,
                 item,
+                &selected,
                 actor,
                 &rig,
                 input,
                 None,
             )
         });
-        let layer = attachable
-            .or_else(|| equipment.first_person_offhand(&inputs.presentation.submission, item))?;
-        let atlas = item_atlas(&layer, artwork)?;
+        let mut layer = attachable.or_else(|| {
+            if icon_fallback {
+                equipment.first_person_offhand_icon(&inputs.presentation.submission, item)
+            } else {
+                equipment.first_person_offhand(&inputs.presentation.submission, item)
+            }
+        })?;
+        let atlas = decorated_item_atlas(equipment, item, &mut layer, artwork)?;
         Some((layer, atlas))
     });
     // A missing held-item image does not make the hand empty. The empty arm's fixed pose is
@@ -717,10 +737,18 @@ pub(super) fn hand_source(
         }
         None => (None, None),
     };
+    let mut items = [main_layer, off_layer];
+    let held_models = super::hand::take_held(&mut items);
     Some(HandSource {
+        models: Vec::new(),
+        held_models,
+        visibility: Default::default(),
         presentation: inputs.presentation,
         body,
-        items: [main_layer, off_layer],
+        skins: Vec::new(),
+        hides_empty_hand: false,
+        items,
+        maps: Default::default(),
         item_glint: inputs.artwork.item_glint.clone(),
         motion,
         body_camera,

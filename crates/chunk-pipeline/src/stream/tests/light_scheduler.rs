@@ -112,7 +112,7 @@ pub(super) fn light_test_assets() -> RuntimeAssets {
                     rgba8: vec![0xff; size as usize * size as usize * 4].into_boxed_slice(),
                 })
                 .collect::<Vec<_>>()
-                .into_boxed_slice(),
+                .into(),
         })]
         .into_boxed_slice(),
         biomes: CompiledBiomeAssets::diagnostic(),
@@ -190,8 +190,8 @@ pub(super) fn install_current_light(
 ) {
     let resident_blocks = stream.authority.terrain().sub_chunk(key).is_some();
     if resident_blocks {
-        stream.resident.insert(key);
-        stream.known_air.remove(&key);
+        stream.residency.resident.insert(key);
+        stream.residency.known_air.remove(&key);
     } else {
         stream.record_known_air(key);
     }
@@ -201,23 +201,17 @@ pub(super) fn install_current_light(
     let light_revision = block_generation.wrapping_add(10_000);
     stream
         .lighting
-        .block_generations
-        .insert(key, block_generation);
+        .sections
+        .set_block_generation(key, block_generation);
     let light = SubChunkLight::uniform(block, sky, light_revision).unwrap();
     if resident_blocks {
         stream.lighting.store.insert_resident(key, light);
     } else {
         stream.lighting.store.insert_known_air(key, light);
     }
-    stream.lighting.ownership.insert(
+    stream.lighting.sections.record_solve(
         key,
-        LightOwnership {
-            block_generation,
-            light_revision,
-        },
-    );
-    stream.lighting.direct_sky.insert(
-        key,
+        block_generation,
         StoredDirectSky {
             light_revision,
             mask: Arc::new(DirectSkyMask::Uniform(direct)),
@@ -238,7 +232,7 @@ fn synthetic_light_completion(
     let revision = stream.mark_light_dirty_exact(key).unwrap();
     let identity = LightJobIdentity {
         revision,
-        block_generation: stream.lighting.block_generations[&key],
+        block_generation: stream.lighting.sections.block_generation(key).unwrap(),
         previous_light_generation: stream
             .lighting
             .store
@@ -259,6 +253,7 @@ fn synthetic_light_completion(
             light_levels_changed,
             direct_sky_changed,
             changed_faces,
+            equal_prior: None,
         }),
         queue_wait: Duration::ZERO,
         duration: Duration::from_millis(3),
@@ -267,18 +262,23 @@ fn synthetic_light_completion(
 
 mod air_fixed_point;
 mod boundary_dominance;
+mod changed_cells;
 mod column_propagation;
 mod convergence;
 mod dependency_lifecycle;
+mod equal_completions;
 mod filter_dominance;
 mod mesh_fairness;
 mod mesh_light_dependencies;
+mod notification_refresh;
 mod provenance;
 mod scheduling_priority;
 mod sky_boundary;
 mod worker_caps;
 
 mod mesh_admission;
+mod mesh_preparation;
+mod output_bounds_reload;
 
 mod backlog;
 mod mixed_prefix;
@@ -326,3 +326,5 @@ fn settle_light_waits_for_retired_worker_slots() {
     joined.unwrap();
     assert!(stream.light_is_current(key));
 }
+
+mod batch_preparation;

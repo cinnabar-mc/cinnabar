@@ -1,13 +1,34 @@
-//! Changing editor positions, feedback and contextual widget captions.
+//! Changing editor positions, feedback and the contextual widget caption.
 
 use super::*;
 
 impl HudEditor {
-    /// Binds changing positions and selection without regenerating the catalog.
+    /// Binds changing values without regenerating the catalog.
     pub(super) fn data(&self) -> DataSource {
         let mut data = cards::data(&self.draft, self.viewport);
         data.set_global("#editor_label", Scalar::Text(self.editor_label().into()));
-        data.set_global("#grid_visible", Scalar::Bool(self.snap));
+        data.set_global("#grid_visible", Scalar::Bool(self.grid));
+        data.set_global(
+            "#grid_label",
+            Scalar::Text(if self.grid { "Grid: ON" } else { "Grid: OFF" }.into()),
+        );
+        data.set_global(
+            "#snap_label",
+            Scalar::Text(if self.snap { "Snap: ON" } else { "Snap: OFF" }.into()),
+        );
+        for (name, available) in ["undo", "redo"].into_iter().zip(self.history.available()) {
+            data.set_global(format!("#hud_can_{name}"), Scalar::Bool(available));
+            data.set_global(
+                format!("#hud_{name}_alpha"),
+                Scalar::Num(if available { 1. } else { 0.35 }),
+            );
+        }
+        self.write_geometry(&mut data);
+        data
+    }
+
+    /// Writes the alignment guides, card outlines and distance measurements.
+    fn write_geometry(&self, data: &mut DataSource) {
         for axis in 0..2 {
             let guide = self.drag.as_ref().and_then(|drag| drag.guides[axis]);
             data.set_global(
@@ -21,82 +42,59 @@ impl HudEditor {
                 Scalar::Json(serde_json::json!(at)),
             );
         }
-        if let Some(surface) = &self.draft.surface {
-            crate::mod_panel::surface::bind(surface, &mut data);
-            crate::mod_panel::surface::viewport(&mut data, self.viewport);
+        let style = EditorStyle::default();
+        let hovered = self.hovered_card();
+        for index in 0..self.draft.cards.len() {
+            data.set_global(
+                format!("#bounds_{index}_color"),
+                Scalar::Json(serde_json::json!(if self.selected == Some(index) {
+                    style.selected
+                } else if hovered == Some(index) {
+                    style.outline
+                } else {
+                    [0_f32; 4]
+                })),
+            );
         }
-        data.set_global(
-            "#grid_label",
-            Scalar::Text(if self.snap { "Grid: ON" } else { "Grid: OFF" }.into()),
-        );
-        write_bounds(&mut data, &self.draft, self.viewport, self.selected);
-        data
+        if let Some(drag) = &self.drag {
+            for index in drag.targets.into_iter().flatten() {
+                data.set_global(
+                    format!("#bounds_{index}_color"),
+                    Scalar::Json(serde_json::json!(style.guide)),
+                );
+            }
+        }
+        let rect = |card: &ui::mod_hud::Card| {
+            (cards::origin(card, self.viewport), cards::dimensions(card))
+        };
+        let selected = self
+            .selected
+            .and_then(|index| self.draft.cards.get(index))
+            .map(rect);
+        let obstacles: Vec<_> = self
+            .draft
+            .cards
+            .iter()
+            .map(|card| {
+                let (at, size) = rect(card);
+                [at[0], at[1], size[0], size[1]]
+            })
+            .collect();
+        feedback::measurements(data, self.viewport, selected, &obstacles);
     }
+
+    /// Hovered card index, independent of the retained frame so rebuilds keep the outline.
+    fn hovered_card(&self) -> Option<usize> {
+        self.hovered.filter(|index| *index < self.draft.cards.len())
+    }
+
     /// Names the hovered widget or current selection without placing labels over nearby cards.
     fn editor_label(&self) -> &str {
-        let hovered = self.frame.as_ref().and_then(|frame| {
-            let key = self.view.hovered.as_ref()?;
-            let action = frame
-                .hits
-                .iter()
-                .find(|hit| &hit.key == key)?
-                .pressed
-                .as_deref()?;
-            action
-                .strip_prefix("hud.card:")
-                .and_then(|index| index.parse().ok())
-                .or_else(|| {
-                    action
-                        .strip_prefix("hud.resize:")?
-                        .split_once(':')?
-                        .0
-                        .parse()
-                        .ok()
-                })
-        });
-        hovered
+        self.hovered_card()
             .or(self.selected)
             .and_then(|index| self.draft.cards.get(index))
-            .map(|card| {
-                if card.editor_label.is_empty() {
-                    card.id.as_str()
-                } else {
-                    card.editor_label.as_str()
-                }
-            })
+            .map(ui::mod_hud::Card::editor_name)
             .unwrap_or("Select a widget")
-    }
-}
-
-/// Refreshes labels after native font measurement without replacing icon or transition bindings.
-pub(super) fn write_bounds(
-    data: &mut DataSource,
-    hud: &Hud,
-    viewport: [f64; 2],
-    selected: Option<usize>,
-) {
-    let style = hud.editor_style.unwrap_or_default();
-    for (index, card) in hud.cards.iter().enumerate() {
-        let at = cards::origin(card, viewport);
-        let size = cards::dimensions(card);
-        let label_y = if at[1] >= 12. {
-            at[1] - 12.
-        } else {
-            at[1] + size[1] + 2.
-        };
-        let label_y = label_y.clamp(0., (viewport[1] - 12.).max(0.));
-        data.set_global(
-            format!("#bounds_{index}_label_offset"),
-            Scalar::Json(serde_json::json!([at[0], label_y])),
-        );
-        data.set_global(
-            format!("#bounds_{index}_color"),
-            Scalar::Json(serde_json::json!(if selected == Some(index) {
-                style.selected
-            } else {
-                style.outline
-            })),
-        );
     }
 }
 
@@ -117,11 +115,6 @@ mod tests {
     /// Default chrome names one selection, leaving crowded widget bounds free of labels.
     #[test]
     fn contextual_caption_follows_selection_and_uses_an_identity_fallback() {
-        let mut ui = ModUi::default();
-        let panel = crate::test_support::sample_panel();
-        ui.set_mod_panel(crate::PanelUiOwner::Environment(0), Some(&panel))
-            .unwrap();
-        ui.set_mod_panel_open(true);
         let preview = Hud {
             cards: vec![ui::mod_hud::Card {
                 id: "fps".into(),
@@ -130,12 +123,11 @@ mod tests {
             }],
             ..Default::default()
         };
-        ui.open_mod_hud_editor(&preview).unwrap();
-        let editor = ui.mod_hud_editor.as_mut().unwrap();
+        let mut editor = HudEditor::new(&preview).unwrap();
         assert_eq!(editor.editor_label(), "Select a widget");
         editor.selected = Some(0);
         assert_eq!(editor.editor_label(), "Frame rate");
-        let catalog = template::catalog(editor, [400., 250.]).unwrap();
+        let catalog = template::catalog(&editor.draft, [400., 250.]).unwrap();
         let root = json_ui::resolve(&catalog, SCREEN, &Context::default())
             .control
             .unwrap();

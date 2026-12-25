@@ -17,8 +17,9 @@ impl CollisionWorld for Unqueried {
         panic!("an immobile tick must not read collision data")
     }
 
+    /// Unreadable terrain: an immobile tick's climber reads must not fail the tick.
     fn block_physics(&self, _: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
-        panic!("an immobile tick must not sample block physics")
+        Err(WorldQueryError::CoordinateOutOfRange)
     }
 
     fn liquid_current(&self, _: Aabb) -> Result<Option<CollisionQuery<Vec3>>, WorldQueryError> {
@@ -93,6 +94,7 @@ fn immobile_freezes_airborne_velocity_and_jump_without_rounding_or_terrain_reads
             assert_eq!(output.tick_result.movement, Vec3::ZERO);
             assert!(!output.jump_initiated);
             assert!(output.controls.move_vector.iter().all(|&axis| axis != 0.0));
+            assert!(output.tick_result.environment.climber_unsampled);
             assert!(output.tick_result.world_identity.chunks.is_empty());
             assert_eq!(
                 output.tick_result.world_identity.registry,
@@ -210,4 +212,34 @@ fn immobility_defaults_false_and_round_trips_when_captured() {
         serde_json::from_value::<MovementInput>(encoded).unwrap(),
         captured
     );
+}
+
+/// Missing terrain holds the body without reading it, and keeps the velocity and jump delay it
+/// resumes with, whether or not jump is held.
+#[test]
+fn waiting_for_terrain_only_advances_the_tick() {
+    for jumping in [true, false] {
+        let mut state = PlayerState::new(Vec3::new(1.5, 17.25, -3.5));
+        state.velocity = Vec3::new(0.4, 0.4, 0.0);
+        state.collisions.y = true;
+        state.jump_delay = 7;
+        let before = state.clone();
+        let input = MovementInput {
+            terrain_wait: true,
+            immobile: false,
+            jumping,
+            ..moving_frozen_input()
+        };
+        for tick in 1..=3 {
+            let output = Simulator::default()
+                .tick_with_controls(&mut state, input, &Unqueried)
+                .unwrap();
+            assert_eq!(state.tick, before.tick + tick);
+            assert_eq!(state.position, before.position);
+            assert_eq!(state.velocity, before.velocity);
+            assert_eq!(state.jump_delay, before.jump_delay);
+            assert_eq!(output.tick_result.velocity, before.velocity);
+            assert!(output.tick_result.collisions.y && !output.jump_initiated);
+        }
+    }
 }

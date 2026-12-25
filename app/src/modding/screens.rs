@@ -128,7 +128,7 @@ impl ScreenInput<'_, '_> {
 
 /// One frame of the packages' screens: deliver the session data to every package and this
 /// frame's events to the screen owner, then publish what the owner committed. A refused
-/// template quarantines the owner.
+/// template quarantines the owner. Whether the presentation changed.
 #[allow(
     clippy::too_many_arguments,
     reason = "Player authority is borrowed separately from UI state."
@@ -142,7 +142,7 @@ pub(super) fn drive(
     cursor: Option<[f32; 2]>,
     focused: bool,
     input: &mut ScreenInput,
-) {
+) -> bool {
     let owner = runtime.hosts.screen_owner();
     let mut changes = Vec::new();
     let readers: Vec<usize> = (0..runtime.hosts.host_count())
@@ -175,14 +175,13 @@ pub(super) fn drive(
     let owner = runtime.hosts.screen_owner();
     set_owner(runtime, owner);
     let Some(owner) = owner else {
-        presentation.set_mod_screens(None);
         input.modifiers(false);
         input.buttons.clear();
         input.wheel.clear();
-        return;
+        return presentation.set_mod_screens(None);
     };
     let mut state = std::mem::take(&mut runtime.screens);
-    drive_owner(
+    let changed = drive_owner(
         runtime.hosts.host_mut(owner),
         &mut state,
         player_runtime,
@@ -194,6 +193,7 @@ pub(super) fn drive(
         input,
     );
     runtime.screens = state;
+    changed
 }
 
 /// Closes the departing owner's layout before any pending session notification.
@@ -212,7 +212,8 @@ fn set_owner(runtime: &mut ModRuntime, owner: Option<usize>) {
     runtime.screens.layout = None;
 }
 
-/// The screen owner's frame: its layout, input events and committed screens.
+/// The screen owner's frame: its layout, input events and committed screens. Whether the
+/// presentation changed, which input may do on any frame the screens are up.
 #[allow(
     clippy::too_many_arguments,
     reason = "Player authority is borrowed separately from UI state."
@@ -227,16 +228,17 @@ fn drive_owner(
     cursor: Option<[f32; 2]>,
     focused: bool,
     input: &mut ScreenInput,
-) {
+) -> bool {
     let Some(package) = host.package() else {
-        return;
+        return false;
     };
     let keys = package.keys.clone();
+    let mut changed = false;
     if !presentation
         .mod_ui()
         .mod_screens_match(&package.id, &package.files)
     {
-        publish(host, presentation);
+        changed |= publish(host, presentation);
     }
     if let Some(reason) = presentation.mod_ui().mod_screens_failure() {
         warn!("Cinnabar mod screens refused, mod quarantined: {reason}");
@@ -255,12 +257,14 @@ fn drive_owner(
     if up && focused {
         let modifiers = held_modifiers(&input.modifier_state);
         host.set_held_modifiers(modifiers);
-        let pressed = pointer_events(presentation, cursor, modifiers, input, &mut events);
+        let (pressed, cancel) =
+            pointer_events(presentation, menu, cursor, modifiers, input, &mut events);
         let frame = KeyFrame {
             keys: &keys,
             menu,
             cursor,
             pressed,
+            cancel,
         };
         close_view = key_events(player_runtime, ui, presentation, frame, input, &mut events);
     } else {
@@ -278,18 +282,20 @@ fn drive_owner(
     if let Err(error) = result {
         warn!("Cinnabar mod event refused: {error:#}");
     }
-    publish(host, presentation);
+    changed | up | publish(host, presentation)
 }
 
 /// The overlay's and view's hover, wheel, presses and secondary presses; returns whether the
-/// primary button went down, which the edit boxes also follow.
+/// primary button went down, which the edit boxes also follow, and whether a Menu Cancel mouse
+/// button did.
 fn pointer_events(
     presentation: &mut UiPresentationRuntime,
+    menu: Option<&client_shell::menu::MenuRuntime>,
     cursor: Option<[f32; 2]>,
     modifiers: KeyModifiers,
     input: &mut ScreenInput,
     events: &mut Vec<ModEvent>,
-) -> bool {
+) -> (bool, bool) {
     presentation.mod_ui_mut().hover_mod_screens(cursor);
     let notches: f64 = input
         .wheel
@@ -311,7 +317,13 @@ fn pointer_events(
     }
     let (mut pressed, mut released) = (false, false);
     let (mut secondary_pressed, mut secondary_released) = (false, false);
+    let mut cancel = false;
     for event in input.buttons.read() {
+        cancel |= event.state.is_pressed()
+            && client_shell::menu::settings_options::control_bindings::menu_cancel_button(
+                menu,
+                event.button,
+            );
         match event.button {
             MouseButton::Left => {
                 pressed |= event.state.is_pressed();
@@ -343,7 +355,7 @@ fn pointer_events(
             index: index.and_then(|index| u32::try_from(index).ok()),
         });
     }
-    pressed
+    (pressed, cancel)
 }
 
 /// What the key events of one frame read besides the input.
@@ -353,10 +365,13 @@ struct KeyFrame<'a> {
     cursor: Option<[f32; 2]>,
     /// The primary button went down this frame.
     pressed: bool,
+    /// A Menu Cancel mouse button went down this frame.
+    cancel: bool,
 }
 
-/// Typing into the mod's edit boxes, Escape (which deselects a box, else returns from the
-/// view), and declared keys; returns whether to close the view after dispatch.
+/// Typing into the mod's edit boxes, Escape or Menu Cancel (which deselects a box, else returns
+/// from the view), and declared keys; returns whether to close the view after dispatch. A
+/// key-bound Menu Cancel types instead while an edit box is focused.
 fn key_events(
     player_runtime: &player_state::PlayerState,
     ui: &UiRuntime,
@@ -370,6 +385,7 @@ fn key_events(
         menu,
         cursor,
         pressed,
+        cancel,
     } = frame;
     let view = presentation.mod_ui().mod_view_shown();
     let presses: Vec<_> = input.presses.drain(..).collect();
@@ -383,7 +399,15 @@ fn key_events(
             )
         })
         .collect();
-    let escape = presses.iter().any(|press| press.key == KeyCode::Escape);
+    let typing = presentation.mod_ui().mod_text_focused();
+    let escape = cancel
+        || presses.iter().any(|press| {
+            press.key == KeyCode::Escape
+                || (!typing
+                    && client_shell::menu::settings_options::control_bindings::menu_cancel_key(
+                        menu, press.key,
+                    ))
+        });
     let now = input
         .time
         .as_ref()
@@ -506,11 +530,11 @@ fn key_code(name: &str) -> Option<KeyCode> {
     }
 }
 
-/// Hands the host's committed screens to the presentation; a stopped mod draws nothing.
-pub(super) fn publish(host: &ModHost, presentation: &mut UiPresentationRuntime) {
+/// Hands the host's committed screens to the presentation; a stopped mod draws nothing. Whether
+/// they changed.
+pub(super) fn publish(host: &ModHost, presentation: &mut UiPresentationRuntime) -> bool {
     let (Some(package), true) = (host.package(), host.is_active()) else {
-        presentation.set_mod_screens(None);
-        return;
+        return presentation.set_mod_screens(None);
     };
     let screens = host.screens();
     let files: &Arc<_> = &package.files;
@@ -521,7 +545,7 @@ pub(super) fn publish(host: &ModHost, presentation: &mut UiPresentationRuntime) 
         view: screens.view.as_ref(),
         focus: screens.focus.as_ref(),
         data: &screens.data,
-    }));
+    }))
 }
 
 #[cfg(test)]

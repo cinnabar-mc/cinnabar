@@ -2,6 +2,7 @@
 members = [
     "app",
     "packaging/android/client",
+    "packaging/ios/client",
     "crates/acceptance",
     "crates/actor-animation",
     "crates/crash-monitor",
@@ -13,16 +14,19 @@ members = [
     "crates/bridge",
     "web/transport",
     "web/client",
+    "crates/block-overlay",
     "crates/block-transform",
     "crates/bootstrap-ui",
     "crates/client-world",
     "crates/client-state",
     "crates/client-shell",
     "crates/client-interaction",
+    "crates/client-packs",
     "crates/client-runtime",
     "crates/client-extensions",
     "crates/gameplay",
     "crates/client-session",
+    "crates/headless",
     "crates/chunk-pipeline",
     "crates/pack-json",
     "crates/pack-compiler",
@@ -31,11 +35,15 @@ members = [
     "crates/pack-compiler/font",
     "crates/pack-runtime",
     "crates/experience-sdk",
+    "crates/experience-macros",
     "crates/experience-runtime",
     "examples/experiences/probe",
     "examples/experiences/terminal-client",
+    "examples/experiences/space-client",
+    "examples/dragonfly-extension/client",
     "crates/input",
     "crates/developer-control",
+    "crates/video-encode",
     "crates/json-ui",
     "crates/oreui",
     "crates/meshing",
@@ -44,21 +52,29 @@ members = [
     "crates/mod-render",
     "crates/mod-ui",
     "crates/particles",
+    "examples/mods/cosmic",
     "examples/mods/hello",
     "examples/mods/time-changer",
     "examples/mods/render-sample",
+    "examples/mods/portal-view",
     "examples/mods/screen-probe",
     "crates/protocol",
     "crates/protocol-ids",
+    "crates/java-resource-pack",
     "crates/resource-pack",
     "crates/server-experience",
+    "crates/session-scope",
+    "crates/session-world",
     "crates/shaderpack",
+    "crates/shaderpack-worker",
     "crates/zip-footer",
     "crates/render",
     "crates/render-api",
     "crates/cosmetics",
     "crates/test-alloc",
+    "crates/test-instructions",
     "crates/test-time",
+    "crates/render-mode",
     "crates/render-model",
     "crates/render-scene",
     "crates/inventory",
@@ -76,12 +92,12 @@ members = [
     "crates/ui-screens",
     "crates/world",
     "crates/simulation-clock",
-    "crates/env-compat",
     "crates/update-manifest",
     "crates/update-installer",
     "tools/architecture",
     "tools/bedrock-replay",
     "tools/devtool",
+    "tools/mod-docs",
     "tools/workspace-declarations",
     "tools/dist",
     "tools/jsonui-editor",
@@ -93,11 +109,11 @@ members = [
     "tools/release-manifest",
 ]
 # The vendored codec is generated and linted upstream; only `protocol` builds it.
-exclude = ["crates/protocol/vendor/bedrock-protocol-1-26-51"]
+exclude = ["crates/protocol/vendor/bedrock-protocol-1-26-70"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.22"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.99.0"
 
@@ -123,6 +139,7 @@ bevy = { version = "=0.20.0", default-features = false, features = [
     "bevy_window",
     "bevy_winit",
     "gamepad",
+    "bevy_gilrs",
     "keyboard",
     "mouse",
     "multi_threaded",
@@ -133,6 +150,12 @@ bevy = { version = "=0.20.0", default-features = false, features = [
 # The noop backend only runs when an instance explicitly enables it (render tests).
 # `std` keeps error scopes per thread; without it, concurrent pipeline compiles share one stack.
 wgpu = { version = "30.0.1", default-features = false, features = ["noop", "std", "wgsl"] }
+# Every crate that names naga uses this one feature set, so `-p cinnabar` and `--workspace`
+# builds agree on naga and nothing above it (wgpu, bevy_render) builds twice. `glsl-in` is the
+# Java shader-pack frontend; it adds only naga's GLSL parser and pp-rs.
+naga = { version = "30.0.1", features = ["glsl-in", "wgsl-in"] }
+# The pack loader uses preserved text and Iris recovery. Naga keeps its released token API.
+pp-rs = { git = "https://github.com/cinnabar-mc/glslpp-rs", rev = "949f1178cd660d3bcd1ec70181a10cf70e4b95b6" }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tga"] }
 # Native bridge and session composition add OS I/O and the multithreaded runtime.
 tokio = { version = "1.52", features = ["io-util", "macros", "rt", "sync", "time"] }
@@ -158,17 +181,96 @@ wit-bindgen = "=0.57.1"
 wasmtime-wasi = { version = "=36.0.16", default-features = false, features = ["preview1"] }
 wasi-preview1-component-adapter-provider = "=36.0.16"
 wit-component = "=0.247.0"
+wit-parser = "=0.247.0"
 
 
-# Keep Metal display-link delivery, bounded submissions and indirect validation on wgpu 30.0.1.
+# Keep Metal display-link delivery, bounded submissions and indirect validation on wgpu 30.0.1,
+# plus naga GLSL frontend fixes for Java shader packs: constant `?:` and indexing,
+# missing returns, scalar swizzles, atomics and barriers, SPIR-V `fma` NoContraction,
+# wrapping constant left shifts and standalone struct arrays with correct interface transfers.
+# Metal HDR colour-space globals are dereferenced before creating colour spaces,
+# GLSL structs keep one identity across macro expansions, and GLSL image atomics, including
+# `imageAtomicExchange` and `imageAtomicCompSwap`, return the texel's original value.
+# Metal runs a small compute pass after each pass that binds textures for atomics, so later
+# passes read the atomics' results.
+# Queue writes reuse staging buffers, and empty transit lists and submissions are skipped.
+# A lost device is a `PollError` instead of a poll panic, and queue-write staging OOM is recoverable,
+# as is out-of-memory while creating bind groups and bind group layouts.
+# FXC (DX12) gets `[loop]` on loops with implicit-derivative operations instead of failing to unroll them.
+# Vulkan keeps logical allocation layouts separate, accepts either native image-robustness feature,
+# and gives empty descriptor pools one entry for drivers before Vulkan 1.3.215.
+# Mali, affected PowerVR and Qualcomm's proprietary Adreno drivers compile one shader or
+# pipeline per device at a time.
+# Qualcomm's proprietary Adreno and Arm's proprietary Mali drivers get SPIR-V 1.3, which has no
+# `OpCopyLogical`.
+# Android Adreno GLES contexts skip robust buffer access, whose out-of-bounds pass makes the linker assert.
+# Every wgpu crate comes from the same rev so wgpu and the shaderpack crate share one naga.
 [patch.crates-io]
-naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "b9611d40466b1c86cda04099890ab157b1ae5035" }
-wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "b9611d40466b1c86cda04099890ab157b1ae5035" }
-wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "b9611d40466b1c86cda04099890ab157b1ae5035" }
-wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "b9611d40466b1c86cda04099890ab157b1ae5035" }
-wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "b9611d40466b1c86cda04099890ab157b1ae5035" }
+# Keep Linux crash dumps when a thread's stack cannot be read.
+minidump-writer = { git = "https://github.com/cinnabar-mc/minidump-writer", rev = "389d34092fb3323f2253010615eda402212e534f" }
+# Mobile input support; patches live on `cinnabar-v0.30`.
+winit = { git = "https://github.com/cinnabar-mc/winit", rev = "06434978ab6110d74c8308c17b548aa49765f388" }
+naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
+wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
+wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
+wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
+wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
 
-wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "b9611d40466b1c86cda04099890ab157b1ae5035" }
+wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "3fa4120e74655193ad1dd1ddc814ff238d112d26" }
+
+# Keep every Bevy crate on the same renderer fork revision. CI checks the locked graph.
+bevy = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_a11y = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_android = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_anti_alias = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_app = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_asset = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_asset_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_camera = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_clipboard = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_color = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_core_pipeline = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_curve = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_diagnostic = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_ecs = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_ecs_macro_logic = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_ecs_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_encase_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_extract = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_extract_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_gilrs = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_gizmos = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_gizmos_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_image = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_input = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_input_focus = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_internal = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_light = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_log = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_macro_utils = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_material = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_material_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_math = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_mesh = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_pbr = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_platform = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_post_process = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_ptr = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_reflect = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_reflect_derive = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_render = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_render_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_shader = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_shape = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_state = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_state_macros = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_tasks = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_time = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_transform = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_utils = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_window = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
+bevy_winit = { git = "https://github.com/cinnabar-mc/bevy", rev = "94c588bb518e8210e87ba82db5a470fadb11bacb" }
 
 [profile.dev]
 opt-level = 1
@@ -177,6 +279,8 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+# Dependency line tables cost link time and disk; workspace crates keep theirs for backtraces.
+debug = false
 
 # Shipped binaries carry no debug info; line tables go to a split file per binary (a PDB on
 # Windows, a `.dSYM` on macOS) that package.yml publishes as a release symbol archive. MSVC writes
@@ -199,7 +303,27 @@ lto = false
 incremental = true
 debug = false
 
+# `devtool instruction-budgets`: release code generation for the counted hot paths. LTO stays off
+# because CI's cache drops linked binaries, so thin LTO would redo its codegen on every run.
+# Callgrind needs symbols to find the counted region and line tables to attribute a change.
+[profile.perf]
+inherits = "release"
+lto = false
+split-debuginfo = "off"
+strip = "none"
+
+[profile.perf.package."*"]
+debug = false
+
 [workspace.lints.clippy]
 # Diagnostics go through `tracing`; stdout/stderr contracts carry a reasoned `#[expect]`.
 print_stderr = "warn"
 print_stdout = "warn"
+# Leftover debugging and stubs never merge.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Every unsafe block and impl says why it is sound.
+undocumented_unsafe_blocks = "warn"
+# Bevy systems and borrowed render contexts take one parameter per resource.
+too_many_arguments = "allow"

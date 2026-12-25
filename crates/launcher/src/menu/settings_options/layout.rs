@@ -18,7 +18,7 @@ macro_rules! panels {
 }
 
 panels! {
-AccessibilityTts,AccessibilityGameplay,AccessibilityUi,VideoGeneral,VideoPerformance,VideoGraphics,VideoClouds,VideoCustomization,VideoAccessibility,VideoAdvanced,Audio,Keyboard,Controller,General,GeneralPause,GeneralNetwork,Updates,GeneralMisc,GeneralAdvanced,CreatorCoordinates,CreatorContentLog,CreatorDebugger,CreatorDiagnostic,CreatorWatchdog,CreatorDevice,CreatorEditor,CreatorFiltering,Chat
+AccessibilityGameplay,AccessibilityUi,VideoDisplay,VideoPerformance,VideoGraphics,VideoClouds,VideoCamera,VideoAccessibility,VideoHud,VideoCrosshair,Appearance,VideoAdvanced,VideoOverview,Audio,Keyboard,Controller,Touch,General,GeneralPause,GeneralNetwork,Replays,GlobalResources,Updates,ModUpdates,GeneralAdvanced,CreatorCoordinates,Chat,Discord,DiscordDetails
 }
 
 /// Derives ordered rows once and rejects duplicate or missing row positions.
@@ -58,6 +58,39 @@ static PANEL_ROWS: [[Option<SettingId>; SETTINGS_OPTIONS.len()]; SettingPanel::A
     panel_rows();
 
 impl SettingPanel {
+    /// Returns the settings category that owns this panel, including custom client tabs.
+    pub const fn section(self) -> super::super::settings_sections::SettingSection {
+        use super::super::settings_sections::SettingSection;
+        match self {
+            Self::AccessibilityGameplay | Self::AccessibilityUi => SettingSection::Accessibility,
+            Self::Appearance => SettingSection::Appearance,
+            Self::VideoDisplay
+            | Self::VideoPerformance
+            | Self::VideoGraphics
+            | Self::VideoClouds
+            | Self::VideoCamera
+            | Self::VideoAccessibility
+            | Self::VideoHud
+            | Self::VideoCrosshair
+            | Self::VideoAdvanced
+            | Self::VideoOverview => SettingSection::Video,
+            Self::Audio => SettingSection::Sound,
+            Self::Keyboard => SettingSection::KeyboardAndMouse,
+            Self::Controller => SettingSection::ControllerAndSwitch,
+            Self::Touch => SettingSection::Touch,
+            Self::General
+            | Self::GeneralPause
+            | Self::GeneralNetwork
+            | Self::Replays
+            | Self::GeneralAdvanced => SettingSection::General,
+            Self::GlobalResources => SettingSection::GlobalTexturePack,
+            Self::Updates | Self::ModUpdates => SettingSection::Updates,
+            Self::CreatorCoordinates => SettingSection::Creator,
+            Self::Chat => SettingSection::Chat,
+            Self::Discord | Self::DiscordDetails => SettingSection::Discord,
+        }
+    }
+
     /// Returns registered rows in display order without allocating during painting.
     pub fn options(self) -> impl Iterator<Item = &'static SettingDefinition> {
         PANEL_ROWS[self as usize]
@@ -65,5 +98,70 @@ impl SettingPanel {
             .take_while(|id| id.is_some())
             .flatten()
             .map(|id| &SETTINGS_OPTIONS[id.index()])
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum VideoTab {
+    #[default]
+    Overview,
+    Display,
+    Performance,
+    Graphics,
+    Camera,
+    Hud,
+}
+
+impl VideoTab {
+    pub const ALL: [Self; 6] = [
+        Self::Overview,
+        Self::Display,
+        Self::Performance,
+        Self::Graphics,
+        Self::Camera,
+        Self::Hud,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Display => "Display",
+            Self::Performance => "Performance",
+            Self::Graphics => "Graphics",
+            Self::Camera => "Camera",
+            Self::Hud => "HUD",
+        }
+    }
+}
+
+impl SettingPanel {
+    pub fn video_tab(self) -> Option<VideoTab> {
+        Some(match self {
+            Self::VideoOverview => VideoTab::Overview,
+            Self::VideoDisplay | Self::VideoAdvanced => VideoTab::Display,
+            Self::VideoPerformance => VideoTab::Performance,
+            Self::VideoGraphics | Self::VideoClouds => VideoTab::Graphics,
+            Self::VideoCamera | Self::VideoAccessibility => VideoTab::Camera,
+            Self::VideoHud | Self::VideoCrosshair => VideoTab::Hud,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SettingsFilter {
+    #[default]
+    All,
+    Favorites,
+    Modified,
+}
+
+impl SettingsFilter {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "Search results",
+            Self::Favorites => "Favorites",
+            Self::Modified => "Modified only",
+        }
     }
 }

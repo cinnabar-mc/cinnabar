@@ -5,12 +5,18 @@
 
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput},
-    prelude::{Entity, Local, MessageReader, Query, ResMut, With},
+    prelude::{Entity, Local, MessageReader, Query, Res, ResMut, With},
     window::{MonitorSelection, PrimaryWindow, Window, WindowMode},
 };
 use launcher::menu::settings_options::BindingId;
 
 use {crate::menu::MenuRuntime, client_state::RuntimeSettings};
+
+mod native;
+pub(crate) mod recovery;
+pub use native::NativeFullscreen;
+pub use recovery::FullscreenTransition;
+use render_scene::startup_presentation::StartupPresentation;
 
 /// Read before menu input clears its keyboard state. OS key repeats must not
 /// flip fullscreen again while F11 is held, including on a visible menu.
@@ -19,6 +25,8 @@ pub fn toggle_fullscreen_hotkey(
     mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
     mut settings: ResMut<RuntimeSettings>,
     mut menu: ResMut<MenuRuntime>,
+    mut transition: Option<ResMut<FullscreenTransition>>,
+    native: Option<Res<NativeFullscreen>>,
 ) {
     let Ok((entity, mut window)) = windows.single_mut() else {
         keyboard.clear();
@@ -44,23 +52,33 @@ pub fn toggle_fullscreen_hotkey(
     if !window.focused || toggles % 2 == 0 {
         return;
     }
-    let fullscreen = !menu
-        .take_fullscreen_change()
-        .unwrap_or_else(|| is_fullscreen(&window));
-    set_fullscreen(&mut window, fullscreen);
+    let fullscreen = !menu.take_fullscreen_change().unwrap_or_else(|| {
+        transition
+            .as_ref()
+            .and_then(|transition| transition.requested())
+            .unwrap_or_else(|| {
+                is_fullscreen(&window) || native.is_some_and(|native| native.active())
+            })
+    });
+    set_fullscreen(&mut window, fullscreen, transition.as_deref_mut());
     record_fullscreen(&mut settings, fullscreen);
     menu.sync_fullscreen(fullscreen);
 }
 
 /// Apply menu presses and retained settings before the UI publishes its next
 /// frame, so the checkbox and the native primary window always agree.
+#[cfg_attr(target_os = "macos", allow(clippy::too_many_arguments))]
 pub fn apply_runtime_fullscreen_setting(
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
     mut settings: ResMut<RuntimeSettings>,
     mut menu: ResMut<MenuRuntime>,
     mut observed_generation: Local<u64>,
+    mut transition: Option<ResMut<FullscreenTransition>>,
+    feedback: Option<Res<StartupPresentation>>,
+    mut native: Option<ResMut<NativeFullscreen>>,
+    #[cfg(target_os = "macos")] _main_thread: bevy::ecs::system::NonSendMarker,
 ) {
-    let Ok(mut window) = windows.single_mut() else {
+    let Ok((_entity, mut window)) = windows.single_mut() else {
         return;
     };
     // A hidden capture window keeps its requested size and leaves the saved preference alone.
@@ -68,34 +86,153 @@ pub fn apply_runtime_fullscreen_setting(
         return;
     }
     if let Some(fullscreen) = menu.take_fullscreen_change() {
-        set_fullscreen(&mut window, fullscreen);
+        set_fullscreen(&mut window, fullscreen, transition.as_deref_mut());
         record_fullscreen(&mut settings, fullscreen);
     } else {
         let (generation, user_settings) = settings.user_settings_update();
         if generation > *observed_generation {
-            set_fullscreen(&mut window, user_settings.video.fullscreen);
-        } else {
-            record_fullscreen(&mut settings, is_fullscreen(&window));
+            set_fullscreen(
+                &mut window,
+                user_settings.video.fullscreen,
+                transition.as_deref_mut(),
+            );
         }
     }
+    let mut fallback = NativeFullscreen::default();
+    let native = native.as_deref_mut().unwrap_or(&mut fallback);
+    if let Some(transition) = transition.as_deref_mut() {
+        let fullscreen = is_fullscreen(&window) || native.active();
+        transition.update(
+            fullscreen,
+            feedback.as_deref(),
+            native.settled,
+            |fullscreen| {
+                #[cfg(target_os = "macos")]
+                if (native.borderless || fullscreen && menu.prefers_borderless_fullscreen())
+                    && let Some(applied) =
+                        native::set_borderless(_entity, fullscreen, native.settled)
+                {
+                    if applied {
+                        native.borderless = fullscreen;
+                    }
+                    return applied;
+                }
+                if !fullscreen && native.space {
+                    #[cfg(target_os = "macos")]
+                    if !is_fullscreen(&window) {
+                        native::exit_space(_entity);
+                    }
+                    native.space = false;
+                }
+                let mode = window_mode(fullscreen);
+                if window.mode != mode {
+                    window.mode = mode;
+                }
+                true
+            },
+        );
+    }
+    let fullscreen = transition
+        .as_ref()
+        .and_then(|transition| transition.requested())
+        .unwrap_or_else(|| is_fullscreen(&window) || native.active());
+    record_fullscreen(&mut settings, fullscreen);
     *observed_generation = settings.user_settings_update().0;
-    menu.sync_fullscreen(is_fullscreen(&window));
+    menu.sync_fullscreen(fullscreen);
 }
 
+/// Reports the primary window's requested native mode.
 fn is_fullscreen(window: &Window) -> bool {
     window.mode != WindowMode::Windowed
 }
 
-fn set_fullscreen(window: &mut Window, fullscreen: bool) {
-    if fullscreen != is_fullscreen(window) {
-        window.mode = if fullscreen {
-            WindowMode::BorderlessFullscreen(MonitorSelection::Current)
-        } else {
-            WindowMode::Windowed
-        };
+/// The primary window's mode for a fullscreen preference. Where the platform only shows the
+/// app full screen, the window always fills its one display, so a windowed size never applies.
+pub fn window_mode(fullscreen: bool) -> WindowMode {
+    if launcher::FULLSCREEN_ONLY {
+        WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
+    } else if fullscreen {
+        WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+    } else {
+        WindowMode::Windowed
     }
 }
 
+/// Queues guarded native entry, or applies it directly for adapters without recovery.
+pub(crate) fn set_fullscreen(
+    window: &mut Window,
+    fullscreen: bool,
+    transition: Option<&mut FullscreenTransition>,
+) {
+    if let Some(transition) = transition {
+        transition.request(fullscreen);
+        return;
+    }
+    if fullscreen != is_fullscreen(window) {
+        window.mode = window_mode(fullscreen);
+    }
+}
+
+/// Retains the requested mode without changing any other user settings.
 fn record_fullscreen(settings: &mut RuntimeSettings, fullscreen: bool) {
     settings.set_fullscreen(fullscreen);
+}
+
+#[cfg(all(test, not(target_os = "ios")))]
+mod tests {
+    use super::*;
+    use bevy::prelude::{App, Changed, IntoScheduleConfigs, Resource, Update};
+
+    /// Counts updates whose primary window was marked changed, which triggers a native sync.
+    #[derive(Default, Resource)]
+    struct WindowChanges(u32);
+
+    fn count_window_changes(
+        changed: Query<(), (Changed<Window>, With<PrimaryWindow>)>,
+        mut changes: ResMut<WindowChanges>,
+    ) {
+        changes.0 += u32::from(!changed.is_empty());
+    }
+
+    #[test]
+    fn only_a_new_mode_from_a_transition_marks_the_window_changed() {
+        let mut app = App::new();
+        app.init_resource::<WindowChanges>()
+            .init_resource::<RuntimeSettings>()
+            .init_resource::<FullscreenTransition>()
+            .insert_resource(MenuRuntime::new(true, 2, "Fullscreen".into()))
+            .add_systems(
+                Update,
+                (apply_runtime_fullscreen_setting, count_window_changes).chain(),
+            );
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        app.update();
+        app.world_mut().resource_mut::<WindowChanges>().0 = 0;
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<WindowChanges>().0, 0);
+
+        app.world_mut()
+            .resource_mut::<FullscreenTransition>()
+            .request(true);
+        app.update();
+        assert_eq!(
+            app.world().get::<Window>(window).unwrap().mode,
+            window_mode(true)
+        );
+        assert_eq!(app.world().resource::<WindowChanges>().0, 1);
+    }
+
+    #[test]
+    fn desktop_and_android_window_modes_follow_the_fullscreen_preference() {
+        assert_eq!(window_mode(false), WindowMode::Windowed);
+        assert_eq!(
+            window_mode(true),
+            WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+        );
+    }
 }

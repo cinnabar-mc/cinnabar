@@ -75,7 +75,7 @@ fn submission(
                 session_id: 1,
                 dimension: 0,
                 runtime_id,
-                spawn_revision: 1,
+                spawn_revision: std::num::NonZeroU64::MIN,
                 ingress_sequence: runtime_id,
                 source_tick: Some(1),
                 movement_revision: 1,
@@ -222,6 +222,7 @@ fn reference(
         let identity = submission.input.identity;
         (identity.layer, page_of(&identity), submission.input.rig)
     });
+    let mut rasters = Vec::new();
     let (mut instances, mut previous_bones, mut current_bones, mut manifest) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut maximum_vertex_count = 0;
@@ -311,6 +312,9 @@ fn reference(
             } else {
                 1.0
             },
+            raster: intern_raster(&mut rasters, submission.material.raster()),
+            mask_layers: [u32::MAX; 2],
+            mask_strength: 0.0,
         });
         manifest.push(ActorDrawManifestEntry {
             identity: submission.input.identity,
@@ -339,6 +343,7 @@ fn reference(
         previous_bones: previous_bones.into(),
         current_bones: current_bones.into(),
         manifest: manifest.into(),
+        rasters: rasters.into(),
         maximum_vertex_count,
         rejects,
         ..ActorRigRenderFrame::default()
@@ -390,6 +395,50 @@ fn located_builds_match_the_reference_draw() {
         drawn += actual.instances.len();
     }
     assert!(drawn > 400, "{drawn} instances");
+}
+
+/// Culling inside a build draws exactly what building only the visible submissions draws, and
+/// still counts the invalid ones once.
+#[test]
+fn a_culled_build_matches_one_of_its_visible_submissions() {
+    let camera = Vec3::new(12.0, 65.0, 60.0);
+    let view = ActorCullView {
+        clip_from_world: glam::camera::rh::proj::directx::perspective_infinite_reverse(
+            20_f32.to_radians(),
+            1.0,
+            render_api::CAMERA_NEAR_PLANE_BLOCKS,
+        ) * glam::camera::rh::view::look_to_mat4(camera, Vec3::NEG_Z, Vec3::Y),
+        camera_position: camera,
+        max_distance: crate::MAX_ACTOR_RENDER_DISTANCE_BLOCKS,
+    };
+    let [mut culled, mut visible, mut everything] =
+        std::array::from_fn(|_| ActorRigFrameBuilder::new(geometries()).unwrap());
+    let mut random = Random(0x5eed_5eed);
+    let persistent = persistent_poses(7);
+    let (mut drawn, mut hidden) = (0, 0);
+    for frame in 0..20 {
+        let (submissions, _) = batch(&mut random, frame, &persistent);
+        let in_view = submissions
+            .iter()
+            .filter(|submission| actor_rig_submission_is_visible(submission, Some(view)))
+            .cloned()
+            .collect::<Vec<_>>();
+        let actual = culled.build(0.5, Some(view), submissions.clone());
+        let expected = visible.build(0.5, None, in_view);
+        let all = everything.build(0.5, None, submissions);
+        assert_eq!(actual.manifest, expected.manifest, "frame {frame}");
+        assert_eq!(actual.instances, expected.instances, "frame {frame}");
+        assert_eq!(actual.current_bones, expected.current_bones);
+        assert_eq!(actual.previous_bones, expected.previous_bones);
+        assert_eq!(actual.rejects.no_draw, all.rejects.no_draw);
+        assert_eq!(
+            actual.rejects.invalid_world_transform,
+            all.rejects.invalid_world_transform
+        );
+        drawn += actual.instances.len();
+        hidden += all.instances.len() - actual.instances.len();
+    }
+    assert!(drawn > 20 && hidden > 20, "{drawn} drawn, {hidden} hidden");
 }
 
 /// A paged build asks each submission that survives deduplication for its page exactly once.
@@ -457,4 +506,60 @@ fn steady_frames_of_fresh_poses_allocate_independently_of_actor_count() {
             "{allocated} allocations for {actors} actors"
         );
     }
+}
+
+/// Interns a raster state the way the frame builder does, returning its table index.
+fn intern_raster(
+    rasters: &mut Vec<render_api::render_state::RenderState>,
+    raster: render_api::render_state::RenderState,
+) -> u32 {
+    match rasters.iter().position(|existing| *existing == raster) {
+        Some(index) => index as u32,
+        None => {
+            rasters.push(raster);
+            rasters.len() as u32 - 1
+        }
+    }
+}
+
+/// A solid layer draws before the alpha-tested ones listed ahead of it; blended layers keep
+/// their place after them.
+#[test]
+fn untested_layers_draw_before_alpha_tested_ones() {
+    let material = |alpha_test, blend| {
+        let mut raster = assets::entity::material::UNAUTHORED_RENDER_STATE;
+        raster.blend = blend;
+        ActorMaterial {
+            state: Some(assets::EntityRenderMaterialState {
+                alpha_test,
+                ..Default::default()
+            }),
+            render_state: Some(raster),
+            ..Default::default()
+        }
+    };
+    let layers = [
+        material(true, None),
+        material(false, Some(render_api::render_state::BlendState::ALPHA)),
+        material(false, None),
+        ActorMaterial::default(),
+    ];
+    let mut builder = ActorRigFrameBuilder::new(geometries()).unwrap();
+    let frame = builder.build(
+        1.0,
+        None,
+        layers.into_iter().enumerate().map(|(layer, material)| {
+            let bones = pose(7, 4);
+            ActorRigSubmission {
+                material,
+                ..submission(1, layer as u8, 3, [bones.clone(), bones])
+            }
+        }),
+    );
+    let drawn: Vec<_> = frame
+        .manifest
+        .iter()
+        .map(|entry| entry.identity.layer)
+        .collect();
+    assert_eq!(drawn, [2, 0, 1, 3]);
 }

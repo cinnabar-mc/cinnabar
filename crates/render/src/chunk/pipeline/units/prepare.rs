@@ -35,15 +35,17 @@ pub(in crate::chunk) fn prepare_units(
     let mut stats = batches.stats;
     for (&entity, view) in &mut batches.views {
         let facing = view.camera.and_then(meshing::facing_cell);
+        let eye_block = view.camera.map(|eye| eye.map(|value| value.floor() as i64));
         for (stream, batch) in view.streams.iter_mut().enumerate() {
             batch.scratch.clear();
             let sections = &view.sources.streams[stream];
-            let lookup = &view.sources.lookup[stream];
             if view.stale {
                 #[cfg(feature = "tracy")]
                 let _span =
                     bevy::log::info_span!("terrain.unit_descriptor_deltas", stream).entered();
-                batch.indexed = batch.descriptors.synchronize(sections, lookup, capacity);
+                batch.indexed = batch
+                    .descriptors
+                    .synchronize(&view.sources, stream, capacity);
             }
             let early = occlusion
                 .as_ref()
@@ -52,20 +54,41 @@ pub(in crate::chunk) fn prepare_units(
                 && let Some(order) = early
             {
                 stats.phase_items += u64::from(!order.is_empty());
+                batch.near_eye = None;
                 batch
                     .scratch
                     .extend(order.iter().map(|&(entity, _)| entity));
             } else {
-                batch.scratch.extend(
-                    sections
-                        .iter()
-                        .filter(|section| {
-                            !occlusion
-                                .as_ref()
-                                .is_some_and(|state| state.skips(entity, section.entity))
-                        })
-                        .map(|section| section.entity),
-                );
+                let skips = |section: Entity| {
+                    occlusion
+                        .as_ref()
+                        .is_some_and(|state| state.skips(entity, section))
+                };
+                if stream < 2
+                    && let Some(eye) = view.camera
+                {
+                    // Nearer depth first lets early depth testing reject hidden fragments.
+                    // Section order changes only as the eye crosses block boundaries.
+                    if view.stale || batch.near_eye != eye_block {
+                        batch.near = super::sources::near_first(sections, eye);
+                        batch.near_eye = eye_block;
+                    }
+                    batch.scratch.extend(
+                        batch
+                            .near
+                            .iter()
+                            .copied()
+                            .filter(|&section| !skips(section)),
+                    );
+                } else {
+                    batch.near_eye = None;
+                    batch.scratch.extend(
+                        sections
+                            .iter()
+                            .map(|section| section.entity)
+                            .filter(|&section| !skips(section)),
+                    );
+                }
             }
             if view.stale
                 || batch.selected != batch.scratch
@@ -89,10 +112,9 @@ pub(in crate::chunk) fn prepare_units(
                     );
                 } else {
                     for entity in &batch.selected {
-                        let Some(&index) = lookup.get(entity) else {
+                        let Some(section) = view.sources.section(stream, *entity) else {
                             continue;
                         };
-                        let section = &sections[index];
                         let mask = super::descriptors::facing(section.key, view.camera);
                         TerrainUnit::compact(
                             &section.units,
@@ -106,14 +128,16 @@ pub(in crate::chunk) fn prepare_units(
                         .map(|unit| u64::from(QUADS_PER_UNIT - unit.quad_count))
                         .sum();
                 }
-                let uploaded = super::buffers::upload(
+                let Ok(uploaded) = super::buffers::upload(
                     batch,
                     capacity,
                     &device,
                     &queue,
                     &cache,
                     staging.as_deref(),
-                );
+                ) else {
+                    return;
+                };
                 stats.descriptor_bytes_uploaded += uploaded.descriptors;
                 stats.reference_bytes_uploaded += uploaded.references;
                 stats.list_bytes_uploaded += uploaded.descriptors + uploaded.references;
@@ -137,7 +161,7 @@ pub(in crate::chunk) fn prepare_units(
             }
         }
         if let Some(order) = occlusion.as_ref().and_then(|s| s.occluder_order(entity)) {
-            let uploaded = prepare_occluders(
+            let Ok(uploaded) = prepare_occluders(
                 view,
                 order,
                 capacity,
@@ -145,7 +169,9 @@ pub(in crate::chunk) fn prepare_units(
                 &queue,
                 &cache,
                 staging.as_deref(),
-            );
+            ) else {
+                return;
+            };
             stats.descriptor_bytes_uploaded += uploaded.descriptors;
             stats.reference_bytes_uploaded += uploaded.references;
             stats.list_bytes_uploaded += uploaded.descriptors + uploaded.references;
@@ -180,16 +206,15 @@ fn prepare_occluders(
     queue: &RenderQueue,
     cache: &PipelineCache,
     staging: Option<&TerrainUploadStaging>,
-) -> super::buffers::Uploaded {
+) -> Result<super::buffers::Uploaded, crate::gpu_allocation::TerrainWriteError> {
     const MAX_OCCLUDER_UNITS: usize = 1024;
     let stream = &mut view.occluders;
     stream.indexed = false;
     stream.fallback.clear();
     for &(entity, _) in order {
-        let Some(&index) = view.sources.lookup[0].get(&entity) else {
+        let Some(section) = view.sources.section(0, entity) else {
             continue;
         };
-        let section = &view.sources.streams[0][index];
         let facing = super::descriptors::facing(section.key, view.camera);
         stream.fallback.extend(
             section

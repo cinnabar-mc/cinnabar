@@ -25,6 +25,7 @@ enum Control {
     Fullscreen,
     Permission(u64, usize),
     ShowAllPermissions(u64),
+    WorldOption(launcher::local_worlds::options::WorldOption),
 }
 
 impl Control {
@@ -37,6 +38,12 @@ impl Control {
             }
             MenuAction::Mods(launcher::mods::Action::ShowAllPermissions(id)) => {
                 Some(Self::ShowAllPermissions(id))
+            }
+            MenuAction::LocalWorld(launcher::menu::LocalWorldAction::Option(id, _))
+            | MenuAction::WorldSettings(launcher::local_worlds::in_world::Action::Option(id, _))
+                if id.definition().control == launcher::local_worlds::options::Control::Toggle =>
+            {
+                Some(Self::WorldOption(id))
             }
             _ => None,
         }
@@ -56,6 +63,7 @@ pub struct Transitions {
     sliders: HashMap<(u8, u16), Slider>,
     presses: Vec<Press>,
     last_activation: Option<(MenuAction, u64)>,
+    settings_highlight_end: f64,
     mounted: bool,
     seconds: f64,
     section: u8,
@@ -105,7 +113,8 @@ struct Slider {
 impl Transitions {
     /// Settled launcher frames can be reused without stopping finite control motion.
     pub fn active(&self, seconds: f64) -> bool {
-        self.motion.active(seconds)
+        self.settings_highlight(seconds)
+            || self.motion.active(seconds)
             || self.effects.active(seconds)
             || self.resources.active(seconds)
             || self.mods.active(seconds)
@@ -232,6 +241,10 @@ impl Transitions {
         Some((progress * f64::from(steps)).floor() as u16)
     }
 
+    pub(super) fn settings_highlight(&self, seconds: f64) -> bool {
+        seconds < self.settings_highlight_end
+    }
+
     pub(super) fn begin_frame(
         &mut self,
         activation: Option<(MenuAction, u64)>,
@@ -253,6 +266,14 @@ impl Transitions {
                     touched: false,
                 });
             }
+        }
+        if activation != self.last_activation {
+            self.settings_highlight_end =
+                if activation.is_some_and(|(action, _)| action.settings_destination().is_some()) {
+                    seconds + 1.4
+                } else {
+                    0.0
+                };
         }
         self.last_activation = activation;
         self.mounted = true;

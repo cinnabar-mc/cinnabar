@@ -85,7 +85,7 @@ fn tick(world: &mut World) -> gameplay::movement::PhysicsMovementSample {
 }
 
 /// Mirrors the socket receipts that allow a release to follow its facing input.
-fn flush_and_acknowledge(world: &mut World) {
+pub(super) fn flush_and_acknowledge(world: &mut World) {
     world.resource_scope(|world, mut movement: Mut<MovementTicker>| {
         let mut written = Vec::new();
         gameplay::movement::flush_player_auth_inputs_guarded(
@@ -208,7 +208,7 @@ fn ordinary_release(charge_ticks: u64) {
         .remove(0);
     world.insert_resource(client_presentation::camera::AutoFly::new(false));
     #[cfg(feature = "acceptance")]
-    world.insert_resource(AcceptanceRun::new(None, None, false, false));
+    world.insert_resource(AcceptanceRun::new(None, None, false));
     #[cfg(not(feature = "acceptance"))]
     world.init_resource::<AcceptanceRun>();
     world.init_resource::<client_interaction::movement::LocalMovementSpeedAuthority>();

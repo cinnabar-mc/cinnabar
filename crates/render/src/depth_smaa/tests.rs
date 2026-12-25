@@ -111,7 +111,7 @@ fn depth_smaa_prewarm_queues_and_reuses_every_sample_variant() {
                 let view = WarmView {
                     msaa,
                     hdr,
-                    enhanced: false,
+                    shader_pack: false,
                     output: None,
                 };
                 let mut before = Vec::new();

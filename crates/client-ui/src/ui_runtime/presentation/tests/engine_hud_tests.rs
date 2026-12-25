@@ -19,8 +19,13 @@ mod death_screen;
 mod effects;
 mod experience_spacing;
 mod geometry;
+mod locator;
+mod long_chat;
+mod menu_crosshair;
 mod offhand;
 mod pack_snapshots;
+mod popups;
+mod retained_paint;
 
 pub use crate::test_support::{engine_presentation, engine_presentation_with};
 
@@ -39,6 +44,9 @@ fn text<'a>(nodes: &'a [DrawNode], wanted: &str) -> Option<&'a DrawNode> {
         .iter()
         .find(|node| matches!(&node.draw, Draw::Text { text, .. } if text == wanted))
 }
+
+/// The desktop hotbar paints every slot frame from one control.
+const HOTBAR_SLOTS: &str = json_ui::vanilla::Renderer::HotbarSlotsRenderer.as_str();
 
 fn customs<'a>(nodes: &'a [DrawNode], renderer: &str) -> Vec<&'a DrawNode> {
     nodes
@@ -175,6 +183,18 @@ fn crosshair(input: &render_model::UiRenderInput, side: f32) -> Option<[f32; 4]>
     })
 }
 
+/// Settings with the Bedrock hotbar position turned off, for Java's flush hotbar.
+fn java_hotbar_settings() -> launcher::menu::settings_options::SettingsOptions {
+    use launcher::menu::settings_options::{BEDROCK_HOTBAR_OPTION, SETTINGS_OPTIONS};
+    let mut settings = launcher::menu::settings_options::SettingsOptions::default();
+    let option = SETTINGS_OPTIONS
+        .iter()
+        .position(|option| option.name == BEDROCK_HOTBAR_OPTION.name)
+        .unwrap();
+    settings.set(option, 0);
+    settings
+}
+
 fn select_slot(player_runtime: &mut player_state::PlayerState, runtime: &mut UiRuntime) {
     runtime.retain_local_selected_equipment(
         player_runtime,
@@ -190,7 +210,7 @@ fn select_slot(player_runtime: &mut player_state::PlayerState, runtime: &mut UiR
     );
 }
 
-// The crosshair spans 15 GUI px and stays on physical pixels near the safe viewport's center.
+// The crosshair spans 15 GUI px and stays on physical pixels near the viewport's center.
 #[test]
 fn crosshair_aligns_to_pixels_across_scales_dpi_and_insets() {
     let mut player_runtime = player_state::PlayerState::new(1);
@@ -239,11 +259,7 @@ fn crosshair_aligns_to_pixels_across_scales_dpi_and_insets() {
         );
         let bounds =
             crosshair(&input, 15.0 * k).unwrap_or_else(|| panic!("crosshair at {physical:?}"));
-        let logical = [physical[0] as f32 / dpi, physical[1] as f32 / dpi];
-        let centre = [
-            (safe.left() + (logical[0] - safe.left() - safe.right()) / 2.0) * dpi,
-            (safe.top() + (logical[1] - safe.top() - safe.bottom()) / 2.0) * dpi,
-        ];
+        let centre = physical.map(|size| size as f32 / 2.0);
         assert!(
             ((bounds[0] + bounds[2]) / 2.0 - centre[0]).abs() <= 0.5 + 1e-3,
             "{physical:?}"
@@ -256,66 +272,6 @@ fn crosshair_aligns_to_pixels_across_scales_dpi_and_insets() {
             assert!((edge - edge.round()).abs() < 1e-3, "{physical:?}");
         }
     }
-}
-
-// First person only, kept while chatting, and gone in spectator.
-#[test]
-fn crosshair_is_first_person_only_and_mode_gated() {
-    let mut player_runtime = player_state::PlayerState::new(1);
-
-    let Some(mut presentation) = engine_presentation() else {
-        eprintln!(
-            "skipping crosshair_is_first_person_only_and_mode_gated: fixture unavailable; requires installed local carriers (make assets)"
-        );
-        return;
-    };
-    let mut runtime = UiRuntime::new(1);
-    player_runtime
-        .facts
-        .publish_player_game_mode(PlayerGameMode::Survival);
-    let paint = |player_runtime: &player_state::PlayerState,
-                 presentation: &UiPresentationRuntime,
-                 runtime: &UiRuntime| {
-        hud_layout::capture_hud_paint(
-            player_runtime,
-            runtime,
-            presentation.hud_frame(),
-            presentation.hud_textures.as_ref(),
-            &Default::default(),
-        )
-    };
-    assert!(
-        paint(&player_runtime, &presentation, &runtime)
-            .crosshair
-            .is_none(),
-        "third person"
-    );
-    *presentation.hud_frame_mut() = first_person();
-    assert!(
-        crosshair(
-            &build(&player_runtime, &mut presentation, &runtime, 0),
-            30.0
-        )
-        .is_some()
-    );
-    runtime.open_chat(&mut player_runtime);
-    assert!(
-        crosshair(
-            &build(&player_runtime, &mut presentation, &runtime, 0),
-            30.0
-        )
-        .is_some()
-    );
-    runtime.close_chat();
-    player_runtime
-        .facts
-        .publish_player_game_mode(PlayerGameMode::Spectator);
-    assert!(
-        paint(&player_runtime, &presentation, &runtime)
-            .crosshair
-            .is_none(),
-        "spectator"
-    );
 }
 
 // Hotbar, status rows, and effects follow the authoritative game mode.
@@ -344,8 +300,8 @@ fn game_mode_matrix_gates_each_surface_exactly() {
         build(&player_runtime, &mut presentation, &runtime, 0);
         let nodes = presentation.hud_draw_nodes();
         assert_eq!(
-            customs(nodes, "hotbar_renderer").len(),
-            if hotbar { 9 } else { 0 },
+            customs(nodes, HOTBAR_SLOTS).len(),
+            usize::from(hotbar),
             "{mode:?}"
         );
         assert_eq!(
@@ -364,6 +320,7 @@ fn game_mode_matrix_gates_each_surface_exactly() {
             &player_runtime,
             &runtime,
             presentation.hud_frame(),
+            &crate::ui_runtime::presentation::frame_clock::FrameClock::default(),
             None,
             &Default::default(),
         );
@@ -390,8 +347,8 @@ fn live_spectator_switch_drops_the_hotbar_despite_a_retained_slot() {
     player_runtime.inventory.set_local_selected_slot(2);
     build(&player_runtime, &mut presentation, &runtime, 0);
     assert_eq!(
-        customs(presentation.hud_draw_nodes(), "hotbar_renderer").len(),
-        9
+        customs(presentation.hud_draw_nodes(), HOTBAR_SLOTS).len(),
+        1
     );
     runtime
         .apply(
@@ -413,7 +370,7 @@ fn live_spectator_switch_drops_the_hotbar_despite_a_retained_slot() {
         "slot retained"
     );
     build(&player_runtime, &mut presentation, &runtime, 0);
-    assert!(customs(presentation.hud_draw_nodes(), "hotbar_renderer").is_empty());
+    assert!(customs(presentation.hud_draw_nodes(), HOTBAR_SLOTS).is_empty());
 }
 
 // The hotbar keeps 182 GUI px at every auto scale, centred.
@@ -468,7 +425,14 @@ fn heart_variants_mount_rows_air_and_armor_follow_authoritative_state() {
     full_stats(&mut player_runtime, &mut runtime, 1);
     let frame = first_person();
     let paint = |runtime: &UiRuntime, frame: &HudFrame| {
-        hud_layout::capture_hud_paint(&player_runtime, runtime, frame, None, &Default::default())
+        hud_layout::capture_hud_paint(
+            &player_runtime,
+            runtime,
+            frame,
+            &crate::ui_runtime::presentation::frame_clock::FrameClock::default(),
+            None,
+            &Default::default(),
+        )
     };
     let baseline = paint(&runtime, &frame);
     assert!(
@@ -530,11 +494,12 @@ fn nonstandard_health_maximum_renders_stacked_rows_like_the_reference() {
     let player_runtime = player_state::PlayerState::new(1);
 
     let mut runtime = UiRuntime::new(1);
-    runtime.hud.set_health(BoundedStat::new(30, 30));
+    runtime.session.hud.set_health(BoundedStat::new(30, 30));
     let paint = hud_layout::capture_hud_paint(
         &player_runtime,
         &runtime,
         &HudFrame::default(),
+        &crate::ui_runtime::presentation::frame_clock::FrameClock::default(),
         None,
         &Default::default(),
     );
@@ -666,7 +631,7 @@ fn mount_jump_bar_replaces_the_experience_row_while_riding() {
         .facts
         .publish_player_game_mode(PlayerGameMode::Survival);
     full_stats(&mut player_runtime, &mut runtime, 1);
-    runtime.hud.set_experience(3, 0.5);
+    runtime.session.hud.set_experience(3, 0.5);
     build(&player_runtime, &mut presentation, &runtime, 0);
     assert!(!named(presentation.hud_draw_nodes(), "full_progress_bar").is_empty());
     presentation.hud_frame_mut().mount_jump = Some(0.5);
@@ -678,11 +643,12 @@ fn mount_jump_bar_replaces_the_experience_row_while_riding() {
         &player_runtime,
         &runtime,
         presentation.hud_frame(),
-        presentation.hud_textures.as_ref(),
+        &crate::ui_runtime::presentation::frame_clock::FrameClock::default(),
+        presentation.hud.hud_textures.as_ref(),
         &Default::default(),
     );
     let (_, _, filled) = paint.mount_jump.expect("jump bar");
-    assert_eq!(filled, 91.0);
+    assert_eq!(filled, 91.0 / 182.0);
     presentation.hud_frame_mut().mount_jump = Some(0.0);
     assert_eq!(
         build(&player_runtime, &mut presentation, &runtime, 0)
@@ -836,9 +802,13 @@ fn titles_and_chat_carry_their_fades() {
     };
     let mut runtime = UiRuntime::new(1);
     runtime
+        .session
         .hud
         .set_durations(ui::TitleDurations::from_wire(10, 70, 20).unwrap());
-    runtime.hud.set_title(Arc::from("Victory"), 1, 1_000);
+    runtime
+        .session
+        .hud
+        .set_title(Arc::from("Victory"), 1, 1_000);
     runtime
         .apply(&mut player_runtime, chat_line(2, "gg"))
         .unwrap();
@@ -853,11 +823,12 @@ fn titles_and_chat_carry_their_fades() {
     assert_eq!(presentation.hud_fade(chat, 9.0), 1.0);
     assert!(presentation.hud_fade(chat, 10.5) < 1.0);
     assert_eq!(presentation.hud_fade(chat, 11.0), 0.0);
-    // A re-sent title starts a fresh title control while preserving the chat fade.
-    let passes = presentation.hud_passes();
-    runtime.hud.set_title(Arc::from("Victory"), 3, 2_000);
+    // A re-sent title restarts its fade while preserving the chat fade.
+    runtime
+        .session
+        .hud
+        .set_title(Arc::from("Victory"), 3, 2_000);
     build(&player_runtime, &mut presentation, &runtime, 2_100);
-    assert_eq!(presentation.hud_passes(), passes + 1);
     let title = text(presentation.hud_draw_nodes(), "Victory").unwrap();
     assert!((presentation.hud_fade(title, 2.25) - 0.5).abs() < 1e-3);
     let chat = text(presentation.hud_draw_nodes(), "gg").unwrap();
@@ -891,7 +862,7 @@ fn unchanged_hud_reuses_its_layout_across_frames() {
         first,
         "no re-bind while nothing changed"
     );
-    runtime.hud.set_experience(4, 0.1);
+    runtime.session.hud.set_experience(4, 0.1);
     build(&player_runtime, &mut presentation, &runtime, 80);
     assert_eq!(presentation.hud_passes(), first + 1);
 }
@@ -909,7 +880,7 @@ fn world_rules_raise_the_position_and_days_lines() {
     };
     let mut runtime = UiRuntime::new(1);
     presentation.hud_frame_mut().player_block = Some([12, 64, -7]);
-    presentation.hud_frame_mut().world_time = Some(f64::from(world::TICKS_PER_DAY) * 3.0 + 5.0);
+    presentation.hud_frame_mut().days_played = Some(3.0);
     build(&player_runtime, &mut presentation, &runtime, 0);
     let shown = |presentation: &UiPresentationRuntime, wanted: &str| {
         text(presentation.hud_draw_nodes(), wanted).is_some()
@@ -964,7 +935,7 @@ fn busy_session(player_runtime: &mut player_state::PlayerState) -> UiRuntime {
         .facts
         .publish_player_game_mode(PlayerGameMode::Survival);
     select_slot(player_runtime, &mut runtime);
-    runtime.hud.set_experience(12, 0.4);
+    runtime.session.hud.set_experience(12, 0.4);
     let rows: Vec<_> = (0..10)
         .map(|row| {
             (
@@ -1007,7 +978,7 @@ fn busy_session(player_runtime: &mut player_state::PlayerState) -> UiRuntime {
             )
             .unwrap();
     }
-    runtime.hud.set_title(Arc::from("Round 1"), 50, 0);
+    runtime.session.hud.set_title(Arc::from("Round 1"), 50, 0);
     full_stats(player_runtime, &mut runtime, 60);
     runtime
 }
@@ -1048,7 +1019,10 @@ fn hud_frame_timing() {
     let steady = started.elapsed() / frames;
     let started = std::time::Instant::now();
     for frame in 0..frames {
-        runtime.hud.set_experience(12, frame as f32 / frames as f32);
+        runtime
+            .session
+            .hud
+            .set_experience(12, frame as f32 / frames as f32);
         build_at(
             &player_runtime,
             &mut presentation,

@@ -15,7 +15,7 @@ use semantic_input::Action;
 use ui::{StandingToast, ToastPress};
 
 use client_state::SemanticInputSnapshot;
-use {super::MenuRuntime, launcher::menu::MenuAction};
+use {super::MenuRuntime, launcher::menu::flow::MenuInputOwner};
 
 #[derive(Debug, Default)]
 pub(super) struct JoinRequestUi {
@@ -27,30 +27,39 @@ pub(super) struct JoinRequestUi {
 impl MenuRuntime {
     /// Queues a request Discord delivered at `now`.
     pub fn push_join_request(&mut self, user_id: u64, name: String, now: Duration) {
-        self.join_requests.requests.push(user_id, name, now);
+        self.play.join_requests.requests.push(user_id, name, now);
     }
 
     /// Drops the requests Discord has closed by `now`.
     pub fn expire_join_requests(&mut self, now: Duration) {
-        self.join_requests.requests.expire(now);
+        self.play.join_requests.requests.expire(now);
     }
 
     /// Forgets every request and unsent answer once Discord is gone.
     pub fn clear_join_requests(&mut self) {
-        self.join_requests.requests.clear();
-        self.join_requests.replies.clear();
+        self.play.join_requests.requests.clear();
+        self.play.join_requests.replies.clear();
     }
 
     /// The next answer for Discord.
     pub fn take_join_reply(&mut self) -> Option<(u64, bool)> {
-        self.join_requests.replies.pop_front()
+        self.play.join_requests.replies.pop_front()
     }
 
     /// A press on the join request toast opens the pause screen, which shows the popup.
     pub fn open_join_requests(&mut self) {
-        if self.join_requests.requests.current().is_some() {
+        if self.play.join_requests.requests.current().is_some() {
             self.open_pause();
         }
+    }
+
+    /// Runs an actionable toast's press, from a click, tap or controller View, and returns
+    /// whether it opened the menu.
+    pub fn press_toast(&mut self, press: ToastPress) -> bool {
+        match press {
+            ToastPress::JoinRequests => self.open_join_requests(),
+        }
+        self.nav.visible
     }
 
     /// Stands the oldest request's toast while playing until Discord closes it, and slides the
@@ -63,12 +72,16 @@ impl MenuRuntime {
     ) {
         let millis = |at: Duration| u64::try_from(at.as_millis()).unwrap_or(u64::MAX);
         let now = millis(now);
-        let standing = runtime.hud().standing_toast();
+        let standing = runtime
+            .hud()
+            .standing_toast()
+            .filter(|toast| toast.press == Some(ToastPress::JoinRequests));
         let Some(request) = self
+            .play
             .join_requests
             .requests
             .current()
-            .filter(|_| !self.visible)
+            .filter(|_| !self.nav.visible)
         else {
             if standing.is_some_and(|toast| toast.until_millis > now) {
                 runtime.retire_standing_toast(now);
@@ -81,6 +94,7 @@ impl MenuRuntime {
             return;
         }
         let hint = self
+            .preferences
             .settings_options
             .named_key_control(BindingId::InteractWithToast)
             .map(|key| join_requests::respond_hint(&key_name(key)))
@@ -89,7 +103,7 @@ impl MenuRuntime {
             id: request.user_id,
             title: Arc::from(join_requests::title(&request.name)),
             message: Arc::from(hint),
-            press: ToastPress::JoinRequests,
+            press: Some(ToastPress::JoinRequests),
             since_millis: now,
             until_millis: until,
         });
@@ -97,41 +111,28 @@ impl MenuRuntime {
 
     /// Whether a queued request contributes a popup to the menu presentation.
     pub(super) fn join_request_pending(&self) -> bool {
-        self.join_requests.requests.current().is_some()
+        self.play.join_requests.requests.current().is_some()
     }
 
     /// Who sent the oldest open request, for the view.
     pub(super) fn join_request_view(&self) -> Option<String> {
-        self.join_requests
+        self.play
+            .join_requests
             .requests
             .current()
             .map(|request| request.name.clone())
     }
 
-    /// Whether the popup is up: the menu shows and no other popup outranks it.
+    /// Whether the popup is up: the menu shows and no other layer outranks it.
     pub(super) fn join_request_prompted(&self) -> bool {
-        self.visible
-            && self.sign_in_focus().is_none()
-            && self.dialog.is_none()
-            && !(self.is_connecting() && self.feeds.server_trust.is_some())
-            && self.join_requests.requests.current().is_some()
+        self.nav.visible && self.input_owner() == MenuInputOwner::JoinRequest
     }
 
     pub(super) fn answer_join_request(&mut self, accept: bool) {
-        if let Some(reply) = self.join_requests.requests.answer(accept) {
-            self.join_requests.replies.push_back(reply);
+        if let Some(reply) = self.play.join_requests.requests.answer(accept) {
+            self.play.join_requests.replies.push_back(reply);
         }
-        self.focused = 0;
-    }
-
-    /// Keyboard and gamepad order while the popup is up.
-    pub(super) fn join_request_focus_actions(&self) -> Option<Vec<MenuAction>> {
-        self.join_request_prompted().then(|| {
-            vec![
-                MenuAction::JoinRequest(true),
-                MenuAction::JoinRequest(false),
-            ]
-        })
+        self.nav.focused = 0;
     }
 }
 

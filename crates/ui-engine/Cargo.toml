@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
+[package.metadata.cinnabar]
+reads = ["assets/vanilla-source.json"]
+
 [features]
 test-support = ["resource-pack/test-support"]
 
@@ -14,7 +17,6 @@ assets = { path = "../assets" }
 crossbeam-channel = "0.5"
 image.workspace = true
 json-ui = { path = "../json-ui" }
-rayon.workspace = true
 render-api = { path = "../render-api" }
 render-model = { path = "../render-model" }
 resource-pack = { path = "../resource-pack", default-features = false }
@@ -27,6 +29,11 @@ ui = { path = "../ui" }
 test-alloc = { path = "../test-alloc" }
 resource-pack = { path = "../resource-pack", features = ["test-support"] }
 test-time = { path = "../test-time" }
+
+[[bench]]
+name = "server_form_edits"
+harness = false
+required-features = ["test-support"]
 
 [lints]
 workspace = true

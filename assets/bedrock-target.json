@@ -1,28 +1,29 @@
 {
   "artifacts": {
-    "biome_registry": "crates/assets/data/biome-registry-v2193.bin",
-    "block_item_routes": "crates/assets/data/block-item-routes-v2193.json",
-    "block_registry": "crates/assets/data/block-registry-v2193.bin",
-    "fallback_inventory": "crates/assets/data/vanilla-fallback-v2193.bin",
-    "light_registry": "crates/assets/data/block-light-registry-v2193.bin",
-    "physics_registry": "crates/assets/data/block-physics-v2193.bin",
-    "world_assets": ".local/assets/compiled/vanilla-v2193.mcbea"
+    "biome_registry": "crates/assets/data/biome-registry-v2259.bin",
+    "block_item_routes": "crates/assets/data/block-item-routes-v2259.json",
+    "block_registry": "crates/assets/data/block-registry-v2259.bin",
+    "fallback_inventory": "crates/assets/data/vanilla-fallback-v2259.bin",
+    "light_registry": "crates/assets/data/block-light-registry-v2259.bin",
+    "physics_registry": "crates/assets/data/block-physics-v2259.bin",
+    "world_assets": ".local/assets/compiled/vanilla-v2259.mcbea"
   },
   "bds_container_image": "itzg/minecraft-bedrock-server:2026.9.2@sha256:244e72a36a3e3d69c588cbeefe6d8f6f97c48869b801718a4023570654e3b3d9",
   "codec_contract": 2,
-  "codec_crate": "bedrock-protocol-1-26-51",
-  "codec_manifest_sha256": "7a0ce6c98c247c0ea12b809b1010e696e5110cd11993fdb9915acb5567f00466",
-  "game_version": "1.26.50",
+  "codec_crate": "bedrock-protocol-1-26-70",
+  "codec_manifest_sha256": "723e3305f5809e9f209323f5576101ec116d544dad466a59cafe4a9c0e9567ec",
+  "codec_package": "bedrock-protocol-contract-1-26-70",
+  "game_version": "1.26.70",
   "hashes": {
-    "biome_registry": "e3ba3d96a66fa49b3b7d94ae6b67b4cc5d8961789c91275080d3922909b25c2a",
-    "block_item_routes": "7eaa5d8b63adcfd531808dfd5ad5b6919d3a6a014fbe085cc224cd96538d69a5",
-    "block_registry": "38b45931675c91da339ef1e916e684da541d706d622b4399937f49e91feced82",
-    "fallback_inventory": "6f8af2cfe1b984c3c57b8ed7bb8d12032184ba02b469f168d86dbc18237f4a74",
-    "light_registry": "659f0a87c0c375324f9e34efcd4540d84a0ae59ce51a321dc7636d6032598b00",
-    "physics_registry": "6e26da33d67562d63d4e9b7bd48fdaead79e5a4618122cdb988ceffe489196c1"
+    "biome_registry": "ca51f064845d810c33226e4a50d438edd3e3f65bb3235247ea63de9b949e5992",
+    "block_item_routes": "e30739f28d2944cbb8248aac7fab614ffabe82123eb314ab132fba6041ec9cb3",
+    "block_registry": "06148d240ab54565e0f99aaceac174a893df8549d5b71cc45de22786d7f84dbe",
+    "fallback_inventory": "e05f09357cced864976db818b3243d7e25c5524ff68179095cd908a84e4c8e54",
+    "light_registry": "05cde745ca275925304a321928e818117f3c432dc8660efb980fe9a44d76d10d",
+    "physics_registry": "8060f7aa93dc230081b1791dde57f0ab1b733182b5f9a11c4874c7c466c94adb"
   },
-  "protocolgen_commit": "4e9626abbb51b8fa842f49b4aea0fb4d3c01a682",
+  "protocolgen_commit": "c88489e56a610df79aa1518c6a2bf1635047c107",
   "schema": "cinnabar.bedrock-target.v1",
-  "server_version": "1.26.52.3",
-  "wire_protocol": 2193
+  "server_version": "1.26.70.3",
+  "wire_protocol": 2259
 }

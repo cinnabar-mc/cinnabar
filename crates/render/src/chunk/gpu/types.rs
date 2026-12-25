@@ -134,23 +134,35 @@ pub(in crate::chunk) enum ChunkDrawMode {
     Unsupported,
 }
 
-/// Selects direct draws for Apple hardware, including Vulkan drivers that expand indirect draws.
-/// Their per-slot robustness work makes count-driven multi-draws more expensive.
-pub(in crate::chunk) fn apple_gpu(info: &wgpu::AdapterInfo) -> bool {
-    apple_gpu_identity(info.vendor, &info.driver, &info.name)
+/// Qualcomm's PCI vendor ID, reported by Adreno Vulkan adapters.
+const QUALCOMM_VENDOR_ID: u32 = 0x5143;
+/// Qualcomm's ACPI vendor ID ("QCOM"), which DXGI reports for Adreno on Windows.
+const QUALCOMM_DXGI_VENDOR_ID: u32 = 0x4D4F_4351;
+/// The proprietary driver with empty indirect terrain draws on tested Adreno GPUs.
+const QUALCOMM_VULKAN_DRIVER: &str = "Qualcomm Technologies Inc. Adreno Vulkan Driver";
+
+/// Keeps Apple expansion costs, proprietary Adreno Vulkan failures, Adreno DX12 and legacy
+/// Intel DX12 driver failures on direct terrain draws.
+pub(in crate::chunk) fn direct_draws_required(info: &wgpu::AdapterInfo) -> bool {
+    render_api::apple_gpu_identity(info.vendor, &info.driver, &info.name)
+        || (info.backend == wgpu::Backend::Vulkan
+            && info.vendor == QUALCOMM_VENDOR_ID
+            && info.driver == QUALCOMM_VULKAN_DRIVER)
+        || adreno_dx12(info)
+        || crate::device_settings::legacy_intel_dx12_driver(info)
 }
 
-/// Recognizes Apple hardware through its vendor ID or Vulkan driver and adapter names.
-pub(in crate::chunk) fn apple_gpu_identity(vendor: u32, driver: &str, name: &str) -> bool {
-    const APPLE_VENDOR_ID: u32 = 0x106B;
-    vendor == APPLE_VENDOR_ID || driver == "Honeykrisp" || name.starts_with("Apple ")
+/// Recognizes Adreno on DX12 by vendor alone, since DX12 reports only a version as the driver.
+fn adreno_dx12(info: &wgpu::AdapterInfo) -> bool {
+    info.backend == wgpu::Backend::Dx12
+        && matches!(info.vendor, QUALCOMM_VENDOR_ID | QUALCOMM_DXGI_VENDOR_ID)
 }
 
 pub(in crate::chunk) fn select_chunk_draw_mode(
     downlevel_flags: DownlevelFlags,
     features: WgpuFeatures,
     backend: Backends,
-    apple_gpu: bool,
+    direct_required: bool,
 ) -> ChunkDrawMode {
     if !downlevel_flags.contains(DownlevelFlags::BASE_VERTEX) {
         ChunkDrawMode::Unsupported
@@ -160,11 +172,141 @@ pub(in crate::chunk) fn select_chunk_draw_mode(
         // WindowServer. Keep the equivalent CPU-validated direct draws on
         // Metal until indirect submission has passed a native stability gate.
         && !backend.contains(Backends::METAL)
-        && !apple_gpu
+        && !direct_required
     {
         ChunkDrawMode::MultiDrawIndirect
     } else {
         ChunkDrawMode::Direct
+    }
+}
+
+#[cfg(test)]
+mod direct_draw_tests {
+    use super::*;
+    use crate::device_settings::INTEL_VENDOR_ID;
+
+    /// Supplies adapter-owned identity independently of which optional features it advertises.
+    fn adapter(vendor: u32, backend: wgpu::Backend, driver: &str) -> wgpu::AdapterInfo {
+        wgpu::AdapterInfo {
+            name: "terrain fixture adapter".into(),
+            vendor,
+            driver: driver.into(),
+            ..wgpu::AdapterInfo::new(wgpu::DeviceType::IntegratedGpu, backend)
+        }
+    }
+
+    #[test]
+    fn proprietary_adreno_vulkan_preserves_terrain_with_direct_draws() {
+        let flags = DownlevelFlags::BASE_VERTEX | DownlevelFlags::INDIRECT_EXECUTION;
+        for features in [
+            WgpuFeatures::INDIRECT_FIRST_INSTANCE,
+            WgpuFeatures::INDIRECT_FIRST_INSTANCE | WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT,
+        ] {
+            let info = adapter(
+                QUALCOMM_VENDOR_ID,
+                wgpu::Backend::Vulkan,
+                QUALCOMM_VULKAN_DRIVER,
+            );
+            assert_eq!(
+                select_chunk_draw_mode(
+                    flags,
+                    features,
+                    Backends::VULKAN,
+                    direct_draws_required(&info)
+                ),
+                ChunkDrawMode::Direct,
+            );
+        }
+    }
+
+    /// DXGI's Qualcomm vendor ID differs from Vulkan's, so matching only the latter misses Windows.
+    #[test]
+    fn adreno_dx12_draws_terrain_directly() {
+        let flags = DownlevelFlags::BASE_VERTEX | DownlevelFlags::INDIRECT_EXECUTION;
+        let features =
+            WgpuFeatures::INDIRECT_FIRST_INSTANCE | WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT;
+        for vendor in [QUALCOMM_DXGI_VENDOR_ID, QUALCOMM_VENDOR_ID] {
+            for driver in ["31.0.112.0", "0.0.0.0", ""] {
+                let info = adapter(vendor, wgpu::Backend::Dx12, driver);
+                assert_eq!(
+                    select_chunk_draw_mode(
+                        flags,
+                        features,
+                        Backends::DX12,
+                        direct_draws_required(&info)
+                    ),
+                    ChunkDrawMode::Direct,
+                    "{vendor:#x} {driver}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn discrete_dx12_adapters_keep_indirect_draws() {
+        const NVIDIA_VENDOR_ID: u32 = 0x10DE;
+        const AMD_VENDOR_ID: u32 = 0x1002;
+        for vendor in [NVIDIA_VENDOR_ID, AMD_VENDOR_ID, INTEL_VENDOR_ID] {
+            let info = wgpu::AdapterInfo {
+                device_type: wgpu::DeviceType::DiscreteGpu,
+                ..adapter(vendor, wgpu::Backend::Dx12, "32.0.101.6078")
+            };
+            assert_eq!(
+                select_chunk_draw_mode(
+                    DownlevelFlags::BASE_VERTEX | DownlevelFlags::INDIRECT_EXECUTION,
+                    WgpuFeatures::INDIRECT_FIRST_INSTANCE,
+                    Backends::DX12,
+                    direct_draws_required(&info),
+                ),
+                ChunkDrawMode::MultiDrawIndirect,
+                "{vendor:#x}",
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_intel_dx12_drivers_draw_terrain_directly() {
+        let flags = DownlevelFlags::BASE_VERTEX | DownlevelFlags::INDIRECT_EXECUTION;
+        let features =
+            WgpuFeatures::INDIRECT_FIRST_INSTANCE | WgpuFeatures::MULTI_DRAW_INDIRECT_COUNT;
+        for driver in ["23.20.16.4905", "21.20.16.4590"] {
+            let info = adapter(INTEL_VENDOR_ID, wgpu::Backend::Dx12, driver);
+            assert_eq!(
+                select_chunk_draw_mode(
+                    flags,
+                    features,
+                    Backends::DX12,
+                    direct_draws_required(&info)
+                ),
+                ChunkDrawMode::Direct,
+                "{driver}",
+            );
+        }
+    }
+
+    #[test]
+    fn other_drivers_keep_their_supported_indirect_draw_path() {
+        for info in [
+            adapter(INTEL_VENDOR_ID, wgpu::Backend::Dx12, "31.0.101.2135"),
+            adapter(INTEL_VENDOR_ID, wgpu::Backend::Dx12, "24.20.100.6025"),
+            adapter(INTEL_VENDOR_ID, wgpu::Backend::Dx12, ""),
+            adapter(INTEL_VENDOR_ID, wgpu::Backend::Dx12, "0.0.0.0"),
+            adapter(INTEL_VENDOR_ID, wgpu::Backend::Vulkan, "23.20.16.4905"),
+            adapter(0x1002, wgpu::Backend::Dx12, "23.20.16.4905"),
+            adapter(QUALCOMM_VENDOR_ID, wgpu::Backend::Vulkan, "Mesa Turnip"),
+            adapter(0x1002, wgpu::Backend::Vulkan, QUALCOMM_VULKAN_DRIVER),
+        ] {
+            assert!(!direct_draws_required(&info));
+            assert_eq!(
+                select_chunk_draw_mode(
+                    DownlevelFlags::BASE_VERTEX | DownlevelFlags::INDIRECT_EXECUTION,
+                    WgpuFeatures::INDIRECT_FIRST_INSTANCE,
+                    Backends::from(info.backend),
+                    direct_draws_required(&info),
+                ),
+                ChunkDrawMode::MultiDrawIndirect,
+            );
+        }
     }
 }
 
@@ -328,14 +470,12 @@ pub(in crate::chunk) fn transparent_model_direct_draw_command(
     model_draw_command(allocation, addresses)
 }
 
-pub(in crate::chunk) fn model_ref_count_for_witness(allocation: &GpuChunkAllocation) -> usize {
+fn packed_model_ref_count(allocation: &GpuChunkAllocation) -> usize {
     allocation.model_range.as_ref().map_or(0, |range| {
         range.end.saturating_sub(range.start) as usize
             / (PACKED_MODEL_REF_BYTES / GEOMETRY_STREAM_WORD_BYTES) as usize
     })
 }
-
-pub(in crate::chunk) const LEGACY_FIXED_MODEL_QUADS_PER_REF: usize = 32;
 
 pub(in crate::chunk) fn summarize_model_workload<'a>(
     allocations: impl IntoIterator<Item = &'a GpuChunkAllocation>,
@@ -350,7 +490,7 @@ pub(in crate::chunk) fn summarize_model_workload<'a>(
                     || transparent_model_direct_draw_command(allocation).is_some())
         })
         .fold(ModelWorkloadCount::default(), |mut total, allocation| {
-            let model_ref_count = model_ref_count_for_witness(allocation);
+            let model_ref_count = packed_model_ref_count(allocation);
             let model_draw_ref_count = allocation
                 .model_draw_range
                 .as_ref()
@@ -366,13 +506,6 @@ pub(in crate::chunk) fn summarize_model_workload<'a>(
             total.model_draw_ref_count = total
                 .model_draw_ref_count
                 .saturating_add(model_draw_ref_count);
-            total.legacy_fixed_slot_quad_invocations_avoided = total
-                .legacy_fixed_slot_quad_invocations_avoided
-                .saturating_add(
-                    model_ref_count
-                        .saturating_mul(LEGACY_FIXED_MODEL_QUADS_PER_REF)
-                        .saturating_sub(model_draw_ref_count),
-                );
             total
         })
 }

@@ -2,6 +2,8 @@
 use crate::mining::{
     FrozenMiningFrame, FrozenMiningRay, FrozenMiningSelection, FrozenMiningTarget,
 };
+use crate::movement::PhysicsCollisionRegistries;
+use client_world::WorldAuthority;
 use protocol::PlayerInputMode;
 
 /// Wall-clock millis a deferred press may wait for fresh evidence or a tick, whatever the frame
@@ -19,40 +21,65 @@ pub struct FrozenBlockObservation {
     pub target: FrozenMiningTarget,
 }
 
+/// Block-picking eligibility for a player holding `selected_block`, without liquids.
+pub fn pick_context(
+    world: &WorldAuthority,
+    collisions: &PhysicsCollisionRegistries,
+    game_mode: Option<protocol::PlayerGameMode>,
+    selected_block: Option<i32>,
+) -> assets::block_shapes::PickContext {
+    assets::block_shapes::PickContext {
+        creative: game_mode == Some(protocol::PlayerGameMode::Creative),
+        liquids: false,
+        holding_light: selected_block
+            .and_then(|id| crate::block_use::held_block_store_id(world, id))
+            .is_some_and(|id| collisions.is_light_block(world.network_id_mode(), id)),
+    }
+}
+
+impl From<sim::BlockHit> for FrozenMiningTarget {
+    fn from(hit: sim::BlockHit) -> Self {
+        let narrow = |point: sim::Vec3| [point.x as f32, point.y as f32, point.z as f32];
+        Self {
+            position: hit.block_pos,
+            face: hit.face,
+            relative_hit: narrow(hit.hit_local),
+            hit_world: narrow(hit.hit_world),
+            runtime_id: hit.runtime_id,
+            identity: hit.identity,
+        }
+    }
+}
+
 impl FrozenBlockObservation {
     /// Distance from this ray's origin to its observed world-space block hit.
     pub fn hit_distance(&self) -> f64 {
         crate::melee::block_pick_distance(self.ray.origin, self.target.hit_world)
     }
+
+    /// Whether the observed block stays targeted from the camera actor's ticked `position`.
+    pub fn in_pick_range(&self, position: [f32; 3], reach: f64) -> bool {
+        if self.ray.freeform {
+            pick_point_in_range(self.target.hit_world, position, reach)
+        } else {
+            block_pick_in_range(self.target.position, position, reach)
+        }
+    }
 }
 
-/// Server-side pick checks measure to the block's minimum corner with this slack
-/// over the game-mode pick range. Needs independent measurement.
-const SERVER_PICK_SLACK: f64 = 0.5;
-
-/// Vanilla limits a pick by the eye-to-block-centre distance, not the ray length.
-///
-/// Only touch reach (6.7 survival, 12 creative) equals the server's range, so only
-/// touch picks can exceed its corner check; those are dropped too.
-pub fn within_pick_range(observed: &FrozenBlockObservation) -> bool {
-    within_pick_range_of(observed, observed.ray.origin)
+/// Whether a pick's `point` lies within `reach` of `position`, the camera actor's ticked
+/// position without camera offsets. Vanilla compares squared distances in single precision.
+pub fn pick_point_in_range(point: [f32; 3], position: [f32; 3], reach: f64) -> bool {
+    let [x, y, z] = std::array::from_fn(|axis| position[axis] - point[axis]);
+    let reach = reach as f32;
+    reach * reach >= z * z + y * y + x * x
 }
 
-/// The pick range check measured from `eye` rather than the ray's origin.
-pub fn within_pick_range_of(observed: &FrozenBlockObservation, eye: [f32; 3]) -> bool {
-    let distance_squared = |offset: f64| {
-        observed
-            .target
-            .position
-            .into_iter()
-            .zip(eye)
-            .map(|(block, eye)| (f64::from(block) + offset - f64::from(eye)).powi(2))
-            .sum::<f64>()
-    };
-    let corner_limit = observed.reach + SERVER_PICK_SLACK;
-    distance_squared(0.5) <= observed.reach * observed.reach
-        && (observed.input_mode != PlayerInputMode::Touch
-            || distance_squared(0.0) <= corner_limit * corner_limit)
+/// Whether a block picked by the crosshair stays targeted. Vanilla measures to the block's
+/// centre, not to the ray's intercept, so a hit inside the clipped ray can still be dropped.
+/// Only a finger's pick is measured to its intercept.
+pub fn block_pick_in_range(block: [i32; 3], position: [f32; 3], reach: f64) -> bool {
+    pick_point_in_range(block.map(|axis| axis as f32 + 0.5), position, reach)
 }
 
 #[cfg(test)]
@@ -76,6 +103,7 @@ impl FrozenBlockObservation {
             ray: FrozenMiningRay {
                 origin: [0.5, 65.62, 0.5],
                 direction: [0.0, -1.0, 0.0],
+                freeform: false,
                 movement_world_identity: identity.clone(),
                 world_identity: identity.clone(),
             },
@@ -90,6 +118,37 @@ impl FrozenBlockObservation {
                 runtime_id: 9,
                 identity,
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod pick_range_tests {
+    use super::*;
+
+    #[test]
+    fn block_trim_rounds_offsets_before_comparing_the_boundary() {
+        let position = [0.5_f32.next_down(), 0.5, 0.5];
+        assert!(block_pick_in_range([5, 0, 0], position, 5.0));
+        assert!(!block_pick_in_range([5, 0, 0], [0.49, 0.5, 0.5], 5.0));
+    }
+
+    #[test]
+    fn touch_reach_has_no_tighter_corner_limit() {
+        // Centre 6.61 blocks away, minimum corner 7.46: only the centre is compared.
+        let reach = crate::mining::survival_reach(PlayerInputMode::Touch);
+        assert!(block_pick_in_range([-5, 62, -3], [0.5, 65.62, 0.5], reach));
+    }
+
+    #[test]
+    fn diagonal_and_upward_hits_inside_the_ray_are_dropped_by_their_centre() {
+        let reach = crate::mining::survival_reach(PlayerInputMode::Mouse);
+        for (block, position, hit) in [
+            ([8, 2, 4], [4.1, 2.5, 8.9], [8.0, 2.5, 5.0]),
+            ([8, 7, 8], [4.9, 2.5, 8.9], [8.14, 7.0, 8.54]),
+        ] {
+            assert!(crate::melee::block_pick_distance(position, hit) < reach);
+            assert!(!block_pick_in_range(block, position, reach));
         }
     }
 }

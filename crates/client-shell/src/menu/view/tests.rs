@@ -6,15 +6,15 @@ use launcher::menu::{MenuAction, MenuView};
 /// Creates populated owners without starting any catalog or account worker.
 fn menu() -> MenuRuntime {
     let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
-    menu.catalog_started = true;
-    menu.servers = vec![SavedServer {
+    menu.catalog.catalog_started = true;
+    menu.catalog.servers = vec![SavedServer {
         name: "Saved".into(),
         address: "saved.example.test:19132".into(),
         favorite: false,
         last_joined_unix: 0,
     }]
     .into();
-    menu.featured = vec![MenuServerCard {
+    menu.catalog.featured = vec![MenuServerCard {
         name: "Featured".into(),
         address: "featured.example.test:19132".into(),
         caption: "Games".into(),
@@ -22,7 +22,7 @@ fn menu() -> MenuRuntime {
         icon: None,
     }]
     .into();
-    menu.realms = vec![MenuRealmCard {
+    menu.catalog.realms = vec![MenuRealmCard {
         name: "Realm".into(),
         state: "OPEN".into(),
         target: "realm_id/fixture".into(),
@@ -35,7 +35,7 @@ fn menu() -> MenuRuntime {
         member: true,
     }]
     .into();
-    menu.friends = vec![MenuFriendCard {
+    menu.catalog.friends = vec![MenuFriendCard {
         gamertag: "Friend".into(),
         world_name: "World".into(),
         members: "1/8".into(),
@@ -64,9 +64,9 @@ fn repeated_views_reuse_every_list_while_interaction_state_changes() {
     let mut menu = menu();
     let original = menu.view();
     for revision in 1..=240 {
-        menu.hovered = Some(MenuAction::PlaySaved(0));
-        menu.pressed = Some(MenuAction::PlaySaved(0));
-        menu.caret_revision = revision;
+        menu.nav.hovered = Some(MenuAction::PlaySaved(0));
+        menu.nav.pressed = Some(MenuAction::PlaySaved(0));
+        menu.text.caret_revision = revision;
         let current = menu.view();
         assert_shared(&original, &current);
         assert_eq!(current.hovered, Some(MenuAction::PlaySaved(0)));
@@ -82,7 +82,7 @@ fn settings_views_retain_interactions_without_including_live_pointer_capture() {
     let mut menu = menu();
     menu.enter(launcher::menu::MenuScreen::Settings);
     let original = menu.view();
-    menu.settings_input.slider_drag =
+    menu.preferences.settings_input.slider_drag =
         Some(launcher::menu::settings_options::SettingId::Gamma.index() as u16);
     assert_eq!(original, menu.view());
 
@@ -188,7 +188,7 @@ fn artwork_and_icon_edits_publish_featured_cards_without_rewriting_prior_views()
     let mut menu = menu();
     let original = menu.view();
     launcher_host::catalog_art::apply(
-        &mut menu.featured,
+        &mut menu.catalog.featured,
         &[(
             original.featured[0].address.clone(),
             "fixture-artwork.png".into(),
@@ -202,11 +202,12 @@ fn artwork_and_icon_edits_publish_featured_cards_without_rewriting_prior_views()
     assert!(original.friends.shares_storage(&artwork.friends));
     assert!(original.local_worlds.shares_storage(&artwork.local_worlds));
     let icon = ui::IconRef {
+        color_mask: None,
         page: 1,
         uv: [0, 0, 16, 16],
         glint: false,
     };
-    menu.featured[0].icon = Some(icon);
+    menu.catalog.featured[0].icon = Some(icon);
     let with_icon = menu.view();
     assert_eq!(artwork.featured[0].icon, None);
     assert_eq!(with_icon.featured[0].icon, Some(icon));

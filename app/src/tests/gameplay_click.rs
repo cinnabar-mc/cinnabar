@@ -1,6 +1,7 @@
 //! A left click during gameplay must reach the attack producers through the production input chain.
 mod books;
 mod latency;
+mod touch;
 use bevy::{
     input::{ButtonInput, keyboard::KeyboardInput, mouse::AccumulatedMouseMotion, touch::Touches},
     prelude::{App, MouseButton},
@@ -17,7 +18,6 @@ use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
 use {
     crate::{
         game_frame::configure_client_frame_schedule,
-        runtime::world::ClientWorld,
         semantic_controls::{
             collect_raw_input, finalize_semantic_input_after_ui_authority, route_semantic_input,
             synchronize_semantic_input_authority,
@@ -30,6 +30,7 @@ use {
     },
     client_shell::menu::{MenuClipboard, MenuRuntime, drive_menu_input},
     client_state::{ClientFrameSet, RuntimeSettings, SemanticInputSnapshot},
+    session_world::ClientWorld,
     ui_engine::test_support::fixture_font,
 };
 
@@ -40,6 +41,7 @@ pub(crate) fn gameplay_app(menu_visible: bool) -> App {
     configure_client_frame_schedule(&mut app);
     // The production RawInput/SemanticSample/UiAuthority/SemanticFinalize registrations.
     app.add_message::<bevy::input::mouse::MouseWheel>()
+        .init_resource::<client_shell::ui_resources::FrameInputOwner>()
         .add_systems(
             Update,
             (drive_gameplay_touch_targets, collect_raw_input)
@@ -53,6 +55,7 @@ pub(crate) fn gameplay_app(menu_visible: bool) -> App {
         .add_systems(
             Update,
             (
+                crate::ui_runtime::input_owner::decide_input_owner,
                 drive_sign_editor,
                 drive_server_form_input,
                 crate::ui_runtime::emotes::drive_emote_input,
@@ -80,7 +83,7 @@ pub(crate) fn gameplay_app(menu_visible: bool) -> App {
         .unwrap();
     app.init_resource::<Time<Real>>()
         .init_resource::<Time>()
-        .init_resource::<client_state::EmoteInputConsumed>()
+        .init_resource::<client_state::ScreenInputConsumed>()
         .init_resource::<ButtonInput<bevy::input::keyboard::KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<AccumulatedMouseMotion>()
@@ -92,8 +95,8 @@ pub(crate) fn gameplay_app(menu_visible: bool) -> App {
         .init_resource::<crate::semantic_controls::SemanticRouteState>()
         .init_resource::<crate::semantic_controls::SemanticTouchTargets>()
         .init_resource::<RuntimeSettings>()
-        .insert_resource(ClientWorld {
-            stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+        .insert_resource(ClientWorld::with_stream(chunk_pipeline::WorldStream::new(
+            protocol::WorldBootstrap {
                 dimension: 0,
                 local_player_runtime_id: local_runtime_id,
                 local_player_unique_id: 1,
@@ -101,17 +104,16 @@ pub(crate) fn gameplay_app(menu_visible: bool) -> App {
                 world_spawn_position: [0, 70, 0],
                 air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
                 block_network_ids_are_hashes: false,
-            })),
-            ..ClientWorld::default()
-        })
+            },
+        )))
         .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
         .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
         .add_message::<KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(MenuRuntime::new(menu_visible, 2, "Tester".to_owned()));
     app.world_mut().spawn((
         Window {

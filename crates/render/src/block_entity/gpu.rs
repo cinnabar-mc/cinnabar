@@ -2,6 +2,7 @@
 //! Models and portal planes draw in the opaque phase; overlays draw afterward.
 
 use crate::queue_writes::ProfiledQueue as _;
+use crate::shaderpack::effects::textures::SharedAtlasRelease;
 use bevy::prelude::IntoScheduleConfigs;
 #[cfg(test)]
 use bevy::prelude::System;
@@ -88,7 +89,8 @@ fn install(app: &mut App) {
     app.init_resource::<render_scene::BlockEntityFrameResource>()
         .init_resource::<render_scene::BlockSelectionFrameResource>()
         .init_resource::<render_scene::BlockEntitySceneResource>()
-        .init_resource::<render_scene::StaticItemPlacementsResource>();
+        .init_resource::<render_scene::StaticItemPlacementsResource>()
+        .init_resource::<render_scene::CulledItemPlacementsResource>();
     let Some(render_app) = app.get_sub_app(RenderApp) else {
         return;
     };
@@ -117,6 +119,7 @@ fn install(app: &mut App) {
     crate::pipeline_warmup::register::<BlockEntityPipeline>(app);
     crate::install_opaque_phase_reset(app.sub_app_mut(RenderApp));
     crate::transparent_phase::install(app.sub_app_mut(RenderApp));
+    crate::world_passes::install(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
         .insert_resource(BlockEntityRenderInstalled)
         .init_resource::<BlockEntityPipeline>()
@@ -125,6 +128,7 @@ fn install(app: &mut App) {
         .add_render_command::<Transparent3d, DrawOverlayCommands>()
         .add_render_command::<Transparent3d, DrawOutlineCommands>()
         .add_render_command::<Transparent3d, DrawCrackCommands>()
+        .add_render_command::<Transparent3d, DrawHighlightCommands>()
         .add_render_command::<Transparent3d, DrawAdditiveCommands>()
         .add_systems(RenderStartup, init_gpu)
         .add_systems(
@@ -139,7 +143,7 @@ fn install(app: &mut App) {
                     queue_crack,
                     queue_additive,
                 )
-                    .distributive_run_if(render_scene::panorama::world_passes_enabled)
+                    .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
             ),
         );
@@ -148,6 +152,12 @@ fn install(app: &mut App) {
 #[path = "gpu/vertices.rs"]
 mod vertices;
 use vertices::VertexList;
+#[path = "gpu/shaderpack_source.rs"]
+mod shaderpack_source;
+pub(crate) use shaderpack_source::shaderpack_block_entities;
+#[path = "gpu/canvases.rs"]
+mod canvases;
+use canvases::UploadedCanvases;
 
 /// The vertex lists last passed to each [`VertexList::upload`], shared rather than copied.
 #[derive(Default)]
@@ -162,11 +172,13 @@ struct UploadedLists {
 }
 
 #[derive(Resource)]
-struct BlockEntityGpu {
+pub(crate) struct BlockEntityGpu {
     solid: VertexList,
     overlay: VertexList,
     outline: VertexList,
     crack: VertexList,
+    /// Prefix of the shared crack buffer containing damage faces, before selection highlights.
+    frame_crack_count: u32,
     portal: VertexList,
     additive: VertexList,
     uploaded: UploadedLists,
@@ -177,10 +189,14 @@ struct BlockEntityGpu {
     #[cfg(test)]
     portal_uploads: u64,
     texture: Option<Texture>,
+    /// The raw-view setting `texture` was created with.
+    texture_raw_views: crate::actor::gpu::ArtworkRawViews,
     view: Option<TextureView>,
     atlas_identity: [u8; 32],
     atlas_size: [u32; 2],
     dynamic_revision: u64,
+    canvases: UploadedCanvases,
+    atlas_upload: crate::gpu_allocation::UploadRetry,
     sampler: Sampler,
     view_buffer_id: Option<BufferId>,
     frame_revision: u64,
@@ -193,6 +209,7 @@ fn init_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
         overlay: VertexList::new(),
         outline: VertexList::new(),
         crack: VertexList::new(),
+        frame_crack_count: 0,
         portal: VertexList::new(),
         additive: VertexList::new(),
         uploaded: UploadedLists::default(),
@@ -207,10 +224,13 @@ fn init_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
         #[cfg(test)]
         portal_uploads: 0,
         texture: None,
+        texture_raw_views: default(),
         view: None,
         atlas_identity: [0; 32],
         atlas_size: [0; 2],
         dynamic_revision: u64::MAX,
+        canvases: UploadedCanvases::default(),
+        atlas_upload: crate::gpu_allocation::UploadRetry::default(),
         sampler: render_device.create_sampler(&SamplerDescriptor {
             label: Some("block-entity nearest atlas sampler"),
             address_mode_u: AddressMode::ClampToEdge,
@@ -227,13 +247,16 @@ fn init_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
     });
 }
 
-fn prepare_resources(
+pub(crate) fn prepare_resources(
     frame: Res<render_scene::BlockEntityFrameResource>,
     selection: Res<render_scene::BlockSelectionFrameResource>,
     atmosphere: Option<Res<render_scene::AtmosphereFrame>>,
     uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<BlockEntityGpu>,
+    raw_views: Option<Res<crate::actor::gpu::ArtworkRawViews>>,
+    mut shared_atlases: SharedAtlasRelease,
 ) {
+    let raw_views = crate::actor::gpu::ArtworkRawViews::current(raw_views);
     let atmosphere = atmosphere.as_deref().copied().unwrap_or_default();
     let [red, green, blue] = atmosphere.fog_color();
     let portal_parameters = [
@@ -258,54 +281,42 @@ fn prepare_resources(
         .atlas
         .as_ref()
         .unwrap_or_else(|| render_model::block_entity::selection::fallback_atlas());
-    if gpu.atlas_identity != atlas.identity || gpu.atlas_size != atlas.size || gpu.texture.is_none()
-    {
-        let texture = uploads.device.create_texture(&TextureDescriptor {
-            label: Some("block-entity atlas"),
-            size: Extent3d {
-                width: atlas.size[0],
-                height: atlas.size[1],
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: TextureFormat::Rgba8UnormSrgb,
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        write_rows(
-            &uploads.queue,
-            &texture,
-            0,
-            atlas.size[0],
-            atlas.static_height,
-            &atlas.static_rgba8,
-        );
-        gpu.view = Some(texture.create_view(&TextureViewDescriptor::default()));
-        gpu.texture = Some(texture);
-        gpu.atlas_identity = atlas.identity;
-        gpu.atlas_size = atlas.size;
-        gpu.dynamic_revision = u64::MAX;
+    let replaced = gpu.atlas_identity != atlas.identity
+        || gpu.atlas_size != atlas.size
+        || gpu.texture_raw_views != raw_views;
+    let failed = gpu.atlas_upload.failed();
+    if replaced || (failed && gpu.atlas_upload.take_ready()) || (!failed && gpu.texture.is_none()) {
+        // Released first: a resized or replaced atlas never draws through the old texture.
+        shared_atlases.release(gpu.texture.as_ref());
+        let released = gpu.texture.take().is_some();
+        gpu.view = None;
         gpu.solid.bind_group = None;
         gpu.overlay.bind_group = None;
         gpu.outline.bind_group = None;
         gpu.crack.bind_group = None;
         gpu.portal.bind_group = None;
         gpu.additive.bind_group = None;
+        gpu.atlas_identity = atlas.identity;
+        gpu.atlas_size = atlas.size;
+        gpu.texture_raw_views = raw_views;
+        gpu.dynamic_revision = u64::MAX;
+        gpu.canvases = UploadedCanvases::default();
+        let uploaded = upload_atlas(&uploads.device, &uploads.queue, atlas, raw_views);
+        gpu.atlas_upload
+            .record(uploaded.is_some(), released.then_some(&*uploads.queue));
+        if let Some((texture, view)) = uploaded {
+            gpu.view = Some(view);
+            gpu.texture = Some(texture);
+        }
     }
-    let dynamic_rows = atlas.size[1].saturating_sub(atlas.static_height);
-    if gpu.dynamic_revision != frame.dynamic_revision
-        && frame.dynamic_rgba8.len() == atlas.size[0] as usize * dynamic_rows as usize * 4
-    {
+    if gpu.dynamic_revision != frame.dynamic_revision {
+        let gpu = &mut *gpu;
         if let Some(texture) = &gpu.texture {
-            write_rows(
+            gpu.canvases.upload(
                 &uploads.queue,
                 texture,
                 atlas.static_height,
-                atlas.size[0],
-                dynamic_rows,
-                &frame.dynamic_rgba8,
+                &frame.canvases,
             );
         }
         gpu.dynamic_revision = frame.dynamic_revision;
@@ -319,10 +330,14 @@ fn prepare_resources(
         additive,
         uploaded,
         crack_scratch,
+        frame_crack_count,
         frame_revision,
         selection_revision,
         ..
     } = &mut *gpu;
+    // Snapshots and revisions advance only for lists the GPU received, so a failed upload
+    // retries against what the GPU still holds.
+    let mut frame_published = true;
     if *frame_revision != frame.revision {
         for (list, previous, vertices, label) in [
             (
@@ -350,66 +365,115 @@ fn prepare_resources(
                 "block-entity overlay vertices",
             ),
         ] {
-            list.upload(previous, vertices, &uploads, label);
-            *previous = Arc::clone(vertices);
+            if list.upload(previous, vertices, &uploads, label) {
+                *previous = Arc::clone(vertices);
+            } else {
+                frame_published = false;
+            }
         }
     }
+    let mut selection_published = true;
     if *selection_revision != selection.revision {
-        outline.upload(
+        selection_published = outline.upload(
             &uploaded.outline,
             &selection.outline,
             &uploads,
             "block selection line vertices",
         );
-        uploaded.outline = Arc::clone(&selection.outline);
+        if selection_published {
+            uploaded.outline = Arc::clone(&selection.outline);
+        }
     }
     if *frame_revision != frame.revision || *selection_revision != selection.revision {
         crack_scratch.clear();
         crack_scratch.extend_from_slice(&frame.crack);
         crack_scratch.extend_from_slice(&selection.highlight);
-        crack.upload(
+        if crack.upload(
             &uploaded.crack,
             crack_scratch,
             &uploads,
             "block-entity crack vertices",
-        );
-        std::mem::swap(crack_scratch, &mut uploaded.crack);
-        *frame_revision = frame.revision;
-        *selection_revision = selection.revision;
+        ) {
+            *frame_crack_count = frame.crack.len() as u32;
+            std::mem::swap(crack_scratch, &mut uploaded.crack);
+            if frame_published {
+                *frame_revision = frame.revision;
+            }
+            if selection_published {
+                *selection_revision = selection.revision;
+            }
+        }
     }
 }
 
-fn write_rows(
+/// Creates the atlas, then writes its static rows only once creation succeeded.
+fn upload_atlas(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    atlas: &render_model::block_entity::BlockEntityAtlasImage,
+    raw_views: crate::actor::gpu::ArtworkRawViews,
+) -> Option<(Texture, TextureView)> {
+    let [width, height] = atlas.size;
+    let texture = crate::gpu_allocation::texture(
+        device,
+        &TextureDescriptor {
+            label: Some("block-entity atlas"),
+            size: Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: raw_views.view_formats(),
+        },
+    )?;
+    let bytes = atlas.static_rgba8.len() as u64;
+    crate::gpu_allocation::checked(device, "block-entity atlas upload", bytes, || {
+        write_pixels(
+            queue,
+            &texture,
+            [0, 0],
+            [width, atlas.static_height],
+            &atlas.static_rgba8,
+        );
+    })?;
+    let view = crate::gpu_allocation::checked(device, "block-entity atlas view", 0, || {
+        texture.create_view(&TextureViewDescriptor::default())
+    })?;
+    Some((texture, view))
+}
+
+/// Writes a tightly packed RGBA8 image of `size` pixels with its top-left corner at `origin`.
+fn write_pixels(
     render_queue: &RenderQueue,
     texture: &Texture,
-    first_row: u32,
-    width: u32,
-    rows: u32,
+    [x, y]: [u32; 2],
+    [width, height]: [u32; 2],
     rgba8: &[u8],
 ) {
-    if rows == 0 {
+    if height == 0 {
         return;
     }
     render_queue.profiled_write_texture(
         TexelCopyTextureInfo {
             texture,
             mip_level: 0,
-            origin: Origin3d {
-                x: 0,
-                y: first_row,
-                z: 0,
-            },
+            origin: Origin3d { x, y, z: 0 },
             aspect: default(),
         },
         rgba8,
         TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(width * 4),
-            rows_per_image: Some(rows),
+            rows_per_image: Some(height),
         },
         Extent3d {
             width,
-            height: rows,
+            height,
             depth_or_array_layers: 1,
         },
     );
@@ -506,19 +570,23 @@ fn prepare_bind_groups(
     }
 }
 
+/// A camera block entities queue for, and whether it runs a shader pack.
+type BlockEntityView = (
+    Entity,
+    &'static MainEntity,
+    &'static ExtractedView,
+    &'static bevy::render::camera::ExtractedCamera,
+    &'static Msaa,
+    bevy::ecs::query::Has<render_scene::shaderpack::ShaderPackRendering>,
+);
+
 fn queue_solid(
     pipeline_cache: Res<PipelineCache>,
     mut pipeline: ResMut<BlockEntityPipeline>,
     gpu: Res<BlockEntityGpu>,
     mut phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
     draw_functions: Res<DrawFunctions<Opaque3d>>,
-    views: Query<(
-        Entity,
-        &MainEntity,
-        &ExtractedView,
-        &bevy::render::camera::ExtractedCamera,
-        &Msaa,
-    )>,
+    views: Query<BlockEntityView>,
 ) {
     if gpu.solid.count == 0 && gpu.portal.count == 0 {
         return;
@@ -539,7 +607,7 @@ fn queue_solid(
         if list.count == 0 || list.bind_group.is_none() {
             continue;
         }
-        for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+        for (view_entity, main_entity, view, extracted_camera, msaa, _pack_view) in &views {
             let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
                 continue;
             };
@@ -575,17 +643,11 @@ fn queue_solid(
 
 fn queue_overlay(
     pipeline_cache: Res<PipelineCache>,
-    pipeline: ResMut<BlockEntityPipeline>,
+    mut pipeline: ResMut<BlockEntityPipeline>,
     gpu: Res<BlockEntityGpu>,
-    phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
+    mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
     draw_functions: Res<DrawFunctions<Transparent3d>>,
-    views: Query<(
-        Entity,
-        &MainEntity,
-        &ExtractedView,
-        &bevy::render::camera::ExtractedCamera,
-        &Msaa,
-    )>,
+    views: Query<BlockEntityView>,
 ) {
     let draw_function = draw_functions.read().id::<DrawOverlayCommands>();
     queue_blended(
@@ -593,25 +655,25 @@ fn queue_overlay(
         PipelineMode::Overlay,
         draw_function,
         &pipeline_cache,
-        pipeline,
-        phases,
+        &mut pipeline,
+        &mut phases,
         &views,
+        |_, _| false,
     );
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a queue system's render-world inputs"
+)]
 fn queue_outline(
     pipeline_cache: Res<PipelineCache>,
-    pipeline: ResMut<BlockEntityPipeline>,
+    mut pipeline: ResMut<BlockEntityPipeline>,
     gpu: Res<BlockEntityGpu>,
-    phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
+    mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
     draw_functions: Res<DrawFunctions<Transparent3d>>,
-    views: Query<(
-        Entity,
-        &MainEntity,
-        &ExtractedView,
-        &bevy::render::camera::ExtractedCamera,
-        &Msaa,
-    )>,
+    views: Query<BlockEntityView>,
+    pack: render_scene::shaderpack::ShaderPackDrawnEffects,
 ) {
     let draw_function = draw_functions.read().id::<DrawOutlineCommands>();
     queue_blended(
@@ -619,51 +681,62 @@ fn queue_outline(
         PipelineMode::Outline,
         draw_function,
         &pipeline_cache,
-        pipeline,
-        phases,
+        &mut pipeline,
+        &mut phases,
         &views,
+        |view, _| pack.replaces(view, |drawn| drawn.selection),
     );
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a queue system's render-world inputs"
+)]
 fn queue_crack(
     pipeline_cache: Res<PipelineCache>,
-    pipeline: ResMut<BlockEntityPipeline>,
+    mut pipeline: ResMut<BlockEntityPipeline>,
     gpu: Res<BlockEntityGpu>,
-    phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
+    mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
     draw_functions: Res<DrawFunctions<Transparent3d>>,
-    views: Query<(
-        Entity,
-        &MainEntity,
-        &ExtractedView,
-        &bevy::render::camera::ExtractedCamera,
-        &Msaa,
-    )>,
+    views: Query<BlockEntityView>,
+    pack: render_scene::shaderpack::ShaderPackDrawnEffects,
 ) {
-    let draw_function = draw_functions.read().id::<DrawCrackCommands>();
-    queue_blended(
-        &gpu.crack,
-        PipelineMode::Crack,
-        draw_function,
-        &pipeline_cache,
-        pipeline,
-        phases,
-        &views,
-    );
+    // Check partition ranges when drawing, after this frame's vertex upload.
+    for highlight in [false, true] {
+        let functions = draw_functions.read();
+        let draw_function = if highlight {
+            functions.id::<DrawHighlightCommands>()
+        } else {
+            functions.id::<DrawCrackCommands>()
+        };
+        queue_blended(
+            &gpu.crack,
+            PipelineMode::Crack,
+            draw_function,
+            &pipeline_cache,
+            &mut pipeline,
+            &mut phases,
+            &views,
+            |view, _| {
+                pack.replaces(view, |drawn| {
+                    if highlight {
+                        drawn.selection
+                    } else {
+                        drawn.cracks
+                    }
+                })
+            },
+        );
+    }
 }
 
 fn queue_additive(
     pipeline_cache: Res<PipelineCache>,
-    pipeline: ResMut<BlockEntityPipeline>,
+    mut pipeline: ResMut<BlockEntityPipeline>,
     gpu: Res<BlockEntityGpu>,
-    phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
+    mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
     draw_functions: Res<DrawFunctions<Transparent3d>>,
-    views: Query<(
-        Entity,
-        &MainEntity,
-        &ExtractedView,
-        &bevy::render::camera::ExtractedCamera,
-        &Msaa,
-    )>,
+    views: Query<BlockEntityView>,
 ) {
     let draw_function = draw_functions.read().id::<DrawAdditiveCommands>();
     queue_blended(
@@ -671,31 +744,36 @@ fn queue_additive(
         PipelineMode::Additive,
         draw_function,
         &pipeline_cache,
-        pipeline,
-        phases,
+        &mut pipeline,
+        &mut phases,
         &views,
+        |_, _| false,
     );
 }
 
+/// Queues `list` on every camera `skip` does not reject, given the view and whether it runs
+/// a shader pack (views whose pack draws the list itself).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one blended list's queue inputs and its view filter"
+)]
 fn queue_blended(
     list: &VertexList,
     mode: PipelineMode,
     draw_function: DrawFunctionId,
     pipeline_cache: &PipelineCache,
-    mut pipeline: ResMut<BlockEntityPipeline>,
-    mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
-    views: &Query<(
-        Entity,
-        &MainEntity,
-        &ExtractedView,
-        &bevy::render::camera::ExtractedCamera,
-        &Msaa,
-    )>,
+    pipeline: &mut BlockEntityPipeline,
+    phases: &mut ViewSortedRenderPhases<Transparent3d>,
+    views: &Query<BlockEntityView>,
+    skip: impl Fn(Entity, bool) -> bool,
 ) {
     if list.count == 0 || list.bind_group.is_none() {
         return;
     }
-    for (view_entity, main_entity, view, extracted_camera, msaa) in views {
+    for (view_entity, main_entity, view, extracted_camera, msaa, pack_view) in views {
+        if skip(view_entity, pack_view) {
+            continue;
+        }
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -741,6 +819,11 @@ type DrawCrackCommands = (
     crate::lighting::SetWorldLightmap,
     DrawList<CRACK>,
 );
+type DrawHighlightCommands = (
+    SetItemPipeline,
+    crate::lighting::SetWorldLightmap,
+    DrawList<HIGHLIGHT>,
+);
 type DrawOutlineCommands = (
     SetItemPipeline,
     crate::lighting::SetWorldLightmap,
@@ -763,12 +846,25 @@ const CRACK: u8 = 2;
 const PORTAL: u8 = 3;
 const ADDITIVE: u8 = 4;
 const OUTLINE: u8 = 5;
+const HIGHLIGHT: u8 = 6;
+
+/// Selects damage faces or selection faces from their shared upload.
+fn crack_vertices(count: u32, damage: u32, highlight: bool) -> Range<u32> {
+    if highlight {
+        damage.min(count)..count
+    } else {
+        0..damage.min(count)
+    }
+}
 
 struct DrawList<const LIST: u8>;
 
 impl<P: PhaseItem, const LIST: u8> RenderCommand<P> for DrawList<LIST> {
-    type Param = SRes<BlockEntityGpu>;
-    type ViewQuery = (Read<ViewUniformOffset>, Read<ExtractedView>);
+    type Param = (
+        SRes<BlockEntityGpu>,
+        crate::shaderpack::native_actors::NativeActorCoverage<'static>,
+    );
+    type ViewQuery = (Read<ViewUniformOffset>, Read<ExtractedView>, Entity);
     type ItemQuery = ();
 
     fn render<'w>(
@@ -778,11 +874,15 @@ impl<P: PhaseItem, const LIST: u8> RenderCommand<P> for DrawList<LIST> {
         gpu: SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
+        let (gpu, coverage) = gpu;
+        if matches!(LIST, SOLID | OVERLAY) && coverage.blocks(view.2) {
+            return RenderCommandResult::Skip;
+        }
         let gpu = gpu.into_inner();
         let list = match LIST {
             OVERLAY => &gpu.overlay,
             OUTLINE => &gpu.outline,
-            CRACK => &gpu.crack,
+            CRACK | HIGHLIGHT => &gpu.crack,
             PORTAL => &gpu.portal,
             ADDITIVE => &gpu.additive,
             _ => &gpu.solid,
@@ -793,7 +893,7 @@ impl<P: PhaseItem, const LIST: u8> RenderCommand<P> for DrawList<LIST> {
         if list.count == 0 {
             return RenderCommandResult::Skip;
         }
-        let (view_offset, view) = view;
+        let (view_offset, view, _) = view;
         pass.set_bind_group(0, bind_group, &[view_offset.offset]);
         let count = if LIST == OUTLINE {
             list.count / 2 * BLOCK_SELECTION_VERTICES_PER_EDGE
@@ -808,8 +908,17 @@ impl<P: PhaseItem, const LIST: u8> RenderCommand<P> for DrawList<LIST> {
             let matrix = view.clip_from_world.unwrap_or_else(|| {
                 view.clip_from_view * view.world_from_view.to_matrix().inverse()
             });
+            let keep = match LIST {
+                CRACK => crack_vertices(count, gpu.frame_crack_count, false),
+                HIGHLIGHT => crack_vertices(count, gpu.frame_crack_count, true),
+                _ => 0..count,
+            };
             for range in render_model::block_entity::draw_ranges::visible_ranges(&list.runs, matrix)
             {
+                let range = range.start.max(keep.start)..range.end.min(keep.end);
+                if range.is_empty() {
+                    continue;
+                }
                 submitted += range.end - range.start;
                 pass.draw(range, 0..1);
             }
@@ -839,6 +948,10 @@ mod prewarm_tests;
 #[cfg(test)]
 #[path = "gpu/reinstall_tests.rs"]
 mod reinstall_tests;
+
+#[cfg(test)]
+#[path = "gpu/canvas_tests.rs"]
+mod canvas_tests;
 
 #[cfg(test)]
 #[path = "gpu/live_reload_tests.rs"]

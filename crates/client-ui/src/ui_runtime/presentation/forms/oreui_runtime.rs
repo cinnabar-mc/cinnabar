@@ -16,6 +16,7 @@ use ui::{IconRef, LoadingStage, UiNode, UiPoint, UiRect};
 
 use super::super::player_preview::MenuPreviewConfig;
 use super::super::{UiPresentationError, UiPresentationRuntime};
+use super::menu_sounds::MenuSounds;
 use crate::ui_runtime::UiRuntime;
 use ui_engine::engine::screen::{PaintFrame, Screen, Translate};
 use ui_engine::text_metrics::TextMetrics;
@@ -41,21 +42,21 @@ impl UiPresentationRuntime {
         }
         #[cfg(test)]
         {
-            self.oreui_paints += 1;
+            self.publication.oreui_paints += 1;
         }
         let progress = view.connecting || view.local.progress.is_some();
         let screen = view.screen;
-        self.menu_scrolls.configure_motion(
+        self.menu.menu_scrolls.configure_motion(
             view.settings_options.value(SettingId::ScreenAnimations) != 0,
-            self.menu_seconds,
+            self.time.clock.seconds(),
         );
         let title_artwork = if screen == MenuScreen::Home && !progress {
             self.home_title_icon()
         } else if progress || screen == MenuScreen::Pause {
             if self.engine.is_some() {
-                self.title_icon(&self.menu_artwork.refs)
+                self.title_icon(&self.menu.menu_artwork.refs)
             } else {
-                self.menu_artwork.refs.get(TITLE_KEY).copied()
+                self.menu.menu_artwork.refs.get(TITLE_KEY).copied()
             }
         } else {
             None
@@ -65,9 +66,9 @@ impl UiPresentationRuntime {
             size,
             portrait,
             translate,
-            artwork: &self.menu_artwork.refs,
+            artwork: &self.menu.menu_artwork.refs,
             title_artwork,
-            scrolls: &mut self.menu_scrolls,
+            scrolls: &mut self.menu.menu_scrolls,
             geometry: MenuGeometry {
                 slider_tracks: std::mem::take(&mut self.projections.oreui_slider_tracks),
                 focus_targets: std::mem::take(&mut self.projections.menu_focus_geometry),
@@ -75,15 +76,15 @@ impl UiPresentationRuntime {
             },
         };
         let mut frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: size,
             translate,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.time.clock.seconds(),
             nodes: &mut *nodes,
             next: &mut *next,
             renderers: &mut [],
@@ -98,7 +99,6 @@ impl UiPresentationRuntime {
             self.projections.menu_focus = focus;
         }
         if paint.settings_input {
-            self.settings_slider_drag_targets.clear();
             self.projections.oreui_settings_input = true;
         }
         let mut hits = self.window_hits(output.hits)?;
@@ -114,7 +114,7 @@ impl UiPresentationRuntime {
         // Repainting the underlying route must not discard the popup's wheel animation.
         if !popup_owns_scrolls {
             let scrolls = self.window_scrolls(std::mem::take(&mut paint.scrolls))?;
-            self.menu_scrolls.set_areas(scrolls);
+            self.menu.menu_scrolls.set_areas(scrolls);
         }
         let spots = self.window_spots(std::mem::take(&mut paint.spots))?;
         self.add_menu_text_spots(spots);
@@ -129,9 +129,9 @@ impl UiPresentationRuntime {
             )?;
         }
         if let Some(dressing) = paint.dressing_preview.take() {
-            self.menu_skin_thumbnail_indices = dressing.visible_skins;
-            self.menu_cape_thumbnail_indices = dressing.visible_capes;
-            self.menu_cosmetic_thumbnail_indices = dressing.visible_cosmetics;
+            self.menu.menu_skin_thumbnail_indices = dressing.visible_skins;
+            self.menu.menu_cape_thumbnail_indices = dressing.visible_capes;
+            self.menu.menu_cosmetic_thumbnail_indices = dressing.visible_cosmetics;
             self.append_menu_player_preview(
                 nodes,
                 next,
@@ -151,18 +151,18 @@ impl UiPresentationRuntime {
             )?;
             paint.apply_entrance(nodes, size)?;
             if view.dressing_room.editor.is_some() || view.dressing_room.cosmetic_filter_open {
-                self.menu_preview.control = None;
+                self.preview.menu_preview.control = None;
                 self.cancel_menu_player_preview_input();
                 let mut frame = PaintFrame {
-                    layouts: &mut self.layouts,
-                    font: &self.font,
+                    layouts: &mut self.text.layouts,
+                    font: &self.text.font,
                     metrics,
-                    solid_page: self.solid_texture_page,
+                    solid_page: self.images.solid_texture_page,
                     safe_area: self.safe_area,
                     content: size,
                     translate,
                     language: [0; 3],
-                    now: self.menu_seconds,
+                    now: self.time.clock.seconds(),
                     nodes: &mut *nodes,
                     next: &mut *next,
                     renderers: &mut [],
@@ -171,7 +171,7 @@ impl UiPresentationRuntime {
                     &paint,
                     view,
                     size,
-                    &self.menu_artwork.refs,
+                    &self.menu.menu_artwork.refs,
                     &mut frame,
                 )?;
                 self.projections.menu_focus = editor.focus;
@@ -182,12 +182,12 @@ impl UiPresentationRuntime {
                 hits = self.window_hits(editor.hits)?;
                 let spots = self.window_spots(editor.spots)?;
                 self.add_menu_text_spots(spots);
-                self.menu_scrolls.set_areas(Vec::new());
+                self.menu.menu_scrolls.set_areas(Vec::new());
             }
         } else {
             paint.apply_entrance(nodes, size)?;
         }
-        self.screens.menu_sounds.clear();
+        self.screens.menu_sounds = MenuSounds::OreUi;
         Ok(Some(hits))
     }
 
@@ -203,28 +203,31 @@ impl UiPresentationRuntime {
         size: [f32; 2],
     ) -> Result<Vec<(MenuAction, UiRect)>, UiPresentationError> {
         let mut frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: size,
             translate: &|_| None,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.time.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
         };
-        let (output, scrolls) =
-            self.screens
-                .oreui
-                .paint_popup(view, popup, size, &self.menu_scrolls, &mut frame)?;
+        let (output, scrolls) = self.screens.oreui.paint_popup(
+            view,
+            popup,
+            size,
+            &self.menu.menu_scrolls,
+            &mut frame,
+        )?;
         self.projections.menu_focus = output.focus.unwrap_or_default();
         let scrolls = self.window_scrolls(scrolls)?;
         let hits = self.window_hits(output.hits)?;
-        self.menu_scrolls.set_areas(scrolls);
-        self.screens.menu_sounds.clear();
+        self.menu.menu_scrolls.set_areas(scrolls);
+        self.screens.menu_sounds = MenuSounds::OreUi;
         Ok(hits)
     }
 
@@ -238,15 +241,15 @@ impl UiPresentationRuntime {
         size: [f32; 2],
     ) -> Result<Vec<(MenuAction, UiRect)>, UiPresentationError> {
         let mut frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: size,
             translate: &|_| None,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.time.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
@@ -254,10 +257,11 @@ impl UiPresentationRuntime {
         let hits = self.screens.oreui.paint_minecraft_import(
             view,
             size,
-            &mut self.menu_scrolls,
+            &mut self.menu.menu_scrolls,
             &mut frame,
         )?;
-        self.menu_scrolls
+        self.menu
+            .menu_scrolls
             .translate_areas(self.oreui_origin())
             .map_err(UiPresentationError::Geometry)?;
         self.window_hits(hits)
@@ -274,15 +278,15 @@ impl UiPresentationRuntime {
         translate: Translate<'_>,
     ) -> Result<Vec<(MenuAction, UiRect)>, UiPresentationError> {
         let mut frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: size,
             translate,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.time.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
@@ -292,7 +296,7 @@ impl UiPresentationRuntime {
             .oreui
             .paint_exit(view, size, translate, &mut frame)?;
         let scrolls = self.window_scrolls(scrolls)?;
-        self.menu_scrolls.set_areas(scrolls);
+        self.menu.menu_scrolls.set_areas(scrolls);
         self.window_hits(hits)
     }
 
@@ -306,15 +310,15 @@ impl UiPresentationRuntime {
         size: [f32; 2],
     ) -> Result<Vec<(MenuAction, UiRect)>, UiPresentationError> {
         let mut frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: size,
             translate: &|_| None,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.time.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
@@ -322,11 +326,12 @@ impl UiPresentationRuntime {
         let hits = self.screens.oreui.paint_accounts(
             view,
             size,
-            &self.menu_artwork.refs,
-            &mut self.menu_scrolls,
+            &self.menu.menu_artwork.refs,
+            &mut self.menu.menu_scrolls,
             &mut frame,
         )?;
-        self.menu_scrolls
+        self.menu
+            .menu_scrolls
             .translate_areas(self.oreui_origin())
             .map_err(UiPresentationError::Geometry)?;
         self.window_hits(hits)
@@ -339,10 +344,11 @@ impl UiPresentationRuntime {
         next: &mut u32,
         size: [f32; 2],
     ) -> Result<(), UiPresentationError> {
+        let clock = &self.time.clock;
         Ok(self
             .screens
             .oreui
-            .finish_motion(nodes, next, self.menu_seconds, size)?)
+            .finish_motion(nodes, next, &|| clock.seconds(), size)?)
     }
 
     pub(in super::super) fn append_oreui_loading(
@@ -354,10 +360,10 @@ impl UiPresentationRuntime {
         metrics: TextMetrics,
         size: [f32; 2],
     ) -> Result<(), UiPresentationError> {
-        let title_artwork = self.title_icon(&self.menu_artwork.refs);
+        let title_artwork = self.title_icon(&self.menu.menu_artwork.refs);
         let destination_icon = (stage == LoadingStage::ChangingDimension)
             .then(|| {
-                oreui::images::dimensions::destination(self.hud_frame.dimension)
+                oreui::images::dimensions::destination(self.hud.hud_frame.dimension)
                     .and_then(|art| self.item_icon(art.icon.identifier(), 0))
             })
             .flatten();
@@ -367,19 +373,19 @@ impl UiPresentationRuntime {
             size,
             title_artwork,
             destination_icon,
-            artwork: &self.menu_artwork.refs,
-            dimension: self.hud_frame.dimension,
+            artwork: &self.menu.menu_artwork.refs,
+            dimension: self.hud.hud_frame.dimension,
         };
         let mut frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: size,
             translate: &|_| None,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.time.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
@@ -398,22 +404,22 @@ impl UiPresentationRuntime {
         now_millis: u64,
     ) -> Result<(), UiPresentationError> {
         let input = BedInput {
-            asleep_for: self.hud_frame.sleep.asleep_for(now_millis),
+            asleep_for: self.hud.hud_frame.sleep.asleep_for(now_millis),
             // The local player is on the list too.
             remote_players: runtime.known_player_names().len() > 1,
-            thunderstorm: self.hud_frame.thunderstorm,
+            thunderstorm: self.hud.hud_frame.thunderstorm,
             status: runtime.sleep_status(),
         };
         let mut frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics: self.screens.oreui.accessibility_metrics(metrics),
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: size,
             translate: &|_| None,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.time.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],
@@ -427,8 +433,9 @@ impl UiPresentationRuntime {
     }
 
     /// Track the pointer for next frame's hover state.
-    pub fn set_bed_pointer(&mut self, position: Option<UiPoint>) {
-        self.screens.bed.set_pointer(position);
+    /// Whether the pointer changed.
+    pub fn set_bed_pointer(&mut self, position: Option<UiPoint>) -> bool {
+        self.screens.bed.set_pointer(position)
     }
 
     /// The bed screen's hit rects from the last frame.
@@ -437,8 +444,9 @@ impl UiPresentationRuntime {
         self.screens.bed.hits()
     }
 
-    pub fn cancel_menu_server_list_input(&mut self) {
-        self.screens.oreui.cancel_server_list_input();
+    /// Whether a capture was dropped.
+    pub fn cancel_menu_server_list_input(&mut self) -> bool {
+        self.screens.oreui.cancel_server_list_input()
     }
 
     /// Section capture suppresses click activation until release, including outside the list.
@@ -453,12 +461,20 @@ impl UiPresentationRuntime {
             screen,
             pointer,
             (held, pressed),
-            self.menu_seconds,
+            self.time.clock.seconds(),
         );
         if scroll != 0.0 {
-            self.menu_scrolls.scroll_by("servers.side_menu", scroll);
+            self.menu
+                .menu_scrolls
+                .scroll_by("servers.side_menu", scroll);
         }
         (captured, action)
+    }
+
+    /// Returns the capacity for additional fixed artwork, including all reserved UI pages.
+    pub fn remaining_fixed_texture_bytes(&self) -> usize {
+        render_model::MAX_UI_FIXED_TEXTURE_BYTES
+            .saturating_sub(self.images.textures.fixed_budget_bytes())
     }
 
     /// Registers the installed artwork as immutable static texture pages.
@@ -472,15 +488,7 @@ impl UiPresentationRuntime {
         {
             return Ok(());
         }
-        let originals = images
-            .pages
-            .iter()
-            .map(|page| {
-                UiTexturePage::owned(page.dimensions, page.pixels.clone())
-                    .map_err(|error| format!("{error:?}"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let dynamic_start = self.textures.dynamic_start();
+        let dynamic_start = self.images.textures.dynamic_start();
         let start = self
             .screens
             .oreui
@@ -488,57 +496,38 @@ impl UiPresentationRuntime {
             .as_ref()
             .map_or(dynamic_start, |old| usize::from(old.page()));
         let first = u16::try_from(start).map_err(|_| "texture page overflow".to_owned())?;
-        let count = originals.len();
-        let mut pages = self.textures.pages()[..start].to_vec();
-        pages.extend(originals);
-        pages.extend_from_slice(&self.textures.pages()[dynamic_start..]);
-        let textures = UiRenderTextureArray::with_source_identity(
-            pages,
-            start + count,
-            self.textures.static_identity(),
-        )
-        .map_err(|error| format!("{error:?}"))?;
-        self.textures = Arc::new(textures);
+        let textures = with_oreui_pages(&self.images.textures, start, &images)?;
+        self.images.textures = Arc::new(textures);
         if let Some(engine) = self.engine.as_mut() {
             engine.textures.server_page =
-                (self.textures.dynamic_start() + ui_engine::pages::SERVER_UI_PAGE) as u16;
+                (self.images.textures.dynamic_start() + ui_engine::pages::SERVER_UI_PAGE) as u16;
         }
-        self.preview_dirty = true;
-        self.menu_artwork_dirty = true;
+        self.preview.preview_dirty = true;
+        self.menu.menu_artwork_dirty = true;
         self.rebuild_dynamic_textures();
         self.screens.oreui.look = Look::Originals;
         self.screens.oreui.originals = Some(Arc::new(Originals::new(first, images)));
         Ok(())
     }
+}
 
-    /// Prepares additional native art before drawing; unchanged requests retain texture pages.
-    pub fn prepare_oreui_artwork(&mut self, keys: &[&str]) -> Result<(), String> {
-        if self
-            .screens
-            .oreui
-            .originals
-            .as_ref()
-            .is_some_and(|old| old.has_sprites(keys))
-        {
-            return Ok(());
-        }
-        let images = oreui::images::loaded_oreui_images().ok_or("OreUI artwork was not loaded")?;
-        let old_start = self
-            .screens
-            .oreui
-            .originals
-            .as_ref()
-            .map_or(self.textures.dynamic_start(), |old| usize::from(old.page()));
-        let previous_artwork = self.textures.pages()[old_start..self.textures.dynamic_start()]
-            .iter()
-            .map(|page| page.pixels().len())
-            .sum::<usize>();
-        let resident = self.textures.fixed_budget_bytes() - previous_artwork;
-        let available = render_model::MAX_UI_FIXED_TEXTURE_BYTES
-            .checked_sub(resident)
-            .ok_or("Resident UI textures exceed the texture budget")?;
-        self.enable_oreui_originals(images.with_artwork_budget(keys, available)?)
+/// Puts the artwork's pages at `start`, replacing any earlier artwork before the dynamic pages.
+pub(in crate::ui_runtime::presentation) fn with_oreui_pages(
+    textures: &UiRenderTextureArray,
+    start: usize,
+    images: &OreUiImages,
+) -> Result<UiRenderTextureArray, String> {
+    let mut pages = textures.pages()[..start].to_vec();
+    for page in &images.pages {
+        pages.push(
+            UiTexturePage::owned(page.dimensions, page.pixels.clone())
+                .map_err(|error| format!("{error:?}"))?,
+        );
     }
+    let dynamic_start = pages.len();
+    pages.extend_from_slice(&textures.pages()[textures.dynamic_start()..]);
+    UiRenderTextureArray::with_source_identity(pages, dynamic_start, textures.static_identity())
+        .map_err(|error| format!("{error:?}"))
 }
 
 /// OreUI paints in safe-content space while the retained tree moves its visuals by the
@@ -546,6 +535,35 @@ impl UiPresentationRuntime {
 impl UiPresentationRuntime {
     fn oreui_origin(&self) -> [f32; 2] {
         [self.safe_area.left(), self.safe_area.top()]
+    }
+
+    /// Converts window input into the local coordinates used to paint Settings.
+    pub fn settings_pointer(&self, point: UiPoint) -> [f32; 2] {
+        let [left, top] = self.oreui_origin();
+        [point.x() - left, point.y() - top]
+    }
+
+    /// Only crossing a visible row boundary changes a favorite outline on a stationary layout.
+    pub(in crate::ui_runtime::presentation) fn favorite_at(
+        &self,
+        pointer: Option<[f32; 2]>,
+    ) -> Option<MenuAction> {
+        let [x, y] = pointer?;
+        let [left, top] = self.oreui_origin();
+        let (x, y) = (x + left, y + top);
+        let (targets, panes) = self.settings_focus_geometry();
+        targets.iter().find_map(|target| {
+            if !matches!(target.action, MenuAction::SettingsFavorite(_))
+                || y < target.bounds.min().y()
+                || y >= target.bounds.max().y()
+            {
+                return None;
+            }
+            let parent = target.landmark?;
+            let pane = panes.iter().find(|pane| pane.id == parent)?.bounds;
+            (x >= pane.min().x() && x < pane.max().x() && y >= pane.min().y() && y < pane.max().y())
+                .then_some(target.action)
+        })
     }
 
     fn window_rect(&self, rect: UiRect) -> Result<UiRect, UiPresentationError> {
@@ -577,8 +595,8 @@ impl UiPresentationRuntime {
 
     fn window_slider_tracks(
         &self,
-        tracks: Vec<(u16, UiRect, Option<UiRect>)>,
-    ) -> Result<Vec<(u16, UiRect, Option<UiRect>)>, UiPresentationError> {
+        tracks: Vec<(MenuAction, UiRect, Option<UiRect>)>,
+    ) -> Result<Vec<(MenuAction, UiRect, Option<UiRect>)>, UiPresentationError> {
         tracks
             .into_iter()
             .map(|(index, track, thumb)| {

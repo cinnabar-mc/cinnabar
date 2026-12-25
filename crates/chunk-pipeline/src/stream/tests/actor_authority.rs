@@ -129,6 +129,11 @@ fn respawn_commits_as_a_local_position_authority_change() {
     stream.submit(1, WorldEvent::Respawn(respawn)).unwrap();
 
     assert_eq!(
+        stream.take_committed_ui(),
+        vec![CommittedUiEvent::LocalRespawnReady { sequence: 1 }]
+    );
+
+    assert_eq!(
         stream.take_committed_controls(),
         vec![super::CommittedControlEvent::Respawn {
             sequence: 1,
@@ -177,6 +182,7 @@ fn respawn_search_and_unknown_phases_keep_live_position_authority() {
         assert_eq!(*observed, respawn);
         assert_eq!(resolved.position, position);
         assert_eq!(resolved.surface_anchor, None);
+        assert!(stream.take_committed_ui().is_empty());
     }
 }
 
@@ -199,6 +205,7 @@ fn older_movement_correction_tick_cannot_rewind_newer_correction() {
         subject: MovementCorrectionSubject::Player,
         on_ground: true,
         tick,
+        vehicle_angular_velocity: None,
     };
     let newer = correction(100, [100.0, 80.0, 100.0]);
     let older = correction(99, [10.0, 70.0, 10.0]);
@@ -224,7 +231,7 @@ fn older_movement_correction_tick_cannot_rewind_newer_correction() {
 }
 
 #[test]
-fn vehicle_correction_subject_commits_nothing_and_cannot_advance_the_tick_guard() {
+fn vehicle_corrections_never_advance_the_player_tick_guard() {
     let mut stream = WorldStream::new(WorldBootstrap {
         dimension: 0,
         local_player_runtime_id: 1,
@@ -242,11 +249,12 @@ fn vehicle_correction_subject_commits_nothing_and_cannot_advance_the_tick_guard(
         subject,
         on_ground: true,
         tick,
+        vehicle_angular_velocity: None,
     };
 
-    // A vehicle rewind has no local-player consumer yet: it must not resolve a
-    // server position, commit a control, or advance the monotonic guard that
-    // would silence a later ordinary player correction.
+    // A vehicle rewind names the vehicle's position: it must leave the player's monotonic
+    // guard alone, which would otherwise silence a later ordinary player correction. With
+    // no steered vehicle nothing predicts it, so it is dropped.
     stream
         .submit(
             1,
@@ -512,7 +520,7 @@ fn movement_authority_retains_effective_current_and_identifies_only_native_sprin
         assert_eq!(stream.local_movement_speed(), Some(f64::from(current)));
         assert!(matches!(stream.take_committed_controls().as_slice(), [
                 CommittedControlEvent::LocalMovementSpeed { movement: Some(value), .. }
-            ] if value.current == f64::from(current) && value.sprint_modifier == expected_modifier));
+            ] if value.current == f64::from(current) && value.sprint_modifier() == expected_modifier));
     };
     let factor = Some(1.0 + modifier.amount);
     submit(Arc::from([modifier.clone()]), 0.13, factor);
@@ -611,12 +619,13 @@ fn local_movement_authority_commits_in_fifo_order_and_accepts_zero_updates() {
                 sequence: 2,
                 dimension: 0,
                 movement: Some(value),
+                movement_received: true,
                 underwater: None,
                 lava: None,
-                air_drag_modifier: None,
+                modifiers: client_world::MovementModifiers { air_drag: None, .. },
                 tick: 2,
             }
-        ] if value.current == 0.0 && value.sprint_modifier.is_none()
+        ] if value.current == 0.0 && value.sprint_modifier().is_none()
     ));
 }
 
@@ -664,7 +673,16 @@ fn movement_authority_skips_wrong_actor_dimension_and_invalid_values_then_clears
             })),
         )
         .unwrap();
-    assert_eq!(stream.local_movement_speed(), Some(f64::from(0.3_f32)));
+    assert_eq!(stream.local_movement_speed(), Some(0.25));
+    assert!(matches!(
+        stream.take_committed_controls().last(),
+        Some(CommittedControlEvent::LocalMovementSpeed {
+            sequence: 7,
+            movement: None,
+            movement_received: true,
+            ..
+        })
+    ));
 
     stream
         .submit(
@@ -820,6 +838,7 @@ fn player_spawn_move_player_and_absolute_move_share_feet_space() {
                 head_yaw: None,
                 on_ground: Some(true),
                 teleported: true,
+                force_local_move: false,
                 player_mode: None,
                 source_tick: None,
                 interpolation: Default::default(),

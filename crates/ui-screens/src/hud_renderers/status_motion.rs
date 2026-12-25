@@ -17,6 +17,11 @@ fn mix(tick: u64, index: u32) -> u64 {
     value ^ (value >> 31)
 }
 
+/// Whether hearts move with the tick: low-health vibration or the regeneration wave.
+pub(super) fn hearts_move(halves_with_absorption: u32, regenerating: bool) -> bool {
+    halves_with_absorption <= LOW_HEALTH_HALVES || regenerating
+}
+
 /// Upward lift in GUI px for the heart at `index` (0 = no motion, positive = up).
 pub(super) fn heart_lift(
     index: u32,
@@ -26,6 +31,9 @@ pub(super) fn heart_lift(
     tick: u64,
 ) -> f32 {
     let mut lift = 0.0;
+    if !hearts_move(halves_with_absorption, regenerating) {
+        return lift;
+    }
     if halves_with_absorption <= LOW_HEALTH_HALVES {
         lift += (mix(tick, index) & 1) as f32;
     }
@@ -57,6 +65,23 @@ mod tests {
         }
     }
 
+    /// A new tick repaints the hearts only while they move.
+    #[test]
+    fn heart_ticks_change_the_paint_only_while_hearts_move() {
+        let hearts = |current: u32, regenerating: bool, tick: u64| super::super::HeartPaint {
+            current,
+            health_hearts: 10,
+            total: 10,
+            tick,
+            regenerating,
+            ..Default::default()
+        };
+        assert!(hearts(20, false, 1).paints_as(&hearts(20, false, 2)));
+        assert!(!hearts(4, false, 1).paints_as(&hearts(4, false, 2)));
+        assert!(!hearts(20, true, 1).paints_as(&hearts(20, true, 2)));
+        assert!(!hearts(20, false, 1).paints_as(&hearts(19, false, 1)));
+    }
+
     #[test]
     fn low_health_jitters_within_one_pixel() {
         let lifts: Vec<f32> = (0..64)
@@ -86,6 +111,27 @@ mod tests {
         assert!(hunger_shakes(true, 20, 0));
         assert!(!hunger_shakes(true, 20, 1));
         assert!(hunger_shakes(true, 0, 7));
+    }
+
+    /// A frame may repeat a hunger row only at updates that draw the same cells.
+    #[test]
+    fn hunger_rows_reported_alike_draw_the_same_cells() {
+        let row = |saturation_empty| super::super::HungerPaint {
+            current: 7,
+            saturation_empty,
+            sprites: Some(["background", "full", "half"]),
+        };
+        let period = 7 * 3 + 1;
+        for updates in 1..period * 3 {
+            for row in [row(false), row(true)] {
+                if row.draws_alike(updates, updates + 1) {
+                    assert!(row.cells(updates).eq(row.cells(updates + 1)), "{updates}");
+                }
+            }
+            assert!(row(false).draws_alike(updates, updates + 1));
+            let moves = [0, period - 1].contains(&(updates % period));
+            assert_eq!(row(true).draws_alike(updates, updates + 1), !moves);
+        }
     }
 
     #[test]

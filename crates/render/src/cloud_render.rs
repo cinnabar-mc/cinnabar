@@ -54,9 +54,7 @@ mod mesh_cache;
 use mesh_cache::CloudMeshCache;
 use {
     crate::atmosphere_render::AtmosphereGpu,
-    render_scene::{
-        AtmosphereFrame, AtmosphereTextureAssets, CloudGeometryDiagnostic, CloudRenderConfig,
-    },
+    render_scene::{AtmosphereFrame, AtmosphereTextureAssets, CloudRenderConfig},
 };
 
 const CLOUD_SHADER_HANDLE: Handle<Shader> = uuid_handle!("8dcfe9d0-c182-44cc-ae4c-7e5233b68659");
@@ -64,7 +62,9 @@ pub(crate) fn install_cloud_render(app: &mut App) {
     crate::upload_staging::install(app);
     crate::pipeline_warmup::register::<CloudPipeline>(app);
     app.init_resource::<CloudVisibility>()
-        .add_plugins(ExtractResourcePlugin::<CloudVisibility>::default());
+        .init_resource::<render_scene::CloudDistanceChunks>()
+        .add_plugins(ExtractResourcePlugin::<CloudVisibility>::default())
+        .add_plugins(ExtractResourcePlugin::<render_scene::CloudDistanceChunks>::default());
     load_internal_asset!(
         app,
         CLOUD_SHADER_HANDLE,
@@ -75,6 +75,7 @@ pub(crate) fn install_cloud_render(app: &mut App) {
         )
     );
     crate::transparent_phase::install(app.sub_app_mut(RenderApp));
+    crate::world_passes::install(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
         .init_resource::<CloudPipeline>()
         .add_render_command::<Transparent3d, DrawCloudCommands>()
@@ -86,13 +87,13 @@ pub(crate) fn install_cloud_render(app: &mut App) {
                 // Queue, not later in PrepareResources while a queued item can
                 // still refer to the previous window's bounds.
                 prepare_cloud_records
-                    .run_if(render_scene::panorama::world_passes_enabled)
+                    .in_set(crate::world_passes::WorldPassSystems)
                     .after(RenderSystems::PrepareViews)
                     .before(RenderSystems::Queue),
                 prepare_cloud_colour.in_set(RenderSystems::PrepareResources),
                 prepare_cloud_bind_group.in_set(RenderSystems::PrepareBindGroups),
                 queue_clouds
-                    .run_if(render_scene::panorama::world_passes_enabled)
+                    .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
             ),
         );
@@ -103,7 +104,6 @@ pub(crate) struct CloudGpu {
     pub(crate) views: HashMap<Entity, CloudViewGpu>,
     colour_buffer: Buffer,
     colour: [f32; 8],
-    diagnostics: bool,
     work: CloudWork,
     #[cfg(test)]
     colour_uploads: u64,
@@ -122,7 +122,6 @@ struct CloudWork {
 pub(crate) struct CloudViewGpu {
     pub(crate) record_buffer: Option<Buffer>,
     pub(crate) record_count: u32,
-    pub(crate) geometry_diagnostic: Option<CloudGeometryDiagnostic>,
     prepared_identity: Option<[u8; 32]>,
     mesh_cache: CloudMeshCache,
     viewport: CloudViewport,
@@ -141,8 +140,6 @@ fn init_cloud_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         }),
         colour: [0.0; 8],
-        diagnostics: env_compat::var_os("CINNABAR_CLOUD_DIAGNOSTICS")
-            .is_some_and(|value| value == "1"),
         work: CloudWork::default(),
         #[cfg(test)]
         colour_uploads: 0,
@@ -156,6 +153,7 @@ pub(crate) fn prepare_cloud_records(
     atmosphere: Res<AtmosphereFrame>,
     uploads: crate::upload_staging::FrameUploads,
     visibility: Res<CloudVisibility>,
+    distance_chunks: Option<Res<render_scene::CloudDistanceChunks>>,
     views: Query<(Entity, &ExtractedView), With<Camera3d>>,
     mut gpu: ResMut<CloudGpu>,
 ) {
@@ -170,9 +168,12 @@ pub(crate) fn prepare_cloud_records(
     let identity = requested.identity();
     gpu.views.retain(|entity, _| views.contains(*entity));
     let config = CloudRenderConfig::legacy_fancy();
+    let (mesh_size, grid_size) = match distance_chunks {
+        Some(chunks) => (chunks.mesh_span_cells(), 1),
+        None => (config.mesh_size(), config.grid_size()),
+    };
     let CloudGpu {
         views: prepared_views,
-        diagnostics,
         work,
         ..
     } = &mut *gpu;
@@ -186,8 +187,8 @@ pub(crate) fn prepare_cloud_records(
                 f64::from(camera.x) + f64::from(atmosphere.cloud_scroll_blocks()),
                 f64::from(camera.z),
             ],
-            config.mesh_size(),
-            config.grid_size(),
+            mesh_size,
+            grid_size,
             above,
             false,
         ) else {
@@ -201,7 +202,6 @@ pub(crate) fn prepare_cloud_records(
             .or_insert_with(|| CloudViewGpu {
                 record_buffer: None,
                 record_count: 0,
-                geometry_diagnostic: None,
                 prepared_identity: None,
                 mesh_cache: CloudMeshCache::default(),
                 viewport,
@@ -221,18 +221,11 @@ pub(crate) fn prepare_cloud_records(
                 uploaded_bytes = work.uploaded_bytes
             );
             let _guard = span.enter();
-            let Some((mesh, waited)) =
-                prepared
-                    .mesh_cache
-                    .get(runtime, viewport, above, *diagnostics)
-            else {
+            let Some((mesh, waited)) = prepared.mesh_cache.get(runtime, viewport, above) else {
                 prepared.record_count = 0;
                 prepared.prepared_identity = None;
-                prepared.geometry_diagnostic = None;
                 prepared.bind_group = None;
-                prepared
-                    .mesh_cache
-                    .prefetch(runtime, viewport, *diagnostics);
+                prepared.mesh_cache.prefetch(runtime, viewport);
                 continue;
             };
             let records = &mesh.records;
@@ -243,13 +236,19 @@ pub(crate) fn prepare_cloud_records(
                     .as_ref()
                     .is_none_or(|buffer| buffer.size() < bytes.len() as u64)
                 {
-                    prepared.record_buffer =
-                        Some(uploads.device.create_buffer(&BufferDescriptor {
+                    let Some(buffer) = crate::gpu_allocation::buffer(
+                        &uploads.device,
+                        &BufferDescriptor {
                             label: Some("retained viewport cloud quad records"),
                             size: (bytes.len() as u64).next_power_of_two(),
                             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
                             mapped_at_creation: false,
-                        }));
+                        },
+                    ) else {
+                        // Out of memory keeps drawing the previous clouds and retries next frame.
+                        continue;
+                    };
+                    prepared.record_buffer = Some(buffer);
                     prepared.bind_group = None;
                     work.buffer_creations += 1;
                 }
@@ -257,10 +256,6 @@ pub(crate) fn prepare_cloud_records(
             }
             prepared.record_count =
                 u32::try_from(records.len()).expect("bounded cloud records fit u32");
-            prepared.geometry_diagnostic = mesh.diagnostic.clone();
-            if let Some(diagnostic) = &prepared.geometry_diagnostic {
-                bevy::log::info!("CLOUD_GEOMETRY_EVIDENCE {}", diagnostic.marker_fields());
-            }
             prepared.prepared_identity = Some(identity);
             prepared.viewport = viewport;
             work.rebuilds += 1;
@@ -274,9 +269,7 @@ pub(crate) fn prepare_cloud_records(
                 uploaded_views += 1;
             }
         }
-        prepared
-            .mesh_cache
-            .prefetch(runtime, viewport, *diagnostics);
+        prepared.mesh_cache.prefetch(runtime, viewport);
     }
     #[cfg(test)]
     {
@@ -501,6 +494,10 @@ fn prepare_cloud_bind_group(
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a queue system's render-world inputs"
+)]
 fn queue_clouds(
     pipeline_cache: Res<PipelineCache>,
     mut pipeline: ResMut<CloudPipeline>,
@@ -515,20 +512,21 @@ fn queue_clouds(
         &bevy::render::camera::ExtractedCamera,
         &Msaa,
     )>,
+    pack: render_scene::shaderpack::ShaderPackDrawnEffects,
 ) {
     if !visibility.0 || !atmosphere.sky_kind().has_clouds() {
         return;
     }
     let draw_function = draw_functions.read().id::<DrawCloudCommands>();
     for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+        if pack.replaces(view_entity, |drawn| drawn.clouds) {
+            continue;
+        }
         let Some(prepared) = gpu.views.get(&view_entity) else {
             continue;
         };
         if prepared.record_count == 0 {
             continue;
-        }
-        if let Some(diagnostic) = &prepared.geometry_diagnostic {
-            debug_assert_eq!(diagnostic.quad_count(), prepared.record_count);
         }
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;

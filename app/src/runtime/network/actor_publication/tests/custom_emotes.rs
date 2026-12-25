@@ -12,8 +12,9 @@ use protocol::{ActorEvent, ActorKind, ActorSpawnEvent, WorldBootstrap, WorldEven
 use semantic_input::PerspectiveMode;
 
 use {
-    crate::runtime::{network::actor_publication::*, world::ClientWorld},
+    crate::runtime::network::actor_publication::*,
     client_presentation::actor_publication::{ActorFramePartialTick, HandRigBuilder},
+    session_world::ClientWorld,
 };
 
 /// Supplies the detached production actor schedule with its required resources.
@@ -116,7 +117,7 @@ fn fixture_with_skin(with_skin: bool) -> World {
         stream.advance_actor_interpolation_ticks(1);
     }
     let mut client = ClientWorld::new_with_entity_assets(assets, entities.clone());
-    client.stream = Some(stream);
+    client.set_stream(stream);
     let mut physics = client_interaction::movement::LocalPhysicsController::default();
     physics.reanchor_network_position(anchor, 0, true);
     let mut avatar = client_presentation::local_player::LocalAvatarPresentation::default();
@@ -147,14 +148,14 @@ fn fixture_with_skin(with_skin: bool) -> World {
         client_interaction::movement::PhysicsCollisionRegistries::from_assets(
             bytes,
             &records,
-            include_bytes!("../../../../../../crates/assets/data/block-physics-v2193.bin"),
+            include_bytes!("../../../../../../crates/assets/data/block-physics-v2259.bin"),
             version,
         )
         .unwrap(),
     );
     world.init_resource::<crate::block_entities::SpawnerDisplayPublisher>();
     world.insert_resource(client);
-    world.init_resource::<crate::runtime::shutdown::FatalError>();
+    world.init_resource::<session_world::FatalError>();
     world.insert_resource(Time::<Real>::default());
     world.insert_resource(
         render_scene::ActorRenderScene::with_runtime_entity_assets(&entities).unwrap(),
@@ -234,7 +235,7 @@ fn assert_unaffected(world: &World, plain: &World, id: u64) {
 }
 
 fn native_pose(world: &World) -> (u64, Vec<actor_animation::BoneTransform>) {
-    let stream = world.resource::<ClientWorld>().stream.as_ref().unwrap();
+    let stream = world.resource::<ClientWorld>().stream().unwrap();
     let rig = stream.authority().actor_rig(1).unwrap();
     (rig.completed_tick, rig.current.to_vec())
 }
@@ -367,8 +368,7 @@ fn emotes_keep_vanilla_bones_with_java_enabled() {
                 let stream = world
                     .resource_mut::<ClientWorld>()
                     .into_inner()
-                    .stream
-                    .as_mut()
+                    .stream_mut()
                     .unwrap();
                 stream
                     .submit(
@@ -443,7 +443,6 @@ fn production_actor_preparation_preserves_same_frame_swing_admission() {
     world.init_resource::<client_interaction::melee::SwingTracker>();
     world.init_resource::<SwingAdmission>();
     world.init_resource::<render_scene::ActorRenderFrame>();
-    world.init_resource::<render_scene::ActorRuntimeWitness>();
     let states = [
         (true, [0.0, 0.0]),
         (
@@ -479,8 +478,7 @@ fn production_actor_preparation_preserves_same_frame_swing_admission() {
         };
         let before = world
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority()
             .actor_rig(2)
@@ -502,7 +500,7 @@ fn production_actor_preparation_preserves_same_frame_swing_admission() {
             admitted,
             "the current committed tick must admit before publication at frame {index}"
         );
-        let stream = world.resource::<ClientWorld>().stream.as_ref().unwrap();
+        let stream = world.resource::<ClientWorld>().stream().unwrap();
         let local = stream.authority().actor_rig(1).unwrap();
         assert_eq!(
             local.java.swing, expected,
@@ -519,6 +517,49 @@ fn production_actor_preparation_preserves_same_frame_swing_admission() {
             "final pose refresh must not advance remote ticks"
         );
     }
+}
+
+/// Readiness poses the hand at this frame's swing, but leaves the tick open to a later admission.
+#[test]
+fn hand_readiness_previews_the_swing_without_consuming_its_tick() {
+    use gameplay::movement::MovementEffectSource;
+    let mut world = fixture();
+    perspective(&mut world, PerspectiveMode::FirstPerson, 1);
+    world.init_resource::<client_interaction::movement::LocalMovementEffectTimeline>();
+    world.init_resource::<client_interaction::melee::SwingTracker>();
+    world.init_resource::<SwingAdmission>();
+    let step = |world: &mut World, tick| {
+        let mut movement = client_interaction::movement::MovementTicker::default();
+        *movement = gameplay::test_support::survival_mining::ticker_with_ticks(tick);
+        world.insert_resource(movement);
+        let mut effects =
+            world.resource_mut::<client_interaction::movement::LocalMovementEffectTimeline>();
+        effects.begin_frame();
+        effects.commit_successful_tick();
+    };
+    step(&mut world, 1);
+    world.run_system_cached(admit_frame_swing).unwrap();
+    assert!(world.resource::<SwingAdmission>().0);
+    prepare(&mut world, 50);
+    let published_tick = world
+        .resource::<client_interaction::movement::MovementTicker>()
+        .completed_tick();
+    step(&mut world, 2);
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(50));
+    world
+        .run_system_cached(crate::runtime::network::advance_actor_frame)
+        .unwrap();
+    let stream = world.resource::<ClientWorld>().stream().unwrap();
+    let local = stream.authority().actor_rig(1).unwrap();
+    let expected = [0.0, 1.0 / actor_animation::ACTOR_SWING_TICKS as f32];
+    assert_eq!(local.hand.map(|hand| hand.attack_time), expected);
+    assert_eq!(local.java.swing, expected);
+    let physics = world.resource::<client_interaction::movement::LocalPhysicsController>();
+    assert_eq!(local.java.local_swing_alpha, Some(physics.tick_alpha()));
+    let swings = world.resource::<client_interaction::melee::SwingTracker>();
+    assert!(swings.tick_is_current_publication(published_tick));
 }
 
 /// Observes the exact current-frame hand readiness consumed by the UI owner.
@@ -549,7 +590,6 @@ fn production_early_ui_readiness_matches_the_current_hand_source() {
     let mut world = fixture_with_skin(true);
     world.init_resource::<HandReadiness>();
     world.init_resource::<render_scene::ActorRenderFrame>();
-    world.init_resource::<render_scene::ActorRuntimeWitness>();
     for (index, (mode, active)) in [
         (PerspectiveMode::FirstPerson, true),
         (PerspectiveMode::ThirdPersonBack, false),

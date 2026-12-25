@@ -6,6 +6,15 @@ use sim::Vec3;
 
 const MIN_SPRINT_DISPLACEMENT: f32 = 0.00005;
 
+/// One tick's sprint intent, before liquid contact can stop it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SprintIntent {
+    /// A sprint began this tick, even if nothing sustains it.
+    pub started: bool,
+    /// The input and the preceding tick's motion let a running sprint continue.
+    pub sustained: bool,
+}
+
 /// Sprint double taps count successful simulation ticks, including catch-up ticks.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct SprintTrigger {
@@ -23,6 +32,12 @@ impl SprintTrigger {
         self.previous_sneak = sneak_down;
     }
 
+    /// Forgets how the current sprint started, as every native stop request does.
+    pub(super) fn clear_latch(&mut self) {
+        self.started_by_button = false;
+        self.automatic_sprint = false;
+    }
+
     /// Updates the seven-tick forward latch and applies start/continuation conditions.
     pub(super) fn select(
         &mut self,
@@ -30,12 +45,23 @@ impl SprintTrigger {
         previous_feet: Option<Vec3>,
         intent: ModeIntent,
         observed: ModeObservation,
-    ) -> bool {
+    ) -> SprintIntent {
+        // Only sprint admission sees the direction projection; physics and wire axes stay intact.
+        let observed = if intent.movement_override {
+            ModeObservation {
+                move_forward: observed.move_sideways.hypot(observed.move_forward),
+                move_sideways: 0.0,
+                ..observed
+            }
+        } else {
+            observed
+        };
         self.double_tap_ticks = self.double_tap_ticks.saturating_sub(1);
         let forward = observed.move_forward >= SPRINT_THRESHOLD;
         let admission = forward
             && !intent.sprint_blocked
             && !intent.sprint_start_blocked
+            && !intent.stop_sprinting
             && !observed.sprint_blinded;
         let mut double_tap = false;
         if !was_sprinting
@@ -53,7 +79,8 @@ impl SprintTrigger {
         }
 
         let start = admission && (observed.sprint_down || observed.sprinting || double_tap);
-        if !was_sprinting && start {
+        let started = !was_sprinting && start;
+        if started {
             self.started_by_button = observed.sprint_down;
             self.automatic_sprint = double_tap;
         }
@@ -62,16 +89,12 @@ impl SprintTrigger {
             && !observed.sprint_down;
         let continuing =
             was_sprinting && (observed.sprinting || observed.sprint_down || self.automatic_sprint);
-        let sprinting = (continuing || start)
+        let sustained = (continuing || start)
             && !intent.stop_sprinting
             && !intent.sprint_blocked
             && !touch_release
             && can_sprint(was_sprinting, previous_feet, observed);
-        if !sprinting {
-            self.started_by_button = false;
-            self.automatic_sprint = false;
-        }
-        sprinting
+        SprintIntent { started, sustained }
     }
 }
 
@@ -121,6 +144,7 @@ mod tests {
             liquid_contact_height: None,
             jump_edge: false,
             jump_down: false,
+            spinning: false,
         }
     }
 
@@ -132,9 +156,13 @@ mod tests {
         intent: ModeIntent,
         observed: ModeObservation,
     ) -> bool {
-        let sprinting = trigger.select(was_sprinting, previous, intent, observed);
+        let SprintIntent { sustained, .. } =
+            trigger.select(was_sprinting, previous, intent, observed);
+        if !sustained {
+            trigger.clear_latch();
+        }
         trigger.record_controls(observed.move_forward, observed.sneaking);
-        sprinting
+        sustained
     }
 
     /// The wall check tests displacement along the dominant requested axis, with ties allowed.
@@ -332,9 +360,10 @@ mod tests {
         ));
     }
 
-    /// Sprint intent runs before sneak slowdown, and a crouch request does not cancel its action.
+    /// The trigger reads only the move vector it is given; a crouch blocks a sprint by scaling
+    /// that vector first (`ModeTracker::pose_speed_factor`), not through the sneak request here.
     #[test]
-    fn a_sprint_button_can_start_while_crouch_is_requested() {
+    fn the_trigger_judges_the_given_vector_not_the_crouch_request() {
         let mut trigger = SprintTrigger::default();
         let mut observed = sprint(Vec3::ZERO, Vec3::ZERO);
         observed.sprint_down = true;

@@ -416,6 +416,44 @@ fn render_completion_and_the_pacing_switch_never_shorten_the_cadence() {
     }
 }
 
+/// A completed render must release input exactly at the cap, even when stale presentation
+/// history predicts completion beyond it. The clock never sleeps or reads elapsed wall time.
+#[test]
+fn a_completed_render_does_not_hide_the_cap_deadline() {
+    for fps in [50, 60] {
+        let clock = FakeClock::new();
+        let pacer = InputPacer::new(clock.clone(), true);
+        let mut main = World::new();
+        main.insert_resource(hz(fps));
+        for frame in 0..120 {
+            pacer.update_started();
+            {
+                let mut state = pacer.state();
+                for _ in 0..MIN_SAMPLES {
+                    state.model.main.record(ms(1.0));
+                    state.model.render.record(ms(20.0));
+                }
+            }
+            clock.advance(ms(1.0));
+            let render_clock = clock.clone();
+            let render_pacer = pacer.clone();
+            pacer.handoff(&mut main, &mut World::new(), &mut |_, _| {
+                render_pacer.render_started();
+                let finished = render_pacer.clone();
+                render_clock.schedule(render_clock.now() + ms(1.0), move || {
+                    finished.render_finished()
+                });
+            });
+            let cadence = Cadence::new(FrameRate::from_hz(fps).unwrap(), 0);
+            assert_eq!(
+                clock.now() - clock.base,
+                Duration::from_nanos(cadence.slot_nanos(frame + 1)),
+                "{fps} FPS, frame {frame}"
+            );
+        }
+    }
+}
+
 #[test]
 fn cpu_render_completion_does_not_admit_input_behind_a_gpu_backlog() {
     for enabled in [true, false] {
@@ -500,11 +538,46 @@ fn drawable_wait_does_not_inflate_gpu_feeding_work() {
         clock.advance(ms(7.0));
         pacer.surface_finished();
         clock.advance(ms(1.0));
+        pacer.render_work_finished();
         pacer.render_finished();
     }
     let state = pacer.state();
     assert_eq!(state.model.render.quantile(MEDIAN), Some(ms(8.0)));
     assert_eq!(state.model.render_work.quantile(MEDIAN), Some(ms(1.0)));
+}
+
+/// A drawable acquired after preparation is still a wait, and work around it still feeds the GPU.
+#[test]
+fn early_and_late_drawable_waits_are_measured_once() {
+    use crate::swap_chain::{AcquisitionTimers, tests::surface};
+    for late in [true, false] {
+        let clock = FakeClock::new();
+        let pacer = InputPacer::new(clock.clone(), true);
+        let wait = clock.clone();
+        let mut render_app = surface::render_app(move || wait.advance(ms(7.0)));
+        if !late {
+            surface::capture_window(render_app.world_mut());
+        }
+        let mut render_thread = SubApp::new();
+        render_thread.set_extract(|_, _| {});
+        let mut app = App::new();
+        app.insert_sub_app(RenderApp, render_app);
+        app.insert_sub_app(RenderExtractApp, render_thread);
+        app.add_plugins(InputPacingPlugin::with_pacer(pacer.clone()));
+        let (prepare, encode) = (clock.clone(), clock.clone());
+        app.sub_app_mut(RenderApp).add_systems(
+            Render,
+            (
+                (move || prepare.advance(ms(1.0)))
+                    .in_set(RenderSystems::Prepare)
+                    .after(AcquisitionTimers::EarlyEnd),
+                (move || encode.advance(ms(1.0))).in_set(RenderSystems::Render),
+            )
+                .chain(),
+        );
+        app.sub_app_mut(RenderApp).world_mut().run_schedule(Render);
+        assert_eq!(pacer.state().surface_elapsed, ms(7.0), "late {late}");
+    }
 }
 
 /// Render-bound frames slower than the cadence keep the just-in-time sample.
@@ -525,5 +598,91 @@ fn render_bound_frames_under_a_loose_cadence_still_sample_late() {
 #[path = "tests/cadence.rs"]
 mod cadence;
 
+#[path = "tests/gpu_queue.rs"]
+mod gpu_queue;
+
 #[path = "tests/policy.rs"]
 mod policy;
+
+#[path = "tests/spin.rs"]
+mod spin;
+
+/// Each quantile is the sample at its rank in sorted order, for partial and wrapped windows.
+#[test]
+fn quantiles_pick_the_ranked_sample_of_the_held_window() {
+    let mut history = History::default();
+    let mut held = Vec::new();
+    for step in 0..HISTORY * 2 + 5 {
+        // A scrambled sequence with repeats and no step change past the median reset.
+        let sample = Duration::from_micros(1_000 + ((step * 37) % 23) as u64 * 10);
+        history.push(sample);
+        held.push(sample);
+        if held.len() > HISTORY {
+            held.remove(0);
+        }
+        let mut sorted = held.clone();
+        sorted.sort_unstable();
+        for rank in [0, MEDIAN, HISTORY - 1] {
+            let expected = (held.len() >= MIN_SAMPLES).then(|| sorted[rank * held.len() / HISTORY]);
+            assert_eq!(history.quantile(rank), expected, "step {step}, rank {rank}");
+        }
+    }
+}
+
+// Submission and GPU backpressure run in the render frame tail, after the render schedule's
+// last set; a render counted as finished before them would let input be sampled too early. The
+// GPU queue model's feeding work stops at submission, before the device poll waits on the GPU.
+#[test]
+fn render_completion_counts_the_frame_tail_on_the_render_thread() {
+    use bevy::ecs::system::RunSystemOnce;
+    let clock = FakeClock::new();
+    let pacer = InputPacer::new(clock.clone(), true);
+    let tail = RenderFrameTail::default();
+    let mut world = World::new();
+    world.insert_resource(pacer.clone());
+    world.insert_resource(tail.clone());
+    world.insert_resource(FrameTailOnRenderThread);
+    track_feeding_work(&mut world);
+    let submitted = world
+        .resource::<crate::device_poll::FrameSubmitted>()
+        .clone();
+    pacer.render_started();
+    clock.advance(ms(2.0));
+    // The frame's poll in the tail: its submission, then the GPU wait.
+    let poll = clock.clone();
+    tail.defer(move || {
+        poll.advance(ms(1.0));
+        submitted.notify();
+        poll.advance(ms(5.0));
+    });
+    world.run_system_once(mark_render_end).unwrap();
+    assert_eq!(pacer.state().finished, 0, "the tail has not run yet");
+    tail.run();
+    let state = pacer.state();
+    assert_eq!(state.finished, 1);
+    assert_eq!(
+        state.model.render.samples[0],
+        ms(8.0),
+        "the render time includes the tail's submission and waits"
+    );
+    assert_eq!(
+        state.model.render_work.samples[0],
+        ms(3.0),
+        "feeding work ends at submission, before the poll's GPU wait"
+    );
+}
+
+// Without a render-thread tail the frame is finished when the render schedule ends.
+#[test]
+fn render_completion_without_a_render_thread_tail_is_immediate() {
+    use bevy::ecs::system::RunSystemOnce;
+    let clock = FakeClock::new();
+    let pacer = InputPacer::new(clock.clone(), true);
+    let mut world = World::new();
+    world.insert_resource(pacer.clone());
+    world.insert_resource(RenderFrameTail::default());
+    pacer.render_started();
+    clock.advance(ms(2.0));
+    world.run_system_once(mark_render_end).unwrap();
+    assert_eq!(pacer.state().finished, 1);
+}

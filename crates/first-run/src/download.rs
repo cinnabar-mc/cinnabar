@@ -4,7 +4,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -19,7 +19,13 @@ use reqwest::{StatusCode, header::RANGE};
 
 use super::runner::Cancelled;
 
+#[cfg(test)]
+mod cache_tests;
+
 const REPORT_INTERVAL: Duration = Duration::from_millis(100);
+/// Binds an extracted pack, or images kept from it, to the verified archive, independently of the
+/// client build.
+pub(super) const PACK_STAMP: &str = "archive-sha256";
 
 /// The kit's pinned pack, unpacked below `workspace`.
 fn pack_paths(kit: &Path, workspace: &Path) -> Result<(VanillaSource, PackPaths)> {
@@ -27,6 +33,26 @@ fn pack_paths(kit: &Path, workspace: &Path) -> Result<(VanillaSource, PackPaths)
     let source = VanillaSource::read(&manifest)?;
     let paths = source.local_paths(workspace)?;
     Ok((source, paths))
+}
+
+/// The kit's unpacked resource-pack path and archive stamp.
+pub(super) fn pinned_pack(kit: &Path, workspace: &Path) -> Result<(PathBuf, String)> {
+    let (source, _) = pack_paths(kit, workspace)?;
+    Ok((
+        workspace.join(source.resource_pack_dir()),
+        source.sha256.to_ascii_lowercase(),
+    ))
+}
+
+/// Whether `directory` was stamped from the archive `stamp` names.
+pub(super) fn is_stamped(directory: &Path, stamp: &str) -> bool {
+    fs::read_to_string(directory.join(PACK_STAMP)).is_ok_and(|held| held == stamp)
+}
+
+/// Whether the current resource version has already been extracted from its verified archive.
+pub(super) fn pack_cached(kit: &Path, workspace: &Path) -> Result<bool> {
+    let (source, paths) = pack_paths(kit, workspace)?;
+    Ok(paths.is_unpacked() && is_stamped(&paths.cache, &source.sha256.to_ascii_lowercase()))
 }
 
 /// Leaves the verified archive where [`unpack`] reads it; `progress` receives (bytes received,
@@ -77,11 +103,24 @@ pub(super) fn fetch_archive(
 
 /// Extracts the archive [`fetch_archive`] verified into the manifest's cache directory.
 pub(super) fn unpack(kit: &Path, workspace: &Path, cancel: &AtomicBool) -> Result<()> {
-    let (_, paths) = pack_paths(kit, workspace)?;
+    if pack_cached(kit, workspace)? {
+        return Ok(());
+    }
+    let (source, paths) = pack_paths(kit, workspace)?;
+    // An interrupted extraction or a changed archive at the same cache path is rebuilt.
+    if paths.cache.exists() {
+        fs::remove_dir_all(&paths.cache)?;
+    }
     match vanilla_pack::unpack(&paths, &UnpackLimits::PINNED, &|| {
         cancel.load(Ordering::Relaxed)
     }) {
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            fs::write(
+                paths.cache.join(PACK_STAMP),
+                source.sha256.to_ascii_lowercase(),
+            )?;
+            Ok(())
+        }
         Err(UnpackError::Cancelled) => Err(Cancelled.into()),
         Err(error) => Err(error.into()),
     }

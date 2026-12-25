@@ -4,11 +4,11 @@
 
 use std::{borrow::Cow, cell::RefCell, sync::Arc};
 
-use assets::{FontRendering, RuntimeFontCatalog};
-use json_ui::{LabelShape, TextAlign, TextMeasure, TextOptions};
+use assets::{FontLineMetrics, RuntimeFontCatalog};
+use json_ui::{CARET_GLYPH, LabelShape, TextAlign, TextMeasure, TextOptions};
 use ui::{
     FONT_DESIGN_PIXEL_TEXELS, TextLayoutCache, TextLayoutRequest, TextLineAlign, TextShadow,
-    TextWrap, UiNode, UiScale, UiVisual, WordChop,
+    TextWrap, UiNode, UiScale, UiVisual, WordChop, face_draws_text,
 };
 
 use super::{Canvas, rect, screen::PaintError, tooltip::TEXT_PITCH};
@@ -20,6 +20,105 @@ pub const UNWRAPPED_LOGICAL: f64 = 65_536.0;
 /// Normal outline labels occupy twelve GUI pixels of ascent and descent.
 const OUTLINE_LABEL_HEIGHT_GUI: f32 = 12.0;
 
+/// Selects one installed face for measurement, painting, positioning and edit metadata, given the
+/// label's [`sizing_text`].
+pub(super) fn label_font<'a>(
+    font: &'a RuntimeFontCatalog,
+    text: &str,
+    options: &TextOptions,
+) -> &'a RuntimeFontCatalog {
+    font.font_named(label_font_name(font, text, options))
+}
+
+/// The text that sizes a label and so picks its face: localized, without the edit box's caret.
+/// An empty edit box is sized by the caret alone.
+pub(super) fn sizing_text<'a>(
+    text: &'a str,
+    localize: bool,
+    options: &TextOptions,
+    translate: &dyn Fn(&str) -> Option<Arc<str>>,
+) -> Cow<'a, str> {
+    let text = before_caret(text, options).unwrap_or(text);
+    if localize {
+        localized(text, translate)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// The text a label draws: its [`sizing_text`], followed by the edit box's caret when shown.
+/// Localizing first keeps the caret out of the translation key.
+pub(super) fn drawn_text<'a>(
+    text: &'a str,
+    localize: bool,
+    options: &TextOptions,
+    translate: &dyn Fn(&str) -> Option<Arc<str>>,
+) -> Cow<'a, str> {
+    if !localize {
+        return Cow::Borrowed(text);
+    }
+    let mut drawn = sizing_text(text, localize, options, translate);
+    if before_caret(text, options).is_some() {
+        drawn.to_mut().push(CARET_GLYPH);
+    }
+    drawn
+}
+
+/// The entered text before a shown caret; `None` without a caret or entered text.
+fn before_caret<'a>(text: &'a str, options: &TextOptions) -> Option<&'a str> {
+    text.strip_suffix(CARET_GLYPH)
+        .filter(|entered| options.caret && !entered.is_empty())
+}
+
+/// The name behind [`label_font`].
+pub(super) fn label_font_name<'a>(
+    font: &RuntimeFontCatalog,
+    text: &str,
+    options: &'a TextOptions,
+) -> &'a str {
+    face_for_text(
+        font,
+        text,
+        options.font_type.as_deref().unwrap_or("default"),
+        options.backup_font_type.as_deref(),
+    )
+}
+
+/// The whole label moves to its backup face, `default` when none is authored, if the primary
+/// cannot draw all of its text and the backup can. Otherwise it stays in the primary.
+fn face_for_text<'a>(
+    font: &RuntimeFontCatalog,
+    text: &str,
+    primary: &'a str,
+    backup: Option<&'a str>,
+) -> &'a str {
+    let selected = font.resolve_font_name(primary, backup);
+    let backup = backup.filter(|_| selected == primary).unwrap_or("default");
+    let backup = font.resolve_font_name(backup, None);
+    if backup != selected && !draws_text(font, selected, text) && draws_text(font, backup, text) {
+        backup
+    } else {
+        selected
+    }
+}
+
+/// Mod faces keep all their text. Of the others, only the shipped substitute for native
+/// `MinecraftTen` lacks a line feed; a pack's own face of that name replaces the substitute.
+fn draws_text(font: &RuntimeFontCatalog, name: &str, text: &str) -> bool {
+    if [ui::mod_panel::FONT_NAME, ui::mod_panel::SANS_FONT_NAME].contains(&name) {
+        return true;
+    }
+    let named = font.named_fonts().contains_key(name);
+    let alias = |face: assets::carriers::FontFace| !named && face.json_ui_alias == Some(name);
+    let fallback = name == "default"
+        || assets::carriers::CARRIERS
+            .iter()
+            .filter_map(|carrier| carrier.font_face)
+            .any(|face| face.name == name || alias(face));
+    let line_feed = !assets::carriers::FONT_TEN.font_face.is_some_and(alias);
+    face_draws_text(font.font_named(name), line_feed, fallback, text)
+}
+
 /// Resolved face geometry shared by label measurement, painting and edit metadata.
 #[derive(Clone, Copy)]
 pub(super) struct LabelMetrics<'a> {
@@ -28,6 +127,23 @@ pub(super) struct LabelMetrics<'a> {
     frame_scale: UiScale,
     authored_factor: f32,
     shadow_factor: f32,
+}
+
+/// Line metrics for a fallback face of default-font texel glyphs, such as private-use sheet
+/// glyphs, behind a label face with `face` metrics. [`label_metrics`] then draws each fallback
+/// texel at the same size as in a default-font label, or `None` when the face has no height.
+pub fn default_texel_fallback_metrics(face: FontLineMetrics) -> Option<FontLineMetrics> {
+    let height = u64::from(face.ascent_64) + u64::from(face.descent_64);
+    if height == 0 {
+        return None;
+    }
+    let label_64 = u64::from(FONT_DESIGN_PIXEL_TEXELS) * OUTLINE_LABEL_HEIGHT_GUI as u64 * 64;
+    let scale = |value: u32| u32::try_from(u64::from(value) * label_64 / height).ok();
+    Some(FontLineMetrics {
+        em_64: scale(face.em_64)?,
+        ascent_64: scale(face.ascent_64)?,
+        descent_64: scale(face.descent_64)?,
+    })
 }
 
 /// Keeps bitmap spacing and resolves native sizes and effects in the selected face's units.
@@ -76,16 +192,14 @@ pub fn label_origin(
     [dest[0], dest[1] + px]
 }
 
-/// Distance-field labels retain fractional placement; pixel faces use the physical grid.
+/// Filtered outline labels retain fractional placement; pixel faces use the physical grid.
 pub(super) fn label_positioned(
     dest: [f64; 4],
-    font: &RuntimeFontCatalog,
-    options: &TextOptions,
+    selected: &RuntimeFontCatalog,
     gui_scale: f32,
     px: f32,
 ) -> [f32; 4] {
-    let selected = font.font_named(options.font_type.as_deref().unwrap_or("default"));
-    if !std::ptr::eq(font, selected) && selected.rendering() == FontRendering::NativeSdf {
+    if selected.linear_sampling() {
         let [x, y, w, h] = dest.map(|value| value as f32 * px);
         [x, y, x + w, y + h]
     } else {
@@ -141,12 +255,14 @@ impl<'a> LabelMetrics<'a> {
         let mut request = self.metrics.request(text, width_64(width), self.font);
         request.wrap = TextWrap {
             effect_scale_1024: self.effect_scale_1024(),
-            line_padding_64: (shape.line_padding * f64::from(px) * 64.0).round() as i32,
+            allow_vertical_overflow: true,
+            line_padding_65536: (shape.line_padding * f64::from(px) * 65_536.0).round() as i32,
             chop: if shape.hide_hyphen {
                 WordChop::Bare
             } else {
                 WordChop::Hyphen
             },
+            caret_line: shape.caret_line,
             ..request.wrap
         };
         request
@@ -189,17 +305,24 @@ impl<'a> LabelMetrics<'a> {
             scale: f64::from(self.authored_factor),
             line_padding: f64::from(options.line_padding),
             hide_hyphen: options.hide_hyphen,
+            caret_line: false,
         };
         let mut request = self.request(text, f64::from(dest[2] - dest[0]), shape, px);
-        let height_64 = ((dest[3] - dest[1]).max(0.0) * 64.0).round() as u32;
+        // Rounded up past the device scale's 1/65536 precision, so a label at its own measured
+        // height keeps every line.
+        let height = f64::from((dest[3] - dest[1]).max(0.0)) * (1.0 + 1.0 / 65_536.0);
+        let height_64 = (height * 64.0).ceil() as u32;
         request.wrap.max_lines = Some(request.max_lines_in_height(height_64).unwrap_or(1).max(1));
         request.wrap.align = match align {
             TextAlign::Left => TextLineAlign::Left,
             TextAlign::Center => TextLineAlign::Center,
             TextAlign::Right => TextLineAlign::Right,
         };
-        request.wrap.align_grid_65536 =
-            super::pixel_snap::align_grid_65536(self.authored_factor, self.metrics.gui_scale, px);
+        request.wrap.align_grid_65536 = if self.font.linear_sampling() {
+            0
+        } else {
+            super::pixel_snap::align_grid_65536(self.authored_factor, self.metrics.gui_scale, px)
+        };
         request
     }
 }
@@ -238,7 +361,15 @@ impl Measure<'_, '_> {
         let metrics = label_metrics(self.metrics, self.font, font, shape.scale as f32);
         let request = metrics.request(text, width, shape, self.px);
         match self.layouts.borrow_mut().layout(request) {
-            Ok(layout) => layout.size_64().map(|size| f64::from(size) / 64.0 / px),
+            Ok(layout) => {
+                let [width, height] = layout.size_64().map(|size| f64::from(size) / 64.0 / px);
+                // Images round their size up to whole physical pixels, so a height even 1/64 px
+                // too tall would grow a label's background over the next control.
+                let exact = layout
+                    .device_height()
+                    .map(|height| height / f64::from(self.metrics.gui_scale));
+                [width, exact.unwrap_or(height)]
+            }
             Err(_) => [0.0, 0.0],
         }
     }
@@ -273,6 +404,7 @@ impl TextMeasure for Measure<'_, '_> {
                 scale: 1.0,
                 line_padding: 0.0,
                 hide_hyphen: false,
+                caret_line: false,
             },
         )
     }
@@ -286,10 +418,12 @@ impl TextMeasure for Measure<'_, '_> {
         &self,
         text: &str,
         font: &str,
+        backup: Option<&str>,
         width: Option<f64>,
         shape: LabelShape,
     ) -> [f64; 2] {
-        self.font_label(text, width, shape, self.font.font_named(font))
+        let name = face_for_text(self.font, text, font, backup);
+        self.font_label(text, width, shape, self.font.font_named(name))
     }
 
     fn localize<'t>(&self, text: &'t str) -> Cow<'t, str> {
@@ -309,7 +443,7 @@ pub fn painted_label_request<'a>(
     align: TextAlign,
     px: f32,
 ) -> TextLayoutRequest<'a> {
-    let selected = font.font_named(options.font_type.as_deref().unwrap_or("default"));
+    let selected = label_font(font, &sizing_text(text, false, options, &|_| None), options);
     label_metrics(metrics, font, selected, scale).painted_request(text, dest, options, align, px)
 }
 
@@ -323,25 +457,60 @@ impl Canvas<'_> {
         clip: [f32; 4],
         style: TextPaint<'_>,
     ) -> Result<(), PaintError> {
-        let text = if style.localize {
-            localized(text, self.translate)
-        } else {
-            Cow::Borrowed(text)
-        };
+        let sizing = sizing_text(text, style.localize, style.options, self.translate);
+        let selected = label_font(self.font, &sizing, style.options);
+        let text = drawn_text(text, style.localize, style.options, self.translate);
+        self.text_in(&text, selected, dest, clip, style)
+    }
+
+    /// [`Self::text`] for already localized `text` in the face `selected` for its label.
+    pub(super) fn text_in(
+        &mut self,
+        text: &str,
+        selected: &RuntimeFontCatalog,
+        dest: [f32; 4],
+        clip: [f32; 4],
+        style: TextPaint<'_>,
+    ) -> Result<(), PaintError> {
         if text.is_empty() {
             return Ok(());
         }
-        let selected = self
-            .font
-            .font_named(style.options.font_type.as_deref().unwrap_or("default"));
         let metrics = label_metrics(self.metrics, self.font, selected, style.scale);
-        let request = metrics.painted_request(&text, dest, style.options, style.align, self.px);
+        let request = metrics.painted_request(text, dest, style.options, style.align, self.px);
         let Ok(layout) = self.layouts.layout(request) else {
             return Ok(());
         };
         let [width, height] = layout.size_64().map(|size| size as f32 / 64.0);
         let [left, top] = label_origin(dest, self.font, style.options, self.px);
         let parent = self.group(clip)?;
+        let shadow = metrics.shadow(style.shadow);
+        if self.paint_bounds.is_some()
+            && let Some(ink) = glyph_ink(layout.glyphs())
+        {
+            let padding = match shadow {
+                TextShadow::None => 0.,
+                TextShadow::Offset64(offset) => {
+                    layout.key().scale_1024 as f32 / 1024. * offset as f32 / 64.
+                }
+            };
+            self.observe_paint_bounds(
+                [
+                    left + ink[0],
+                    top + ink[1],
+                    left + ink[2] + padding,
+                    top + ink[3] + padding,
+                ],
+                clip,
+            );
+        }
+        // The selection highlights the advances of its glyphs where the full layout placed them,
+        // so alignment and wrapping carry over. A single line spans the whole label height so
+        // tall ink stays covered; wrapped lines each span their own line box.
+        let single_line = layout.line_count() == 1;
+        let boxes = style.edit.and_then(|edit| edit.selection).map(|selection| {
+            let [start, end] = selection.map(|byte| crate::caret::caret_byte(text, byte));
+            layout.range_boxes_64(text, start..end)
+        });
         let id = self.id();
         self.nodes.push(
             UiNode::new(
@@ -357,33 +526,28 @@ impl Canvas<'_> {
             .with_visual(UiVisual::Text {
                 layout,
                 color: style.color,
-                shadow: metrics.shadow(style.shadow),
+                shadow,
             }),
         );
-        if let Some(selection) = style.edit.and_then(|edit| edit.selection) {
-            let mut edges = [0.0; 2];
-            for (edge, byte) in edges.iter_mut().zip(selection) {
-                let byte = crate::caret::caret_byte(&text, byte);
-                let prefix = &text[..byte];
-                if !prefix.is_empty() {
-                    *edge = self
-                        .layouts
-                        .layout(TextLayoutRequest {
-                            text: prefix,
-                            ..request
-                        })
-                        .map_err(PaintError::Text)?
-                        .size_64()[0] as f32
-                        / 64.0;
-                }
+        for area in boxes.into_iter().flatten() {
+            let [from, line_top, to, line_bottom] = area.map(|edge| edge as f32 / 64.0);
+            let [line_top, line_bottom] = if single_line {
+                [top, top + height]
+            } else {
+                [top + line_top, top + line_bottom]
+            };
+            let mut selection = UiVisual::InvertedSprite {
+                texture_page: self.solid_page,
+                uv: [0, 0, 1, 1],
+            };
+            if let Some(scale) = self.art.opacity_scale {
+                selection = super::fragment::faded(
+                    &selection,
+                    scale.clamp(0.0, 1.0),
+                    &mut Default::default(),
+                );
             }
-            self.push(
-                UiVisual::InvertedSprite {
-                    texture_page: self.solid_page,
-                    uv: [0, 0, 1, 1],
-                },
-                [dest[0] + edges[0], top, dest[0] + edges[1], top + height],
-            )?;
+            self.push(selection, [left + from, line_top, left + to, line_bottom])?;
         }
         Ok(())
     }
@@ -461,6 +625,22 @@ pub fn active_codes(text: &str) -> String {
         }
     }
     codes
+}
+
+/// The union of positioned glyph quads relative to the label origin, excluding alignment space;
+/// none when no glyph paints.
+fn glyph_ink(glyphs: &[ui::GlyphQuad]) -> Option<[f32; 4]> {
+    glyphs
+        .iter()
+        .map(|glyph| glyph.bounds_64.map(|edge| edge as f32 / 64.0))
+        .reduce(|a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        })
 }
 
 #[cfg(test)]

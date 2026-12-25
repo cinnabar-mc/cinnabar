@@ -61,6 +61,41 @@ fn development_layout_needs_no_preparation() {
     assert_eq!(fake.asked.get(), 0);
 }
 
+/// A setup window process that crashes, as a faulting graphics driver does while the window
+/// opens, hands setup to native dialogs instead of failing the launch.
+#[test]
+fn crashed_setup_window_falls_back_to_native_dialogs() {
+    let data = Dir::new("crashed-window");
+    let layout = installed_layout(&data, "/nonexistent/opt/cinnabar/bin/cinnabar");
+    let fake = Fake {
+        accept: false,
+        asked: Cell::new(0),
+    };
+    // A Windows access violation, a Rust panic, and a Unix signal with no exit code.
+    let crashes = [
+        window::ChildOutcome::Crashed(Some(0xC000_0005_u32 as i32)),
+        window::ChildOutcome::Crashed(Some(101)),
+        window::ChildOutcome::Crashed(None),
+    ];
+    for crash in crashes {
+        assert_eq!(
+            after_window(
+                &layout,
+                crash,
+                &fake,
+                false,
+                window::Plan {
+                    verify: false,
+                    prepare: true
+                }
+            )
+            .unwrap(),
+            Outcome::Quit
+        );
+    }
+    assert_eq!(fake.asked.get(), 3);
+}
+
 #[test]
 fn declined_consent_quits_without_running_anything() {
     let data = Dir::new("decline");
@@ -255,6 +290,88 @@ fn a_failing_step_shows_its_underlying_error_in_the_dialog() {
         "{alert}"
     );
     assert!(alert.contains("first-run.log"), "{alert}");
+}
+
+/// Current carriers and kept textures permit play without a prepared local-world server.
+#[cfg(unix)]
+#[test]
+fn android_game_gate_requires_current_assets_only() {
+    use std::os::unix::fs::PermissionsExt;
+    use test_support::write_vanilla_manifest;
+
+    let data = Dir::new("android-gate");
+    let layout = InstallLayout::android(
+        data.path(),
+        data.path().join("native/core.so"),
+        data.path().join("native/worker.so"),
+    )
+    .with_prepared_assets();
+    let kit = layout.prep_kit();
+    let url = "https://example.invalid/pack.zip";
+    let stamp = format!("{:x}", Sha256::digest(b"original archive"));
+    write_vanilla_manifest(&kit, url, &stamp, "pack.zip");
+    let compiler = assets::carriers::kit_compiler(&kit);
+    fs::create_dir_all(compiler.parent().unwrap()).unwrap();
+    let pack = layout.vanilla_pack_dir();
+    let textures = pack.join("textures");
+    let stamp_file = pack.join(download::PACK_STAMP);
+    for (stale, kept, stamped, gated) in [
+        ("[\"world\"]", true, true, true),
+        ("[]", true, false, true),
+        ("[]", false, true, true),
+        ("[]", true, true, false),
+    ] {
+        if kept {
+            fs::create_dir_all(&textures).unwrap();
+        } else {
+            fs::remove_dir_all(&textures).unwrap();
+        }
+        if stamped {
+            fs::write(&stamp_file, &stamp).unwrap();
+        } else {
+            fs::remove_file(&stamp_file).unwrap();
+        }
+        fs::write(
+            &compiler,
+            format!("#!/bin/sh\necho '{{\"stale\":{stale},\"needs_pack\":false}}'\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            needs_preparation(&layout),
+            gated,
+            "stale carriers: {stale}, kept textures: {kept}, stamped: {stamped}"
+        );
+    }
+
+    let archive = test_support::pack_archive(b"replacement texture");
+    let repin = format!("{:x}", Sha256::digest(&archive));
+    write_vanilla_manifest(&kit, url, &repin, "pack.zip");
+    let image = textures.join("block.png");
+    fs::write(&image, b"old texture").unwrap();
+    assert!(needs_preparation(&layout), "the archive changed in place");
+
+    let partial = pack.with_extension("partial");
+    fs::create_dir_all(partial.join("textures")).unwrap();
+    fs::write(partial.join(download::PACK_STAMP), repin).unwrap();
+    assert!(needs_preparation(&layout), "the copy was never published");
+
+    let prepared = layout.prepared_assets_dir();
+    fs::create_dir_all(&prepared).unwrap();
+    for carrier in assets::carriers::required() {
+        fs::write(prepared.join(carrier.output), b"current").unwrap();
+    }
+    let downloads = layout
+        .prepare_workspace()
+        .join(assets::vanilla_pack::DOWNLOAD_DIR);
+    fs::create_dir_all(&downloads).unwrap();
+    fs::write(downloads.join("pack.zip"), archive).unwrap();
+    assert_eq!(
+        ensure_with(&layout, &Recorder::default(), true).unwrap(),
+        Outcome::Prepared
+    );
+    assert_eq!(fs::read(&image).unwrap(), b"replacement texture");
+    assert!(!needs_preparation(&layout));
 }
 
 #[test]

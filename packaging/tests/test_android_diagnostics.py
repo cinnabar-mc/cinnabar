@@ -10,24 +10,22 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+PINS = json.loads((ROOT / "packaging/android/runtime.json").read_text())
 
 
 class AndroidDiagnosticsTests(unittest.TestCase):
-    def test_failed_exits_and_bounded_log_tails_remain_readable(self):
-        """Unexpected exits produce diagnostics; normal exits and missing logs remain harmless."""
+    def compile_activities(self, output):
+        """Compile rendered production activities and any Java fixture in the output directory."""
         sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
-        if not sdk or not shutil.which("javac") or not shutil.which("java"):
+        if not sdk or not shutil.which("javac"):
             self.skipTest("missing fixture: Android SDK and Java toolchain")
-        pins = json.loads((ROOT / "packaging/android/runtime.json").read_text())
-        android_jar = Path(sdk) / "platforms" / f'android-{pins["target_sdk"]}' / "android.jar"
+        android_jar = Path(sdk) / "platforms" / f'android-{PINS["target_sdk"]}' / "android.jar"
         if not android_jar.is_file():
             self.skipTest("missing fixture: pinned Android SDK platform")
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory)
-            classes = output / "classes"
-            classes.mkdir()
-            rendered = subprocess.run([
-                "bash", "-euc", '''
+        classes = output / "classes"
+        classes.mkdir()
+        rendered = subprocess.run([
+            "bash", "-euc", '''
 repo_root="$1"
 out="$2"
 pin() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$repo_root/packaging/android/runtime.json" "$1"; }
@@ -40,10 +38,28 @@ for file in "$repo_root"/packaging/android/*.java; do
     render "$file" "$out/$(basename "$file")"
 done
 ''', "android-java-test", str(ROOT), str(output),
-            ], text=True, capture_output=True)
-            self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        ], text=True, capture_output=True)
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        compiled = subprocess.run([
+            "javac", "--release", "8", "-nowarn", "-classpath", str(android_jar),
+            "-d", str(classes), *map(str, output.glob("*.java")),
+        ], text=True, capture_output=True)
+        self.assertEqual(compiled.returncode, 0, compiled.stderr)
+        return classes, android_jar
+
+    def test_activities_compile(self):
+        """Production activities must compile together, including their lifecycle overrides."""
+        with tempfile.TemporaryDirectory() as directory:
+            self.compile_activities(Path(directory))
+
+    def test_failed_exits_and_bounded_log_tails_remain_readable(self):
+        """Unexpected exits produce diagnostics; normal exits and missing logs remain harmless."""
+        if not shutil.which("java"):
+            self.skipTest("missing fixture: Java runtime")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
             fixture = output / "DiagnosticsFixture.java"
-            fixture.write_text("package " + pins["application_id"] + ";\n" + '''
+            fixture.write_text("package " + PINS["application_id"] + ";\n" + '''
 import android.app.ApplicationExitInfo;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -67,12 +83,63 @@ public final class DiagnosticsFixture {
                 ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_PACKAGE_UPDATED, -1}) {
             if (StartupDiagnostics.unexpected(reason, 0)) throw new AssertionError(reason);
         }
+        String generic = StartupDiagnostics.exitCause(-1, 0);
+        for (java.lang.reflect.Field field : ApplicationExitInfo.class.getFields()) {
+            if (!field.getName().startsWith("REASON_")) continue;
+            int reason = field.getInt(null);
+            for (int status : new int[] {0, 1, android.system.OsConstants.SIGKILL}) {
+                if (StartupDiagnostics.unexpected(reason, status)
+                        && generic.equals(StartupDiagnostics.exitCause(reason, status)))
+                    throw new AssertionError("missing cause for " + field.getName());
+            }
+        }
+        if (!StartupDiagnostics.exitCause(ApplicationExitInfo.REASON_LOW_MEMORY, 0)
+                .contains("ran low on memory")) throw new AssertionError("memory cause missing");
+        if (!StartupDiagnostics.unexpected(ApplicationExitInfo.REASON_SIGNALED, 1)
+                || StartupDiagnostics.unexpected(ApplicationExitInfo.REASON_SIGNALED,
+                        android.system.OsConstants.SIGKILL))
+            throw new AssertionError("signal exit classification changed");
         File log = new File(args[0]);
         String input = "discarded prefix" + new String(new char[100000]).replace('\\0', 'x') + "end-marker";
         Files.write(log.toPath(), input.getBytes(StandardCharsets.UTF_8));
         String tail = StartupDiagnostics.logTail(log);
         if (!tail.endsWith("end-marker") || tail.length() >= input.length())
             throw new AssertionError("log tail lost its end or was not bounded");
+        String header = "fixture session build=abc123 adapter=fixture\\n";
+        Files.write(log.toPath(), (header + input).getBytes(StandardCharsets.UTF_8));
+        String context = StartupDiagnostics.logContext(log);
+        if (!context.contains(header) || !context.endsWith("end-marker")
+                || context.getBytes(StandardCharsets.UTF_8).length > 2 * StartupDiagnostics.LOG_TAIL_BYTES + 200)
+            throw new AssertionError("startup context or bounded tail lost");
+        Files.write(log.toPath(), "short log".getBytes(StandardCharsets.UTF_8));
+        if (!"short log".equals(StartupDiagnostics.logContext(log)))
+            throw new AssertionError("short logs were duplicated");
+        String records = "2026-10-24T10:00:00.001Z ERROR cursor: unavailable\\n"
+                + "2026-10-24T10:00:00.002Z ERROR cursor: unavailable\\n"
+                + "2026-10-24T10:00:00.003Z ERROR cursor: unavailable\\n"
+                + "2026-10-24T10:00:00.004Z INFO client: useful history\\n"
+                + "2026-10-24T10:00:00.005Z ERROR cursor: unavailable\\n";
+        Files.write(log.toPath(), records.getBytes(StandardCharsets.UTF_8));
+        String compact = StartupDiagnostics.logTail(log);
+        String expectedLog = "2026-10-24T10:00:00.001Z ERROR cursor: unavailable (repeated 3 times)\\n"
+                + "2026-10-24T10:00:00.004Z INFO client: useful history\\n"
+                + "2026-10-24T10:00:00.005Z ERROR cursor: unavailable\\n";
+        if (!expectedLog.equals(compact)) throw new AssertionError(compact);
+        String shortRuns = new String(new char[6000]).replace("\\0", "a\\na\\nb\\n");
+        Files.write(log.toPath(), shortRuns.getBytes(StandardCharsets.UTF_8));
+        if (StartupDiagnostics.logTail(log).getBytes(StandardCharsets.UTF_8).length > StartupDiagnostics.LOG_TAIL_BYTES)
+            throw new AssertionError("repeat annotations exceeded the byte bound");
+        String unicode = new String(new char[20000]).replace("\\0", "\\u20ac") + "end-marker";
+        Files.write(log.toPath(), unicode.getBytes(StandardCharsets.UTF_8));
+        tail = StartupDiagnostics.logTail(log);
+        if (tail.getBytes(StandardCharsets.UTF_8).length > StartupDiagnostics.LOG_TAIL_BYTES || tail.contains("\\ufffd")
+                || !tail.endsWith("end-marker")) throw new AssertionError("UTF-8 tail was damaged");
+        context = StartupDiagnostics.logContext(log);
+        if (context.contains("\\ufffd") || !context.endsWith("end-marker"))
+            throw new AssertionError("UTF-8 startup context was damaged");
+        Files.write(log.toPath(), "same\\nsame\\nother\\nsame".getBytes(StandardCharsets.UTF_8));
+        if (!"same (repeated 2 times)\\nother\\nsame".equals(StartupDiagnostics.logTail(log)))
+            throw new AssertionError("untimestamped records or final line lost");
         log.delete();
         if (StartupDiagnostics.logTail(log).isEmpty())
             throw new AssertionError("missing log was not explained");
@@ -114,14 +181,10 @@ public final class DiagnosticsFixture {
     }
 }
 ''')
-            compiled = subprocess.run([
-                "javac", "--release", "8", "-nowarn", "-classpath", str(android_jar),
-                "-d", str(classes), *map(str, output.glob("*.java")),
-            ], text=True, capture_output=True)
-            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            classes, android_jar = self.compile_activities(output)
             result = subprocess.run([
                 "java", "-classpath", os.pathsep.join((str(classes), str(android_jar))),
-                pins["application_id"] + ".DiagnosticsFixture", str(output / "client.log"),
+                PINS["application_id"] + ".DiagnosticsFixture", str(output / "client.log"),
             ], text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
 

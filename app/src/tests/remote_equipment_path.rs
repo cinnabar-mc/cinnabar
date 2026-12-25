@@ -1,9 +1,6 @@
 //! Remote packets must survive pack replacement, publication and native draw preparation.
 
-use crate::runtime::{
-    network::{advance_actor_frame, prepare_actor_render_frame},
-    world::ClientWorld,
-};
+use crate::runtime::network::{advance_actor_frame, prepare_actor_render_frame};
 use bevy::prelude::{Vec3, World};
 use client_presentation::{
     actor_publication::{HandRigBuilder, publish_actor_render_frame},
@@ -14,8 +11,10 @@ use protocol::{WorldEvent, test_support::remote_equipment as packets};
 use render::{EquipmentPreparation, PreparedEquipmentDraw};
 use render_model::ActorArtworkPages;
 use render_scene::{ActorRenderFrame, ActorRenderScene};
+use session_world::ClientWorld;
 use std::sync::Arc;
 
+mod ffa_crowd;
 mod fixture;
 use fixture::*;
 
@@ -36,8 +35,13 @@ struct Session {
 impl Session {
     /// Builds every required startup input from original, always-present fixture sources.
     fn new() -> Self {
+        Self::with_equipment(equipment_files(false, true))
+    }
+
+    /// Builds the startup inputs with `equipment` as the attachables pack.
+    fn with_equipment(equipment: Files) -> Self {
         let mut files = player_files(true);
-        files.extend(equipment_files(false, true));
+        files.extend(equipment);
         let compiled = pack_entity_compiler::compile_actor_pack(files)
             .unwrap()
             .unwrap();
@@ -51,8 +55,11 @@ impl Session {
         );
         let entities =
             Arc::new(assets::RuntimeEntityAssets::from_compiled(compiled.entities).unwrap());
-        let base =
-            ActorArtworkPages::default().with_pack_artwork(&compiled.textures, &compiled.bindings);
+        let base = ActorArtworkPages::default().with_pack_artwork(
+            &compiled.textures,
+            &compiled.bindings,
+            &Default::default(),
+        );
         let icons = Arc::new(
             assets::RuntimeIconCatalog::decode(
                 &assets::encode_icon_catalog([1; 32], &[], &[]).unwrap(),
@@ -76,7 +83,7 @@ impl Session {
             Arc::new(assets::RuntimeAssets::diagnostic()),
             entities.clone(),
         );
-        client.stream = Some(super::actor_rest_presentation::stream(entities.clone()));
+        client.set_stream(super::actor_rest_presentation::stream(entities.clone()));
         let attachable = PIECES.last().unwrap();
         let registry = protocol::test_support::items::startup_with_item_icons(&[
             (SPRITE, SPRITE_NETWORK_ID, Some("fixture_sprite")),
@@ -109,7 +116,7 @@ impl Session {
                     .map(|components| (entry.identifier.clone(), components.clone()))
             })
             .collect();
-        client.session_items = Some(Arc::new(SessionItems {
+        client.session_mut().session_items = Some(Arc::new(SessionItems {
             components: Arc::new(components),
             icons: Some(Arc::new(
                 client_ui::ui_runtime::presentation::SessionIcons {
@@ -124,7 +131,7 @@ impl Session {
                 },
             )),
         }));
-        assert!(client.stream.as_mut().unwrap().seed_item_registry(registry));
+        assert!(client.stream_mut().unwrap().seed_item_registry(registry));
         let mut world = super::actor_frame_allocations::actor_frame_world(
             client,
             scene,
@@ -144,7 +151,7 @@ impl Session {
     /// Commits decoded packets in server FIFO order without hand-constructing appearance state.
     fn submit(&mut self, events: impl IntoIterator<Item = WorldEvent>) {
         let mut client = self.world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         for event in events {
             self.sequence += 1;
             stream.submit(self.sequence, event).unwrap();
@@ -198,8 +205,7 @@ impl Session {
         let pack = files.map(|files| session_pack(&files, &self.equipment));
         let mut client = self.world.resource_mut::<ClientWorld>();
         client
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .set_pack_entities(pack.as_ref().map(|pack| {
                 (
@@ -210,7 +216,7 @@ impl Session {
                         .collect(),
                 )
             }));
-        client.pack_entities = pack;
+        client.connection.pack_entities = pack;
     }
 
     /// Runs the production actor stages and then the actual render preparation consumer.
@@ -219,8 +225,7 @@ impl Session {
         test_time::eventually("remote cape worker publication", || {
             self.world
                 .resource_mut::<ClientWorld>()
-                .stream
-                .as_mut()
+                .stream_mut()
                 .unwrap()
                 .prepare_actor_appearance_fixture();
             self.world.run_system_cached(advance_actor_frame).unwrap();
@@ -234,8 +239,7 @@ impl Session {
             let present = self
                 .world
                 .resource::<ClientWorld>()
-                .stream
-                .as_ref()
+                .stream()
                 .unwrap()
                 .authority()
                 .actor(REMOTE)
@@ -254,12 +258,7 @@ impl Session {
     /// Builds emitted nametag quads and atlas ink from this actor's replicated display name.
     fn assert_nametag(&self) {
         use client_ui::ui_runtime::presentation::{nametag_atlas, nametags};
-        let stream = self
-            .world
-            .resource::<ClientWorld>()
-            .stream
-            .as_ref()
-            .unwrap();
+        let stream = self.world.resource::<ClientWorld>().stream().unwrap();
         let actor = stream.authority().actor(REMOTE).unwrap();
         let name = stream
             .authority()
@@ -269,7 +268,6 @@ impl Session {
         let anchor = nametags::extract_nametag(
             actor,
             nametags::NametagView {
-                viewer_position: Vec3::new(0.0, 64.0, -12.0),
                 camera_position: Vec3::new(0.0, 66.0, -12.0),
                 camera_forward: Vec3::Z,
             },
@@ -282,7 +280,7 @@ impl Session {
         let font = ui_engine::test_support::fixture_font();
         let scene = nametags::build_nametag_scene(
             &[anchor],
-            1.0,
+            None,
             &font,
             &mut ui::TextLayoutCache::new(8, 1 << 20),
             &mut nametag_atlas::NametagAtlas::default(),
@@ -520,7 +518,7 @@ fn offscreen_crowd_leaves_capacity_for_equipped_remote_players() {
         "crowd appearances admitted before the capacity control",
         || {
             let mut client = session.world.resource_mut::<ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let stream = client.stream_mut().unwrap();
             stream.prepare_actor_appearance_fixture();
             stream.advance_actor_interpolation_frame(0);
             stream.authority().render_players().len() == render_model::MAX_RENDERED_PLAYERS + 3

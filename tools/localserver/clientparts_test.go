@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"hash/crc32"
@@ -23,12 +24,12 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
 
-	"github.com/hashimthearab/rust-mcbe/tools/localserver/extension"
-	"github.com/hashimthearab/rust-mcbe/tools/localserver/internal/cxbtest"
+	extension "github.com/cinnabar-mc/cinnabar/tools/localserver/cinnabarext"
+	"github.com/cinnabar-mc/cinnabar/tools/localserver/internal/cxbtest"
 )
 
 // extensionTestdata holds the goldens that `cinnabar-cxb write-fixtures` writes.
-var extensionTestdata = filepath.Join("extension", "testdata")
+var extensionTestdata = filepath.Join("cinnabarext", "testdata")
 
 // clientPartFlags are the -extension flags for audience: the fixture server seed and a directory
 // holding one .cxb with the golden signed manifest.
@@ -184,9 +185,41 @@ func TestClientPartsAreOfferedAtStartup(t *testing.T) {
 	if _, err := os.Stat(markerPack(dir)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the marker pack survived a start without the flags: %v", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, extension.RevisionFile)); err != nil || strings.TrimSpace(string(data)) != "2" {
-		t.Fatalf("revision file %q, %v", data, err)
+	if err := run(args, strings.NewReader("stop\n"), io.Discard, io.Discard); err != nil {
+		t.Fatalf("run: %v", err)
 	}
+	if offer, _ := offered(t, dir); offer.Revision != 3 {
+		t.Fatalf("the start after one without the flags offered revision %d", offer.Revision)
+	}
+}
+
+// The revision belongs to the server key rather than the world: a reset world continues it, so
+// returning clients never see a rollback. A revision an older start kept in the world directory
+// carries over and leaves the world.
+func TestOfferRevisionSurvivesWorldReset(t *testing.T) {
+	dir := t.TempDir()
+	args := append([]string{"-dir", dir, "-addr", "127.0.0.1:0"}, clientPartFlags(t, "127.0.0.1:19132")...)
+	legacy := filepath.Join(dir, extension.RevisionFile)
+	if err := os.WriteFile(legacy, []byte("7\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	start := func(want uint64) {
+		t.Helper()
+		if err := run(args, strings.NewReader("stop\n"), io.Discard, io.Discard); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		if offer, _ := offered(t, dir); offer.Revision != want {
+			t.Fatalf("offered revision %d, want %d", offer.Revision, want)
+		}
+	}
+	start(8)
+	if _, err := os.Stat(legacy); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the world kept its revision file: %v", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	start(9)
 }
 
 // A bad flag fails startup before "ready", naming what is wrong.
@@ -264,15 +297,15 @@ func startServer(t *testing.T, args []string) {
 	})
 }
 
-// freeAddr is a loopback UDP address nothing listens on.
+// freeAddr is a loopback TCP address nothing listens on.
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pc.Close()
-	return pc.LocalAddr().String()
+	defer l.Close()
+	return l.Addr().String()
 }
 
 // readUntil reads packets until match takes one, failing on a disconnect or after 10 seconds.
@@ -292,14 +325,16 @@ func readUntil(t *testing.T, conn *minecraft.Conn, what string, match func(packe
 	}
 }
 
-// Over real RakNet, a joined player's Hello gets the signed Accept from Dragonfly's wrapped
+// Over real NetherNet, a joined player's Hello gets the signed Accept from Dragonfly's wrapped
 // connection; a violation afterwards falls back without disconnecting the player.
-func TestClientPartHandshakeOverRakNet(t *testing.T) {
+func TestClientPartHandshakeOverNetherNet(t *testing.T) {
 	dir, addr := t.TempDir(), freeAddr(t)
 	startServer(t, append([]string{"-dir", dir, "-addr", addr}, clientPartFlags(t, addr)...))
 	offer, digest := offered(t, dir)
 
-	conn, err := minecraft.Dialer{IdentityData: login.IdentityData{DisplayName: "Steve"}}.DialTimeout("raknet", addr, 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	conn, err := minecraft.Dialer{IdentityData: login.IdentityData{DisplayName: "Steve"}}.DialContextNetwork(ctx, minecraft.NetherNetHTTP{}, addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +350,7 @@ func TestClientPartHandshakeOverRakNet(t *testing.T) {
 		ClientChallenge: strings.Repeat("c1", 32),
 		Connection:      strings.Repeat("c0", 32),
 	}
-	carrier := func(m extension.Message) {
+	carrier := func(m extension.CanonicalValue) {
 		t.Helper()
 		data, err := extension.Encode(m)
 		if err != nil {

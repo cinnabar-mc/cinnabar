@@ -1,16 +1,21 @@
 //! Inventory input routing for world shortcuts, open screens and pointer gestures.
 use super::dispatch_bound_inventory_hotbar;
 use super::drop_swing::DropSwing;
-use crate::runtime::network::resource_packs::PackApplication;
+use crate::ui_runtime::input_owner::InputOwner;
+use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::input::gamepad::Gamepad;
-use bevy::prelude::{KeyCode, Query, Res, ResMut, Single, With};
+use bevy::prelude::{KeyCode, Local, Query, Res, ResMut, Single, With};
 use bevy::window::PrimaryWindow;
 use bevy::{
-    input::mouse::MouseScrollUnit,
+    input::{
+        ButtonState,
+        mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
+    },
     prelude::{ButtonInput, MouseButton, Time},
     time::Real,
     window::Window,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::menu::settings_options::control_bindings::binding_keyboard_key;
 use client_shell::menu::settings_options::control_bindings::{binding_gamepad, binding_pressed};
@@ -22,16 +27,53 @@ use ui_screens::container_actions::{InventoryCellHit, Widget};
 use {
     client_ui::ui_runtime::{
         UiRuntime,
-        presentation::{
-            UiPresentationRuntime, forms::recipe_book_shown, inventory_pointer::InventoryScreen,
-        },
+        presentation::{UiPresentationRuntime, inventory_pointer::InventoryScreen},
+        scene_stack::Scene,
     },
-    inventory::inventory_ledger::DropSource,
+    inventory::inventory_ledger::{DropSource, InventoryTarget},
 };
 
 use launcher::menu::settings_options::BindingId;
+
+mod controller;
+use controller::{PointerEdges, drive_container};
+
+/// Whether the vanilla inventory owns Menu Cancel, independently of an overlaid mod view.
+pub(crate) fn accepts_menu_cancel(
+    runtime: &UiRuntime,
+    presentation: Option<&UiPresentationRuntime>,
+) -> bool {
+    runtime.inventory_open()
+        && !presentation
+            .is_some_and(|view| view.mod_ui().mod_view_shown() || view.mod_ui().mod_text_focused())
+}
+
+/// Consumes Menu Cancel on a vanilla inventory, saving book edits before closing it.
+pub(super) fn handle_menu_cancel(
+    player: &mut player_state::PlayerState,
+    runtime: &mut UiRuntime,
+    presentation: Option<&UiPresentationRuntime>,
+) -> bool {
+    if !accepts_menu_cancel(runtime, presentation) {
+        return false;
+    }
+    if runtime.commit_book(false) {
+        runtime.close_inventory(player);
+    }
+    true
+}
+
+/// Transport and aim facts that decide whether a Use press opens the held book.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct HeldBookUse<'w> {
+    movement: Option<Res<'w, client_interaction::movement::MovementTicker>>,
+    network: Option<Res<'w, NetworkHandle<PackApplication>>>,
+    press_target: crate::block_use::UsePressTarget<'w>,
+}
+
 /// In-world inventory keys: Q drops one item from the selected hotbar cell
-/// (Control+Q the whole stack) and a right-click with a book in hand opens it.
+/// (Control+Q the whole stack) and a right-click with a book in hand opens it unless an
+/// interactive block in front takes the press.
 #[allow(
     clippy::too_many_arguments,
     reason = "Player authority is borrowed separately from UI state."
@@ -45,13 +87,10 @@ pub(crate) fn drive_world_inventory_keys(
     menu: Option<Res<client_shell::menu::MenuRuntime>>,
     presentation: Option<Res<UiPresentationResource>>,
     mut runtime: ResMut<UiRuntimeResource>,
-    emote_input: Option<Res<client_state::EmoteInputConsumed>>,
+    emote_input: Option<Res<client_state::ScreenInputConsumed>>,
     swing: DropSwing,
     touch: Option<Res<crate::semantic_controls::SemanticTouchTargets>>,
-    book_transport: (
-        Option<Res<client_interaction::movement::MovementTicker>>,
-        Option<Res<NetworkHandle<PackApplication>>>,
-    ),
+    book: HeldBookUse,
 ) {
     if emote_input.is_some_and(|consumed| consumed.0) {
         return;
@@ -65,7 +104,7 @@ pub(crate) fn drive_world_inventory_keys(
             &player_runtime,
             Some(&runtime),
             menu.as_deref(),
-            presentation.as_deref().map(|presentation| &presentation.0),
+            presentation.as_deref().map(|presentation| &*presentation.0),
         )
         || !(drop || use_book)
         || player_runtime
@@ -75,8 +114,19 @@ pub(crate) fn drive_world_inventory_keys(
     {
         return;
     }
-    let (movement, network) = book_transport;
+    let HeldBookUse {
+        movement,
+        network,
+        press_target,
+    } = book;
+    // An interactive block in front takes the press, as a lectern does to place the book.
+    let block_takes_use = movement
+        .as_deref()
+        .is_some_and(|movement| press_target.block_takes_press(movement));
     if (use_book
+        && !block_takes_use
+        // A touch eating hold keeps its press from a book that replaced the food this frame.
+        && press_target.allows_item_use(&player_runtime)
         && runtime.open_held_book(
             &mut player_runtime,
             movement
@@ -106,6 +156,114 @@ pub(crate) fn drive_world_inventory_keys(
     }
 }
 
+/// Applies the mouse and controllers to the open container, or lets go of it when another screen
+/// or the game reads input.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drive_inventory_ui_actions(
+    mut player_runtime: bevy::prelude::ResMut<client_state::PlayerRuntime>,
+    mut gamepads: Query<&mut Gamepad>,
+    time: Option<Res<Time<Real>>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    menu: Option<Res<client_shell::menu::MenuRuntime>>,
+    mut mouse_buttons: ResMut<ButtonInput<MouseButton>>,
+    mouse_messages: Option<Res<Messages<MouseButtonInput>>>,
+    mut release_cursor: Local<MessageCursor<MouseButtonInput>>,
+    wheel_messages: Option<Res<Messages<MouseWheel>>>,
+    mut wheel_cursor: Local<MessageCursor<MouseWheel>>,
+    presentation: Res<UiPresentationResource>,
+    mut runtime: ResMut<UiRuntimeResource>,
+    mut focus: Option<ResMut<client_state::CursorFocus>>,
+    driven: Option<Res<client_state::DrivenInput>>,
+    consent: Option<Res<client_state::ConsentInput>>,
+    owner: InputOwner,
+) {
+    let input_available = !consent.is_some_and(|consent| consent.0)
+        && (driven.is_some()
+            || (window.focused && focus.as_ref().is_none_or(|focus| focus.available())));
+    let notches: Vec<(f32, MouseScrollUnit)> = wheel_messages
+        .as_deref()
+        .map(|messages| {
+            wheel_cursor
+                .read(messages)
+                .map(|event| (event.y, event.unit))
+                .collect()
+        })
+        .unwrap_or_default();
+    // Button state is reset below while the inventory owns the pointer, so a later
+    // physical release no longer surfaces as `just_released`; read raw edges too.
+    let (mut primary_edge, mut secondary_edge) = (None, None);
+    if let Some(messages) = mouse_messages.as_deref() {
+        for input in release_cursor.read(messages) {
+            match input.button {
+                MouseButton::Left => primary_edge = Some(input.state),
+                MouseButton::Right => secondary_edge = Some(input.state),
+                _ => {}
+            }
+        }
+    }
+    // Presses are this frame's only; modifiers stay held across frames.
+    let (presses, shift, control) = if runtime.inventory_keys().has_presses() {
+        runtime.inventory_keys_mut().take_frame()
+    } else {
+        let (shift, control) = runtime.inventory_keys().modifiers();
+        (Vec::new(), shift, control)
+    };
+    let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
+    if menu.as_ref().is_some_and(|menu| menu.is_visible())
+        || !runtime.inventory_open()
+        || !input_available
+        || !frame.reads(|scene| scene == Scene::Container)
+    {
+        client_shell::ui_resources::update(&mut runtime, |runtime| {
+            runtime.release_container_pointer()
+        });
+        return;
+    }
+    // ButtonInput retains both edge flags for a release followed by a press.
+    // The last raw edge decides whether that new inventory gesture remains held.
+    if primary_edge == Some(ButtonState::Pressed) {
+        mouse_buttons.clear_just_released(MouseButton::Left);
+    }
+    if secondary_edge == Some(ButtonState::Pressed) {
+        mouse_buttons.clear_just_released(MouseButton::Right);
+    }
+    let (now_millis, seconds) = time.map_or((0, 0.0), |time| {
+        let now = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
+        (now, time.delta_secs())
+    });
+    let mut edges = drive_container(
+        &gamepads.as_readonly(),
+        &window,
+        &presentation,
+        menu.as_deref(),
+        &mouse_buttons,
+        &mut player_runtime,
+        &mut runtime,
+        seconds,
+    );
+    // A mouse button let go late must not end the controller's own drag either.
+    if runtime.screen_state().controller.position().is_none() {
+        edges.primary_released |= primary_edge == Some(ButtonState::Released);
+        edges.secondary_released |= secondary_edge == Some(ButtonState::Released);
+    }
+    apply_inventory_pointer(
+        &mut player_runtime,
+        &mut runtime,
+        &window,
+        &presentation,
+        menu.as_deref(),
+        &mut mouse_buttons,
+        edges,
+        (presses, shift, control),
+        &notches,
+        focus.as_deref_mut(),
+        now_millis,
+    );
+    if !runtime.inventory_open() {
+        super::menu_cancel::end_pad_edges(&mut gamepads);
+    }
+}
+
 /// Applies presses routed to the open inventory screen, after any keys already queued for it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_screen_presses(
@@ -127,6 +285,11 @@ pub(super) fn apply_screen_presses(
     for button in buttons {
         pressed.press(*button);
     }
+    let state = runtime.screen_state_mut();
+    if state.controller.position().is_some() {
+        state.end_gestures();
+    }
+    state.controller.yield_to_mouse();
     let frame = runtime.inventory_keys_mut().take_frame();
     let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     apply_inventory_pointer(
@@ -136,7 +299,7 @@ pub(super) fn apply_screen_presses(
         presentation,
         menu,
         &mut pressed,
-        (false, false),
+        PointerEdges::default(),
         frame,
         &[],
         focus,
@@ -153,17 +316,19 @@ pub(super) fn apply_inventory_pointer(
     presentation: &UiPresentationRuntime,
     menu: Option<&client_shell::menu::MenuRuntime>,
     mouse_buttons: &mut ButtonInput<MouseButton>,
-    (raw_primary_release, raw_secondary_release): (bool, bool),
+    edges: PointerEdges,
     (presses, shift, control): (Vec<semantic_input::KeyboardKey>, bool, bool),
     notches: &[(f32, MouseScrollUnit)],
     mut focus: Option<&mut client_state::CursorFocus>,
     now_millis: u64,
 ) {
-    let primary_pressed = mouse_buttons.just_pressed(MouseButton::Left);
-    let secondary_pressed = mouse_buttons.just_pressed(MouseButton::Right);
-    let primary_released = mouse_buttons.just_released(MouseButton::Left) || raw_primary_release;
+    let primary_pressed = mouse_buttons.just_pressed(MouseButton::Left) || edges.primary_pressed;
+    let secondary_pressed =
+        mouse_buttons.just_pressed(MouseButton::Right) || edges.secondary_pressed;
+    let primary_released = mouse_buttons.just_released(MouseButton::Left) || edges.primary_released;
     let secondary_released =
-        mouse_buttons.just_released(MouseButton::Right) || raw_secondary_release;
+        mouse_buttons.just_released(MouseButton::Right) || edges.secondary_released;
+    let shift = shift || edges.quick_move;
     let mouse_hotbar: Vec<_> = mouse_buttons
         .get_just_pressed()
         .filter_map(|button| {
@@ -175,41 +340,50 @@ pub(super) fn apply_inventory_pointer(
     mouse_buttons.reset_all();
     runtime.observe_inventory_window(player_runtime);
     let screen = InventoryScreen::of_runtime(player_runtime, runtime);
-    runtime.observe_inventory_search_focus(
-        player_runtime,
-        presentation.engine_container_frame().is_some(),
-    );
-    let Some(position) = window.cursor_position() else {
+    runtime.observe_inventory_search_focus(player_runtime);
+    let physical_size = [window.physical_width(), window.physical_height()];
+    let point = match runtime.screen_state().controller.position() {
+        Some(gui) => presentation.inventory_window_point(gui, physical_size, window.scale_factor()),
+        None => window
+            .cursor_position()
+            .and_then(|at| UiPoint::new(at.x, at.y).ok()),
+    };
+    let Some(point) = point else {
         // A cancelled touch withdraws the pointer, so its release closes nothing.
         runtime.set_inventory_pointer_gui(None);
-        runtime.screen_state_mut().hover = None;
-        runtime.screen_state_mut().container_close_armed = false;
+        let state = runtime.screen_state_mut();
+        state.hover = None;
+        state.end_gestures();
         return;
     };
-    let Ok(point) = UiPoint::new(position.x, position.y) else {
-        runtime.set_inventory_pointer_gui(None);
-        runtime.screen_state_mut().hover = None;
-        runtime.screen_state_mut().container_close_armed = false;
-        return;
-    };
-    let physical_size = [window.physical_width(), window.physical_height()];
     let gui = presentation.inventory_gui_point(point, physical_size, window.scale_factor());
     runtime.set_inventory_pointer_gui(gui);
     // A player mod's view, or a control of its overlay, owns the pointer (`modding`).
     let mod_owned = presentation
         .mod_ui()
         .mod_screens_own([point.x(), point.y()]);
+    if mod_owned || gui.is_none() || presentation.engine_container_frame().is_none() {
+        runtime.screen_state_mut().container_scroll_drag = None;
+    }
     if mod_owned || screen == InventoryScreen::Book {
         runtime.screen_state_mut().container_close_armed = false;
     }
-    // The screen's close button closes it on a release over the button it was pressed on.
-    // A mod's view hides the container, so the hidden close button must not arm.
-    let on_close = gui
+    // A mod's view hides the container, so its cells and close button take no press.
+    let hit = gui
         .filter(|_| !mod_owned)
-        .and_then(|gui| presentation.engine_container_hit(gui))
-        == Some(InventoryCellHit::Widget(Widget::Close));
+        .and_then(|gui| presentation.engine_container_hit(gui));
+    // The screen's close button closes it on a release over the button it was pressed on.
+    let on_close = hit == Some(InventoryCellHit::Widget(Widget::Close));
     if primary_pressed {
+        runtime.screen_state_mut().container_scroll_drag = None;
         runtime.screen_state_mut().container_close_armed = on_close;
+        // A mod's view hides the container, so its hidden controls stay silent too.
+        if let Some(sound) = gui
+            .filter(|_| !mod_owned)
+            .and_then(|gui| presentation.engine_container_press_sound(gui))
+        {
+            client_ui::sound_requests::ui_control_sound(sound);
+        }
     }
     if runtime.screen_state().container_close_armed {
         if primary_released {
@@ -223,33 +397,51 @@ pub(super) fn apply_inventory_pointer(
         }
         return;
     }
-    let book_open = recipe_book_shown(player_runtime, runtime);
-    let reader_mode = runtime
-        .screen_state()
-        .book
-        .as_ref()
-        .map(|book| (book.editable, book.signing));
-    let hit = gui.filter(|_| !mod_owned).and_then(|gui| {
-        if let Some((editable, signing)) = reader_mode {
-            return presentation.inventory_reader_hit(
-                gui,
-                physical_size,
-                window.scale_factor(),
-                editable,
-                signing,
-            );
-        }
-        presentation
-            .inventory_book_hit(gui, physical_size, window.scale_factor(), screen, book_open)
-            .or_else(|| {
-                presentation.inventory_cell_hit(gui, physical_size, window.scale_factor(), screen)
-            })
-    });
     runtime.screen_state_mut().hover = hit;
-    if let (Some(gui), Some(frame), false) = (gui, presentation.engine_container_frame(), mod_owned)
-    {
-        scroll_container(runtime, frame, gui, notches);
+    if primary_pressed || primary_released {
+        // The book title, for example, is an edit box without a slot or button action.
+        let book_field = !mod_owned
+            && runtime
+                .screen_state()
+                .book
+                .as_ref()
+                .is_some_and(|book| book.editable)
+            && gui.is_some_and(|gui| presentation.inventory_text_hit(gui));
+        let on_field = book_field
+            || matches!(
+                hit,
+                Some(
+                    InventoryCellHit::CreativeSearch | InventoryCellHit::Widget(Widget::AnvilName)
+                )
+            );
+        let at = [point.x(), point.y()];
+        let state = runtime.screen_state_mut();
+        if primary_pressed {
+            state.press_text_field(on_field, at);
+        }
+        state.move_text_field_press(at);
+        if primary_released {
+            state.release_text_field(on_field);
+        }
+    } else {
+        runtime
+            .screen_state_mut()
+            .move_text_field_press([point.x(), point.y()]);
     }
+    let scrollbar_owned = if let (Some(gui), Some(frame), false) =
+        (gui, presentation.engine_container_frame(), mod_owned)
+    {
+        scroll_container(
+            runtime,
+            frame,
+            gui,
+            notches,
+            primary_pressed,
+            primary_released,
+        )
+    } else {
+        false
+    };
     for key in presses {
         if key.usage().is_some_and(|code| {
             dispatch_bound_inventory_hotbar(
@@ -268,41 +460,72 @@ pub(super) fn apply_inventory_pointer(
     for control in mouse_hotbar {
         dispatch_bound_inventory_hotbar(menu, control, player_runtime, runtime, hit);
     }
-    let frame = crate::ui_runtime::inventory_drag::PointerFrame {
-        primary_pressed,
-        primary_released,
-        secondary_pressed,
-        secondary_released,
-        shift,
-        holding: runtime
-            .inventory_ledger(player_runtime)
-            .cursor_stack()
-            .is_some(),
-        hit,
-        now_millis,
-    };
-    let actions = runtime.screen_state_mut().pointer.step(frame);
-    for action in actions {
-        let was_open = runtime.inventory_open();
-        runtime.perform_pointer_action(player_runtime, action);
-        if was_open
-            && !runtime.inventory_open()
-            && let Some(focus) = focus.as_deref_mut()
-        {
-            focus.authorize_screen_return();
+    if !scrollbar_owned {
+        let hit_stack = hit.and_then(|hit| {
+            let ledger = runtime.inventory_ledger(player_runtime);
+            match hit {
+                InventoryCellHit::Player(slot) => ledger.displayed_stack(slot).cloned(),
+                InventoryCellHit::Storage(slot) => ledger.storage_stack(slot).cloned(),
+                InventoryCellHit::Craft(slot) => {
+                    ledger.target_stack(InventoryTarget::Craft(slot)).cloned()
+                }
+                _ => None,
+            }
+        });
+        let frame = crate::ui_runtime::inventory_drag::PointerFrame {
+            primary_pressed,
+            primary_released,
+            secondary_pressed,
+            secondary_released,
+            shift,
+            quick_move: edges.quick_move,
+            holding: runtime
+                .inventory_ledger(player_runtime)
+                .cursor_stack()
+                .is_some(),
+            hit,
+            hit_stack,
+            now_millis,
+        };
+        let actions = runtime.screen_state_mut().pointer.step(frame);
+        // A Shift-click on a creative-layout hotbar slot deletes its stack.
+        let auto_destroy =
+            shift && gui.is_some_and(|gui| presentation.inventory_auto_place_destroys(gui));
+        for action in actions {
+            let was_open = runtime.inventory_open();
+            match action {
+                crate::ui_runtime::inventory_drag::PointerAction::QuickMove(hit)
+                    if auto_destroy =>
+                {
+                    let _ = runtime.destroy_on_auto_place(player_runtime, hit);
+                }
+                action => runtime.perform_pointer_action(player_runtime, action),
+            }
+            if was_open
+                && !runtime.inventory_open()
+                && let Some(focus) = focus.as_deref_mut()
+            {
+                focus.authorize_screen_return();
+            }
         }
     }
-    if hit.is_none() && !mod_owned {
+    if !scrollbar_owned && hit.is_none() && !mod_owned {
+        use ui_screens::containers::presses::HeldStackPress;
         // A held stack clicked off the screen's panels is dropped: all of it
-        // on a primary click, one item on a secondary click.
-        let outside = gui.is_some_and(|gui| {
-            presentation.inventory_press_drops(gui, physical_size, window.scale_factor(), screen)
-        });
-        if outside && (primary_pressed || secondary_pressed) {
-            let amount = (!primary_pressed).then_some(1);
-            let _ = runtime
-                .inventory_ledger_mut(player_runtime)
-                .begin_drop(DropSource::Cursor, amount);
+        // on a primary click, one item on a secondary click. A primary click on
+        // the item grid's empty background deletes it in creative; a quick move keeps it.
+        let press = gui.and_then(|gui| presentation.inventory_held_stack_press(gui));
+        match press {
+            Some(HeldStackPress::Drop) if primary_pressed || secondary_pressed => {
+                let amount = (!primary_pressed).then_some(1);
+                let _ = runtime
+                    .inventory_ledger_mut(player_runtime)
+                    .begin_drop(DropSource::Cursor, amount);
+            }
+            Some(HeldStackPress::Destroy) if primary_pressed && !edges.quick_move => {
+                let _ = runtime.destroy_held_on_item_grid(player_runtime);
+            }
+            _ => {}
         }
     }
 }
@@ -310,19 +533,113 @@ pub(super) fn apply_inventory_pointer(
 #[cfg(test)]
 mod tests;
 
-/// Wheel notches over an engine-drawn screen scroll the view under the pointer.
+/// Applies scrolling and reports whether a scrollbar owns this frame's pointer edges.
 pub(super) fn scroll_container(
     runtime: &mut UiRuntime,
     frame: &ui_engine::frame::EngineFrame,
     gui: [f32; 2],
     notches: &[(f32, MouseScrollUnit)],
-) {
+    primary_pressed: bool,
+    primary_released: bool,
+) -> bool {
     let point = [f64::from(gui[0]), f64::from(gui[1])];
+    if primary_pressed {
+        runtime.screen_state_mut().container_scroll_drag = None;
+    }
+    let drag = runtime.screen_state().container_scroll_drag.clone();
+    if let Some((key, last)) = drag {
+        let Some(view) = frame
+            .hits
+            .iter()
+            .find(|view| view.key == key && view.enabled)
+        else {
+            runtime.screen_state_mut().container_scroll_drag = None;
+            return true;
+        };
+        let Some(metrics) = frame.report.scrolls.get(&key) else {
+            runtime.screen_state_mut().container_scroll_drag = None;
+            return true;
+        };
+        // `apply_inventory_pointer` clears ButtonInput after routing the frame so a held
+        // physical button cannot leak into gameplay. Once this state exists, the absence of a
+        // release message is the held state for the scrollbar drag.
+        let local = view.local(point);
+        let axis = usize::from(!metrics.horizontal);
+        let at = local[axis];
+        let current = json_ui::ScrollMetrics {
+            offset: runtime
+                .screen_state()
+                .container_scroll
+                .get(&key)
+                .copied()
+                .unwrap_or(metrics.offset),
+            ..metrics.clone()
+        };
+        let offset = current.thumb_drag_target(at - last);
+        runtime
+            .screen_state_mut()
+            .container_scroll
+            .insert(key, offset);
+        runtime.screen_state_mut().container_scroll_drag =
+            (!primary_released).then(|| (view.key.clone(), at));
+        return true;
+    }
+    if primary_pressed && let Some(target) = json_ui::hit_test(&frame.hits, point) {
+        for view in frame
+            .hits
+            .iter()
+            .rev()
+            .filter(|view| view.kind == json_ui::HitKind::ScrollView && view.enabled)
+        {
+            let Some(metrics) = frame.report.scrolls.get(&view.key) else {
+                continue;
+            };
+            if metrics.bar_visible == Some(false) {
+                continue;
+            }
+            let on_thumb = metrics.thumb_key.as_deref() == Some(target.key.as_str());
+            let on_track = metrics.track_key.as_deref() == Some(target.key.as_str());
+            if !on_thumb && !on_track {
+                continue;
+            }
+            if on_track
+                && (metrics.track_button.is_none() || target.pressed != metrics.track_button)
+            {
+                break;
+            }
+            runtime.screen_state_mut().pointer.reset();
+            if on_thumb {
+                let draggable = if metrics.horizontal {
+                    matches!(
+                        metrics.box_drag,
+                        json_ui::Draggable::Horizontal | json_ui::Draggable::Both
+                    )
+                } else {
+                    matches!(
+                        metrics.box_drag,
+                        json_ui::Draggable::Vertical | json_ui::Draggable::Both
+                    )
+                };
+                if draggable && !primary_released {
+                    let local = view.local(point);
+                    let axis = usize::from(!metrics.horizontal);
+                    runtime.screen_state_mut().container_scroll_drag =
+                        Some((view.key.clone(), local[axis]));
+                }
+            } else {
+                runtime.screen_state_mut().container_scroll.insert(
+                    view.key.clone(),
+                    metrics.offset_for_track(view.local(point)),
+                );
+            }
+            return true;
+        }
+    }
     let Some(view) = json_ui::scroll_target(&frame.hits, &frame.report, point) else {
-        return;
+        return false;
     };
     let Some(metrics) = frame.report.scrolls.get(&view.key) else {
-        return;
+        return false;
     };
     let mut offset = runtime
         .screen_state()
@@ -348,6 +665,7 @@ pub(super) fn scroll_container(
             .container_scroll
             .insert(view.key.clone(), offset);
     }
+    false
 }
 
 /// Syncs `swings` to the movement `authority` before swinging for `tick`, so the later swing

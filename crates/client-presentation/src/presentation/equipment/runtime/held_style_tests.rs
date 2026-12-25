@@ -1,5 +1,6 @@
 use super::*;
-use crate::presentation::equipment::display::{LAYER_MAIN_HAND, LAYER_OFF_HAND};
+use crate::presentation::equipment::LAYER_MAIN_HAND;
+use crate::presentation::equipment::display::LAYER_OFF_HAND;
 use render_model::ActorRigSubmission;
 
 /// Authors one selected texture with independent controller shading and raster state.
@@ -114,7 +115,9 @@ fn evaluated_held_style_reaches_both_hands_and_third_person_for_startup_and_pack
                     assert_eq!(selected.overlay, [0.1, 0.2, 0.3, 0.4]);
                     assert_eq!(selected.uv_anim, [0.25, 0.125, 0.5, 0.75]);
                     let state = selected.material_state.unwrap();
-                    assert!(state.depth_always && !state.cull && !state.disable_overlay);
+                    let raster = selected.render_state.unwrap();
+                    assert!(raster.ignores_stored_depth() && !state.disable_overlay);
+                    assert_eq!(raster.cull, render_api::render_state::CullMode::None);
                     assert!(selected.ignore_lighting);
                     assert_eq!(selected.light_color_multiplier, 0.6);
                     if first_person {
@@ -408,8 +411,13 @@ fn held_dissolve_passes_keep_a_drawable_packet_in_both_views_and_hands() {
                                 let selected_state = selected.material_state;
                                 if authored_state {
                                     let state = selected_state.expect("authored raster state");
-                                    assert!(state.alpha_test && !state.cull);
-                                    assert!(!state.depth_always && !state.disable_overlay);
+                                    let raster = selected.render_state.unwrap();
+                                    assert!(state.alpha_test && !state.disable_overlay);
+                                    assert_eq!(
+                                        raster.cull,
+                                        render_api::render_state::CullMode::None
+                                    );
+                                    assert!(!raster.ignores_stored_depth());
                                 } else {
                                     assert_eq!(
                                         selected_state, None,
@@ -521,4 +529,187 @@ fn held_dissolve_passes_keep_a_drawable_packet_in_both_views_and_hands() {
             }
         }
     }
+}
+
+/// The held pack with a second controller, whose material the first one does not share.
+fn layered_pack() -> Vec<(Box<str>, Vec<u8>)> {
+    let mut files = held_pack();
+    for (path, bytes) in &mut files {
+        let mut value: serde_json::Value = match serde_json::from_slice(bytes) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        if path.as_ref() == "attachables/held.json" {
+            let description = &mut value["minecraft:attachable"]["description"];
+            description["materials"]["glow"] = "spider".into();
+            description["render_controllers"] =
+                serde_json::json!(["controller.render.held", "controller.render.held.glow"]);
+        } else if path.as_ref() == "render_controllers/held.json" {
+            let mut glow = value["render_controllers"]["controller.render.held"].clone();
+            glow["materials"] = serde_json::json!([{"*": "Material.glow"}]);
+            value["render_controllers"]["controller.render.held.glow"] = glow;
+        }
+        *bytes = serde_json::to_vec(&value).unwrap();
+    }
+    files
+}
+
+/// Every controller of a held pack model draws with its own material, in both perspectives.
+#[test]
+fn every_controller_of_a_held_pack_model_draws() {
+    let (mut runtime, _) = pack_runtime(layered_pack());
+    let body = player_body(&mut runtime);
+    let owner = owner();
+    let names = ["rightItem"].map(Box::from);
+    let rig = owner_rig(&owner, &names);
+    let input = held("test:held");
+    let layers = runtime.layers_for(
+        &body,
+        &input,
+        Some(EquipmentAnimation {
+            owner: &owner,
+            rig: &rig,
+            frame_alpha: 1.0,
+            delta_seconds: 0.05,
+        }),
+    );
+    let emissive = |submission: &ActorRigSubmission| {
+        submission
+            .material
+            .state
+            .is_some_and(|state| state.emissive)
+    };
+    let drawn: Vec<_> = layers
+        .iter()
+        .map(|layer| emissive(&layer.submission))
+        .collect();
+    assert_eq!(drawn, [false, true]);
+    assert_ne!(
+        layers[0].submission.input.identity.layer, layers[1].submission.input.identity.layer,
+        "layers sharing an identity would replace each other"
+    );
+
+    let item = input.main.as_ref().unwrap();
+    let first = runtime
+        .first_person_attachable(
+            &body,
+            item,
+            &owner,
+            &rig,
+            actor_animation::AttachableAnimationInput {
+                first_person: true,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    assert!(first.pack_model);
+    assert!(!emissive(&first.presentation.submission));
+    assert_eq!(first.overlays.len(), 1);
+    assert!(emissive(&first.overlays[0].submission));
+}
+
+/// Two models of one attachable, each dissolving in two passes, keep one draw each.
+#[test]
+fn each_dissolving_model_of_a_held_pack_draws_once() {
+    let mut files = dissolve_pack(
+        "entity_dissolve_layer0",
+        Some("entity_dissolve_layer1"),
+        false,
+        false,
+    );
+    for (path, bytes) in &mut files {
+        let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+            continue;
+        };
+        match path.as_ref() {
+            "attachables/held.json" => {
+                let description = &mut value["minecraft:attachable"]["description"];
+                description["geometry"]["other"] = "geometry.other".into();
+                description["render_controllers"] = serde_json::json!([
+                    "controller.render.held",
+                    "controller.render.companion",
+                    "controller.render.other",
+                    "controller.render.other_companion"
+                ]);
+            }
+            "models/entity/held.json" => {
+                let mut other = value["minecraft:geometry"][0].clone();
+                other["description"]["identifier"] = "geometry.other".into();
+                value["minecraft:geometry"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(other);
+            }
+            "render_controllers/held.json" => {
+                for (from, to) in [("held", "other"), ("companion", "other_companion")] {
+                    let controllers = &mut value["render_controllers"];
+                    let mut controller = controllers[format!("controller.render.{from}")].clone();
+                    controller["geometry"] = "Geometry.other".into();
+                    controllers[format!("controller.render.{to}")] = controller;
+                }
+            }
+            _ => continue,
+        }
+        *bytes = serde_json::to_vec(&value).unwrap();
+    }
+    let drawn = third_person_rigs(&mut pack_runtime(files).0);
+    let [first, second] = drawn.as_slice() else {
+        panic!("one draw per model: {drawn:?}");
+    };
+    assert_ne!(first, second);
+}
+
+/// A model with more controllers than a hand has layers keeps the first ones, and says so.
+#[test]
+fn controllers_past_the_hand_limit_are_logged() {
+    let limit = 1 + usize::from(crate::presentation::equipment::HELD_OVERLAY_LAYERS);
+    for (controllers, logged) in [(limit, false), (limit + 2, true)] {
+        let names: Vec<_> = (0..controllers)
+            .map(|index| format!("controller.render.held.part{index}"))
+            .collect();
+        let mut files = held_pack();
+        for (path, bytes) in &mut files {
+            let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+                continue;
+            };
+            if path.as_ref() == "attachables/held.json" {
+                value["minecraft:attachable"]["description"]["render_controllers"] =
+                    serde_json::json!(names);
+            } else if path.as_ref() == "render_controllers/held.json" {
+                let controller = value["render_controllers"]["controller.render.held"].clone();
+                for name in &names {
+                    value["render_controllers"][name] = controller.clone();
+                }
+            }
+            *bytes = serde_json::to_vec(&value).unwrap();
+        }
+        let (mut runtime, _) = pack_runtime(files);
+        assert_eq!(third_person_rigs(&mut runtime).len(), limit);
+        assert_eq!(runtime.noted_controller_limit("test:held"), logged);
+    }
+}
+
+/// The rig of every layer the held test item draws in the main hand in third person.
+fn third_person_rigs(
+    runtime: &mut crate::presentation::equipment::EquipmentRuntime,
+) -> Vec<render_model::EntityRigId> {
+    let body = player_body(runtime);
+    let owner = owner();
+    let names = ["rightItem"].map(Box::from);
+    let rig = owner_rig(&owner, &names);
+    let layers = runtime.layers_for(
+        &body,
+        &held("test:held"),
+        Some(EquipmentAnimation {
+            owner: &owner,
+            rig: &rig,
+            frame_alpha: 1.0,
+            delta_seconds: 0.05,
+        }),
+    );
+    layers
+        .iter()
+        .map(|layer| layer.submission.input.rig)
+        .collect()
 }

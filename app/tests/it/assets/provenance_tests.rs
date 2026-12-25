@@ -30,7 +30,7 @@ fn synthetic_blob_with_world_provenance(mutify: impl FnOnce(&mut BlobProvenance)
         model_quads: Box::new([]),
         animations: Box::new([]),
         animation_frames: Box::new([]),
-        texture_pages: vec![TexturePage::new(TextureArray { layers: 1, mips })].into_boxed_slice(),
+        texture_pages: vec![TexturePage::new(TextureArray { layers: 1, mips: mips.into() })].into_boxed_slice(),
         biomes: CompiledBiomeAssets::diagnostic(),
         provenance: compiled_provenance,
     })
@@ -100,6 +100,8 @@ fn foreign_registry_identity_fails_startup_closed_naming_the_component() {
         assert!(message.contains("stale provenance"), "{message}");
         assert!(message.contains(component), "{message}");
         assert!(message.contains(COMPILE_COMMAND), "{message}");
+        // Other carriers read the registries too, so the world carrier alone is not enough.
+        assert!(message.contains("with: make assets "), "{message}");
 
         fs::remove_dir_all(directory).unwrap();
     }

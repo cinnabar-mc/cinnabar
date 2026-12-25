@@ -50,20 +50,14 @@ pub(crate) fn fixture() -> App {
         .init_resource::<FrameCount>()
         .init_resource::<Frames>()
         .init_resource::<ExecutedSpans>()
-        .init_resource::<render_scene::WorldLighting>()
-        .init_resource::<render_scene::WorldFullbright>()
         .init_resource::<render_scene::NametagSceneResource>()
         .add_systems(Render, begin_frame.in_set(RenderSystems::PrepareViews))
         .add_systems(
             Render,
             prepare_view_uniforms.in_set(RenderSystems::PrepareResources),
         )
-        .add_systems(
-            Render,
-            execute_draws
-                .in_set(RenderSystems::Render)
-                .before(submit_actor_presented_frame),
-        );
+        .add_systems(Render, execute_draws.in_set(RenderSystems::Render));
+    crate::lighting::init_inputs(render.world_mut());
     app.insert_resource(Assets::<Shader>::default());
     app.insert_sub_app(RenderApp, render);
     app.add_plugins(ActorRenderPlugin);
@@ -137,7 +131,6 @@ pub(crate) fn publication(generation: u64, markers: &[u8], layers: u32) -> Actor
             height: 4,
             layers,
             rgba8: [marker, 64, 128, 255].repeat(16 * layers as usize).into(),
-            color_mask: false,
             multitexture: false,
         })
         .collect::<Vec<_>>()
@@ -166,8 +159,8 @@ fn execute_draws(world: &mut World) {
         .draw_variant(
             Msaa::Off,
             false,
-            false,
             assets::EntityRenderMaterial::Default as u32,
+            assets::entity::material::UNAUTHORED_RENDER_STATE,
         )
         .unwrap();
     world
@@ -255,20 +248,26 @@ fn execute_draws(world: &mut World) {
     });
     queue.submit(commands);
     let gpu = world.resource::<ActorGpu>();
-    let drawn = world.resource::<ActorDrawTracker>().take_drawn();
-    let spans = if let Some(drawn) = drawn {
-        assert!(drawn.is_exact());
-        assert_eq!(drawn.frame_generation, generation);
-        assert_eq!(drawn.manifest.as_ref(), gpu.manifest.as_ref());
-        gpu.spans.clone()
-    } else {
-        assert_eq!(
-            gpu.executed_instances
-                .load(std::sync::atomic::Ordering::Relaxed),
-            0
-        );
-        Vec::new()
-    };
+    let drawn = gpu.drawn_spans.lock().unwrap().clone();
+    let spans = gpu
+        .spans
+        .iter()
+        .copied()
+        .filter(|span| drawn.contains(span))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        spans.len(),
+        drawn.len(),
+        "each prepared span draws at most once"
+    );
+    assert_eq!(
+        gpu.executed_instances
+            .load(std::sync::atomic::Ordering::Relaxed),
+        spans.iter().map(|span| span.count).sum::<u32>()
+    );
+    if !spans.is_empty() && spans == gpu.spans {
+        assert_eq!(gpu.frame_generation, generation);
+    }
     world.resource_mut::<ExecutedSpans>().0 = spans;
 }
 
@@ -319,9 +318,67 @@ fn gpu_fault_matrix_pages_retain_compatible_artwork_and_recover_draws() {
                 ));
                 world.resource_mut::<ActorGpu>().artwork = artwork;
             }
-            let next = publication(2, &[60, 80], layers);
+            let compatible = !first && layers == 1;
+            let markers: &[u8] = if compatible || occurrence == 2 {
+                &[60, 80]
+            } else {
+                &[60]
+            };
+            let next = publication(2, markers, layers);
             let (fault, calls) = fail_at(label, occurrence);
-            let drawn = draw_frame(&mut app, &next);
+            let attempts = if compatible || label == "immutable actor page" {
+                1
+            } else {
+                let page = &next.artwork.pages[0];
+                page.width.max(page.height).ilog2() + 1
+            };
+            for attempt in 0..attempts {
+                let previous_calls = calls.borrow().len();
+                let drawn = draw_frame(&mut app, &next);
+                assert!(
+                    calls.borrow()[previous_calls..]
+                        .iter()
+                        .any(|owner| owner == label),
+                    "{label}: each reduced size must reach the failing boundary"
+                );
+                let expected = if compatible {
+                    vec![1, 2]
+                } else if attempt + 1 < attempts {
+                    // Pending uploads can draw earlier completed pages.
+                    (1..occurrence as u16).collect()
+                } else {
+                    // A failed publication suppresses generic draws but retains completed pages.
+                    Vec::new()
+                };
+                assert_eq!(
+                    drawn.iter().map(|span| span.page).collect::<Vec<_>>(),
+                    expected,
+                    "{label}: pending pages draw only completed artwork; failed demand draws nothing"
+                );
+                for index in 0..occurrence - 1 {
+                    assert!(
+                        app.sub_app(RenderApp)
+                            .world()
+                            .resource::<ActorGpu>()
+                            .artwork
+                            .page(index)
+                            .is_some(),
+                        "{label}: a later failure retains earlier completed pages"
+                    );
+                }
+                if compatible {
+                    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+                    assert_eq!(
+                        gpu.artwork
+                            .pages
+                            .iter()
+                            .flatten()
+                            .map(|page| page.view.id())
+                            .collect::<Vec<_>>(),
+                        previous
+                    );
+                }
+            }
             assert!(
                 calls
                     .borrow()
@@ -330,11 +387,12 @@ fn gpu_fault_matrix_pages_retain_compatible_artwork_and_recover_draws() {
                     .count()
                     >= occurrence
             );
-            if matches!(label, "immutable actor page" | "actor page upload") {
-                let expected = if !first && layers == 1 {
-                    2
+            if label == "immutable actor page" {
+                let page = &next.artwork.pages[0];
+                let expected = if compatible {
+                    next.artwork.pages.len()
                 } else {
-                    occurrence + 2
+                    occurrence + page.width.max(page.height).ilog2() as usize
                 };
                 assert_eq!(
                     calls
@@ -343,28 +401,7 @@ fn gpu_fault_matrix_pages_retain_compatible_artwork_and_recover_draws() {
                         .filter(|owner| owner.as_str() == label)
                         .count(),
                     expected,
-                    "fresh 4x4 pages exhaust 4x4, 2x2 and 1x1; compatible pages retain their old texture"
-                );
-            }
-            if !first && layers == 1 {
-                assert_eq!(
-                    drawn.iter().map(|span| span.page).collect::<Vec<_>>(),
-                    [1, 2]
-                );
-                let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
-                assert_eq!(
-                    gpu.artwork
-                        .pages
-                        .iter()
-                        .flatten()
-                        .map(|page| page.view.id())
-                        .collect::<Vec<_>>(),
-                    previous
-                );
-            } else {
-                assert!(
-                    drawn.is_empty(),
-                    "{label}: incompatible or absent artwork cannot draw"
+                    "texture creation exhausts every size synchronously"
                 );
             }
             if label == "immutable actor page" && occurrence == 1 {
@@ -377,17 +414,25 @@ fn gpu_fault_matrix_pages_retain_compatible_artwork_and_recover_draws() {
                 );
             }
             let attempts = calls.borrow().len();
+            if !first {
+                // Replacing incompatible artwork releases pages; completed work permits a retry.
+                app.sub_app(RenderApp)
+                    .world()
+                    .resource::<RenderDevice>()
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .unwrap();
+            }
             let _ = draw_frame(&mut app, &next);
-            if !first && layers == 1 {
+            if !first {
                 assert!(
                     calls.borrow().len() > attempts,
-                    "compatible fallbacks remain retryable while demanded"
+                    "demanded artwork retries after a fallback or released pages retire"
                 );
             } else {
                 assert_eq!(
                     calls.borrow().len(),
                     attempts,
-                    "exhausted publication must not spin"
+                    "a failed first publication must back off without released pages"
                 );
             }
             drop(fault);
@@ -411,7 +456,6 @@ fn gpu_fault_matrix_pages_retain_compatible_artwork_and_recover_draws() {
                 layers
             );
             assert_ne!(gpu.artwork.page(0).unwrap().view.id(), previous[0]);
-            assert_eq!(app.sub_app(RenderApp).world().resource::<Frames>().0, 4);
         }
     }
 }
@@ -464,6 +508,84 @@ fn one_cold_artwork_page_retains_existing_page_bindings() {
     );
 }
 
+/// A new mesh rebinds only the buffers it replaced and leaves resident bones in place.
+#[test]
+fn appended_meshes_retain_page_bindings_and_bone_slots() {
+    let mut app = fixture();
+    let first = publication(1, &[20, 40], 1);
+    assert_eq!(draw_frame(&mut app, &first).len(), 2);
+    let bindings = |app: &App| {
+        let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+        let pages = [1, 2].map(|page| gpu.bind_groups(page).unwrap().1.id());
+        let player = gpu.bind_groups(0).unwrap().1.id();
+        (gpu.bind_group.as_ref().unwrap().id(), pages, player)
+    };
+    let (frame_group, pages, player) = bindings(&app);
+
+    // Only the second actor stays, so refilling the bone arena would move it to the front.
+    let mut next = first.clone();
+    next.rig.frame_generation = 2;
+    next.rig.geometry_revision = 2;
+    next.rig.instances = Arc::from([first.rig.instances[1]]);
+    let mut entry = first.rig.manifest[1].clone();
+    entry.instance_index = 0;
+    next.rig.manifest = Arc::from([entry]);
+    next.instance_pages = Arc::from([2]);
+    let mesh = |count| -> Arc<[render_model::ActorRigVertex]> {
+        vec![render_model::ActorRigVertex::default(); count].into()
+    };
+    next.rig.geometry_vertices = first.rig.geometry_vertices.with_segment(mesh(60));
+    next.rig.geometry_spans = vec![first.rig.geometry_spans[0]; 8].into();
+    assert_eq!(draw_frame(&mut app, &next).len(), 1);
+    let (grown, grown_pages, grown_player) = bindings(&app);
+    assert_ne!(grown, frame_group, "replaced buffers must be rebound");
+    assert_eq!((grown_pages, grown_player), (pages, player));
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.manifest[0].current_bone_base, 1);
+
+    // Within the buffers' headroom an append rebinds nothing.
+    next.rig.frame_generation = 3;
+    next.rig.geometry_revision = 3;
+    next.rig.geometry_vertices = next.rig.geometry_vertices.with_segment(mesh(3));
+    next.rig.geometry_spans = vec![first.rig.geometry_spans[0]; 9].into();
+    assert_eq!(draw_frame(&mut app, &next).len(), 1);
+    assert_eq!(bindings(&app), (grown, pages, player));
+}
+
+/// Repacking one artwork page rebinds that page alone and leaves resident bones in place.
+#[test]
+fn a_repacked_page_rebinds_only_itself_and_keeps_bone_slots() {
+    let mut app = fixture();
+    let first = publication(1, &[20, 40], 1);
+    assert_eq!(draw_frame(&mut app, &first).len(), 2);
+    let bindings = |app: &App| {
+        let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+        let [repacked, kept, player] = [1, 2, 0].map(|page| gpu.bind_groups(page).unwrap().1.id());
+        let frame = gpu.bind_group.as_ref().unwrap().id();
+        (repacked, (kept, player, frame))
+    };
+    let (old, retained) = bindings(&app);
+
+    // Only the second actor stays, so refilling the bone arena would move it to the front.
+    let mut next = first.clone();
+    next.rig.frame_generation = 2;
+    next.rig.instances = Arc::from([first.rig.instances[1]]);
+    let mut entry = first.rig.manifest[1].clone();
+    entry.instance_index = 0;
+    next.rig.manifest = Arc::from([entry]);
+    next.instance_pages = Arc::from([1]);
+    let artwork = Arc::make_mut(&mut next.artwork);
+    artwork.identity = [2; 32];
+    artwork.entity_identity = [2; 32];
+    Arc::make_mut(&mut artwork.pages)[0] = publication(2, &[90], 1).artwork.pages[0].clone();
+    assert_eq!(draw_frame(&mut app, &next).len(), 1);
+    let (new, kept) = bindings(&app);
+    assert_ne!(new, old, "the repacked page binds its new pixels");
+    assert_eq!(kept, retained);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.manifest[0].current_bone_base, 1);
+}
+
 #[test]
 fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
     for label in [
@@ -498,6 +620,7 @@ fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
             next.rig.geometry_vertices = render_model::ActorRigVertexSegments::from_vertices(
                 vec![render_model::ActorRigVertex::default(); 64],
             );
+            next.rig.geometry_spans = vec![next.rig.geometry_spans[0]; 2].into();
             let (fault, calls) = fail_at(label, 1);
             assert!(draw_frame(&mut app, &next).is_empty(), "{label}");
             assert!(calls.borrow().iter().any(|owner| owner == label), "{label}");

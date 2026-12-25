@@ -1,34 +1,20 @@
 use super::*;
 use assets::EntityControllerAnimationTarget;
 use protocol_ids::ActorFlag;
+use std::collections::BTreeSet;
 
 pub(super) mod controller;
+pub(super) mod equip;
 pub(super) mod scale;
 pub(super) mod selection;
 use controller::ControllerWalk;
+pub use equip::StackVariant;
+mod weighted;
+pub(super) use weighted::{ControllerBlend, WeightedClip};
 
 #[cfg(test)]
 #[path = "tick_cape_tests.rs"]
 mod cape_tests;
-
-/// A held stack's data value, block and tags: a change re-equips the item, while its count and
-/// network instance do not.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct StackVariant {
-    pub metadata: u32,
-    pub block_runtime_id: i32,
-    pub nbt_digest: [u8; 32],
-}
-
-impl From<&assets::ItemStackIdentity> for StackVariant {
-    fn from(identity: &assets::ItemStackIdentity) -> Self {
-        Self {
-            metadata: identity.metadata,
-            block_runtime_id: identity.block_runtime_id,
-            nbt_digest: identity.nbt_digest,
-        }
-    }
-}
 
 /// Actor state beyond the snapshot that one tick's evaluation reads.
 #[derive(Clone, Debug, Default)]
@@ -42,12 +28,16 @@ pub struct ActorTickContext {
     /// A known first appearance is still awaiting its immutable model preparation.
     pub appearance_pending: bool,
     pub is_riding: bool,
+    /// A locked seat's facing in degrees; the rider's body faces along it.
+    pub seat_facing: Option<f32>,
     /// Namespaced identifiers of the equipped main-hand and off-hand items.
     pub main_hand: Option<Arc<str>>,
     pub off_hand: Option<Arc<str>>,
     /// Negotiated facts for main hand and off hand, copied at context admission.
     pub held_item_facts: [assets::facts::ItemFact; 2],
-    /// Stack facts beside each hand's identifier whose change re-equips it.
+    /// Session tag names outside the numeric masks, in the same hand order.
+    pub held_custom_tags: [Option<Arc<BTreeSet<Arc<str>>>>; 2],
+    /// Stack facts beside each hand's identifier whose change can re-equip it.
     pub held_variants: [StackVariant; 2],
     /// The main-hand stack's data value.
     pub main_hand_metadata: u32,
@@ -73,6 +63,8 @@ pub struct ActorTickContext {
     pub main_hand_kinetic: Option<protocol::KineticWeaponTiming>,
     /// The selected item declares the native spear animation tag.
     pub main_hand_is_spear: bool,
+    /// The main-hand item's use animation: its declared component, else its native one.
+    pub main_hand_use_animation: Option<assets::facts::ItemUseAnimationFact>,
     /// Selected melee component swing duration, in seconds.
     pub main_hand_swing_seconds: Option<f32>,
     /// Namespaced identifier of the actor being ridden.
@@ -91,14 +83,18 @@ pub struct ActorTickContext {
     pub is_flying: bool,
     /// The committed level default resolves players that use the default mode.
     pub world_game_mode: Option<protocol::PlayerGameMode>,
-    /// Native HUD rendering uses a UI actor context without a first-person hand camera.
+    /// The actor is drawn inside a menu rather than over the level view.
     pub is_in_ui: bool,
+    /// The actor is drawn by a paper-doll renderer, independently of its screen context.
+    pub is_paperdoll: bool,
     /// `[pitch, yaw]` of the view in degrees, for camera-facing billboards.
     pub camera_rotation: [f32; 2],
     /// World position of the view, for camera-relative queries.
     pub camera_position: [f32; 3],
     /// Worn stacks in helmet, chestplate, leggings, boots, body order.
     pub armor: [Option<WornArmor>; 5],
+    /// Nonempty worn slots, including stacks whose item identity is not yet resolved.
+    pub equipment_count: u8,
     /// The player's skin carries a cape image.
     pub has_cape: bool,
     /// The player's skin model inputs, when it may name its own geometry.
@@ -107,6 +103,9 @@ pub struct ActorTickContext {
     pub properties: Option<Arc<[PropertyDefinition]>>,
     /// Item-render query units and contexts differ from ordinary actor queries.
     pub attachable: Option<super::attachable::AttachableQueryContext>,
+    /// The session's wire runtime id for air, which an empty-handed enderman syncs as its
+    /// carried block.
+    pub air_block_network_id: Option<u32>,
 }
 
 /// One worn armor stack as the armor queries read it.
@@ -120,13 +119,8 @@ pub struct WornArmor {
 // Fraction of full swim posture gained or lost per tick; needs independent measurement.
 const SWIM_AMOUNT_STEP: f32 = 0.2;
 
-// Vanilla held-item tick: ±0.4 clamp and cached
-// stack replacement at height <= 0.1.
-const ARM_HEIGHT_STEP: f32 = 0.4;
-const ARM_SWAP_HEIGHT: f32 = 0.1;
-
 // Vanilla applies this modified-speed query multiplier to babies.
-const BABY_MOVE_SPEED_SCALE: f32 = 1.5;
+pub(super) const BABY_MOVE_SPEED_SCALE: f32 = 1.5;
 
 // Gliding divides limb swing by the cubed squared speed over this; needs independent
 // measurement.
@@ -150,6 +144,12 @@ pub(super) fn advance_motion(
         .map_or(actor.position(), |input| input.position);
     let position_delta =
         std::array::from_fn(|axis| actor.position()[axis] - previous_position[axis]);
+    let hurt_or_burning = actor.hurt_time() > 0 || actor.is_on_fire();
+    state
+        .java
+        .local_body
+        .observe_walk(context.is_riding, hurt_or_burning);
+    let actor_walk = !state.java.local_body.active();
     let motion = &mut state.motion;
     if context.bedrock_swing_ticks > 0 {
         motion.set_swing_duration(context.bedrock_swing_ticks);
@@ -160,7 +160,10 @@ pub(super) fn advance_motion(
         player: matches!(actor.kind(), ActorKind::Player { .. }),
         yaw: actor.yaw(),
         head_yaw: actor.head_yaw(),
-        on_fire: actor.is_on_fire(),
+        hurt_or_burning,
+        // Vanilla learns of a held jump only from local input, which has its own walk samples.
+        jumping: false,
+        actor_walk,
     });
     if is_native_fish(actor) {
         motion.advance_fish(actor.native_velocity());
@@ -170,12 +173,20 @@ pub(super) fn advance_motion(
             .horse
             .advance(query::actor_flag(actor, ActorFlag::Standing.wire_value()));
     }
-    // Arrow orientation is entirely in animation.arrow.move's body bone. It is not
-    // a mob: its interpolated body yaw is 0, while
-    // query.target_y_rotation reads the actor's absolute rotation.
-    if query::is_arrow(actor) {
+    super::shulker::advance_shulker_peek(&mut motion.shulker_peek, actor);
+    // Arrow orientation is entirely in animation.arrow.move's body bone, and a shulker's
+    // attach face orients its model, so both keep a zero body yaw while
+    // query.target_y_rotation still reads the actor's rotation.
+    if query::has_zero_body_yaw(actor) {
         motion.body_yaw = 0.0;
         motion.previous_body_yaw = 0.0;
+    }
+    // Boats are not mobs: they face their own rotation without body-turn lag.
+    if super::boat::is_boat(actor) {
+        motion.body_yaw = actor.yaw();
+    }
+    if let Some(facing) = context.seat_facing {
+        motion.body_yaw = facing;
     }
     let baby_scale = if query::actor_flag(actor, ActorFlag::Baby.wire_value()) {
         BABY_MOVE_SPEED_SCALE
@@ -205,21 +216,27 @@ pub(super) fn advance_motion(
     // The arm lowers while the held item differs from the equipped one, swaps it low, then rises.
     let [main_variant, off_variant] = context.held_variants;
     let arm_height = match state.history.back() {
-        Some(previous) => advance_equip_height(
+        Some(previous) => equip::advance_height(
             &mut state.equipped_main,
-            (&context.main_hand, main_variant),
+            (&context.main_hand, main_variant, context.main_hand_slot),
             previous.arm_height,
+            context.combat_visuals,
         ),
         None => {
-            state.equipped_main = (context.main_hand.clone(), main_variant);
+            state.equipped_main = (
+                context.main_hand.clone(),
+                main_variant,
+                context.main_hand_slot,
+            );
             1.0
         }
     };
     state.off_hand_animation[0] = state.off_hand_animation[1];
-    let off_hand_arm_height = advance_equip_height(
+    let off_hand_arm_height = equip::advance_height(
         &mut state.equipped_off,
-        (&context.off_hand, off_variant),
+        (&context.off_hand, off_variant, 0),
         state.off_hand_animation[0].arm_height,
+        context.combat_visuals,
     );
     state.off_hand_animation[1].arm_height = off_hand_arm_height;
     let java_held = context
@@ -289,7 +306,11 @@ pub(super) fn seed_presentation_input(
         .copied()
         .filter(|_| !state.presentation_seeded);
     if retained.is_none() {
-        state.equipped_main = (context.main_hand.clone(), context.held_variants[0]);
+        state.equipped_main = (
+            context.main_hand.clone(),
+            context.held_variants[0],
+            context.main_hand_slot,
+        );
     }
     let counters = retained.unwrap_or_else(|| ActorTickInput {
         swim_amount: f32::from(query::actor_flag(actor, ActorFlag::Swimming.wire_value())),
@@ -303,7 +324,7 @@ pub(super) fn seed_presentation_input(
         position: actor.position(),
         velocity: actor.velocity(),
         on_ground: actor.on_ground(),
-        body_yaw: if query::is_arrow(actor) {
+        body_yaw: if query::has_zero_body_yaw(actor) {
             0.0
         } else {
             state.motion.body_yaw
@@ -356,23 +377,6 @@ pub(super) fn local_use_counter(
     })
 }
 
-/// Identifier changes request the native lowering transition. Item-specific stack
-/// equivalence/instant-update predicates need stack data beyond the current actor feed.
-fn advance_equip_height(
-    equipped: &mut (Option<Arc<str>>, StackVariant),
-    (requested, variant): (&Option<Arc<str>>, StackVariant),
-    previous_height: f32,
-) -> f32 {
-    let swapping = equipped.0 != *requested || (requested.is_some() && equipped.1 != variant);
-    let target = if swapping { 0.0 } else { 1.0 };
-    let height =
-        previous_height + (target - previous_height).clamp(-ARM_HEIGHT_STEP, ARM_HEIGHT_STEP);
-    if swapping && height <= ARM_SWAP_HEIGHT {
-        *equipped = (requested.clone(), variant);
-    }
-    height
-}
-
 impl ActorRigState {
     /// The previous and current tick's swing and equip progress; rest before any tick.
     pub(super) fn hand_phases(&self) -> [HandPhase; 2] {
@@ -397,6 +401,12 @@ impl ActorRigState {
         let pair = self.hand_phases().map(|phase| phase.attack_time);
         (self.local_swing.is_none() && pair != [0.0; 2]).then_some(pair)
     }
+
+    /// Whether layers are sampled between ticks. A burning actor's are, so a hit replaces its
+    /// fire tint at once.
+    pub(super) fn samples_layers(&self, actor: &dyn AnimatedActor) -> bool {
+        self.samples_render_frames || actor.shows_fire()
+    }
 }
 
 pub(super) struct EvaluationInheritance<'a> {
@@ -413,9 +423,10 @@ pub(super) fn evaluate_state(
     context: &ActorTickContext,
     tick: u64,
     budget: &mut EvalBudget<'_>,
-    advance_clocks: bool,
+    pass: EvaluationPass,
     inheritance: Option<EvaluationInheritance<'_>>,
 ) -> Result<EvaluatedState, EvalError> {
+    let advance_clocks = pass != EvaluationPass::Replay;
     let replay = (!advance_clocks).then(|| state.replay_at(tick)).flatten();
     let topology = replay.filter(|replay| replay.geometry == state.geometry_binding);
     let reset = topology.map_or(state.reset_pending, |replay| replay.reset);
@@ -453,6 +464,7 @@ pub(super) fn evaluate_state(
         state_time: 0.0,
         bones: state.posed_bones(),
         bone_names: state.posed_bone_names(),
+        camera_read: None,
     };
     let rig = assets
         .rig_bindings()
@@ -499,10 +511,11 @@ pub(super) fn evaluate_state(
             || state.samples_camera_poses
             || state.samples_swing_poses
     });
-    let mut render_frame = (state.samples_render_frames
-        || samples_motion
-        || (state.samples_swing_poses
-            && (state.local_swing.is_some() || state.remote_swing().is_some())))
+    let mut render_frame = (pass != EvaluationPass::Effects
+        && (state.samples_layers(actor)
+            || samples_motion
+            || (state.samples_swing_poses
+                && (state.local_swing.is_some() || state.remote_swing().is_some()))))
     .then(|| super::render_frame::FrameState {
         cache: Default::default(),
         previous_rotation: if context.is_local_first_person {
@@ -534,10 +547,11 @@ pub(super) fn evaluate_state(
             anim_tick,
             life_tick,
             clips: Vec::new(),
-            clocks: BTreeMap::new(),
+            clocks: Default::default(),
             controllers: Vec::new(),
             journal: controller::ControllerJournal::default(),
             server_effects: evaluation::MolangEffects::default(),
+            clip_event_effects: evaluation::MolangEffects::default(),
         },
         previous_motion: None,
         motion_poses: None,
@@ -589,19 +603,13 @@ pub(super) fn evaluate_state(
             runtime.blend_from = None;
         }
     }
+    let mut previous_clocks = replay.map_or(&state.clips.clocks, |replay| &replay.clocks);
     // Lifetime clocks survive a reset; only a resetting rig copies them out.
     let reset_clocks: super::clock::ClipClocks;
-    let previous_clocks = if reset {
-        reset_clocks = state
-            .clip_clocks
-            .iter()
-            .filter(|((_, _, basis), _)| *basis == super::clock::Basis::Lifetime)
-            .map(|(key, value)| (*key, *value))
-            .collect();
-        &reset_clocks
-    } else {
-        replay.map_or(&state.clip_clocks, |replay| &replay.clocks)
-    };
+    if reset {
+        reset_clocks = previous_clocks.lifetime();
+        previous_clocks = &reset_clocks;
+    }
     let retain_selection = render_frame.is_some();
     let mut journal = controller::ControllerJournal::new(retain_selection);
     let selection_capture = render_frame.as_ref().map(|_| variables.begin_effects());
@@ -616,6 +624,7 @@ pub(super) fn evaluate_state(
             journal: &mut journal,
             replay: false,
             record: retain_selection,
+            expected: 0,
         },
         budget,
     )?;
@@ -638,7 +647,7 @@ pub(super) fn evaluate_state(
     let server_effects = server_capture
         .map(|capture| variables.finish_effects(capture))
         .unwrap_or_default();
-    let clip_clocks = if advance_clocks || replay.is_some() {
+    let mut clip_clocks = if advance_clocks || replay.is_some() {
         super::clock::prepare(
             &evaluator,
             &mut variables,
@@ -651,6 +660,33 @@ pub(super) fn evaluate_state(
         super::clock::sample(&evaluator, previous_clocks, &mut weighted_clips, budget)?;
         previous_clocks.clone()
     };
+    // A held rig catches up silently, and a replayed culled tick already queued its effects.
+    let silent = state.clips.held || (state.culled && replay.is_some());
+    if pass == EvaluationPass::Effects {
+        let clip_effects = super::clip_events::play(
+            &evaluator,
+            &mut variables,
+            &mut clip_clocks,
+            &weighted_clips,
+            silent,
+            budget,
+        )?;
+        return Ok(EvaluatedState {
+            pose: Vec::new(),
+            head_angles: None,
+            skin_layers: Vec::new(),
+            render: None,
+            visibility: state.visibility,
+            scale,
+            held_item_scale,
+            controllers,
+            server_animations,
+            clip_clocks,
+            clip_effects,
+            variables,
+            render_frame: None,
+        });
+    }
     if let Some(capture) = selection_capture {
         render_frame.as_mut().unwrap().selection_effects = variables.finish_effects(capture);
     }
@@ -685,8 +721,11 @@ pub(super) fn evaluate_state(
     let local = pose::sample_clips_reused(
         &evaluator,
         &mut variables,
-        &state.bones,
-        pose::ChannelBones::bound(&state.bone_names, &state.channel_bindings),
+        state.animated_skeleton().0,
+        {
+            let (_, names, channels) = state.animated_skeleton();
+            pose::ChannelBones::bound(names, channels)
+        },
         &weighted_clips,
         budget,
     )?
@@ -694,13 +733,32 @@ pub(super) fn evaluate_state(
     if let Some(capture) = pose_capture {
         render_frame.as_mut().unwrap().retained_pose_effects = variables.finish_effects(capture);
     }
+    let mut clip_effects = Vec::new();
+    if advance_clocks || replay.is_some() {
+        let capture = render_frame.as_ref().map(|_| variables.begin_effects());
+        clip_effects = super::clip_events::play(
+            &evaluator,
+            &mut variables,
+            &mut clip_clocks,
+            &weighted_clips,
+            silent,
+            budget,
+        )?;
+        if let Some(capture) = capture {
+            render_frame.as_mut().unwrap().motion.clip_event_effects =
+                variables.finish_effects(capture);
+        }
+    }
     let mut pose = vec![BoneTransform::default(); state.posed_bones().len()];
     state
         .compose_into(&local, &mut pose)
         .ok_or(EvalError::Invalid)?;
+    let head_angles = state
+        .head_rotation
+        .and_then(|_| super::head_rotation::angles(&state.bones, &state.bone_names, &local));
     // Initial publication needs a complete selection; later ticks can retain completed layers.
     let mut motion_layers = BTreeMap::new();
-    let render = super::render::evaluate_render(
+    let render = super::render::evaluate_posed_render(
         &evaluator,
         &mut variables,
         super::render::RenderRig {
@@ -713,31 +771,21 @@ pub(super) fn evaluate_state(
             bone_names: state.posed_bone_names(),
             skeletons: &state.layer_skeletons,
         },
+        &weighted_clips,
+        samples_motion.then_some(&mut motion_layers),
+        !state.initialized,
         budget,
-    )
-    .and_then(|layers| {
-        let Some(mut layers) = layers else {
-            return Ok(None);
-        };
-        let posed = super::render::pose_layers(
-            &evaluator,
-            &mut variables,
-            &state.layer_skeletons,
-            &weighted_clips,
-            &mut layers,
-            samples_motion.then_some(&mut motion_layers),
-            budget,
-        );
-        if !state.initialized {
-            posed?;
-        }
-        Ok(Some(layers))
-    });
+    );
     let render = match render {
         Ok(layers) => layers,
         Err(error) if !state.initialized => return Err(error),
-        Err(_) => None,
+        Err(_) => super::render::RenderEvaluation {
+            layers: None,
+            visibility: state.visibility,
+        },
     };
+    let visibility = render.visibility;
+    let render = render.layers;
     let skin_layers = super::skin_layers::evaluate(
         state,
         &evaluator,
@@ -752,7 +800,8 @@ pub(super) fn evaluate_state(
             current: local,
             mask: state.motion_sampling.as_ref().unwrap().mask(
                 assets,
-                &state.bone_names,
+                state.animated_skeleton().1,
+                Some(state.animated_skeleton().2),
                 weighted_clips.iter().copied(),
                 None,
             ),
@@ -769,6 +818,7 @@ pub(super) fn evaluate_state(
                         mask: state.motion_sampling.as_ref().unwrap().mask(
                             assets,
                             &state.layer_skeletons[&geometry].as_ref().unwrap().names,
+                            None,
                             weighted_clips.iter().copied(),
                             Some(geometry),
                         ),
@@ -779,13 +829,16 @@ pub(super) fn evaluate_state(
     }
     Ok(EvaluatedState {
         pose,
+        head_angles,
         skin_layers,
         render,
+        visibility,
         scale,
         held_item_scale,
         controllers,
         server_animations,
         clip_clocks,
+        clip_effects,
         variables,
         render_frame,
     })
@@ -824,6 +877,11 @@ pub(super) fn apply_engine_variables(
         truth(!query::wearing_elytra(context)),
     );
     variables.set(engine.is_blocking, flag(ActorFlag::Blocking.wire_value()));
+    let (brandishing, charge) = super::brandish::brandish_spear(actor, context, input);
+    variables.set(engine.is_brandishing_spear, truth(brandishing));
+    variables.set(engine.charge_amount, charge);
+    let brushing = super::brush::using_brush(actor, context, input);
+    variables.set(engine.is_using_brush, truth(brushing));
     variables.set(
         engine.damage_nearby_mobs,
         flag(ActorFlag::DamageNearbyMobs.wire_value()),
@@ -833,7 +891,10 @@ pub(super) fn apply_engine_variables(
         .as_ref()
         .and_then(|_| crate::consumables::consume_animation(context.main_hand_consumption))
         .map_or((0.0, 0.0), |_| {
-            use_item_progress(input.item_use_ticks, context.main_hand_max_use_ticks)
+            crate::consumables::use_item_progress(
+                input.item_use_ticks,
+                context.main_hand_max_use_ticks,
+            )
         });
     variables.set(engine.use_item_startup_progress, startup);
     variables.set(engine.use_item_interval_progress, interval);
@@ -842,6 +903,8 @@ pub(super) fn apply_engine_variables(
     variables.set(engine.right_arm_swim_amount, input.swim_amount);
     variables.set(engine.has_target, truth(query::has_target(actor)));
     variables.set(engine.is_first_person, truth(context.is_local_first_person));
+    variables.set(engine.is_paperdoll, truth(context.is_paperdoll));
+    variables.set(engine.context_paperdoll, truth(context.is_paperdoll));
     variables.set(
         engine.player_x_rotation,
         if context.is_in_ui { 0.0 } else { input.pitch },
@@ -873,38 +936,13 @@ pub(super) fn apply_engine_variables(
             truth(super::horse::mouth_open(actor)),
         );
     }
+    super::ocelot::publish(engine, variables, actor);
+    super::shulker::publish(engine, variables, actor, context, motion);
     for &(slot, offset, axis) in &engine.dragon_history {
         if let Some(frame) = actor.dragon_historical_frame(offset) {
             variables.set(Some(slot), frame[axis]);
         }
     }
-}
-
-/// Remaining use ticks above which the arm is still rising to the mouth.
-const USE_ITEM_STARTUP_REMAINING: u32 = 25;
-/// Remaining-tick period of one eat or drink bob.
-const USE_ITEM_INTERVAL_TICKS: u32 = 4;
-
-/// The `variable.use_item_startup_progress` and `variable.use_item_interval_progress` an eat or
-/// drink use publishes on its `use_ticks`-th (one-based) tick of a `max_ticks` use; both are zero
-/// while nothing is in use. An undeclared duration uses the default consumable duration.
-pub(super) fn use_item_progress(use_ticks: u32, max_ticks: u32) -> (f32, f32) {
-    if use_ticks == 0 {
-        return (0.0, 0.0);
-    }
-    let max_ticks = if max_ticks == 0 {
-        assets::item_use::DEFAULT_CONSUME_USE_TICKS
-    } else {
-        max_ticks
-    };
-    let remaining = max_ticks.saturating_sub(use_ticks - 1);
-    if remaining >= USE_ITEM_STARTUP_REMAINING {
-        let span = max_ticks.saturating_sub(USE_ITEM_STARTUP_REMAINING).max(1) as f32;
-        let startup = 1.0 - (remaining - USE_ITEM_STARTUP_REMAINING) as f32 / span;
-        return (startup, 0.0);
-    }
-    let interval = (remaining % USE_ITEM_INTERVAL_TICKS) as f32 / USE_ITEM_INTERVAL_TICKS as f32;
-    (1.0, interval)
 }
 
 /// Uses the authored rotation factor when the pack leaves its item-specific factor unassigned.
@@ -924,28 +962,6 @@ pub(super) fn set_item_rotation_factor(
 /// Reads the native fish posture flag admitted with the actor's base class.
 fn is_native_fish(actor: &dyn AnimatedActor) -> bool {
     actor.entity_fact().fish_animation
-}
-
-/// A clip to sample, its blend weight, and the animation tick its controller state began.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct WeightedClip {
-    pub(super) clip: usize,
-    pub(super) weight: f32,
-    pub(super) started_tick: u64,
-    pub(super) clock: super::clock::Basis,
-    /// Assigned once before posing, shared by every geometry this clip animates.
-    pub(super) time: f32,
-    pub(super) blend: Option<ControllerBlend>,
-}
-
-/// A clip on one side of a shortest-path controller blend, sampled at full weight.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ControllerBlend {
-    /// The blending controller's slot; each controller's sides compose on their own.
-    pub(super) controller: usize,
-    pub(super) incoming: bool,
-    /// Progress from the outgoing to the incoming state.
-    pub(super) amount: f32,
 }
 
 fn blend_weight(

@@ -1,17 +1,17 @@
-//! Client blob-cache behaviour against the 1.26.50 LevelChunk, SubChunk and cache packets.
+//! Client blob-cache behaviour against the 1.26.60 LevelChunk, SubChunk and cache packets.
 //!
 //! LevelChunk states cache participation with `cache_enabled` and always writes `SubChunkCount + 1`
 //! blob hashes; SubChunk has one entry type whose optional `blob_id` is the only cache marker.
 
-use bedrock_protocol_1_26_51::enums::SubChunkRequestResult;
-use bedrock_protocol_1_26_51::packets::{
+use bedrock_protocol_1_26_70::enums::SubChunkRequestResult;
+use bedrock_protocol_1_26_70::packets::{
     self, ClientCacheMissResponse, LevelChunk, SetTime, SubChunk,
 };
-use bedrock_protocol_1_26_51::types::{
+use bedrock_protocol_1_26_70::types::{
     ChunkPos, DimensionType, MissingBlobData, SubChunkData, SubChunkMetadata, SubChunkPos,
     SubChunkPosOffset,
 };
-use bedrock_protocol_1_26_51::wire;
+use bedrock_protocol_1_26_70::wire;
 use protocol::{
     BlobCacheError, BlobCacheLimits, BlobCacheReady, BlobCacheResolver, BlockUpdateEvent,
     ChunkResyncEvent, ClientBlobCache, SetTimeEvent, WorldEvent, client_blob_hash,
@@ -20,8 +20,14 @@ use std::sync::{Arc, Barrier};
 
 #[path = "blob_cache/head_of_line.rs"]
 mod head_of_line;
+#[path = "blob_cache/ordinary_pressure.rs"]
+mod ordinary_pressure;
 #[path = "blob_cache/outstanding_recovery.rs"]
 mod outstanding_recovery;
+#[path = "blob_cache/replacements.rs"]
+mod replacements;
+#[path = "blob_cache/reply_ownership.rs"]
+mod reply_ownership;
 #[path = "blob_cache/resolver_lifecycle.rs"]
 mod resolver_lifecycle;
 
@@ -109,7 +115,7 @@ fn cached_subchunk(hash: u64, tail: &[u8]) -> protocol::Packet {
         // must ignore it because only `Success` entries reference a blob.
         sub_chunk_entry(
             (1, 2, 0),
-            SubChunkRequestResult::Successallair,
+            SubChunkRequestResult::SuccessAllAir,
             None,
             Some(u64::MAX),
         ),
@@ -149,6 +155,19 @@ pub(crate) fn miss_response(blobs: Vec<(u64, Vec<u8>)>) -> ClientCacheMissRespon
             })
             .collect(),
     }
+}
+
+/// Pops one reconstructed SubChunk reply and returns the column of its first entry.
+fn pop_sub_chunk_column(resolver: &mut BlobCacheResolver) -> (i32, i32) {
+    let packet = pop_packet(resolver, "reconstructed terrain");
+    let packets::Packet::SubChunk(packet) = &*packet.data else {
+        panic!("expected SubChunk, got {packet:?}");
+    };
+    let offset = &packet.sub_chunk_data[0].sub_chunk_pos_offset;
+    (
+        packet.center_pos.subchunk_position_x.0 + i32::from(offset.subchunk_offset_x.0),
+        packet.center_pos.subchunk_position_z.0 + i32::from(offset.subchunk_offset_z.0),
+    )
 }
 
 fn pop_packet(resolver: &mut BlobCacheResolver, label: &str) -> protocol::Packet {
@@ -384,6 +403,10 @@ fn cached_subchunk_attaches_block_entity_tail_and_ignores_all_air_blob_id() {
         .expect("accept cached subchunk");
     assert_eq!(status.missing(), [hash]);
     assert!(status.have().is_empty());
+    let air = pop_packet(&mut resolver, "the all-air column does not wait");
+    let packets::Packet::SubChunk(air) = *air.data else {
+        panic!("expected subchunk")
+    };
     resolver
         .accept_miss_response(miss_response(vec![(hash, subchunk.to_vec())]))
         .expect("resolve subchunk");
@@ -396,7 +419,11 @@ fn cached_subchunk_attaches_block_entity_tail_and_ignores_all_air_blob_id() {
     // `cache_enabled` is cleared and every entry's `blob_id` is `None`; the
     // result enum is no longer translated between two parallel shapes.
     assert!(!packet.cache_enabled, "cache marker must be removed");
-    let entries = &packet.sub_chunk_data;
+    let entries = [&packet.sub_chunk_data[0], &air.sub_chunk_data[0]];
+    assert_eq!(
+        (packet.sub_chunk_data.len(), air.sub_chunk_data.len()),
+        (1, 1)
+    );
     assert!(entries.iter().all(|entry| entry.blob_id.is_none()));
     assert_eq!(
         entries[0].sub_chunk_request_result,
@@ -412,10 +439,10 @@ fn cached_subchunk_attaches_block_entity_tail_and_ignores_all_air_blob_id() {
     );
     assert_eq!(
         entries[1].sub_chunk_request_result,
-        SubChunkRequestResult::Successallair
+        SubChunkRequestResult::SuccessAllAir
     );
     assert_eq!(entries[1].serialized_sub_chunk.as_deref(), Some(&[][..]));
-    assert_eq!(resolver.stats().reconstructed_sub_chunks, 1);
+    assert_eq!(resolver.stats().reconstructed_sub_chunks, 2);
 }
 
 #[test]
@@ -747,7 +774,7 @@ fn blob_status_splits_4096_wire_hashes_at_4095_ids_without_omission() {
 }
 
 #[test]
-fn unsolicited_conflicting_and_partially_valid_miss_responses_are_atomic_skips() {
+fn unrequested_only_and_conflicting_miss_responses_are_atomic_skips() {
     let wanted = b"wanted";
     let wanted_hash = client_blob_hash(wanted);
 
@@ -808,11 +835,12 @@ fn unsolicited_conflicting_and_partially_valid_miss_responses_are_atomic_skips()
         exercise(
             vec![
                 (wanted_hash, wanted.to_vec()),
+                (wanted_hash, b"poison".to_vec()),
                 (client_blob_hash(unsolicited), unsolicited.to_vec()),
             ],
             0,
         ),
-        0
+        3
     );
 }
 
@@ -992,15 +1020,24 @@ fn resolved_items_keep_the_trace_origin_they_arrived_with() {
     let payload = b"traced-blob";
     let hash = client_blob_hash(payload);
     let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
-    resolver.trace_origin((3, 1));
+    resolver.trace_origin(crate::packet_tap::PacketOrigin {
+        trace: (3, 1),
+        capture_sequence: 11,
+    });
     resolver
         .accept_cached_packet(cached_level(vec![hash], b""))
         .expect("accept cached level chunk");
-    resolver.trace_origin((4, 0));
+    resolver.trace_origin(crate::packet_tap::PacketOrigin {
+        trace: (4, 0),
+        capture_sequence: 12,
+    });
     resolver
         .accept_world_event(WorldEvent::SetTime(SetTimeEvent { time: 1 }), 8)
         .expect("independent event");
-    resolver.trace_origin((5, 2));
+    resolver.trace_origin(crate::packet_tap::PacketOrigin {
+        trace: (5, 2),
+        capture_sequence: 13,
+    });
     resolver
         .accept_miss_response(miss_response(vec![(hash, payload.to_vec())]))
         .expect("resolve miss");
@@ -1008,8 +1045,9 @@ fn resolved_items_keep_the_trace_origin_they_arrived_with() {
     let mut origins = Vec::new();
     while let Some(ready) = resolver.pop_ready_ingress() {
         let chunk = matches!(ready, crate::blob_cache::ResolverReady::Packet(_));
-        origins.push((chunk, resolver.popped_trace_origin()));
+        let origin = resolver.popped_trace_origin();
+        origins.push((chunk, origin.trace, origin.capture_sequence));
     }
     origins.sort();
-    assert_eq!(origins, [(false, (4, 0)), (true, (3, 1))]);
+    assert_eq!(origins, [(false, (4, 0), 12), (true, (3, 1), 11)]);
 }

@@ -1,5 +1,6 @@
 //! The actor facts animation reads, which actor authority supplies for each live actor.
-use std::{collections::HashMap, sync::Arc};
+use hashbrown::HashMap;
+use std::sync::Arc;
 
 use protocol::{ActorAttribute, ActorKind, ActorMetadataValue, GameModeUpdate};
 
@@ -8,6 +9,8 @@ pub const MAX_ANIMATED_ACTORS: usize = 8_192;
 
 /// One live actor's authoritative state, as animation queries and clocks read it.
 pub trait AnimatedActor: Send + Sync + std::fmt::Debug {
+    /// The server's persistent actor unique id.
+    fn unique_id(&self) -> i64;
     fn runtime_id(&self) -> u64;
     /// Distinguishes a respawned actor from the one that held its runtime id before.
     fn spawn_revision(&self) -> u64;
@@ -36,12 +39,28 @@ pub trait AnimatedActor: Send + Sync + std::fmt::Debug {
     fn is_creeper(&self) -> bool;
     fn is_horse(&self) -> bool;
     fn is_on_fire(&self) -> bool;
+    /// Completed ticks since the actor caught fire or was extinguished, kept through the fade after
+    /// extinguishing. Always `None` for a thrown trident, which vanilla never tints.
+    fn on_fire_time(&self) -> Option<u32>;
+    /// Whether a render controller's `on_fire_color` replaces its `overlay_color`; damage comes first.
+    fn shows_fire(&self) -> bool {
+        self.on_fire_time().is_some_and(|ticks| {
+            if self.is_on_fire() {
+                ticks > 0
+            } else {
+                ticks < crate::FIRE_FADE_TICKS
+            }
+        })
+    }
     fn is_sleeping(&self) -> bool;
     fn is_using_item(&self) -> bool;
     fn is_dead(&self) -> bool;
     /// Height the server adds above the feet position this actor reports.
     fn network_position_offset(&self) -> f32;
     fn render_scale(&self) -> f32;
+    /// Collision `(min, max)` box anchored at [`Self::position`], with server scale applied;
+    /// `None` when the actor has no usable collision dimensions.
+    fn bounding_box(&self) -> Option<([f32; 3], [f32; 3])>;
     /// Creeper swell in `0..=1` at `partial_tick` between the last two ticks.
     fn creeper_swell_amount(&self, partial_tick: f32) -> f32;
     fn creeper_swell_changes(&self) -> bool;
@@ -50,6 +69,11 @@ pub trait AnimatedActor: Send + Sync + std::fmt::Debug {
     fn swell_full_ticks(&self) -> f32;
     /// Red damage overlay alpha; zero while no overlay shows.
     fn overlay_alpha(&self) -> f32;
+    /// Whether a render controller's `is_hurt_color` replaces its `overlay_color`. Native reads it
+    /// only while the actor shows damage, so a pack's constant hurt colour leaves it untinted otherwise.
+    fn shows_damage(&self) -> bool {
+        self.overlay_alpha() > 0.0
+    }
     fn hurt_time(&self) -> u8;
     fn shake_time(&self) -> i32;
     fn hurt_direction(&self) -> Option<f32>;
@@ -71,6 +95,11 @@ pub trait AnimatedActor: Send + Sync + std::fmt::Debug {
 /// Live actors by runtime id.
 pub trait AnimatedActors: Sync {
     fn animated_actor(&self, runtime_id: u64) -> Option<&dyn AnimatedActor>;
+
+    /// A process-wide stamp that changes on any observable snapshot mutation, when tracked.
+    fn snapshot_revision(&self, _runtime_id: u64) -> Option<u64> {
+        None
+    }
 }
 
 impl<A: AnimatedActor> AnimatedActors for HashMap<u64, A> {

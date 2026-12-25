@@ -9,6 +9,7 @@ pub(super) struct HeldInput {
     sneaking: bool,
     sprinting: bool,
     mode: sim::MovementMode,
+    pose_flags: Option<super::PoseFlags>,
 }
 
 impl From<&PhysicsMovementSample> for HeldInput {
@@ -18,6 +19,7 @@ impl From<&PhysicsMovementSample> for HeldInput {
             sneaking: sample.processed.sneaking,
             sprinting: sample.processed.sprinting,
             mode: sample.processed.mode,
+            pose_flags: sample.processed.pose_flags,
         }
     }
 }
@@ -29,15 +31,37 @@ pub(super) fn direction_flags(buttons: semantic_input::MovementButtons) -> Playe
         .with_mask(PlayerInputFlags::DOWN, buttons.backward)
         .with_mask(PlayerInputFlags::LEFT, buttons.left)
         .with_mask(PlayerInputFlags::RIGHT, buttons.right)
+        .with_mask(PlayerInputFlags::UP_LEFT, buttons.forward_left)
+        .with_mask(PlayerInputFlags::UP_RIGHT, buttons.forward_right)
+}
+
+/// The raw jump and sneak lanes also cover their slow flight controls, flying or not.
+fn merge_phases(
+    control: semantic_input::ActionPhase,
+    slow: semantic_input::ActionPhase,
+) -> semantic_input::ActionPhase {
+    semantic_input::ActionPhase {
+        pressed: control.pressed || slow.pressed,
+        held: control.held || slow.held,
+        released: control.released || slow.released,
+    }
 }
 
 /// Encodes independent input requests, raw button edges and resulting actor transitions.
 pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -> PlayerInputFlags {
+    // A tick without terrain runs no controls, so nothing it holds starts or stops there.
+    let previous = if sample.input.terrain_wait.is_some() {
+        HeldInput::from(sample)
+    } else {
+        previous
+    };
     let mut flags = direction_flags(sample.input.movement_buttons);
     if sample.processed.spin_started {
         flags |= PlayerInputFlags::START_SPIN_ATTACK;
     }
-    if !sample.processed.spinning && (previous.spinning || sample.processed.spin_started) {
+    // Server flag changes are not actions: compare with the state they left.
+    let previous_spinning = sample.input.server_spinning.unwrap_or(previous.spinning);
+    if !sample.processed.spinning && (previous_spinning || sample.processed.spin_started) {
         flags |= PlayerInputFlags::STOP_SPIN_ATTACK;
     }
 
@@ -48,17 +72,16 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
         flags |= PlayerInputFlags::VERTICAL_COLLISION;
     }
 
+    let raw_jump = merge_phases(sample.input.jump, sample.input.fly_up_slow);
     flags = flags
-        .with_mask(PlayerInputFlags::JUMP_DOWN, sample.input.jump.held)
-        .with_mask(PlayerInputFlags::JUMP_CURRENT_RAW, sample.input.jump.held)
+        .with_mask(PlayerInputFlags::JUMP_DOWN, sample.input.jump_down())
         .with_mask(
-            PlayerInputFlags::JUMP_PRESSED_RAW,
-            sample.input.jump.pressed,
+            PlayerInputFlags::WANT_UP_SLOW,
+            sample.input.ascend_slow_down(),
         )
-        .with_mask(
-            PlayerInputFlags::JUMP_RELEASED_RAW,
-            sample.input.jump.released,
-        )
+        .with_mask(PlayerInputFlags::JUMP_CURRENT_RAW, raw_jump.held)
+        .with_mask(PlayerInputFlags::JUMP_PRESSED_RAW, raw_jump.pressed)
+        .with_mask(PlayerInputFlags::JUMP_RELEASED_RAW, raw_jump.released)
         .with_mask(PlayerInputFlags::JUMPING, sample.jumping)
         .with_mask(PlayerInputFlags::WANT_UP, sample.jumping);
     // Vanilla maps held jump to Jumping.
@@ -67,22 +90,36 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
         flags |= PlayerInputFlags::START_JUMPING;
     }
 
+    let raw_sneak = merge_phases(sample.input.sneak, sample.input.fly_down_slow);
+    // Touch replaces its sneak control with a descend control while flying.
+    let touch_descend = sample.input_mode == protocol::PlayerInputMode::Touch
+        && sample.processed.mode == sim::MovementMode::Flying;
     flags = flags
         .with_mask(PlayerInputFlags::SNEAKING, sample.input.sneak_down)
-        .with_mask(PlayerInputFlags::SNEAK_DOWN, sample.input.sneak_down)
+        .with_mask(
+            PlayerInputFlags::SNEAK_DOWN,
+            sample.input.sneak_down && !touch_descend,
+        )
+        .with_mask(
+            PlayerInputFlags::DESCEND,
+            sample.input.sneak_down && touch_descend,
+        )
         .with_mask(PlayerInputFlags::WANT_DOWN, sample.input.sneak_down)
-        .with_mask(PlayerInputFlags::SNEAK_CURRENT_RAW, sample.input.sneak.held)
         .with_mask(
-            PlayerInputFlags::SNEAK_PRESSED_RAW,
-            sample.input.sneak.pressed,
+            PlayerInputFlags::SNEAK_TOGGLE_DOWN,
+            sample.input.sneak_toggle_down,
         )
         .with_mask(
-            PlayerInputFlags::SNEAK_RELEASED_RAW,
-            sample.input.sneak.released,
+            PlayerInputFlags::WANT_DOWN_SLOW,
+            sample.input.descend_slow_down(),
         )
+        .with_mask(PlayerInputFlags::SNEAK_CURRENT_RAW, raw_sneak.held)
+        .with_mask(PlayerInputFlags::SNEAK_PRESSED_RAW, raw_sneak.pressed)
+        .with_mask(PlayerInputFlags::SNEAK_RELEASED_RAW, raw_sneak.released)
         .with_mask(PlayerInputFlags::SPRINT_DOWN, sample.input.sprint_down)
         .with_mask(PlayerInputFlags::SPRINTING, sample.input.sprint_down);
-    if sample.processed.sneaking != previous.sneaking {
+    let previous_sneaking = sample.input.server_sneaking.unwrap_or(previous.sneaking);
+    if sample.processed.sneaking != previous_sneaking {
         flags |= if sample.processed.sneaking {
             PlayerInputFlags::START_SNEAKING
         } else {
@@ -97,20 +134,33 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
             PlayerInputFlags::STOP_SPRINTING
         };
     }
+    if sample.processed.refused_sprint {
+        flags |= PlayerInputFlags::START_SPRINTING | PlayerInputFlags::STOP_SPRINTING;
+    }
     if sample.input_mode.persists_sneak() {
         flags |= PlayerInputFlags::PERSIST_SNEAK;
     }
     flags | mode_flags(sample, previous)
 }
 
-/// Start/stop edges for each locomotion mode, plus flight's vertical intent.
+/// Start/stop edges for each locomotion mode.
 ///
 /// Flight edges follow the double-tap request alone: ability updates and ground
 /// contact change flight without one, as in vanilla.
 fn mode_flags(sample: &PhysicsMovementSample, previous: HeldInput) -> PlayerInputFlags {
-    use sim::MovementMode::{Crawling, Flying, Gliding, Swimming};
+    use sim::MovementMode::{Crawling, Gliding, Swimming};
     let mut flags = PlayerInputFlags::NONE;
     let current = sample.processed.mode;
+    let previous_mode = sample.input.server_mode.unwrap_or(previous.mode);
+    let current_poses = sample
+        .processed
+        .pose_flags
+        .unwrap_or_else(|| super::PoseFlags::from_mode(current));
+    let previous_poses = sample
+        .input
+        .server_pose_flags
+        .or(previous.pose_flags)
+        .unwrap_or_else(|| super::PoseFlags::from_mode(previous_mode));
     for (mode, start, stop) in [
         (
             Swimming,
@@ -128,7 +178,7 @@ fn mode_flags(sample: &PhysicsMovementSample, previous: HeldInput) -> PlayerInpu
             PlayerInputFlags::STOP_CRAWLING,
         ),
     ] {
-        match (current == mode, previous.mode == mode) {
+        match (current_poses.has(mode), previous_poses.has(mode)) {
             (true, false) => flags |= start,
             (false, true) => flags |= stop,
             _ => {}
@@ -149,14 +199,6 @@ fn mode_flags(sample: &PhysicsMovementSample, previous: HeldInput) -> PlayerInpu
         }
         if forward || sample.move_vector[0] > 0.0 {
             flags |= PlayerInputFlags::PADDLING_RIGHT;
-        }
-    }
-    if current == Flying {
-        if sample.jumping {
-            flags |= PlayerInputFlags::ASCEND;
-        }
-        if sample.sneaking {
-            flags |= PlayerInputFlags::DESCEND;
         }
     }
     flags

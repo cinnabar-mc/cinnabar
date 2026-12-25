@@ -13,8 +13,8 @@ pub use player_identity::{valid_cinnabar_uuid, valid_cinnabar_xuid};
 mod cinnabar_api;
 #[cfg(not(target_arch = "wasm32"))]
 pub use cinnabar_api::{
-    CinnabarApiConfig, CinnabarLookup, configure_cinnabar_api, lookup_cinnabar_players,
-    sync_cinnabar_players,
+    CinnabarApiConfig, CinnabarLookup, cinnabar_mods, configure_cinnabar_api,
+    lookup_cinnabar_players, remove_cinnabar_mod, sync_cinnabar_players,
 };
 /// Shared values and wire enums for the Rust and Go bridge.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -30,6 +30,7 @@ mod error;
 mod framed;
 pub mod join_profile;
 pub mod latency_trace;
+pub mod leave_profile;
 #[cfg(not(target_arch = "wasm32"))]
 mod packet_delay;
 #[cfg(not(target_arch = "wasm32"))]
@@ -54,9 +55,9 @@ pub async fn connect_session(socket_dir: &Path) -> anyhow::Result<(FramedReader,
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use account::{
-    Events, FeaturedGame, FeaturedServer, Friend, Home, Inbox, LiveEvent, Message, MessageButton,
+    Events, FeaturedGame, FeaturedServer, Friend, Home, Inbox, Message, MessageButton,
     MessageImage, Profile, Realm, RealmMembership, ServerDisconnect, ServerPing, ServerTrustPrompt,
-    account_status, answer_server_trust, connect_target, home, list_featured_servers,
+    account_status, answer_server_trust, connect_target, home, leave_realm, list_featured_servers,
     list_featured_servers_with_counts, list_friends, list_people, list_realms, ping_servers,
     poll_events, profile, realm_membership, report_message_event, sign_out,
 };
@@ -96,6 +97,9 @@ pub fn control_endpoint_path(socket_dir: &Path) -> std::path::PathBuf {
 /// How long a freshly spawned core has to publish its bridge endpoint.
 pub const CORE_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The file in a user's data directory holding the server keys the core trusts.
+pub const SERVER_TRUST_FILE: &str = "trusted_server_public_keys.json";
+
 /// Returns every endpoint the core publishes in `socket_dir`, for cleanup after a lost core.
 #[must_use]
 #[cfg(not(target_arch = "wasm32"))]
@@ -106,15 +110,11 @@ pub fn core_endpoint_paths(socket_dir: &Path) -> [PathBuf; 2] {
     ]
 }
 
-/// Applies the bridge transport's platform-specific endpoint readiness rule.
+/// Whether the core serves its session endpoint in `directory`. Its control endpoint, when
+/// enabled, is up before that.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn bridge_endpoint_exists(directory: &Path) -> bool {
-    let endpoint = session_endpoint_path(directory);
-    if cfg!(windows) {
-        endpoint.is_file()
-    } else {
-        endpoint.exists()
-    }
+    endpoint::is_ready(&session_endpoint_path(directory))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

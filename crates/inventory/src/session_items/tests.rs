@@ -54,6 +54,7 @@ fn filled_map_offhand_compatibility_respects_component_and_version_boundaries() 
     let mut item = entry("minecraft:empty_map");
     item.identifier = identifier.into();
     item.network_id += 10_000;
+    let retail_id = pinned().network_id(identifier).unwrap();
     for (component_based, version, declared, permission, expected) in [
         (false, ItemRegistryVersion::None, false, None, Some(true)),
         (
@@ -64,6 +65,7 @@ fn filled_map_offhand_compatibility_respects_component_and_version_boundaries() 
             Some(false),
         ),
         (false, ItemRegistryVersion::Legacy, true, None, None),
+        (true, ItemRegistryVersion::None, false, None, Some(true)),
         (true, ItemRegistryVersion::DataDriven, false, None, None),
         (
             true,
@@ -87,8 +89,58 @@ fn filled_map_offhand_compatibility_respects_component_and_version_boundaries() 
             facts.get(item.network_id).offhand_provisional,
             expected == Some(true) && !declared
         );
-        assert_eq!(facts.retail_id(item.network_id), None);
+        let native = !component_based
+            && matches!(
+                version,
+                ItemRegistryVersion::None | ItemRegistryVersion::Legacy
+            );
+        assert_eq!(
+            facts.retail_id(item.network_id),
+            native.then_some(retail_id)
+        );
     }
+}
+
+/// BDS flags its native arrow as component-based with an empty payload, so the reviewed
+/// retail admission survives unless the server declares its own or replaces the item.
+#[test]
+fn component_entries_keep_reviewed_offhand_admission_until_declared() {
+    let mut item = entry("minecraft:arrow");
+    item.component_based = true;
+    item.version = ItemRegistryVersion::None;
+    assert!(item.components.is_none() && item.canonical_empty_component_data);
+    for components in [None, Some(Arc::new(protocol::ItemComponents::default()))] {
+        item.components = components;
+        let facts = SessionItemFacts::from_registry(pinned(), &event(vec![item.clone()])).unwrap();
+        let fact = facts.get(item.network_id);
+        assert_eq!(fact.allow_off_hand, Some(true));
+        assert!(fact.offhand_provisional);
+    }
+
+    item.components = Some(Arc::new(protocol::ItemComponents {
+        allow_off_hand_declared: true,
+        allow_off_hand: Some(false),
+        ..Default::default()
+    }));
+    let facts = SessionItemFacts::from_registry(pinned(), &event(vec![item.clone()])).unwrap();
+    let fact = facts.get(item.network_id);
+    assert_eq!(fact.allow_off_hand, Some(false));
+    assert!(!fact.offhand_provisional);
+
+    item.version = ItemRegistryVersion::DataDriven;
+    item.components = Some(Arc::new(protocol::ItemComponents {
+        item_properties_declared: true,
+        ..Default::default()
+    }));
+    let facts = SessionItemFacts::from_registry(pinned(), &event(vec![item.clone()])).unwrap();
+    assert_eq!(facts.get(item.network_id).allow_off_hand, None);
+
+    let mut custom = entry("minecraft:stick");
+    custom.identifier = Arc::from("example:arrow");
+    custom.component_based = true;
+    custom.version = ItemRegistryVersion::DataDriven;
+    let facts = SessionItemFacts::from_registry(pinned(), &event(vec![custom.clone()])).unwrap();
+    assert_eq!(facts.get(custom.network_id).allow_off_hand, None);
 }
 
 #[test]
@@ -516,4 +568,57 @@ fn anvil_copy_combination_preserves_native_and_component_registry_aliases() {
         assert!(outcome.damage.unwrap() < left.damage);
         assert_eq!(outcome.cost, 2);
     }
+}
+
+/// User data with a root integer `Damage`, as the stack's extra data carries it.
+fn damaged_extra(damage: i32) -> Arc<[u8]> {
+    let mut extra = (-1_i16).to_le_bytes().to_vec();
+    extra.push(1);
+    extra.extend([10, 0, 0, 3]);
+    extra.extend(6_u16.to_le_bytes());
+    extra.extend(b"Damage");
+    extra.extend(damage.to_le_bytes());
+    extra.push(0);
+    extra.into()
+}
+
+#[test]
+fn damaged_humanoid_armour_keys_its_stored_damage() {
+    let helmet = entry("minecraft:iron_helmet");
+    let sword = entry("minecraft:iron_sword");
+    let mut component_helmet = entry("minecraft:diamond_helmet");
+    component_helmet.component_based = true;
+    component_helmet.version = ItemRegistryVersion::DataDriven;
+    component_helmet.components = Some(Arc::new(protocol::ItemComponents::default()));
+    let facts = SessionItemFacts::from_registry(
+        pinned(),
+        &event(vec![
+            helmet.clone(),
+            sword.clone(),
+            component_helmet.clone(),
+        ]),
+    )
+    .unwrap();
+    let stack = |network_id| protocol::NetworkItemStack {
+        network_id,
+        metadata: 0,
+        count: 1,
+        extra_data: damaged_extra(7),
+        ..Default::default()
+    };
+    assert!(facts.humanoid_armour(helmet.network_id));
+    assert_eq!(
+        facts.id_aux(&stack(helmet.network_id)),
+        (helmet.network_id << 16) | 7
+    );
+    // Other damageable items, and component armour, keep the wire metadata.
+    assert_eq!(
+        facts.id_aux(&stack(sword.network_id)),
+        sword.network_id << 16
+    );
+    assert!(!facts.humanoid_armour(component_helmet.network_id));
+    assert_eq!(
+        facts.id_aux(&stack(component_helmet.network_id)),
+        component_helmet.network_id << 16
+    );
 }

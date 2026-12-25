@@ -19,6 +19,12 @@ impl BlobCacheResolver {
                     .and_then(|order| bytes.checked_add(order))
             })
             .and_then(|bytes| {
+                self.retryable_pending
+                    .len()
+                    .checked_mul(size_of::<u64>())
+                    .and_then(|retryable| bytes.checked_add(retryable))
+            })
+            .and_then(|bytes| {
                 self.resolved_pending
                     .len()
                     .checked_mul(size_of::<u64>())
@@ -27,7 +33,7 @@ impl BlobCacheResolver {
             .and_then(|bytes| {
                 self.pending_by_hash
                     .capacity()
-                    .checked_mul(size_of::<(u64, HashSet<u64>)>())
+                    .checked_mul(size_of::<(u64, PendingBlob)>())
                     .and_then(|index| bytes.checked_add(index))
             })
             .and_then(|bytes| {
@@ -44,10 +50,22 @@ impl BlobCacheResolver {
     /// collections; release builds trust the totals maintained at each mutation.
     pub(super) fn debug_assert_running_totals(&self) {
         debug_assert_eq!(
+            self.retryable_pending.len(),
+            self.pending
+                .values()
+                .filter(|pending| { matches!(pending.packet, PendingPacket::SubChunk(_)) })
+                .count()
+        );
+        debug_assert!(self.retryable_pending.iter().all(|sequence| {
+            self.pending
+                .get(sequence)
+                .is_some_and(|pending| matches!(pending.packet, PendingPacket::SubChunk(_)))
+        }));
+        debug_assert_eq!(
             self.pending_hash_set_capacity,
             self.pending_by_hash
                 .values()
-                .map(HashSet::capacity)
+                .map(|pending| pending.transactions.capacity())
                 .sum::<usize>()
         );
         debug_assert_eq!(
@@ -101,6 +119,7 @@ impl BlobCacheResolver {
         if self.pending.is_empty() {
             self.pending = HashMap::new();
             self.pending_order = BTreeSet::new();
+            self.retryable_pending = BTreeSet::new();
             self.resolved_pending = BTreeSet::new();
         }
         if self.pending_by_hash.is_empty() {
@@ -132,37 +151,53 @@ impl BlobCacheResolver {
 
 /// Counts the decoded containers and inline bodies retained by a cached packet before resolution.
 pub(super) fn cached_packet_retained_bytes(packet: &Packet) -> Result<usize, BlobCacheError> {
-    let bytes = match &*packet.data {
-        packets::Packet::LevelChunk(packet) => packet
-            .cache_metadata
-            .capacity()
-            .checked_mul(size_of::<u64>())
-            .and_then(|hash_bytes| {
-                size_of::<LevelChunk>()
-                    .checked_add(packet.serialized_chunk_data.len())
-                    .and_then(|bytes| bytes.checked_add(hash_bytes))
-            }),
-        packets::Packet::SubChunk(packet) => packet
-            .sub_chunk_data
-            .capacity()
-            .checked_mul(size_of::<SubChunkData>())
-            .and_then(|bytes| bytes.checked_add(size_of::<SubChunk>()))
-            .and_then(|bytes| {
-                packet
-                    .sub_chunk_data
-                    .iter()
-                    .try_fold(bytes, |total, entry| {
-                        total.checked_add(
-                            entry
-                                .serialized_sub_chunk
-                                .as_ref()
-                                .map_or(0, bytes::Bytes::len),
-                        )
-                    })
-            }),
-        _ => return Err(BlobCacheError::NotCachedPacket),
-    };
-    bytes.ok_or(BlobCacheError::ByteCountOverflow)
+    match &*packet.data {
+        packets::Packet::LevelChunk(packet) => level_chunk_retained_bytes(packet),
+        packets::Packet::SubChunk(packet) => sub_chunk_retained_bytes(packet),
+        _ => Err(BlobCacheError::NotCachedPacket),
+    }
+}
+
+impl PendingPacket {
+    /// Counts the decoded containers and the bodies this packet currently holds.
+    pub(crate) fn retained_bytes(&self) -> Result<usize, BlobCacheError> {
+        match self {
+            Self::LevelChunk(packet) => level_chunk_retained_bytes(packet),
+            Self::SubChunk(packet) => sub_chunk_retained_bytes(packet),
+        }
+    }
+}
+
+fn level_chunk_retained_bytes(packet: &LevelChunk) -> Result<usize, BlobCacheError> {
+    packet
+        .cache_metadata
+        .capacity()
+        .checked_mul(size_of::<u64>())
+        .and_then(|hash_bytes| {
+            size_of::<LevelChunk>()
+                .checked_add(packet.serialized_chunk_data.len())
+                .and_then(|bytes| bytes.checked_add(hash_bytes))
+        })
+        .ok_or(BlobCacheError::ByteCountOverflow)
+}
+
+fn sub_chunk_retained_bytes(packet: &SubChunk) -> Result<usize, BlobCacheError> {
+    let entries = &packet.sub_chunk_data;
+    entries
+        .capacity()
+        .checked_mul(size_of::<SubChunkData>())
+        .and_then(|bytes| bytes.checked_add(size_of::<SubChunk>()))
+        .and_then(|bytes| {
+            entries.iter().try_fold(bytes, |total, entry| {
+                total.checked_add(
+                    entry
+                        .serialized_sub_chunk
+                        .as_ref()
+                        .map_or(0, bytes::Bytes::len),
+                )
+            })
+        })
+        .ok_or(BlobCacheError::ByteCountOverflow)
 }
 
 impl BlobCacheResolver {
@@ -222,7 +257,7 @@ mod tests {
                 resolver
                     .pending_by_hash
                     .values()
-                    .map(HashSet::capacity)
+                    .map(|pending| pending.transactions.capacity())
                     .sum::<usize>(),
                 "hash-index capacity after abandoning {sequence}"
             );

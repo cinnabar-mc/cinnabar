@@ -269,6 +269,7 @@ fn static_clock_survives_invalid_first_eval_but_requires_real_tick_after_reset_o
                 head_yaw: None,
                 on_ground: None,
                 teleported: true,
+                force_local_move: false,
                 player_mode: None,
                 source_tick: Some(2),
                 interpolation: Default::default(),
@@ -356,8 +357,10 @@ fn static_publication_observes_actors_before_actor_and_world_budget_branches() {
             .len(),
         253
     );
-    for (repetitions, actors) in [(17, 1u64), (16, 70u64)] {
-        let (_pack, artwork, entities) = weighted_fixture(&weight, repetitions);
+    // An actor's allowance covers what its scripts hold, so only a loop can pass it.
+    let looping = "loop(1024, { variable.sum = query.modified_move_speed + 1; }); return 1.0;";
+    for (weight, repetitions, actors) in [(looping, 1, 1u64), (weight.as_str(), 16, 70u64)] {
+        let (_pack, artwork, entities) = weighted_fixture(weight, repetitions);
         let mut world = stream(entities);
         for index in 0..actors {
             world
@@ -418,11 +421,11 @@ fn replaced_base_artwork_without_a_session_pack_keeps_actors_drawn() {
         render_scene::ActorRenderScene::with_runtime_entity_assets_and_equipment(&entities, &[])
             .unwrap();
     scene.configure_artwork(artwork.clone());
-    let mut client_world = crate::runtime::world::ClientWorld::new_with_entity_assets(
+    let mut client_world = session_world::ClientWorld::new_with_entity_assets(
         Arc::new(RuntimeAssets::diagnostic()),
         Arc::clone(&entities),
     );
-    client_world.stream = Some(stream);
+    client_world.set_stream(stream);
     let mut world = super::actor_frame_allocations::actor_frame_world(
         client_world,
         scene,

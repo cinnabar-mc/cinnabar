@@ -10,8 +10,8 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::{
-    FormButtonImage, FormText, MAX_CUSTOM_FORM_ITEMS, ServerFormModel, UnsupportedForm,
-    button_image, literal_value, optional_text, text_value,
+    CustomFormValue, FormButtonImage, FormText, MAX_CUSTOM_FORM_ITEMS, ServerFormModel,
+    UnsupportedForm, button_image, literal_value, optional_text, text_value,
 };
 
 /// A finite form number compared by bit pattern so the model stays `Eq`.
@@ -39,6 +39,26 @@ pub struct CustomForm {
     pub submit: Option<FormText>,
 }
 
+/// The game phase in which an editable form control is disabled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FormControlLock {
+    #[default]
+    None,
+    Pregame,
+    Ingame,
+}
+
+impl FormControlLock {
+    /// Resolves the lock against the host's current game phase.
+    pub fn is_enabled(self, in_game: bool) -> bool {
+        match self {
+            Self::None => true,
+            Self::Pregame => in_game,
+            Self::Ingame => !in_game,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CustomFormElement {
     Label {
@@ -50,11 +70,13 @@ pub enum CustomFormElement {
     Divider,
     Toggle {
         text: FormText,
+        control_locked: FormControlLock,
         default: bool,
         tooltip: Option<FormText>,
     },
     Slider {
         text: FormText,
+        control_locked: FormControlLock,
         min: FormNumber,
         max: FormNumber,
         step: FormNumber,
@@ -65,6 +87,7 @@ pub enum CustomFormElement {
     },
     StepSlider {
         text: FormText,
+        control_locked: FormControlLock,
         steps: Arc<[FormText]>,
         default: i32,
         tooltip: Option<FormText>,
@@ -83,10 +106,37 @@ pub enum CustomFormElement {
     },
     Input {
         text: FormText,
+        control_locked: FormControlLock,
         placeholder: FormText,
         default: Arc<str>,
         tooltip: Option<FormText>,
     },
+}
+
+impl CustomFormElement {
+    /// What the element submits while the player leaves it alone.
+    pub fn initial_value(&self) -> CustomFormValue {
+        match self {
+            Self::Label { .. } | Self::Header { .. } | Self::Divider => CustomFormValue::Null,
+            Self::Toggle { default, .. } => CustomFormValue::Toggle(*default),
+            Self::Slider { default, .. } => CustomFormValue::Slider(default.get()),
+            Self::StepSlider { default, .. } => CustomFormValue::Step(*default),
+            Self::Dropdown { default, .. } => CustomFormValue::Dropdown(*default),
+            Self::MultiSelect { default, .. } => CustomFormValue::MultiSelect(Arc::clone(default)),
+            Self::Input { default, .. } => CustomFormValue::Input(default.to_string()),
+        }
+    }
+}
+
+/// The value a slider submits at `fraction` of its track, moved `nudge` steps along its grid.
+/// Native sliders work in single precision.
+pub fn slider_grid_value(min: f32, max: f32, step: f32, fraction: f32, nudge: f32) -> f32 {
+    let span = (max - min).max(0.0);
+    let fraction = fraction.clamp(0.0, 1.0);
+    if step <= 0.0 || span == 0.0 {
+        return (min + span * fraction).clamp(min, max);
+    }
+    (step * ((span * fraction / step).round() + nudge) + min).clamp(min, max)
 }
 
 pub(super) fn custom_model(object: &Map<String, Value>) -> ServerFormModel {
@@ -133,11 +183,17 @@ fn element(value: &Value) -> Result<CustomFormElement, UnsupportedForm> {
         Some(value) => Some(text_value(value)?),
     };
     let default = object.get("default").filter(|value| !value.is_null());
+    let control_locked = match object.get("control_locked").and_then(Value::as_str) {
+        Some("pregame") => FormControlLock::Pregame,
+        Some("ingame") => FormControlLock::Ingame,
+        _ => FormControlLock::None,
+    };
     Ok(match kind {
         "label" => CustomFormElement::Label { text },
         "header" => CustomFormElement::Header { text },
         "toggle" => CustomFormElement::Toggle {
             text,
+            control_locked,
             // A well-formed but non-boolean default is skipped, not fatal.
             default: default.and_then(Value::as_bool).unwrap_or(false),
             tooltip,
@@ -155,6 +211,7 @@ fn element(value: &Value) -> Result<CustomFormElement, UnsupportedForm> {
             let finite = |value: f64| FormNumber::new(value).ok_or(UnsupportedForm::Controls);
             CustomFormElement::Slider {
                 text,
+                control_locked,
                 min: finite(min)?,
                 max: finite(max)?,
                 step: finite(step)?,
@@ -167,6 +224,7 @@ fn element(value: &Value) -> Result<CustomFormElement, UnsupportedForm> {
             let steps = string_list(object.get("steps"))?;
             CustomFormElement::StepSlider {
                 text,
+                control_locked,
                 default: index_default(default),
                 steps,
                 tooltip,
@@ -200,6 +258,7 @@ fn element(value: &Value) -> Result<CustomFormElement, UnsupportedForm> {
         },
         "input" => CustomFormElement::Input {
             text,
+            control_locked,
             placeholder: optional_text(object, "placeholder")?,
             default: match default {
                 Some(value) => literal_value(value)?,

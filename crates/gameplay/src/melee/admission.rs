@@ -2,10 +2,10 @@
 
 use super::{Crosshair, MeleeRuntime, PressContext, SwingTracker, queue::Work, resolve_and_send};
 use crate::{
-    BatchSendError,
     movement::MovementTicker,
     survival_mining::{BlockBreakingAuthority, DestroyInput, SurvivalMiningRuntime},
 };
+use protocol::BatchSendError;
 
 /// Current facts used when the next queued press can enter the outbound FIFO.
 pub struct AttackFrame<'a> {
@@ -33,8 +33,11 @@ pub struct AttackEffects<Send, Duration, Request, Predict> {
 #[derive(Debug, Default)]
 pub struct AttackAdmission {
     pub admitted: Option<u64>,
+    /// The actor whose attack entered the outbound FIFO now; vanilla voices its attack sound
+    /// on this frame. Item-directed attacks resolve on the server and are not reported.
+    pub actor_attack: Option<super::ActorHit>,
     pub rotation_tick: Option<u64>,
-    pub cancelled_mining_requests: Vec<i32>,
+    pub mining: crate::survival_mining::MiningAdmission,
 }
 
 /// Advances the queue in order before movement drains. A later pending press never blocks
@@ -54,6 +57,49 @@ pub fn admit_attack_frame(
     >,
 ) -> AttackAdmission {
     admit(runtime, mining, swings, movement, frame, effects, true)
+}
+
+/// Only a fresh mining start waits; existing progress and held delay still advance.
+fn held_input<'a>(
+    runtime: &MeleeRuntime,
+    target: Option<&'a crate::survival_mining::DestroyTarget>,
+    allow_mining_start: bool,
+    now_millis: u64,
+) -> DestroyInput<'a> {
+    if allow_mining_start && !runtime.queue.pending() && !runtime.delays_attack_at(now_millis) {
+        DestroyInput::Held(target)
+    } else {
+        DestroyInput::Continue(target)
+    }
+}
+
+/// Held mining observed just before the frame's first movement tick.
+pub struct HeldBreakFrame<'a> {
+    pub mining_target: &'a crate::survival_mining::DestroyTarget,
+    pub allow_mining_start: bool,
+    pub authority: BlockBreakingAuthority,
+    pub now_millis: u64,
+    pub on_ground: bool,
+}
+
+/// The block held mining finishes before the coming movement tick, which the caller removes
+/// at once. Its actions join that tick through [`admit_attack_frame`].
+pub fn predict_held_break(
+    runtime: &MeleeRuntime,
+    mining: &mut SurvivalMiningRuntime,
+    movement: &MovementTicker,
+    frame: HeldBreakFrame<'_>,
+) -> Option<[i32; 3]> {
+    if runtime.has_queued_work(movement) {
+        return None;
+    }
+    let input = held_input(
+        runtime,
+        Some(frame.mining_target),
+        frame.allow_mining_start,
+        frame.now_millis,
+    );
+    mining.predict_held(movement, input, frame.on_ground, frame.authority)
 }
 
 /// Attempts one ordered press once, preserving only accepted mining work.
@@ -107,11 +153,22 @@ fn admit(
             }
             Work::Predicted { tick, payload } => {
                 if movement.unsent_sample_at(tick).is_none()
-                    || !movement.attach_survival_mining(tick, *payload)
+                    || !payload.attach(movement, tick, &mut result.mining)
                 {
                     break;
                 }
                 mining.carried_prediction(movement.completed_tick());
+                runtime.queue.entries.front_mut().unwrap().work = Work::Carrying { tick };
+            }
+            Work::Refused { tick, payload } => {
+                if movement.unsent_sample_at(tick).is_some() {
+                    if !mining.attach_refused_press(movement, tick, *payload, frame.authority) {
+                        break;
+                    }
+                } else if tick > movement.completed_tick() {
+                    // A press between ticks rides the next tick once it completes.
+                    break;
+                }
                 runtime.queue.entries.front_mut().unwrap().work = Work::Carrying { tick };
             }
             Work::Start {
@@ -128,14 +185,9 @@ fn admit(
                 };
                 let (machine, mut payload) = mining.preview_press(&target, motion, authority);
                 payload.assign_request(&mut effects.request_id);
-                let request = payload
-                    .mine_block
-                    .as_ref()
-                    .map(|request| request.request_id());
                 let broken = payload.broken;
                 let swing = payload.swing;
-                if !movement.attach_survival_mining(tick, payload) {
-                    result.cancelled_mining_requests.extend(request);
+                if !payload.attach(movement, tick, &mut result.mining) {
                     break;
                 }
                 mining.commit_press(machine, tick, movement.completed_tick(), &target, broken);
@@ -153,10 +205,9 @@ fn admit(
                     runtime.queue.entries.pop_front();
                     continue;
                 };
-                if let Some((predicted_tick, payload)) =
+                if let Some((carrier, payload)) =
                     mining.predict_press(movement, target, frame.authority)
                 {
-                    debug_assert_eq!(predicted_tick, tick);
                     if payload.swing
                         && swings.try_attack_swing(tick, (effects.swing_duration)(tick))
                     {
@@ -170,7 +221,7 @@ fn admit(
                         .into_iter()
                         .for_each(&mut effects.predict_break);
                     runtime.queue.entries.front_mut().unwrap().work = Work::Predicted {
-                        tick,
+                        tick: carrier,
                         payload: Box::new(payload),
                     };
                 } else {
@@ -216,6 +267,12 @@ fn admit(
                     break;
                 }
                 result.admitted = Some(entry.id);
+                if let Crosshair::Actor(hit) = crosshair
+                    && press.item_attack.is_none()
+                    && press.selection.is_some()
+                {
+                    result.actor_attack = Some(*hit);
+                }
                 if rotates {
                     result.rotation_tick = Some(press.tick);
                 }
@@ -228,15 +285,17 @@ fn admit(
     if !maintain {
         return result;
     }
-    // Only a fresh mining start waits; existing progress, aborts and held delay still advance.
-    let input = if !frame.attack_held {
-        DestroyInput::Released
-    } else if frame.allow_mining_start && !runtime.queue.pending() {
-        DestroyInput::Held(frame.mining_target)
+    let input = if frame.attack_held {
+        held_input(
+            runtime,
+            frame.mining_target,
+            frame.allow_mining_start,
+            frame.now_millis,
+        )
     } else {
-        DestroyInput::Continue(frame.mining_target)
+        DestroyInput::Released
     };
-    let unsent = mining.step_ticks(
+    let admitted = mining.step_ticks(
         movement,
         input,
         frame.authority,
@@ -251,6 +310,6 @@ fn admit(
         &mut effects.request_id,
         &mut effects.predict_break,
     );
-    result.cancelled_mining_requests.extend(unsent);
+    result.mining.extend(admitted);
     result
 }

@@ -140,7 +140,7 @@ pub(crate) fn station_controls(
     match kind {
         WindowKind::Enchanting => data.set_collection("#enchant_buttons", enchant_buttons(source)),
         WindowKind::Anvil => {
-            let name = source.screen().anvil_name.to_owned();
+            let name = source.screen().shown_anvil_name();
             data.set_global("#text_box_item_name", Scalar::Text(name));
             anvil_cost(source, data);
         }
@@ -149,6 +149,7 @@ pub(crate) fn station_controls(
         WindowKind::Loom => loom_controls(source, data),
         WindowKind::Cartography => data.set_global("#is_none_mode", Scalar::Bool(true)),
         WindowKind::Crafter => crafter_controls(data, source, frame),
+        WindowKind::Trade { .. } => crate::trading::data(source, data),
         _ => {}
     }
 }
@@ -161,6 +162,7 @@ pub fn id_aux_icons(
     icon: impl Fn(&str) -> Option<IconRef>,
 ) -> Vec<(i64, IconRef)> {
     match source.player().inventory.ledger().window_kind() {
+        Some(WindowKind::Trade { .. }) => crate::trading::icons(frame),
         Some(WindowKind::Beacon) => beacon_payment_icons(icon),
         Some(WindowKind::Crafter) => frame
             .recipe_output
@@ -275,6 +277,9 @@ fn stone_key(index: usize) -> i64 {
 
 /// The station widget a hit region presses, for regions that are not item cells.
 pub(crate) fn widget_hit(screen: &str, region: &HitRegion) -> Option<Widget> {
+    if let Some(widget) = crate::trading::hit(screen, region) {
+        return Some(widget);
+    }
     let index = region.collection_index.unwrap_or(0);
     let collection = region.collection.as_deref();
     Some(match (screen, collection) {
@@ -418,14 +423,10 @@ fn stones(source: &dyn ContainerSource, frame: &ContainerFrame<'_>) -> Vec<Colle
         .take(STONECUTTER_CELLS)
         .enumerate()
         .map(|(index, recipe)| {
-            let output = recipe.output;
-            let name = output
-                .and_then(|output| {
-                    frame
-                        .item_names
-                        .get(&(output.network_id, u32::from(output.aux)))
-                })
-                .map_or_else(String::new, |name| name.to_string());
+            let output = recipe.output.as_ref();
+            let hover = output.map_or_else(String::new, |output| {
+                crate::containers::hover_text(frame.item_names, &output.stack())
+            });
             let count = output.map_or(0, |output| output.count);
             let texture = if chosen == Some(recipe.id) {
                 CELL_SELECTED
@@ -447,7 +448,7 @@ fn stones(source: &dyn ContainerSource, frame: &ContainerFrame<'_>) -> Vec<Colle
                     Scalar::Text(texture.to_owned()),
                 )
                 .with("#stone_selector_total_items", Scalar::Num(total as f64))
-                .with("#hover_text", Scalar::Text(name))
+                .with("#hover_text", Scalar::Text(hover))
         })
         .collect()
 }
@@ -521,7 +522,7 @@ fn loom_controls(source: &dyn ContainerSource, data: &mut DataSource) {
 /// Encodes the base, existing overlays and selected overlay in native UI order.
 fn banner_bindings(
     base: u8,
-    current: &[protocol::ItemBannerPattern],
+    current: &[render_api::BannerPattern],
     selected: Option<(&str, u8)>,
 ) -> (String, String) {
     let mut patterns = vec!["0".to_owned()];
@@ -601,6 +602,11 @@ pub(crate) fn collection_len(
         (Some(WindowKind::Storage), "container_items") => {
             ledger.storage_slot_count().unwrap_or(0).min(cells)
         }
+        (Some(WindowKind::VirtualContainer), collection)
+            if collection == json_ui::vanilla::Collection::VirtualContainerItems.as_str() =>
+        {
+            ledger.storage_slot_count().unwrap_or(0).min(cells)
+        }
         (Some(WindowKind::Horse), "container_items") => ledger
             .storage_slot_count()
             .map_or(0, |count| count.saturating_sub(2))
@@ -616,6 +622,13 @@ pub(crate) fn decorate(
     empty: bool,
     item: CollectionItem,
 ) -> CollectionItem {
+    if let Some(valid) = crate::trading::slot_valid(source.player().inventory.ledger(), collection)
+    {
+        return item.with(
+            json_ui::vanilla::Binding::ItemValid.as_str(),
+            Scalar::Bool(valid),
+        );
+    }
     let crafter = source.player().inventory.ledger().window_kind() == Some(WindowKind::Crafter);
     match collection {
         // An empty crafter slot offers to disable itself.
@@ -643,9 +656,11 @@ pub(crate) fn decorate(
 mod anvil_tests;
 #[cfg(test)]
 mod server_menu_tests;
+#[cfg(test)]
+mod stonecutter_tests;
 
 #[cfg(test)]
-mod banner_tests {
+pub(crate) mod banner_tests {
     use std::{
         collections::{BTreeMap, BTreeSet},
         sync::Arc,
@@ -656,10 +671,11 @@ mod banner_tests {
 
     static EXPANDED: BTreeSet<u32> = BTreeSet::new();
     static SCROLL: BTreeMap<String, f64> = BTreeMap::new();
+    static RADIOS: BTreeMap<u64, u16> = BTreeMap::new();
 
     /// Answers only what the loom bindings read.
-    pub(super) struct LoomSource {
-        pub(super) player: player_state::PlayerState,
+    pub(crate) struct LoomSource {
+        pub(crate) player: player_state::PlayerState,
         pub(super) screen: ScreenView<'static>,
     }
 
@@ -706,7 +722,7 @@ mod banner_tests {
     }
 
     /// Supplies authoritative loom input slots and negotiated item identities.
-    pub(super) fn loom_fixture() -> LoomSource {
+    pub(crate) fn loom_fixture() -> LoomSource {
         let mut player = player_state::PlayerState::new(1);
         player
             .inventory
@@ -747,6 +763,7 @@ mod banner_tests {
             screen: ScreenView {
                 mount_equipment: Default::default(),
                 anvil_name: "",
+                anvil_caret: None,
                 anvil_cost: None,
                 recipe_choice: None,
                 beacon: (0, 0),
@@ -763,7 +780,9 @@ mod banner_tests {
                 ),
                 creative_expanded: &EXPANDED,
                 search: "",
+                search_caret: None,
                 container_scroll: &SCROLL,
+                storage_radios: &RADIOS,
                 text_focused: false,
                 book: None,
             },
@@ -830,6 +849,7 @@ mod banner_tests {
                     .contains(assets::facts::ContainerRoles::BEACON_PAYMENT)
             );
             Some(IconRef {
+                color_mask: None,
                 page: u16::try_from(record.network_id).unwrap(),
                 uv: [0, 0, 16, 16],
                 glint: false,
@@ -901,7 +921,7 @@ mod banner_tests {
 
     #[test]
     fn loom_result_preserves_existing_layers_and_adds_the_selected_pattern() {
-        let current = [protocol::ItemBannerPattern {
+        let current = [render_api::BannerPattern {
             pattern: "bs".into(),
             color: 1,
         }];

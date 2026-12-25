@@ -15,8 +15,11 @@ use assets::RuntimeUiAssets;
 use json_ui::{NineSlice, TextureMeta, TextureSource};
 
 use crate::atlas::{BuiltinImages, ServerAtlas, native_sheets::Quads};
+use crate::revision::{AtlasRevision, Revision};
 use crate::sources::{ImageWork, LocalPack, RemoteSource, is_remote};
 use ui::IconRef;
+
+mod resolved;
 
 /// The start screen's title texture, which Cinnabar's own logo replaces.
 pub const TITLE_KEY: &str = "textures/ui/title";
@@ -42,12 +45,23 @@ pub struct TextureSet {
     pub remote: Arc<dyn RemoteSource>,
     /// The host's clock and threads every installed atlas runs its image work on.
     work: ImageWork,
-    /// Full-resolution art-page copies of server textures too big for a server page.
-    full_res: HashMap<String, IconRef>,
-    /// Source ownership for the installed full-resolution mapping across atlas moves.
-    full_res_sources: crate::atlas::OversizedTextures,
     /// A client part's screen: only portable `textures/` paths, never a URL.
     confined: bool,
+    /// Whether active resource packs may override vanilla hotbar textures.
+    custom_pack_hotbar: bool,
+    /// Changes whenever the icons or installed atlas change.
+    revision: Revision,
+    /// What recent paints resolved, kept while [`Self::revision`] holds.
+    resolved: Mutex<resolved::Resolutions>,
+}
+
+/// Identifies everything a paint resolves textures from; any change yields a new value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TextureRevision {
+    set: Revision,
+    atlas: AtlasRevision,
+    /// The carrier's and the server atlas's first texture pages.
+    pages: [u16; 2],
 }
 
 impl TextureSet {
@@ -70,9 +84,10 @@ impl TextureSet {
             builtin: &[],
             remote,
             work,
-            full_res: HashMap::new(),
-            full_res_sources: Default::default(),
             confined: false,
+            custom_pack_hotbar: true,
+            revision: Default::default(),
+            resolved: Default::default(),
         }
     }
 
@@ -103,15 +118,10 @@ impl TextureSet {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Where oversized server textures' full-resolution copies sit, by texture key.
-    pub fn set_full_res(&mut self, full_res: HashMap<String, IconRef>) {
-        self.full_res = full_res;
-        self.full_res_sources = self.oversized();
-    }
-
     /// A package screen's sources: its `files` over the carrier, the icon atlas and the local
     /// vanilla pack, packed into the `pages` dynamic pages from `page`. The server pack, remote
-    /// URLs and paths that leave `textures/` are out of reach.
+    /// URLs and paths that leave `textures/` are out of reach. The custom pack hotbar setting governs
+    /// resource packs, so it never hides these files.
     pub fn confined(&self, files: &[(String, Vec<u8>)], page: u16, pages: usize) -> Self {
         let atlas = ServerAtlas::new(files, None, pages)
             .with_fallbacks(self.vanilla.clone(), None)
@@ -129,37 +139,60 @@ impl TextureSet {
             builtin: self.builtin,
             remote: Arc::clone(&self.remote),
             work: self.work.clone(),
-            full_res: HashMap::new(),
-            full_res_sources: Default::default(),
             confined: true,
+            custom_pack_hotbar: true,
+            revision: Default::default(),
+            resolved: Default::default(),
         }
     }
-    /// Drawn textures too big for a server page, with their source bytes.
-    pub fn oversized(&self) -> crate::atlas::OversizedTextures {
-        self.lock().oversized()
+
+    /// Whether active packs may override vanilla hotbar sprites.
+    #[must_use]
+    pub fn custom_pack_hotbar(&self) -> bool {
+        self.custom_pack_hotbar
+    }
+
+    /// Toggles pack overrides for vanilla hotbar sprites and invalidates cached paints/layouts.
+    pub fn set_custom_pack_hotbar(&mut self, enabled: bool) -> bool {
+        if self.custom_pack_hotbar == enabled {
+            return false;
+        }
+        self.custom_pack_hotbar = enabled;
+        self.metadata_base = self.metadata_revision().wrapping_add(1);
+        self.atlas_mut().set_skip_hotbar_pack_overrides(!enabled);
+        self.revision.bump();
+        true
     }
 
     /// Install a server atlas, wired to the vanilla and remote fallbacks.
     pub fn set_atlas(&mut self, atlas: ServerAtlas, server_page: u16) {
         self.metadata_base = self.metadata_revision().wrapping_add(1);
-        let atlas = atlas
+        let mut atlas = atlas
             .with_native_sheets(!self.confined)
             .with_fallbacks(self.vanilla.clone(), Some(self.remote.clone()))
             .with_carrier(self.carrier.clone())
             .with_builtin_images(self.builtin)
             .with_image_work(self.work.clone());
-        if !self.full_res_sources.same(&atlas.oversized()) {
-            self.full_res.clear();
-            self.full_res_sources = Default::default();
-        }
+        atlas.set_skip_hotbar_pack_overrides(!self.custom_pack_hotbar);
+        atlas.continue_frame(self.atlas_mut());
         self.atlas = Mutex::new(atlas);
         self.server_page = server_page;
+        self.revision.bump();
     }
 
     /// The current source metadata epoch, including atlas replacements.
     pub fn metadata_revision(&self) -> u64 {
         self.metadata_base
             .wrapping_add(self.lock().metadata_revision())
+    }
+
+    /// What a paint holding `atlas`, this set's locked atlas, resolves textures from.
+    pub(crate) fn revision(&self, atlas: &ServerAtlas) -> TextureRevision {
+        TextureRevision {
+            set: self.revision,
+            atlas: atlas.revision(),
+            pages: [self.first_page, self.server_page],
+        }
     }
 
     /// Item icons by texture path and the local vanilla pack; the atlas
@@ -192,7 +225,7 @@ impl<'a> Textures<'a> {
     }
 
     /// A confined set reads only portable `textures/` paths: no URL, no `..`, no other root.
-    fn admits(&self, path: &str) -> bool {
+    pub(crate) fn admits(&self, path: &str) -> bool {
         !self.set.confined
             || path.strip_prefix("textures/").is_some_and(|rest| {
                 rest.split('/').all(|part| {
@@ -218,12 +251,12 @@ impl<'a> Textures<'a> {
     }
 
     fn image(&self, path: &str) -> Option<IconRef> {
+        let images = self.images?;
         // Cinnabar's shipped logo is a base-pack replacement. Actual server
         // titles still win, including while their pixels decode asynchronously.
         if texture_key(path) == TITLE_KEY && self.atlas.has_image(texture_key(path)) {
             return None;
         }
-        let images = self.images?;
         images
             .get(path)
             .or_else(|| images.get(texture_key(path)))
@@ -246,19 +279,34 @@ impl<'a> Textures<'a> {
     /// Whether no source has `path`; a URL still loading, or a local file the artwork atlas has not
     /// packed, is not missing, so it draws nothing instead of white.
     pub fn missing(&self, path: &str) -> bool {
+        if self.known_missing(path) {
+            return true;
+        }
         let key = texture_key(path);
-        !self.admits(path)
+        let missing = !self.admits(path)
             || !is_remote(key)
                 && !std::path::Path::new(path).is_absolute()
                 && self.images.is_none_or(|images| !images.contains_key(path))
                 && !self.atlas.has_image(key)
                 && self.assets.texture(key).is_none()
                 && self.icon(key).is_none()
-                && self.atlas.fallback_size(key).is_none()
+                && self.atlas.fallback_size(key).is_none();
+        if missing {
+            self.remember_missing(path);
+        }
+        missing
     }
 
     /// The texture page and pixel rect `path` draws from.
     pub fn sprite(&self, path: &str) -> Option<(u16, [f32; 4])> {
+        match self.resolved(path) {
+            Some(found) => found.sprite,
+            None => self.find_sprite(path, self.find_native_sheet(path)),
+        }
+    }
+
+    /// Looks up [`Self::sprite`], given whether `path` draws from a native sheet.
+    fn find_sprite(&self, path: &str, native: bool) -> Option<(u16, [f32; 4])> {
         if !self.admits(path) {
             return None;
         }
@@ -267,15 +315,9 @@ impl<'a> Textures<'a> {
             return Some((image.page, [u0, v0, u1 - u0, v1 - v0]));
         }
         let key = self.canonical(path);
-        if self.native_sheet(path)
-            && let Some((offset, rect)) = self.atlas.native_sprite(&key)
-        {
+        if native && let Some((offset, rect)) = self.atlas.native_sprite(&key) {
             let page = self.native_first_page()?.checked_add(offset)?;
             return Some((u16::try_from(page).ok()?, rect));
-        }
-        if let Some(art) = self.set.full_res.get(key.as_ref()) {
-            let [u0, v0, u1, v1] = art.uv.map(f32::from);
-            return Some((art.page, [u0, v0, u1 - u0, v1 - v0]));
         }
         if let Some(server) = self.atlas.placement(&key) {
             return Some((
@@ -296,12 +338,9 @@ impl<'a> Textures<'a> {
         None
     }
 
-    /// Frame strips wait for artwork rather than a preview that merges adjacent frames.
+    /// Frame strips draw only at their source size, never from a shrunk copy that merges frames.
     pub fn animation_sprite(&self, path: &str) -> Option<(u16, [f32; 4])> {
         let sprite = self.sprite(path)?;
-        if self.set.full_res.contains_key(texture_key(path)) {
-            return Some(sprite);
-        }
         let pixels = self.texture(path)?.pixels;
         ([f64::from(sprite.1[2]), f64::from(sprite.1[3])] == pixels).then_some(sprite)
     }
@@ -317,6 +356,14 @@ impl<'a> Textures<'a> {
 
     /// Original images bypass fitted previews while their worker prepares exact texels.
     pub fn native_sheet(&self, path: &str) -> bool {
+        match self.resolved(path) {
+            Some(found) => found.native,
+            None => self.find_native_sheet(path),
+        }
+    }
+
+    /// Looks up [`Self::native_sheet`] in every source.
+    fn find_native_sheet(&self, path: &str) -> bool {
         let key = self.canonical(path);
         !self.set.confined
             && self.image(path).is_none()
@@ -355,9 +402,20 @@ impl TextureSource for Textures<'_> {
             .wrapping_add(self.atlas.metadata_revision())
     }
 
-    fn aseprite_frames(&self, path: &str) -> Option<Arc<[json_ui::AsepriteFrame]>> {
+    fn loading(&self, path: &str) -> bool {
+        if !self.admits(path) || self.image(path).is_some() {
+            return false;
+        }
+        let key = self.canonical(path);
+        if self.native_sheet(path) {
+            return !self.atlas.native_sheet_ready(&key);
+        }
+        self.sprite(path).is_none() && self.atlas.image_loading(&key)
+    }
+
+    fn aseprite_sheet(&self, path: &str) -> Option<Arc<json_ui::AsepriteSheet>> {
         self.admits(path).then_some(())?;
-        self.atlas.aseprite_frames(&self.canonical(path))
+        self.atlas.aseprite_sheet(&self.canonical(path))
     }
 
     fn texture(&self, path: &str) -> Option<TextureMeta> {
@@ -367,8 +425,8 @@ impl TextureSource for Textures<'_> {
         let key = self.canonical(path);
         let key = key.as_ref();
         // The image and its sidecar each come from the highest layer that has
-        // them: the server pack, then the carrier. An image promoted to the art
-        // pages keeps its source size and sidecar.
+        // them: the server pack, then the carrier. A downscaled image keeps its
+        // source size and sidecar.
         let size = self
             .image(path)
             .map(|image| {
@@ -419,17 +477,17 @@ impl TextureSource for Textures<'_> {
 }
 
 /// Ui json sometimes spells a texture with its file extension; sources key it
-/// without one. A URL keeps its whole spelling.
+/// without one. A mixed-case hotbar path takes its vanilla spelling, and a URL keeps its own.
 pub fn texture_key(path: &str) -> &str {
     if is_remote(path) {
         return path;
     }
     for extension in [".png", ".jpg", ".jpeg", ".tga"] {
         if let Some(stem) = path.strip_suffix(extension) {
-            return stem;
+            return crate::atlas::gui_sheet::canonical_key(stem);
         }
     }
-    path
+    crate::atlas::gui_sheet::canonical_key(path)
 }
 
 /// Downloads that never resolve.
@@ -466,10 +524,14 @@ fn test_carrier() -> Arc<RuntimeUiAssets> {
 #[cfg(test)]
 #[path = "textures/animation_tests.rs"]
 mod animation_tests;
+#[cfg(test)]
+#[path = "textures/hotbar_tests.rs"]
+mod hotbar_tests;
 
 #[cfg(test)]
 mod review_tests {
     use {super::*, ui::IconRef};
+
     #[test]
     fn review_texture_metadata_uses_the_drawn_artwork_dimensions() {
         let mut png = Vec::new();
@@ -482,6 +544,7 @@ mod review_tests {
         let images = HashMap::from([(
             "textures/ui/test".into(),
             IconRef {
+                color_mask: None,
                 page: 7,
                 uv: [0, 0, 256, 128],
                 glint: false,

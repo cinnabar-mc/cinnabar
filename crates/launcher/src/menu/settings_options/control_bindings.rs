@@ -50,24 +50,35 @@ pub fn is_gamepad(control: PhysicalControl) -> bool {
     )
 }
 
-/// Displays the pack's Xbox button glyph for a captured gamepad control.
-pub fn gamepad_icon(control: PhysicalControl) -> &'static str {
+/// The emoticon that names a gamepad control in vanilla's server text.
+fn gamepad_emoticon(control: PhysicalControl) -> Option<&'static str> {
+    Some(match control {
+        PhysicalControl::GamepadButton(0) => "xbox_face_button_down",
+        PhysicalControl::GamepadButton(1) => "xbox_face_button_right",
+        PhysicalControl::GamepadButton(2) => "xbox_face_button_up",
+        PhysicalControl::GamepadButton(3) => "xbox_face_button_left",
+        PhysicalControl::GamepadButton(4) => "xbox_bumper_left",
+        PhysicalControl::GamepadButton(5) => "xbox_bumper_right",
+        PhysicalControl::GamepadButton(8) => "xbox_stick_left",
+        PhysicalControl::GamepadButton(9) => "xbox_stick_right",
+        PhysicalControl::GamepadButton(11) => "xbox_dpad_up",
+        PhysicalControl::GamepadButton(12) => "xbox_dpad_down",
+        PhysicalControl::GamepadButton(13) => "xbox_dpad_left",
+        PhysicalControl::GamepadButton(14) => "xbox_dpad_right",
+        PhysicalControl::GamepadAxis { axis: 4, .. } => "xbox_trigger_left",
+        PhysicalControl::GamepadAxis { axis: 5, .. } => "xbox_trigger_right",
+        _ => return None,
+    })
+}
+
+/// The emoticon, without its colons, that vanilla's server text uses for a mouse button or
+/// gamepad control, or `None` for controls it names with text.
+pub fn control_emoticon(control: PhysicalControl) -> Option<&'static str> {
     match control {
-        PhysicalControl::GamepadButton(0) => "textures/ui/xbox_face_button_down",
-        PhysicalControl::GamepadButton(1) => "textures/ui/xbox_face_button_right",
-        PhysicalControl::GamepadButton(2) => "textures/ui/xbox_face_button_up",
-        PhysicalControl::GamepadButton(3) => "textures/ui/xbox_face_button_left",
-        PhysicalControl::GamepadButton(4) => "textures/ui/xbox_bumper_left",
-        PhysicalControl::GamepadButton(5) => "textures/ui/xbox_bumper_right",
-        PhysicalControl::GamepadButton(8) => "textures/ui/xbox_stick_left",
-        PhysicalControl::GamepadButton(9) => "textures/ui/xbox_stick_right",
-        PhysicalControl::GamepadButton(11) => "textures/ui/xbox_dpad_up",
-        PhysicalControl::GamepadButton(12) => "textures/ui/xbox_dpad_down",
-        PhysicalControl::GamepadButton(13) => "textures/ui/xbox_dpad_left",
-        PhysicalControl::GamepadButton(14) => "textures/ui/xbox_dpad_right",
-        PhysicalControl::GamepadAxis { axis: 4, .. } => "textures/ui/xbox_left_trigger",
-        PhysicalControl::GamepadAxis { axis: 5, .. } => "textures/ui/xbox_right_trigger",
-        _ => "",
+        PhysicalControl::MouseButton(1) => Some("mouse_left_button"),
+        PhysicalControl::MouseButton(2) => Some("mouse_right_button"),
+        PhysicalControl::MouseButton(3) => Some("mouse_middle_button"),
+        _ => gamepad_emoticon(control),
     }
 }
 
@@ -153,10 +164,6 @@ mod emote_tests {
         assert_eq!(
             settings.key_control(index),
             Some(PhysicalControl::GamepadButton(13))
-        );
-        assert_eq!(
-            gamepad_icon(settings.key_control(index).unwrap()),
-            "textures/ui/xbox_dpad_left"
         );
         assert!(settings.remap(index, PhysicalControl::GamepadButton(9)));
         let mut loaded =

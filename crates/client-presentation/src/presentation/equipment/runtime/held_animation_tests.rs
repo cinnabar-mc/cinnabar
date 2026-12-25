@@ -84,6 +84,7 @@ pub(in crate::presentation::equipment) fn owner_rig<'a>(
         previous_body_yaw: 0.0,
         body_yaw: 0.0,
         render: &[],
+        visibility: Default::default(),
         attachments: None,
         bone_names: names,
         skin_geometry: None,
@@ -97,6 +98,7 @@ pub(in crate::presentation::equipment) fn owner_rig<'a>(
         java: Default::default(),
         main_hand_equipped: None,
         java_equipped: None,
+        presentation_revision: Default::default(),
     }
 }
 
@@ -104,7 +106,10 @@ pub(in crate::presentation::equipment) fn owner_rig<'a>(
 fn held(identifier: &str) -> ActorEquipmentInput {
     ActorEquipmentInput {
         main: Some(WornItem {
+            trim: None,
             variant: Default::default(),
+            map_id: None,
+            shield_pattern: None,
             charged_projectile: None,
             use_facts: client_world::resolve_item_use(
                 &assets::item_use::diagnostic_profile(identifier),

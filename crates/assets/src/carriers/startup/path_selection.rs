@@ -3,7 +3,7 @@
 
 use std::{ffi::OsString, path::Path, path::PathBuf};
 
-pub const DEFAULT_ASSET_PATH: &str = ".local/assets/compiled/vanilla-v2193.mcbea";
+pub const DEFAULT_ASSET_PATH: &str = ".local/assets/compiled/vanilla-v2259.mcbea";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssetPathSource {
@@ -85,7 +85,7 @@ pub fn select_asset_path_from_environment(
 ) -> AssetSelection {
     select_asset_path_with_default(
         command_line,
-        env_compat::var_os(super::ASSET_PATH_ENVIRONMENT),
+        std::env::var_os(super::ASSET_PATH_ENVIRONMENT),
         default_path,
     )
 }

@@ -1,76 +1,120 @@
 use super::*;
 use render_model::{ActorGpuInstance, ActorRigGeometrySpan};
-use std::collections::hash_map::Entry;
 
 pub(super) struct ActorPipelineSpecializer;
 
 #[derive(Resource)]
 pub(crate) struct ActorPipeline {
+    pub(super) compact: bool,
+    pub(super) motion_supported: bool,
     pub(super) variants: Variants<RenderPipeline, ActorPipelineSpecializer>,
     pub(super) bind_group_layout: BindGroupLayoutDescriptor,
+    pub(super) artwork_layout: BindGroupLayoutDescriptor,
     draw_variants: std::collections::HashMap<
         ActorPipelineContract,
         bevy::render::render_resource::CachedRenderPipelineId,
     >,
     motion_variants: Variants<RenderPipeline, super::motion::MotionSpecializer>,
     motion_ids: std::collections::HashMap<ActorPipelineContract, CachedRenderPipelineId>,
-    /// Unique draw and motion pipelines for each view, retained for readiness and shader reloads.
-    prewarmed: std::collections::HashMap<(Msaa, bool, bool), Vec<CachedRenderPipelineId>>,
+    /// Contracts the render targets cannot represent and pipelines that failed to compile,
+    /// both drawn with the view's unauthored pipeline instead.
+    pub(super) targets: targets::TargetValidation,
+    /// Unique built-in draw and motion pipelines for each view, retained for readiness and
+    /// shader reloads.
+    prewarmed: std::collections::HashMap<(Msaa, bool), Vec<CachedRenderPipelineId>>,
+    /// Pipelines the current session's authored materials and frames requested, per view.
+    /// A pack change retires them from readiness; the pipelines themselves stay in Bevy's
+    /// cache, which cannot destroy them, and are reused if a later pack requests them again.
+    session_prewarmed: std::collections::HashMap<(Msaa, bool), Vec<CachedRenderPipelineId>>,
+    /// The session's published authored rasters and the views that already requested them.
+    session_rasters: (AuthoredRasters, Vec<(Msaa, bool)>),
+    /// (view, word, raster) pairs a frame drew that are already requested, so an unchanged
+    /// pair costs one lookup on later frames.
+    frame_requests:
+        std::collections::HashSet<((Msaa, bool), u32, render_api::render_state::RenderState)>,
 }
 
+/// Authored raster states by material index, as the session publishes them.
+type AuthoredRasters = std::sync::Arc<[(u32, render_api::render_state::RenderState)]>;
+
 impl FromWorld for ActorPipeline {
-    fn from_world(_world: &mut World) -> Self {
-        let bind_group_layout = actor_bind_group_layout();
+    fn from_world(world: &mut World) -> Self {
+        let limit = world
+            .get_resource::<RenderDevice>()
+            .map_or(u32::MAX, |device| {
+                device.limits().max_storage_buffers_per_shader_stage
+            });
+        let compact =
+            limit < crate::device_settings::vertex_storage_buffers(&actor_bind_group_layout());
+        let mut bind_group_layout = actor_bind_group_layout();
+        if compact {
+            bind_group_layout.entries.retain(|entry| entry.binding != 5);
+        }
         let descriptor = actor_pipeline_descriptor(bind_group_layout.clone());
         let mut motion_descriptor = descriptor.clone();
         motion_descriptor.layout.push(super::motion::layout());
         Self {
+            compact,
+            motion_supported: limit
+                >= crate::device_settings::vertex_storage_buffers(&actor_bind_group_layout())
+                    + crate::device_settings::vertex_storage_buffers(&super::motion::layout()),
             motion_variants: Variants::new(super::motion::MotionSpecializer, motion_descriptor),
             motion_ids: Default::default(),
             prewarmed: Default::default(),
+            session_prewarmed: Default::default(),
+            targets: Default::default(),
+            session_rasters: (std::sync::Arc::from([]), Vec::new()),
+            frame_requests: Default::default(),
             variants: Variants::new(ActorPipelineSpecializer, descriptor),
             bind_group_layout,
+            artwork_layout: actor_artwork_layout(),
             draw_variants: Default::default(),
         }
     }
 }
 
 impl ActorPipeline {
+    /// Removes the separate current endpoint binding when both endpoints share one allocation.
+    pub(super) fn entries<'a, 'b>(
+        &self,
+        entries: &'b [BindGroupEntry<'a>],
+    ) -> std::borrow::Cow<'b, [BindGroupEntry<'a>]> {
+        if self.compact {
+            std::borrow::Cow::Owned(
+                entries
+                    .iter()
+                    .filter(|entry| entry.binding != 5)
+                    .cloned()
+                    .collect(),
+            )
+        } else {
+            std::borrow::Cow::Borrowed(entries)
+        }
+    }
+
     /// Queues draw and eligible motion contracts before actors enter a view.
     pub(super) fn prewarm(
         &mut self,
         cache: &PipelineCache,
         msaa: Msaa,
         hdr: bool,
-        enhanced: bool,
     ) -> Option<bevy::render::render_resource::CachedRenderPipelineId> {
-        let view = (msaa, hdr, enhanced);
+        let view = (msaa, hdr);
         if !self.prewarmed.contains_key(&view) {
             let mut ids = Vec::new();
-            for material in prewarm_materials() {
+            for (material, raster) in prewarm_materials() {
                 let key = ActorPipelineKey {
                     msaa,
                     hdr,
-                    enhanced,
                     material,
+                    raster,
                 };
-                let contract = key.contract();
-                let id = match self.draw_variants.entry(contract) {
-                    Entry::Occupied(entry) => *entry.get(),
-                    Entry::Vacant(entry) => {
-                        *entry.insert(self.variants.specialize(cache, key).ok()?)
-                    }
-                };
+                let id = self.request_draw(cache, key)?;
                 if !ids.contains(&id) {
                     ids.push(id);
                 }
-                if super::motion::eligible(material) {
-                    let id = match self.motion_ids.entry(contract) {
-                        Entry::Occupied(entry) => *entry.get(),
-                        Entry::Vacant(entry) => {
-                            *entry.insert(self.motion_variants.specialize(cache, key).ok()?)
-                        }
-                    };
+                if self.motion_supported && super::motion::eligible(material, &key.raster()) {
+                    let id = self.request_motion(cache, key)?;
                     if !ids.contains(&id) {
                         ids.push(id);
                     }
@@ -82,29 +126,102 @@ impl ActorPipeline {
         self.draw_variant(
             msaa,
             hdr,
-            enhanced,
             assets::EntityRenderMaterial::Default as u32,
+            assets::entity::material::UNAUTHORED_RENDER_STATE,
         )
     }
 
+    /// Looks up a draw contract already requested by prewarming or the frame's raster table.
     pub(super) fn draw_variant(
         &self,
         msaa: Msaa,
         hdr: bool,
-        enhanced: bool,
         material: u32,
+        raster: render_api::render_state::RenderState,
     ) -> Option<bevy::render::render_resource::CachedRenderPipelineId> {
         self.draw_variants
             .get(
                 &ActorPipelineKey {
                     msaa,
                     hdr,
-                    enhanced,
                     material,
+                    raster,
                 }
                 .contract(),
             )
             .copied()
+    }
+
+    /// Queues draw and, where the device supports motion, motion pipelines for raster states a
+    /// frame supplies, so authored definitions compile while their actors load rather than on
+    /// first draw.
+    pub(super) fn prewarm_rasters(
+        &mut self,
+        cache: &PipelineCache,
+        view: (Msaa, bool),
+        materials: impl IntoIterator<Item = (u32, render_api::render_state::RenderState)>,
+    ) -> Option<()> {
+        let (msaa, hdr) = view;
+        for (material, raster) in materials {
+            let key = ActorPipelineKey {
+                msaa,
+                hdr,
+                material,
+                raster,
+            };
+            let id = self.request_draw(cache, key)?;
+            let ids = self.session_prewarmed.entry(view).or_default();
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+            if self.motion_supported && super::motion::eligible(material, &raster) {
+                let id = self.request_motion(cache, key)?;
+                let ids = self.session_prewarmed.entry(view).or_default();
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// Requests the (word, raster) pairs a frame's instances draw with that this view has not
+    /// requested yet. An instance whose raster index is outside the table draws unauthored,
+    /// which prewarming already covers.
+    pub(super) fn prewarm_frame(
+        &mut self,
+        cache: &PipelineCache,
+        view: (Msaa, bool),
+        rig: &render_model::ActorRigRenderFrame,
+    ) -> Option<()> {
+        for instance in rig.instances.iter() {
+            let Some(&raster) = rig.rasters.get(instance.raster as usize) else {
+                continue;
+            };
+            let request = (view, instance.material, raster);
+            if self.frame_requests.contains(&request) {
+                continue;
+            }
+            self.prewarm_rasters(cache, view, [(instance.material, raster)])?;
+            self.frame_requests.insert(request);
+        }
+        Some(())
+    }
+
+    /// Adopts a session's published authored rasters. Equal contents keep the views that
+    /// already requested them, so an unchanged reload requests nothing; a change retires the
+    /// previous session's pipelines from readiness.
+    pub(super) fn adopt_session_rasters(&mut self, rasters: &AuthoredRasters) {
+        if std::sync::Arc::ptr_eq(&self.session_rasters.0, rasters) {
+            return;
+        }
+        if *self.session_rasters.0 == **rasters {
+            self.session_rasters.0 = std::sync::Arc::clone(rasters);
+            return;
+        }
+        self.session_rasters = (std::sync::Arc::clone(rasters), Vec::new());
+        self.session_prewarmed.clear();
+        self.frame_requests.clear();
     }
 
     /// Looks up a motion contract already requested by the loading path.
@@ -113,27 +230,23 @@ impl ActorPipeline {
     }
 
     /// Loading completes only when both color and eligible motion pipelines are compiled.
-    pub(super) fn ready(
-        &self,
-        cache: &PipelineCache,
-        msaa: Msaa,
-        hdr: bool,
-        enhanced: bool,
-    ) -> bool {
-        self.ready_with((msaa, hdr, enhanced), |id| {
-            cache.get_render_pipeline(id).is_some()
-        })
+    pub(super) fn ready(&self, cache: &PipelineCache, msaa: Msaa, hdr: bool) -> bool {
+        self.ready_with((msaa, hdr), |id| cache.get_render_pipeline(id).is_some())
     }
 
     /// Polls each distinct pipeline once, including pipelines invalidated by a shader reload.
-    fn ready_with(
+    pub(super) fn ready_with(
         &self,
-        view: (Msaa, bool, bool),
+        view: (Msaa, bool),
         mut compiled: impl FnMut(CachedRenderPipelineId) -> bool,
     ) -> bool {
         self.prewarmed
             .get(&view)
             .is_some_and(|ids| ids.iter().copied().all(&mut compiled))
+            && self
+                .session_prewarmed
+                .get(&view)
+                .is_none_or(|ids| ids.iter().copied().all(&mut compiled))
     }
 }
 
@@ -141,91 +254,152 @@ impl ActorPipeline {
 #[path = "pipeline_readiness_tests.rs"]
 mod readiness_tests;
 
-/// Requests every distinct raster contract before the first actor reaches a view.
-fn prewarm_materials() -> impl Iterator<Item = u32> {
-    let kinds = [
-        assets::EntityRenderMaterial::Default,
-        assets::EntityRenderMaterial::DissolveDepth,
-        assets::EntityRenderMaterial::DissolveColor,
-    ];
-    let ordinary = kinds.into_iter().flat_map(|kind| {
-        [false, true].into_iter().flat_map(move |cull| {
-            [false, true].into_iter().flat_map(move |blend| {
-                [false, true].into_iter().flat_map(move |depth_write| {
-                    [false, true].into_iter().map(move |alpha_test| {
-                        kind.word(Some(assets::EntityRenderMaterialState {
-                            alpha_test,
-                            cull,
-                            blend,
-                            depth_write,
-                            ..Default::default()
-                        }))
-                    })
-                })
-            })
-        })
-    });
-    let additive = kinds.into_iter().flat_map(|kind| {
-        [false, true].into_iter().flat_map(move |cull| {
-            [false, true].into_iter().flat_map(move |depth_write| {
-                [false, true].into_iter().map(move |additive_alpha| {
-                    kind.word(Some(assets::EntityRenderMaterialState {
-                        cull,
-                        depth_write,
-                        blend: true,
-                        additive: true,
-                        additive_alpha,
-                        ..Default::default()
-                    }))
-                })
-            })
-        })
-    });
-    ordinary
-        .chain(additive)
-        .flat_map(|material| {
-            [
-                material,
-                material
-                    | render_model::LEGACY_COMBAT_MATERIAL_FLAG
-                    | render_model::ACTOR_COLOR_MASK_MATERIAL_FLAG,
-            ]
-        })
-        .flat_map(|material| {
-            [
-                Some(material),
-                Some(material | assets::EntityRenderMaterialState::DEPTH_ALWAYS),
-                (material & assets::EntityRenderMaterialState::KIND_MASK
-                    == assets::EntityRenderMaterial::DissolveColor as u32)
-                    .then_some(material | crate::actor::material::LATE_DISSOLVE_COLOR),
-            ]
-            .into_iter()
-            .flatten()
-        })
+#[path = "pipeline/targets.rs"]
+pub(crate) mod targets;
+
+/// The (instance word, raster) pairs the generated native material table, and a layer that
+/// names no material, draw with under every presentation variant: both combat profiles, glint,
+/// dye masks, overlay suppression and the 1.12 worn material. Raster states a server pack
+/// authors arrive separately as the session's rasters, so only this table compiles before any
+/// pack.
+fn prewarm_materials() -> impl Iterator<Item = (u32, render_api::render_state::RenderState)> {
+    use assets::facts::pack::MaterialKind;
+    let rules = assets::facts::pack::rules();
+    let unauthored = render_model::ActorMaterial::default();
+    let native = rules
+        .generated_material_states()
+        .map(move |(name, native)| {
+            let class = rules.material(name);
+            render_model::ActorMaterial {
+                kind: rules.raster(name),
+                state: Some(assets::EntityRenderMaterialState {
+                    // Blended native materials draw in the transparent pass without a cutout.
+                    alpha_test: native.alpha_test && !native.blend,
+                    emissive: native.emissive,
+                    only_emissive: native.only_emissive,
+                    disable_overlay: native.disable_overlay,
+                    color_mask: class == Some(MaterialKind::ColorMask),
+                    multitexture: class == Some(MaterialKind::Multitexture),
+                    texture_mask: native.masked_multitexture,
+                    // The native table names no glint or tint defines.
+                    ..Default::default()
+                }),
+                render_state: Some(native.definition().render_state()),
+                ..Default::default()
+            }
+        });
+    std::iter::once(unauthored)
+        .chain(native)
+        .flat_map(render_model::ActorMaterial::presentation_rasters)
+        .flat_map(with_late_route)
 }
+
+/// A (word, raster) pair, plus the late pass the renderer can route its draw into.
+fn with_late_route(
+    (word, raster): (u32, render_api::render_state::RenderState),
+) -> impl Iterator<Item = (u32, render_api::render_state::RenderState)> {
+    use crate::actor::material::{CLOSING_MASK, LATE_DISSOLVE_COLOR, closes_with_depth_only};
+    let late = if word & assets::EntityRenderMaterialState::KIND_MASK
+        == assets::EntityRenderMaterial::DissolveColor as u32
+    {
+        Some(word | LATE_DISSOLVE_COLOR)
+    } else {
+        closes_with_depth_only(word, &raster).then_some(word | CLOSING_MASK)
+    };
+    std::iter::once(word)
+        .chain(late)
+        .map(move |word| (word, raster))
+}
+
+/// The camera state that selects each view's actor pipeline variants.
+type ActorViews<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static bevy::render::camera::ExtractedCamera,
+        &'static Msaa,
+        bevy::prelude::Has<render_scene::shaderpack::ShaderPackRendering>,
+        bevy::prelude::Has<bevy::prelude::Camera3d>,
+    ),
+>;
 
 pub(super) fn prepare_actor_pipelines(
     cache: Res<PipelineCache>,
     mut pipeline: ResMut<ActorPipeline>,
     readiness: Res<render_scene::ActorPipelineReadiness>,
-    views: Query<(
-        &bevy::render::camera::ExtractedCamera,
-        &Msaa,
-        Option<&render_scene::EnhancedRendering>,
-    )>,
+    preflight: Option<Res<render_scene::SampleCountPreflight>>,
+    views: ActorViews,
+    frame: Option<Res<render_scene::ActorRenderFrame>>,
+    adapter: Option<Res<bevy::render::renderer::RenderAdapter>>,
 ) {
+    if let Some(adapter) = adapter
+        && !pipeline.targets.has_features()
+    {
+        let adapter = adapter.clone();
+        pipeline
+            .targets
+            .set_features(std::sync::Arc::new(move |format| {
+                adapter.get_texture_format_features(format)
+            }));
+    }
+    pipeline.settle_failures(&cache, |id| targets::compile_outcome(&cache, id));
+    if let Some(frame) = &frame {
+        pipeline.adopt_session_rasters(&frame.authored_rasters);
+    }
+    let changed = frame.filter(bevy::ecs::change_detection::DetectChanges::is_changed);
     let mut has_view = false;
     let mut ready = true;
-    for (camera, msaa, enhanced) in &views {
+    for (camera, msaa, shader_pack, world_camera) in &views {
         has_view = true;
-        ready &= pipeline
-            .prewarm(&cache, *msaa, camera.hdr, enhanced.is_some())
-            .is_some()
-            && pipeline.ready(&cache, *msaa, camera.hdr, enhanced.is_some());
+        let requested = crate::pipeline_warmup::requested_sample_mode(
+            preflight
+                .as_ref()
+                .and_then(|preflight| preflight.requested())
+                .and_then(|request| request.for_view(camera.hdr)),
+            world_camera,
+            shader_pack,
+        );
+        let counts = std::iter::once(*msaa).chain(requested);
+        for msaa in counts.flat_map(crate::pipeline_warmup::sample_modes) {
+            let view = (msaa, camera.hdr);
+            if pipeline.prewarm(&cache, msaa, camera.hdr).is_none() {
+                ready = false;
+                continue;
+            }
+            // A session's authored materials compile once per view, when its pack loads.
+            if !pipeline.session_rasters.1.contains(&view) {
+                let session = std::sync::Arc::clone(&pipeline.session_rasters.0);
+                if pipeline
+                    .prewarm_rasters(
+                        &cache,
+                        view,
+                        session.iter().copied().flat_map(with_late_route),
+                    )
+                    .is_some()
+                {
+                    pipeline.session_rasters.1.push(view);
+                }
+            }
+            ready &= changed
+                .as_ref()
+                .is_none_or(|frame| pipeline.prewarm_frame(&cache, view, &frame.rig).is_some())
+                && pipeline.ready(&cache, msaa, camera.hdr);
+        }
     }
     readiness.publish(has_view && ready);
+    readiness.publish_material_fallbacks(
+        u32::try_from(pipeline.targets.fallback_count()).unwrap_or(u32::MAX),
+    );
 }
 
+/// A sample-count switch waits on actor variants as it does on every other warm-up owner.
+impl crate::pipeline_warmup::PendingPipelines for render_scene::ActorPipelineReadiness {
+    fn pending(&self) -> bool {
+        !self.is_ready()
+    }
+}
+
+/// The buffers every actor draw of a frame shares.
 pub(super) fn actor_bind_group_layout() -> BindGroupLayoutDescriptor {
     BindGroupLayoutDescriptor::new(
         "instanced actor bind group layout",
@@ -291,6 +465,15 @@ pub(super) fn actor_bind_group_layout() -> BindGroupLayoutDescriptor {
                 },
                 count: None,
             },
+        ],
+    )
+}
+
+/// One artwork page's textures and material, bound apart from the buffers new meshes replace.
+pub(super) fn actor_artwork_layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor::new(
+        "actor artwork bind group layout",
+        &[
             BindGroupLayoutEntry {
                 binding: 6,
                 visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
@@ -309,11 +492,11 @@ pub(super) fn actor_bind_group_layout() -> BindGroupLayoutDescriptor {
             },
             BindGroupLayoutEntry {
                 binding: 8,
-                visibility: ShaderStages::FRAGMENT,
+                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: BufferSize::new(16),
+                    min_binding_size: BufferSize::new(size_of::<MaterialClass>() as u64),
                 },
                 count: None,
             },
@@ -381,9 +564,17 @@ pub(super) fn actor_bind_group_layout() -> BindGroupLayoutDescriptor {
 pub(super) fn actor_pipeline_descriptor(
     bind_group_layout: BindGroupLayoutDescriptor,
 ) -> RenderPipelineDescriptor {
-    RenderPipelineDescriptor {
+    let compact = !bind_group_layout
+        .entries
+        .iter()
+        .any(|entry| entry.binding == 5);
+    let mut descriptor = RenderPipelineDescriptor {
         label: Some("bounded shared actor pipeline".into()),
-        layout: vec![bind_group_layout, crate::lighting::layout()],
+        layout: vec![
+            bind_group_layout,
+            crate::lighting::layout(),
+            actor_artwork_layout(),
+        ],
         vertex: VertexState {
             shader: ACTOR_SHADER_HANDLE,
             entry_point: Some("actor_vertex".into()),
@@ -408,15 +599,26 @@ pub(super) fn actor_pipeline_descriptor(
             bias: default(),
         }),
         ..default()
+    };
+    if compact {
+        descriptor.vertex.shader_defs.push("COMPACT_BONES".into());
+        descriptor
+            .fragment
+            .as_mut()
+            .unwrap()
+            .shader_defs
+            .push("COMPACT_BONES".into());
     }
+    descriptor
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct ActorPipelineKey {
     pub(super) msaa: Msaa,
     pub(super) hdr: bool,
-    pub(super) enhanced: bool,
     pub(super) material: u32,
+    /// Complete raster state; stencil and depth bias do not distinguish pipelines.
+    pub(super) raster: render_api::render_state::RenderState,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -424,28 +626,27 @@ pub(super) struct ActorPipelineContract {
     msaa: Msaa,
     format: TextureFormat,
     kind: assets::EntityRenderMaterial,
-    cull: bool,
-    blend: bool,
-    depth_write: bool,
-    depth_always: bool,
-    additive: bool,
-    additive_alpha: bool,
+    /// The raster state as the pipeline observes it: see [`ActorPipelineKey::contract`].
+    raster: render_api::render_state::RenderState,
     alpha_to_coverage: bool,
-    write_alpha: bool,
 }
 
 impl ActorPipelineKey {
+    /// The raster state this key draws with.
+    pub(super) fn raster(&self) -> render_api::render_state::RenderState {
+        crate::actor::material::lowered(self.raster)
+    }
+
     /// Coalesces shader-only material flags while retaining distinct coverage and depth states.
+    /// Raster fields a pipeline cannot observe collapse, so draws that compile to the same
+    /// pipeline share one contract: a dissolve depth pass writes no colour, so its blend and
+    /// write mask do not matter; a dissolve colour pass with a depth test always tests for
+    /// equality; nothing blends into a target without writes; and an untested draw writes no
+    /// depth.
     pub(super) fn contract(self) -> ActorPipelineContract {
-        let state = crate::actor::material::state(self.material).unwrap_or(
-            assets::EntityRenderMaterialState {
-                alpha_test: false,
-                cull: false,
-                blend: false,
-                depth_write: true,
-                ..Default::default()
-            },
-        );
+        use render_api::render_state::CompareFunction as Compare;
+        let mut raster = self.raster();
+        let state = crate::actor::material::state(self.material).unwrap_or_default();
         let kind = match self.material & assets::EntityRenderMaterialState::KIND_MASK {
             value if value == assets::EntityRenderMaterial::DissolveDepth as u32 => {
                 assets::EntityRenderMaterial::DissolveDepth
@@ -457,36 +658,56 @@ impl ActorPipelineKey {
         };
         let format = if self.hdr {
             render_scene::SCENE_HDR_FORMAT
-        } else if super::phase::sorted(self.material)
-            && crate::chunk::transparent::gamma_pass::admitted(self.hdr, self.msaa, self.enhanced)
+        } else if super::phase::sorted(self.material, &raster)
+            && crate::chunk::transparent::gamma_pass::admitted(self.hdr, self.msaa)
         {
             render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
+        let alpha_to_coverage = self.msaa.samples() > 1
+            && raster.blend.is_none()
+            && (raster.alpha_to_coverage || state.alpha_test)
+            && !state.texture_mask
+            && !state.emissive
+            && !state.color_mask
+            && self.material & render_model::ACTOR_COLOR_MASK_MATERIAL_FLAG == 0
+            && self.material & assets::EntityRenderMaterialState::KIND_MASK
+                != assets::EntityRenderMaterial::Dragon as u32
+            && kind == assets::EntityRenderMaterial::Default;
+        // Legacy combat dye keeps the destination alpha the dye mask reads.
+        let dyed = render_model::LEGACY_COMBAT_MATERIAL_FLAG
+            | render_model::ACTOR_COLOR_MASK_MATERIAL_FLAG;
+        if self.material & dyed == dyed {
+            raster.write_alpha = false;
+        }
+        match kind {
+            assets::EntityRenderMaterial::DissolveDepth => {
+                raster.write_color = false;
+                raster.write_alpha = false;
+            }
+            assets::EntityRenderMaterial::DissolveColor
+                if !matches!(raster.depth.compare, None | Some(Compare::Always)) =>
+            {
+                raster.depth.compare = Some(Compare::Equal);
+            }
+            _ => {}
+        }
+        if !raster.write_color && !raster.write_alpha {
+            raster.blend = None;
+        }
+        if raster.depth.compare.is_none() {
+            raster.depth.compare = Some(Compare::Always);
+            raster.depth.write = false;
+        }
+        // Coverage is decided above; the shared raster field is not lowered on its own.
+        raster.alpha_to_coverage = false;
         ActorPipelineContract {
             msaa: self.msaa,
             format,
             kind,
-            cull: state.cull,
-            blend: state.blend,
-            depth_write: state.depth_write,
-            depth_always: state.depth_always,
-            additive: state.blend && state.additive,
-            additive_alpha: state.blend && state.additive && state.additive_alpha,
-            write_alpha: self.material
-                & (render_model::LEGACY_COMBAT_MATERIAL_FLAG
-                    | render_model::ACTOR_COLOR_MASK_MATERIAL_FLAG)
-                != (render_model::LEGACY_COMBAT_MATERIAL_FLAG
-                    | render_model::ACTOR_COLOR_MASK_MATERIAL_FLAG),
-            alpha_to_coverage: self.msaa.samples() > 1
-                && state.alpha_test
-                && !state.blend
-                && !state.emissive
-                && self.material & render_model::ACTOR_COLOR_MASK_MATERIAL_FLAG == 0
-                && self.material & assets::EntityRenderMaterialState::KIND_MASK
-                    != assets::EntityRenderMaterial::Dragon as u32
-                && kind == assets::EntityRenderMaterial::Default,
+            raster,
+            alpha_to_coverage,
         }
     }
 }
@@ -507,45 +728,12 @@ impl Specializer<RenderPipeline> for ActorPipelineSpecializer {
         let contract = key.contract();
         descriptor.multisample.count = contract.msaa.samples();
         crate::alpha_coverage::apply(descriptor, contract.alpha_to_coverage);
-        let state = crate::actor::material::state(key.material);
-        if let Some(state) = state {
-            descriptor.primitive.cull_mode = state
-                .cull
-                .then_some(bevy::render::render_resource::Face::Back);
-            descriptor
-                .depth_stencil
-                .as_mut()
-                .unwrap()
-                .depth_write_enabled = Some(state.depth_write);
-            descriptor.fragment.as_mut().unwrap().targets[0]
-                .as_mut()
-                .unwrap()
-                .blend = crate::actor::material::blend_state(state);
-        }
-        let kind = key.material & assets::EntityRenderMaterialState::KIND_MASK;
-        if !contract.write_alpha {
-            descriptor.fragment.as_mut().unwrap().targets[0]
-                .as_mut()
-                .unwrap()
-                .write_mask = ColorWrites::COLOR;
-        }
-        if kind == assets::EntityRenderMaterial::DissolveDepth as u32 {
-            descriptor.fragment.as_mut().unwrap().targets[0]
-                .as_mut()
-                .unwrap()
-                .write_mask = ColorWrites::empty();
-        } else if kind == assets::EntityRenderMaterial::DissolveColor as u32 {
-            descriptor.depth_stencil.as_mut().unwrap().depth_compare = Some(CompareFunction::Equal);
-        }
-        if state.is_some_and(|state| state.depth_always) {
-            descriptor.depth_stencil.as_mut().unwrap().depth_compare =
-                Some(CompareFunction::Always);
-        }
+        crate::actor::material::lower_raster(descriptor, &contract.raster);
         let fragment = descriptor.fragment.as_mut().unwrap();
         fragment.targets[0].as_mut().unwrap().format = contract.format;
         // Sorted-pass spans share the transparent pass's gamma-encoded target.
-        if super::phase::sorted(key.material)
-            && crate::chunk::transparent::gamma_pass::admitted(key.hdr, key.msaa, key.enhanced)
+        if super::phase::sorted(key.material, &key.raster())
+            && crate::chunk::transparent::gamma_pass::admitted(key.hdr, key.msaa)
         {
             fragment.shader_defs.push(bevy::shader::ShaderDefVal::Bool(
                 "ACTOR_GAMMA_BLEND".into(),

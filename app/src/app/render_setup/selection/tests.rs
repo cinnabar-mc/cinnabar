@@ -1,5 +1,6 @@
 use super::*;
-use launcher::graphics_backend::INTEL_PCI_VENDOR;
+use launcher::graphics_backend::{INTEL_PCI_VENDOR, NVIDIA_PCI_VENDOR};
+use std::sync::Arc;
 
 /// Builds a candidate with no native resources so selection policy can be tested offline.
 fn candidate(backend: Backend, kind: wgpu::DeviceType, vendor: u32) -> Candidate<()> {
@@ -15,6 +16,7 @@ fn candidate(backend: Backend, kind: wgpu::DeviceType, vendor: u32) -> Candidate
             integrated: kind == wgpu::DeviceType::IntegratedGpu,
         },
         device_type: kind,
+        driver_rule: None,
         native: (),
     }
 }
@@ -91,20 +93,20 @@ fn device_rejections_continue_across_adapters_and_apis_until_success_or_exhausti
 }
 
 #[test]
-fn discrete_dx12_beats_integrated_or_software_vulkan_and_vendor_order_breaks_ties() {
+fn discrete_vulkan_beats_integrated_or_software_dx12_and_dx12_breaks_ties_for_every_vendor() {
     for kind in [wgpu::DeviceType::IntegratedGpu, wgpu::DeviceType::Cpu] {
         let mut adapters = vec![
-            candidate(Backend::Vulkan, kind, 0),
-            candidate(Backend::Dx12, wgpu::DeviceType::DiscreteGpu, 0),
+            candidate(Backend::Dx12, kind, 0),
+            candidate(Backend::Vulkan, wgpu::DeviceType::DiscreteGpu, 0),
         ];
         rank(
             &mut adapters,
             Platform::Windows,
             wgpu::PowerPreference::HighPerformance,
         );
-        assert_eq!(adapters[0].backend, Backend::Dx12);
+        assert_eq!(adapters[0].backend, Backend::Vulkan);
     }
-    for (vendor, preferred) in [(INTEL_PCI_VENDOR, Backend::Dx12), (0, Backend::Vulkan)] {
+    for vendor in [NVIDIA_PCI_VENDOR, 0x1002, INTEL_PCI_VENDOR] {
         let mut adapters = vec![
             candidate(Backend::Vulkan, wgpu::DeviceType::DiscreteGpu, vendor),
             candidate(Backend::Dx12, wgpu::DeviceType::DiscreteGpu, vendor),
@@ -114,7 +116,7 @@ fn discrete_dx12_beats_integrated_or_software_vulkan_and_vendor_order_breaks_tie
             Platform::Windows,
             wgpu::PowerPreference::HighPerformance,
         );
-        assert_eq!(adapters[0].backend, preferred);
+        assert_eq!(adapters[0].backend, Backend::Dx12, "{vendor:#x}");
     }
     let mut adapters: Vec<_> = [
         wgpu::DeviceType::Cpu,
@@ -141,48 +143,222 @@ fn discrete_dx12_beats_integrated_or_software_vulkan_and_vendor_order_breaks_tie
     );
 }
 
-#[test]
-fn blocklisted_vulkan_is_removed_before_trying_working_dx12() {
+/// One GPU listed by both APIs with the driver version each reports.
+fn gpu(kind: wgpu::DeviceType, vendor: u32, vulkan: &str, dx12: &str) -> [Candidate<()>; 2] {
+    [(Backend::Vulkan, vulkan), (Backend::Dx12, dx12)].map(|(api, version)| {
+        let mut gpu = candidate(api, kind, vendor);
+        gpu.identity.driver_version = version.into();
+        gpu
+    })
+}
+
+/// Selects for Windows Auto from `hardware` and WARP, without an API that `crashed` earlier.
+/// Returns the API and device type of the first adapter that `works`, the passes taken and the
+/// startup line.
+fn auto(
+    crashed: Option<Backend>,
+    hardware: impl Fn() -> Vec<Candidate<()>>,
+    works: impl Fn(&Candidate<()>) -> bool,
+) -> (Backend, wgpu::DeviceType, usize, String) {
     let root = tempfile::tempdir().unwrap();
     let mut guard = StartupGuard::open(root.path()).unwrap();
-    let mut adapters: Vec<_> = [Backend::Vulkan, Backend::Dx12]
-        .into_iter()
-        .map(|api| {
-            let mut candidate = candidate(api, wgpu::DeviceType::IntegratedGpu, INTEL_PCI_VENDOR);
-            candidate.identity.driver_version = "101.2114".into();
-            candidate
+    if let Some(backend) = crashed {
+        guard.recovery.recover(
+            &candidate(backend, wgpu::DeviceType::DiscreteGpu, 0)
+                .attempt(Stage::CreatingDevice, false),
+        );
+    }
+    let allowed = Platform::Windows.automatic_backends();
+    let mut passes = 0;
+    let mut drivers = FlaggedDrivers::default();
+    let (backend, kind) = with_recovery(&mut guard, allowed, false, |guard| {
+        passes += 1;
+        let failed = guard.recovery.failed_backends();
+        let order = launcher::graphics_backend::candidates(allowed, allowed, None, None, failed);
+        let mut adapters = hardware();
+        adapters.push(candidate(Backend::Dx12, wgpu::DeviceType::Cpu, 0x1414));
+        adapters.retain(|a| order.contains(&a.backend));
+        for adapter in &mut adapters {
+            drivers.flag(adapter, Platform::Windows, false);
+        }
+        rank(
+            &mut adapters,
+            Platform::Windows,
+            wgpu::PowerPreference::HighPerformance,
+        );
+        try_candidates(adapters, guard, false, |a| {
+            drivers.trying(&a);
+            if works(&a) {
+                Ok((a.backend, a.device_type))
+            } else {
+                bail!("device rejected")
+            }
         })
-        .collect();
-    assert!(
-        adapters
-            .iter()
-            .all(|a| eligible(a, Platform::Windows, None, false, true))
+    })
+    .unwrap();
+    let line = summary(None, None, backend, None, &drivers);
+    (backend, kind, passes, line)
+}
+
+const USED: &str = "; used as a last resort despite its driver rule: test GPU ";
+const SKIPPED: &str = "; skipped test GPU ";
+
+#[test]
+fn auto_prefers_unflagged_intel_apis_then_flagged_hardware_then_software() {
+    let integrated = wgpu::DeviceType::IntegratedGpu;
+    for (vulkan, dx12, expected, used, skipped) in [
+        ("101.3430", "31.0.101.3430", Backend::Dx12, None, None),
+        (
+            "101.3429",
+            "31.0.101.3429",
+            Backend::Vulkan,
+            None,
+            Some("(Dx12)"),
+        ),
+        (
+            "100.9126",
+            "32.0.100.9126",
+            Backend::Dx12,
+            None,
+            Some("(Vulkan)"),
+        ),
+        (
+            "101.2111",
+            "30.0.101.2111",
+            Backend::Dx12,
+            Some("(Dx12)"),
+            Some("(Vulkan)"),
+        ),
+    ] {
+        let hardware = || Vec::from(gpu(integrated, INTEL_PCI_VENDOR, vulkan, dx12));
+        let (backend, kind, passes, line) = auto(None, hardware, |_| true);
+        assert_eq!((backend, kind, passes), (expected, integrated, 1), "{dx12}");
+        for (prefix, api) in [(USED, used), (SKIPPED, skipped)] {
+            assert_eq!(
+                line.matches(prefix).count(),
+                usize::from(api.is_some()),
+                "{line}"
+            );
+            assert!(
+                api.is_none_or(|api| line.contains(&format!("{prefix}{api}: "))),
+                "{line}"
+            );
+        }
+    }
+    let (backend, kind, passes, _) = auto(None, Vec::new, |_| true);
+    assert_eq!(
+        (backend, kind, passes),
+        (Backend::Dx12, wgpu::DeviceType::Cpu, 1)
     );
-    adapters.retain(|a| eligible(a, Platform::Windows, None, false, false));
-    assert_eq!(adapters.len(), 1);
-    let selected = try_candidates(adapters, &mut guard, false, |a| Ok(a.backend)).unwrap();
-    assert_eq!(selected, Backend::Dx12);
+}
+
+#[test]
+fn intel_without_vulkan_after_a_crash_uses_flagged_dx12_instead_of_software() {
+    let integrated = wgpu::DeviceType::IntegratedGpu;
+    let hardware = || {
+        Vec::from(gpu(
+            integrated,
+            INTEL_PCI_VENDOR,
+            "101.2145",
+            "31.0.101.2145",
+        ))
+    };
+    let (backend, kind, passes, line) = auto(Some(Backend::Vulkan), hardware, |_| true);
+    assert_eq!((backend, kind, passes), (Backend::Dx12, integrated, 1));
+    assert!(
+        line.contains(&format!("{USED}(Dx12): Intel drivers older than")),
+        "{line}"
+    );
+    assert!(!line.contains("; skipped"), "{line}");
+}
+
+/// A second pass would clear the DX12 exclusion and start the crashing API again.
+#[test]
+fn old_nvidia_falls_back_to_flagged_vulkan_after_a_dx12_crash() {
+    let discrete = wgpu::DeviceType::DiscreteGpu;
+    let hardware = || Vec::from(gpu(discrete, NVIDIA_PCI_VENDOR, "429.99", "26.21.14.2999"));
+    let (backend, kind, passes, line) = auto(None, hardware, |_| true);
+    assert_eq!((backend, kind, passes), (Backend::Dx12, discrete, 1));
+    assert!(line.contains(&format!("{SKIPPED}(Vulkan): ")), "{line}");
+    let (backend, kind, passes, line) = auto(Some(Backend::Dx12), hardware, |_| true);
+    assert_eq!((backend, kind, passes), (Backend::Vulkan, discrete, 1));
+    assert!(
+        line.contains(&format!("{USED}(Vulkan): NVIDIA drivers older than")),
+        "{line}"
+    );
+    assert!(!line.contains("; skipped"), "{line}");
+}
+
+#[test]
+fn flagged_adapters_that_fail_are_reported_neither_used_nor_skipped() {
+    let software = wgpu::DeviceType::Cpu;
+    let integrated = wgpu::DeviceType::IntegratedGpu;
+    let hardware = || {
+        Vec::from(gpu(
+            integrated,
+            INTEL_PCI_VENDOR,
+            "101.2111",
+            "30.0.101.2111",
+        ))
+    };
+    let (backend, kind, passes, line) = auto(None, hardware, |a| a.device_type == software);
+    assert_eq!((backend, kind, passes), (Backend::Dx12, software, 1));
+    assert!(
+        !line.contains("driver rule") && !line.contains("; skipped"),
+        "{line}"
+    );
+}
+
+#[test]
+fn flagged_discrete_hardware_ranks_between_other_hardware_and_software() {
+    let mut adapters = [
+        wgpu::DeviceType::Cpu,
+        wgpu::DeviceType::DiscreteGpu,
+        wgpu::DeviceType::Other,
+    ]
+    .map(|kind| candidate(Backend::Vulkan, kind, 0));
+    adapters[1].driver_rule = Some("flagged".into());
+    rank(
+        &mut adapters,
+        Platform::Windows,
+        wgpu::PowerPreference::HighPerformance,
+    );
+    assert_eq!(
+        adapters.map(|a| a.device_type),
+        [
+            wgpu::DeviceType::Other,
+            wgpu::DeviceType::DiscreteGpu,
+            wgpu::DeviceType::Cpu
+        ]
+    );
+}
+
+#[test]
+fn explicit_apis_bypass_driver_rules() {
+    let integrated = wgpu::DeviceType::IntegratedGpu;
+    for explicit in [false, true] {
+        let [intel_vulkan, intel_dx12] =
+            gpu(integrated, INTEL_PCI_VENDOR, "101.2111", "30.0.101.2111");
+        let [nvidia_vulkan, _] = gpu(
+            wgpu::DeviceType::DiscreteGpu,
+            NVIDIA_PCI_VENDOR,
+            "429.99",
+            "26.21.14.2999",
+        );
+        for mut old in [intel_vulkan, intel_dx12, nvidia_vulkan] {
+            FlaggedDrivers::default().flag(&mut old, Platform::Windows, explicit);
+            assert_eq!(old.driver_rule.is_none(), explicit);
+        }
+    }
 }
 
 #[test]
 fn a_name_restricts_every_api_without_unnamed_fallback() {
     for backend in [Backend::Vulkan, Backend::Dx12] {
         let a = candidate(backend, wgpu::DeviceType::DiscreteGpu, 0);
-        assert!(eligible(
-            &a,
-            Platform::Windows,
-            Some("TEST gpu"),
-            false,
-            false
-        ));
-        assert!(!eligible(
-            &a,
-            Platform::Windows,
-            Some("missing"),
-            false,
-            false
-        ));
-        assert!(!eligible(&a, Platform::Windows, None, true, false));
+        assert!(matches_request(&a, Some("TEST gpu"), false));
+        assert!(!matches_request(&a, Some("missing"), false));
+        assert!(!matches_request(&a, None, true));
     }
 }
 
@@ -190,6 +366,7 @@ fn a_name_restricts_every_api_without_unnamed_fallback() {
 struct DropCheck {
     root: std::path::PathBuf,
     backend: Backend,
+    _token: Arc<()>,
 }
 
 impl Drop for DropCheck {
@@ -202,35 +379,69 @@ impl Drop for DropCheck {
     }
 }
 
+/// Builds a candidate that owns `native`, so a test can observe its release.
+fn owning<T>(backend: Backend, native: T) -> Candidate<T> {
+    let fixture = candidate(backend, wgpu::DeviceType::DiscreteGpu, 0);
+    Candidate {
+        backend,
+        identity: fixture.identity,
+        device_type: fixture.device_type,
+        driver_rule: None,
+        native,
+    }
+}
+
 #[test]
-fn unused_candidates_are_dropped_under_their_own_api_before_restoring_presentation() {
-    let root = tempfile::tempdir().unwrap();
-    let mut guard = StartupGuard::open(root.path()).unwrap();
-    let adapters = [Backend::Dx12, Backend::Vulkan]
-        .into_iter()
-        .map(|backend| {
-            let fixture = candidate(backend, wgpu::DeviceType::DiscreteGpu, 0);
-            Candidate {
-                backend,
-                identity: fixture.identity,
-                device_type: fixture.device_type,
-                native: DropCheck {
+fn unused_candidates_are_dropped_under_their_own_api_except_dx12_after_dx12() {
+    use Backend::{Dx12, Vulkan};
+    for (order, expected) in [
+        (vec![Dx12, Dx12, Vulkan], vec![true, false, true]),
+        (vec![Vulkan, Dx12], vec![true, true]),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let mut guard = StartupGuard::open(root.path()).unwrap();
+        let (adapters, tokens): (Vec<_>, Vec<_>) = order
+            .iter()
+            .map(|&backend| {
+                let token = Arc::new(());
+                let native = DropCheck {
                     root: root.path().to_owned(),
                     backend,
-                },
+                    _token: Arc::clone(&token),
+                };
+                (owning(backend, native), token)
+            })
+            .unzip();
+        let selected = try_candidates(adapters, &mut guard, false, |a| Ok(a.backend)).unwrap();
+        assert_eq!(selected, order[0]);
+        let released: Vec<_> = tokens.iter().map(|t| Arc::strong_count(t) == 1).collect();
+        assert_eq!(released, expected, "{order:?}");
+        let pending = StartupGuard::pending(root.path()).unwrap().unwrap();
+        assert_eq!(pending.backend, selected);
+        assert_eq!(pending.stage, Stage::FirstPresentation);
+    }
+}
+
+#[test]
+fn unused_dx12_candidates_outlive_dx12_startup_when_another_apis_cleanup_fails() {
+    let root = tempfile::tempdir().unwrap();
+    let mut guard = StartupGuard::open(root.path()).unwrap();
+    let token = Arc::new(());
+    let adapters = [Backend::Dx12, Backend::Vulkan, Backend::Dx12]
+        .map(|backend| owning(backend, Arc::clone(&token)))
+        .into();
+    let selected = try_candidates(adapters, &mut guard, false, |_| {
+        for entry in std::fs::read_dir(root.path())? {
+            let path = entry?.path();
+            if path.extension() == Some("json".as_ref()) {
+                std::fs::remove_file(&path)?;
+                std::fs::create_dir(&path)?;
             }
-        })
-        .collect();
-    let selected = try_candidates(adapters, &mut guard, false, |candidate| {
-        let backend = candidate.backend;
-        drop(candidate);
-        Ok(backend)
-    })
-    .unwrap();
-    assert_eq!(selected, Backend::Dx12);
-    let pending = StartupGuard::pending(root.path()).unwrap().unwrap();
-    assert_eq!(pending.backend, Backend::Dx12);
-    assert_eq!(pending.stage, Stage::FirstPresentation);
+        }
+        Ok(())
+    });
+    assert!(selected.is_err());
+    assert_eq!(Arc::strong_count(&token), 2, "only the unused DX12 stays");
 }
 
 #[test]
@@ -315,6 +526,44 @@ fn excluded_vulkan_retries_once_when_gl_has_no_usable_adapter_or_device() {
 }
 
 #[test]
+fn android_leaves_gles_unprobed_while_vulkan_works() {
+    use Backend::{Dx12, Gl, Vulkan};
+    let android = Platform::Android;
+    for (platform, order, working, expected) in [
+        (android, vec![Vulkan, Gl], Some(Vulkan), vec![vec![Vulkan]]),
+        (
+            android,
+            vec![Vulkan, Gl],
+            Some(Gl),
+            vec![vec![Vulkan], vec![Gl]],
+        ),
+        (
+            android,
+            vec![Vulkan, Gl],
+            None,
+            vec![vec![Vulkan], vec![Gl]],
+        ),
+        (android, vec![], None, vec![vec![]]),
+        (
+            Platform::Windows,
+            vec![Dx12, Vulkan],
+            Some(Vulkan),
+            vec![vec![Dx12, Vulkan]],
+        ),
+    ] {
+        let mut probed = Vec::new();
+        let result = try_apis(platform, &order, |apis| {
+            probed.push(apis.to_vec());
+            working
+                .filter(|api| apis.contains(api))
+                .context("no usable adapter")
+        });
+        assert_eq!(probed, expected, "{platform:?} {working:?}");
+        assert_eq!(result.ok(), working);
+    }
+}
+
+#[test]
 fn working_fallback_and_explicit_selection_do_not_reset_exclusions() {
     for explicit in [false, true] {
         let root = tempfile::tempdir().unwrap();
@@ -343,20 +592,136 @@ fn working_fallback_and_explicit_selection_do_not_reset_exclusions() {
 }
 
 #[test]
-fn failed_video_choice_retries_auto_only_for_the_current_launch() {
+fn failed_video_choice_falls_back_to_auto_without_that_api_and_reports_why() {
     for auto_succeeds in [false, true] {
         let saved = Some(Backend::Dx12);
         let mut attempts = Vec::new();
-        let result = with_video_fallback(false, saved, |video| {
-            attempts.push(video);
-            if video.is_none() && auto_succeeds {
-                Ok(Backend::Vulkan)
-            } else {
-                bail!("device rejected")
+        let result = with_video_fallback(
+            false,
+            saved,
+            None,
+            Platform::Windows.automatic_backends(),
+            |video, excluded| {
+                attempts.push((video, excluded.to_vec()));
+                if video.is_none() && auto_succeeds {
+                    Ok(Backend::Vulkan)
+                } else {
+                    bail!("device rejected")
+                }
+            },
+        );
+        assert_eq!(
+            attempts,
+            [(saved, vec![]), (None, vec![Backend::Dx12])],
+            "Auto must not retry the API that just failed"
+        );
+        match result {
+            Ok((chosen, fallback)) => {
+                assert!(auto_succeeds);
+                assert_eq!(chosen, Backend::Vulkan);
+                let fallback = fallback.expect("a replaced Video choice is reported");
+                assert_eq!(fallback.requested, Backend::Dx12);
+                assert!(fallback.reason.contains("device rejected"));
             }
-        });
-        assert_eq!(attempts, [saved, None]);
-        assert_eq!(result.is_ok(), auto_succeeds);
+            Err(error) => {
+                assert!(!auto_succeeds);
+                assert!(format!("{error:#}").contains("Dx12"));
+            }
+        }
+    }
+}
+
+#[test]
+fn video_choice_that_crashed_an_earlier_startup_goes_straight_to_auto() {
+    let mut attempts = Vec::new();
+    let (chosen, fallback) = with_video_fallback(
+        false,
+        Some(Backend::Dx12),
+        Some(Backend::Dx12),
+        Platform::Windows.automatic_backends(),
+        |video, excluded| {
+            attempts.push((video, excluded.to_vec()));
+            Ok(Backend::Vulkan)
+        },
+    )
+    .unwrap();
+    assert_eq!(attempts, [(None, vec![Backend::Dx12])]);
+    assert_eq!(chosen, Backend::Vulkan);
+    assert_eq!(fallback.unwrap().requested, Backend::Dx12);
+    // A different API's crash does not stop the saved choice.
+    let (chosen, fallback) = with_video_fallback(
+        false,
+        Some(Backend::Dx12),
+        Some(Backend::Vulkan),
+        Platform::Windows.automatic_backends(),
+        |video, _| Ok(video),
+    )
+    .unwrap();
+    assert_eq!((chosen, fallback), (Some(Backend::Dx12), None));
+}
+
+/// A GPU that only runs the crashed choice must not be locked out of the menu that changes it.
+#[test]
+fn crashed_video_choice_is_retried_when_auto_finds_no_renderer() {
+    for retry_succeeds in [true, false] {
+        let mut attempts = Vec::new();
+        let result = with_video_fallback(
+            false,
+            Some(Backend::Gl),
+            Some(Backend::Gl),
+            Platform::Windows.automatic_backends(),
+            |video, excluded| {
+                attempts.push((video, excluded.to_vec()));
+                match video {
+                    Some(api) if retry_succeeds => Ok(api),
+                    Some(_) => bail!("OpenGL rejected"),
+                    None => bail!("no DX12 or Vulkan driver"),
+                }
+            },
+        );
+        assert_eq!(
+            attempts,
+            [(None, vec![Backend::Gl]), (Some(Backend::Gl), vec![])]
+        );
+        match result {
+            Ok(selected) => assert_eq!(selected, (Backend::Gl, None)),
+            Err(error) => {
+                assert!(!retry_succeeds);
+                let error = format!("{error:#}");
+                assert!(
+                    error.contains("no DX12 or Vulkan driver") && error.contains("OpenGL rejected")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_single_automatic_api_is_retried_even_after_it_crashed() {
+    for platform in [Platform::Macos, Platform::Ios, Platform::Linux] {
+        let only = platform.automatic_backends()[0];
+        for (crashed, succeeds) in [(Some(only), true), (Some(only), false), (None, false)] {
+            let mut attempts = Vec::new();
+            let result = with_video_fallback(
+                false,
+                Some(only),
+                crashed,
+                platform.automatic_backends(),
+                |video, excluded| {
+                    attempts.push((video, excluded.to_vec()));
+                    if succeeds {
+                        Ok(())
+                    } else {
+                        bail!("device rejected")
+                    }
+                },
+            );
+            assert_eq!(attempts, [(Some(only), vec![])], "{platform:?}");
+            assert_eq!(result.is_ok(), succeeds);
+            if let Ok(((), fallback)) = result {
+                assert!(fallback.is_none());
+            }
+        }
     }
 }
 
@@ -368,16 +733,55 @@ fn environment_is_strict_and_successful_video_choices_do_not_retry() {
         (false, None, false),
         (false, Some(Backend::Dx12), true),
     ] {
-        let mut attempts = Vec::new();
-        let result = with_video_fallback(environment, video, |choice| {
-            attempts.push(choice);
-            if succeeds {
-                Ok(())
-            } else {
-                bail!("device rejected")
+        // The environment ignores a crashed Video choice.
+        for crashed in [None, video.filter(|_| environment)] {
+            let mut attempts = Vec::new();
+            let result = with_video_fallback(
+                environment,
+                video,
+                crashed,
+                Platform::Windows.automatic_backends(),
+                |choice, excluded| {
+                    attempts.push((choice, excluded.to_vec()));
+                    if succeeds {
+                        Ok(())
+                    } else {
+                        bail!("device rejected")
+                    }
+                },
+            );
+            assert_eq!(attempts, [(video, vec![])]);
+            assert_eq!(result.is_ok(), succeeds);
+            if let Ok(((), fallback)) = result {
+                assert!(fallback.is_none());
             }
-        });
-        assert_eq!(attempts, [video]);
-        assert_eq!(result.is_ok(), succeeds);
+        }
     }
+}
+
+#[test]
+fn startup_summary_names_the_request_the_api_in_use_and_the_reason() {
+    let fallback = VideoFallback {
+        requested: Backend::Dx12,
+        reason: "device rejected".into(),
+    };
+    let none = FlaggedDrivers::default();
+    let line = summary(
+        None,
+        Some(Backend::Dx12),
+        Backend::Vulkan,
+        Some(&fallback),
+        &none,
+    );
+    for expected in [
+        "Dx12 from the Video setting",
+        "using Vulkan",
+        "device rejected",
+    ] {
+        assert!(line.contains(expected), "{line}");
+    }
+    assert!(
+        summary(Some(&[Backend::Dx12]), None, Backend::Dx12, None, &none).contains("WGPU_BACKEND")
+    );
+    assert!(summary(None, None, Backend::Vulkan, None, &none).contains("requested Auto"));
 }

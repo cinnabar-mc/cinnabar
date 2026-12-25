@@ -1,8 +1,19 @@
 # OreUI screens
 
 Vanilla draws some screens with OreUI (a web UI bundle, `data/gui/dist/hbui`) instead of JSON-UI.
-Cinnabar uses the target's OreUI Settings layout, including its category sidebar and grouped
-controls. The other routes below retain their documented selection policy. OreUI is drawn in our
+Cinnabar organizes Settings into sidebar groups. Video opens on Overview, with tabs for
+Display, Performance, Graphics, Camera and HUD. Appearance groups menu and cosmetic settings.
+Press Ctrl+F to search. Select a result’s path to jump to its category, or adjust it in place.
+Hover over a setting or focus it to reveal its star. On touchscreens the star is always visible.
+Select the star to add the setting to Favorites. Saved stars stay gold until you select them again.
+Modified only shows changed options with
+an arrow to restore each default. Favorites live in the `.cinnabar-favorites` directory
+beside `settings.json` so that saving preferences with an older release keeps your favorites.
+Back up the file and both Favorites directories when moving profiles. If
+`.cinnabar-favorites-recovery` contains a list for the profile, the client uses
+that list. It preserves pin changes when the primary list cannot be replaced.
+
+The other routes below retain their documented selection policy. OreUI is drawn in our
 own code with vanilla component geometry, states, spacing and type metrics, using shipped original
 artwork. Text uses shipped Cinnangles faces; Minecraft content is never
 bundled or committed.
@@ -24,7 +35,9 @@ glyph edges to device pixels; face rasters draw filtered at their semantic size.
 No game fonts are read by the client.
 
 Five and Five Bold are registered as optional OreUI roles for future screens. Build them with
-`make font-five-assets` and `make font-five-bold-assets`. Regenerate the reviewed faces using
+`make font-five-assets` and `make font-five-bold-assets`. JSON-UI `font_type: "smooth"` labels
+use the optional Noto Sans face (`make font-smooth-assets`), then pack sheet glyphs and Sans; without it
+they keep the default font. Regenerate the reviewed faces using
 Python 3.14, numpy, scipy and fontTools:
 
 ```sh
@@ -56,7 +69,7 @@ and supported. Treatment toggles are true only when the service's treatment list
 | Dressing Room | classic skin selector | Owner-approved custom layout | OreUI character preview and skin cards; installed starter skins and imported PNGs |
 | Disconnected | `/disconnected` | JSON-UI unless treatment toggle 0x42 (default off) | `disconnect_screen.json` |
 | Send invites | invite screen | JSON-UI (dev override only) | not built |
-| Inventory, trade, containers | `/gameplay/inventory` ... | JSON-UI (dev option only) | Java-styled path (owner exception) |
+| Inventory, trade, containers | `/gameplay/inventory` ... | JSON-UI (dev option only) | JSON-UI container screens |
 | Profile, inbox, message, friends drawer, add friend, screenshots, storage, report | various | **OreUI-only** (no JSON-UI switch) | OreUI for profile, inbox, friends drawer |
 | Achievements | `/achievements` | OreUI, needs Xbox Live | not built |
 
@@ -68,7 +81,7 @@ remains necessary to close the parity gate.
 Global Resources is an owner-requested design exception: expandable OreUI pack cards,
 an immutable Vanilla Textures base card, staged priority controls, and a variant picker.
 Apply compares the staged stack with the last runtime acknowledgement. Imported artwork
-uses the existing bounded artwork loader; vanilla artwork is read from the installed bundle.
+uses the existing bounded artwork loader.
 Expanded card details share equal interior gutters. Settings opened from a game keeps the
 world beneath its dimming overlay; launcher Settings keeps the title background.
 
@@ -93,8 +106,12 @@ use a generic label. Terrain and dimension cards use a neutral edge and shadow. 
 treatment. Unknown progress uses the OreUI
 cube loader; pack downloads show their actual completion fraction. Pause has no decorative green
 stripe above its logo.
-Interface click sounds are disabled at the owner's request. Other authored interface feedback and
-gameplay sounds keep their existing playback path.
+OreUI buttons, toggles, links and dropdowns play vanilla's `random.click` at volume and pitch 1;
+sliders and text fields stay silent. The sound follows the theme's timing: a primary mouse button
+going down, a keyboard or gamepad selection, a finger resting 150 ms or a tap completing sooner.
+Disabled controls have no target and stay silent. JSON-UI and container screens play the sounds
+their controls declare. Other authored interface feedback and gameplay sounds keep their existing
+playback path.
 
 The owner-requested home layout places the shipped logo above the Play and interactive character
 panels. Servers and Settings are secondary; Realms remains a quiet text action. Compact utility buttons group account, friends, inbox and quit below the panels.
@@ -114,7 +131,7 @@ Inbox uses native category faces, independent sidebar/message scrolling and illu
 category-specific empty cards. Its category changes animate only the message pane; message views,
 maintenance pages and deletion dialogs use the same finite transitions. Background dimming eases in 100 ms and out in 80 ms. World tabs animate their content;
 joining stages animate on semantic changes without replaying for download progress updates.
-Click targets stay fixed and input remains immediate. Settings → Video → Screen animations
+Click targets stay fixed and input remains immediate. Settings → Appearance → Screen animations
 disables these transitions; toggling it settles active motion immediately. Settled controls keep
 their native artwork. Live animation review remains open.
 
@@ -125,9 +142,8 @@ their native artwork. Live animation review remains open.
   `assets/oreui-icons-source.json`; `make oreui-icons-assets` compiles the hash-checked carrier.
   Button faces keep the native state-specific nine-slice insets. Switches, sliders, segmented
   controls and radio diamonds use their native role fills and bevel geometry.
-- An installed bundle supplies only the profile banners and Create New World preview.
-  `CINNABAR_OREUI_LOCAL_ASSETS=<install root or its data/gui/dist/hbui>` instead loads all of its
-  artwork, for comparison captures only.
+- Nothing is read from an installed game. The profile banner and Create New World preview show
+  plain panels until they draw from the fetched resource pack's panorama.
 - Cinnangles Seven supplies body text and Cinnangles Ten supplies headings. The compiled
   carriers retain each face's em and vertical metrics for semantic sizes, line heights and
   letter spacing. The default HUD and JSON-UI font remains independently selectable.
@@ -174,5 +190,6 @@ Create New World uses the installed preview and category art, solid form rows an
 choice faces as Settings. Sidebar/form tabs scroll independently and retain their surrounding
 screen during quick category changes. The world backend's unsupported categories, Hardcore and
 Realm creation remain disabled; the Realms action keeps the owner's quieter commerce treatment.
-Advanced separates Backend (Dragonfly/BDS) from World generator (Normal/Flat). Dragonfly is the
+Advanced separates Backend (Dragonfly/BDS) from World generator (Normal/Flat). BDS is the
 default; selecting unavailable BDS shows its detected Docker warning without changing the generator.
+Dragonfly supports only Flat; creating a Normal world with it shows a validation message.

@@ -86,7 +86,7 @@ pub(super) enum NetworkPumpWork<I, H> {
     Hook(H),
 }
 
-/// Outbound hooks win over inbound work, so a trace is armed before its batch is written.
+/// Outbound hooks win over inbound work, so a pause starts before its batch is written.
 pub(super) async fn wait_for_network_work_or_cancel<I, H>(
     inbound: I,
     hook: H,
@@ -198,6 +198,7 @@ impl NetworkSequencer {
                     head_yaw: Some(movement.head_yaw),
                     on_ground: Some(movement.on_ground),
                     teleported: movement.teleported,
+                    force_local_move: false,
                     player_mode: Some(movement.mode),
                     source_tick: Some(movement.source_tick),
                     interpolation: Default::default(),

@@ -42,16 +42,15 @@ impl OutboundSession for protocol::PlayOutbound {
 
 /// Work the outbound task hands to the pump because it touches inbound session state.
 pub(super) enum PumpHook {
-    /// Arms the packet-ID trace; the batch is written only after the pump acknowledges.
-    BeginTrace(oneshot::Sender<()>),
+    /// Stops inbound decoding; a transfer batch is written only after the pump acknowledges.
+    PauseInbound(oneshot::Sender<()>),
     FastTransferSent(ChatPacketSend),
-    /// The traced batch's receipts are published; inbound decoding may resume.
-    TracedWriteSettled,
+    /// The transfer batch's receipts are published; inbound decoding may resume.
+    ResumeInbound,
     /// Returns the command receiver so it stays open until the pump queues its terminal event.
     SendFailed {
         message: String,
         chats: Vec<ChatPacketSend>,
-        trace_armed: bool,
         commands: mpsc::Receiver<NetworkCommand>,
     },
     CommandsClosed,
@@ -102,7 +101,6 @@ struct Receipt {
 struct FlushFailure {
     message: String,
     chats: Vec<ChatPacketSend>,
-    trace_armed: bool,
 }
 
 enum Flush {
@@ -190,7 +188,6 @@ where
                     let _ = hooks.send(PumpHook::SendFailed {
                         message: failure.message,
                         chats: failure.chats,
-                        trace_armed: failure.trace_armed,
                         commands,
                     });
                     return;
@@ -245,11 +242,12 @@ where
             }
             continue;
         }
-        let packet = finalize_interaction_packet(queued.packet, queued.interaction);
+        let (preceding, packet) = finalize_interaction_packet(queued.packet, queued.interaction);
         // Traces are formatted from the final packet and published only after the write.
         let line = queued
             .physics
             .and_then(|identity| trace_line(identity.session_generation.get(), &packet));
+        packets.extend(preceding);
         packets.push(packet);
         receipts.push(Receipt {
             sub_chunk: queued.sub_chunk,
@@ -261,14 +259,14 @@ where
     if packets.is_empty() && opportunity.is_none() {
         return Flush::Written;
     }
-    let trace_armed = receipts.iter().any(|receipt| {
+    let transfers = receipts.iter().any(|receipt| {
         receipt
             .chat
             .is_some_and(|chat| chat.fast_transfer_action.is_some())
     });
-    if trace_armed {
-        let (armed, acknowledged) = oneshot::channel();
-        if hooks.send(PumpHook::BeginTrace(armed)).is_err()
+    if transfers {
+        let (paused, acknowledged) = oneshot::channel();
+        if hooks.send(PumpHook::PauseInbound(paused)).is_err()
             || !matches!(
                 wait_for_send_or_cancel(acknowledged, shutdown_rx).await,
                 Some(Ok(()))
@@ -287,12 +285,18 @@ where
         (trace, trace.now(), packets.len() as i64, tick)
     });
     let now = opportunity.map(|origin| simulation_clock::Moment::from_elapsed(origin.elapsed()));
+    // The peer can receive an acknowledgment and send its next notice before this flush
+    // resolves. Retire the acknowledged epochs before handing the batch to the transport.
+    for packet in &packets {
+        if let Some(epoch) = protocol::experience_world_ack(packet) {
+            experience_gate.acknowledged(epoch);
+        }
+    }
     match wait_for_send_or_cancel(outbound.send_batch(packets, now), shutdown_rx).await {
         None => Flush::Stopped,
         Some(Err(error)) => Flush::Failed(FlushFailure {
             message: error.to_string(),
             chats: receipts.iter().filter_map(|receipt| receipt.chat).collect(),
-            trace_armed,
         }),
         Some(Ok(())) => {
             if let Some((trace, begun, count, tick)) = traced {
@@ -301,7 +305,6 @@ where
                     &[begun, trace.now(), count, tick],
                 );
             }
-            let settle = trace_armed.then_some(PumpHook::TracedWriteSettled);
             for receipt in receipts {
                 if !publish_receipt(
                     receipt,
@@ -316,9 +319,7 @@ where
                     return Flush::Stopped;
                 }
             }
-            if let Some(settle) = settle
-                && hooks.send(settle).is_err()
-            {
+            if transfers && hooks.send(PumpHook::ResumeInbound).is_err() {
                 return Flush::Stopped;
             }
             Flush::Written
@@ -395,9 +396,9 @@ async fn publish_receipt<P, W: FnMut(&str)>(
 fn finalize_interaction_packet(
     packet: Packet,
     interaction: Option<InteractionPacketGuard>,
-) -> Packet {
+) -> (Vec<Packet>, Packet) {
     match interaction {
         Some(guard) => guard.sanitize(packet),
-        None => packet,
+        None => (Vec::new(), packet),
     }
 }

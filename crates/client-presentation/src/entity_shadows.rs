@@ -1,5 +1,5 @@
 //! Publishes this frame's entity-shadow casters for the renderer.
-use bevy::math::Vec3;
+use bevy::{ecs::change_detection::DetectChangesMut, math::Vec3};
 use chunk_pipeline::WorldStream;
 use render_model::EntityShadow;
 use {
@@ -7,7 +7,7 @@ use {
     render_scene::{ActorRenderFrame, EntityShadowScene},
 };
 
-use crate::presentation::actors::within_actor_candidate_cube;
+use crate::presentation::actors::{within_actor_candidate_cube, within_entity_distance};
 
 /// A drawn local body's caster follows its render-time feet; a spectator casts none.
 #[derive(Debug, Clone, Copy)]
@@ -29,24 +29,28 @@ pub fn drawn_bodies(frame: &ActorRenderFrame, session_id: Option<u64>, out: &mut
             .filter(|entry| {
                 entry.identity.layer == ACTOR_LAYER_BODY
                     && Some(entry.identity.session_id) == session_id
+                    && !frame
+                        .mask_only_runtime_ids
+                        .contains(&entry.identity.runtime_id)
             })
             .map(|entry| entry.identity.runtime_id),
     );
     out.sort_unstable();
 }
 
-/// Rebuilds the caster list into `staging` and publishes it; an unchanged list keeps the scene's
-/// revision. Rigged actors cast only if `drawn_bodies` (sorted) holds their bodies; dropped
-/// items, drawn outside the rig frame, are admitted as actors are and culled by volume.
+/// Rebuilds the caster list into `staging` and publishes it, returning whether the list changed;
+/// an unchanged list keeps the scene's revision. Rigged actors cast only if `drawn_bodies` (sorted) holds their bodies; dropped
+/// items, drawn outside the rig frame, are admitted as actors are, within the Entity Distance
+/// setting, and culled by volume.
 pub fn publish_entity_shadows(
     stream: Option<&WorldStream>,
     partial_tick: f32,
     local: Option<LocalShadowSource>,
-    view: Option<ActorCullView>,
+    (view, entity_distance): (Option<ActorCullView>, render_api::EntityDistance),
     drawn_bodies: &[u64],
     staging: &mut Vec<EntityShadow>,
     scene: &mut EntityShadowScene,
-) {
+) -> bool {
     staging.clear();
     if let Some(stream) = stream {
         for caster in stream.authority().actor_shadow_casters(partial_tick) {
@@ -69,7 +73,11 @@ pub fn publish_entity_shadows(
             });
             let admitted = if local.is_some() || item {
                 let player = local.is_some();
-                view.is_none_or(|view| volume_may_be_visible(&shadow, player, view))
+                view.is_none_or(|view| {
+                    let camera = view.camera_position.to_array();
+                    (player || within_entity_distance(shadow.feet, camera, entity_distance))
+                        && volume_may_be_visible(&shadow, player, view)
+                })
             } else {
                 drawn_bodies.binary_search(&caster.runtime_id).is_ok()
             };
@@ -78,7 +86,7 @@ pub fn publish_entity_shadows(
             }
         }
     }
-    scene.0.publish(staging);
+    scene.0.publish(staging)
 }
 
 fn volume_may_be_visible(shadow: &EntityShadow, player: bool, view: ActorCullView) -> bool {
@@ -117,6 +125,7 @@ pub fn drive_entity_shadows(
     player: &player_state::PlayerState,
     partial_tick: bevy::prelude::Res<crate::actor_publication::ActorFramePartialTick>,
     local: bevy::prelude::Res<crate::local_player::LocalAvatarVisibilityCarrier>,
+    settings: bevy::prelude::Res<crate::camera::CameraSettingsAuthority>,
     camera: bevy::prelude::Query<
         (&bevy::prelude::Transform, &bevy::prelude::Projection),
         bevy::prelude::With<crate::camera::FlyCamera>,
@@ -159,15 +168,18 @@ pub fn drive_entity_shadows(
         stream.map(|stream| stream.authority().actor_session_id()),
         &mut drawn,
     );
-    crate::entity_shadows::publish_entity_shadows(
+    // The scene is extracted whenever it counts as changed, so only a new caster list marks it.
+    if crate::entity_shadows::publish_entity_shadows(
         stream,
         partial_tick.0,
         local,
-        view,
+        (view, settings.feel().entity_distance),
         &drawn,
         &mut staging,
-        &mut scene,
-    );
+        scene.bypass_change_detection(),
+    ) {
+        scene.set_changed();
+    }
 }
 
 #[cfg(test)]

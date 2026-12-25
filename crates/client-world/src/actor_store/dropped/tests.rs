@@ -189,7 +189,7 @@ fn pickup_visuals_end_on_dimension_reset_and_do_not_capture_reused_collectors() 
         "new collector lifetime cannot inherit the flight"
     );
     store.reset_dimension(1, 6, 1);
-    assert!(store.pickup_visuals.is_empty());
+    assert!(store.notices.pickup_visuals.is_empty());
     assert!(store.dropped_items(0.0).is_empty());
 }
 
@@ -261,6 +261,7 @@ fn spawn_absolute_and_partial_move_keep_feet_and_restore_the_same_native_origin(
                 head_yaw: None,
                 on_ground: Some(true),
                 teleported: true,
+                force_local_move: false,
                 player_mode: None,
                 source_tick: None,
                 interpolation: Default::default(),

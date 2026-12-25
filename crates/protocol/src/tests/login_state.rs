@@ -2,19 +2,19 @@
 
 use std::time::Duration;
 
-use bedrock_protocol_1_26_51::enums::{
+use bedrock_protocol_1_26_70::enums::{
     ConnectionDisconnectFailReason, PlayStatusType, ServerboundLoadingScreenType,
 };
-use bedrock_protocol_1_26_51::packets::{
+use bedrock_protocol_1_26_70::packets::{
     self, ChunkRadiusUpdated, ClientCacheBlobStatus, ClientCacheMissResponse, ClientCacheStatus,
     Disconnect, ItemRegistry, LevelChunk, NetworkStackLatency, PacketId, PlayStatus,
     ServerboundLoadingScreen, SetLocalPlayerAsInitialized, SetTime, StartGame,
 };
-use bedrock_protocol_1_26_51::types::{
+use bedrock_protocol_1_26_70::types::{
     ActorRuntimeID, ChunkPos, DimensionType, DisconnectMessages, ItemData, MissingBlobData,
     SubChunkMetadata,
 };
-use bedrock_protocol_1_26_51::wire::{self, Encode};
+use bedrock_protocol_1_26_70::wire::{self, Encode};
 use bridge::contract::{KIND_BATCH, KIND_CONNECT, KIND_DISCONNECT, KIND_HANDOFF, KIND_TRANSFER};
 use bytes::{BufMut, Bytes, BytesMut};
 use futures::{SinkExt, StreamExt};
@@ -33,6 +33,10 @@ mod item_registry;
 mod level_chunk_wire_failure;
 #[path = "login_state/modal_forms.rs"]
 mod modal_forms;
+#[path = "login_state/replay_bursts.rs"]
+mod replay_bursts;
+#[path = "login_state/unknown_packet_ids.rs"]
+mod unknown_packet_ids;
 #[path = "login_state/unused_store_packets.rs"]
 mod unused_store_packets;
 use disconnect_reason::{
@@ -104,6 +108,13 @@ impl Core {
     fn send_raw_packet(&self, id: PacketId, body: &[u8]) {
         self.extra
             .send(raw_packet_batch(id, body))
+            .expect("the core is running");
+    }
+
+    /// Sends one entry whose raw ID need not be one the protocol defines.
+    fn send_raw_id(&self, id: u32, body: &[u8]) {
+        self.extra
+            .send(raw_id_batch(id, body))
             .expect("the core is running");
     }
 
@@ -196,10 +207,13 @@ fn batch(packets: &[Packet]) -> Bytes {
 
 /// A Batch frame holding one entry with `body` written verbatim after the packet ID.
 fn raw_packet_batch(id: PacketId, body: &[u8]) -> Bytes {
+    raw_id_batch(id as u32, body)
+}
+
+/// A Batch frame holding one entry with `body` written verbatim after the raw packet `id`.
+fn raw_id_batch(id: u32, body: &[u8]) -> Bytes {
     let mut packet = Vec::new();
-    wire::Writer::new(&mut packet)
-        .write_var_u32(id as u32)
-        .unwrap();
+    wire::Writer::new(&mut packet).write_var_u32(id).unwrap();
     packet.extend_from_slice(body);
     let mut frame = vec![KIND_BATCH];
     wire::Writer::new(&mut frame)
@@ -294,7 +308,7 @@ async fn run_core(
         chunk_radius: wire::ZigZag32(i32::from(requested_radius)),
     });
     let spawn = Packet::new(PlayStatus {
-        status: PlayStatusType::Playerspawn,
+        status: PlayStatusType::PlayerSpawn,
     });
     let prerequisites = match script.order {
         SpawnOrder::RadiusThenSpawn => [item_registry(), radius, spawn],
@@ -309,7 +323,7 @@ async fn run_core(
             finish_packets.as_slice(),
             [
                 packets::Packet::ServerboundLoadingScreen(ServerboundLoadingScreen {
-                    loading_screen_packet_type: ServerboundLoadingScreenType::Endloadingscreen,
+                    loading_screen_packet_type: ServerboundLoadingScreenType::EndLoadingScreen,
                     ..
                 }),
                 packets::Packet::SetLocalPlayerAsInitialized(SetLocalPlayerAsInitialized {

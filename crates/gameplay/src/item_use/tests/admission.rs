@@ -73,12 +73,7 @@ fn a_throw_never_queues_its_swing_without_its_transaction() {
     assert!(protocol::is_legacy_request_id(first_id));
     assert_eq!(
         summary(&transaction(&sent[1])),
-        (
-            first_id,
-            1,
-            vec![16, 15, 16],
-            vec![Some(41), Some(first_id), None]
-        )
+        (first_id, 1, vec![16, 15, 16], vec![None; 3])
     );
     assert!(
         !runtime.has_work(false),
@@ -102,11 +97,41 @@ fn a_throw_never_queues_its_swing_without_its_transaction() {
         |packets| {
             let (id, _, sizes, ids) = summary(&transaction(packets.last().unwrap()));
             assert!(id < first_id && protocol::is_legacy_request_id(id));
-            assert_eq!((sizes[0], ids[0]), (15, Some(first_id)));
+            assert_eq!((sizes[0], ids[0]), (15, None));
             ready.send_inventory_packets(packets)
         },
     );
     assert_eq!(runtime.predicted.as_ref().unwrap().stack.count(), 14);
+}
+
+#[test]
+fn a_fishing_rod_use_queues_its_swing_before_the_transaction() {
+    let (ready, _open) = AdmissionQueue::with_command_capacity(2);
+    let mut runtime = ItemUseRuntime::default();
+    let mut swings = SwingTracker::default();
+    let rod = item_frame(100, false, stack(4, MENU_ITEM, 1), "minecraft:fishing_rod");
+    let mut sent = Vec::new();
+
+    runtime.observe_press(true);
+    assert!(!step_and_send(
+        &mut runtime,
+        &mut swings,
+        &rod,
+        7,
+        6,
+        |packets| {
+            sent = packets.iter().map(wire).collect();
+            ready.send_inventory_packets(packets)
+        },
+    ));
+
+    assert_eq!(ready.pending_command_count(), 2);
+    assert_eq!(format!("{:?}", sent[0].kind()), "AnimatePacket");
+    assert_eq!(
+        format!("{:?}", sent[1].kind()),
+        "InventoryTransactionPacket"
+    );
+    assert!(runtime.take_inventory_change().is_none());
 }
 
 #[test]
@@ -122,7 +147,10 @@ fn a_rejected_pearl_does_not_start_its_cooldown() {
     assert_eq!(runtime.cooldown_progress(cooldown, 100), 0.0);
     let (ready, _open) = AdmissionQueue::with_command_capacity(2);
     send_use(&mut runtime, &mut swings, &pearl(110), &ready);
-    assert_eq!(runtime.cooldowns, [(cooldown.category, 130)]);
+    assert_eq!(
+        runtime.cooldowns,
+        [(cooldown.category, 130, cooldown.ticks)]
+    );
     assert_eq!(ready.pending_command_count(), 2);
     assert_eq!(runtime.predicted.as_ref().unwrap().stack.count(), 15);
     assert_eq!(runtime.cooldown_progress(cooldown, 110), 1.0);
@@ -210,7 +238,7 @@ fn a_rejected_release_still_precedes_a_subsequent_press() {
     assert_eq!(use_kind(&sent[0]), "release");
     assert_eq!(use_kind(&sent[1]), "use");
     assert_eq!(runtime.active.as_ref().unwrap().started_tick, 111);
-    assert!(!runtime.release_pending);
+    assert!(!runtime.has_pending_release());
     let (ready, _open) = AdmissionQueue::with_command_capacity(1);
     assert!(send_use(
         &mut runtime,
@@ -260,7 +288,7 @@ fn a_release_can_be_admitted_while_its_deferred_restart_waits_for_verification()
     ));
     assert!(!runtime.is_using());
     assert!(runtime.has_work(false));
-    assert!(!runtime.release_pending);
+    assert!(!runtime.has_pending_release());
     assert!(!step_and_send(
         &mut runtime,
         &mut swings,
@@ -390,7 +418,7 @@ fn a_new_session_cancels_a_deferred_click() {
     runtime.synchronize(2);
     assert!(!runtime.has_work(false));
     assert!(runtime.pending.deferred_selection.is_none());
-    assert!(!runtime.release_pending);
+    assert!(!runtime.has_pending_release());
 }
 
 /// An accepted use marks its own unsent sample after the standalone batch is admitted.
@@ -449,6 +477,37 @@ fn accepted_use_updates_only_its_exact_tick_before_the_movement_flush() {
 }
 
 /// A throw retry preserves its swing when render publication occurred between sends.
+/// A held throw the full queue refuses retries from the hold rather than as a fresh press, so it
+/// still yields once an interactive block takes the use, and throws again once it does not.
+#[test]
+fn a_refused_held_throw_retries_behind_the_repeat_gates() {
+    let mut runtime = ItemUseRuntime::default();
+    let mut swings = SwingTracker::default();
+    let throw = |tick, target_takes_use| UseFrame {
+        target_takes_use,
+        ..item_frame(tick, true, stack(4, SNOWBALL, 16), "minecraft:snowball")
+    };
+    runtime.observe_press(true);
+    step_and_send(&mut runtime, &mut swings, &throw(100, false), 7, 6, |_| {
+        Ok(())
+    });
+    let mut refused = 0;
+    step_and_send(&mut runtime, &mut swings, &throw(110, false), 7, 6, |_| {
+        refused += 1;
+        Err(BatchSendError::Full)
+    });
+    assert_eq!(refused, 1, "the held repeat throws");
+    step_and_send(&mut runtime, &mut swings, &throw(111, true), 7, 6, |_| {
+        panic!("the refused repeat threw at the interactive block")
+    });
+    let mut sent = 0;
+    step_and_send(&mut runtime, &mut swings, &throw(112, false), 7, 6, |_| {
+        sent += 1;
+        Ok(())
+    });
+    assert_eq!(sent, 1, "the hold throws again once aimed away");
+}
+
 #[test]
 fn a_backpressured_throw_retries_after_its_tick_was_published() {
     let mut runtime = ItemUseRuntime::default();
@@ -662,47 +721,42 @@ fn a_position_correction_revokes_an_old_throw_retry() {
     assert!(runtime.has_work(false));
 }
 
+/// A rejected pulse retries as a pulse, still once per slot and tick.
 #[test]
-fn delay_fix_retries_rejected_batches_but_not_an_accepted_same_tick() {
+fn a_rejected_pulse_retries_without_the_rearm_but_not_on_an_accepted_tick() {
     let mut runtime = ItemUseRuntime::default();
-    runtime.set_delay_fix(true);
     let mut swings = SwingTracker::default();
     let throw = item_frame(100, false, stack(4, SNOWBALL, 16), "minecraft:snowball");
     let (full, _) = AdmissionQueue::with_command_capacity(0);
     let (ready, _) = AdmissionQueue::with_command_capacity(8);
     runtime.observe_press(true);
-    send_use(&mut runtime, &mut swings, &throw, &full);
-    assert_eq!(ready.pending_command_count(), 0);
     send_use(&mut runtime, &mut swings, &throw, &ready);
     assert_eq!(ready.pending_command_count(), 2);
-    runtime.observe_press(true);
-    send_use(&mut runtime, &mut swings, &throw, &ready);
-    assert_eq!(ready.pending_command_count(), 2);
-    runtime.observe_press(true);
     let next = UseFrame {
         tick: 101,
         now_millis: throw.now_millis + 50,
         ..throw
     };
+    runtime.observe_pulse(true);
+    send_use(&mut runtime, &mut swings, &next, &full);
+    assert_eq!(ready.pending_command_count(), 2);
+    assert!(runtime.pulse_pending(), "the rejected pulse stays latched");
     send_use(&mut runtime, &mut swings, &next, &ready);
     assert_eq!(
         ready.pending_command_count(),
-        2,
-        "same-slot repeats retain their delay"
+        3,
+        "the retried pulse throws inside the rearm without restarting the arm swing"
     );
+    runtime.observe_pulse(true);
+    send_use(&mut runtime, &mut swings, &next, &ready);
+    assert_eq!(ready.pending_command_count(), 3);
     let switched = UseFrame {
         selection: Some(stack(5, SNOWBALL, 16)),
         ..next
     };
-    runtime.observe_press(true);
-    send_use(&mut runtime, &mut swings, &switched, &full);
-    assert_eq!(ready.pending_command_count(), 2);
+    runtime.observe_pulse(true);
     send_use(&mut runtime, &mut swings, &switched, &ready);
-    assert_eq!(
-        ready.pending_command_count(),
-        3,
-        "a rejected slot-change use retries without restarting the existing arm swing"
-    );
+    assert_eq!(ready.pending_command_count(), 4);
 }
 
 /// With every tick already sent and none due, a press and its release each leave in their own
@@ -799,6 +853,7 @@ fn ordered_pending_input_is_not_consumed_by_accepted_use_maintenance() {
     let maintenance = UseFrame {
         held: false,
         press_consumed: true,
+        target_takes_use: false,
         ..press.clone()
     };
     step_and_send(&mut runtime, &mut swings, &maintenance, 7, 6, |_| {

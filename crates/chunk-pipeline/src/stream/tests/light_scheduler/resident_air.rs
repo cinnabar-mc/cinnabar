@@ -1,5 +1,76 @@
 use super::*;
 
+/// Coalesced player changes publish before ordinary air outside the first routing batch.
+#[test]
+fn coalesced_urgent_air_precedes_ordinary_removals() {
+    let mut stream = lit_stream(1);
+    for x in 0..32 {
+        let key = SubChunkKey::new(1, x, 8, 0);
+        resident(&mut stream, key, super::uniform_sub_chunk(0));
+        stream.mark_dirty_exact(key, Instant::now());
+    }
+    let key = SubChunkKey::new(1, 100, 8, 0);
+    resident(&mut stream, key, super::uniform_sub_chunk(2));
+    stream.mark_dirty_exact(key, Instant::now());
+    resident(&mut stream, key, super::uniform_sub_chunk(0));
+    stream.mark_changed_light_mesh_dependents(key, [true; 6], Instant::now(), true);
+    stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1);
+    assert!(matches!(stream.take_mesh_changes().as_slice(),
+        [WorldMeshChange::Remove { key: published, urgent: true, .. }] if *published == key));
+}
+
+/// Completed geometry-to-air revisions cannot accumulate obsolete ingress ownership.
+#[test]
+fn completed_air_drops_obsolete_geometry_ingress() {
+    let mut stream = lit_stream(1);
+    let key = SubChunkKey::new(1, 0, 8, 0);
+    for _ in 0..=MAX_PENDING_MESH_QUEUE_WORK_PER_POLL {
+        resident(&mut stream, key, super::uniform_sub_chunk(2));
+        stream.mark_dirty_exact(key, Instant::now());
+        resident(&mut stream, key, super::uniform_sub_chunk(0));
+        stream.mark_changed_light_mesh_dependents(key, [true; 6], Instant::now(), false);
+        stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1);
+        assert_eq!(stream.take_mesh_changes().len(), 1);
+        assert!(stream.mesh.mesh_jobs.pending.is_empty());
+    }
+    assert!(
+        stream.mesh.mesh_jobs.scan.len() + stream.mesh.mesh_jobs.startup_scan.len()
+            <= MAX_PENDING_MESH_QUEUE_WORK_PER_POLL
+    );
+}
+
+/// Ready air spends its allowance without first scanning a backlog of geometry dependencies.
+#[test]
+fn fresh_air_is_not_held_behind_geometry_scheduler_ingress() {
+    let mut stream = lit_stream(1);
+    for x in 100..100 + MAX_PENDING_MESH_QUEUE_WORK_PER_POLL as i32 {
+        let key = SubChunkKey::new(1, x, 0, 0);
+        resident(&mut stream, key, super::uniform_sub_chunk(2));
+        stream.mark_dirty_exact(key, Instant::now());
+    }
+    let air = (0..8)
+        .map(|x| SubChunkKey::new(1, x, 8, 0))
+        .collect::<Vec<_>>();
+    for &key in &air {
+        resident(&mut stream, key, super::uniform_sub_chunk(0));
+        stream.mark_dirty_exact(key, Instant::now());
+    }
+    let allowance =
+        render_api::PublicationAllowance::new(render_api::PublicationServiceConfig::DEFAULT);
+    allowance.begin_frame(1, 0, 0, air.len(), air.len());
+    stream.set_publication_allowance(allowance);
+
+    stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, air.len());
+
+    let removed = stream
+        .take_mesh_changes()
+        .into_iter()
+        .map(|change| change.key())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(removed, air.into_iter().collect());
+    assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
+}
+
 fn resident(stream: &mut WorldStream, key: SubChunkKey, chunk: world::SubChunk) {
     stream.authority.commit_sub_chunk(key, chunk).unwrap();
     stream.sync_resident(key);
@@ -34,18 +105,21 @@ fn resident_air_publishes_removal_without_worker_credit_or_ready_light_halo() {
         panic!("proven air used the geometry worker path");
     };
     assert_eq!((removed, actual), (key, generation));
-    assert_eq!(stream.admitted_mesh_jobs.load(Ordering::Acquire), 0);
-    assert_eq!(stream.mesh_memory.retained.load(Ordering::Acquire), 0);
-    assert!(stream.mesh_jobs.in_flight.is_empty());
-    assert!(stream.mesh_rx.is_empty());
+    assert_eq!(stream.mesh.admitted_mesh_jobs.load(Ordering::Acquire), 0);
+    assert_eq!(stream.mesh.mesh_memory.retained.load(Ordering::Acquire), 0);
+    assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
+    assert!(stream.mesh.mesh_rx.is_empty());
     assert_eq!(stream.stats.publication_stages.mesh_jobs_dispatched, 0);
-    assert!(stream.resident.contains(&key));
-    assert!(!stream.known_air.contains(&key));
+    assert!(stream.residency.resident.contains(&key));
+    assert!(!stream.residency.known_air.contains(&key));
     assert!(Arc::ptr_eq(
         &source,
         &stream.authority.terrain().sub_chunk(key).unwrap()
     ));
-    assert_eq!(stream.connectivity.get(&key), Some(FaceConnectivity::all()));
+    assert_eq!(
+        stream.residency.connectivity.get(&key),
+        Some(FaceConnectivity::all())
+    );
     assert_eq!(
         stream.mesh_dependency_mask(key),
         Some((generation, MeshDependencyMask::default()))
@@ -70,9 +144,13 @@ fn resident_non_air_unknown_and_mixed_palettes_keep_geometry_worker_path() {
         install_current_light(&mut stream, key, 0, 0, false);
         stream.mark_dirty_exact(key, Instant::now());
         assert_eq!(stream.dispatch_mesh_jobs([8.0; 3], 1), 1);
-        assert!(stream.mesh_jobs.in_flight.contains_key(&key));
-        assert!(stream.mesh_memory.retained.load(Ordering::Acquire) > 0);
-        let completion = stream.mesh_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(stream.mesh.mesh_jobs.in_flight.contains_key(&key));
+        assert!(stream.mesh.mesh_memory.retained.load(Ordering::Acquire) > 0);
+        let completion = stream
+            .mesh
+            .mesh_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
         stream.accept_mesh_completion(completion);
         assert!(matches!(
             stream.pop_mesh_change(),
@@ -89,7 +167,11 @@ fn resident_air_removal_fences_old_mesh_and_later_non_air_replacement() {
     install_current_light(&mut stream, key, 0, 0, false);
     stream.mark_dirty_exact(key, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs([8.0; 3], 1), 1);
-    let completion = stream.mesh_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let completion = stream
+        .mesh
+        .mesh_rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
     stream.accept_mesh_completion(completion);
     let Some(WorldMeshChange::Upsert {
         generation,
@@ -102,7 +184,11 @@ fn resident_air_removal_fences_old_mesh_and_later_non_air_replacement() {
     stream.acknowledge_mesh_upload(key, generation, dirty_since, Instant::now());
     stream.mark_dirty_exact(key, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs([8.0; 3], 1), 1);
-    let old_completion = stream.mesh_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let old_completion = stream
+        .mesh
+        .mesh_rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
     resident(&mut stream, key, super::uniform_sub_chunk(0));
     let air_generation = stream.mark_dirty_exact(key, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1), 0);
@@ -116,7 +202,7 @@ fn resident_air_removal_fences_old_mesh_and_later_non_air_replacement() {
     };
     assert_eq!(removed_generation, air_generation);
     stream.accept_mesh_completion(old_completion);
-    assert!(stream.mesh_changes.is_empty());
+    assert!(stream.mesh.mesh_changes.is_empty());
     assert_eq!(stream.stats.stale_mesh_jobs, 1);
     stream.acknowledge_mesh_upload(key, generation, dirty_since, Instant::now());
     assert!(!stream.is_mesh_clean(key));
@@ -128,7 +214,11 @@ fn resident_air_removal_fences_old_mesh_and_later_non_air_replacement() {
     stream.acknowledge_mesh_upload(key, air_generation, air_since, Instant::now());
     assert!(!stream.is_mesh_clean(key));
     assert_eq!(stream.dispatch_mesh_jobs([8.0; 3], 1), 1);
-    let completion = stream.mesh_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let completion = stream
+        .mesh
+        .mesh_rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
     stream.accept_mesh_completion(completion);
     let Some(WorldMeshChange::Upsert {
         generation,
@@ -144,8 +234,8 @@ fn resident_air_removal_fences_old_mesh_and_later_non_air_replacement() {
     stream.acknowledge_mesh_upload(key, generation, dirty_since, Instant::now());
     assert!(stream.is_mesh_clean(key));
     assert_eq!(
-        stream.applied_mesh_generations[&key],
-        replacement_generation
+        stream.mesh.sections.applied_generation(key),
+        Some(replacement_generation)
     );
 }
 
@@ -157,24 +247,28 @@ fn resident_air_reclassifies_a_cached_geometry_candidate_while_old_worker_is_ret
     install_current_light(&mut stream, key, 0, 0, false);
     stream.mark_dirty_exact(key, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs([8.0; 3], 1), 1);
-    let old_completion = stream.mesh_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let old_completion = stream
+        .mesh
+        .mesh_rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
     let revision = stream.mark_dirty_exact(key, Instant::now());
     let view = stream.scheduler_view([8.0; 3]);
-    stream.mesh_jobs.scan.clear();
-    stream.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+    stream.mesh.mesh_jobs.scan.clear();
+    stream.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
         .ready
         .push(PendingSchedulerCandidate::new(key, revision, view, false));
     resident(&mut stream, key, super::uniform_sub_chunk(0));
     stream.mark_changed(key, Instant::now());
-    assert_eq!(stream.mesh_jobs.pending[&key].revision, revision);
-    assert!(stream.mesh_jobs.scan.is_empty());
-    stream.poll_deadline = Some(Instant::now());
+    assert_eq!(stream.mesh.mesh_jobs.pending[&key].revision, revision);
+    assert!(stream.mesh.mesh_jobs.scan.is_empty());
+    stream.budget.poll_deadline = Some(Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1), 0);
     assert!(
         matches!(stream.pop_mesh_change(), Some(WorldMeshChange::Remove { generation, .. }) if generation == revision)
     );
     stream.accept_mesh_completion(old_completion);
-    assert!(stream.mesh_changes.is_empty());
+    assert!(stream.mesh.mesh_changes.is_empty());
 }
 
 /// An air conversion coalesced into a queued mesh is removed even when a nearer geometry
@@ -189,15 +283,15 @@ fn coalesced_air_conversion_is_removed_behind_a_capacity_blocked_nearer_mesh() {
         install_current_light(&mut stream, key, 0, 0, false);
         stream.mark_dirty_exact(key, Instant::now());
     }
-    let revision = stream.mesh_jobs.pending[&far].revision;
+    let revision = stream.mesh.mesh_jobs.pending[&far].revision;
     assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1), 0);
     resident(&mut stream, far, super::uniform_sub_chunk(0));
     stream.mark_changed(far, Instant::now());
-    assert_eq!(stream.mesh_jobs.pending[&far].revision, revision);
+    assert_eq!(stream.mesh.mesh_jobs.pending[&far].revision, revision);
 
     assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1), 0);
 
-    assert!(stream.mesh_jobs.in_flight.is_empty());
+    assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
     assert!(matches!(
         stream.pop_mesh_change(),
         Some(WorldMeshChange::Remove { key, generation, .. }) if key == far && generation == revision
@@ -253,8 +347,8 @@ fn repeated_air_invalidations_without_credit_keep_one_removal() {
         assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 1, 1), 0);
     }
 
-    assert_eq!(stream.air_removals.len(), 1);
-    let removal_lane = &stream.mesh_jobs.lanes[MESH_REMOVAL_LANE];
+    assert_eq!(stream.mesh.air_removals.len(), 1);
+    let removal_lane = &stream.mesh.mesh_jobs.lanes[MESH_REMOVAL_LANE];
     assert!(
         removal_lane
             .ready
@@ -281,7 +375,7 @@ fn air_turned_back_to_geometry_is_rebuilt_without_removal_credit() {
     resident(&mut stream, key, super::uniform_sub_chunk(0));
     stream.mark_changed(key, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 1, 1), 0);
-    assert!(stream.air_removals.contains_key(&key));
+    assert!(stream.mesh.air_removals.contains(key));
     resident(&mut stream, key, super::uniform_sub_chunk(2));
     stream.mark_changed(key, Instant::now());
     settle_light(&mut stream, [8.0; 3]);
@@ -290,8 +384,8 @@ fn air_turned_back_to_geometry_is_rebuilt_without_removal_credit() {
         stream.dispatch_mesh_jobs_with_limits([8.0; 3], 1, 1);
     }
 
-    assert!(stream.mesh_jobs.in_flight.contains_key(&key));
-    assert!(stream.air_removals.is_empty());
+    assert!(stream.mesh.mesh_jobs.in_flight.contains_key(&key));
+    assert!(stream.mesh.air_removals.is_empty());
 }
 
 /// With credit for one removal, an urgent removal goes before a queued non-urgent air section.
@@ -308,7 +402,7 @@ fn urgent_removal_outranks_a_queued_air_section() {
     assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1), 0);
     resident(&mut stream, calm, super::uniform_sub_chunk(0));
     stream.mark_changed(calm, Instant::now());
-    assert!(stream.air_removals.contains_key(&calm));
+    assert!(stream.mesh.air_removals.contains(calm));
     resident(&mut stream, urgent, super::uniform_sub_chunk(0));
     stream.mark_dirty_exact_with_priority(urgent, Instant::now(), true);
     let config = render_api::PublicationServiceConfig::DEFAULT;
@@ -337,13 +431,16 @@ fn air_removal_routing_is_bounded_per_dispatch() {
     resident(&mut stream, queued, super::uniform_sub_chunk(2));
     stream.mark_dirty_exact(queued, Instant::now());
     for x in 0..1_000 {
-        stream.air_removals.insert(SubChunkKey::new(1, x, 0, 0), 1);
+        stream
+            .mesh
+            .air_removals
+            .insert(SubChunkKey::new(1, x, 0, 0), 1);
     }
 
     stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 4);
 
-    assert!(stream.air_removals.len() < 1_000);
-    assert!(stream.air_removals.len() >= 1_000 - MAX_PENDING_SCHEDULER_SCANS_PER_POLL);
+    assert!(stream.mesh.air_removals.len() < 1_000);
+    assert!(stream.mesh.air_removals.len() >= 1_000 - MAX_PENDING_SCHEDULER_SCANS_PER_POLL);
 }
 
 /// A section that flips between air and geometry while a nearer mesh holds the only dispatch
@@ -363,7 +460,7 @@ fn air_geometry_flips_without_worker_capacity_keep_one_returned_record() {
     ));
     assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1), 0);
     let records = |stream: &WorldStream| {
-        let lane = &stream.mesh_jobs.lanes[RESIDENT_MESH_LANE];
+        let lane = &stream.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE];
         lane.ready
             .iter()
             .chain(lane.deferred.iter())
@@ -388,30 +485,6 @@ fn air_geometry_flips_without_worker_capacity_keep_one_returned_record() {
     assert!(after_one_flip <= 2);
 }
 
-/// Stale returned-section records are pruned a bounded slice per dispatch, and all of them
-/// over enough dispatches.
-#[test]
-fn stale_air_returns_are_pruned_a_bounded_slice_per_dispatch() {
-    let mut stream = lit_stream(1);
-    let queued = SubChunkKey::new(1, -8, 0, 0);
-    resident(&mut stream, queued, super::uniform_sub_chunk(2));
-    stream.mark_dirty_exact(queued, Instant::now());
-    for x in 0..200 {
-        stream.air_requeued.insert(SubChunkKey::new(1, x, 0, 0), 1);
-    }
-
-    stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1);
-    assert_eq!(
-        stream.air_requeued.len(),
-        200 - AIR_REQUEUE_PRUNES_PER_DISPATCH
-    );
-
-    for _ in 0..200 {
-        stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1);
-    }
-    assert!(stream.air_requeued.is_empty());
-}
-
 /// Replacing an urgent removal while credit is exhausted must preserve the current removal.
 #[test]
 fn superseded_deferred_removal_cannot_replace_current_ready_revision() {
@@ -423,7 +496,7 @@ fn superseded_deferred_removal_cannot_replace_current_ready_revision() {
     assert!(stream.pop_mesh_change().is_none());
     let current = stream.mark_dirty_exact(key, Instant::now());
     assert_ne!(first, current);
-    assert!(stream.mesh_jobs.pending[&key].urgent);
+    assert!(stream.mesh.mesh_jobs.pending[&key].urgent);
 
     assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 1, 1), 0);
     assert!(matches!(
@@ -431,5 +504,5 @@ fn superseded_deferred_removal_cannot_replace_current_ready_revision() {
         Some(WorldMeshChange::Remove { key: removed, generation, .. })
             if removed == key && generation == current
     ));
-    assert!(!stream.mesh_jobs.pending.contains_key(&key));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&key));
 }

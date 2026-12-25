@@ -43,14 +43,21 @@ impl UiPresentationRuntime {
             ..Default::default()
         };
         self.rebuild_dynamic_textures();
-        self.last_frame = None;
+        self.publication.last_frame = None;
     }
 
     /// Advances only a painted player control, independently of the world particle system.
     pub(super) fn sync_player_particles(&mut self, shown: bool) {
         let previews = &mut self.gui_models.particles;
-        let owner = if self.player_preview_view == player_preview::PreviewView::Hud {
-            Owner::Hud(self.gui_models.live_player.emitter_owner)
+        let live = &self.gui_models.live_player;
+        // A live renderer draws the captured actor, whose emitters it places.
+        let live_actor = self.preview.player_preview_view == player_preview::PreviewView::Hud
+            || (matches!(
+                self.preview.player_preview_view,
+                player_preview::PreviewView::Live { .. }
+            ) && live.fresh);
+        let owner = if live_actor {
+            Owner::Hud(live.emitter_owner)
         } else {
             Owner::Menu
         };
@@ -61,16 +68,28 @@ impl UiPresentationRuntime {
         previews.placements.clear();
         if shown {
             let rig = Rig::new(
-                self.player_preview_pose.unwrap_or_default(),
-                self.player_preview_view,
-                self.player_preview_bob,
-                self.player_preview_gear
+                self.preview.player_preview_pose.unwrap_or_default(),
+                self.preview.player_preview_view,
+                self.preview.player_preview_bob,
+                self.preview
+                    .player_preview_gear
                     .hands
                     .each_ref()
                     .map(Option::is_some),
             );
-            if self.player_preview_view == player_preview::PreviewView::Hud {
-                for &(item, index, transform) in &self.gui_models.live_player.emitters {
+            if live_actor {
+                let turn = (self.preview.player_preview_view != player_preview::PreviewView::Hud)
+                    .then(|| {
+                        let (pitch, yaw) = rig.head_look();
+                        live.head_turn(pitch, yaw)
+                    })
+                    .flatten();
+                for &(item, index, transform) in &live.emitters {
+                    let follows_head = live.hats.get(&item).is_some_and(|hat| hat.follows_head);
+                    let transform = match turn.filter(|_| follows_head) {
+                        Some(turn) => turned_emitter(turn, transform),
+                        None => transform,
+                    };
                     previews.placements.push((
                         (item, index),
                         project_emitter(
@@ -81,7 +100,7 @@ impl UiPresentationRuntime {
                     ));
                 }
             } else {
-                for &item in &self.menu_preview_model.cosmetics {
+                for &item in &self.preview.menu_preview_model.cosmetics {
                     let model = hats::rig(item);
                     let Some(part) = model.rest_vertices.first().map(|vertex| vertex.part) else {
                         continue;
@@ -97,8 +116,15 @@ impl UiPresentationRuntime {
                 }
             }
         }
-        let page = (self.textures.dynamic_start() + render_model::UI_PARTICLE_PAGE_OFFSET) as u16;
-        if previews.sync(self.menu_seconds, page) {
+        let page =
+            (self.images.textures.dynamic_start() + render_model::UI_PARTICLE_PAGE_OFFSET) as u16;
+        // Without placements the previews only reset, reading no time.
+        let now = if previews.placements.is_empty() {
+            0.0
+        } else {
+            self.time.clock.seconds()
+        };
+        if previews.sync(now, page) {
             self.rebuild_dynamic_textures();
         }
     }
@@ -155,7 +181,7 @@ impl PreviewParticles {
                 seed: u64::from(item.index()) << 8 | index as u64,
                 tile: emitter.sprite.as_ref().map(|sprite| TileRequest {
                     key: sprite.key,
-                    size: hats::COSMETIC_SPRITE_SIDE,
+                    size: sprite.side,
                     pixels: Arc::clone(&sprite.pixels),
                 }),
                 ..Default::default()
@@ -185,9 +211,21 @@ impl PreviewParticles {
             return false;
         }
         let side = system.atlas().side();
-        self.page = UiTexturePage::owned([side; 2], Arc::from(system.atlas().pixels())).ok();
+        self.page = UiTexturePage::owned([side; 2], system.atlas().pixels()).ok();
         self.patch_seq = Some(seq);
         true
+    }
+}
+
+/// Moves an emitter's origin and axes with the head turn applied to the bones it follows.
+fn turned_emitter(turn: glam::Affine3A, transform: ActorEmitterTransform) -> ActorEmitterTransform {
+    ActorEmitterTransform {
+        position: turn
+            .transform_point3(glam::Vec3::from(transform.position))
+            .to_array(),
+        basis: transform
+            .basis
+            .map(|axis| turn.transform_vector3(glam::Vec3::from(axis)).to_array()),
     }
 }
 
@@ -241,6 +279,7 @@ fn particle_mesh(draw: &particles::DrawLists, page: u16, side: u32) -> Option<Ar
                 ]
                 .map(|v| v * side as f32);
                 vertices.push(UiMeshVertex {
+                    terrain_mips: false,
                     position: [
                         (player_preview::PREVIEW_WIDTH as f32 * 0.5
                             + point[0] * player_preview::PREVIEW_PIXELS_PER_BLOCK)

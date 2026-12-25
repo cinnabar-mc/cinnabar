@@ -1,10 +1,10 @@
 //! Published-tick block admission through the production producer and bounded session queue.
 #[cfg(not(feature = "acceptance"))]
 use crate::acceptance::AcceptanceRun;
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use bevy::prelude::*;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_ui::ui_runtime::UiRuntime;
 use protocol::{ContainerIdentity, InventoryEvent, InventorySlotEvent, SlotIdentity};
@@ -35,8 +35,14 @@ mod riptide_tests;
 #[path = "published_tests/attack_swing.rs"]
 mod attack_swing_tests;
 
+#[path = "published_tests/attack_use_order.rs"]
+mod attack_use_order_tests;
+
 #[path = "published_tests/attack_hit_position.rs"]
 mod attack_hit_position_tests;
+
+#[path = "published_tests/attack_pick_range.rs"]
+mod attack_pick_range_tests;
 
 #[path = "published_tests/attack_fields.rs"]
 mod attack_fields_tests;
@@ -44,8 +50,20 @@ mod attack_fields_tests;
 #[path = "published_tests/attack_admission.rs"]
 mod attack_admission_tests;
 
+#[path = "published_tests/attack_while_using.rs"]
+mod attack_while_using_tests;
+
+#[path = "published_tests/use_while_using.rs"]
+mod use_while_using_tests;
+
 #[path = "published_tests/attack_validation.rs"]
 mod attack_validation_tests;
+
+#[path = "published_tests/attack_mod_reach.rs"]
+mod attack_mod_reach_tests;
+
+#[path = "published_tests/block_mining_input.rs"]
+mod block_mining_input_tests;
 
 #[path = "published_tests/attack_frame.rs"]
 mod attack_frame_tests;
@@ -55,6 +73,10 @@ mod attack_progress_tests;
 
 #[path = "published_tests/entity_hover.rs"]
 mod entity_hover_tests;
+#[path = "published_tests/entity_storage.rs"]
+mod entity_storage_tests;
+#[path = "published_tests/freeform_pick.rs"]
+mod freeform_pick_tests;
 
 #[path = "published_tests/held_equipment.rs"]
 mod held_equipment_tests;
@@ -65,14 +87,54 @@ mod ledge_tests;
 #[path = "published_tests/selection.rs"]
 mod selection_tests;
 
+#[path = "published_tests/block_pick_reach.rs"]
+mod block_pick_reach_tests;
+#[path = "published_tests/pick_with_data.rs"]
+mod pick_with_data_tests;
+
 #[path = "published_tests/drop_inventory.rs"]
 mod drop_inventory_tests;
 
 #[path = "published_tests/repeat_clock.rs"]
 mod repeat_clock_tests;
 
+#[path = "published_tests/touch.rs"]
+mod touch_tests;
+
+#[path = "published_tests/harvesting.rs"]
+mod harvesting_tests;
+
+#[path = "published_tests/held_book.rs"]
+mod held_book_tests;
+
+#[path = "published_tests/brush.rs"]
+mod brush_tests;
+
+#[path = "published_tests/edit_markers.rs"]
+mod edit_marker_tests;
+
+/// Builds a fully known air column for interaction rays and their shape halo.
+pub(crate) fn empty_column(x: i32, z: i32) -> protocol::WorldEvent {
+    let mut payload = vec![1, 2];
+    payload.extend(std::iter::repeat_n(
+        0xff,
+        protocol::vanilla_dimension_range(0)
+            .unwrap()
+            .sub_chunk_count
+            - 1,
+    ));
+    payload.push(0);
+    protocol::WorldEvent::LevelChunk(protocol::LevelChunkEvent {
+        dimension: 0,
+        x,
+        z,
+        mode: protocol::LevelChunkMode::LimitedRequests { highest: 0 },
+        payload,
+    })
+}
+
 /// Supplies loaded synthetic terrain, a current interaction ray and one real Use press.
-fn fixture() -> (World, client_session::CapturedPackets) {
+pub(crate) fn fixture() -> (World, client_session::CapturedPackets) {
     fixture_with_network(NetworkHandle::<PackApplication>::stub_capturing_packets())
 }
 
@@ -82,6 +144,17 @@ fn fixture_with_network(
         NetworkHandle<PackApplication>,
         client_session::CapturedPackets,
     ),
+) -> (World, client_session::CapturedPackets) {
+    fixture_with_entity_assets((network, captured), None)
+}
+
+/// Supplies optional original entity-component facts to the production admission fixture.
+fn fixture_with_entity_assets(
+    (network, captured): (
+        NetworkHandle<PackApplication>,
+        client_session::CapturedPackets,
+    ),
+    entity_assets: Option<std::sync::Arc<assets::RuntimeEntityAssets>>,
 ) -> (World, client_session::CapturedPackets) {
     let bytes = assets::pinned_block_registry_bytes();
     let version = assets::active_content_registry_protocol();
@@ -96,12 +169,12 @@ fn fixture_with_network(
     let collisions = PhysicsCollisionRegistries::from_assets(
         bytes,
         &records,
-        include_bytes!("../../../crates/assets/data/block-physics-v2193.bin"),
+        include_bytes!("../../../crates/assets/data/block-physics-v2259.bin"),
         version,
     )
     .unwrap();
     let position = [4.5, 2.620_01, 8.5];
-    let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+    let bootstrap = protocol::WorldBootstrap {
         dimension: 0,
         local_player_runtime_id: 42,
         local_player_unique_id: 1,
@@ -109,28 +182,19 @@ fn fixture_with_network(
         world_spawn_position: [4, 1, 8],
         air_network_id: id("minecraft:air"),
         block_network_ids_are_hashes: false,
-    });
-    let mut payload = vec![1, 2];
-    payload.extend(std::iter::repeat_n(
-        0xff,
-        protocol::vanilla_dimension_range(0)
-            .unwrap()
-            .sub_chunk_count
-            - 1,
-    ));
-    payload.push(0);
-    stream
-        .submit(
-            1,
-            protocol::WorldEvent::LevelChunk(protocol::LevelChunkEvent {
-                dimension: 0,
-                x: 0,
-                z: 0,
-                mode: protocol::LevelChunkMode::LimitedRequests { highest: 0 },
-                payload,
-            }),
+    };
+    let mut stream = if let Some(entity_assets) = entity_assets {
+        chunk_pipeline::WorldStream::new_with_asset_sets(
+            bootstrap,
+            std::sync::Arc::new(assets::RuntimeAssets::diagnostic()),
+            entity_assets,
+            [0.0, client_world::server_position::SAFE_SERVER_HEIGHT, 0.0],
+            None,
         )
-        .unwrap();
+    } else {
+        chunk_pipeline::WorldStream::new(bootstrap)
+    };
+    stream.submit(1, empty_column(0, 0)).unwrap();
     stream
         .submit(
             2,
@@ -142,7 +206,7 @@ fn fixture_with_network(
             }]),
         )
         .unwrap();
-    test_time::eventually_within(Duration::from_secs(5), "synthetic terrain decode", || {
+    test_time::eventually("synthetic terrain decode", || {
         stream.poll(position, 0);
         stream.committed_sequence() >= 2
     });
@@ -173,8 +237,7 @@ fn fixture_with_network(
     let mut origin = InteractionOriginSnapshot::default();
     origin.publish_from_local_player_frame(&carrier);
     // The frame before this one picked along the same ray.
-    let mut block_use = BlockUseRuntime::default();
-    block_use.retain_pick(&origin, movement.interaction_authority_identity());
+    let block_use = BlockUseRuntime::default();
     let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(7));
     player
         .facts
@@ -206,6 +269,7 @@ fn fixture_with_network(
     assert!(snapshot.phases[Action::Use as usize].pressed);
     let mut world = World::new();
     world.init_resource::<client_state::ScreenFocus>();
+    world.init_resource::<client_state::GameplayScreenControls>();
     world.insert_resource(client_state::SemanticInputSnapshot(
         semantic_input::finalized::FinalizedInput::from_finalized(snapshot),
     ));
@@ -218,11 +282,8 @@ fn fixture_with_network(
         2,
         "block fixture".into(),
     ));
-    world.insert_resource(crate::runtime::world::ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    });
-    world.init_resource::<crate::runtime::shutdown::FatalError>();
+    world.insert_resource(session_world::ClientWorld::with_stream(stream));
+    world.init_resource::<session_world::FatalError>();
     world.insert_resource(collisions);
     world.init_resource::<LocalMovementEffectTimeline>();
     world.init_resource::<MeleeRuntime>();
@@ -234,11 +295,14 @@ fn fixture_with_network(
         .resource_mut::<Time<Real>>()
         .advance_by(Duration::from_millis(1_000));
     world.init_resource::<Messages<client_audio::audio::LocalBlockCue>>();
+    world.init_resource::<Messages<client_audio::audio::predicted::LocalAttackCue>>();
+    world.init_resource::<Messages<crate::particles::LocalBrushDust>>();
     world.insert_resource(player);
     world.insert_resource(block_use);
     world.init_resource::<SwingTracker>();
     world.init_resource::<client_interaction::item_use::ItemUseRuntime>();
     world.insert_resource(movement);
+    world.init_resource::<client_interaction::movement::LocomotionState>();
     world.spawn((
         Window {
             focused: true,
@@ -246,6 +310,9 @@ fn fixture_with_network(
         },
         PrimaryWindow,
     ));
+    world
+        .run_system_cached(crate::block_use::retain_block_use_pick)
+        .unwrap();
     (world, captured)
 }
 
@@ -323,8 +390,8 @@ fn a_block_press_reports_the_last_completed_position() {
 
 /// Publishes one frame's eye ray for the fixture session.
 fn frame_origin(world: &World, eye: Vec3, rotation: Quat) -> InteractionOriginSnapshot {
-    let stream = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = stream.stream.as_ref().unwrap();
+    let stream = world.resource::<session_world::ClientWorld>();
+    let stream = stream.stream().unwrap();
     let mut carrier = client_presentation::local_player::LocalPlayerFrameCarrier::default();
     carrier
         .publish(client_presentation::local_player::LocalPlayerFrameSample {
@@ -391,12 +458,7 @@ fn a_moving_press_measures_reach_from_the_pre_tick_eye() {
         .enqueue_completed_physics(sample)
         .unwrap();
     let ahead = frame_origin(&world, Vec3::new(4.5, 2.5, 12.3), Quat::IDENTITY);
-    let authority = world
-        .resource::<MovementTicker>()
-        .interaction_authority_identity();
-    world
-        .resource_mut::<BlockUseRuntime>()
-        .retain_pick(&ahead, authority);
+    retain_pick(&mut world, &ahead);
     world.run_system_cached(produce_block_use).unwrap();
     assert_eq!(transaction_targets(&mut captured), [[4, 2, 6]]);
 }
@@ -449,11 +511,10 @@ fn a_press_after_a_correction_does_not_reuse_the_earlier_pick() {
 fn a_press_waiting_for_a_pick_is_not_resolved_as_item_use() {
     let (mut world, mut captured) = fixture();
     let snowball = 300;
-    let mut stream = world.resource_mut::<crate::runtime::world::ClientWorld>();
+    let mut stream = world.resource_mut::<session_world::ClientWorld>();
     assert!(
         stream
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .seed_item_registry(protocol::ItemRegistryEvent {
                 entries: [protocol::ItemRegistryEntry {
@@ -512,7 +573,7 @@ fn a_press_waiting_for_a_pick_is_not_resolved_as_item_use() {
     for _ in 0..2 {
         world.run_system_cached(produce_block_use).unwrap();
         world
-            .run_system_cached(client_interaction::block_use::retain_block_use_pick)
+            .run_system_cached(crate::block_use::retain_block_use_pick)
             .unwrap();
         world
             .run_system_cached(crate::item_use::produce_item_use)
@@ -523,7 +584,10 @@ fn a_press_waiting_for_a_pick_is_not_resolved_as_item_use() {
 
 /// The fixture over a stone floor, holding stone at `start` with active physics; the previous
 /// frame picked along `pick` from the eye.
-fn floor_fixture(start: [f32; 3], pick: Quat) -> (World, client_session::CapturedPackets) {
+pub(crate) fn floor_fixture(
+    start: [f32; 3],
+    pick: Quat,
+) -> (World, client_session::CapturedPackets) {
     let (mut world, captured) = fixture();
     let records = assets::read_registry_for_protocol(
         assets::pinned_block_registry_bytes(),
@@ -536,8 +600,8 @@ fn floor_fixture(start: [f32; 3], pick: Quat) -> (World, client_session::Capture
         .unwrap()
         .sequential_id;
     {
-        let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client_world.stream.as_mut().unwrap();
+        let mut client_world = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client_world.stream_mut().unwrap();
         let floor = (3..=5)
             .flat_map(|x| (6..=9).map(move |z| [x, 0, z]))
             .map(|position| protocol::BlockUpdateEvent {
@@ -550,7 +614,7 @@ fn floor_fixture(start: [f32; 3], pick: Quat) -> (World, client_session::Capture
         stream
             .submit(3, protocol::WorldEvent::BlockUpdates(floor))
             .unwrap();
-        test_time::eventually_within(Duration::from_secs(5), "fixture floor commit", || {
+        test_time::eventually("fixture floor commit", || {
             stream.poll(start, 0);
             stream.committed_sequence() >= 3
         });
@@ -582,31 +646,61 @@ fn floor_fixture(start: [f32; 3], pick: Quat) -> (World, client_session::Capture
     });
     let mut movement = world.resource_mut::<MovementTicker>();
     movement.reset(7, 100, start);
-    let authority = movement.interaction_authority_identity();
     let mut physics = client_interaction::movement::LocalPhysicsController::default();
     physics.reanchor_network_position(start, 100, true);
     world.insert_resource(physics);
     let eye = Vec3::from_array(start);
     let previous = frame_origin(&world, eye, pick);
-    world
-        .resource_mut::<BlockUseRuntime>()
-        .retain_pick(&previous, authority);
+    world.resource_mut::<BlockUseRuntime>().clear_picks();
+    retain_pick(&mut world, &previous);
     world.insert_resource(client_presentation::local_player::LocalViewPose::new(
         eye,
         Quat::IDENTITY,
     ));
     world.insert_resource(client_presentation::camera::AutoFly::new(false));
     #[cfg(feature = "acceptance")]
-    world.insert_resource(AcceptanceRun::new(None, None, false, false));
+    world.insert_resource(AcceptanceRun::new(None, None, false));
     #[cfg(not(feature = "acceptance"))]
     world.init_resource::<AcceptanceRun>();
     world.init_resource::<client_interaction::movement::LocalMovementSpeedAuthority>();
-    world.init_resource::<client_interaction::movement::LocomotionState>();
     (world, captured)
 }
 
+/// Replaces fixture cells with each named block's first registry state and commits them.
+fn set_blocks(world: &mut World, eye: [f32; 3], blocks: &[([i32; 3], &str)]) {
+    let records = assets::read_registry_for_protocol(
+        assets::pinned_block_registry_bytes(),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap();
+    let updates = blocks
+        .iter()
+        .map(|&(position, name)| protocol::BlockUpdateEvent {
+            dimension: 0,
+            position,
+            layer: 0,
+            network_id: records
+                .iter()
+                .filter(|record| record.name.as_ref() == name)
+                .map(|record| record.sequential_id)
+                .min()
+                .unwrap(),
+        })
+        .collect();
+    let mut client_world = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client_world.stream_mut().unwrap();
+    let sequence = stream.committed_sequence() + 1;
+    stream
+        .submit(sequence, protocol::WorldEvent::BlockUpdates(updates))
+        .unwrap();
+    test_time::eventually("fixture block commit", || {
+        stream.poll(eye, 0);
+        stream.committed_sequence() >= sequence
+    });
+}
+
 /// Routes one frame of held keys and mouse buttons into the world's input snapshot.
-fn hold(
+pub(crate) fn hold(
     world: &mut World,
     router: &mut crate::semantic_controls::SemanticInputRuntime,
     keys: Vec<u16>,
@@ -669,7 +763,7 @@ fn held_attempts(frame_micros: u64) -> Vec<(u64, [i32; 3])> {
         floor_fixture([4.5, 2.620_01, 8.32], Quat::from_rotation_x(-0.9601));
     let mut router = crate::semantic_controls::SemanticInputRuntime::default();
     // The reanchor discards its first elapsed time; spend it so both rates tick together.
-    hold(&mut world, &mut router, Vec::new(), Vec::new());
+    hold_fixed_ray(&mut world, &mut router, Vec::new(), Vec::new());
     world
         .resource_mut::<Time<Real>>()
         .advance_by(Duration::ZERO);
@@ -685,7 +779,7 @@ fn held_attempts(frame_micros: u64) -> Vec<(u64, [i32; 3])> {
         } else {
             Vec::new()
         };
-        hold(&mut world, &mut router, Vec::new(), buttons);
+        hold_fixed_ray(&mut world, &mut router, Vec::new(), buttons);
         world
             .resource_mut::<Time<Real>>()
             .advance_by(Duration::from_micros(frame_micros));
@@ -714,83 +808,6 @@ fn held_repeats_follow_simulation_ticks_not_render_frames() {
     assert_eq!(per_tick[0], (101, [4, 0, 7]));
     // 160 fps divides the 50 ms tick exactly, so ticks start at the same instants.
     assert_eq!(held_attempts(6_250), per_tick);
-}
-
-/// Drives a tapped attack plus a Use press in one frame; melee resolves the attack against
-/// `crosshair` before the next frame. Returns the block transactions sent over both frames.
-fn attack_tap_then_use(crosshair: gameplay::melee::Crosshair) -> Vec<[i32; 3]> {
-    let (mut world, mut captured) = fixture();
-    let mut router = crate::semantic_controls::SemanticInputRuntime::default();
-    let frame = |router: &mut crate::semantic_controls::SemanticInputRuntime, tap: bool| {
-        router
-            .route_and_finalize(semantic_input::DeviceFrame {
-                keyboard_mouse: Some(semantic_input::KeyboardMouseFrame {
-                    mouse_buttons: vec![2],
-                    mouse_edges: semantic_input::ButtonEdges {
-                        pressed: if tap { vec![1, 2] } else { Vec::new() },
-                        released: if tap { vec![1] } else { Vec::new() },
-                    },
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })
-            .unwrap()
-    };
-    let tapped = frame(&mut router, true);
-    let attack = tapped.phases[Action::Attack as usize];
-    assert!(
-        attack.pressed && !attack.held,
-        "the attack was tapped between frames"
-    );
-    assert!(tapped.phases[Action::Use as usize].pressed);
-    world.insert_resource(client_state::SemanticInputSnapshot(
-        semantic_input::finalized::FinalizedInput::from_finalized(tapped),
-    ));
-    world.run_system_cached(produce_block_use).unwrap();
-    // Melee runs later in the frame and resolves the same tap.
-    let mut melee = world.resource_mut::<client_interaction::melee::MeleeRuntime>();
-    assert!(melee.observe_input(true, false));
-    melee.resolve(
-        crosshair,
-        &gameplay::melee::PressContext {
-            tick: 102,
-            player_position: [4.5, 2.620_01, 8.5],
-            input_mode: protocol::PlayerInputMode::Mouse,
-            local_runtime_id: 42,
-            selection: None,
-            swing_duration: 6,
-            item_attack: None,
-            now_millis: 1_000,
-        },
-        &mut gameplay::melee::SwingTracker::default(),
-    );
-    let held = frame(&mut router, false);
-    assert!(!held.phases[Action::Use as usize].pressed);
-    world.insert_resource(client_state::SemanticInputSnapshot(
-        semantic_input::finalized::FinalizedInput::from_finalized(held),
-    ));
-    world.run_system_cached(produce_block_use).unwrap();
-    transaction_targets(&mut captured)
-}
-
-/// An attack handled first holds off a Use pressed in the same frame: only the hit lands.
-#[test]
-fn a_tapped_actor_attack_holds_off_the_same_frame_use() {
-    let hit = gameplay::melee::Crosshair::Actor(gameplay::melee::ActorHit {
-        runtime_id: 9,
-        distance: 2.0,
-        point: [4.5, 2.5, 6.5],
-    });
-    assert!(attack_tap_then_use(hit).is_empty());
-}
-
-/// A tap that only swings at a block leaves the Use to resolve on the next frame.
-#[test]
-fn a_tapped_block_attack_lets_the_same_frame_use_follow() {
-    assert_eq!(
-        attack_tap_then_use(gameplay::melee::Crosshair::Block),
-        [[4, 2, 6]]
-    );
 }
 
 /// Publishes held use without another press while preserving the fixture's input authority.
@@ -885,6 +902,7 @@ fn hotbar_changes_preserve_the_held_line_intercept_and_repeat_deadline() {
             Duration::from_millis(950),
             100,
             LocalUse::Place,
+            false,
             RepeatClock {
                 now: Duration::from_millis(950),
                 sneaking: false,
@@ -946,8 +964,9 @@ fn hotbar_changes_preserve_the_held_line_intercept_and_repeat_deadline() {
     }
 }
 
+/// A held non-block item repeats the targeted block's own use with a simulation-tick trigger.
 #[test]
-fn denied_nonblock_repeat_keeps_the_last_admitted_placement_schedule() {
+fn a_held_nonblock_item_repeats_the_chest_use() {
     let (mut world, mut captured) = fixture();
     hold_use(&mut world);
     // An active physics clock lets this frame simulate the tick the repeat precedes.
@@ -985,6 +1004,7 @@ fn denied_nonblock_repeat_keeps_the_last_admitted_placement_schedule() {
         Duration::from_millis(500),
         100,
         LocalUse::Place,
+        false,
         RepeatClock {
             now: Duration::from_millis(500),
             sneaking: false,
@@ -993,25 +1013,14 @@ fn denied_nonblock_repeat_keeps_the_last_admitted_placement_schedule() {
         },
     );
     world.run_system_cached(produce_block_use).unwrap();
-    assert!(
-        captured.drain().is_empty(),
-        "the locally denied repeat must not emit a chest interaction"
-    );
-    // The denied attempt used tick 102; the next tick keeps the admitted schedule.
-    assert_eq!(
-        world.resource::<BlockUseRuntime>().due(
-            true,
-            103,
-            RepeatClock {
-                now: Duration::from_millis(1_001),
-                sneaking: false,
-                speed: 0.0,
-                survival: true
-            },
-        ),
-        Some((ItemUseTrigger::SimulationTick, Duration::from_millis(700))),
-        "an unsent interaction must not change the last admitted placement's schedule"
-    );
+    let uses: Vec<_> = captured.drain().iter().filter_map(item_use).collect();
+    let [chest] = &uses[..] else {
+        panic!("expected one held chest use, got {uses:?}");
+    };
+    assert_eq!(chest.trigger, Some(ItemUseTrigger::SimulationTick));
+    assert!(chest.predicted_success);
+    assert_eq!(chest.position, [4, 2, 6]);
+    assert_eq!(chest.item.network_id, 42);
 }
 
 #[test]
@@ -1046,7 +1055,7 @@ fn a_hotbar_switch_mid_hold_repeats_with_the_new_block_before_the_tick() {
     let (mut world, mut captured) =
         floor_fixture([4.5, 2.620_01, 8.32], Quat::from_rotation_x(-0.9601));
     let mut router = crate::semantic_controls::SemanticInputRuntime::default();
-    hold(&mut world, &mut router, Vec::new(), vec![2]);
+    hold_fixed_ray(&mut world, &mut router, Vec::new(), vec![2]);
     world.run_system_cached(produce_block_use).unwrap();
     assert_eq!(transaction_targets(&mut captured), [[4, 0, 7]]);
     set_hotbar_stack(&mut world, 1, Some("minecraft:dirt"));
@@ -1056,7 +1065,7 @@ fn a_hotbar_switch_mid_hold_repeats_with_the_new_block_before_the_tick() {
         .set_local_selected_slot(1);
     let mut sent = Vec::new();
     for _ in 0..8 {
-        hold(&mut world, &mut router, Vec::new(), vec![2]);
+        hold_fixed_ray(&mut world, &mut router, Vec::new(), vec![2]);
         world
             .resource_mut::<Time<Real>>()
             .advance_by(Duration::from_millis(50));
@@ -1102,4 +1111,56 @@ fn an_unrelated_inventory_request_does_not_delay_a_placement() {
     hold(&mut world, &mut router, Vec::new(), vec![2]);
     world.run_system_cached(produce_block_use).unwrap();
     assert_eq!(transaction_targets(&mut captured), [[4, 0, 7]]);
+}
+
+#[path = "published_tests/frame_picks.rs"]
+mod frame_picks;
+
+/// Captures the supplied frame without replacing the current action origin.
+fn retain_pick(world: &mut World, origin: &InteractionOriginSnapshot) {
+    let current = world.resource::<InteractionOriginSnapshot>().clone();
+    world.insert_resource(origin.clone());
+    world
+        .run_system_cached(crate::block_use::retain_block_use_pick)
+        .unwrap();
+    world.insert_resource(current);
+}
+
+#[path = "published_tests/cooldown.rs"]
+mod cooldown;
+
+#[path = "published_tests/bridging.rs"]
+mod bridging;
+
+#[path = "published_tests/seed_planting.rs"]
+mod seed_planting;
+
+#[path = "published_tests/paired_items.rs"]
+mod paired_items;
+
+/// Publishes another frame from the fixture's fixed camera ray against its updated world.
+fn publish_fixed_pick(world: &mut World) {
+    let pick = world
+        .resource::<BlockUseRuntime>()
+        .pick(world.resource::<MovementTicker>());
+    if let Some(pick) = pick {
+        let origin = frame_origin(
+            world,
+            pick.origin,
+            Quat::from_rotation_arc(Vec3::NEG_Z, pick.direction),
+        );
+        retain_pick(world, &origin);
+    }
+}
+
+/// Advances input for a fixture that presents the same camera ray on every frame.
+fn hold_fixed_ray(
+    world: &mut World,
+    router: &mut crate::semantic_controls::SemanticInputRuntime,
+    keys: Vec<u16>,
+    buttons: Vec<u8>,
+) -> semantic_input::ActionSnapshot {
+    let snapshot = hold(world, router, keys, buttons);
+    publish_fixed_pick(world);
+    snapshot
 }

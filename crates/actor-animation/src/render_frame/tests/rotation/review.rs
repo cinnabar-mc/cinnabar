@@ -417,6 +417,7 @@ fn inactive_swing_consumers_preserve_turning_players_walk_endpoints() {
             compiled.render.visibility = vec![assets::EntityRenderVisibility {
                 pattern: "rightitem".into(),
                 condition: attack,
+                hide_only: false,
             }]
             .into();
             compiled.render.layers[0].visibility_count = 1;
@@ -467,4 +468,308 @@ fn body_sampling_retains_render_layers_under_the_same_frame_budget() {
     let render = frame.layers(1).unwrap();
     assert_eq!(render, body.render);
     assert_eq!(frame.remaining_ops(), 0);
+}
+
+#[test]
+fn material_choices_gate_layers_before_consumers_pick_the_first_texture() {
+    use assets::EntityRenderMaterialSelection as Node;
+    let mut compiled = compiled_fixture(180.0);
+    let frame_alpha = compiled
+        .molang_symbols
+        .iter()
+        .position(|symbol| symbol.identifier.as_ref() == "query.frame_alpha")
+        .unwrap() as u32;
+    let choice = expression(&mut compiled, &[MolangOp::LoadQuery(frame_alpha)], 1);
+    compiled.render.material_selections = vec![
+        Node::Branch {
+            condition: choice,
+            yes: 1,
+            no: 2,
+        },
+        Node::Raster {
+            material: assets::EntityRenderMaterial::Default,
+            state: None,
+            definition: None,
+            masks: None,
+            uv_anim: false,
+        },
+        Node::Raster {
+            material: assets::EntityRenderMaterial::Dragon,
+            state: None,
+            definition: None,
+            masks: None,
+            uv_anim: true,
+        },
+    ]
+    .into();
+    let uv = expression(
+        &mut compiled,
+        &[MolangOp::Push(crate::test_support::scalar(0.25))],
+        1,
+    );
+    compiled.render.layers[0].uv_anim = Some([uv; 4]);
+    compiled.render.layers[0].material_selection = Some(0);
+    let (store, actors) = fixture_with(compiled, 0.0, Default::default());
+    for (alpha, expected) in [
+        (0.0, assets::EntityRenderMaterial::Dragon),
+        (1.0, assets::EntityRenderMaterial::Default),
+    ] {
+        let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
+        let layers = store
+            .render_layers(&actors[&1], alpha, [0.0; 2], [0.0; 3], &mut budget, false)
+            .unwrap();
+        assert_eq!(layers.render.len(), 1);
+        assert_eq!(
+            layers.render[0].uv_anim,
+            if alpha == 0.0 {
+                [0.25; 4]
+            } else {
+                [0.0, 0.0, 1.0, 1.0]
+            }
+        );
+        assert_eq!(
+            layers
+                .render
+                .iter()
+                .find(|layer| layer.texture_slot == 0)
+                .unwrap()
+                .material,
+            expected
+        );
+    }
+}
+
+#[test]
+fn selected_material_decides_whether_textures_group_into_one_draw() {
+    use assets::EntityRenderMaterialSelection as Node;
+    let mut compiled = compiled_fixture(180.0);
+    let frame_alpha = compiled
+        .molang_symbols
+        .iter()
+        .position(|symbol| symbol.identifier.as_ref() == "query.frame_alpha")
+        .unwrap() as u32;
+    let choice = expression(&mut compiled, &[MolangOp::LoadQuery(frame_alpha)], 1);
+    compiled.render.material_selections = vec![
+        Node::Branch {
+            condition: choice,
+            yes: 1,
+            no: 2,
+        },
+        Node::Raster {
+            material: assets::EntityRenderMaterial::Default,
+            state: None,
+            definition: None,
+            masks: None,
+            uv_anim: true,
+        },
+        Node::Raster {
+            material: assets::EntityRenderMaterial::Default,
+            state: Some(assets::EntityRenderMaterialState {
+                multitexture: true,
+                ..Default::default()
+            }),
+            definition: None,
+            masks: None,
+            uv_anim: true,
+        },
+    ]
+    .into();
+    // Give the first layer three samplers while keeping every layer's slot and candidate ranges
+    // contiguous, as compiled carriers lay them out.
+    let mut layers = compiled.render.layers.to_vec();
+    let (mut slots, mut candidates) = (Vec::new(), Vec::new());
+    for (index, layer) in layers.iter_mut().enumerate() {
+        let first = layer.first_slot as usize;
+        let mut own = compiled.render.slots[first..first + usize::from(layer.slot_count)].to_vec();
+        if index == 0 {
+            own = vec![own[0]; 3];
+            layer.slot_count = 3;
+            layer.material_state = None;
+            layer.material_selection = Some(0);
+        }
+        layer.first_slot = slots.len() as u32;
+        for mut slot in own {
+            let first = slot.first_candidate as usize;
+            let range = first..first + usize::from(slot.candidate_count);
+            slot.first_candidate = candidates.len() as u32;
+            candidates.extend_from_slice(&compiled.render.candidates[range]);
+            slots.push(slot);
+        }
+    }
+    compiled.render.layers = layers.into();
+    compiled.render.slots = slots.into();
+    compiled.render.candidates = candidates.into();
+    let (store, actors) = fixture_with(compiled, 0.0, Default::default());
+    for (alpha, grouped) in [(0.0, true), (1.0, false)] {
+        let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
+        let layers = store
+            .render_layers(&actors[&1], alpha, [0.0; 2], [0.0; 3], &mut budget, false)
+            .unwrap();
+        // Either way one draw: later slots are samplers, read only by a multitexture material.
+        assert_eq!(layers.render.len(), 1, "{alpha}");
+        assert_eq!(layers.render[0].multitexture.is_some(), grouped, "{alpha}");
+    }
+}
+
+#[test]
+fn material_decisions_preserve_one_controller_execution_with_script_effects() {
+    use assets::EntityRenderMaterialSelection as Node;
+    let mut compiled = compiled_fixture(180.0);
+    let names = [
+        "variable.activation_calls",
+        "variable.material_choice",
+        "variable.visibility_calls",
+    ];
+    for name in names {
+        symbol(&mut compiled, MolangSymbolKind::Variable, name);
+    }
+    let [calls, choice, visible] = names.map(|name| {
+        compiled
+            .molang_symbols
+            .iter()
+            .position(|symbol| symbol.identifier.as_ref() == name)
+            .unwrap() as u32
+    });
+    let zero = MolangOp::Push(crate::test_support::scalar(0.0));
+    let one = MolangOp::Push(crate::test_support::scalar(1.0));
+    let reset = expression(
+        &mut compiled,
+        &[
+            zero,
+            MolangOp::StoreVariable(calls),
+            zero,
+            MolangOp::StoreVariable(choice),
+            zero,
+            MolangOp::StoreVariable(visible),
+            zero,
+        ],
+        1,
+    );
+    compiled.rig_bindings[0].pre_animation = Some(reset);
+    let activation = expression(
+        &mut compiled,
+        &[
+            MolangOp::LoadVariable(calls),
+            one,
+            MolangOp::Add,
+            MolangOp::StoreVariable(calls),
+            one,
+            MolangOp::Return,
+        ],
+        2,
+    );
+    let select = expression(&mut compiled, &[MolangOp::LoadVariable(choice)], 1);
+    let visibility = expression(
+        &mut compiled,
+        &[
+            one,
+            MolangOp::StoreVariable(choice),
+            MolangOp::LoadVariable(visible),
+            one,
+            MolangOp::Add,
+            MolangOp::StoreVariable(visible),
+            one,
+            MolangOp::Return,
+        ],
+        2,
+    );
+    let read_calls = expression(&mut compiled, &[MolangOp::LoadVariable(calls)], 1);
+    let read_visible = expression(&mut compiled, &[MolangOp::LoadVariable(visible)], 1);
+    let read_choice = expression(&mut compiled, &[MolangOp::LoadVariable(choice)], 1);
+    let alpha = expression(&mut compiled, &[one], 1);
+    compiled.render.material_selections = vec![
+        Node::Branch {
+            condition: select,
+            yes: 1,
+            no: 2,
+        },
+        Node::Raster {
+            material: assets::EntityRenderMaterial::Default,
+            state: None,
+            definition: None,
+            masks: None,
+            uv_anim: true,
+        },
+        Node::Raster {
+            material: assets::EntityRenderMaterial::Dragon,
+            state: None,
+            definition: None,
+            masks: None,
+            uv_anim: true,
+        },
+    ]
+    .into();
+    let mut body = compiled.render.layers[0];
+    body.condition = Some(activation);
+    body.material_selection = Some(0);
+    body.visibility_count = 1;
+    let witness = assets::EntityRenderLayer {
+        material: assets::EntityRenderMaterial::Glint,
+        condition: None,
+        material_selection: None,
+        first_slot: 1,
+        first_visibility: 1,
+        visibility_count: 0,
+        color: Some([read_calls, read_visible, read_choice, alpha]),
+        ..body
+    };
+    compiled.render.layers = vec![body, witness].into();
+    compiled.render.visibility = vec![assets::EntityRenderVisibility {
+        pattern: "*".into(),
+        condition: visibility,
+        hide_only: false,
+    }]
+    .into();
+    let slot = compiled.render.slots[0];
+    compiled.render.slots = vec![
+        slot,
+        assets::EntityRenderSlot {
+            first_candidate: 1,
+            ..slot
+        },
+    ]
+    .into();
+    compiled.render.candidates = compiled.render.candidates.repeat(2).into();
+    let (store, actors) = fixture_with(compiled, 0.0, Default::default());
+    let assert_layers = |layers: &[RenderTextureLayer]| {
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].material, assets::EntityRenderMaterial::Dragon);
+        assert_eq!(layers[1].color, [1.0; 4]);
+    };
+    assert_layers(store.get(1).unwrap().render);
+    for alpha in [0.0, 0.5, 1.0] {
+        let mut budget = MAX_MOLANG_OPS_PER_RENDER_FRAME;
+        let layers = store
+            .render_layers(&actors[&1], alpha, [0.0; 2], [0.0; 3], &mut budget, false)
+            .unwrap();
+        assert_layers(&layers.render);
+    }
+}
+
+#[test]
+fn hide_only_visibility_hides_bones_but_never_reveals_them() {
+    for (choices, hidden) in [
+        // A later hide-only rule that holds leaves an earlier hide in place.
+        ([(false, false), (true, true)], true),
+        // A hide-only rule that does not hold hides a shown bone.
+        ([(true, false), (false, true)], true),
+        // A hide-only rule that holds leaves a shown bone shown.
+        ([(true, false), (true, true)], false),
+    ] {
+        let mut compiled = compiled_fixture(180.0);
+        let rules = choices.map(|(holds, hide_only)| {
+            let value = crate::test_support::scalar(if holds { 1.0 } else { 0.0 });
+            assets::EntityRenderVisibility {
+                pattern: "rightitem".into(),
+                condition: expression(&mut compiled, &[MolangOp::Push(value)], 1),
+                hide_only,
+            }
+        });
+        compiled.render.visibility = rules.into();
+        compiled.render.layers[0].visibility_count = 2;
+        let (mut store, actors) = fixture_with(compiled, 0.0, Default::default());
+        store.advance_tick(&actors, None, None, true, true, |_| Default::default());
+        let layer = sample(&store, &actors[&1], 0.0);
+        assert_eq!(!layer.hidden_bones.is_empty(), hidden, "{choices:?}");
+    }
 }

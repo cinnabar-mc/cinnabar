@@ -10,8 +10,12 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub(super) enum Phase {
     AwaitingConsent,
+    /// The ownership gate waits on the player: a sign-in, an install or a retry.
+    AwaitingOwnership,
     Downloading,
     Running,
+    /// Preparing the local-world server, whose report labels stand alone.
+    LocalWorlds,
     Done,
     Failed,
 }
@@ -47,9 +51,24 @@ impl Status {
         Self::new(Phase::AwaitingConsent, 0, 0, "Waiting for consent")
     }
 
+    /// The ownership gate is waiting on the player, which no timeout should treat as a hang.
+    pub(super) fn awaiting_ownership() -> Self {
+        Self::new(
+            Phase::AwaitingOwnership,
+            0,
+            0,
+            "Waiting for ownership proof",
+        )
+    }
+
     /// Consent is resolved and preparation is starting; it carries no step count yet.
     pub(super) fn starting() -> Self {
         Self::new(Phase::Running, 0, 0, "Starting setup")
+    }
+
+    /// Every required setup stage has finished; the game can start.
+    pub(super) fn ready() -> Self {
+        Self::new(Phase::Done, 0, 0, "Ready")
     }
 
     pub(super) fn downloading(downloaded: u64, total: Option<u64>) -> Self {
@@ -57,20 +76,6 @@ impl Status {
             downloaded: Some(downloaded),
             download_total: total,
             ..Self::new(Phase::Downloading, 0, 0, "Downloading Minecraft resources")
-        }
-    }
-
-    /// One line for a plain progress display, with downloads in megabytes.
-    pub(super) fn summary(&self) -> String {
-        match (self.downloaded, self.download_total) {
-            (Some(received), Some(total)) => format!(
-                "{}: {} / {} MB",
-                self.label,
-                received / 1_000_000,
-                total / 1_000_000
-            ),
-            (Some(received), None) => format!("{}: {} MB", self.label, received / 1_000_000),
-            _ => self.label.clone(),
         }
     }
 
@@ -88,8 +93,12 @@ pub(super) fn awaiting_user(report: &[u8]) -> bool {
     struct Report {
         phase: Phase,
     }
-    serde_json::from_slice::<Report>(report)
-        .is_ok_and(|report| report.phase == Phase::AwaitingConsent)
+    serde_json::from_slice::<Report>(report).is_ok_and(|report| {
+        matches!(
+            report.phase,
+            Phase::AwaitingConsent | Phase::AwaitingOwnership
+        )
+    })
 }
 
 /// Replaces the status file atomically so readers never observe a partial document.
@@ -121,10 +130,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_consent_prompt_reads_as_awaiting_the_user() {
+    fn only_prompts_read_as_awaiting_the_user() {
         let dir = Dir::new("status-awaiting");
         let path = dir.path().join("s.json");
         write(&path, &Status::awaiting_consent()).unwrap();
+        assert!(awaiting_user(&fs::read(&path).unwrap()));
+        write(&path, &Status::awaiting_ownership()).unwrap();
         assert!(awaiting_user(&fs::read(&path).unwrap()));
         write(&path, &Status::downloading(5, Some(10))).unwrap();
         assert!(!awaiting_user(&fs::read(&path).unwrap()));

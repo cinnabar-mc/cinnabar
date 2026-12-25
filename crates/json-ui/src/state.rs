@@ -39,7 +39,7 @@ pub struct ScrollRetained {
     pub hit_bottom: bool,
     /// A touch drag or fling in progress.
     pub motion: Option<ScrollMotion>,
-    /// A touch-mode box fading after its last touch; `Some(0)` once hidden.
+    /// A touch-mode or auto-hidden box fading after its last use; `Some(0)` once hidden.
     pub bar_fade: Option<f32>,
 }
 
@@ -76,6 +76,17 @@ impl ViewState {
             && self.scroll_state == other.scroll_state
             && self.pointer == other.pointer
             && self.drags == other.drags
+    }
+
+    /// Whether `other` draws the same: its layout inputs, control states and component writes
+    /// match. An edit box's running blink counts only once it flips the caret.
+    pub fn same_drawing(&self, other: &ViewState) -> bool {
+        self.same_layout(other)
+            && self.hovered == other.hovered
+            && self.pressed == other.pressed
+            && self.focused == other.focused
+            && self.focus_memory.held == other.focus_memory.held
+            && self.components.same_bindings(&other.components)
     }
 
     /// The parts of this state layout reads (see [`ViewState::same_layout`]).
@@ -134,6 +145,10 @@ pub struct ScrollMetrics {
     pub track: Option<[f64; 4]>,
     /// The drawn scrollbar box rect `[x, y, w, h]`, when it is shown.
     pub thumb: Option<[f64; 4]>,
+    /// The named thumb control's layout identity for pointer hit routing.
+    pub thumb_key: Option<String>,
+    /// The named track control's layout identity for pointer hit routing.
+    pub track_key: Option<String>,
     /// Pixels scrolled per wheel notch (`scroll_speed`).
     pub speed: f64,
     /// A horizontally draggable box scrolls along x.
@@ -143,6 +158,14 @@ pub struct ScrollMetrics {
     pub gesture: bool,
     pub always_handle_scrolling: bool,
     pub touch_mode: bool,
+    /// The idle box hides for every input mode ([`crate::scrollbar::AUTO_HIDE_PROPERTY`]).
+    pub auto_hide: bool,
+    /// The view declares its minimum box length ([`crate::scrollbar::MIN_THUMB_PROPERTY`]), so a
+    /// box drag maps the box's own travel onto the scroll range.
+    pub thumb_travel_drag: bool,
+    /// The view's declared wheel easing in seconds
+    /// ([`crate::scrollbar::WHEEL_SECONDS_PROPERTY`]), clamped to its bound.
+    pub wheel_seconds: Option<f64>,
     pub allow_scroll_when_fits: bool,
     pub jump_to_end: bool,
     pub track_button: Option<String>,
@@ -194,6 +217,16 @@ impl ScrollMetrics {
         let length = self.along(track).1;
         if length <= 0.0 {
             return self.offset;
+        }
+        // A declared minimum can lengthen the box, so its travel, not the track, spans the range.
+        if self.thumb_travel_drag
+            && let Some(thumb) = self.thumb
+        {
+            let travel = length - self.along(thumb).1;
+            if travel > 0.0 {
+                return (self.offset + delta * self.max_offset() / travel)
+                    .clamp(0.0, self.max_offset());
+            }
         }
         (self.offset + delta * self.content / length).clamp(0.0, self.max_offset())
     }
@@ -292,21 +325,4 @@ pub struct LayoutReport {
     /// Each grid holding placeholder cells, by its bind key: the collection indices of the
     /// cells laid out in view, which [`crate::BindState::show_grid_cells`] has bound next.
     pub grid_cells: BTreeMap<u64, std::ops::Range<usize>>,
-}
-
-impl LayoutReport {
-    /// Each scroll view's published values by control name, for the data
-    /// source's `view` binding lookups ([`crate::DataSource::set_control_values`]).
-    pub fn scroll_feedback(&self) -> BTreeMap<String, BTreeMap<String, Scalar>> {
-        self.scrolls
-            .iter()
-            .map(|(key, metrics)| (control_name(key).to_owned(), metrics.feedback()))
-            .collect()
-    }
-}
-
-/// The instance name at the end of a layout key, less any `[index]`.
-fn control_name(key: &str) -> &str {
-    let last = key.rsplit('/').next().unwrap_or(key);
-    last.split('[').next().unwrap_or(last)
 }

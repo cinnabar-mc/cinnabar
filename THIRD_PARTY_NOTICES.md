@@ -1,26 +1,59 @@
 # Third-party notices
 
-This repository uses pinned, non-Mojang data and implementation references while
-building the local protocol-1001 block catalog. Published source files stay
-under the ignored `.local/assets/block-data/` directory, and the verified
-download cache stays in the ignored sibling `.local/assets/block-data.downloads/`
-directory. This notice is checked in and is not rewritten by the acquisition script.
+The checked-in protocol-1001 block registry was derived from pinned, non-Mojang data:
+PMMP BedrockData and PrismarineJS minecraft-data, whose notices appear below. The source
+files are not distributed here.
+
+## Android dedicated-server runtime
+
+Experimental Android builds package [Box64](https://github.com/ptitSeb/box64), copyright (c) 2020 ptitSeb,
+under the MIT license in `assets/licenses/Box64-MIT.txt`. Its source archive is pinned in
+`packaging/android/runtime.json`.
+
+These builds also package the GNU C Library with Android adaptations from
+[glibc-packages](https://github.com/termux-pacman/glibc-packages). GNU C Library code is
+copyright the Free Software Foundation and its other contributors; the Android adaptations
+are copyright (c) 2023 Ivan Max under the MIT license in
+`assets/licenses/Termux-glibc-MIT.txt`. GNU license texts and additional required notices are
+retained in `assets/licenses/glibc-*.txt`. The native package, upstream source archive and
+platform patch set are identified in `packaging/android/runtime.json`. The unchanged native
+package, matching GNU source, platform adaptations and notices are also preserved in the
+[Android runtime dependency release](https://github.com/cinnabar-mc/cinnabar/releases/tag/android-bds-runtime-20261022).
+The adaptations also include Android Bionic code under BSD and Apache 2.0 and
+BSD-licensed `libandroid-shmem`, with Android ashmem code under Apache 2.0. Their notices are retained in
+`assets/licenses/Android-Bionic-BSD.txt`, `libandroid-shmem-BSD.txt`,
+`Android-ashmem-NOTICE.txt` and `Apache-2.0.txt` in the same directory.
+
+The translator uses Android Bionic's application-safe interface enumeration under the BSD
+license. Its sources are pinned in the same manifest; the 2015 and 2016 Android Open Source
+Project notices are retained in `assets/licenses/Android-Bionic-BSD.txt`.
+
+To use a modified native runtime, build those sources with the Android adaptations and set
+`CINNABAR_ANDROID_BDS_NATIVE_DIR` to the resulting library directory when rebuilding the APK.
+The packager uses the source filenames and APK filenames in the manifest's `libraries` list.
+This replaces the shared libraries without changing the client or translator sources.
+
+The translated backend downloads only its required x86 GNU runtime library from the pinned
+upstream revision, verifies the file's size and SHA-256, and caches it locally. It is not bundled in the APK. GNU
+runtime libraries retain the GPL version 3 with the GCC Runtime Library Exception version 3.1;
+the corresponding license texts are in `assets/licenses/GCC-GPL-3.0.txt` and
+`assets/licenses/GCC-Runtime-Exception-3.1.txt`. Mojang's server remains a separate official download.
 
 ## Native Bedrock catalog facts
 
 Block hardness, ordinary-tool tags, harvest requirements and recipe item tags
-come from the shared [protocolgen catalog](https://github.com/cinnabar-mc/protocolgen/tree/cf01aa84b74df45df5fa24569e1ac358e4afbb87/generated/data).
-Its selected native 1.26.51 measurements are from
+come from the shared [protocolgen catalog](https://github.com/cinnabar-mc/protocolgen/tree/c88489e56a610df79aa1518c6a2bf1635047c107/generated/data).
+Its selected native 1.26.70 measurements are from
 [didntpot/bedrock-data](https://github.com/didntpot/bedrock-data), commit
-`bb896a46ba856c58383e3cfb962a38c45a0dea78`, under CC0-1.0. The source lock and
+`bfd8f554a6cec60e5bdb150fd26d6da15676183f`, under CC0-1.0. The source lock and
 upstream licence are retained in protocolgen. Sword/shears speed targets still
 use the provisional Prismarine input described below; complete mining parity
 remains incomplete.
 
 ## Block property and component data
 
-`crates/assets/data/block-properties-v2193.json` and
-`crates/assets/data/block-components-v2193.tsv` contain selected metadata facts
+`crates/assets/data/block-properties-v2259.json` and
+`crates/assets/data/block-components-v2259.tsv` contain selected metadata facts
 from the sample archive pinned in `assets/vanilla-source.json`. The sample files
 carry the notice “(c) Mojang AB. All rights reserved.” and are subject to the
 [Minecraft End User License Agreement](https://www.minecraft.net/en-us/eula).
@@ -46,6 +79,12 @@ carry the notice “(c) Mojang AB. All rights reserved.” and are subject to th
 - Files: `assets/java-hud/textures/` (`hotbar_offhand_left.png`, `hotbar_offhand_right.png`,
   `cinnabar_badge.png`)
 - Provenance: original pixel art drawn for Cinnabar; not Mojang content.
+
+## Touch control icons
+
+- Files: `assets/touch/` (`cinnabar_touch_utilities.png`)
+- Provenance: original pixel art drawn for Cinnabar, with a button frame coloured to sit beside
+  the vanilla touch buttons; no Mojang pixels are copied.
 
 ## Window and installer icon
 
@@ -94,38 +133,26 @@ Ten, Seven, Five and Five Bold are derived from Cinnangles Sans; their source
 manifests pin the exact Sans input. Sans provenance and licensing review is pending.
 No license is asserted here for these faces.
 
+## DirectX Shader Compiler
+
+- Source: https://github.com/microsoft/DirectXShaderCompiler
+- File: `dxcompiler.dll` (x64), installed beside `cinnabar.exe` by the Windows packages and
+  `make play`; used unmodified. The release archive, its directory and the SHA-256 of both the
+  archive and the library are pinned in `packaging/windows/dxc.json`.
+- License: University of Illinois/NCSA Open Source License (LLVM Release License). The release
+  notes apply it to every packaged file except `d3d12shader.h`, which Cinnabar does not ship.
+- Copyright: Copyright (c) 2003-2015 University of Illinois at Urbana-Champaign; LLVM Team.
+- Full license, with the notices for third-party code the compiler includes:
+  `assets/licenses/DirectXShaderCompiler-LICENSE.txt`, included in packaged resources. It is the
+  repository's `LICENSE.TXT` at the pinned release's tag, without the notices it marks as build
+  and test dependencies only; refresh it whenever the pin changes.
+
 ## FreeType
 
 `assetc` statically links FreeType 2.13.2, bundled by `freetype-sys` 0.22.0, to rasterize
 the OreUI face bundles. Portions of this software are copyright © 2024 The FreeType Project
 (www.freetype.org). All rights reserved. FreeType is used under the FreeType License (FTL);
 see https://freetype.org/license.html.
-
-## Optional outline-font fixtures
-
-The licenses below belong to the dormant `outline-font-assets` path and its explicit
-compatibility fixtures.
-
-- Source: https://github.com/IdreesInc/Monocraft
-- Commit: `e498bf70aeb25b4bdcff1e44d878fb2cb4f7c2a9`
-- License: OFL-1.1
-- Copyright: Copyright (c) 2022, Idrees Hassan
-- Upstream license SHA-256:
-  `f69c147003e052dbc9d96c40a9f73647e72766cfda95a597b94ed827fe25acb1`
-- Full license: `assets/licenses/Monocraft-OFL-1.1.txt`
-
-## Noto Sans CJK SC Regular
-
-- Source: https://github.com/notofonts/noto-cjk
-- Commit: `f8d157532fbfaeda587e826d4cd5b21a49186f7c`
-- Copyright: © 2014-2021 Adobe (http://www.adobe.com/).
-- License: OFL-1.1
-- Exact upstream license SHA-256:
-  `6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2`
-- Full license: `assets/licenses/NotoSansCJK-OFL-1.1.txt`
-- The optional outline-font carrier includes both source fonts' full licenses
-  and copyright notices when that path is used. Source fonts remain
-  unmodified in the local cache; upstream family names identify attribution.
 
 ## PMMP BedrockData
 
@@ -309,7 +336,7 @@ SOFTWARE.
 - Copyright: Copyright (c) 2019-2026 GeyserMC
 - Upstream license SHA-256:
   `4f49de5134b13de98672e8f870aae5d36f5b415086fb1c6fdf832b78c47c7094`
-- Use: `crates/assets/data/java-mapping-v2193.bin` is generated from its Java-to-Bedrock
+- Use: `crates/assets/data/java-mapping-v2259.bin` is generated from its Java-to-Bedrock
   block-state, biome and item mappings and from the archive's MCProtocolLib network exports
   (`mcpl/data/networkTags.nbt` block and biome tags, `mcpl/data/networkCodec.nbt` Java biome
   registry). GeyserMC licenses only its contributors' own work; it does not relicense
@@ -349,7 +376,7 @@ THE SOFTWARE.
 - Upstream license SHA-256:
   `7380cf017734f26977e907a07fd806e9dcba38023d522b7c6e56bd3a2482b08a`
 - Use: the Java entity type to Bedrock entity id pairs in
-  `crates/assets/data/java-mapping-v2193.bin` are read from its `VanillaEntities.java` and
+  `crates/assets/data/java-mapping-v2259.bin` are read from its `VanillaEntities.java` and
   `BedrockEntityDefinitions.java`.
 
 <!-- BEGIN GEYSERMC-GEYSER-MIT -->
@@ -456,6 +483,15 @@ SOFTWARE.
 - Copyright: 2021 Christopher Berner.
 - Full selected license: `assets/licenses/redb-MIT.txt`, included in packaged resources.
 
+## mimalloc
+
+- Source: https://github.com/microsoft/mimalloc and https://github.com/purpleprotocol/mimalloc_rust
+- Dependencies: `mimalloc` and `libmimalloc-sys`, pinned in `Cargo.lock`; `cinnabar-headless`
+  allocates through them.
+- License: MIT.
+- Copyright: Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen; Copyright 2019 Octavian
+  Oncescu.
+
 ## tracing subscriber stack
 
 - Source: https://github.com/tokio-rs/tracing
@@ -523,4 +559,88 @@ SOFTWARE.
   HTTP client for symbol servers; `devtool symbolicate` configures none and never uses it.
 - Distribution: none. `devtool symbolicate` is a developer tool and is not packaged.
 
+## Inter
+
+- File: `assets/fonts/InterVariable.ttf`
+- Source: https://github.com/rsms/inter
+- Version: 4.1, commit `e3a3d4c57d5ecc01453a575621882a384c1995a3`
+- Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+- License: SIL Open Font License 1.1; full text in `assets/licenses/Inter-OFL-1.1.txt`.
+- Font SHA-256: `4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf`
+
+Authored native panels may select Inter with `font_type: "mod_panel_sans"`.
+
+## Noto Sans
+
+- File: `assets/fonts/NotoSans-Regular.ttf`
+- Source: https://github.com/notofonts/noto-fonts, commit `ffebf8c1ee449e544955a7e813c54f9b73848eac`, path `hinted/ttf/NotoSans/NotoSans-Regular.ttf`
+- Copyright 2018 The Noto Project Authors (github.com/googlei18n/noto-fonts)
+- License: SIL Open Font License 1.1; full text in `assets/licenses/NotoSans-OFL-1.1.txt`.
+- Font SHA-256: `b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5`
+
+JSON-UI labels with `font_type: "smooth"` select this face; Bedrock's smooth
+font is Noto Sans. The pin lives in `assets/noto-sans-source.json`.
 The cosmetic regression geometry and textures in `crates/render-model/src/hats/` are original Cinnabar artwork, distributed under the repository license. Editable projects and production catalog assets are maintained in cinnabar-mc/cinnabar-api.
+
+## pp-rs shader preprocessor
+
+- Source: https://github.com/Kangz/glslpp-rs
+- Cinnabar fork: https://github.com/cinnabar-mc/glslpp-rs, pinned in `Cargo.lock`.
+- Dependency: `pp-rs`, shared by properties and shader preprocessing.
+- License: BSD-3-Clause.
+- The fork adds opt-in Iris conditions and text output, and bounds expression recursion.
+
+BSD 3-Clause License
+
+Copyright (c) 2020, Corentin Wallez
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## AMD FidelityFX Super Resolution 1
+
+- Source: https://github.com/GPUOpen-Effects/FidelityFX-FSR
+- License: MIT.
+- Use: FP32 EASU, RCAS and reversible HDR colour transforms from `ffx-fsr/ffx_fsr1.h`,
+  ported to `crates/render/src/world_upscale.wgsl`; CPU setup in
+  `crates/render/src/ui_render/upscale.rs`.
+
+Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files(the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and / or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions :
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.

@@ -3,25 +3,84 @@
 use super::*;
 use presentation::{clear_presentation, refresh_presentation};
 
+/// Filters persisted consent through the current marketplace account and signed withdrawal window.
+fn enabled_entries(
+    entries: &[Entry],
+    marketplace: &launcher_host::marketplace::Guard,
+    now: u64,
+) -> Vec<Entry> {
+    entries
+        .iter()
+        .filter(|entry| entry.enabled && marketplace.allows(&entry.component, now))
+        .cloned()
+        .collect()
+}
+
+/// The entries enabled for one combination of their inputs: the desired list's generation, the
+/// watcher's liveness and the marketplace snapshot's revision. Between the snapshot's transition
+/// instants the time does not change them either.
+pub(super) struct AuthorityMemo {
+    generation: u64,
+    alive: bool,
+    marketplace: u64,
+    /// The span of times in which marketplace admission does not change by time alone.
+    from: u64,
+    until: Option<u64>,
+    enabled: Arc<[Entry]>,
+}
+
+impl Watcher {
+    /// The enabled entries at `now`, computed again only when the desired list, liveness or the
+    /// marketplace snapshot changed or `now` left the span in which marketplace answers stay the
+    /// same (in either direction, so a clock moved back is handled); otherwise the same shared
+    /// list as before, which lets packet authorization recognise it.
+    pub(super) fn enabled_at(&self, now: u64) -> Arc<[Entry]> {
+        let desired = self.desired.lock().expect("mod desired list");
+        let alive = self.alive.load(Ordering::Acquire);
+        // Read before computing: a write racing the computation then misses the memo next time.
+        let marketplace = self.marketplace.revision();
+        let mut memo = self.authority.lock().expect("mod authority memo");
+        if let Some(memo) = memo.as_ref()
+            && memo.generation == desired.generation
+            && memo.alive == alive
+            && memo.marketplace == marketplace
+            && memo.from <= now
+            && memo.until.is_none_or(|until| now < until)
+        {
+            return Arc::clone(&memo.enabled);
+        }
+        let enabled: Arc<[Entry]> = if alive {
+            enabled_entries(
+                desired
+                    .registration
+                    .as_ref()
+                    .map_or(&[], |registration| registration.mods.as_slice()),
+                &self.marketplace,
+                now,
+            )
+            .into()
+        } else {
+            Arc::from([])
+        };
+        let (from, until) = self.marketplace.stable_window(now);
+        *memo = Some(AuthorityMemo {
+            generation: desired.generation,
+            alive,
+            marketplace,
+            from,
+            until,
+            enabled: Arc::clone(&enabled),
+        });
+        enabled
+    }
+}
+
 /// Revokes removed or changed grants before input, independently of loader progress.
 pub(super) fn sync_authority(world: &mut World) {
     let Some(watcher) = world.get_resource::<Watcher>() else {
         return;
     };
-    let desired = watcher.desired.lock().expect("mod desired list");
-    let enabled: Vec<_> = if watcher.alive.load(Ordering::Acquire) {
-        desired
-            .registration
-            .as_ref()
-            .into_iter()
-            .flat_map(|registration| registration.mods.iter())
-            .filter(|entry| entry.enabled)
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
-    drop(desired);
+    let enabled = watcher.enabled_at(launcher_host::marketplace::now_ms());
     if let Some(mut runtime) = world.get_resource_mut::<ModRuntime>() {
         for index in 0..runtime.metadata.len() {
             let Some(registered) = &runtime.metadata[index].registration else {
@@ -38,7 +97,7 @@ pub(super) fn sync_authority(world: &mut World) {
     }
     let retired = world
         .get_resource_mut::<crate::modding::packets::PacketMods>()
-        .map(|mut packets| packets.authorize(&enabled))
+        .map(|mut packets| packets.authorize_shared(&enabled))
         .unwrap_or_default();
     for program in retired {
         world.resource::<Watcher>().retire(Retired::Packet(program));
@@ -61,6 +120,7 @@ fn detach(world: &mut World, index: usize) -> ModHost {
             .remove_resource::<ModRuntime>()
             .expect("last mod runtime");
         world.remove_resource::<VisualTimeOverride>();
+        world.remove_resource::<crate::environment::VisualWeatherOverride>();
         world.remove_resource::<ModInteraction>();
         clear_presentation(world);
         return runtime.hosts.into_single();
@@ -90,7 +150,7 @@ fn already_admitted(world: &World, candidate: &Candidate) -> bool {
     };
     let runtime = world.resource::<ModRuntime>();
     let host = runtime.hosts.host(index);
-    host.is_active()
+    host.is_admitted()
         && Some(host.drawing_session()) == candidate.frame_host().map(ModHost::drawing_session)
         && runtime.metadata[index]
             .registration
@@ -145,8 +205,9 @@ fn publish(world: &mut World, candidate: Candidate) -> Result<(), Box<Candidate>
         unreachable!()
     };
     let mut prepared = *prepared;
-    let owner =
-        mod_ui::PanelUiOwner::Registration(selection::component_id(&registration.component));
+    let owner = mod_ui::PanelUiOwner::Registration(
+        launcher_host::mod_library::paths::component_id(&registration.component),
+    );
     let old_packet = world
         .get_resource_mut::<crate::modding::packets::PacketMods>()
         .and_then(|mut packets| packets.remove(&registration.component));
@@ -173,6 +234,8 @@ fn publish(world: &mut World, candidate: Candidate) -> Result<(), Box<Candidate>
         runtime.push_host(prepared.host, metadata);
     } else {
         world.insert_resource(VisualTimeOverride(None));
+        // The runtime writes committed weather here; without it the presenter keeps server weather.
+        world.insert_resource(crate::environment::VisualWeatherOverride(None));
         world.insert_resource(ModInteraction::default());
         world.insert_resource(ModRuntime::new(prepared.host, metadata));
     }
@@ -345,6 +408,18 @@ pub(super) fn apply(world: &mut World, update: Update) {
         let component = change.entry.component;
         let reload = Some(change.entry.reload);
         let error = match change.result {
+            Ok(candidate)
+                if !world
+                    .resource::<Watcher>()
+                    .marketplace
+                    .allows(&component, launcher_host::marketplace::now_ms()) =>
+            {
+                let watcher = world.resource::<Watcher>();
+                candidate.retire(watcher);
+                watcher
+                    .marketplace
+                    .reason(&component, launcher_host::marketplace::now_ms())
+            }
             Ok(candidate) => match publish(world, *candidate) {
                 Ok(()) => {
                     let state = if world
@@ -355,7 +430,10 @@ pub(super) fn apply(world: &mut World, update: Update) {
                     } else {
                         "loaded"
                     };
-                    statuses.push(Status::new(component, state, None, reload));
+                    let message = (state == "next-join").then(|| {
+                        "Reconnect to start this packet mod with complete chunk data.".into()
+                    });
+                    statuses.push(Status::new(component, state, message, reload));
                     continue;
                 }
                 Err(candidate) => {
@@ -365,11 +443,15 @@ pub(super) fn apply(world: &mut World, update: Update) {
             },
             Err(error) => error,
         };
-        let running = index(world, &component)
-            .is_some_and(|index| world.resource::<ModRuntime>().hosts.host(index).is_active())
-            || world
-                .get_resource::<crate::modding::packets::PacketMods>()
-                .is_some_and(|packets| packets.admitted(&component));
+        let running = index(world, &component).is_some_and(|index| {
+            world
+                .resource::<ModRuntime>()
+                .hosts
+                .host(index)
+                .is_admitted()
+        }) || world
+            .get_resource::<crate::modding::packets::PacketMods>()
+            .is_some_and(|packets| packets.admitted(&component));
         statuses.push(Status::new(
             component,
             if running { "reload-error" } else { "error" },
@@ -378,9 +460,14 @@ pub(super) fn apply(world: &mut World, update: Update) {
         ));
     }
     reorder(world, &update.registration.mods);
+    let enabled = enabled_entries(
+        &update.registration.mods,
+        &world.resource::<Watcher>().marketplace,
+        launcher_host::marketplace::now_ms(),
+    );
     let retired = world
         .get_resource_mut::<crate::modding::packets::PacketMods>()
-        .map(|mut packets| packets.authorize(&update.registration.mods))
+        .map(|mut packets| packets.authorize(&enabled))
         .unwrap_or_default();
     for program in retired {
         world.resource::<Watcher>().retire(Retired::Packet(program));

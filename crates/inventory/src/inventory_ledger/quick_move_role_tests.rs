@@ -82,12 +82,15 @@ fn assert_quick_move(
 ) {
     let held = ledger.displayed_stack(SOURCE_SLOT).unwrap().clone();
     let expected = match target {
-        InventoryTarget::Armor(row) => (StackRequestContainer::Armor, row),
-        InventoryTarget::Craft(slot) => (protocol::ui_slot_request_container(slot).unwrap(), slot),
+        InventoryTarget::Armor(row) => (StackRequestContainer::Armor, u16::from(row)),
+        InventoryTarget::Craft(slot) => (
+            protocol::ui_slot_request_container(slot).unwrap(),
+            u16::from(slot),
+        ),
         InventoryTarget::Storage(slot) => {
             protocol::open_cell_request(ledger.window_kind().unwrap(), slot, None, None).unwrap()
         }
-        InventoryTarget::Player(slot) => (StackRequestContainer::PlayerInventory, slot),
+        InventoryTarget::Player(slot) => (StackRequestContainer::PlayerInventory, u16::from(slot)),
         InventoryTarget::Offhand => (StackRequestContainer::Offhand, 1),
     };
     ledger
@@ -105,7 +108,7 @@ fn assert_quick_move(
     };
     assert_eq!(*amount, 1);
     assert_eq!(source.container, StackRequestContainer::PlayerInventory);
-    assert_eq!(source.slot, SOURCE_SLOT);
+    assert_eq!(source.slot, u16::from(SOURCE_SLOT));
     assert_eq!(source.stack_network_id, held.stack_network_id);
     assert_eq!(
         (destination.container, destination.slot),
@@ -129,21 +132,10 @@ fn registered(identifier: &str) -> ItemRegistryEntry {
         .clone()
 }
 
-#[test]
-fn registered_filled_maps_admit_manual_and_quick_move_offhand_placement() {
-    let identifier = assets::facts::FILLED_MAP_IDENTIFIER;
-    assert!(assets::item::names::serialization_ids(identifier).is_some());
-    assert!(
-        assets::facts::ItemFacts::builtin()
-            .unwrap()
-            .by_identifier(identifier)
-            .is_none()
-    );
-    let mut entry = registered("minecraft:empty_map");
-    entry.identifier = identifier.into();
-    entry.network_id += 10_000;
+/// Places one entry into an empty offhand by a manual click and by a quick move.
+fn assert_offhand_placement(entry: &ItemRegistryEntry) {
     for quick_move in [false, true] {
-        let mut ledger = equipment_ledger(&entry);
+        let mut ledger = equipment_ledger(entry);
         ledger.apply(&content(
             ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
             vec![NetworkItemStack::empty()],
@@ -159,7 +151,7 @@ fn registered_filled_maps_admit_manual_and_quick_move_offhand_placement() {
                 .offhand_provisional
         );
         if quick_move {
-            assert_quick_move(&mut ledger, &entry, InventoryTarget::Offhand);
+            assert_quick_move(&mut ledger, entry, InventoryTarget::Offhand);
         } else {
             ledger.begin_click(SOURCE_SLOT).unwrap();
             ledger
@@ -172,6 +164,33 @@ fn registered_filled_maps_admit_manual_and_quick_move_offhand_placement() {
             assert_eq!(moved.count, 1);
         }
     }
+}
+
+#[test]
+fn registered_filled_maps_admit_manual_and_quick_move_offhand_placement() {
+    let identifier = assets::facts::FILLED_MAP_IDENTIFIER;
+    assert!(assets::item::names::serialization_ids(identifier).is_some());
+    assert!(
+        assets::facts::ItemFacts::builtin()
+            .unwrap()
+            .by_identifier(identifier)
+            .is_some()
+    );
+    let mut entry = registered("minecraft:empty_map");
+    entry.identifier = identifier.into();
+    entry.network_id += 10_000;
+    assert_offhand_placement(&entry);
+}
+
+/// BDS marks vanilla items component-based without restating the native offhand permission;
+/// arrows must still enter the offhand from a manual click and a quick move.
+#[test]
+fn component_based_arrow_admits_manual_and_quick_move_offhand_placement() {
+    let mut entry = registered("minecraft:arrow");
+    entry.component_based = true;
+    entry.version = protocol::ItemRegistryVersion::None;
+    assert!(entry.components.is_none() && entry.canonical_empty_component_data);
+    assert_offhand_placement(&entry);
 }
 
 /// Admits a server-defined item with a known role tag and an optional wearable slot.
@@ -257,6 +276,39 @@ fn every_pinned_armour_item_quick_moves_to_its_declared_row() {
         };
         let mut ledger = equipment_ledger(&entry);
         assert_quick_move(&mut ledger, &entry, InventoryTarget::Armor(row));
+    }
+}
+
+#[test]
+fn armour_with_named_empty_registry_data_can_be_equipped() {
+    for (identifier, row) in [
+        ("minecraft:netherite_helmet", 0),
+        ("minecraft:netherite_chestplate", 1),
+        ("minecraft:netherite_leggings", 2),
+        ("minecraft:netherite_boots", 3),
+        ("minecraft:diamond_boots", 3),
+    ] {
+        let retail = registered(identifier);
+        let registry = protocol::test_support::items::named_empty_item_registry(
+            identifier,
+            i16::try_from(retail.network_id).unwrap(),
+            false,
+        );
+        let entry = &registry.entries[0];
+        let target = InventoryTarget::Armor(row);
+        let mut manual = equipment_ledger(entry);
+        manual.begin_click(SOURCE_SLOT).unwrap();
+        manual
+            .begin_target_gesture(target, CellGesture::Click)
+            .unwrap();
+        assert!(manual.cursor_stack().is_none());
+        assert_eq!(
+            manual.target_stack(target).unwrap().network_id,
+            entry.network_id
+        );
+
+        let mut quick = equipment_ledger(entry);
+        assert_quick_move(&mut quick, entry, target);
     }
 }
 

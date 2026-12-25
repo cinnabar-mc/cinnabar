@@ -5,7 +5,10 @@ use native_tests::{fixture, hand_source_for_mode, player_feed};
 /// Builds an ordinary stack without any live inventory or installed game assets.
 fn item(identifier: &str) -> WornItem {
     WornItem {
+        trim: None,
         variant: Default::default(),
+        map_id: None,
+        shield_pattern: None,
         charged_projectile: None,
         identifier: identifier.into(),
         metadata: 0,
@@ -207,4 +210,59 @@ fn a_missing_retained_stack_never_draws_the_unadopted_selection() {
             .displayed_main(rig.java_equipped, Some(&selected))
             .is_none()
     );
+}
+
+/// Items sharing an artwork page each bring only their own layer, under one lasting identity.
+#[test]
+fn a_held_item_publishes_only_its_layer_of_a_shared_page() {
+    let (stream, mut equipment, artwork, input) = fixture(Some("minecraft:diamond_sword"));
+    let held = input.main.as_ref().unwrap();
+    let rasters = [10_u8, 20, 30].map(|value| render_model::EquipmentRaster {
+        width: 2,
+        height: 2,
+        rgba8: vec![value; 16].into(),
+    });
+    let (artwork, locations) = artwork.with_equipment_rasters(&rasters);
+    // A page downscaled to fit the artwork budget keeps its layers in one allocation.
+    let mut joined = artwork.clone();
+    let mut pages = artwork.pages().to_vec();
+    for page in &mut pages {
+        page.rgba8 = page.rgba8.joined().into_owned().into();
+    }
+    joined.pages = pages.into();
+    for java_mode in [false, true] {
+        let mut source = hand_source_for_mode(
+            &stream,
+            &mut equipment,
+            &artwork,
+            &input,
+            &mut java::HandCache::default(),
+            0.5,
+            java_mode,
+        );
+        for (raster, location) in rasters.iter().zip(&locations) {
+            let location = location.expect("the fixture raster fits");
+            let page = &artwork.pages()[usize::from(location.page()) - 1];
+            assert_eq!(page.layers(), 3, "the items share one page");
+            let mut atlas = |artwork: &render_model::ActorArtworkPages| {
+                let (mut layer, _) = source.items[0].take().unwrap();
+                layer.presentation.location = location;
+                layer.presentation.submission.texture_layer = location.layer();
+                let atlas =
+                    decorated_item_atlas(&mut equipment, held, &mut layer, artwork).unwrap();
+                assert_eq!((atlas.width, atlas.height, atlas.layers), (2, 2, 1));
+                assert_eq!(atlas.rgba8.joined()[..], raster.rgba8[..]);
+                source.items[0] = Some((layer, atlas.clone()));
+                let submission = source.submissions()[1].take().unwrap();
+                assert_eq!(
+                    submission.texture_layer & render_model::hand::HAND_TEXTURE_LAYER_MASK,
+                    0
+                );
+                atlas
+            };
+            let first = atlas(&artwork);
+            assert!(first.rgba8.ptr_eq(&atlas(&artwork).rgba8));
+            atlas(&joined);
+        }
+    }
 }

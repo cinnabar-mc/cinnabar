@@ -57,11 +57,12 @@ fn abandoned_cached_column_recovery_enters_bounded_request_scheduler() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].chunk, ChunkKey::new(0, 0, 0));
     assert_eq!(requests[0].base_sub_chunk_y, -4);
-    assert_eq!(requests[0].count, 24);
+    assert_eq!(requests[0].position_count(), 24);
 }
 
+/// Disjoint missing heights share one intent, so a nearly full queue still admits them all.
 #[test]
-fn exact_recovery_keeps_disjoint_ranges_expected_when_outbound_is_saturated() {
+fn exact_recovery_shares_one_intent_across_disjoint_heights() {
     let mut stream = WorldStream::new(WorldBootstrap {
         dimension: 0,
         local_player_runtime_id: 1,
@@ -73,17 +74,13 @@ fn exact_recovery_keeps_disjoint_ranges_expected_when_outbound_is_saturated() {
     });
     for index in 0..(super::OUTBOUND_REQUEST_CAPACITY - 1) {
         let chunk = ChunkKey::new(0, 20 + i32::try_from(index).unwrap(), 0);
-        stream.requests.queue.push_ready(
-            PendingSubChunkRequest {
-                demand: 0,
-                chunk,
-                base_sub_chunk_y: -4,
-                count: 1,
-            },
-            false,
-        );
+        stream
+            .requests
+            .queue
+            .push_ready(PendingSubChunkRequest::new(chunk, -4, 1, 0).unwrap(), false);
     }
 
+    let chunk = ChunkKey::new(0, 0, 0);
     stream
         .submit(
             1,
@@ -92,27 +89,26 @@ fn exact_recovery_keeps_disjoint_ranges_expected_when_outbound_is_saturated() {
                 x: 0,
                 z: 0,
                 requested_sub_chunks: None,
-                requested_sub_chunk_ys: Some(vec![-4, -2]),
+                requested_sub_chunk_ys: Some(vec![-2, -4]),
             }),
         )
-        .expect("the reserved first exact range has admission capacity");
+        .expect("the reserved intent has admission capacity");
 
     assert_eq!(
         stream.requests.queue.len(),
         super::OUTBOUND_REQUEST_CAPACITY
     );
-    assert_eq!(stream.requests.deferred_recovery.len(), 1);
-    assert_eq!(stream.requests.requested[&ChunkKey::new(0, 0, 0)].len(), 2);
-
-    let requests = stream.take_requests();
-    let recovery_ranges = requests
-        .iter()
-        .filter(|request| request.chunk == ChunkKey::new(0, 0, 0))
-        .map(|request| (request.base_sub_chunk_y, request.count))
-        .collect::<BTreeSet<_>>();
-    assert_eq!(recovery_ranges, BTreeSet::from([(-4, 1), (-2, 1)]));
     assert!(stream.requests.deferred_recovery.is_empty());
-    assert_eq!(stream.requests.requested[&ChunkKey::new(0, 0, 0)].len(), 2);
+    assert_eq!(stream.requests.requested[&chunk].len(), 2);
+
+    let recovery = stream
+        .take_requests()
+        .into_iter()
+        .filter(|request| request.chunk == chunk)
+        .map(|request| request.keys().map(|key| key.y).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    assert_eq!(recovery, [[-4, -2]]);
+    assert_eq!(stream.requests.requested[&chunk].len(), 2);
 }
 
 /// Applies a decoded result through the owning stream commit path.
@@ -168,6 +164,29 @@ pub(super) fn stream_with_unsent_sub_chunks(
     (stream, keys, request)
 }
 
+/// Commits `count` one-height columns along X and pops their intents before transport admission.
+pub(super) fn stream_with_unsent_columns(
+    count: i32,
+) -> (
+    WorldStream,
+    Vec<SubChunkKey>,
+    Vec<super::PendingSubChunkRequest>,
+) {
+    let (mut stream, mut keys, request) = stream_with_unsent_sub_chunks(1);
+    let mut requests = vec![request];
+    for x in 1..count {
+        let key = SubChunkKey { x, ..keys[0] };
+        stream.enqueue_request(key.chunk(), key.y, 1, None);
+        requests.push(
+            stream
+                .pop_next_request()
+                .expect("the column enqueues one request"),
+        );
+        keys.push(key);
+    }
+    (stream, keys, requests)
+}
+
 /// Admits an existing fixture intent through the real per-packet transport bookkeeping.
 pub(super) fn record_request_transport(
     stream: &mut WorldStream,
@@ -187,6 +206,7 @@ pub(super) fn record_request_transport(
             .into(),
     };
     stream.record_sub_chunk_request_transport_pending(&SubChunkRequestBatch {
+        center: [request.chunk.x, request.base_sub_chunk_y, request.chunk.z],
         receipt: receipt.clone(),
         intents: vec![*request],
     });

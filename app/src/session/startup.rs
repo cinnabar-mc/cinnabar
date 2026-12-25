@@ -1,10 +1,14 @@
 //! Initial endpoints join through the same admission fence as menu connections.
 
-use super::{JoinAttempt, JoinStage, SessionController};
+use super::{
+    JoinAttempt, JoinStage, SessionController,
+    slot::{Destination, SessionSlot},
+};
 use std::path::PathBuf;
 
 impl SessionController {
-    /// Queues an already prepared startup endpoint through the ordinary mod admission fence.
+    /// Queues an already prepared startup endpoint, reaching `address` when one was named,
+    /// through the ordinary mod admission fence.
     pub(crate) fn with_startup_endpoint(
         mut self,
         socket_dir: Option<PathBuf>,
@@ -15,14 +19,15 @@ impl SessionController {
             reply
                 .send(Ok(socket_dir))
                 .expect("new startup endpoint channel");
-            self.join = Some(JoinAttempt {
+            let attempt = JoinAttempt {
                 generation: self.generation,
                 address: address.unwrap_or_default().to_owned(),
                 auth_cache: None,
                 local_world: false,
                 stage: JoinStage::Launcher(ready),
-            });
-            self.connecting = true;
+            };
+            let destination = address.map(Destination::remote).unwrap_or_default();
+            self.slot = SessionSlot::provisioning(destination, None, attempt);
         }
         self
     }
@@ -39,19 +44,23 @@ mod tests {
             let mut controller =
                 SessionController::default().with_startup_endpoint(Some(endpoint.clone()), address);
             assert!(controller.status().connecting);
-            let attempt = controller
-                .join
-                .take()
+            assert_eq!(
+                controller.destination_identity(),
+                address.map(|_| "remote:fixture.example:19132")
+            );
+            let (attempt, ..) = controller
+                .slot
+                .take_provisioning()
                 .expect("startup must enter the join fence");
             assert_eq!(attempt.address, address.unwrap_or_default());
             assert!(matches!(
-                attempt.poll(controller.generation, true, || panic!("endpoint is ready")),
+                attempt.poll(controller.generation, true, true, || panic!("endpoint is ready")),
                 client_session::connection::JoinPoll::Ready { socket_dir, directory: None }
                     if socket_dir == endpoint
             ));
         }
         let menu = SessionController::default().with_startup_endpoint(None, None);
-        assert!(menu.join.is_none());
+        assert!(matches!(menu.slot, SessionSlot::Idle));
         assert!(!menu.status().connecting);
     }
 }

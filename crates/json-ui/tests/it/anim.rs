@@ -1,10 +1,14 @@
-//! Animation parity against the 1.26.50 `UIAnimationComponent`: every type,
+//! Animation parity against the 1.26.60 `UIAnimationComponent`: every type,
 //! chains, events, lifecycle flags, flip-book geometry and property writes.
 
 use json_ui::{
-    AnimEvent, Animated, Animator, AsepriteFrame, Catalog, Context, Draw, DrawNode, LayoutEnv,
-    TextMeasure, TextureMeta, TextureSource, emit, layout, resolve,
+    AnimEvent, Animated, Animator, AsepriteFrame, AsepriteSheet, Catalog, Context, Draw, DrawNode,
+    LayoutEnv, TextMeasure, TextureMeta, TextureSource, emit, layout, resolve,
 };
+
+mod fade_hold;
+mod render_wait;
+mod wait_hold;
 
 struct ZeroText;
 impl TextMeasure for ZeroText {
@@ -25,20 +29,23 @@ impl TextureSource for Strip {
         Some(TextureMeta::plain(base_size))
     }
 
-    fn aseprite_frames(&self, path: &str) -> Option<std::sync::Arc<[AsepriteFrame]>> {
+    fn aseprite_sheet(&self, path: &str) -> Option<std::sync::Arc<AsepriteSheet>> {
         (path == "textures/ui/sheet").then(|| {
-            vec![
-                AsepriteFrame {
-                    x: 10,
-                    y: 0,
-                    duration_ms: 1000,
-                },
-                AsepriteFrame {
-                    x: 84,
-                    y: 0,
-                    duration_ms: 100,
-                },
-            ]
+            AsepriteSheet {
+                frames: vec![
+                    AsepriteFrame {
+                        x: 10,
+                        y: 0,
+                        duration_ms: 1000,
+                    },
+                    AsepriteFrame {
+                        x: 84,
+                        y: 0,
+                        duration_ms: 100,
+                    },
+                ],
+                size: [0.0, 0.0],
+            }
             .into()
         })
     }
@@ -89,6 +96,54 @@ fn play(animator: &mut Animator, node: &DrawNode, from: f64, until: f64) -> Anim
 
 fn close(value: f32, expected: f32) -> bool {
     (value - expected).abs() < 0.02
+}
+
+#[test]
+fn sliced_image_keeps_one_parent_grid_through_move_size_and_clip_animations() {
+    let nodes = draws(
+        r#"
+        "move":{"anim_type":"offset","from":[0,0],"to":[20.25,10.25],"duration":1},
+        "grow":{"anim_type":"size","from":[38.25,18.25],"to":[50.75,26.75],"duration":1},
+        "crop":{"anim_type":"clip","from":0,"to":0.5,"duration":1},
+        "image":{"type":"image","texture":"textures/ui/test","size":[38.25,18.25],
+            "nineslice_size":4,"anims":["@audit.move","@audit.grow","@audit.crop"]}
+    "#,
+        "image",
+    );
+    assert_eq!(nodes.len(), 9);
+    for now in [0.0, 0.5, 1.0] {
+        let parents: Vec<_> = nodes
+            .iter()
+            .map(|node| {
+                play(&mut Animator::new(), node, 0.0, now)
+                    .slice
+                    .expect("sliced image bounds")
+            })
+            .collect();
+        assert!(
+            parents.iter().all(|parent| *parent == parents[0]),
+            "slices disagreed at {now}: {parents:?}"
+        );
+        if now > 0.0 {
+            assert!(parents[0].w > 38.25 && parents[0].h > 18.25);
+        }
+    }
+    // Cached layouts translate draw origins without rewriting relative slice geometry.
+    let mut translated = nodes.clone();
+    for node in &mut translated {
+        node.dest.x += 7.25;
+        node.dest.y -= 3.5;
+        node.anim = None;
+    }
+    let parents: Vec<_> = translated
+        .iter()
+        .map(|node| {
+            node.animate(&mut Animator::new(), 0.0, None, None)
+                .slice
+                .unwrap()
+        })
+        .collect();
+    assert!(parents.iter().all(|parent| *parent == parents[0]));
 }
 
 // N1: an animation writes alpha over a static zero; a starting-alpha scale multiplies it.
@@ -160,6 +215,27 @@ fn every_property_type_animates() {
     assert!((uv.u0 - 8.0 / 32.0).abs() < 0.01, "uv {uv:?}");
 }
 
+#[test]
+fn repeated_sprite_clip_animation_keeps_the_source_region_and_tile_phase() {
+    let nodes = draws(
+        r#""reveal": { "anim_type": "clip", "from": 0.5, "to": 0.5, "duration": 1 },
+        "image": { "type": "image", "texture": "textures/ui/strip", "size": [80, 32],
+            "uv": [8, 0], "uv_size": [8, 8], "tiled": true,
+            "clip_direction": "right", "anims": ["@audit.reveal"] }"#,
+        "image",
+    );
+    let image = node(&nodes, "image");
+    let drawn = play(&mut Animator::new(), image, 0.0, 0.5);
+    let Draw::Sprite { uv, .. } = image.draw else {
+        unreachable!()
+    };
+    assert_eq!(drawn.uv, Some(uv));
+    assert_eq!(drawn.dest.w, 40.0);
+    let repeat = drawn.repeat.unwrap();
+    assert_eq!([repeat.uv.u0, repeat.uv.u1], [5.0, 10.0]);
+    assert_eq!([repeat.uv.v0, repeat.uv.v1], [0.0, 4.0]);
+}
+
 // N7/N17: a standalone wait destroys its named ancestor, siblings included.
 #[test]
 fn wait_destroys_the_named_ancestor() {
@@ -183,6 +259,11 @@ fn wait_destroys_the_named_ancestor() {
         ]
     );
     assert!(animator.is_destroyed(&node(&nodes, "title").key));
+    assert!(
+        node(&nodes, "title")
+            .animate(&mut animator, 1.2, None, None)
+            .hidden
+    );
 }
 
 // N8/N30/N32: a flip-book in `anims` steps texture-width/count frames and turns
@@ -298,6 +379,99 @@ fn aseprite_flip_book_uses_sheet_frames() {
     assert!((first.u0 - 10.0 / 16.0).abs() < 1e-5);
     let second = play(&mut animator, image, 0.5, 1.05).uv.unwrap();
     assert!((second.u0 - 84.0 / 16.0).abs() < 1e-5);
+}
+
+/// An aseprite sheet of `pixels` texels whose sidecar declares `authored` and `base_size`.
+struct Resized {
+    pixels: [f64; 2],
+    base_size: [f64; 2],
+    authored: [f32; 2],
+}
+impl TextureSource for Resized {
+    fn texture(&self, _path: &str) -> Option<TextureMeta> {
+        Some(TextureMeta {
+            base_size: self.base_size,
+            ..TextureMeta::plain(self.pixels)
+        })
+    }
+
+    fn aseprite_sheet(&self, _path: &str) -> Option<std::sync::Arc<AsepriteSheet>> {
+        let frame = AsepriteFrame {
+            x: 64,
+            y: 32,
+            duration_ms: 1000,
+        };
+        Some(std::sync::Arc::new(AsepriteSheet {
+            frames: vec![frame],
+            size: self.authored,
+        }))
+    }
+}
+
+/// The painted `[x, y, w, h]` in sheet texels of an aseprite frame at (64, 32) with `uv_size`.
+fn resized_frame(source: &Resized, uv_size: &str) -> [f32; 4] {
+    let nodes = draws(
+        &format!(
+            r#""frames": {{ "anim_type": "aseprite_flip_book", "initial_uv": [0, 0] }},
+            "image": {{ "type": "image", "texture": "textures/ui/sheet", "size": [16, 16],
+                {uv_size} "uv": "@audit.frames" }}"#
+        ),
+        "image",
+    );
+    let uv = node(&nodes, "image")
+        .animate(&mut Animator::new(), 0.0, None, Some(source))
+        .uv
+        .unwrap();
+    let [width, height] = source.pixels.map(|axis| axis as f32);
+    [
+        uv.u0 * width,
+        uv.v0 * height,
+        (uv.u1 - uv.u0) * width,
+        (uv.v1 - uv.v0) * height,
+    ]
+}
+
+// A sheet resized since export rescales `uv_size` per axis; frame origins stay in real texels.
+#[test]
+fn aseprite_uv_size_follows_the_real_sheet_size() {
+    let cases = [
+        ([810.0, 64.0], [818.0, 64.0], [32.0 * 810.0 / 818.0, 16.0]),
+        ([512.0, 512.0], [256.0, 256.0], [64.0, 32.0]),
+        ([512.0, 256.0], [256.0, 256.0], [64.0, 16.0]),
+        ([256.0, 256.0], [256.0, 256.0], [32.0, 16.0]),
+        ([512.0, 512.0], [0.0, 256.0], [32.0, 32.0]),
+        ([512.0, 512.0], [256.0, 0.0], [64.0, 16.0]),
+        ([512.0, 512.0], [0.0, 0.0], [32.0, 16.0]),
+    ];
+    for (pixels, authored, size) in cases {
+        // A `base_size` beside the timeline must not become the divisor.
+        for base_size in [pixels, [100.0, 100.0]] {
+            let source = Resized {
+                pixels,
+                base_size,
+                authored,
+            };
+            let drawn = resized_frame(&source, r#""uv_size": [32, 16],"#);
+            for (value, expected) in drawn.into_iter().zip([64.0, 32.0, size[0], size[1]]) {
+                assert!(
+                    (value - expected).abs() < 1e-2,
+                    "{pixels:?} authored {authored:?}: {drawn:?}"
+                );
+            }
+        }
+    }
+}
+
+// Without `uv_size` a sprite spans the whole image, which is already in real texels.
+#[test]
+fn aseprite_default_uv_size_is_not_rescaled() {
+    let source = Resized {
+        pixels: [512.0, 512.0],
+        base_size: [512.0, 512.0],
+        authored: [256.0, 256.0],
+    };
+    let [_, _, width, height] = resized_frame(&source, "");
+    assert!((width - 512.0).abs() < 1e-2 && (height - 512.0).abs() < 1e-2);
 }
 
 // N10/N11/N24/N25/N26: substituted ends, the 1 s default duration, inline
@@ -530,4 +704,196 @@ fn review_offscreen_entrance_animation_survives_emission() {
     assert_eq!(nodes.len(), 1);
     let animated = play(&mut Animator::new(), node(&nodes, "image"), 0.0, 0.75);
     assert!(animated.dest.x >= 0.0 && animated.dest.x < 20.0);
+}
+
+// A recorded paint replays only once its animations settle, and replays keep them alive.
+#[test]
+fn recorded_paints_replay_only_settled_animations() {
+    let nodes = draws(
+        r#""fade": { "anim_type": "alpha", "from": 0, "to": 1, "duration": 1 },
+        "image": { "type": "image", "texture": "textures/ui/test", "alpha": "@audit.fade" }"#,
+        "image",
+    );
+    let image = node(&nodes, "image");
+    let mut animator = Animator::new();
+    let paint = |animator: &mut Animator, now: f64| {
+        animator.record();
+        let drawn = image.animate(animator, now, None, None);
+        (drawn, animator.finish_record())
+    };
+    let (_, fading) = paint(&mut animator, 0.5);
+    assert!(fading.playing() && !animator.can_replay(&fading));
+    animator.end_frame();
+    let (settled_draw, settled) = paint(&mut animator, 1.5);
+    assert!(!settled.playing());
+    for frame in 0..120 {
+        animator.end_frame();
+        assert!(animator.can_replay(&settled));
+        assert!(animator.replay(&settled, 1.5 + f64::from(frame) / 60.0));
+    }
+    animator.end_frame();
+    let later = image.animate(&mut animator, 4.0, None, None);
+    assert_eq!(later, settled_draw, "replays never recreated the component");
+    animator.end_frame();
+    animator.end_frame();
+    assert!(
+        !animator.can_replay(&settled),
+        "a frame without the paint retires its component"
+    );
+}
+
+// A replayed wait keeps its clock current, so a later play event starts from that frame.
+#[test]
+fn replays_keep_waiting_animation_clocks_current() {
+    let nodes = draws(
+        r#""fade": { "anim_type": "alpha", "from": 1, "to": 0, "duration": 1,
+            "play_event": "button.start" },
+        "image": { "type": "image", "texture": "textures/ui/test", "anims": ["@audit.fade"] }"#,
+        "image",
+    );
+    let image = node(&nodes, "image");
+    let mut animator = Animator::new();
+    animator.record();
+    image.animate(&mut animator, 0.0, None, None);
+    let waiting = animator.finish_record();
+    for frame in 1..=600 {
+        animator.end_frame();
+        assert!(animator.can_replay(&waiting));
+        assert!(animator.replay(&waiting, f64::from(frame) / 60.0));
+    }
+    let fired = animator.events_fired();
+    animator.fire("button.start");
+    assert_ne!(animator.events_fired(), fired);
+    let drawn = image.animate(&mut animator, 10.5, None, None);
+    assert!(close(drawn.opacity, 0.5), "{}", drawn.opacity);
+}
+
+// Re-sending a factory request recreates a root even without an intervening empty frame.
+#[test]
+fn a_new_caller_clock_recreates_a_destroyed_factory_control() {
+    let nodes = draws(
+        r#""fade": { "anim_type": "alpha", "from": 1, "to": 0, "duration": 1,
+            "destroy_at_end": "dialog" },
+        "dialog": { "type": "panel", "size": [50,50], "anim_clock": "repeat",
+            "anim_born": 0, "controls": [
+            { "message": { "type": "image", "texture": "textures/ui/test", "size": [10,10],
+                "alpha": "@audit.fade" } } ] }"#,
+        "dialog",
+    );
+    let message = node(&nodes, "message");
+    let mut animator = Animator::new();
+    let mut clocks = std::collections::BTreeMap::from([("repeat".to_owned(), 0.0)]);
+    for born in [0.0, 2.0, 4.0] {
+        clocks.insert("repeat".into(), born);
+        let fresh = message.animate(&mut animator, born + 0.1, Some(&clocks), None);
+        assert!(
+            !fresh.hidden && fresh.opacity > 0.8,
+            "a replacement must restart its fade"
+        );
+        message.animate(&mut animator, born + 1.1, Some(&clocks), None);
+        assert!(
+            message
+                .animate(&mut animator, born + 1.2, Some(&clocks), None)
+                .hidden
+        );
+        animator.end_frame();
+    }
+}
+
+// A missing named clock uses the control's birth time, then the animator origin.
+#[test]
+fn destroyed_controls_keep_fallback_clocks_when_the_named_clock_is_absent() {
+    for (birth_property, origin) in [(r#""anim_born": 0,"#, 10.0), ("", 0.0)] {
+        let nodes = draws(
+            &format!(
+                r#""fade": {{ "anim_type": "alpha", "from": 1, "to": 0, "duration": 1,
+                    "destroy_at_end": "dialog" }},
+                "dialog": {{ "type": "panel", "size": [50,50], "anim_clock": "repeat",
+                    {birth_property} "controls": [
+                    {{ "message": {{ "type": "image", "texture": "textures/ui/test", "size": [10,10],
+                        "alpha": "@audit.fade" }} }} ] }}"#
+            ),
+            "dialog",
+        );
+        let message = node(&nodes, "message");
+        let mut animator = Animator::starting_at(origin);
+        let mut clocks = std::collections::BTreeMap::new();
+        assert!(!message.animate(&mut animator, 0.1, None, None).hidden);
+        message.animate(&mut animator, 1.1, None, None);
+        animator.end_frame();
+        for clocks in [None, Some(&clocks)] {
+            assert!(message.animate(&mut animator, 1.2, clocks, None).hidden);
+            animator.end_frame();
+        }
+        clocks.insert("repeat".into(), 2.0);
+        let replacement = message.animate(&mut animator, 2.1, Some(&clocks), None);
+        assert!(!replacement.hidden && replacement.opacity > 0.8);
+    }
+}
+
+// Replays keep a destroyed control removed; a frame with neither brings it back.
+#[test]
+fn replays_keep_destroyed_controls_removed() {
+    let nodes = draws(
+        r#""delay": { "anim_type": "wait", "duration": 1, "destroy_at_end": "dialog" },
+        "dialog": { "type": "panel", "size": [50, 50], "controls": [
+            { "button": { "type": "image", "texture": "textures/ui/test", "size": [10, 10],
+                "anims": ["@audit.delay"] } } ] }"#,
+        "dialog",
+    );
+    let button = node(&nodes, "button");
+    let mut animator = Animator::new();
+    play(&mut animator, button, 0.0, 1.2);
+    animator.end_frame();
+    animator.record();
+    assert!(button.animate(&mut animator, 1.3, None, None).hidden);
+    let gone = animator.finish_record();
+    for frame in 0..3 {
+        animator.end_frame();
+        assert!(animator.can_replay(&gone));
+        assert!(animator.replay(&gone, 1.4 + f64::from(frame)));
+    }
+    assert!(animator.is_destroyed(&button.key));
+    animator.end_frame();
+    animator.end_frame();
+    assert!(!animator.is_destroyed(&button.key) && !animator.can_replay(&gone));
+}
+
+// A flip-book its settled ancestor alpha hides paints nothing, so the paint replays; replays
+// keep it ticking exactly as painting every frame does.
+#[test]
+fn hidden_running_animations_replay_and_keep_ticking() {
+    let nodes = draws(
+        r#""show": { "anim_type": "alpha", "from": 0, "to": 1, "duration": 1,
+            "play_event": "button.show" },
+        "frames": { "anim_type": "flip_book", "initial_uv": [0, 0], "frame_count": 4,
+            "frame_step": 0, "fps": 10, "reversible": true },
+        "fader": { "type": "panel", "size": [50, 50], "alpha": 0.0, "propagate_alpha": true,
+            "anims": ["@audit.show"], "controls": [
+            { "image": { "type": "image", "texture": "textures/ui/strip", "size": [8, 8],
+                "uv_size": [8, 8], "anims": ["@audit.frames"] } } ] }"#,
+        "fader",
+    );
+    let image = node(&nodes, "image");
+    let (mut painted, mut replayed) = (Animator::new(), Animator::new());
+    image.animate(&mut painted, 0.0, None, Some(&Strip));
+    replayed.record();
+    let first = image.animate(&mut replayed, 0.0, None, Some(&Strip));
+    let hidden = replayed.finish_record();
+    assert!(first.opacity <= 0.0, "{}", first.opacity);
+    assert!(
+        !hidden.playing(),
+        "a hidden flip-book does not change the paint"
+    );
+    for frame in 1..30 {
+        let now = f64::from(frame) / 60.0;
+        painted.end_frame();
+        replayed.end_frame();
+        image.animate(&mut painted, now, None, Some(&Strip));
+        assert!(replayed.can_replay(&hidden));
+        assert!(replayed.replay(&hidden, now));
+    }
+    let last = image.animate(&mut painted, 0.5, None, Some(&Strip));
+    assert_ne!(last.uv, first.uv, "the flip-book kept running");
+    assert_eq!(image.animate(&mut replayed, 0.5, None, Some(&Strip)), last);
 }

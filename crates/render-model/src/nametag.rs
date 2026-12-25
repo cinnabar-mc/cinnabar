@@ -1,6 +1,6 @@
 //! World-space actor name tags: screen-aligned billboards of backing plates and rasterized text,
 //! laid out in font pixels as the vanilla name-tag renderer does.
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 /// Java label scale in blocks per font design pixel; debug text shares this scale.
 pub const NAMETAG_BLOCKS_PER_FONT_PIXEL: f32 = 1.6 * (1.0 / 60.0);
@@ -18,10 +18,10 @@ pub const NAMETAG_LINE_PITCH_PX: f32 = 10.0;
 /// Background margin left, right and above a line's centred text, in font pixels.
 const NAMETAG_BACKGROUND_PADDING_PX: f32 = 1.0;
 
-/// Left edge of a line centred on the anchor: its width halved with integer truncation, negated.
+/// Left edge of a centred line, rounding fractional widths up before halving with integer truncation.
 #[must_use]
 pub fn nametag_line_left(width_px: f32) -> f32 {
-    -((width_px as u32 / 2) as f32)
+    -((width_px.ceil() as u32 / 2) as f32)
 }
 
 /// One `[x0, y0, x1, y1]` background per line, each padded around its own centred width and
@@ -59,13 +59,18 @@ fn line_backgrounds(
     })
 }
 
+/// The `text` value of a mod annotation glyph: drawn as any glyph, but nametag styles keep
+/// its own colour.
+pub const NAMETAG_ANNOTATION_TEXT: u32 = 2;
+
 /// One quad of a tag as the GPU reads it: a plate when `uv[2] < 0`, else a text line.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct NametagRecord {
     /// World point the tag's font-pixel origin hangs at.
     pub anchor: [f32; 3],
-    /// 1 for glyphs, which write depth only in the tested pass; 0 for a backing plate.
+    /// Nonzero for glyphs, which write depth only in the tested pass; 0 for a backing plate.
+    /// Mod annotation glyphs use [`NAMETAG_ANNOTATION_TEXT`].
     pub text: u32,
     /// `[x0, y0, x1, y1]` in font pixels; +x is the viewer's right, +y is down.
     pub rect: [f32; 4],
@@ -77,7 +82,8 @@ pub struct NametagRecord {
     pub line_lift: f32,
     /// Nonzero when this quad tests world depth; tested glyphs also write depth.
     pub depth_tested: u32,
-    pub padding: [u32; 2],
+    /// Actor identity retained for local-player cosmetic styling; unused by the shader.
+    pub runtime_id: u64,
 }
 
 impl NametagRecord {
@@ -148,18 +154,75 @@ impl NametagAtlasRect {
 }
 
 /// This frame's complete labels in draw order, with depth selection on each record.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct NametagScene {
     pub records: Vec<NametagRecord>,
+    /// Whole-label boundaries and admission priority, independent of draw order.
+    pub labels: Vec<NametagLabel>,
     /// All live cells, sharing unchanged pixels across publications.
     pub atlas: Arc<[NametagAtlasRect]>,
+    /// Advances whenever `atlas` changes, so one source's equal revisions hold equal cells.
     pub atlas_revision: u64,
+}
+
+impl PartialEq for NametagScene {
+    /// Compares the atlas by revision, never walking its cells.
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            records,
+            labels,
+            atlas: _,
+            atlas_revision,
+        } = self;
+        *atlas_revision == other.atlas_revision
+            && *records == other.records
+            && *labels == other.labels
+    }
+}
+
+/// A complete label's contiguous records and unlifted camera depth.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NametagLabel {
+    pub records: Range<usize>,
+    pub view_depth: f32,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use glam::{EulerRot, Quat, Vec3};
+
+    /// A steady frame costs one revision comparison however many cells the atlas holds.
+    #[test]
+    fn scenes_compare_the_atlas_revision_and_not_its_cells() {
+        let scene = |cells: usize, atlas_revision| NametagScene {
+            atlas: vec![
+                NametagAtlasRect {
+                    cell: [0, 0, 1, 1],
+                    rgba8: Arc::from([0; 4]),
+                };
+                cells
+            ]
+            .into(),
+            atlas_revision,
+            ..Default::default()
+        };
+        assert_eq!(scene(1, 7), scene(2, 7));
+        assert_ne!(scene(1, 7), scene(1, 8));
+        let record = NametagScene {
+            records: vec![NametagRecord::default()],
+            ..scene(1, 7)
+        };
+        assert_ne!(record, scene(1, 7));
+        let label = NametagScene {
+            labels: vec![NametagLabel {
+                records: 0..0,
+                view_depth: 1.0,
+            }],
+            ..scene(1, 7)
+        };
+        assert_ne!(label, scene(1, 7));
+    }
 
     #[test]
     fn tag_plane_matches_the_camera_at_center_and_frustum_edges() {
@@ -280,6 +343,20 @@ mod tests {
         assert_eq!(single, [[-21.0, -1.0, 21.0, 9.0]]);
         assert_eq!(nametag_line_backgrounds([1.0].into_iter()).count(), 0);
         assert_eq!(nametag_line_backgrounds([1.0, 1.0].into_iter()).count(), 2);
+    }
+
+    #[test]
+    fn fractional_line_widths_keep_the_full_right_padding() {
+        for width in [2.5, 3.5, 40.5, 41.5] {
+            let [plate] = java_nametag_line_backgrounds([width].into_iter())
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            let left = nametag_line_left(width);
+            assert_eq!(plate[0], left - 1.0);
+            assert!(plate[2] >= left + width);
+            assert!(plate[2] - (left + width) >= 0.5);
+        }
     }
 
     #[test]

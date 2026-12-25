@@ -431,7 +431,7 @@ func TestListenerBoundaryContainsDialPanicBeforeLoginPackets(t *testing.T) {
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{
 			address: "unused.invalid:19132",
-			network: minecraft.RakNet{},
+			network: minecraft.NetherNetHTTP{},
 			friend: closerFunc(func() error {
 				targetCloses.Add(1)
 				return nil
@@ -487,7 +487,7 @@ func TestListenerBoundaryConnectedLogPanicCleansAllOwnershipBeforeLogin(t *testi
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{
 			address: "unused.invalid:19132",
-			network: minecraft.RakNet{},
+			network: minecraft.NetherNetHTTP{},
 			friend: closerFunc(func() error {
 				targetCloses.Add(1)
 				return nil
@@ -1034,7 +1034,7 @@ func TestPreparedConnectionDialPanicClosesTargetAndReportsTelemetry(t *testing.T
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{
 			address: "unused.invalid:19132",
-			network: minecraft.RakNet{},
+			network: minecraft.NetherNetHTTP{},
 			friend: closerFunc(func() error {
 				targetCloses.Add(1)
 				return nil
@@ -1057,7 +1057,7 @@ func TestPreparedConnectionDialPanicClosesTargetAndReportsTelemetry(t *testing.T
 func TestPostCaptureFailureReleasesSelectedStackReferences(t *testing.T) {
 	connections := newPreparedConnections("unused.invalid:19132", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
-		return &resolvedUpstreamTarget{address: "unused.invalid:19132", network: minecraft.RakNet{}}, nil
+		return &resolvedUpstreamTarget{address: "unused.invalid:19132", network: minecraft.NetherNetHTTP{}}, nil
 	}
 	upstream := &panicOfferUpstream{fakeUpstream: newFakeUpstream(nil), resourcePacksPanic: "offer telemetry panic"}
 	connections.dialTarget = func(context.Context, *resolvedUpstreamTarget, minecraft.Dialer) (upstreamSession, error) {
@@ -1111,7 +1111,7 @@ func TestDialMinecraftUpstreamNormalizesNilConnectionAndPreservesError(t *testin
 	dialErr := errors.New("dial failed")
 	upstream, err := dialMinecraftUpstream(
 		context.Background(),
-		minecraft.RakNet{},
+		minecraft.NetherNetHTTP{},
 		"unused.invalid:19132",
 		func(context.Context, minecraft.Network, string) (*minecraft.Conn, error) {
 			return nil, dialErr
@@ -1127,7 +1127,7 @@ func TestDialMinecraftUpstreamPreservesPartialConnectionAndError(t *testing.T) {
 	connection := new(minecraft.Conn)
 	upstream, err := dialMinecraftUpstream(
 		context.Background(),
-		minecraft.RakNet{},
+		minecraft.NetherNetHTTP{},
 		"unused.invalid:19132",
 		func(context.Context, minecraft.Network, string) (*minecraft.Conn, error) {
 			return connection, dialErr
@@ -1260,7 +1260,7 @@ func TestConnectFailureAttemptsEveryCleanupCallbackWhenCallbacksPanic(t *testing
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{
 			address: "unused.invalid:19132",
-			network: minecraft.RakNet{},
+			network: minecraft.NetherNetHTTP{},
 			friend: closerFunc(func() error {
 				targetCalls.Add(1)
 				panic(panicValue)
@@ -1539,7 +1539,14 @@ func TestAcquisitionBudgetDeclinesUndecodableOffer(t *testing.T) {
 	}
 }
 
+// admissionPackWithUUID builds an original pack at the default fixture version.
 func admissionPackWithUUID(t *testing.T, id string) *resource.Pack {
+	t.Helper()
+	return admissionPackWithVersion(t, id, [3]uint32{1, 0, 0})
+}
+
+// admissionPackWithVersion builds an original archive with the requested manifest identity.
+func admissionPackWithVersion(t *testing.T, id string, version [3]uint32) *resource.Pack {
 	t.Helper()
 	var archive bytes.Buffer
 	writer := zip.NewWriter(&archive)
@@ -1547,7 +1554,7 @@ func admissionPackWithUUID(t *testing.T, id string) *resource.Pack {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fmt.Fprintf(manifest, `{"format_version":2,"header":{"name":"t","description":"t","uuid":"%s","version":[1,0,0],"min_engine_version":[1,0,0]},"modules":[{"type":"resources","uuid":"ffeeddcc-bbaa-9988-7766-554433221100","version":[1,0,0]}]}`, id)
+	fmt.Fprintf(manifest, `{"format_version":2,"header":{"name":"t","description":"t","uuid":"%s","version":[%d,%d,%d],"min_engine_version":[1,0,0]},"modules":[{"type":"resources","uuid":"ffeeddcc-bbaa-9988-7766-554433221100","version":[1,0,0]}]}`, id, version[0], version[1], version[2])
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -2012,6 +2019,12 @@ func TestSelectedStackPreservesRepeatedEntriesAndOrder(t *testing.T) {
 // negotiatedAdmissionPacks obtains real offer and stack snapshots, including repeated entries.
 func negotiatedAdmissionPacks(t *testing.T, packs []*resource.Pack, required bool) *minecraft.Conn {
 	t.Helper()
+	return negotiatedAdmissionPacksWithCache(t, packs, required, nil)
+}
+
+// negotiatedAdmissionPacksWithCache negotiates real snapshots with an optional archive cache.
+func negotiatedAdmissionPacksWithCache(t *testing.T, packs []*resource.Pack, required bool, cache minecraft.ResourcePackCache) *minecraft.Conn {
+	t.Helper()
 	listener, network := newAdmissionTestListener(t, func(_ context.Context, conn *minecraft.Conn) error {
 		return conn.ConfigureResourcePackOffer(packs, required)
 	})
@@ -2026,8 +2039,9 @@ func negotiatedAdmissionPacks(t *testing.T, packs []*resource.Pack, required boo
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	conn, err := (minecraft.Dialer{
-		Handoff:      minecraft.HandoffAtStartGame,
-		IdentityData: login.IdentityData{DisplayName: "Selection"},
+		Handoff:           minecraft.HandoffAtStartGame,
+		ResourcePackCache: cache,
+		IdentityData:      login.IdentityData{DisplayName: "Selection"},
 	}).DialContextNetwork(ctx, network, "")
 	if err != nil {
 		t.Fatal(err)

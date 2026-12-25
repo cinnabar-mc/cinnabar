@@ -93,15 +93,18 @@ mod platform {
     /// Keeps MMCSS active until this callback thread exits; falls back to a real pseudo-handle.
     pub(super) fn register() -> Registration {
         let mut task_index = 0;
-        // The task name is static and terminated; the index is initialized for its first use.
+        // SAFETY: The task name is static and terminated; the index is initialized for its first use.
         let handle = unsafe {
             AvSetMmThreadCharacteristicsW(windows_sys::core::w!("Pro Audio"), &mut task_index)
         };
         if handle.is_null() {
+            // SAFETY: This reads the calling thread's last error.
             let mmcss_error = unsafe { GetLastError() };
+            // SAFETY: The pseudo-handle is always valid for the calling thread.
             let fallback =
                 unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
             let fallback_error = if fallback == 0 {
+                // SAFETY: This reads the calling thread's last error.
                 unsafe { GetLastError() }
             } else {
                 0
@@ -116,7 +119,7 @@ mod platform {
     impl Drop for Registration {
         fn drop(&mut self) {
             if !self.0.is_null() {
-                // Thread-local destruction runs on the thread that registered this task.
+                // SAFETY: Thread-local destruction runs on the thread that registered this task.
                 unsafe { AvRevertMmThreadCharacteristics(self.0) };
             }
         }
@@ -134,6 +137,36 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hardware_conversion_keeps_the_owner_unboosted() {
+        std::thread::spawn(|| {
+            let (controller, mixer) =
+                rodio::dynamic_mixer::mixer::<f32>(2, super::super::MIXER_RATE);
+            controller.add(rodio::buffer::SamplesBuffer::new(
+                2,
+                super::super::MIXER_RATE,
+                vec![0.25; 128],
+            ));
+            // Hardware conversion may pull samples before the stream starts.
+            let mut converted = rodio::source::UniformSourceIterator::<_, f32>::new(
+                CallbackSource::new(mixer),
+                2,
+                44_100,
+            );
+            assert!(REGISTRATION.with(|registration| registration.get().is_none()));
+            std::thread::spawn(move || {
+                for _ in 0..32 {
+                    assert_eq!(converted.next(), Some(0.25));
+                }
+                assert_eq!(ATTEMPTS.with(std::cell::Cell::get), 1);
+            })
+            .join()
+            .unwrap();
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn resampling_submission_stays_unboosted_and_callback_registers_once() {

@@ -19,28 +19,40 @@ fn explicit_test_auth_applies_only_to_the_pending_join() {
     assert!(menu.take_join_intent().unwrap().auth_cache.is_none());
 }
 
+/// Every join route preserves its provisioning cause in the diagnostic log.
 #[test]
-fn remote_join_failure_logs_its_complete_provisioning_diagnostic() {
-    let log = tempfile::NamedTempFile::new().unwrap();
-    let subscriber = bevy::log::tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(log.as_file().try_clone().unwrap())
-        .finish();
-    let mut menu = MenuRuntime::new(true, 2, "Player".into());
-    menu.request_connect("127.0.0.1:19132".into());
-    menu.take_join_intent().unwrap();
-    let diagnostic = "Could not start 127.0.0.1:19132: missing core at /test/missing-core";
-    bevy::log::tracing::subscriber::with_default(subscriber, || {
-        bevy::log::tracing::callsite::rebuild_interest_cache();
-        menu.show_join_failure(diagnostic.into());
-    });
-    let logged = std::fs::read_to_string(log.path()).unwrap();
-    assert!(
-        logged.contains(diagnostic),
-        "complete cause must remain in the log"
-    );
-    assert!(menu.view().can_reconnect);
+fn join_failures_log_their_complete_provisioning_diagnostic() {
+    for (launcher, local_world) in [(true, false), (true, true), (false, false)] {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let subscriber = bevy::log::tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(log.as_file().try_clone().unwrap())
+            .finish();
+        let mut menu = MenuRuntime::new(launcher, 2, "Player".into());
+        if local_world {
+            menu.request_local_world_join("Fixture world".into(), false);
+        } else {
+            menu.request_connect("127.0.0.1:19132".into());
+        }
+        menu.take_join_intent().unwrap();
+        menu.begin_join_progress("fixture", local_world);
+        let diagnostic = "Could not start fixture: missing core at /test/missing-core";
+        bevy::log::tracing::subscriber::with_default(subscriber, || {
+            bevy::log::tracing::callsite::rebuild_interest_cache();
+            menu.show_join_failure(diagnostic.into());
+        });
+        let logged = std::fs::read_to_string(log.path()).unwrap();
+        assert!(
+            logged.contains(diagnostic),
+            "complete cause must remain in the log"
+        );
+        if local_world || !launcher {
+            assert_eq!(menu.view().message.as_deref(), Some(diagnostic));
+        } else {
+            assert!(menu.view().can_reconnect);
+        }
+    }
 }
 
 #[test]
@@ -147,11 +159,13 @@ fn a_new_join_from_a_failure_still_accepts_loading_cancel() {
         menu.request_connect("127.0.0.1:19133".into());
         assert!(menu.view().disconnect_message.is_none());
         if late_failure {
-            menu.disconnect_message = Some("network session failed: late account event".into());
+            menu.play.disconnect_message =
+                Some("network session failed: late account event".into());
         }
-        menu.feeds.join =
+        menu.catalog.feeds.join =
             launcher::menu::view::JoinProgress::new(launcher::menu::view::JoinKind::External);
-        menu.feeds
+        menu.catalog
+            .feeds
             .join
             .observe(Some(launcher::menu::view::JoinStage::Packs {
                 done: 0,
@@ -173,7 +187,7 @@ fn local_worlds_and_changed_accounts_cannot_retry_a_remote_destination() {
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
     menu.request_connect("127.0.0.1:19132".into());
     menu.take_join_intent().unwrap();
-    menu.feeds.account_active_id = Some("replacement-account".into());
+    menu.catalog.feeds.account_active_id = Some("replacement-account".into());
     menu.absorb_session_failure("network session failed: closed");
     assert!(!menu.view().can_reconnect);
     menu.activate(MenuAction::Reconnect);
@@ -245,7 +259,7 @@ fn remote_failure_projects_an_oreui_reason_and_keeps_navigation_actions() {
             [MenuAction::Reconnect, MenuAction::DismissDialog]
         );
         if gamepad {
-            menu.input_mode = super::input::MenuInputMode::Gamepad;
+            menu.nav.input_mode = super::input::mode::MenuInputMode::Gamepad;
         }
         menu.activate_focused();
         assert_eq!(menu.take_join_intent().unwrap().address, "example.invalid");

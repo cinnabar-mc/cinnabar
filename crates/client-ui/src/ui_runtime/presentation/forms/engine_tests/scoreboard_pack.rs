@@ -53,7 +53,7 @@ fn presentation() -> UiPresentationRuntime {
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     presentation
-        .enable_json_ui(Arc::new(RuntimeUiAssets::decode(&bytes).unwrap()))
+        .enable_json_ui_inline(Arc::new(RuntimeUiAssets::decode(&bytes).unwrap()))
         .unwrap();
     presentation
 }
@@ -202,6 +202,8 @@ fn submit(presentation: &UiPresentationRuntime, runtime: &mut UiRuntime) {
             runtime,
             frame,
             EngineInput {
+                press_shortcuts: Vec::new(),
+                touch: false,
                 cursor: Some(cursor),
                 keys: &[],
                 pointer: PointerButtons {
@@ -212,6 +214,7 @@ fn submit(presentation: &UiPresentationRuntime, runtime: &mut UiRuntime) {
                 pointer_edges: vec![down],
                 wheel: Vec::new(),
                 typed: Vec::new(),
+                menu_cancel: None,
                 now: if down { 0.5 } else { 0.51 },
                 animator: None,
             },
@@ -286,6 +289,7 @@ fn indexed_scoreboard_pack_survives_apply_switch_remove_at_two_gui_scales() {
             }
             let form_text = pack_harness::drawn_texts(
                 &presentation
+                    .publication
                     .last_frame
                     .as_ref()
                     .expect("published frame")

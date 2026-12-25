@@ -8,11 +8,18 @@ use {
     launcher::menu::{MenuAction, MenuView},
 };
 
+/// The position of the category named `section`.
+fn at(section: &str) -> usize {
+    TABS.iter()
+        .position(|tab| tab.section == section)
+        .expect("a listed category")
+}
+
 #[test]
 fn installed_settings_categories_use_their_full_native_icon_cells() {
     let Some(images) = load_optional_oreui_images(&checkout_compiled_dir()) else {
         eprintln!(
-            "skipping installed_settings_categories_use_their_full_native_icon_cells: installed OreUI bundle unavailable"
+            "skipping installed_settings_categories_use_their_full_native_icon_cells: compiled OreUI artwork carrier unavailable"
         );
         return;
     };
@@ -64,6 +71,7 @@ fn category_group_divider_has_two_full_width_edges_and_its_own_flow_slot() {
     assert_eq!(
         solids(&nodes),
         [
+            ([20.0, 100.0, 300.0, 146.0], theme::BORDER),
             ([20.0, 146.0, 300.0, 148.0], [0, 0, 0, 102]),
             ([20.0, 148.0, 300.0, 150.0], [255, 255, 255, 26]),
         ]
@@ -93,7 +101,12 @@ fn category_images_keep_native_pixel_steps_at_odd_gui_scales() {
             0,
             Some(&originals),
         );
-        icon(&mut canvas, &TABS[2], [100.0, 100.0]).unwrap();
+        icon(
+            &mut canvas,
+            &TABS[at("keyboard_and_mouse_forced_index")],
+            [100.0, 100.0],
+        )
+        .unwrap();
         let cell = nodes.last().unwrap().bounds();
         assert_eq!(
             [
@@ -109,7 +122,12 @@ fn category_images_keep_native_pixel_steps_at_odd_gui_scales() {
 fn category_bevels_follow_selection_hover_and_press() {
     use super::super::super::{review_tests::paint, test_support::solids};
 
-    let action = MenuAction::SettingsSection(section_index(TABS[7].section));
+    let tab = &TABS[at("cinnabar_discord_index")];
+    let other_tab = TABS
+        .iter()
+        .find(|other| other.section != tab.section)
+        .expect("another registered category");
+    let action = MenuAction::SettingsSection(section_index(tab.section));
     for (selected, hovered, pressed, fill, edges) in [
         (false, false, false, NEUTRAL80.fill, None),
         (false, false, true, NEUTRAL80.fill, None),
@@ -143,13 +161,17 @@ fn category_bevels_follow_selection_hover_and_press() {
         ),
     ] {
         let mut view = MenuView::new(true, "Player".into());
-        view.settings.section = section_index(TABS[if selected { 7 } else { 5 }].section);
+        view.settings.section = section_index(if selected {
+            tab.section
+        } else {
+            other_tab.section
+        });
         view.hovered = hovered.then_some(action);
         view.pressed = pressed.then_some(action);
         let mut edge = 0.0;
         let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
             edge = canvas.r(EDGE);
-            draw(canvas, &view, [20.0, 20.0, 420.0, 720.0], &|_| None, None).unwrap();
+            draw(canvas, &view, [20.0, 20.0, 420.0, 1800.0], &|_| None, None).unwrap();
         });
         let row = hits.iter().find(|(found, _)| *found == action).unwrap().1;
         let [left, top, right, bottom] =
@@ -262,7 +284,7 @@ fn focused_category_outline_remains_visible_over_the_following_row() {
         view.hovered = hovered.then_some(action);
         let mut edge = 0.0;
         let (_, hits, nodes) = paint(
-            HashMap::from([("oreui_settings_sidebar".into(), 120.0)]),
+            HashMap::from([(crate::SETTINGS_SIDEBAR_SCROLL_KEY.into(), 120.0)]),
             |canvas| {
                 edge = canvas.r(EDGE);
                 draw(canvas, &view, [20.0, 20.0, 420.0, 720.0], &|_| None, None).unwrap();
@@ -295,9 +317,11 @@ fn focused_category_outline_remains_visible_over_the_following_row() {
 fn focused_category_outline_stays_clipped_to_its_sidebar_viewport() {
     use super::super::super::review_tests::paint;
 
-    let action = MenuAction::SettingsSection(section_index(TABS[2].section));
+    let action = MenuAction::SettingsSection(section_index(
+        TABS[at("keyboard_and_mouse_forced_index")].section,
+    ));
     let mut view = MenuView::new(true, "Player".into());
-    view.settings.section = section_index(TABS[2].section);
+    view.settings.section = section_index(TABS[at("keyboard_and_mouse_forced_index")].section);
     view.focused_action = Some(action);
     let bounds = [20.0, 20.0, 420.0, 300.0];
     let (scrolls, hits, _) = paint(HashMap::new(), |canvas| {
@@ -308,7 +332,7 @@ fn focused_category_outline_stays_clipped_to_its_sidebar_viewport() {
     let offset = row.min().y() - viewport.min().y();
     let mut edge = 0.0;
     let (_, hits, nodes) = paint(
-        HashMap::from([("oreui_settings_sidebar".into(), offset)]),
+        HashMap::from([(crate::SETTINGS_SIDEBAR_SCROLL_KEY.into(), offset)]),
         |canvas| {
             edge = canvas.r(EDGE);
             draw(canvas, &view, bounds, &|_| None, None).unwrap();
@@ -329,11 +353,12 @@ fn focused_category_outline_stays_clipped_to_its_sidebar_viewport() {
 }
 
 #[test]
-fn account_is_followed_by_resources_without_an_empty_category_row() {
+fn account_is_followed_by_language_without_an_empty_category_row() {
     use crate::review_tests::paint;
-    let view = MenuView::new(true, "Player".into());
+    let mut view = MenuView::new(true, "Player".into());
+    view.over_world = true;
     let (_, hits, _) = paint(HashMap::new(), |canvas| {
-        draw(canvas, &view, [20.0, 20.0, 420.0, 1100.0], &|_| None, None).unwrap();
+        draw(canvas, &view, [20.0, 20.0, 420.0, 2200.0], &|_| None, None).unwrap();
     });
     let row = |section| {
         hits.iter()
@@ -342,8 +367,8 @@ fn account_is_followed_by_resources_without_an_empty_category_row() {
             .1
     };
     let account = row("account_forced_index");
-    let resources = row("global_texture_pack_forced_index");
-    assert_eq!(account.max().y(), resources.min().y());
+    let language = row("language_forced_index");
+    assert_eq!(account.max().y(), language.min().y());
     let actions: Vec<_> = hits
         .iter()
         .filter_map(|(action, _)| match action {
@@ -351,16 +376,17 @@ fn account_is_followed_by_resources_without_an_empty_category_row() {
             _ => None,
         })
         .collect();
-    assert_eq!(actions.len(), TABS.len());
-    assert_eq!(
-        actions,
-        TABS.iter()
-            .map(|tab| section_index(tab.section))
-            .collect::<Vec<_>>()
-    );
+    let shown: Vec<_> = TABS
+        .iter()
+        .map(|tab| section_index(tab.section))
+        .filter(|&index| {
+            launcher::menu::settings_sections::SettingSection::from_index(index)
+                .is_some_and(|section| view.settings_section_shown(section))
+        })
+        .collect();
+    assert_eq!(actions, shown);
 }
 
-/// Updates is visible immediately below Accessibility without scrolling.
 #[test]
 fn updates_is_visible_below_accessibility() {
     use launcher::menu::settings_sections::SettingSection;
@@ -369,6 +395,11 @@ fn updates_is_visible_below_accessibility() {
         draw(canvas, &view, [20.0, 20.0, 420.0, 400.0], &|_| None, None).unwrap();
     });
     let updates = SettingSection::Updates.definition().index;
+    assert!(
+        TABS[at(SettingSection::Updates.definition().name)]
+            .group
+            .is_none()
+    );
     assert_ne!(updates, SettingSection::General.definition().index);
     assert_eq!(
         hits[0].0,
@@ -386,7 +417,7 @@ fn creator_remains_reachable_at_the_bottom() {
     let creator = MenuAction::SettingsSection(SettingSection::Creator.definition().index);
     let mut row_height = 0.0;
     let (scrolls, hits, _) = crate::review_tests::paint(
-        HashMap::from([("oreui_settings_sidebar".into(), 1_000_000.0)]),
+        HashMap::from([(crate::SETTINGS_SIDEBAR_SCROLL_KEY.into(), 1_000_000.0)]),
         |canvas| {
             row_height = canvas.r(4.8);
             draw(canvas, &view, [20.0, 20.0, 420.0, 400.0], &|_| None, None).unwrap();
@@ -402,4 +433,18 @@ fn creator_remains_reachable_at_the_bottom() {
     assert!(row.min().y() >= viewport.min().y());
     assert!(row.max().y() <= viewport.max().y());
     assert!(row.max().y() - row.min().y() >= row_height);
+}
+
+/// With Party removed, the Social group heading moves to Chat, directly followed by Discord.
+#[test]
+fn social_group_starts_at_chat_without_party() {
+    use launcher::menu::settings_sections::SettingSection;
+    let position = |section: SettingSection| {
+        TABS.iter()
+            .position(|tab| tab.section == section.definition().name)
+    };
+    assert_eq!(position(SettingSection::Party), None);
+    let chat = position(SettingSection::Chat).unwrap();
+    assert_eq!(TABS[chat].group, Some("options.social"));
+    assert_eq!(position(SettingSection::Discord), Some(chat + 1));
 }

@@ -20,7 +20,6 @@ use super::{
 impl PlayerInventoryLedger {
     pub fn apply(&mut self, event: &InventoryEvent) {
         self.personal_writes = 0;
-        self.offhand_written = false;
         for update in event.slot_updates() {
             tracing::debug!(target: "cinnabar::inventory_requests",
                 identity = ?update.identity, network_id = update.stack.network_id,
@@ -38,6 +37,7 @@ impl PlayerInventoryLedger {
         self.admit(event);
         self.refold();
         self.reconcile_personal();
+        self.forget_settled_recovery();
     }
 
     fn admit(&mut self, event: &InventoryEvent) {
@@ -53,6 +53,8 @@ impl PlayerInventoryLedger {
                     self.personal = None;
                     self.confirmed.set(Cell::Cursor, None);
                     self.storage = None;
+                    self.pending_virtual_closes.clear();
+                    self.unconfirmed_virtual_closes.clear();
                     self.controls.personal.desired_open = false;
                     self.controls.storage.desired_open = false;
                     self.abandoned.clear();
@@ -64,7 +66,10 @@ impl PlayerInventoryLedger {
                 }
             }
             InventoryEvent::Open(open) => self.apply_open(*open),
+            InventoryEvent::Trade(trade) => self.apply_trade(trade),
             InventoryEvent::Close(close) => self.apply_close(*close),
+            InventoryEvent::VirtualOpen(open) => self.apply_virtual_open(open),
+            InventoryEvent::VirtualClose(close) => self.apply_virtual_close(*close),
             InventoryEvent::RegistryCleanup(removed) => self.apply_bundle_cleanup(removed),
             InventoryEvent::Content(content) => self.apply_content(content),
             InventoryEvent::Slot(update) => {
@@ -113,6 +118,8 @@ impl PlayerInventoryLedger {
                 }
             }
             InventoryEvent::Creative(content) => self.creative = Some(content.clone()),
+            InventoryEvent::Trims(registry) => self.trims = registry.clone(),
+            InventoryEvent::ArmorDamage(event) => self.apply_armor_damage(event),
             _ => {}
         }
     }
@@ -313,9 +320,9 @@ impl PlayerInventoryLedger {
         }
     }
 
-    /// Maps one accepted-response correction address onto its retained ledger
-    /// cell: the same canonical projection the ingress paths use, bounded by
-    /// each surface's exact retention. `None` marks an unrouted identity.
+    /// Maps a request or response address onto a retained cell. Named open-window
+    /// addresses use full window indices, bounded by the named segment.
+    /// `None` marks an unrouted identity.
     pub(super) fn retained_response_cell(
         &self,
         container: &ContainerIdentity,
@@ -329,14 +336,18 @@ impl PlayerInventoryLedger {
             CanonicalCell::Cursor => Some(Cell::Cursor),
             CanonicalCell::GenericStorage { slot, .. } => {
                 self.storage.as_ref()?;
-                let cell = Cell::Storage(u8::try_from(slot).ok()?);
+                let cell = Cell::Storage(slot);
                 self.confirmed.contains(cell).then_some(cell)
             }
             CanonicalCell::WindowSlot { name, slot } => {
                 let storage = self.storage.as_ref()?;
-                let first = protocol::open_name_first_cell(storage.kind, name)?;
-                let cell = Cell::Storage(first.checked_add(u8::try_from(slot).ok()?)?);
-                self.confirmed.contains(cell).then_some(cell)
+                let (protocol::StackRequestContainer::OpenWindow { name: expected, .. }, _) =
+                    protocol::open_cell_request(storage.kind, slot, None, None)?
+                else {
+                    return None;
+                };
+                let cell = Cell::Storage(slot);
+                (name == expected && self.confirmed.contains(cell)).then_some(cell)
             }
             canonical => fixed_cell(canonical),
         }
@@ -350,7 +361,7 @@ impl PlayerInventoryLedger {
         self.skipped_unknown_containers = self.skipped_unknown_containers.saturating_add(1);
     }
 
-    fn apply_open(&mut self, open: protocol::ContainerOpenEvent) {
+    pub(super) fn apply_open(&mut self, open: protocol::ContainerOpenEvent) {
         if open.window_type == super::PERSONAL_INVENTORY_WINDOW_TYPE {
             self.apply_personal_open(open);
             return;
@@ -386,37 +397,65 @@ impl PlayerInventoryLedger {
                 (self.pending_open_warnings + 1).min(super::MAX_PENDING_REQUESTS);
             return;
         }
+        self.install_storage_window(
+            window_id,
+            open.window_type,
+            kind,
+            open.position,
+            open.runtime_entity_id,
+            None,
+        );
+        // A named window shows its fixed cells before any content arrives.
+        if let Some(protocol::OpenCells::Named { lengths, .. }) = kind.open_cells() {
+            self.confirmed
+                .ensure_storage(lengths.iter().copied().min().unwrap_or(0));
+        }
+    }
+
+    /// Replaces every open screen with an empty storage window of a new generation; a virtual
+    /// container passes its session ID and title.
+    pub(super) fn install_storage_window(
+        &mut self,
+        window_id: i32,
+        window_type: i8,
+        kind: protocol::WindowKind,
+        position: [i32; 3],
+        actor_unique_id: i64,
+        virtual_session: Option<(u64, std::sync::Arc<str>)>,
+    ) {
         self.retire_replaced_windows(None);
+        self.preserve_unsent_virtual_close();
         self.confirmed.clear_result();
         self.controls.personal.desired_open = false;
         self.controls.personal.confirmed = None;
         self.enchant_options = None;
         let generation = self.next_open_generation;
         self.next_open_generation = self.next_open_generation.wrapping_add(1).max(1);
+        let (virtual_session_id, virtual_title) = virtual_session.unzip();
         self.controls.storage.confirmed = Some(ControlWindow {
             generation,
             window_id,
-            window_type: open.window_type,
+            window_type,
+            virtual_session_id,
         });
         self.controls.storage.desired_open = true;
         self.storage = Some(StorageWindow {
+            trade: None,
+            virtual_title,
             window_id,
-            window_type: open.window_type,
+            window_type,
             kind,
-            position: open.position,
-            actor_unique_id: open.runtime_entity_id,
+            position,
+            actor_unique_id,
             data: std::collections::BTreeMap::new(),
             generation,
             identity: None,
+            block_container: None,
+            superseded_identity: None,
             resync_required: false,
             closing: false,
         });
         self.confirmed.clear_storage();
-        // A named window shows its fixed cells before any content arrives.
-        if let Some(protocol::OpenCells::Named { lengths, .. }) = kind.open_cells() {
-            self.confirmed
-                .ensure_storage(lengths.iter().copied().min().unwrap_or(0));
-        }
     }
 }
 

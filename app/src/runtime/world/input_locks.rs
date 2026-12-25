@@ -30,9 +30,7 @@ mod matrix;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gameplay::movement::PhysicsSampleContext;
     use protocol::ClientInputLock;
-    use semantic_input::ActionPhase;
     use std::time::Duration;
 
     /// Supplies a live frame for retaining movement requests independently of transport.
@@ -42,6 +40,8 @@ mod tests {
             now: Duration::from_secs(1),
             active: true,
             input_authority_released: false,
+            resolved_movement: false,
+            movement_override: false,
             movement: [0.0; 2],
             raw_movement: [0.0; 2],
             analogue_movement: [0.0; 2],
@@ -55,6 +55,8 @@ mod tests {
             sneak: Default::default(),
             toggle_sprint: false,
             always_sprint: false,
+            fly_up_slow: Default::default(),
+            fly_down_slow: Default::default(),
             toggle_sneak: false,
             facts: Default::default(),
             item_use_modifier: None,
@@ -121,13 +123,10 @@ mod tests {
         }
     }
 
-    /// Retains one request, commits lock and unlock without physics, then resumes.
-    fn paused_sample(
-        lock: Option<ClientInputLock>,
+    /// Retains one jump pulse, commits lock and unlock without physics, then resumes.
+    fn paused_pulse(
+        lock: ClientInputLock,
         session: u64,
-        jump: bool,
-        sneak: bool,
-        pulse: bool,
     ) -> gameplay::movement::PhysicsMovementSample {
         let mut physics = LocalPhysicsController::default();
         physics.reanchor_network_position(
@@ -135,30 +134,24 @@ mod tests {
             100,
             true,
         );
-        let mut context = PhysicsSampleContext::default();
-        context.input.jump.pressed = jump;
-        context.input.sneak.pressed = sneak;
         assert!(
             physics
-                .advance_with_context(
+                .advance(
                     Duration::from_millis(10),
                     sim::MovementInput::default(),
-                    context,
                     &Floor,
                 )
                 .samples
                 .is_empty()
         );
-        if pulse {
-            physics.set_jump_pulse_scope(Some((7, 0)));
-            physics.request_jump_pulse();
-        }
+        physics.set_jump_pulse_scope(Some((7, 0)));
+        physics.request_jump_pulse();
         let mut facts = LocalPlayerFacts::new(7);
         let mut locals = LocomotionState::default();
         let mut look = LookSmoother::default();
         apply_committed_input_locks(
             session,
-            ClientInputLocks::from_bits(lock.map_or(0, |lock| lock as u32)),
+            ClientInputLocks::from_bits(lock as u32),
             &mut facts,
             &mut physics,
             &mut locals,
@@ -182,48 +175,15 @@ mod tests {
     }
 
     #[test]
-    fn server_input_locks_revoke_retained_jump_during_paused_physics() {
-        for (lock, session, blocked) in [
-            (Some(ClientInputLock::Jump), 7, true),
-            (Some(ClientInputLock::Movement), 7, true),
-            (Some(ClientInputLock::Camera), 7, false),
-            (Some(ClientInputLock::Jump), 8, false),
-            (None, 7, false),
-        ] {
-            let sample = paused_sample(lock, session, true, false, false);
-            assert_eq!(sample.processed.jump_initiated, !blocked, "{lock:?}");
-            assert_eq!(sample.input.jump.pressed, !blocked, "{lock:?}");
-        }
-    }
-
-    #[test]
     fn server_input_locks_revoke_retained_mod_jump_during_paused_physics() {
-        for (lock, blocked) in [
-            (ClientInputLock::Jump, true),
-            (ClientInputLock::Movement, true),
-            (ClientInputLock::Camera, false),
+        for (lock, session, blocked) in [
+            (ClientInputLock::Jump, 7, true),
+            (ClientInputLock::Movement, 7, true),
+            (ClientInputLock::Camera, 7, false),
+            (ClientInputLock::Jump, 8, false),
         ] {
-            let sample = paused_sample(Some(lock), 7, false, false, true);
+            let sample = paused_pulse(lock, session);
             assert_eq!(sample.processed.jump_initiated, !blocked, "{lock:?}");
-        }
-    }
-
-    #[test]
-    fn server_input_locks_revoke_retained_sneak_during_paused_physics() {
-        for (lock, blocked) in [
-            (ClientInputLock::Sneak, true),
-            (ClientInputLock::Movement, true),
-            (ClientInputLock::Camera, false),
-        ] {
-            let sample = paused_sample(Some(lock), 7, false, true, false);
-            assert_eq!(
-                sample.input.sneak,
-                ActionPhase {
-                    pressed: !blocked,
-                    ..Default::default()
-                },
-                "{lock:?}"
-            );
         }
     }
 }

@@ -1,17 +1,24 @@
 use super::*;
-use bedrock_protocol_1_26_51::{packets, wire};
+use bedrock_protocol_1_26_70::{packets, wire};
 use bytes::Bytes;
 use futures::task::noop_waker;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, DuplexStream};
 
-type TestSession = PlaySession<bridge::FramedReader<tokio::io::Empty>>;
+type TestSession<R = tokio::io::Empty> = PlaySession<bridge::FramedReader<R>>;
 
 /// Prepares the real bounded FIFO with an explicitly polled socket writer.
 fn session() -> (TestSession, DuplexStream, impl Future<Output = ()>) {
+    session_reading(tokio::io::empty())
+}
+
+/// Prepares [`session`] over `read`, so a test can keep the inbound connection idle.
+fn session_reading<R: tokio::io::AsyncRead + Unpin>(
+    read: R,
+) -> (TestSession<R>, DuplexStream, impl Future<Output = ()>) {
     let (write, peer) = tokio::io::duplex(128 * 1024);
     let (reader, frames, writer) =
-        bridge::tasks::prepare_connection(tokio::io::empty(), write, bridge::MAX_FRAME_LEN);
+        bridge::tasks::prepare_connection(read, write, bridge::MAX_FRAME_LEN);
     let transport = crate::session_transport::SessionTransport::new(reader, frames, &[]);
     (
         PlaySession::new(transport, Some(crate::ClientBlobCache::default()), 1, false),
@@ -21,7 +28,11 @@ fn session() -> (TestSession, DuplexStream, impl Future<Output = ()>) {
 }
 
 /// Classifies one real cached candidate through the receive-side prefetch owner.
-async fn classify(session: &mut TestSession, hash: u64, x: i32) {
+async fn classify<R: tokio::io::AsyncRead + Unpin>(
+    session: &mut TestSession<R>,
+    hash: u64,
+    x: i32,
+) {
     let mut packet = crate::login::tests::cached_level_chunk(vec![hash]);
     packet.chunk_position.x = wire::ZigZag32(x);
     session.pending_blob_prefetch = Some((Packet::new(packet), 32));
@@ -47,7 +58,6 @@ fn decode(frame: Bytes) -> Vec<Packet> {
     let body = crate::session_wire::batch_frame_body(&frame).expect("batch frame");
     crate::raw_packet::decode_batch_body(body, crate::session_transport::MAX_SESSION_BATCH_BYTES)
         .unwrap()
-        .into_iter()
         .map(|raw| raw.decode().unwrap())
         .collect()
 }
@@ -60,7 +70,7 @@ fn ordinary() -> Packet {
 }
 
 /// Places a decoded raw packet ahead of the fixture's reader through the real ingress FIFO.
-fn queue_packet(session: &mut TestSession, packet: Packet) {
+fn queue_packet<R: tokio::io::AsyncRead + Unpin>(session: &mut TestSession<R>, packet: Packet) {
     let frame = crate::session_transport::batch_frame(&[packet]).unwrap();
     let body = crate::session_wire::batch_frame_body(&frame).unwrap();
     let raw = crate::raw_packet::decode_batch_body(
@@ -68,7 +78,7 @@ fn queue_packet(session: &mut TestSession, packet: Packet) {
         crate::session_transport::MAX_SESSION_BATCH_BYTES,
     )
     .unwrap();
-    session.transport.prepend(raw);
+    session.transport.prepend(raw.collect());
 }
 
 #[tokio::test]
@@ -455,4 +465,409 @@ async fn relay_replacements_survive_cancelled_outbound_flushes() {
         1,
         "only the accepted replacement is recorded"
     );
+}
+
+/// A capture tap exercises the real sender without a disk writer or account state.
+struct PickCaptureTap {
+    trace: std::sync::Arc<crate::capture::PickTrace>,
+    capture: Mutex<crate::capture::CaptureWriter<Vec<u8>>>,
+    sequence: std::sync::atomic::AtomicU64,
+}
+
+impl PickCaptureTap {
+    /// Starts a numeric-only in-memory capture using the current protocol and format.
+    fn new() -> Self {
+        Self {
+            trace: std::sync::Arc::default(),
+            capture: Mutex::new(
+                crate::capture::CaptureWriter::new(
+                    Vec::new(),
+                    crate::capture::CaptureHeader {
+                        protocol_version: crate::PROTOCOL_VERSION,
+                        started_unix_ms: 0,
+                    },
+                )
+                .unwrap(),
+            ),
+            sequence: std::sync::atomic::AtomicU64::new(1),
+        }
+    }
+
+    /// Records a packet and optional pick under the same deterministic sequence and timestamp.
+    fn record_pick(
+        &self,
+        direction: crate::packet_tap::PacketDirection,
+        packet_id: u32,
+        body: crate::packet_tap::PacketBody<'_>,
+        state: Option<crate::capture::PickState>,
+    ) -> crate::packet_tap::PacketRecordId {
+        let sequence = self
+            .sequence
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let packet = crate::capture::CaptureRecord::Packet {
+            sequence,
+            direction,
+            packet_id,
+            elapsed_us: 0,
+            body: Bytes::copy_from_slice(body.as_slice()),
+        };
+        let pick = state.map(|state| crate::capture::CaptureRecord::Pick {
+            packet_sequence: sequence,
+            elapsed_us: 0,
+            state,
+        });
+        self.capture
+            .lock()
+            .unwrap()
+            .write_pair(&packet, pick.as_ref())
+            .unwrap();
+        crate::packet_tap::PacketRecordId(sequence)
+    }
+}
+
+impl crate::packet_tap::PacketTap for PickCaptureTap {
+    fn record(
+        &self,
+        direction: crate::packet_tap::PacketDirection,
+        packet_id: u32,
+        body: crate::packet_tap::PacketBody<'_>,
+    ) -> crate::packet_tap::PacketRecordId {
+        self.record_pick(direction, packet_id, body, None)
+    }
+    fn record_with_pick(
+        &self,
+        direction: crate::packet_tap::PacketDirection,
+        packet_id: u32,
+        body: crate::packet_tap::PacketBody<'_>,
+        state: crate::capture::PickState,
+    ) -> crate::packet_tap::PacketRecordId {
+        self.record_pick(direction, packet_id, body, Some(state))
+    }
+    fn pick_trace(&self) -> Option<std::sync::Arc<crate::capture::PickTrace>> {
+        Some(self.trace.clone())
+    }
+    fn reject(
+        &self,
+        _: crate::packet_tap::PacketRecordId,
+        _: u32,
+        _: crate::packet_tap::PacketOutcome,
+        _: crate::packet_tap::PacketBody<'_>,
+    ) {
+    }
+    fn reject_batch(&self, _: usize) {}
+}
+
+#[tokio::test]
+async fn sent_attacks_and_mouseovers_keep_their_matching_frozen_picks_once() {
+    let (mut session, mut peer, writer) = session();
+    let tap = std::sync::Arc::new(PickCaptureTap::new());
+    session.transport = session.transport.with_tap(Some(tap.clone()));
+    let mut outbound = session.outbound().unwrap();
+    let state = crate::capture::PickState {
+        target: 42,
+        hit: [0.0, 1.0, -2.0],
+        pick_frame: [1, 10],
+        press_frame: [1, 11],
+        transaction_frame: [1, 12],
+        ..Default::default()
+    };
+    let attack = captured_attack(state);
+    let mut hover = crate::entity_hover_packet(Some((state.target, state.hit)));
+    hover.capture_pick(state);
+    let mut writer = std::pin::pin!(writer);
+    {
+        let mut send = std::pin::pin!(outbound.send_batch(
+            vec![
+                crate::session_transport::tests::unencodable_packet(),
+                attack,
+                ordinary(),
+                hover
+            ],
+            None
+        ));
+        assert!(poll_once(send.as_mut()).is_pending());
+        assert!(poll_once(writer.as_mut()).is_pending());
+        assert!(matches!(poll_once(send.as_mut()), Poll::Ready(Ok(()))));
+    }
+    outbound.send_batch(Vec::new(), None).await.unwrap();
+    let decoded = decode(read_frame(&mut peer).await);
+    assert!(crate::is_actor_attack(&decoded[0]));
+    assert_eq!(decoded.len(), 3);
+    drop(outbound);
+    drop(session);
+    let capture = std::sync::Arc::try_unwrap(tap)
+        .ok()
+        .unwrap()
+        .capture
+        .into_inner()
+        .unwrap()
+        .into_inner();
+    let file = crate::capture::read_capture(Bytes::from(capture)).unwrap();
+    assert!(matches!(&file.records[..], [
+        crate::capture::CaptureRecord::Packet { sequence: 1, .. },
+        crate::capture::CaptureRecord::Pick { packet_sequence: 1, state: first, .. },
+        crate::capture::CaptureRecord::Packet { sequence: 2, .. },
+        crate::capture::CaptureRecord::Packet { sequence: 3, .. },
+        crate::capture::CaptureRecord::Pick { packet_sequence: 3, state: last, .. },
+    ] if *first == state && *last == state));
+}
+
+/// Builds a real actor transaction with capture metadata outside its wire payload.
+fn captured_attack(state: crate::capture::PickState) -> Packet {
+    let stack = crate::NetworkItemStack::empty();
+    let mut packet = crate::use_actor_packet(crate::ActorUseRequest {
+        actor_runtime_id: state.target,
+        action: crate::ActorUseAction::Attack,
+        selected_slot: 0,
+        selected_item: crate::VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest)
+            .unwrap(),
+        player_position: state.eye,
+        hit_position: state.hit,
+    })
+    .unwrap();
+    packet.capture_pick(state);
+    packet
+}
+
+#[test]
+fn relay_replacements_do_not_guess_between_identical_packet_producers() {
+    let first = crate::capture::PickState {
+        target: 42,
+        press_frame: [1, 10],
+        ..Default::default()
+    };
+    let second = crate::capture::PickState {
+        press_frame: [1, 11],
+        ..first
+    };
+    for (replaced, second_state) in [
+        (false, Some(second)),
+        (true, Some(second)),
+        (false, None),
+        (true, None),
+    ] {
+        let tap = PickCaptureTap::new();
+        let mut other = captured_attack(second);
+        if second_state.is_none() {
+            other.pick = None;
+        }
+        let packets = [captured_attack(first), other];
+        let original = crate::session_transport::batch_frame(&packets).unwrap();
+        let picks = wire::Frames::new(original.slice(1..), usize::MAX)
+            .zip([Some(first), second_state])
+            .map(|(entry, state)| crate::packet_tap::PickEntry {
+                frame: entry.unwrap().frame().clone(),
+                state,
+            })
+            .collect::<Vec<_>>();
+        let output = if replaced {
+            crate::session_transport::batch_frame(&packets[1..]).unwrap()
+        } else {
+            original
+        };
+        crate::packet_tap::record_serverbound_picks(&tap, &output, &picks, replaced);
+        let bytes = tap.capture.into_inner().unwrap().into_inner();
+        let file = crate::capture::read_capture(Bytes::from(bytes)).unwrap();
+        let states = file
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                crate::capture::CaptureRecord::Pick { state, .. } => Some(*state),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if replaced {
+            assert!(states.is_empty());
+            assert_eq!(file.records.len(), 1);
+        } else {
+            let expected = [Some(first), second_state]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
+            assert_eq!(states, expected);
+            assert_eq!(file.records.len(), 2 + expected.len());
+        }
+    }
+}
+
+#[tokio::test]
+async fn unanswered_startup_column_initializes_once_and_keeps_late_terrain() {
+    let (mut session, mut peer, writer) = session();
+    let body = Bytes::from_static(b"biome");
+    let hash = crate::client_blob_hash(&body);
+    classify(&mut session, hash, 2).await;
+    let mut outbound = session.outbound().unwrap();
+    let writer = tokio::spawn(writer);
+    let start = Moment::from_elapsed(Duration::from_secs(30));
+    outbound.send_batch(vec![], Some(start)).await.unwrap();
+    let status = decode(read_frame(&mut peer).await);
+    assert!(
+        matches!(&*status[0].data, packets::Packet::ClientCacheBlobStatus(s) if s.missing_ids == [wire::U64LE(hash)])
+    );
+    let later = start
+        .checked_add(crate::login::blob_recovery::BLOB_RECOVERY_INTERVAL)
+        .unwrap();
+    let before = Moment::from_elapsed(later.elapsed_from_origin() - Duration::from_nanos(1));
+    outbound
+        .send_batch(vec![ordinary()], Some(before))
+        .await
+        .unwrap();
+    assert_eq!(decode(read_frame(&mut peer).await).len(), 1);
+    outbound
+        .send_batch(vec![ordinary()], Some(later))
+        .await
+        .unwrap();
+    let frame = decode(read_frame(&mut peer).await);
+    assert_eq!(frame.len(), 3);
+    assert!(matches!(*frame[0].data, packets::Packet::SetTime(_)));
+    assert!(matches!(
+        *frame[1].data,
+        packets::Packet::ServerboundLoadingScreen(_)
+    ));
+    assert!(
+        matches!(&*frame[2].data, packets::Packet::SetLocalPlayerAsInitialized(p) if p.player_id.0 == 1)
+    );
+    assert!(outbound.take_finish_loading().is_empty());
+    queue_packet(&mut session, blob_response(body));
+    let crate::WorldEvent::LevelChunk(column) = session.recv_world_event(0).await.unwrap() else {
+        panic!("late terrain was lost");
+    };
+    assert_eq!(column.x, 2);
+    assert_eq!(session.blob_cache_stats().pending_transactions, 0);
+    writer.abort();
+}
+
+fn blob_response(body: Bytes) -> Packet {
+    Packet::new(packets::ClientCacheMissResponse {
+        missing_blobs: vec![bedrock_protocol_1_26_70::types::MissingBlobData {
+            blob_id: wire::U64LE(crate::client_blob_hash(&body)),
+            blob_data: body,
+        }],
+    })
+}
+
+#[tokio::test]
+async fn answered_startup_column_leaves_initialization_to_presentation() {
+    let (mut session, mut peer, writer) = session();
+    let writer = tokio::spawn(writer);
+    let mut outbound = session.outbound().unwrap();
+    let body = Bytes::from_static(b"biome");
+    classify(&mut session, crate::client_blob_hash(&body), 2).await;
+    let start = Moment::from_elapsed(Duration::from_secs(30));
+    outbound.send_batch(vec![], Some(start)).await.unwrap();
+    let status = decode(read_frame(&mut peer).await);
+    assert!(matches!(
+        *status[0].data,
+        packets::Packet::ClientCacheBlobStatus(_)
+    ));
+    queue_packet(&mut session, blob_response(body));
+    assert!(matches!(
+        session.recv_world_event(0).await.unwrap(),
+        crate::WorldEvent::LevelChunk(_)
+    ));
+    classify(&mut session, 42, 3).await;
+    for seconds in [10, 20] {
+        let later = start.checked_add(Duration::from_secs(seconds)).unwrap();
+        outbound
+            .send_batch(vec![ordinary()], Some(later))
+            .await
+            .unwrap();
+        assert!(!initializes(&decode(read_frame(&mut peer).await)));
+    }
+    assert_eq!(outbound.take_finish_loading().len(), 2);
+    writer.abort();
+}
+
+#[tokio::test]
+async fn partial_startup_answer_still_initializes_after_the_recovery_interval() {
+    let (inbound, _server) = tokio::io::duplex(1024);
+    let (mut session, mut peer, writer) = session_reading(inbound);
+    let writer = tokio::spawn(writer);
+    let mut outbound = session.outbound().unwrap();
+    let body = Bytes::from_static(b"biome");
+    let column = crate::login::tests::cached_level_chunk(vec![42, crate::client_blob_hash(&body)]);
+    session.pending_blob_prefetch = Some((Packet::new(column), 32));
+    session.finish_blob_prefetch().await.unwrap();
+    let start = Moment::from_elapsed(Duration::from_secs(30));
+    outbound.send_batch(vec![], Some(start)).await.unwrap();
+    decode(read_frame(&mut peer).await);
+    queue_packet(&mut session, blob_response(body));
+    assert!(poll_once(std::pin::pin!(session.recv_world_event(0))).is_pending());
+    let stats = session.blob_cache_stats();
+    assert_eq!((stats.admitted_blobs, stats.pending_transactions), (1, 1));
+    let later = start
+        .checked_add(crate::login::blob_recovery::BLOB_RECOVERY_INTERVAL)
+        .unwrap();
+    outbound
+        .send_batch(vec![ordinary()], Some(later))
+        .await
+        .unwrap();
+    assert!(initializes(&decode(read_frame(&mut peer).await)));
+    writer.abort();
+}
+
+#[tokio::test]
+async fn a_completed_distant_column_restarts_the_wait_for_a_withheld_column() {
+    let (inbound, _server) = tokio::io::duplex(1024);
+    let (mut session, mut peer, writer) = session_reading(inbound);
+    let writer = tokio::spawn(writer);
+    let mut outbound = session.outbound().unwrap();
+    let body = Bytes::from_static(b"biome");
+    classify(&mut session, 41, 2).await;
+    classify(&mut session, crate::client_blob_hash(&body), 3).await;
+    let start = Moment::from_elapsed(Duration::from_secs(30));
+    outbound.send_batch(vec![], Some(start)).await.unwrap();
+    decode(read_frame(&mut peer).await);
+    queue_packet(&mut session, blob_response(body));
+    let _ = poll_once(std::pin::pin!(session.recv_world_event(0)));
+    let stats = session.blob_cache_stats();
+    assert_eq!((stats.admitted_blobs, stats.pending_transactions), (1, 1));
+    let answered = start.checked_add(Duration::from_secs(1)).unwrap();
+    let expiry = answered
+        .checked_add(crate::login::blob_recovery::BLOB_RECOVERY_INTERVAL)
+        .unwrap();
+    let before = Moment::from_elapsed(expiry.elapsed_from_origin() - Duration::from_nanos(1));
+    for (at, expected) in [(answered, false), (before, false), (expiry, true)] {
+        outbound
+            .send_batch(vec![ordinary()], Some(at))
+            .await
+            .unwrap();
+        assert_eq!(initializes(&decode(read_frame(&mut peer).await)), expected);
+    }
+    writer.abort();
+}
+
+#[tokio::test]
+async fn dimension_reset_restarts_the_startup_wait_for_destination_terrain() {
+    let (mut session, mut peer, writer) = session();
+    let writer = tokio::spawn(writer);
+    let mut outbound = session.outbound().unwrap();
+    classify(&mut session, 41, 2).await;
+    let start = Moment::from_elapsed(Duration::from_secs(30));
+    outbound.send_batch(vec![], Some(start)).await.unwrap();
+    decode(read_frame(&mut peer).await);
+    session.reset_blob_cache_pending();
+    classify(&mut session, 42, 3).await;
+    let destination = start.checked_add(Duration::from_secs(10)).unwrap();
+    let expiry = destination
+        .checked_add(crate::login::blob_recovery::BLOB_RECOVERY_INTERVAL)
+        .unwrap();
+    let before = Moment::from_elapsed(expiry.elapsed_from_origin() - Duration::from_nanos(1));
+    for (at, expected) in [(destination, false), (before, false), (expiry, true)] {
+        outbound
+            .send_batch(vec![ordinary()], Some(at))
+            .await
+            .unwrap();
+        assert_eq!(initializes(&decode(read_frame(&mut peer).await)), expected);
+    }
+    writer.abort();
+}
+
+fn initializes(frame: &[Packet]) -> bool {
+    frame.iter().any(|packet| {
+        matches!(
+            *packet.data,
+            packets::Packet::SetLocalPlayerAsInitialized(_)
+        )
+    })
 }

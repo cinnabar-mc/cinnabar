@@ -1,11 +1,11 @@
 //! UI admission for decoded server packets: per-field budgets bound the decoder before it
 //! allocates, and decoded packets are checked for UTF-8, enum and aggregate budgets.
 
-use bedrock_protocol_1_26_51::enums::{BossEventUpdateType, SoftEnumUpdateType, TextPacketType};
-use bedrock_protocol_1_26_51::fields;
-use bedrock_protocol_1_26_51::packets;
-use bedrock_protocol_1_26_51::types::{SetScoreInfoItem, TextData};
-use bedrock_protocol_1_26_51::wire;
+use bedrock_protocol_1_26_70::enums::{BossEventUpdateType, SoftEnumUpdateType, TextPacketType};
+use bedrock_protocol_1_26_70::fields;
+use bedrock_protocol_1_26_70::packets;
+use bedrock_protocol_1_26_70::types::{SetScoreInfoItem, TextData};
+use bedrock_protocol_1_26_70::wire;
 
 use super::{
     MAX_CHAT_AUTOCOMPLETE, MAX_CHAT_AUTOCOMPLETE_BYTES, MAX_CHAT_PARAMETERS, MAX_FORM_JSON_BYTES,
@@ -115,11 +115,6 @@ const UI_FIELD_BUDGETS: &[(wire::FieldId, UiBudget)] = &[
         UiBudget::Text,
     ),
     (fields::SET_DISPLAY_OBJECTIVE_OBJECTIVE_NAME, UiBudget::Text),
-    (
-        fields::SET_DISPLAY_OBJECTIVE_OBJECTIVE_DISPLAY_NAME,
-        UiBudget::Text,
-    ),
-    (fields::SET_DISPLAY_OBJECTIVE_CRITERIA_NAME, UiBudget::Text),
     (fields::MODAL_FORM_REQUEST_FORM_UI_JSON, UiBudget::FormJson),
 ];
 
@@ -156,6 +151,26 @@ pub(crate) fn semantic_rejection(error: &wire::DecodeError) -> Option<UiPacketEr
 /// packets pass.
 pub(crate) fn validate_ui_packet(packet: &packets::Packet) -> Result<(), UiPacketError> {
     match packet {
+        packets::Packet::Chat(packet) => {
+            // Only the fields the chat feed presents are checked; the signing
+            // material and room route below are not displayed.
+            utf8(&packet.signed_chat.scan_text, "chat.scan_text")?;
+            utf8(&packet.signed_chat.redacted_text, "chat.redacted_text")?;
+            utf8(&packet.signed_chat.author_name, "chat.author_name")?;
+            utf8(&packet.signed_chat.sender_id, "chat.sender_id")?;
+            let formatting = packet.formatting.iter().flat_map(|formatting| {
+                [
+                    &formatting.name_prefix,
+                    &formatting.name_postfix,
+                    &formatting.message_prefix,
+                    &formatting.message_postfix,
+                ]
+            });
+            for part in formatting.flatten() {
+                utf8(part, "chat.formatting")?;
+            }
+            Ok(())
+        }
         packets::Packet::Text(packet) => {
             match &packet.body {
                 TextData::MessageOnly {
@@ -178,6 +193,7 @@ pub(crate) fn validate_ui_packet(packet: &packets::Packet) -> Result<(), UiPacke
                     message_type,
                     message,
                     parameter_list,
+                    ..
                 } => {
                     known_text_type(*message_type)?;
                     utf8(message, "text.message")?;
@@ -254,6 +270,9 @@ pub(crate) fn validate_ui_packet(packet: &packets::Packet) -> Result<(), UiPacke
         packets::Packet::SetDisplayObjective(packet) => {
             utf8(&packet.display_slot_name, "objective.display_slot")?;
             utf8(&packet.objective_name, "objective.name")?;
+            if packet.objective_name.is_empty() {
+                return Ok(());
+            }
             utf8(&packet.objective_display_name, "objective.display_name")?;
             utf8(&packet.criteria_name, "objective.criteria_name")
         }

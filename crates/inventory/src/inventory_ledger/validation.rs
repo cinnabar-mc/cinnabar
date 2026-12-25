@@ -194,7 +194,7 @@ impl PlayerInventoryLedger {
             && held.is_some_and(|held| {
                 protocol::item_enchantment_level_value(
                     &held.stack.extra_data,
-                    i16::from(protocol_ids::Enchantment::Curseofbinding.wire_value()),
+                    i16::from(protocol_ids::Enchantment::CurseOfBinding.wire_value()),
                 )
                 .is_some_and(|level| level > 0)
             })
@@ -229,5 +229,22 @@ impl PlayerInventoryLedger {
             return Err(placement_refused(cell));
         }
         Ok(())
+    }
+
+    /// Validates the swap a right-click armor equip performs: the held stack
+    /// leaves `source` for the emptied armor cell while the worn piece returns.
+    pub(super) fn validate_armor_equip(
+        &self,
+        source: Cell,
+        armor: Cell,
+        held: &Held,
+        worn: Option<&Held>,
+    ) -> Result<(), InventoryGestureError> {
+        self.validate_removal(source, Some(held))?;
+        self.validate_removal(armor, worn)?;
+        let mut empty = self.confirmed.clone();
+        empty.set(source, None);
+        empty.set(armor, None);
+        self.validate_placement(&empty, armor, held, held.stack.count)
     }
 }

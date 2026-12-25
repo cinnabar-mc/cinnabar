@@ -110,6 +110,7 @@ fn playback(blending: bool) -> (Vec<WeightedClip>, f32) {
         state_time: 0.0,
         bones: &[],
         bone_names: &[],
+        camera_read: None,
     };
     let mut variables = layout.fresh(1);
     let mut controllers = [ControllerState {
@@ -124,7 +125,6 @@ fn playback(blending: bool) -> (Vec<WeightedClip>, f32) {
         actor_left: MAX_MOLANG_OPS_PER_ACTOR_TICK,
         world_left: &mut world_left,
         work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-        transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
         used: 0,
         stack: Default::default(),
         static_draw: None,

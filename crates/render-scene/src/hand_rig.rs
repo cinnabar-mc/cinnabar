@@ -10,21 +10,41 @@ pub struct HandRigFrame {
     pub light: HandRigLight,
     pub fov_radians: f32,
     pub revision: u64,
-    pub item_atlases: [Option<HandItemAtlas>; 2],
+    /// Assigned by [`HandRigScene::publish`] and advanced by every edit through the scene's
+    /// setters, so no two frame states a scene shows share it.
+    pub publication: u64,
+    pub item_atlases: [Option<HandItemAtlas>; 3],
     /// The held-item glint raster for item instances drawn with the glint material.
     pub item_glint: Option<EquipmentRaster>,
 }
 
-/// Published by the app each frame the first-person hand should draw; empty otherwise.
+/// Published by the app each frame the first-person hand should draw; empty otherwise. Edit the
+/// held frame through the scene's methods, which give each new state its own publication token.
 #[derive(Clone, Default, Debug, Resource, ExtractResource)]
 #[extract_app(bevy::render::RenderApp)]
 pub struct HandRigScene {
-    pub frame: Option<HandRigFrame>,
+    /// Private, so every change goes through a method that advances the publication token.
+    frame: Option<HandRigFrame>,
+    /// Field of view of the player's model layers in the actor frame, while the hand draws any.
+    model_layers: Option<f32>,
+    /// The last publication token handed out.
+    publications: u64,
 }
 
 impl HandRigScene {
     pub fn clear(&mut self) {
         self.frame = None;
+    }
+
+    /// Draws the actor frame's hand layers with this field of view, or none of them.
+    pub fn set_model_layers(&mut self, fov_radians: Option<f32>) {
+        self.model_layers = fov_radians;
+    }
+
+    /// Field of view of the player's model layers drawn with the hand, if there are any.
+    #[must_use]
+    pub fn model_layers(&self) -> Option<f32> {
+        self.model_layers
     }
 
     /// Shares the skin and projection admission used by early first-person readiness.
@@ -54,13 +74,15 @@ impl HandRigScene {
             self.clear();
             return false;
         }
+        self.publications = self.publications.wrapping_add(1);
         self.frame = Some(HandRigFrame {
             rig,
             skin,
             light,
             fov_radians,
             revision,
-            item_atlases: [None, None],
+            publication: self.publications,
+            item_atlases: [None, None, None],
             item_glint: None,
         });
         true
@@ -80,8 +102,27 @@ impl HandRigScene {
                     == Some(atlas.rgba8.len())
         };
         if let Some(frame) = &mut self.frame {
-            frame.item_atlases = atlases.map(|atlas| atlas.filter(valid));
+            let [main, off] = atlases.map(|atlas| atlas.filter(valid));
+            frame.item_atlases[0] = main;
+            frame.item_atlases[1] = off;
         }
+        self.republish();
+    }
+
+    /// Shares the paper raster without copying or resizing it with changing map images.
+    pub fn set_map_background(&mut self, atlas: Option<HandItemAtlas>) {
+        if let Some(frame) = &mut self.frame {
+            frame.item_atlases[2] = atlas.filter(|atlas| {
+                atlas.width != 0
+                    && atlas.height != 0
+                    && atlas.layers == 1
+                    && usize::from(atlas.width)
+                        .checked_mul(usize::from(atlas.height))
+                        .and_then(|pixels| pixels.checked_mul(4))
+                        == Some(atlas.rgba8.len())
+            });
+        }
+        self.republish();
     }
 
     /// Supplies the held-item glint raster of the published frame; ignored when inactive or
@@ -95,10 +136,31 @@ impl HandRigScene {
         if let Some(frame) = &mut self.frame {
             frame.item_glint = glint.filter(valid);
         }
+        self.republish();
+    }
+
+    /// Gives the held frame a new publication token after an edit that changes what it draws.
+    fn republish(&mut self) {
+        if let Some(frame) = &mut self.frame {
+            self.publications = self.publications.wrapping_add(1);
+            frame.publication = self.publications;
+        }
+    }
+
+    /// The frame the scene holds, if any.
+    #[must_use]
+    pub fn frame(&self) -> Option<&HandRigFrame> {
+        self.frame.as_ref()
+    }
+
+    /// The publication token of the frame the scene holds, if any.
+    #[must_use]
+    pub fn publication(&self) -> Option<u64> {
+        self.frame.as_ref().map(|frame| frame.publication)
     }
 
     #[must_use]
     pub fn is_active(&self) -> bool {
-        self.frame.is_some()
+        self.frame.is_some() || self.model_layers.is_some()
     }
 }

@@ -10,6 +10,7 @@ use bridge::Backend;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::{
+    packs::is_pack_path,
     store::{LEVEL_DIR, META_FILE, Store, THUMBNAIL_FILE},
     world::{WorldError, failed},
 };
@@ -80,7 +81,7 @@ pub(crate) fn export(store: &Store, id: &str, destination: &Path) -> Result<(), 
             }
         }
 
-        if world.backend == Backend::Dragonfly {
+        if world.backend == Backend::LegacyDragonfly {
             let resources_dir = world_dir.join("resources");
             if resources_dir.is_dir() {
                 pack_directory_as(
@@ -136,19 +137,21 @@ fn pack_directory(
         } else if file_type.is_file() {
             let file_name = entry.file_name();
             let name_str = file_name.to_string_lossy();
+            let rel_path = path
+                .strip_prefix(root)
+                .map_err(|e| failed(format!("relative path: {e}")))?;
 
-            if name_str == LOCK_FILE
-                || name_str == META_FILE
-                || name_str.starts_with('.')
-                || name_str.ends_with(".tmp")
-                || name_str.ends_with(".bak")
+            // The world's packs export whole; any file name is valid in them.
+            if !is_pack_path(rel_path)
+                && (name_str == LOCK_FILE
+                    || name_str == META_FILE
+                    || name_str.starts_with('.')
+                    || name_str.ends_with(".tmp")
+                    || name_str.ends_with(".bak"))
             {
                 continue;
             }
 
-            let rel_path = path
-                .strip_prefix(root)
-                .map_err(|e| failed(format!("relative path: {e}")))?;
             let zip_path = rel_path
                 .components()
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())

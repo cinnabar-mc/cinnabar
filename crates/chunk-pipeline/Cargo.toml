@@ -8,6 +8,7 @@ publish = false
 [package.metadata.cinnabar]
 platform-specific = ["macos", "windows"]
 reads = [
+    "crates/client-world/fixtures/sub_chunk_requests.bin",
     "crates/world/fixtures/uniform_non_air.bin",
 ]
 
@@ -37,7 +38,7 @@ thiserror.workspace = true
 tracing.workspace = true
 world = { path = "../world" }
 
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
@@ -63,7 +64,17 @@ harness = false
 required-features = ["benchmark-support"]
 
 [[bench]]
+name = "relight_costs"
+harness = false
+required-features = ["benchmark-support"]
+
+[[bench]]
 name = "retention_costs"
+harness = false
+required-features = ["benchmark-support"]
+
+[[bench]]
+name = "light_solve"
 harness = false
 required-features = ["benchmark-support"]
 

@@ -3,8 +3,8 @@ use launcher::menu::settings_options::SettingId;
 use semantic_input::{InputContext, PhysicalControl};
 use {
     crate::menu::settings_options::control_bindings::{
-        binding_key, binding_macro_command, binding_mouse, binding_pressed, gamepad_button,
-        hotbar_control_slots,
+        binding_key, binding_macro_command, binding_mouse, binding_pressed,
+        binding_pressed_unless_typing, gamepad_button, hotbar_control_slots,
     },
     launcher::menu::settings_options::{
         EXTRA_KEYS, GAMEPAD_BINDINGS, GAMEPAD_OFFSET, KEY_BINDINGS, SETTINGS_FILE,
@@ -25,8 +25,19 @@ fn server_list_actions_save_preferences_without_changing_selection_or_gameplay()
     use launcher::menu::server_list::{ServerGroup, ServerListAction};
     use {crate::menu::MenuRuntime, launcher::menu::MenuAction};
     let mut menu = MenuRuntime::new(true, 2, "Server list test".into());
-    menu.feeds.select_saved(2);
-    menu.settings_apply = false;
+    menu.catalog.featured.push(launcher::menu::MenuServerCard {
+        name: "Catalog".into(),
+        address: "catalog.test".into(),
+        caption: String::new(),
+        image_path: String::new(),
+        icon: None,
+    });
+    menu.catalog.feeds.select_saved(2);
+    menu.preferences.settings_apply = false;
+    menu.activate(MenuAction::ToggleCatalogPin(
+        menu.catalog.featured.len() - 1,
+    ));
+    assert!(menu.preferences.settings_dirty);
     menu.activate(MenuAction::ServerList(ServerListAction::Toggle(
         ServerGroup::Featured,
     )));
@@ -34,13 +45,14 @@ fn server_list_actions_save_preferences_without_changing_selection_or_gameplay()
         ServerGroup::Creator,
         Some(ServerGroup::Saved),
     )));
-    assert!(menu.settings_dirty);
-    assert!(!menu.settings_apply);
-    assert_eq!(menu.feeds.selected_saved, Some(2));
+    assert!(menu.preferences.settings_dirty);
+    assert!(!menu.preferences.settings_apply);
+    assert_eq!(menu.catalog.feeds.selected_saved, Some(2));
     menu.sync_user_settings(None);
-    assert!(!menu.settings_dirty);
+    assert!(!menu.preferences.settings_dirty);
     menu.flush_user_settings().unwrap();
-    let saved = SettingsOptions::load(&menu.config_path.with_file_name(SETTINGS_FILE));
+    let saved = SettingsOptions::load(&menu.preferences.config_path.with_file_name(SETTINGS_FILE));
+    assert!(saved.server_list().catalog_pinned("catalog.test"));
     assert!(saved.server_list().collapsed(ServerGroup::Featured));
     assert_eq!(
         saved.server_list().order(),
@@ -63,7 +75,7 @@ fn supplemental_bindings_drive_production_keyboard_and_mouse_helpers() {
             .position(|(name, _)| *name == "key.inventory")
             .unwrap();
     assert!(
-        std::sync::Arc::make_mut(&mut menu.settings_options)
+        std::sync::Arc::make_mut(&mut menu.preferences.settings_options)
             .remap(index, PhysicalControl::KeyboardUsage(0x0c))
     );
     let mut keys = ButtonInput::default();
@@ -86,7 +98,7 @@ fn supplemental_bindings_drive_production_keyboard_and_mouse_helpers() {
         &mouse
     ));
     assert!(
-        std::sync::Arc::make_mut(&mut menu.settings_options)
+        std::sync::Arc::make_mut(&mut menu.preferences.settings_options)
             .remap(index, PhysicalControl::MouseButton(4))
     );
     mouse.press(MouseButton::Back);
@@ -97,6 +109,42 @@ fn supplemental_bindings_drive_production_keyboard_and_mouse_helpers() {
         &keys,
         &mouse
     ));
+}
+
+/// A text key bound to Screenshot must not fire while the player types into chat, but a key that
+/// types nothing still does.
+#[test]
+fn a_screenshot_key_bound_to_a_letter_stays_silent_while_typing() {
+    use bevy::prelude::{ButtonInput, KeyCode};
+
+    let mut menu = crate::menu::MenuRuntime::new(true, 2, "Typing".to_owned());
+    let index = KEY_BINDINGS.len()
+        + EXTRA_KEYS
+            .iter()
+            .position(|(name, _)| *name == "key.screenshot")
+            .unwrap();
+    let press = |control: PhysicalControl,
+                 key: KeyCode,
+                 typing: bool,
+                 menu: &mut crate::menu::MenuRuntime| {
+        assert!(
+            std::sync::Arc::make_mut(&mut menu.preferences.settings_options).remap(index, control)
+        );
+        let mut keys = ButtonInput::default();
+        keys.press(key);
+        binding_pressed_unless_typing(
+            Some(menu),
+            BindingId::Screenshot,
+            &keys,
+            &ButtonInput::default(),
+            typing,
+        )
+    };
+    let letter_m = PhysicalControl::KeyboardUsage(0x10);
+    assert!(press(letter_m, KeyCode::KeyM, false, &mut menu));
+    assert!(!press(letter_m, KeyCode::KeyM, true, &mut menu));
+    let f2 = PhysicalControl::KeyboardUsage(0x3b);
+    assert!(press(f2, KeyCode::F2, true, &mut menu));
 }
 
 /// An Alt+key macro resolves its stored command, and only while it is armed.
@@ -110,10 +158,12 @@ fn a_bound_macro_runs_its_command_only_while_a_command_is_stored() {
     let slot = 1;
     let key = PhysicalControl::KeyboardUsage(0x1e);
     // A binding without a stored command stays silent.
-    assert!(std::sync::Arc::make_mut(&mut menu.settings_options).remap_macro(slot, key));
+    assert!(
+        std::sync::Arc::make_mut(&mut menu.preferences.settings_options).remap_macro(slot, key)
+    );
     assert_eq!(binding_macro_command(Some(&menu), key, modifiers), None);
     assert!(
-        std::sync::Arc::make_mut(&mut menu.settings_options)
+        std::sync::Arc::make_mut(&mut menu.preferences.settings_options)
             .set_macro_command(slot, "time set day")
     );
     assert_eq!(
@@ -125,12 +175,15 @@ fn a_bound_macro_runs_its_command_only_while_a_command_is_stored() {
         binding_macro_command(Some(&menu), PhysicalControl::KeyboardUsage(0x1f), modifiers),
         None
     );
-    assert!(std::sync::Arc::make_mut(&mut menu.settings_options).reset_macro(slot));
+    assert!(std::sync::Arc::make_mut(&mut menu.preferences.settings_options).reset_macro(slot));
     assert_eq!(binding_macro_command(Some(&menu), key, modifiers), None);
     // A stored slash is preserved rather than doubled.
-    assert!(std::sync::Arc::make_mut(&mut menu.settings_options).remap_macro(slot, key));
     assert!(
-        std::sync::Arc::make_mut(&mut menu.settings_options).set_macro_command(slot, "/say hello")
+        std::sync::Arc::make_mut(&mut menu.preferences.settings_options).remap_macro(slot, key)
+    );
+    assert!(
+        std::sync::Arc::make_mut(&mut menu.preferences.settings_options)
+            .set_macro_command(slot, "/say hello")
     );
     assert_eq!(
         binding_macro_command(Some(&menu), key, modifiers).as_deref(),
@@ -163,13 +216,13 @@ fn chat_secondary_default_obeys_remapping_and_allows_a_shared_reset() {
         &keys,
         &ButtonInput::default()
     ));
-    let settings = std::sync::Arc::make_mut(&mut menu.settings_options);
+    let settings = std::sync::Arc::make_mut(&mut menu.preferences.settings_options);
     assert!(settings.remap(inventory, enter));
     assert!(settings.remap(chat, PhysicalControl::KeyboardUsage(0x1c)));
     assert!(settings.remap(inventory, enter));
     assert!(!binding_key(Some(&menu), BindingId::Chat, KeyCode::Enter));
     assert!(binding_key(Some(&menu), BindingId::Chat, KeyCode::KeyY));
-    let settings = std::sync::Arc::make_mut(&mut menu.settings_options);
+    let settings = std::sync::Arc::make_mut(&mut menu.preferences.settings_options);
     assert!(settings.reset_key(chat));
     assert!(binding_key(Some(&menu), BindingId::Chat, KeyCode::Enter));
     assert!(binding_key(
@@ -177,7 +230,7 @@ fn chat_secondary_default_obeys_remapping_and_allows_a_shared_reset() {
         BindingId::Inventory,
         KeyCode::Enter
     ));
-    assert!(std::sync::Arc::make_mut(&mut menu.settings_options).reset_key(inventory));
+    assert!(std::sync::Arc::make_mut(&mut menu.preferences.settings_options).reset_key(inventory));
 }
 
 #[test]
@@ -270,7 +323,7 @@ fn settings_handoff_preserves_native_window_and_viewport_preferences() {
 
     /// Applies the runtime handoff without flushing host configuration.
     fn sync(mut menu: ResMut<MenuRuntime>, settings: ResMut<RuntimeSettings>) {
-        menu.settings_dirty = false;
+        menu.preferences.settings_dirty = false;
         menu.sync_user_settings(Some(settings));
     }
     let mut menu = MenuRuntime::new(true, 3, "Settings test".into());
@@ -279,7 +332,7 @@ fn settings_handoff_preserves_native_window_and_viewport_preferences() {
     let mut runtime = RuntimeSettings::default();
     let mut user = ui::UserSettings::default();
     user.video.ui_scale = 3.0;
-    user.video.render_mode = ui::RenderMode::Enhanced;
+    user.video.render_mode = ui::RenderMode::ShaderPack;
     runtime.replace_user_settings(user);
     let mut app = App::new();
     app.insert_resource(menu)
@@ -293,7 +346,7 @@ fn settings_handoff_preserves_native_window_and_viewport_preferences() {
         .1;
     assert!(settings.video.fullscreen);
     assert_eq!(settings.video.ui_scale, 3.0);
-    assert_eq!(settings.video.render_mode, ui::RenderMode::Enhanced);
+    assert_eq!(settings.video.render_mode, ui::RenderMode::ShaderPack);
     assert_eq!(settings.video.brightness, 0.8);
     assert_eq!(
         app.world().resource::<MenuRuntime>().gui_scale_preference(),
@@ -313,7 +366,7 @@ fn a_failed_settings_save_is_reported_and_shutdown_saves_latest_edits_after_reco
     std::fs::create_dir_all(&layout.user_config_root).unwrap();
     std::fs::write(&blocked, b"blocked").unwrap();
     let mut menu = crate::menu::MenuRuntime::new(true, 2, "Steve".into());
-    menu.config_path = blocked.join("servers.json");
+    menu.preferences.config_path = blocked.join("servers.json");
     menu.message = None;
     menu.set_option(index("gamma") as u16, 70);
     menu.sync_user_settings(None);
@@ -338,7 +391,7 @@ fn a_failed_settings_save_is_reported_and_shutdown_saves_latest_edits_after_reco
 #[test]
 fn shutdown_saves_the_latest_edit_even_without_another_frame() {
     let mut menu = crate::menu::MenuRuntime::new(true, 2, "Shutdown".into());
-    let path = menu.config_path.with_file_name(SETTINGS_FILE);
+    let path = menu.preferences.config_path.with_file_name(SETTINGS_FILE);
     menu.set_option(index("gamma") as u16, 70);
     menu.sync_user_settings(None);
     menu.set_option(index("gamma") as u16, 80);
@@ -382,12 +435,14 @@ fn inventory_hotbar_controls_follow_saved_keyboard_and_mouse_remaps() {
         vec![0]
     );
     assert!(
-        std::sync::Arc::make_mut(&mut menu.settings_options)
+        std::sync::Arc::make_mut(&mut menu.preferences.settings_options)
             .remap(row, PhysicalControl::KeyboardUsage(0x15))
     );
-    menu.settings_options = std::sync::Arc::new(
-        SettingsOptions::decode(&serde_json::to_vec(menu.settings_options.as_ref()).unwrap())
-            .unwrap(),
+    menu.preferences.settings_options = std::sync::Arc::new(
+        SettingsOptions::decode(
+            &serde_json::to_vec(menu.preferences.settings_options.as_ref()).unwrap(),
+        )
+        .unwrap(),
     );
     assert_eq!(
         hotbar_control_slots(Some(&menu), PhysicalControl::KeyboardUsage(0x15)).collect::<Vec<_>>(),
@@ -398,7 +453,7 @@ fn inventory_hotbar_controls_follow_saved_keyboard_and_mouse_remaps() {
         Vec::<u8>::new()
     );
     assert!(
-        std::sync::Arc::make_mut(&mut menu.settings_options)
+        std::sync::Arc::make_mut(&mut menu.preferences.settings_options)
             .remap(row, PhysicalControl::MouseButton(4))
     );
     assert_eq!(
@@ -422,7 +477,7 @@ fn inventory_hotbar_controls_follow_saved_keyboard_and_mouse_remaps() {
 fn exit_message_flushes_edits_before_the_menu_is_dropped() {
     use bevy::prelude::{App, AppExit, Last};
     let mut menu = crate::menu::MenuRuntime::new(true, 2, "Exit".into());
-    let path = menu.config_path.with_file_name(SETTINGS_FILE);
+    let path = menu.preferences.config_path.with_file_name(SETTINGS_FILE);
     menu.set_option(index("gamma") as u16, 80);
     let mut app = App::new();
     app.add_message::<AppExit>()

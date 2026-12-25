@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[2]
 LISTED = [line for line in (ROOT / "packaging/common/prep-kit-files.txt").read_text().splitlines() if line]
 BINARIES = [line.split()[0] for line in (ROOT / "packaging/common/runtime-binaries.txt").read_text().splitlines()]
 STAGE = ROOT / "packaging/common/stage-payload.sh"
+# Checkout data the compiler and the client embed, whose bytes carriers record and the client
+# re-checks at startup.
+EMBEDDED_DATA = ["crates/assets/data", "crates/asset-compiler/data"]
 HOST = {"darwin": "macos", "linux": "linux"}.get(sys.platform)
 FOREIGN = "linux" if HOST == "macos" else "macos"
 
@@ -47,6 +50,25 @@ class PrepKitTests(unittest.TestCase):
         for file in LISTED:
             self.assertTrue((ROOT / file).is_file(), file)
 
+    def test_every_carrier_text_input_checks_out_with_lf_endings(self):
+        # Carriers hash these bytes, so a CRLF checkout would compile carriers that builds
+        # from LF checkouts reject. Binary content is never converted and needs no attribute.
+        result = subprocess.run(
+            ["git", "ls-files", "--eol", "--", *LISTED, *EMBEDDED_DATA],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        loose = []
+        for line in result.stdout.splitlines():
+            fields, path = line.split("\t", 1)
+            index, _, attributes = fields.split(maxsplit=2)
+            attributes = attributes.removeprefix("attr/").split()
+            if index != "i/-text" and "-text" not in attributes and "eol=lf" not in attributes:
+                loose.append(path)
+        self.assertEqual(loose, [], "add `text eol=lf` for these in .gitattributes")
+
     def test_unix_staging_ships_the_compiler_and_exactly_the_listed_files(self):
         kit = self.temp / "kit"
         result = bash('stage_prep_kit "$1" "$2"', str(kit), str(self.compiler("assetc", "")))
@@ -71,14 +93,12 @@ class PrepKitTests(unittest.TestCase):
         )
         self.assertEqual(files_below(kit), sorted(["bin/assetc.exe", *LISTED]))
 
-    def test_runtime_staging_keeps_the_server_and_verifier_together(self):
-        """The packaged server can execute its verifier without a system-installed CLI."""
+    def test_runtime_staging_requires_the_verifier_and_omits_the_developer_server(self):
+        """Player packages include the verifier without a checkout-only server."""
         binaries = self.temp / "release"
         binaries.mkdir()
         for name in BINARIES:
             (binaries / name).write_text(f"synthetic {name}")
-        server = binaries / "bedrock-local-server"
-        server.write_text('#!/bin/sh\nexec "$(dirname "$0")/cinnabar-cxb" verify --stdin\n')
         verifier = binaries / "cinnabar-cxb"
         verifier.write_text('#!/bin/sh\n[ "$1 $2" = "verify --stdin" ] || exit 1\necho verified\n')
         for platform, destination in [("linux", "usr/bin"), ("macos", "Cinnabar.app/Contents/MacOS")]:
@@ -87,13 +107,21 @@ class PrepKitTests(unittest.TestCase):
                 result = bash('stage_runtime_binaries "$1"', str(staged), env={"BINARIES": str(binaries)})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(files_below(staged), sorted(BINARIES))
-                result = subprocess.run([str(staged / server.name)], capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.strip(), "verified")
+                self.assertFalse((staged / "bedrock-local-server").exists())
         verifier.unlink()
         result = bash('stage_runtime_binaries "$1"', str(self.temp / "incomplete"), env={"BINARIES": str(binaries)})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cinnabar-cxb", result.stderr)
+
+    def test_runtime_siblings_follow_the_core_without_the_removed_server_override(self):
+        """A stale developer-server setting cannot redirect player runtime lookup."""
+        core = self.temp / "player/bedrock-core"
+        old_server = self.temp / "developer/bedrock-local-server"
+        result = bash('runtime_binary_source cinnabar-cxb CXB', env={
+            "CORE": str(core), "LOCAL_SERVER": str(old_server), "BINARIES": "", "CXB": "",
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), str(core.with_name("cinnabar-cxb")))
 
     def payload(self, platform, compiler_script):
         root = self.temp / platform

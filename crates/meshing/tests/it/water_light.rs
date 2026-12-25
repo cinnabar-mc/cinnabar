@@ -1,7 +1,8 @@
 //! The ocean floor must use native current-version water light, not a brighter shader override.
 use world::{
     BlockPos, DimensionLightProfile, EmptyLight, LightBlockAccess, LightBlockSample, LightBounds,
-    LightChannel, LightProperties, LightReadAccess, SolverLimits, solve_light,
+    LightChannel, LightProperties, LightReadAccess, LightSolverScratch, SolverLimits,
+    solve_light_full_with_scratch,
 };
 
 struct WaterColumn {
@@ -27,11 +28,11 @@ impl LightBlockAccess for WaterColumn {
 /// water-including heightmap and then subtracts that filter at every depth.
 #[test]
 fn shipped_water_retains_native_skylight_at_the_ocean_floor() {
-    let breg = include_bytes!("../../../assets/data/block-registry-v2193.bin");
+    let breg = include_bytes!("../../../assets/data/block-registry-v2259.bin");
     let protocol = assets::registry_header_protocol(breg).unwrap();
     let records = assets::read_registry_for_protocol(breg, protocol).unwrap();
     let lights = assets::read_light_registry_for_protocol(
-        include_bytes!("../../../assets/data/block-light-registry-v2193.bin"),
+        include_bytes!("../../../assets/data/block-light-registry-v2259.bin"),
         breg,
         records.len(),
         protocol,
@@ -55,7 +56,7 @@ fn shipped_water_retains_native_skylight_at_the_ocean_floor() {
         let access = WaterColumn {
             water: LightProperties::new(properties.emission(), properties.filter()).unwrap(),
         };
-        let output = solve_light(
+        let output = solve_light_full_with_scratch(
             &access,
             &EmptyLight,
             LightBounds::new(0, [0, 0, 0].into(), [0, 9, 0].into()).unwrap(),
@@ -64,6 +65,7 @@ fn shipped_water_retains_native_skylight_at_the_ocean_floor() {
                 direct_sky_down: true,
             },
             SolverLimits::new(32, 128),
+            &mut LightSolverScratch::default(),
         )
         .unwrap();
         for depth in 1..=8_u8 {

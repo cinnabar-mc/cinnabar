@@ -2,19 +2,22 @@
 //! honey, and the post-move honey and bubble-column velocity changes.
 
 use crate::{
-    Aabb, BlockPhysicsFacts, BlockPhysicsFlags, CollisionWorld, SurfaceResponse, Vec3,
+    Aabb, BlockPhysicsFacts, BlockPhysicsFlags, CollisionWorld, PlayerState, SurfaceResponse, Vec3,
     WorldCollisionIdentity, WorldQueryError,
 };
 
 use super::{
     MovementInput, MovementMode,
-    environment::{self, SampledEnvironment},
+    environment::{self, SampledEnvironment, StuckContact},
 };
 
 const COBWEB: [f32; 3] = [0.25, 0.05, 0.25];
 const WEAVING_COBWEB: [f32; 3] = [0.5, 0.25, 0.5];
 /// Standing on slime or honey damps horizontal velocity below this vertical speed.
 const STAND_ON_MAX_VERTICAL: f32 = 0.1;
+/// Restitution ignores descents below the ordinary gravity step.
+const MIN_REBOUND_SPEED: f32 = 0.080_000_12;
+const BED_RESTITUTION: f32 = 0.75;
 const HONEY_HORIZONTAL: f32 = 0.4;
 const HONEY_MIN_VERTICAL: f32 = -0.12;
 /// Per-cell bubble-column impulse: (step, limit) at the surface, then inside the column.
@@ -22,26 +25,20 @@ const BUBBLE_UP: [(f32, f32); 2] = [(0.1, 1.8), (0.06, 0.7)];
 const BUBBLE_DOWN: [(f32, f32); 2] = [(-0.03, -0.9), (-0.03, -0.3)];
 
 /// This tick's move multiplier from the blocks the body is stuck in.
-pub(super) fn stuck_multiplier(
-    sampled: &SampledEnvironment,
-    input: &MovementInput,
-) -> Option<[f32; 3]> {
-    // Only creative flight is immune.
-    if input.mode == MovementMode::Flying && input.creative_flight {
+pub(super) fn stuck_multiplier(contact: StuckContact, input: &MovementInput) -> Option<[f32; 3]> {
+    // Creative flight and NoClip pass through block movement slowdowns; spectator
+    // travel never reaches this path.
+    if input.no_clip || (input.travel() == MovementMode::Flying && input.creative_flight) {
         return None;
     }
-    let cobweb = sampled
-        .movement
-        .in_cobweb
-        .then_some(if input.effects.weaving {
-            WEAVING_COBWEB
-        } else {
-            COBWEB
-        });
-    match cobweb {
-        Some(cobweb) => Some(environment::merge_stuck(sampled.stuck, cobweb)),
-        None => sampled.stuck,
+    if !contact.cobweb {
+        return contact.other;
     }
+    // Weaving eases a web alone, never one shared with powder snow or a berry bush.
+    if input.effects.weaving && contact.other.is_none() {
+        return Some(WEAVING_COBWEB);
+    }
+    Some(environment::merge_stuck(contact.other, COBWEB))
 }
 
 /// Scales the move request; the caller zeroes velocity once the move resolves.
@@ -51,8 +48,44 @@ pub(super) fn slow_request(velocity: &mut Vec3, multiplier: [f32; 3]) {
     velocity.z = f64::from(velocity.z as f32 * multiplier[2]);
 }
 
-/// Damps horizontal velocity on slime or honey after friction, unless sneaking.
-pub(super) fn stand_on(velocity: &mut Vec3, surface: SurfaceResponse, sneaking: bool) {
+/// The block a downward collision landed on.
+pub(super) fn landing_surface(
+    world: &impl CollisionWorld,
+    support: Option<[i32; 3]>,
+    sampled: &mut SampledEnvironment,
+    identity: &mut WorldCollisionIdentity,
+) -> Result<SurfaceResponse, WorldQueryError> {
+    let Some(block) = support else {
+        return Ok(SurfaceResponse::None);
+    };
+    let support = environment::sample_primary(world, block, &mut sampled.block_samples)?;
+    *identity = identity.merge(&support.identity)?;
+    Ok(support.value.surface_response)
+}
+
+/// Vertical velocity a collision at `impact_speed` leaves, before drag and gravity. The block and
+/// the actor's own bounciness compete, and the higher rebound wins. Honey cancels both.
+pub(super) fn rebound(surface: SurfaceResponse, impact_speed: f64, input: &MovementInput) -> f64 {
+    let descent = impact_speed as f32;
+    if input.sneaking || (descent < 0.0 && descent > -MIN_REBOUND_SPEED) {
+        return 0.0;
+    }
+    let reflected = input
+        .vertical_physics
+        .reflected(impact_speed, input.sneaking);
+    if descent >= 0.0 {
+        return reflected;
+    }
+    match surface {
+        SurfaceResponse::Slime => reflected.max(-impact_speed),
+        SurfaceResponse::Bed => reflected.max(f64::from(-BED_RESTITUTION * descent)),
+        SurfaceResponse::Honey => reflected.min(0.0),
+        _ => reflected,
+    }
+}
+
+/// Damps horizontal velocity on slime or honey, unless sneaking.
+fn stand_on(velocity: &mut Vec3, surface: SurfaceResponse, sneaking: bool) {
     let vertical = velocity.y as f32;
     if sneaking
         || vertical >= STAND_ON_MAX_VERTICAL
@@ -65,27 +98,36 @@ pub(super) fn stand_on(velocity: &mut Vec3, surface: SurfaceResponse, sneaking: 
     velocity.z = f64::from(velocity.z as f32 * factor);
 }
 
-/// Applies bubble-column then honey velocity changes for every cell the moved
-/// body is inside, in x, y, z cell order, merging fresh reads into `identity`.
+/// Applies the geyser lift, then bubble-column and honey velocity changes for every cell the moved
+/// body is inside, in x, y, z cell order, then the damping of the block it stands
+/// on, merging fresh reads into `identity`.
 pub(super) fn after_move(
     world: &impl CollisionWorld,
     player: Aabb,
-    velocity: &mut Vec3,
+    next: &mut PlayerState,
     input: &MovementInput,
     sampled: &mut SampledEnvironment,
     identity: &mut WorldCollisionIdentity,
 ) -> Result<(), WorldQueryError> {
+    if input.effects.geyser_boost && input.travel() != MovementMode::Flying {
+        super::geyser::lift(world, player, &mut next.velocity);
+    }
+    let velocity = &mut next.velocity;
     let (low, high) = environment::inside_cells(player)?;
     let was_in_water = sampled.movement.in_water;
+    let mut stuck = StuckContact::default();
     let mut honey_cells = 0;
+    let mut sliding_on_honey = false;
     let mut vertical = velocity.y as f32;
     for x in low[0]..=high[0] {
         for y in low[1]..=high[1] {
             for z in low[2]..=high[2] {
                 let cell = primary(world, sampled, identity, [x, y, z])?;
+                stuck.merge(sampled.stuck_contact(world, [x, y, z])?);
                 let impulses = match cell.surface_response {
                     SurfaceResponse::Honey => {
                         honey_cells += 1;
+                        sliding_on_honey |= honey_slide(player, [x, y, z]);
                         continue;
                     }
                     SurfaceResponse::BubbleUp => BUBBLE_UP,
@@ -93,7 +135,7 @@ pub(super) fn after_move(
                     _ => continue,
                 };
                 // Ability flight ignores bubble columns.
-                if input.mode == MovementMode::Flying
+                if input.travel() == MovementMode::Flying
                     || !cell.flags.contains(BlockPhysicsFlags::WATER)
                 {
                     continue;
@@ -106,9 +148,11 @@ pub(super) fn after_move(
                 } else {
                     pushed.max(limit)
                 };
+                next.fall_distance = 0.0;
             }
         }
     }
+    next.stuck = Some(stuck);
     velocity.y = f64::from(vertical);
     if !was_in_water {
         for _ in 0..honey_cells {
@@ -117,7 +161,27 @@ pub(super) fn after_move(
             velocity.z = f64::from(velocity.z as f32 * HONEY_HORIZONTAL);
         }
     }
+    // Honey's fall reset reads selected water, including contact reached during this move.
+    let in_water = super::fall::selected_water(&sampled.movement) || sampled.entered_water;
+    if sliding_on_honey && velocity.y < 0.0 && !in_water {
+        next.fall_distance = 0.0;
+    }
+    if next.on_ground {
+        let below = environment::block_below(next.position)?;
+        let standing = primary(world, sampled, identity, below)?;
+        stand_on(velocity, standing.surface_response, input.sneaking);
+    }
     Ok(())
+}
+
+/// Whether the player's position is low enough and beyond a honey block's edge to slide.
+fn honey_slide(player: Aabb, block: [i32; 3]) -> bool {
+    let center_x = (player.min.x as f32 + player.max.x as f32) * 0.5;
+    let center_z = (player.min.z as f32 + player.max.z as f32) * 0.5;
+    let edge = crate::PLAYER_WIDTH as f32 * 0.5 + 0.43125_f32;
+    player.min.y as f32 <= block[1] as f32 + 0.9375
+        && ((block[0] as f32 + 0.5 - center_x).abs() > edge
+            || (block[2] as f32 + 0.5 - center_z).abs() > edge)
 }
 
 /// Reads a primary block through the tick cache, merging a fresh read's identity.

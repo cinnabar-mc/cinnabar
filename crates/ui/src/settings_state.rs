@@ -19,6 +19,12 @@ impl SettingsState {
         self.user_settings.video.fullscreen = fullscreen;
     }
 
+    /// Updates the world resolution without a new revision. The window size drives it, and a new
+    /// revision during a fullscreen transition would request the previous window mode again.
+    pub fn set_render_scale_percent(&mut self, percent: u8) {
+        self.user_settings.video.render_scale_percent = percent;
+    }
+
     /// Publishes a complete settings replacement with its next revision.
     pub fn replace_user_settings(&mut self, settings: UserSettings) -> u64 {
         self.generation = self.generation.saturating_add(1);
@@ -51,9 +57,10 @@ mod tests {
         let mut state = SettingsState::default();
         let controls = state.controls_update().1.clone();
         let controls_generation = state.controls_update().0;
-        for vsync in [false, true, false] {
+        let default = render_api::VsyncMode::DEFAULT.enabled();
+        for vsync in [!default, default, !default] {
             let mut user = state.user_settings_update().1.clone();
-            user.video.vsync = vsync;
+            user.video.vsync = vsync.into();
             let previous_generation = state.user_settings_update().0;
             state.replace_user_settings(user);
             assert!(state.user_settings_update().0 > previous_generation);

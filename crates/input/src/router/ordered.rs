@@ -4,7 +4,7 @@ use super::*;
 use crate::{ActionButtons, ActionEvent, DesktopEvent, KeyboardMouseFrame, OrderedActions};
 
 impl SemanticInputRouter {
-    /// Resolves one bounded batch under the same context and quarantine as held input.
+    /// Resolves each transition under the same context and quarantine as held input.
     pub(super) fn finalize_desktop_events(
         &mut self,
         frame: &DeviceFrame,
@@ -57,7 +57,11 @@ impl SemanticInputRouter {
                 sample.released[action as usize] = false;
             }
         }
-        output.set_initial_buttons(ActionButtons::new(self.sample_desktop(&state, mode).active));
+        let mut held_modifiers = events.initial_modifiers();
+        output.set_initial_buttons(
+            ActionButtons::new(self.sample_desktop(&state, mode).active)
+                .with_modifiers(held_modifiers),
+        );
         for event in events.events() {
             let previous = state.clone();
             let keyboard = state
@@ -77,7 +81,8 @@ impl SemanticInputRouter {
                                 Action::HotbarPrevious
                             },
                             pressed: true,
-                            buttons: ActionButtons::new(current.active),
+                            buttons: ActionButtons::new(current.active)
+                                .with_modifiers(held_modifiers),
                         });
                     }
                     continue;
@@ -89,6 +94,7 @@ impl SemanticInputRouter {
                 } => {
                     set_button(keyboard, control, pressed);
                     keyboard.modifiers = modifiers;
+                    held_modifiers = modifiers;
                     let quarantined = match control {
                         PhysicalControl::KeyboardUsage(code) => {
                             QuarantinedControl::KeyboardUsage(code)
@@ -124,13 +130,7 @@ impl SemanticInputRouter {
                     }
                 }
             }
-            let filtered = without_quarantined_controls(
-                &state,
-                &self.quarantined_controls,
-                &[],
-                &[],
-                &self.settings,
-            );
+            let filtered = self.admitted_desktop_frame(&state);
             let resolved = self.sample_against(&filtered, mode, &previous);
             let before = self.sample_desktop(&previous, mode);
             for action in Action::ALL {
@@ -146,7 +146,8 @@ impl SemanticInputRouter {
                         output.push(ActionEvent {
                             action,
                             pressed,
-                            buttons: ActionButtons::new(resolved.active),
+                            buttons: ActionButtons::new(resolved.active)
+                                .with_modifiers(held_modifiers),
                         });
                         if pressed {
                             sample.pressed[index] = true;
@@ -163,24 +164,12 @@ impl SemanticInputRouter {
         *sample = final_sample;
         sample.pressed = pressed;
         sample.released = released;
-        if output.overflowed() {
-            output.invalidate();
-            *sample = Sample::default();
-            self.queue_held_releases(ReleaseReason::InputOverflow);
-            quarantine_active_controls(frame, &mut self.quarantined_controls, &self.settings);
-        }
         Some(output)
     }
 
     /// Applies desktop quarantine consistently to held state and event-time samples.
     fn sample_desktop(&self, frame: &DeviceFrame, mode: InputMode) -> Sample {
-        let filtered = without_quarantined_controls(
-            frame,
-            &self.quarantined_controls,
-            &[],
-            &[],
-            &self.settings,
-        );
+        let filtered = self.admitted_desktop_frame(frame);
         self.sample(&filtered, mode)
     }
 }

@@ -11,6 +11,29 @@ impl WorldAuthority {
         sequence: Option<u64>,
     ) -> Result<(), WorldEvent> {
         match event {
+            WorldEvent::PlayerMovementCorrection(correction) => {
+                let sequence =
+                    sequence.expect("sequenced movement corrections commit through submit");
+                // A vehicle correction names the predicted vehicle's position, so it stays out
+                // of the player's position resolution, retention and correction-tick guard.
+                if correction.subject.is_vehicle() {
+                    self.commit_vehicle_correction(sequence, correction);
+                    return Ok(());
+                }
+                if !correction.subject.is_player() {
+                    return Ok(());
+                }
+                if !self.accept_movement_correction_tick(correction.tick) {
+                    return Ok(());
+                }
+                // A correction names a past tick; retention waits for physics to reconcile it.
+                let resolved = self.resolve_position(sequence, correction.position);
+                self.push_committed_control(CommittedControlEvent::PlayerMovementCorrection {
+                    sequence,
+                    correction,
+                    resolved,
+                });
+            }
             WorldEvent::DimensionHeights(heights) => self.apply_dimension_heights(&heights),
             WorldEvent::DimensionChangeAck { .. } => {
                 self.push_committed_control(CommittedControlEvent::DimensionChangeAck {
@@ -27,7 +50,7 @@ impl WorldAuthority {
             }
             WorldEvent::ActorMotion(motion) => {
                 let sequence = sequence.expect("sequenced actor motion commits through submit");
-                if motion.actor_runtime_id != self.local_player_runtime_id {
+                if motion.actor_runtime_id != self.local.local_player_runtime_id {
                     self.actors.apply_motion(sequence, motion);
                     return Ok(());
                 }
@@ -39,7 +62,7 @@ impl WorldAuthority {
             }
             WorldEvent::MovementEffect(event) => {
                 let sequence = sequence.expect("sequenced movement effects commit through submit");
-                if event.actor_runtime_id == self.local_player_runtime_id {
+                if event.actor_runtime_id == self.local.local_player_runtime_id {
                     self.push_committed_control(CommittedControlEvent::LocalMovementBoost {
                         sequence,
                         event,
@@ -47,6 +70,15 @@ impl WorldAuthority {
                 }
             }
             WorldEvent::WorldSpawn(update) => self.world_spawn = update.position,
+            WorldEvent::ServerFog(identifiers) => self.server.server_fog = identifiers,
+            WorldEvent::ServerPolicy(policy) => {
+                if policy.revision > self.server.server_policy.revision {
+                    self.server
+                        .disabled_mods
+                        .extend(policy.disabled_mods.iter().cloned());
+                    self.server.server_policy = policy;
+                }
+            }
             WorldEvent::SetTime(update) => {
                 let sequence = sequence.expect("sequenced SetTime commits through submit");
                 self.push_committed_control(CommittedControlEvent::SetTime { sequence, update });
@@ -106,8 +138,14 @@ impl WorldAuthority {
                 }
             }
             WorldEvent::PrimitiveShapes(event) => {
-                assert!(self.committed_primitive_shapes.len() < MAX_ADMITTED_WORLD_EVENTS);
-                self.committed_primitive_shapes.push_back(event);
+                assert!(
+                    self.committed.committed_primitive_shapes.len() < MAX_ADMITTED_WORLD_EVENTS
+                );
+                self.committed.committed_primitive_shapes.push_back(event);
+            }
+            WorldEvent::ItemCooldown(event) => {
+                assert!(self.committed.committed_item_cooldowns.len() < MAX_ADMITTED_WORLD_EVENTS);
+                self.committed.committed_item_cooldowns.push_back(event);
             }
             WorldEvent::Camera(protocol::CameraEvent::InputLocks(locks)) => {
                 let sequence = sequence.expect("input locks commit through submit");
@@ -117,20 +155,47 @@ impl WorldAuthority {
                 });
             }
             WorldEvent::Camera(event) => {
-                self.audio_nondefault_camera_observed = true;
                 let sequence = sequence.expect("sequenced camera events commit through submit");
                 self.push_committed_camera(CommittedCameraEvent { sequence, event });
             }
             WorldEvent::Actor(mut event) => {
                 let sequence = sequence.expect("sequenced actor events commit through submit");
                 if let ActorEvent::Move(movement) = &mut event {
+                    self.commit_local_actor_move(sequence, *movement);
                     self.resolve_actor_teleport(movement);
                 }
+                let (local_health_attributes, local_spawn) = match &event {
+                    ActorEvent::Attributes(update)
+                        if update.runtime_id == self.local.local_player_runtime_id
+                            && update.dimension == self.current_dimension =>
+                    {
+                        (Some(Arc::clone(&update.attributes)), false)
+                    }
+                    ActorEvent::Spawn(spawn)
+                    | ActorEvent::PlayerSpawn { spawn, .. }
+                    | ActorEvent::PaintingSpawn { spawn, .. }
+                        if spawn.runtime_id == self.local.local_player_runtime_id
+                            && spawn.dimension == self.current_dimension =>
+                    {
+                        (Some(Arc::clone(&spawn.attributes)), true)
+                    }
+                    _ => (None, false),
+                };
+                let local_death_status = matches!(&event, ActorEvent::Status(status)
+                    if status.runtime_id == self.local.local_player_runtime_id
+                        && status.kind == protocol::ActorStatusKind::Death);
+                let local_spawn_alive = matches!(&event, ActorEvent::Status(status)
+                    if status.runtime_id == self.local.local_player_runtime_id
+                        && status.kind == protocol::ActorStatusKind::SpawnAlive);
                 let player_list_changed =
                     matches!(&event, ActorEvent::PlayerList(_) | ActorEvent::Skin { .. });
-                let previous_mount = self.actors.ridden_unique_id(self.local_player_unique_id);
-                if let ActorEvent::Attributes(update) = &event
-                    && update.runtime_id == self.local_player_runtime_id
+                let local_removal = matches!(&event, ActorEvent::Remove(remove)
+                    if remove.unique_id == self.local.local_player_unique_id && remove.dimension == self.current_dimension);
+                let previous_mount = self
+                    .actors
+                    .linked_unique_id(self.local.local_player_unique_id);
+                let local_attributes = if let ActorEvent::Attributes(update) = &event
+                    && update.runtime_id == self.local.local_player_runtime_id
                     && update.dimension == self.current_dimension
                 {
                     self.push_committed_ui(CommittedUiEvent::LocalAttributes {
@@ -138,55 +203,13 @@ impl WorldAuthority {
                         server_tick: update.tick,
                         attributes: Arc::clone(&update.attributes),
                     });
-                    let movement = update
-                        .attributes
-                        .iter()
-                        .rev()
-                        .filter(|attribute| {
-                            attribute.name.as_ref() == Attribute::Movement.wire_name()
-                        })
-                        .find_map(MovementSpeedAttribute::from_attribute);
-                    let liquid = |name: &str| {
-                        update
-                            .attributes
-                            .iter()
-                            .rev()
-                            .find(|attribute| attribute.name.as_ref() == name)
-                            .map(|attribute| f64::from(attribute.current))
-                    };
-                    let underwater = liquid(Attribute::UnderwaterMovement.wire_name());
-                    let lava = liquid(Attribute::LavaMovement.wire_name());
-                    let air_drag_modifier = update
-                        .attributes
-                        .iter()
-                        .rev()
-                        .find(|attribute| {
-                            attribute.name.as_ref() == Attribute::AirDragModifier.wire_name()
-                        })
-                        .map(|attribute| attribute.current)
-                        .filter(|current| current.is_finite());
-                    if let Some(attribute) = movement {
-                        self.local_movement_speed = Some(attribute.current);
-                    }
-                    // One control per update keeps admission's one-slot reservation exact.
-                    if movement.is_some()
-                        || underwater.is_some()
-                        || lava.is_some()
-                        || air_drag_modifier.is_some()
-                    {
-                        self.push_committed_control(CommittedControlEvent::LocalMovementSpeed {
-                            sequence,
-                            dimension: update.dimension,
-                            movement,
-                            underwater,
-                            lava,
-                            air_drag_modifier,
-                            tick: update.tick,
-                        });
-                    }
-                }
+                    Some((update.tick, Arc::clone(&update.attributes)))
+                } else {
+                    None
+                };
+                let mut local_metadata = None;
                 if let ActorEvent::Metadata(update) = &event
-                    && update.runtime_id == self.local_player_runtime_id
+                    && update.runtime_id == self.local.local_player_runtime_id
                     && update.dimension == self.current_dimension
                 {
                     self.push_committed_ui(CommittedUiEvent::LocalMetadata {
@@ -194,14 +217,7 @@ impl WorldAuthority {
                         server_tick: update.tick,
                         metadata: Arc::clone(&update.metadata),
                     });
-                    if let Some(flags) = crate::MovementFlagUpdate::from_metadata(&update.metadata)
-                    {
-                        self.push_committed_control(CommittedControlEvent::LocalMovementFlags {
-                            sequence,
-                            tick: update.tick,
-                            flags,
-                        });
-                    }
+                    local_metadata = Some((update.tick, Arc::clone(&update.metadata)));
                 }
                 let local_hurt = matches!(
                     &event,
@@ -210,7 +226,7 @@ impl WorldAuthority {
                             status.kind,
                             protocol::ActorStatusKind::Hurt
                                 | protocol::ActorStatusKind::HurtWithoutDamage
-                        ) && status.runtime_id == self.local_player_runtime_id
+                        ) && status.runtime_id == self.local.local_player_runtime_id
                 );
                 let pickup_position = if let ActorEvent::TakeItem(take) = &event {
                     self.actors.pickup_sound_position(take.item_runtime_id)
@@ -218,7 +234,7 @@ impl WorldAuthority {
                     None
                 };
                 if matches!(&event, ActorEvent::Status(status)
-                    if status.runtime_id == self.local_player_runtime_id
+                    if status.runtime_id == self.local.local_player_runtime_id
                         && status.kind == protocol::ActorStatusKind::TotemActivate)
                 {
                     self.push_committed_ui(CommittedUiEvent::LocalTotemActivation { sequence });
@@ -234,39 +250,87 @@ impl WorldAuthority {
                     {
                         Some((status.runtime_id, super::ActorCombatKind::Death))
                     }
-                    _ => None,
-                };
-                let totem = match &event {
                     ActorEvent::Status(status)
                         if status.kind == protocol::ActorStatusKind::TotemActivate =>
                     {
-                        Some((status.runtime_id, true))
+                        Some((status.runtime_id, super::ActorCombatKind::Totem))
                     }
+                    _ => None,
+                };
+                // A death notice, or attributes that leave the actor dead, end its current life.
+                let death = match &event {
                     ActorEvent::Status(status)
                         if status.kind == protocol::ActorStatusKind::Death =>
                     {
-                        Some((status.runtime_id, false))
+                        Some(status.runtime_id)
                     }
-                    _ => None,
-                };
-                let attributes_runtime = match &event {
                     ActorEvent::Attributes(update) => Some(update.runtime_id),
                     _ => None,
                 };
-                let result = self.actors.apply(self.actor_session_id, sequence, event);
+                if let ActorEvent::PlayerList(update) = &event {
+                    self.publish_unlisted_player_locations(sequence, update);
+                }
+                let target_resident = self.player_move_target_resident(&event);
+                let result = self.actors.apply_with_player_move_terrain(
+                    self.actor_session_id,
+                    sequence,
+                    event,
+                    target_resident,
+                );
                 if result == crate::actor_store::ActorApplyResult::Updated
-                    && let Some(runtime_id) = attributes_runtime
+                    && let Some(runtime_id) = death
                     && self
                         .actors
                         .get(runtime_id)
                         .is_some_and(|actor| actor.status.dead)
                 {
-                    self.observe_totem_status(runtime_id, false);
+                    self.actors.note_death(runtime_id, sequence);
                 }
-                if result == crate::actor_store::ActorApplyResult::Updated
-                    && let Some((runtime_id, activated)) = totem
+                if local_removal
+                    && matches!(
+                        result,
+                        crate::actor_store::ActorApplyResult::Removed
+                            | crate::actor_store::ActorApplyResult::MissingActor
+                    )
                 {
-                    self.observe_totem_status(runtime_id, activated);
+                    self.actors.replace_local_actor_lifetime(sequence);
+                }
+                self.publish_local_actor_replacement(sequence);
+
+                let data_admitted = matches!(
+                    result,
+                    crate::actor_store::ActorApplyResult::Updated
+                        | crate::actor_store::ActorApplyResult::MissingActor
+                        | crate::actor_store::ActorApplyResult::CapacityRejected
+                );
+                if data_admitted && let Some((tick, attributes)) = local_attributes {
+                    self.publish_local_attribute_update(sequence, tick, &attributes);
+                }
+                if data_admitted && let Some((tick, metadata)) = local_metadata {
+                    let actor = self
+                        .actors
+                        .actor_authority(self.local.local_player_runtime_id);
+                    let flags = actor.and_then(|actor| {
+                        crate::MovementFlagUpdate::from_admitted_metadata(&metadata, actor)
+                    });
+                    let dimensions =
+                        actor
+                            .map(|actor| actor.explicit_dimensions)
+                            .filter(|dimensions| {
+                                [dimensions.width, dimensions.height]
+                                    .into_iter()
+                                    .flatten()
+                                    .any(|write| write.sequence == sequence)
+                            });
+                    if flags.is_some() || dimensions.is_some() {
+                        self.push_committed_control(CommittedControlEvent::LocalMovementFlags {
+                            sequence,
+                            tick,
+                            flags: flags.unwrap_or_default(),
+                            replacement: false,
+                            dimensions,
+                        });
+                    }
                 }
                 if result == crate::actor_store::ActorApplyResult::Updated
                     && let Some((runtime_id, kind)) = combat
@@ -295,6 +359,64 @@ impl WorldAuthority {
                         }),
                     });
                 }
+                let mut mount_ui_committed = false;
+                let life_accepted = if local_spawn {
+                    matches!(
+                        result,
+                        crate::actor_store::ActorApplyResult::Inserted
+                            | crate::actor_store::ActorApplyResult::Replaced
+                    ) || (result == crate::actor_store::ActorApplyResult::CapacityRejected
+                        && self
+                            .actors
+                            .get(self.local.local_player_runtime_id)
+                            .is_some_and(|actor| actor.spawn_revision == sequence))
+                } else {
+                    matches!(
+                        result,
+                        crate::actor_store::ActorApplyResult::Updated
+                            | crate::actor_store::ActorApplyResult::MissingActor
+                            | crate::actor_store::ActorApplyResult::CapacityRejected
+                    )
+                };
+                if life_accepted {
+                    if let Some(attributes) = local_health_attributes {
+                        if local_spawn {
+                            mount_ui_committed = self.publish_spawn_health(sequence, &attributes);
+                        }
+                        self.publish_local_life(
+                            sequence,
+                            attributes
+                                .iter()
+                                .filter(|attribute| {
+                                    attribute.name.as_ref() == Attribute::Health.wire_name()
+                                })
+                                .filter_map(|attribute| {
+                                    crate::LocalPlayerStat::from_attribute(attribute)
+                                        .map(|_| attribute.current <= 0.0)
+                                }),
+                        );
+                    } else if local_spawn_alive {
+                        let health = self
+                            .actors
+                            .get(self.local.local_player_runtime_id)
+                            .and_then(|actor| actor.attributes.get(Attribute::Health.wire_name()))
+                            .filter(|attribute| {
+                                attribute.current > 0.0
+                                    && crate::LocalPlayerStat::from_attribute(attribute).is_some()
+                            })
+                            .cloned();
+                        if let Some(health) = health {
+                            self.publish_local_life(sequence, [false]);
+                            mount_ui_committed = self.publish_spawn_health(sequence, &[health]);
+                        }
+                    } else if local_death_status {
+                        self.publish_local_life(sequence, [true]);
+                        self.push_committed_ui(CommittedUiEvent::Ui {
+                            sequence,
+                            event: UiEvent::Hud(protocol::HudEvent::Health { health: 0 }),
+                        });
+                    }
+                }
                 if local_hurt {
                     self.push_committed_control(CommittedControlEvent::LocalHurt {
                         sequence,
@@ -306,11 +428,13 @@ impl WorldAuthority {
                         sequence,
                     });
                 }
-                self.publish_local_mount_change(sequence, previous_mount);
+                if !mount_ui_committed {
+                    self.publish_local_mount_change(sequence, previous_mount);
+                }
             }
             WorldEvent::ActorEffect(event) => {
                 let sequence = sequence.expect("sequenced effect events commit through submit");
-                if event.actor_runtime_id == self.local_player_runtime_id
+                if event.actor_runtime_id == self.local.local_player_runtime_id
                     && event.dimension == self.current_dimension
                 {
                     self.push_committed_control(CommittedControlEvent::LocalMovementEffect {
@@ -323,10 +447,10 @@ impl WorldAuthority {
             }
             WorldEvent::Abilities(event) => {
                 let sequence = sequence.expect("sequenced abilities commit through submit");
-                if event.actor_unique_id == self.local_player_unique_id {
+                if event.actor_unique_id == self.local.local_player_unique_id {
                     self.push_committed_ui(CommittedUiEvent::LocalAbilities {
                         sequence,
-                        stream_identity: self.biome_tint_stream_id,
+                        stream_identity: self.biomes.biome_tint_stream_id,
                         event,
                     });
                 }
@@ -334,7 +458,7 @@ impl WorldAuthority {
             // The local player's armor is its armor container (window 120);
             // vanilla ignores MobArmorEquipment addressed to itself.
             WorldEvent::ArmorEquipment(event)
-                if event.actor_runtime_id != self.local_player_runtime_id =>
+                if event.actor_runtime_id != self.local.local_player_runtime_id =>
             {
                 let sequence = sequence.expect("sequenced armor events commit through submit");
                 let _ = self
@@ -347,7 +471,9 @@ impl WorldAuthority {
             }
             WorldEvent::ActorLink(event) => {
                 let sequence = sequence.expect("sequenced link events commit through submit");
-                let previous_mount = self.actors.ridden_unique_id(self.local_player_unique_id);
+                let previous_mount = self
+                    .actors
+                    .linked_unique_id(self.local.local_player_unique_id);
                 let _ = self
                     .actors
                     .apply_link(self.actor_session_id, sequence, event);
@@ -370,21 +496,25 @@ impl WorldAuthority {
                         protocol::PlayerStatus::PlayerSpawn,
                     )) => {
                         self.actors
-                            .mark_local_player_spawned(self.local_player_runtime_id);
+                            .mark_local_player_spawned(self.local.local_player_runtime_id);
                         UiEvent::Hud(protocol::HudEvent::PlayerStatus(
                             protocol::PlayerStatus::PlayerSpawn,
                         ))
                     }
                     UiEvent::Hud(protocol::HudEvent::Health { health }) => {
                         self.actors
-                            .set_local_health(self.local_player_runtime_id, health);
+                            .set_local_health(self.local.local_player_runtime_id, health);
+                        if let Ok(health) = u16::try_from(health) {
+                            self.publish_local_life(sequence, [health == 0]);
+                        }
                         if health <= 0 {
-                            self.observe_totem_status(self.local_player_runtime_id, false);
+                            self.actors
+                                .note_death(self.local.local_player_runtime_id, sequence);
                         }
                         UiEvent::Hud(protocol::HudEvent::Health { health })
                     }
                     UiEvent::ShowCredits(event)
-                        if event.runtime_id != self.local_player_runtime_id =>
+                        if event.runtime_id != self.local.local_player_runtime_id =>
                     {
                         return Ok(());
                     }
@@ -395,13 +525,27 @@ impl WorldAuthority {
                     } => {
                         self.actors
                             .apply_player_game_mode(actor_unique_id, event.update);
-                        if actor_unique_id != self.local_player_unique_id {
+                        if actor_unique_id != self.local.local_player_unique_id {
                             return Ok(());
                         }
+                        self.push_local_game_mode(sequence, event.update);
+                        UiEvent::GameMode(event)
+                    }
+                    UiEvent::GameMode(event) => {
+                        self.push_local_game_mode(sequence, event.update);
                         UiEvent::GameMode(event)
                     }
                     UiEvent::DefaultGameMode(event) => {
                         self.actors.apply_world_game_mode(event.update);
+                        // A player following the default takes its new mode.
+                        if self.local.local_mode_follows_default
+                            && let protocol::GameModeUpdate::Explicit(mode) = event.update
+                        {
+                            self.push_committed_control(CommittedControlEvent::LocalGameMode {
+                                sequence,
+                                spectator: mode == protocol::PlayerGameMode::Spectator,
+                            });
+                        }
                         UiEvent::DefaultGameMode(event)
                     }
                     event => event,
@@ -457,49 +601,135 @@ impl WorldAuthority {
         }
         Ok(())
     }
+    pub fn commit_local_player_move(
+        &mut self,
+        sequence: u64,
+        movement: MovePlayerEvent,
+        source_cohort: Option<ViewCohort>,
+    ) -> ResolvedServerPosition {
+        let riding_actor_resolved =
+            movement.riding_runtime_id != 0 && self.actor(movement.riding_runtime_id).is_some();
+        let resolved = if movement.mode.is_rotation_only() {
+            self.resolved_server_position()
+        } else {
+            self.resolve_position(sequence, movement.position)
+        };
+        self.push_committed_control(CommittedControlEvent::MovePlayer {
+            sequence,
+            movement,
+            riding_actor_resolved,
+            resolved,
+            source_cohort,
+        });
+        resolved
+    }
+    /// Orders a local game-mode update with the controls it may supersede.
+    /// Only the native spectator mode, explicit or through the world default,
+    /// counts; legacy viewer modes are not spectators.
+    fn push_local_game_mode(&mut self, sequence: u64, update: protocol::GameModeUpdate) {
+        match update {
+            protocol::GameModeUpdate::WorldDefault => self.local.local_mode_follows_default = true,
+            protocol::GameModeUpdate::Explicit(_) | protocol::GameModeUpdate::LegacyViewer => {
+                self.local.local_mode_follows_default = false;
+            }
+            protocol::GameModeUpdate::Unknown(_) => {}
+        }
+        let spectator = match update {
+            protocol::GameModeUpdate::Explicit(mode) => mode == protocol::PlayerGameMode::Spectator,
+            protocol::GameModeUpdate::WorldDefault => {
+                self.actors.world_default_game_mode() == Some(protocol::PlayerGameMode::Spectator)
+            }
+            protocol::GameModeUpdate::LegacyViewer | protocol::GameModeUpdate::Unknown(_) => false,
+        };
+        self.push_committed_control(CommittedControlEvent::LocalGameMode {
+            sequence,
+            spectator,
+        });
+    }
+
     /// Retains a committed control within its admission-backed queue bound.
     pub fn push_committed_control(&mut self, event: CommittedControlEvent) {
         assert!(
-            self.committed_controls.len() < COMMITTED_CONTROL_CAPACITY,
+            self.committed.committed_controls.len() < COMMITTED_CONTROL_CAPACITY,
             "control admission invariant exceeded bounded commit-delta capacity"
         );
-        self.committed_controls.push_back(event);
+        self.committed.committed_controls.push_back(event);
     }
     /// Retains a committed UI event within its admission-backed queue bound.
     pub fn push_committed_ui(&mut self, event: CommittedUiEvent) {
         assert!(
-            self.committed_ui.len() < COMMITTED_UI_CAPACITY,
+            self.committed.committed_ui.len() < COMMITTED_UI_CAPACITY,
             "UI admission invariant exceeded bounded commit-delta capacity"
         );
-        self.committed_ui.push_back(event);
+        self.committed.committed_ui.push_back(event);
     }
     /// Retains committed audio within its admission-backed queue bound.
     pub fn push_committed_audio(&mut self, event: CommittedAudioEvent) {
         assert!(
-            self.committed_audio.len() < COMMITTED_AUDIO_CAPACITY,
+            self.committed.committed_audio.len() < COMMITTED_AUDIO_CAPACITY,
             "audio admission invariant exceeded bounded commit-delta capacity"
         );
-        self.committed_audio.push_back(event);
+        self.committed.committed_audio.push_back(event);
     }
     /// Particle triggers are visual-only: under backpressure the oldest is dropped.
     pub fn push_committed_particle(&mut self, event: CommittedParticleEvent) {
-        if self.committed_particles.len() >= COMMITTED_PARTICLE_CAPACITY {
-            self.committed_particles.pop_front();
+        if self.committed.committed_particles.len() >= COMMITTED_PARTICLE_CAPACITY {
+            self.committed.committed_particles.pop_front();
         }
-        self.committed_particles.push_back(event);
+        self.committed.committed_particles.push_back(event);
     }
     /// Retains a committed camera event within its admission-backed queue bound.
     pub fn push_committed_camera(&mut self, event: CommittedCameraEvent) {
         assert!(
-            self.committed_camera.len() < COMMITTED_CAMERA_CAPACITY,
+            self.committed.committed_camera.len() < COMMITTED_CAMERA_CAPACITY,
             "camera admission invariant exceeded bounded commit-delta capacity"
         );
-        self.committed_camera.push_back(event);
+        self.committed.committed_camera.push_back(event);
+    }
+
+    /// Hides the locations of players `update` removes. Runs before the roster applies it, while
+    /// their UUIDs still resolve, and uses the UI queue to stay ordered with received locations.
+    /// An ID added earlier in the same update takes precedence over the roster's.
+    fn publish_unlisted_player_locations(
+        &mut self,
+        sequence: u64,
+        update: &protocol::PlayerListUpdateEvent,
+    ) {
+        let mut added = hashbrown::HashMap::new();
+        let hidden: Vec<_> = update
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                protocol::PlayerListEntry::Add {
+                    uuid, unique_id, ..
+                } => {
+                    added.insert(uuid, *unique_id);
+                    None
+                }
+                protocol::PlayerListEntry::Remove { uuid } => added
+                    .get(uuid)
+                    .copied()
+                    .or_else(|| self.actors.listed_unique_id(uuid)),
+            })
+            .map(|actor_unique_id| protocol::LocatorEvent::Player {
+                actor_unique_id,
+                position: None,
+                dimension: self.current_dimension,
+            })
+            .collect();
+        if !hidden.is_empty() {
+            self.push_committed_ui(CommittedUiEvent::Ui {
+                sequence,
+                event: UiEvent::Locator(hidden),
+            });
+        }
     }
 
     /// Publishes a local mount change after the actor mutation that caused it.
     pub fn publish_local_mount_change(&mut self, sequence: u64, previous: Option<i64>) {
-        let current = self.actors.ridden_unique_id(self.local_player_unique_id);
+        let current = self
+            .actors
+            .linked_unique_id(self.local.local_player_unique_id);
         if current != previous {
             self.push_committed_ui(CommittedUiEvent::LocalMount {
                 sequence,

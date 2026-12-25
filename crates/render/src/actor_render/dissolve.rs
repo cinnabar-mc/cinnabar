@@ -1,8 +1,7 @@
-//! Routes companion color layers with their late depth mask.
+//! Routes companion color layers with their late depth mask, and closing masks after opaque draws.
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
-    sync::Arc,
 };
 
 use crate::actor::gpu::ActorDrawSpan;
@@ -24,7 +23,7 @@ impl SortedDraws {
         for (index, span) in spans
             .iter()
             .enumerate()
-            .filter(|(_, span)| super::phase::sorted(span.material))
+            .filter(|(_, span)| super::phase::sorted(span.material, &span.raster))
         {
             if let Some(actor) = pair_owner(span, manifest) {
                 pairs.entry(actor).or_default().push(index);
@@ -33,7 +32,7 @@ impl SortedDraws {
         for (index, span) in spans
             .iter()
             .enumerate()
-            .filter(|(_, span)| super::phase::sorted(span.material))
+            .filter(|(_, span)| super::phase::sorted(span.material, &span.raster))
         {
             let start = self.indices.len();
             if let Some(actor) = pair_owner(span, manifest) {
@@ -73,34 +72,76 @@ fn owner(identity: ActorRenderIdentity) -> ActorRenderIdentity {
     }
 }
 
+/// Routes closing depth-only layers out of the opaque pass, and ahead of them the other sorted
+/// layers of their actors and of `closing_mask_riders`.
 /// Leaves ordinary dissolve pairs opaque and routes color with an owner's sorted depth mask.
 /// The sorted draw plan keeps each marked color adjacent to its depth mask.
 pub(super) fn instances(
-    input: &Arc<[ActorGpuInstance]>,
+    output: &mut [ActorGpuInstance],
     manifest: &[ActorDrawManifestEntry],
-) -> Arc<[ActorGpuInstance]> {
-    let late: BTreeSet<_> = input
+    rasters: &[render_api::render_state::RenderState],
+    closing_mask_riders: &[u64],
+) {
+    let masked = route_closing_layers(output, manifest, rasters);
+    if masked.is_empty() {
+        return;
+    }
+    for (instance, entry) in output.iter_mut().zip(manifest) {
+        let runtime_id = entry.identity.runtime_id;
+        if (masked.contains(&runtime_id) || closing_mask_riders.contains(&runtime_id))
+            && instance.material & crate::actor::material::CLOSING_MASK == 0
+            && super::phase::sorted(
+                instance.material,
+                &crate::actor::material::instance_raster(rasters, instance),
+            )
+        {
+            instance.material |= crate::actor::material::BEFORE_CLOSING_MASKS;
+        }
+    }
+}
+
+/// Marks closing masks and the dissolve colour layers that follow a sorted depth mask, and
+/// returns the runtime ids of the actors with a closing mask.
+fn route_closing_layers(
+    output: &mut [ActorGpuInstance],
+    manifest: &[ActorDrawManifestEntry],
+    rasters: &[render_api::render_state::RenderState],
+) -> BTreeSet<u64> {
+    let mut masked = BTreeSet::new();
+    for (instance, entry) in output.iter_mut().zip(manifest) {
+        if entry.identity.layer == render_model::ACTOR_LAYER_CLOSING_MASK
+            && crate::actor::material::closes_with_depth_only(
+                instance.material,
+                &crate::actor::material::instance_raster(rasters, instance),
+            )
+        {
+            instance.material |= crate::actor::material::CLOSING_MASK;
+            masked.insert(entry.identity.runtime_id);
+        }
+    }
+    let late: BTreeSet<_> = output
         .iter()
         .zip(manifest)
         .filter(|(instance, _)| {
             instance.material & assets::EntityRenderMaterialState::KIND_MASK
                 == assets::EntityRenderMaterial::DissolveDepth as u32
-                && super::phase::sorted(instance.material)
+                && super::phase::sorted(
+                    instance.material,
+                    &crate::actor::material::instance_raster(rasters, instance),
+                )
         })
         .map(|(_, entry)| owner(entry.identity))
         .collect();
-    let mut output = Arc::clone(input);
     if late.is_empty() {
-        return output;
+        return masked;
     }
-    for (index, (instance, entry)) in input.iter().zip(manifest).enumerate() {
+    for (instance, entry) in output.iter_mut().zip(manifest) {
         if instance.material & assets::EntityRenderMaterialState::KIND_MASK
             == assets::EntityRenderMaterial::DissolveColor as u32
             && late.contains(&owner(entry.identity))
         {
-            Arc::make_mut(&mut output)[index].material |=
-                crate::actor::material::LATE_DISSOLVE_COLOR;
+            instance.material |= crate::actor::material::LATE_DISSOLVE_COLOR;
         }
     }
-    output
+    masked
 }

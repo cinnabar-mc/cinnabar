@@ -1,23 +1,23 @@
 //! Middle-click picking asks the server for the selected block or actor.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Query, Res, ResMut, Window, With},
     window::PrimaryWindow,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::PlayerGameMode;
 
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::{interaction_authority::observe_block_ray_using, runtime::world::ClientWorld},
-    client_interaction::{
-        mining::hand_interaction_selection, movement::PhysicsCollisionRegistries,
-    },
+    client_interaction::movement::PhysicsCollisionRegistries,
     client_presentation::local_player::InteractionOriginSnapshot,
     client_state::SemanticInputSnapshot,
-    gameplay::mining::{creative_reach, protocol_input_mode, survival_reach},
+    gameplay::mining::{
+        creative_reach, hand_interaction_selection, protocol_input_mode, survival_reach,
+    },
+    session_world::{ClientWorld, interaction_authority::observe_block_ray_using},
 };
 
 #[derive(SystemParam)]
@@ -40,12 +40,12 @@ pub(crate) struct PickAttempt {
     world: sim::WorldCollisionIdentity,
 }
 
-/// Resolves a pick with the same binding, screen, range and actor competition as ordinary input.
+/// Resolves a pressed pick with the same binding, screen, range and actor competition as ordinary input.
 fn observe(
     player_runtime: &client_state::PlayerRuntime,
     context: &PickBlockContext,
     ui: &UiRuntimeResource,
-    pressed: bool,
+    with_data: bool,
     mode: semantic_input::InputMode,
     identity: (
         semantic_input::identity::InputAuthorityGeneration,
@@ -53,8 +53,7 @@ fn observe(
     ),
     origin: &InteractionOriginSnapshot,
 ) -> Option<PickAttempt> {
-    if !pressed
-        || context.focus.absorbs_input
+    if context.focus.absorbs_input
         || !context.windows.single().is_ok_and(|window| window.focused)
         || player_runtime
             .facts
@@ -90,21 +89,23 @@ fn observe(
     ) else {
         return None;
     };
-    if let (Some(stream), Some(ray)) = (context.client_world.stream.as_ref(), origin.outbound_ray())
+    if let (Some(stream), Some(ray)) = (context.client_world.stream(), origin.outbound_ray())
         && let Some(unique_id) = gameplay::melee::actor_pick_unique_id(
             stream.authority(),
             ray.origin().to_array(),
             ray.direction().to_array(),
-            reach,
+            gameplay::melee::TargetRange::for_player(
+                player_runtime.facts.game_mode_capabilities(),
+                input_mode,
+            ),
             observed
                 .value
                 .as_ref()
                 .map(|observed| observed.hit_distance()),
-            ui.gameplay_hud().mount_unique_id(),
         )
     {
         return Some(PickAttempt {
-            packet: protocol::actor_pick_request_packet(unique_id, false),
+            packet: protocol::actor_pick_request_packet(unique_id, with_data),
             lifetime: stream
                 .authority()
                 .remote_actors()
@@ -115,7 +116,7 @@ fn observe(
     }
     let hit = observed.value?;
     Some(PickAttempt {
-        packet: protocol::block_pick_request_packet(hit.target.position, false),
+        packet: protocol::block_pick_request_packet(hit.target.position, with_data),
         lifetime: None,
         world: observed.identity,
     })
@@ -137,15 +138,19 @@ pub(crate) fn produce_pick_block(
     let Some(snapshot) = context.input.snapshot() else {
         return;
     };
+    let pressed = context.controls.pick_block_pressed
+        || context
+            .input
+            .phase(semantic_input::Action::PickItem)
+            .pressed;
+    if !pressed {
+        return;
+    }
     if let Some(attempt) = observe(
         &player_runtime,
         &context,
         &ui,
-        context.controls.pick_block_pressed
-            || context
-                .input
-                .phase(semantic_input::Action::PickItem)
-                .pressed,
+        context.controls.pick_block_with_data,
         snapshot.input_mode,
         (snapshot.authority_generation, snapshot.frame_sequence),
         &context.origin,
@@ -154,7 +159,7 @@ pub(crate) fn produce_pick_block(
     }
 }
 
-/// Attempts one ordered pick with the origin published after this frame's camera update.
+/// Attempts one ordered pick press with the origin published after this frame's camera update.
 pub(crate) fn ordered_pick(
     bevy::prelude::In(input): bevy::prelude::In<crate::ordered_interactions::InteractionInput>,
     player: bevy::prelude::Res<client_state::PlayerRuntime>,
@@ -165,7 +170,7 @@ pub(crate) fn ordered_pick(
         &player,
         &context,
         &ui,
-        input.edge.pressed,
+        input.edge.buttons.modifiers().control,
         input.context.mode,
         input.context.identity,
         &input.context.origin,

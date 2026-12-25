@@ -4,11 +4,11 @@ use std::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use bedrock_protocol_1_26_51::enums::SubChunkRequestResult;
-use bedrock_protocol_1_26_51::packets::{self, ClientCacheMissResponse, LevelChunk, SubChunk};
-use bedrock_protocol_1_26_51::types::{DimensionType, MissingBlobData, SubChunkData};
+use bedrock_protocol_1_26_70::enums::SubChunkRequestResult;
+use bedrock_protocol_1_26_70::packets::{self, ClientCacheMissResponse, LevelChunk, SubChunk};
+use bedrock_protocol_1_26_70::types::{DimensionType, MissingBlobData, SubChunkData};
 #[cfg(test)]
-use bedrock_protocol_1_26_51::wire;
+use bedrock_protocol_1_26_70::wire;
 use thiserror::Error;
 
 /// Unwraps the dimension ID 1.26.40 wraps in a `DimensionType` newtype.
@@ -16,7 +16,10 @@ pub(crate) fn dimension_id(dimension: &DimensionType) -> i32 {
     dimension.0
 }
 
-use crate::{ChunkResyncEvent, LevelChunkEvent, Packet, SubChunkReplyAdmissionEvent, WorldEvent};
+use crate::{
+    ChunkResyncEvent, LevelChunkEvent, Packet, SubChunkBatchEvent, SubChunkEntryEvent,
+    SubChunkReplyAdmissionEvent, SubChunkResult, WorldEvent,
+};
 use bytes::Bytes;
 
 #[cfg(test)]
@@ -24,6 +27,8 @@ static RECOVERY_ORDER_COMPARISONS: AtomicUsize = AtomicUsize::new(0);
 
 mod persistence;
 pub use persistence::{BlobCacheStore, WeakClientBlobCache};
+mod requested_hashes;
+use requested_hashes::RequestedBlobHashes;
 
 mod resolver;
 pub use resolver::{BlobCacheReady, BlobCacheStatus};
@@ -58,9 +63,8 @@ const MAX_CLIENT_BLOB_PINNED_BYTES: usize = MAX_CLIENT_BLOB_PENDING_BYTES;
 /// pressure. `pop_ready` drains recovery ahead of cached output, and duplicate column recoveries
 /// coalesce, keeping the concrete queue bounded independently from the reservation count.
 pub const MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS: usize = 2_048;
-/// Ordinary decoded work is retained independently from cache transactions. The session receive
-/// loop stops reading as soon as any ordinary work is blocked, while this larger defensive ceiling
-/// keeps direct resolver users bounded too.
+/// Ordinary decoded work is retained independently from cache transactions. At its quota,
+/// bounded raw read-ahead receives missing bodies while retaining later ordinary packets.
 pub const MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS: usize = 64;
 /// The transport retains at most 16 MiB of deferred raw packet data. Two frames of headroom cover
 /// decoded container allocation overhead without coupling ordinary traffic to cache limits.
@@ -132,6 +136,7 @@ pub struct BlobCacheStats {
     pub cached_packet_reconstruction_pressure: u64,
     pub cached_packet_staged_pressure: u64,
     pub cached_packet_ready_pressure: u64,
+    /// Responses with unneeded blobs; useful entries in mixed responses may still be admitted.
     pub miss_response_unsolicited: u64,
     pub miss_response_integrity_rejection: u64,
     pub miss_response_cache_pressure: u64,
@@ -144,16 +149,14 @@ pub struct BlobCacheStats {
     /// inline on a status packet is counted when it is queued.
     pub recovery_requests: u64,
     pub ordinary_backpressure: u64,
+    /// Times retained ordinary work had no abandonable cached blocker, counted once per episode.
+    pub ordinary_lane_stalls: u64,
     pub reconstructed_level_chunks: u64,
     pub reconstructed_sub_chunks: u64,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum BlobCacheError {
-    #[error("cached LevelChunk hash count {actual} does not match expected {expected}")]
-    InvalidLevelChunkHashCount { actual: usize, expected: usize },
-    #[error("cached LevelChunk has invalid sub-chunk count {0}")]
-    InvalidLevelChunkCount(u32),
     #[error("packet is not a cached LevelChunk or SubChunk")]
     NotCachedPacket,
     #[error("cache miss response contains unsolicited hash {0:#018x}")]
@@ -302,6 +305,14 @@ impl ClientBlobCache {
         (have, missing, staged_bytes)
     }
 
+    /// Adds one pin to each hash that a classification has already pinned and charged.
+    fn pin_again(&self, hashes: &[u64]) {
+        let mut store = self.lock();
+        for hash in hashes {
+            *store.pins.entry(*hash).or_default() += 1;
+        }
+    }
+
     /// Releases pins and trims only released entries when a pinned burst exceeded the trigger.
     fn unpin_all(&self, hashes: &[u64]) {
         let mut store = self.lock();
@@ -355,6 +366,13 @@ struct PendingTransaction {
     staged_bytes: usize,
     columns: Vec<ColumnKey>,
     accounted_bytes: usize,
+}
+
+/// Live dependents of one missing body and whether an earlier status still owns its fetch.
+#[derive(Debug, Default)]
+struct PendingBlob {
+    transactions: HashSet<u64>,
+    status_outstanding: bool,
 }
 
 #[derive(Debug)]
@@ -473,14 +491,19 @@ impl RecoveryReady {
 #[derive(Debug)]
 pub struct BlobCacheResolver {
     cache: ClientBlobCache,
+    requested_hashes: RequestedBlobHashes,
     pending: HashMap<u64, PendingTransaction>,
     pending_order: BTreeSet<u64>,
-    pending_by_hash: HashMap<u64, HashSet<u64>>,
+    /// Only SubChunk replies can be fetched again through exact scheduler recovery.
+    retryable_pending: BTreeSet<u64>,
+    pending_by_hash: HashMap<u64, PendingBlob>,
     resolved_pending: BTreeSet<u64>,
     ready: BTreeMap<u64, ReadyTransaction>,
     immediate_ready: BTreeMap<u64, ImmediateReady>,
     recovery_ready: BTreeMap<ColumnKey, RecoveryReady>,
     fast_transfer_reset_armed: bool,
+    /// Set while retained ordinary work has no abandonable blocker, so each episode counts once.
+    ordinary_lane_stalled: bool,
     next_ready_sequence: u64,
     stats: BlobCacheStats,
     /// Sum of every `pending_by_hash` set's capacity, updated at each index mutation so
@@ -492,61 +515,15 @@ pub struct BlobCacheResolver {
     ready_accounted_bytes: usize,
     /// Sum of `columns.len()` across `pending` and `ready`, the recovery slots they reserve.
     retained_column_slots: usize,
-    trace_origins: Option<TraceOrigins>, // kept only while the latency trace runs
+    trace_origins: Option<TraceOrigins>, // optional latency and capture provenance
 }
 
-/// The core frame and slot that produced each retained item, for the latency trace.
+/// Numeric packet provenance for retained resolver items, released as each item leaves.
 #[derive(Debug, Default)]
 struct TraceOrigins {
-    current: (u64, u32),
-    by_sequence: HashMap<u64, (u64, u32)>,
-    popped: (u64, u32),
-}
-
-fn ready_value_accounted_bytes(value: &ResolverReady) -> Result<usize, BlobCacheError> {
-    let ResolverReady::Packet(packet) = value else {
-        return Err(BlobCacheError::NotCachedPacket);
-    };
-    match &*packet.data {
-        packets::Packet::LevelChunk(packet) => {
-            // 1.26.40 writes the blob hashes unconditionally rather than
-            // nesting them behind an optional, so they are always accounted.
-            let hash_bytes = packet
-                .cache_metadata
-                .capacity()
-                .checked_mul(size_of::<u64>())
-                .ok_or(BlobCacheError::ByteCountOverflow)?;
-            size_of::<LevelChunk>()
-                .checked_add(packet.serialized_chunk_data.len())
-                .and_then(|bytes| bytes.checked_add(hash_bytes))
-                .ok_or(BlobCacheError::ByteCountOverflow)
-        }
-        packets::Packet::SubChunk(packet) => {
-            // Caching is now a packet-level flag plus a per-entry optional
-            // blob ID rather than two separate entry types, so an already
-            // resolved reply is one whose cache flag is clear.
-            if packet.cache_enabled {
-                return Err(BlobCacheError::NotCachedPacket);
-            }
-            let entries = &packet.sub_chunk_data;
-            entries
-                .capacity()
-                .checked_mul(size_of::<SubChunkData>())
-                .and_then(|bytes| bytes.checked_add(size_of::<SubChunk>()))
-                .and_then(|bytes| {
-                    entries.iter().try_fold(bytes, |total, entry| {
-                        total.checked_add(
-                            entry
-                                .serialized_sub_chunk
-                                .as_ref()
-                                .map_or(0, bytes::Bytes::len),
-                        )
-                    })
-                })
-                .ok_or(BlobCacheError::ByteCountOverflow)
-        }
-        _ => Err(BlobCacheError::NotCachedPacket),
-    }
+    current: crate::packet_tap::PacketOrigin,
+    by_sequence: HashMap<u64, crate::packet_tap::PacketOrigin>,
+    popped: crate::packet_tap::PacketOrigin,
 }
 
 /// Validates one insertion before changing cache metadata.

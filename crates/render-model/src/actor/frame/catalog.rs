@@ -24,6 +24,17 @@ use pages::VertexPages;
 mod free_ranges;
 use free_ranges::FreeRanges;
 
+/// Makes geometries with equal vertex bytes share one allocation, so a later catalog layout
+/// matches them by pointer instead of comparing their bytes.
+pub fn share_identical_vertices<'a>(
+    geometries: impl IntoIterator<Item = &'a mut ActorRigGeometry>,
+) {
+    let mut pages = VertexPages::default();
+    for geometry in geometries {
+        pages.intern(geometry);
+    }
+}
+
 /// Distinct for independently constructed catalogs.
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 
@@ -394,3 +405,11 @@ fn content_revision(fingerprints: &[u64], spans: &[ActorRigGeometrySpan]) -> u64
 #[cfg(test)]
 #[path = "catalog/tests.rs"]
 mod tests;
+
+impl super::ActorRigFrameBuilder {
+    /// The geometry catalog revision every frame built from now on carries.
+    #[must_use]
+    pub const fn geometry_revision(&self) -> u64 {
+        self.catalog.revision
+    }
+}

@@ -32,6 +32,20 @@ impl PlayerInventoryLedger {
         };
         let requested_generation = self.settle_open_request();
         let generation = requested_generation
+            .or(match self.personal {
+                Some(
+                    PersonalWindow::Opening {
+                        generation,
+                        admitted: true,
+                    }
+                    | PersonalWindow::Recovering { generation },
+                ) => Some(generation),
+                Some(PersonalWindow::Closing {
+                    generation,
+                    awaiting_open: true,
+                }) if self.personal_generation_pending(generation) => Some(generation),
+                _ => None,
+            })
             .or_else(|| {
                 self.controls
                     .personal
@@ -51,6 +65,7 @@ impl PlayerInventoryLedger {
             generation,
             window_id,
             window_type: open.window_type,
+            virtual_session_id: None,
         });
         self.controls.personal.desired_open = true;
         self.personal = Some(crate::inventory_ledger::PersonalWindow::Open { generation });
@@ -89,7 +104,8 @@ impl PlayerInventoryLedger {
         }
         for kind in [ControlKind::Personal, ControlKind::Storage] {
             let Some(window) = self.controls.state(kind).server_window().filter(|window| {
-                close.container.window_id == Some(window.window_id)
+                window.virtual_session_id.is_none()
+                    && close.container.window_id == Some(window.window_id)
                     && close.window_type == window.window_type
             }) else {
                 continue;

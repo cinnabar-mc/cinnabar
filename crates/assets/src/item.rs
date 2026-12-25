@@ -1,3 +1,4 @@
+pub mod shield;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -9,6 +10,7 @@ pub mod glint;
 pub mod grip;
 pub mod names;
 pub mod retail;
+pub mod trim;
 use armour::ItemArmour;
 pub mod durability;
 use durability::ItemDurability;
@@ -277,12 +279,10 @@ fn invalid(detail: impl Into<Box<str>>) -> AssetError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemVisualRoute {
     Compiled(ItemVisualId),
-    /// Explicit fail-visible marker for a stack whose wire descriptor
-    /// retained block runtime identity but which resolved to no compiled
-    /// item visual. Presentation must not silently draw such a stack
-    /// through a flat sprite route; the retained id is carried verbatim and
-    /// is never mapped through names or filenames. The dedicated block-item
-    /// renderer remains separate work.
+    /// A stack whose wire descriptor retained a block runtime identity but
+    /// which resolved to no compiled item visual. The retained id is carried
+    /// verbatim and is never mapped through names or filenames; presentation
+    /// holds the block it names.
     RetainedBlock {
         block_runtime_id: i32,
     },
@@ -297,24 +297,4 @@ pub struct ItemIconRef {
     pub asset_identity: [u8; 32],
     pub texture_page: u16,
     pub uv: [u16; 4],
-}
-
-/// Shared local and remote presentation phase for an item action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ItemActionPhase {
-    Idle,
-    Windup {
-        elapsed_ticks: u16,
-    },
-    Active {
-        elapsed_ticks: u16,
-    },
-    Recover {
-        elapsed_ticks: u16,
-    },
-    UseHeld {
-        elapsed_ticks: u16,
-        duration_ticks: u16,
-    },
-    Cancelled,
 }

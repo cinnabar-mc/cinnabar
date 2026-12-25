@@ -8,10 +8,13 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use launcher::local_worlds::world::{PrefsUpdate, WorldThumbnail};
+use launcher::local_worlds::{
+    packs::{PackFile, PackKind, StagedPack, WorldPacks},
+    world::{PrefsUpdate, WorldThumbnail},
+};
 use launcher_host::desktop::picker::{self, Filter};
 use launcher_host::local_worlds::{
-    CoreLink, CoreRoute, Manager, WORLD_ARCHIVE_EXTENSION, WorldError,
+    CoreLink, CoreRoute, MAX_PACK_ARCHIVE_BYTES, Manager, WORLD_ARCHIVE_EXTENSION, WorldError,
 };
 
 use super::model::{Effect, Event};
@@ -24,6 +27,7 @@ const WORLD_FILES: Filter = Filter {
     name: "Minecraft worlds",
     extensions: &[WORLD_ARCHIVE_EXTENSION],
     unavailable_hint: "Drop a world file onto the Worlds tab to import it.",
+    max_bytes: None,
 };
 
 const WORLD_EXPORT_FILES: Filter = Filter {
@@ -31,7 +35,25 @@ const WORLD_EXPORT_FILES: Filter = Filter {
     name: "Minecraft worlds",
     extensions: &[WORLD_ARCHIVE_EXTENSION],
     unavailable_hint: "Cannot open file save dialog.",
+    max_bytes: None,
 };
+
+/// The picker for packs of `kind`.
+const fn pack_files(kind: PackKind) -> Filter {
+    Filter {
+        title: match kind {
+            PackKind::Resource => "Add resource pack",
+            PackKind::Behaviour => "Add behaviour pack",
+        },
+        name: match kind {
+            PackKind::Resource => "Resource packs",
+            PackKind::Behaviour => "Behaviour packs",
+        },
+        extensions: &resource_pack::PACK_IMPORT_EXTENSIONS,
+        unavailable_hint: "Packs can also be copied into the world's folder and added to its pack list file.",
+        max_bytes: Some(MAX_PACK_ARCHIVE_BYTES),
+    }
+}
 
 /// Work kept on the local-world worker, including thumbnail persistence.
 enum Request {
@@ -54,6 +76,7 @@ fn read_thumbnails(
     let worlds = match event {
         Event::Listed(worlds) => worlds.as_slice(),
         Event::Created(world) | Event::Updated(world) => std::slice::from_ref(world),
+        Event::Applied { applied, .. } => std::slice::from_ref(&applied.world),
         Event::Imported { worlds, .. } => worlds.as_slice(),
         Event::Deleted(id) => {
             loaded.remove(id);
@@ -110,7 +133,8 @@ impl WorldsClient {
             .spawn(move || {
                 manager.reclaim_abandoned_imports();
                 let mut loaded = HashSet::new();
-                while let Ok(request) = effect_rx.recv() {
+                let mut queued = None;
+                while let Ok(request) = queued.take().map_or_else(|| effect_rx.recv(), Ok) {
                     let effect = match request {
                         Request::Effect(effect) => effect,
                         Request::SaveThumbnail { id, image } => {
@@ -125,9 +149,13 @@ impl WorldsClient {
                         Effect::PollStatus => crossbeam_channel::select! {
                             recv(changes) -> _ => {}
                             recv(routed) -> _ => {}
+                            recv(effect_rx) -> request => queued = request.ok(),
                             default(poll_delay) => {}
                         },
-                        Effect::PollPrefs => thread::sleep(poll_delay),
+                        Effect::PollPrefs => crossbeam_channel::select! {
+                            recv(effect_rx) -> request => queued = request.ok(),
+                            default(poll_delay) => {}
+                        },
                         _ => {}
                     }
                     let preferences = matches!(
@@ -216,6 +244,18 @@ fn execute(
         Effect::Update { id, update } => manager
             .update(&id, &update)
             .map_or_else(failed, Event::Updated),
+        Effect::Apply {
+            id,
+            revision,
+            update,
+        } => match manager.apply(&id, &update) {
+            Ok(applied) => Event::Applied { revision, applied },
+            Err(error) => Event::ApplyFailed {
+                id,
+                revision,
+                error: error.public_message(),
+            },
+        },
         Effect::Open(id) => match manager.open(&id, None) {
             Ok(()) => Event::Status(route.status(manager)),
             Err(WorldError::EulaRequired) => Event::EulaRequired,
@@ -240,7 +280,13 @@ fn execute(
             .map_or_else(failed, |()| Event::EulaAccepted),
         Effect::Import(Some(files)) => import_files(manager, files, cancelled),
         Effect::Import(None) => match picker::pick(&WORLD_FILES) {
-            Ok(file) => import_files(manager, file.into_iter().collect(), cancelled),
+            Ok(file) => import_files(
+                manager,
+                file.iter()
+                    .map(|file| file.as_ref().to_path_buf())
+                    .collect(),
+                cancelled,
+            ),
             Err(error) => Event::Imported {
                 worlds: Vec::new(),
                 errors: vec![error],
@@ -251,26 +297,69 @@ fn execute(
                 let default_name = sanitize_export_name(&world.name);
                 match picker::pick_save(&WORLD_EXPORT_FILES, &default_name) {
                     Ok(Some(path)) => match manager.export(&id, &path) {
-                        Ok(()) => Event::Exported(path),
+                        Ok(()) => Event::Exported(Some(path)),
                         Err(error) => failed(error),
                     },
-                    Ok(None) => return None,
+                    // The answer ends the menu's wait.
+                    Ok(None) => Event::Exported(None),
                     Err(error) => Event::Failed(error),
                 }
             }
             Err(error) => failed(error),
         },
+        Effect::LoadPacks(id) => packs_event(id.clone(), manager.packs(&id)),
+        // Android's picked file is a private copy removed once this request ends, before the world
+        // is created.
+        Effect::StagePack(_, form) if cfg!(target_os = "android") => Event::PackStageFailed(
+            form,
+            "Add packs from Edit world once the world is created.".to_owned(),
+        ),
+        Effect::StagePack(kind, form) => match picker::pick(&pack_files(kind)) {
+            Ok(Some(file)) => {
+                let path = file.as_ref().to_path_buf();
+                match manager.preview_pack(kind, &path, cancelled) {
+                    Ok(pack) => Event::PackStaged(
+                        form,
+                        Some(StagedPack {
+                            file: PackFile { kind, path },
+                            pack,
+                        }),
+                    ),
+                    Err(error) => {
+                        bevy::log::warn!(%error, "could not read a pack for a new world");
+                        Event::PackStageFailed(form, capitalized(error.public_message()))
+                    }
+                }
+            }
+            Ok(None) => Event::PackStaged(form, None),
+            Err(message) => Event::PackStageFailed(form, message),
+        },
+        Effect::AddPack { id, kind } => match picker::pick(&pack_files(kind)) {
+            Ok(Some(file)) => {
+                let result = manager.add_pack(&id, kind, file.as_ref(), cancelled);
+                packs_event(id, result)
+            }
+            // A cancelled dialog changes nothing; the answer ends the menu's wait.
+            Ok(None) => packs_event(id.clone(), manager.packs(&id)),
+            Err(message) => Event::PackFailed { id, message },
+        },
+        Effect::FindPack { id, kind, pack } => {
+            let roots = launcher_host::minecraft_import::game_data_roots();
+            packs_event(id.clone(), manager.find_pack(&id, kind, &pack, &roots))
+        }
+        Effect::RemovePack { id, kind, pack } => {
+            packs_event(id.clone(), manager.remove_pack(&id, kind, &pack))
+        }
+        Effect::MovePack { id, kind, pack, to } => {
+            packs_event(id.clone(), manager.move_pack(&id, kind, &pack, to))
+        }
         Effect::PollStatus => Event::Status(route.status(manager)),
         Effect::Close => {
             manager.close();
             return None;
         }
-        Effect::SetPaused(paused) => {
-            let _ = manager.set_paused(paused);
-            return None;
-        }
-        Effect::Prepare => {
-            manager.prepare();
+        Effect::Leave => {
+            manager.leave();
             return None;
         }
         Effect::OpenUrl(_) => return None,
@@ -295,6 +384,28 @@ fn sanitize_export_name(name: &str) -> String {
     } else {
         format!("{trimmed}.{WORLD_ARCHIVE_EXTENSION}")
     }
+}
+
+/// The menu's answer to a pack request on world `id`.
+fn packs_event(id: String, result: Result<WorldPacks, WorldError>) -> Event {
+    match result {
+        Ok(packs) => Event::Packs { id, packs },
+        Err(error) => {
+            bevy::log::warn!(%error, "could not change a world's packs");
+            Event::PackFailed {
+                id,
+                message: capitalized(error.public_message()),
+            }
+        }
+    }
+}
+
+/// Refusals are written to follow a file name; shown alone they start a sentence.
+fn capitalized(mut message: String) -> String {
+    if let Some(first) = message.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    message
 }
 
 /// Imports each file in turn; a refusal names its file.
@@ -324,6 +435,58 @@ fn import_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use launcher::local_worlds::world::{Generator, NewWorld};
+
+    /// A metadata write failure restores the saved selection without leaving world settings.
+    #[test]
+    fn a_failed_metadata_save_rolls_back_and_allows_retry() {
+        use launcher::local_worlds::{
+            in_world::Action,
+            model::{Input, Screen, WorldsMenu},
+            world::{Difficulty, Generator, NewWorld},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("worlds");
+        let manager = launcher_host::local_worlds::open_store(root.clone()).unwrap();
+        let world = manager
+            .create(&NewWorld {
+                name: "Home".into(),
+                generator: Generator::Flat,
+                ..Default::default()
+            })
+            .unwrap();
+        // Loading existing BDS metadata needs no installed server or running backend.
+        let metadata = root.join(&world.id).join("world.json");
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&metadata).unwrap()).unwrap();
+        record["backend"] = serde_json::json!(bridge::Backend::Bds);
+        std::fs::write(&metadata, serde_json::to_vec(&record).unwrap()).unwrap();
+        let world = manager.list().unwrap().pop().unwrap();
+        let route = CoreRoute::default();
+        let mut menu = WorldsMenu::default();
+        menu.apply(Event::Listed(vec![world.clone()]));
+        let input = Input::InWorld(world.id.clone(), Action::Difficulty(Difficulty::Hard));
+        let effect = menu.update(input.clone()).pop().unwrap();
+        std::fs::rename(&root, dir.path().join("saved-worlds")).unwrap();
+        std::fs::write(&root, b"blocks the store directory").unwrap();
+        let event = execute(&manager, &route, effect, &|| false).unwrap();
+        assert!(matches!(&event, Event::ApplyFailed { id, .. } if id == &world.id));
+        menu.apply(event);
+        assert_eq!(
+            menu.screen(),
+            Screen::List,
+            "the general error screen is not used"
+        );
+        assert_eq!(menu.worlds()[0].difficulty, world.difficulty);
+        assert!(menu.in_world_view(&world.id).unwrap().error.is_some());
+        let mut retry = menu.update(input);
+        assert_eq!(retry.len(), 1, "the same choice can retry");
+        std::fs::remove_file(&root).unwrap();
+        std::fs::rename(dir.path().join("saved-worlds"), &root).unwrap();
+        menu.apply(execute(&manager, &route, retry.pop().unwrap(), &|| false).unwrap());
+        assert_eq!(menu.worlds()[0].difficulty, Difficulty::Hard);
+        assert!(menu.in_world_view(&world.id).unwrap().error.is_none());
+    }
 
     #[test]
     fn failures_show_only_public_messages() {
@@ -337,13 +500,14 @@ mod tests {
     /// A detached client's worker never starts a world after the detach closed the old one.
     #[test]
     fn a_revoked_worker_never_opens_a_world() {
-        use launcher::local_worlds::world::NewWorld;
         let worlds = tempfile::tempdir().expect("worlds folder");
         let manager =
             launcher_host::local_worlds::open_store(worlds.path().to_path_buf()).expect("manager");
         let world = manager
             .create(&NewWorld {
                 name: "w".into(),
+                generator: Generator::Flat,
+                backend: Some(bridge::Backend::Bds),
                 ..NewWorld::default()
             })
             .expect("create");
@@ -360,17 +524,46 @@ mod tests {
         assert_eq!(manager.status().state, bridge::WorldState::Idle);
     }
 
+    /// A pending poll must not hold a later settings request until its timeout.
+    #[test]
+    fn pending_polls_wake_for_queued_work() {
+        for poll in [Effect::PollStatus, Effect::PollPrefs] {
+            let worlds = tempfile::tempdir().expect("worlds folder");
+            let manager = launcher_host::local_worlds::open_store(worlds.path().to_path_buf())
+                .expect("manager");
+            let client = WorldsClient::spawn_polling(
+                manager,
+                worlds.path().join("no-core-here"),
+                Duration::from_secs(3600),
+            )
+            .expect("spawn worker");
+            client.send(poll);
+            client.send(Effect::List);
+            let mut received = Vec::new();
+            test_time::eventually_within(
+                Duration::from_secs(5),
+                "queued work after a poll",
+                || {
+                    received.extend(client.drain().into_iter().map(|reply| reply.event));
+                    received
+                        .iter()
+                        .any(|event| matches!(event, Event::Listed(_)))
+                },
+            );
+        }
+    }
+
     /// A status poll answers when the world changes instead of waiting out its delay.
     #[test]
     fn a_status_poll_answers_as_soon_as_the_world_changes() {
-        use launcher::local_worlds::world::NewWorld;
         let worlds = tempfile::tempdir().expect("worlds folder");
         let manager =
             launcher_host::local_worlds::open_store(worlds.path().to_path_buf()).expect("manager");
         let world = manager
             .create(&NewWorld {
                 name: "w".into(),
-                backend: Some(bridge::Backend::Dragonfly),
+                generator: Generator::Flat,
+                backend: Some(bridge::Backend::Bds),
                 ..NewWorld::default()
             })
             .expect("create");
@@ -390,6 +583,19 @@ mod tests {
         assert!(matches!(&events[0].event, Event::Status(_)));
     }
 
+    /// Builds a minimal flat-world level.dat for the import worker.
+    fn flat_level_dat() -> Vec<u8> {
+        let nbt = b"\x0a\0\0\x03\x09\0Generator\x02\0\0\0\0";
+        let mut level = 10u32.to_le_bytes().to_vec();
+        level.extend(
+            u32::try_from(nbt.len())
+                .expect("fixture length")
+                .to_le_bytes(),
+        );
+        level.extend(nbt);
+        level
+    }
+
     /// Dropped files import in one answer: each accepted world, and each refusal by file name.
     #[test]
     fn the_worker_imports_every_dropped_file() {
@@ -400,7 +606,7 @@ mod tests {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         zip.start_file("Home/level.dat", zip::write::SimpleFileOptions::default())
             .expect("entry");
-        zip.write_all(b"level").expect("body");
+        zip.write_all(&flat_level_dat()).expect("body");
         let good = worlds.path().join("Home.mcworld");
         std::fs::write(&good, zip.finish().expect("zip").into_inner()).expect("archive");
         let bad = worlds.path().join("Broken.mcworld");
@@ -418,6 +624,7 @@ mod tests {
         };
         assert_eq!(worlds.len(), 1);
         assert_eq!(worlds[0].name, "Home");
+        assert_eq!(worlds[0].generator, Generator::Flat);
         assert!(
             errors.len() == 1 && errors[0].starts_with("Broken.mcworld: "),
             "{errors:?}"

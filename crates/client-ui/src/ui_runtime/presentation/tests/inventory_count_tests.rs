@@ -1,21 +1,17 @@
 //! Regression coverage for authoritative stack counts whose item identity has
-//! no packed sprite. Occupied cells keep their existing decorations without
-//! fabricating artwork for the missing icon.
+//! no packed sprite. Occupied cells keep their count without fabricating
+//! artwork for the missing icon.
 
 use std::sync::Arc;
 
 use protocol::{
-    ActorHandedness, ContainerIdentity, ContainerOpenEvent, EquipmentEvent, InventoryContentEvent,
-    InventoryEvent, NetworkItemStack,
+    ContainerIdentity, ContainerOpenEvent, InventoryContentEvent, InventoryEvent, NetworkItemStack,
 };
 use sha2::{Digest, Sha256};
 
 use super::{fixture_font, fixture_hud};
 use {crate::ui_runtime::UiRuntime, inventory::inventory_ledger::GENERIC_STORAGE_WINDOW_TYPE};
 use {crate::ui_runtime::presentation::UiPresentationRuntime, ui::IconRef};
-
-const COUNT_QUADS: usize = 4;
-const VERTICES_PER_QUAD: usize = 4;
 
 fn stack(count: u16) -> NetworkItemStack {
     NetworkItemStack {
@@ -41,11 +37,21 @@ fn player_content(slots: Vec<NetworkItemStack>) -> InventoryEvent {
     })
 }
 
-fn build_vertices(
+/// A presentation drawing the fixture container screens.
+fn presentation() -> UiPresentationRuntime {
+    let mut presentation = UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
+    presentation
+        .enable_json_ui_inline(crate::test_support::container_carrier())
+        .unwrap();
+    presentation
+}
+
+/// Draws the open container; every count label it shows, and how many nodes it has.
+fn draw(
     presentation: &mut UiPresentationRuntime,
     runtime: &UiRuntime,
     player_runtime: &player_state::PlayerState,
-) -> usize {
+) -> (Vec<String>, usize) {
     presentation
         .build(
             player_runtime,
@@ -54,14 +60,25 @@ fn build_vertices(
             [1280, 720],
             ui::DpiScale::new(1.0).unwrap(),
         )
-        .unwrap()
-        .vertices
-        .len()
+        .unwrap();
+    assert!(presentation.engine_container_frame().is_some());
+    let nodes = &presentation
+        .publication
+        .last_frame
+        .as_ref()
+        .expect("a frame")
+        .nodes;
+    let counts = super::super::forms::pack_harness::drawn_texts(nodes)
+        .into_iter()
+        .filter(|text| !text.is_empty() && text.chars().all(|digit| digit.is_ascii_digit()))
+        .collect();
+    (counts, nodes.len())
 }
 
-fn personal_inventory(
+/// Opens the personal inventory over the `content` a server sent first.
+fn opened_over(
     player_runtime: &mut player_state::PlayerState,
-    slot: Option<(usize, u16)>,
+    content: Option<InventoryEvent>,
 ) -> UiRuntime {
     *player_runtime = player_state::PlayerState::new(1);
     let mut runtime = UiRuntime::new(1);
@@ -69,15 +86,32 @@ fn personal_inventory(
     runtime
         .publish_local_runtime_id(player_runtime, 1, 42)
         .unwrap();
-    if let Some((index, count)) = slot {
-        let mut slots = empty_player_slots();
-        slots[index] = stack(count);
-        runtime
-            .inventory_ledger_mut(player_runtime)
-            .apply(&player_content(slots));
+    if let Some(content) = content {
+        runtime.inventory_ledger_mut(player_runtime).apply(&content);
     }
     runtime.toggle_inventory(player_runtime, None);
     runtime
+}
+
+fn personal_inventory(
+    player_runtime: &mut player_state::PlayerState,
+    slot: Option<(usize, u16)>,
+) -> UiRuntime {
+    let content = slot.map(|(index, count)| {
+        let mut slots = empty_player_slots();
+        slots[index] = stack(count);
+        player_content(slots)
+    });
+    opened_over(player_runtime, content)
+}
+
+fn offhand_inventory(player_runtime: &mut player_state::PlayerState, count: u16) -> UiRuntime {
+    let content = InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+        slots: vec![stack(count)].into(),
+        storage_item: NetworkItemStack::empty(),
+    });
+    opened_over(player_runtime, Some(content))
 }
 
 fn storage_inventory(
@@ -148,69 +182,58 @@ fn storage_inventory(
     runtime
 }
 
-fn assert_missing_icon_count_delta(baseline: usize, counted: usize) {
-    assert_eq!(
-        counted,
-        baseline + COUNT_QUADS * VERTICES_PER_QUAD,
-        "two count glyphs and their shadows render without an item sprite"
-    );
+#[test]
+fn stack_counts_draw_without_an_item_icon() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut presentation = presentation();
+    // Only a stack of two or more shows its count.
+    let cases: [(u16, &[&str]); 3] = [(0, &[]), (1, &[]), (22, &["22"])];
+    for (count, shown) in cases {
+        for slot in [0, 9] {
+            let runtime = personal_inventory(&mut player, Some((slot, count)));
+            let drawn = draw(&mut presentation, &runtime, &player);
+            assert_eq!(drawn.0, shown, "player slot {slot} holding {count}");
+        }
+        let runtime = offhand_inventory(&mut player, count);
+        let drawn = draw(&mut presentation, &runtime, &player);
+        assert_eq!(drawn.0, shown, "the offhand holding {count}");
+        for slots in [27, 54] {
+            for (name, storage, own, cursor) in [
+                ("storage", Some((slots - 1, count)), None, None),
+                ("player", None, Some((9, count)), None),
+                ("cursor", None, None, Some(count)),
+            ] {
+                let runtime = storage_inventory(&mut player, slots, storage, own, cursor);
+                let drawn = draw(&mut presentation, &runtime, &player);
+                assert_eq!(drawn.0, shown, "{name} cell of {slots} holding {count}");
+            }
+        }
+    }
 }
 
 #[test]
-fn personal_main_and_hotbar_counts_do_not_depend_on_item_icons() {
-    let mut player_runtime = player_state::PlayerState::new(1);
-
+fn a_resolved_icon_adds_one_sprite_beside_the_count() {
+    let mut player = player_state::PlayerState::new(1);
     for slot in [0, 9] {
-        let mut presentation =
-            UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
-        let unknown = build_vertices(
-            &mut presentation,
-            &personal_inventory(&mut player_runtime, None),
-            &player_runtime,
-        );
-        let empty = build_vertices(
-            &mut presentation,
-            &personal_inventory(&mut player_runtime, Some((slot, 0))),
-            &player_runtime,
-        );
-        let single = build_vertices(
-            &mut presentation,
-            &personal_inventory(&mut player_runtime, Some((slot, 1))),
-            &player_runtime,
-        );
-        let counted = build_vertices(
-            &mut presentation,
-            &personal_inventory(&mut player_runtime, Some((slot, 22))),
-            &player_runtime,
-        );
-
-        assert_eq!(empty, unknown, "empty cells add no item geometry");
-        assert_eq!(
-            single, empty,
-            "one-count stacks add no count or phantom icon"
-        );
-        assert_missing_icon_count_delta(single, counted);
-
+        let mut presentation = presentation();
+        let runtime = personal_inventory(&mut player, Some((slot, 22)));
+        let (counts, nodes) = draw(&mut presentation, &runtime, &player);
         presentation.hud_frame_mut().inventory_icons.0[slot] = Some(IconRef {
+            color_mask: None,
             page: 0,
             uv: [0, 0, 1, 1],
             glint: false,
         });
-        let with_icon = build_vertices(
-            &mut presentation,
-            &personal_inventory(&mut player_runtime, Some((slot, 22))),
-            &player_runtime,
-        );
         assert_eq!(
-            with_icon,
-            counted + VERTICES_PER_QUAD,
-            "a resolved icon still adds exactly its existing sprite quad"
+            draw(&mut presentation, &runtime, &player),
+            (counts, nodes + 1),
+            "slot {slot}"
         );
     }
 }
 
 #[test]
-fn ordinary_block_icon_uses_existing_inventory_and_hotbar_quads() {
+fn ordinary_block_icon_draws_in_inventory_and_hotbar_cells() {
     let mut player_runtime = player_state::PlayerState::new(1);
 
     use crate::ui_runtime::presentation::publish::capture_hud_frame;
@@ -260,26 +283,28 @@ fn ordinary_block_icon_uses_existing_inventory_and_hotbar_quads() {
             Arc::clone(&icon),
         )
         .unwrap();
+        presentation
+            .enable_json_ui_inline(crate::test_support::container_carrier())
+            .unwrap();
         let mut runtime = personal_inventory(&mut player_runtime, Some((slot, 22)));
-        let mut without_icon =
-            UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
+        let mut without_icon = self::presentation();
         capture_hud_frame(
             &player_runtime,
             &mut runtime,
             &mut without_icon,
-            Some(&stream),
-            semantic_input::PerspectiveMode::FirstPerson,
+            Some(stream.authority().inventory_ui()),
+            true,
             1,
             Default::default(),
         );
-        let baseline = build_vertices(&mut without_icon, &runtime, &player_runtime);
+        let (counts, nodes) = draw(&mut without_icon, &runtime, &player_runtime);
         let resolved = presentation.item_icon("minecraft:stone", 0).unwrap();
         capture_hud_frame(
             &player_runtime,
             &mut runtime,
             &mut presentation,
-            Some(&stream),
-            semantic_input::PerspectiveMode::FirstPerson,
+            Some(stream.authority().inventory_ui()),
+            true,
             1,
             Default::default(),
         );
@@ -290,213 +315,13 @@ fn ordinary_block_icon_uses_existing_inventory_and_hotbar_quads() {
         if slot < 9 {
             assert_eq!(presentation.hud_frame().hotbar_icons[slot], Some(resolved));
         }
-        let with_icon = build_vertices(&mut presentation, &runtime, &player_runtime);
-        assert_eq!(with_icon, baseline + 4);
+        assert_eq!(
+            draw(&mut presentation, &runtime, &player_runtime),
+            (counts, nodes + 1)
+        );
         assert_eq!(presentation.item_icon("minecraft:stone", 1), Some(resolved));
         assert!(presentation.item_icon("minecraft:unknown", 0).is_none());
     }
-}
-
-#[test]
-fn storage_27_and_54_counts_do_not_depend_on_item_icons() {
-    let mut player_runtime = player_state::PlayerState::new(1);
-
-    for slot_count in [27, 54] {
-        let mut presentation =
-            UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
-        let baseline = build_vertices(
-            &mut presentation,
-            &storage_inventory(&mut player_runtime, slot_count, None, None, None),
-            &player_runtime,
-        );
-        let storage_count = build_vertices(
-            &mut presentation,
-            &storage_inventory(
-                &mut player_runtime,
-                slot_count,
-                Some((slot_count - 1, 22)),
-                None,
-                None,
-            ),
-            &player_runtime,
-        );
-        assert_missing_icon_count_delta(baseline, storage_count);
-
-        let player_count = build_vertices(
-            &mut presentation,
-            &storage_inventory(&mut player_runtime, slot_count, None, Some((9, 22)), None),
-            &player_runtime,
-        );
-        assert_missing_icon_count_delta(baseline, player_count);
-    }
-}
-
-#[test]
-fn cursor_count_renders_without_an_icon_on_personal_and_storage_screens() {
-    let mut player_runtime = player_state::PlayerState::new(1);
-
-    let mut presentation = UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
-    let mut personal_single = personal_inventory(&mut player_runtime, None);
-    personal_single
-        .inventory_ledger_mut(&mut player_runtime)
-        .apply(&InventoryEvent::Content(InventoryContentEvent {
-            container: ContainerIdentity {
-                window_id: None,
-                slot_type: Some(protocol::CONTAINER_NAME_CURSOR),
-                dynamic_id: None,
-            },
-            slots: Arc::from([stack(1)]),
-            storage_item: NetworkItemStack::empty(),
-        }));
-    personal_single.set_inventory_pointer_gui(Some([320.0, 180.0]));
-    let single = build_vertices(&mut presentation, &personal_single, &player_runtime);
-
-    let mut personal_counted = personal_inventory(&mut player_runtime, None);
-    personal_counted
-        .inventory_ledger_mut(&mut player_runtime)
-        .apply(&InventoryEvent::Content(InventoryContentEvent {
-            container: ContainerIdentity {
-                window_id: None,
-                slot_type: Some(protocol::CONTAINER_NAME_CURSOR),
-                dynamic_id: None,
-            },
-            slots: Arc::from([stack(22)]),
-            storage_item: NetworkItemStack::empty(),
-        }));
-    personal_counted.set_inventory_pointer_gui(Some([320.0, 180.0]));
-    let counted = build_vertices(&mut presentation, &personal_counted, &player_runtime);
-    assert_missing_icon_count_delta(single, counted);
-
-    let storage_single = build_vertices(
-        &mut presentation,
-        &storage_inventory(&mut player_runtime, 27, None, None, Some(1)),
-        &player_runtime,
-    );
-    let storage_counted = build_vertices(
-        &mut presentation,
-        &storage_inventory(&mut player_runtime, 27, None, None, Some(22)),
-        &player_runtime,
-    );
-    assert_missing_icon_count_delta(storage_single, storage_counted);
-}
-
-#[test]
-fn offhand_count_does_not_depend_on_item_icon() {
-    let mut player_runtime = player_state::PlayerState::new(1);
-
-    let runtime = |player_runtime: &mut player_state::PlayerState, count| {
-        *player_runtime = player_state::PlayerState::new(1);
-        let mut runtime = UiRuntime::new(1);
-        runtime.publish_inventory_authority(player_runtime, protocol::InventoryAuthority::Server);
-        runtime
-            .publish_local_runtime_id(player_runtime, 1, 42)
-            .unwrap();
-        runtime.retain_local_selected_equipment(
-            player_runtime,
-            1,
-            EquipmentEvent {
-                actor_runtime_id: 7,
-                stack: stack(count),
-                inventory_slot: 0,
-                selected_slot: 0,
-                window_id: protocol::OFFHAND_WINDOW_ID as u8,
-                handedness: Some(ActorHandedness::Left),
-            },
-        );
-        runtime.toggle_inventory(player_runtime, None);
-        runtime
-    };
-    let mut presentation = UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
-    let single = build_vertices(
-        &mut presentation,
-        &runtime(&mut player_runtime, 1),
-        &player_runtime,
-    );
-    let counted = build_vertices(
-        &mut presentation,
-        &runtime(&mut player_runtime, 22),
-        &player_runtime,
-    );
-    assert_missing_icon_count_delta(single, counted);
-}
-
-#[test]
-fn review_carried_item_draws_after_the_recipe_panel() {
-    use crate::ui_runtime::presentation::hud_layout::{HudGeometry, HudLayout};
-    let mut player_runtime = player_state::PlayerState::new(1);
-    let mut runtime = personal_inventory(&mut player_runtime, None);
-    runtime
-        .inventory_ledger_mut(&mut player_runtime)
-        .apply(&InventoryEvent::Content(InventoryContentEvent {
-            container: ContainerIdentity {
-                window_id: None,
-                slot_type: Some(protocol::CONTAINER_NAME_CURSOR),
-                dynamic_id: None,
-            },
-            slots: Arc::from([stack(1)]),
-            storage_item: NetworkItemStack::empty(),
-        }));
-    runtime.set_inventory_pointer_gui(Some([80.0, 120.0]));
-    runtime
-        .select_inventory_layout(&mut player_runtime, 2)
-        .unwrap();
-    let presentation = UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
-    let (mut nodes, mut next, mut layouts) =
-        (Vec::new(), 1, ui::TextLayoutCache::new(128, 1024 * 1024));
-    let mut frame = super::super::hud_layout::HudFrame {
-        cursor_icon: Some(IconRef {
-            page: 77,
-            uv: [0, 0, 16, 16],
-            glint: false,
-        }),
-        ..Default::default()
-    };
-    frame.window_icons.book[0] = Some(IconRef {
-        page: 78,
-        uv: [0, 0, 16, 16],
-        glint: false,
-    });
-    let mut layout = HudLayout::new(
-        &mut nodes,
-        &mut next,
-        presentation.hud_textures.as_ref().unwrap(),
-        &mut layouts,
-        &presentation.font,
-        0,
-        HudGeometry::new([1280, 720], 1.0, ui::SafeArea::ZERO, Some(2)).unwrap(),
-    )
-    .unwrap();
-    layout
-        .append(&player_runtime, &runtime, &frame, true)
-        .unwrap();
-    let cursor = nodes
-        .iter()
-        .position(|node| {
-            matches!(
-                node.visual(),
-                ui::UiVisual::Sprite {
-                    texture_page: 77,
-                    ..
-                }
-            )
-        })
-        .unwrap();
-    let recipe = nodes
-        .iter()
-        .position(|node| {
-            matches!(
-                node.visual(),
-                ui::UiVisual::Sprite {
-                    texture_page: 78,
-                    ..
-                }
-            )
-        })
-        .expect("the open recipe panel draws its item");
-    assert!(
-        recipe < cursor,
-        "the recipe panel painted over the carried item"
-    );
 }
 
 /// Book entries resolve icons like inventory slots, so enchanted items glint in the list too.
@@ -586,8 +411,8 @@ fn recipe_book_entries_glint_like_inventory_slots() {
         &player_runtime,
         &mut runtime,
         &mut presentation,
-        Some(&stream),
-        semantic_input::PerspectiveMode::FirstPerson,
+        Some(stream.authority().inventory_ui()),
+        true,
         1,
         Default::default(),
     );
@@ -603,45 +428,72 @@ fn recipe_book_entries_glint_like_inventory_slots() {
 }
 
 #[test]
-fn cursor_durability_paints_on_fallback_personal_and_storage_screens() {
-    for storage in [false, true] {
-        let mut player = player_state::PlayerState::new(1);
-        let mut runtime = if storage {
-            storage_inventory(&mut player, 27, None, None, Some(1))
+fn creative_boots_group_shows_only_its_heading_and_member_shows_stats() {
+    use crate::ui_runtime::presentation::publish::capture_hud_frame;
+    use ui_screens::container_actions::InventoryCellHit;
+
+    let stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+        local_player_unique_id: 1,
+        local_player_runtime_id: 42,
+        dimension: 0,
+        player_position: [0.; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    });
+    let boots = NetworkItemStack {
+        network_id: protocol::vanilla_item_registry()
+            .iter()
+            .find(|item| item.identifier.as_ref() == "minecraft:leather_boots")
+            .unwrap()
+            .network_id,
+        count: 1,
+        ..NetworkItemStack::empty()
+    };
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = personal_inventory(&mut player, None);
+    player
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Creative);
+    let ledger = runtime.inventory_ledger_mut(&mut player);
+    ledger.apply_registry(&protocol::ItemRegistryEvent {
+        entries: protocol::vanilla_item_registry(),
+    });
+    ledger.apply(&InventoryEvent::Creative(protocol::CreativeContentEvent {
+        groups: Arc::from([protocol::CreativeGroup {
+            category: protocol::CreativeCategory::Equipment,
+            name: "Boots".into(),
+            icon: Some(boots.clone()),
+        }]),
+        items: Arc::from([1, 2].map(|id| protocol::CreativeItem {
+            creative_network_id: id,
+            group: 0,
+            stack: boots.clone(),
+        })),
+        skipped: 0,
+    }));
+    runtime.screen_state_mut().select_tab(2);
+    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+    for (expanded, index) in [(false, 0), (true, 0), (true, 1)] {
+        if expanded {
+            runtime.screen_state_mut().creative_expanded.insert(0);
+        }
+        runtime.screen_state_mut().hover = Some(InventoryCellHit::RecipeBook(index));
+        capture_hud_frame(
+            &player,
+            &mut runtime,
+            &mut presentation,
+            Some(stream.authority().inventory_ui()),
+            true,
+            1,
+            Default::default(),
+        );
+        let tooltip = &presentation.hud_frame().window_text.tooltip;
+        if index == 0 {
+            assert_eq!(tooltip.len(), 1);
+            assert_eq!(tooltip[0].text, "Boots§r");
         } else {
-            let mut runtime = personal_inventory(&mut player, Some((0, 1)));
-            let ledger = runtime.inventory_ledger_mut(&mut player);
-            assert!(ledger.mark_transport_enqueued(0));
-            ledger.apply(&InventoryEvent::Open(ContainerOpenEvent {
-                container: ContainerIdentity::window(2),
-                window_type: inventory::inventory_ledger::PERSONAL_INVENTORY_WINDOW_TYPE,
-                position: [0; 3],
-                runtime_entity_id: -1,
-            }));
-            ledger.begin_take_count(0, 1).unwrap();
-            runtime.set_inventory_pointer_gui(Some([320.0, 180.0]));
-            runtime
-        };
-        runtime.set_inventory_pointer_gui(Some([320.0, 180.0]));
-        let mut presentation =
-            UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
-        for durability in [None, Some(0.5)] {
-            presentation.hud_frame_mut().cursor_durability = durability;
-            let input = presentation
-                .build(
-                    &player,
-                    &runtime,
-                    0,
-                    [1280, 720],
-                    ui::DpiScale::new(1.0).unwrap(),
-                )
-                .unwrap();
-            let pixels = super::super::forms::snapshot::rasterize(&input);
-            assert_eq!(
-                pixels.pixels().any(|pixel| pixel.0 == [255, 255, 0, 255]),
-                durability.is_some(),
-                "the cursor bar must paint on storage={storage}"
-            );
+            assert_eq!(tooltip[1].text, "+1 Armor");
         }
     }
 }

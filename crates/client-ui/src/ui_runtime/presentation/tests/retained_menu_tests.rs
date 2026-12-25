@@ -33,9 +33,9 @@ fn settled_launcher_menus_do_not_allocate_rebuild_or_republish_unchanged_input()
             frame(&mut presentation, millis);
         }
         let before = frame(&mut presentation, 1500);
-        let trees = presentation.tree_builds;
-        let paints = presentation.oreui_paints;
-        let shapes = presentation.layouts.built_layout_count();
+        let trees = presentation.publication.tree_builds;
+        let paints = presentation.publication.oreui_paints;
+        let shapes = presentation.text.layouts.built_layout_count();
         let (_, allocations) = test_alloc::count(|| {
             for millis in 1600..1610 {
                 let after = frame(&mut presentation, millis);
@@ -45,9 +45,9 @@ fn settled_launcher_menus_do_not_allocate_rebuild_or_republish_unchanged_input()
             }
         });
         assert_eq!(allocations, 0, "{screen:?}");
-        assert_eq!(presentation.tree_builds, trees);
-        assert_eq!(presentation.oreui_paints, paints);
-        assert_eq!(presentation.layouts.built_layout_count(), shapes);
+        assert_eq!(presentation.publication.tree_builds, trees);
+        assert_eq!(presentation.publication.oreui_paints, paints);
+        assert_eq!(presentation.text.layouts.built_layout_count(), shapes);
     }
 }
 
@@ -76,12 +76,12 @@ fn retained_launcher_frames_update_for_focus_viewport_and_open_dialogs() {
     view.focused_action = Some(launcher::menu::MenuAction::PlayAddServer);
     view.navigation_focus_visible = true;
     presentation.set_menu_view(Some(view.clone()));
-    let paints = presentation.oreui_paints;
+    let paints = presentation.publication.oreui_paints;
     presentation
         .build(&player, &runtime, 2000, [1280, 720], dpi)
         .unwrap();
     assert!(
-        presentation.oreui_paints > paints,
+        presentation.publication.oreui_paints > paints,
         "focus changes repaint immediately"
     );
     let focused = presentation
@@ -90,6 +90,7 @@ fn retained_launcher_frames_update_for_focus_viewport_and_open_dialogs() {
     assert!(focused.revision > idle.revision);
     assert!(
         presentation
+            .menu
             .menu_hit_targets
             .iter()
             .any(|(action, _)| *action == launcher::menu::MenuAction::PlayAddServer)
@@ -100,12 +101,12 @@ fn retained_launcher_frames_update_for_focus_viewport_and_open_dialogs() {
     assert!(resized.revision > focused.revision);
     view.dialog = Some(launcher::menu::MenuDialog::Exit);
     presentation.set_menu_view(Some(view));
-    let paints = presentation.oreui_paints;
+    let paints = presentation.publication.oreui_paints;
     presentation
         .build(&player, &runtime, 3000, [1600, 900], dpi)
         .unwrap();
     assert!(
-        presentation.oreui_paints > paints,
+        presentation.publication.oreui_paints > paints,
         "opening a dialog repaints immediately"
     );
     let dialog = presentation
@@ -114,6 +115,7 @@ fn retained_launcher_frames_update_for_focus_viewport_and_open_dialogs() {
     assert!(dialog.revision > resized.revision);
     assert!(
         !presentation
+            .menu
             .menu_hit_targets
             .iter()
             .any(|(action, _)| *action == launcher::menu::MenuAction::PlayAddServer)
@@ -139,14 +141,14 @@ fn remembering_an_owned_menu_snapshot_does_not_allocate() {
             .build(&player, &runtime, clock, [1280, 720], dpi)
             .unwrap();
     }
-    presentation.retained_menu = None;
-    presentation.menu_scrolls = Default::default();
+    presentation.menu.retained_menu = None;
+    presentation.menu.menu_scrolls = Default::default();
     let frame = ([1280, 720], dpi.get(), presentation.safe_area);
     let (_, allocations) = test_alloc::count(|| {
         presentation.remember_menu(&runtime, frame);
     });
     assert!(
-        presentation.retained_menu.is_some(),
+        presentation.menu.retained_menu.is_some(),
         "a completed settled frame is retained"
     );
     assert_eq!(
@@ -176,9 +178,12 @@ fn owned_menu_snapshot_caret_keeps_blinking_and_restarts_after_edit() {
         presentation
             .build(&player, &runtime, clock, [1280, 720], dpi)
             .unwrap();
-        assert_eq!(presentation.menu_view.as_ref().unwrap().caret.shown, shown);
+        assert_eq!(
+            presentation.menu.menu_view.as_ref().unwrap().caret.shown,
+            shown
+        );
         assert!(
-            presentation.retained_menu.is_none(),
+            presentation.menu.retained_menu.is_none(),
             "focused text remains live"
         );
     }
@@ -189,7 +194,7 @@ fn owned_menu_snapshot_caret_keeps_blinking_and_restarts_after_edit() {
         .build(&player, &runtime, 3 * blink, [1280, 720], dpi)
         .unwrap();
     assert!(
-        presentation.menu_view.as_ref().unwrap().caret.shown,
+        presentation.menu.menu_view.as_ref().unwrap().caret.shown,
         "an edit restarts the blink"
     );
 }
@@ -207,7 +212,8 @@ fn publication_updates_changed_menu_icons_without_copying_unchanged_snapshots() 
     let mut view = MenuView::new(true, "Owned profile".repeat(128));
     view.screen = MenuScreen::Settings;
     view.profile_icon = Some(ui::IconRef {
-        page: presentation.solid_texture_page,
+        color_mask: None,
+        page: presentation.images.solid_texture_page,
         uv: [0, 0, 1, 1],
         glint: false,
     });
@@ -218,7 +224,7 @@ fn publication_updates_changed_menu_icons_without_copying_unchanged_snapshots() 
             .build(&player, &runtime, clock, [1280, 720], dpi)
             .unwrap();
     }
-    let paints = presentation.oreui_paints;
+    let paints = presentation.publication.oreui_paints;
     for clock in [2000, 2500, 3000] {
         let prepared = PendingUiPublication {
             inventory: runtime.capture_presentation_inventory(&player),
@@ -234,35 +240,45 @@ fn publication_updates_changed_menu_icons_without_copying_unchanged_snapshots() 
             physical_size: [1280, 720],
             dpi_scale: dpi,
         };
-        render_prepared_ui(&player, &mut runtime, &mut presentation, prepared).unwrap();
+        render_prepared_ui(
+            &player,
+            &mut runtime,
+            &mut presentation,
+            prepared,
+            render_model::UiRebuildCause::UiRuntime.into(),
+        )
+        .unwrap()
+        .expect("a changed frame builds");
     }
     assert_eq!(
-        presentation.menu_view.as_ref().unwrap().profile_icon,
+        presentation.menu.menu_view.as_ref().unwrap().profile_icon,
         presentation.player_preview_icon()
     );
     assert_ne!(
-        presentation.menu_view.as_ref().unwrap().profile_icon,
+        presentation.menu.menu_view.as_ref().unwrap().profile_icon,
         Some(ui::IconRef {
-            page: presentation.solid_texture_page,
+            color_mask: None,
+            page: presentation.images.solid_texture_page,
             uv: [0, 0, 1, 1],
             glint: false,
         })
     );
     assert!(
-        presentation.oreui_paints > paints,
+        presentation.publication.oreui_paints > paints,
         "a changed profile icon repaints the menu"
     );
     assert!(
-        presentation.retained_menu.is_some(),
+        presentation.menu.retained_menu.is_some(),
         "the changed frame settles"
     );
     let name = presentation
+        .menu
         .menu_view
         .as_ref()
         .unwrap()
         .display_name
         .as_ptr();
-    let paints = presentation.oreui_paints;
+    let paints = presentation.publication.oreui_paints;
     let prepared = PendingUiPublication {
         inventory: runtime.capture_presentation_inventory(&player),
         preview: PreviewCapture {
@@ -277,9 +293,18 @@ fn publication_updates_changed_menu_icons_without_copying_unchanged_snapshots() 
         physical_size: [1280, 720],
         dpi_scale: dpi,
     };
-    render_prepared_ui(&player, &mut runtime, &mut presentation, prepared).unwrap();
+    render_prepared_ui(
+        &player,
+        &mut runtime,
+        &mut presentation,
+        prepared,
+        render_model::UiRebuildCause::UiRuntime.into(),
+    )
+    .unwrap()
+    .expect("a changed frame builds");
     assert_eq!(
         presentation
+            .menu
             .menu_view
             .as_ref()
             .unwrap()
@@ -288,7 +313,7 @@ fn publication_updates_changed_menu_icons_without_copying_unchanged_snapshots() 
         name,
         "an unchanged icon keeps the owned menu allocation"
     );
-    assert_eq!(presentation.oreui_paints, paints);
+    assert_eq!(presentation.publication.oreui_paints, paints);
 }
 
 #[test]
@@ -306,12 +331,12 @@ fn publishing_equal_owned_menu_snapshots_does_not_allocate() {
     let changed = MenuView::new(true, "Changed snapshot".into());
     presentation.set_menu_view(Some(changed));
     assert_eq!(
-        presentation.menu_view.as_ref().unwrap().display_name,
+        presentation.menu.menu_view.as_ref().unwrap().display_name,
         "Changed snapshot"
     );
     presentation.set_menu_view(None);
     assert!(
-        presentation.menu_view.is_none(),
+        presentation.menu.menu_view.is_none(),
         "clearing a view still removes it"
     );
 }
@@ -335,7 +360,7 @@ fn retained_menu_is_invalidated_by_presentation_owned_experience_modal() {
             .build(&player, &runtime, clock, [1280, 720], dpi)
             .unwrap();
     }
-    assert!(presentation.retained_menu.is_some());
+    assert!(presentation.menu.retained_menu.is_some());
     let mut modal = server_experience::screen::Modal::default();
     modal.open(Some("ui/fixture.json".into()));
     let files = Arc::new(server_experience::screen::Files::default());
@@ -351,13 +376,13 @@ fn retained_menu_is_invalidated_by_presentation_owned_experience_modal() {
     );
     presentation.remember_menu(&runtime, frame);
     assert!(
-        presentation.retained_menu.is_none(),
+        presentation.menu.retained_menu.is_none(),
         "modal frames remain live"
     );
     presentation.set_experience_modal(None);
     presentation.remember_menu(&runtime, frame);
     assert!(
-        presentation.retained_menu.is_some(),
+        presentation.menu.retained_menu.is_some(),
         "closing the modal restores retention"
     );
 }

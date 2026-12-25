@@ -74,7 +74,7 @@ pub fn trace_server_control(
     }
     let mut record = match control {
         CommittedControlEvent::PlayerMovementCorrection { correction, .. } => {
-            let sent = ticker.sent_history.iter().find(|sent| {
+            let sent = ticker.queues.sent_history.iter().find(|sent| {
                 sent.session_generation == ticker.session_generation && sent.tick == correction.tick
             });
             let retained = physics.sample_at(correction.tick);
@@ -111,6 +111,13 @@ pub fn trace_server_control(
             "kind": "move_player", "tick": movement.source_tick,
             "position": movement.position, "pitch": movement.pitch, "yaw": movement.yaw,
             "on_ground": movement.on_ground, "teleported": movement.mode.is_teleport(),
+        }),
+        CommittedControlEvent::LocalActorMove {
+            movement, resolved, ..
+        } => json!({
+            "kind": "local_actor_move", "position": resolved.position,
+            "on_ground": movement.on_ground, "teleported": movement.teleported,
+            "force_local_move": movement.force_local_move,
         }),
         _ => return,
     };

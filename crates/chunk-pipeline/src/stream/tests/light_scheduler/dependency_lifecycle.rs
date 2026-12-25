@@ -16,12 +16,10 @@ fn removing_waiter_target_has_face_bounded_work_and_exact_graph_effect() {
                 .mesh_dependents()
                 .find(|waiter| *waiter != *source && *waiter != target)
                 .unwrap();
-            stream
-                .lighting
-                .waiters
-                .entry(*source)
-                .or_default()
-                .extend([target, retained_waiter]);
+            for waiter in [target, retained_waiter] {
+                stream.lighting.waiters.await_input(*source, waiter);
+                stream.lighting.waiters.await_exclusion(*source, waiter);
+            }
         }
         for offset in 0..256 {
             let unrelated_source = SubChunkKey::new(
@@ -32,16 +30,14 @@ fn removing_waiter_target_has_face_bounded_work_and_exact_graph_effect() {
             );
             let unrelated_waiter =
                 SubChunkKey::new(2, offset.saturating_add(1), offset * 2, offset * 3);
-            stream
-                .lighting
-                .waiters
-                .entry(unrelated_source)
-                .or_default()
-                .insert(unrelated_waiter);
+            let waiters = &mut stream.lighting.waiters;
+            waiters.await_input(unrelated_source, unrelated_waiter);
+            waiters.await_exclusion(unrelated_source, unrelated_waiter);
         }
-        let before = stream.lighting.waiters.clone();
+        let before = stream.lighting.waiters.inputs();
+        assert_eq!(stream.lighting.waiters.exclusions(), before);
 
-        let probes = stream.lighting.remove_waiter_target(target);
+        let probes = stream.lighting.waiters.remove_target(target);
 
         assert!(probes <= 6, "target removal probed {probes} waiter sources");
         let mut expected = before;
@@ -52,21 +48,19 @@ fn removing_waiter_target_has_face_bounded_work_and_exact_graph_effect() {
                 expected.remove(&source);
             }
         }
-        assert_eq!(stream.lighting.waiters, expected);
+        assert_eq!(stream.lighting.waiters.inputs(), expected);
+        assert_eq!(stream.lighting.waiters.exclusions(), expected);
     }
 
     let mut stream = lit_stream(0);
     let target = SubChunkKey::new(0, 0, 0, 0);
     for source in target.mesh_dependents().filter(|source| *source != target) {
-        stream
-            .lighting
-            .waiters
-            .entry(source)
-            .or_default()
-            .insert(target);
+        stream.lighting.waiters.await_input(source, target);
+        stream.lighting.waiters.await_exclusion(source, target);
     }
-    assert!(stream.lighting.remove_waiter_target(target) <= 6);
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.remove_target(target) <= 6);
+    assert!(stream.lighting.waiters.inputs().is_empty());
+    assert!(stream.lighting.waiters.exclusions().is_empty());
 }
 
 #[test]
@@ -81,21 +75,17 @@ fn unchanged_uniform_light_completion_preserves_mesh_currentness_and_waiters() {
     install_current_light(&mut stream, key, 0, 0, false);
     install_current_light(&mut stream, waiter, 0, 0, false);
     let original_light = Arc::clone(stream.lighting.store.light(key).unwrap());
-    let original_direct = Arc::clone(&stream.lighting.direct_sky[&key].mask);
-    let original_ownership = stream.lighting.ownership[&key];
+    let original_direct = Arc::clone(&stream.lighting.sections.sky(key).mask);
+    let original_ownership = stream.lighting.sections.ownership(key).unwrap();
 
     let mesh_revision = stream.mark_dirty_exact(key, Instant::now());
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     let mesh_completion = stream
+        .mesh
         .mesh_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("mesh worker completion");
-    stream
-        .lighting
-        .waiters
-        .entry(key)
-        .or_default()
-        .insert(waiter);
+    stream.lighting.waiters.await_input(key, waiter);
     stream.mark_light_dirty_exact(key).unwrap();
     complete_one_light(&mut stream, [0.0; 3]);
 
@@ -104,17 +94,23 @@ fn unchanged_uniform_light_completion_preserves_mesh_currentness_and_waiters() {
         &original_light
     ));
     assert!(Arc::ptr_eq(
-        &stream.lighting.direct_sky[&key].mask,
+        &stream.lighting.sections.sky(key).mask,
         &original_direct
     ));
-    assert_eq!(stream.lighting.ownership[&key], original_ownership);
-    assert!(!stream.mesh_jobs.pending.contains_key(&key));
     assert_eq!(
-        stream.revisions.dirty(key).map(|dirty| dirty.revision),
+        stream.lighting.sections.ownership(key).unwrap(),
+        original_ownership
+    );
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&key));
+    assert_eq!(
+        stream.mesh.revisions.dirty(key).map(|dirty| dirty.revision),
         Some(mesh_revision)
     );
-    assert_eq!(stream.mesh_jobs.in_flight.get(&key), Some(&mesh_revision));
-    assert!(!stream.lighting.waiters.contains_key(&key));
+    assert_eq!(
+        stream.mesh.mesh_jobs.in_flight[&key].revision,
+        mesh_revision
+    );
+    assert!(!stream.lighting.waiters.inputs().contains_key(&key));
     assert!(stream.lighting.jobs.pending.contains_key(&waiter));
 
     stream.accept_mesh_completion(mesh_completion);
@@ -171,11 +167,16 @@ fn deterministic_solver_failure_terminalizes_only_that_generation() {
 
     assert!(stream.lighting.jobs.in_flight.is_empty());
     assert!(stream.lighting.jobs.pending.is_empty());
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
     assert!(!stream.light_is_current(failed));
     assert!(!stream.light_is_current(waiter));
-    assert!(!stream.lighting.ownership.contains_key(&waiter));
+    assert!(stream.lighting.sections.ownership(waiter).is_none());
+    assert_eq!(stream.stats().terminal_light_failures, 1);
     assert_eq!(stream.dispatch_light_jobs([8.0; 3], usize::MAX), 0);
+    stream.lighting.remove_key(waiter);
+    assert_eq!(stream.stats().terminal_light_failures, 1);
+    stream.lighting.remove_key(failed);
+    assert_eq!(stream.stats().terminal_light_failures, 0);
 }
 
 #[test]
@@ -187,17 +188,17 @@ fn redirtying_a_dependency_preserves_targets_waiting_for_it() {
         .authority
         .commit_sub_chunk(dependency, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(dependency);
+    stream.residency.resident.insert(dependency);
     stream.mark_changed(dependency, Instant::now());
     complete_one_light(&mut stream, [8.0, 8.0, 8.0]);
     stream.record_known_air(target);
     stream.mark_changed(target, Instant::now());
     assert_eq!(stream.dispatch_light_jobs([24.0, 8.0, 8.0], 1), 1);
-    assert!(stream.lighting.waiters[&dependency].contains(&target));
+    assert!(stream.lighting.waiters.inputs()[&dependency].contains(&target));
 
     stream.mark_light_dirty_exact(dependency);
 
-    assert!(stream.lighting.waiters[&dependency].contains(&target));
+    assert!(stream.lighting.waiters.inputs()[&dependency].contains(&target));
 }
 
 #[test]
@@ -214,13 +215,8 @@ fn settled_dependency_wakeup_preserves_an_already_pending_target_revision() {
                 .unwrap();
             let queued_at = stream.lighting.jobs.pending[&target].queued_at;
             stream.lighting.jobs.scan.clear();
-            stream
-                .lighting
-                .waiters
-                .entry(source)
-                .or_default()
-                .insert(target);
-            let direct_sky = stream.lighting.direct_sky[&source].clone();
+            stream.lighting.waiters.await_input(source, target);
+            let direct_sky = stream.lighting.sections.sky(source).clone();
 
             stream.finish_accepted_light_completion(
                 source,
@@ -240,11 +236,8 @@ fn settled_dependency_wakeup_preserves_an_already_pending_target_revision() {
                 stream.lighting.jobs.pending[&target].urgent,
                 effective_urgent
             );
-            assert_eq!(
-                stream.lighting.priority_wakeups.get(&target),
-                Some(&pending_revision)
-            );
-            assert!(!stream.lighting.waiters.contains_key(&source));
+            assert!(stream.lighting.jobs.pending[&target].woken);
+            assert!(!stream.lighting.waiters.inputs().contains_key(&source));
             let queued = if effective_urgent {
                 stream.lighting.jobs.scan.front()
             } else {
@@ -275,7 +268,7 @@ fn ordinary_dependency_wakeup_requeues_a_consumed_pending_candidate() {
     let below_revision = stream.mark_light_dirty_exact(below).unwrap();
     let below_queued_at = stream.lighting.jobs.pending[&below].queued_at;
     assert_eq!(stream.dispatch_light_jobs(camera, 1), 0);
-    assert!(stream.lighting.waiters[&top].contains(&below));
+    assert!(stream.lighting.waiters.inputs()[&top].contains(&below));
     assert!(stream.lighting.jobs.scan.is_empty());
 
     stream.accept_light_completion(top_completion);
@@ -294,7 +287,136 @@ fn ordinary_dependency_wakeup_requeues_a_consumed_pending_candidate() {
     assert!(stream.light_is_current(below));
     assert!(stream.lighting.jobs.pending.is_empty());
     assert!(stream.lighting.jobs.in_flight.is_empty());
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
+}
+
+/// A changed face releases its deferred neighbour before lower-priority ready lighting.
+#[test]
+fn changed_light_face_wakes_deferred_ordinary_neighbour() {
+    assert_adjacent_light_completion_wakes_target(1, false);
+}
+
+/// An unchanged face still releases work excluded by an active neighbour.
+#[test]
+fn unchanged_light_completion_wakes_deferred_ordinary_neighbour() {
+    assert_adjacent_light_completion_wakes_target(2, false);
+}
+
+/// Releasing one neighbour keeps the target blocked until its other neighbour finishes.
+#[test]
+fn unchanged_light_completion_wakes_deferred_ordinary_neighbour_after_second_blocker() {
+    assert_adjacent_light_completion_wakes_target(2, true);
+}
+
+/// Checks completion wakeups outside local probes while farther ready work remains queued.
+fn assert_adjacent_light_completion_wakes_target(source_block: u32, second_blocker: bool) {
+    let mut stream = lit_stream(1);
+    let source = SubChunkKey::new(1, 12, 0, 0);
+    let target = SubChunkKey::new(1, 13, 0, 0);
+    let blocker = SubChunkKey::new(1, 14, 0, 0);
+    let distant = [SubChunkKey::new(1, 16, 0, 0), SubChunkKey::new(1, 18, 0, 0)];
+    let camera = [8.0; 3];
+    for key in [source, target]
+        .into_iter()
+        .chain(distant)
+        .chain(second_blocker.then_some(blocker))
+    {
+        let block = if key == source {
+            source_block
+        } else if key == blocker {
+            2
+        } else {
+            3
+        };
+        stream
+            .authority
+            .commit_sub_chunk(key, super::uniform_sub_chunk(block))
+            .unwrap();
+        install_current_light(&mut stream, key, 0, 0, false);
+        stream.mark_light_dirty_exact(key).unwrap();
+    }
+    let view = stream.scheduler_view(camera);
+    assert!(view.startup_center.is_none());
+    assert!(!scheduler::light_column_is_near(view, target));
+    stream.mark_dirty_exact(target, Instant::now());
+    let pending = stream.lighting.jobs.pending[&target];
+
+    assert_eq!(stream.dispatch_light_jobs(camera, 1), 1);
+    assert!(stream.lighting.jobs.in_flight.contains_key(&source));
+    assert_eq!(stream.dispatch_light_jobs(camera, 1), 1);
+    let next = if second_blocker { blocker } else { distant[0] };
+    assert!(stream.lighting.jobs.in_flight.contains_key(&next));
+    assert!(!stream.lighting.jobs.in_flight.contains_key(&target));
+    assert!(stream.mesh_light_halo(target).is_none());
+
+    let mut completed = Vec::new();
+    test_time::eventually("source and next light completions", || {
+        completed.extend(stream.lighting.rx.try_iter());
+        completed.len() == 2
+    });
+    let source_index = completed
+        .iter()
+        .position(|completion| completion.key == source)
+        .unwrap();
+    let source_completion = completed.swap_remove(source_index);
+    let target_face = LIGHT_NEIGHBOUR_OFFSETS
+        .iter()
+        .position(|&offset| offset_sub_chunk_key(source, offset) == Some(target))
+        .unwrap();
+    let solved = source_completion.result.as_ref().unwrap();
+    assert_eq!(solved.changed_faces[target_face], source_block == 1);
+    if source_block == 2 {
+        assert!(!solved.light_levels_changed);
+        assert!(!solved.direct_sky_changed);
+        assert_eq!(solved.changed_faces, [false; 6]);
+    }
+    stream.accept_light_completion(source_completion);
+    if second_blocker {
+        assert_eq!(stream.dispatch_light_jobs(camera, 1), 1);
+        assert!(!stream.lighting.jobs.in_flight.contains_key(&target));
+        assert!(stream.lighting.jobs.in_flight.contains_key(&distant[0]));
+        assert!(stream.mesh_light_halo(target).is_none());
+        test_time::eventually("independent light completion", || {
+            let Ok(completion) = stream.lighting.rx.try_recv() else {
+                return false;
+            };
+            assert_eq!(completion.key, distant[0]);
+            stream.accept_light_completion(completion);
+            true
+        });
+    }
+    stream.accept_light_completion(completed.pop().unwrap());
+    assert_eq!(
+        stream.lighting.jobs.pending[&target].revision,
+        pending.revision
+    );
+    assert_eq!(
+        stream.lighting.jobs.pending[&target].queued_at,
+        pending.queued_at
+    );
+    assert!(stream.lighting.jobs.pending.contains_key(&distant[1]));
+    assert!(stream.mesh_light_halo(target).is_none());
+
+    stream.budget.poll_deadline = Some(Instant::now());
+    assert_eq!(stream.dispatch_light_jobs(camera, 1), 1);
+    assert!(
+        stream.lighting.jobs.in_flight.contains_key(&target),
+        "completed light left ready neighbour behind distant lighting"
+    );
+    assert!(!stream.lighting.jobs.in_flight.contains_key(&distant[1]));
+    assert!(stream.mesh_light_halo(target).is_none());
+    test_time::eventually("released neighbour light completion", || {
+        let Ok(completion) = stream.lighting.rx.try_recv() else {
+            return false;
+        };
+        assert_eq!(completion.key, target);
+        stream.accept_light_completion(completion);
+        true
+    });
+    assert!(stream.light_is_current(target));
+    assert!(stream.mesh_light_halo(target).is_some());
+    assert!(!stream.lighting.jobs.pending.contains_key(&source));
+    settle_light(&mut stream, camera);
 }
 
 #[test]
@@ -320,7 +442,7 @@ fn ordinary_dependency_wakeup_restores_a_consumed_urgent_candidate_to_the_front(
         .unwrap();
     let below_queued_at = stream.lighting.jobs.pending[&below].queued_at;
     assert_eq!(stream.dispatch_light_jobs(camera, 1), 0);
-    assert!(stream.lighting.waiters[&top].contains(&below));
+    assert!(stream.lighting.waiters.inputs()[&top].contains(&below));
     assert!(stream.lighting.jobs.scan.is_empty());
     let ordinary_revision = stream.mark_light_dirty_exact(ordinary).unwrap();
     assert_eq!(
@@ -357,7 +479,7 @@ fn ordinary_dependency_wakeup_restores_a_consumed_urgent_candidate_to_the_front(
     );
     assert!(stream.lighting.jobs.pending.is_empty());
     assert!(stream.lighting.jobs.in_flight.is_empty());
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
 }
 
 #[test]
@@ -370,7 +492,7 @@ fn settled_dependency_wakeup_still_invalidates_an_in_flight_target() {
     let dispatched_revision = stream.mark_light_dirty_exact(target).unwrap();
     let identity = LightJobIdentity {
         revision: dispatched_revision,
-        block_generation: stream.lighting.block_generations[&target],
+        block_generation: stream.lighting.sections.block_generation(target).unwrap(),
         previous_light_generation: stream
             .lighting
             .store
@@ -381,13 +503,8 @@ fn settled_dependency_wakeup_still_invalidates_an_in_flight_target() {
     };
     stream.lighting.jobs.pending.remove(&target);
     stream.lighting.jobs.in_flight.insert(target, identity);
-    stream
-        .lighting
-        .waiters
-        .entry(source)
-        .or_default()
-        .insert(target);
-    let direct_sky = stream.lighting.direct_sky[&source].clone();
+    stream.lighting.waiters.await_input(source, target);
+    let direct_sky = stream.lighting.sections.sky(source).clone();
 
     stream.finish_accepted_light_completion(source, 1, &direct_sky, [false; 6], true);
 
@@ -412,7 +529,7 @@ fn settled_dependency_wakeup_preserves_existing_in_flight_replacement() {
     let dispatched_revision = stream.mark_light_dirty_exact(target).unwrap();
     let identity = LightJobIdentity {
         revision: dispatched_revision,
-        block_generation: stream.lighting.block_generations[&target],
+        block_generation: stream.lighting.sections.block_generation(target).unwrap(),
         previous_light_generation: stream
             .lighting
             .store
@@ -425,13 +542,8 @@ fn settled_dependency_wakeup_preserves_existing_in_flight_replacement() {
     stream.lighting.jobs.in_flight.insert(target, identity);
     let replacement_revision = stream.mark_light_dirty_exact(target).unwrap();
     let replacement_queued_at = stream.lighting.jobs.pending[&target].queued_at;
-    stream
-        .lighting
-        .waiters
-        .entry(source)
-        .or_default()
-        .insert(target);
-    let direct_sky = stream.lighting.direct_sky[&source].clone();
+    stream.lighting.waiters.await_input(source, target);
+    let direct_sky = stream.lighting.sections.sky(source).clone();
 
     stream.finish_accepted_light_completion(source, 1, &direct_sky, [false; 6], true);
 
@@ -462,7 +574,7 @@ fn mid_flight_block_replacement_rejects_old_completion_and_preserves_adjacent_pe
         .authority
         .commit_sub_chunk(changed, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(changed);
+    stream.residency.resident.insert(changed);
     stream.record_known_air(neighbour);
     stream.mark_light_changed_sources([changed, neighbour]);
     assert_eq!(stream.dispatch_light_jobs([16.0, 8.0, 8.0], 2), 1);
@@ -480,8 +592,8 @@ fn mid_flight_block_replacement_rejects_old_completion_and_preserves_adjacent_pe
     stream.accept_light_completion(completion);
 
     assert_eq!(stream.stats().stale_light_jobs, 1);
-    assert!(!stream.lighting.ownership.contains_key(&changed));
-    assert!(!stream.lighting.ownership.contains_key(&neighbour));
+    assert!(stream.lighting.sections.ownership(changed).is_none());
+    assert!(stream.lighting.sections.ownership(neighbour).is_none());
     assert!(stream.lighting.jobs.pending.contains_key(&changed));
     assert!(stream.lighting.jobs.pending.contains_key(&neighbour));
     settle_light(&mut stream, [16.0, 8.0, 8.0]);
@@ -512,9 +624,9 @@ fn mid_flight_eviction_cannot_restore_source_or_strand_neighbour_waiters() {
         stream.lighting.store.kind(evicted),
         world::LightSubChunkKind::Unknown
     );
-    assert!(!stream.resident.contains(&evicted));
+    assert!(!stream.residency.resident.contains(&evicted));
     assert!(stream.light_is_current(neighbour));
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
 }
 
 #[test]
@@ -525,7 +637,7 @@ fn eviction_purges_light_ownership_and_stale_completion_cannot_restore_it() {
         .authority
         .commit_sub_chunk(key, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     stream.mark_changed(key, Instant::now());
     assert_eq!(stream.dispatch_light_jobs([8.0; 3], 1), 1);
     let completion = stream
@@ -541,9 +653,60 @@ fn eviction_purges_light_ownership_and_stale_completion_cannot_restore_it() {
         stream.lighting.store.kind(key),
         world::LightSubChunkKind::Unknown
     );
-    assert!(!stream.lighting.block_generations.contains_key(&key));
-    assert!(!stream.lighting.ownership.contains_key(&key));
-    assert!(!stream.lighting.direct_sky.contains_key(&key));
+    assert!(stream.lighting.sections.block_generation(key).is_none());
+    assert!(stream.lighting.sections.ownership(key).is_none());
+    assert!(stream.lighting.sections.direct_sky(key).is_none());
     assert!(!stream.lighting.jobs.pending.contains_key(&key));
     assert_eq!(stream.stats().stale_light_jobs, 1);
+}
+
+/// Evicting a section during its urgent relight drops its whole record at once, and the late
+/// result cannot bring any of it back; another column's record is untouched.
+#[test]
+fn an_evicted_urgent_relight_leaves_no_record() {
+    let mut stream = lit_stream(1);
+    let evicted = SubChunkKey::new(1, 0, 0, 0);
+    let kept = SubChunkKey::new(1, 8, 0, 0);
+    for key in [evicted, kept] {
+        install_current_light(&mut stream, key, 0, 0, false);
+    }
+    stream
+        .mark_light_dirty_exact_with_priority(evicted, true)
+        .unwrap();
+    assert_eq!(stream.dispatch_light_jobs([8.0; 3], 1), 1);
+    assert!(stream.lighting.jobs.in_flight[&evicted].urgent);
+    assert!(stream.lighting.sections.last_batch(evicted).is_some());
+    let completion = stream
+        .lighting
+        .rx
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap();
+
+    stream.evict_column(evicted.chunk());
+    assert!(!stream.lighting.sections.contains(evicted));
+    assert!(stream.lighting.jobs.in_flight.is_empty());
+    assert!(stream.lighting.in_flight_batches.is_empty());
+    stream.accept_light_completion(completion);
+
+    assert_eq!(stream.stats().stale_light_jobs, 1);
+    assert!(!stream.lighting.sections.contains(evicted));
+    assert!(stream.light_is_current(kept));
+}
+
+/// A wake-up belongs to the revision it woke, so dispatch leaves none for the next one.
+#[test]
+fn a_wake_up_ends_with_its_revision() {
+    let mut stream = lit_stream(1);
+    let key = SubChunkKey::new(1, 0, 0, 0);
+    install_current_light(&mut stream, key, 0, 0, false);
+    stream.mark_light_dirty_exact(key).unwrap();
+    stream.lighting.wake_pending(key);
+    assert!(stream.lighting.jobs.pending[&key].woken);
+
+    let job = stream.take_pending_light_job(key);
+    stream.lighting.wake_pending(key);
+    let successor = stream.mark_light_dirty_exact(key).unwrap();
+
+    assert_ne!(successor, job.identity.revision);
+    assert!(!stream.lighting.jobs.pending[&key].woken);
 }

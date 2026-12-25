@@ -5,10 +5,19 @@ use super::{
 };
 use assets::{
     AssetError, RegistryRecord,
-    facts::{BlockRenderKind, block_render_fact},
+    facts::{
+        BlockProperty, BlockRenderKind, StateValue, block_render_fact,
+        pack::{PackBlock, PackTexture},
+    },
 };
+use protocol_ids::BlockRenderMethod;
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// One state's resolved geometry, texture and raster policy.
 #[derive(Debug, Clone)]
@@ -21,8 +30,9 @@ pub struct ComponentModel {
     pub rotation: u8,
 }
 
-/// Reads finite JSON inputs without following directory links or exceeding the catalog bound.
-fn documents(root: &Path) -> Result<Vec<Value>, AssetError> {
+/// Reads finite JSON inputs with their paths, without following directory links or exceeding
+/// the catalog bound.
+pub(super) fn documents(root: &Path) -> Result<Vec<(PathBuf, Value)>, AssetError> {
     let mut pending = vec![root.to_owned()];
     let mut result = Vec::new();
     let mut count = 0;
@@ -60,7 +70,7 @@ fn documents(root: &Path) -> Result<Vec<Value>, AssetError> {
             if kind.is_dir() {
                 pending.push(path);
             } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "json") {
-                result.push(read_json(&path)?);
+                result.push((path.clone(), read_json(&path)?));
             }
         }
     }
@@ -119,12 +129,14 @@ fn resolve(
     }
     let (instance, material) = instances.iter().next()?;
     let material = material.as_object()?;
-    if material.get("render_method")?.as_str()? != "alpha_test_single_sided"
+    let method = BlockRenderMethod::from_name(material.get("render_method")?.as_str()?)?;
+    if method != BlockRenderMethod::AlphaTestSingleSided
         || material.get("ambient_occlusion")?.as_f64()? != 0.0
     {
         return None;
     }
-    let mut flags = assets::MATERIAL_FLAG_ALPHA_CUTOUT | assets::MATERIAL_FLAG_DISABLE_AO;
+    let mut flags =
+        assets::compiled::block_render_method_flags(method) | assets::MATERIAL_FLAG_DISABLE_AO;
     if material.get("face_dimming").and_then(Value::as_bool) == Some(false) {
         flags |= assets::MATERIAL_FLAG_DISABLE_FACE_DIMMING;
     }
@@ -155,6 +167,44 @@ fn resolve(
     })
 }
 
+/// Resolves built-in straw-bed components against the current pack's geometry.
+fn native_model(
+    record: &RegistryRecord,
+    models: &BTreeMap<String, Arc<Value>>,
+) -> Option<ComponentModel> {
+    if record.name.as_ref() != PackBlock::StrawBed.identifier() {
+        return None;
+    }
+    let StateValue::Bool(head) = record.property(BlockProperty::HeadPieceBit)? else {
+        return None;
+    };
+    let identifier = if *head {
+        "minecraft:geometry.straw_bed_head"
+    } else {
+        "minecraft:geometry.straw_bed_foot"
+    };
+    let StateValue::String(direction) =
+        record.property(BlockProperty::MinecraftCardinalDirection)?
+    else {
+        return None;
+    };
+    let rotation = match direction.as_ref() {
+        "south" => 0,
+        "east" => 1,
+        "north" => 2,
+        "west" => 3,
+        _ => return None,
+    };
+    Some(ComponentModel {
+        identifier: identifier.into(),
+        document: models.get(identifier)?.clone(),
+        texture: PackTexture::StrawBed.key().into(),
+        material_instance: "all".into(),
+        flags: assets::MATERIAL_FLAG_ALPHA_CUTOUT,
+        rotation,
+    })
+}
+
 /// Imports model-bearing behavior definitions only for explicitly admitted render identities.
 pub(super) fn install(
     root: &Path,
@@ -170,7 +220,7 @@ pub(super) fn install(
         return Ok(());
     }
     let mut models = BTreeMap::new();
-    for document in documents(&root.join("models/blocks"))? {
+    for (_, document) in documents(&root.join("models/blocks"))? {
         let document = Arc::new(document);
         if let Some(entries) = document.get("minecraft:geometry").and_then(Value::as_array) {
             for entry in entries {
@@ -183,7 +233,7 @@ pub(super) fn install(
             }
         }
     }
-    for document in documents(&behavior.join("blocks"))? {
+    for (_, document) in documents(&behavior.join("blocks"))? {
         let Some(block) = document.get("minecraft:block") else {
             continue;
         };
@@ -215,6 +265,26 @@ pub(super) fn install(
                     });
                 }
             }
+        }
+    }
+    for record in admitted {
+        if pack
+            .blocks
+            .component_models
+            .contains_key(&record.sequential_id)
+        {
+            continue;
+        }
+        if let Some(model) = native_model(record, &models) {
+            if pack.terrain.get(&model.texture).is_none() {
+                return Err(AssetError::MissingTerrainKey {
+                    block: record.name.clone(),
+                    key: model.texture,
+                });
+            }
+            pack.blocks
+                .component_models
+                .insert(record.sequential_id, model);
         }
     }
     Ok(())

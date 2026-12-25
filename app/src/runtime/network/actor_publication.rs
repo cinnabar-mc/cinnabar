@@ -11,32 +11,34 @@ use bevy::{
     prelude::{Local, Projection, Query, Res, ResMut, Time, Transform, With},
 };
 use client_presentation::actor_publication::ActorFramePartialTick;
-use client_presentation::actor_publication::{ActorFrameInput, ActorWorld};
+use client_presentation::actor_publication::{ActorFrameInput, ActorWorld, LocalSwingFrame};
+use client_presentation::prepared_actor_artwork::PreparedActorArtwork;
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use {
-    crate::runtime::{shutdown::FatalError, world::ClientWorld},
     client_interaction::movement::{
         LocalPhysicsController, MovementTicker, PhysicsCollisionRegistries,
     },
     client_state::PlayerRuntime,
+    session_world::{ClientWorld, FatalError},
 };
 
 use launcher::menu::settings_options::SettingId;
+use std::sync::Arc;
+
 /// Projects local damage only after actor ticking, clearing it when the session leaves gameplay.
 pub(crate) fn publish_local_actor_damage(
     world: Res<ClientWorld>,
     fatal_error: Res<FatalError>,
     mut ui: Option<ResMut<UiRuntimeResource>>,
 ) {
-    let Some(ui) = ui.as_deref_mut() else {
+    let Some(ui) = ui.as_mut() else {
         return;
     };
     let actor = world
-        .stream
-        .as_ref()
-        .filter(|_| fatal_error.0.is_none() && world.transfer_notice.is_none())
+        .stream()
+        .filter(|_| fatal_error.0.is_none() && world.connection.transfer_notice.is_none())
         .and_then(|stream| stream.authority().actor(stream.local_player_runtime_id()));
-    ui.publish_local_actor_health(actor);
+    client_shell::ui_resources::update(ui, |ui| ui.publish_local_actor_health(actor));
 }
 
 /// App-owned inputs borrowed only while this frame's presentation is prepared.
@@ -59,23 +61,98 @@ pub(crate) struct ActorObservations<'w> {
     item_use: Option<Res<'w, client_interaction::item_use::ItemUseRuntime>>,
     input: Option<Res<'w, client_state::SemanticInputSnapshot>>,
     movement: Option<Res<'w, MovementTicker>>,
+    swings: Option<Res<'w, client_interaction::melee::SwingTracker>>,
     time: Res<'w, Time<Real>>,
     profiler: Option<Res<'w, render_scene::RuntimeStageProfiler>>,
     #[cfg(not(target_arch = "wasm32"))]
     account: Option<Res<'w, client_shell::menu::launcher_account::LauncherAccount>>,
 }
 
-/// Predicts remote actors from elapsed frame time, independently of local transport pauses.
+/// Shares simulated ticks with remote actors while local prediction is running.
 pub(crate) fn advance_actor_motion(
     mut world: ResMut<ClientWorld>,
     mut state: ResMut<client_presentation::actor_publication::ActorFrameState>,
+    physics: Option<Res<LocalPhysicsController>>,
+    effects: Option<Res<client_interaction::movement::LocalMovementEffectTimeline>>,
     time: Res<Time<Real>>,
 ) {
     client_presentation::actor_publication::advance_actor_motion(
         &mut state,
-        world.stream.as_mut(),
+        world.stream_mut(),
         time.delta().min(simulation_clock::MAX_FRAME_ELAPSED),
+        effects.and_then(|effects| effects.simulation_step()),
+        physics.and_then(|physics| physics.predicted_vehicle_feed()),
     );
+}
+
+/// Records the actor clock only after the corresponding live motion has completed.
+pub(crate) fn complete_actor_motion_trace(
+    world: Res<ClientWorld>,
+    state: Res<client_presentation::actor_publication::ActorFrameState>,
+    network: Option<
+        Res<client_runtime::network::NetworkHandle<client_packs::resource_packs::PackApplication>>,
+    >,
+) {
+    if world.session.is_some()
+        && let Some(trace) = network.as_ref().and_then(|network| network.pick_trace())
+        && let Some(step) = state.frame_step()
+    {
+        trace.advance(step.ticks, step.partial_tick);
+    }
+}
+
+/// Completes the swing through the last physics tick and samples it at the physics fraction.
+/// This consumes the tick in `swings`; pass a copy to preview it.
+fn local_swing_progress(
+    world: &ClientWorld,
+    player: Option<&PlayerRuntime>,
+    movement: &MovementTicker,
+    physics: &LocalPhysicsController,
+    effects: Option<&client_interaction::movement::LocalMovementEffectTimeline>,
+    swings: &mut client_interaction::melee::SwingTracker,
+) -> Option<actor_animation::LocalSwingProgress> {
+    world.stream()?;
+    if let Some(effects) = effects {
+        swings.sync_ticks_for_item(
+            movement.interaction_authority_identity(),
+            movement.completed_tick(),
+            effects,
+            player
+                .and_then(|player| crate::melee::selected_attack_timing(player, world))
+                .and_then(|timing| timing.swing_duration_ticks),
+        );
+    }
+    Some(actor_animation::LocalSwingProgress {
+        frame_alpha: Some(physics.tick_alpha()),
+        ..swings.published_progress(movement.completed_tick())
+    })
+}
+
+/// The body motion of the swing's completed ticks, empty unless local physics moves the player.
+fn local_swing_motion(
+    movement: &MovementTicker,
+    physics: &LocalPhysicsController,
+    swings: &client_interaction::melee::SwingTracker,
+) -> impl Iterator<Item = actor_animation::LocalSwingMotionSample> {
+    let frame_alpha = Some(physics.tick_alpha());
+    movement
+        .physics_is_authorized()
+        .then_some(swings.committed_samples())
+        .into_iter()
+        .flatten()
+        .filter_map(move |(tick, progress)| {
+            let sample = physics.sample_at(tick)?;
+            Some(actor_animation::LocalSwingMotionSample {
+                tick,
+                delta: sample.movement,
+                yaw: sample.yaw,
+                jumping: sample.jumping_state(),
+                progress: actor_animation::LocalSwingProgress {
+                    frame_alpha,
+                    ..progress
+                },
+            })
+        })
 }
 
 /// Captures live owners and evaluates actor visuals after this frame's sends.
@@ -85,6 +162,7 @@ pub(crate) fn advance_actor_frame(
     mut java_blocking: Local<bool>,
     #[cfg(not(target_arch = "wasm32"))] mut shared_state: Local<shared_players::State>,
     mut fluids: Local<client_presentation::actor_sampling::ActorFluidSampler>,
+    mut equipment_cache: Local<client_presentation::presentation::equipment::LocalInputCache>,
 ) {
     let ActorObservations {
         mut world,
@@ -104,17 +182,45 @@ pub(crate) fn advance_actor_frame(
         item_use,
         input,
         movement,
+        swings,
         time,
         profiler,
         #[cfg(not(target_arch = "wasm32"))]
         account,
     } = observations;
+    // Resolving the screen policy is UI work, timed as such before actor publication starts.
+    let renders_game = {
+        let _ui = profiler
+            .as_deref()
+            .map(|profiler| profiler.time(render_scene::RuntimeStage::UiPreparation));
+        #[cfg(not(target_arch = "wasm32"))]
+        let renders_game = client_shell::screen_policy::renders_game(
+            &player,
+            ui.as_deref().map(|ui| &ui.0),
+            menu.as_deref(),
+            ui_presentation
+                .as_deref()
+                .map(|presentation| &*presentation.0),
+        );
+        #[cfg(target_arch = "wasm32")]
+        let renders_game =
+            ui.as_deref()
+                .zip(ui_presentation.as_deref())
+                .is_none_or(|(ui, presentation)| {
+                    presentation.renders_game_behind(&player, &ui.0, None)
+                });
+        renders_game
+    };
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorPublication));
-    let stream = world.stream.as_ref();
+    let inputs = profiler
+        .as_deref()
+        .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorInputs));
+    let stream = world.stream();
     let local_equipment = stream.map_or_else(Default::default, |stream| {
-        client_presentation::presentation::equipment::local_input(
+        client_presentation::presentation::equipment::local_input_cached(
+            &mut equipment_cache,
             &player,
             stream,
             ui.as_deref().map(|ui| &ui.0),
@@ -137,8 +243,8 @@ pub(crate) fn advance_actor_frame(
         input
             .as_deref()
             .is_some_and(|input| input.phase(semantic_input::Action::Use).held),
-        || match stream.zip(ui.as_deref()).zip(item_use.as_deref()) {
-            Some(((stream, ui), item_use)) => item_use.local_item_use(&player, stream, ui),
+        || match stream.zip(item_use.as_deref()).filter(|_| ui.is_some()) {
+            Some((stream, item_use)) => item_use.local_item_use(&player, stream),
             None => client_world::LocalItemUse::Unpredicted,
         },
         &mut java_blocking,
@@ -163,66 +269,66 @@ pub(crate) fn advance_actor_frame(
         &time,
         &mut shared_state,
     );
-    let input =
-        ActorFrameInput {
-            cosmetics: skin.cosmetics.clone(),
-            local_feed,
-            predicted_eye,
-            predicted_feet,
-            local_equipment,
-            swing_progress: None,
-            // Resolving the screen policy is UI work, attributed as such inside actor publication.
-            renders_game: {
-                let _ui = profiler
-                    .as_deref()
-                    .map(|profiler| profiler.time(render_scene::RuntimeStage::UiPreparation));
-                #[cfg(not(target_arch = "wasm32"))]
-                let renders_game = client_shell::screen_policy::renders_game(
-                    &player,
-                    ui.as_deref().map(|ui| &ui.0),
-                    menu.as_deref(),
-                    ui_presentation
-                        .as_deref()
-                        .map(|presentation| &presentation.0),
-                );
-                #[cfg(target_arch = "wasm32")]
-                let renders_game = ui.as_deref().zip(ui_presentation.as_deref()).is_none_or(
-                    |(ui, presentation)| presentation.renders_game_behind(&player, &ui.0, None),
-                );
-                renders_game
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            remote_emotes: shared.emotes,
-            #[cfg(not(target_arch = "wasm32"))]
-            remote_hats: shared.hats,
-            #[cfg(target_arch = "wasm32")]
-            remote_emotes: Vec::new(),
-            #[cfg(target_arch = "wasm32")]
-            remote_hats: Vec::new(),
-            custom_emote: ui
-                .as_deref()
-                .and_then(|ui| ui.emotes().playback())
-                .map(|playback| {
-                    let now = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
-                    (playback.emote, playback.elapsed(now))
-                }),
-            hide_hand: {
-                #[cfg(not(target_arch = "wasm32"))]
-                let options = menu.as_ref().map(|menu| menu.settings_snapshot().0);
-                #[cfg(target_arch = "wasm32")]
-                let options = Some(std::sync::Arc::clone(&options.0));
-                options.is_some_and(|settings| {
-                    !client_presentation::presentation::visibility::GameplayOverlayVisibility::new(
-                        settings.value(SettingId::HideHud) != 0,
-                        settings.value(SettingId::HideHand) != 0,
-                        player.facts.player_game_mode()
-                            == Some(protocol::PlayerGameMode::Spectator),
-                    )
-                    .hand
-                })
-            },
-        };
-    if let Some(stream) = world.stream.as_mut() {
+    let hide_hand = {
+        #[cfg(not(target_arch = "wasm32"))]
+        let options = menu.as_ref().map(|menu| menu.settings_snapshot().0);
+        #[cfg(target_arch = "wasm32")]
+        let options = Some(std::sync::Arc::clone(&options.0));
+        options.is_some_and(|settings| {
+            !client_presentation::presentation::visibility::GameplayOverlayVisibility::new(
+                settings.value(SettingId::HideHud) != 0,
+                settings.value(SettingId::HideHand) != 0,
+                player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator),
+            )
+            .hand
+        })
+    };
+    // Final preparation owns the tick's publication, so readiness only previews it.
+    let swing_progress = movement
+        .as_deref()
+        .zip(swings.as_deref())
+        .filter(|_| renders_game && !hide_hand && params.shows_local_hand())
+        .and_then(|(movement, swings)| {
+            let mut swings = swings.clone();
+            Some(LocalSwingFrame {
+                authority: movement.interaction_authority_identity(),
+                progress: local_swing_progress(
+                    &world,
+                    Some(&*player),
+                    movement,
+                    &physics,
+                    effects.as_deref(),
+                    &mut swings,
+                )?,
+                motion: local_swing_motion(movement, &physics, &swings).collect(),
+            })
+        });
+    let input = ActorFrameInput {
+        cosmetics: skin.cosmetics.clone(),
+        local_feed,
+        predicted_eye,
+        predicted_feet,
+        local_equipment,
+        swing_progress,
+        renders_game,
+        #[cfg(not(target_arch = "wasm32"))]
+        remote_emotes: shared.emotes,
+        #[cfg(not(target_arch = "wasm32"))]
+        remote_hats: shared.hats,
+        #[cfg(target_arch = "wasm32")]
+        remote_emotes: Vec::new(),
+        #[cfg(target_arch = "wasm32")]
+        remote_hats: Vec::new(),
+        custom_emote: ui
+            .as_deref()
+            .and_then(|ui| ui.emotes().playback())
+            .map(|playback| {
+                let now = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
+                (playback.emote, playback.elapsed(now))
+            }),
+        hide_hand,
+    };
+    if let Some(stream) = world.stream_mut() {
         stream.set_local_motion_authority(
             movement
                 .as_deref()
@@ -230,25 +336,10 @@ pub(crate) fn advance_actor_frame(
                 .map(|movement| movement.interaction_authority_identity()),
         );
     }
-    let ClientWorld {
-        stream,
-        entity_assets,
-        pack_entities,
-        session_items,
-        prepared_actor_artwork,
-        ..
-    } = &mut *world;
+    drop(inputs);
+    let mut no_artwork = None;
     client_presentation::actor_publication::advance_actor_frame(
-        ActorWorld {
-            stream: stream.as_mut(),
-            collisions: collisions
-                .as_deref()
-                .map(|value| value as &dyn client_presentation::observations::CollisionLookup),
-            entity_assets: entity_assets.as_deref(),
-            pack_entities: pack_entities.clone(),
-            session_items: session_items.clone(),
-            prepared_actor_artwork,
-        },
+        actor_world(&mut world, collisions.as_deref(), &mut no_artwork),
         input,
         |stream| {
             if let Some(collisions) = collisions.as_deref() {
@@ -257,7 +348,7 @@ pub(crate) fn advance_actor_frame(
         },
         |stream, _partial_tick| {
             let consume = ui.as_deref().and_then(|_| {
-                client_interaction::item_use::selection::consume_ticks(&player, stream)
+                gameplay::item_use::selection::consume_ticks(&player, stream.authority())
             });
             // The use is timed in local physics ticks, so its frame fraction is that clock's too.
             let animation = ui
@@ -280,6 +371,31 @@ pub(crate) fn advance_actor_frame(
     );
 }
 
+/// Borrows the world an actor frame publishes; `no_artwork` stands in while no session holds any.
+fn actor_world<'a>(
+    world: &'a mut ClientWorld,
+    collisions: Option<&'a PhysicsCollisionRegistries>,
+    no_artwork: &'a mut Option<Arc<PreparedActorArtwork>>,
+) -> ActorWorld<'a> {
+    let (stream, session_items, prepared_actor_artwork) = match &mut world.session {
+        Some(session) => (
+            Some(&mut session.stream),
+            session.session_items.clone(),
+            &mut session.prepared_actor_artwork,
+        ),
+        None => (None, None, no_artwork),
+    };
+    ActorWorld {
+        stream,
+        collisions: collisions
+            .map(|value| value as &dyn client_presentation::observations::CollisionLookup),
+        entity_assets: world.entity_assets.as_deref(),
+        pack_entities: world.connection.pack_entities.clone(),
+        session_items,
+        prepared_actor_artwork,
+    }
+}
+
 /// Gameplay clocks borrowed only after the interaction owners have admitted this frame's actions.
 #[derive(SystemParam)]
 pub(crate) struct ActorFinalObservations<'w> {
@@ -290,28 +406,8 @@ pub(crate) struct ActorFinalObservations<'w> {
     swings: Option<ResMut<'w, client_interaction::melee::SwingTracker>>,
     movement: Option<Res<'w, MovementTicker>>,
     collisions: Option<Res<'w, PhysicsCollisionRegistries>>,
-    cave: Option<Res<'w, crate::runtime::visibility::CaveVisibilityCache>>,
+    cave: Option<Res<'w, session_world::visibility::CaveVisibilityCache>>,
     icons: Option<Res<'w, UiPresentationResource>>,
-}
-
-/// Consumes admitted local ticks and builds their final poses with the pre-send capture.
-/// Lets the actor geometry catalog grow to this device's memory-tier budget, within what one
-/// storage binding of its GPU holds.
-pub(crate) fn initialize_actor_geometry_budget(
-    device: Option<Res<bevy::render::renderer::RenderDevice>>,
-    memory: Option<bevy::prelude::Res<crate::host_memory::HostMemory>>,
-    scene: Option<ResMut<render_scene::ActorRenderScene>>,
-) {
-    let (Some(device), Some(mut scene)) = (device, scene) else {
-        return;
-    };
-    scene.set_geometry_budget(
-        resource_pack::subpacks::device_memory_tier(memory.map_or_else(
-            || crate::host_memory::HostMemory::default().0,
-            |memory| memory.0,
-        )),
-        render::actor_storage_binding_bytes(&device),
-    );
 }
 
 pub(crate) fn prepare_actor_render_frame(
@@ -329,90 +425,43 @@ pub(crate) fn prepare_actor_render_frame(
         cave,
         icons,
     } = observations;
-    let item_swing_ticks = player
-        .as_deref()
-        .and_then(|player| crate::melee::selected_attack_timing(player, &world))
-        .and_then(|timing| timing.swing_duration_ticks);
-    let server_swings = world
-        .stream
-        .as_mut()
-        .map_or(0, |stream| stream.take_local_server_swings());
-    let stream = world.stream.as_ref();
-    let swing_progress = stream.and_then(|_| {
-        let movement = movement.as_deref()?;
-        let swings = swings.as_deref_mut()?;
-        if let Some(effects) = effects.as_deref() {
-            swings.sync_ticks_for_item(
-                movement.interaction_authority_identity(),
-                movement.completed_tick(),
-                effects,
-                item_swing_ticks,
-            );
-        }
-        // Admission for the next tick uses each animation's own effect-aware restart guard.
-        if server_swings > 0 {
-            swings.try_swing_before_tick_for_item(
-                movement.completed_tick().saturating_add(1),
-                effects
-                    .as_deref()
-                    .map_or_default(|effects| effects.mining_effects()),
-                item_swing_ticks,
-            );
-        }
-        let mut progress = swings.published_progress(movement.completed_tick());
-        progress.frame_alpha = Some(physics.tick_alpha());
-        Some(progress)
-    });
-    if let (Some(stream), Some(movement), Some(swings)) = (
-        world.stream.as_mut(),
-        movement
-            .as_deref()
-            .filter(|movement| movement.physics_is_authorized()),
-        swings.as_deref(),
-    ) {
-        let alpha = physics.tick_alpha();
-        let samples = swings
-            .committed_samples()
-            .filter_map(|(tick, mut progress)| {
-                let sample = physics.sample_at(tick)?;
-                progress.frame_alpha = Some(alpha);
-                Some(actor_animation::LocalSwingMotionSample {
-                    tick,
-                    delta: sample.movement,
-                    yaw: sample.yaw,
-                    progress,
-                })
-            });
-        stream.sync_local_swing_motion(movement.interaction_authority_identity(), samples);
+    let mut swing_progress = None;
+    if let (Some(movement), Some(swings)) = (movement.as_deref(), swings.as_deref_mut())
+        && let Some(progress) = local_swing_progress(
+            &world,
+            player.as_deref(),
+            movement,
+            &physics,
+            effects.as_deref(),
+            swings,
+        )
+        && let Some(stream) = world.stream_mut()
+    {
+        bevy::log::trace!(
+            tick = movement.completed_tick(),
+            alpha = physics.tick_alpha(),
+            progress = progress.bedrock_progress(physics.tick_alpha()),
+            "local swing sampled"
+        );
+        stream.sync_local_swing_motion(
+            movement.interaction_authority_identity(),
+            local_swing_motion(movement, &physics, swings),
+        );
+        swing_progress = Some(progress);
     }
-    let ClientWorld {
-        stream,
-        entity_assets,
-        pack_entities,
-        session_items,
-        prepared_actor_artwork,
-        ..
-    } = &mut *world;
+    let mut no_artwork = None;
     let occlusion_budget = std::cell::RefCell::new(meshing::occlusion::OcclusionBudget::default());
     let projection_safe = std::cell::Cell::new(None);
     client_presentation::actor_publication::prepare_actor_render_frame(
-        ActorWorld {
-            stream: stream.as_mut(),
-            collisions: collisions
-                .as_deref()
-                .map(|value| value as &dyn client_presentation::observations::CollisionLookup),
-            entity_assets: entity_assets.as_deref(),
-            pack_entities: pack_entities.clone(),
-            session_items: session_items.clone(),
-            prepared_actor_artwork,
-        },
+        actor_world(&mut world, collisions.as_deref(), &mut no_artwork),
         swing_progress,
         |stream, view, low, high| {
+            #[cfg(feature = "tracy")]
             let _zone = bevy::log::info_span!("actor.occlusion").entered();
             let camera = view.camera_position.to_array();
             cave.as_deref().is_some_and(|cave| {
                 cave.hides_box(
-                    crate::runtime::telemetry::camera_sub_chunk_key(
+                    session_world::camera_sub_chunk_key(
                         stream.current_dimension(),
                         view.camera_position,
                     ),
@@ -437,7 +486,7 @@ pub(crate) fn prepare_actor_render_frame(
                 ))
             })
         },
-        icons.as_deref().map(|icons| &icons.0),
+        icons.as_deref().map(|icons| &*icons.0),
         params,
     );
     bevy::log::trace!(
@@ -454,6 +503,7 @@ pub(crate) fn publish_entity_shadows(
     player: Res<PlayerRuntime>,
     partial_tick: Res<ActorFramePartialTick>,
     local: Res<client_presentation::local_player::LocalAvatarVisibilityCarrier>,
+    settings: Res<client_presentation::camera::CameraSettingsAuthority>,
     camera: Query<(&Transform, &Projection), With<client_presentation::camera::FlyCamera>>,
     frame: Res<render_scene::ActorRenderFrame>,
     drawn: Local<Vec<u64>>,
@@ -461,10 +511,11 @@ pub(crate) fn publish_entity_shadows(
     scene: Option<ResMut<render_scene::EntityShadowScene>>,
 ) {
     client_presentation::entity_shadows::drive_entity_shadows(
-        world.stream.as_ref(),
+        world.stream(),
         &player,
         partial_tick,
         local,
+        settings,
         camera,
         frame,
         drawn,

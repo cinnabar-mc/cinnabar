@@ -43,10 +43,66 @@ pub enum Action {
     /// Vanilla's "Open Notification": opens what the showing toast offers.
     InteractWithToast,
     PickItem,
+    FlyUpSlow,
+    FlyDownSlow,
 }
 
 impl Action {
-    pub const COUNT: usize = 39;
+    /// Stable action name for physical binding observations.
+    pub const fn binding_name(self) -> &'static str {
+        match self {
+            Self::MoveForward => "move-forward",
+            Self::MoveBackward => "move-backward",
+            Self::MoveLeft => "move-left",
+            Self::MoveRight => "move-right",
+            Self::LookUp => "look-up",
+            Self::LookDown => "look-down",
+            Self::LookLeft => "look-left",
+            Self::LookRight => "look-right",
+            Self::Jump => "jump",
+            Self::Sneak => "sneak",
+            Self::Sprint => "sprint",
+            Self::Attack => "attack",
+            Self::Use => "use",
+            Self::CyclePerspective => "cycle-perspective",
+            Self::Menu => "menu",
+            Self::Back => "back",
+            Self::Hotbar1 => "hotbar-1",
+            Self::Hotbar2 => "hotbar-2",
+            Self::Hotbar3 => "hotbar-3",
+            Self::Hotbar4 => "hotbar-4",
+            Self::Hotbar5 => "hotbar-5",
+            Self::Hotbar6 => "hotbar-6",
+            Self::Hotbar7 => "hotbar-7",
+            Self::Hotbar8 => "hotbar-8",
+            Self::Hotbar9 => "hotbar-9",
+            Self::HotbarPrevious => "hotbar-previous",
+            Self::HotbarNext => "hotbar-next",
+            Self::UiUp => "ui-up",
+            Self::UiDown => "ui-down",
+            Self::UiLeft => "ui-left",
+            Self::UiRight => "ui-right",
+            Self::UiAccept => "ui-accept",
+            Self::UiCancel => "ui-cancel",
+            Self::UiTabNext => "ui-tab-next",
+            Self::UiTabPrevious => "ui-tab-previous",
+            Self::PlayerList => "player-list",
+            Self::Freelook => "freelook",
+            Self::InteractWithToast => "interact-with-toast",
+            Self::PickItem => "pick-item",
+            Self::FlyUpSlow => "fly-up-slow",
+            Self::FlyDownSlow => "fly-down-slow",
+        }
+    }
+
+    /// Parses a stable action name from [`Self::binding_name`], as mods name actions.
+    pub fn from_binding_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|action| action.binding_name() == name)
+    }
+
+    pub const COUNT: usize = 41;
 
     pub(crate) const ALL: [Self; Self::COUNT] = [
         Self::MoveForward,
@@ -88,6 +144,8 @@ impl Action {
         Self::Freelook,
         Self::InteractWithToast,
         Self::PickItem,
+        Self::FlyUpSlow,
+        Self::FlyDownSlow,
     ];
 
     pub(crate) const fn is_ui_preview(self) -> bool {
@@ -198,6 +256,9 @@ impl ReleaseReason {
 pub struct ActionSnapshot {
     /// Ordered desktop transitions, when supplied by the physical adapter.
     pub ordered: Option<crate::OrderedActions>,
+    /// Held desktop controls admitted to gameplay by this exact finalized routing sample.
+    /// Empty for another context/device, focus loss or a release barrier; never action names.
+    pub admitted_desktop: Vec<crate::PhysicalControl>,
     pub frame_sequence: InputSequence,
     pub authority_generation: InputAuthorityGeneration,
     /// Unit-clamped movement consumed by simulation and packet construction.
@@ -229,6 +290,10 @@ pub struct MovementButtons {
     pub backward: bool,
     pub left: bool,
     pub right: bool,
+    /// The D-pad's own forward-left cell, which presses neither `forward` nor `left`.
+    pub forward_left: bool,
+    /// The D-pad's own forward-right cell, which presses neither `forward` nor `right`.
+    pub forward_right: bool,
 }
 
 impl MovementButtons {
@@ -241,5 +306,46 @@ impl MovementButtons {
             Action::MoveRight => self.right = true,
             _ => {}
         }
+    }
+
+    /// Presses a D-pad diagonal's two plain sides in place of its own cell.
+    pub(crate) fn split_diagonals(&mut self) {
+        let (left, right) = (
+            std::mem::take(&mut self.forward_left),
+            std::mem::take(&mut self.forward_right),
+        );
+        self.forward |= left || right;
+        self.left |= left;
+        self.right |= right;
+    }
+
+    pub(crate) fn from_dpad([right, forward]: [f32; 2]) -> Self {
+        let (ahead, left, right) = (forward > 0.0, right < 0.0, right > 0.0);
+        Self {
+            forward: ahead && !left && !right,
+            backward: forward < 0.0,
+            left: left && !ahead,
+            right: right && !ahead,
+            forward_left: ahead && left,
+            forward_right: ahead && right,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Action;
+
+    /// Every stable action name parses back to its action, and unknown names are refused.
+    #[test]
+    fn binding_names_round_trip() {
+        for action in Action::ALL {
+            assert_eq!(
+                Action::from_binding_name(action.binding_name()),
+                Some(action)
+            );
+        }
+        assert_eq!(Action::from_binding_name("key.freelook"), None);
+        assert_eq!(Action::from_binding_name(""), None);
     }
 }

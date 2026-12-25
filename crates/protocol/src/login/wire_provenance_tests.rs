@@ -1,5 +1,5 @@
-use bedrock_protocol_1_26_51::packets::{PacketId, SetTime};
-use bedrock_protocol_1_26_51::wire;
+use bedrock_protocol_1_26_70::packets::{PacketId, SetTime};
+use bedrock_protocol_1_26_70::wire;
 use bytes::{Buf, BufMut, Bytes};
 
 use crate::raw_packet::{RawPacket, decode_packet_raw};
@@ -9,8 +9,8 @@ use crate::{Packet, ProtocolError, WorldEvent};
 
 #[test]
 fn world_clock_registry_packet_is_allowlisted_at_raw_ingress() {
-    use bedrock_protocol_1_26_51::packets::SyncWorldClocks;
-    use bedrock_protocol_1_26_51::types::{SyncWorldClocksData, WorldClockData};
+    use bedrock_protocol_1_26_70::packets::SyncWorldClocks;
+    use bedrock_protocol_1_26_70::types::{SyncWorldClocksData, WorldClockData};
     let packet: Packet = crate::Packet::new(SyncWorldClocks {
         data: SyncWorldClocksData::InitializeRegistryData {
             clock_data: vec![WorldClockData {
@@ -138,22 +138,6 @@ fn truncated_inventory_equipment_and_actor_bodies_are_inner_wire_fatal() {
 }
 
 #[test]
-fn complete_item_descriptor_with_truncated_nbt_is_inner_wire_fatal() {
-    let malformed_nbt = [0xff, 0xff, 1, 10];
-    let error = decode_world_raw_with(raw_mob_equipment(1, &malformed_nbt, 0), 0, |raw| {
-        super::decode_test_raw(raw)
-    })
-    .expect_err("truncated item NBT");
-
-    assert!(matches!(
-        error,
-        ProtocolError::World(crate::WorldPacketError::Wire(crate::WorldWireError::Item(
-            crate::ItemPacketError::InvalidItemNbt
-        )))
-    ));
-}
-
-#[test]
 fn contradictory_empty_equipment_still_scans_declared_wire_before_semantic_skip() {
     let mut missing_stack_id = Vec::new();
     wire::Writer::new(&mut missing_stack_id)
@@ -273,7 +257,7 @@ fn semantic_world_rejections_remain_skippable_before_the_next_valid_packet() {
 
 #[test]
 fn world_spawn_positions_decode_and_player_respawn_points_are_dropped() {
-    use bedrock_protocol_1_26_51::{
+    use bedrock_protocol_1_26_70::{
         enums::SpawnPositionType,
         packets::SetSpawnPosition,
         types::{BlockPos, DimensionType},
@@ -305,13 +289,13 @@ fn world_spawn_positions_decode_and_player_respawn_points_are_dropped() {
     }
     for trailing_position in [[1, 2, 3], [i32::MIN; 3]] {
         assert!(matches!(
-            decode(SpawnPositionType::Worldspawn, trailing_position),
+            decode(SpawnPositionType::WorldSpawn, trailing_position),
             Ok(Some(WorldEvent::WorldSpawn(crate::WorldSpawnEvent {
                 position: [12, 64, -30]
             })))
         ));
         assert!(matches!(
-            decode(SpawnPositionType::Playerrespawn, trailing_position),
+            decode(SpawnPositionType::PlayerRespawn, trailing_position),
             Ok(None)
         ));
     }

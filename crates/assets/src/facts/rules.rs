@@ -6,10 +6,7 @@ use crate::{
     registry::{BlockTraits, ModelFamily, SurvivalRule},
 };
 use serde::Deserialize;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::OnceLock,
-};
+use std::{collections::BTreeMap, sync::OnceLock};
 
 /// The single policy source used by the registry compiler and historical decoder.
 pub const BLOCK_POLICY_BYTES: &[u8] =
@@ -129,10 +126,11 @@ impl Rule {
                     .is_none_or(|value| value < *minimum)
             })
             || self.state_maximum.as_ref().is_some_and(|key| {
-                let maximum = property_key(key).and_then(|p| match p.domain() {
-                    super::PropertyDomain::Int(values) => values.iter().max().copied(),
-                    _ => None,
-                });
+                let maximum =
+                    property_key(key).and_then(|p| match super::block_property_domain(name, p) {
+                        super::PropertyDomain::Int(values) => values.iter().max().copied(),
+                        _ => None,
+                    });
                 property(state, key).and_then(|s| s.value.as_i64()) != maximum.map(i64::from)
             })
             || self
@@ -204,7 +202,7 @@ pub fn components() -> &'static BTreeMap<String, BlockTraits> {
     static FACTS: OnceLock<BTreeMap<String, BlockTraits>> = OnceLock::new();
     FACTS.get_or_init(|| {
         let mut facts = BTreeMap::new();
-        for row in include_str!("../../data/block-components-v2193.tsv")
+        for row in include_str!("../../data/block-components-v2259.tsv")
             .lines()
             .skip(1)
         {
@@ -226,23 +224,6 @@ pub fn components() -> &'static BTreeMap<String, BlockTraits> {
     })
 }
 
-/// Reads backing membership from the existing block-entity carrier without duplicating its names.
-pub fn backings() -> &'static BTreeSet<String> {
-    static BACKINGS: OnceLock<BTreeSet<String>> = OnceLock::new();
-    BACKINGS.get_or_init(|| {
-        let document: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../../data/block-entities-v1001.json"))
-                .expect("pinned block entities");
-        document["entries"]
-            .as_array()
-            .expect("block entity entries")
-            .iter()
-            .flat_map(|e| e["backing_blocks"].as_array().expect("backing blocks"))
-            .map(|b| b["name"].as_str().expect("backing identifier").to_owned())
-            .collect()
-    })
-}
-
 /// Evaluates the shared first-match trait, shape and survival rules for one canonical state.
 pub fn evaluate(
     name: &str,
@@ -253,9 +234,6 @@ pub fn evaluate(
 ) -> (BlockTraits, SurvivalRule, ShapeTraits) {
     let mut traits = intrinsic(state, family);
     traits |= components().get(name).copied().unwrap_or_default();
-    if backings().contains(name) {
-        traits |= BlockTraits::BLOCK_ENTITY_BACKING;
-    }
     if flags.contains(BlockFlags::FIRE_TOP_SUPPORT) {
         traits |= BlockTraits::FULL_TOP_SUPPORT;
     }

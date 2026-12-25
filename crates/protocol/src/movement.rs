@@ -1,9 +1,9 @@
 use std::ops::{BitOr, BitOrAssign};
 
-use bedrock_protocol_1_26_51::enums::{ClientPlayMode, InputData, InputMode, NewInteractionModel};
-use bedrock_protocol_1_26_51::packets::PlayerAuthInput;
-use bedrock_protocol_1_26_51::types::PlayerInputTick;
-use bedrock_protocol_1_26_51::wire;
+use bedrock_protocol_1_26_70::enums::{ClientPlayMode, InputData, InputMode, NewInteractionModel};
+use bedrock_protocol_1_26_70::packets::PlayerAuthInput;
+use bedrock_protocol_1_26_70::types::{ActorUniqueID, PlayerInputTick};
+use bedrock_protocol_1_26_70::wire;
 use thiserror::Error;
 
 mod interactions;
@@ -11,8 +11,8 @@ mod prediction_sync;
 mod trace;
 
 pub use interactions::{
-    BlockAction, BlockActionKind, BlockActions, BlockActionsFull, BlockItemInteraction,
-    InteractionEncodeError, MAX_BLOCK_ACTIONS_PER_INPUT, PlayerAuthInputInteractions,
+    BlockAction, BlockActionKind, BlockActions, BlockItemInteraction, InteractionEncodeError,
+    PlayerAuthInputInteractions,
 };
 pub use prediction_sync::{MovementPredictionSync, client_movement_prediction_sync};
 pub use trace::{PlayerAuthInputTraceSample, player_auth_input_trace_sample};
@@ -41,7 +41,11 @@ impl PlayerInputFlags {
     /// Processed vertical controls read by authoritative flight simulation.
     pub const WANT_UP: Self = Self(1 << 16);
     pub const WANT_DOWN: Self = Self(1 << 17);
+    pub const WANT_DOWN_SLOW: Self = Self(1 << 18);
+    pub const WANT_UP_SLOW: Self = Self(1 << 19);
     pub const SPRINTING: Self = Self(1 << 20);
+    /// The toggle-sneak control is physically held.
+    pub const SNEAK_TOGGLE_DOWN: Self = Self(1 << 23);
     pub const PERSIST_SNEAK: Self = Self(1 << 24);
     pub const START_SPRINTING: Self = Self(1 << 25);
     pub const STOP_SPRINTING: Self = Self(1 << 26);
@@ -74,8 +78,12 @@ impl PlayerInputFlags {
     pub const STOP_CRAWLING: Self = Self(1 << 41);
     pub const START_FLYING: Self = Self(1 << 42);
     pub const STOP_FLYING: Self = Self(1 << 43);
+    /// Wire ordinal 45: the input carries a vehicle the client predicts. The encoder derives
+    /// it from [`PlayerAuthInputSnapshot::vehicle`].
+    pub const IN_CLIENT_PREDICTED_VEHICLE: Self = Self(1 << 45);
     pub const PADDLING_LEFT: Self = Self(1 << 46);
     pub const PADDLING_RIGHT: Self = Self(1 << 47);
+    pub const BLOCK_BREAKING_DELAY_ENABLED: Self = Self(1 << 48);
     pub const HORIZONTAL_COLLISION: Self = Self(1 << 49);
     pub const VERTICAL_COLLISION: Self = Self(1 << 50);
     pub const DOWN_LEFT: Self = Self(1 << 51);
@@ -137,6 +145,18 @@ impl PlayerInputMode {
     }
 }
 
+/// How the client aims interactions, reported to Bedrock with each input.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlayerInteractionModel {
+    /// Interactions follow a finger on the world.
+    Touch,
+    /// Interactions follow the crosshair.
+    #[default]
+    Crosshair,
+    /// The classic D-pad layout, whose interactions follow a finger on the world.
+    Classic,
+}
+
 /// One deterministic movement-tick snapshot sent to a server-authoritative server.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayerAuthInputSnapshot {
@@ -150,8 +170,26 @@ pub struct PlayerAuthInputSnapshot {
     pub yaw: f32,
     pub head_yaw: f32,
     pub camera_orientation: [f32; 3],
+    /// Pitch and yaw of the interaction ray, independent of actor and head facing.
+    pub interact_rotation: [f32; 2],
     pub flags: PlayerInputFlags,
     pub input_mode: PlayerInputMode,
+    pub interaction_model: PlayerInteractionModel,
+    /// The vehicle the client predicts. The wire then carries its position and delta in
+    /// place of the player's, which this snapshot keeps for local consumers.
+    pub vehicle: Option<PredictedVehicleInput>,
+}
+
+/// The vehicle a client-predicted input moves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PredictedVehicleInput {
+    pub unique_id: i64,
+    /// Network position.
+    pub position: [f32; 3],
+    /// End-of-tick velocity.
+    pub delta: [f32; 3],
+    /// Vehicle pitch and yaw in degrees.
+    pub rotation: [f32; 2],
 }
 
 /// Invalid app-owned state that cannot be represented safely on the wire.
@@ -159,6 +197,8 @@ pub struct PlayerAuthInputSnapshot {
 pub enum PlayerAuthInputError {
     #[error("PlayerAuthInput contains a non-finite position, rotation, delta, or input vector")]
     NonFiniteState,
+    #[error("PlayerAuthInput asserts a predicted vehicle without naming one")]
+    UndeclaredVehicle,
     #[error("PlayerAuthInput interactions are invalid: {0}")]
     Interaction(#[from] InteractionEncodeError),
 }
@@ -203,6 +243,14 @@ pub fn player_auth_input_with_mining_request(
         .chain(snapshot.raw_move_vector)
         .chain([snapshot.pitch, snapshot.yaw, snapshot.head_yaw])
         .chain(snapshot.camera_orientation)
+        .chain(snapshot.interact_rotation)
+        .chain(snapshot.vehicle.iter().flat_map(|vehicle| {
+            vehicle
+                .position
+                .into_iter()
+                .chain(vehicle.delta)
+                .chain(vehicle.rotation)
+        }))
         .all(f32::is_finite);
     if !finite {
         return Err(PlayerAuthInputError::NonFiniteState);
@@ -213,7 +261,13 @@ pub fn player_auth_input_with_mining_request(
     if snapshot.flags.bits() & derived_flag_bits != 0 {
         return Err(InteractionEncodeError::InconsistentInteractionFlags.into());
     }
+    if snapshot.flags.bits() & PlayerInputFlags::IN_CLIENT_PREDICTED_VEHICLE.bits() != 0 {
+        return Err(PlayerAuthInputError::UndeclaredVehicle);
+    }
     let mut flags = snapshot.flags;
+    if snapshot.vehicle.is_some() {
+        flags |= PlayerInputFlags::IN_CLIENT_PREDICTED_VEHICLE;
+    }
     let player_block_actions = if interactions.block_actions.is_empty() {
         None
     } else {
@@ -234,30 +288,43 @@ pub fn player_auth_input_with_mining_request(
 
     Ok(crate::Packet::new(PlayerAuthInput {
         player_rotation: [snapshot.pitch, snapshot.yaw].into(),
-        position: snapshot.position.into(),
+        position: snapshot
+            .vehicle
+            .map_or(snapshot.position, |vehicle| vehicle.position)
+            .into(),
         move_vector: snapshot.move_vector.into(),
         player_head_rotation: wire::F32LE(snapshot.head_yaw),
         input_data: input_data_items(flags),
         input_mode: match snapshot.input_mode {
             PlayerInputMode::Mouse => InputMode::Mouse,
             PlayerInputMode::Touch => InputMode::Touch,
-            PlayerInputMode::GamePad => InputMode::Gamepad,
+            PlayerInputMode::GamePad => InputMode::GamePad,
         },
-        play_mode: ClientPlayMode::Normal,
+        // Vanilla reports the screen mode once the world is shown, on every tick after that.
+        play_mode: ClientPlayMode::Screen,
         // 1.26.40 agrees with gophertunnel here, which writes the interaction
         // model with io.Varint32 (zigzag) in packet/player_auth_input.go. The
         // protocol-1001 code sent Unknown(-1) because the generated definition
         // was zigzag while the authority was an unsigned varint; that
         // workaround is obsolete and the named variant is now correct.
-        new_interaction_model: NewInteractionModel::Crosshair,
-        interact_rotation: [snapshot.pitch, snapshot.yaw].into(),
+        new_interaction_model: match snapshot.interaction_model {
+            PlayerInteractionModel::Touch => NewInteractionModel::Touch,
+            PlayerInteractionModel::Crosshair => NewInteractionModel::Crosshair,
+            PlayerInteractionModel::Classic => NewInteractionModel::Classic,
+        },
+        interact_rotation: snapshot.interact_rotation.into(),
         client_tick: PlayerInputTick(tick),
-        pos_delta: snapshot.delta.into(),
+        pos_delta: snapshot
+            .vehicle
+            .map_or(snapshot.delta, |vehicle| vehicle.delta)
+            .into(),
         item_use_transaction,
         item_stack_request,
         player_block_actions,
-        vehicle_rotation: None,
-        client_predicted_vehicle: None,
+        vehicle_rotation: snapshot.vehicle.map(|vehicle| vehicle.rotation.into()),
+        client_predicted_vehicle: snapshot
+            .vehicle
+            .map(|vehicle| ActorUniqueID(vehicle.unique_id)),
         analog_move_vector: snapshot.analogue_move_vector.into(),
         camera_orientation: snapshot.camera_orientation.into(),
         raw_move_vector: snapshot.raw_move_vector.into(),
@@ -276,79 +343,79 @@ type InputFlagItem = InputData;
 const INPUT_FLAG_ITEMS: [(InputFlagItem, &str); 66] = [
     (Item::Ascend, "Ascend"),
     (Item::Descend, "Descend"),
-    (Item::Northjump, "NorthJump"),
-    (Item::Jumpdown, "JumpDown"),
-    (Item::Sprintdown, "SprintDown"),
-    (Item::Changeheight, "ChangeHeight"),
+    (Item::NorthJump, "NorthJump"),
+    (Item::JumpDown, "JumpDown"),
+    (Item::SprintDown, "SprintDown"),
+    (Item::ChangeHeight, "ChangeHeight"),
     (Item::Jumping, "Jumping"),
-    (Item::Autojumpinginwater, "AutoJumpingInWater"),
+    (Item::AutoJumpingInWater, "AutoJumpingInWater"),
     (Item::Sneaking, "Sneaking"),
-    (Item::Sneakdown, "SneakDown"),
+    (Item::SneakDown, "SneakDown"),
     (Item::Up, "Up"),
     (Item::Down, "Down"),
     (Item::Left, "Left"),
     (Item::Right, "Right"),
-    (Item::Upleft, "UpLeft"),
-    (Item::Upright, "UpRight"),
-    (Item::Wantup, "WantUp"),
-    (Item::Wantdown, "WantDown"),
-    (Item::Wantdownslow, "WantDownSlow"),
-    (Item::Wantupslow, "WantUpSlow"),
+    (Item::UpLeft, "UpLeft"),
+    (Item::UpRight, "UpRight"),
+    (Item::WantUp, "WantUp"),
+    (Item::WantDown, "WantDown"),
+    (Item::WantDownSlow, "WantDownSlow"),
+    (Item::WantUpSlow, "WantUpSlow"),
     (Item::Sprinting, "Sprinting"),
-    (Item::Ascendblock, "AscendBlock"),
-    (Item::Descendblock, "DescendBlock"),
-    (Item::Sneaktoggledown, "SneakToggleDown"),
-    (Item::Persistsneak, "PersistSneak"),
-    (Item::Startsprinting, "StartSprinting"),
-    (Item::Stopsprinting, "StopSprinting"),
-    (Item::Startsneaking, "StartSneaking"),
-    (Item::Stopsneaking, "StopSneaking"),
-    (Item::Startswimming, "StartSwimming"),
-    (Item::Stopswimming, "StopSwimming"),
-    (Item::Startjumping, "StartJumping"),
-    (Item::Startgliding, "StartGliding"),
-    (Item::Stopgliding, "StopGliding"),
-    (Item::Performiteminteraction, "PerformItemInteraction"),
-    (Item::Performblockactions, "PerformBlockActions"),
-    (Item::Performitemstackrequest, "PerformItemStackRequest"),
-    (Item::Handledteleport, "HandledTeleport"),
+    (Item::AscendBlock, "AscendBlock"),
+    (Item::DescendBlock, "DescendBlock"),
+    (Item::SneakToggleDown, "SneakToggleDown"),
+    (Item::PersistSneak, "PersistSneak"),
+    (Item::StartSprinting, "StartSprinting"),
+    (Item::StopSprinting, "StopSprinting"),
+    (Item::StartSneaking, "StartSneaking"),
+    (Item::StopSneaking, "StopSneaking"),
+    (Item::StartSwimming, "StartSwimming"),
+    (Item::StopSwimming, "StopSwimming"),
+    (Item::StartJumping, "StartJumping"),
+    (Item::StartGliding, "StartGliding"),
+    (Item::StopGliding, "StopGliding"),
+    (Item::PerformItemInteraction, "PerformItemInteraction"),
+    (Item::PerformBlockActions, "PerformBlockActions"),
+    (Item::PerformItemStackRequest, "PerformItemStackRequest"),
+    (Item::HandledTeleport, "HandledTeleport"),
     (Item::Emoting, "Emoting"),
-    (Item::Missedswing, "MissedSwing"),
-    (Item::Startcrawling, "StartCrawling"),
-    (Item::Stopcrawling, "StopCrawling"),
-    (Item::Startflying, "StartFlying"),
-    (Item::Stopflying, "StopFlying"),
-    (Item::Clientackserverdata, "ClientAckServerData"),
+    (Item::MissedSwing, "MissedSwing"),
+    (Item::StartCrawling, "StartCrawling"),
+    (Item::StopCrawling, "StopCrawling"),
+    (Item::StartFlying, "StartFlying"),
+    (Item::StopFlying, "StopFlying"),
+    (Item::ClientAckServerData, "ClientAckServerData"),
     (
-        Item::Isinclientpredictedvehicle,
+        Item::IsInClientPredictedVehicle,
         "IsInClientPredictedVehicle",
     ),
-    (Item::Paddlingleft, "PaddlingLeft"),
-    (Item::Paddlingright, "PaddlingRight"),
-    (Item::Blockbreakingdelayenabled, "BlockBreakingDelayEnabled"),
-    (Item::Horizontalcollision, "HorizontalCollision"),
-    (Item::Verticalcollision, "VerticalCollision"),
-    (Item::Downleft, "DownLeft"),
-    (Item::Downright, "DownRight"),
-    (Item::Startusingitem, "StartUsingItem"),
+    (Item::PaddlingLeft, "PaddlingLeft"),
+    (Item::PaddlingRight, "PaddlingRight"),
+    (Item::BlockBreakingDelayEnabled, "BlockBreakingDelayEnabled"),
+    (Item::HorizontalCollision, "HorizontalCollision"),
+    (Item::VerticalCollision, "VerticalCollision"),
+    (Item::DownLeft, "DownLeft"),
+    (Item::DownRight, "DownRight"),
+    (Item::StartUsingItem, "StartUsingItem"),
     (
-        Item::Iscamerarelativemovementenabled,
+        Item::IsCameraRelativeMovementEnabled,
         "IsCameraRelativeMovementEnabled",
     ),
     (
-        Item::Isrotcontrolledbymovedirection,
+        Item::IsRotControlledByMoveDirection,
         "IsRotControlledByMoveDirection",
     ),
-    (Item::Startspinattack, "StartSpinAttack"),
-    (Item::Stopspinattack, "StopSpinAttack"),
-    (Item::Ishotbaronlytouch, "IsHotbarOnlyTouch"),
-    (Item::Jumpreleasedraw, "JumpReleasedRaw"),
-    (Item::Jumppressedraw, "JumpPressedRaw"),
-    (Item::Jumpcurrentraw, "JumpCurrentRaw"),
-    (Item::Sneakreleasedraw, "SneakReleasedRaw"),
-    (Item::Sneakpressedraw, "SneakPressedRaw"),
-    (Item::Sneakcurrentraw, "SneakCurrentRaw"),
-    (Item::Internalupdate, "InternalUpdate"),
+    (Item::StartSpinAttack, "StartSpinAttack"),
+    (Item::StopSpinAttack, "StopSpinAttack"),
+    (Item::IsHotbarOnlyTouch, "IsHotbarOnlyTouch"),
+    (Item::JumpReleasedRaw, "JumpReleasedRaw"),
+    (Item::JumpPressedRaw, "JumpPressedRaw"),
+    (Item::JumpCurrentRaw, "JumpCurrentRaw"),
+    (Item::SneakReleasedRaw, "SneakReleasedRaw"),
+    (Item::SneakPressedRaw, "SneakPressedRaw"),
+    (Item::SneakCurrentRaw, "SneakCurrentRaw"),
+    (Item::SwapOffhand, "SwapOffhand"),
 ];
 
 /// Expands the bitset the app owns into the current wire flag list.
@@ -391,12 +458,15 @@ mod locomotion_flag_tests {
     fn locomotion_constants_sit_on_their_named_table_rows() {
         for (flag, name) in [
             (PlayerInputFlags::PERSIST_SNEAK, "PersistSneak"),
+            (PlayerInputFlags::SNEAK_TOGGLE_DOWN, "SneakToggleDown"),
             (PlayerInputFlags::PADDLING_LEFT, "PaddlingLeft"),
             (PlayerInputFlags::PADDLING_RIGHT, "PaddlingRight"),
             (PlayerInputFlags::ASCEND, "Ascend"),
             (PlayerInputFlags::DESCEND, "Descend"),
             (PlayerInputFlags::WANT_UP, "WantUp"),
             (PlayerInputFlags::WANT_DOWN, "WantDown"),
+            (PlayerInputFlags::WANT_DOWN_SLOW, "WantDownSlow"),
+            (PlayerInputFlags::WANT_UP_SLOW, "WantUpSlow"),
             (PlayerInputFlags::START_SWIMMING, "StartSwimming"),
             (PlayerInputFlags::STOP_SWIMMING, "StopSwimming"),
             (PlayerInputFlags::START_GLIDING, "StartGliding"),
@@ -405,6 +475,10 @@ mod locomotion_flag_tests {
             (PlayerInputFlags::STOP_CRAWLING, "StopCrawling"),
             (PlayerInputFlags::START_FLYING, "StartFlying"),
             (PlayerInputFlags::STOP_FLYING, "StopFlying"),
+            (
+                PlayerInputFlags::BLOCK_BREAKING_DELAY_ENABLED,
+                "BlockBreakingDelayEnabled",
+            ),
             (PlayerInputFlags::START_USING_ITEM, "StartUsingItem"),
             (PlayerInputFlags::START_SPIN_ATTACK, "StartSpinAttack"),
             (PlayerInputFlags::STOP_SPIN_ATTACK, "StopSpinAttack"),
@@ -420,7 +494,7 @@ mod locomotion_flag_tests {
     fn sneak_current_raw_encodes_past_the_first_word() {
         assert_eq!(
             input_data_items(PlayerInputFlags::SNEAK_CURRENT_RAW),
-            [Item::Sneakcurrentraw]
+            [Item::SneakCurrentRaw]
         );
     }
 }

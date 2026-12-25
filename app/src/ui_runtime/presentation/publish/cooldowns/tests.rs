@@ -88,8 +88,9 @@ fn hotbar_publishes_food_and_projectile_cooldowns_for_every_matching_slot() {
             inventory_revision: ui.inventory_ledger(&player).authoritative_slot_revision(0),
             charge_projectile: None,
             press_consumed: false,
+            target_takes_use: false,
         });
-        assert!(outcome.started || outcome.swung);
+        assert!(outcome.started || outcome.swung.is_some());
         for (elapsed, expected) in [
             (0, 1.0),
             (u64::from(cooldown.ticks) / 2, 0.5),
@@ -175,6 +176,8 @@ fn hotbar_publishes_shared_attack_cooldowns_and_expiry() {
     let outcome = melee.resolve(
         gameplay::melee::Crosshair::Miss,
         &gameplay::melee::PressContext {
+            refused_destroy: None,
+            actor_life: None,
             tick: 100,
             player_position: [0.0; 3],
             input_mode: protocol::PlayerInputMode::Mouse,
@@ -186,10 +189,11 @@ fn hotbar_publishes_shared_attack_cooldowns_and_expiry() {
             }),
             swing_duration: 20,
             now_millis: 0,
+            creative: false,
             item_attack: Some(gameplay::melee::ItemAttackPress {
                 direction: [0.0, 0.0, 1.0],
-                cooldown: Some(cooldown),
             }),
+            attack_cooldown: Some(cooldown),
         },
         &mut gameplay::melee::SwingTracker::default(),
     );

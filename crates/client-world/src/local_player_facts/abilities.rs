@@ -1,5 +1,8 @@
-//! Passive session-bound evidence, never an effective permission resolver.
-use protocol::AbilitiesUpdate;
+//! Session-bound ability layers: the latest accepted update with any later game-mode
+//! assignments applied, never an effective permission resolver.
+use protocol::{AbilitiesUpdate, AbilityLayersEvidence, PlayerGameMode};
+
+use crate::game_mode_capabilities::assign_mode_layers;
 
 use super::LocalPlayerFacts;
 
@@ -45,13 +48,16 @@ impl LocalPlayerFacts {
 
     /// Missing, failed or replaced streams retire evidence, without minting a new binding.
     pub fn synchronize_local_abilities(&mut self, session: u64, stream: Option<u64>) {
-        if self
-            .local_abilities
-            .binding
-            .is_some_and(|binding| binding.session != session || Some(binding.stream) != stream)
-        {
+        if !self.local_abilities_synchronized(session, stream) {
             self.clear_local_abilities();
         }
+    }
+
+    /// Whether [`Self::synchronize_local_abilities`] with these arguments would change nothing.
+    pub fn local_abilities_synchronized(&self, session: u64, stream: Option<u64>) -> bool {
+        self.local_abilities
+            .binding
+            .is_none_or(|binding| binding.session == session && Some(binding.stream) == stream)
     }
 
     /// Retains only newer evidence matching the accepted session, stream and actor.
@@ -81,7 +87,19 @@ impl LocalPlayerFacts {
         self.local_abilities.update = Some(update);
     }
 
-    /// None means unknown. Received-empty and unavailable remain distinct evidence.
+    /// Rewrites the retained layers for a committed game mode; a later accepted update
+    /// replaces the result. Unknown and unavailable evidence stay as they are.
+    pub(super) fn assign_mode_to_local_abilities(&mut self, mode: PlayerGameMode) {
+        if let Some(update) = &mut self.local_abilities.update
+            && let AbilityLayersEvidence::Received(layers) = &update.layers
+        {
+            update.layers =
+                AbilityLayersEvidence::Received(assign_mode_layers(layers, mode).into());
+        }
+    }
+
+    /// None means unknown. Received-empty and unavailable remain distinct evidence, and
+    /// received layers include game-mode assignments made since the update arrived.
     pub fn local_abilities(&self) -> Option<&AbilitiesUpdate> {
         self.local_abilities.update.as_ref()
     }

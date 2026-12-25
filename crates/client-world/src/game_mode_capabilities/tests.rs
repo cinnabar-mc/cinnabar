@@ -1,8 +1,8 @@
 use protocol::{AbilitiesUpdate, AbilityLayerEvidence, AbilityLayersEvidence};
 
 use super::{
-    CREATIVE_ATTACK_REACH, FlightAuthority, GameModeCapabilities, SURVIVAL_ATTACK_REACH,
-    ability_bit,
+    CREATIVE_ATTACK_REACH, EditMarker, EditMarkers, FlightAuthority, GameModeCapabilities,
+    HeldEditItem, SURVIVAL_ATTACK_REACH, ability_bit,
 };
 use protocol::PlayerGameMode::{Adventure, Creative, Spectator, Survival, Unknown};
 
@@ -25,6 +25,14 @@ fn update(layers: Vec<AbilityLayerEvidence>) -> AbilitiesUpdate {
         player_permission: 1,
         command_permission: 0,
         layers: AbilityLayersEvidence::Received(layers.into()),
+    }
+}
+
+/// Wraps received layers in local-player ability evidence at one permission level.
+fn update_as(player_permission: i8, layers: Vec<AbilityLayerEvidence>) -> AbilitiesUpdate {
+    AbilitiesUpdate {
+        player_permission,
+        ..update(layers)
     }
 }
 
@@ -76,9 +84,10 @@ fn mode_defaults_follow_the_gamemode_table() {
     assert_eq!(unknown.attack_reach, survival.attack_reach);
 }
 
-/// An explicit Build+Mine grant lets an adventure player edit the world.
+/// Build and Mine grants alone do not let an adventure player edit with an empty hand:
+/// vanilla also needs PrivilegedBuilder there.
 #[test]
-fn adventure_with_build_permission_can_edit() {
+fn adventure_edits_need_privileged_builder_with_an_empty_hand() {
     let grant = update(vec![layer(
         ability_bit::BUILD | ability_bit::MINE,
         ability_bit::BUILD | ability_bit::MINE,
@@ -86,10 +95,48 @@ fn adventure_with_build_permission_can_edit() {
     let caps = GameModeCapabilities::resolve(Adventure, Some(&grant));
     assert!(
         caps.can_build && caps.can_mine,
-        "server Build/Mine grant unlocks editing"
+        "the grants themselves resolve"
+    );
+    assert!(
+        !caps.permits_edit(HeldEditItem::EmptyHand),
+        "an adventure Build/Mine grant is not PrivilegedBuilder"
     );
     // A grant does not fabricate the other creative privileges.
     assert!(!caps.can_fly && !caps.instant_break && !caps.creative_inventory);
+
+    let privileged = update(vec![layer(
+        ability_bit::BUILD | ability_bit::MINE | ability_bit::PRIVILEGED_BUILDER,
+        ability_bit::BUILD | ability_bit::MINE | ability_bit::PRIVILEGED_BUILDER,
+    )]);
+    let caps = GameModeCapabilities::resolve(Adventure, Some(&privileged));
+    assert!(caps.permits_edit(HeldEditItem::EmptyHand));
+    assert!(
+        !caps.permits_edit(HeldEditItem::Item { lists_block: false }),
+        "a held item's list replaces PrivilegedBuilder"
+    );
+}
+
+/// In Adventure a held item edits exactly the blocks its list names.
+#[test]
+fn adventure_held_item_lists_decide_each_block() {
+    let caps = GameModeCapabilities::resolve(Adventure, None);
+    assert!(caps.permits_edit(HeldEditItem::Item { lists_block: true }));
+    assert!(!caps.permits_edit(HeldEditItem::Item { lists_block: false }));
+    assert!(!caps.permits_edit(HeldEditItem::EmptyHand));
+}
+
+/// Survival and Creative edits follow the Build and Mine grants alone.
+#[test]
+fn editing_modes_ignore_item_lists_and_privileged_builder() {
+    for mode in [Survival, Creative, Unknown] {
+        let caps = GameModeCapabilities::resolve(mode, None);
+        for held in [
+            HeldEditItem::EmptyHand,
+            HeldEditItem::Item { lists_block: false },
+        ] {
+            assert!(caps.permits_edit(held), "{mode:?} {held:?}");
+        }
+    }
 }
 
 #[test]
@@ -311,4 +358,296 @@ fn ability_axes_higher_flying_denial_wins() {
             );
         }
     }
+}
+
+/// A mode change rewrites only the base and spectator layers, keeping other abilities.
+#[test]
+fn mode_assignment_rewrites_only_mode_owned_layers() {
+    use super::assign_mode_layers;
+    use ability_bit as b;
+
+    let spectator = AbilityLayerEvidence {
+        layer_type: super::SPECTATOR_LAYER_TYPE,
+        ..layer(b::MINE, b::MINE)
+    };
+    let command = AbilityLayerEvidence {
+        layer_type: 3,
+        ..layer(b::MAY_FLY, 0)
+    };
+    let base = layer(b::FLYING | b::BUILD, b::FLYING | b::BUILD);
+    let layers = [base, spectator, command];
+
+    let creative = assign_mode_layers(&layers, Creative);
+    assert_eq!(creative.len(), 2, "the spectator layer is cleared");
+    assert_eq!(creative[1], command);
+    let expected = b::FLYING | b::BUILD | b::MAY_FLY | b::INSTANT_BUILD | b::INVULNERABLE;
+    assert_eq!(creative[0].abilities, expected | b::NO_CLIP);
+    assert_eq!(
+        creative[0].values, expected,
+        "Flying is kept and NoClip cleared"
+    );
+
+    let survival = assign_mode_layers(&layers, Survival);
+    assert_eq!(survival[0].values, b::BUILD);
+
+    let spectating = assign_mode_layers(&[command], Spectator);
+    assert_eq!(spectating[0], command);
+    assert_eq!(spectating[1].layer_type, super::SPECTATOR_LAYER_TYPE);
+    assert_eq!(
+        spectating[1].values,
+        b::FLYING | b::INVULNERABLE | b::NO_CLIP
+    );
+    assert_eq!(spectating[1].abilities & b::BUILD, b::BUILD);
+
+    assert_eq!(assign_mode_layers(&layers, Unknown), [base, command]);
+}
+
+/// An allow marker waives Adventure's item-list rule but never supplies Build or Mine.
+#[test]
+fn allow_marker_waives_the_adventure_list_without_granting_edit_abilities() {
+    let denied = HeldEditItem::Item { lists_block: false };
+    let granted = update(vec![layer(
+        ability_bit::BUILD | ability_bit::MINE,
+        ability_bit::BUILD | ability_bit::MINE,
+    )]);
+    let caps = GameModeCapabilities::resolve(Adventure, Some(&granted));
+    let permitted = caps.for_edit(
+        denied,
+        EditMarkers {
+            column: Some(EditMarker::Allow),
+            target_is_marker: false,
+        },
+    );
+    assert!(permitted.can_build && permitted.can_mine);
+
+    let unpowered = GameModeCapabilities::resolve(Adventure, None);
+    let permitted = unpowered.for_edit(
+        HeldEditItem::Item { lists_block: true },
+        EditMarkers {
+            column: Some(EditMarker::Allow),
+            target_is_marker: false,
+        },
+    );
+    assert!(
+        !permitted.can_build && !permitted.can_mine,
+        "an allow marker must not grant Build or Mine"
+    );
+}
+
+/// A deny marker refuses everyone except WorldBuilder or a Creative operator.
+#[test]
+fn deny_marker_requires_marker_authority() {
+    let deny = EditMarkers {
+        column: Some(EditMarker::Deny),
+        target_is_marker: false,
+    };
+    for mode in [Survival, Creative, Adventure, Unknown] {
+        let caps = GameModeCapabilities::resolve(mode, None);
+        assert!(
+            !caps.permits_edit_in(HeldEditItem::EmptyHand, deny),
+            "{mode:?} without marker authority"
+        );
+    }
+    // A permission level without the OperatorCommands ability is not authority.
+    let operator = GameModeCapabilities::resolve(Creative, Some(&update_as(2, vec![])));
+    assert!(
+        !operator.permits_edit_in(HeldEditItem::EmptyHand, deny),
+        "operator status alone is not marker authority"
+    );
+    // The ability bit is not authority outside Creative.
+    let survival_operator = update_as(
+        1,
+        vec![layer(
+            ability_bit::OPERATOR_COMMANDS,
+            ability_bit::OPERATOR_COMMANDS,
+        )],
+    );
+    assert!(
+        !GameModeCapabilities::resolve(Survival, Some(&survival_operator))
+            .permits_edit_in(HeldEditItem::EmptyHand, deny)
+    );
+    // Creative with the ability bit is authority, whatever the permission level.
+    assert!(
+        GameModeCapabilities::resolve(Creative, Some(&survival_operator))
+            .permits_edit_in(HeldEditItem::EmptyHand, deny)
+    );
+    // Marker authority does not grant Build or Mine.
+    let no_grants = update_as(
+        1,
+        vec![layer(
+            ability_bit::OPERATOR_COMMANDS | ability_bit::BUILD | ability_bit::MINE,
+            ability_bit::OPERATOR_COMMANDS,
+        )],
+    );
+    let refused = GameModeCapabilities::resolve(Creative, Some(&no_grants))
+        .for_edit(HeldEditItem::EmptyHand, deny);
+    assert!(!refused.can_build && !refused.can_mine);
+
+    let builder = update(vec![layer(
+        ability_bit::WORLD_BUILDER,
+        ability_bit::WORLD_BUILDER,
+    )]);
+    assert!(
+        GameModeCapabilities::resolve(Survival, Some(&builder))
+            .permits_edit_in(HeldEditItem::EmptyHand, deny)
+    );
+    let cleared = update_as(2, vec![layer(ability_bit::WORLD_BUILDER, 0)]);
+    let caps = GameModeCapabilities::resolve(Creative, Some(&cleared));
+    assert!(!caps.world_builder);
+    assert!(!caps.permits_edit_in(HeldEditItem::EmptyHand, deny));
+}
+
+/// WorldBuilder comes only from a layer that defines it, never from operator status or mode.
+#[test]
+fn world_builder_is_only_the_layered_ability() {
+    for mode in [Survival, Creative, Adventure] {
+        for permission in [1, 2] {
+            let caps = GameModeCapabilities::resolve(mode, Some(&update_as(permission, vec![])));
+            assert!(!caps.world_builder, "{mode:?} at permission {permission}");
+        }
+    }
+    assert!(!GameModeCapabilities::resolve(Creative, None).world_builder);
+    let granted = update_as(
+        1,
+        vec![layer(
+            ability_bit::WORLD_BUILDER,
+            ability_bit::WORLD_BUILDER,
+        )],
+    );
+    assert!(GameModeCapabilities::resolve(Survival, Some(&granted)).world_builder);
+}
+
+/// WorldBuilder bypasses the Adventure rule and marker authority; the grants still decide.
+#[test]
+fn world_builder_bypasses_adventure_rules_and_markers() {
+    let builder = update(vec![layer(
+        ability_bit::WORLD_BUILDER | ability_bit::BUILD | ability_bit::MINE,
+        ability_bit::WORLD_BUILDER | ability_bit::BUILD | ability_bit::MINE,
+    )]);
+    let caps = GameModeCapabilities::resolve(Adventure, Some(&builder));
+    assert!(caps.world_builder);
+    for markers in [
+        EditMarkers::default(),
+        EditMarkers {
+            column: Some(EditMarker::Allow),
+            target_is_marker: false,
+        },
+        EditMarkers {
+            column: Some(EditMarker::Deny),
+            target_is_marker: false,
+        },
+        EditMarkers {
+            column: Some(EditMarker::Deny),
+            target_is_marker: true,
+        },
+    ] {
+        assert!(
+            caps.permits_edit_in(HeldEditItem::EmptyHand, markers),
+            "{markers:?}"
+        );
+    }
+    let permitted = caps.for_edit(
+        HeldEditItem::EmptyHand,
+        EditMarkers {
+            column: Some(EditMarker::Deny),
+            target_is_marker: false,
+        },
+    );
+    assert!(permitted.can_build && permitted.can_mine);
+
+    // WorldBuilder is not itself a Build or Mine grant.
+    let no_grants = update(vec![layer(
+        ability_bit::WORLD_BUILDER,
+        ability_bit::WORLD_BUILDER,
+    )]);
+    let refused = GameModeCapabilities::resolve(Adventure, Some(&no_grants)).for_edit(
+        HeldEditItem::EmptyHand,
+        EditMarkers {
+            column: Some(EditMarker::Allow),
+            target_is_marker: false,
+        },
+    );
+    assert!(!refused.can_build && !refused.can_mine);
+}
+
+/// A marker target governs its own cell; its hardness, not admission, stops the break.
+#[test]
+fn marker_targets_govern_their_own_cell() {
+    let allow_target = EditMarkers {
+        column: Some(EditMarker::Allow),
+        target_is_marker: true,
+    };
+    let adventure = GameModeCapabilities::resolve(Adventure, None);
+    assert!(adventure.permits_edit_in(HeldEditItem::Item { lists_block: false }, allow_target));
+    assert!(adventure.marker_target_is_indestructible(allow_target));
+
+    let deny_target = EditMarkers {
+        column: Some(EditMarker::Deny),
+        target_is_marker: true,
+    };
+    for mode in [Survival, Creative, Adventure] {
+        let caps = GameModeCapabilities::resolve(mode, Some(&update_as(2, vec![])));
+        assert!(
+            !caps.permits_edit_in(HeldEditItem::Item { lists_block: true }, deny_target),
+            "{mode:?}"
+        );
+    }
+}
+
+/// Only players with marker authority may break a marker block; everyone else makes no progress.
+#[test]
+fn marker_targets_stay_indestructible_without_marker_authority() {
+    let marker = EditMarkers {
+        column: None,
+        target_is_marker: true,
+    };
+    for mode in [Survival, Creative, Adventure, Unknown] {
+        assert!(
+            GameModeCapabilities::resolve(mode, None).marker_target_is_indestructible(marker),
+            "{mode:?}"
+        );
+    }
+    let builder = update(vec![layer(
+        ability_bit::WORLD_BUILDER,
+        ability_bit::WORLD_BUILDER,
+    )]);
+    assert!(
+        !GameModeCapabilities::resolve(Adventure, Some(&builder))
+            .marker_target_is_indestructible(marker)
+    );
+    let creative_operator = update_as(
+        1,
+        vec![layer(
+            ability_bit::OPERATOR_COMMANDS,
+            ability_bit::OPERATOR_COMMANDS,
+        )],
+    );
+    assert!(
+        !GameModeCapabilities::resolve(Creative, Some(&creative_operator))
+            .marker_target_is_indestructible(marker)
+    );
+    assert!(
+        GameModeCapabilities::resolve(Survival, Some(&creative_operator))
+            .marker_target_is_indestructible(marker)
+    );
+    assert!(
+        !GameModeCapabilities::resolve(Survival, None)
+            .marker_target_is_indestructible(EditMarkers::default())
+    );
+}
+
+/// Without a marker in the column, the ordinary mode and held-item rules are unchanged.
+#[test]
+fn columns_without_a_marker_keep_the_ordinary_edit_rule() {
+    let adventure = GameModeCapabilities::resolve(Adventure, None);
+    for held in [
+        HeldEditItem::EmptyHand,
+        HeldEditItem::Item { lists_block: false },
+    ] {
+        assert!(!adventure.permits_edit_in(held, EditMarkers::default()));
+    }
+    assert!(
+        GameModeCapabilities::resolve(Survival, None)
+            .permits_edit_in(HeldEditItem::EmptyHand, EditMarkers::default())
+    );
 }

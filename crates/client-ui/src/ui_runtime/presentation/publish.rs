@@ -1,60 +1,100 @@
 use {super::*, ui::IconRef};
 
+use crate::ui_runtime::screen_state::{BOOK_CELLS, GRID_COLUMNS};
+
 pub mod commit;
 pub mod item_icons;
+pub mod reuse;
 use item_icons::{ItemIconFrames, ItemResolver};
 
+mod capture_reuse;
 mod container;
 pub(super) mod inventory_cache;
 mod observations;
 mod player_items;
 mod recipes;
+mod shield_art;
+pub use capture_reuse::capture_hud_frame_if_changed;
+pub(super) use shield_art::prepare_shield_art;
 
-/// Captures HUD display values and applies its required local authority observations.
+/// What one HUD capture produced besides the frame values it stored.
+pub struct HudCapture {
+    /// The held and offhand item icons the first-person viewmodel draws.
+    pub icons: (Option<IconRef>, Option<IconRef>),
+    /// Whether the capture changed anything a frame build reads of the UI runtime.
+    pub runtime_changed: bool,
+    /// Whether it changed anything a frame build reads of the presentation.
+    pub presentation_changed: bool,
+}
+
+/// Replaces `slot` with `value`; whether it differed.
+fn store<T: PartialEq>(slot: &mut T, value: T) -> bool {
+    if *slot == value {
+        return false;
+    }
+    *slot = value;
+    true
+}
+
+/// Captures HUD display values and applies its required local authority observations, storing
+/// only values that changed so an idle capture changes nothing. `first_person` is whether the HUD
+/// draws for a first-person view with the hand shown.
 pub fn capture_hud_frame(
     player_runtime: &player_state::PlayerState,
     runtime: &mut UiRuntime,
     presentation: &mut UiPresentationRuntime,
-    stream: Option<&chunk_pipeline::WorldStream>,
-    perspective: semantic_input::PerspectiveMode,
+    world: Option<client_world::ui_read::InventoryUi<'_>>,
+    first_person: bool,
     now_millis: u64,
     icon_frames: ItemIconFrames,
-) -> (Option<IconRef>, Option<IconRef>) {
-    runtime.sync_anvil_name(player_runtime);
+) -> HudCapture {
+    let mut presentation_changed =
+        dynamic_textures::observe_session(presentation, runtime.session_id());
+    presentation_changed |= presentation.capture_local_player_identity(
+        world.map(|world| world.local_player()),
+        runtime.session_id(),
+    );
+    let mut runtime_changed = runtime.sync_anvil_name(player_runtime);
+    runtime_changed |= observe_storage_block(runtime, player_runtime, world);
     // Inventory capture precedes lectern opening and screen selection. Selected-item
     // and sleep observations run after item capture, immediately before publication.
-    let armor = observations::armor(
-        player_runtime,
-        runtime,
-        stream.map(|stream| stream.authority()),
-    );
-    runtime.set_derived_armor(armor);
-    let mount_health = runtime.gameplay_hud().mount_unique_id().and_then(|unique| {
-        stream.and_then(|stream| stream.authority().actor_health_by_unique(unique))
-    });
+    let armor = observations::armor(player_runtime, runtime, world);
+    runtime_changed |= runtime.set_derived_armor(armor);
+    let mount_health = runtime
+        .gameplay_hud()
+        .mount_unique_id()
+        .and_then(|unique| world.and_then(|world| world.actor_health_by_unique(unique)));
+    presentation_changed |=
+        prepare_shield_art(player_runtime, runtime, presentation, world, |stack| {
+            world?.canonical_item_stack(stack)
+        });
     let mut inventory_cache = presentation
+        .hud
         .inventory_cache
         .take()
         .expect("inventory cache retained");
     let items = ItemResolver {
         runtime,
         presentation,
-        authority: stream.map(|stream| stream.authority()),
+        authority: world,
     };
     let projections = inventory_cache.capture(player_runtime, &items, &icon_frames);
-    presentation.inventory_cache = Some(inventory_cache);
-    let mut window_icons = container::ghost_icons(presentation, runtime.inventory_open());
+    presentation.hud.inventory_cache = Some(inventory_cache);
+    let mut window_icons = container::retained_icons(presentation);
     window_icons.ui = projections
         .decorations
         .as_ref()
-        .map_or(presentation.hud_frame.window_icons.ui, |(_, icons)| *icons);
-    observations::open_lectern(player_runtime, runtime, stream);
+        .map_or(presentation.hud.hud_frame.window_icons.ui, |(_, icons)| {
+            *icons
+        });
+    runtime_changed |= observations::open_lectern(player_runtime, runtime, world);
     let items = ItemResolver {
         runtime,
         presentation,
-        authority: stream.map(|stream| stream.authority()),
+        authority: world,
     };
-    let window_text = container::capture(player_runtime, &items, stream, &mut window_icons);
+    let (window_text, book_changed) =
+        container::capture(player_runtime, &items, world, &mut window_icons);
     let cursor_icon = runtime
         .inventory_ledger(player_runtime)
         .cursor_stack()
@@ -75,6 +115,7 @@ pub fn capture_hud_frame(
         &items,
         &icon_frames,
     );
+    // Logging only; no frame reads it.
     presentation.note_hotbar(hotbar.logged);
     let equipment = player_items::equipment(
         player_runtime,
@@ -82,71 +123,72 @@ pub fn capture_hud_frame(
         &ItemResolver {
             runtime,
             presentation,
-            authority: stream.map(|stream| stream.authority()),
+            authority: world,
         },
         &icon_frames,
     );
     let mount_jump = runtime.gameplay_hud().mount_unique_id().and_then(|unique| {
-        stream
-            .filter(|stream| {
-                stream
-                    .authority()
-                    .actor_has_attribute_by_unique(unique, "minecraft:horse.jump_strength")
-            })
+        world
+            .filter(|world| world.mount_has_jump(unique))
             .map(|_| runtime.mount_jump_charge(now_millis))
     });
-    let first_person = perspective == semantic_input::PerspectiveMode::FirstPerson;
-    let player_preview_icon = presentation.player_preview_icon();
-    let (left_hand_icon, right_hand_icon) = presentation.player_hand_icons();
-    runtime.observe_selected_item_identity_value(selected.identity(), now_millis);
-    let sleeping = stream
-        .and_then(|stream| stream.authority().actor(stream.local_player_runtime_id()))
+    runtime_changed |=
+        runtime.observe_selected_item_identity_value(selected.identity(), now_millis);
+    let sleeping = world
+        .and_then(|world| world.local_player().actor())
         .is_some_and(|actor| actor.is_sleeping());
-    runtime.set_local_sleeping(sleeping);
+    runtime_changed |= runtime.set_local_sleeping(sleeping);
     let frame = presentation.hud_frame_mut();
-    frame.sleep.observe(sleeping, now_millis);
-    frame.first_person = first_person;
-    frame.mount_health = mount_health;
-    frame.hotbar_durability = hotbar.durability;
-    frame.hotbar_stacks = hotbar.stacks;
-    frame.offhand_durability = equipment.offhand_durability;
-    frame.hotbar_icons = hotbar.icons;
+    let mut changed = frame.sleep.observe(sleeping, now_millis);
+    changed |= store(&mut frame.first_person, first_person);
+    changed |= store(&mut frame.mount_health, mount_health);
+    changed |= store(&mut frame.hotbar_durability, hotbar.durability);
+    changed |= store(&mut frame.hotbar_stacks, hotbar.stacks);
+    changed |= store(&mut frame.offhand_durability, equipment.offhand_durability);
+    changed |= store(&mut frame.hotbar_icons, hotbar.icons);
     if let Some(contents) = projections.contents {
-        frame.inventory_icons = contents.inventory_icons;
-        frame.storage_icons = contents.storage_icons;
-        frame.crafting = contents.crafting;
+        changed |= store(&mut frame.inventory_icons, contents.inventory_icons);
+        changed |= store(&mut frame.storage_icons, contents.storage_icons);
+        changed |= store(&mut frame.crafting, contents.crafting);
     }
     if let Some(names) = projections.item_names {
-        frame.item_names = names;
+        changed |= store(&mut frame.item_names, names);
+    }
+    // The capture borrowed the retained recipe-book entries, so they return either way.
+    if book_changed || window_icons.differs_besides_book(&frame.window_icons) {
+        changed = true;
     }
     frame.window_icons = window_icons;
     if let Some((durability, _)) = projections.decorations {
-        frame.durability = durability;
+        changed |= store(&mut frame.durability, durability);
     }
-    frame.window_text = window_text;
-    frame.cursor_icon = cursor_icon;
-    frame.cursor_durability = cursor_durability;
-    frame.armor_icons = equipment.armor_icons;
-    frame.armor_durability = equipment.armor_durability;
-    frame.offhand_icon = equipment.offhand_icon;
-    frame.offhand_viewmodel_icon = None;
-    frame.held_item_icon = None;
-    frame.player_preview = player_preview_icon;
-    frame.left_hand = left_hand_icon;
-    frame.right_hand = right_hand_icon;
-    frame.viewmodel_pitch_degrees = stream
-        .and_then(|stream| stream.authority().actor(stream.local_player_runtime_id()))
-        .map_or(0.0, |actor| actor.pitch);
-    frame.selected_food = selected
-        .stack
-        .and_then(|stack| stream?.authority().canonical_item_stack(stack)?.identifier)
-        .and_then(|identifier| runtime.food_properties(&identifier));
-    frame.selected_item_name = equipment.selected_item_name;
-    frame.holding_filled_map = equipment.holding_filled_map;
-    frame.mount_jump = mount_jump;
-    frame.attack_indicator_charge = Some(1.0);
+    changed |= store(&mut frame.window_text, window_text);
+    changed |= store(&mut frame.cursor_icon, cursor_icon);
+    changed |= store(&mut frame.cursor_durability, cursor_durability);
+    changed |= store(&mut frame.armor_icons, equipment.armor_icons);
+    changed |= store(&mut frame.armor_durability, equipment.armor_durability);
+    changed |= store(&mut frame.offhand_icon, equipment.offhand_icon);
+    // The preview, hand and viewmodel carriers are publication's: it sets them before every
+    // build from the preview and the returned icons.
+    // Stored even while undrawn, so the frame that hands the viewmodel to the HUD, itself a
+    // change, draws the current pitch.
+    changed |= store(
+        &mut frame.viewmodel_pitch_degrees,
+        world
+            .and_then(|world| world.local_player().actor())
+            .map_or(0.0, |actor| actor.pitch),
+    ) && frame.owns_viewmodel();
+    changed |= store(&mut frame.selected_item_name, equipment.selected_item_name);
+    changed |= store(&mut frame.holding_filled_map, equipment.holding_filled_map);
+    changed |= store(&mut frame.mount_jump, mount_jump);
+    changed |= store(&mut frame.attack_indicator_charge, Some(1.0));
+    // Logging only; no frame reads it.
     observations::note_diagnostics(runtime, presentation);
-    (equipment.held_item_icon, equipment.offhand_icon)
+    HudCapture {
+        icons: (equipment.held_item_icon, equipment.offhand_icon),
+        runtime_changed,
+        presentation_changed: presentation_changed | changed,
+    }
 }
 
 /// The hovered container cell's stack and its custom name: what the tooltip shows, and what a
@@ -167,26 +209,50 @@ pub fn hovered_stack(
             ),
             Hit::Storage(slot) => (ledger.storage_stack(slot), None),
             Hit::Craft(slot) => (
-                ledger.target_stack(inventory::inventory_ledger::InventoryTarget::Craft(slot)),
+                ledger
+                    .target_stack(inventory::inventory_ledger::InventoryTarget::Craft(slot))
+                    .or_else(|| ledger.crafting_ghost_stack(slot)),
                 None,
             ),
             Hit::Armor(row) => (
                 ledger.target_stack(inventory::inventory_ledger::InventoryTarget::Armor(row)),
                 None,
             ),
-            Hit::Offhand => (
-                ledger.target_stack(inventory::inventory_ledger::InventoryTarget::Offhand),
-                None,
-            ),
+            Hit::Offhand => (runtime.local_offhand_stack(player_runtime), None),
+            Hit::CraftOutput
+                if matches!(
+                    ledger.window_kind(),
+                    None | Some(protocol::WindowKind::Workbench)
+                ) =>
+            {
+                return ui_screens::inventory_capture::crafting_output(
+                    ledger,
+                    player_runtime.inventory.crafting_match(),
+                )
+                .map(|(stack, _)| (stack, None));
+            }
             Hit::CraftOutput if ledger.window_kind() == Some(protocol::WindowKind::Anvil) => {
                 return runtime
                     .anvil_output(player_runtime)
                     .map(|stack| (stack, None));
             }
+            Hit::CraftOutput if ledger.window_kind() == Some(protocol::WindowKind::Grindstone) => {
+                return runtime
+                    .grindstone_output(player_runtime)
+                    .map(|stack| (stack, None));
+            }
+            Hit::CraftOutput
+                if matches!(
+                    ledger.window_kind(),
+                    Some(protocol::WindowKind::Trade { .. })
+                ) =>
+            {
+                (ledger.trade_output(), None)
+            }
             Hit::CraftOutput => (ledger.created_output_stack(), None),
             Hit::CreativeGrid(index) => {
-                let position = runtime.screen_state().creative_row * super::screens::GRID_COLUMNS
-                    + usize::from(index);
+                let position =
+                    runtime.screen_state().creative_row * GRID_COLUMNS + usize::from(index);
                 let entries = crate::ui_runtime::inventory_actions::visible_creative_entries(
                     player_runtime,
                     runtime,
@@ -194,22 +260,25 @@ pub fn hovered_stack(
                 (entries.get(position).map(|item| &item.stack), None)
             }
             Hit::Widget(ui_screens::container_actions::Widget::BookRecipe(index)) => {
-                let skip = runtime.screen_state().book_page * super::screens::BOOK_CELLS
-                    + usize::from(index);
-                let output = runtime
+                let skip = runtime.screen_state().book_page * BOOK_CELLS + usize::from(index);
+                return runtime
                     .book_recipes(player_runtime, skip, 1)
                     .first()
-                    .map(|entry| entry.recipe.output());
-                return output.map(|output| {
-                    let stack = protocol::NetworkItemStack {
-                        network_id: output.network_id,
-                        metadata: u32::from(output.aux),
-                        count: u16::from(output.count),
-                        block_runtime_id: i32::try_from(output.block_runtime_id).unwrap_or(0),
-                        ..protocol::NetworkItemStack::empty()
-                    };
-                    (stack, None)
-                });
+                    .map(|entry| (entry.recipe.output().stack(), None));
+            }
+            Hit::Widget(ui_screens::container_actions::Widget::StonecutterRecipe(index)) => {
+                return runtime
+                    .stonecutter_options(player_runtime)
+                    .get(usize::from(index))
+                    .and_then(|recipe| Some((recipe.output.as_ref()?.stack(), None)));
+            }
+            Hit::Widget(ui_screens::container_actions::Widget::TradeOffer {
+                tier,
+                row,
+                item: Some(column),
+            }) => {
+                let trade = ledger.trading()?;
+                (trade.preview(trade.row_index(tier, row)?, column), None)
             }
             Hit::RecipeBook(index) => {
                 return super::forms::recipe_book_hover(player_runtime, runtime, index);
@@ -219,3 +288,33 @@ pub fn hovered_stack(
         stack.map(|stack| (stack.clone(), name))
     })
 }
+
+/// Retains the block entity id under the open window, allocating only when it changes; whether
+/// it changed.
+fn observe_storage_block(
+    runtime: &mut UiRuntime,
+    player_runtime: &player_state::PlayerState,
+    world: Option<client_world::ui_read::InventoryUi<'_>>,
+) -> bool {
+    let position = runtime.inventory_ledger(player_runtime).window_position();
+    let block = position
+        .zip(world)
+        .and_then(|(position, world)| world.block_entity_compound(position.into()));
+    let (Some(position), Some(id)) = (position, block.as_deref().and_then(|nbt| nbt.string("id")))
+    else {
+        return runtime.session.storage_block.take().is_some();
+    };
+    if runtime
+        .session
+        .storage_block
+        .as_ref()
+        .is_none_or(|(retained, old)| *retained != position || **old != *id)
+    {
+        runtime.session.storage_block = Some((position, std::sync::Arc::from(id)));
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
+mod world_read_tests;

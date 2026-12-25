@@ -1,13 +1,15 @@
 //! Gathers a pack stack's entity sources: unique definitions, geometry, and referenced rasters.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::path::{Component, Path};
 
 use assets::VanillaEntityRefs;
+use pack_compile_input::texture_path::detect_image_format;
 use rayon::prelude::*;
 use resource_pack::LayeredPackView;
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::pack_textures::parse_pack_json;
 
@@ -69,6 +71,14 @@ impl References {
 
     /// Extracts the definition families named by one actor description.
     fn read_description(&mut self, description: &Value) {
+        self.textures.extend(
+            description["textures"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(_, value)| value.as_str())
+                .filter_map(declared_texture_stem),
+        );
         for entry in description["render_controllers"]
             .as_array()
             .into_iter()
@@ -125,11 +135,66 @@ pub fn collect_files(
     vanilla: Option<&VanillaEntityRefs>,
     vanilla_pack_dir: Option<&Path>,
 ) -> Vec<(Box<str>, Vec<u8>)> {
+    collect_files_reporting(view, vanilla, vanilla_pack_dir).0
+}
+
+/// Each client entity definition the stack's layers load, merged over vanilla's.
+pub fn client_entities(view: &LayeredPackView, vanilla: Option<&VanillaEntityRefs>) -> Vec<Value> {
+    entities::entity_documents(view, &entities::VanillaEntities::new(view, vanilla, None))
+}
+
+/// One `(pack-relative path, bytes)` file entity compilation reads.
+pub type CollectedFile = (Box<str>, Vec<u8>);
+
+/// The files entity compilation reads.
+pub type CollectedFiles = Vec<CollectedFile>;
+
+/// [`collect_files`] with the counts collection notices: the entity material lists' entries
+/// it read in part or not at all.
+pub fn collect_files_reporting(
+    view: &LayeredPackView,
+    vanilla: Option<&VanillaEntityRefs>,
+    vanilla_pack_dir: Option<&Path>,
+) -> (CollectedFiles, assets::EntityMaterialDiagnostics) {
+    collect_files_for_graphics(
+        view,
+        vanilla,
+        vanilla_pack_dir,
+        crate::graphics::fancy_graphics(),
+    )
+}
+
+/// [`collect_files_reporting`] with the entity material list of Fancy Graphics or of Simple
+/// graphics, as `fancy_graphics` selects.
+pub fn collect_files_for_graphics(
+    view: &LayeredPackView,
+    vanilla: Option<&VanillaEntityRefs>,
+    vanilla_pack_dir: Option<&Path>,
+    fancy_graphics: bool,
+) -> (CollectedFiles, assets::EntityMaterialDiagnostics) {
+    collect_files_for_graphics_unless(view, vanilla, vanilla_pack_dir, fancy_graphics, &|| false)
+        .expect("an uncancellable collection completes")
+}
+
+/// Collects entity files, stopping before collection or between rasters when cancelled.
+pub(super) fn collect_files_for_graphics_unless(
+    view: &LayeredPackView,
+    vanilla: Option<&VanillaEntityRefs>,
+    vanilla_pack_dir: Option<&Path>,
+    fancy_graphics: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<(CollectedFiles, assets::EntityMaterialDiagnostics)> {
+    if cancelled() {
+        return None;
+    }
+    let mut report = assets::EntityMaterialDiagnostics::default();
     let mut files = Vec::new();
+    let vanilla_entities = entities::VanillaEntities::new(view, vanilla, vanilla_pack_dir);
     let CollectedEntities {
-        files: entities,
+        files: mut entities,
         mut references,
-    } = unique_entities(view);
+    } = entities::layered_entities(view, &vanilla_entities);
+    collect_material_binding_entities(view, &mut entities, &mut references, &vanilla_entities);
     let mut geometry = unshadowed_geometry(view);
     let mut pack_geometry = BTreeSet::new();
     for batch in bounded_batches(&geometry, |(_, bytes)| bytes.len() as u64) {
@@ -145,11 +210,15 @@ pub fn collect_files(
     for (_, _, definitions) in &definitions {
         overrides.extend(definitions.keys().cloned());
     }
-    let materials = material_definitions(view);
-    let material_document = materials.as_deref().and_then(parse_pack_json);
+    let (materials, list_report) = material_files(view, fancy_graphics);
+    report.list = list_report;
+    let material_documents = materials
+        .iter()
+        .filter_map(|(path, bytes)| Some((path.clone(), parse_pack_json(bytes)?)))
+        .collect::<Vec<_>>();
     let binding_inputs = pack_entity_compiler::EquipmentBindingDependencies::load(
         vanilla_pack_dir,
-        material_document.as_ref(),
+        &material_documents,
     )
     .ok();
     if let Some(inputs) = &binding_inputs {
@@ -185,16 +254,7 @@ pub fn collect_files(
                 }
             }
         }
-        if definitions.is_empty() {
-            continue;
-        }
-        let mut root = Map::new();
-        root.insert("format_version".to_owned(), Value::from("1.8.0"));
-        root.insert(key.to_owned(), Value::Object(definitions));
-        files.push((
-            merged.into(),
-            serde_json::to_vec(&Value::Object(root)).unwrap_or_default(),
-        ));
+        files.extend(definition_files::split(merged, key, definitions));
     }
     if let Some(vanilla) = vanilla {
         // Geometry the actors reference (and its parents) that the stack does not define.
@@ -218,15 +278,25 @@ pub fn collect_files(
             wanted.extend(vanilla.geometry_parent.get(&identifier).cloned());
         }
     }
+    // Layer walks record nothing on a packless stack, so an added pack must change these listings.
+    for prefix in ["entity/", "textures/"] {
+        view.track_directory(prefix);
+    }
     let mut textures = referenced_textures(&files);
     textures.extend(references.textures);
+    textures.extend(material_binding_textures(view));
     files.extend(entities);
-    if let Some(materials) = materials {
-        files.push(("materials/_pack.material".into(), materials));
-    }
+    files.extend(
+        materials
+            .into_iter()
+            .map(|(path, bytes)| (path.into(), bytes)),
+    );
+    let (bindings, invalid) = bindings::collect(view);
+    report.invalid_extension_documents = u32::from(invalid);
+    files.extend(bindings);
     files.extend(attachables);
     files.extend(geometry);
-    textures.extend(assets::entity::GLINT_TEXTURE_IDENTIFIERS.map(str::to_owned));
+    textures.extend(assets::entity::shared_equipment_textures().map(str::to_owned));
     let paintings = assets::painting::PAINTING_MOTIVES
         .iter()
         .map(|motive| motive.texture())
@@ -234,25 +304,40 @@ pub fn collect_files(
         .filter(|stem| !textures.contains(stem))
         .collect::<BTreeSet<_>>();
     textures.extend(paintings.iter().cloned());
+    let mut colours = TextureSetColours::default();
     for stem in textures {
+        if cancelled() {
+            return None;
+        }
         let fallback = if paintings.contains(&stem) {
             None
         } else {
             vanilla_pack_dir
         };
-        if let Some(texture) = texture_file(view, fallback, &stem) {
+        if let Some(texture) = texture_file(view, fallback, &stem, &mut colours) {
             files.push(texture);
         }
     }
-    files
+    Some((files, report))
 }
+
+/// Validated source images or converted PNGs, including failures, shared across texture sets.
+type TextureSetColours = HashMap<(image::ImageFormat, [u8; 32]), Option<Vec<u8>>>;
 
 /// All server formats have precedence over the installed vanilla layer.
 fn texture_file(
     view: &LayeredPackView,
     vanilla_pack_dir: Option<&Path>,
     stem: &str,
+    colours: &mut TextureSetColours,
 ) -> Option<(Box<str>, Vec<u8>)> {
+    // A valid texture set whose colour resolves wins over the plain image, as for terrain;
+    // outside Vibrant Visuals an entity draws only its colour layer.
+    if let Some(set) = crate::pack_textures::PackTextureSet::find(view, stem)
+        && let Some(file) = texture_set_colour(&set, stem, colours)
+    {
+        return Some(file);
+    }
     let paths = [format!("{stem}.png"), format!("{stem}.tga")];
     for path in &paths {
         if let Some(bytes) = view.read(path) {
@@ -288,46 +373,258 @@ fn texture_file(
     None
 }
 
+/// Declared entity images may live anywhere inside the pack's resource root.
+fn declared_texture_stem(path: &str) -> Option<String> {
+    let stem = path
+        .strip_suffix(".png")
+        .or_else(|| path.strip_suffix(".tga"))
+        .unwrap_or(path);
+    (!stem.is_empty()
+        && !stem.contains(['\\', ':', '\0'])
+        && stem
+            .split('/')
+            .all(|part| !part.is_empty() && !matches!(part, "." | ".."))
+        && Path::new(stem)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_))))
+    .then(|| stem.to_owned())
+}
+
+/// A texture set's colour layer as the entity raster at `{stem}.png` or `{stem}.tga`: a PNG or
+/// TGA image as authored, any other image or a uniform colour encoded as PNG.
+fn texture_set_colour(
+    set: &crate::pack_textures::PackTextureSet<'_>,
+    stem: &str,
+    colours: &mut TextureSetColours,
+) -> Option<(Box<str>, Vec<u8>)> {
+    use pack_compile_input::texture_set::TextureSetLayer;
+    let png = |image: image::RgbaImage| {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
+        Some(bytes.into_inner())
+    };
+    let (extension, bytes) = match &set.definition.color {
+        TextureSetLayer::Uniform(pixel) => (
+            "png",
+            png(image::RgbaImage::from_pixel(1, 1, image::Rgba(*pixel)))?,
+        ),
+        TextureSetLayer::Image(name) => {
+            let (_, bytes) = set.image_file(name)?;
+            let format = detect_image_format(&bytes);
+            let key = (format, Sha256::digest(&bytes).into());
+            let encoded = colours
+                .entry(key)
+                .or_insert_with(|| {
+                    let mut reader = image::ImageReader::with_format(
+                        std::io::Cursor::new(bytes.as_slice()),
+                        format,
+                    );
+                    let mut limits = image::Limits::default();
+                    limits.max_image_width = Some(assets::MAX_ACTOR_TEXTURE_SIDE.into());
+                    limits.max_image_height = Some(assets::MAX_ACTOR_TEXTURE_SIDE.into());
+                    limits.max_alloc = Some(assets::MAX_ACTOR_PIXEL_BYTES as u64);
+                    reader.limits(limits);
+                    let decoded = reader.decode().ok()?;
+                    if matches!(format, image::ImageFormat::Png | image::ImageFormat::Tga) {
+                        Some(bytes)
+                    } else {
+                        png(decoded.into_rgba8())
+                    }
+                })
+                .as_ref()?;
+            let extension = if format == image::ImageFormat::Tga {
+                "tga"
+            } else {
+                "png"
+            };
+            (extension, encoded.clone())
+        }
+    };
+    Some((format!("{stem}.{extension}").into(), bytes))
+}
+
 /// JSON with comments and duplicate keys resolved (the last key wins), re-serialised.
 fn canonical_json(bytes: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&parse_pack_json(bytes)?).ok()
 }
 
-/// Material identity is the child name; its parent remains part of the winning declaration.
-fn material_definitions(view: &LayeredPackView) -> Option<Vec<u8>> {
-    let mut definitions = BTreeMap::new();
+/// Texture paths the stack's material bindings name, so their rasters reach the entity catalog.
+fn material_binding_textures(view: &LayeredPackView) -> Vec<String> {
+    let Some(document) = material_bindings_document(view) else {
+        return Vec::new();
+    };
+    document
+        .get("materials")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|materials| materials.values())
+        .filter_map(|material| material.get("textures")?.as_object())
+        .flat_map(|textures| textures.values())
+        .filter_map(|path| path.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The stack's winning `cinnabar/material-bindings.json` document.
+pub fn material_bindings_document(view: &LayeredPackView) -> Option<Value> {
+    parse_pack_json(&view.read(pack_entity_compiler::MATERIAL_BINDINGS_PATH)?)
+}
+
+/// The stack's material documents keyed by pack path, as entity compilation reads them under
+/// the graphics mode `fancy_graphics`: the resolved entity material list and the files it names,
+/// then unlisted `.material` files.
+pub fn material_documents(view: &LayeredPackView, fancy_graphics: bool) -> Vec<(String, Value)> {
+    material_files(view, fancy_graphics)
+        .0
+        .into_iter()
+        .filter_map(|(path, bytes)| Some((path, parse_pack_json(&bytes)?)))
+        .collect()
+}
+
+/// Material files merged per path across the stack, lowest precedence first, as the client
+/// patches same-path copies. Each file keeps its own version wrapper and declaration order.
+///
+/// Every pack's copy of the entity material list of the graphics mode (`materials/fancy.json`
+/// with Fancy Graphics, `materials/sad.json` without) is read, highest precedence first, and
+/// resolved into one list written where compilation reads it; the files it names are kept whatever their
+/// path, those outside `materials/*.material` under a key compilation admits. Unlisted
+/// `materials/*.material` files are kept too, standing in for the vanilla lists the client does
+/// not ship.
+fn material_files(
+    view: &LayeredPackView,
+    fancy_graphics: bool,
+) -> (Vec<(String, Vec<u8>)>, assets::entity::MaterialListReport) {
+    let list_path = pack_entity_compiler::ENTITY_MATERIAL_LIST_PATH;
+    let copies = view.read_layers(pack_entity_compiler::entity_material_list_source(
+        fancy_graphics,
+    ));
+    let parsed = copies
+        .iter()
+        .rev()
+        .map(|bytes| parse_pack_json(bytes))
+        .collect::<Vec<_>>();
+    let (entries, mut report) =
+        pack_entity_compiler::resolve_material_lists(parsed.iter().flatten());
+    report.unparsable_lists += parsed.iter().filter(|copy| copy.is_none()).count() as u32;
+    let mut files = BTreeMap::<String, Value>::new();
+    let mut listed = Vec::new();
+    let mut listed_paths = BTreeSet::new();
+    for mut entry in entries {
+        // Pack reads resolve casing aliases to the same file.
+        if !listed_paths.insert(entry.path.to_ascii_lowercase()) {
+            report.repeated_paths += 1;
+            continue;
+        }
+        let Some(document) = merged_layers(view.read_layers(&entry.path)) else {
+            continue;
+        };
+        let key = if is_material_file(&entry.path)
+            && entry.path.len() <= assets::MAX_ENTITY_ASSET_PATH_BYTES
+        {
+            entry.path.to_string()
+        } else {
+            format!("{LISTED_MATERIAL_PREFIX}{}.material", listed.len())
+        };
+        entry.path = key.as_str().into();
+        files.insert(key, document);
+        listed.push(entry);
+    }
     for layer in view.layers() {
         for path in layer
             .files_under("materials/")
             .into_iter()
-            .filter(|path| path.ends_with(".material"))
+            .filter(|path| is_material_file(path))
         {
+            if listed_paths.contains(&path.to_ascii_lowercase()) {
+                continue;
+            }
             let Ok(Some(bytes)) = layer.read_file(path) else {
                 continue;
             };
-            let Some(root) = parse_pack_json(&bytes) else {
+            let Some(document) = parse_pack_json(&bytes) else {
                 continue;
             };
-            let Some(materials) = root.get("materials").and_then(Value::as_object) else {
-                continue;
-            };
-            for (declaration, definition) in materials {
-                if !definition.is_object() {
-                    continue;
-                }
-                let child = declaration.split(':').next()?.trim_start_matches('+');
-                if !child.is_empty() {
-                    definitions.insert(child.to_owned(), (declaration.clone(), definition.clone()));
+            match files.get_mut(path) {
+                Some(merged) => patch_material_json(merged, &document),
+                None => {
+                    files.insert(path.to_owned(), document);
                 }
             }
         }
     }
-    if definitions.is_empty() {
-        return None;
+    if !listed.is_empty() {
+        files.insert(
+            list_path.to_owned(),
+            pack_entity_compiler::material_list_document(&listed),
+        );
     }
-    let mut materials = definitions.into_values().collect::<Map<_, _>>();
-    materials.insert("version".into(), Value::from("1.0.0"));
-    serde_json::to_vec(&serde_json::json!({"materials": materials})).ok()
+    let files = files
+        .into_iter()
+        .filter_map(|(path, document)| Some((path, serde_json::to_vec(&document).ok()?)))
+        .collect();
+    (files, report)
+}
+
+/// Catalog keys for listed files outside `materials/*.material` or longer than a catalog path.
+/// Pack admission forbids `:` in authored paths, so these keys cannot collide with a pack file.
+const LISTED_MATERIAL_PREFIX: &str = "materials/:listed/";
+
+/// Whether `path` is a `materials/*.material` file.
+fn is_material_file(path: &str) -> bool {
+    path.starts_with("materials/") && path.ends_with(".material")
+}
+
+/// Parses each copy, lowest precedence first, and patches it onto the copies below it.
+fn merged_layers(copies: Vec<Box<[u8]>>) -> Option<Value> {
+    let mut merged: Option<Value> = None;
+    for document in copies.iter().filter_map(|bytes| parse_pack_json(bytes)) {
+        match &mut merged {
+            Some(merged) => patch_material_json(merged, &document),
+            None => merged = Some(document),
+        }
+    }
+    merged
+}
+
+/// Applies a higher copy onto a lower one: objects merge field by field, matching keys by the
+/// declaration name before any `:` and keeping the higher spelling; arrays overwrite by index and
+/// keep the lower copy's extra tail; other values are replaced. Among lower keys sharing a name
+/// the first in key order merges, found through a name index so the merge stays linear.
+fn patch_material_json(base: &mut Value, upper: &Value) {
+    fn stem(key: &str) -> &str {
+        key.split(':').next().unwrap_or(key)
+    }
+    match (base, upper) {
+        (Value::Object(base), Value::Object(upper)) => {
+            let mut stems = std::collections::HashMap::<String, BTreeSet<String>>::new();
+            for key in base.keys() {
+                stems
+                    .entry(stem(key).to_owned())
+                    .or_default()
+                    .insert(key.clone());
+            }
+            for (key, value) in upper {
+                let keys = stems.entry(stem(key).to_owned()).or_default();
+                let merged = match keys.pop_first() {
+                    Some(existing) => base.remove(&existing).map(|mut merged| {
+                        patch_material_json(&mut merged, value);
+                        merged
+                    }),
+                    None => None,
+                };
+                keys.insert(key.clone());
+                base.insert(key.clone(), merged.unwrap_or_else(|| value.clone()));
+            }
+        }
+        (Value::Array(base), Value::Array(upper)) => {
+            for (index, value) in upper.iter().enumerate() {
+                match base.get_mut(index) {
+                    Some(slot) => *slot = value.clone(),
+                    None => base.push(value.clone()),
+                }
+            }
+        }
+        (base, upper) => *base = upper.clone(),
+    }
 }
 
 /// Splits `items` into parallel batches bounded by workers and one source's byte budget;
@@ -397,63 +694,81 @@ fn merged_definitions(view: &LayeredPackView, prefix: &str, key: &str) -> Map<St
     merged
 }
 
-/// The highest layer's entity file and extracted references for each client entity identifier.
-fn unique_entities(view: &LayeredPackView) -> CollectedEntities {
-    let mut owners = BTreeMap::new();
-    for layer in view.layers() {
-        let paths = layer.files_under("entity/");
-        for batch in bounded_batches(&paths, |path| json_size(path, layer.file_size(path))) {
-            let entities = batch
-                .par_iter()
-                .copied()
-                .map(|path| {
-                    if !path.ends_with(".json") {
-                        return None;
-                    }
-                    let bytes = layer.read_file(path).ok()??;
-                    let document = parse_pack_json(&bytes)?;
-                    let identifier = document
-                        .pointer("/minecraft:client_entity/description/identifier")?
-                        .as_str()?
-                        .to_owned();
-                    let canonical = serde_json::to_vec(&document).ok()?;
-                    let mut references = References::default();
-                    references.read(&document);
-                    Some((identifier, (Box::<str>::from(path), canonical, references)))
-                })
-                .collect::<Vec<_>>();
-            #[cfg(test)]
-            PEAK_ENTITY_PAYLOAD_BYTES.update(|peak| {
-                peak.max(
-                    entities
-                        .iter()
-                        .flatten()
-                        .map(|(_, (_, bytes, _))| bytes.len())
-                        .sum::<usize>()
-                        + owners
-                            .values()
-                            .map(|(_, bytes, _): &(Box<str>, Vec<u8>, References)| bytes.len())
-                            .sum::<usize>(),
-                )
-            });
-            for (identifier, file) in entities.into_iter().flatten() {
-                owners.insert(identifier, file);
-            }
+/// Loads installed definitions and their references for binding targets the pack does not define.
+fn collect_material_binding_entities(
+    view: &LayeredPackView,
+    entities: &mut Vec<(Box<str>, Vec<u8>)>,
+    references: &mut References,
+    vanilla: &entities::VanillaEntities<'_>,
+) {
+    let Some(document) = material_bindings_document(view) else {
+        return;
+    };
+    let mut targets = pack_entity_compiler::entity_material_binding_targets(&document)
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    for (_, bytes) in entities.iter() {
+        if let Some(document) = parse_pack_json(bytes)
+            && let Some(identifier) = document
+                .pointer("/minecraft:client_entity/description/identifier")
+                .and_then(Value::as_str)
+        {
+            targets.remove(identifier);
         }
     }
-    let mut seen = BTreeSet::new();
-    let mut references = References::default();
-    let files = owners
-        .into_values()
-        .filter_map(|(path, bytes, extracted)| {
-            if !seen.insert(path.clone()) {
-                return None;
+    if targets.is_empty() {
+        return;
+    }
+    let mut paths = entities
+        .iter()
+        .map(|(path, _)| path.clone())
+        .collect::<BTreeSet<_>>();
+    let mut index = 0;
+    for target in targets {
+        let Some(document) = vanilla.get(&target) else {
+            continue;
+        };
+        let Ok(bytes) = serde_json::to_vec(&document) else {
+            continue;
+        };
+        let path = loop {
+            let path: Box<str> = format!("entity/_cinnabar_material_bindings/{index}.json").into();
+            index += 1;
+            if paths.insert(path.clone()) {
+                break path;
             }
-            references.extend(extracted);
-            Some((path, bytes))
-        })
-        .collect();
-    CollectedEntities { files, references }
+        };
+        references.read(&document);
+        entities.push((path, bytes));
+    }
+}
+
+/// Lays an entity description over `base`: a map field takes the overlay's names one by one and
+/// stays under a value of another shape, which names none; any other field is replaced.
+fn overlay_description(base: &mut Value, mut overlay: Value) {
+    if let Value::Object(fields) = &mut overlay {
+        fields.retain(|field, value| value.is_object() || !base[field.as_str()].is_object());
+    }
+    overlay_json(base, overlay);
+}
+
+/// Lays `overlay` over `base`: objects merge key by key, and any other value replaces the one
+/// below. An object stays under anything but a string, which is how a name gives its value.
+fn overlay_json(base: &mut Value, overlay: Value) {
+    match (base, overlay) {
+        (Value::Object(base), Value::Object(overlay)) => {
+            for (key, value) in overlay {
+                match base.get_mut(&key) {
+                    Some(existing) => overlay_json(existing, value),
+                    None => {
+                        base.insert(key, value);
+                    }
+                }
+            }
+        }
+        (Value::Object(_), overlay) if !overlay.is_string() => {}
+        (base, overlay) => *base = overlay,
+    }
 }
 
 /// Collect geometry documents in layer order for identifier selection by the compiler.
@@ -560,6 +875,15 @@ fn collect_texture_strings(value: &Value, stems: &mut BTreeSet<String>) {
 }
 
 mod attachables;
+mod bindings;
+mod definition_files;
+mod entities;
 
 #[cfg(test)]
+mod harness_tests;
+#[cfg(test)]
+mod material_bindings_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod texture_tests;

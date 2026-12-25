@@ -9,8 +9,10 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
@@ -449,8 +451,9 @@ type preparedConnections struct {
 	connectPrepared             func(context.Context, dialerDownstream) (*preparedConnection, error)
 	resolveTarget               func(context.Context) (*resolvedUpstreamTarget, error)
 	httpClient                  *http.Client          // nil keeps the native pack downloader
-	addressNetwork              minecraft.Network     // nil keeps native transfer probing
-	serverTrust                 minecraft.ServerTrust // decides transfer hops to addressed NetherNet servers
+	addressNetwork              minecraft.Network     // joins transfer hops; nil uses remoteServerNetwork
+	serverTrust                 minecraft.ServerTrust // decides transfer hops to addressed servers
+	loopbackAccountWait         time.Duration
 	dialTarget                  func(context.Context, *resolvedUpstreamTarget, minecraft.Dialer) (upstreamSession, error)
 	captureResourcePackStack    func(upstreamSession, func(*resource.Pack) bool) (*selectedResourcePackStack, error)
 	resourcePackCache           minecraft.ResourcePackCache
@@ -483,19 +486,35 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 	}
 	connections.connectPrepared = connections.connect
 	connections.resolveTarget = func(ctx context.Context) (*resolvedUpstreamTarget, error) {
-		return resolveUpstreamTarget(ctx, upstreamAddress, account, logger, nil)
+		return resolveUpstreamTarget(ctx, upstreamAddress, account, logger, nil, nil)
 	}
+	connections.loopbackAccountWait = loopbackAccountWait
 	connections.dialTarget = func(ctx context.Context, target *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
 		logger := joinprofile.Logger(ctx, logger)
-		return connectUpstream(ctx, target.address, authenticationMode(accountTokenSource(account)), logger, func(ctx context.Context, address string) (upstreamSession, error) {
-			attempt := withJoinStages(dialer, logger)
-			dial := attempt.DialContextNetwork
-			if dialer.TokenSource != nil {
+		return connectUpstream(ctx, target.address, authenticationMode(dialer.TokenSource), logger, func(ctx context.Context, address string) (upstreamSession, error) {
+			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.account)), logger)
+			login := func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
+				return dialLogin(ctx, attempt, network, address)
+			}
+			dial := login
+			if attempt.TokenSource != nil {
 				dial = func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
-					return dialWithPreparedTransport(ctx, network, address, attempt.DialContextNetwork)
+					return dialWithPreparedTransport(ctx, withLoginClient(network, attempt), address, login)
 				}
 			}
-			return dialMinecraftUpstream(ctx, connections.hopNetwork(target, address), address, dial)
+			network := withDiagnosticDialStages(ctx, connections.hopNetwork(target, address), attempt)
+			if local, ok := network.(localNetherNetNetwork); ok && target.keylessFallback && strings.EqualFold(address, target.address) {
+				observed := &localBDSAuthNetwork{localNetherNetNetwork: local}
+				upstream, err := dialMinecraftUpstream(ctx, observed, address, dial)
+				if err != nil {
+					err = &localBDSLoginError{err: err, beforeTransport: !observed.started.Load()}
+				}
+				return upstream, err
+			}
+			if target.keylessFallback && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
+				return dialLoopbackAccount(ctx, withLoginClient(network, attempt), address, connections.loopbackAccountWait, login)
+			}
+			return dialMinecraftUpstream(ctx, network, address, dial)
 		})
 	}
 	connections.captureResourcePackStack = captureSelectedResourcePackStack
@@ -637,19 +656,40 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 	if isSession {
 		clientCache = clientCache && session.sessionClientCache()
 	}
-	dialer := newUpstreamDialerForAdmission(downstream, tokenSource, cache, packAdmission, clientCache)
-	dialer.HTTPClient = connections.httpClient
-	dialer.ErrorLog = secretSafeResourcePackLogger(connections.logger)
-	if target.clientData != nil {
-		target.clientData(&dialer.ClientData)
+	for {
+		dialer := newUpstreamDialerForAdmission(downstream, tokenSource, cache, packAdmission, clientCache)
+		dialer.HTTPClient = connections.httpClient
+		dialer.ErrorLog = secretSafeResourcePackLogger(connections.logger)
+		if target.clientData != nil {
+			target.clientData(&dialer.ClientData)
+		}
+		dialer = withResourcePackAcquisitionBudget(dialer, budget)
+		if joinprofile.Enabled {
+			var reportPacks func()
+			dialer, reportPacks = withJoinPackProfile(ctx, dialer, connections.logger)
+			defer reportPacks()
+		}
+		upstream, err = connections.dialTarget(dialCtx, target, dialer)
+		var localFailure *localBDSLoginError
+		if !target.keylessFallback || tokenSource == nil || dialCtx.Err() != nil ||
+			!errors.As(err, &localFailure) || !localFailure.admitsOfflineRetry() {
+			break
+		}
+		cleanupErr := finishPreparedResources(upstream, nil)
+		upstream = nil
+		if cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
+			break
+		}
+		// The server runs on this device, so no external server is refusing authentication.
+		// Keep account-backed player data whenever it can validate it.
+		reason := "server_verification_keys_unavailable"
+		if localFailure.beforeTransport {
+			reason = "account_services_unavailable"
+		}
+		connections.logger.Warn("retrying local server login with local identity", "reason", reason)
+		tokenSource = nil
 	}
-	dialer = withResourcePackAcquisitionBudget(dialer, budget)
-	if joinprofile.Enabled {
-		var reportPacks func()
-		dialer, reportPacks = withJoinPackProfile(ctx, dialer, connections.logger)
-		defer reportPacks()
-	}
-	upstream, err = connections.dialTarget(dialCtx, target, dialer)
 	budget.finish()
 	// The dialed upstream owns its own context; releasing dialCtx now cannot
 	// affect it and frees the cancellation goroutine on either outcome.

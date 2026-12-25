@@ -56,8 +56,10 @@ pub struct AnimNode {
     /// length expressions until layout gives them pixels.
     pub from: [f32; 4],
     pub to: [f32; 4],
+    /// Layout endpoints, with context-bound terms resolved during placement.
     #[serde(default)]
     pub from_expr: Value,
+    /// The destination expression in the same context as `from_expr`.
     #[serde(default)]
     pub to_expr: Value,
     pub play_event: Option<String>,
@@ -85,6 +87,21 @@ pub struct AnimGraph {
 }
 
 impl AnimGraph {
+    /// Whether any animation writes `kind`.
+    pub(crate) fn writes(&self, kind: AnimKind) -> bool {
+        self.nodes.iter().any(|node| node.kind == kind)
+    }
+
+    /// Whether any animation writes `size` or `offset`, wherever that is applied.
+    pub(crate) fn moves(&self) -> bool {
+        self.writes(AnimKind::Size) || self.writes(AnimKind::Offset)
+    }
+
+    /// Whether any animation plays a sheet's frames.
+    pub(crate) fn flips(&self) -> bool {
+        self.writes(AnimKind::FlipBook) || self.writes(AnimKind::Aseprite)
+    }
+
     /// Whether every head and link addresses a node in this graph.
     pub(crate) fn valid(&self) -> bool {
         self.heads.iter().all(|&index| index < self.nodes.len())

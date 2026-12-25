@@ -25,7 +25,6 @@ pub struct LegacyCameraTick {
 pub struct LegacyCameraEndpoints {
     pub walked: [f32; 2],
     pub bob: [f32; 2],
-    pub fall_degrees: [f32; 2],
 }
 
 /// Retains camera motion only; simulation state is read without modification.
@@ -108,7 +107,6 @@ impl LegacyCameraState {
         let state = &mut self.endpoints;
         state.walked[0] = state.walked[1];
         state.bob[0] = state.bob[1];
-        state.fall_degrees[0] = state.fall_degrees[1];
         if tick.walks {
             let distance = (movement.x * movement.x + movement.z * movement.z).sqrt();
             state.walked[1] += rules.walk_gain * distance;
@@ -119,25 +117,20 @@ impl LegacyCameraState {
         } else {
             0.0
         };
-        let target_fall = if !tick.on_ground && tick.alive {
-            rules.fall_degrees_gain * (rules.fall_velocity_gain * velocity.y).atan()
-        } else {
-            0.0
-        };
         state.bob[1] += rules.bob_follow * (target_bob - state.bob[1]);
-        state.fall_degrees[1] += rules.fall_follow * (target_fall - state.fall_degrees[1]);
     }
 }
 
 impl LegacyCameraEndpoints {
-    /// Extrapolates walking phase and interpolates amplitude/tilt, preserving rotation order.
+    /// Extrapolates walking phase and interpolates amplitude, preserving rotation order.
+    ///
+    /// Vertical speed adds no pitch here: the airborne tilt turns only the hand.
     pub fn bob_matrix(self, alpha: f32) -> Mat4 {
         let alpha = partial_tick(alpha);
         let rules = BEDROCK_112;
         let [previous, current] = self.walked;
         let phase = -std::f32::consts::PI * (current + (current - previous) * alpha);
         let bob = interpolate(self.bob, alpha);
-        let fall = interpolate(self.fall_degrees, alpha);
         let sine = legacy_sin(phase);
         Mat4::from_translation(Vec3::new(
             rules.horizontal_gain * bob * sine,
@@ -147,7 +140,6 @@ impl LegacyCameraEndpoints {
             * Mat4::from_rotation_x(
                 rules.pitch_radians * (bob * legacy_cos(phase + rules.pitch_phase)).abs(),
             )
-            * Mat4::from_rotation_x(fall.to_radians())
     }
 }
 
@@ -170,21 +162,31 @@ pub fn legacy_hurt_matrix(
                         + rules.death_offset_radians,
                 )
             });
-    if hurt_ticks > 0 && direction_degrees.is_finite() {
-        let progress = (f32::from(hurt_ticks) - alpha) / f32::from(rules.hurt_ticks);
-        let squared = progress * progress;
-        let shake = legacy_sin((squared * squared) * std::f32::consts::PI);
+    if let Some(radians) = legacy_hurt_radians(hurt_ticks, alpha)
+        && direction_degrees.is_finite()
+    {
         let strength = if strength.is_finite() {
-            strength.clamp(0.0, render_api::MAX_HURT_CAMERA_INTENSITY)
+            strength.clamp(0.0, 1.0)
         } else {
             1.0
         };
         let direction = direction_degrees.to_radians();
         effect *= Mat4::from_rotation_y(-direction)
-            * Mat4::from_rotation_z(rules.hurt_radians * shake * strength)
+            * Mat4::from_rotation_z(radians * strength)
             * Mat4::from_rotation_y(direction);
     }
     effect
+}
+
+/// The full-strength damage shake angle that [`legacy_hurt_matrix`] turns about the axis its
+/// hurt direction sets, in radians; none once the hurt ticks have run out.
+pub fn legacy_hurt_radians(hurt_ticks: u8, alpha: f32) -> Option<f32> {
+    let rules = BEDROCK_112;
+    (hurt_ticks > 0).then(|| {
+        let progress = (f32::from(hurt_ticks) - partial_tick(alpha)) / f32::from(rules.hurt_ticks);
+        let squared = progress * progress;
+        rules.hurt_radians * legacy_sin((squared * squared) * std::f32::consts::PI)
+    })
 }
 
 /// Sanitizes a render fraction without changing tick-owned values.

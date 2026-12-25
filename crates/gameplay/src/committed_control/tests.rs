@@ -3,6 +3,10 @@ use crate::movement::MovementSource;
 use crate::test_support::movement_speed_attribute as attribute;
 use client_world::ResolvedServerPosition;
 
+mod eased_move;
+mod local_actor_movement;
+mod vehicle_correction;
+
 /// A world that rejects any unintended spatial query during non-replay controls.
 struct NoQueries;
 
@@ -34,6 +38,69 @@ fn owners() -> (
     let mut speed = LocalMovementSpeedAuthority::default();
     speed.begin_session(7, 0);
     (movement, physics, effects, speed)
+}
+
+/// A dimension change discards an old-world server item-use write before the
+/// item-use owner can adopt it in the destination.
+#[test]
+fn dimension_change_discards_a_pending_server_item_use() {
+    let (mut movement, mut physics, mut effects, mut speed) = owners();
+    let using = client_world::MovementFlagUpdate {
+        using_item: Some(true),
+        ..Default::default()
+    };
+    physics.apply_server_movement_flags(0, using);
+    let position = [10.0, 80.0, 20.0];
+    let control = CommittedControlEvent::ChangeDimension {
+        sequence: 1,
+        change: protocol::ChangeDimensionEvent {
+            dimension: 1,
+            position,
+            ..Default::default()
+        },
+        resolved: ResolvedServerPosition {
+            position,
+            surface_anchor: None,
+        },
+    };
+    CommittedGameplayState {
+        movement: &mut movement,
+        physics: &mut physics,
+        effects: &mut effects,
+        speed: &mut speed,
+        session_generation: 7,
+        dimension: 1,
+        dimension_transfer_active: true,
+    }
+    .apply(control, &NoQueries, |_| {});
+    assert_eq!(physics.take_server_using_item(), None);
+}
+
+/// A local game-mode control stops item use only when it makes the player a
+/// spectator, in its packet order with flag writes.
+#[test]
+fn a_spectator_game_mode_control_stops_item_use() {
+    let (mut movement, mut physics, mut effects, mut speed) = owners();
+    for (sequence, spectator) in [(1, false), (2, true)] {
+        CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 0,
+            dimension_transfer_active: false,
+        }
+        .apply(
+            CommittedControlEvent::LocalGameMode {
+                sequence,
+                spectator,
+            },
+            &NoQueries,
+            |_| {},
+        );
+        assert_eq!(physics.take_server_item_use_stop(), spectator);
+    }
 }
 
 #[test]
@@ -92,6 +159,7 @@ fn dimension_destination_and_ready_respawn_preserve_the_global_input_clock() {
     let controls = [
         CommittedControlEvent::MovePlayer {
             sequence: 1,
+            riding_actor_resolved: false,
             source_cohort: None,
             movement: protocol::MovePlayerEvent {
                 runtime_id: 42,
@@ -193,6 +261,7 @@ fn a_correction_outside_retained_history_keeps_prediction_and_still_resets_the_f
             subject: protocol::MovementCorrectionSubject::Player,
             on_ground: true,
             tick: 3,
+            vehicle_angular_velocity: None,
         },
         resolved: ResolvedServerPosition {
             position,
@@ -285,10 +354,9 @@ impl CollisionWorld for Unloaded {
     }
 }
 
-/// A delayed boost whose replay fails keeps its whole span for live ticks.
+/// A delayed boost whose replay fails stays in the boost timeline for later replays.
 #[test]
-fn a_failed_boost_replay_keeps_the_unapplied_span_live() {
-    use crate::movement::MovementEffectSource;
+fn a_failed_boost_replay_keeps_the_boost_for_later_replays() {
     let (mut movement, mut physics, mut effects, mut speed) = owners();
     for _ in 0..4 {
         let frame = physics.advance(
@@ -321,11 +389,16 @@ fn a_failed_boost_replay_keeps_the_unapplied_span_live() {
         |_| {},
     );
     assert_eq!(disposition, ControlDisposition::Handled);
-    for _ in 0..2 {
-        assert!(effects.snapshot().glide_boost);
-        effects.commit_successful_tick();
-    }
-    assert!(!effects.snapshot().glide_boost);
+    let glide = crate::movement::MovementBoost::Glide;
+    let boosted: Vec<u64> = (100..110)
+        .filter(|tick| physics.boosted(glide, *tick))
+        .collect();
+    assert_eq!(boosted, [103, 104]);
+    assert_eq!(
+        physics.record_server_boost(glide, 102, crate::movement::BoostSpan::Ticks(2)),
+        Some(102),
+        "the unreplayed ticks still differ from the timeline"
+    );
 }
 
 /// Open air that counts collision queries, so tests can tell how often history replays.
@@ -369,9 +442,10 @@ fn a_combined_delayed_speed_update_replays_once() {
                 sequence: 9,
                 dimension: 0,
                 movement: Some(attribute(0.2, 0.2, None)),
+                movement_received: true,
                 underwater,
                 lava: None,
-                air_drag_modifier: None,
+                modifiers: Default::default(),
                 tick: 102,
             },
             &world,
@@ -392,6 +466,18 @@ fn speed_effect_updates_refresh_current_while_sprint_is_held() {
 
     let (mut movement, mut physics, mut effects, mut speed) = owners();
     let sprint_factor = sim::SPRINT_SPEED_MULTIPLIER as f32;
+    let event = |action, amplifier| ActorEffectEvent {
+        dimension: 0,
+        actor_runtime_id: 42,
+        action,
+        effect_id: protocol_ids::Effect::Speed.wire_value(),
+        amplifier,
+        particles: false,
+        ambient: false,
+        duration_ticks: 600,
+        tick: 100,
+    };
+    speed.apply_effect(7, 1, event(ActorEffectAction::Add, 0));
     let packet = ActorAttribute {
         name: Arc::from(protocol_ids::Attribute::Movement.wire_name()),
         min: 0.0,
@@ -419,23 +505,13 @@ fn speed_effect_updates_refresh_current_while_sprint_is_held() {
     };
     assert!(speed.apply(
         7,
-        1,
+        2,
         0,
         client_world::MovementSpeedAttribute::from_attribute(&packet).unwrap()
     ));
     speed.adopt_server_sprinting(Some(true));
-    for (sequence, amplifier, factor) in [(2, 1, 1.4), (3, 3, 1.8), (4, 1, 1.8)] {
-        let event = ActorEffectEvent {
-            dimension: 0,
-            actor_runtime_id: 42,
-            action: ActorEffectAction::Update,
-            effect_id: protocol_ids::Effect::Speed.wire_value(),
-            amplifier,
-            particles: false,
-            ambient: false,
-            duration_ticks: 600,
-            tick: 100,
-        };
+    for (sequence, amplifier, factor) in [(3, 1, 1.4), (4, 3, 1.8), (5, 1, 1.8)] {
+        let event = event(ActorEffectAction::Update, amplifier);
         CommittedGameplayState {
             movement: &mut movement,
             physics: &mut physics,
@@ -457,5 +533,82 @@ fn speed_effect_updates_refresh_current_while_sprint_is_held() {
             "amplifier {amplifier}: {:?}, expected {expected}",
             speed.current()
         );
+    }
+}
+
+/// A vehicle correction that snaps the rider resets presentation and reports the snap like
+/// any correction; one already applied changes nothing.
+#[test]
+fn an_applied_vehicle_correction_resets_presentation() {
+    let (mut movement, mut physics, mut effects, mut speed) = owners();
+    let mut observations = Vec::new();
+    physics.steer_completed(
+        crate::movement::vehicle::SteeredVehicle {
+            runtime_id: 7,
+            unique_id: -7,
+            body: sim::BoatBody {
+                width: 1.4,
+                height: 0.455,
+                height_offset: 0.375,
+            },
+            position: [0.5, 2.0, 0.5],
+            yaw: 0.0,
+            velocity: [0.0; 3],
+            seat: [0.0, -0.2, 0.0],
+            revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+        },
+        100,
+    );
+    let control = CommittedControlEvent::VehicleMovementCorrection {
+        sequence: 1,
+        correction: protocol::PlayerMovementCorrectionEvent {
+            position: [4.5, 2.0, 0.5],
+            delta: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            subject: protocol::MovementCorrectionSubject::Vehicle,
+            on_ground: false,
+            tick: 101,
+            vehicle_angular_velocity: None,
+        },
+        vehicle_runtime_id: 7,
+        vehicle_revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+    };
+    let mut apply = || {
+        CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 0,
+            dimension_transfer_active: false,
+        }
+        .apply(control, &NoQueries, |observed| observations.push(observed))
+    };
+    assert_eq!(
+        apply(),
+        ControlDisposition::Spatial(SpatialReset::Correction)
+    );
+    assert_eq!(apply(), ControlDisposition::Handled);
+    // The applied snap reaches movement evidence once, from the rider's place to its seat.
+    let [
+        ControlObservation::Correction {
+            outcome: PhysicsCorrectionOutcome::Snapped { .. },
+            previous,
+            position,
+        },
+    ] = observations.as_slice()
+    else {
+        panic!("{observations:?}");
+    };
+    assert_eq!(*previous, [0.5, 2.620_01, 0.5]);
+    let seat = [
+        4.5,
+        2.0 - 0.375 - 0.2 + protocol::PLAYER_NETWORK_OFFSET,
+        0.5,
+    ];
+    for (axis, expected) in position.iter().zip(seat) {
+        assert!((axis - expected).abs() < 1.0e-5, "{position:?}");
     }
 }

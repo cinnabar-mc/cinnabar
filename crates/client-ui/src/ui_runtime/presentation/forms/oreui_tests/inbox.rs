@@ -10,10 +10,10 @@ use ui_engine::test_support::fixture_font;
 use ui_engine::text_metrics::TextMetrics;
 
 fn frame(runtime: &mut UiPresentationRuntime, view: &MenuView, seconds: f64) -> Vec<UiNode> {
-    runtime.menu_seconds = seconds;
+    runtime.set_menu_seconds(seconds);
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
     let mut nodes = Vec::new();
-    runtime.menu_hit_targets = runtime
+    runtime.menu.menu_hit_targets = runtime
         .append_oreui_screen(
             view,
             &mut nodes,
@@ -45,6 +45,7 @@ fn category_highlight_fades_after_pointer_leaves() {
     frame(&mut runtime, &view, 1.0);
     frame(&mut runtime, &view, 1.2);
     let bounds = runtime
+        .menu
         .menu_hit_targets
         .iter()
         .find(|(action, _)| *action == view.hovered.unwrap())
@@ -95,7 +96,7 @@ fn art_runtime() -> (UiPresentationRuntime, u16) {
         },
     );
     let mut runtime = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let page = runtime.textures.dynamic_start() as u16 + 1;
+    let page = runtime.images.textures.dynamic_start() as u16 + 1;
     runtime
         .enable_oreui_originals(OreUiImages {
             pages: vec![
@@ -111,7 +112,6 @@ fn art_runtime() -> (UiPresentationRuntime, u16) {
             sprites: Arc::new(sprites),
             loading_frames: Default::default(),
             animations: Default::default(),
-            source: None,
         })
         .unwrap();
     (runtime, page)
@@ -163,16 +163,23 @@ fn maintenance_and_confirmation_only_expose_their_own_inputs() {
     }
     assert!(
         !runtime
+            .menu
             .menu_hit_targets
             .iter()
             .any(|(action, _)| matches!(action, MenuAction::Inbox(Action::Category(_))))
     );
     view.feeds.inbox_state.delete_pending = Some(vec!["message".into()]);
     frame(&mut runtime, &view, 1.0);
-    assert!(runtime.menu_hit_targets.iter().all(|(action, _)| matches!(
-        action,
-        MenuAction::Inbox(Action::Cancel | Action::ConfirmDelete)
-    )));
+    assert!(
+        runtime
+            .menu
+            .menu_hit_targets
+            .iter()
+            .all(|(action, _)| matches!(
+                action,
+                MenuAction::Inbox(Action::Cancel | Action::ConfirmDelete)
+            ))
+    );
     assert!(runtime.projections.menu_focus.iter().all(|action| matches!(
         action,
         MenuAction::Inbox(Action::Cancel | Action::ConfirmDelete)

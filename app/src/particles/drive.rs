@@ -1,18 +1,20 @@
+use actor_animation::ActorClipEffects;
 use bevy::prelude::IntoScheduleConfigs;
 use std::sync::Arc;
 
 use assets::{NetworkIdMode, RuntimeIconCatalog};
 use bevy::camera::Projection;
 use bevy::prelude::{
-    App, DetectChangesMut, Local, MessageReader, Query, Res, ResMut, Resource, Time, Transform,
-    Update, With,
+    App, DetectChanges, DetectChangesMut, Local, MessageReader, Query, Res, ResMut, Resource, Time,
+    Transform, Update, With, resource_exists,
 };
 use chunk_pipeline::WorldStream;
 use client_world::{ActorStatusNotice, CommittedParticleEvent};
 use particles::{
-    ITEM_ICON_PARTICLES, LevelParticle, ParticleSystem, SpawnRequest, block_break_request,
-    block_crack_request, burst_requests, classify_level_event, crack_cadence_due,
-    critical_hit_request, dragon_egg_teleport_requests, eating_item_request, face_toward,
+    Fluid, ITEM_ICON_PARTICLES, LevelParticle, ParticleSystem, ParticleWorld, SpawnRequest,
+    block_break_request, block_crack_request, burst_requests, classify_level_event,
+    crack_cadence_due, critical_hit_request, dragon_egg_teleport_requests, eating_item_request,
+    face_toward, fish_tease_cell, fish_tease_request, fish_trail_requests, fishing_bite_requests,
     item_icon_request, named_request, native_request, parse_molang_variables, terrain_request,
     tiles::item_tile, totem_activation_request,
 };
@@ -20,23 +22,32 @@ use protocol::{ActorStatusKind, ParticleEvent, SpawnParticleEffectEvent};
 use render_scene::{
     ParticleGpuFrame, ParticleSimulation, RainSplashQueue, particle_view, update_particle_frame,
 };
+use session_scope::{SessionScopeExt, SessionScoped};
 
 use super::actors::{
-    ActorParticleCommand, ActorParticleFrame, follow_actor_particles, queue_actor_particles,
-    route_actor_particles,
+    ActorParticleCommand, ActorParticleFrame, follow_actor_particles, play_clip_effects,
+    queue_actor_particles, route_actor_particles,
 };
 use super::{
-    ambient::AmbientParticles, cosmetics::CosmeticEmitters, tiles::block_tile,
-    world_adapter::StreamParticleWorld,
+    ambient::AmbientParticles,
+    cosmetics::CosmeticEmitters,
+    tiles::{BlockTile, block_tile},
+    world_adapter::{ParticleShapes, StreamParticleWorld},
 };
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::{
         movement::PhysicsCollisionRegistries, survival_mining::SurvivalMiningRuntime,
     },
     client_presentation::camera::FlyCamera,
+    session_world::ClientWorld,
 };
 
+mod brush_dust;
+pub(crate) use brush_dust::LocalBrushDust;
+
+#[cfg(test)]
+#[path = "drive/baby_age_tests.rs"]
+mod baby_age_tests;
 #[cfg(test)]
 #[path = "drive/bite_tests.rs"]
 mod bite_tests;
@@ -48,10 +59,28 @@ mod snowball_tests;
 #[path = "drive/totem_tests.rs"]
 mod totem_tests;
 
+#[cfg(test)]
+#[path = "drive/break_tests.rs"]
+mod break_tests;
+
+#[cfg(test)]
+#[path = "drive/crack_tests.rs"]
+mod crack_tests;
+
+#[cfg(test)]
+#[path = "drive/fishing_tests.rs"]
+mod fishing_tests;
+
+#[cfg(test)]
+#[path = "drive/worldless_tests.rs"]
+mod worldless_tests;
+
 /// Committed particle triggers and actor status notices waiting for the next frame's drive.
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ParticleInbox {
     actor_commands: Vec<ActorParticleCommand>,
+    /// Sounds and particles actor animations passed since the last drive.
+    clip_effects: Vec<ActorClipEffects>,
     events: Vec<CommittedParticleEvent>,
     notices: Vec<ActorStatusNotice>,
     /// Level events `(id, position, data)` the audio runtime drains; separate so particles can consume theirs.
@@ -60,7 +89,26 @@ pub(crate) struct ParticleInbox {
     status_audio: Vec<ActorStatusNotice>,
 }
 
+impl SessionScoped for ParticleInbox {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 impl ParticleInbox {
+    /// Drops everything queued, including audio's copies.
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Drops the actor effects and particle events queued for any other session or dimension.
+    fn retain_identity(&mut self, identity: (u64, i32)) {
+        self.actor_commands.clear();
+        self.clip_effects
+            .retain(|span| (span.actor.session_id, span.actor.dimension) == identity);
+        self.events.retain(|event| event.dimension == identity.1);
+    }
+
     pub(crate) fn take_status_audio(&mut self) -> Vec<ActorStatusNotice> {
         std::mem::take(&mut self.status_audio)
     }
@@ -83,10 +131,15 @@ const BLOCK_BREAK_EFFECT: &str = assets::facts::ParticleEffect::BlockDestruct.id
 const RAIN_SPLASH_EFFECT: &str = assets::facts::ParticleEffect::RainSplashParticle.identifier();
 /// Height fraction of an actor's box where head-level effects originate.
 const HEAD_HEIGHT_FRACTION: f32 = 0.9;
+/// Height fraction of an actor's box where body-centred effects originate.
+const BODY_HEIGHT_FRACTION: f32 = 0.5;
 /// Item pieces per icon-crack event.
 const ITEM_ICON_PIECES: f32 = ITEM_ICON_PARTICLES as f32;
 
 pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut ParticleInbox) {
+    inbox.clip_effects.extend(stream.take_actor_clip_effects());
+    let clip_excess = inbox.clip_effects.len().saturating_sub(MAX_QUEUED_INBOX);
+    inbox.clip_effects.drain(..clip_excess);
     let committed = stream.take_committed_particles();
     for committed in &committed {
         if let ParticleEvent::Level(level) = &committed.event
@@ -102,7 +155,7 @@ pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut Pa
     let room = MAX_QUEUED_INBOX.saturating_sub(inbox.status_audio.len());
     inbox
         .status_audio
-        .extend(notices.iter().take(room).copied());
+        .extend(notices.iter().take(room).cloned());
     inbox.notices.extend(notices);
     let events_excess = inbox.events.len().saturating_sub(MAX_QUEUED_INBOX);
     inbox.events.drain(..events_excess);
@@ -111,15 +164,19 @@ pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut Pa
 }
 
 pub(crate) fn configure_particles(app: &mut App) {
-    app.init_resource::<ParticleInbox>().add_systems(
-        Update,
-        drive_particles
-            .after(client_presentation::camera::FlyCameraUpdateSet)
-            .after(client_state::ClientFrameSet::ActorPreparation)
-            // Cosmetic emitters follow the attachments this frame's actor finalization placed.
-            .after(client_state::ClientFrameSet::ActorFinalization)
-            .after(crate::environment::update_seasonal_foliage),
-    );
+    app.init_session_resource::<ParticleInbox>()
+        .add_message::<LocalBrushDust>()
+        .add_systems(
+            Update,
+            drive_particles
+                .run_if(resource_exists::<PhysicsCollisionRegistries>)
+                .after(client_presentation::camera::FlyCameraUpdateSet)
+                .after(client_state::ClientFrameSet::ActorPreparation)
+                // Cosmetic emitters follow the attachments this frame's actor finalization placed.
+                .after(client_state::ClientFrameSet::ActorFinalization)
+                // A late session end's restart can wait for the end of the frame.
+                .after_ignore_deferred(crate::environment::update_seasonal_foliage),
+        );
 }
 
 fn floor_cell(position: [f32; 3]) -> [i32; 3] {
@@ -165,26 +222,75 @@ struct Routing<'a> {
     icons: Option<&'a RuntimeIconCatalog>,
 }
 
-fn spawn_block_break(
-    system: &mut ParticleSystem,
-    routing: &Routing<'_>,
-    runtime_id: i32,
-    block: [i32; 3],
-) {
-    if let Some(found) = block_tile(routing.stream, routing.mode, runtime_id as u32, block) {
-        system.spawn_terrain(&block_break_request(
-            BLOCK_BREAK_EFFECT,
-            block,
-            found.tile,
-            found.tint,
-        ));
-    }
+/// Emits destruction particles using an already-resolved block tile.
+fn spawn_block_break(system: &mut ParticleSystem, block: [i32; 3], found: BlockTile) {
+    system.spawn_terrain(&block_break_request(
+        BLOCK_BREAK_EFFECT,
+        block,
+        found.tile,
+        found.tint,
+    ));
 }
 
+/// Records a break echo only after its texture has been resolved for rendering.
+///
+/// A local break can be predicted before the server's `LevelEventPacket` arrives. If its
+/// texture is unavailable, the local particle spawn is skipped and the packet must remain
+/// eligible to provide the authoritative effect.
+fn route_block_break(
+    system: &mut ParticleSystem,
+    routing: &Routing<'_>,
+    echoes: &mut client_audio::audio::EchoLedger,
+    origin: client_audio::audio::EchoOrigin,
+    runtime_id: i32,
+    block: [i32; 3],
+    now: f64,
+) {
+    let found = block_tile(routing.stream, routing.mode, runtime_id as u32, block);
+    if !admit_break_echo(echoes, origin, block, now, found.is_some()) {
+        return;
+    }
+    spawn_block_break(
+        system,
+        block,
+        found.expect("renderable break echo has a resolved block tile"),
+    );
+}
+
+/// Pairs only destruction effects that have a renderable texture with their server echo.
+fn admit_break_echo(
+    echoes: &mut client_audio::audio::EchoLedger,
+    origin: client_audio::audio::EchoOrigin,
+    block: [i32; 3],
+    now: f64,
+    renderable: bool,
+) -> bool {
+    renderable
+        && echoes.admit(
+            origin,
+            "break",
+            client_audio::audio::EchoSubject::Cell(block),
+            client_audio::audio::BLOCK_ECHO_SECONDS,
+            now,
+        )
+}
+
+/// Emits a local mining crack using the block currently in the world.
 fn spawn_crack(system: &mut ParticleSystem, routing: &Routing<'_>, block: [i32; 3], face: u8) {
     let Some(runtime_id) = routing.world.block_runtime_id(block) else {
         return;
     };
+    spawn_block_crack(system, routing, block, runtime_id, face);
+}
+
+/// Emits a crack for the supplied block identity, even if the world cell has since changed.
+fn spawn_block_crack(
+    system: &mut ParticleSystem,
+    routing: &Routing<'_>,
+    block: [i32; 3],
+    runtime_id: u32,
+    face: u8,
+) {
     if let Some(found) = block_tile(routing.stream, routing.mode, runtime_id, block) {
         system.spawn_terrain(&block_crack_request(
             BLOCK_BREAK_EFFECT,
@@ -234,11 +340,16 @@ fn spawn_item_icon_by_id(
 fn route_level_event(
     system: &mut ParticleSystem,
     routing: &Routing<'_>,
-    event_id: i32,
-    position: [f32; 3],
-    data: i32,
+    break_echoes: &mut client_audio::audio::EchoLedger,
+    event: &protocol::LevelParticleEvent,
+    now: f64,
     sequence: u64,
 ) {
+    let protocol::LevelParticleEvent {
+        event_id,
+        position,
+        data,
+    } = *event;
     match classify_level_event(event_id, data) {
         Some(LevelParticle::DragonEggTeleport { displacement }) => {
             for request in dragon_egg_teleport_requests(position, displacement, sequence) {
@@ -251,8 +362,26 @@ fn route_level_event(
         }) => {
             system.spawn(&native_request(effect, position, spell_color));
         }
+        Some(LevelParticle::Note { color }) => {
+            let mut request =
+                native_request(assets::facts::ParticleEffect::NoteParticle, position, None);
+            request.variables = vec![
+                ("note_color.r".into(), color[0]),
+                ("note_color.g".into(), color[1]),
+                ("note_color.b".into(), color[2]),
+            ];
+            system.spawn(&request);
+        }
         Some(LevelParticle::BlockBreak { runtime_id }) => {
-            spawn_block_break(system, routing, runtime_id, floor_cell(position));
+            route_block_break(
+                system,
+                routing,
+                break_echoes,
+                client_audio::audio::EchoOrigin::Packet,
+                runtime_id,
+                floor_cell(position),
+                now,
+            );
         }
         Some(LevelParticle::Terrain { runtime_id }) => {
             let block = floor_cell(position);
@@ -266,8 +395,14 @@ fn route_level_event(
                 ));
             }
         }
-        Some(LevelParticle::BlockCrack { face, .. }) => {
-            spawn_crack(system, routing, floor_cell(position), face);
+        Some(LevelParticle::BlockCrack { runtime_id, face }) => {
+            spawn_block_crack(
+                system,
+                routing,
+                floor_cell(position),
+                runtime_id as u32,
+                face,
+            );
         }
         Some(LevelParticle::ItemIcon { network_id, aux }) => {
             spawn_item_icon_by_id(system, routing, network_id, aux, position);
@@ -337,6 +472,17 @@ fn route_notice(system: &mut ParticleSystem, routing: &Routing<'_>, notice: &Act
                 seed,
             );
         }
+        // Provisional: pmmp's protocol definition describes event 60 as green particles like
+        // bone meal on crops, so this reuses that effect; the native origin and count are unmeasured.
+        ActorStatusKind::BabyAge => {
+            let mut body = notice.position;
+            body[1] += height * BODY_HEIGHT_FRACTION;
+            system.spawn(&native_request(
+                assets::facts::ParticleEffect::CropGrowthEmitter,
+                body,
+                None,
+            ));
+        }
         ActorStatusKind::TotemActivate => {
             if notice.runtime_id == routing.stream.authority().local_player_runtime_id()
                 && let Some(actor) = routing.stream.authority().actor(notice.runtime_id)
@@ -354,21 +500,70 @@ fn route_notice(system: &mut ParticleSystem, routing: &Routing<'_>, notice: &Act
                 .authority()
                 .item_use_profile(notice.data >> 16)
                 .consumption;
-            // Local admitted food uses scatter from their predicted eating cues.
-            if client_audio::audio::predicted::predicts_bites(consumption)
-                && notice.runtime_id != routing.stream.local_player_runtime_id()
-                && let Some(identifier) = routing
-                    .stream
-                    .authority()
-                    .item_identifier(notice.data >> 16)
+            if feed_scatters_crumbs(
+                consumption,
+                notice.runtime_id == routing.stream.local_player_runtime_id(),
+            ) && let Some(identifier) = routing
+                .stream
+                .authority()
+                .item_identifier(notice.data >> 16)
                 && let Some(icons) = routing.icons
                 && let Some(tile) = item_tile(icons, &identifier, (notice.data & 0xffff) as u32)
             {
                 system.spawn(&eating_item_request(notice.eating_position, tile));
             }
         }
+        ActorStatusKind::FishHookPosition
+        | ActorStatusKind::FishHookBite
+        | ActorStatusKind::FishHookTease => route_fishing(system, routing, notice),
         _ => {}
     }
+}
+
+/// Draws a fishing hook's effects for one of its events; other actors draw nothing for them.
+fn route_fishing(system: &mut ParticleSystem, routing: &Routing<'_>, notice: &ActorStatusNotice) {
+    let Some(hook) = &notice.fishing else {
+        return;
+    };
+    match notice.kind {
+        ActorStatusKind::FishHookBite => {
+            for request in fishing_bite_requests(notice.position, hook.bottom, hook.width) {
+                system.spawn(&request);
+            }
+        }
+        ActorStatusKind::FishHookPosition => {
+            // The synced angle and offset change every event, so each event rolls afresh.
+            let seed = notice.runtime_id
+                ^ u64::from(hook.fish_angle.to_bits())
+                ^ (u64::from(hook.fish_offset[0].to_bits()) << 32);
+            for request in fish_trail_requests(
+                notice.position,
+                hook.bottom,
+                hook.fish_offset,
+                hook.fish_angle,
+                seed,
+            ) {
+                system.spawn(&request);
+            }
+        }
+        ActorStatusKind::FishHookTease => {
+            if let Some(cell) = fish_tease_cell(notice.position, hook.bottom, hook.fish_offset)
+                && routing.world.fluid(cell) == Fluid::Water
+            {
+                system.spawn(&fish_tease_request(cell));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether a `Feed` notice scatters crumbs of its item. Every fed item scatters, including animal
+/// food players cannot eat, except drinks and the local player's own food, whose bites already
+/// scatter from its predicted eating cues.
+fn feed_scatters_crumbs(consumption: assets::item_use::ItemConsumption, local: bool) -> bool {
+    let drink = actor_animation::consumables::consume_animation(consumption)
+        == Some(actor_animation::consumables::ConsumeAnimation::Drink);
+    !drink && !(local && client_audio::audio::predicted::predicts_bites(consumption))
 }
 
 /// How far ahead of and below the first-person camera the local player's crumbs scatter, so
@@ -450,20 +645,27 @@ fn follow_bound_emitters(system: &mut ParticleSystem, stream: &WorldStream) {
     });
 }
 
-/// Audio cues and camera authority that place local break and eating particles.
+/// Local cues and camera authority that place local break, brush and eating particles.
 type ParticleCues<'w, 's> = (
     MessageReader<'w, 's, client_audio::audio::LocalBlockCue>,
     MessageReader<'w, 's, client_audio::audio::predicted::LocalEatingCue>,
+    MessageReader<'w, 's, LocalBrushDust>,
     Option<Res<'w, client_presentation::camera::CameraSettingsAuthority>>,
     Option<Res<'w, client_presentation::camera::ServerCameraView>>,
 );
 
-/// Cave culling, profiling and the cosmetic emitters placed by this frame's actor finalization.
+/// Cave culling, profiling, the cosmetic emitters placed by this frame's actor finalization and
+/// the collision boxes kept from the last one.
 type ParticleFrameContext<'w, 's> = (
-    Res<'w, crate::runtime::visibility::CaveVisibilityCache>,
+    Res<'w, session_world::visibility::CaveVisibilityCache>,
     Option<Res<'w, render_scene::RuntimeStageProfiler>>,
     Option<Res<'w, client_presentation::actor_publication::CosmeticEmitterPlacements>>,
     Local<'s, CosmeticEmitters>,
+    Option<Res<'w, client_interaction::movement::LocalPhysicsController>>,
+    Local<'s, super::ground_effects::GroundEffects>,
+    Option<Res<'w, client_presentation::actor_publication::GroundEffectWearers>>,
+    Option<Res<'w, client_interaction::movement::MovementTicker>>,
+    Local<'s, ParticleShapes>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -483,25 +685,37 @@ fn drive_particles(
     mining: Option<Res<SurvivalMiningRuntime>>,
     mut session: Local<(u64, i32)>,
     mut crack_timer: Local<f32>,
-    (mut block_cues, mut eating_cues, camera_settings, server_camera): ParticleCues<'_, '_>,
+    (mut block_cues, mut eating_cues, mut brush_strokes, camera_settings, server_camera): ParticleCues<
+        '_,
+        '_,
+    >,
     mut break_echoes: Local<client_audio::audio::EchoLedger>,
     mut ambient: Local<AmbientParticles>,
-    (cave, profiler, cosmetic_placements, mut cosmetics): ParticleFrameContext<'_, '_>,
+    (
+        cave,
+        profiler,
+        cosmetic_placements,
+        mut cosmetics,
+        physics,
+        mut ground,
+        ground_wearers,
+        movement,
+        mut shapes,
+    ): ParticleFrameContext<'_, '_>,
 ) {
     let (time, actor_alpha) = frame_time;
     // Timed inside the system: a span around it would also count systems ordered in between.
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Particles));
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         if system.emitter_count() > 0 {
             system.clear();
         }
-        inbox.events.clear();
-        inbox.notices.clear();
-        inbox.actor_commands.clear();
+        inbox.clear();
         block_cues.clear();
         eating_cues.clear();
+        brush_strokes.clear();
         ambient.reset();
         cosmetics.reset();
         return;
@@ -518,13 +732,13 @@ fn drive_particles(
         *session = identity;
         *break_echoes = client_audio::audio::EchoLedger::default();
         system.clear();
-        inbox.actor_commands.clear();
+        inbox.retain_identity(identity);
         ambient.reset();
         cosmetics.reset();
-        inbox.events.retain(|event| event.dimension == identity.1);
     }
     let mode = stream.network_id_mode();
-    let world = StreamParticleWorld::new(stream, collisions.registry(mode), Some(&collisions));
+    let world = StreamParticleWorld::new(stream, collisions.registry(mode), Some(&collisions))
+        .reusing(std::mem::take(&mut *shapes), collisions.last_changed());
     let routing = Routing {
         world: &world,
         stream,
@@ -533,9 +747,7 @@ fn drive_particles(
     };
     let view = particle_view(&(*transform).into(), projection);
     let first_person = client_presentation::camera::hand_first_person(
-        camera_settings.map_or(semantic_input::PerspectiveMode::FirstPerson, |settings| {
-            settings.perspective()
-        }),
+        camera_settings.as_deref(),
         server_camera.as_deref(),
     );
     system.set_camera(view.position);
@@ -548,49 +760,38 @@ fn drive_particles(
         &mut system,
     );
 
-    // Vanilla emits local destruction effects before a server echo.
-    // The cue carries the destroyed id because the world already predicts air.
+    // Vanilla emits local destruction effects before a server echo. The cue carries the
+    // destroyed id because the world already predicts air; a missing local texture must not
+    // consume the server packet's echo slot.
     for cue in block_cues.read() {
-        if let client_audio::audio::LocalBlockCue::Break {
+        let client_audio::audio::LocalBlockCue::Break {
             position,
             block_runtime_id,
-        } = *cue
-            && break_echoes.admit(
-                client_audio::audio::EchoOrigin::Client,
-                "break",
-                client_audio::audio::EchoSubject::Cell(position),
-                client_audio::audio::BLOCK_ECHO_SECONDS,
-                time.elapsed_secs_f64(),
-            )
-        {
-            spawn_block_break(&mut system, &routing, block_runtime_id, position);
-        }
+        } = *cue;
+        route_block_break(
+            &mut system,
+            &routing,
+            &mut break_echoes,
+            client_audio::audio::EchoOrigin::Client,
+            block_runtime_id,
+            position,
+            time.elapsed_secs_f64(),
+        );
+    }
+    for stroke in brush_strokes.read() {
+        brush_dust::spawn_brush_dust(&mut system, &routing, stroke);
     }
     for committed in inbox.events.drain(..) {
         match &committed.event {
             ParticleEvent::Level(level) => {
-                let breaking = matches!(
-                    classify_level_event(level.event_id, level.data),
-                    Some(LevelParticle::BlockBreak { .. })
+                route_level_event(
+                    &mut system,
+                    &routing,
+                    &mut break_echoes,
+                    level,
+                    time.elapsed_secs_f64(),
+                    committed.sequence,
                 );
-                if !breaking
-                    || break_echoes.admit(
-                        client_audio::audio::EchoOrigin::Packet,
-                        "break",
-                        client_audio::audio::EchoSubject::Cell(floor_cell(level.position)),
-                        client_audio::audio::BLOCK_ECHO_SECONDS,
-                        time.elapsed_secs_f64(),
-                    )
-                {
-                    route_level_event(
-                        &mut system,
-                        &routing,
-                        level.event_id,
-                        level.position,
-                        level.data,
-                        committed.sequence,
-                    );
-                }
             }
             ParticleEvent::Spawn(spawn) => spawn_spawn_packet(&mut system, stream, spawn),
             ParticleEvent::ActorCritical {
@@ -631,6 +832,7 @@ fn drive_particles(
         ActorParticleFrame::new(stream, actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0));
     queue_actor_particles(&mut actor_frame, &mut system, &mut inbox.actor_commands);
     route_actor_particles(&mut system, &mut inbox.actor_commands);
+    play_clip_effects(&mut actor_frame, &mut system, inbox.clip_effects.drain(..));
     follow_bound_emitters(&mut system, stream);
     follow_actor_particles(&mut system, &mut actor_frame);
     cosmetics.sync(
@@ -639,7 +841,21 @@ fn drive_particles(
             .as_deref()
             .map_or(&[], |placements| &placements.0),
     );
-    let camera = crate::runtime::telemetry::camera_sub_chunk_key(
+    ground.drive(
+        &mut system,
+        physics
+            .as_deref()
+            .zip(movement.as_deref())
+            .map(|(physics, movement)| {
+                (physics, movement.interaction_authority_identity().1.get())
+            }),
+        &world,
+        stream,
+        ground_wearers.as_deref().map_or(&[], |wearers| &wearers.0),
+        time.delta_secs(),
+        actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0),
+    );
+    let camera = session_world::camera_sub_chunk_key(
         stream.current_dimension(),
         bevy::math::Vec3::from_array(view.position),
     );
@@ -661,6 +877,19 @@ fn drive_particles(
             )
         },
     );
+    cosmetics.retire_hidden(
+        &mut system,
+        cosmetic_placements
+            .as_deref()
+            .map_or(&[], |placements| &placements.0),
+        &view,
+    );
+    ground.retire_hidden(
+        &mut system,
+        ground_wearers.as_deref().map_or(&[], |wearers| &wearers.0),
+        &view,
+    );
+    *shapes = world.into_shapes();
     if changed {
         frame.set_changed();
     }

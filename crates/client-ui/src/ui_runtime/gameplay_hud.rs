@@ -1,11 +1,12 @@
 //! App-owned authoritative gameplay-HUD state beyond the basic stat rows:
-//! the offhand stack, status effects, air, freezing, and
-//! the local mount. Every field mirrors server state the Bedrock protocol
-//! actually exposes; nothing here invents state.
+//! status effects, air, freezing, and the local mount. The local offhand is
+//! read from the inventory ledger, not retained here. Every field mirrors
+//! server state the Bedrock protocol actually exposes; nothing here invents
+//! state.
 
 use protocol::{
-    ActorEffectAction, ActorEffectEvent, ActorHandedness, ActorMetadata, ActorMetadataValue,
-    CanonicalCell, EquipmentEvent, InventoryEvent, NetworkItemStack, project_container_cell,
+    ActorEffectAction, ActorEffectEvent, ActorMetadata, ActorMetadataValue, CanonicalCell,
+    InventoryEvent, NetworkItemStack, project_container_cell,
 };
 
 pub const MAX_HUD_EFFECTS: usize = assets::EFFECT_DESCRIPTORS.len();
@@ -23,6 +24,9 @@ const METADATA_KEY_INTERACT_TEXT: u32 = 100;
 const EFFECT_ID_POISON: i32 = 19;
 const EFFECT_ID_WITHER: i32 = 20;
 const EFFECT_ID_FATAL_POISON: i32 = 25;
+
+/// Effects blink through their final 10 s (200 ticks).
+pub(super) const EFFECT_BLINK_TICKS: u64 = 200;
 
 /// Whether the shared registry admits a persistent HUD icon for this effect.
 pub const fn is_renderable_effect_id(effect_id: i32) -> bool {
@@ -62,6 +66,14 @@ impl HudEffect {
             (Some(expires), Some(now)) => Some(expires.saturating_sub(now)),
             _ => None,
         }
+    }
+
+    /// The first tick after `now` at which the effect may draw differently: each one from its
+    /// expiry blink's start to its expiry. None once expired, or when it never expires.
+    pub(super) fn next_change(&self, now: u64) -> Option<u64> {
+        let expires = self.expires_at_tick.filter(|expires| now < *expires)?;
+        let blinks = expires.saturating_sub(EFFECT_BLINK_TICKS - 1);
+        Some(blinks.max(now + 1))
     }
 }
 
@@ -114,7 +126,6 @@ pub struct GameplayHudDiagnostics {
 /// authoritative events.
 #[derive(Clone, Debug, Default)]
 pub struct GameplayHudState {
-    offhand: Option<NetworkItemStack>,
     effects: Vec<HudEffect>,
     air_supply_ticks: Option<i16>,
     max_air_supply_ticks: Option<i16>,
@@ -129,7 +140,27 @@ pub struct GameplayHudState {
     diagnostics: GameplayHudDiagnostics,
 }
 
+/// The values local attributes and metadata write, with the diagnostics that count odd ones.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LocalValues {
+    air: [Option<i16>; 2],
+    freezing_strength: f32,
+    saturation: Option<f32>,
+    interact_text: bool,
+    diagnostics: GameplayHudDiagnostics,
+}
+
 impl GameplayHudState {
+    pub(super) const fn local_values(&self) -> LocalValues {
+        LocalValues {
+            air: [self.air_supply_ticks, self.max_air_supply_ticks],
+            freezing_strength: self.freezing_strength,
+            saturation: self.saturation,
+            interact_text: self.interact_text,
+            diagnostics: self.diagnostics,
+        }
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }
@@ -137,17 +168,6 @@ impl GameplayHudState {
     #[must_use]
     pub const fn diagnostics(&self) -> GameplayHudDiagnostics {
         self.diagnostics
-    }
-
-    #[must_use]
-    pub fn offhand_stack(&self) -> Option<&NetworkItemStack> {
-        self.offhand.as_ref().filter(|stack| !stack.is_empty())
-    }
-
-    /// None is unobserved, not an empty stack. Preserve the unfiltered retained
-    /// authority for consumers that must not admit unknown equipment.
-    pub fn offhand_is_empty(&self) -> Option<bool> {
-        self.offhand.as_ref().map(NetworkItemStack::is_empty)
     }
 
     #[must_use]
@@ -169,6 +189,7 @@ impl GameplayHudState {
         Some((current, maximum))
     }
 
+    #[cfg(test)]
     #[must_use]
     pub const fn freezing_strength(&self) -> f32 {
         self.freezing_strength
@@ -335,10 +356,13 @@ impl GameplayHudState {
     /// Drops effects that expired on the authoritative clock. The vanilla
     /// client counts durations down locally; the server's Remove stays the
     /// final authority for early clears.
-    pub fn expire_effects(&mut self, now_tick: Option<u64>) {
-        let Some(now) = now_tick else { return };
+    /// Whether any expired.
+    pub fn expire_effects(&mut self, now_tick: Option<u64>) -> bool {
+        let Some(now) = now_tick else { return false };
+        let before = self.effects.len();
         self.effects
             .retain(|effect| effect.visible_at_tick(Some(now)));
+        self.effects.len() != before
     }
 
     /// Counts one semantically odd attribute value that was skipped.
@@ -404,22 +428,8 @@ impl GameplayHudState {
         self.mount_unique_id = ridden_unique_id;
     }
 
-    /// Routes one local MobEquipment echo. Left-hand events carry the offhand
-    /// stack; the main-hand slot echo is retained by the caller.
-    pub fn apply_offhand_equipment(&mut self, event: &EquipmentEvent) -> bool {
-        if event.handedness != Some(ActorHandedness::Left) {
-            return false;
-        }
-        self.offhand = Some(event.stack.clone());
-        true
-    }
-
-    /// Counts inventory diagnostics and copies offhand authority from its owning ledger.
-    pub fn apply_inventory(
-        &mut self,
-        event: &InventoryEvent,
-        ledger: &inventory::PlayerInventoryLedger,
-    ) {
+    /// Counts inventory diagnostics; the ledger owns every inventory cell, offhand included.
+    pub fn apply_inventory(&mut self, event: &InventoryEvent) {
         for slot_event in event.slot_updates() {
             match project_container_cell(&slot_event.identity.container, slot_event.identity.slot) {
                 // The gesture ledger owns player-inventory cells.
@@ -460,11 +470,16 @@ impl GameplayHudState {
                 }
             }
             InventoryEvent::Slot(_)
+            | InventoryEvent::Trims(_)
             | InventoryEvent::Transaction(_)
             | InventoryEvent::FurnaceOptions(_)
             | InventoryEvent::RecipeUnlocks(_)
             | InventoryEvent::CraftingRules(_)
+            | InventoryEvent::ArmorDamage(_)
             | InventoryEvent::Options(_) => {}
+            InventoryEvent::Trade(_)
+            | InventoryEvent::VirtualOpen(_)
+            | InventoryEvent::VirtualClose(_) => {}
             // SelectedSlot is consumed by the caller's slot-precedence logic;
             // the remaining container events are not modeled yet.
             InventoryEvent::SelectedSlot(_)
@@ -479,19 +494,6 @@ impl GameplayHudState {
             | InventoryEvent::Creative(_) => {
                 self.diagnostics.dropped_inventory_events =
                     self.diagnostics.dropped_inventory_events.saturating_add(1);
-            }
-        }
-        if ledger.offhand_authority_changed() {
-            match ledger.authoritative_gear_slot_state(
-                inventory::inventory_ledger::InventoryTarget::Offhand,
-            ) {
-                Some(inventory::PlayerInventorySlot::Present(stack)) => {
-                    self.offhand = Some(stack.clone())
-                }
-                Some(inventory::PlayerInventorySlot::Empty) => {
-                    self.offhand = Some(NetworkItemStack::empty())
-                }
-                Some(inventory::PlayerInventorySlot::Unknown) | None => {}
             }
         }
     }

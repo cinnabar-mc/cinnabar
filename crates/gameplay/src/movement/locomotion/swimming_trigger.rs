@@ -2,7 +2,9 @@
 
 use sim::view_direction;
 
-use super::{CollisionWorld, ModeIntent, ModeObservation, MovementMode, Vec3, WorldQueryError};
+use super::{
+    CollisionWorld, ModeIntent, ModeObservation, MovementMode, SneakProfile, Vec3, WorldQueryError,
+};
 
 // Swimming needs input magnitude ≥ 1/√2; entry needs look y below 0.15; at the
 // surface the pose holds within 45°, using vanilla's f32 degrees-per-radian.
@@ -11,14 +13,16 @@ const ENTRY_UPWARD_LIMIT: f32 = 0.15;
 const SURFACE_KEEP_ANGLE: f32 = 45.0;
 const NATIVE_DEGREES_PER_RADIAN: f32 = 57.295_776;
 
+/// `height` is the box height the preceding pose left behind.
 pub(super) fn select(
-    previous: MovementMode,
+    swimming: bool,
+    height: f64,
     intent: ModeIntent,
     observed: ModeObservation,
     world: &(impl CollisionWorld + ?Sized),
 ) -> Result<bool, WorldQueryError> {
     let look = view_direction(observed.pitch, observed.yaw);
-    if previous != MovementMode::Swimming {
+    if !swimming {
         let magnitude = input_magnitude(observed);
         if !observed.sprinting
             || observed.swim_entry_direction_invalid(magnitude)
@@ -30,10 +34,9 @@ pub(super) fn select(
             return Ok(true);
         }
         let attach = attach_cell(observed);
-        let height = previous.hitbox_height(observed.sneaking) as f32;
         let center = [
             observed.feet.x as f32,
-            observed.feet.y as f32 + height * 0.5,
+            observed.feet.y as f32 + height as f32 * 0.5,
             observed.feet.z as f32,
         ];
         let mut above = center.map(|axis| axis.floor() as i32);
@@ -111,7 +114,13 @@ fn standing_fits(
     world: &(impl CollisionWorld + ?Sized),
     feet: Vec3,
 ) -> Result<bool, WorldQueryError> {
-    sim::pose_fits(world, feet, MovementMode::Walking, false)
+    sim::pose_fits(
+        world,
+        feet,
+        MovementMode::Walking,
+        false,
+        SneakProfile::Current,
+    )
 }
 
 #[cfg(test)]

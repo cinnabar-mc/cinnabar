@@ -10,6 +10,9 @@ const MANIFEST: &[u8] = include_bytes!("../../../../assets/vanilla-source.json")
 #[path = "block_icons/carried.rs"]
 mod carried;
 
+#[path = "block_icons/coverage.rs"]
+mod coverage;
+
 fn write(root: &Path, path: &str, bytes: &[u8]) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -117,7 +120,7 @@ fn world(entity: &CompiledEntityAssets) -> CompiledAssets {
         provenance: BlobProvenance {
             source_manifest_sha256: entity.source_manifest_sha256,
             block_registry_sha256: Sha256::digest(include_bytes!(
-                "../../../assets/data/block-registry-v2193.bin"
+                "../../../assets/data/block-registry-v2259.bin"
             ))
             .into(),
             light_registry_sha256: [3; 32],
@@ -185,13 +188,14 @@ fn real_block_routes_compile_decode_lookup_preserving_original_sprites_and_alias
     assert_eq!(new.report.block_policy, Some("opaque-cube-thumbnail-v1"));
     assert!(new.report.skipped_blocks > 0);
     assert_eq!(
-        encode_icon_catalog_with_sources(
+        encode_icon_catalog_with_gui_cube_sheets(
             catalog.source_manifest_sha256(),
             catalog.sprites(),
             catalog.entries(),
             catalog.block_sheets(),
             catalog.block_models(),
-            catalog.sources().expect("compiler publishes raw sources")
+            catalog.sources(),
+            catalog.gui_block_sheets(),
         )
         .unwrap(),
         new.bytes

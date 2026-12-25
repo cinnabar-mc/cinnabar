@@ -31,7 +31,7 @@ fn live_mutation_marks_light_and_mesh_work_urgent() {
     stream.mark_live_mutation_changed(key, Instant::now(), true);
 
     assert!(stream.lighting.jobs.pending.values().all(|p| p.urgent));
-    assert!(stream.mesh_jobs.pending.values().all(|p| p.urgent));
+    assert!(stream.mesh.mesh_jobs.pending.values().all(|p| p.urgent));
 }
 
 #[test]
@@ -157,8 +157,8 @@ fn mesh_dispatch_bounds_resident_readiness_scan_and_keeps_window_progressing() {
     let farther_revision = stream.mark_dirty_exact(farther, Instant::now());
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 0);
-    assert!(!stream.mesh_jobs.in_flight.contains_key(&farther));
-    assert!(stream.mesh_jobs.pending.contains_key(&farther));
+    assert!(!stream.mesh.mesh_jobs.in_flight.contains_key(&farther));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&farther));
     for index in 0..MAX_PENDING_SCHEDULER_SCANS_PER_POLL {
         let key = SubChunkKey::new(0, index as i32 * 3, 0, 3);
         stream
@@ -172,8 +172,8 @@ fn mesh_dispatch_bounds_resident_readiness_scan_and_keeps_window_progressing() {
 
     assert_eq!(stream.dispatch_mesh_jobs([16.0, 0.0, 0.0], 1), 1);
     assert_eq!(
-        stream.mesh_jobs.in_flight.get(&farther),
-        Some(&farther_revision)
+        stream.mesh.mesh_jobs.in_flight[&farther].revision,
+        farther_revision
     );
 }
 
@@ -205,12 +205,12 @@ fn exhausted_removal_authority_still_reclassifies_ready_resident_work() {
         .unwrap();
     install_current_light(&mut stream, resident, 0, 0, false);
     stream.mark_dirty_exact(resident, Instant::now());
-    let resident_revision = stream.mesh_jobs.pending[&resident].revision;
+    let resident_revision = stream.mesh.mesh_jobs.pending[&resident].revision;
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     assert_eq!(
-        stream.mesh_jobs.in_flight.get(&resident),
-        Some(&resident_revision)
+        stream.mesh.mesh_jobs.in_flight[&resident].revision,
+        resident_revision
     );
 }
 
@@ -230,13 +230,14 @@ fn mesh_worker_budget_keeps_unscanned_residents_behind_nearer_ready_work() {
     }
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
-    assert!(stream.mesh_jobs.in_flight.contains_key(&keys[0]));
-    stream.mesh_jobs.in_flight.remove(&keys[0]);
+    assert!(stream.mesh.mesh_jobs.in_flight.contains_key(&keys[0]));
+    stream.mesh.mesh_jobs.in_flight.remove(&keys[0]);
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
-    assert!(stream.mesh_jobs.in_flight.contains_key(&keys[1]));
+    assert!(stream.mesh.mesh_jobs.in_flight.contains_key(&keys[1]));
     assert!(
         !stream
+            .mesh
             .mesh_jobs
             .in_flight
             .contains_key(keys.last().unwrap())
@@ -267,7 +268,7 @@ fn runtime_light_metadata_propagates_across_a_known_air_seam() {
         .authority
         .commit_sub_chunk(emitter, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(emitter);
+    stream.residency.resident.insert(emitter);
     stream.mark_changed(emitter, Instant::now());
     complete_one_light(&mut stream, [-8.0, 8.0, 8.0]);
     assert!(stream.light_is_current(emitter));
@@ -302,7 +303,7 @@ fn retained_column_batch_does_not_requeue_accepted_members() {
     }
 
     assert_eq!(stream.dispatch_light_jobs([8.0, 120.0, 8.0], 1), 2);
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
     for _ in 0..2 {
         let completion = stream
             .lighting
@@ -321,23 +322,42 @@ fn retained_column_batch_does_not_requeue_accepted_members() {
 #[test]
 fn equivalent_block_light_properties_skip_relighting() {
     let mut stream = lit_stream(0);
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    // Sets one cell of `previous` and reports whether the stream would relight the section.
+    let relights = |previous: Option<&SubChunk>, runtime_id| {
+        let mutation = world::ChunkStore::prepare_sub_chunk_blocks(
+            key,
+            previous,
+            &[world::BlockUpdate::new(5, 6, 7, 0, runtime_id)],
+            0,
+        )
+        .unwrap();
+        stream.block_mutation_changes_light(previous, &mutation)
+    };
     let opaque = super::uniform_sub_chunk(2);
-    let equivalent_opaque = super::uniform_sub_chunk(4);
     let air = super::uniform_sub_chunk(0);
     let zero_light_transparent = super::uniform_sub_chunk(3);
-    assert!(!stream.block_light_semantics_changed(Some(&opaque), Some(&equivalent_opaque),));
-    assert!(stream.block_light_semantics_changed(Some(&air), Some(&opaque)));
-    assert!(stream.block_light_semantics_changed(Some(&air), Some(&zero_light_transparent),));
-    assert!(stream.block_light_semantics_changed(Some(&zero_light_transparent), Some(&air),));
-    assert!(stream.block_light_semantics_changed(None, Some(&air)));
-    assert!(stream.block_light_semantics_changed(Some(&air), None));
+    assert!(!relights(Some(&opaque), 4));
+    assert!(relights(Some(&air), 2));
+    assert!(relights(Some(&air), 3));
+    assert!(relights(Some(&zero_light_transparent), 0));
+    assert!(relights(None, 3));
+    let lone_block = world::ChunkStore::prepare_sub_chunk_blocks(
+        key,
+        None,
+        &[world::BlockUpdate::new(5, 6, 7, 0, 3)],
+        0,
+    )
+    .unwrap();
+    let lone_block = lone_block.replacement().cloned();
+    assert!(relights(lone_block.as_ref(), 0));
 
-    let key = SubChunkKey::new(0, 0, 0, 0);
     stream.mark_live_mutation_changed(key, Instant::now(), false);
 
     assert!(stream.lighting.jobs.pending.is_empty());
     assert!(
         stream
+            .mesh
             .mesh_jobs
             .pending
             .values()
@@ -359,7 +379,7 @@ fn urgent_light_completion_keeps_follow_on_work_urgent() {
         .position(|&offset| offset_sub_chunk_key(key, offset) == Some(neighbour))
         .unwrap();
     changed_faces[changed_face] = true;
-    let direct_sky = stream.lighting.direct_sky[&key].clone();
+    let direct_sky = stream.lighting.sections.sky(key).clone();
 
     stream.finish_accepted_light_completion(key, 1, &direct_sky, changed_faces, true);
 
@@ -368,10 +388,7 @@ fn urgent_light_completion_keeps_follow_on_work_urgent() {
         stream.lighting.jobs.pending[&neighbour].revision,
         ordinary_revision
     );
-    assert_eq!(
-        stream.lighting.priority_wakeups.get(&neighbour),
-        Some(&ordinary_revision)
-    );
+    assert!(stream.lighting.jobs.pending[&neighbour].woken);
 }
 
 #[test]
@@ -397,18 +414,22 @@ fn light_column_batch_inherits_any_member_urgency() {
 fn ordinary_mesh_redirty_inherits_in_flight_urgency() {
     let mut stream = lit_stream(0);
     let key = SubChunkKey::new(0, 0, 0, 0);
-    stream.urgent_mesh_in_flight.insert(key);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(1, true));
 
     stream.mark_dirty_exact(key, Instant::now());
 
-    assert!(stream.mesh_jobs.pending[&key].urgent);
+    assert!(stream.mesh.mesh_jobs.pending[&key].urgent);
 }
 
 #[test]
 fn forced_remesh_inherits_queued_publication_urgency() {
     let mut stream = lit_stream(0);
     let key = SubChunkKey::new(0, 0, 0, 0);
-    stream.mesh_changes.push(WorldMeshChange::Upsert {
+    stream.mesh.mesh_changes.push(WorldMeshChange::Upsert {
         output_permit: None,
         key,
         mesh: ChunkMesh::default(),
@@ -422,7 +443,7 @@ fn forced_remesh_inherits_queued_publication_urgency() {
 
     stream.mark_forced_dirty_exact(key, Instant::now());
 
-    assert!(stream.mesh_jobs.pending[&key].urgent);
+    assert!(stream.mesh.mesh_jobs.pending[&key].urgent);
 }
 
 #[test]
@@ -499,7 +520,7 @@ fn release_full_view_known_air_lighting_completes_within_two_seconds() {
                 stream.lighting.jobs.pending.len(),
                 stream.lighting.jobs.lanes[0].ready.len(),
                 stream.lighting.jobs.lanes[0].deferred.len(),
-                stream.lighting.waiters.len()
+                stream.lighting.waiters.inputs().len()
             );
             continue;
         }
@@ -526,7 +547,7 @@ fn release_full_view_known_air_lighting_completes_within_two_seconds() {
         elapsed.as_millis()
     );
 
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
     assert!(keys.iter().all(|key| stream.light_is_current(*key)));
     assert_eq!(
         stream.stats().light_uniform_fast_path_jobs as usize,
@@ -549,8 +570,8 @@ fn face_adjacent_initial_light_jobs_are_dispatched_independently() {
 
     assert!(stream.lighting.store.light(left).is_some());
     assert!(stream.lighting.store.light(right).is_some());
-    assert!(!stream.lighting.ownership.contains_key(&left));
-    assert!(!stream.lighting.ownership.contains_key(&right));
+    assert!(stream.lighting.sections.ownership(left).is_none());
+    assert!(stream.lighting.sections.ownership(right).is_none());
     assert_eq!(stream.dispatch_light_jobs([16.0, 8.0, 8.0], 2), 1);
     assert_eq!(stream.lighting.jobs.in_flight.len(), 1);
 }

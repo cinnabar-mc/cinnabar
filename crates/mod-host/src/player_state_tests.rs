@@ -407,6 +407,7 @@ fn presentation_reads_share_grants_budget_and_revocation() {
         dimension: 0,
         position: (1., 2., 3.),
         alive: true,
+        runtime_id: 1,
     });
     assert!(state.read_fps().unwrap().is_err());
     assert!(state.read_world().unwrap().is_err());
@@ -481,17 +482,21 @@ fn remote_combat_statuses_obey_actor_grants_while_local_intent_remains_player_ow
         String::new(),
         Default::default(),
     );
-    let event = |sequence, player, local, kind| crate::CombatObservation {
-        sequence,
-        session: 7,
-        dimension: 0,
-        player,
-        local,
-        kind,
-        runtime_id: sequence,
-        distance: None,
-        position: (0., 0., 0.),
-    };
+    let event =
+        |sequence, player, local, kind| crate::module_observations::RecordedCombatObservation {
+            life: Some(sequence + 100),
+            event: crate::CombatObservation {
+                sequence,
+                session: 7,
+                dimension: 0,
+                player,
+                local,
+                kind,
+                runtime_id: sequence,
+                distance: None,
+                position: (0., 0., 0.),
+            },
+        };
     state.player_state.observations.combat = vec![
         event(1, true, false, crate::CombatKind::Hurt),
         event(2, false, false, crate::CombatKind::Hurt),
@@ -570,6 +575,7 @@ fn observed_actor(runtime_id: u64, player: bool) -> crate::ObservedActor {
             health: Some(10.),
         },
         max_health: Some(40.),
+        unique_id: -(runtime_id as i64),
     }
 }
 
@@ -626,4 +632,478 @@ fn legacy_and_bounded_actor_reads_share_one_callback_allowance() {
     assert!(state.read_actors_limited(1).is_err());
     state.player_state.begin_frame();
     assert!(state.read_actors().unwrap().is_ok());
+}
+
+/// Publishes lives for runtime IDs `1..=count`: odd IDs are players, and each life is its ID.
+fn published_lives(
+    count: u64,
+) -> std::sync::Arc<Vec<crate::module_observations::ActorLifeObservation>> {
+    std::sync::Arc::new(
+        (1..=count)
+            .map(
+                |runtime_id| crate::module_observations::ActorLifeObservation {
+                    runtime_id,
+                    player: runtime_id % 2 == 1,
+                    life: crate::ActorLife {
+                        life: runtime_id * 10,
+                        dead: runtime_id == 4,
+                    },
+                },
+            )
+            .collect(),
+    )
+}
+
+/// The life the fixture publishes for `runtime_id`.
+fn published_life(runtime_id: u64) -> Option<crate::ActorLife> {
+    Some(crate::ActorLife {
+        life: runtime_id * 10,
+        dead: runtime_id == 4,
+    })
+}
+
+/// Each requested ID gets one answer in order; player rows need players, others entities, and
+/// unknown IDs or a missing grant read as none.
+#[test]
+fn actor_lives_answer_each_id_under_its_kind_grant() {
+    let mut state = State::new(ModGrants::default(), String::new(), Default::default());
+    state.player_state.observations.actor_lives = published_lives(8);
+    assert!(state.read_actor_lives(vec![1]).unwrap().is_err());
+    let request = vec![3, 4, 99, 3, 0];
+    state.grants.players = true;
+    assert_eq!(
+        state.read_actor_lives(request.clone()).unwrap().unwrap(),
+        [published_life(3), None, None, published_life(3), None]
+    );
+    state.grants.players = false;
+    state.grants.entities = true;
+    assert_eq!(
+        state.read_actor_lives(request.clone()).unwrap().unwrap(),
+        [None, published_life(4), None, None, None]
+    );
+    state.grants.players = true;
+    assert_eq!(
+        state.read_actor_lives(request).unwrap().unwrap(),
+        [
+            published_life(3),
+            published_life(4),
+            None,
+            published_life(3),
+            None
+        ]
+    );
+    assert_eq!(state.read_actor_lives(Vec::new()).unwrap().unwrap(), []);
+}
+
+/// Requests are bounded without trapping, reach every published actor beyond the actor reads'
+/// limit, share their callback allowance and expire with the callback.
+#[test]
+fn actor_lives_are_bounded_unlimited_by_actor_reads_and_callback_scoped() {
+    let mut state = State::new(
+        ModGrants {
+            players: true,
+            entities: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    let published = 4 * mod_api::MAX_ACTOR_LIFE_READS as u64;
+    assert!(published as usize > mod_api::MAX_OBSERVED_ACTORS);
+    state.player_state.observations.actor_lives = published_lives(published);
+    state.player_state.observations.actors = vec![observed_actor(1, true)];
+    assert!(
+        state
+            .read_actor_lives(vec![1; mod_api::MAX_ACTOR_LIFE_READS + 1])
+            .unwrap()
+            .is_err()
+    );
+    let farthest: Vec<u64> =
+        (published - mod_api::MAX_ACTOR_LIFE_READS as u64 + 1..=published).collect();
+    assert_eq!(
+        state.read_actor_lives(farthest.clone()).unwrap().unwrap(),
+        farthest
+            .iter()
+            .map(|runtime_id| published_life(*runtime_id))
+            .collect::<Vec<_>>()
+    );
+    for _ in 2..MAX_IMPORT_WRITES {
+        assert!(state.read_actors().unwrap().is_ok());
+    }
+    assert!(state.read_actor_lives(vec![1]).is_err(), "budget is shared");
+    state.player_state.begin_frame();
+    state.player_state.clear_presentation();
+    assert_eq!(state.read_actor_lives(vec![1]).unwrap().unwrap(), [None]);
+}
+
+/// Both combat reads use identical kind grants, preserve request order and share one allowance.
+#[test]
+fn combat_lives_follow_event_grants_bounds_order_and_callback_lifetime() {
+    use crate::module_observations::RecordedCombatObservation;
+    let mut state = State::new(ModGrants::default(), String::new(), Default::default());
+    state.player_state.observations.combat = (1..=4)
+        .map(|sequence| RecordedCombatObservation {
+            event: crate::CombatObservation {
+                sequence,
+                session: 7,
+                dimension: 0,
+                runtime_id: sequence,
+                kind: if sequence == 4 {
+                    crate::CombatKind::AttackAdmitted
+                } else {
+                    crate::CombatKind::Totem
+                },
+                local: sequence == 3,
+                player: sequence != 2,
+                distance: None,
+                position: (0., 0., 0.),
+            },
+            life: Some(sequence + 100),
+        })
+        .collect();
+    assert!(state.read_combat_lives(vec![1]).unwrap().is_err());
+    state.grants.player_state = true;
+    for (players, entities, expected) in [
+        (false, false, vec![None, None, Some(103), Some(104)]),
+        (true, false, vec![Some(101), None, Some(103), Some(104)]),
+        (false, true, vec![None, Some(102), Some(103), Some(104)]),
+        (true, true, vec![Some(101), Some(102), Some(103), Some(104)]),
+    ] {
+        state.player_state.begin_frame();
+        state.grants.players = players;
+        state.grants.entities = entities;
+        assert_eq!(
+            state.read_combat_lives(vec![1, 2, 3, 4]).unwrap().unwrap(),
+            expected
+        );
+        let visible = state.read_combat(0, 4).unwrap().unwrap();
+        assert_eq!(
+            visible
+                .iter()
+                .map(|event| event.sequence)
+                .collect::<Vec<_>>(),
+            expected
+                .iter()
+                .enumerate()
+                .filter_map(|(index, life)| life.map(|_| index as u64 + 1))
+                .collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(
+        state
+            .read_combat_lives(vec![4, 1, 4, 0, 5])
+            .unwrap()
+            .unwrap(),
+        [Some(104), Some(101), Some(104), None, None]
+    );
+    assert!(
+        state
+            .read_combat_lives(vec![1; mod_api::MAX_COMBAT_LIFE_READS + 1])
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(
+        state
+            .read_combat_lives(vec![1; mod_api::MAX_COMBAT_LIFE_READS])
+            .unwrap()
+            .unwrap(),
+        vec![Some(101); mod_api::MAX_COMBAT_LIFE_READS]
+    );
+    assert_eq!(state.read_combat_lives(vec![]).unwrap().unwrap(), []);
+    state.player_state.begin_frame();
+    for _ in 0..MAX_IMPORT_WRITES {
+        state.read_combat(0, 4).unwrap().unwrap();
+    }
+    assert!(state.read_combat_lives(vec![1]).is_err());
+    state.player_state.begin_frame();
+    for _ in 0..MAX_IMPORT_WRITES {
+        state.read_combat_lives(vec![1]).unwrap().unwrap();
+    }
+    assert!(state.read_combat(0, 4).is_err());
+    state.player_state.begin_frame();
+    state.player_state.observations.combat.remove(0);
+    assert_eq!(
+        state.read_combat_lives(vec![1, 2]).unwrap().unwrap(),
+        [None, Some(102)]
+    );
+    state.player_state.clear_presentation();
+    assert_eq!(state.read_combat_lives(vec![2]).unwrap().unwrap(), [None]);
+}
+
+/// Known inventory cells holding `identifier` and whether the offhand does, none when its
+/// identity is unknown: what a mod computes from `read-equipment` to match one item.
+fn equipment_matches(
+    equipment: &cinnabar::extension::player_state::Equipment,
+    identifier: &str,
+) -> (Vec<u8>, Option<bool>) {
+    let matches = |slot: &PlayerStateSlot| -> Option<bool> {
+        if !slot.known {
+            return None;
+        }
+        slot.item.as_ref().map_or(Some(false), |item| {
+            item.identifier
+                .as_deref()
+                .map(|name| name == identifier && item.count > 0)
+        })
+    };
+    let inventory = equipment
+        .inventory
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, item)| (matches(item) == Some(true)).then_some(slot as u8))
+        .collect();
+    (inventory, matches(&equipment.offhand))
+}
+
+/// Exact identifier matching stays expressible through equipment reads, and the equipment
+/// token lets a mod skip copying equipment while it is unchanged.
+#[test]
+fn equipment_reads_express_identifier_matching_and_unchanged_tokens() {
+    let mut state = State::new(
+        ModGrants {
+            player_state: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    let mut input = snapshot();
+    let item = crate::PlayerStateItem {
+        identifier: Some("test:match".into()),
+        network_id: 6,
+        metadata: 0,
+        count: 1,
+        block: false,
+        damage: None,
+        max_durability: None,
+    };
+    input.inventory[35] = PlayerStateSlot {
+        known: true,
+        item: Some(item.clone()),
+    };
+    input.offhand = PlayerStateSlot {
+        known: false,
+        item: None,
+    };
+    state
+        .player_state
+        .set_snapshot(Some(input.clone()))
+        .unwrap();
+    let token = state.read_revisions().unwrap().unwrap().unwrap().equipment;
+    let equipment = state.read_equipment().unwrap().unwrap().unwrap();
+    assert_eq!(equipment.session, input.session);
+    assert_eq!(
+        equipment_matches(&equipment, "test:match"),
+        (vec![35], None)
+    );
+    assert_eq!(equipment_matches(&equipment, "test:mat"), (vec![], None));
+    state.player_state.begin_frame();
+    state
+        .player_state
+        .set_snapshot(Some(input.clone()))
+        .unwrap();
+    assert_eq!(
+        state.read_revisions().unwrap().unwrap().unwrap().equipment,
+        token,
+        "unchanged equipment keeps its token, so the previous matches still hold"
+    );
+    input.offhand = PlayerStateSlot {
+        known: true,
+        item: Some(item),
+    };
+    state.player_state.begin_frame();
+    state
+        .player_state
+        .set_snapshot(Some(input.clone()))
+        .unwrap();
+    assert_ne!(
+        state.read_revisions().unwrap().unwrap().unwrap().equipment,
+        token
+    );
+    let equipment = state.read_equipment().unwrap().unwrap().unwrap();
+    assert_eq!(
+        equipment_matches(&equipment, "test:match"),
+        (vec![35], Some(true))
+    );
+    input.offhand.item.as_mut().unwrap().identifier = None;
+    state.player_state.begin_frame();
+    state.player_state.set_snapshot(Some(input)).unwrap();
+    let equipment = state.read_equipment().unwrap().unwrap().unwrap();
+    assert_eq!(equipment_matches(&equipment, "test:match").1, None);
+}
+
+/// A nearer full set of player rows leaves an entities-only mod the nearest other actors,
+/// with the identity, type, health and maximum the removed mob read carried.
+#[test]
+fn entity_rows_survive_nearer_players_with_every_former_mob_fact() {
+    let mut state = State::new(
+        ModGrants {
+            entities: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    state.player_state.observations.actors = (1..=mod_api::MAX_OBSERVED_ACTORS as u64)
+        .map(|runtime_id| observed_actor(runtime_id, true))
+        .chain([observed_actor(100, false), observed_actor(101, false)])
+        .collect();
+    let rows = state
+        .read_actors_limited(mod_api::MAX_OBSERVED_ACTORS as u32)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.actor.runtime_id, row.unique_id))
+            .collect::<Vec<_>>(),
+        [(100, -100), (101, -101)]
+    );
+    let row = &rows[0];
+    assert!(!row.actor.player);
+    assert_eq!(
+        (
+            row.actor.identifier.as_str(),
+            row.actor.health,
+            row.max_health
+        ),
+        ("fixture:actor", Some(10.), Some(40.))
+    );
+    state.grants.players = true;
+    let rows = state.read_actors().unwrap().unwrap();
+    assert_eq!(rows.len(), mod_api::MAX_READ_ACTORS);
+    assert!(rows.iter().all(|row| row.player));
+}
+
+/// An entities-only mod reads as many nearby non-player actors as the removed mob read gave
+/// (64 within 64 blocks), while `read-actors` keeps its shorter prefix.
+#[test]
+fn limited_actor_reads_cover_the_former_mob_count() {
+    const FORMER_MOBS: usize = 64;
+    const FORMER_MOB_RANGE_BLOCKS: f32 = 64.;
+    const _: () = assert!(
+        mod_api::MAX_OBSERVED_ACTORS >= FORMER_MOBS
+            && mod_api::OBSERVED_ACTOR_RANGE_BLOCKS >= FORMER_MOB_RANGE_BLOCKS
+    );
+    let mut state = State::new(
+        ModGrants {
+            entities: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    state.player_state.observations.actors = (1..=FORMER_MOBS as u64)
+        .map(|runtime_id| observed_actor(runtime_id, false))
+        .collect();
+    let rows = state
+        .read_actors_limited(FORMER_MOBS as u32)
+        .unwrap()
+        .unwrap();
+    assert_eq!(rows.len(), FORMER_MOBS);
+    assert!(
+        rows.iter()
+            .all(|row| !row.actor.player && row.max_health.is_some())
+    );
+    assert!(
+        state
+            .read_actors_limited(mod_api::MAX_OBSERVED_ACTORS as u32 + 1)
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(
+        state.read_actors().unwrap().unwrap().len(),
+        mod_api::MAX_READ_ACTORS
+    );
+}
+
+/// The selection read is session-scoped, granted, and bounded by its own allowance, so it
+/// stays available after every snapshot read and leaves those reads available.
+#[test]
+fn selected_slot_reads_use_their_own_bounded_allowance() {
+    use cinnabar::extension::player_state::SelectedSlot;
+    let mut state = State::new(
+        ModGrants {
+            player_state: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    assert_eq!(state.read_selected_slot().unwrap().unwrap(), None);
+    state.player_state.begin_frame();
+    state.player_state.set_snapshot(Some(snapshot())).unwrap();
+    for _ in 0..MAX_IMPORT_WRITES {
+        state.read_revision().unwrap().unwrap();
+    }
+    let expected = SelectedSlot {
+        session: 7,
+        dimension: 0,
+        slot: 2,
+    };
+    for _ in 0..mod_api::MAX_SELECTED_SLOT_READS {
+        assert_eq!(state.read_selected_slot().unwrap().unwrap(), Some(expected));
+    }
+    assert!(state.read_selected_slot().is_err());
+    state.player_state.begin_frame();
+    let mut unselected = snapshot();
+    unselected.selected_slot = None;
+    state.player_state.set_snapshot(Some(unselected)).unwrap();
+    assert_eq!(state.read_selected_slot().unwrap().unwrap(), None);
+    state.player_state.begin_frame();
+    state.player_state.set_snapshot(Some(snapshot())).unwrap();
+    for _ in 0..mod_api::MAX_SELECTED_SLOT_READS {
+        state.read_selected_slot().unwrap().unwrap();
+    }
+    state.read_revision().unwrap().unwrap();
+    state.player_state.begin_frame();
+    state.grants.player_state = false;
+    assert!(state.read_selected_slot().unwrap().is_err());
+}
+
+/// Consecutive callbacks in one frame each receive the full selection allowance, with or
+/// without a snapshot.
+#[test]
+fn selected_slot_allowance_renews_per_callback_within_a_frame() {
+    let mut state = State::new(
+        ModGrants {
+            player_state: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    for snapshot in [None, Some(snapshot())] {
+        state.player_state.begin_frame();
+        state.player_state.set_snapshot(snapshot).unwrap();
+        for _ in 0..3 {
+            state.player_state.begin_callback();
+            for _ in 0..mod_api::MAX_SELECTED_SLOT_READS {
+                state.read_selected_slot().unwrap().unwrap();
+            }
+        }
+        assert!(state.read_selected_slot().is_err());
+    }
+}
+
+#[test]
+fn invocation_revision_allocation_does_not_fork_native_comparison_tokens() {
+    let mut native = State::new(
+        ModGrants {
+            player_state: true,
+            ..Default::default()
+        },
+        String::new(),
+        Default::default(),
+    );
+    native.player_state.set_snapshot(Some(snapshot())).unwrap();
+    let mut transaction = native.frame_transaction();
+    let frozen = transaction.read_revisions().unwrap().unwrap().unwrap();
+    // A discarded invocation must not leave its returned identities available for reuse.
+    drop(transaction);
+    let mut newer = snapshot();
+    newer.selected_slot = Some(3);
+    native.player_state.set_snapshot(Some(newer)).unwrap();
+    let current = native.read_revisions().unwrap().unwrap().unwrap();
+    assert!(current.equipment > frozen.equipment);
+    assert!(current.effects > frozen.effects);
 }

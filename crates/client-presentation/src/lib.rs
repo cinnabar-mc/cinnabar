@@ -9,6 +9,7 @@ pub mod environment;
 pub mod prepared_actor_artwork;
 pub mod presentation;
 pub mod primitive_shapes;
+mod session_artwork;
 pub mod session_assets;
 
 pub mod camera;
@@ -21,6 +22,9 @@ pub mod actor_feed;
 
 mod plugin;
 pub use plugin::ClientPresentationPlugin;
+
+#[cfg(any(test, debug_assertions))]
+mod reuse_check;
 
 #[cfg(test)]
 mod molang_conformance_tests;

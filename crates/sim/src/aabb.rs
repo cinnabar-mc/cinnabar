@@ -7,6 +7,8 @@ pub const PLAYER_HEIGHT: f64 = 1.8;
 
 /// Face penetrations within this distance count as contact rather than overlap.
 const FACE_CONTACT_TOLERANCE: f32 = 1.0e-6;
+/// Axes below this squared float displacement do not supply a clipping plane.
+const CLIP_AXIS_EPSILON_SQUARED: f32 = 1e-7;
 
 /// Axis-aligned collision box with inclusive contact faces.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -76,6 +78,63 @@ impl Aabb {
             && (self.min.z as f32) < (rhs.max.z as f32)
     }
 
+    /// Returns the closest float face intercept, retaining axis order on ties.
+    /// With `include_interior`, a start inside the box is itself a hit; otherwise only faces count.
+    pub fn clip_segment_point(
+        self,
+        origin: Vec3,
+        endpoint: Vec3,
+        include_interior: bool,
+    ) -> Option<Vec3> {
+        let origin = [origin.x as f32, origin.y as f32, origin.z as f32];
+        let end = [endpoint.x as f32, endpoint.y as f32, endpoint.z as f32];
+        let min = [self.min.x as f32, self.min.y as f32, self.min.z as f32];
+        let max = [self.max.x as f32, self.max.y as f32, self.max.z as f32];
+        if !origin
+            .into_iter()
+            .chain(end)
+            .chain(min)
+            .chain(max)
+            .all(f32::is_finite)
+            || (0..3).any(|axis| min[axis] >= max[axis])
+        {
+            return None;
+        }
+        let widen = |point: [f32; 3]| {
+            Vec3::new(
+                f64::from(point[0]),
+                f64::from(point[1]),
+                f64::from(point[2]),
+            )
+        };
+        if include_interior && (0..3).all(|axis| (min[axis]..=max[axis]).contains(&origin[axis])) {
+            return Some(widen(origin));
+        }
+        let delta: [f32; 3] = std::array::from_fn(|axis| end[axis] - origin[axis]);
+        let mut closest: Option<([f32; 3], f32)> = None;
+        for axis in 0..3 {
+            if delta[axis] * delta[axis] < CLIP_AXIS_EPSILON_SQUARED {
+                continue;
+            }
+            for plane in [min[axis], max[axis]] {
+                let fraction = (plane - origin[axis]) / delta[axis];
+                if !(0.0..=1.0).contains(&fraction) {
+                    continue;
+                }
+                let point = std::array::from_fn(|i| origin[i] + delta[i] * fraction);
+                if (0..3).any(|i| i != axis && !(min[i]..=max[i]).contains(&point[i])) {
+                    continue;
+                }
+                let [x, y, z] = std::array::from_fn(|i| point[i] - origin[i]);
+                let distance = z * z + y * y + x * x;
+                if closest.is_none_or(|(_, previous)| distance < previous) {
+                    closest = Some((point, distance));
+                }
+            }
+        }
+        closest.map(|(point, _)| widen(point))
+    }
+
     /// Fraction of the closed segment `origin..origin + delta` at which it first touches this box.
     #[must_use]
     pub fn segment_entry(self, origin: Vec3, delta: Vec3) -> Option<f64> {
@@ -110,12 +169,30 @@ impl Aabb {
         self.min == self.max
     }
 
+    /// Whether the box has no thickness on some axis, which vanilla's clip never collides with.
+    #[must_use]
+    pub(crate) fn is_flat(self) -> bool {
+        (0..3).any(|axis| self.min[axis] as f32 >= self.max[axis] as f32)
+    }
+
     /// Clips this moving box's velocity against one stationary box using the
     /// bedsim/Oomph swept-AABB algorithm.
     #[must_use]
     pub fn clip_against(self, stationary: Self, velocity: Vec3) -> Vec3 {
-        if stationary.is_zero_volume() {
-            return velocity;
+        self.clip_with_limit(stationary, velocity, [f32::INFINITY; 3])
+            .0
+    }
+
+    /// [`Self::clip_against`], except that an overlap deeper than its axis's `limit` leaves
+    /// `velocity` untouched. The returned depth is zero unless the boxes already overlap.
+    pub(crate) fn clip_with_limit(
+        self,
+        stationary: Self,
+        velocity: Vec3,
+        limit: [f32; 3],
+    ) -> (Vec3, f32) {
+        if stationary.is_flat() {
+            return (velocity, 0.0);
         }
 
         let mut axis_penetrations = [0.0; 3];
@@ -159,7 +236,7 @@ impl Aabb {
             }
 
             if separating_axes > 1 {
-                return velocity;
+                return (velocity, 0.0);
             }
         }
 
@@ -170,25 +247,29 @@ impl Aabb {
                     best_axis = axis;
                 }
             }
-            let desired = axis_penetrations[best_axis] * normal_directions[best_axis];
+            let depth = axis_penetrations[best_axis];
+            if limit[best_axis] < depth {
+                return (velocity, depth);
+            }
+            let desired = depth * normal_directions[best_axis];
             let mut depenetrated = velocity;
             depenetrated[best_axis] = if desired > 0.0 {
                 f64::from(desired.max(velocity[best_axis] as f32))
             } else {
                 f64::from(desired.min(velocity[best_axis] as f32))
             };
-            return depenetrated;
+            return (depenetrated, depth);
         }
 
         let swept_penetration = signed_penetrations[separating_axis]
             - normal_directions[separating_axis] * velocity[separating_axis] as f32;
         if swept_penetration <= 0.0 {
-            return velocity;
+            return (velocity, 0.0);
         }
         let mut clipped = velocity;
         clipped[separating_axis] =
             f64::from(signed_penetrations[separating_axis] * normal_directions[separating_axis]);
-        clipped
+        (clipped, 0.0)
     }
 
     /// Pure minimal-translation vector separating two fully overlapping
@@ -196,12 +277,10 @@ impl Aabb {
     /// already separated under exactly [`Self::clip_against`]'s epsilon
     /// rules (touching counts as separated).
     ///
-    /// Mirrors the fully-overlapped branch of [`Self::clip_against`]; kept
-    /// deliberately separate so the pinned swept-clip byte behavior cannot
-    /// drift with recovery-policy evolution.
+    /// Mirrors the fully-overlapped branch of [`Self::clip_against`].
     #[must_use]
     pub fn overlap_minimal_translation(self, stationary: Self) -> Option<Vec3> {
-        if stationary.is_zero_volume() {
+        if stationary.is_flat() {
             return None;
         }
 
@@ -243,68 +322,6 @@ impl Aabb {
             f64::from(axis_penetrations[best_axis] * normal_directions[best_axis]);
         Some(translation)
     }
-}
-
-/// PROVISIONAL bounded recovery policy for spawn anchors installed inside
-/// solids — explicitly NOT a vanilla-parity claim and not part of the pinned
-/// tick equations.
-///
-/// Iteratively applies each overlapping collider's
-/// [`Aabb::overlap_minimal_translation`] to the `height`-tall player box until no
-/// collider overlaps, [`max_iterations`] is exhausted, or the net feet
-/// displacement would exceed `max_displacement_blocks`. Returns the adjusted
-/// feet origin only when the final box is provably clear under the same
-/// epsilon rules as [`Aabb::clip_against`]; `None` lets the caller fail
-/// closed instead of transmitting depenetration garbage.
-#[must_use]
-pub fn depenetrate_player(
-    feet: Vec3,
-    height: f64,
-    colliders: &[Aabb],
-    max_iterations: usize,
-    max_displacement_blocks: f64,
-) -> Option<Vec3> {
-    if !feet.is_finite() || !max_displacement_blocks.is_finite() {
-        return None;
-    }
-    let origin = feet;
-    let mut feet = feet;
-    for _ in 0..max_iterations {
-        let player = Aabb::player_with_height_at(feet, height);
-        let mut deepest: Option<(f64, Vec3)> = None;
-        for collider in colliders.iter().copied() {
-            if collider.is_zero_volume() || !collider.min.is_finite() || !collider.max.is_finite() {
-                continue;
-            }
-            let Some(translation) = player.overlap_minimal_translation(collider) else {
-                continue;
-            };
-            let magnitude_squared = translation.length_squared();
-            if magnitude_squared == 0.0 {
-                continue;
-            }
-            if deepest.is_none_or(|(best, _)| magnitude_squared < best) {
-                deepest = Some((magnitude_squared, translation));
-            }
-        }
-        let Some((_, translation)) = deepest else {
-            // No collider overlaps this box: provably clear.
-            return Some(feet);
-        };
-        feet += translation;
-        if !feet.is_finite()
-            || (feet - origin).length_squared() > max_displacement_blocks * max_displacement_blocks
-        {
-            return None;
-        }
-    }
-    let player = Aabb::player_with_height_at(feet, height);
-    colliders
-        .iter()
-        .all(|collider| {
-            collider.is_zero_volume() || player.overlap_minimal_translation(*collider).is_none()
-        })
-        .then_some(feet)
 }
 
 #[cfg(test)]
@@ -390,5 +407,58 @@ mod tests {
         moving.max.x = f64::from(1.000_002_f32);
         assert!(moving.overlap_minimal_translation(wall).is_some());
         assert!(moving.clip_against(wall, Vec3::ZERO).x < 0.0);
+    }
+    /// Pick containment and native actor refresh use different starts for the same clipped box.
+    #[test]
+    fn surface_clipping_keeps_the_exit_face_when_the_segment_starts_inside() {
+        let bounds = Aabb::new(Vec3::ZERO, Vec3::ONE);
+        let origin = Vec3::new(0.5, 0.5, 0.5);
+        let endpoint = Vec3::new(0.5, 0.5, -1.0);
+        assert_eq!(
+            bounds.clip_segment_point(origin, endpoint, true),
+            Some(origin)
+        );
+        assert_eq!(
+            bounds.clip_segment_point(origin, endpoint, false),
+            Some(Vec3::new(0.5, 0.5, 0.0))
+        );
+        assert_eq!(
+            bounds.clip_segment_point(origin, Vec3::new(0.6, 0.5, 0.5), false),
+            None
+        );
+        assert_eq!(
+            bounds.clip_segment_point(Vec3::new(0.5, 0.5, 0.0), endpoint, false),
+            Some(Vec3::new(0.5, 0.5, 0.0))
+        );
+    }
+
+    /// A nearly parallel axis does not supply a segment-clipping face.
+    #[test]
+    fn shallow_axis_does_not_supply_a_pick_face() {
+        let bounds = Aabb::new(Vec3::new(0.000015, 0.0, 1.0), Vec3::new(1.0, 2.0, 1.6));
+        let hit = bounds
+            .clip_segment_point(Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.00003, 1.0, 3.0), true)
+            .unwrap();
+        assert_eq!((hit.z as f32).to_bits(), 0x3fcc_ccce);
+        assert!(hit.x >= f64::from(0.000015_f32));
+    }
+
+    /// Surface contacts include closed endpoints and optional interior origins.
+    #[test]
+    fn segment_hits_include_endpoints_and_inside_origins() {
+        let bounds = Aabb::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 2.0, 2.0));
+        let origin = Vec3::new(0.0, 1.0, 1.0);
+        assert_eq!(
+            bounds.clip_segment_point(origin, Vec3::ONE, true),
+            Some(Vec3::ONE)
+        );
+        assert_eq!(
+            bounds.clip_segment_point(Vec3::ONE, Vec3::new(3.0, 3.0, 3.0), true),
+            Some(Vec3::ONE)
+        );
+        assert_eq!(
+            bounds.clip_segment_point(origin, Vec3::new(0.9, 1.0, 1.0), true),
+            None
+        );
     }
 }

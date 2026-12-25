@@ -47,6 +47,11 @@ fn custom_entities_inherit_native_class_shadow_offsets_and_effect_membership() {
     .enumerate()
     {
         assert_ne!(facts.get(base).class_key, 0);
+        let expected = EntityFact {
+            // A custom base supplies class facts, but cannot verify its interaction resolver.
+            actor_use_resolver: assets::entity::offered_use::ActorUseResolver::Unresolved,
+            ..facts.get(base)
+        };
         let identifier = custom(base);
         for late in [false, true] {
             let mut store = ActorStore::new(1, 0);
@@ -72,11 +77,7 @@ fn custom_entities_inherit_native_class_shadow_offsets_and_effect_membership() {
                 );
             }
             let actor = &store.actors[&id];
-            assert_eq!(
-                actor.entity_fact,
-                facts.get(base),
-                "base {base}, late {late}"
-            );
+            assert_eq!(actor.entity_fact, expected, "base {base}, late {late}");
             assert_eq!(actor.is_horse(), facts.get(base).horse);
             assert_eq!(actor.is_collidable(), facts.get(base).collidable);
             assert_eq!(
@@ -117,7 +118,7 @@ fn custom_entities_inherit_native_class_shadow_offsets_and_effect_membership() {
             });
             assert_eq!(store.actors[&id].entity_fact, previous);
             store.begin_session(2, 0);
-            assert!(store.custom_actor_facts.is_empty());
+            assert!(store.facts.custom_actor_facts.is_empty());
         }
     }
 }
@@ -141,11 +142,11 @@ fn unknown_bases_are_retained_unresolved_and_counted_once() {
         skipped: 0,
     };
     store.apply_actor_interactions(registry.clone());
-    assert_eq!(store.actor_identifier_skips, 1);
-    let fact = store.custom_actor_facts.values().next().unwrap();
+    assert_eq!(store.skips.actor_identifier_skips, 1);
+    let fact = store.facts.custom_actor_facts.values().next().unwrap();
     assert_eq!(fact.native_class, NativeEntityClass::Unresolved);
     store.apply_actor_interactions(registry);
-    assert_eq!(store.actor_identifier_skips, 1);
+    assert_eq!(store.skips.actor_identifier_skips, 1);
 }
 
 /// Admits a constructor from the real pinned inventory under a derived custom namespace.

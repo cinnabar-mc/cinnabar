@@ -1,7 +1,7 @@
 //! Effective item facts admitted once for each negotiated registry.
 
 use assets::{
-    facts::{FILLED_MAP_IDENTIFIER, ItemFact, ItemFacts, ItemTraits, ItemUseAnimationFact},
+    facts::{ItemFact, ItemFacts, ItemTraits, ItemUseAnimationFact},
     item::{
         armour::{ItemArmour, ItemArmourSlot},
         durability::ItemDurability,
@@ -10,7 +10,10 @@ use assets::{
     },
 };
 use protocol::{ItemRegistryEntry, ItemRegistryEvent, ItemRegistryVersion};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// An exact item identity within one admitted registry snapshot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,6 +25,7 @@ pub struct SessionItemFacts {
     first_id: i32,
     indices: Arc<[Option<u16>]>,
     records: Arc<[SessionItemRecord]>,
+    names: Arc<BTreeSet<Arc<str>>>,
     enchanted_book_id: Option<i32>,
 }
 
@@ -29,6 +33,7 @@ pub struct SessionItemFacts {
 struct SessionItemRecord {
     kind: SessionItemKind,
     fact: ItemFact,
+    custom_tags: Option<Arc<BTreeSet<Arc<str>>>>,
     retail_id: Option<i32>,
     armour_row: Option<u8>,
     banner: bool,
@@ -76,6 +81,13 @@ impl SessionItemFacts {
             first_id,
             indices: indices.into(),
             records: records.into(),
+            names: Arc::new(
+                event
+                    .entries
+                    .iter()
+                    .map(|entry| Arc::clone(&entry.identifier))
+                    .collect(),
+            ),
             enchanted_book_id,
         })
     }
@@ -94,6 +106,17 @@ impl SessionItemFacts {
             .map(|record| &record.fact)
             .unwrap_or_else(|| UNRESOLVED.get_or_init(ItemFact::default))
     }
+
+    /// Shares tags outside the pinned vocabulary without allocating for untagged items.
+    pub fn custom_tags(&self, network_id: i32) -> Option<Arc<BTreeSet<Arc<str>>>> {
+        self.record(network_id)?.custom_tags.clone()
+    }
+
+    /// Whether the session registers an item under this name.
+    pub fn contains(&self, identifier: &str) -> bool {
+        self.names.contains(identifier)
+    }
+
     /// Returns the identity shared by registry aliases of the same item name.
     pub fn kind(&self, network_id: i32) -> Option<SessionItemKind> {
         Some(self.record(network_id)?.kind)
@@ -111,6 +134,22 @@ impl SessionItemFacts {
     /// Identifies the admitted banner item independently of tags and stack-specific Type data.
     pub(crate) fn is_banner(&self, network_id: i32) -> bool {
         self.record(network_id).is_some_and(|record| record.banner)
+    }
+
+    /// Whether the item is vanilla humanoid armour with durability, the items the client keys in
+    /// its UI by stored damage. The pinned armour table lists exactly the vanilla items registered as
+    /// humanoid armour; component items never are.
+    pub fn humanoid_armour(&self, network_id: i32) -> bool {
+        self.record(network_id).is_some_and(|record| {
+            record.retail_id.is_some()
+                && matches!(record.fact.armour, ItemArmour::Wearable { .. })
+                && matches!(record.fact.durability, ItemDurability::Maximum { maximum } if maximum > 0)
+        })
+    }
+
+    /// The stack's vanilla `#item_id_aux` UI key, with armour keyed by its stored damage.
+    pub fn id_aux(&self, stack: &protocol::NetworkItemStack) -> i32 {
+        protocol::item_id_aux(stack, self.humanoid_armour(stack.network_id))
     }
 
     /// Returns the negotiated output identity for enchanting a plain book.
@@ -131,6 +170,7 @@ fn resolve(
         return SessionItemRecord {
             kind,
             fact: ItemFact::default(),
+            custom_tags: None,
             retail_id: None,
             armour_row: None,
             banner: false,
@@ -150,19 +190,25 @@ fn resolve(
     } else {
         pinned_fact.copied().unwrap_or_default()
     };
-    // Preserve admission for registered native maps outside the retail census.
-    if !component_item
-        && pinned_fact.is_none()
-        && entry.identifier.as_ref() == FILLED_MAP_IDENTIFIER
+    // Bedrock keeps its native item, offhand permission included, unless the entry is data-driven.
+    if entry.version != ItemRegistryVersion::DataDriven
+        && let Some(pinned_fact) = pinned_fact
     {
-        fact.allow_off_hand = Some(true);
-        fact.offhand_provisional = true;
+        fact.allow_off_hand = pinned_fact.allow_off_hand;
+        fact.offhand_provisional = pinned_fact.offhand_provisional;
     }
     fact.max_stack_size = super::inventory_ledger::registry::entry_capacity_with_base(
         entry,
         pinned_fact.and_then(|fact| fact.max_stack_size),
     );
     pinned.apply_tags(&mut fact, entry.item_tags.iter().map(AsRef::as_ref));
+    let custom_tags: BTreeSet<_> = entry
+        .item_tags
+        .iter()
+        .filter(|name| pinned.tag(name).is_none())
+        .cloned()
+        .collect();
+    let custom_tags = (!custom_tags.is_empty()).then(|| Arc::new(custom_tags));
     let mut armour_row = fact.armour_slot.map(armour_slot_row);
     let components = entry.components.as_deref();
     if components.and_then(|components| components.wearable_slot.as_deref())
@@ -180,6 +226,7 @@ fn resolve(
         return SessionItemRecord {
             kind,
             fact,
+            custom_tags,
             retail_id,
             armour_row,
             banner,
@@ -242,6 +289,7 @@ fn resolve(
     SessionItemRecord {
         kind,
         fact,
+        custom_tags,
         retail_id,
         armour_row,
         banner,

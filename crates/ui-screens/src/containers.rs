@@ -1,20 +1,20 @@
-//! Container screens through the engine whenever the UI carrier loaded; without
-//! it, or after a failed render, the Java-styled screens draw. The personal inventory and workbench
-//! draw from the vanilla crafting screens in their classic survival layout; a
-//! storage window picks its screen from its container type. Slot data feeds the
-//! vanilla collections; item icons reach `inventory_item_renderer` through an
-//! index into this frame's icon table, and `#hover_text` feeds the tooltips.
+//! Container screens through the engine. The personal inventory and workbench draw from the
+//! vanilla crafting screens in their classic survival layout; a storage window picks its screen
+//! from its container type. Slot data feeds the vanilla collections; item icons reach
+//! `inventory_item_renderer` through an index into this frame's icon table, and `#hover_text`
+//! feeds the tooltips.
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use json_ui::{CollectionItem, DataSource, Scalar, ViewState, hit_test, press_region};
+use json_ui::{CollectionItem, DataSource, Scalar, ViewState, hit_test};
 use protocol::NetworkItemStack;
 use serde_json::Value;
 use ui::IconRef;
+use ui_engine::engine::layout_task::LayoutResources;
 use ui_engine::engine::{
     FormEngine, ScreenArt,
     item_renderer::ItemRenderer,
-    screen::{CustomRenderer, PaintFrame},
+    screen::{CustomRenderer, PaintError, PaintFrame},
 };
 use ui_engine::frame::EngineFrame;
 
@@ -28,10 +28,17 @@ use inventory::inventory_ledger::InventoryTarget;
 /// First UI inventory slot of the personal 2x2 and the workbench 3x3 grids.
 const PERSONAL_CRAFT_SLOT: u8 = 28;
 const WORKBENCH_CRAFT_SLOT: u8 = 32;
+mod cells;
 mod held_stack;
 #[cfg(test)]
 mod held_stack_tests;
-use held_stack::held_stack;
+mod pack_fallback;
+#[cfg(test)]
+mod pack_fallback_tests;
+mod preparation;
+pub mod presses;
+mod storage_radio;
+use held_stack::{controller_cursor, held_stack};
 
 /// Which screen the engine drew, for mapping its cells back to ledger targets.
 #[derive(Clone, Copy, Debug)]
@@ -86,6 +93,13 @@ impl ScreenLayout {
         if matches!(self, ScreenLayout::Book) {
             return widget();
         }
+        if let ScreenLayout::Station(kind) = self
+            && furnace_book::hit(kind.screen, region).is_none()
+            && container_data::widget_hit(kind.screen, region).is_none()
+            && let Some(radio) = storage_radio::hit(region)
+        {
+            return Some(InventoryCellHit::Widget(radio));
+        }
         let (Some(index), Some(collection)) =
             (region.collection_index, region.collection.as_deref())
         else {
@@ -133,8 +147,15 @@ pub struct ContainerScreen {
     /// The personal inventory's layout, kept apart so other containers never evict it and opening
     /// it stays cheap after [`ContainerScreen::prewarm_inventory`].
     inventory: Option<ScreenCache>,
-    /// The catalog the inventory was last prewarmed for, so each catalog prewarms once.
-    prewarmed: Option<Arc<json_ui::Catalog>>,
+    /// Sources observed by the last closed-inventory preparation.
+    prewarmed: Option<preparation::InventoryPreparation>,
+    /// At most one closed-screen layout runs in the background.
+    preparing: Option<preparation::PendingInventory>,
+    preparation_revision: u64,
+    /// A readiness update requires another texture request over the retained layout.
+    refresh_artwork: bool,
+    /// Screens drawn from the base catalog because the installed pack's failed.
+    failed: pack_fallback::FailedScreens,
     /// Screens resolved from the catalog, for cache tests.
     resolves: usize,
     /// Immutable creative rows reused across hover and scroll frames.
@@ -143,6 +164,7 @@ pub struct ContainerScreen {
 }
 
 /// What one container paint reads beyond the client's authority.
+#[derive(Clone, Copy)]
 pub struct ContainerInput<'a> {
     pub layout: ScreenLayout,
     /// The window's title; a custom name shows as stated.
@@ -151,6 +173,8 @@ pub struct ContainerInput<'a> {
     pub previous: Option<&'a EngineFrame>,
     /// The pointer in GUI px.
     pub pointer: Option<[f32; 2]>,
+    /// Whether a controller moves the pointer, which the screen then draws itself.
+    pub controller: bool,
     /// The hovered item's full tooltip (name, enchantments, lore), which replaces its bound name.
     pub tooltip: Option<&'a str>,
     /// The scene's animation clocks.
@@ -160,32 +184,8 @@ pub struct ContainerInput<'a> {
 }
 
 impl ContainerScreen {
-    /// Draws the open inventory or container through `engine`; `None` leaves the screen to the
-    /// Java-styled path with nothing painted. `frame`'s renderers draw after the item renderer.
-    pub fn paint(
-        &mut self,
-        engine: &FormEngine,
-        source: &dyn ContainerSource,
-        items: &ContainerFrame<'_>,
-        input: ContainerInput<'_>,
-        frame: &mut PaintFrame<'_>,
-    ) -> Option<EngineFrame> {
-        self.render(engine, source, items, input, frame, false)
-    }
-
-    /// Prepares layout and textures without retaining bindings or painting the closed screen.
-    pub fn prepare(
-        &mut self,
-        engine: &FormEngine,
-        source: &dyn ContainerSource,
-        items: &ContainerFrame<'_>,
-        input: ContainerInput<'_>,
-        frame: &mut PaintFrame<'_>,
-    ) {
-        let _ = self.render(engine, source, items, input, frame, true);
-    }
-
-    /// Shares container data and layout preparation between prewarming and visible painting.
+    /// Shares container data and layout preparation between prewarming and visible painting. A
+    /// failed paint leaves `frame` as it was.
     fn render(
         &mut self,
         engine: &FormEngine,
@@ -193,13 +193,14 @@ impl ContainerScreen {
         items: &ContainerFrame<'_>,
         input: ContainerInput<'_>,
         frame: &mut PaintFrame<'_>,
-        prepare: bool,
-    ) -> Option<EngineFrame> {
+        prepare: Option<LayoutResources>,
+    ) -> Result<Option<EngineFrame>, PaintError> {
         let ContainerInput {
             layout,
             title,
             previous,
             pointer,
+            controller,
             tooltip,
             clocks,
             id_aux,
@@ -215,6 +216,19 @@ impl ContainerScreen {
                 for flag in kind.flags {
                     context = context.with_flag(flag, true);
                 }
+                if source.player().inventory.ledger().window_kind()
+                    == Some(protocol::WindowKind::VirtualContainer)
+                {
+                    context = virtual_container_context(
+                        context,
+                        source
+                            .player()
+                            .inventory
+                            .ledger()
+                            .storage_slot_count()
+                            .unwrap_or(1),
+                    );
+                }
                 if furnace_book::active(source.player()) {
                     context = furnace_book::context(context);
                 }
@@ -223,7 +237,7 @@ impl ContainerScreen {
             _ => context = recipe_book::context(context),
         }
         let mut icons = Vec::new();
-        let data = screen_data(
+        let mut data = screen_data(
             source,
             items,
             layout,
@@ -232,6 +246,9 @@ impl ContainerScreen {
             (&mut self.book, &mut self.furnace),
         );
         let screen = source.screen();
+        if let Some(frame) = previous {
+            storage_radio::select(&mut data, &frame.hits, screen.storage_radios);
+        }
         let view = ViewState {
             hovered: previous
                 .zip(pointer)
@@ -256,19 +273,32 @@ impl ContainerScreen {
             scroll: screen.container_scroll.clone(),
             ..ViewState::default()
         };
-        let overlay = held_stack(
+        if let Some(resources) = prepare {
+            self.start_preparing(engine, context, data, view, frame, resources);
+            return Ok(None);
+        }
+        let mut overlay = held_stack(
             source.player().inventory.ledger().cursor_stack(),
             items.cursor_icon,
             items.cursor_durability,
             pointer,
             &mut icons,
         );
+        overlay.extend(pointer.filter(|_| controller).map(controller_cursor));
+        // A selection in the search box, anvil name box or book field draws highlighted.
+        let edit = screen
+            .search_caret
+            .or(screen.anvil_caret)
+            .or(screen.book.as_ref().and_then(|book| book.caret))
+            .and_then(|caret| caret.selection)
+            .map(|selection| ui_engine::engine::host_edit::Feedback::new(Some(selection)));
         let art = ScreenArt {
             view: Some(&view),
             tooltip,
             pointer,
             clocks: Some(clocks),
             overlay: &overlay,
+            edit,
             ..ScreenArt::default()
         };
         let mut item_renderer = ItemRenderer {
@@ -283,7 +313,7 @@ impl ContainerScreen {
         } else {
             &mut self.cache
         };
-        let catalog = engine.catalog();
+        let catalog = self.failed.catalog(engine, reference);
         let resolved = |cache: &Option<ScreenCache>| {
             cache.as_ref().map(|cached| Arc::as_ptr(&cached.resolved))
         };
@@ -301,39 +331,19 @@ impl ContainerScreen {
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
                 )
             };
-            if prepare {
-                let _ = engine.prepare(art, &mut paint_frame, draw);
-                if let Some(cached) = cache {
-                    // Closed-screen data is incomplete. The first paint binds from fresh state,
-                    // even if its data happens to match the prepared layout's inputs.
-                    cached.binding = recipe_book::screen_binding(cached.virtualize_recipe_book);
-                    cached.data = None;
-                }
-                Ok(None)
-            } else {
-                engine.draw(art, &mut paint_frame, draw)
-            }
+            engine.draw(art, &mut paint_frame, draw)
         };
         frame.renderers = caller;
         if resolved(cache) != before {
             self.resolves += 1;
         }
-        match drawn {
-            Ok(Some(drawn)) => Some(drawn),
-            // A screen the engine cannot draw hands containers back to the Java path.
-            Ok(None) | Err(_) => {
-                frame.nodes.truncate(rollback.0);
-                *frame.next = rollback.1;
-                None
-            }
+        if !matches!(drawn, Ok(Some(_))) {
+            frame.nodes.truncate(rollback.0);
+            *frame.next = rollback.1;
+        } else if let Some(cached) = cache {
+            cached.live = true;
         }
-    }
-
-    /// Releases texture-dependent measurements and layout while retaining the bound screen.
-    pub fn invalidate_textures(&mut self) {
-        for cache in [&mut self.cache, &mut self.inventory].into_iter().flatten() {
-            cache.invalidate_textures();
-        }
+        drawn
     }
 
     /// Layouts the retained container screens have run.
@@ -345,27 +355,27 @@ impl ContainerScreen {
             .sum()
     }
 
+    /// Controls the retained container screens' layouts placed rather than spliced unchanged
+    /// from their previous layout.
+    pub fn placed(&self) -> usize {
+        [&self.cache, &self.inventory]
+            .into_iter()
+            .flatten()
+            .map(|cache| cache.placed)
+            .sum()
+    }
+
     /// Screens the container paints have resolved from the catalog.
     pub fn resolves(&self) -> usize {
         self.resolves
     }
 
-    /// Whether the personal inventory needs preparation for this catalog. An inventory already
-    /// painted retains its live bindings and needs no prewarm when it closes.
-    pub fn prewarm_inventory(&mut self, engine: &FormEngine) -> bool {
-        let catalog = engine.catalog();
-        if self
-            .prewarmed
+    /// Controls rebuilt over the personal inventory's retained lifetime, for work regressions.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn inventory_rebuilt(&self) -> usize {
+        self.inventory
             .as_ref()
-            .is_some_and(|prewarmed| Arc::ptr_eq(prewarmed, catalog))
-        {
-            return false;
-        }
-        self.prewarmed = Some(Arc::clone(catalog));
-        !self
-            .inventory
-            .as_ref()
-            .is_some_and(|cached| Arc::ptr_eq(&cached.catalog, catalog))
+            .map_or(0, |cache| cache.binding.rebuilt_total())
     }
 }
 
@@ -401,7 +411,8 @@ struct ScreenCache {
     laid: Option<(ViewState, json_ui::LayoutCacheKey, Arc<json_ui::FormRender>)>,
     /// The open screen's live bindings across data refreshes.
     binding: json_ui::BindState,
-    virtualize_recipe_book: bool,
+    /// Preparation may refresh only until the first successful visible paint.
+    live: bool,
     factory_inputs: bool,
     /// Grid and factory templates kept across binds, so their unchanged instances stand.
     resolutions: json_ui::ResolveCache,
@@ -409,6 +420,8 @@ struct ScreenCache {
     language: [usize; 3],
     /// Layouts run for this screen, for cache tests.
     layouts: usize,
+    /// Controls those layouts placed rather than spliced, for cache tests.
+    placed: usize,
 }
 
 impl ScreenCache {
@@ -476,11 +489,12 @@ impl ScreenCache {
                 measures: json_ui::MeasureCache::default(),
                 laid: None,
                 binding: recipe_book::screen_binding(virtualize_recipe_book),
-                virtualize_recipe_book,
+                live: false,
                 factory_inputs: data.has_factory_inputs(),
                 resolutions: json_ui::ResolveCache::default(),
                 language: text.1,
                 layouts: 0,
+                placed: 0,
             });
         }
         let cached = cache.as_mut()?;
@@ -496,7 +510,20 @@ impl ScreenCache {
         if text_changed || layout_changed {
             cached.measures = json_ui::MeasureCache::default();
         }
-        if cached.data.as_deref() != Some(data) {
+        let fresh = |(laid_view, laid_layout, _): &(ViewState, json_ui::LayoutCacheKey, _)| {
+            !text_changed && laid_view.scroll == view.scroll && *laid_layout == layout
+        };
+        // The first visible frame uses the prepared initial result. Its pending scroll
+        // feedback applies after painting, just as it does for a freshly opened screen.
+        let prepared = !cached.live
+            && cached.binding.input_matches(data)
+            && cached.laid.as_ref().is_some_and(fresh);
+        if cached.data.as_deref() != Some(data) && !prepared {
+            // Preparation starts no live lifetime. Changed first-open inputs read fresh once
+            // and visibility bindings; equal inputs already have exactly that initial result.
+            if !cached.live {
+                cached.binding.restart(data);
+            }
             let data = Arc::new(data.clone());
             // A refresh rebuilds only the controls it changed and keeps their measurements, so
             // moving one item or switching a tab no longer rebinds and remeasures the screen.
@@ -525,14 +552,13 @@ impl ScreenCache {
             cached.data = Some(data);
             cached.laid = None;
         }
-        // Hover, press and focus only filter the gated nodes; scroll lays out again.
-        let fresh = |(laid_view, laid_layout, _): &(ViewState, json_ui::LayoutCacheKey, _)| {
-            !text_changed && laid_view.scroll == view.scroll && *laid_layout == layout
-        };
+        // Hover, press and focus only filter the gated nodes; scroll lays out again. A data
+        // change lays out again but splices the subtrees it left unchanged.
         if !cached.laid.as_ref().is_some_and(fresh) {
             let tree = cached.bound_tree()?;
             let mut render =
                 json_ui::render_bound_gated(tree, root, env, view, &mut cached.measures);
+            cached.placed += cached.measures.placed();
             // Long grids build only the cells around those in view: bind what this layout
             // newly shows and lay out again, before anything draws.
             for _ in 0..GRID_PASSES {
@@ -553,6 +579,7 @@ impl ScreenCache {
                     &mut cached.measures,
                 );
                 render = json_ui::render_bound_gated(tree, root, env, view, &mut cached.measures);
+                cached.placed += cached.measures.placed();
             }
             // Scroll views publish their end state; views reading it rebind next frame.
             if cached.binding.publish_scrolls(&render.report) && cached.binding.observes_scroll() {
@@ -568,28 +595,38 @@ impl ScreenCache {
     }
 }
 
-/// The press targets that drop the held stack, as vanilla's `drop_item_panel`
-/// routes them.
-const CURSOR_DROPS: [&str; 2] = ["button.cursor_drop_all", "button.cursor_drop_one"];
-
-/// Whether a press at `gui` on the engine-drawn container drops the held stack.
-/// The press drops when it reaches no control, since the screen itself maps it
-/// to a cursor drop, or reaches a drop panel. Every `common.root_panel` section,
-/// such as the inventory, recipe book or creative hotbar, claims presses
-/// anywhere on its background, as do its buttons.
-pub fn engine_press_drops(frame: &EngineFrame, gui: [f32; 2]) -> bool {
-    let point = [f64::from(gui[0]), f64::from(gui[1])];
-    press_region(&frame.hits, point).is_none_or(|region| {
-        region
-            .pressed
-            .as_deref()
-            .is_some_and(|target| CURSOR_DROPS.contains(&target))
-    })
+/// A stack's hover text as retail 1.26.70 binds it: `§o` for a custom name, a colour code, the
+/// name and `§r`, then each lore line after `\n§5§o`, then `§r§r`. Server packs read lore out of
+/// this text and slice it by byte offset, so the codes count.
+pub(crate) fn hover_text(
+    names: &std::collections::HashMap<(i32, u32), Arc<str>>,
+    stack: &NetworkItemStack,
+) -> String {
+    let custom = protocol::item_custom_name(&stack.extra_data);
+    let italic = if custom.is_some() { "§o" } else { "" };
+    let name = custom.or_else(|| names.get(&(stack.network_id, stack.metadata)).cloned());
+    let display = protocol::item_display(&stack.extra_data);
+    if name.is_none() && display.lore.is_empty() {
+        return String::new();
+    }
+    let color = if protocol::item_has_enchantment_list(&stack.extra_data) {
+        "§b"
+    } else {
+        "§f"
+    };
+    let mut text = format!("{italic}{color}{}§r", name.as_deref().unwrap_or_default());
+    for line in display.lore {
+        text.push_str("\n§5§o");
+        text.push_str(&line);
+    }
+    text.push_str("§r§r");
+    text
 }
 
 /// Builds collections with one icon-table entry per cell, keeping later bindings stable.
 struct Cells<'a> {
     names: &'a std::collections::HashMap<(i32, u32), Arc<str>>,
+    facts: &'a inventory::SessionItemFacts,
     icons: &'a mut Vec<IconRef>,
 }
 
@@ -603,6 +640,7 @@ impl Cells<'_> {
         let index = self.icons.len();
         // Empty cells reserve an entry but never address it: their binding is Null.
         self.icons.push(icon.unwrap_or(IconRef {
+            color_mask: None,
             page: 0,
             uv: [0; 4],
             glint: false,
@@ -613,12 +651,7 @@ impl Cells<'_> {
             item = item.with("#item_renderer_data", Scalar::Num(index as f64));
         }
         let count = stack.map_or(0, |stack| stack.count);
-        let name = stack
-            .and_then(|stack| {
-                protocol::item_custom_name(&stack.extra_data)
-                    .or_else(|| self.names.get(&(stack.network_id, stack.metadata)).cloned())
-            })
-            .map_or_else(String::new, |name| name.to_string());
+        let hover = stack.map_or_else(String::new, |stack| hover_text(self.names, stack));
         item.with(
             "#inventory_stack_count",
             Scalar::Text(if count > 1 {
@@ -627,7 +660,13 @@ impl Cells<'_> {
                 String::new()
             }),
         )
-        .with("#hover_text", Scalar::Text(name))
+        .with("#hover_text", Scalar::Text(hover))
+        .with(
+            "#item_id_aux",
+            Scalar::Int(i64::from(
+                stack.map_or(-1, |stack| self.facts.id_aux(stack)),
+            )),
+        )
         .with("#is_selected_slot", Scalar::Bool(false))
         // The classic cell art; the controller always answers the background.
         .with("#container_item_background", Scalar::Int(0))
@@ -644,6 +683,17 @@ impl Cells<'_> {
     }
 }
 
+/// A recipe-book ghost: the missing item on the red cell art.
+fn ghost_cell(item: CollectionItem) -> CollectionItem {
+    item.with(
+        "#container_item_background",
+        Scalar::Int(GHOST_CELL_BACKGROUND),
+    )
+}
+
+/// `#container_item_background` for a cell the selected recipe still needs.
+const GHOST_CELL_BACKGROUND: i64 = 3;
+
 /// The player's main inventory (slots 9 to 35) and hotbar as vanilla's `inventory_items` and
 /// `hotbar_items` rows, reserving an icon entry even for empty cells.
 pub fn player_rows(
@@ -654,6 +704,7 @@ pub fn player_rows(
     let ledger = player_runtime.inventory.ledger();
     let mut cells = Cells {
         names: frame.item_names,
+        facts: ledger.item_facts(),
         icons,
     };
     let player_icon = |index: usize| frame.inventory_icons.get(index).copied().flatten();
@@ -708,6 +759,7 @@ pub fn screen_data(
     data.set_collection("hotbar_items", hotbar);
     let mut cells = Cells {
         names: frame.item_names,
+        facts: ledger.item_facts(),
         icons,
     };
     match layout {
@@ -718,18 +770,32 @@ pub fn screen_data(
                 2
             };
             let first = layout.craft_slot();
+            let icon = |index: usize| frame.crafting.icons.get(index).copied().flatten();
             let grid = (0..width * width)
                 .map(|index| {
                     let slot = first + index as u8;
-                    cells.cell(
-                        ledger.target_stack(InventoryTarget::Craft(slot)),
-                        frame.crafting_icons.get(index).copied().flatten(),
-                        None,
-                    )
+                    match ledger.target_stack(InventoryTarget::Craft(slot)) {
+                        Some(stack) => {
+                            let bar = frame
+                                .ui_durability
+                                .get(usize::from(slot))
+                                .copied()
+                                .flatten();
+                            cells.cell(Some(stack), icon(index), bar)
+                        }
+                        None => match ledger.crafting_ghost_stack(slot) {
+                            Some(ghost) => ghost_cell(cells.cell(Some(ghost), icon(index), None)),
+                            None => cells.cell(None, icon(index), None),
+                        },
+                    }
                 })
                 .collect();
             data.set_collection("crafting_input_items", grid);
-            let output = match frame.crafting_output {
+            let output = match frame.crafting.output.as_ref() {
+                // An unfilled recipe-book selection shows its result as a ghost too.
+                Some((icon, stack)) if frame.crafting.output_is_ghost => {
+                    ghost_cell(cells.cell(Some(stack), *icon, None))
+                }
                 Some((icon, stack)) => cells.cell(Some(stack), *icon, None),
                 None => cells.cell(None, None, None),
             };
@@ -788,11 +854,17 @@ pub fn screen_data(
 }
 
 #[cfg(test)]
-mod anvil_output_tests;
+mod auto_place_tests;
+#[cfg(test)]
+mod crafting_grid_tests;
 #[cfg(test)]
 mod empty_cells_tests;
 #[cfg(test)]
 mod press_drop_tests;
+#[cfg(test)]
+mod station_output_tests;
+#[cfg(test)]
+mod storage_radio_tests;
 
 /// The stack, icon, and durability a station cell shows.
 fn station_cell<'a>(
@@ -819,11 +891,26 @@ fn station_cell<'a>(
             )
         }
         Cell::Output => {
+            if matches!(
+                ledger.window_kind(),
+                Some(protocol::WindowKind::Trade { .. })
+            ) {
+                return frame.recipe_output.map_or((None, None, None), |output| {
+                    (Some(&output.stack), output.icon, output.durability)
+                });
+            }
             let index = usize::from(protocol::CREATED_OUTPUT_SLOT);
             match (ledger.created_output_stack(), frame.recipe_output) {
-                // The anvil's result is the client's prediction until the server states one.
+                // Station predictions fill the result until the server states one.
                 (None, Some(output))
-                    if ledger.window_kind() == Some(protocol::WindowKind::Anvil) =>
+                    if matches!(
+                        ledger.window_kind(),
+                        Some(
+                            protocol::WindowKind::Anvil
+                                | protocol::WindowKind::Grindstone
+                                | protocol::WindowKind::Smithing
+                        )
+                    ) =>
                 {
                     (Some(&output.stack), output.icon, output.durability)
                 }
@@ -839,6 +926,28 @@ fn station_cell<'a>(
 
 /// The button the pack's close (X) controls press, as `$close_button_to_button_id`.
 const CLOSE_BUTTON: &str = "button.menu_exit";
+
+/// Context flags (`$container_size` and `$container_rows_1..6`) that `virtual_container_screen`
+/// reads to size its desktop panel and grid. Every row flag is set explicitly because an unset
+/// `$flag` is truthy in JSON-UI `requires` blocks.
+fn virtual_container_context(mut context: json_ui::Context, slots: usize) -> json_ui::Context {
+    use json_ui::vanilla::Variable;
+    const ROW_FLAGS: [Variable; 6] = [
+        Variable::ContainerRows1,
+        Variable::ContainerRows2,
+        Variable::ContainerRows3,
+        Variable::ContainerRows4,
+        Variable::ContainerRows5,
+        Variable::ContainerRows6,
+    ];
+    let slots = slots.clamp(1, protocol::MAX_VIRTUAL_CONTAINER_SLOTS);
+    let rows = slots.div_ceil(9).clamp(1, ROW_FLAGS.len());
+    context = context.with_var(Variable::ContainerSize.key(), Value::from(slots));
+    for (index, variable) in ROW_FLAGS.iter().enumerate() {
+        context = context.with_flag(variable.key(), index + 1 == rows);
+    }
+    context
+}
 
 /// The classic survival layout on desktop: no recipe book, no creative tabs.
 fn survival_globals(data: &mut DataSource, title: &str) {
@@ -866,57 +975,4 @@ fn survival_globals(data: &mut DataSource, title: &str) {
 mod texture_metadata_tests;
 
 #[cfg(test)]
-mod review_tests {
-    use super::*;
-    #[test]
-    fn review_container_layout_remeasures_after_language_or_scale_changes() {
-        struct Text(f64);
-        impl json_ui::TextMeasure for Text {
-            fn extent(&self, _: &str) -> [f64; 2] {
-                [self.0, 10.0]
-            }
-        }
-        struct NoTexture;
-        impl json_ui::TextureSource for NoTexture {
-            /// The measurement fixture has no image sources.
-            fn texture(&self, _: &str) -> Option<json_ui::TextureMeta> {
-                None
-            }
-        }
-        let mut catalog = json_ui::Catalog::default();
-        catalog.apply_pack([("ui/_ui_defs.json", br#"{"ui_defs":["ui/chest.json"]}"#.as_slice()), ("ui/chest.json", br#"{"namespace":"chest","small_chest_screen":{"type":"screen","controls":[{"label":{"type":"label","text":"key","size":["default",10]}}]}}"#.as_slice())]);
-        let catalog = Arc::new(catalog);
-        let mut cache = None;
-        let (context, data, view) = (
-            json_ui::Context::desktop(),
-            DataSource::new(),
-            ViewState::default(),
-        );
-        for (generation, width) in [(0, 10.0), (1, 30.0)] {
-            let text = Text(width);
-            let env = json_ui::LayoutEnv {
-                text: &text,
-                textures: &NoTexture,
-            };
-            let rendered = ScreenCache::render(
-                &mut cache,
-                &catalog,
-                &catalog,
-                "chest.small_chest_screen",
-                &context,
-                &data,
-                &view,
-                [100.0; 2],
-                &env,
-                (1.0, [generation, 0, 0]),
-            )
-            .unwrap();
-            let label = rendered
-                .nodes
-                .iter()
-                .find(|node| node.name == "label")
-                .unwrap();
-            assert_eq!(label.dest.w, width);
-        }
-    }
-}
+mod review_tests;

@@ -1,6 +1,8 @@
 //! Supplies each tracked actor's authoritative state to the animation runtime.
+use assets::facts::entity::NativeEntityClass;
+use hashbrown::HashMap;
 use protocol_ids::Attribute;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use protocol::{ActorAttribute, ActorKind, ActorMetadataValue, GameModeUpdate};
 
@@ -8,6 +10,10 @@ use super::{ActorSnapshot, HURT_OVERLAY_ALPHA, creeper::SWELL_FULL_TICKS, dragon
 use actor_animation::AnimatedActor;
 
 impl AnimatedActor for ActorSnapshot {
+    fn unique_id(&self) -> i64 {
+        self.unique_id
+    }
+
     fn runtime_id(&self) -> u64 {
         self.runtime_id
     }
@@ -96,6 +102,13 @@ impl AnimatedActor for ActorSnapshot {
         ActorSnapshot::is_on_fire(self)
     }
 
+    fn on_fire_time(&self) -> Option<u32> {
+        if self.entity_fact.native_class == NativeEntityClass::ThrownTrident {
+            return None;
+        }
+        self.status.on_fire_time()
+    }
+
     fn is_sleeping(&self) -> bool {
         ActorSnapshot::is_sleeping(self)
     }
@@ -114,6 +127,10 @@ impl AnimatedActor for ActorSnapshot {
 
     fn render_scale(&self) -> f32 {
         ActorSnapshot::render_scale(self)
+    }
+
+    fn bounding_box(&self) -> Option<([f32; 3], [f32; 3])> {
+        ActorSnapshot::bounding_box(self)
     }
 
     fn creeper_swell_amount(&self, partial_tick: f32) -> f32 {

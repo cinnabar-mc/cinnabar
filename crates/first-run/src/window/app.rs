@@ -20,11 +20,13 @@ use winit::{
 
 use super::{
     super::{
-        EULA_URL, prepare, record_consent, reporter,
+        EULA_URL,
+        ownership::{self, Answer, Checked},
+        prepare, record_consent, reporter,
         screen::{self, Action, Effect, Meter, Screen},
         status::Status,
     },
-    EXIT_QUIT, EXIT_UNAVAILABLE, view,
+    EXIT_QUIT, EXIT_UNAVAILABLE, EXIT_VERIFIED, Plan, view,
 };
 use bootstrap_ui::{
     OVERLAY_INTERVAL, PANORAMA_TINT, Preferences,
@@ -44,10 +46,30 @@ struct Worker {
     handle: JoinHandle<()>,
 }
 
+impl Worker {
+    /// Cancels the work and waits briefly for it to stop.
+    fn stop(self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        let deadline = Instant::now() + CANCEL_GRACE;
+        while !self.handle.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// What the ownership gate's worker reports.
+enum GateEvent {
+    Code { uri: String, code: String },
+    Answer(Checked),
+}
+
 pub(super) struct SetupApp {
     layout: InstallLayout,
     /// Earlier carriers exist, so screens say "Updating".
     updating: bool,
+    /// Consent to the current terms is already recorded.
+    consented: bool,
+    plan: Plan,
     text: Text,
     /// Uploaded once the GPU exists.
     faces: Option<render_model::PanoramaFaces>,
@@ -59,11 +81,14 @@ pub(super) struct SetupApp {
     sender: Sender<Status>,
     updates: Receiver<Status>,
     worker: Option<Worker>,
+    gate: Option<Worker>,
+    gate_sender: Sender<GateEvent>,
+    gate_events: Receiver<GateEvent>,
     hits: Vec<(Action, Rect)>,
     pointer: Pointer,
     hovered: Option<Action>,
     input: Input<Action>,
-    controllers: Option<gilrs::Gilrs>,
+    controllers: Option<bootstrap_ui::controllers::Controllers>,
     preferences: Preferences,
     modifiers: ModifiersState,
     overlay_dirty: bool,
@@ -81,9 +106,13 @@ impl SetupApp {
         logo: Option<Image>,
         consented: bool,
         updating: bool,
+        plan: Plan,
     ) -> Self {
         let (sender, updates) = mpsc::channel();
-        let screen = if consented {
+        let (gate_sender, gate_events) = mpsc::channel();
+        let screen = if plan.verify {
+            Screen::Verifying
+        } else if consented {
             Screen::Starting
         } else {
             reporter(&layout, |_| {})(Status::awaiting_consent());
@@ -92,11 +121,12 @@ impl SetupApp {
         let mut input = Input::default();
         input.reset(&screen);
         let preferences = Preferences::load(&layout);
-        let controllers = bootstrap_ui::controllers();
-        Self {
+        let mut app = Self {
             layout,
             text,
             updating,
+            consented,
+            plan,
             faces: Some(faces),
             logo,
             window: None,
@@ -106,11 +136,14 @@ impl SetupApp {
             sender,
             updates,
             worker: None,
+            gate: None,
+            gate_sender,
+            gate_events,
             hits: Vec::new(),
             pointer: Pointer::default(),
             hovered: None,
             input,
-            controllers,
+            controllers: None,
             preferences,
             modifiers: ModifiersState::default(),
             overlay_dirty: true,
@@ -118,7 +151,12 @@ impl SetupApp {
             done_at: None,
             epoch: Instant::now(),
             exit: None,
+        };
+        // The check overlaps window and GPU setup; a window that can't open cancels it.
+        if plan.verify {
+            app.start_gate(false);
         }
+        app
     }
 
     /// The exit code chosen by the user or the flow, if any.
@@ -145,29 +183,103 @@ impl SetupApp {
         self.worker = Some(Worker { cancel, handle });
     }
 
-    /// Cancels a running worker and waits briefly for it to kill its step.
+    /// Cancels running workers and waits briefly for them to kill their steps.
     pub(super) fn stop_worker(&mut self) {
-        let Some(worker) = self.worker.take() else {
-            return;
-        };
-        worker.cancel.store(true, Ordering::Relaxed);
-        let deadline = Instant::now() + CANCEL_GRACE;
-        while !worker.handle.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
+        for worker in [self.worker.take(), self.gate.take()].into_iter().flatten() {
+            worker.stop();
         }
+    }
+
+    /// Runs the ownership gate on a worker; `sign_in` replaces the license account first.
+    fn start_gate(&mut self, sign_in: bool) {
+        if let Some(gate) = self.gate.take() {
+            gate.stop();
+        }
+        let (layout, sender) = (self.layout.clone(), self.gate_sender.clone());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let handle = std::thread::spawn(move || {
+            let answer = ownership::verify(&layout, sign_in, &flag, &mut |uri, code| {
+                let _ = sender.send(GateEvent::Code {
+                    uri: uri.to_owned(),
+                    code: code.to_owned(),
+                });
+            });
+            if !flag.load(Ordering::Relaxed) {
+                let _ = sender.send(GateEvent::Answer(answer));
+            }
+        });
+        self.gate = Some(Worker { cancel, handle });
+    }
+
+    /// The screen after the gate opens, or `None` when nothing needs preparing.
+    fn after_gate(&mut self) -> Option<Screen> {
+        self.gate = None;
+        if !self.plan.prepare {
+            return None;
+        }
+        if self.consented {
+            self.start_worker();
+            Some(Screen::Starting)
+        } else {
+            reporter(&self.layout, |_| {})(Status::awaiting_consent());
+            Some(Screen::Consent)
+        }
+    }
+
+    /// Applies one gate report; the window closes once the gate opens with nothing to prepare.
+    fn on_gate(&mut self, event: GateEvent, event_loop: &ActiveEventLoop) {
+        let next = match event {
+            GateEvent::Code { uri, code } => {
+                launcher_host::desktop::open_url(&uri);
+                Screen::SignIn { uri, code }
+            }
+            GateEvent::Answer(Checked {
+                answer: Answer::Allowed,
+                ..
+            }) => match self.after_gate() {
+                Some(next) => next,
+                None => return self.finish(EXIT_VERIFIED, event_loop),
+            },
+            GateEvent::Answer(Checked {
+                answer: Answer::Denied(refusal),
+                sources,
+                ..
+            }) => Screen::Refused { refusal, sources },
+        };
+        if matches!(next, Screen::SignIn { .. } | Screen::Refused { .. }) {
+            reporter(&self.layout, |_| {})(Status::awaiting_ownership());
+        }
+        self.show(next);
+    }
+
+    fn show(&mut self, next: Screen) {
+        self.input.reset(&next);
+        self.hovered = None;
+        self.screen = next;
+        self.overlay_dirty = true;
     }
 
     fn act(&mut self, action: Action, event_loop: &ActiveEventLoop) {
         let (next, effect) = self.screen.on_action(action);
         if let Some(next) = next {
-            self.input.reset(&next);
-            self.hovered = None;
-            self.screen = next;
-            self.overlay_dirty = true;
+            self.show(next);
         }
         match effect {
             Effect::None => {}
             Effect::StartWorker => self.start_worker(),
+            Effect::Verify { sign_in } => self.start_gate(sign_in),
+            // Opening the link keeps the sign-in screen, which holds it.
+            Effect::OpenSignInLink => {
+                if let Screen::SignIn { uri, .. } = &self.screen {
+                    launcher_host::desktop::open_url(uri);
+                }
+            }
+            Effect::GetMinecraft => {
+                if let Screen::Refused { sources, .. } = &self.screen {
+                    launcher_host::desktop::open_url(sources.get_minecraft_url());
+                }
+            }
             Effect::OpenEula => launcher_host::desktop::open_url(EULA_URL),
             Effect::Quit => self.finish(EXIT_QUIT, event_loop),
         }
@@ -193,7 +305,7 @@ impl SetupApp {
         };
         let size = window.inner_size();
         let mut canvas = Canvas::new(size.width.max(1), size.height.max(1));
-        let log = self.layout.log_dir().join("first-run.log");
+        let log = crate::prepare::log_path(&self.layout);
         let log_hint = log.display().to_string();
         self.hits = view::draw(
             &mut canvas,
@@ -245,7 +357,9 @@ impl ApplicationHandler for SetupApp {
             }
         }
         self.window = Some(window);
-        if self.screen == Screen::Starting {
+        self.controllers = bootstrap_ui::controllers();
+        // A gate that opened before the window may already have started the worker.
+        if self.screen == Screen::Starting && self.worker.is_none() {
             self.start_worker();
         }
     }
@@ -354,11 +468,15 @@ impl ApplicationHandler for SetupApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        while let Some(event) = self.controllers.as_mut().and_then(gilrs::Gilrs::next_event) {
+        while let Some(event) = self
+            .controllers
+            .as_mut()
+            .and_then(bootstrap_ui::controllers::Controllers::next_event)
+        {
             if !self.pointer.active {
                 continue;
             }
-            if let Some(command) = input::controller(event.event, &self.preferences.settings) {
+            if let Some(command) = input::controller(event, &self.preferences.settings) {
                 let (action, changed) =
                     self.input
                         .apply(&self.screen, Source::Controller, command, None);
@@ -366,6 +484,12 @@ impl ApplicationHandler for SetupApp {
                 if let Some(action) = action {
                     self.act(action, event_loop);
                 }
+            }
+        }
+        while let Ok(event) = self.gate_events.try_recv() {
+            self.on_gate(event, event_loop);
+            if self.exit.is_some() {
+                return;
             }
         }
         let now = Instant::now();

@@ -6,8 +6,8 @@ use client_presentation::{
 };
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use {
-    crate::runtime::world::ClientWorld, client_presentation::local_player::LocalViewPose,
-    client_state::ClientFrameSet,
+    client_presentation::local_player::LocalViewPose, client_state::ClientFrameSet,
+    session_world::ClientWorld,
 };
 use {render::PrimitiveShapesRenderPlugin, render_scene::PrimitiveShapesScene};
 
@@ -44,12 +44,14 @@ fn publish(
     publisher: Local<PrimitiveShapePublisher>,
 ) {
     client_presentation::primitive_shapes::drive_primitive_shapes(
-        world.stream.as_mut(),
+        world.stream_mut(),
         scene,
         clock.time.elapsed_secs(),
         clock.partial.0,
         &clock.view,
-        &mut presentation,
+        // Debug text writes only its own rasterizer and the shared text-layout cache, neither of
+        // which the UI frame draws from, so the frame's revision is left alone.
+        presentation.bypass_change_detection(),
         &runtime,
         publisher,
     );
@@ -79,8 +81,11 @@ mod tests {
     use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
     use protocol::{
         ActorEvent, ActorKind, ActorMoveEvent, ActorPositionOrigin, ActorSpawnEvent,
+        WorldBootstrap, WorldEvent,
+    };
+    use render_api::primitive_shapes::{
         PrimitiveShapeChange, PrimitiveShapeData, PrimitiveShapeKind, PrimitiveShapeUpdate,
-        PrimitiveShapesEvent, WorldBootstrap, WorldEvent,
+        PrimitiveShapesEvent,
     };
     use std::sync::Arc;
     use {super::*, client_presentation::local_player::LocalViewPose};
@@ -90,20 +95,14 @@ mod tests {
     /// Stands in for actor preparation: advances interpolation and the frame's partial tick.
     fn advance_actor(mut world: ResMut<ClientWorld>, mut partial: ResMut<ActorFramePartialTick>) {
         world
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .advance_actor_interpolation_frame(1);
         partial.0 = 0.5;
     }
 
     fn rendered(app: &App) -> [f32; 3] {
-        let stream = app
-            .world()
-            .resource::<ClientWorld>()
-            .stream
-            .as_ref()
-            .unwrap();
+        let stream = app.world().resource::<ClientWorld>().stream().unwrap();
         let partial = app.world().resource::<ActorFramePartialTick>().0;
         stream
             .authority()
@@ -111,6 +110,7 @@ mod tests {
             .unwrap()
             .interpolated_position(partial)
             .unwrap()
+            .into_inner()
     }
 
     fn stream() -> WorldStream {
@@ -158,6 +158,7 @@ mod tests {
                     head_yaw: None,
                     on_ground: Some(true),
                     teleported: false,
+                    force_local_move: false,
                     player_mode: None,
                     source_tick: None,
                     interpolation: Default::default(),
@@ -196,13 +197,10 @@ mod tests {
             .init_resource::<ActorFramePartialTick>()
             .init_resource::<LocalViewPose>()
             .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
-            .insert_resource(UiPresentationResource(
+            .insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-            ))
-            .insert_resource(ClientWorld {
-                stream: Some(stream()),
-                ..Default::default()
-            })
+            )))
+            .insert_resource(ClientWorld::with_stream(stream()))
             .add_systems(
                 Update,
                 advance_actor.in_set(ClientFrameSet::ActorPreparation),

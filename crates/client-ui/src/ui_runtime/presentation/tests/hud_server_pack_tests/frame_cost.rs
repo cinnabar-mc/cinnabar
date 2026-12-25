@@ -34,7 +34,7 @@ fn offline_server_hud_publication_cost() {
             let index = sample as u64;
             let now = index * 8;
             if changing {
-                runtime.hud.set_actionbar(
+                runtime.session.hud.set_actionbar(
                     Arc::from(format!("Online: {} | Ping: {}ms", index % 7, index % 13)),
                     index + 100,
                     now,
@@ -189,11 +189,12 @@ fn lobby_ui_publication_cost() {
             ]
             .into(),
             depth_tested: false,
+            sneaking: false,
             text_alpha: 1.0,
             view_depth: 4.0 + index as f32,
             camera_forward_y: 0.0,
             cinnabar_badge: false,
-            counter: None,
+            annotation: None,
         })
         .collect();
     let mut scene = render_model::UiRenderScene::default();
@@ -237,7 +238,15 @@ fn lobby_ui_publication_cost() {
             dpi_scale: DpiScale::new(2.0).unwrap(),
         };
         let captured = started.elapsed();
-        let input = render_prepared_ui(&player, &mut runtime, &mut presentation, prepared).unwrap();
+        let input = render_prepared_ui(
+            &player,
+            &mut runtime,
+            &mut presentation,
+            prepared,
+            render_model::UiRebuildCause::UiRuntime.into(),
+        )
+        .unwrap()
+        .expect("a changed frame builds");
         let built = started.elapsed();
         presentation.set_nametag_anchors(anchors.clone());
         let _tags = presentation.nametag_scene();
@@ -320,8 +329,15 @@ fn lobby_ui_publication_cost() {
                 dpi_scale: DpiScale::new(2.0).unwrap(),
             };
             let started = Instant::now();
-            let input =
-                render_prepared_ui(&player, &mut runtime, &mut presentation, prepared).unwrap();
+            let input = render_prepared_ui(
+                &player,
+                &mut runtime,
+                &mut presentation,
+                prepared,
+                render_model::UiRebuildCause::UiRuntime.into(),
+            )
+            .unwrap()
+            .expect("a changed frame builds");
             if update > 0 {
                 builds.push(started.elapsed());
             }

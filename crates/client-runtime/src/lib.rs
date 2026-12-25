@@ -11,6 +11,8 @@ pub mod item_diagnostics;
 pub mod network;
 pub mod pack_admission;
 pub mod pack_geometry;
+#[cfg(target_arch = "wasm32")]
+pub mod pack_jobs;
 pub mod publication;
 pub mod session;
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,7 +38,7 @@ impl<P: Send + Sync + 'static> Plugin for ClientRuntimePlugin<P> {
         world_service::configure_world_service(app, network::NetworkFrameFlush);
         publication::configure_publication_frame(app);
         #[cfg(not(target_arch = "wasm32"))]
-        app.add_systems(bevy::prelude::Last, shutdown::arm_shutdown_watchdog);
+        shutdown::configure_shutdown(app);
     }
 
     fn finish(&self, app: &mut App) {

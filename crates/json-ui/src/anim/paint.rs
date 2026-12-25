@@ -8,12 +8,33 @@ use std::sync::Arc;
 use super::def::{AnimGraph, AnimKind};
 use super::runtime::{Animator, Written};
 use crate::emit::{Draw, DrawNode, RectOut, UvRect};
-use crate::layout::{Rect, TextureSource};
+use crate::layout::Rect;
+use crate::sidecar::TextureSource;
 
 /// Flip-book frames sit this far inside their cell, in texture pixels.
 const FRAME_INSET: f32 = 0.00390625;
 /// And are this much smaller than it.
 const FRAME_SHRINK: f32 = -0.0078125;
+
+/// Where a control's `size` or `offset` animation is applied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Motion {
+    /// Nowhere: nothing animates it, or a stack or grid ignores the offset.
+    #[default]
+    Still,
+    /// At paint: a widget, the pointer or an anchored offset owns the placement.
+    Paint,
+    /// At paint, unless the screen samples its animations before layout.
+    Placeable,
+    /// In the layout this control came from.
+    Layout,
+}
+
+impl Motion {
+    fn painted(self) -> bool {
+        matches!(self, Self::Paint | Self::Placeable)
+    }
+}
 
 /// One animated control as laid out.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,9 +55,33 @@ pub struct ControlAnims {
     pub reset_name: Option<String>,
     /// Sprite animations (clip, color, uv) only run on a control with a sprite.
     pub has_sprite: bool,
+    /// The control's texture, which must load before `wait_until_rendered` and flip-book
+    /// nodes start.
+    pub render_texture: Option<String>,
+    pub size_motion: Motion,
+    pub offset_motion: Motion,
 }
 
 impl ControlAnims {
+    fn motions(&self) -> [Motion; 2] {
+        [self.size_motion, self.offset_motion]
+    }
+
+    /// Whether layout may apply its size or offset animation.
+    pub(crate) fn placeable(&self) -> bool {
+        self.motions().contains(&Motion::Placeable)
+    }
+
+    /// Whether the layout it came from applied its size or offset animation.
+    pub(crate) fn laid_out(&self) -> bool {
+        self.motions().contains(&Motion::Layout)
+    }
+
+    /// Whether paint must move the control, so layout cannot place what it holds.
+    pub(crate) fn paint_only(&self) -> bool {
+        self.motions().contains(&Motion::Paint)
+    }
+
     /// Whether `other` runs the same animations, whatever their pixel ends.
     pub(crate) fn same_program(&self, other: &ControlAnims) -> bool {
         let graph = (&self.graph, &other.graph);
@@ -67,11 +112,17 @@ impl ControlAnims {
     }
 
     pub(crate) fn writes(&self, kind: AnimKind) -> bool {
-        self.graph.nodes.iter().any(|node| node.kind == kind)
+        self.graph.writes(kind)
     }
 
-    pub(crate) fn moves(&self) -> bool {
-        self.writes(AnimKind::Offset) || self.writes(AnimKind::Size)
+    /// Whether its descendants' draws must sample its size and offset animations. Those layout
+    /// applied need no paint, but their draws still request the texture the animations wait for.
+    pub(crate) fn moves_draws(&self) -> bool {
+        let motions = self.motions();
+        self.graph.moves()
+            && (!motions.contains(&Motion::Layout)
+                || motions.into_iter().any(Motion::painted)
+                || self.render_texture.is_some())
     }
 }
 
@@ -100,16 +151,33 @@ pub struct NodeAnim {
     pub filter: Option<std::sync::Arc<crate::filter::FilterGroup>>,
 }
 
+impl NodeAnim {
+    /// The control's own animations when layout may apply them: paint moves nothing it sits in.
+    pub(crate) fn placeable(&self) -> Option<&Arc<ControlAnims>> {
+        self.own.as_ref().filter(|own| {
+            own.placeable()
+                && self
+                    .movers
+                    .iter()
+                    .all(|mover| Arc::ptr_eq(mover, own) || !mover.paint_only())
+        })
+    }
+}
+
 /// A draw as its animations leave it at one moment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animated {
     pub dest: RectOut,
+    /// Animated whole-image bounds shared by the pieces of a sliced sprite.
+    pub slice: Option<RectOut>,
     pub clip: RectOut,
     pub opacity: f32,
     /// A replacement sprite colour, from a colour animation.
     pub color: Option<[u8; 4]>,
     /// A replacement sprite uv rect, from uv or flip-book animations or a clip crop.
     pub uv: Option<UvRect>,
+    /// Tile coordinates after clipping; source UV animations remain independent.
+    pub repeat: Option<crate::SpriteRepeat>,
     /// Removed by `destroy_at_end`.
     pub hidden: bool,
     /// The paint transform mapping `dest` to painted coordinates; `clip` is already painted.
@@ -118,7 +186,8 @@ pub struct Animated {
 
 impl DrawNode {
     /// This draw under `animator` at `now`; `clocks` hold creation times that
-    /// factory clocks name, `textures` sizes flip-book frames.
+    /// factory clocks name, `textures` sizes flip-book frames and holds render-waiting
+    /// animations while their image loads.
     pub fn animate(
         &self,
         animator: &mut Animator,
@@ -128,65 +197,128 @@ impl DrawNode {
     ) -> Animated {
         let mut out = Animated {
             dest: self.dest,
+            slice: match &self.draw {
+                Draw::Sprite {
+                    slice: Some(parent),
+                    ..
+                } => Some(RectOut {
+                    x: self.dest.x + parent.x,
+                    y: self.dest.y + parent.y,
+                    w: parent.w,
+                    h: parent.h,
+                }),
+                _ => None,
+            },
             clip: self.clip,
             opacity: self.alpha,
             color: None,
             uv: None,
+            repeat: match &self.draw {
+                Draw::Sprite { repeat, .. } => *repeat,
+                _ => None,
+            },
             hidden: false,
             transform: None,
         };
+        if animator.hides(&self.key, clocks) {
+            out.hidden = true;
+            return out;
+        }
         let Some(anim) = &self.anim else {
             return out;
         };
         out.transform = anim.transform;
-        if animator.hides(&self.key) {
-            out.hidden = true;
-            return out;
-        }
         out.opacity = anim
             .alpha
             .iter()
             .fold(anim.alpha_static, |opacity, control| {
-                let written = animator.sample(control, now, clocks);
+                let written = animator.sample_loaded(control, now, clocks, textures);
                 opacity * written.alpha.unwrap_or(control.rest_alpha)
             });
+        // A draw its settled alphas leave at zero paints nothing whatever its other animations
+        // write; they still tick, but a recorded paint is not changing with them.
+        let unseen = out.opacity <= 0.0
+            && anim
+                .alpha
+                .iter()
+                .all(|control| !animator.playing(&control.key));
+        let quiet = animator.set_quiet(unseen);
         if let Some(own) = &anim.own {
-            let written = animator.sample(own, now, clocks);
+            let written = animator.sample_loaded(own, now, clocks, textures);
             if let Draw::Sprite { texture, uv, .. } = &self.draw {
+                // Artwork that finished after layout starts here; its rect is right next frame.
+                out.hidden = animator.outran_layout(own);
                 out.color = written.color.map(|color| {
                     color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
                 });
                 let mut written = written;
+                let sheet = own
+                    .writes(AnimKind::Aseprite)
+                    .then(|| textures?.aseprite_sheet(texture))
+                    .flatten();
                 if let Some(ms) = written.aseprite_ms {
-                    let frames = textures.and_then(|source| source.aseprite_frames(texture));
-                    written.uv = Some(aseprite_origin(frames.as_deref().unwrap_or(&[]), ms));
+                    written.uv = Some(match &sheet {
+                        Some(sheet) => aseprite_origin(&sheet.frames, ms),
+                        None => [0.0, 0.0],
+                    });
                 }
                 // Only a uv or flip-book write reads the texture's size; others keep the uv.
                 let uv = if written.uv.is_some() || written.flip.is_some() {
                     let meta = textures.and_then(|source| source.texture(texture));
-                    sprite_uv(anim, &written, *uv, meta.map(|meta| meta.base_size))
+                    // Aseprite frames address the image's own pixels, whatever its `base_size`.
+                    let size = meta.map(|meta| {
+                        if sheet.is_some() {
+                            meta.pixels
+                        } else {
+                            meta.base_size
+                        }
+                    });
+                    let authored = sheet.as_ref().map_or([0.0; 2], |sheet| sheet.size);
+                    sprite_uv(anim, &written, *uv, size, authored)
                 } else {
                     *uv
                 };
-                let (dest, uv) = clip_crop(anim, own, &written, self.dest, uv);
+                let (dest, uv) = if let Some(mut repeat) = out.repeat {
+                    let (dest, coords) = clip_crop(anim, own, &written, self.dest, repeat.uv);
+                    repeat.uv = coords;
+                    out.repeat = Some(repeat);
+                    (dest, uv)
+                } else {
+                    clip_crop(anim, own, &written, self.dest, uv)
+                };
                 out.dest = dest;
                 out.uv = Some(uv);
             }
         }
         for mover in anim.movers.iter().rev() {
-            let written = animator.sample(mover, now, clocks);
+            let written = animator.sample_loaded(mover, now, clocks, textures);
             out.dest = moved(mover, &written, out.dest);
+            out.slice = out.slice.map(|parent| moved(mover, &written, parent));
         }
         for mover in anim.clip_movers.iter().rev() {
-            let written = animator.sample(mover, now, clocks);
+            let written = animator.sample_loaded(mover, now, clocks, textures);
             out.clip = moved(mover, &written, out.clip);
         }
+        animator.set_quiet(quiet);
+        let alpha = match &self.draw {
+            Draw::Text { color, .. } | Draw::Solid { color } => Some(color[3]),
+            Draw::Sprite { color, .. } => Some(out.color.unwrap_or(*color)[3]),
+            Draw::Custom { .. } => None,
+        };
+        animator.note_fade(anim, alpha, out.opacity);
         out
     }
 }
 
-/// The sprite's uv rect once uv or flip-book animations have written it.
-fn sprite_uv(anim: &NodeAnim, written: &Written, uv: UvRect, base: Option<[f64; 2]>) -> UvRect {
+/// The sprite's uv rect once uv or flip-book animations have written it. As in
+/// vanilla, a nonzero `authored` sheet size rescales `uv_size` but never the origin.
+fn sprite_uv(
+    anim: &NodeAnim,
+    written: &Written,
+    uv: UvRect,
+    base: Option<[f64; 2]>,
+    authored: [f32; 2],
+) -> UvRect {
     let Some([width, height]) = base.map(|size| size.map(|axis| axis as f32)) else {
         return uv;
     };
@@ -194,7 +326,15 @@ fn sprite_uv(anim: &NodeAnim, written: &Written, uv: UvRect, base: Option<[f64; 
         return uv;
     }
     let mut origin = written.uv.unwrap_or(anim.uv_rest);
-    let mut size = anim.uv_size_rest.unwrap_or([width, height]);
+    let mut size = anim.uv_size_rest.map_or([width, height], |size| {
+        std::array::from_fn(|axis| {
+            if authored[axis] > 0.0 {
+                size[axis] * ([width, height][axis] / authored[axis])
+            } else {
+                size[axis]
+            }
+        })
+    });
     if written.uv.is_none() && written.flip.is_none() {
         return uv;
     }
@@ -262,10 +402,10 @@ fn clip_crop(
     }
 }
 
-/// `rect` moved by `mover`'s written offset and size.
+/// `rect` moved by `mover`'s written offset and size, less what layout already applied.
 fn moved(mover: &ControlAnims, written: &Written, rect: RectOut) -> RectOut {
     let mut rect = rect;
-    if let Some(size) = written.size {
+    if let Some(size) = written.size.filter(|_| mover.size_motion.painted()) {
         let [x, y, w, h] = mover.rect;
         let size = size.map(f64::from);
         let origin = [
@@ -283,7 +423,7 @@ fn moved(mover: &ControlAnims, written: &Written, rect: RectOut) -> RectOut {
             h: rect.h * scale[1],
         };
     }
-    if let Some(offset) = written.offset {
+    if let Some(offset) = written.offset.filter(|_| mover.offset_motion.painted()) {
         rect.x += f64::from(offset[0] - mover.rest_offset[0]);
         rect.y += f64::from(offset[1] - mover.rest_offset[1]);
     }

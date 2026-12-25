@@ -35,7 +35,7 @@ fn link_hits_follow_the_actual_default_and_named_label_paint_origin() {
                 0,
                 super::screen_registry::registry(),
                 crate::ui_runtime::presentation::forms::texture_sources::downloads(),
-                crate::ui_runtime::presentation::forms::texture_sources::image_work(),
+                ui_engine::sources::ImageWork::inline(),
             );
             let mut node = history_node("https://example.com", 600.0);
             if let Draw::Text { options, .. } = &mut node.draw {
@@ -63,10 +63,10 @@ fn link_hits_follow_the_actual_default_and_named_label_paint_origin() {
                 .draw(
                     ScreenArt::default(),
                     &mut PaintFrame {
-                        layouts: &mut presentation.layouts,
+                        layouts: &mut presentation.text.layouts,
                         font: &font,
                         metrics,
-                        solid_page: presentation.solid_texture_page,
+                        solid_page: presentation.images.solid_texture_page,
                         safe_area: ui::SafeArea::ZERO,
                         content: physical.map(|side| side as f32),
                         translate: &|_| None,
@@ -110,7 +110,7 @@ fn link_hits_follow_the_actual_default_and_named_label_paint_origin() {
                 &ViewState::default(),
                 metrics,
                 &font,
-                &mut presentation.layouts,
+                &mut presentation.text.layouts,
                 px,
                 [0.0; 2],
                 &[],

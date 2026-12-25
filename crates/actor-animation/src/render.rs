@@ -1,4 +1,7 @@
 pub(crate) mod cache;
+mod pass;
+
+use pass::Pass;
 
 use super::{
     evaluation::Evaluator,
@@ -7,17 +10,65 @@ use super::{
 };
 use assets::entity_render_pattern_matches as pattern_matches;
 
+/// Controller activation distinguishes intentional no-draw from unavailable artwork.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ControllerActivity {
+    #[default]
+    NotEvaluated,
+    NoControllers,
+    Active,
+    /// Active controllers selected no draw, with no unavailable artwork needing fallback.
+    ActiveNoDraw,
+    Inactive,
+}
+
+/// Pack-authored visibility for one actor render context.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RenderVisibility {
+    pub controllers: ControllerActivity,
+    /// Absent when the description did not author a held-item expression.
+    pub hide_held_items: Option<bool>,
+}
+
+impl RenderVisibility {
+    /// Completed inactive or intentional no-draw controllers suppress the base body.
+    pub fn hides_body(self) -> bool {
+        matches!(
+            self.controllers,
+            ControllerActivity::Inactive | ControllerActivity::ActiveNoDraw
+        )
+    }
+
+    /// Held equipment follows its own description property, independently of the body.
+    pub fn hides_held_items(self) -> bool {
+        self.hide_held_items == Some(true)
+    }
+}
+
+/// A successful render evaluation can retain visibility even without usable artwork.
+pub(super) struct RenderEvaluation {
+    pub layers: Option<Vec<RenderTextureLayer>>,
+    pub visibility: RenderVisibility,
+}
+
 /// One texture layer a rig draws this tick, from its render controllers in controller order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderTextureLayer {
     pub material: assets::EntityRenderMaterial,
     pub material_state: Option<assets::EntityRenderMaterialState>,
+    /// Raster state of the layer's resolved material definition, when it has one.
+    pub render_state: Option<render_api::render_state::RenderState>,
+    /// Mask textures of the layer's Cinnabar material, when it has any.
+    pub masks: Option<assets::EntityMaterialMasks>,
     /// Entity-catalog source index of the raster.
     pub source: u32,
+    /// A trim takes the place of the base texture, for which no source was selected; `source` is
+    /// then another texture of the same slot.
+    pub trimmed: bool,
     /// Position among its controller layer's textures; a material samples later slots in the
     /// first slot's draw.
     pub texture_slot: u16,
-    /// Additional samplers of the witnessed native three-texture material, not extra draws.
+    /// Additional samplers, not extra draws. Two-texture materials repeat the second source.
     pub multitexture: Option<[u32; 2]>,
     /// Material color multiplier; inherits actor color when the controller sets none.
     pub color: [f32; 4],
@@ -39,6 +90,11 @@ pub struct RenderTextureLayer {
     pub light_color_multiplier: f32,
     /// Frame-sampled authored uniform and X/Y/Z rig scales; absent for tick-owned placement.
     pub sampled_scale: Option<[f32; 4]>,
+    /// The raster is the default player skin, which a player replaces with the skin it wears.
+    /// Every other texture a player's controller names is drawn as authored.
+    pub runtime_skin: bool,
+    /// `source` indexes the session pack catalog rather than the vanilla one.
+    pub pack: bool,
 }
 
 /// Bones of a geometry a render controller draws beside the rig's own.
@@ -49,11 +105,18 @@ pub(super) struct LayerSkeleton {
     pub(super) channels: Arc<pose::ChannelBindings>,
 }
 
-pub(super) fn bind_attachable_roots(state: &mut ActorRigState, owner_names: &[Box<str>]) {
-    attachable::bind_roots(&mut state.bones, &state.bone_names, owner_names);
-    for skeleton in state.layer_skeletons.values_mut().flatten() {
-        let skeleton = Arc::make_mut(skeleton);
-        attachable::bind_roots(&mut skeleton.bones, &skeleton.names, owner_names);
+pub(super) fn bind_attachable_bones(
+    state: &mut ActorRigState,
+    geometry: u32,
+    bound: &attachable::binding::BoundBones,
+    owner: crate::attachment::OwnerSkeleton<'_>,
+) {
+    attachable::bind_bones(&mut state.bones, &state.bone_names, geometry, bound, owner);
+    for (&geometry, skeleton) in &mut state.layer_skeletons {
+        if let Some(skeleton) = skeleton {
+            let skeleton = Arc::make_mut(skeleton);
+            attachable::bind_bones(&mut skeleton.bones, &skeleton.names, geometry, bound, owner);
+        }
     }
 }
 
@@ -248,14 +311,42 @@ fn color(
 }
 
 /// Evaluates the rig's render controllers against the actor's Molang state.
-/// Unavailable attachable artwork returns `None` without invalidating authored state.
+/// Unavailable attachable artwork leaves layers absent without invalidating authored state.
 pub(super) fn evaluate_render(
     evaluator: &Evaluator<'_>,
     variables: &mut MolangVariables,
     rig: RenderRig<'_>,
     budget: &mut EvalBudget<'_>,
-) -> Result<Option<Vec<RenderTextureLayer>>, EvalError> {
-    evaluate_render_cached(evaluator, variables, rig, budget, None)
+) -> Result<RenderEvaluation, EvalError> {
+    evaluate_render_cached(evaluator, variables, rig, budget, None, Vec::new())
+}
+
+/// Evaluates and poses selected layers, allowing established rigs to retain rest fallback.
+pub(super) fn evaluate_posed_render(
+    evaluator: &Evaluator<'_>,
+    variables: &mut MolangVariables,
+    rig: RenderRig<'_>,
+    clips: &[super::tick::WeightedClip],
+    locals: Option<&mut BTreeMap<u32, Vec<pose::LocalDelta>>>,
+    require_complete: bool,
+    budget: &mut EvalBudget<'_>,
+) -> Result<RenderEvaluation, EvalError> {
+    let mut evaluated = evaluate_render(evaluator, variables, rig, budget)?;
+    if let Some(layers) = evaluated.layers.as_mut() {
+        let posed = pose_layers(
+            evaluator,
+            variables,
+            rig.skeletons,
+            clips,
+            layers,
+            locals,
+            budget,
+        );
+        if require_complete {
+            posed?;
+        }
+    }
+    Ok(evaluated)
 }
 
 /// Uses endpoint-owned caches only during read-only frame sampling.
@@ -265,11 +356,13 @@ pub(super) fn evaluate_render_cached(
     rig: RenderRig<'_>,
     budget: &mut EvalBudget<'_>,
     mut cache: Option<&mut cache::RenderCache>,
-) -> Result<Option<Vec<RenderTextureLayer>>, EvalError> {
+    mut output: Vec<RenderTextureLayer>,
+) -> Result<RenderEvaluation, EvalError> {
     let assets = evaluator.assets;
-    let mut output = Vec::new();
+    output.clear();
     let mut unresolved_artwork = false;
-    let multitexture = assets::native_actor_uses_multitexture(assets, rig.binding);
+    let mut active = false;
+    let mut no_draw = false;
     let symbol = assets
         .rig_bindings()
         .get(rig.binding)
@@ -277,10 +370,11 @@ pub(super) fn evaluate_render_cached(
     let actor_color = symbol
         .filter(|symbol| symbol.kind == EntityAssetKind::Entity)
         .map_or([1.0; 4], |_| {
-            super::query::wolf::default_render_color(evaluator.actor)
+            super::query::tint::default_render_color(evaluator.actor, evaluator.life_tick)
         });
+    let mut pass = Pass::default();
     for (index, layer) in assets.render_layers(rig.binding).iter().enumerate() {
-        if let Some(cache) = cache.as_deref_mut() {
+        let status = if let Some(cache) = cache.as_deref_mut() {
             let evaluated = cache.sample(
                 index,
                 evaluator,
@@ -288,31 +382,59 @@ pub(super) fn evaluate_render_cached(
                 rig,
                 layer,
                 actor_color,
-                multitexture,
+                &mut pass,
                 budget,
             )?;
-            unresolved_artwork |= evaluated.unresolved_artwork;
-            output.extend(evaluated.layers);
+            output.extend_from_slice(&evaluated.layers);
+            evaluated.status
         } else {
-            unresolved_artwork |= evaluate_layer_into(
+            evaluate_layer_into(
                 evaluator,
                 variables,
                 rig,
                 layer,
-                (actor_color, multitexture),
+                actor_color,
                 &mut output,
+                &mut pass,
                 budget,
-            )?;
-        }
+            )?
+        };
+        active |= status != LayerStatus::Inactive;
+        unresolved_artwork |= status == LayerStatus::UnresolvedArtwork;
+        no_draw |= status == LayerStatus::NoDraw;
     }
-    if output.is_empty()
+    let hide_held_items = assets
+        .rig_bindings()
+        .get(rig.binding)
+        .ok_or(EvalError::Invalid)?
+        .hide_held_items
+        .map(|expression| {
+            evaluator
+                .run(expression as usize, variables, 0.0, budget)
+                .map(|value| value.truthy())
+        })
+        .transpose()?;
+    let visibility = RenderVisibility {
+        controllers: if assets.render_layers(rig.binding).is_empty() {
+            ControllerActivity::NoControllers
+        } else if output.is_empty() && no_draw && !unresolved_artwork {
+            ControllerActivity::ActiveNoDraw
+        } else if active {
+            ControllerActivity::Active
+        } else {
+            ControllerActivity::Inactive
+        },
+        hide_held_items,
+    };
+    let layers = if output.is_empty()
         && unresolved_artwork
         && symbol.is_some_and(|symbol| symbol.kind == EntityAssetKind::Attachable)
     {
-        Ok(None)
+        None
     } else {
-        Ok(Some(output))
-    }
+        Some(output)
+    };
+    Ok(RenderEvaluation { layers, visibility })
 }
 
 #[cfg(test)]
@@ -335,18 +457,66 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "render/pass_tests.rs"]
+mod pass_tests;
+#[cfg(test)]
+#[path = "render/visibility_memo_tests.rs"]
+mod visibility_memo_tests;
+#[cfg(test)]
+#[path = "render/visibility_tests.rs"]
+mod visibility_tests;
+
+#[cfg(test)]
 #[path = "render/multitexture_tests.rs"]
 mod multitexture_tests;
+
+#[cfg(test)]
+#[path = "render/profession_tests.rs"]
+mod profession_tests;
 
 #[cfg(test)]
 #[path = "render/projectile_tests.rs"]
 mod projectile_tests;
 
+#[cfg(test)]
+#[path = "render/fire_color_tests.rs"]
+mod fire_color_tests;
+#[cfg(test)]
+#[path = "render/hurt_color_tests.rs"]
+mod hurt_color_tests;
+
 /// One authored controller layer and whether its selected artwork is unavailable.
 #[derive(Clone, Debug)]
 pub(crate) struct LayerOutput {
     layers: Vec<RenderTextureLayer>,
-    unresolved_artwork: bool,
+    status: LayerStatus,
+}
+
+/// Intentional empty selections and inactive controllers never become artwork fallbacks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LayerStatus {
+    Inactive,
+    Active,
+    NoDraw,
+    UnresolvedArtwork,
+}
+
+/// The status of an active controller layer, given whether its artwork failed to resolve.
+fn layer_status(unresolved_artwork: bool) -> LayerStatus {
+    if unresolved_artwork {
+        LayerStatus::UnresolvedArtwork
+    } else {
+        LayerStatus::Active
+    }
+}
+
+/// The default fire tint while fire decides the overlay colour. Damage comes first, and vanilla
+/// draws attachables without their owner's tint.
+fn fire_overlay(evaluator: &Evaluator<'_>) -> Option<[f32; 4]> {
+    let actor = evaluator.actor;
+    let ticks = actor.on_fire_time()?;
+    (evaluator.context.attachable.is_none() && !actor.shows_damage() && actor.shows_fire())
+        .then(|| super::default_on_fire_color(actor.is_on_fire(), ticks))
 }
 
 /// Evaluates one controller independently while preserving its authored script order.
@@ -356,22 +526,23 @@ fn evaluate_layer(
     rig: RenderRig<'_>,
     layer: &assets::EntityRenderLayer,
     actor_color: [f32; 4],
-    multitexture: bool,
+    pass: &mut Pass,
     budget: &mut EvalBudget<'_>,
 ) -> Result<LayerOutput, EvalError> {
     let mut output = Vec::new();
-    let unresolved_artwork = evaluate_layer_into(
+    let status = evaluate_layer_into(
         evaluator,
         variables,
         rig,
         layer,
-        (actor_color, multitexture),
+        actor_color,
         &mut output,
+        pass,
         budget,
     )?;
     Ok(LayerOutput {
         layers: output,
-        unresolved_artwork,
+        status,
     })
 }
 
@@ -381,20 +552,37 @@ fn evaluate_layer_into(
     variables: &mut MolangVariables,
     rig: RenderRig<'_>,
     layer: &assets::EntityRenderLayer,
-    (actor_color, multitexture): ([f32; 4], bool),
+    actor_color: [f32; 4],
     output: &mut Vec<RenderTextureLayer>,
+    pass: &mut Pass,
     budget: &mut EvalBudget<'_>,
-) -> Result<bool, EvalError> {
+) -> Result<LayerStatus, EvalError> {
     let assets = evaluator.assets;
     let render = assets.render_data();
     let mut unresolved_artwork = false;
     budget.charge_work()?;
     if let Some(condition) = layer.condition
-        && !evaluator
-            .run(condition as usize, variables, 0.0, budget)?
-            .truthy()
+        && !pass.open(evaluator, condition, variables, budget)?
     {
-        return Ok(unresolved_artwork);
+        return Ok(LayerStatus::Inactive);
+    }
+    let Some(SelectedMaterial {
+        material,
+        state: material_state,
+        definition: material_definition,
+        masks: material_masks,
+        uv_anim: material_uv_anim,
+    }) = selected_material(evaluator, variables, layer, pass, budget)?
+    else {
+        return Ok(LayerStatus::NoDraw);
+    };
+    let mut samplers = material_state.map_or(
+        &[] as &[usize],
+        assets::EntityRenderMaterialState::extra_texture_slots,
+    );
+    // A masked material with one texture has no second sampler to mask; it draws plainly.
+    if layer.slot_count < 2 && material_state.is_some_and(|state| state.texture_mask) {
+        samplers = &[];
     }
     let choices = render
         .geometries
@@ -408,9 +596,7 @@ fn evaluate_layer_into(
         budget.charge_work()?;
         let selected = match choice.condition {
             None => true,
-            Some(condition) => evaluator
-                .run(condition as usize, variables, 0.0, budget)?
-                .truthy(),
+            Some(condition) => pass.open(evaluator, condition, variables, budget)?,
         };
         if selected {
             chosen = Some(choice.geometry);
@@ -423,32 +609,21 @@ fn evaluate_layer_into(
             Some(Some(skeleton)) => (Some(geometry), skeleton.names.as_slice()),
             // A geometry without a usable skeleton cannot be drawn.
             _ => {
-                return Ok(unresolved_artwork);
+                return Ok(LayerStatus::UnresolvedArtwork);
             }
         },
     };
-    let rules = render
-        .visibility
-        .get(
-            layer.first_visibility as usize
-                ..layer.first_visibility as usize + usize::from(layer.visibility_count),
-        )
-        .ok_or(EvalError::Invalid)?;
-    let mut hidden = vec![false; bone_names.len()];
-    for rule in rules {
-        let visible = evaluator
-            .run(rule.condition as usize, variables, 0.0, budget)?
-            .truthy();
-        for (index, name) in bone_names.iter().enumerate() {
-            if pattern_matches(&rule.pattern, name) {
-                hidden[index] = !visible;
-            }
-        }
-    }
+    let hidden = pass.hidden_bones(
+        evaluator,
+        layer,
+        (geometry.unwrap_or(rig.geometry), bone_names),
+        variables,
+        budget,
+    )?;
     let visible = hidden.iter().any(|hidden| !hidden);
     if layer.unresolved_textures {
         unresolved_artwork |= visible;
-        return Ok(unresolved_artwork);
+        return Ok(layer_status(unresolved_artwork));
     }
     let hidden_bones: Arc<[u32]> = hidden
         .iter()
@@ -456,13 +631,35 @@ fn evaluate_layer_into(
         .filter(|(_, hidden)| **hidden)
         .map(|(index, _)| index as u32)
         .collect();
-    let tint = color(evaluator, variables, layer.color, actor_color, budget)?;
-    let overlay = color(evaluator, variables, layer.overlay_color, [0.0; 4], budget)?;
-    let overlay = color(evaluator, variables, layer.hurt_color, overlay, budget)?;
+    // Only colour-mask materials and multitextures dyeing their third texture read the actor's
+    // change colour; other layers start white.
+    let default_tint = if material_state
+        .is_some_and(|state| state.color_mask || (state.multitexture && state.color_second_texture))
+    {
+        actor_color
+    } else {
+        [1.0; 4]
+    };
+    let tint = color(evaluator, variables, layer.color, default_tint, budget)?;
+    let fire = fire_overlay(evaluator);
+    let overlay = if let Some(default) = fire {
+        if layer.on_fire_color.is_some() {
+            color(evaluator, variables, layer.on_fire_color, [0.0; 4], budget)?
+        } else {
+            default
+        }
+    } else {
+        let overlay = color(evaluator, variables, layer.overlay_color, [0.0; 4], budget)?;
+        if evaluator.actor.shows_damage() {
+            color(evaluator, variables, layer.hurt_color, overlay, budget)?
+        } else {
+            overlay
+        }
+    };
     let uv_anim = color(
         evaluator,
         variables,
-        layer.uv_anim,
+        layer.uv_anim.filter(|_| material_uv_anim),
         IDENTITY_UV_ANIM,
         budget,
     )?;
@@ -478,7 +675,10 @@ fn evaluate_layer_into(
         .get(layer.first_slot as usize..layer.first_slot as usize + usize::from(layer.slot_count))
         .ok_or(EvalError::Invalid)?;
     let mut selected_sources = Vec::with_capacity(slots.len());
+    let mut trimmed = false;
     for (texture_slot, slot) in slots.iter().enumerate() {
+        // Later slots are samplers for this draw, not additional mesh layers.
+        let sampled = texture_slot == 0 || samplers.contains(&texture_slot);
         let candidates = render
             .candidates
             .get(
@@ -491,53 +691,151 @@ fn evaluate_layer_into(
             budget.charge_work()?;
             let selected = match candidate.condition {
                 None => true,
-                Some(condition) => evaluator
-                    .run(condition as usize, variables, 0.0, budget)?
-                    .truthy(),
+                Some(condition) => pass.open(evaluator, condition, variables, budget)?,
             };
             if selected {
                 resolved = true;
-                // Later slots are samplers for this draw, not additional mesh layers.
-                if multitexture || texture_slot == 0 {
-                    selected_sources.push(candidate.source);
+                if sampled {
+                    selected_sources.push((texture_slot, candidate.source));
                 }
                 break;
             }
         }
+        // `variable.trim_path` compiles to no candidate, so a trimmed piece selecting it has none.
+        if texture_slot == 0
+            && !resolved
+            && visible
+            && variables
+                .get(evaluator.layout.engine.has_trim)
+                .is_some_and(|has_trim| has_trim != 0.0)
+            && let Some(candidate) = candidates.last()
+        {
+            (trimmed, resolved) = (true, true);
+            selected_sources.push((0, candidate.source));
+        }
         // A live selector with no source is missing artwork, not a disabled controller.
         unresolved_artwork |= texture_slot == 0 && !resolved && visible;
     }
-    if multitexture && selected_sources.len() != 3 {
-        return Ok(unresolved_artwork);
-    }
-    let grouped = if multitexture {
-        Some([selected_sources[1], selected_sources[2]])
-    } else {
-        None
+    let source = |slot: usize| {
+        selected_sources
+            .iter()
+            .find(|(texture_slot, _)| *texture_slot == slot)
+            .map(|(_, source)| *source)
     };
-    let count = if grouped.is_some() {
-        1
-    } else {
-        selected_sources.len()
+    let Some(base) = source(0) else {
+        return Ok(layer_status(unresolved_artwork));
     };
-    for (texture_slot, &source) in selected_sources.iter().take(count).enumerate() {
-        output.push(RenderTextureLayer {
+    // A draw whose samplers do not all resolve is not drawn.
+    let grouped = match samplers {
+        [] => None,
+        [only] => match source(*only) {
+            Some(second) => Some([second, second]),
+            None => return Ok(layer_status(unresolved_artwork)),
+        },
+        [first, second, ..] => match (source(*first), source(*second)) {
+            (Some(first), Some(second)) => Some([first, second]),
+            _ => return Ok(layer_status(unresolved_artwork)),
+        },
+    };
+    let render_state = material_definition
+        .and_then(|index| render.materials.get(index as usize))
+        .map(assets::entity::material::EntityMaterialDefinition::render_state);
+    let masks = material_masks
+        .and_then(|index| render.material_masks.get(index as usize))
+        .copied();
+    output.push(RenderTextureLayer {
+        material,
+        material_state,
+        render_state,
+        masks,
+        source: base,
+        trimmed,
+        texture_slot: 0,
+        multitexture: grouped,
+        color: tint,
+        overlay,
+        hidden_bones: Arc::clone(&hidden_bones),
+        uv_anim,
+        geometry,
+        previous_pose: empty_pose(),
+        pose: empty_pose(),
+        ignore_lighting: layer.ignore_lighting,
+        light_color_multiplier,
+        sampled_scale: None,
+        runtime_skin: evaluator
+            .assets
+            .sources()
+            .get(base as usize)
+            .is_some_and(|raster| raster.path.as_ref() == render_model::DEFAULT_PLAYER_SKIN_PATH),
+        pack: evaluator.pack,
+    });
+    Ok(layer_status(unresolved_artwork))
+}
+
+/// The raster one controller layer draws with this frame.
+#[derive(Clone, Copy)]
+struct SelectedMaterial {
+    material: assets::EntityRenderMaterial,
+    state: Option<assets::EntityRenderMaterialState>,
+    /// Index into the carrier's material table.
+    definition: Option<u32>,
+    /// Index into the carrier's Cinnabar mask table.
+    masks: Option<u32>,
+    uv_anim: bool,
+}
+
+/// Evaluates one whole-model material decision before executing the controller body once.
+fn selected_material(
+    evaluator: &Evaluator<'_>,
+    variables: &mut MolangVariables,
+    layer: &assets::EntityRenderLayer,
+    pass: &mut Pass,
+    budget: &mut EvalBudget<'_>,
+) -> Result<Option<SelectedMaterial>, EvalError> {
+    use assets::EntityRenderMaterialSelection as Node;
+    let Some(mut selected) = layer.material_selection else {
+        return Ok(Some(SelectedMaterial {
             material: layer.material,
-            material_state: layer.material_state,
-            source,
-            texture_slot: texture_slot as u16,
-            multitexture: grouped,
-            color: tint,
-            overlay,
-            hidden_bones: Arc::clone(&hidden_bones),
-            uv_anim,
-            geometry,
-            previous_pose: empty_pose(),
-            pose: empty_pose(),
-            ignore_lighting: layer.ignore_lighting,
-            light_color_multiplier,
-            sampled_scale: None,
-        });
+            state: layer.material_state,
+            definition: layer.material_definition,
+            masks: layer.material_masks,
+            uv_anim: true,
+        }));
+    };
+    let nodes = &evaluator.assets.render_data().material_selections;
+    loop {
+        budget.charge_work()?;
+        selected = match nodes.get(selected as usize).ok_or(EvalError::Invalid)? {
+            Node::Empty => return Ok(None),
+            Node::Raster {
+                material,
+                state,
+                definition,
+                masks,
+                uv_anim,
+            } => {
+                return Ok(Some(SelectedMaterial {
+                    material: *material,
+                    state: *state,
+                    definition: *definition,
+                    masks: *masks,
+                    uv_anim: *uv_anim,
+                }));
+            }
+            Node::Branch { condition, yes, no } => {
+                if pass.open(evaluator, *condition, variables, budget)? {
+                    *yes
+                } else {
+                    *no
+                }
+            }
+            Node::Array { index, choices } => {
+                if choices.is_empty() {
+                    return Err(EvalError::Invalid);
+                }
+                let index = evaluator.number(*index as usize, variables, 0.0, budget)?;
+                choices[super::evaluation::collection_index(index, choices.len())]
+            }
+        };
     }
-    Ok(unresolved_artwork)
 }

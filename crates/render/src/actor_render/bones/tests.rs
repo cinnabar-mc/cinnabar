@@ -3,7 +3,7 @@ use render_api::PoseGeneration;
 use render_model::{ActorRenderIdentity, ActorRigGeometrySpan};
 
 /// Publishes deterministic dense endpoints with distinct bytes for each actor and bone.
-fn frame(actors: &[(u64, usize)]) -> ActorRigRenderFrame {
+pub(super) fn frame(actors: &[(u64, usize)]) -> ActorRigRenderFrame {
     let mut instances = Vec::new();
     let mut manifest = Vec::new();
     let mut previous = Vec::new();
@@ -26,7 +26,7 @@ fn frame(actors: &[(u64, usize)]) -> ActorRigRenderFrame {
                 session_id: 1,
                 dimension: 0,
                 runtime_id: id,
-                spawn_revision: 1,
+                spawn_revision: std::num::NonZeroU64::MIN,
                 ingress_sequence: 1,
                 source_tick: Some(1),
                 movement_revision: 1,
@@ -75,12 +75,12 @@ fn frame(actors: &[(u64, usize)]) -> ActorRigRenderFrame {
 }
 
 /// Prepares renderer data from an immutable CPU publication.
-fn prepare(cache: &mut BoneResidency, frame: &ActorRigRenderFrame) -> BoneFrame {
-    cache.prepare(frame, Arc::clone(&frame.instances)).unwrap()
+pub(super) fn prepare(cache: &mut BoneResidency, frame: &ActorRigRenderFrame) -> BoneFrame {
+    cache.prepare(frame, |_| {}).unwrap()
 }
 
 /// Applies exactly the planned GPU writes, then checks every endpoint and projected record.
-fn apply_and_compare(
+pub(super) fn apply_and_compare(
     cache: &BoneResidency,
     prepared: &BoneFrame,
     source: &ActorRigRenderFrame,
@@ -139,7 +139,7 @@ fn apply_and_compare(
     assert!(cache.slots.len() <= MAX_ACTOR_RENDER_INSTANCES);
     let mut ranges = cache
         .slots
-        .values()
+        .iter()
         .map(|slot| slot.range.clone())
         .collect::<Vec<_>>();
     ranges.sort_by_key(|range| range.start);
@@ -267,22 +267,24 @@ fn reordering_and_skipped_publications_preserve_dense_sources_and_stable_slots()
 }
 
 #[test]
-fn layers_lifetimes_resets_geometry_and_resource_replacement_refresh_bones() {
+fn layers_lifetimes_resets_and_resource_replacement_refresh_bones() {
     let first = frame(&[(1, 2)]);
     let bytes = 2 * 2 * ACTOR_BONE_MATRIX_BYTES;
     let mut cache = BoneResidency::default();
     prepare(&mut cache, &first);
-    for change in 0..8 {
+    for change in 0..7 {
         let mut next = first.clone();
         let entry = &mut Arc::make_mut(&mut next.manifest)[0];
         match change {
             0 => entry.identity.session_id += 1,
             1 => entry.identity.dimension += 1,
-            2 => entry.identity.spawn_revision += 1,
+            2 => {
+                entry.identity.spawn_revision =
+                    entry.identity.spawn_revision.checked_add(1).unwrap()
+            }
             3 => entry.identity.layer += 1,
             4 => entry.rig.0 += 1,
             5 => entry.reset_generation += 1,
-            6 => next.geometry_revision += 1,
             _ => entry.route = ActorRigRoute::StaticFallback,
         }
         assert_eq!(prepare(&mut cache, &next).uploaded_bytes(), bytes);
@@ -299,6 +301,58 @@ fn layers_lifetimes_resets_geometry_and_resource_replacement_refresh_bones() {
         prepared.instances[0].current_bone_base,
         prepared.instances[1].current_bone_base
     );
+}
+
+/// A new skin model or item mesh changes geometry, not the bones already on the GPU.
+#[test]
+fn geometry_appends_retain_slots_and_upload_only_newcomers() {
+    let mut cache = BoneResidency::default();
+    let mut gpu = [Vec::new(), Vec::new()];
+    let first = frame(&[(1, 3), (2, 5), (3, 2)]);
+    let prepared = prepare(&mut cache, &first);
+    apply_and_compare(&cache, &prepared, &first, &mut gpu);
+    cache.recycle(prepared.previous, prepared.current);
+
+    let mut appended = first.clone();
+    appended.geometry_revision += 1;
+    let prepared = prepare(&mut cache, &appended);
+    assert_eq!(prepared.uploaded_bytes(), 0);
+    apply_and_compare(&cache, &prepared, &appended, &mut gpu);
+    cache.recycle(prepared.previous, prepared.current);
+
+    // The newcomer draws first, so every survivor also changes its place in the draw order.
+    let mut newcomer = frame(&[(4, 4), (1, 3), (2, 5), (3, 2)]);
+    newcomer.geometry_revision += 2;
+    let prepared = prepare(&mut cache, &newcomer);
+    for dirty in [&prepared.previous, &prepared.current] {
+        assert_eq!(dirty.as_slice(), std::slice::from_ref(&(10..14)));
+    }
+    let bases = prepared
+        .instances
+        .iter()
+        .map(|instance| instance.current_bone_base)
+        .collect::<Vec<_>>();
+    assert_eq!(bases, [10, 0, 3, 8]);
+    apply_and_compare(&cache, &prepared, &newcomer, &mut gpu);
+}
+
+/// Upload order follows arena offsets, never draw or lookup order.
+#[test]
+fn dirty_ranges_are_ordered_and_coalesced_after_reordering() {
+    let mut cache = BoneResidency::default();
+    let mut gpu = [Vec::new(), Vec::new()];
+    let first = frame(&[(1, 2), (2, 3), (3, 4), (4, 1)]);
+    let prepared = prepare(&mut cache, &first);
+    apply_and_compare(&cache, &prepared, &first, &mut gpu);
+    let mut moved = frame(&[(4, 1), (3, 4), (2, 3), (1, 2)]);
+    // Dense bases 0, 5 and 8 belong to actors 4, 2 and 1, resident at 9, 2 and 0.
+    for bone in [0, 5, 8] {
+        Arc::make_mut(&mut moved.current_bones)[bone][0][1] = 9.0;
+    }
+    let prepared = prepare(&mut cache, &moved);
+    assert!(prepared.previous.is_empty());
+    assert_eq!(prepared.current.as_slice(), [0..5, 9..10]);
+    apply_and_compare(&cache, &prepared, &moved, &mut gpu);
 }
 
 #[test]
@@ -368,7 +422,7 @@ fn invalid_or_empty_publication_discards_proof_without_partial_draws() {
             4 => Arc::make_mut(&mut next.manifest)[0].route = ActorRigRoute::NoDraw,
             _ => next = ActorRigRenderFrame::default(),
         }
-        assert!(cache.prepare(&next, Arc::clone(&next.instances)).is_none());
+        assert!(cache.prepare(&next, |_| {}).is_none());
         assert!(cache.slots.is_empty());
         assert_eq!(
             prepare(&mut cache, &original).uploaded_bytes(),
@@ -378,10 +432,7 @@ fn invalid_or_empty_publication_discards_proof_without_partial_draws() {
 }
 
 #[test]
-fn projected_receipts_keep_old_encoded_offsets_until_completion() {
-    use crate::actor::gpu::{ActorDrawSpan, ActorDrawTracker};
-    use render_scene::{ActorDrawFrame, ActorPresentationGate};
-    use std::time::Instant;
+fn a_held_manifest_keeps_its_encoded_offsets_after_a_replacement() {
     let mut cache = BoneResidency::default();
     prepare(&mut cache, &frame(&[(1, 2), (2, 3)]));
     let source = frame(&[(2, 3), (1, 2)]);
@@ -390,50 +441,12 @@ fn projected_receipts_keep_old_encoded_offsets_until_completion() {
         prepared.manifest[0].previous_bone_base,
         source.manifest[0].previous_bone_base
     );
-    let draw = ActorDrawFrame {
-        artwork_identity: [0; 32],
-        skin_revision: 1,
-        geometry_revision: 1,
-        frame_generation: 1,
-        draw_generation: 1,
-        manifest: Arc::clone(&prepared.manifest),
-    };
-    let tracker = ActorDrawTracker::default();
-    let spans = [ActorDrawSpan {
-        material: 0,
-        page: 0,
-        first: 0,
-        count: 2,
-        vertex_count: 3,
-    }];
-    let batch = tracker.begin(draw, 7, &spans).unwrap();
-    assert!(!tracker.record_batch(&batch, 8, &spans));
-    assert!(tracker.record_batch(&batch, 7, &spans));
-    let drawn = tracker.take_drawn().unwrap();
-    let gate = ActorPresentationGate::default();
-    let token = gate.try_reserve_callback(drawn).unwrap();
-    assert!(gate.drain().is_empty());
+    let held = prepared.manifest.to_vec();
     let replacement = prepare(&mut cache, &frame(&[(2, 7), (1, 2)]));
     assert!(!Arc::ptr_eq(&replacement.manifest, &prepared.manifest));
     assert_eq!(prepared.manifest[0].bone_count, 3);
     assert_eq!(replacement.manifest[0].bone_count, 7);
-    let now = Instant::now();
-    assert!(gate.publish_reserved(token, now, now));
-    let ack = gate.drain().pop().unwrap();
-    assert_eq!(ack.manifest, prepared.manifest);
-    assert!(ack.is_exact());
-    let stale = gate
-        .try_reserve_callback(ActorDrawFrame {
-            artwork_identity: ack.artwork_identity,
-            skin_revision: ack.skin_revision,
-            geometry_revision: ack.geometry_revision,
-            frame_generation: ack.frame_generation,
-            draw_generation: ack.draw_generation,
-            manifest: ack.manifest,
-        })
-        .unwrap();
-    gate.clear();
-    assert!(!gate.publish_reserved(stale, now, now));
+    assert_eq!(&*prepared.manifest, held);
 }
 
 /// Reads a single matrix from fake GPU bytes without imposing alignment on the byte buffer.

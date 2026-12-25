@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_51::enums::{TextPacketType, TitleType};
-use bedrock_protocol_1_26_51::packets::{SetTitle, Text};
-use bedrock_protocol_1_26_51::types::TextData;
-use bedrock_protocol_1_26_51::wire;
+use bedrock_protocol_1_26_70::enums::{TextPacketType, TitleType};
+use bedrock_protocol_1_26_70::packets::{Chat, SetTitle, Text};
+use bedrock_protocol_1_26_70::types::TextData;
+use bedrock_protocol_1_26_70::wire;
 
 use super::{MAX_CHAT_PARAMETERS, MAX_TEXT_MESSAGE_BYTES, UiEvent, UiPacketError, bounded_text};
 
@@ -88,12 +88,12 @@ pub(crate) fn normalize_text(packet: Text) -> Result<UiEvent, UiPacketError> {
         } => match message_type {
             TextPacketType::Raw => normalize_message_only(TextKind::Raw, message)?,
             TextPacketType::Tip => normalize_message_only(TextKind::Tip, message)?,
-            TextPacketType::Systemmessage => normalize_message_only(TextKind::System, message)?,
-            TextPacketType::Textobjectwhisper => {
+            TextPacketType::SystemMessage => normalize_message_only(TextKind::System, message)?,
+            TextPacketType::TextObjectWhisper => {
                 normalize_json_message(TextKind::JsonWhisper, message)?
             }
-            TextPacketType::Textobject => normalize_json_message(TextKind::Json, message)?,
-            TextPacketType::Textobjectannouncement => {
+            TextPacketType::TextObject => normalize_json_message(TextKind::Json, message)?,
+            TextPacketType::TextObjectAnnouncement => {
                 normalize_json_message(TextKind::JsonAnnouncement, message)?
             }
             other => return Err(unknown_text_type(other.to_raw())),
@@ -115,11 +115,12 @@ pub(crate) fn normalize_text(packet: Text) -> Result<UiEvent, UiPacketError> {
             message_type,
             message,
             parameter_list,
+            ..
         } => {
             let kind = match message_type {
                 TextPacketType::Translate => TextKind::Translation,
                 TextPacketType::Popup => TextKind::Popup,
-                TextPacketType::Jukeboxpopup => TextKind::JukeboxPopup,
+                TextPacketType::JukeboxPopup => TextKind::JukeboxPopup,
                 other => return Err(unknown_text_type(other.to_raw())),
             };
             normalize_parameters(kind, message, parameter_list)?
@@ -143,6 +144,47 @@ pub(crate) fn normalize_text(packet: Text) -> Result<UiEvent, UiPacketError> {
         }),
         None => UiEvent::Text(event),
     })
+}
+
+/// Until signature verification is available, show the supplied name as unverified
+/// and never attach the claimed account identity.
+pub(crate) fn normalize_chat(packet: Chat) -> Result<UiEvent, UiPacketError> {
+    let signed = packet.signed_chat;
+    let formatting = packet.formatting.unwrap_or_default();
+    let name_prefix = formatting_part(formatting.name_prefix)?;
+    let name_postfix = formatting_part(formatting.name_postfix)?;
+    let message_prefix = formatting_part(formatting.message_prefix)?;
+    let message_postfix = formatting_part(formatting.message_postfix)?;
+    let author = bounded_text(signed.author_name)?;
+    // Keep the warning in the literal line, independent of the pack's chat template.
+    let label = if author.is_empty() {
+        "[Unverified]".to_owned()
+    } else {
+        format!("[Unverified] <{name_prefix}{author}{name_postfix}>")
+    };
+    let scanned = bounded_message(signed.scan_text)?;
+    let redacted = bounded_message(signed.redacted_text)?;
+    let decorate =
+        |text: &str| Arc::from(format!("{label} {message_prefix}{text}{message_postfix}"));
+    Ok(UiEvent::Text(TextEvent {
+        category: TextCategory::Authored,
+        kind: TextKind::Chat,
+        needs_translation: false,
+        source: None,
+        message: decorate(&scanned),
+        parameters: Arc::from([]),
+        xuid: Arc::from(""),
+        platform_chat_id: Arc::from(""),
+        filtered_message: (!redacted.is_empty()).then(|| decorate(&redacted)),
+    }))
+}
+
+/// A formatting decoration's text, empty when the server sent none for that part.
+fn formatting_part(value: Option<wire::Str>) -> Result<Arc<str>, UiPacketError> {
+    match value {
+        Some(value) => bounded_text(value),
+        None => Ok(Arc::from("")),
+    }
 }
 
 fn unknown_text_type(value: u8) -> UiPacketError {
@@ -260,9 +302,9 @@ pub(crate) fn normalize_title(packet: SetTitle) -> Result<UiEvent, UiPacketError
         TitleType::Subtitle => TitleAction::SetSubtitle,
         TitleType::Actionbar => TitleAction::ActionBar,
         TitleType::Times => TitleAction::SetDurations,
-        TitleType::Titletextobject => TitleAction::SetTitleJson,
-        TitleType::Subtitletextobject => TitleAction::SetSubtitleJson,
-        TitleType::Actionbartextobject => TitleAction::ActionBarJson,
+        TitleType::TitleTextObject => TitleAction::SetTitleJson,
+        TitleType::SubtitleTextObject => TitleAction::SetSubtitleJson,
+        TitleType::ActionbarTextObject => TitleAction::ActionBarJson,
         TitleType::Unknown(value) => {
             return Err(UiPacketError::UnknownEnum {
                 kind: "title action",

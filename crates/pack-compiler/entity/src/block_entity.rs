@@ -10,11 +10,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ::image::{ImageFormat, ImageReader, Limits};
+use ::image::{ImageReader, Limits};
 use assets::{
     AssetError, BlockEntityPlacement, MAX_BLOCK_ENTITY_ATLAS_SIDE, MAX_BLOCK_ENTITY_PLACEMENTS,
     canonical_source_manifest_sha256, encode_block_entity_catalog,
 };
+use pack_compile_input::texture_path::detect_image_format;
 use sha2::{Digest, Sha256};
 
 const MAX_SOURCE_BYTES: usize = 1024 * 1024;
@@ -73,6 +74,7 @@ pub fn compile_block_entity_assets(
         .map(|role| role.path())
         .chain([
             assets::CRYSTAL_BEAM_TEXTURE,
+            assets::LOYALTY_ROPE_TEXTURE,
             assets::block_entity_geometry::CONDUIT_TEXTURE.0,
             assets::block_entity_geometry::POT_BASE_TEXTURE.0,
             assets::block_entity_geometry::POT_SIDE_TEXTURE.0,
@@ -86,6 +88,10 @@ pub fn compile_block_entity_assets(
             assets::block_entity_geometry::LECTERN_TEXTURES
                 .iter()
                 .copied(),
+        )
+        .chain(
+            assets::block_entity_geometry::chalkboard::ChalkboardSize::ALL
+                .map(|size| size.texture()),
         )
     {
         if let Some(path) = resolve_texture(pack, name)? {
@@ -213,13 +219,16 @@ fn list(directory: &Path) -> Result<Vec<PathBuf>, AssetError> {
     Ok(paths)
 }
 
-/// Pack-relative logical name of a `.png`/`.tga` color texture; `None` for anything else.
+/// Stored image names share a key. Sorted suffixed files replace the literal fallback.
 fn texture_name(path: &Path, pack: &Path) -> Option<String> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    if extension != "png" && extension != "tga" {
-        return None;
-    }
-    let relative = path.strip_prefix(pack).ok()?.with_extension("");
+    let relative = path.strip_prefix(pack).ok()?;
+    let relative = match path.extension() {
+        None => relative.to_owned(),
+        Some(ext) if ext.eq_ignore_ascii_case("png") || ext.eq_ignore_ascii_case("tga") => {
+            relative.with_extension("")
+        }
+        _ => return None,
+    };
     let name = relative.to_str()?.replace('\\', "/");
     (!name.ends_with("_mers")).then_some(name)
 }
@@ -235,7 +244,26 @@ fn resolve_texture(pack: &Path, name: &str) -> Result<Option<PathBuf>, AssetErro
             return Ok(Some(path));
         }
     }
-    Ok(None)
+    let path = pack.join(name);
+    Ok(path.is_file().then_some(path))
+}
+
+/// Uses the placed model's size and decode limits for its inventory artwork.
+pub(crate) fn model_sprite(
+    path: &Path,
+    name: &str,
+) -> Result<Option<assets::IconSprite>, AssetError> {
+    let Outcome::Texture(texture) = decode(path, name)? else {
+        return Ok(None);
+    };
+    if texture.height > MAX_TEXTURE_SIDE {
+        return Ok(None);
+    }
+    Ok(Some(assets::IconSprite {
+        width: texture.width as u16,
+        height: texture.height as u16,
+        rgba8: texture.rgba8.into(),
+    }))
 }
 
 fn decode(path: &Path, name: &str) -> Result<Outcome, AssetError> {
@@ -253,10 +281,7 @@ fn decode(path: &Path, name: &str) -> Result<Outcome, AssetError> {
     if bytes.len() > MAX_SOURCE_BYTES {
         return Ok(Outcome::Oversized);
     }
-    let format = match path.extension().and_then(|extension| extension.to_str()) {
-        Some(extension) if extension.eq_ignore_ascii_case("tga") => ImageFormat::Tga,
-        _ => ImageFormat::Png,
-    };
+    let format = detect_image_format(&bytes);
     let Ok((width, height)) =
         ImageReader::with_format(Cursor::new(&bytes), format).into_dimensions()
     else {
@@ -423,6 +448,32 @@ pub fn overlay_block_entity_assets(
             textures[index].1.rgba8 = rgba8;
         }
     }
+    for size in assets::block_entity_geometry::chalkboard::ChalkboardSize::ALL {
+        let name = size.texture();
+        if base.placement(name).is_some() {
+            continue;
+        }
+        let Some(texture) = read(name).filter(|texture| {
+            texture.width > 0
+                && texture.width <= ATLAS_WIDTH
+                && texture.height > 0
+                && texture.height <= MAX_STRIP_HEIGHT
+                && texture.rgba8.len() == texture.width as usize * texture.height as usize * 4
+        }) else {
+            continue;
+        };
+        textures.push((
+            name.into(),
+            Texture {
+                width: texture.width,
+                height: texture.height,
+                rgba8: texture.rgba8.into_vec(),
+            },
+        ));
+        if textures.len() > MAX_BLOCK_ENTITY_PLACEMENTS || fits(&textures).is_err() {
+            textures.pop();
+        }
+    }
     let (width, height, pixels, placements) = pack_atlas(textures)?;
     base.repack(width, height, &pixels, &placements)
 }
@@ -450,9 +501,26 @@ mod tests {
         let image =
             ::image::RgbaImage::from_pixel(width, height, ::image::Rgba([shade, 0, 0, 255]));
         image
-            .write_to(&mut Cursor::new(&mut buffer), ImageFormat::Png)
+            .write_to(&mut Cursor::new(&mut buffer), ::image::ImageFormat::Png)
             .unwrap();
         fs::write(path, buffer).unwrap();
+    }
+
+    #[test]
+    fn extensionless_banner_shares_the_atlas_fallback_with_its_icon() {
+        let pack = tempfile::tempdir().unwrap();
+        let name = "textures/entity/banner/banner_base";
+        write_png(&pack.path().join(name), 64, 64, 19);
+        for expected in [19, 31] {
+            if expected == 31 {
+                write_png(&pack.path().join(format!("{name}.png")), 64, 64, expected);
+            }
+            let compiled = compile_block_entity_assets(pack.path(), b"{}").unwrap();
+            let runtime = assets::RuntimeBlockEntityAssets::decode(&compiled.bytes).unwrap();
+            let placement = runtime.placement(name).unwrap();
+            let offset = ((placement.y * ATLAS_WIDTH + placement.x) * 4) as usize;
+            assert_eq!(runtime.atlas_rgba8()[offset], expected);
+        }
     }
 
     #[test]
@@ -503,6 +571,20 @@ mod tests {
     }
 
     #[test]
+    fn png_pixels_in_a_tga_block_entity_texture_decode_by_content() {
+        let pack = tempfile::tempdir().unwrap();
+        write_png(
+            &pack.path().join("textures/entity/chest/normal.tga"),
+            64,
+            64,
+            10,
+        );
+        let compiled = compile_block_entity_assets(pack.path(), b"{}").unwrap();
+        let runtime = assets::RuntimeBlockEntityAssets::decode(&compiled.bytes).unwrap();
+        assert!(runtime.placement("textures/entity/chest/normal").is_some());
+    }
+
+    #[test]
     fn crystal_beam_texture_is_packed_for_the_native_additional_effect() {
         let pack = tempfile::tempdir().unwrap();
         let name = assets::CRYSTAL_BEAM_TEXTURE;
@@ -510,6 +592,80 @@ mod tests {
         let compiled = compile_block_entity_assets(pack.path(), b"{}").unwrap();
         let runtime = assets::RuntimeBlockEntityAssets::decode(&compiled.bytes).unwrap();
         assert!(runtime.placement(name).is_some());
+    }
+
+    #[test]
+    fn loyalty_rope_texture_is_packed_for_returning_tridents() {
+        let pack = tempfile::tempdir().unwrap();
+        let name = assets::LOYALTY_ROPE_TEXTURE;
+        write_png(&pack.path().join(format!("{name}.png")), 7, 1, 50);
+        let compiled = compile_block_entity_assets(pack.path(), b"{}").unwrap();
+        let runtime = assets::RuntimeBlockEntityAssets::decode(&compiled.bytes).unwrap();
+        assert!(runtime.placement(name).is_some());
+    }
+
+    #[test]
+    fn chalkboard_world_textures_are_packed_without_borrowing_item_icons() {
+        use assets::block_entity_geometry::chalkboard::ChalkboardSize;
+        let pack = tempfile::tempdir().unwrap();
+        for size in ChalkboardSize::ALL {
+            write_png(
+                &pack.path().join(format!("{}.png", size.texture())),
+                32,
+                16,
+                90,
+            );
+        }
+        write_png(
+            &pack.path().join("textures/items/chalkboard_small.png"),
+            16,
+            16,
+            12,
+        );
+        let compiled = compile_block_entity_assets(pack.path(), b"{}").unwrap();
+        let runtime = assets::RuntimeBlockEntityAssets::decode(&compiled.bytes).unwrap();
+        for size in ChalkboardSize::ALL {
+            assert_eq!(tile_pixel(&runtime, size.texture()), [90, 0, 0, 255]);
+        }
+        assert!(
+            runtime
+                .placement("textures/items/chalkboard_small")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn chalkboard_pack_adds_world_artwork_absent_from_startup_and_removal_restores_it() {
+        use assets::block_entity_geometry::chalkboard::ChalkboardSize;
+        let pack = tempfile::tempdir().unwrap();
+        write_png(
+            &pack.path().join("textures/entity/chest/normal.png"),
+            64,
+            64,
+            10,
+        );
+        let compiled = compile_block_entity_assets(pack.path(), b"{}").unwrap();
+        let base = assets::RuntimeBlockEntityAssets::decode(&compiled.bytes).unwrap();
+        let changed = overlay_block_entity_assets(
+            &base,
+            |_| true,
+            |name| {
+                ChalkboardSize::ALL
+                    .into_iter()
+                    .any(|size| size.texture() == name)
+                    .then(|| BlockEntityTexture {
+                        width: 32,
+                        height: 16,
+                        rgba8: [20, 60, 100, 255].repeat(32 * 16).into_boxed_slice(),
+                    })
+            },
+        )
+        .unwrap();
+        for size in ChalkboardSize::ALL {
+            assert_eq!(tile_pixel(&changed, size.texture()), [20, 60, 100, 255]);
+        }
+        let removed = overlay_block_entity_assets(&base, |_| true, |_| None).unwrap();
+        assert_eq!(removed.identity(), base.identity());
     }
 
     /// Reads the first pixel of one logical atlas tile.

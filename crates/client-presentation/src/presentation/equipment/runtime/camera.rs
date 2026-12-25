@@ -1,6 +1,7 @@
 //! Camera-space item placement and first-person arm visibility.
 
 use super::*;
+use render_api::{HeldItemHandSide, HeldItemPerspective, HeldItemPlacement};
 
 impl EquipmentRuntime {
     /// The body pose with every bone but the visible arms (and their sleeves) zero-scaled, as
@@ -26,7 +27,7 @@ impl EquipmentRuntime {
                 || (arms.left && (is("leftArm") || is("leftSleeve")))
         };
         let poses = [&body.input.previous_bones, &body.input.current_bones];
-        let sampled = self.poses.sample_pair(
+        let sampled = self.poses.memo.sample_pair(
             body,
             FIRST_PERSON_MASK_LAYER,
             pose_len,
@@ -41,6 +42,17 @@ impl EquipmentRuntime {
         let mut masked = body.clone();
         [masked.input.previous_bones, masked.input.current_bones] = sampled;
         Some(masked)
+    }
+
+    /// Whether first person places `item` from the camera alone: only an authored definition rides
+    /// the owner's bones, and an item drawing its native mesh uses none.
+    pub(crate) fn draws_in_camera_space(&self, item: &WornItem) -> bool {
+        let defined = |catalog: Option<&Arc<RuntimeEquipmentCatalog>>| {
+            catalog.is_some_and(|catalog| !catalog.bindings_for(&item.identifier).is_empty())
+        };
+        self.uses_native_item_mesh(&item.identifier, false)
+            || !(defined(self.pack.as_ref().and_then(|pack| pack.catalog.as_ref()))
+                || defined(self.catalog.as_ref()))
     }
 
     /// The main-hand item as a first-person layer, when it is drawable. An attachable rides the
@@ -80,17 +92,60 @@ impl EquipmentRuntime {
         profile: render_api::CombatVisuals,
         input: actor_animation::AttachableAnimationInput<'_>,
     ) -> Option<FirstPersonItem> {
+        let mesh = self.held_mesh_with_use(item, input)?;
+        self.first_person_item_from_mesh(body, item, hand, profile, input, mesh, |runtime| {
+            runtime.held_mesh_dimensions(item, input)
+        })
+    }
+
+    /// Places a custom item's ordinary icon under the first-person hand stack.
+    pub fn first_person_item_icon_with_use(
+        &mut self,
+        body: &ActorRigSubmission,
+        item: &WornItem,
+        hand: FirstPersonHand,
+        profile: render_api::CombatVisuals,
+        input: actor_animation::AttachableAnimationInput<'_>,
+    ) -> Option<FirstPersonItem> {
+        let (mesh, location, span) = self.held_icon_mesh(item)?;
+        self.first_person_item_from_mesh(
+            body,
+            item,
+            hand,
+            profile,
+            input,
+            (mesh, location, false, span),
+            |runtime| runtime.held_icon_dimensions(item),
+        )
+    }
+
+    /// Places an admitted mesh under the native first-person hand transform. `dimensions` is the
+    /// texel size of the sprite that mesh draws.
+    #[allow(clippy::too_many_arguments)]
+    fn first_person_item_from_mesh(
+        &mut self,
+        body: &ActorRigSubmission,
+        item: &WornItem,
+        hand: FirstPersonHand,
+        profile: render_api::CombatVisuals,
+        input: actor_animation::AttachableAnimationInput<'_>,
+        (mesh, location, block, span): (EntityRigId, ActorArtworkLocation, bool, [f32; 2]),
+        dimensions: impl FnOnce(&Self) -> Option<[u16; 2]>,
+    ) -> Option<FirstPersonItem> {
         let (_, bones) = self.body_bones_for(body.input.rig)?;
         let pose_len = bones.names.len();
         if body.input.previous_bones.len() != pose_len || body.input.current_bones.len() != pose_len
         {
             return None;
         }
-        // Modern attachables are evaluated in their own first-person state before this
-        // fallback. Never substitute a third-person grip for their camera-space animation.
-        let (mesh, location, block, span) = self.held_mesh_with_use(item, input)?;
-        let shape = if block {
-            FirstPersonShape::Block
+        let shape = if block && self.first_person_button(item) {
+            FirstPersonShape::Button
+        } else if block && self.first_person_wall(item) {
+            FirstPersonShape::Wall
+        } else if block {
+            FirstPersonShape::Block {
+                quarter_turn: self.first_person_block_quarter_turn(item),
+            }
         } else {
             FirstPersonShape::Sprite {
                 mirrored_art: item.grip.mirrored_art(),
@@ -110,12 +165,28 @@ impl EquipmentRuntime {
         } else {
             hand
         };
-        let mut bone = view_bone(super::super::display::first_person_display_for_profile(
-            shape, hand, profile,
-        ))?;
-        bone.translation_scale[3] *= input.main_hand_scale();
+        let placement = push::held_sprite_placement(item, block);
+        let bone = if placement == HeldItemPlacement::Retail {
+            let mut bone = view_bone(super::super::display::first_person_display_for_profile(
+                shape, hand, profile,
+            ))?;
+            bone.translation_scale[3] *= input.main_hand_scale();
+            bone
+        } else {
+            let table = render_model::equipment::offset_sprite_display(
+                placement,
+                HeldItemHandSide::Main,
+                HeldItemPerspective::FirstPerson,
+                dimensions(self)?,
+                input.main_hand_scale(),
+            )?;
+            view_bone(super::super::display::first_person_offset_display(
+                table, hand,
+            ))?
+        };
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_ITEM_LAYER, [&[bone], &[bone]]);
         Some(FirstPersonItem {
             presentation: push::held_glint(
@@ -125,6 +196,9 @@ impl EquipmentRuntime {
             ),
             camera_space: true,
             alpha_mode: self.first_person_alpha_mode(item, block),
+            emitted_light: self.first_person_emitted_light(item, block),
+            overlays: Vec::new(),
+            pack_model: false,
             java_camera: None,
             java_normal_axis: bevy::math::Vec3::Z,
         })
@@ -136,31 +210,21 @@ impl EquipmentRuntime {
         body: &ActorRigSubmission,
         item: &WornItem,
     ) -> Option<FirstPersonItem> {
-        let (mesh, location, block, span) = self.held_mesh_with_use(
-            item,
-            actor_animation::AttachableAnimationInput {
-                off_hand: true,
-                ..Default::default()
-            },
-        )?;
+        let input = actor_animation::AttachableAnimationInput {
+            off_hand: true,
+            ..Default::default()
+        };
+        let (mesh, location, block, span) = self.held_mesh_with_use(item, input)?;
         let equipped = item.grip.upright().unwrap_or(false);
         let bone = if block {
             super::super::first_person::offhand_pose(equipped, true)
         } else {
-            let dimensions = self.native_sprite_dimensions(item).or_else(|| {
-                let sprite = self
-                    .session_sprite(&item.identifier, item.metadata)
-                    .and_then(|(index, _, _)| self.session_sprite_pixels(index))
-                    .or_else(|| {
-                        self.held_icon_index(item)
-                            .and_then(|index| self.icons.sprites().get(index))
-                    })?;
-                Some([sprite.width, sprite.height])
-            })?;
-            super::super::first_person::offhand_sprite_pose(equipped, dimensions)
+            let dimensions = self.held_mesh_dimensions(item, input)?;
+            offhand_sprite_bone(item, equipped, dimensions)
         }?;
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_OFFHAND_LAYER, [&[bone], &[bone]]);
         Some(FirstPersonItem {
             presentation: push::held_glint(
@@ -170,8 +234,61 @@ impl EquipmentRuntime {
             ),
             camera_space: true,
             alpha_mode: self.first_person_alpha_mode(item, block),
+            emitted_light: self.first_person_emitted_light(item, block),
+            overlays: Vec::new(),
+            pack_model: false,
             java_camera: None,
             java_normal_axis: bevy::math::Vec3::Z,
         })
     }
+
+    /// Places a custom item's ordinary icon in the native offhand pose.
+    pub fn first_person_offhand_icon(
+        &mut self,
+        body: &ActorRigSubmission,
+        item: &WornItem,
+    ) -> Option<FirstPersonItem> {
+        let (mesh, location, span) = self.held_icon_mesh(item)?;
+        let equipped = item.grip.upright().unwrap_or(false);
+        let dimensions = self.held_icon_dimensions(item)?;
+        let bone = offhand_sprite_bone(item, equipped, dimensions)?;
+        let poses = self
+            .poses
+            .memo
+            .share(body, FIRST_PERSON_OFFHAND_LAYER, [&[bone], &[bone]]);
+        Some(FirstPersonItem {
+            presentation: push::held_glint(
+                layer_presentation(body, LAYER_OFF_HAND, mesh, poses, location, 0),
+                item,
+                span,
+            ),
+            camera_space: true,
+            alpha_mode: self.first_person_alpha_mode(item, false),
+            emitted_light: 0,
+            overlays: Vec::new(),
+            pack_model: false,
+            java_camera: None,
+            java_normal_axis: bevy::math::Vec3::Z,
+        })
+    }
+}
+
+/// The first-person off-hand bone of a flat sprite: its render offsets table with no lead of its
+/// own and no held item scale, or the retail off-hand pose.
+fn offhand_sprite_bone(
+    item: &WornItem,
+    equipped: bool,
+    dimensions: [u16; 2],
+) -> Option<render_model::RenderBoneTransform> {
+    let placement = push::held_sprite_placement(item, false);
+    if placement == HeldItemPlacement::Retail {
+        return super::super::first_person::offhand_sprite_pose(equipped, dimensions);
+    }
+    view_bone(render_model::equipment::offset_sprite_display(
+        placement,
+        HeldItemHandSide::Off,
+        HeldItemPerspective::FirstPerson,
+        dimensions,
+        1.0,
+    )?)
 }

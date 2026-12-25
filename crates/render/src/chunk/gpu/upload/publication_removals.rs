@@ -45,6 +45,7 @@ pub(super) fn prepare_publication_removals(
             retirement_pressure = true;
             continue;
         }
+        arena.record_transparent_model_change(entity, None);
         arena
             .allocations
             .remove(&entity)
@@ -57,7 +58,6 @@ pub(super) fn prepare_publication_removals(
         zero_byte_operations = zero_byte_operations.saturating_add(1);
     }
 
-    let mut live_keys = LiveAllocationKeys::default();
     let completed_removals = gpu_removals.take_ready(maximum_zero_byte_operations, |key| {
         if physically_removed_keys.contains(&key) {
             return true;
@@ -65,13 +65,7 @@ pub(super) fn prepare_publication_removals(
         if zero_byte_operations >= maximum_zero_byte_operations {
             return false;
         }
-        if live_keys.contains(
-            key,
-            arena
-                .allocations
-                .values()
-                .map(|allocation| allocation.gpu.key),
-        ) {
+        if arena.allocations.covers(key) {
             return false;
         }
         zero_byte_operations = zero_byte_operations.saturating_add(1);
@@ -116,105 +110,58 @@ pub(super) fn prepare_publication_removals(
     retirement_pressure
 }
 
-/// Uses direct lookups for small passes and shares an index once scans cost a full arena.
-#[derive(Default)]
-struct LiveAllocationKeys {
-    cached: Option<HashSet<SubChunkKey>>,
-    linear_visits: usize,
-}
-
-impl LiveAllocationKeys {
-    /// Indexes the immutable post-retirement keys only after earlier scans visited their count.
-    fn contains(
-        &mut self,
-        key: SubChunkKey,
-        mut allocation_keys: impl ExactSizeIterator<Item = SubChunkKey>,
-    ) -> bool {
-        if let Some(cached) = &self.cached {
-            return cached.contains(&key);
-        }
-        if self.linear_visits >= allocation_keys.len() {
-            let cached = self.cached.insert(allocation_keys.collect());
-            return cached.contains(&key);
-        }
-        let before = allocation_keys.len();
-        let found = allocation_keys.any(|candidate| candidate == key);
-        self.linear_visits = self
-            .linear_visits
-            .saturating_add(before - allocation_keys.len());
-        found
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use bevy::render::renderer::RenderDevice;
+    use render_scene::ChunkUploadToken;
 
-    /// A single receipt retains the early-exit lookup and allocates no index.
-    #[test]
-    fn one_receipt_keeps_its_direct_lookup() {
-        let keys = (0..1_024)
-            .map(|x| SubChunkKey::new(0, x, 0, 0))
-            .collect::<Vec<_>>();
-        for (key, expected_reads, present) in [
-            (keys[0], 1, true),
-            (SubChunkKey::new(0, 1_024, 0, 0), keys.len(), false),
-        ] {
-            let reads = Cell::new(0);
-            let mut lookup = LiveAllocationKeys::default();
-            assert_eq!(
-                lookup.contains(
-                    key,
-                    keys.iter().copied().inspect(|_| reads.set(reads.get() + 1)),
-                ),
-                present,
-            );
-            assert_eq!(reads.get(), expected_reads);
-            assert!(lookup.cached.is_none());
+    /// Measures one frame acknowledging `receipts` air sections beside `residents` allocations.
+    fn acknowledge_air(residents: i32, receipts: i32) -> test_alloc::Allocations {
+        let (device, _) = wgpu::Device::noop(&default());
+        let mut arena = ChunkGpuArena::new(&RenderDevice::from(device));
+        for x in 0..residents {
+            let mut allocation = crate::chunk::tests::retirement_test_allocation();
+            allocation.gpu.key = SubChunkKey::new(0, x, 0, 0);
+            arena
+                .allocations
+                .insert(Entity::from_raw_u32(x as u32).unwrap(), allocation);
         }
+        let config = PublicationServiceConfig::DEFAULT;
+        let allowance = render_api::PublicationAllowance::new(config);
+        let count = receipts as usize;
+        allowance.begin_frame(1, count, 0, count, config.maximum_frame_items);
+        let removals = ChunkGpuRemovalQueue::default();
+        for x in 0..receipts {
+            let permit = allowance.try_admit_zero_byte().unwrap();
+            let permit = permit.into_handoff().unwrap().into_render_entity().unwrap();
+            let pending = PendingGpuRemoval {
+                publications: None,
+                kind: render_api::TerrainRemovalKind::Empty,
+                key: SubChunkKey::new(0, x, 1, 0),
+                token: Some(ChunkUploadToken {
+                    generation: 1,
+                    dirty_since: Instant::now(),
+                }),
+                priority: render_scene::ChunkUploadPriority::new(0.0),
+                permit,
+            };
+            assert!(removals.push(pending).is_ok());
+        }
+        let acknowledgements = ChunkUploadAcknowledgements::default();
+        let budget = ChunkUploadBudget::new(8, u64::MAX);
+        let (pressure, allocated) = test_alloc::measure(|| {
+            prepare_publication_removals(&mut arena, budget, &removals, &acknowledgements, None)
+        });
+        assert!(!pressure);
+        assert_eq!(acknowledgements.drain().len(), count);
+        assert_eq!(allowance.live_permits(), 0);
+        allocated
     }
 
-    /// Repeated absent receipts spend one full scan and one shared index construction.
+    /// Air receipts look their sections up, so their memory cost ignores the resident terrain.
     #[test]
-    fn air_receipts_share_an_index_after_one_full_scan() {
-        let keys = (0..1_024)
-            .map(|x| SubChunkKey::new(0, x, 0, 0))
-            .collect::<Vec<_>>();
-        let reads = Cell::new(0);
-        let mut lookup = LiveAllocationKeys::default();
-        for x in 1_024..1_280 {
-            assert!(!lookup.contains(
-                SubChunkKey::new(0, x, 0, 0),
-                keys.iter().copied().inspect(|_| reads.set(reads.get() + 1)),
-            ));
-        }
-        assert!(lookup.contains(
-            keys[0],
-            keys.iter().copied().inspect(|_| reads.set(reads.get() + 1)),
-        ));
-        assert_eq!(reads.get(), keys.len() * 2);
-    }
-
-    /// A scan crossing the arena-sized work threshold still bounds total key visits linearly.
-    #[test]
-    fn mixed_receipts_bound_scans_before_indexing() {
-        let keys = (0..1_024)
-            .map(|x| SubChunkKey::new(0, x, 0, 0))
-            .collect::<Vec<_>>();
-        let reads = Cell::new(0);
-        let mut lookup = LiveAllocationKeys::default();
-        for key in
-            std::iter::once(keys[0]).chain((1_024..1_280).map(|x| SubChunkKey::new(0, x, 0, 0)))
-        {
-            assert_eq!(
-                lookup.contains(
-                    key,
-                    keys.iter().copied().inspect(|_| reads.set(reads.get() + 1)),
-                ),
-                key == keys[0],
-            );
-        }
-        assert!(reads.get() <= keys.len() * 3);
+    fn air_receipts_cost_the_same_beside_any_amount_of_terrain() {
+        assert_eq!(acknowledge_air(5_000, 32), acknowledge_air(1, 32));
     }
 }

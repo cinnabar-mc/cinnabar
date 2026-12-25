@@ -15,14 +15,16 @@ pub(crate) struct FrozenAirUse {
 pub(super) struct FramePolicy {
     pub held: bool,
     pub before_flush: bool,
-    pub delay_fix_enabled: bool,
     pub aim_rotation: Option<bevy::prelude::Quat>,
     pub release_facing: gameplay::item_use::RiptideFacing,
+    /// Resolves against this tick instead of the next unsent one.
+    pub sample: Option<gameplay::movement::InteractionSample>,
 }
 
-/// Observes one proposal without executing a held-use tick or sending a packet.
+/// Observes one proposal without executing a held-use tick or sending a packet. Marks the player
+/// changed only when its inventory permissions were stale.
 pub(super) fn observe(
-    player_runtime: &client_state::PlayerRuntime,
+    player_runtime: &mut ResMut<client_state::PlayerRuntime>,
     context: &ItemUseContext,
     runtime: &mut ItemUseRuntime,
     movement: &MovementTicker,
@@ -32,16 +34,16 @@ pub(super) fn observe(
     let FramePolicy {
         held,
         before_flush,
-        delay_fix_enabled,
         aim_rotation,
         release_facing,
+        sample: pinned_sample,
     } = policy;
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     let now_millis = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let air_use = selected_air_use_with_projectile(
         player_runtime,
-        stream,
-        runtime.selected_projectile(player_runtime, &context.ui),
+        stream.authority(),
+        runtime.selected_projectile(player_runtime),
     );
     let creative = player_runtime.facts.player_game_mode() == Some(PlayerGameMode::Creative);
     let inventory_revision = player_runtime.selected_hotbar_slot().and_then(|slot| {
@@ -57,10 +59,47 @@ pub(super) fn observe(
             .predicted_selection(&server, inventory_revision.unwrap_or(0))
             .unwrap_or(server)
     });
+    // The ledger owns armor admission, locks and Curse of Binding; a plan here
+    // means the swap can be shown as soon as the press is admitted. Permissions
+    // come from this frame's facts, not the last command that refreshed them.
+    client_shell::ui_resources::update(player_runtime, |player| {
+        player.refresh_inventory_permissions()
+    });
+    let armor_slot = if air_use.is_none() {
+        selection.as_ref().and_then(|selection| {
+            context
+                .ui
+                .inventory_ledger(player_runtime)
+                .armor_equip_slot(&selection.item)
+        })
+    } else {
+        None
+    };
+    let armor_equip = if armor_slot.is_some() {
+        selection
+            .as_ref()
+            .zip(inventory_revision)
+            .and_then(|(selection, revision)| {
+                let preview = context
+                    .ui
+                    .inventory_ledger(player_runtime)
+                    .armor_equip_preview(selection.slot, &selection.item)?;
+                Some(gameplay::item_use::ArmorEquip {
+                    slot: selection.slot,
+                    revision,
+                    from: selection.item.clone(),
+                    armor_slot: preview.armor_slot,
+                    worn: preview.worn,
+                })
+            })
+    } else {
+        None
+    };
+    runtime.observe_armor_equip(armor_equip, armor_slot.is_some());
     let riptide_at = |position| {
         selected_riptide_use(
             player_runtime,
-            stream,
+            stream.authority(),
             context
                 .physics
                 .as_deref()
@@ -76,7 +115,9 @@ pub(super) fn observe(
         )
     };
     // The completed local pose remains available while its movement input waits in the FIFO.
-    if runtime.is_releasing(held)
+    // Server reconciliation reads item facts; only local action observation captures releases.
+    if pinned_sample.is_none()
+        && runtime.is_releasing(held)
         && let Some(edge) = movement.build_action_state()
     {
         let first = runtime.observe_riptide_release(
@@ -90,10 +131,14 @@ pub(super) fn observe(
             view.set_rotation(rotation);
         }
     }
-    if movement.has_held_release() {
+    // A pinned sample reconciles a server write, which a local release
+    // awaiting admission does not hold back.
+    if pinned_sample.is_none() && movement.has_held_release() {
         return None;
     }
-    let sample = if before_flush {
+    let sample = if let Some(sample) = pinned_sample {
+        Some(sample)
+    } else if before_flush {
         movement
             .newest_unsent_sample()
             .map(Into::into)
@@ -104,7 +149,6 @@ pub(super) fn observe(
     let sample = sample?;
     // Pending presses suppress new starts while accepted uses keep advancing.
     let press_pending = context.block_use.press_pending()
-        || (!delay_fix_enabled && context.melee.press_pending())
         || (context.ordered.is_some() && context.melee.has_queued_work(movement))
         || crate::ordered_interactions::is_blocked(context.ordered.as_deref());
     let frame = UseFrame {
@@ -118,7 +162,7 @@ pub(super) fn observe(
         air_use,
         ready: match air_use {
             Some(AirUse::Hold { needs, .. }) => {
-                creative || needs_met(player_runtime, stream, &context.ui, needs)
+                creative || needs_met(player_runtime, stream.authority(), needs)
             }
             Some(AirUse::GlideRocket) => context.physics.as_deref().is_some_and(|physics| {
                 physics.is_active() && physics.mode() == sim::MovementMode::Gliding
@@ -127,11 +171,12 @@ pub(super) fn observe(
         },
         creative,
         inventory_revision,
-        charge_projectile: loading_projectile(player_runtime, stream, &context.ui, creative),
+        charge_projectile: loading_projectile(player_runtime, stream.authority(), creative),
         press_consumed: before_flush
             || press_pending
-            || (!delay_fix_enabled && context.melee.blocks_use_at(now_millis))
-            || context.block_use.press_interacted(),
+            || attack_holds_off(&context.melee, now_millis, runtime.pulse_pending())
+            || context.block_use.press_consumed(),
+        target_takes_use: context.press_target.block_takes_press(movement),
     };
     if let Some(reason) = runtime.press_drop_reason(&frame) {
         gameplay::movement::note_click_drop("use", reason);
@@ -150,9 +195,19 @@ pub(super) fn observe(
     })
 }
 
+/// Whether an unresolved or recent attack holds a use press off; a mod's use pulse skips
+/// this client delay, so an air use can follow an attack.
+fn attack_holds_off(
+    melee: &client_interaction::melee::MeleeRuntime,
+    now: u64,
+    pulse: bool,
+) -> bool {
+    !pulse && (melee.press_pending() || melee.blocks_use_at(now))
+}
+
 /// Commits one proposal through the existing item-use admission and release-fence owners.
 pub(crate) fn admit(
-    player_runtime: &mut client_state::PlayerRuntime,
+    player_runtime: &mut ResMut<client_state::PlayerRuntime>,
     context: &mut ItemUseContext,
     runtime: &mut ItemUseRuntime,
     movement: &mut MovementTicker,
@@ -171,6 +226,11 @@ pub(crate) fn admit(
         frozen.aim_rotation,
         &context.network,
     );
+    if runtime.take_rocket_boost()
+        && let Some(physics) = context.physics.as_deref_mut()
+    {
+        physics.predict_rocket_boost(frozen.frame.tick);
+    }
     if let Some(launch) = runtime.take_riptide_launch()
         && let Some(physics) = context.physics.as_deref_mut()
     {
@@ -181,5 +241,10 @@ pub(crate) fn admit(
             .inventory
             .ledger_mut()
             .settle_use_slot_change(slot, revision, &change);
+    }
+    if let Some((revision, change)) = runtime.take_armor_change() {
+        player_runtime
+            .inventory_commands()
+            .settle_armor_equip(revision, &change);
     }
 }

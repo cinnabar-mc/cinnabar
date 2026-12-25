@@ -13,14 +13,17 @@ use serde_json::{Map, Value};
 use super::{
     super::{SourceDocuments, molang::MolangCompiler},
     clip::{read_json, required_object},
-    environment::unique_geometry_indices,
-    selection::{Selector, condition_text},
+    environment::{unique_by_definition, unique_geometry_indices},
+    selection::{Selector, is_texture_variable, selection_condition},
 };
 
-const MAX_SLOTS_PER_LAYER: usize = 16;
+/// Texture expressions a controller draws with: the native render controller evaluates
+/// only the first three, the samplers a material can bind.
+const MAX_SLOTS_PER_LAYER: usize = 3;
 
 mod material_groups;
 use super::super::materials;
+use assets::EntityMaterialDiagnostics;
 
 pub(super) struct RenderSources<'a> {
     pub root: &'a Path,
@@ -105,10 +108,20 @@ fn compile_uv_anim(molang: &mut MolangCompiler, value: Option<&Value>) -> Option
     Some(components)
 }
 
+/// A compilation's render layers with its entity material counts and provenance.
+pub(super) struct RenderOutput {
+    pub(super) render: EntityRenderData,
+    /// Material declarations and definitions left unresolved past their bounds.
+    pub(super) unresolved: u32,
+    pub(super) diagnostics: EntityMaterialDiagnostics,
+    pub(super) provenance: Box<[assets::entity::material_report::EntityMaterialProvenance]>,
+}
+
+/// Compiles the render layers of every rig, with the pack's entity material counts.
 pub(super) fn compile_render(
     input: RenderSources<'_>,
     molang: &mut MolangCompiler,
-) -> Result<EntityRenderData, AssetError> {
+) -> Result<RenderOutput, AssetError> {
     let RenderSources {
         root,
         payloads,
@@ -118,25 +131,28 @@ pub(super) fn compile_render(
         rigs,
         rig_geometries,
     } = input;
-    let mut controllers = BTreeMap::<Box<str>, Option<&Value>>::new();
     let materials = materials::MaterialStates::load(root, payloads, sources)?;
+    let mut material_table = materials::MaterialTable::default();
+    let mut definitions = Vec::<(Box<str>, &Value)>::new();
     for source in sources
         .iter()
         .filter(|source| source.path.starts_with("render_controllers/"))
     {
         let value = read_json(root, payloads, source)?;
         for (name, definition) in required_object(value, "render_controllers")? {
-            controllers
-                .entry(name.as_str().into())
-                .and_modify(|existing| *existing = None)
-                .or_insert(Some(definition));
+            definitions.push((name.as_str().into(), definition));
         }
     }
+    let controllers = unique_by_definition(definitions, |first, other| first == other);
     let (mut layers, mut slots, mut candidates, mut visibility) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut layer_geometries = Vec::new();
+    let mut material_selections = Vec::new();
+    let mut skipped_draws = 0;
+    let mut controllers_drawn = Vec::new();
+    let mut provenance = materials::provenance::MaterialProvenance::default();
     let mut geometry_parents = None;
-    let geometry_indices = unique_geometry_indices(geometries);
+    let geometry_indices = unique_geometry_indices(geometries)?;
     for (rig_index, rig) in rigs.iter().enumerate() {
         let entity = &symbols[rig.entity_symbol as usize];
         debug_assert!(matches!(
@@ -172,9 +188,9 @@ pub(super) fn compile_render(
             let Some(definition) = definition.as_object() else {
                 continue;
             };
-            let condition = match activation {
+            let condition = match &activation {
                 None => None,
-                Some(text) => match compile_condition(molang, &text) {
+                Some(text) => match compile_condition(molang, text) {
                     Some(index) => Some(index),
                     None => continue,
                 },
@@ -225,23 +241,38 @@ pub(super) fn compile_render(
                     continue;
                 };
                 let first_candidate = candidates.len();
+                let mut default_candidate = None;
                 for (path, source) in leaves {
-                    let condition = match condition_text(&path) {
+                    let text = selection_condition(&path);
+                    let condition = match &text {
                         None => None,
-                        Some(text) => match compile_condition(molang, &text) {
+                        Some(text) => match compile_condition(molang, text) {
                             Some(index) => Some(index),
                             None => continue,
                         },
                     };
+                    // The leaf a default actor draws: every query and variable reads zero.
+                    if default_candidate.is_none()
+                        && text.as_deref().is_none_or(|text| {
+                            MolangCompiler::evaluate_default(text).is_some_and(|value| value != 0.0)
+                        })
+                    {
+                        default_candidate = Some((candidates.len() - first_candidate) as u16);
+                    }
                     candidates.push(EntityRenderCandidate { condition, source });
                 }
                 let count = candidates.len() - first_candidate;
                 if count == 0 {
+                    // Later textures only sample beside a base the engine supplies at runtime.
+                    if slots.len() == first_slot && is_texture_variable(expression) {
+                        break;
+                    }
                     continue;
                 }
                 slots.push(EntityRenderSlot {
                     first_candidate: first_candidate as u32,
                     candidate_count: count as u16,
+                    default_candidate,
                 });
             }
             // Retain unresolved references so activation still controls artwork fallback.
@@ -266,10 +297,13 @@ pub(super) fn compile_render(
                 &mut layer_geometries,
             );
             let rig_first = rig.first_geometry as usize;
+            controllers_drawn.push((entity.identifier.as_ref(), name));
             let groups = material_groups::resolve(
+                (&entity.identifier, name),
                 description,
                 definition,
                 &materials,
+                (&mut material_table, &mut provenance),
                 geometries,
                 rig_geometries[rig_first..rig_first + usize::from(rig.geometry_count)]
                     .iter()
@@ -298,6 +332,7 @@ pub(super) fn compile_render(
                     visibility.push(EntityRenderVisibility {
                         pattern: pattern.to_ascii_lowercase().into(),
                         condition: index,
+                        hide_only: false,
                     });
                 }
             }
@@ -312,9 +347,12 @@ pub(super) fn compile_render(
             let layer = EntityRenderLayer {
                 material: EntityRenderMaterial::Default,
                 material_state: None,
+                material_definition: None,
+                material_masks: None,
                 hurt_color: compile_color(molang, definition.get("is_hurt_color"), "this"),
                 rig: rig_index as u32,
                 condition,
+                material_selection: None,
                 first_slot: first_slot as u32,
                 slot_count: (slots.len() - first_slot) as u16,
                 unresolved_textures: slots.len() == first_slot,
@@ -339,22 +377,38 @@ pub(super) fn compile_render(
                 layer,
                 groups,
                 material_groups::Records {
+                    selections: &mut material_selections,
                     layers: &mut layers,
                     slots: &mut slots,
                     candidates: &mut candidates,
                     visibility: &mut visibility,
                     geometries: &mut layer_geometries,
+                    skipped_draws: &mut skipped_draws,
                 },
                 molang,
             )?;
         }
     }
-    Ok(EntityRenderData {
-        layers: layers.into_boxed_slice(),
-        slots: slots.into_boxed_slice(),
-        candidates: candidates.into_boxed_slice(),
-        visibility: visibility.into_boxed_slice(),
-        geometries: layer_geometries.into_boxed_slice(),
+    let unresolved = materials.unadmitted() + material_table.unresolved();
+    let diagnostics = EntityMaterialDiagnostics {
+        skipped_draws,
+        ..materials.diagnostics(&controllers_drawn)
+    };
+    let (materials, material_masks) = material_table.into_parts();
+    Ok(RenderOutput {
+        render: EntityRenderData {
+            material_selections: material_selections.into_boxed_slice(),
+            layers: layers.into_boxed_slice(),
+            slots: slots.into_boxed_slice(),
+            candidates: candidates.into_boxed_slice(),
+            visibility: visibility.into_boxed_slice(),
+            geometries: layer_geometries.into_boxed_slice(),
+            materials,
+            material_masks,
+        },
+        unresolved,
+        diagnostics,
+        provenance: provenance.finish(),
     })
 }
 
@@ -397,7 +451,7 @@ fn compile_geometry_choices(
     };
     let mark = output.len();
     for (path, geometry) in leaves {
-        let condition = match condition_text(&path) {
+        let condition = match selection_condition(&path) {
             None => None,
             Some(text) => match compile_condition(molang, &text) {
                 Some(index) => Some(index),

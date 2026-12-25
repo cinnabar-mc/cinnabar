@@ -210,12 +210,16 @@ fn local_immobility_preserves_same_session_and_retires_on_session_replacement() 
 fn gravity_defaults_on_and_follows_only_explicit_flag_words() {
     let mut facts = LocalPlayerFacts::new(4);
     assert!(facts.has_gravity() && !facts.uses_uniform_air_drag());
-    assert_eq!(facts.air_drag_modifier(), None);
+    assert_eq!(facts.movement_modifiers().air_drag, None);
     assert!(facts.apply_local_movement_flags(4, immobile(false)));
     assert!(
         facts.has_gravity(),
         "an update without the gravity bit retains it"
     );
+    let doubled = crate::MovementModifiers {
+        air_drag: Some(2.0),
+        ..Default::default()
+    };
     let cleared = crate::MovementFlagUpdate {
         has_gravity: Some(false),
         uniform_air_drag: Some(true),
@@ -223,10 +227,37 @@ fn gravity_defaults_on_and_follows_only_explicit_flag_words() {
     };
     assert!(facts.apply_local_movement_flags(4, cleared));
     assert!(!facts.has_gravity() && facts.uses_uniform_air_drag());
-    assert!(!facts.apply_air_drag_modifier(3, 2.0));
-    assert!(facts.apply_air_drag_modifier(4, 2.0));
-    assert_eq!(facts.air_drag_modifier(), Some(2.0));
+    assert!(!facts.apply_movement_modifiers(3, doubled));
+    assert!(facts.apply_movement_modifiers(4, doubled));
+    assert_eq!(facts.movement_modifiers().air_drag, Some(2.0));
     facts.begin_session(5);
     assert!(facts.has_gravity() && !facts.uses_uniform_air_drag());
-    assert_eq!(facts.air_drag_modifier(), None);
+    assert_eq!(facts.movement_modifiers().air_drag, None);
+}
+
+/// Actor replacement clears movement facts without resetting the active session.
+#[test]
+fn replacement_clears_actor_movement_authority() {
+    let mut facts = LocalPlayerFacts::new(4);
+    facts.movement = super::ActorMovementFacts {
+        immobile: true,
+        gravity_cleared: true,
+        uniform_air_drag: true,
+        legacy_friction: true,
+        push_towards_closest_space: true,
+        modifiers: crate::MovementModifiers {
+            air_drag: Some(2.0),
+            ..Default::default()
+        },
+    };
+    facts.clear_actor_movement_authority(3);
+    assert!(facts.is_immobile());
+    facts.clear_actor_movement_authority(4);
+    assert_eq!(facts.session_id(), 4);
+    assert!(!facts.is_immobile());
+    assert!(facts.has_gravity());
+    assert!(!facts.uses_uniform_air_drag());
+    assert!(!facts.uses_legacy_friction());
+    assert!(!facts.pushes_towards_closest_space());
+    assert_eq!(facts.movement_modifiers().air_drag, None);
 }

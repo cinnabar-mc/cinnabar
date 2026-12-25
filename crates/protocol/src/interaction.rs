@@ -1,4 +1,4 @@
-use bedrock_protocol_1_26_51::enums::{
+use bedrock_protocol_1_26_70::enums::{
     AnimateAction, ContainerEnumName, HandSlot, InteractAction, InventorySourceType,
     ItemReleaseInventoryTransactionActionType, ItemUseInventoryTransactionActionType,
     ItemUseInventoryTransactionClientCooldownState,
@@ -6,15 +6,15 @@ use bedrock_protocol_1_26_51::enums::{
     ItemUseInventoryTransactionTriggerType, ItemUseOnActorInventoryTransactionActionType,
     PlayerActionType,
 };
-use bedrock_protocol_1_26_51::packets::{
+use bedrock_protocol_1_26_70::packets::{
     self, Animate, Interact, InventoryTransaction, PlayerAction,
 };
-use bedrock_protocol_1_26_51::types::{
+use bedrock_protocol_1_26_70::types::{
     ActorRuntimeID, BlockPos, InventoryAction, InventorySource, InventoryTransactionData,
     InventoryTransactionPacketData, ItemStackLegacyRequestID, ItemUseInventoryTransaction,
     LegacySetSlot,
 };
-use bedrock_protocol_1_26_51::wire;
+use bedrock_protocol_1_26_70::wire;
 use thiserror::Error;
 
 use crate::{InventoryPacketError, VerifiedNetworkItemStack};
@@ -96,6 +96,12 @@ pub enum BlockUsePacketError {
     UnsupportedOffhandPrediction,
     #[error("offhand item release is not implemented")]
     UnsupportedOffhandRelease,
+    #[error("armor container slot {0} is outside the armor container")]
+    InvalidArmorSlot(u8),
+    #[error("legacy request ID {0} is not a negative even integer below -1")]
+    InvalidLegacyRequestId(i32),
+    #[error("armor equip change does not name the request's source slot and stack")]
+    ArmorEquipMismatch,
     #[error("player position must contain only finite values")]
     NonFinitePlayerPosition,
     #[error("relative hit position must contain only finite values")]
@@ -231,7 +237,7 @@ pub(crate) fn item_use_transaction(
     }
     let wire_runtime_id = u32::try_from(request.block_runtime_id)
         .map_err(|_| BlockUsePacketError::BlockRuntimeIdOutOfRange(request.block_runtime_id))?;
-    let item = request.selected_item.into_selected_vendor_item()?;
+    let item = request.selected_item.into_transaction_vendor_item()?;
     let destroying = action_type == ItemUseInventoryTransactionActionType::Destroy;
 
     Ok(ItemUseInventoryTransaction {
@@ -278,6 +284,22 @@ pub struct PredictedSlotChange {
     /// The negative client legacy request id `to` carries; unused when `to` is empty.
     pub legacy_request_id: i32,
     pub from: VerifiedNetworkItemStack,
+    pub to: VerifiedNetworkItemStack,
+}
+
+/// One right-click armor equip: the held stack moves to an armor container
+/// slot and the armor it replaces moves to the source hotbar slot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArmorEquipChange {
+    /// The negative client legacy request id the transaction carries.
+    pub legacy_request_id: i32,
+    /// The source hotbar slot holding `from`.
+    pub slot: u8,
+    /// The destination armor container slot: `0` head through `3` feet or `4` body.
+    pub armor_slot: u8,
+    /// The held armor stack in `slot`.
+    pub from: VerifiedNetworkItemStack,
+    /// The armor previously worn in `armor_slot`, or an empty stack.
     pub to: VerifiedNetworkItemStack,
 }
 
@@ -338,14 +360,14 @@ fn held_item_parts(
     Ok((wire::ZigZag32(i32::from(slot)), request.player_position))
 }
 
-struct SlotChangeParts {
-    legacy_request_id: i32,
-    legacy_set_item_slots: Option<Vec<LegacySetSlot>>,
-    actions: Vec<InventoryAction>,
+pub(crate) struct SlotChangeParts {
+    pub legacy_request_id: i32,
+    pub legacy_set_item_slots: Option<Vec<LegacySetSlot>>,
+    pub actions: Vec<InventoryAction>,
 }
 
 /// Records the inventory delta and the legacy request for a changed, nonempty result.
-fn slot_change_parts(
+pub(crate) fn slot_change_parts(
     hand: ItemUseHand,
     slot: u8,
     change: Option<PredictedSlotChange>,
@@ -361,7 +383,7 @@ fn slot_change_parts(
         if !change.to.is_empty() && change.legacy_request_id < 0 {
             legacy_request_id = change.legacy_request_id;
             legacy_set_item_slots = Some(vec![LegacySetSlot {
-                container_enum: ContainerEnumName::Inventorycontainer,
+                container_enum: ContainerEnumName::InventoryContainer,
                 slots: vec![slot].into(),
             }]);
         }
@@ -372,8 +394,8 @@ fn slot_change_parts(
                 bit_flags: None,
             },
             slot: wire::VarUInt(u32::from(slot)),
-            from_item: change.from.into_vendor_item()?,
-            to_item: change.to.into_vendor_item()?,
+            from_item: change.from.into_transaction_vendor_item()?,
+            to_item: change.to.into_transaction_vendor_item()?,
         });
     }
     Ok(SlotChangeParts {
@@ -391,13 +413,66 @@ pub fn click_air_packet(
     request: HeldItemRequest,
     change: Option<PredictedSlotChange>,
 ) -> Result<crate::Packet, BlockUsePacketError> {
+    let parts = slot_change_parts(request.hand, request.selected_slot, change)?;
+    click_air_transaction_packet(request, parts)
+}
+
+/// Builds the click-air transaction vanilla sends for a right-click armor equip.
+///
+/// The single inventory action names the source hotbar slot, whose new stack is
+/// the armor being replaced. The legacy set-slot request names the destination
+/// armor container slot instead, so a refused equip restates the armor without a
+/// second inventory action, matching the native client.
+pub fn click_air_equip_packet(
+    request: HeldItemRequest,
+    change: ArmorEquipChange,
+) -> Result<crate::Packet, BlockUsePacketError> {
+    if request.hand != ItemUseHand::Mainhand
+        || change.slot != request.selected_slot
+        || change.from != request.selected_item
+    {
+        return Err(BlockUsePacketError::ArmorEquipMismatch);
+    }
+    if change.armor_slot >= crate::ARMOR_SLOTS {
+        return Err(BlockUsePacketError::InvalidArmorSlot(change.armor_slot));
+    }
+    if !crate::is_legacy_request_id(change.legacy_request_id) {
+        return Err(BlockUsePacketError::InvalidLegacyRequestId(
+            change.legacy_request_id,
+        ));
+    }
+    let parts = SlotChangeParts {
+        legacy_request_id: change.legacy_request_id,
+        legacy_set_item_slots: Some(vec![LegacySetSlot {
+            container_enum: ContainerEnumName::ArmorContainer,
+            slots: vec![change.armor_slot].into(),
+        }]),
+        actions: vec![InventoryAction {
+            source: InventorySource {
+                source_type: InventorySourceType::ContainerInventory,
+                container_id: Some(wire::I8(0)),
+                bit_flags: None,
+            },
+            slot: wire::VarUInt(u32::from(change.slot)),
+            from_item: change.from.into_transaction_vendor_item()?,
+            to_item: change.to.into_transaction_vendor_item()?,
+        }],
+    };
+    click_air_transaction_packet(request, parts)
+}
+
+/// Encodes one air use with the inventory delta its owner already validated.
+fn click_air_transaction_packet(
+    request: HeldItemRequest,
+    parts: SlotChangeParts,
+) -> Result<crate::Packet, BlockUsePacketError> {
     let (slot, from_position) = held_item_parts(&request)?;
-    let item = request.selected_item.into_selected_vendor_item()?;
+    let item = request.selected_item.into_transaction_vendor_item()?;
     let SlotChangeParts {
         legacy_request_id,
         legacy_set_item_slots,
         actions,
-    } = slot_change_parts(request.hand, request.selected_slot, change)?;
+    } = parts;
     Ok(crate::Packet::new(InventoryTransaction {
         legacy_request_id: ItemStackLegacyRequestID(legacy_request_id),
         legacy_set_item_slots,
@@ -456,6 +531,14 @@ pub fn use_item_as_attack_packet(
     Ok(packet)
 }
 
+/// Whether a packet sends an actor attack transaction.
+#[must_use]
+pub fn is_actor_attack(packet: &crate::Packet) -> bool {
+    matches!(&*packet.data, packets::Packet::InventoryTransaction(packet)
+        if matches!(&packet.transaction, InventoryTransactionPacketData::ItemUseOnActorInventoryTransaction { action_type, .. }
+            if *action_type == ItemUseOnActorInventoryTransactionActionType::Attack))
+}
+
 /// Native action aim rotation runs for actor attacks and held-item releases.
 #[must_use]
 pub fn is_aim_assist_rotation_action(packet: &crate::Packet) -> bool {
@@ -463,9 +546,11 @@ pub fn is_aim_assist_rotation_action(packet: &crate::Packet) -> bool {
         return false;
     };
     match &packet.transaction {
-        InventoryTransactionPacketData::ItemReleaseInventoryTransaction { action_type, .. } => {
-            *action_type == ItemReleaseInventoryTransactionActionType::Release
-        }
+        InventoryTransactionPacketData::ItemReleaseInventoryTransaction {
+            hand: bedrock_protocol_1_26_70::enums::HandSlot::Mainhand,
+            action_type,
+            ..
+        } => *action_type == ItemReleaseInventoryTransactionActionType::Release,
         InventoryTransactionPacketData::ItemUseOnActorInventoryTransaction {
             action_type, ..
         } => *action_type == ItemUseOnActorInventoryTransactionActionType::Attack,
@@ -484,11 +569,12 @@ pub fn release_item_packet(request: HeldItemRequest) -> Result<crate::Packet, Bl
         return Err(BlockUsePacketError::UnsupportedOffhandRelease);
     }
     let (slot, from_position) = held_item_parts(&request)?;
-    let item = request.selected_item.into_selected_vendor_item()?;
+    let item = request.selected_item.into_transaction_vendor_item()?;
     Ok(crate::Packet::new(InventoryTransaction {
         legacy_request_id: ItemStackLegacyRequestID(0),
         legacy_set_item_slots: None,
         transaction: InventoryTransactionPacketData::ItemReleaseInventoryTransaction {
+            hand: bedrock_protocol_1_26_70::enums::HandSlot::Mainhand,
             actions: InventoryTransactionData {
                 actions: Vec::new(),
             },
@@ -526,12 +612,13 @@ pub fn use_actor_packet(request: ActorUseRequest) -> Result<crate::Packet, Actor
         ActorUseAction::Attack => ItemUseOnActorInventoryTransactionActionType::Attack,
         ActorUseAction::Interact => ItemUseOnActorInventoryTransactionActionType::Interact,
     };
-    let item = request.selected_item.into_selected_vendor_item()?;
+    let item = request.selected_item.into_transaction_vendor_item()?;
 
     Ok(crate::Packet::new(InventoryTransaction {
         legacy_request_id: ItemStackLegacyRequestID(0),
         legacy_set_item_slots: None,
         transaction: InventoryTransactionPacketData::ItemUseOnActorInventoryTransaction {
+            hand: bedrock_protocol_1_26_70::enums::HandSlot::Mainhand,
             actions: InventoryTransactionData {
                 actions: Vec::new(),
             },
@@ -546,27 +633,46 @@ pub fn use_actor_packet(request: ActorUseRequest) -> Result<crate::Packet, Actor
 }
 
 /// Why the local arm swung, as carried by an outbound swing animation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SwingSource {
+    None,
     Build,
     Mine,
     Interact,
     Attack,
+    /// A held item's own use, such as a rocket boost while gliding.
+    UseItem,
     ThrowItem,
     DropItem,
+    Event,
 }
 
 impl SwingSource {
+    /// Resolves a received source, using the absent-source value for unknown names.
+    pub fn from_wire_name(name: Option<&str>) -> Self {
+        name.and_then(|name| {
+            <Self as serde::Deserialize>::deserialize(serde::de::value::StrDeserializer::<
+                serde::de::value::Error,
+            >::new(name))
+            .ok()
+        })
+        .unwrap_or(Self::None)
+    }
+
     // The vanilla client sends the lowercase name; servers that match it exactly drop the
     // connection on any other casing.
     const fn wire_name(self) -> &'static str {
         match self {
+            Self::None => "none",
             Self::Build => "build",
             Self::Mine => "mine",
             Self::Interact => "interact",
             Self::Attack => "attack",
+            Self::UseItem => "useitem",
             Self::ThrowItem => "throwitem",
             Self::DropItem => "dropitem",
+            Self::Event => "event",
         }
     }
 }
@@ -581,7 +687,7 @@ pub fn start_item_use_on_packet(
 ) -> crate::Packet {
     crate::Packet::new(PlayerAction {
         player_runtime_id: ActorRuntimeID(local_runtime_id),
-        action: PlayerActionType::Startitemuseon,
+        action: PlayerActionType::StartItemUseOn,
         block_position: block_pos(clicked),
         result_pos: block_pos(destination),
         face: wire::ZigZag32(i32::from(face)),
@@ -593,10 +699,42 @@ pub fn start_item_use_on_packet(
 pub fn stop_item_use_on_packet(local_runtime_id: u64, destination: [i32; 3]) -> crate::Packet {
     crate::Packet::new(PlayerAction {
         player_runtime_id: ActorRuntimeID(local_runtime_id),
-        action: PlayerActionType::Stopitemuseon,
+        action: PlayerActionType::StopItemUseOn,
         block_position: block_pos(destination),
         result_pos: block_pos([0; 3]),
         face: wire::ZigZag32(0),
+    })
+}
+
+/// Requests that the server destroy the targeted block as a creative player action.
+#[must_use]
+pub fn creative_destroy_block_packet(
+    local_runtime_id: u64,
+    block_position: [i32; 3],
+    face: u8,
+) -> crate::Packet {
+    crate::Packet::new(PlayerAction {
+        player_runtime_id: ActorRuntimeID(local_runtime_id),
+        action: PlayerActionType::CreativeDestroyBlock,
+        block_position: block_pos(block_position),
+        result_pos: block_pos([0; 3]),
+        face: wire::ZigZag32(i32::from(face)),
+    })
+}
+
+/// Reports a destroy the client refused to start because the player may not break the block.
+#[must_use]
+pub fn deny_destroy_block_packet(
+    local_runtime_id: u64,
+    block_position: [i32; 3],
+    face: u8,
+) -> crate::Packet {
+    crate::Packet::new(PlayerAction {
+        player_runtime_id: ActorRuntimeID(local_runtime_id),
+        action: PlayerActionType::DenyDestroyBlock,
+        block_position: block_pos(block_position),
+        result_pos: block_pos([0; 3]),
+        face: wire::ZigZag32(i32::from(face)),
     })
 }
 
@@ -605,7 +743,7 @@ pub fn stop_item_use_on_packet(local_runtime_id: u64, destination: [i32; 3]) -> 
 pub fn stop_sleeping_packet(local_runtime_id: u64) -> crate::Packet {
     crate::Packet::new(PlayerAction {
         player_runtime_id: ActorRuntimeID(local_runtime_id),
-        action: PlayerActionType::Stopsleeping,
+        action: PlayerActionType::StopSleeping,
         block_position: block_pos([0; 3]),
         result_pos: block_pos([0; 3]),
         face: wire::ZigZag32(0),
@@ -624,7 +762,7 @@ pub fn stop_riding_packet(
         return Err(ActorUsePacketError::NonFinitePlayerPosition);
     }
     Ok(crate::Packet::new(Interact {
-        action: InteractAction::Stopriding,
+        action: InteractAction::StopRiding,
         target_runtime_id: ActorRuntimeID(mount_runtime_id),
         position: Some(player_position.into()),
     }))
@@ -634,7 +772,7 @@ pub fn stop_riding_packet(
 #[must_use]
 pub fn entity_hover_packet(target: Option<(u64, [f32; 3])>) -> crate::Packet {
     crate::Packet::new(Interact {
-        action: InteractAction::Interactupdate,
+        action: InteractAction::InteractUpdate,
         target_runtime_id: ActorRuntimeID(target.map_or(0, |(id, _)| id)),
         position: target.map(|(_, point)| point.into()),
     })
@@ -644,6 +782,7 @@ pub fn entity_hover_packet(target: Option<(u64, [f32; 3])>) -> crate::Packet {
 #[must_use]
 pub fn swing_arm_packet(local_runtime_id: u64, source: SwingSource) -> crate::Packet {
     crate::Packet::new(Animate {
+        hand: bedrock_protocol_1_26_70::enums::HandSlot::Mainhand,
         action: AnimateAction::Swing,
         target_actor_runtime_id: ActorRuntimeID(local_runtime_id),
         data: wire::F32LE(0.0),

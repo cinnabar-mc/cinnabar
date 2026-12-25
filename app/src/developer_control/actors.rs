@@ -7,14 +7,43 @@ use render_scene::ActorRenderFrame;
 use serde_json::{Value, json};
 
 use {
-    crate::{block_entities::SpawnerDisplayPublisher, runtime::world::ClientWorld},
-    client_presentation::camera::FlyCamera,
+    crate::block_entities::SpawnerDisplayPublisher, client_presentation::camera::FlyCamera,
+    session_world::ClientWorld,
 };
 
 const MAX_INSTANCES: usize = 512;
 const MAX_MATRIX_ROWS: usize = 8_192;
 const MAX_GEOMETRY_VERTICES: usize = 4_096;
 const MAX_TOTAL_VERTICES: usize = 16_384;
+
+/// Counts published item instances independently of the player's skin arms.
+fn hand_item_counts(instances: &[render_model::ActorGpuInstance]) -> [usize; 2] {
+    let mut counts = [0; 2];
+    for instance in instances {
+        if instance.texture_layer & render_model::HAND_ITEM_LAYER_FLAG != 0 {
+            let offhand = instance.texture_layer & render_model::HAND_OFFHAND_LAYER_FLAG != 0;
+            counts[usize::from(offhand)] += 1;
+        }
+    }
+    counts
+}
+
+/// Reports the last published first-person items for capture acceptance checks.
+pub(super) fn hand_snapshot(world: &World) -> Value {
+    let Some(frame) = world
+        .get_resource::<render_scene::HandRigScene>()
+        .and_then(|scene| scene.frame())
+    else {
+        return Value::Null;
+    };
+    let [main, offhand] = hand_item_counts(&frame.rig.instances);
+    json!({
+        "frame_generation": frame.rig.frame_generation,
+        "geometry_revision": frame.rig.geometry_revision,
+        "main_item_instances": main,
+        "offhand_item_instances": offhand,
+    })
+}
 
 fn camera(world: &World) -> Option<Value> {
     world.archetypes().iter().flat_map(|archetype| archetype.entities()).find_map(|entity| {
@@ -47,7 +76,7 @@ pub(crate) fn manifest_actor(
 ) -> Option<(&client_world::ActorSnapshot, bool)> {
     let network = world
         .get_resource::<ClientWorld>()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| stream.authority())
         .filter(|authority| authority.actor_session_id() == session_id);
     if let Some(authority) = network {
@@ -59,9 +88,30 @@ pub(crate) fn manifest_actor(
         .map(|actor| (actor, true))
 }
 
+/// The session's entity material counts, recorded once per server pack compile, and the
+/// render world's count of actor materials drawn with the unauthored pipeline instead.
+fn material_report(world: &World) -> Value {
+    let pack = world
+        .get_resource::<ClientWorld>()
+        .and_then(|client| client.connection.pack_entities.as_ref());
+    json!({
+        "server_pack": pack.is_some(),
+        "entity_materials": pack.and_then(|pack| pack.material_report.as_ref()).map(|report| report.diagnostics),
+        "entity": super::materials::entity_materials(world),
+        "blocks": super::materials::block_materials(world),
+        "pipeline_fallbacks": world
+            .get_resource::<render_scene::ActorPipelineReadiness>()
+            .map(render_scene::ActorPipelineReadiness::material_fallbacks),
+    })
+}
+
 pub(super) fn snapshot(world: &World) -> Value {
     let Some(frame) = world.get_resource::<ActorRenderFrame>() else {
-        return json!({ "available": false, "camera": camera(world) });
+        return json!({
+            "available": false,
+            "camera": camera(world),
+            "materials": material_report(world),
+        });
     };
     let rig = &frame.rig;
     let mut entries = rig
@@ -146,7 +196,7 @@ pub(super) fn snapshot(world: &World) -> Value {
                 "unique_id": actor.map(|actor| actor.unique_id),
                 "identifier": identifier,
                 "display_actor": resolved.map(|(_, display)| display),
-                "actor_lifetime_matches": actor.map(|actor| actor.spawn_revision == identity.spawn_revision),
+                "actor_lifetime_matches": actor.map(|actor| actor.render_spawn_revision == identity.spawn_revision),
                 "spawn_revision": identity.spawn_revision,
                 "ingress_sequence": identity.ingress_sequence,
                 "source_tick": identity.source_tick,
@@ -188,7 +238,6 @@ pub(super) fn snapshot(world: &World) -> Value {
         "available": true,
         "frame_generation": rig.frame_generation,
         "geometry_revision": rig.geometry_revision,
-        "instance_revision": frame.instance_revision,
         "skin_revision": frame.skin_revision,
         "artwork_identity": frame.artwork_pages().identity(),
         "total_frame_instances": rig.instances.len(),
@@ -198,7 +247,45 @@ pub(super) fn snapshot(world: &World) -> Value {
         "matrix_rows": MAX_MATRIX_ROWS - matrix_budget,
         "geometry_vertices": MAX_TOTAL_VERTICES - vertex_budget,
         "camera": camera(world),
+        "materials": material_report(world),
         "instances": instances,
         "geometries": geometries,
     })
+}
+
+#[cfg(test)]
+mod hand_tests {
+    use super::*;
+
+    #[test]
+    fn hand_draw_counts_items_without_counting_skin_arms() {
+        let item = render_model::HAND_ITEM_LAYER_FLAG;
+        let offhand = render_model::HAND_OFFHAND_LAYER_FLAG;
+        let instances = [0, item, item | 1, item | offhand, offhand].map(|texture_layer| {
+            render_model::ActorGpuInstance {
+                texture_layer,
+                ..Default::default()
+            }
+        });
+        assert_eq!(hand_item_counts(&instances), [2, 1]);
+        assert_eq!(hand_item_counts(&[]), [0, 0]);
+        assert!(hand_snapshot(&World::new()).is_null());
+    }
+}
+
+#[cfg(test)]
+mod material_report_tests {
+    use super::*;
+
+    #[test]
+    fn the_snapshot_reports_render_target_fallbacks_beside_entity_material_counts() {
+        let mut world = World::new();
+        let readiness = render_scene::ActorPipelineReadiness::default();
+        readiness.publish_material_fallbacks(3);
+        world.insert_resource(readiness);
+        let report = material_report(&world);
+        assert_eq!(report["pipeline_fallbacks"], json!(3));
+        assert_eq!(report["server_pack"], json!(false));
+        assert_eq!(report["entity_materials"], Value::Null);
+    }
 }

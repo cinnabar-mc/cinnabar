@@ -1,17 +1,45 @@
 //! Callback-scoped native motion, food, actor and combat evidence, and its validation.
-use crate::{CombatObservation, MotionObservation, ObservedActor, VitalsObservation};
+use crate::{
+    ActorLife, CombatObservation, MotionObservation, ObservedActor, VitalsObservation,
+    WorldTimeObservation,
+};
 use anyhow::{Result, ensure};
+use std::sync::Arc;
+
+/// Most published actor lives; the app checks it covers every actor its world admits.
+pub const MAX_ACTOR_LIVES: usize = 8_193;
+
+/// One admitted actor's current life, published for `read-actor-lives`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActorLifeObservation {
+    pub runtime_id: u64,
+    /// Player rows require the players grant; other actors require entities.
+    pub player: bool,
+    pub life: ActorLife,
+}
+
+/// A retained combat event and its actor life captured by the owning authority.
+#[derive(Clone, Copy, Debug)]
+pub struct RecordedCombatObservation {
+    pub event: CombatObservation,
+    pub life: Option<u64>,
+}
 
 /// Callback-scoped read-only facts captured by native owning adapters.
 #[derive(Clone, Default)]
 pub struct ModuleObservations {
-    /// Confirmed activations in the current native counting interval; absent while tracking is disabled.
-    pub local_totem_uses: Option<u32>,
+    /// The server world clock, fenced to the session that set it.
+    pub world_time: Option<WorldTimeObservation>,
     pub motion: Option<MotionObservation>,
     pub vitals: Option<VitalsObservation>,
     pub ping_ms: Option<u32>,
+    /// Nearest first: the nearest `MAX_OBSERVED_ACTORS` players and the nearest
+    /// `MAX_OBSERVED_ACTORS` other actors, so a grant's prefix is its kinds' nearest actors.
     pub actors: Vec<ObservedActor>,
-    pub combat: Vec<CombatObservation>,
+    pub combat: Vec<RecordedCombatObservation>,
+    /// Every admitted actor in the current dimension, sorted by runtime ID; shared by every mod
+    /// in one frame.
+    pub actor_lives: Arc<Vec<ActorLifeObservation>>,
 }
 
 /// Checks one finite world vector without inventing missing native evidence.
@@ -21,6 +49,10 @@ fn finite(point: (f32, f32, f32)) -> bool {
 
 /// Rejects malformed or oversized native facts before any sandbox import can read them.
 pub(super) fn validate(facts: &ModuleObservations) -> Result<()> {
+    ensure!(
+        facts.world_time.is_none_or(|time| time.session != 0),
+        "invalid world time observation"
+    );
     ensure!(
         facts.motion.as_ref().is_none_or(|m| m.session != 0
             && m.yaw.is_finite()
@@ -47,31 +79,37 @@ pub(super) fn validate(facts: &ModuleObservations) -> Result<()> {
         "invalid held food observation"
     );
     ensure!(
-        facts.actors.len() <= mod_api::MAX_OBSERVED_ACTORS
-            && facts.actors.iter().all(|observed| {
-                let a = &observed.actor;
-                a.session != 0
-                    && a.runtime_id != 0
-                    && finite(a.position)
-                    && a.look_origin.is_none_or(finite)
-                    && a.look_direction.is_none_or(finite)
-                    && a.yaw.is_finite()
-                    && a.pitch.is_finite()
-                    && a.identifier.len() <= 128
-                    && !a.identifier.chars().any(char::is_control)
-                    && a.name.len() <= mod_api::MAX_OBSERVED_ACTOR_NAME_BYTES
-                    && !a.name.chars().any(char::is_control)
-                    && a.health.is_none_or(|n| n.is_finite() && n >= 0.)
-                    && observed.max_health.is_none_or(|n| n.is_finite() && n > 0.)
-                    && a.boxes.len() <= mod_api::MAX_OBSERVED_ACTOR_BOXES
-                    && a.boxes.iter().all(|b| {
-                        finite(b.min)
-                            && finite(b.max)
-                            && b.min.0 <= b.max.0
-                            && b.min.1 <= b.max.1
-                            && b.min.2 <= b.max.2
-                    })
-            }),
+        [true, false].into_iter().all(|player| {
+            facts
+                .actors
+                .iter()
+                .filter(|observed| observed.actor.player == player)
+                .count()
+                <= mod_api::MAX_OBSERVED_ACTORS
+        }) && facts.actors.iter().all(|observed| {
+            let a = &observed.actor;
+            a.session != 0
+                && a.runtime_id != 0
+                && finite(a.position)
+                && a.look_origin.is_none_or(finite)
+                && a.look_direction.is_none_or(finite)
+                && a.yaw.is_finite()
+                && a.pitch.is_finite()
+                && a.identifier.len() <= 128
+                && !a.identifier.chars().any(char::is_control)
+                && a.name.len() <= mod_api::MAX_OBSERVED_ACTOR_NAME_BYTES
+                && !a.name.chars().any(char::is_control)
+                && a.health.is_none_or(|n| n.is_finite() && n >= 0.)
+                && observed.max_health.is_none_or(|n| n.is_finite() && n > 0.)
+                && a.boxes.len() <= mod_api::MAX_OBSERVED_ACTOR_BOXES
+                && a.boxes.iter().all(|b| {
+                    finite(b.min)
+                        && finite(b.max)
+                        && b.min.0 <= b.max.0
+                        && b.min.1 <= b.max.1
+                        && b.min.2 <= b.max.2
+                })
+        }),
         "invalid actor observation"
     );
     ensure!(
@@ -79,14 +117,26 @@ pub(super) fn validate(facts: &ModuleObservations) -> Result<()> {
             && facts
                 .combat
                 .windows(2)
-                .all(|events| events[0].sequence < events[1].sequence)
-            && facts.combat.iter().all(|e| e.sequence != 0
-                && e.session != 0
-                && e.runtime_id != 0
-                && finite(e.position)
-                && e.distance
-                    .is_none_or(|n| n.is_finite() && (0.0..=128.0).contains(&n))),
+                .all(|events| events[0].event.sequence < events[1].event.sequence)
+            && facts
+                .combat
+                .iter()
+                .map(|recorded| &recorded.event)
+                .all(|e| e.sequence != 0
+                    && e.session != 0
+                    && e.runtime_id != 0
+                    && finite(e.position)
+                    && e.distance
+                        .is_none_or(|n| n.is_finite() && (0.0..=128.0).contains(&n))),
         "invalid combat observation"
+    );
+    ensure!(
+        facts.actor_lives.len() <= MAX_ACTOR_LIVES
+            && facts
+                .actor_lives
+                .windows(2)
+                .all(|lives| lives[0].runtime_id < lives[1].runtime_id),
+        "invalid actor life observation"
     );
     Ok(())
 }
@@ -123,17 +173,21 @@ mod tests {
                     health: Some(20.),
                 },
                 max_health: Some(20.),
+                unique_id: -5,
             }],
-            combat: vec![CombatObservation {
-                sequence: 1,
-                session: 1,
-                dimension: 0,
-                kind: CombatKind::Hurt,
-                local: false,
-                player: true,
-                runtime_id: 5,
-                distance: None,
-                position: (0., 0., 0.),
+            combat: vec![RecordedCombatObservation {
+                life: Some(1),
+                event: CombatObservation {
+                    sequence: 1,
+                    session: 1,
+                    dimension: 0,
+                    kind: CombatKind::Hurt,
+                    local: false,
+                    player: true,
+                    runtime_id: 5,
+                    distance: None,
+                    position: (0., 0., 0.),
+                },
             }],
             ..Default::default()
         }
@@ -153,5 +207,47 @@ mod tests {
         facts.actors.clear();
         facts.combat.push(facts.combat[0]);
         assert!(validate(&facts).is_err());
+    }
+
+    /// Each kind may fill its own observation limit, so one kind never displaces the other.
+    #[test]
+    fn actor_rows_are_bounded_per_kind() {
+        let mut facts = facts();
+        let player = facts.actors[0].clone();
+        let mut other = player.clone();
+        other.actor.player = false;
+        facts.actors = [player, other]
+            .into_iter()
+            .flat_map(|row| std::iter::repeat_n(row, mod_api::MAX_OBSERVED_ACTORS))
+            .collect();
+        assert!(validate(&facts).is_ok());
+        facts.actors.push(facts.actors[0].clone());
+        assert!(validate(&facts).is_err());
+    }
+
+    /// Lives must stay sorted by unique runtime ID, within the published bound.
+    #[test]
+    fn unsorted_repeated_or_oversized_lives_are_rejected() {
+        let life = |runtime_id| ActorLifeObservation {
+            runtime_id,
+            player: false,
+            life: ActorLife {
+                life: 1,
+                dead: false,
+            },
+        };
+        let mut facts = ModuleObservations {
+            actor_lives: Arc::new(vec![life(1), life(5)]),
+            ..Default::default()
+        };
+        assert!(validate(&facts).is_ok());
+        facts.actor_lives = Arc::new(vec![life(5), life(1)]);
+        assert!(validate(&facts).is_err());
+        facts.actor_lives = Arc::new(vec![life(5), life(5)]);
+        assert!(validate(&facts).is_err());
+        facts.actor_lives = Arc::new((0..=MAX_ACTOR_LIVES as u64).map(life).collect());
+        assert!(validate(&facts).is_err());
+        Arc::make_mut(&mut facts.actor_lives).pop();
+        assert!(validate(&facts).is_ok());
     }
 }

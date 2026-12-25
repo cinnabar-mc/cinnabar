@@ -9,6 +9,47 @@ fn started(current: f32) -> LocalMovementSpeedAuthority {
     authority
 }
 
+/// Reporting invalidation follows arrival order and ends at a supported update or reset.
+#[test]
+fn unsupported_reporting_respects_scope_and_lifetimes() {
+    let mut authority = started(0.1);
+    for (session, sequence, dimension) in [(8, 2, 0), (7, 2, 1), (7, 1, 0)] {
+        authority.invalidate_reported(session, sequence, dimension);
+        assert_eq!(authority.reported_current(), authority.current());
+    }
+    authority.invalidate_reported(7, 2, 0);
+    assert_eq!(authority.reported_current(), None);
+    assert!(!authority.apply(7, 2, 0, attribute(0.2, 0.2, None)));
+    assert_eq!(authority.reported_current(), None);
+    authority.set_sprinting(true);
+    authority.apply_effect(
+        7,
+        3,
+        protocol::ActorEffectEvent {
+            dimension: 0,
+            actor_runtime_id: 7,
+            action: protocol::ActorEffectAction::Add,
+            effect_id: protocol_ids::Effect::Speed.wire_value(),
+            amplifier: 0,
+            particles: false,
+            ambient: false,
+            duration_ticks: 600,
+            tick: 0,
+        },
+    );
+    assert_eq!(authority.reported_current(), None);
+    assert!(authority.apply(7, 4, 0, attribute(f64::from(0.2_f32), 0.2, None)));
+    assert_eq!(authority.reported_current(), Some(f64::from(0.2_f32)));
+    authority.invalidate_reported(7, 5, 0);
+    authority.replace_dimension(7, 1);
+    assert!(authority.apply(7, 1, 1, attribute(f64::from(0.3_f32), 0.3, None)));
+    assert_eq!(authority.reported_current(), Some(f64::from(0.3_f32)));
+    authority.invalidate_reported(7, 2, 1);
+    authority.begin_session(8, 0);
+    assert!(authority.apply(8, 1, 0, attribute(f64::from(0.4_f32), 0.4, None)));
+    assert_eq!(authority.reported_current(), Some(f64::from(0.4_f32)));
+}
+
 #[test]
 fn server_effective_sprint_without_modifiers_is_never_boosted_twice() {
     let mut authority = started(0.1);
@@ -21,7 +62,7 @@ fn server_effective_sprint_without_modifiers_is_never_boosted_twice() {
     assert_eq!(authority.current(), Some(f64::from(0.13_f32)));
     assert_eq!(
         authority.prediction_speed(),
-        Some(f64::from(0.13_f32 / sim::SPRINT_SPEED_MULTIPLIER as f32))
+        Some(crate::test_support::pre_sprint_speed(0.13))
     );
 
     // The packet removed the local modifier: native sprint stop cannot remove it again.
@@ -49,17 +90,13 @@ fn sprint_restart_after_attribute_resend_does_not_compound_speed() {
 #[test]
 fn local_edges_preserve_custom_speed_and_remove_only_installed_modifier() {
     let mut authority = started(0.12);
-    let base = authority.current().unwrap() as f32;
     authority.set_sprinting(true);
-    let boosted = base * sim::SPRINT_SPEED_MULTIPLIER as f32;
+    let boosted = 0.12_f32 * sim::SPRINT_SPEED_MULTIPLIER as f32;
     assert_eq!(authority.current(), Some(f64::from(boosted)));
     authority.set_sprinting(true);
     assert_eq!(authority.current(), Some(f64::from(boosted)));
     authority.set_sprinting(false);
-    assert_eq!(
-        authority.current(),
-        Some(f64::from(boosted / sim::SPRINT_SPEED_MULTIPLIER as f32))
-    );
+    assert_eq!(authority.current(), Some(f64::from(0.12_f32)));
 
     authority.adopt_server_sprinting(Some(true));
     assert!(authority.apply(7, 2, 0, attribute(f64::from(0.18_f32), 0.12, Some(1.5))));
@@ -72,10 +109,16 @@ fn metadata_adopts_sprint_without_modifying_attribute() {
     let mut authority = started(0.12);
     authority.adopt_server_sprinting(Some(true));
     authority.set_sprinting(true);
-    assert_eq!(authority.current(), Some(f64::from(0.12_f32)));
+    assert_eq!(
+        authority.current(),
+        Some(crate::test_support::joined_speed(0.12))
+    );
     authority.adopt_server_sprinting(Some(false));
     authority.set_sprinting(false);
-    assert_eq!(authority.current(), Some(f64::from(0.12_f32)));
+    assert_eq!(
+        authority.current(),
+        Some(crate::test_support::joined_speed(0.12))
+    );
 }
 
 #[test]
@@ -103,7 +146,10 @@ fn invalid_updates_are_consumed_without_overwriting_last_valid_authority() {
     let mut authority = started(0.2);
     for (sequence, value) in [(2, f64::NAN), (3, f64::INFINITY), (4, -0.1), (5, 1.0e6)] {
         assert!(!authority.apply(7, sequence, 0, attribute(value, 0.1, None)));
-        assert_eq!(authority.current(), Some(f64::from(0.2_f32)));
+        assert_eq!(
+            authority.current(),
+            Some(crate::test_support::joined_speed(0.2))
+        );
     }
     assert!(!authority.apply(7, 5, 0, attribute(0.9, 0.9, None)));
     for (sequence, factor) in [
@@ -113,9 +159,13 @@ fn invalid_updates_are_consumed_without_overwriting_last_valid_authority() {
         (9, 1.0 + (-0.999_999_94_f32)),
     ] {
         let mut invalid = attribute(0.3, 0.1, None);
-        invalid.sprint_modifier = Some(factor);
+        invalid.set_sprint_modifier(Some(factor));
+        invalid.current = 0.3;
         assert!(!authority.apply(7, sequence, 0, invalid));
-        assert_eq!(authority.current(), Some(f64::from(0.2_f32)));
+        assert_eq!(
+            authority.current(),
+            Some(crate::test_support::joined_speed(0.2))
+        );
     }
 }
 
@@ -123,7 +173,7 @@ fn invalid_updates_are_consumed_without_overwriting_last_valid_authority() {
 fn processed_sprint_rewrites_keep_the_effective_attribute() {
     let mut input = sim::MovementInput {
         sprinting: true,
-        movement_speed: Some(f64::from(0.13_f32 / sim::SPRINT_SPEED_MULTIPLIER as f32)),
+        movement_speed: Some(crate::test_support::pre_sprint_speed(0.13)),
         ..sim::MovementInput::default()
     };
     input.sprinting = false;
@@ -133,7 +183,7 @@ fn processed_sprint_rewrites_keep_the_effective_attribute() {
     preserve_effective_speed(&mut input, false);
     assert_eq!(
         input.movement_speed,
-        Some(f64::from(0.13_f32 / sim::SPRINT_SPEED_MULTIPLIER as f32))
+        Some(crate::test_support::pre_sprint_speed(0.13))
     );
 }
 
@@ -214,6 +264,42 @@ fn speed_effect_before_the_first_attribute_uses_the_default_and_local_sprint() {
     assert_eq!(authority.current(), None);
 }
 
+/// Slowness slows the next tick at once and leaves an active Speed effect in place.
+#[test]
+fn slowness_changes_the_speed_without_waiting_for_an_attribute() {
+    use protocol::ActorEffectAction::{Add, Remove};
+    use protocol_ids::Effect::{Slowness, Speed};
+
+    let mut authority = LocalMovementSpeedAuthority::default();
+    authority.begin_session(7, 0);
+    let default = sim::DEFAULT_MOVEMENT_SPEED as f32;
+    let speed_ii = 1.0 + 2.0 * 0.2_f32;
+    let slowness_ii = 1.0 - 2.0 * 0.15_f32;
+    for (sequence, action, effect, expected) in [
+        (1, Add, Speed, default * speed_ii),
+        (2, Add, Slowness, default * speed_ii * slowness_ii),
+        (3, Remove, Speed, default * slowness_ii),
+        (4, Remove, Slowness, default),
+    ] {
+        authority.apply_effect(
+            7,
+            sequence,
+            protocol::ActorEffectEvent {
+                dimension: 0,
+                actor_runtime_id: 42,
+                action,
+                effect_id: effect.wire_value(),
+                amplifier: 1,
+                particles: false,
+                ambient: false,
+                duration_ticks: 600,
+                tick: 100,
+            },
+        );
+        assert_eq!(authority.current(), Some(f64::from(expected)));
+    }
+}
+
 /// Effect admission checks the actual sprint factor and retains the last safe state.
 #[test]
 fn speed_effect_rejects_an_unsafe_current_with_a_custom_sprint_factor() {
@@ -237,7 +323,7 @@ fn speed_effect_rejects_an_unsafe_current_with_a_custom_sprint_factor() {
     };
     authority.apply_effect(7, 2, event);
     assert_eq!(authority.current(), Some(current));
-    assert_eq!(authority.active_speed_effect, None);
+    assert_eq!(authority.active_effects, [None; 2]);
     assert!(!authority.apply(7, 2, 0, received));
 
     event.amplifier = 0;
@@ -252,13 +338,13 @@ fn liquid_speeds_order_independently_and_keep_omitted_values() {
     authority.begin_session(1, 0);
     assert!(authority.apply(1, 5, 0, attribute(0.1, 0.1, None)));
     let update = authority.apply_liquid(1, 5, 0, Some(0.05), None).unwrap();
-    assert_eq!(update.underwater, Some(0.05));
+    assert_eq!(update.underwater, Some(f64::from(0.05_f32)));
     authority.apply_liquid(1, 6, 0, None, Some(0.03)).unwrap();
     assert_eq!(
         authority.liquid(),
         super::LiquidMovementSpeeds {
-            underwater: Some(0.05),
-            lava: Some(0.03),
+            underwater: Some(f64::from(0.05_f32)),
+            lava: Some(f64::from(0.03_f32)),
         }
     );
     assert!(authority.apply_liquid(1, 6, 0, Some(0.2), None).is_none());
@@ -266,22 +352,22 @@ fn liquid_speeds_order_independently_and_keep_omitted_values() {
         .apply_liquid(1, 7, 0, Some(f64::NAN), None)
         .unwrap();
     assert_eq!(invalid.underwater, None);
-    assert_eq!(authority.liquid().underwater, Some(0.05));
+    assert_eq!(authority.liquid().underwater, Some(f64::from(0.05_f32)));
 }
 
-/// Liquid speeds beyond the sweep-safe bounds are skipped; the largest admitted
-/// speeds keep worst-case liquid travel inside every simulator query budget.
+/// Liquid speeds share the land bound, and the largest admitted ones keep worst-case
+/// liquid travel inside every simulator query budget.
 #[test]
 fn liquid_speed_admission_keeps_liquid_travel_simulable() {
     let mut authority = LocalMovementSpeedAuthority::default();
     authority.begin_session(1, 0);
     let skipped = authority
-        .apply_liquid(1, 1, 0, Some(30.0), Some(30.0))
+        .apply_liquid(1, 1, 0, Some(33.0), Some(33.0))
         .unwrap();
     assert_eq!((skipped.underwater, skipped.lava), (None, None));
     assert_eq!(authority.liquid(), super::LiquidMovementSpeeds::default());
-    let underwater = super::MAX_SIMULABLE_UNDERWATER_SPEED;
-    let lava = super::MAX_SIMULABLE_LAVA_SPEED;
+    let underwater = super::MAX_SIMULABLE_MOVEMENT_SPEED;
+    let lava = super::MAX_SIMULABLE_MOVEMENT_SPEED;
     let admitted = authority
         .apply_liquid(1, 2, 0, Some(underwater), Some(lava))
         .unwrap();
@@ -354,6 +440,77 @@ fn liquid_speed_admission_keeps_liquid_travel_simulable() {
                     .tick(&mut state, input, &Liquid(flags))
                     .unwrap_or_else(|error| panic!("{mode:?} pitch {pitch} tick {tick}: {error}"));
             }
+        }
+    }
+}
+
+/// Reporting accepts finite attributes beyond the query budget without admitting them to physics.
+#[test]
+fn sync_reported_speed_retains_large_attributes_and_local_sprint_edges() {
+    let mut authority = started(0.1);
+    assert!(!authority.apply(7, 2, 0, attribute(33.0, 33.0, None)));
+    assert_eq!(
+        authority.current(),
+        Some(crate::test_support::joined_speed(0.1))
+    );
+    assert_eq!(authority.reported_current(), Some(33.0));
+    authority.set_sprinting(true);
+    assert_eq!(
+        authority.reported_current(),
+        Some(f64::from(33.0_f32 * sim::SPRINT_SPEED_MULTIPLIER as f32))
+    );
+    authority.set_sprinting(false);
+    assert_eq!(authority.reported_current(), Some(33.0));
+    assert!(authority.apply(7, 3, 0, attribute(0.2, 0.2, None)));
+    assert_eq!(
+        authority.reported_current(),
+        Some(f64::from(client_world::approach(33.0, 0.2)))
+    );
+}
+
+/// Completed ticks and corrections update the reported modifier state together with prediction.
+#[test]
+fn recorded_and_replayed_speed_update_supported_reporting() {
+    for replay in [false, true] {
+        let mut authority = started(0.1);
+        authority.adopt_recorded_speed(authority.speed);
+        for sprinting in [true, false] {
+            let mut speed = authority.speed;
+            speed.set_sprinting(sprinting);
+            if replay {
+                authority.adopt_replayed_speed(speed);
+            } else {
+                authority.adopt_recorded_speed(speed);
+            }
+            let expected = if sprinting { 0.13_f32 } else { 0.1_f32 };
+            assert_eq!(authority.current(), Some(f64::from(expected)));
+            assert_eq!(authority.reported_current(), authority.current());
+        }
+    }
+}
+
+/// Physics results preserve a newer reportable attribute that exceeds collision admission.
+#[test]
+fn recorded_and_replayed_speed_preserve_reporting_outside_the_collision_budget() {
+    for replay in [false, true] {
+        let mut authority = started(0.1);
+        authority.adopt_recorded_speed(authority.speed);
+        assert!(!authority.apply(7, 2, 0, attribute(33.0, 33.0, None)));
+        for sprinting in [true, false] {
+            let mut speed = authority.speed;
+            speed.set_sprinting(sprinting);
+            if replay {
+                authority.adopt_replayed_speed(speed);
+            } else {
+                authority.adopt_recorded_speed(speed);
+            }
+            let expected = if sprinting {
+                33.0_f32 * sim::SPRINT_SPEED_MULTIPLIER as f32
+            } else {
+                33.0_f32
+            };
+            assert_eq!(authority.reported_current(), Some(f64::from(expected)));
+            assert!(authority.current().unwrap() < 1.0);
         }
     }
 }
