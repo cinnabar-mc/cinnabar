@@ -54,6 +54,10 @@ impl Ingredient {
     pub const fn count(&self) -> u8 {
         self.count
     }
+    /// The metadata a named item must have, or [`ANY_AUX`].
+    pub const fn aux(&self) -> u16 {
+        self.aux
+    }
 
     pub fn accepts_metadata(&self, metadata: u32) -> bool {
         self.aux == ANY_AUX || u32::from(self.aux) == metadata

@@ -35,10 +35,6 @@ impl WorldAuthority {
         }
     }
 
-    /// Reports whether this session has committed a nondefault camera event.
-    pub const fn audio_nondefault_camera_observed(&self) -> bool {
-        self.audio_nondefault_camera_observed
-    }
     /// Reads the committed network id mode.
     pub const fn network_id_mode(&self) -> NetworkIdMode {
         self.blocks.network_id_mode

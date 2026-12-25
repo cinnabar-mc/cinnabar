@@ -413,7 +413,7 @@ fn dropped_barrel_models_use_authored_carried_faces_for_both_id_modes() {
     });
     let sprite = assets::compose_block_item_sheet(&tiles).unwrap();
     let catalog = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             runtime.provenance().source_manifest_sha256,
             &[sprite],
             &[],
@@ -421,6 +421,9 @@ fn dropped_barrel_models_use_authored_carried_faces_for_both_id_modes() {
                 visual: assets::BlockVisualId(record.sequential_id),
                 sprite: 0,
             }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -467,11 +470,14 @@ fn carried_actor_blocks_use_world_art_once_a_pack_retextures_them() {
             .into(),
     });
     let catalog = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             runtime.provenance().source_manifest_sha256,
             &[assets::compose_block_item_sheet(&tiles).unwrap()],
             &[],
             &[assets::IconBlockSheet { visual, sprite: 0 }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -573,11 +579,14 @@ fn retextured_carried_cubes_without_a_world_model_keep_their_startup_faces() {
             .into(),
     });
     let catalog = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             runtime.provenance().source_manifest_sha256,
             &[assets::compose_block_item_sheet(&tiles).unwrap()],
             &[],
             &[assets::IconBlockSheet { visual, sprite: 0 }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -654,7 +663,7 @@ fn static_cube_items_prefer_session_artwork_and_retain_carried_fallbacks() {
             .into(),
     });
     let catalog = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             runtime.provenance().source_manifest_sha256,
             &[assets::compose_block_item_sheet(&tiles).unwrap()],
             &[assets::IconEntry {
@@ -663,6 +672,9 @@ fn static_cube_items_prefer_session_artwork_and_retain_carried_fallbacks() {
                 sprite: 0,
             }],
             &[assets::IconBlockSheet { visual, sprite: 0 }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )

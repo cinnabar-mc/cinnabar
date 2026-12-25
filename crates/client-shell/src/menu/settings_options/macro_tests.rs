@@ -28,7 +28,7 @@ fn menu_input_app_with(
     .init_resource::<ButtonInput<KeyCode>>()
     .init_resource::<ButtonInput<MouseButton>>()
     .init_resource::<Touches>()
-    .insert_resource(UiPresentationResource(presentation))
+    .insert_resource(UiPresentationResource(Box::new(presentation)))
     .insert_resource(MenuRuntime::new(true, 2, "test".into()))
     .insert_resource(clipboard)
     .add_systems(Update, drive_menu_input);

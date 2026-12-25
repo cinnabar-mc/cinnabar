@@ -4,6 +4,6 @@ mod disabled;
 #[cfg(not(feature = "acceptance"))]
 pub(crate) use disabled::AcceptanceRun;
 #[cfg(feature = "acceptance")]
-pub(crate) mod model_witness;
+pub(crate) mod audio_wire;
 #[cfg(feature = "acceptance")]
 pub(crate) mod world_ready;

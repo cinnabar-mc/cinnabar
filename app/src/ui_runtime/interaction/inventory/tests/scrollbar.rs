@@ -345,7 +345,7 @@ fn scrollbar_app() -> (App, Entity, Vec2) {
         ],
     );
     app.world_mut()
-        .insert_resource(UiPresentationResource(presentation));
+        .insert_resource(UiPresentationResource(Box::new(presentation)));
     app.world_mut()
         .get_mut::<Window>(entity)
         .unwrap()

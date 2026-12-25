@@ -29,9 +29,7 @@ fn empty_actor_views_prewarm_motion_for_later_visible_materials() {
     world.init_resource::<ActorPipeline>();
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         let cache = world.resource::<PipelineCache>();
-        pipeline
-            .prewarm(cache, Msaa::Sample4, false, false)
-            .unwrap();
+        pipeline.prewarm(cache, Msaa::Sample4, false).unwrap();
         let flags = crate::actor::test_material::TestMaterial {
             alpha_test: true,
             cull: true,
@@ -41,7 +39,6 @@ fn empty_actor_views_prewarm_motion_for_later_visible_materials() {
         let key = ActorPipelineKey {
             msaa: Msaa::Sample4,
             hdr: false,
-            enhanced: false,
             material: flags.word(assets::EntityRenderMaterial::Default),
             raster: flags.raster(),
         };
@@ -138,7 +135,6 @@ fn production_motion_fragment_fits_fifteen_variable_device_interface_limits() {
                 ActorPipelineKey {
                     msaa,
                     hdr: false,
-                    enhanced: false,
                     material: flags.word(assets::EntityRenderMaterial::Default),
                     raster: flags.raster(),
                 },
@@ -248,7 +244,6 @@ fn actor_velocity_preserves_cutout_culling_and_reads_depth_without_changing_it()
             ActorPipelineKey {
                 msaa: Msaa::Sample4,
                 hdr: false,
-                enhanced: false,
                 material,
                 raster: flags.raster(),
             },

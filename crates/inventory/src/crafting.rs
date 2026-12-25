@@ -65,7 +65,7 @@ pub fn screen_ingredient_accepts(
 }
 
 /// Apply the existing tag-or-name matching rule to one decoded descriptor.
-fn accepts_name(
+pub(crate) fn accepts_name(
     name: &str,
     tag: bool,
     aux: u16,

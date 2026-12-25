@@ -47,22 +47,13 @@ pub struct ActorDrawWitness {
     pub maximum_vertices: u32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ActorSubmitWitness {
-    pub drawn_frame: bool,
-    pub exact: bool,
-    pub reserved: bool,
-    pub acknowledged: bool,
-}
-
 #[derive(Default)]
 struct ActorRuntimeWitnessState {
-    emissions: [usize; 5],
+    emissions: [usize; 4],
     main: Option<ActorMainWitness>,
     prepare: Option<ActorPrepareWitness>,
     queue: Option<ActorQueueWitness>,
     draw: Option<ActorDrawWitness>,
-    submit: Option<ActorSubmitWitness>,
 }
 
 #[derive(Clone, Default, Resource)]
@@ -148,18 +139,6 @@ impl ActorRuntimeWitness {
             eprintln!(
                 "CINNABAR_ACTOR_WITNESS stage=draw executed={} instances={} maximum_vertices={}",
                 observation.executed, observation.instances, observation.maximum_vertices,
-            );
-        }
-    }
-
-    pub fn observe_submit(&self, observation: ActorSubmitWitness) {
-        if self.changed(|state| &mut state.submit, 4, observation) && !cfg!(test) {
-            eprintln!(
-                "CINNABAR_ACTOR_WITNESS stage=submit drawn_frame={} exact={} reserved={} acknowledged={}",
-                observation.drawn_frame,
-                observation.exact,
-                observation.reserved,
-                observation.acknowledged,
             );
         }
     }

@@ -416,7 +416,10 @@ impl DirectOcclusion {
             .entered();
             let buffer = &readbacks[slot];
             {
-                let data = buffer.slice(..).get_mapped_range().expect("readback buffer is mapped");
+                // A lost device destroys mapped buffers, and the verdict with them.
+                let Ok(data) = buffer.slice(..).get_mapped_range() else {
+                    return;
+                };
                 let words: &[u32] = bytemuck::cast_slice(&data);
                 if *adaptive && tag.basis.world == history.world() {
                     let (candidates, hidden) =

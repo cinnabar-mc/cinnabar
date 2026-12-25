@@ -118,7 +118,7 @@ fn unfocused_stop_and_toggle_keys_preserve_editor_and_do_not_replay_on_regain() 
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(ui))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(ModRuntime::new(
             host,
             super::super::registration::HostMetadata::environment(0),
@@ -428,7 +428,7 @@ fn personal_panel_app_with_fixture(component: &str) -> (App, Entity) {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(ui))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(ModRuntime::new(
             host,
             super::super::registration::HostMetadata::environment(0),
@@ -502,7 +502,7 @@ fn panel_pointer_reports_hud_gui_units_for_a_scaled_reference_panel() {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(ui))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(ModRuntime::new(
             host,
             super::super::registration::HostMetadata::environment(0),

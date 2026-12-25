@@ -319,8 +319,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         .insert_resource(weather)
         .insert_resource(collisions)
         .insert_resource(physics)
-        .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
-        .insert_resource(acceptance::model_witness::ModelWitnessFileSource::new(None))
+        .insert_resource(AcceptanceRun::new(Some(900), None, false))
         .init_resource::<client_interaction::movement::LocalMovementEffectTimeline>()
         .init_resource::<client_interaction::movement::LocalMovementSpeedAuthority>()
         .init_resource::<client_interaction::movement::LocomotionState>()
@@ -331,7 +330,6 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         .init_resource::<client_presentation::local_player::LocalViewPose>()
         .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
         .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
-        .init_resource::<crate::runtime::movement_evidence::MovementEvidenceEmitter>()
         .init_resource::<session_world::WorldStreamFramePoll>()
         .init_resource::<client_presentation::server_camera::ServerCameraInstructions>()
         .add_message::<client_audio::audio_ingress::SequencedAudioEvent>();

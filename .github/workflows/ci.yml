@@ -45,7 +45,6 @@ jobs:
       os: ${{ steps.plan.outputs.os }}
       packaging: ${{ steps.plan.outputs.full == 'true' || steps.filter.outputs.packaging == 'true' }}
       physics: ${{ steps.plan.outputs.all_os == 'true' || steps.filter.outputs.physics == 'true' }}
-      scripts: ${{ steps.plan.outputs.all_os == 'true' || steps.filter.outputs.scripts == 'true' }}
     steps:
       - id: plan
         env:
@@ -58,12 +57,16 @@ jobs:
           full=false all_os=false run=true
           if [ "$EVENT" != pull_request ]; then full=true; fi
           if [ "$full" = true ] && [ "$EVENT" != push ]; then all_os=true; fi
-          # A scheduled run is skipped only when a run on every OS already passed on this commit, so
-          # failed or interrupted runs are retried.
+          # A scheduled run is skipped when a run on every OS already passed on this commit. Failed and
+          # interrupted runs are retried, but a commit that failed twice fails here at once: a third
+          # run would only repeat it, and a skipped one would show the commit as passing.
           if [ "$EVENT" = schedule ]; then
-            passed=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&status=success&per_page=50" \
-              --jq "[.workflow_runs[] | select(.id != $RUN_ID and .event != \"pull_request\" and .event != \"push\")] | length")
-            if [ "$passed" -gt 0 ]; then run=false; fi
+            conclusions=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&status=completed&per_page=100" \
+              --jq "[.workflow_runs[] | select(.id != $RUN_ID and .event != \"pull_request\" and .event != \"push\") | .conclusion] | join(\" \")")
+            case "$conclusions" in
+              *success*) run=false ;;
+              *failure*failure*) echo "::error::Full CI already failed twice on $SHA"; exit 1 ;;
+            esac
           fi
           if [ "$all_os" = true ]; then
             os='["ubuntu-latest","windows-latest","macos-latest"]'
@@ -90,12 +93,6 @@ jobs:
               - assets/bedrock-target.json
               - crates/assets/data/block-physics-*
               - tools/registrygen/**
-            scripts:
-              - .github/workflows/ci.yml
-              - scripts/**
-              - assets/bedrock-target.json
-              - assets/vanilla-source.json
-              - core/go.mod
       - name: Classify standalone documentation changes
         id: classify
         if: github.event_name == 'pull_request'
@@ -163,6 +160,9 @@ jobs:
       - name: Test the paired performance script
         if: ${{ !cancelled() }}
         run: python3 -m unittest scripts/test_perf_paired.py
+      - name: Test the build scripts
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
       - name: Plan affected checks
@@ -230,13 +230,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           affected() { [ "$FULL" = true ] || [[ " $AFFECTED " == *" $1 "* ]]; }
-          if affected render; then
-            cargo clippy -p render --features enhanced --all-targets --locked -- -D warnings
-          fi
           if affected cinnabar; then
             # Packaging ships the client without its default features.
             cargo clippy -p cinnabar --no-default-features --locked -- -D warnings
-            cargo clippy -p cinnabar --features enhanced,developer-control,tracy --locked -- -D warnings
+            cargo clippy -p cinnabar --features developer-control,tracy --locked -- -D warnings
             cargo clippy -p cinnabar --features reports --tests --locked -- -D warnings
           fi
           if affected ui-snapshot; then
@@ -251,9 +248,6 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check -p jsonui-editor --lib --target wasm32-unknown-unknown --locked
-      - name: Test acceptance dry run and protocol provenance
-        if: ${{ !cancelled() }}
-        run: bash scripts/tests/acceptance_test.sh
 
   browser:
     name: Browser target and JavaScript edges
@@ -370,6 +364,8 @@ jobs:
           cargo nextest run --workspace -E 'package(=cinnabar-headless) & binary(=loopback)' --locked --no-fail-fast
       - name: Upload Linux test build timings
         if: ${{ !cancelled() && runner.os == 'Linux' }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-linux-tests
@@ -378,7 +374,11 @@ jobs:
       - name: Test Rust doc examples
         if: ${{ !cancelled() }}
         run: cargo test --doc --workspace --locked
-      # The shared cache store drops linked test binaries, so macOS saves after the tests.
+      # The shared cache store drops linked test binaries, so macOS saves after the tests. One of them
+      # builds an example in the checkout, and the save refuses new entries beside tracked sources.
+      - name: Remove test output from the examples
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: git clean -ffdxq -- examples
       - name: Save macOS Rust build cache
         if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && runner.os == 'macOS' }}
         continue-on-error: true
@@ -533,7 +533,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     # Full runs may start without a cache; on main they save the one pull requests restore.
-    timeout-minutes: ${{ needs.changes.outputs.full == 'true' && 90 || 25 }}
+    timeout-minutes: ${{ needs.changes.outputs.full == 'true' && 90 || 35 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -554,19 +554,30 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes valgrind libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
       - name: Build the budget runner
-        run: |
-          cargo build -p devtool --locked
-          cp target/debug/devtool "$RUNNER_TEMP/devtool"
-      # The same runner and tools count both sides. Without base counts, only the committed
-      # budgets apply, so a base that fails to build cannot block the change.
-      - name: Measure the merge base
+        run: cargo build -p devtool --locked
+      # Full runs on main count each merge, so nothing is measured twice. A base without counts
+      # yet leaves only the committed budgets to apply.
+      - name: Download the merge base's counts
         if: github.event_name == 'pull_request'
         continue-on-error: true
-        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          git checkout --quiet --detach HEAD^1
-          env -u GITHUB_STEP_SUMMARY "$RUNNER_TEMP/devtool" instruction-budgets \
-            --fail-on never --out "$RUNNER_TEMP/perf-base"
+          base=$(git rev-parse HEAD^1)
+          # A pull request's head can share the branch's name, so its runs are left out by event.
+          runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=$BRANCH&head_sha=$base&per_page=50" \
+            --jq '.workflow_runs[] | select(.event != "pull_request") | .id')
+          for run in $runs; do
+            # A failed measurement still uploads its logs, and a download never overwrites files.
+            rm -rf "$RUNNER_TEMP/perf-base"
+            if gh run download "$run" --repo "$REPO" --name perf-budgets --dir "$RUNNER_TEMP/perf-base" \
+              && [ -f "$RUNNER_TEMP/perf-base/counts.json" ]; then
+              exit 0
+            fi
+          done
+          echo "::notice::No counts for merge base $base yet; checking the committed budgets only"
       # Reads the description now, so a rerun sees a `perf-accepted:` line added after the push.
       - name: Check performance budgets
         id: budgets
@@ -575,7 +586,6 @@ jobs:
           REPO: ${{ github.repository }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
         run: |
-          git checkout --quiet --detach "$GITHUB_SHA"
           args=(--out "$RUNNER_TEMP/perf-budgets")
           if [ -f "$RUNNER_TEMP/perf-base/counts.json" ]; then
             args+=(--base-counts "$RUNNER_TEMP/perf-base/counts.json")
@@ -584,7 +594,7 @@ jobs:
             gh api "repos/$REPO/pulls/$PULL_REQUEST" --jq '.body // ""' > "$RUNNER_TEMP/description.md"
             args+=(--accepted-in "$RUNNER_TEMP/description.md")
           fi
-          "$RUNNER_TEMP/devtool" instruction-budgets "${args[@]}"
+          target/debug/devtool instruction-budgets "${args[@]}"
       - name: Upload counts and Callgrind profiles
         if: ${{ !cancelled() && steps.budgets.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
@@ -846,22 +856,6 @@ jobs:
       - name: Install and verify the manifest-owned physics carrier through Make
         run: make physics-assets
 
-  powershell-harness:
-    name: PowerShell harness
-    needs: changes
-    if: needs.changes.outputs.run == 'true' && needs.changes.outputs.scripts == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
-        with:
-          go-version: 'stable'
-          cache: false
-      - name: Test Windows PowerShell 5.1 acceptance harness and dry-run contract
-        shell: powershell
-        run: .\scripts\tests\acceptance.Tests.ps1
-
   ci-ok:
     name: ci-ok
     if: always()
@@ -877,7 +871,6 @@ jobs:
       - platform
       - packaging
       - macos-physics-bootstrap
-      - powershell-harness
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

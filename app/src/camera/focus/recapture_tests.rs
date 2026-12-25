@@ -36,7 +36,7 @@ fn pause_app(scale: f32) -> (App, Entity) {
         .init_resource::<Touches>()
         .add_message::<KeyboardInput>()
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
         .add_systems(
             Update,

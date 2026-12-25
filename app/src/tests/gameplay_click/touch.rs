@@ -34,7 +34,7 @@ fn mining_drag_looks_like_an_ordinary_drag_across_air_until_lift() {
             ui::DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    app.insert_resource(UiPresentationResource(presentation))
+    app.insert_resource(UiPresentationResource(Box::new(presentation)))
         .init_resource::<FreeformPickPoint>()
         .init_resource::<MeleeTarget>()
         .add_message::<TouchInput>()

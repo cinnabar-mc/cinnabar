@@ -236,7 +236,7 @@ impl ArtworkLoader {
         });
     }
 
-    /// Blocks until the latest request's complete atlas is ready or already installed.
+    /// Blocks until the latest request's complete atlas is ready, or returns if it is installed.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn wait(&mut self) {
         let done = |ready: &Option<Packed>, requested| {
